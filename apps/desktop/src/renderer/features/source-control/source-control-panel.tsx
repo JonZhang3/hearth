@@ -121,7 +121,7 @@ import { VirtualTreeViewport } from '../../components/virtual-tree/virtual-tree'
 import { hasOperationalCommitMessageModel, useAppStore } from '../../store/app-store';
 import { formatSourceControlNumber } from './source-control-number-format';
 import { getGitHubCommitUrl } from './source-control-history-actions';
-import { getCommitDirectoryExpansionKey, projectCommitFileRows } from './source-control-history-file-tree';
+import { projectHistoryFileRows } from './source-control-history-file-tree';
 import { buildHistoryDateFilter, type HistoryDatePreset, SourceControlHistoryFilter } from './source-control-history-filter';
 import { EMPTY_HISTORY_GRAPH_STATE, projectHistoryGraphPage, type HistoryGraphLane } from './source-control-history-graph';
 import { CommitHistoryRow, type CommitHistoryDisplayRow } from './source-control-history-row';
@@ -148,6 +148,7 @@ const CHANGE_AREA_OPEN_DURATION_MS = 160;
 const CHANGE_AREA_CLOSE_DURATION_MS = 120;
 const CHANGE_AREA_LAYOUT_DURATION_MS = 180;
 const SECTION_EXPAND_DURATION_MS = 180;
+const WORKTREE_HISTORY_SCOPE = 'worktree';
 const SECTION_COLLAPSE_DURATION_MS = 140;
 const HISTORY_SEARCH_DEBOUNCE_MS = 250;
 const MUTATION_REFRESH_SUPPRESSION_TIMEOUT_MS = 5_000;
@@ -987,11 +988,13 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
     });
   }, [collapsed]);
 
-  /** Persists only explicit directory collapses so new paths remain expanded by default. */
-  const toggleFolder = useCallback((key: string) => {
+  /** Persists one canonical compact-directory collapse while clearing legacy keys from its merged chain. */
+  const toggleFolder = useCallback((keys: readonly string[], expanded: boolean) => {
     if (!preferences) return;
     const next = new Set(preferences.collapsedBranchPaths);
-    if (next.has(key)) next.delete(key); else next.add(key);
+    for (const key of keys) next.delete(key);
+    const canonicalKey = keys.at(-1);
+    if (expanded && canonicalKey) next.add(canonicalKey);
     void setPreferences({ ...preferences, collapsedBranchPaths: [...next] });
   }, [preferences, setPreferences]);
 
@@ -1212,7 +1215,7 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
     }
 
     if (row.kind === 'area') toggleChangeArea(row.area);
-    else if (row.kind === 'directory') toggleFolder(`${row.area}:${row.path}`);
+    else if (row.kind === 'directory') toggleFolder(row.collapseKeys, row.expanded);
     else if (row.kind === 'file' && row.change) openDiff(row.change);
   }, [busy, formatNumber, mutate, openDiff, rowById, toggleChangeArea, toggleFolder, workspaceId]);
 
@@ -1353,15 +1356,36 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
         startsGraph: displayRows.length === 0,
       });
       if (worktreeHistoryExpanded) {
-        for (const entry of status.entries) {
-          displayRows.push({
-            key: `worktree:${entry.area}:${entry.path}`,
-            kind: 'file',
-            path: entry.path,
-            status: entry.status,
-            area: entry.area,
-            lanes,
-          });
+        if ((preferences?.historyViewMode ?? 'tree') === 'tree') {
+          for (const row of projectHistoryFileRows(status.entries, 'tree', WORKTREE_HISTORY_SCOPE, collapsedHistoryPaths)) {
+            if (row.kind === 'directory') {
+              displayRows.push({ ...row, key: row.id, lanes });
+            } else {
+              displayRows.push({
+                key: row.id,
+                kind: 'file',
+                path: row.path,
+                label: row.label,
+                secondaryLabel: row.secondaryLabel,
+                depth: row.depth,
+                ...(row.file.previousPath ? { previousPath: row.file.previousPath } : {}),
+                status: row.file.status,
+                ...(row.file.area ? { area: row.file.area } : {}),
+                lanes,
+              });
+            }
+          }
+        } else {
+          for (const entry of status.entries) {
+            displayRows.push({
+              key: `worktree:${entry.area}:${entry.path}`,
+              kind: 'file',
+              path: entry.path,
+              status: entry.status,
+              area: entry.area,
+              lanes,
+            });
+          }
         }
       }
     };
@@ -1436,7 +1460,7 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
       displayRows.push({ key: `commit:${graph.item.id}`, kind: 'commit', graph: displayGraph });
       if (expandedHistoryCommits.has(graph.item.id)) {
         const files = historyFiles[graph.item.id] ?? [];
-        for (const row of projectCommitFileRows(files, preferences?.historyViewMode ?? 'tree', graph.item.id, collapsedHistoryPaths)) {
+        for (const row of projectHistoryFileRows(files, preferences?.historyViewMode ?? 'tree', graph.item.id, collapsedHistoryPaths)) {
           if (row.kind === 'directory') {
             displayRows.push({ ...row, key: row.id, lanes: displayGraph.outputLanes });
           } else {
@@ -1449,7 +1473,7 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
               depth: row.depth,
               ...(row.file.previousPath ? { previousPath: row.file.previousPath } : {}),
               status: row.file.status,
-              commit: row.commit,
+              commit: graph.item.id,
               lanes: displayGraph.outputLanes,
             });
           }
@@ -1487,10 +1511,11 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
   const toggleHistoryRow = useCallback((row: CommitHistoryDisplayRow): void => {
     if (row.kind === 'commit') toggleHistoryCommit(row.graph.item.id);
     if (row.kind === 'directory') {
-      const expansionKey = getCommitDirectoryExpansionKey(row.commit, row.path);
       setCollapsedHistoryPaths((current) => {
         const next = new Set(current);
-        if (row.expanded) next.add(expansionKey); else next.delete(expansionKey);
+        for (const key of row.collapseKeys) next.delete(key);
+        const canonicalKey = row.collapseKeys.at(-1);
+        if (row.expanded && canonicalKey) next.add(canonicalKey);
         return next;
       });
     }

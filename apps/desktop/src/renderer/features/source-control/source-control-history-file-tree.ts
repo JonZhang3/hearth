@@ -1,26 +1,30 @@
-import type { GitFileStatus } from '@hearth/contracts';
+import type { GitFileArea, GitFileStatus } from '@hearth/contracts';
+
+import { projectSourceControlFileTree } from './source-control-file-tree';
 
 export interface CommitFileChange {
   path: string;
   previousPath?: string;
   status: GitFileStatus;
+  area?: GitFileArea;
 }
 
 export type CommitFileDisplayRow =
   | {
       id: string;
       kind: 'directory';
-      commit: string;
+      scope: string;
       depth: number;
       path: string;
       label: string;
       fileCount: number;
       expanded: boolean;
+      collapseKeys: readonly string[];
     }
   | {
       id: string;
       kind: 'file';
-      commit: string;
+      scope: string;
       depth: number;
       path: string;
       label: string;
@@ -30,22 +34,14 @@ export type CommitFileDisplayRow =
       file: CommitFileChange;
     };
 
-interface CommitDirectoryNode {
-  name: string;
-  path: string;
-  directories: Map<string, CommitDirectoryNode>;
-  files: CommitFileChange[];
-  fileCount: number;
-}
-
-/** Creates a stable key that isolates the same directory path across different commits. */
-export function getCommitDirectoryExpansionKey(commit: string, path: string): string {
-  return `${commit}:${path}`;
+/** Creates a stable key that isolates the same directory path across history scopes. */
+export function getHistoryDirectoryExpansionKey(scope: string, path: string): string {
+  return `${scope}:${path}`;
 }
 
 /** Creates one commit file row with list-specific parent-path context when requested. */
 function createFileRow(
-  commit: string,
+  scope: string,
   file: CommitFileChange,
   depth: number,
   showParentPath: boolean,
@@ -53,9 +49,9 @@ function createFileRow(
   const pathParts = file.path.split('/');
   const label = pathParts.pop() ?? file.path;
   return {
-    id: `commit-file:${commit}:${file.path}`,
+    id: `history-file:${scope}:${file.area ?? 'commit'}:${file.path}`,
     kind: 'file',
-    commit,
+    scope,
     depth,
     path: file.path,
     label,
@@ -66,75 +62,40 @@ function createFileRow(
   };
 }
 
-/** Inserts a changed file into the commit-local directory tree. */
-function insertFile(root: CommitDirectoryNode, file: CommitFileChange): void {
-  const parts = file.path.split('/');
-  let node = root;
-  node.fileCount += 1;
-  for (let index = 0; index < parts.length - 1; index += 1) {
-    const name = parts[index] ?? '';
-    const path = parts.slice(0, index + 1).join('/');
-    let child = node.directories.get(name);
-    if (!child) {
-      child = { name, path, directories: new Map(), files: [], fileCount: 0 };
-      node.directories.set(name, child);
-    }
-    child.fileCount += 1;
-    node = child;
-  }
-  node.files.push(file);
-}
-
-/** Projects one directory and its visible descendants using commit-scoped collapse state. */
-function projectDirectory(
-  rows: CommitFileDisplayRow[],
-  commit: string,
-  node: CommitDirectoryNode,
-  depth: number,
-  collapsedPaths: ReadonlySet<string>,
-): void {
-  const expansionKey = getCommitDirectoryExpansionKey(commit, node.path);
-  const expanded = !collapsedPaths.has(expansionKey);
-  rows.push({
-    id: `commit-directory:${expansionKey}`,
-    kind: 'directory',
-    commit,
-    depth,
-    path: node.path,
-    label: node.name,
-    fileCount: node.fileCount,
-    expanded,
-  });
-  if (!expanded) return;
-  for (const child of [...node.directories.values()].toSorted((left, right) => left.name.localeCompare(right.name))) {
-    projectDirectory(rows, commit, child, depth + 1, collapsedPaths);
-  }
-  for (const file of node.files.toSorted((left, right) => left.path.localeCompare(right.path))) {
-    rows.push(createFileRow(commit, file, depth + 1, false));
-  }
-}
-
-/** Projects a commit's changed files into the selected list or directory-tree presentation. */
-export function projectCommitFileRows(
+/** Projects one history scope's changed files into the selected list or compact tree presentation. */
+export function projectHistoryFileRows(
   files: readonly CommitFileChange[],
   mode: 'tree' | 'list',
-  commit: string,
+  scope: string,
   collapsedPaths: ReadonlySet<string>,
 ): CommitFileDisplayRow[] {
   if (mode === 'list') {
     return files
       .toSorted((left, right) => left.path.localeCompare(right.path))
-      .map((file) => createFileRow(commit, file, 1, true));
+      .map((file) => createFileRow(scope, file, 1, true));
   }
 
-  const root: CommitDirectoryNode = { name: '', path: '', directories: new Map(), files: [], fileCount: 0 };
-  for (const file of files) insertFile(root, file);
   const rows: CommitFileDisplayRow[] = [];
-  for (const directory of [...root.directories.values()].toSorted((left, right) => left.name.localeCompare(right.name))) {
-    projectDirectory(rows, commit, directory, 1, collapsedPaths);
-  }
-  for (const file of root.files.toSorted((left, right) => left.path.localeCompare(right.path))) {
-    rows.push(createFileRow(commit, file, 1, false));
+  for (const projected of projectSourceControlFileTree(
+    files,
+    (path) => collapsedPaths.has(getHistoryDirectoryExpansionKey(scope, path)),
+  )) {
+    if (projected.kind === 'file') {
+      rows.push(createFileRow(scope, projected.file, projected.depth, false));
+      continue;
+    }
+    const collapseKeys = projected.compactPaths.map((path) => getHistoryDirectoryExpansionKey(scope, path));
+    rows.push({
+      id: `history-directory:${scope}:${projected.path}`,
+      kind: 'directory',
+      scope,
+      depth: projected.depth,
+      path: projected.path,
+      label: projected.label,
+      fileCount: projected.descendants.length,
+      expanded: projected.expanded,
+      collapseKeys,
+    });
   }
   return rows;
 }

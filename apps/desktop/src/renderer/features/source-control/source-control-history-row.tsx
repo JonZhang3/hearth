@@ -24,7 +24,7 @@ const GRAPH_ROW_HEIGHT = 32;
 
 export type CommitHistoryDisplayRow =
   | { key: string; kind: 'commit'; graph: HistoryGraphRow }
-  | { key: string; kind: 'directory'; commit: string; path: string; label: string; depth: number; fileCount: number; expanded: boolean; lanes: readonly HistoryGraphLane[] }
+  | { key: string; kind: 'directory'; scope: string; path: string; label: string; depth: number; fileCount: number; expanded: boolean; collapseKeys: readonly string[]; lanes: readonly HistoryGraphLane[] }
   | { key: string; kind: 'file'; path: string; label?: string; secondaryLabel?: string; depth?: number; previousPath?: string; status: GitFileStatus; area?: GitFileArea; commit?: string; lanes: readonly HistoryGraphLane[] }
   | { key: string; kind: 'boundary'; boundary: 'worktree' | 'incoming' | 'outgoing'; label: string; detail?: string; lanes: readonly HistoryGraphLane[]; color: HistoryGraphColor; startsGraph?: boolean }
   | { key: string; kind: 'gap'; label: string };

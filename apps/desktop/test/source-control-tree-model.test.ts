@@ -11,17 +11,14 @@ const entries: GitFileChange[] = [
 ];
 
 describe('Source Control tree projection', () => {
-  test('expands every directory by default while keeping areas isolated', () => {
+  test('compacts single-directory chains by default while keeping areas isolated', () => {
     const rows = projectSourceControlRows(entries, 'tree', new Set(), new Set());
 
     expect(rows.map((row) => `${row.kind}:${row.area}:${row.path || row.label}`)).toEqual([
       'area:staged:staged',
-      'directory:staged:apps',
-      'directory:staged:apps/desktop',
       'directory:staged:apps/desktop/src',
       'file:staged:apps/desktop/src/main.ts',
       'area:unstaged:unstaged',
-      'directory:unstaged:apps',
       'directory:unstaged:apps/desktop',
       'directory:unstaged:apps/desktop/src',
       'file:unstaged:apps/desktop/src/main.ts',
@@ -29,8 +26,12 @@ describe('Source Control tree projection', () => {
       'file:unstaged:README.md',
     ]);
     expect(rows.filter((row) => row.kind === 'directory').every((row) => row.expanded)).toBeTrue();
-    expect(rows.find((row) => row.id === 'directory:unstaged:apps')?.fileCount).toBe(2);
-    expect(rows.find((row) => row.id === 'directory:unstaged:apps')?.actions).toEqual({
+    expect(rows.find((row) => row.id === 'directory:unstaged:apps/desktop')).toMatchObject({
+      label: 'apps/desktop',
+      fileCount: 2,
+      collapseKeys: ['unstaged:apps', 'unstaged:apps/desktop'],
+    });
+    expect(rows.find((row) => row.id === 'directory:unstaged:apps/desktop')?.actions).toEqual({
       discard: ['apps/desktop/package.json', 'apps/desktop/src/main.ts'],
       stage: ['apps/desktop/package.json', 'apps/desktop/src/main.ts'],
       unstage: [],
@@ -47,7 +48,7 @@ describe('Source Control tree projection', () => {
 
     expect(collapsed?.expanded).toBeFalse();
     expect(rows.some((row) => row.id === 'directory:unstaged:apps/desktop/src')).toBeFalse();
-    expect(rows.find((row) => row.id === 'directory:staged:apps/desktop')?.expanded).toBeTrue();
+    expect(rows.find((row) => row.id === 'directory:staged:apps/desktop/src')?.expanded).toBeTrue();
   });
 
   test('separates file names from parent paths in list mode and exposes area-specific actions', () => {
@@ -79,6 +80,6 @@ describe('Source Control tree projection', () => {
     expect(unstagedArea).toMatchObject({ expanded: false, fileCount: 3 });
     expect(unstagedArea?.actions.stage).toHaveLength(3);
     expect(rows.some((row) => row.area === 'unstaged' && row.kind !== 'area')).toBe(false);
-    expect(rows.some((row) => row.id === 'directory:staged:apps')).toBe(true);
+    expect(rows.some((row) => row.id === 'directory:staged:apps/desktop/src')).toBe(true);
   });
 });

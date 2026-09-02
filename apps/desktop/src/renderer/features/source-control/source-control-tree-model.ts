@@ -1,5 +1,7 @@
 import type { GitFileArea, GitFileChange } from '@hearth/contracts';
 
+import { projectSourceControlFileTree } from './source-control-file-tree';
+
 const AREA_ORDER: readonly GitFileArea[] = ['conflict', 'committed', 'staged', 'unstaged', 'untracked'];
 
 export interface SourceControlActionPaths {
@@ -18,16 +20,9 @@ export interface SourceControlTreeRow {
   path: string;
   fileCount: number;
   expanded: boolean;
+  collapseKeys: readonly string[];
   change?: GitFileChange;
   actions: SourceControlActionPaths;
-}
-
-interface DirectoryNode {
-  name: string;
-  path: string;
-  directories: Map<string, DirectoryNode>;
-  files: GitFileChange[];
-  descendants: GitFileChange[];
 }
 
 /** Returns the operations permitted for one area and a complete descendant set. */
@@ -39,56 +34,6 @@ function createActionPaths(area: GitFileArea, changes: readonly GitFileChange[])
     case 'unstaged':
     case 'untracked': return { discard: paths, stage: paths, unstage: [] };
     default: return { discard: [], stage: [], unstage: [] };
-  }
-}
-
-/** Inserts one changed file into a path trie while retaining descendants for bulk actions. */
-function insertChange(root: DirectoryNode, change: GitFileChange): void {
-  const parts = change.path.split('/');
-  let node = root;
-  node.descendants.push(change);
-  for (let index = 0; index < parts.length - 1; index += 1) {
-    const name = parts[index] ?? '';
-    const path = parts.slice(0, index + 1).join('/');
-    let child = node.directories.get(name);
-    if (!child) {
-      child = { name, path, directories: new Map(), files: [], descendants: [] };
-      node.directories.set(name, child);
-    }
-    child.descendants.push(change);
-    node = child;
-  }
-  node.files.push(change);
-}
-
-/** Projects directory descendants unless the user explicitly collapsed their area-scoped path. */
-function projectDirectory(
-  rows: SourceControlTreeRow[],
-  node: DirectoryNode,
-  area: GitFileArea,
-  depth: number,
-  collapsedPaths: ReadonlySet<string>,
-): void {
-  const expansionKey = `${area}:${node.path}`;
-  const expanded = !collapsedPaths.has(expansionKey);
-  rows.push({
-    id: `directory:${expansionKey}`,
-    kind: 'directory',
-    area,
-    depth,
-    label: node.name,
-    secondaryLabel: '',
-    path: node.path,
-    fileCount: node.descendants.length,
-    expanded,
-    actions: createActionPaths(area, node.descendants),
-  });
-  if (!expanded) return;
-  for (const child of [...node.directories.values()].sort((left, right) => left.name.localeCompare(right.name))) {
-    projectDirectory(rows, child, area, depth + 1, collapsedPaths);
-  }
-  for (const change of node.files.toSorted((left, right) => left.path.localeCompare(right.path))) {
-    rows.push(createFileRow(change, depth + 1, false));
   }
 }
 
@@ -106,6 +51,7 @@ function createFileRow(change: GitFileChange, depth: number, showParentPath: boo
     path: change.path,
     fileCount: 1,
     expanded: false,
+    collapseKeys: [],
     change,
     actions: createActionPaths(change.area, [change]),
   };
@@ -140,6 +86,7 @@ export function projectSourceControlRows(
       path: '',
       fileCount: areaEntries.length,
       expanded,
+      collapseKeys: [],
       actions: createActionPaths(area, areaEntries),
     });
     if (!expanded) continue;
@@ -148,13 +95,28 @@ export function projectSourceControlRows(
       continue;
     }
 
-    const root: DirectoryNode = { name: '', path: '', directories: new Map(), files: [], descendants: [] };
-    for (const change of areaEntries) insertChange(root, change);
-    for (const directory of [...root.directories.values()].sort((left, right) => left.name.localeCompare(right.name))) {
-      projectDirectory(rows, directory, area, 1, collapsedPaths);
-    }
-    for (const change of root.files.toSorted((left, right) => left.path.localeCompare(right.path))) {
-      rows.push(createFileRow(change, 1, false));
+    for (const projected of projectSourceControlFileTree(
+      areaEntries,
+      (path) => collapsedPaths.has(`${area}:${path}`),
+    )) {
+      if (projected.kind === 'file') {
+        rows.push(createFileRow(projected.file, projected.depth, false));
+        continue;
+      }
+      const collapseKeys = projected.compactPaths.map((path) => `${area}:${path}`);
+      rows.push({
+        id: `directory:${area}:${projected.path}`,
+        kind: 'directory',
+        area,
+        depth: projected.depth,
+        label: projected.label,
+        secondaryLabel: '',
+        path: projected.path,
+        fileCount: projected.descendants.length,
+        expanded: projected.expanded,
+        collapseKeys,
+        actions: createActionPaths(area, projected.descendants),
+      });
     }
   }
   return rows;
