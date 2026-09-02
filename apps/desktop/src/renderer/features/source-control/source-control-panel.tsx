@@ -3,6 +3,8 @@ import {
   ArtificialIntelligence08Icon,
   ArrowDown01Icon,
   ArrowRight01Icon,
+  ArrowUp01Icon,
+  CloudUploadIcon,
   Delete01Icon,
   FolderTreeIcon,
   GitBranchIcon,
@@ -13,6 +15,7 @@ import {
   PauseIcon,
   PencilEdit01Icon,
   Refresh01Icon,
+  Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type {
@@ -1711,6 +1714,15 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
         : actionPolicy.primary.kind === 'publish'
           ? t('sourceControl.publishBranch')
           : t('sourceControl.commit');
+  const primaryActionIcon = actionPolicy.primary.kind === 'stage-all'
+    ? Add01Icon
+    : actionPolicy.primary.kind === 'amend'
+      ? PencilEdit01Icon
+      : actionPolicy.primary.kind === 'push'
+        ? ArrowUp01Icon
+        : actionPolicy.primary.kind === 'publish'
+          ? CloudUploadIcon
+          : Tick02Icon;
   const primaryActionTooltip = actionPolicy.primary.kind === 'commit'
     ? t(hasCommitMessage ? 'sourceControl.commitStagedChanges' : 'sourceControl.enterCommitMessageToCommit')
     : primaryActionLabel;
@@ -1923,7 +1935,9 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
                       aria-busy={busy}
                       onClick={runPrimaryAction}
                     >
-                      {busy ? <Spinner data-icon="inline-start" /> : null}
+                      {busy
+                        ? <Spinner data-icon="inline-start" />
+                        : <HugeiconsIcon icon={primaryActionIcon} data-icon="inline-start" strokeWidth={1.75} aria-hidden="true" />}
                       {primaryActionLabel}
                     </Button>
                   </span>
