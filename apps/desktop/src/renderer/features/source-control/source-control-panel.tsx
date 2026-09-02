@@ -1901,7 +1901,7 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
         >
           <div className="space-y-2 p-2">
             <div className="relative">
-              <Textarea value={commitMessage} onChange={(event) => setCommitMessage(event.target.value)} placeholder={t('sourceControl.commitPlaceholder')} rows={2} className="min-h-[calc(2lh+1rem+2px)] max-h-[calc(6lh+1rem+2px)] resize-none overflow-y-auto pr-9" />
+              <Textarea disabled={actionPolicy.composer.disabled} value={commitMessage} onChange={(event) => setCommitMessage(event.target.value)} placeholder={t('sourceControl.commitPlaceholder')} rows={2} className="min-h-[calc(2lh+1rem+2px)] max-h-[calc(6lh+1rem+2px)] resize-none overflow-y-auto pr-9" />
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="ghost" size="icon-sm" className="group absolute right-1.5 top-1.5" disabled={!generatingCommitMessage && (!commitMessageModelAvailable || !status?.entries.length)} aria-label={t(generatingCommitMessage ? 'sourceControl.cancelCommitMessageGeneration' : 'sourceControl.generateCommitMessage')} onClick={() => void (generatingCommitMessage ? cancelCommitMessageGeneration() : generateCommitMessage())}>

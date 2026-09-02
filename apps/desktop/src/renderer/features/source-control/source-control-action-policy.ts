@@ -18,6 +18,9 @@ export interface SourceControlActionPolicyInput {
 }
 
 export interface SourceControlActionPolicy {
+  composer: {
+    disabled: boolean;
+  };
   primary: {
     kind: SourceControlPrimaryActionKind;
     disabled: boolean;
@@ -66,6 +69,9 @@ export function getSourceControlActionPolicy(input: SourceControlActionPolicyInp
   }
 
   return {
+    composer: {
+      disabled: !hasUncommitted && !(input.amend && input.hasHead),
+    },
     primary,
     menu: {
       commitAll: !mutationBlocked && input.hasMessage && hasUncommitted,

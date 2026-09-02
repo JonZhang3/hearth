@@ -50,10 +50,17 @@ describe('Source Control action policy', () => {
   });
 
   test('gives amend precedence and keeps the idle commit action disabled', () => {
-    expect(getSourceControlActionPolicy(input({ amend: true, ahead: 2, hasMessage: true })).primary)
+    const amendPolicy = getSourceControlActionPolicy(input({ amend: true, ahead: 2, hasMessage: true }));
+    expect(amendPolicy.primary)
       .toEqual({ kind: 'amend', disabled: false });
-    expect(getSourceControlActionPolicy(input({})).primary)
+    expect(amendPolicy.composer.disabled).toBeFalse();
+
+    const idlePolicy = getSourceControlActionPolicy(input({}));
+    expect(idlePolicy.primary)
       .toEqual({ kind: 'commit', disabled: true });
+    expect(idlePolicy.composer.disabled).toBeTrue();
+    expect(getSourceControlActionPolicy(input({ areas: ['staged'] })).composer.disabled).toBeFalse();
+    expect(getSourceControlActionPolicy(input({ amend: true, hasHead: false })).composer.disabled).toBeTrue();
   });
 
   test('keeps staging available during recovery but blocks commit and remote mutations', () => {
