@@ -1,0 +1,127 @@
+import { ApplicationSessionSchema, WorkspaceSessionSchema, type ApplicationSession, type WorkspaceDirtyDraftRef, type WorkspaceId, type WorkspaceSession } from '@hearth/contracts';
+import { createApplicationSession, createWorkspaceSession, normalizeWorkspaceSession } from '@hearth/core';
+import type { RuntimeStorage } from './storage';
+
+const WRITE_DEBOUNCE_MS = 1_000;
+const MAX_WRITE_DELAY_MS = 5_000;
+
+/**
+ * Owns recoverable session state and coalesces UI churn behind one persistence interface.
+ * Callers observe updated memory immediately and never coordinate SQLite timers themselves.
+ */
+export class SessionSnapshotStore {
+  private readonly workspaceSessions = new Map<WorkspaceId, WorkspaceSession>();
+  private applicationSession?: ApplicationSession;
+  private readonly dirtyWorkspaceIds = new Set<WorkspaceId>();
+  private applicationDirty = false;
+  private trailingTimer?: ReturnType<typeof setTimeout>;
+  private maximumTimer?: ReturnType<typeof setTimeout>;
+
+  constructor(private readonly storage: RuntimeStorage) {}
+
+  getWorkspace(workspaceId: WorkspaceId): WorkspaceSession {
+    const cached = this.workspaceSessions.get(workspaceId);
+    if (cached) return cached;
+    const persisted = this.storage.getWorkspaceSession(workspaceId);
+    const session = persisted ? normalizeWorkspaceSession(persisted) : createWorkspaceSession(workspaceId);
+    this.workspaceSessions.set(workspaceId, session);
+    // Persist only when structural migration or reference repair changed the durable snapshot.
+    if (persisted && JSON.stringify(session) !== JSON.stringify(persisted)) {
+      this.dirtyWorkspaceIds.add(workspaceId);
+      this.scheduleFlush();
+    }
+    return session;
+  }
+
+  updateWorkspace(input: WorkspaceSession): WorkspaceSession {
+    const session = normalizeWorkspaceSession(input);
+    this.workspaceSessions.set(session.workspaceId, session);
+    this.dirtyWorkspaceIds.add(session.workspaceId);
+    this.scheduleFlush();
+    return session;
+  }
+
+  /** Lists persisted dirty editor owners without transferring their potentially large draft content. */
+  listDirtyDrafts(): WorkspaceDirtyDraftRef[] {
+    const sessions = new Map<WorkspaceId, WorkspaceSession>();
+    for (const persisted of this.storage.listWorkspaceSessions()) {
+      const session = normalizeWorkspaceSession(persisted);
+      sessions.set(session.workspaceId, session);
+    }
+    for (const [workspaceId, session] of this.workspaceSessions) sessions.set(workspaceId, session);
+
+    const result: WorkspaceDirtyDraftRef[] = [];
+    for (const session of sessions.values()) {
+      for (const tab of session.tabs) {
+        if (tab.kind === 'file' && tab.status === 'ready' && tab.dirtyDraftContent !== undefined) {
+          result.push({
+            workspaceId: session.workspaceId,
+            tabId: tab.id,
+            owner: 'file',
+            relativePath: tab.relativePath,
+            diskBaseline: tab.diskBaseline,
+          });
+        } else if (
+          tab.kind === 'git-diff'
+          && tab.status === 'ready'
+          && tab.dirtyDraftContent !== undefined
+          && tab.source.kind === 'status'
+          && tab.source.area === 'unstaged'
+        ) {
+          result.push({
+            workspaceId: session.workspaceId,
+            tabId: tab.id,
+            owner: 'git-diff',
+            relativePath: tab.source.path,
+            diskBaseline: tab.diskBaseline,
+          });
+        }
+      }
+    }
+    return result;
+  }
+
+  getApplication(): ApplicationSession {
+    if (!this.applicationSession) this.applicationSession = this.storage.getApplicationSession() ?? createApplicationSession();
+    return this.applicationSession;
+  }
+
+  updateApplication(input: ApplicationSession): ApplicationSession {
+    const session = ApplicationSessionSchema.parse(input);
+    this.applicationSession = session;
+    this.applicationDirty = true;
+    this.scheduleFlush();
+    return session;
+  }
+
+  /** Persists all current dirty snapshots in bounded transactions. */
+  flush(): void {
+    this.clearTimers();
+    const workspaceSessions = [...this.dirtyWorkspaceIds].map((workspaceId) => this.workspaceSessions.get(workspaceId)).filter((session): session is WorkspaceSession => Boolean(session));
+    if (workspaceSessions.length > 0) this.storage.saveWorkspaceSessions(workspaceSessions);
+    if (this.applicationDirty && this.applicationSession) this.storage.saveApplicationSession(this.applicationSession);
+    this.dirtyWorkspaceIds.clear();
+    this.applicationDirty = false;
+  }
+
+  close(): void {
+    this.flush();
+  }
+
+  private scheduleFlush(): void {
+    if (this.trailingTimer) clearTimeout(this.trailingTimer);
+    this.trailingTimer = setTimeout(() => this.flush(), WRITE_DEBOUNCE_MS);
+    this.trailingTimer.unref?.();
+    if (!this.maximumTimer) {
+      this.maximumTimer = setTimeout(() => this.flush(), MAX_WRITE_DELAY_MS);
+      this.maximumTimer.unref?.();
+    }
+  }
+
+  private clearTimers(): void {
+    if (this.trailingTimer) clearTimeout(this.trailingTimer);
+    if (this.maximumTimer) clearTimeout(this.maximumTimer);
+    this.trailingTimer = undefined;
+    this.maximumTimer = undefined;
+  }
+}

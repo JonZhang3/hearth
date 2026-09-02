@@ -1,0 +1,321 @@
+import { z } from 'zod';
+
+export const ProviderKindSchema = z.enum(['codex', 'claude', 'opencode', 'pi']);
+export type ProviderKind = z.infer<typeof ProviderKindSchema>;
+export const RuntimeModeSchema = z.enum(['approval-required', 'auto-accept-edits', 'full-access']);
+export type RuntimeMode = z.infer<typeof RuntimeModeSchema>;
+
+export const ThreadIdSchema = z.string().min(1).brand<'ThreadId'>();
+export type ThreadId = z.infer<typeof ThreadIdSchema>;
+export const TurnIdSchema = z.string().min(1).brand<'TurnId'>();
+export type TurnId = z.infer<typeof TurnIdSchema>;
+export const ProviderInstanceIdSchema = z.string().min(1).brand<'ProviderInstanceId'>();
+export type ProviderInstanceId = z.infer<typeof ProviderInstanceIdSchema>;
+
+export const ModelSelectionSchema = z.object({
+  instanceId: ProviderInstanceIdSchema,
+  model: z.string().min(1),
+  options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+});
+export type ModelSelection = z.infer<typeof ModelSelectionSchema>;
+
+const CodexFeatureSchema = z.enum(['turn.steer', 'thread.read', 'thread.fork', 'thread.revert', 'model.list', 'skills.list', 'mcp.status', 'mcp.oauth', 'account.usage', 'account.rateLimits', 'approval', 'userInput']);
+const ClaudeFeatureSchema = z.enum(['turn.steer', 'session.fork', 'files.rewind', 'session.configure', 'models.list', 'commands.list', 'agents.list', 'skills.reload', 'mcp.status', 'usage.context', 'permission', 'userInput']);
+const OpenCodeFeatureSchema = z.enum(['turn.steer', 'session.messages', 'session.fork', 'session.revert', 'session.unrevert', 'session.diff', 'commands.list', 'commands.run', 'agents.list', 'mcp.status', 'mcp.connect', 'mcp.disconnect', 'mcp.oauth', 'permission', 'question']);
+const PiFeatureSchema = z.enum(['turn.steer', 'turn.followUp', 'turn.clearQueue', 'session.fork', 'session.navigateTree', 'session.compact', 'session.stats', 'session.setModel', 'session.setThinkingLevel', 'resources.skills', 'resources.extensions', 'resources.agents', 'resources.commands', 'resources.reload', 'commands.run', 'extensionUi']);
+
+/** Provider-native capabilities. Features are not assumed to be interchangeable. */
+export const ProviderCapabilitiesSchema = z.discriminatedUnion('provider', [
+  z.object({
+    provider: z.literal('codex'),
+    resume: z.literal(true),
+    features: z.array(CodexFeatureSchema),
+  }),
+  z.object({
+    provider: z.literal('claude'),
+    resume: z.literal(true),
+    features: z.array(ClaudeFeatureSchema),
+  }),
+  z.object({
+    provider: z.literal('opencode'),
+    resume: z.literal(true),
+    features: z.array(OpenCodeFeatureSchema),
+  }),
+  z.object({
+    provider: z.literal('pi'),
+    resume: z.literal(true),
+    features: z.array(PiFeatureSchema),
+  }),
+]);
+export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
+
+export const ProviderModelSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  provider: z.string().optional(),
+  reasoning: z.boolean().optional(),
+  isDefault: z.boolean().default(false),
+  reasoningEfforts: z.array(z.string().min(1)).default([]),
+  defaultReasoningEffort: z.string().min(1).optional(),
+  serviceTiers: z.array(z.string().min(1)).default([]),
+  defaultServiceTier: z.string().min(1).optional(),
+  availability: z.enum(['available', 'unavailable', 'unknown']).default('available'),
+});
+export type ProviderModel = z.infer<typeof ProviderModelSchema>;
+
+/** Durable model catalog owned by the Runtime and keyed by Provider instance. */
+export const ProviderModelCatalogSchema = z.object({
+  instanceId: ProviderInstanceIdSchema,
+  kind: ProviderKindSchema,
+  configFingerprint: z.string().min(1),
+  models: z.array(ProviderModelSchema).min(1),
+  discoveredAt: z.string().datetime(),
+});
+export type ProviderModelCatalog = z.infer<typeof ProviderModelCatalogSchema>;
+
+/** Maps a Provider-facing environment name to a system environment variable name. */
+export const ProviderEnvironmentBindingSchema = z.object({
+  targetName: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+  sourceName: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+});
+export type ProviderEnvironmentBinding = z.infer<typeof ProviderEnvironmentBindingSchema>;
+
+/** Authentication metadata safe to expose to the Renderer. */
+export const ProviderAuthSchema = z.object({
+  status: z.enum(['authenticated', 'unauthenticated', 'not_required', 'unknown']),
+  account: z.string().trim().min(1).max(320).optional(),
+  label: z.string().trim().min(1).max(120).optional(),
+  loginCommand: z.string().trim().min(1).max(200).optional(),
+});
+export type ProviderAuth = z.infer<typeof ProviderAuthSchema>;
+
+export const ProviderSnapshotSchema = z.object({
+  instanceId: ProviderInstanceIdSchema,
+  kind: ProviderKindSchema,
+  displayName: z.string().min(1),
+  status: z.enum(['checking', 'ready', 'unavailable', 'unauthenticated', 'incompatible', 'error']),
+  installed: z.boolean(),
+  auth: ProviderAuthSchema,
+  version: z.string().nullable(),
+  message: z.string().optional(),
+  models: z.array(ProviderModelSchema),
+  capabilities: ProviderCapabilitiesSchema,
+  checkedAt: z.string().datetime(),
+});
+export type ProviderSnapshot = z.infer<typeof ProviderSnapshotSchema>;
+
+export const ProviderResumeCursorSchema = z.discriminatedUnion('provider', [
+  z.object({ provider: z.literal('codex'), threadId: z.string().min(1) }),
+  z.object({
+    provider: z.literal('claude'),
+    sessionId: z.string().min(1),
+    resumeSessionAt: z.string().min(1).optional(),
+  }),
+  z.object({ provider: z.literal('opencode'), sessionId: z.string().min(1) }),
+  z.object({
+    provider: z.literal('pi'),
+    sessionId: z.string().min(1),
+    sessionFile: z.string().min(1),
+  }),
+]);
+export type ProviderResumeCursor = z.infer<typeof ProviderResumeCursorSchema>;
+
+export const ProviderSessionStatusSchema = z.enum(['starting', 'ready', 'running', 'interrupted', 'recoveryFailed', 'error', 'stopped']);
+export type ProviderSessionStatus = z.infer<typeof ProviderSessionStatusSchema>;
+
+export const ProviderSessionSchema = z.object({
+  threadId: ThreadIdSchema,
+  providerInstanceId: ProviderInstanceIdSchema,
+  provider: ProviderKindSchema,
+  status: ProviderSessionStatusSchema,
+  cwd: z.string().min(1),
+  runtimeMode: RuntimeModeSchema,
+  modelSelection: ModelSelectionSchema.optional(),
+  resumeCursor: ProviderResumeCursorSchema.optional(),
+  activeTurnId: TurnIdSchema.optional(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+  lastError: z.string().optional(),
+});
+export type ProviderSession = z.infer<typeof ProviderSessionSchema>;
+
+export const ApprovalDecisionSchema = z.enum(['accept', 'acceptForSession', 'decline', 'cancel']);
+export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
+export const StartSessionInputSchema = z.object({
+  threadId: ThreadIdSchema.optional(),
+  providerInstanceId: ProviderInstanceIdSchema,
+  cwd: z.string().min(1),
+  runtimeMode: RuntimeModeSchema,
+  modelSelection: ModelSelectionSchema.optional(),
+});
+export type StartSessionInput = z.infer<typeof StartSessionInputSchema>;
+export const SendTurnInputSchema = z.object({
+  threadId: ThreadIdSchema,
+  input: z.string().min(1),
+  modelSelection: ModelSelectionSchema.optional(),
+  interactionMode: z.enum(['default', 'plan']).optional(),
+});
+export type SendTurnInput = z.infer<typeof SendTurnInputSchema>;
+export const TurnStartResultSchema = z.object({
+  threadId: ThreadIdSchema,
+  turnId: TurnIdSchema,
+  resumeCursor: ProviderResumeCursorSchema.optional(),
+});
+export type TurnStartResult = z.infer<typeof TurnStartResultSchema>;
+export const ApprovalResponseInputSchema = z.object({
+  threadId: ThreadIdSchema,
+  requestId: z.string().min(1),
+  decision: ApprovalDecisionSchema,
+});
+export type ApprovalResponseInput = z.infer<typeof ApprovalResponseInputSchema>;
+export const UserInputResponseSchema = z.object({
+  threadId: ThreadIdSchema,
+  requestId: z.string().min(1),
+  answers: z.record(z.string(), z.array(z.string())),
+});
+export type UserInputResponse = z.infer<typeof UserInputResponseSchema>;
+
+export const ProviderInstanceConfigSchema = z.object({
+  instanceId: ProviderInstanceIdSchema,
+  kind: ProviderKindSchema,
+  displayName: z.string().min(1),
+  enabled: z.boolean(),
+  binaryPath: z.string().min(1),
+  homePath: z.string().min(1).optional(),
+  shadowHomePath: z.string().min(1).optional(),
+  launchArgs: z.array(z.string().min(1).max(1024)).max(32).default([]),
+  serverUrl: z.url().optional(),
+  agentDir: z.string().min(1).optional(),
+  environmentVariables: z.record(z.string().min(1), z.string().min(1)).default({}),
+});
+export type ProviderInstanceConfig = z.infer<typeof ProviderInstanceConfigSchema>;
+
+/** Safe Provider configuration exposed to the sandboxed Renderer without resolved values. */
+export const ProviderSettingsConfigSchema = ProviderInstanceConfigSchema.omit({
+  environmentVariables: true,
+})
+  .extend({
+    environmentBindings: z.array(ProviderEnvironmentBindingSchema).max(100),
+  })
+  .strict();
+export type ProviderSettingsConfig = z.infer<typeof ProviderSettingsConfigSchema>;
+
+export const ProviderMaintenanceActionSchema = z.enum(['install', 'update']);
+export type ProviderMaintenanceAction = z.infer<typeof ProviderMaintenanceActionSchema>;
+export const ProviderMaintenanceMethodSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  packageManager: z.enum(['npm', 'bun', 'pnpm', 'homebrew', 'native', 'documentation']),
+  actions: z.array(ProviderMaintenanceActionSchema).min(1),
+  direct: z.boolean(),
+});
+export type ProviderMaintenanceMethod = z.infer<typeof ProviderMaintenanceMethodSchema>;
+export const ProviderMaintenanceInfoSchema = z.object({
+  methods: z.array(ProviderMaintenanceMethodSchema),
+  latestVersion: z.string().nullable(),
+  updateAvailable: z.boolean(),
+  checking: z.boolean(),
+});
+export type ProviderMaintenanceInfo = z.infer<typeof ProviderMaintenanceInfoSchema>;
+
+/** Combines persisted settings with the latest optional runtime probe. */
+export const ProviderSettingsEntrySchema = z.object({
+  config: ProviderSettingsConfigSchema,
+  snapshot: ProviderSnapshotSchema.nullable(),
+  isDefault: z.boolean(),
+  maintenance: ProviderMaintenanceInfoSchema,
+});
+export type ProviderSettingsEntry = z.infer<typeof ProviderSettingsEntrySchema>;
+
+/** Applies only fields that are editable from the Provider settings surface. */
+export const ProviderSettingsPatchSchema = z.object({
+  instanceId: ProviderInstanceIdSchema,
+  enabled: z.boolean().optional(),
+  displayName: z.string().trim().min(1).max(80).optional(),
+  binaryPath: z.string().trim().min(1).optional(),
+  homePath: z.string().trim().min(1).nullable().optional(),
+  shadowHomePath: z.string().trim().min(1).nullable().optional(),
+  launchArgs: z.array(z.string().trim().min(1).max(1024)).max(32).optional(),
+  serverUrl: z.url().nullable().optional(),
+  agentDir: z.string().trim().min(1).nullable().optional(),
+  environmentBindings: z.array(ProviderEnvironmentBindingSchema).max(100).optional(),
+});
+export type ProviderSettingsPatch = z.infer<typeof ProviderSettingsPatchSchema>;
+
+/** Provides replaceable writing instructions while Runtime keeps safety and Git context constraints fixed. */
+export const DEFAULT_COMMIT_MESSAGE_PROMPT = [
+  'Write a concise Git commit message that accurately describes the supplied changes.',
+  'Explain the reason for the changes when useful, without repeating the patch or adding Git trailers.',
+].join('\n');
+/** Bounds application-wide prompt persistence and Provider request size. */
+export const MAX_COMMIT_MESSAGE_PROMPT_LENGTH = 4_000;
+
+export const ProviderApplicationSettingsSchema = z.object({
+  checkForUpdates: z.boolean().default(true),
+  commitMessageModel: ModelSelectionSchema.nullable().default(null),
+  commitMessagePrompt: z.string().max(MAX_COMMIT_MESSAGE_PROMPT_LENGTH).default(DEFAULT_COMMIT_MESSAGE_PROMPT),
+});
+export type ProviderApplicationSettings = z.infer<typeof ProviderApplicationSettingsSchema>;
+export const ProviderApplicationSettingsPatchSchema = z
+  .object({
+    checkForUpdates: z.boolean().optional(),
+    commitMessageModel: ModelSelectionSchema.nullable().optional(),
+    commitMessagePrompt: z.string().max(MAX_COMMIT_MESSAGE_PROMPT_LENGTH).optional(),
+  })
+  .strict();
+export type ProviderApplicationSettingsPatch = z.infer<typeof ProviderApplicationSettingsPatchSchema>;
+
+export const ProviderMaintenancePrepareInputSchema = z
+  .object({
+    instanceId: ProviderInstanceIdSchema,
+    action: ProviderMaintenanceActionSchema,
+    methodId: z.string().min(1),
+  })
+  .strict();
+export type ProviderMaintenancePrepareInput = z.infer<typeof ProviderMaintenancePrepareInputSchema>;
+export const ProviderMaintenanceResolutionIdSchema = z.string().uuid().brand<'ProviderMaintenanceResolutionId'>();
+export type ProviderMaintenanceResolutionId = z.infer<typeof ProviderMaintenanceResolutionIdSchema>;
+export const ProviderMaintenancePreviewSchema = z.object({
+  resolutionId: ProviderMaintenanceResolutionIdSchema,
+  instanceId: ProviderInstanceIdSchema,
+  action: ProviderMaintenanceActionSchema,
+  methodLabel: z.string().min(1),
+  commandPreview: z.string().min(1),
+  expiresAt: z.string().datetime(),
+});
+export type ProviderMaintenancePreview = z.infer<typeof ProviderMaintenancePreviewSchema>;
+export const ProviderMaintenanceResultSchema = z.object({
+  instanceId: ProviderInstanceIdSchema,
+  action: ProviderMaintenanceActionSchema,
+  stdout: z.string(),
+  stderr: z.string(),
+});
+export type ProviderMaintenanceResult = z.infer<typeof ProviderMaintenanceResultSchema>;
+
+export const GenerateCommitMessageInputSchema = z
+  .object({
+    workspaceId: z.string().min(1).brand<'WorkspaceId'>(),
+  })
+  .strict();
+export type GenerateCommitMessageInput = z.infer<typeof GenerateCommitMessageInputSchema>;
+export const CancelCommitMessageGenerationResultSchema = z.object({
+  cancelled: z.boolean(),
+});
+export type CancelCommitMessageGenerationResult = z.infer<typeof CancelCommitMessageGenerationResultSchema>;
+export const GenerateCommitMessageResultSchema = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('completed'),
+    message: z.string().min(1).max(32 * 1024),
+    source: z.enum(['staged', 'working-tree']),
+  }),
+  z.object({
+    status: z.literal('cancelled'),
+  }),
+]);
+export type GenerateCommitMessageResult = z.infer<typeof GenerateCommitMessageResultSchema>;

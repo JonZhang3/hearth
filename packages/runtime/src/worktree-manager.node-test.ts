@@ -1,0 +1,387 @@
+import { strict as assert } from 'node:assert';
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import test from 'node:test';
+import { RuntimeStorage } from './storage.ts';
+import { ProjectOperationIdSchema, type ProjectCloneProgressEvent } from '@hearth/contracts';
+import { consumeGitCloneProgress, createNonInteractiveGitEnvironment, WorktreeManager } from './worktree-manager.ts';
+
+const FIRST_OPERATION_ID = ProjectOperationIdSchema.parse('00000000-0000-4000-8000-000000000001');
+const SECOND_OPERATION_ID = ProjectOperationIdSchema.parse('00000000-0000-4000-8000-000000000002');
+
+function git(directory: string, ...args: string[]): void {
+  execFileSync('git', ['-C', directory, ...args], { stdio: 'ignore' });
+}
+
+async function addDetectedProject(manager: WorktreeManager, path: string) {
+  const result = await manager.addProject({ path, mode: 'detect' });
+  assert.equal(result.status, 'added');
+  if (result.status !== 'added') throw new Error('Expected the Project to be added.');
+  return result.project;
+}
+
+test('worktree manager confirms and persists a non-Git folder', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-not-git-'));
+  const storage = new RuntimeStorage(':memory:');
+  const manager = new WorktreeManager(storage);
+  try {
+    const detected = await manager.addProject({ path: directory, mode: 'detect' });
+    assert.deepEqual(detected, { status: 'confirmation-required', path: realpathSync(directory) });
+
+    const added = await manager.addProject({ path: directory, mode: 'folder' });
+    assert.equal(added.status, 'added');
+    if (added.status !== 'added') throw new Error('Expected the folder Project to be added.');
+    assert.equal(added.project.project.rootPath, realpathSync(directory));
+    assert.equal(added.project.project.vcs, 'none');
+    assert.equal(added.project.workspaces.length, 1);
+    assert.equal(added.project.workspaces[0]?.path, realpathSync(directory));
+    assert.equal(added.project.workspaces[0]?.branch, null);
+    assert.equal(added.project.workspaces[0]?.head, null);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager deduplicates repositories and retains removed worktrees as unavailable', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-worktrees-'));
+  const repository = join(directory, 'repo');
+  const linked = join(directory, 'feature');
+  mkdirSync(repository);
+  git(repository, 'init');
+  git(repository, 'config', 'user.email', 'test@example.com');
+  git(repository, 'config', 'user.name', 'Hearth Test');
+  git(repository, 'commit', '--allow-empty', '-m', 'initial');
+  git(repository, 'worktree', 'add', '-b', 'feature', linked);
+
+  const storage = new RuntimeStorage(':memory:');
+  const manager = new WorktreeManager(storage);
+  try {
+    const first = await addDetectedProject(manager, linked);
+    const duplicate = await addDetectedProject(manager, repository);
+    assert.equal(storage.listProjects().length, 1);
+    assert.equal(first.project.id, duplicate.project.id);
+    assert.equal(duplicate.workspaces.length, 2);
+
+    git(repository, 'worktree', 'remove', linked);
+    const synced = await manager.syncProject(first.project.id);
+    assert.equal(synced.workspaces.length, 2);
+    assert.equal(synced.workspaces.find((workspace) => workspace.branch === 'feature')?.availability, 'unavailable');
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager initializes an empty Git repository without creating a commit', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-git-init-'));
+  const storage = new RuntimeStorage(':memory:');
+  try {
+    const result = await new WorktreeManager(storage).addProject({ path: directory, mode: 'initialize-git' });
+    assert.equal(result.status, 'added');
+    if (result.status !== 'added') throw new Error('Expected the initialized Project to be added.');
+    assert.equal(result.project.project.vcs, 'git');
+    assert.match(result.project.workspaces[0]?.head ?? '', /^0{40}$/);
+    assert.ok(result.project.workspaces[0]?.branch);
+    assert.equal(existsSync(join(directory, '.git')), true);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager falls back to a folder when Git is unavailable', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-no-git-'));
+  const emptyPath = mkdtempSync(join(tmpdir(), 'hearth-empty-path-'));
+  const storage = new RuntimeStorage(':memory:');
+  const previousPath = process.env.PATH;
+  try {
+    process.env.PATH = emptyPath;
+    const result = await new WorktreeManager(storage).addProject({ path: directory, mode: 'initialize-git' });
+    assert.equal(result.status, 'added');
+    if (result.status !== 'added') throw new Error('Expected the folder fallback to be added.');
+    assert.equal(result.project.project.vcs, 'none');
+    assert.equal(existsSync(join(directory, '.git')), false);
+  } finally {
+    process.env.PATH = previousPath;
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+    rmSync(emptyPath, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager preserves the folder when Git initialization fails', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-git-init-failure-'));
+  writeFileSync(join(directory, '.git'), 'invalid git metadata');
+  const storage = new RuntimeStorage(':memory:');
+  try {
+    await assert.rejects(
+      new WorktreeManager(storage).addProject({ path: directory, mode: 'initialize-git' }),
+      (error: unknown) => error instanceof Error
+        && 'code' in error
+        && error.code === 'PROJECT_GIT_INIT_FAILED'
+        && !error.message.includes(directory),
+    );
+    assert.equal(storage.listProjects().length, 0);
+    assert.equal(existsSync(join(directory, '.git')), true);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager upgrades a folder Project after external Git initialization', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-folder-upgrade-'));
+  const storage = new RuntimeStorage(':memory:');
+  const manager = new WorktreeManager(storage);
+  try {
+    const added = await manager.addProject({ path: directory, mode: 'folder' });
+    assert.equal(added.status, 'added');
+    if (added.status !== 'added') throw new Error('Expected the folder Project to be added.');
+    git(directory, 'init');
+
+    const synced = await manager.syncProject(added.project.project.id);
+    assert.equal(synced.project.vcs, 'git');
+    assert.match(synced.workspaces[0]?.head ?? '', /^0{40}$/);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager creates missing and existing empty Git Project targets with an initial commit', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-create-'));
+  const missingParent = join(directory, 'missing-parent');
+  const emptyTarget = join(directory, 'empty-project');
+  mkdirSync(emptyTarget);
+  const storage = new RuntimeStorage(':memory:');
+  const previousEnvironment = {
+    authorName: process.env.GIT_AUTHOR_NAME,
+    authorEmail: process.env.GIT_AUTHOR_EMAIL,
+    committerName: process.env.GIT_COMMITTER_NAME,
+    committerEmail: process.env.GIT_COMMITTER_EMAIL,
+  };
+  try {
+    process.env.GIT_AUTHOR_NAME = 'Hearth Test';
+    process.env.GIT_AUTHOR_EMAIL = 'test@example.com';
+    process.env.GIT_COMMITTER_NAME = 'Hearth Test';
+    process.env.GIT_COMMITTER_EMAIL = 'test@example.com';
+    const manager = new WorktreeManager(storage);
+    const first = await manager.createProject({ name: 'new-project', parentPath: missingParent });
+    const second = await manager.createProject({ name: 'empty-project', parentPath: directory });
+
+    assert.equal(first.project.rootPath, realpathSync(join(missingParent, 'new-project')));
+    assert.equal(first.project.vcs, 'git');
+    assert.equal(first.workspaces[0]?.isMainWorktree, true);
+    assert.equal(second.project.rootPath, realpathSync(emptyTarget));
+    assert.equal(execFileSync('git', ['-C', first.project.rootPath, 'log', '-1', '--format=%s'], { encoding: 'utf8' }).trim(), 'Initial commit');
+    assert.equal(execFileSync('git', ['-C', emptyTarget, 'log', '-1', '--format=%s'], { encoding: 'utf8' }).trim(), 'Initial commit');
+    assert.equal(storage.listProjects().length, 2);
+  } finally {
+    restoreEnvironment('GIT_AUTHOR_NAME', previousEnvironment.authorName);
+    restoreEnvironment('GIT_AUTHOR_EMAIL', previousEnvironment.authorEmail);
+    restoreEnvironment('GIT_COMMITTER_NAME', previousEnvironment.committerName);
+    restoreEnvironment('GIT_COMMITTER_EMAIL', previousEnvironment.committerEmail);
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager rejects unavailable Git and missing author identity without persistence', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-create-errors-'));
+  const emptyPath = mkdtempSync(join(tmpdir(), 'hearth-create-path-'));
+  const storage = new RuntimeStorage(':memory:');
+  const previousPath = process.env.PATH;
+  try {
+    process.env.PATH = emptyPath;
+    await assert.rejects(
+      new WorktreeManager(storage).createProject({ name: 'no-git', parentPath: directory }),
+      (error: unknown) => error instanceof Error && 'code' in error && error.code === 'GIT_UNAVAILABLE',
+    );
+    assert.equal(storage.listProjects().length, 0);
+  } finally {
+    process.env.PATH = previousPath;
+  }
+
+  const identityEnvironment = {
+    authorName: process.env.GIT_AUTHOR_NAME,
+    authorEmail: process.env.GIT_AUTHOR_EMAIL,
+    committerName: process.env.GIT_COMMITTER_NAME,
+    committerEmail: process.env.GIT_COMMITTER_EMAIL,
+  };
+  try {
+    process.env.GIT_AUTHOR_NAME = '';
+    process.env.GIT_AUTHOR_EMAIL = '';
+    process.env.GIT_COMMITTER_NAME = '';
+    process.env.GIT_COMMITTER_EMAIL = '';
+    await assert.rejects(
+      new WorktreeManager(storage).createProject({ name: 'no-identity', parentPath: directory }),
+      (error: unknown) => error instanceof Error
+        && 'code' in error
+        && error.code === 'PROJECT_CREATE_GIT_IDENTITY_REQUIRED',
+    );
+    assert.equal(storage.listProjects().length, 0);
+    assert.equal(existsSync(join(directory, 'no-identity')), false);
+  } finally {
+    restoreEnvironment('GIT_AUTHOR_NAME', identityEnvironment.authorName);
+    restoreEnvironment('GIT_AUTHOR_EMAIL', identityEnvironment.authorEmail);
+    restoreEnvironment('GIT_COMMITTER_NAME', identityEnvironment.committerName);
+    restoreEnvironment('GIT_COMMITTER_EMAIL', identityEnvironment.committerEmail);
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+    rmSync(emptyPath, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager rejects non-empty create targets without persistence', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-create-non-empty-'));
+  const target = join(directory, 'existing-project');
+  mkdirSync(target);
+  writeFileSync(join(target, 'keep.txt'), 'keep');
+  const storage = new RuntimeStorage(':memory:');
+  try {
+    await assert.rejects(
+      new WorktreeManager(storage).createProject({ name: 'existing-project', parentPath: directory }),
+      (error: unknown) => error instanceof Error
+        && 'code' in error
+        && error.code === 'PROJECT_CREATE_TARGET_NOT_EMPTY',
+    );
+    assert.equal(storage.listProjects().length, 0);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('clone progress parser retains chunk fragments and parses carriage-return records', () => {
+  const first = consumeGitCloneProgress('', 'Receiving objects: 4');
+  assert.equal(first.tail, 'Receiving objects: 4');
+  assert.deepEqual(first.updates, []);
+  const second = consumeGitCloneProgress(first.tail, '2% (42/100)\rResolving deltas: 7');
+  assert.deepEqual(second.updates, [{ phase: 'receiving-objects', percent: 42 }]);
+  assert.equal(second.tail, 'Resolving deltas: 7');
+  assert.deepEqual(consumeGitCloneProgress(second.tail, '5% (3/4)', true).updates, [{ phase: 'resolving-deltas', percent: 75 }]);
+});
+
+test('clone progress parser uses a stable fallback for unknown Git phases', () => {
+  assert.deepEqual(
+    consumeGitCloneProgress('', 'Reusing local objects: 25% (1/4)', true).updates,
+    [{ phase: 'cloning', percent: 25 }],
+  );
+});
+
+test('clone environment disables Git and SSH credential prompts with stable progress locale', () => {
+  const environment = createNonInteractiveGitEnvironment({ PATH: '/usr/bin' });
+  assert.equal(environment.GIT_TERMINAL_PROMPT, '0');
+  assert.equal(environment.GIT_SSH_COMMAND, 'ssh -o BatchMode=yes');
+  assert.equal(environment.LC_ALL, 'C');
+  assert.equal(environment.PATH, '/usr/bin');
+});
+
+test('worktree manager clones a local Git remote into parents and correlates progress events', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-clone-'));
+  const source = join(directory, 'source');
+  const missingParent = join(directory, 'missing-parent');
+  const emptyParent = join(directory, 'empty-parent');
+  const emptyDestination = join(emptyParent, 'source');
+  mkdirSync(source);
+  mkdirSync(emptyParent);
+  mkdirSync(emptyDestination);
+  git(source, 'init');
+  git(source, 'config', 'user.email', 'test@example.com');
+  git(source, 'config', 'user.name', 'Hearth Test');
+  writeFileSync(join(source, 'README.md'), 'Hearth clone test.');
+  git(source, 'add', 'README.md');
+  git(source, 'commit', '-m', 'initial');
+
+  const storage = new RuntimeStorage(':memory:');
+  const progressEvents: ProjectCloneProgressEvent[] = [];
+  const manager = new WorktreeManager(storage, {
+    publish(event) {
+      if (event.type === 'project.clone.progress') progressEvents.push(event);
+      return {} as never;
+    },
+  });
+  try {
+    const first = await manager.cloneProject({
+      operationId: FIRST_OPERATION_ID,
+      remoteUrl: pathToFileURL(source).href,
+      parentPath: missingParent,
+    });
+    const second = await manager.cloneProject({
+      operationId: SECOND_OPERATION_ID,
+      remoteUrl: pathToFileURL(source).href,
+      parentPath: emptyParent,
+    });
+
+    assert.equal(first.project.rootPath, realpathSync(join(missingParent, 'source')));
+    assert.equal(first.project.vcs, 'git');
+    assert.equal(first.workspaces[0]?.isMainWorktree, true);
+    assert.equal(second.project.rootPath, realpathSync(emptyDestination));
+    assert.equal(storage.listProjects().length, 2);
+    const firstProgress = progressEvents.filter((event) => event.operationId === FIRST_OPERATION_ID);
+    assert.deepEqual(firstProgress.at(0), {
+      type: 'project.clone.progress', operationId: FIRST_OPERATION_ID, phase: 'preparing', percent: 0,
+    });
+    assert.deepEqual(firstProgress.at(-1), {
+      type: 'project.clone.progress', operationId: FIRST_OPERATION_ID, phase: 'finalizing', percent: 100,
+    });
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager rejects a non-empty clone destination before invoking Git', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-clone-non-empty-'));
+  const destination = join(directory, 'repository');
+  mkdirSync(destination);
+  writeFileSync(join(destination, 'keep.txt'), 'keep');
+  const storage = new RuntimeStorage(':memory:');
+  try {
+    await assert.rejects(
+      new WorktreeManager(storage).cloneProject({
+        operationId: FIRST_OPERATION_ID,
+        remoteUrl: 'https://example.com/repository.git',
+        parentPath: directory,
+      }),
+      (error: unknown) => error instanceof Error
+        && 'code' in error
+        && error.code === 'PROJECT_CLONE_DESTINATION_NOT_EMPTY',
+    );
+    assert.equal(storage.listProjects().length, 0);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager preserves a failed clone destination and does not leak the remote URL', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-clone-failure-'));
+  const destination = join(directory, 'private-secret-repository');
+  mkdirSync(destination);
+  const remoteUrl = pathToFileURL(join(directory, 'missing-remote', 'private-secret-repository')).href;
+  const storage = new RuntimeStorage(':memory:');
+  try {
+    await assert.rejects(
+      new WorktreeManager(storage).cloneProject({ operationId: FIRST_OPERATION_ID, remoteUrl, parentPath: directory }),
+      (error: unknown) => error instanceof Error
+        && 'code' in error
+        && error.code === 'PROJECT_CLONE_FAILED'
+        && !error.message.includes(remoteUrl),
+    );
+    assert.equal(existsSync(destination), true);
+    assert.equal(storage.listProjects().length, 0);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+function restoreEnvironment(name: string, value: string | undefined): void {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}

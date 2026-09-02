@@ -1,0 +1,711 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { DEFAULT_COMMIT_MESSAGE_PROMPT, ModelSelectionSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderModelSchema, ProviderResumeCursorSchema, ThreadIdSchema, type ModelSelection, type ProviderApplicationSettings, type ProviderApplicationSettingsPatch, type ProviderInstanceConfig, type ProviderInstanceId, type ProviderMaintenanceResolutionId, type ProviderModel, type ProviderModelCatalog, type ProviderRuntimeEvent, type ProviderSettingsEntry, type ProviderSettingsPatch, type ProviderSnapshot, type ThreadId } from '@hearth/contracts';
+import type { ProviderAdapter } from './provider-adapter';
+import { HearthRuntimeError } from './errors';
+import type { RuntimeEventBus } from './event-bus';
+import { ClaudeAdapter } from './providers/claude';
+import { CodexAdapter } from './providers/codex';
+import { OpenCodeAdapter } from './providers/opencode';
+import { PiAdapter } from './providers/pi';
+import { PACKAGE_NAMES, ProviderMaintenanceManager } from './provider-maintenance.ts';
+
+// Provider probes must not keep Settings RPC requests pending indefinitely.
+const DEFAULT_PROVIDER_PROBE_TIMEOUT_MS = 10_000;
+const TEXT_GENERATION_TIMEOUT_MS = 60_000;
+const TEXT_GENERATION_OUTPUT_LIMIT = 32 * 1024;
+const UPDATE_REFRESH_INTERVAL_MS = 5 * 60_000;
+const UPDATE_CACHE_TTL_MS = 60 * 60_000;
+const UPDATE_REQUEST_TIMEOUT_MS = 4_000;
+
+const DEFAULT_PROVIDERS: ReadonlyArray<ProviderInstanceConfig> = [
+  ProviderInstanceConfigSchema.parse({
+    instanceId: 'codex',
+    kind: 'codex',
+    displayName: 'Codex',
+    enabled: true,
+    binaryPath: 'codex',
+  }),
+  ProviderInstanceConfigSchema.parse({
+    instanceId: 'claude',
+    kind: 'claude',
+    displayName: 'Claude Code',
+    enabled: true,
+    binaryPath: 'claude',
+  }),
+  ProviderInstanceConfigSchema.parse({
+    instanceId: 'opencode',
+    kind: 'opencode',
+    displayName: 'OpenCode',
+    enabled: true,
+    binaryPath: 'opencode',
+  }),
+  ProviderInstanceConfigSchema.parse({
+    instanceId: 'pi',
+    kind: 'pi',
+    displayName: 'Pi',
+    enabled: true,
+    binaryPath: 'pi',
+  }),
+];
+const DEFAULT_PROVIDER_IDS = new Set(DEFAULT_PROVIDERS.map(({ instanceId }) => instanceId));
+const PROVIDER_KIND_ORDER = new Map(DEFAULT_PROVIDERS.map(({ kind }, index) => [kind, index]));
+
+interface ProviderRegistryStorage {
+  upsertProvider(config: ProviderInstanceConfig): void;
+  insertProviderIfMissing(config: ProviderInstanceConfig): void;
+  listProviders(): ProviderInstanceConfig[];
+  deleteProvider(instanceId: string): boolean;
+  getProviderModelCatalog?(instanceId: string): ProviderModelCatalog | undefined;
+  saveProviderModelCatalog?(catalog: ProviderModelCatalog): ProviderModelCatalog;
+  getProviderApplicationSettings(): ProviderApplicationSettings;
+  saveProviderApplicationSettings(settings: ProviderApplicationSettings): ProviderApplicationSettings;
+  getSession?(threadId: ThreadId): import('@hearth/contracts').ProviderSession | undefined;
+  saveSession?(session: import('@hearth/contracts').ProviderSession): void;
+  saveTurn?(threadId: ThreadId, turnId: import('@hearth/contracts').TurnId, status: string, createdAt: string, nativeRefs?: Record<string, string>): void;
+}
+
+export class ProviderRegistry {
+  private readonly adapters = new Map<ProviderInstanceId, ProviderAdapter>();
+  private readonly snapshots = new Map<ProviderInstanceId, ProviderSnapshot>();
+  private readonly eventTasks: Promise<void>[] = [];
+  private readonly maintenance: ProviderMaintenanceManager;
+  private readonly latestVersions = new Map<ProviderInstanceConfig['kind'], { version: string | null; expiresAt: number }>();
+  private updateTimer?: NodeJS.Timeout;
+  private checkingUpdates = false;
+
+  constructor(
+    private readonly storage: ProviderRegistryStorage,
+    private readonly eventBus: RuntimeEventBus,
+    private readonly probeTimeoutMs = DEFAULT_PROVIDER_PROBE_TIMEOUT_MS,
+  ) {
+    this.maintenance = new ProviderMaintenanceManager((instanceId) => this.storage.listProviders().find((config) => config.instanceId === instanceId));
+  }
+
+  initialize(): void {
+    for (const config of DEFAULT_PROVIDERS) this.storage.insertProviderIfMissing(config);
+    for (const config of this.storage.listProviders()) {
+      if (!config.enabled) continue;
+      const adapter = this.createAdapter(config);
+      this.adapters.set(config.instanceId, adapter);
+      this.hydrateCachedSnapshot(adapter);
+      this.eventTasks.push(this.consumeEvents(adapter));
+    }
+    void this.refreshSettings().catch(() => undefined);
+    this.updateTimer = setInterval(() => {
+      void this.refreshSettings().catch(() => undefined);
+    }, UPDATE_REFRESH_INTERVAL_MS);
+    this.updateTimer.unref();
+  }
+
+  list(): ProviderSnapshot[] {
+    return [...this.adapters.values()].map(
+      (adapter) =>
+        this.snapshots.get(adapter.config.instanceId) ?? {
+          instanceId: adapter.config.instanceId,
+          kind: adapter.config.kind,
+          displayName: adapter.config.displayName,
+          status: 'checking',
+          installed: false,
+          auth: { status: 'unknown' },
+          version: null,
+          models: [],
+          capabilities: adapter.capabilities,
+          checkedAt: new Date().toISOString(),
+        },
+    );
+  }
+
+  /** Returns safe persisted settings with the latest probe for every Provider. */
+  listSettings(): ProviderSettingsEntry[] {
+    return this.orderedConfigs().map((config) => ({
+      config: this.toSettingsConfig(config),
+      snapshot: config.enabled ? (this.snapshots.get(config.instanceId) ?? this.checkingSnapshot(config)) : null,
+      isDefault: DEFAULT_PROVIDER_IDS.has(config.instanceId),
+      maintenance: this.maintenance.info(config, this.snapshots.get(config.instanceId)?.version ?? null, this.latestVersions.get(config.kind)?.version ?? null, this.checkingUpdates),
+    }));
+  }
+
+  /** Persists an editable patch and replaces the affected adapter without exposing hidden fields. */
+  async updateSettings(patch: ProviderSettingsPatch): Promise<ProviderSettingsEntry> {
+    const current = this.storage.listProviders().find((config) => config.instanceId === patch.instanceId);
+    if (!current) throw new HearthRuntimeError('PROVIDER_NOT_FOUND', `Provider instance ${patch.instanceId} is not configured.`);
+    this.validatePatch(current, patch);
+
+    const existingAdapter = this.adapters.get(current.instanceId);
+    if (existingAdapter) {
+      await existingAdapter.dispose();
+      this.adapters.delete(current.instanceId);
+    }
+    this.snapshots.delete(current.instanceId);
+
+    const next = ProviderInstanceConfigSchema.parse({
+      ...current,
+      ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
+      ...(patch.displayName === undefined ? {} : { displayName: patch.displayName }),
+      ...(patch.binaryPath === undefined ? {} : { binaryPath: patch.binaryPath }),
+      ...this.optionalPatch('homePath', patch.homePath),
+      ...this.optionalPatch('shadowHomePath', patch.shadowHomePath),
+      ...(patch.launchArgs === undefined ? {} : { launchArgs: patch.launchArgs }),
+      ...this.optionalPatch('serverUrl', patch.serverUrl),
+      ...this.optionalPatch('agentDir', patch.agentDir),
+      ...(patch.environmentBindings === undefined
+        ? {}
+        : {
+            environmentVariables: Object.fromEntries(patch.environmentBindings.map(({ targetName, sourceName }) => [targetName, sourceName])),
+          }),
+    });
+    this.storage.upsertProvider(next);
+
+    if (next.enabled) {
+      const adapter = this.createAdapter(next);
+      this.adapters.set(next.instanceId, adapter);
+      this.hydrateCachedSnapshot(adapter);
+      this.eventTasks.push(this.consumeEvents(adapter));
+      await this.probeAdapter(adapter);
+    } else {
+      this.replaceCommitMessageSelectionForUnavailableInstance(next.instanceId);
+    }
+    return this.requireSettingsEntry(next.instanceId);
+  }
+
+  /** Removes only custom instances and disposes any active sessions owned by the instance. */
+  async deleteSettings(instanceId: ProviderInstanceId): Promise<{ removed: boolean; settings: ProviderApplicationSettings }> {
+    if (DEFAULT_PROVIDER_IDS.has(instanceId)) throw new HearthRuntimeError('PROVIDER_DEFAULT_DELETE', 'Default Provider instances cannot be deleted.');
+    const adapter = this.adapters.get(instanceId);
+    if (adapter) await adapter.dispose();
+    this.adapters.delete(instanceId);
+    this.snapshots.delete(instanceId);
+    const removed = this.storage.deleteProvider(instanceId);
+    const current = this.storage.getProviderApplicationSettings();
+    const settings = current.commitMessageModel?.instanceId === instanceId
+      ? this.storage.saveProviderApplicationSettings({
+          ...current,
+          commitMessageModel: this.firstOperationalSelection(),
+        })
+      : current;
+    return { removed, settings };
+  }
+
+  async refresh(instanceId?: ProviderInstanceId): Promise<ProviderSnapshot[]> {
+    const adapters = instanceId ? [this.get(instanceId)] : [...this.adapters.values()];
+    const snapshots = await Promise.all(adapters.map((adapter) => this.probeAdapter(adapter)));
+    return snapshots;
+  }
+
+  /** Refreshes Provider status and returns the complete settings list. */
+  async refreshSettings(instanceId?: ProviderInstanceId): Promise<ProviderSettingsEntry[]> {
+    await this.refresh(instanceId);
+    if (this.getApplicationSettings().checkForUpdates) {
+      const kinds = instanceId ? [this.get(instanceId).config.kind] : undefined;
+      await this.refreshLatestVersions(kinds);
+    }
+    return this.listSettings();
+  }
+
+  getApplicationSettings(): ProviderApplicationSettings {
+    return this.storage.getProviderApplicationSettings();
+  }
+
+  updateApplicationSettings(patch: ProviderApplicationSettingsPatch): ProviderApplicationSettings {
+    const current = this.storage.getProviderApplicationSettings();
+    const next = ProviderApplicationSettingsSchema.parse({
+      ...current,
+      ...patch,
+      ...(patch.commitMessagePrompt !== undefined
+        ? { commitMessagePrompt: patch.commitMessagePrompt.trim() || DEFAULT_COMMIT_MESSAGE_PROMPT }
+        : {}),
+    });
+    if (next.commitMessageModel && !this.isKnownSelection(next.commitMessageModel)) {
+      throw new HearthRuntimeError('MODEL_NOT_FOUND', 'The selected commit-message model is unavailable.');
+    }
+    return this.storage.saveProviderApplicationSettings(next);
+  }
+
+  /** Resolves the persisted preference against Providers that can execute now without rewriting it. */
+  resolveCommitMessageSelection(): ModelSelection | null {
+    const preferred = this.storage.getProviderApplicationSettings().commitMessageModel;
+    if (!preferred) return null;
+    return this.isOperationalSelection(preferred) ? preferred : this.firstOperationalSelection();
+  }
+
+  /** Parses a maintenance request before the manager validates current Provider state. */
+  prepareMaintenance(input: unknown) {
+    return this.maintenance.prepare(ProviderMaintenancePrepareInputSchema.parse(input));
+  }
+
+  async executeMaintenance(resolutionId: ProviderMaintenanceResolutionId) {
+    const result = await this.maintenance.execute(resolutionId);
+    await this.refresh(result.instanceId);
+    await this.refreshLatestVersions();
+    return result;
+  }
+
+  /** Runs a bounded, temporary read-only Provider turn and returns assistant text only. */
+  async generateText(selection: ModelSelection, cwd: string, prompt: string, signal?: AbortSignal): Promise<string> {
+    if (!this.isOperationalSelection(selection)) throw new HearthRuntimeError('MODEL_NOT_FOUND', 'The selected text generation model is unavailable.');
+    const adapter = this.get(selection.instanceId);
+    if (signal?.aborted) throw new HearthRuntimeError('TEXT_GENERATION_CANCELLED', 'Commit-message generation was cancelled.', true, adapter.kind);
+    const threadId = ThreadIdSchema.parse(randomUUID());
+    let output = '';
+    let timeout: NodeJS.Timeout | undefined;
+    let resolveCompletion!: (value: string) => void;
+    let rejectCompletion!: (reason: unknown) => void;
+    const completion = new Promise<string>((resolve, reject) => {
+      resolveCompletion = resolve;
+      rejectCompletion = reject;
+      timeout = setTimeout(() => reject(new HearthRuntimeError('TEXT_GENERATION_TIMEOUT', 'Text generation timed out.', true, adapter.kind)), TEXT_GENERATION_TIMEOUT_MS);
+    });
+    let rejectCancellation!: (reason: unknown) => void;
+    const cancellation = new Promise<never>((_resolve, reject) => {
+      rejectCancellation = reject;
+    });
+    void cancellation.catch(() => undefined);
+    const handleAbort = (): void => {
+      rejectCancellation(new HearthRuntimeError('TEXT_GENERATION_CANCELLED', 'Commit-message generation was cancelled.', true, adapter.kind));
+    };
+    signal?.addEventListener('abort', handleAbort, { once: true });
+    const unsubscribe = this.eventBus.on(({ event }) => {
+      if (!('threadId' in event) || event.threadId !== threadId) return;
+      if (event.type === 'content.delta' && event.payload.stream === 'assistant' && typeof event.payload.delta === 'string') {
+        output += event.payload.delta;
+        if (output.length > TEXT_GENERATION_OUTPUT_LIMIT) {
+          rejectCompletion(new HearthRuntimeError('TEXT_GENERATION_OUTPUT_LIMIT', 'Generated text exceeded the output limit.', false, adapter.kind));
+        }
+      }
+      if (event.type === 'approval.requested' || event.type === 'userInput.requested') {
+        rejectCompletion(new HearthRuntimeError('TEXT_GENERATION_INTERACTION_REQUIRED', 'Text generation attempted an interactive action.', false, adapter.kind));
+      } else if (event.type === 'turn.completed') resolveCompletion(output);
+      else if (event.type === 'turn.failed' || event.type === 'turn.interrupted') {
+        rejectCompletion(new HearthRuntimeError('TEXT_GENERATION_FAILED', typeof event.payload.message === 'string' ? event.payload.message : 'Text generation failed.', true, adapter.kind));
+      }
+    });
+    let sessionStarted = false;
+    let sessionStartup: ReturnType<ProviderAdapter['startSession']> | undefined;
+    try {
+      sessionStartup = adapter.startSession({
+        threadId,
+        providerInstanceId: selection.instanceId,
+        cwd,
+        runtimeMode: 'approval-required',
+        modelSelection: selection,
+      }).then((session) => {
+        sessionStarted = true;
+        return session;
+      });
+      await Promise.race([sessionStartup, cancellation]);
+      if (signal?.aborted) throw new HearthRuntimeError('TEXT_GENERATION_CANCELLED', 'Commit-message generation was cancelled.', true, adapter.kind);
+      await Promise.race([adapter.sendTurn({
+        threadId,
+        input: prompt,
+        modelSelection: selection,
+        interactionMode: 'plan',
+      }), cancellation]);
+      const result = (await Promise.race([completion, cancellation])).trim();
+      if (!result) throw new HearthRuntimeError('TEXT_GENERATION_EMPTY', 'The Provider returned an empty response.', true, adapter.kind);
+      return result;
+    } finally {
+      signal?.removeEventListener('abort', handleAbort);
+      if (timeout) clearTimeout(timeout);
+      unsubscribe();
+      if (sessionStarted) {
+        await adapter.stopSession(threadId).catch(() => undefined);
+      } else if (sessionStartup) {
+        // Cancellation may settle before the Adapter registers its Session, so release any Session that starts later.
+        void sessionStartup.then(
+          () => adapter.stopSession(threadId).catch(() => undefined),
+          () => undefined,
+        );
+      }
+    }
+  }
+
+  get(instanceId: ProviderInstanceId): ProviderAdapter {
+    const adapter = this.adapters.get(instanceId);
+    if (!adapter) throw new HearthRuntimeError('PROVIDER_NOT_FOUND', `Provider instance ${instanceId} is not configured.`);
+    return adapter;
+  }
+
+  /** Returns a Codex adapter and rejects cross-provider RPC dispatch. */
+  getCodex(instanceId: ProviderInstanceId): CodexAdapter {
+    return this.requireKind(instanceId, 'codex', CodexAdapter);
+  }
+
+  /** Returns a Claude adapter and rejects cross-provider RPC dispatch. */
+  getClaude(instanceId: ProviderInstanceId): ClaudeAdapter {
+    return this.requireKind(instanceId, 'claude', ClaudeAdapter);
+  }
+
+  /** Returns an OpenCode adapter and rejects cross-provider RPC dispatch. */
+  getOpenCode(instanceId: ProviderInstanceId): OpenCodeAdapter {
+    return this.requireKind(instanceId, 'opencode', OpenCodeAdapter);
+  }
+
+  /** Returns a Pi adapter and rejects cross-provider RPC dispatch. */
+  getPi(instanceId: ProviderInstanceId): PiAdapter {
+    return this.requireKind(instanceId, 'pi', PiAdapter);
+  }
+
+  async dispose(): Promise<void> {
+    if (this.updateTimer) clearInterval(this.updateTimer);
+    await Promise.all([...this.adapters.values()].map((adapter) => adapter.dispose()));
+    await Promise.allSettled(this.eventTasks);
+    this.adapters.clear();
+  }
+
+  private createAdapter(config: ProviderInstanceConfig): ProviderAdapter {
+    switch (config.kind) {
+      case 'codex':
+        return new CodexAdapter(config);
+      case 'claude':
+        return new ClaudeAdapter(config);
+      case 'opencode':
+        return new OpenCodeAdapter(config);
+      case 'pi':
+        return new PiAdapter(config);
+    }
+  }
+
+  /** Probes one adapter while converting failures into an isolated status snapshot. */
+  private async probeAdapter(adapter: ProviderAdapter): Promise<ProviderSnapshot> {
+    const controller = new AbortController();
+    const timeoutError = new Error('Provider probe timed out.');
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timeout = setTimeout(() => {
+        controller.abort(timeoutError);
+        reject(timeoutError);
+      }, this.probeTimeoutMs);
+    });
+    let snapshot: ProviderSnapshot;
+    try {
+      snapshot = await Promise.race([adapter.probe(controller.signal), deadline]);
+    } catch (error) {
+      snapshot = {
+        ...this.checkingSnapshot(adapter.config),
+        status: 'error',
+        message: error instanceof Error ? error.message : String(error),
+      };
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+    if (this.adapters.get(adapter.config.instanceId) !== adapter) return snapshot;
+    const discoveredModels = this.normalizeModels(snapshot.models);
+    const previousModels = this.snapshots.get(adapter.config.instanceId)?.models ?? [];
+    if (discoveredModels.length > 0) {
+      const discoveredAt = new Date().toISOString();
+      this.storage.saveProviderModelCatalog?.({
+        instanceId: adapter.config.instanceId,
+        kind: adapter.config.kind,
+        configFingerprint: this.modelCatalogFingerprint(adapter.config),
+        models: discoveredModels,
+        discoveredAt,
+      });
+      snapshot = { ...snapshot, models: discoveredModels };
+    } else if (previousModels.length > 0) {
+      snapshot = { ...snapshot, models: previousModels };
+    }
+    this.snapshots.set(adapter.config.instanceId, snapshot);
+    let applicationSettings = typeof this.storage.getProviderApplicationSettings === 'function'
+      ? this.storage.getProviderApplicationSettings()
+      : ProviderApplicationSettingsSchema.parse({});
+    if (!applicationSettings.commitMessageModel) {
+      const commitMessageModel = this.firstSettledOperationalSelection();
+      if (commitMessageModel) {
+        applicationSettings = this.storage.saveProviderApplicationSettings({
+          ...applicationSettings,
+          commitMessageModel,
+        });
+      }
+    }
+    this.eventBus.publish({
+      eventId: randomUUID(),
+      type: 'provider.changed',
+      createdAt: new Date().toISOString(),
+      provider: adapter.config.kind,
+      providerInstanceId: adapter.config.instanceId,
+      payload: { snapshot, applicationSettings },
+    });
+    return snapshot;
+  }
+
+  /** Builds a stable pre-probe status using the adapter's declared capabilities. */
+  private checkingSnapshot(config: ProviderInstanceConfig): ProviderSnapshot {
+    const adapter = this.adapters.get(config.instanceId);
+    if (!adapter) throw new HearthRuntimeError('PROVIDER_NOT_FOUND', `Provider instance ${config.instanceId} is not active.`);
+    return {
+      instanceId: config.instanceId,
+      kind: config.kind,
+      displayName: config.displayName,
+      status: 'checking',
+      installed: false,
+      auth: { status: 'unknown' },
+      version: null,
+      models: [],
+      capabilities: adapter.capabilities,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  /** Removes fields that are intentionally unavailable to the Renderer. */
+  private toSettingsConfig(config: ProviderInstanceConfig): ProviderSettingsEntry['config'] {
+    const { environmentVariables, ...safeConfig } = config;
+    return {
+      ...safeConfig,
+      environmentBindings: Object.entries(environmentVariables).map(([targetName, sourceName]) => ({ targetName, sourceName })),
+    };
+  }
+
+  /** Converts nullable patch values into either a replacement or an explicit removal. */
+  private optionalPatch<K extends 'homePath' | 'shadowHomePath' | 'serverUrl' | 'agentDir'>(key: K, value: string | null | undefined): Partial<ProviderInstanceConfig> {
+    if (value === undefined) return {};
+    if (value === null) return { [key]: undefined };
+    return { [key]: value };
+  }
+
+  /** Rejects configuration fields that do not belong to the selected Provider. */
+  private validatePatch(config: ProviderInstanceConfig, patch: ProviderSettingsPatch): void {
+    const invalid = (config.kind !== 'codex' && config.kind !== 'claude' && patch.homePath !== undefined) || (config.kind !== 'codex' && patch.shadowHomePath !== undefined) || (config.kind !== 'claude' && patch.launchArgs !== undefined) || (config.kind !== 'opencode' && patch.serverUrl !== undefined) || (config.kind !== 'pi' && patch.agentDir !== undefined);
+    if (invalid) throw new HearthRuntimeError('INVALID_PROVIDER_CONFIG', `Provider settings do not match ${config.kind}.`);
+    if (patch.environmentBindings) {
+      const names = patch.environmentBindings.map(({ targetName }) => targetName);
+      if (new Set(names).size !== names.length) throw new HearthRuntimeError('INVALID_PROVIDER_CONFIG', 'Environment target names must be unique.');
+    }
+    if (patch.launchArgs?.some((argument) => !/^--[A-Za-z0-9][A-Za-z0-9-]*(?:=.*)?$/.test(argument))) {
+      throw new HearthRuntimeError('INVALID_PROVIDER_CONFIG', 'Claude launch arguments must use --flag or --flag=value syntax.');
+    }
+  }
+
+  private requireSettingsEntry(instanceId: ProviderInstanceId): ProviderSettingsEntry {
+    const entry = this.listSettings().find((candidate) => candidate.config.instanceId === instanceId);
+    if (!entry) throw new HearthRuntimeError('PROVIDER_NOT_FOUND', `Provider instance ${instanceId} is not configured.`);
+    return entry;
+  }
+
+  /** Checks catalog membership without treating a stale model as current execution readiness. */
+  private isKnownSelection(selection: ModelSelection): boolean {
+    const config = this.storage.listProviders().find((candidate) => candidate.instanceId === selection.instanceId);
+    if (!config?.enabled) return false;
+    const models = this.snapshots.get(config.instanceId)?.models ?? [];
+    return models.some(({ id, availability }) => id === selection.model && availability !== 'unavailable');
+  }
+
+  /** Requires a ready snapshot in addition to an available model catalog entry. */
+  private isOperationalSelection(selection: ModelSelection): boolean {
+    const config = this.storage.listProviders().find((candidate) => candidate.instanceId === selection.instanceId);
+    if (!config?.enabled) return false;
+    const snapshot = this.snapshots.get(config.instanceId);
+    if (snapshot?.status !== 'ready') return false;
+    return snapshot.models.some(({ id, availability }) => id === selection.model && availability !== 'unavailable');
+  }
+
+  /** Selects the first available model from the first ready Provider without mutating a persisted preference. */
+  private firstOperationalSelection(): ModelSelection | null {
+    for (const config of this.orderedConfigs()) {
+      if (!config.enabled) continue;
+      const snapshot = this.snapshots.get(config.instanceId);
+      if (snapshot?.status !== 'ready') continue;
+      const model = snapshot.models.find(({ availability }) => availability !== 'unavailable');
+      if (model)
+        return ModelSelectionSchema.parse({
+          instanceId: config.instanceId,
+          model: model.id,
+        });
+    }
+    return null;
+  }
+
+  /** Waits for earlier enabled Providers to settle before choosing the deterministic initial preference. */
+  private firstSettledOperationalSelection(): ModelSelection | null {
+    for (const config of this.orderedConfigs()) {
+      if (!config.enabled) continue;
+      const snapshot = this.snapshots.get(config.instanceId);
+      if (!snapshot || snapshot.status === 'checking') return null;
+      if (snapshot.status !== 'ready') continue;
+      const model = snapshot.models.find(({ availability }) => availability !== 'unavailable');
+      if (model) return ModelSelectionSchema.parse({ instanceId: config.instanceId, model: model.id });
+    }
+    return null;
+  }
+
+  /** Moves a selection away from an instance that has been disabled without changing preferences for transient probe failures. */
+  private replaceCommitMessageSelectionForUnavailableInstance(instanceId: ProviderInstanceId): void {
+    const current = this.storage.getProviderApplicationSettings();
+    if (current.commitMessageModel?.instanceId !== instanceId) return;
+    this.storage.saveProviderApplicationSettings({
+      ...current,
+      commitMessageModel: this.firstOperationalSelection(),
+    });
+  }
+
+  /** Hydrates a stale catalog before any live Provider process is started. */
+  private hydrateCachedSnapshot(adapter: ProviderAdapter): void {
+    const catalog = this.storage.getProviderModelCatalog?.(adapter.config.instanceId);
+    if (!catalog || catalog.kind !== adapter.config.kind || catalog.configFingerprint !== this.modelCatalogFingerprint(adapter.config)) return;
+    this.snapshots.set(adapter.config.instanceId, {
+      ...this.checkingSnapshot(adapter.config),
+      models: catalog.models,
+      checkedAt: catalog.discoveredAt,
+    });
+  }
+
+  /** Produces a deterministic fingerprint without resolving or persisting environment values. */
+  private modelCatalogFingerprint(config: ProviderInstanceConfig): string {
+    const input = {
+      kind: config.kind,
+      binaryPath: config.binaryPath,
+      homePath: config.homePath,
+      shadowHomePath: config.shadowHomePath,
+      launchArgs: config.launchArgs,
+      serverUrl: config.serverUrl,
+      agentDir: config.agentDir,
+      environmentVariables: config.environmentVariables,
+    };
+    return createHash('sha256').update(JSON.stringify(input)).digest('hex');
+  }
+
+  /** Validates and deduplicates Provider models while preserving discovery order. */
+  private normalizeModels(models: readonly ProviderModel[]): ProviderModel[] {
+    const normalized = new Map<string, ProviderModel>();
+    for (const model of models) {
+      const parsed = ProviderModelSchema.safeParse(model);
+      if (parsed.success && !normalized.has(parsed.data.id)) normalized.set(parsed.data.id, parsed.data);
+    }
+    return [...normalized.values()];
+  }
+
+  private orderedConfigs(): ProviderInstanceConfig[] {
+    return this.storage.listProviders().toSorted((left, right) => {
+      const leftDefault = DEFAULT_PROVIDER_IDS.has(left.instanceId);
+      const rightDefault = DEFAULT_PROVIDER_IDS.has(right.instanceId);
+      if (leftDefault !== rightDefault) return leftDefault ? -1 : 1;
+      return (PROVIDER_KIND_ORDER.get(left.kind) ?? 99) - (PROVIDER_KIND_ORDER.get(right.kind) ?? 99) || left.displayName.localeCompare(right.displayName);
+    });
+  }
+
+  /** Refreshes npm registry advisories for the requested Provider kinds. */
+  private async refreshLatestVersions(requestedKinds?: readonly ProviderInstanceConfig['kind'][]): Promise<void> {
+    this.checkingUpdates = true;
+    try {
+      const kinds = requestedKinds ?? [...new Set(this.storage.listProviders().map(({ kind }) => kind))];
+      await Promise.all(
+        kinds.map(async (kind) => {
+          const cached = this.latestVersions.get(kind);
+          if (cached && cached.expiresAt > Date.now()) return;
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), UPDATE_REQUEST_TIMEOUT_MS);
+          try {
+            const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(PACKAGE_NAMES[kind])}/latest`, { signal: controller.signal });
+            if (!response.ok) throw new Error(`Registry returned ${response.status}.`);
+            const body = (await response.json()) as { version?: unknown };
+            this.latestVersions.set(kind, {
+              version: typeof body.version === 'string' ? body.version : null,
+              expiresAt: Date.now() + UPDATE_CACHE_TTL_MS,
+            });
+          } catch {
+            this.latestVersions.set(kind, {
+              version: cached?.version ?? null,
+              expiresAt: Date.now() + UPDATE_CACHE_TTL_MS,
+            });
+          } finally {
+            clearTimeout(timeout);
+          }
+        }),
+      );
+    } finally {
+      this.checkingUpdates = false;
+    }
+  }
+
+  private requireKind<T extends ProviderAdapter>(instanceId: ProviderInstanceId, kind: ProviderInstanceConfig['kind'], constructor: abstract new (...args: never[]) => T): T {
+    const adapter = this.get(instanceId);
+    if (adapter.kind !== kind || !(adapter instanceof constructor)) {
+      throw new HearthRuntimeError('PROVIDER_MISMATCH', `Provider instance ${instanceId} is not ${kind}.`);
+    }
+    return adapter as T;
+  }
+
+  private async consumeEvents(adapter: ProviderAdapter): Promise<void> {
+    for await (const event of adapter.events) {
+      try {
+        this.applySessionEvent(event);
+        this.eventBus.publish(event);
+      } catch (error) {
+        this.eventBus.publish({
+          eventId: randomUUID(),
+          type: 'runtime.error',
+          createdAt: new Date().toISOString(),
+          provider: adapter.kind,
+          providerInstanceId: adapter.config.instanceId,
+          payload: {
+            message: error instanceof Error ? error.message : String(error),
+            operation: 'normalizeProviderEvent',
+          },
+        });
+      }
+    }
+  }
+
+  private applySessionEvent(event: ProviderRuntimeEvent): void {
+    if (!event.threadId || !this.storage.getSession || !this.storage.saveSession || !this.storage.saveTurn) return;
+    const session = this.storage.getSession(event.threadId);
+    if (!session) return;
+    let next = session;
+    const resumeCursor = ProviderResumeCursorSchema.safeParse(event.payload.resumeCursor);
+    if (resumeCursor.success)
+      next = {
+        ...next,
+        resumeCursor: resumeCursor.data,
+        updatedAt: event.createdAt,
+      };
+    const modelSelection = ModelSelectionSchema.safeParse(event.payload.modelSelection);
+    if (modelSelection.success)
+      next = {
+        ...next,
+        modelSelection: modelSelection.data,
+        updatedAt: event.createdAt,
+      };
+    if (event.type === 'turn.started' && event.turnId) {
+      next = {
+        ...next,
+        status: 'running',
+        activeTurnId: event.turnId,
+        updatedAt: event.createdAt,
+      };
+      this.storage.saveTurn(event.threadId, event.turnId, 'running', event.createdAt, event.providerRefs);
+    } else if ((event.type === 'turn.completed' || event.type === 'turn.interrupted' || event.type === 'turn.failed') && event.turnId) {
+      const status = event.type === 'turn.completed' ? 'ready' : event.type === 'turn.interrupted' ? 'interrupted' : 'error';
+      next = {
+        ...next,
+        status,
+        activeTurnId: undefined,
+        updatedAt: event.createdAt,
+        ...(event.type === 'turn.failed' && typeof event.payload.message === 'string' ? { lastError: event.payload.message } : {}),
+      };
+      this.storage.saveTurn(event.threadId, event.turnId, event.type.slice('turn.'.length), event.createdAt, event.providerRefs);
+    } else if (event.type === 'thread.recovery.failed') {
+      next = {
+        ...next,
+        status: 'recoveryFailed',
+        activeTurnId: undefined,
+        updatedAt: event.createdAt,
+        lastError: typeof event.payload.message === 'string' ? event.payload.message : 'Provider session recovery failed.',
+      };
+    } else if (event.type === 'session.state.changed' && event.payload.status === 'ready') {
+      next = {
+        ...next,
+        status: 'ready',
+        activeTurnId: undefined,
+        lastError: undefined,
+        updatedAt: event.createdAt,
+      };
+    } else if (event.type === 'session.exited' && event.payload.reason === 'crashed') {
+      next = {
+        ...next,
+        status: 'interrupted',
+        activeTurnId: undefined,
+        updatedAt: event.createdAt,
+      };
+    }
+    if (next !== session) this.storage.saveSession(next);
+  }
+}

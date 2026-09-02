@@ -1,0 +1,307 @@
+import { strict as assert } from 'node:assert';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, SshTargetSchema, WorkspaceIdSchema } from '@hearth/contracts';
+import { RuntimeStorage } from './storage.ts';
+
+test('runtime storage migrates to product snapshots and removes experimental chat tables', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-storage-'));
+  try {
+    const path = join(directory, 'runtime.sqlite3');
+    const legacy = new DatabaseSync(path);
+    legacy.exec(`
+      CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+      INSERT INTO schema_migrations VALUES (1, datetime('now'));
+      CREATE TABLE provider_instances(instance_id TEXT PRIMARY KEY, kind TEXT NOT NULL, display_name TEXT NOT NULL, enabled INTEGER NOT NULL, config_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+      INSERT INTO provider_instances VALUES ('codex', 'codex', 'Codex', 1, '{"instanceId":"codex","kind":"codex","displayName":"Codex","enabled":true,"binaryPath":"codex"}', datetime('now'));
+      CREATE TABLE threads(id TEXT PRIMARY KEY);
+      CREATE TABLE session_bindings(thread_id TEXT PRIMARY KEY);
+      CREATE TABLE turns(id TEXT PRIMARY KEY);
+      CREATE TABLE runtime_events(sequence INTEGER PRIMARY KEY);
+    `);
+    legacy.close();
+
+    const storage = new RuntimeStorage(path);
+    assert.equal(storage.listProviders().length, 1);
+    storage.close();
+
+    const inspected = new DatabaseSync(path);
+    const names = (inspected.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map(({ name }) => name);
+    assert.ok(names.includes('projects'));
+    assert.ok(names.includes('workspaces'));
+    assert.ok(names.includes('workspace_sessions'));
+    assert.ok(names.includes('application_session'));
+    assert.ok(names.includes('ssh_targets'));
+    assert.ok(names.includes('terminal_agent_recovery'));
+    assert.ok(!names.includes('threads'));
+    assert.ok(!names.includes('turns'));
+    assert.ok(!names.includes('runtime_events'));
+    assert.deepEqual(
+      (inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map(({ version }) => version),
+      [1, 2, 3],
+    );
+    inspected.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('runtime storage rejects unsupported migration versions without rewriting the database', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-storage-'));
+  try {
+    const path = join(directory, 'runtime.sqlite3');
+    const unsupported = new DatabaseSync(path);
+    unsupported.exec(`
+      CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+      INSERT INTO schema_migrations VALUES (4, datetime('now'));
+    `);
+    unsupported.close();
+
+    assert.throws(() => new RuntimeStorage(path), /Unsupported Hearth SQLite schema migration version/);
+
+    const inspected = new DatabaseSync(path);
+    assert.deepEqual(
+      (inspected.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: number }>).map(({ version }) => version),
+      [4],
+    );
+    assert.equal(inspected.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'projects'").get(), undefined);
+    inspected.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('runtime storage persists non-secret SSH target configuration', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-storage-'));
+  try {
+    const path = join(directory, 'runtime.sqlite3');
+    const storage = new RuntimeStorage(path);
+    const target = SshTargetSchema.parse({
+      id: 'ssh-1',
+      label: 'Build host',
+      source: 'manual',
+      host: 'build.example',
+      port: 22,
+      username: 'deploy',
+      identityFile: '/keys/deploy',
+      identitiesOnly: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    storage.saveSshTarget(target);
+    assert.deepEqual(storage.getSshTarget(target.id), target);
+    assert.equal(storage.listSshTargets().length, 1);
+    assert.equal(storage.deleteSshTarget(target.id), true);
+    assert.equal(storage.getSshTarget(target.id), undefined);
+    storage.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('runtime storage inserts Provider defaults without replacing user settings', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const initial = ProviderInstanceConfigSchema.parse({
+    instanceId: 'codex',
+    kind: 'codex',
+    displayName: 'Codex',
+    enabled: false,
+    binaryPath: '/custom/codex',
+  });
+  storage.upsertProvider(initial);
+  storage.insertProviderIfMissing(
+    ProviderInstanceConfigSchema.parse({
+      instanceId: 'codex',
+      kind: 'codex',
+      displayName: 'Codex',
+      enabled: true,
+      binaryPath: 'codex',
+    }),
+  );
+  assert.deepEqual(storage.listProviders(), [initial]);
+  storage.close();
+});
+
+test('runtime storage persists validated Provider model catalogs and cascades deletion', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const config = ProviderInstanceConfigSchema.parse({
+    instanceId: 'codex',
+    kind: 'codex',
+    displayName: 'Codex',
+    enabled: true,
+    binaryPath: 'codex',
+  });
+  storage.upsertProvider(config);
+  const catalog = storage.saveProviderModelCatalog({
+    instanceId: config.instanceId,
+    kind: config.kind,
+    configFingerprint: 'fingerprint',
+    models: [{ id: 'gpt-5', name: 'GPT-5', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
+    discoveredAt: '2026-08-31T00:00:00.000Z',
+  });
+  assert.deepEqual(storage.getProviderModelCatalog(config.instanceId), catalog);
+  storage.deleteProvider(config.instanceId);
+  assert.equal(storage.getProviderModelCatalog(config.instanceId), undefined);
+  storage.close();
+});
+
+test('runtime storage persists application-wide Provider settings', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const initial = storage.getProviderApplicationSettings();
+  assert.deepEqual(initial, {
+    checkForUpdates: true,
+    commitMessageModel: null,
+    commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT,
+  });
+  const saved = storage.saveProviderApplicationSettings({
+    checkForUpdates: false,
+    commitMessageModel: {
+      instanceId: ProviderInstanceConfigSchema.parse({
+        instanceId: 'codex',
+        kind: 'codex',
+        displayName: 'Codex',
+        enabled: true,
+        binaryPath: 'codex',
+      }).instanceId,
+      model: 'gpt-5',
+    },
+    commitMessagePrompt: 'Use a concise conventional commit subject.',
+  });
+  assert.deepEqual(storage.getProviderApplicationSettings(), saved);
+  storage.close();
+});
+
+test('runtime storage drops the removed text-generation preference without a SQL migration', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-provider-settings-'));
+  try {
+    const path = join(directory, 'runtime.sqlite3');
+    const storage = new RuntimeStorage(path);
+    storage.close();
+    const database = new DatabaseSync(path);
+    database.prepare('INSERT INTO provider_application_settings(singleton_id, settings_json, updated_at) VALUES (1, ?, ?)').run(
+      JSON.stringify({
+        checkForUpdates: false,
+        textGenerationModel: { instanceId: 'codex', model: 'gpt-5' },
+        commitMessagePrompt: [
+          'Return one JSON object with exactly two string fields: "subject" and "body".',
+          'The subject must be imperative, specific, at most 72 characters, and have no trailing period.',
+          'The body may be empty. When present, explain why the change was made instead of repeating the patch. Do not include Git trailers. Do not wrap the JSON in Markdown.',
+        ].join('\n'),
+      }),
+      new Date(0).toISOString(),
+    );
+    database.close();
+
+    const reopened = new RuntimeStorage(path);
+    assert.deepEqual(reopened.getProviderApplicationSettings(), {
+      checkForUpdates: false,
+      commitMessageModel: null,
+      commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT,
+    });
+    reopened.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('runtime storage persists Project, Workspace, and recovery snapshots', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-storage-'));
+  try {
+    const path = join(directory, 'runtime.sqlite3');
+    const projectId = ProjectIdSchema.parse('project-1');
+    const workspaceId = WorkspaceIdSchema.parse('workspace-1');
+    const now = '2026-01-01T00:00:00.000Z';
+    const storage = new RuntimeStorage(path);
+    storage.saveProject({
+      id: projectId,
+      name: 'Hearth',
+      rootPath: '/repo',
+      vcs: 'git',
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: '/repo',
+        branch: 'main',
+        head: 'abc123',
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+    storage.saveWorkspaceSessions([
+      {
+        schemaVersion: 2,
+        workspaceId,
+        tabs: [
+          {
+            id: 'tab-1',
+            kind: 'future-resource',
+            title: 'Future',
+            status: 'placeholder',
+            createdAt: now,
+          },
+        ],
+        activeTabId: 'tab-1',
+        sidebar: {
+          visible: true,
+          width: 360,
+          activeTool: 'source-control',
+          sourceControl: {
+            viewMode: 'tree',
+            historyViewMode: 'list',
+            collapsedSections: ['commits', 'branches', 'remotes'],
+            collapsedChangeAreas: [],
+            sectionHeights: { commits: 280, branches: null, remotes: null },
+            targetBranch: null,
+            historyFollowComparison: true,
+            historyRefFilter: { mode: 'auto' },
+            collapsedBranchPaths: [],
+          },
+        },
+        updatedAt: now,
+      },
+    ]);
+    storage.saveApplicationSession({
+      schemaVersion: 1,
+      currentProjectId: projectId,
+      currentWorkspaceId: workspaceId,
+      currentView: 'workspace',
+      standaloneChatStatus: 'placeholder',
+      updatedAt: now,
+    });
+    storage.saveTerminalAgentRecovery({
+      workspaceId,
+      tabId: 'terminal-1',
+      paneId: 'pane-1',
+      agentKind: 'codex',
+      providerSessionId: 'session-1',
+      cwd: '/repo',
+      config: { CODEX_HOME: '/tmp/codex-home' },
+      status: 'quit',
+      capturedAt: now,
+      updatedAt: now,
+    });
+    storage.close();
+
+    const reopened = new RuntimeStorage(path);
+    const reopenedSession = reopened.getWorkspaceSession(workspaceId);
+    assert.ok(reopenedSession);
+    assert.equal(reopened.listProjects()[0]?.workspaces[0]?.branch, 'main');
+    assert.equal(reopenedSession.tabs[0]?.kind, 'future-resource');
+    assert.equal(reopenedSession.sidebar.sourceControl?.sectionHeights?.commits, 280);
+    assert.equal(reopened.listWorkspaceSessions().length, 1);
+    assert.equal(reopened.getApplicationSession()?.currentWorkspaceId, workspaceId);
+    assert.equal(reopened.getTerminalAgentRecovery(workspaceId, 'terminal-1', 'pane-1')?.providerSessionId, 'session-1');
+    reopened.deleteTerminalAgentRecovery(workspaceId, 'terminal-1');
+    assert.equal(reopened.getTerminalAgentRecovery(workspaceId, 'terminal-1', 'pane-1'), undefined);
+    reopened.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

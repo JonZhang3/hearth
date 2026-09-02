@@ -1,0 +1,975 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { Terminal } from "@xterm/xterm";
+import type {
+  TerminalDataEvent,
+  TerminalExit,
+  TerminalPaneConfig,
+  TerminalResolveLinkTargetParams,
+  TerminalSessionId,
+  TerminalTab,
+  TerminalLinkClassification,
+  WorkspaceId,
+} from "@hearth/contracts";
+import { ContextMenu, ContextMenuContent, ContextMenuGroup, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@hearth/ui/components/context-menu";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@hearth/ui/components/dialog";
+import { Field, FieldGroup, FieldLabel } from "@hearth/ui/components/field";
+import { Input } from "@hearth/ui/components/input";
+import { Button } from "@hearth/ui/components/button";
+import { toast } from "@hearth/ui/components/sonner";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { ClipboardPasteIcon, CopyIcon, Delete01Icon, PencilEdit01Icon, TextSelectionIcon } from "@hugeicons/core-free-icons";
+import { notifySyncTerminalFit, onSyncTerminalFit } from "../../terminal-fit-events";
+import { useAppStore } from "../../store/app-store";
+import { useTheme } from "../../theme/theme-provider";
+import { SCROLLBAR_IDLE_DELAY_MS, SCROLLBAR_TRACK_SIZE } from "../../theme/scrollbar-state";
+import { useTranslation } from "react-i18next";
+import { ShortcutKbd } from "../shortcuts/shortcut-kbd";
+import { matchesPointerShortcut } from "../shortcuts/shortcut-registry";
+import { createStableTerminalFitScheduler } from "./terminal-fit-scheduler";
+import { terminalExitMarker } from "./terminal-exit-marker";
+import { splitTerminalInput } from "./terminal-input";
+import {
+  createTerminalGeometryStability,
+  decideInitialTerminalMeasurement,
+  INITIAL_TERMINAL_GEOMETRY_SETTLE_MS,
+  isMeasurableTerminalGeometry,
+  isUsableTerminalDimensions,
+  MAX_INITIAL_TERMINAL_MEASURE_RETRY_FRAMES,
+  sampleTerminalGeometry,
+  settledTerminalDimensions,
+  type TerminalDimensions,
+} from "./terminal-layout";
+import { hasTerminalScrollbarOverflow, resolveTerminalScrollLine } from "./terminal-scroll";
+import { resolveTerminalShortcutAction } from "./terminal-shortcuts";
+import { createTerminalTabTitle } from "./terminal-tab-title";
+import { parseTerminalCwd } from "./terminal-cwd";
+import { createTerminalFileLinkProvider, isPrimaryTerminalLinkActivation, type TerminalFileLink } from "./terminal-file-links";
+import { openTerminalWorkspaceTarget } from "./terminal-workspace-link";
+import {
+  hasTerminalSequenceGap,
+  TerminalOutputLifecycle,
+  terminalEventsAfterSequence,
+  waitForTerminalWritesParsed,
+} from "./terminal-output-lifecycle";
+import {
+  buildTerminalTheme,
+  terminalPaneExecutionKey,
+  terminalRgbaToHex,
+  TERMINAL_FONT_FAMILY,
+} from "./terminal-theme";
+import "@xterm/xterm/css/xterm.css";
+
+interface TerminalTabViewProps {
+  workspaceId: WorkspaceId;
+  tab: TerminalTab;
+  onDefaultTitleResolved: (tabId: string, title: string) => void;
+  onTitleChange: (tabId: string, title: string) => Promise<void>;
+  onParkReadyChange: (ready: boolean) => void;
+  active: boolean;
+}
+
+type AvailablePathTarget = Exclude<TerminalLinkClassification, { status: 'unavailable' }>;
+type TerminalLinkAction = { kind: 'url'; url: string } | { kind: 'path'; value: AvailablePathTarget; params: TerminalResolveLinkTargetParams; link: TerminalFileLink };
+type TerminalMenuMode = { kind: 'terminal' } | { kind: 'link'; target: TerminalLinkAction };
+
+/** Converts a browser-resolved CSS color to the alpha-aware hex format accepted by xterm. */
+function terminalCompatibleColor(context: CanvasRenderingContext2D | null, value: string): string {
+  if (!context || !value || (typeof CSS !== 'undefined' && !CSS.supports('color', value))) return '';
+  try {
+    context.clearRect(0, 0, 1, 1);
+    context.globalCompositeOperation = 'copy';
+    context.fillStyle = value;
+    context.fillRect(0, 0, 1, 1);
+    const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+    return terminalRgbaToHex(red, green, blue, alpha);
+  } catch {
+    return '';
+  }
+}
+
+/** Resolves inherited selection tokens without passing unsupported CSS Color 4 syntax to xterm. */
+function terminalSelectionColors(host: HTMLElement): { active: string; inactive: string } {
+  const ownerDocument = host.ownerDocument;
+  const probe = ownerDocument.createElement('span');
+  const canvas = ownerDocument.createElement('canvas');
+  canvas.width = 1;
+  canvas.height = 1;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  probe.style.position = 'fixed';
+  probe.style.visibility = 'hidden';
+  probe.style.pointerEvents = 'none';
+  host.appendChild(probe);
+  try {
+    probe.style.backgroundColor = 'var(--selection)';
+    const active = terminalCompatibleColor(context, ownerDocument.defaultView?.getComputedStyle(probe).backgroundColor ?? '');
+    probe.style.backgroundColor = 'var(--selection-inactive)';
+    const inactive = terminalCompatibleColor(context, ownerDocument.defaultView?.getComputedStyle(probe).backgroundColor ?? '');
+    return { active, inactive };
+  } finally {
+    probe.remove();
+  }
+}
+
+/** Renders the single persisted pane and attaches it to its disposable Runtime session. */
+export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTitleChange, onParkReadyChange, active }: TerminalTabViewProps) {
+  const platform = window.hearth.getPlatform();
+  const { t } = useTranslation();
+  const codeFontSize = useAppStore((state) => state.codeFontSize);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const menuTriggerRef = useRef<HTMLElement>(null);
+  const terminalRef = useRef<Terminal | undefined>(undefined);
+  const codeFontSizeRef = useRef(codeFontSize);
+  const fitTerminalRef = useRef<() => void>(() => undefined);
+  const sessionIdRef = useRef<TerminalSessionId | undefined>(undefined);
+  const cwdRef = useRef("");
+  const writableRef = useRef(false);
+  const clearRef = useRef<() => Promise<void>>(async () => undefined);
+  const linkMenuInvocationRef = useRef(false);
+  const pendingSelectAllRef = useRef(false);
+  const activeRef = useRef(active);
+  const onDefaultTitleResolvedRef = useRef(onDefaultTitleResolved);
+  const onParkReadyChangeRef = useRef(onParkReadyChange);
+  const [error, setError] = useState<string>();
+  const [titleDialogOpen, setTitleDialogOpen] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(tab.customTitle ?? tab.title);
+  const [menuMode, setMenuMode] = useState<TerminalMenuMode>({ kind: 'terminal' });
+  const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const { resolvedTheme } = useTheme();
+  const pane = tab.panes.find((candidate) => candidate.id === tab.activePaneId) ?? tab.panes[0];
+  const executionKey = useMemo(() => (pane ? terminalPaneExecutionKey(pane) : undefined), [pane]);
+
+  activeRef.current = active;
+  codeFontSizeRef.current = codeFontSize;
+  onDefaultTitleResolvedRef.current = onDefaultTitleResolved;
+  onParkReadyChangeRef.current = onParkReadyChange;
+
+  const openSystemLink = useCallback(async (params: TerminalResolveLinkTargetParams) => {
+    try {
+      await window.hearth.terminal.openLinkTarget(params);
+    } catch {
+      toast.error(t('terminal.pathUnavailable', { defaultValue: 'The Terminal path is no longer available.' }));
+    }
+  }, [t]);
+
+  const runPrimaryLinkAction = useCallback(async (target: TerminalLinkAction) => {
+    if (target.kind === 'url') await window.hearth.openExternal(target.url);
+    else if (target.value.status === 'resolved' && (target.value.kind === 'workspace' || target.value.kind === 'file')) await openTerminalWorkspaceTarget(target.value);
+    else await openSystemLink(target.params);
+  }, [openSystemLink]);
+
+  const copySelection = useCallback(async () => {
+    const selection = terminalRef.current?.getSelection();
+    if (!selection) return;
+    await window.hearth.clipboard.writeText(selection);
+  }, []);
+
+  const pasteClipboard = useCallback(async () => {
+    const result = await window.hearth.clipboard.readText();
+    if (!result.ok) {
+      toast.error(t('terminal.clipboardTooLarge', { defaultValue: 'Clipboard text is too large.' }));
+      return;
+    }
+    if (writableRef.current) terminalRef.current?.paste(result.text);
+  }, [t]);
+
+  useEffect(() => {
+    const sessionId = sessionIdRef.current;
+    if (!sessionId) return;
+    void window.hearth.terminal.setVisibility({ sessionId, visible: active });
+    if (active) {
+      notifySyncTerminalFit();
+      requestAnimationFrame(() => {
+        if (activeRef.current) terminalRef.current?.focus();
+      });
+    }
+  }, [active]);
+
+  useLayoutEffect(() => {
+    const terminal = terminalRef.current;
+    const host = hostRef.current;
+    if (!terminal || !host) return;
+    const styles = window.getComputedStyle(host);
+    terminal.options.theme = buildTerminalTheme(resolvedTheme, styles.backgroundColor, styles.color, terminalSelectionColors(host));
+    terminal.options.minimumContrastRatio = resolvedTheme === "light" ? 4.5 : 1;
+  }, [resolvedTheme]);
+
+  useLayoutEffect(() => {
+    const terminal = terminalRef.current;
+    if (!terminal) return;
+    terminal.options.fontSize = codeFontSize;
+    terminal.refresh(0, Math.max(0, terminal.rows - 1));
+    fitTerminalRef.current();
+  }, [codeFontSize]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || !pane) return;
+    // Before a Runtime session exists, this local xterm view is safe to discard and recreate.
+    onParkReadyChangeRef.current(true);
+    const terminalHost = host;
+    let disposed = false;
+    let hydrated = false;
+    let exit: TerminalExit | undefined;
+    let exitRenderedGeneration: number | undefined;
+    let processedBytes = 0;
+    let lastSequence = 0;
+    let sessionId: TerminalSessionId | undefined;
+    let attachedSessionId: TerminalSessionId | undefined;
+    let writable = false;
+    let reattachTimer: ReturnType<typeof setTimeout> | undefined;
+    let fitFrame: number | undefined;
+    let webglRefreshFrame: number | undefined;
+    let geometrySettleTimer: ReturnType<typeof setTimeout> | undefined;
+    const outputLifecycle = new TerminalOutputLifecycle();
+    let fontsReady = false;
+    let initialGeometryReady = false;
+    let initialMeasurementRetryFrames = 0;
+    let geometryStability = createTerminalGeometryStability();
+    let webglDisabledAfterContextLoss = false;
+    let webglAttachFailed = false;
+    let lastForwardedSize:
+      | { sessionId: TerminalSessionId; cols: number; rows: number }
+      | undefined;
+    const geometryWaiters: Array<() => void> = [];
+    const pendingData: TerminalDataEvent[] = [];
+    const clearPendingData: TerminalDataEvent[] = [];
+    let clearOperation: Promise<void> | undefined;
+    let inputQueue = Promise.resolve();
+    const hostStyles = window.getComputedStyle(host);
+    const terminal = new Terminal({
+      cursorBlink: true,
+      fontFamily: TERMINAL_FONT_FAMILY,
+      fontSize: codeFontSizeRef.current,
+      fontWeight: "400",
+      fontWeightBold: "600",
+      lineHeight: 1.05,
+      drawBoldTextInBrightColors: true,
+      scrollback: 5_000,
+      scrollbar: { width: SCROLLBAR_TRACK_SIZE },
+      minimumContrastRatio: resolvedTheme === "light" ? 4.5 : 1,
+      theme: buildTerminalTheme(resolvedTheme, hostStyles.backgroundColor, hostStyles.color, terminalSelectionColors(host)),
+    });
+    terminalRef.current = terminal;
+    const fit = new FitAddon();
+    const activateLink = (event: MouseEvent, target: TerminalLinkAction) => {
+      if (!isPrimaryTerminalLinkActivation(event)) return;
+      const openInSystem = matchesPointerShortcut('terminal.openLinkInSystem', event, platform);
+      const openInApp = matchesPointerShortcut('terminal.openLinkInApp', event, platform);
+      if (openInSystem || openInApp) {
+        if (target.kind === 'url') {
+          if (openInSystem) void runPrimaryLinkAction(target);
+        } else if (openInSystem) {
+          void openSystemLink(target.params);
+        } else {
+          void runPrimaryLinkAction(target);
+        }
+        return;
+      }
+      setMenuMode({ kind: 'link', target });
+      requestAnimationFrame(() => {
+        const trigger = menuTriggerRef.current;
+        if (!trigger) return;
+        linkMenuInvocationRef.current = true;
+        try {
+          trigger.dispatchEvent(new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            clientX: event.clientX,
+            clientY: event.clientY,
+          }));
+        } finally {
+          linkMenuInvocationRef.current = false;
+        }
+      });
+    };
+    const links = new WebLinksAddon((event, uri) => activateLink(event, { kind: 'url', url: uri }));
+    let webgl: WebglAddon | undefined;
+    terminal.loadAddon(fit);
+    terminal.loadAddon(links);
+    terminal.open(host);
+    let scrollbarIdleTimer: number | undefined;
+    const syncScrollbarOverflow = (): boolean => {
+      const overflow = hasTerminalScrollbarOverflow(terminal.buffer.active.baseY);
+      const nextValue = String(overflow);
+      if (host.dataset.scrollbarOverflow !== nextValue) host.dataset.scrollbarOverflow = nextValue;
+      return overflow;
+    };
+    const markScrollbarActive = (): void => {
+      host.dataset.scrollbarActive = "true";
+      if (scrollbarIdleTimer !== undefined) window.clearTimeout(scrollbarIdleTimer);
+      scrollbarIdleTimer = window.setTimeout(() => {
+        delete host.dataset.scrollbarActive;
+        scrollbarIdleTimer = undefined;
+      }, SCROLLBAR_IDLE_DELAY_MS);
+    };
+    const finishScrollbarDrag = (): void => { delete host.dataset.scrollbarDragging; };
+    const onScrollbarPointerDown = (event: PointerEvent): void => {
+      if (!(event.target instanceof Element) || !event.target.closest('.xterm-scrollbar, .scrollbar')) return;
+      host.dataset.scrollbarDragging = "true";
+      markScrollbarActive();
+    };
+    syncScrollbarOverflow();
+    const scrollDisposable = terminal.onScroll(() => {
+      if (syncScrollbarOverflow()) markScrollbarActive();
+    });
+    const writeParsedDisposable = terminal.onWriteParsed(syncScrollbarOverflow);
+    const bufferChangeDisposable = terminal.buffer.onBufferChange(syncScrollbarOverflow);
+    host.addEventListener('pointerdown', onScrollbarPointerDown, true);
+    window.addEventListener('pointerup', finishScrollbarDrag, true);
+    window.addEventListener('pointercancel', finishScrollbarDrag, true);
+    terminal.attachCustomKeyEventHandler((event) => {
+      const action = resolveTerminalShortcutAction(event, platform);
+      if (!action) return true;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.type !== 'keydown' || event.repeat) return false;
+      if (action === 'copy') void copySelection();
+      else if (action === 'select-all') terminal.selectAll();
+      else void pasteClipboard();
+      return false;
+    });
+    const fileLinks = terminal.registerLinkProvider(createTerminalFileLinkProvider({
+      terminal,
+      resolve: async (pathText) => {
+        const targetSessionId = sessionIdRef.current;
+        if (!targetSessionId) return { status: 'unavailable' };
+        return window.hearth.terminal.resolveLinkTarget({ sessionId: targetSessionId, pathText });
+      },
+      activate: (event, link, value) => {
+        const targetSessionId = sessionIdRef.current;
+        if (!targetSessionId) return;
+        activateLink(event, {
+          kind: 'path',
+          value,
+          link,
+          params: { sessionId: targetSessionId, pathText: link.pathText, resolutionId: value.resolutionId },
+        });
+      },
+    }));
+    const cwdHandler = terminal.parser.registerOscHandler(7, (value) => {
+      const cwd = parseTerminalCwd(value, platform, cwdRef.current);
+      if (cwd) cwdRef.current = cwd;
+      return true;
+    });
+
+    const acknowledge = (event: TerminalDataEvent) => {
+      processedBytes += event.byteLength;
+      void window.hearth.terminal.ackData({
+        sessionId: event.sessionId,
+        throughSequence: event.sequence,
+        processedBytes,
+      });
+    };
+    const renderData = (event: TerminalDataEvent) => {
+      if (event.sequence <= lastSequence) return;
+      if (event.sequence !== lastSequence + 1) {
+        void hydrate(event.sessionId);
+        return;
+      }
+      lastSequence = event.sequence;
+      terminal.write(event.data, () => acknowledge(event));
+    };
+    const renderExit = () => {
+      if (!hydrated || !exit || exitRenderedGeneration === outputLifecycle.generation) return;
+      exitRenderedGeneration = outputLifecycle.generation;
+      terminal.write(terminalExitMarker(exit));
+    };
+    const hydrate = async (id: TerminalSessionId) => {
+      const generation = outputLifecycle.beginHydration();
+      if (generation === undefined) return;
+      hydrated = false;
+      onParkReadyChangeRef.current(false);
+      const snapshot = await window.hearth.terminal.getSnapshot({ sessionId: id });
+      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return;
+      terminal.reset();
+      await new Promise<void>((resolve) => terminal.write(snapshot.ansi, resolve));
+      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return;
+      lastSequence = snapshot.throughSequence;
+      await window.hearth.terminal.ackData({
+        sessionId: id,
+        throughSequence: snapshot.throughSequence,
+        processedBytes,
+      });
+      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return;
+      const queued = terminalEventsAfterSequence([pendingData.splice(0)], snapshot.throughSequence);
+      if (hasTerminalSequenceGap(queued, snapshot.throughSequence)) {
+        pendingData.push(...queued);
+        void hydrate(id);
+        return;
+      }
+      hydrated = true;
+      queued.forEach(renderData);
+      renderExit();
+      onParkReadyChangeRef.current(true);
+    };
+    clearRef.current = () => {
+      if (clearOperation) return clearOperation;
+      const targetSessionId = sessionId;
+      if (!targetSessionId) return Promise.resolve();
+      const clearGeneration = outputLifecycle.beginClear();
+      const hadExitAtClearStart = exit !== undefined;
+      const pendingBeforeClear = pendingData.splice(0);
+      hydrated = false;
+      onParkReadyChangeRef.current(false);
+      clearPendingData.length = 0;
+      clearOperation = (async () => {
+        try {
+          const result = await window.hearth.terminal.clear({ sessionId: targetSessionId });
+          // An older snapshot may already be inside xterm's parser queue even though its generation is invalid.
+          await waitForTerminalWritesParsed(terminal);
+          if (disposed || sessionId !== targetSessionId || !outputLifecycle.isCurrent(clearGeneration)) return;
+          terminal.clear();
+          terminal.scrollToBottom();
+          syncScrollbarOverflow();
+          lastSequence = Math.max(lastSequence, result.throughSequence);
+          // Runtime owns the clear boundary; only events produced after that sequence may survive locally.
+          const survivors = terminalEventsAfterSequence(
+            [pendingBeforeClear, clearPendingData.splice(0)],
+            result.throughSequence,
+          );
+          const requiresHydration = outputLifecycle.finishClear()
+            || hasTerminalSequenceGap(survivors, lastSequence);
+          if (requiresHydration) {
+            pendingData.push(...survivors);
+            try {
+              await hydrate(targetSessionId);
+            } catch (reason) {
+              onParkReadyChangeRef.current(true);
+              throw reason;
+            }
+            return;
+          }
+          hydrated = true;
+          survivors.forEach(renderData);
+          if (hadExitAtClearStart && exit) exitRenderedGeneration = outputLifecycle.generation;
+          else renderExit();
+          onParkReadyChangeRef.current(true);
+        } catch (reason) {
+          if (!disposed && sessionId === targetSessionId && outputLifecycle.isCurrent(clearGeneration)) {
+            // A failed clear can be partially applied, so recover from Runtime instead of replaying stale local state.
+            pendingData.push(...terminalEventsAfterSequence(
+              [pendingBeforeClear, clearPendingData.splice(0)],
+              0,
+            ));
+            outputLifecycle.finishClear();
+            try {
+              await hydrate(targetSessionId);
+            } catch {
+              onParkReadyChangeRef.current(true);
+            }
+          }
+          throw reason;
+        } finally {
+          clearOperation = undefined;
+        }
+      })();
+      return clearOperation;
+    };
+    const unsubscribe = window.hearth.terminal.onEvent((event) => {
+      if (event.type === "terminal.runtimeLost") {
+        if (sessionId) terminal.write("\r\n\x1b[31m── terminal runtime stopped; a new session is required ──\x1b[0m\r\n");
+        sessionId = undefined;
+        attachedSessionId = undefined;
+        writable = false;
+        writableRef.current = false;
+        hydrated = false;
+        exit = undefined;
+        exitRenderedGeneration = undefined;
+        outputLifecycle.invalidate();
+        pendingData.length = 0;
+        clearPendingData.length = 0;
+        lastSequence = 0;
+        processedBytes = 0;
+        lastForwardedSize = undefined;
+        onParkReadyChangeRef.current(true);
+        scheduleAttach();
+        return;
+      }
+      if (event.type === "terminal.sessionChanged" && event.session.id === sessionId) {
+        writable = event.session.state === "running";
+        writableRef.current = writable;
+        if (event.session.state === "exited" && event.session.exit) {
+          exit = event.session.exit;
+          renderExit();
+        }
+      } else if (event.type === "terminal.data" && event.sessionId === sessionId) {
+        if (outputLifecycle.clearing) clearPendingData.push(event);
+        else if (hydrated) renderData(event);
+        else pendingData.push(event);
+      } else if (event.type === "terminal.snapshotRequired" && event.sessionId === sessionId) {
+        if (outputLifecycle.requestHydration()) void hydrate(event.sessionId);
+      } else if (event.type === "terminal.exit" && event.sessionId === sessionId) {
+        writable = false;
+        writableRef.current = false;
+        exit = event.exit;
+        renderExit();
+      }
+    });
+
+    const inputDisposable = terminal.onData((data) => {
+      const targetSessionId = sessionId;
+      if (!targetSessionId || !writable) return;
+      const chunks = splitTerminalInput(data);
+      inputQueue = inputQueue
+        .then(async () => {
+          for (const chunk of chunks) {
+            await window.hearth.terminal.write({ sessionId: targetSessionId, data: chunk });
+          }
+        })
+        .catch((reason) => {
+          if (!disposed && sessionId === targetSessionId) {
+            setError(reason instanceof Error ? reason.message : String(reason));
+          }
+        });
+    });
+    const resolveGeometryWaiters = () => {
+      for (const resolve of geometryWaiters.splice(0)) resolve();
+    };
+
+    /** Forwards xterm's applied grid so xterm remains the sole runtime resize authority. */
+    const forwardPtyResize = (dimensions: TerminalDimensions) => {
+      const targetSessionId = sessionId;
+      if (disposed || !targetSessionId || !writable || !isUsableTerminalDimensions(dimensions)) return;
+      if (
+        lastForwardedSize?.sessionId === targetSessionId &&
+        lastForwardedSize.cols === dimensions.cols &&
+        lastForwardedSize.rows === dimensions.rows
+      ) return;
+      const attemptedSize = { sessionId: targetSessionId, ...dimensions };
+      lastForwardedSize = attemptedSize;
+      void window.hearth.terminal.resize({ sessionId: targetSessionId, ...dimensions }).catch((reason) => {
+        if (!disposed && sessionId === targetSessionId) {
+          if (lastForwardedSize === attemptedSize) lastForwardedSize = undefined;
+          setError(reason instanceof Error ? reason.message : String(reason));
+        }
+      });
+    };
+    const resizeDisposable = terminal.onResize(({ cols, rows }) => {
+      syncScrollbarOverflow();
+      forwardPtyResize({ cols, rows });
+    });
+
+    /** Reads dimensions defensively because xterm has no renderer metrics while hidden. */
+    const proposeDimensions = (): TerminalDimensions | undefined => {
+      try {
+        return fit.proposeDimensions() ?? undefined;
+      } catch {
+        return undefined;
+      }
+    };
+
+    /** Captures the visible content anchor before width shrink reflows buffer rows. */
+    const captureScrollIntent = () => {
+      const buffer = terminal.buffer.active;
+      if (buffer.viewportY >= buffer.baseY) return { kind: "bottom" as const };
+      const markerOffset = buffer.viewportY - buffer.baseY - buffer.cursorY;
+      return {
+        kind: "pinned" as const,
+        fallbackLine: buffer.viewportY,
+        marker: terminal.registerMarker(markerOffset),
+      };
+    };
+
+    /** Restores bottom-follow or the pinned viewport after xterm completes reflow. */
+    const restoreScrollIntent = (intent: ReturnType<typeof captureScrollIntent>) => {
+      if (intent.kind === "bottom") {
+        terminal.scrollToBottom();
+        return;
+      }
+      try {
+        terminal.scrollToLine(
+          resolveTerminalScrollLine(
+            intent.marker,
+            intent.fallbackLine,
+            terminal.buffer.active.baseY,
+          ),
+        );
+      } finally {
+        intent.marker?.dispose();
+      }
+    };
+
+    /** Attaches WebGL only after a measurable fit and repairs renderer metric changes. */
+    function attachWebglAfterFit() {
+      if (disposed || webgl || webglDisabledAfterContextLoss || webglAttachFailed) return;
+      try {
+        const addon = new WebglAddon();
+        addon.onContextLoss(() => {
+          if (webgl !== addon) return;
+          webgl = undefined;
+          webglDisabledAfterContextLoss = true;
+          addon.dispose();
+          if (webglRefreshFrame !== undefined) cancelAnimationFrame(webglRefreshFrame);
+          webglRefreshFrame = requestAnimationFrame(() => {
+            webglRefreshFrame = undefined;
+            if (disposed) return;
+            safeFit();
+            terminal.refresh(0, Math.max(0, terminal.rows - 1));
+          });
+        });
+        terminal.loadAddon(addon);
+        webgl = addon;
+        terminal.refresh(0, Math.max(0, terminal.rows - 1));
+        // DOM and WebGL may measure a cell differently; settle that transition once.
+        if (webglRefreshFrame !== undefined) cancelAnimationFrame(webglRefreshFrame);
+        webglRefreshFrame = requestAnimationFrame(() => {
+          webglRefreshFrame = undefined;
+          requestStableRuntimeFit();
+        });
+      } catch {
+        webglAttachFailed = true;
+        webgl?.dispose();
+        webgl = undefined;
+      }
+    }
+
+    /** Applies one measurable grid change and preserves the user's scroll position. */
+    function safeFit(): boolean {
+      if (disposed) return false;
+      const proposed = proposeDimensions();
+      if (!isMeasurableTerminalGeometry(terminalHost.getBoundingClientRect(), proposed)) return false;
+      if (terminal.cols !== proposed.cols || terminal.rows !== proposed.rows) {
+        const scrollIntent = captureScrollIntent();
+        try {
+          fit.fit();
+        } finally {
+          restoreScrollIntent(scrollIntent);
+        }
+      }
+      if (initialGeometryReady) attachWebglAfterFit();
+      return true;
+    }
+
+    const runtimeFitScheduler = createStableTerminalFitScheduler({
+      cancelFrame: cancelAnimationFrame,
+      canMeasure: (dimensions) =>
+        !disposed &&
+        initialGeometryReady &&
+        isMeasurableTerminalGeometry(terminalHost.getBoundingClientRect(), dimensions),
+      fit: safeFit,
+      getCurrent: () => ({ cols: terminal.cols, rows: terminal.rows }),
+      measure: proposeDimensions,
+      requestFrame: requestAnimationFrame,
+    });
+
+    /** Coalesces ResizeObserver bursts and performs at most one fit for a stable grid. */
+    function requestStableRuntimeFit() {
+      runtimeFitScheduler.request();
+    }
+
+    /** Applies known discrete layout changes before paint instead of waiting for the observer. */
+    const fitRuntimeSynchronously = () => {
+      if (disposed || !initialGeometryReady) return;
+      runtimeFitScheduler.runSynchronously();
+    };
+    fitTerminalRef.current = fitRuntimeSynchronously;
+
+    const runInitialFit = () => {
+      fitFrame = undefined;
+      if (disposed || initialGeometryReady || !fontsReady) return;
+
+      const proposed = proposeDimensions();
+      const hostBounds = host.getBoundingClientRect();
+      const sampledAt = performance.now();
+      geometryStability = sampleTerminalGeometry(geometryStability, proposed, sampledAt);
+      if (geometrySettleTimer) {
+        clearTimeout(geometrySettleTimer);
+        geometrySettleTimer = undefined;
+      }
+      const measurementDecision = decideInitialTerminalMeasurement(hostBounds, proposed);
+      if (measurementDecision !== "ready") {
+        if (
+          measurementDecision === "retry" &&
+          initialMeasurementRetryFrames < MAX_INITIAL_TERMINAL_MEASURE_RETRY_FRAMES
+        ) {
+          // A measurable host can precede xterm character metrics by a few frames.
+          initialMeasurementRetryFrames += 1;
+          scheduleInitialFit();
+        } else if (measurementDecision === "wait") {
+          // ResizeObserver restarts measurement when a hidden or undersized host becomes usable.
+          initialMeasurementRetryFrames = 0;
+        }
+        return;
+      }
+      initialMeasurementRetryFrames = 0;
+
+      const settled = settledTerminalDimensions(geometryStability, sampledAt);
+      if (settled) {
+        fit.fit();
+        initialGeometryReady = true;
+        // DOM geometry is already authoritative; WebGL refits asynchronously if its metrics differ.
+        resolveGeometryWaiters();
+        attachWebglAfterFit();
+        return;
+      }
+
+      if (geometryStability.consecutiveSamples < 2) {
+        scheduleInitialFit();
+        return;
+      }
+      const elapsed = sampledAt - (geometryStability.changedAt ?? sampledAt);
+      geometrySettleTimer = setTimeout(
+        scheduleInitialFit,
+        Math.max(0, INITIAL_TERMINAL_GEOMETRY_SETTLE_MS - elapsed),
+      );
+    };
+    const scheduleInitialFit = () => {
+      if (fitFrame === undefined) fitFrame = window.requestAnimationFrame(runInitialFit);
+    };
+    const waitForInitialGeometry = () => new Promise<void>((resolve) => {
+      if (initialGeometryReady) {
+        resolve();
+        return;
+      }
+      geometryWaiters.push(resolve);
+      scheduleInitialFit();
+    });
+    const resizeObserver = new ResizeObserver(() => {
+      if (initialGeometryReady) requestStableRuntimeFit();
+      else {
+        initialMeasurementRetryFrames = 0;
+        scheduleInitialFit();
+      }
+    });
+    resizeObserver.observe(host);
+    const unsubscribeSyncTerminalFit = onSyncTerminalFit(fitRuntimeSynchronously);
+    void document.fonts.ready.then(() => {
+      if (disposed) return;
+      fontsReady = true;
+      initialMeasurementRetryFrames = 0;
+      scheduleInitialFit();
+    });
+    const unsubscribeResume = window.hearth.system.onResume(() => {
+      webglDisabledAfterContextLoss = false;
+      webglAttachFailed = false;
+      safeFit();
+      attachWebglAfterFit();
+      if (sessionId) void hydrate(sessionId);
+    });
+
+    const attach = async (config: TerminalPaneConfig) => {
+      await waitForInitialGeometry();
+      if (disposed) return;
+      const created = await window.hearth.terminal.create({
+        workspaceId,
+        tabId: tab.id,
+        paneId: config.id,
+        target: config.target,
+        shellProfileId: config.shellProfileId,
+        cwd: config.cwd,
+        cols: terminal.cols,
+        rows: terminal.rows,
+      });
+      attachedSessionId = created.session.id;
+      writable = created.session.state === "running";
+      writableRef.current = writable;
+      cwdRef.current = created.session.cwd;
+      exit = created.session.state === "exited" ? created.session.exit : undefined;
+      exitRenderedGeneration = undefined;
+      sessionIdRef.current = created.session.id;
+      onDefaultTitleResolvedRef.current(
+        tab.id,
+        createTerminalTabTitle(created.shellName, created.session.cwd),
+      );
+      if (disposed) {
+        void window.hearth.terminal.setVisibility({ sessionId: created.session.id, visible: false });
+        return;
+      }
+      onParkReadyChangeRef.current(false);
+      // Subscribe this pane identity before follow-up RPCs so output emitted during attach is buffered.
+      sessionId = created.session.id;
+      lastForwardedSize = {
+        sessionId: created.session.id,
+        cols: created.session.cols,
+        rows: created.session.rows,
+      };
+      if (created.session.cols !== terminal.cols || created.session.rows !== terminal.rows) {
+        forwardPtyResize({ cols: terminal.cols, rows: terminal.rows });
+      }
+      await window.hearth.terminal.setVisibility({ sessionId: created.session.id, visible: activeRef.current });
+      if (disposed) {
+        void window.hearth.terminal.setVisibility({ sessionId: created.session.id, visible: false });
+        return;
+      }
+      await hydrate(sessionId);
+      if (created.agentRecovery.status === "failed") {
+        const detail = created.agentRecovery.message ? ` ${created.agentRecovery.message}` : "";
+        terminal.writeln(`\r\n\x1b[33m${t('terminal.recoveryFailed')}${detail}\x1b[0m`);
+      } else if (created.agentRecovery.status === "skipped" && created.agentRecovery.message) {
+        terminal.writeln(`\r\n\x1b[2m${created.agentRecovery.message}\x1b[0m`);
+      }
+      if (activeRef.current) terminal.focus();
+    };
+    function scheduleAttach(delay = 500) {
+      if (reattachTimer) clearTimeout(reattachTimer);
+      reattachTimer = setTimeout(() => {
+        void attach(pane).then(() => setError(undefined)).catch((reason) => {
+          if (!disposed) {
+            setError(reason instanceof Error ? reason.message : String(reason));
+            scheduleAttach(1_500);
+          }
+        });
+      }, delay);
+    }
+    scheduleAttach(0);
+
+    return () => {
+      disposed = true;
+      outputLifecycle.invalidate();
+      writableRef.current = false;
+      clearRef.current = async () => undefined;
+      sessionIdRef.current = undefined;
+      if (attachedSessionId) void window.hearth.terminal.setVisibility({ sessionId: attachedSessionId, visible: false });
+      if (reattachTimer) clearTimeout(reattachTimer);
+      if (fitFrame !== undefined) cancelAnimationFrame(fitFrame);
+      if (webglRefreshFrame !== undefined) cancelAnimationFrame(webglRefreshFrame);
+      if (geometrySettleTimer) clearTimeout(geometrySettleTimer);
+      if (scrollbarIdleTimer !== undefined) clearTimeout(scrollbarIdleTimer);
+      delete host.dataset.scrollbarActive;
+      delete host.dataset.scrollbarDragging;
+      delete host.dataset.scrollbarOverflow;
+      host.removeEventListener('pointerdown', onScrollbarPointerDown, true);
+      window.removeEventListener('pointerup', finishScrollbarDrag, true);
+      window.removeEventListener('pointercancel', finishScrollbarDrag, true);
+      resolveGeometryWaiters();
+      runtimeFitScheduler.cancel();
+      unsubscribe();
+      unsubscribeResume();
+      unsubscribeSyncTerminalFit();
+      resizeObserver.disconnect();
+      inputDisposable.dispose();
+      resizeDisposable.dispose();
+      scrollDisposable.dispose();
+      writeParsedDisposable.dispose();
+      bufferChangeDisposable.dispose();
+      webgl?.dispose();
+      links.dispose();
+      fileLinks.dispose();
+      cwdHandler.dispose();
+      fit.dispose();
+      terminal.dispose();
+      if (fitTerminalRef.current === fitRuntimeSynchronously) fitTerminalRef.current = () => undefined;
+      if (terminalRef.current === terminal) terminalRef.current = undefined;
+    };
+  }, [copySelection, executionKey, openSystemLink, pasteClipboard, platform, runPrimaryLinkAction, t, tab.id, workspaceId]);
+
+  if (!pane) return <div className="p-4 text-sm text-destructive">{t('terminal.missingPane')}</div>;
+  const linkTarget = menuMode.kind === 'link' ? menuMode.target : undefined;
+  const pathTarget = linkTarget?.kind === 'path' ? linkTarget : undefined;
+  const primaryLinkLabel = pathTarget?.value.status === 'resolved' && pathTarget.value.kind === 'workspace'
+    ? t('terminal.switchWorkspace', { defaultValue: 'Switch to Workspace' })
+    : pathTarget?.value.status === 'resolved' && pathTarget.value.kind === 'file'
+      ? t('terminal.openFileInApp', { defaultValue: 'Open in App' })
+      : t('terminal.openInSystem', { defaultValue: 'Open in System' });
+  return (
+    <>
+      <ContextMenu open={contextMenuOpen} onOpenChange={setContextMenuOpen}>
+        <ContextMenuTrigger asChild>
+          <section
+            ref={menuTriggerRef}
+            className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background text-foreground"
+            onContextMenu={() => {
+              if (!linkMenuInvocationRef.current) setMenuMode({ kind: 'terminal' });
+            }}
+          >
+            <div ref={hostRef} className="terminal-host min-h-0 min-w-0 flex-1 bg-background p-1 text-foreground" />
+            {error ? <div className="absolute inset-x-3 bottom-3 rounded-md bg-destructive px-3 py-2 text-xs text-destructive-foreground">{error}</div> : null}
+          </section>
+        </ContextMenuTrigger>
+        <ContextMenuContent
+          className={menuMode.kind === 'link' ? 'w-[19rem]' : undefined}
+          onCloseAutoFocus={(event) => {
+            if (!pendingSelectAllRef.current) return;
+            event.preventDefault();
+            pendingSelectAllRef.current = false;
+            terminalRef.current?.focus();
+            terminalRef.current?.selectAll();
+          }}
+        >
+          {menuMode.kind === 'link' && linkTarget ? (
+            <ContextMenuGroup>
+              {linkTarget.kind === 'url' ? (
+                <>
+                  <ContextMenuItem disabled>
+                    {t('terminal.openBrowserInApp', { defaultValue: 'Open in App' })}
+                    <ShortcutKbd className="ml-auto" commandId="terminal.openLinkInApp" />
+                  </ContextMenuItem>
+                  <ContextMenuItem onSelect={() => void runPrimaryLinkAction(linkTarget)}>
+                    {t('terminal.openWithSystemBrowser', { defaultValue: 'Open with System Browser' })}
+                    <ShortcutKbd className="ml-auto" commandId="terminal.openLinkInSystem" />
+                  </ContextMenuItem>
+                </>
+              ) : (
+                <>
+                  <ContextMenuItem onSelect={() => void runPrimaryLinkAction(linkTarget)}>
+                    {primaryLinkLabel}<ShortcutKbd className="ml-auto" commandId="terminal.openLinkInApp" />
+                  </ContextMenuItem>
+                  {pathTarget?.value.status === 'resolved' && (pathTarget.value.kind === 'workspace' || pathTarget.value.kind === 'file') ? (
+                    <ContextMenuItem onSelect={() => void openSystemLink(pathTarget.params)}>
+                      {pathTarget.value.kind === 'file'
+                        ? t('terminal.openFileWithDefaultApp', { defaultValue: 'Open with Default App' })
+                        : t('terminal.openInSystem', { defaultValue: 'Open in System' })}
+                      <ShortcutKbd className="ml-auto" commandId="terminal.openLinkInSystem" />
+                    </ContextMenuItem>
+                  ) : null}
+                </>
+              )}
+            </ContextMenuGroup>
+          ) : (
+            <>
+              <ContextMenuGroup>
+                <ContextMenuItem disabled={!terminalRef.current?.hasSelection()} onSelect={() => void copySelection()}>
+                  <HugeiconsIcon icon={CopyIcon} />{t('terminal.copy', { defaultValue: 'Copy' })}<ShortcutKbd className="ml-auto" commandId="terminal.copy" />
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => { pendingSelectAllRef.current = true; }}>
+                  <HugeiconsIcon icon={TextSelectionIcon} />{t('terminal.selectAll', { defaultValue: 'Select All' })}<ShortcutKbd className="ml-auto" commandId="terminal.selectAll" />
+                </ContextMenuItem>
+                <ContextMenuItem disabled={!writableRef.current} onSelect={() => void pasteClipboard()}>
+                  <HugeiconsIcon icon={ClipboardPasteIcon} />{t('terminal.paste', { defaultValue: 'Paste' })}<ShortcutKbd className="ml-auto" commandId="terminal.paste" />
+                </ContextMenuItem>
+              </ContextMenuGroup>
+              <ContextMenuSeparator />
+              <ContextMenuGroup>
+                <ContextMenuItem onSelect={() => { setTitleDraft(tab.customTitle ?? tab.title); setTitleDialogOpen(true); }}>
+                  <HugeiconsIcon icon={PencilEdit01Icon} />{t('terminal.setTitle', { defaultValue: 'Set Title' })}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => void clearRef.current().catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)))}>
+                  <HugeiconsIcon icon={Delete01Icon} />{t('terminal.clearScreen', { defaultValue: 'Clear Screen' })}
+                </ContextMenuItem>
+              </ContextMenuGroup>
+            </>
+          )}
+        </ContextMenuContent>
+      </ContextMenu>
+
+      <Dialog open={titleDialogOpen} onOpenChange={setTitleDialogOpen}>
+        <DialogContent showCloseButton={false}>
+          <form onSubmit={(event) => {
+            event.preventDefault();
+            const title = titleDraft.trim();
+            if (!title) return;
+            void onTitleChange(tab.id, title).then(() => setTitleDialogOpen(false));
+          }}>
+            <DialogHeader>
+              <DialogTitle>{t('terminal.setTitle', { defaultValue: 'Set Terminal Title' })}</DialogTitle>
+              <DialogDescription>{t('terminal.setTitleDescription', { defaultValue: 'Choose the title shown on this Terminal tab.' })}</DialogDescription>
+            </DialogHeader>
+            <FieldGroup className="py-4">
+              <Field>
+                <FieldLabel htmlFor={`terminal-title-${tab.id}`}>{t('terminal.title', { defaultValue: 'Title' })}</FieldLabel>
+                <Input id={`terminal-title-${tab.id}`} autoFocus value={titleDraft} maxLength={128} onChange={(event) => setTitleDraft(event.target.value)} />
+              </Field>
+            </FieldGroup>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setTitleDialogOpen(false)}>{t('common.cancel')}</Button>
+              <Button type="submit" disabled={!titleDraft.trim()}>{t('common.save', { defaultValue: 'Save' })}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

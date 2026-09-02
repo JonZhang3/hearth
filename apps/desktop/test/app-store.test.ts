@@ -1,0 +1,954 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import type { FileDiskBaseline, FileTab, GitDiffTab, ProviderSettingsEntry, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
+import { createTerminalTab } from '@hearth/core';
+
+import {
+  hasOperationalCommitMessageModel,
+  readLanguagePreference,
+  resolveLanguagePreference,
+  useAppStore,
+} from '../src/renderer/store/app-store';
+
+const WORKSPACE_ID = 'workspace-files' as WorkspaceId;
+const BASELINE: FileDiskBaseline = { kind: 'existing', mtime: 1, size: 4, etag: '1-4' };
+const NEXT_BASELINE: FileDiskBaseline = { kind: 'existing', mtime: 2, size: 8, etag: '2-8' };
+
+function fileSession(draft?: string): { session: WorkspaceSession; tab: FileTab } {
+  const tab: FileTab = {
+    id: 'file-tab',
+    kind: 'file',
+    title: 'file.ts',
+    status: 'ready',
+    workspaceId: WORKSPACE_ID,
+    relativePath: 'file.ts',
+    viewMode: 'source',
+    dirtyDraftContent: draft,
+    createdAt: new Date(0).toISOString(),
+  };
+  return {
+    tab,
+    session: {
+      schemaVersion: 2,
+      workspaceId: WORKSPACE_ID,
+      tabs: [tab],
+      activeTabId: tab.id,
+      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
+      updatedAt: new Date(0).toISOString(),
+    },
+  };
+}
+
+function gitDiffSession(): { session: WorkspaceSession; tab: GitDiffTab } {
+  const tab: GitDiffTab = {
+    id: 'git-diff-tab',
+    kind: 'git-diff',
+    title: 'file.ts',
+    status: 'ready',
+    workspaceId: WORKSPACE_ID,
+    source: { kind: 'status', area: 'unstaged', path: 'file.ts' },
+    createdAt: new Date(0).toISOString(),
+  };
+  return {
+    tab,
+    session: {
+      schemaVersion: 2,
+      workspaceId: WORKSPACE_ID,
+      tabs: [tab],
+      activeTabId: tab.id,
+      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
+      updatedAt: new Date(0).toISOString(),
+    },
+  };
+}
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((next) => { resolve = next; });
+  return { promise, resolve };
+}
+
+function deferredValue<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((next) => { resolve = next; });
+  return { promise, resolve };
+}
+
+function installFileWindow(writeText: () => Promise<void>): { writes: string[]; restore: () => void } {
+  const previous = globalThis.window;
+  const writes: string[] = [];
+  const stub = {
+    hearth: {
+      files: {
+        writeTextConditional: async (_workspaceId: WorkspaceId, _relativePath: string, content: string) => {
+          writes.push(content);
+          await writeText();
+          return { status: 'saved' as const, result: { relativePath: 'file.ts', size: content.length, mtime: 2, modifiedAt: new Date().toISOString(), etag: `2-${content.length}` } };
+        },
+      },
+      updateWorkspaceSession: async (session: WorkspaceSession) => session,
+    },
+  };
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: stub });
+  return {
+    writes,
+    restore: () => {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    },
+  };
+}
+
+afterEach(() => {
+  useAppStore.setState({
+    workspaceSession: undefined,
+    fileWorkingCopies: {},
+    fileCloseConfirmation: undefined,
+    applicationCloseConfirmation: false,
+    applicationCloseRequest: undefined,
+    workspaceError: undefined,
+    availableExternalApplications: [],
+    externalApplicationsLoading: false,
+    externalApplicationsError: undefined,
+    defaultExternalApplicationId: null,
+  });
+});
+
+describe('Renderer application store', () => {
+  test('derives commit-message model availability from shared ready Provider state', () => {
+    const entry = {
+      config: { instanceId: 'codex', enabled: true },
+      snapshot: {
+        status: 'error',
+        models: [{ availability: 'available' }],
+      },
+    } as ProviderSettingsEntry;
+    const state = {
+      providerApplicationSettings: {
+        checkForUpdates: true,
+        commitMessageModel: { instanceId: 'codex', model: 'gpt-5' },
+        commitMessagePrompt: 'Write a concise subject.',
+      },
+      providerEntries: [entry],
+    } as Pick<ReturnType<typeof useAppStore.getState>, 'providerApplicationSettings' | 'providerEntries'>;
+
+    expect(hasOperationalCommitMessageModel(state)).toBe(false);
+    state.providerEntries = [{ ...entry, snapshot: { ...entry.snapshot!, status: 'ready' } }];
+    expect(hasOperationalCommitMessageModel(state)).toBe(true);
+    state.providerApplicationSettings = { ...state.providerApplicationSettings!, commitMessageModel: null };
+    expect(hasOperationalCommitMessageModel(state)).toBe(false);
+  });
+
+  test('opens a Settings section and returns without persisting navigation', () => {
+    useAppStore.setState({ activeView: 'workbench', previousViewBeforeSettings: 'workbench', settingsSection: 'general' });
+    useAppStore.getState().openSettings('providers');
+    expect(useAppStore.getState()).toMatchObject({ activeView: 'settings', previousViewBeforeSettings: 'workbench', settingsSection: 'providers' });
+    useAppStore.getState().closeSettings();
+    expect(useAppStore.getState()).toMatchObject({ activeView: 'workbench', settingsSection: 'general' });
+  });
+
+  test('validates explicit and system language preferences', () => {
+    const storage = { getItem: () => 'zh-TW' };
+    expect(readLanguagePreference(storage)).toBe('zh-TW');
+    expect(readLanguagePreference({ getItem: () => 'invalid' })).toBe('system');
+    expect(resolveLanguagePreference('system', ['ja-JP'])).toBe('ja');
+    expect(resolveLanguagePreference('zh-CN', ['ja-JP'])).toBe('zh-CN');
+  });
+
+  test('loads installed applications and stores an explicit default', async () => {
+    const previous = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        localStorage: { setItem: () => undefined },
+        hearth: {
+          externalApplications: {
+            list: async () => [
+              { id: 'vscode', label: 'VS Code', category: 'editor', iconDataUrl: null },
+              { id: 'zed', label: 'Zed', category: 'editor', iconDataUrl: null },
+            ],
+          },
+        },
+      },
+    });
+    try {
+      await useAppStore.getState().loadExternalApplications();
+      useAppStore.getState().setDefaultExternalApplication('zed');
+      expect(useAppStore.getState()).toMatchObject({
+        externalApplicationsLoading: false,
+        externalApplicationsError: undefined,
+        defaultExternalApplicationId: 'zed',
+      });
+      expect(useAppStore.getState().availableExternalApplications.map(({ id }) => id)).toEqual(['vscode', 'zed']);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('keeps edits made while a save is writing and persists the latest draft', async () => {
+    const pendingWrite = deferred();
+    const installed = installFileWindow(() => pendingWrite.promise);
+    try {
+      const { session, tab } = fileSession();
+      useAppStore.setState({ workspaceSession: session, fileWorkingCopies: {} });
+      const state = useAppStore.getState();
+      state.initializeFileWorkingCopy(tab, 'disk', BASELINE);
+      state.updateFileWorkingCopy(tab.id, 'first save');
+      const saving = state.saveFileTab(tab.id);
+      while (installed.writes.length === 0) await Promise.resolve();
+      useAppStore.getState().updateFileWorkingCopy(tab.id, 'typed during save');
+      pendingWrite.resolve();
+      expect(await saving).toBe(true);
+
+      const latest = useAppStore.getState();
+      expect(latest.fileWorkingCopies[tab.id]).toMatchObject({ content: 'typed during save', savedContent: 'first save' });
+      expect((latest.workspaceSession?.tabs[0] as FileTab).dirtyDraftContent).toBe('typed during save');
+    } finally {
+      installed.restore();
+    }
+  });
+
+  test('does not close when new edits appear during save-and-close', async () => {
+    const pendingWrite = deferred();
+    const installed = installFileWindow(() => pendingWrite.promise);
+    try {
+      const { session, tab } = fileSession();
+      useAppStore.setState({ workspaceSession: session, fileWorkingCopies: {}, fileCloseConfirmation: { tabId: tab.id } });
+      const state = useAppStore.getState();
+      state.initializeFileWorkingCopy(tab, 'disk', BASELINE);
+      state.updateFileWorkingCopy(tab.id, 'save snapshot');
+      const closing = state.confirmFileClose(true);
+      while (installed.writes.length === 0) await Promise.resolve();
+      useAppStore.getState().updateFileWorkingCopy(tab.id, 'new edit');
+      pendingWrite.resolve();
+      await closing;
+
+      expect(useAppStore.getState().workspaceSession?.tabs.some((candidate) => candidate.id === tab.id)).toBe(true);
+      expect(useAppStore.getState().fileCloseConfirmation).toEqual({ tabId: tab.id });
+    } finally {
+      installed.restore();
+    }
+  });
+
+  test('checks the live Working Copy before the debounced draft exists', async () => {
+    const { session, tab } = fileSession();
+    useAppStore.setState({ workspaceSession: session, fileWorkingCopies: {} });
+    const state = useAppStore.getState();
+    state.initializeFileWorkingCopy(tab, 'disk', BASELINE);
+    state.updateFileWorkingCopy(tab.id, 'immediate edit');
+    await state.closeTab(tab.id);
+    expect(useAppStore.getState().fileCloseConfirmation).toEqual({ tabId: tab.id });
+  });
+
+  test('keeps a legacy draft blocked until the current disk baseline is confirmed', () => {
+    const { tab } = fileSession('legacy draft');
+    useAppStore.setState({ fileWorkingCopies: {} });
+
+    useAppStore.getState().initializeFileWorkingCopy(tab, 'current disk', BASELINE);
+
+    expect(useAppStore.getState().fileWorkingCopies[tab.id]).toMatchObject({
+      content: 'legacy draft',
+      savedContent: 'current disk',
+      diskBaseline: undefined,
+      conflict: BASELINE,
+    });
+  });
+
+  test('adopts the latest baseline when a clean File Working Copy reloads from disk', () => {
+    const { tab } = fileSession();
+    useAppStore.setState({ fileWorkingCopies: {} });
+    const state = useAppStore.getState();
+    state.initializeFileWorkingCopy(tab, 'disk', BASELINE);
+
+    state.replaceFileWorkingCopy(tab.id, 'external', NEXT_BASELINE);
+
+    expect(useAppStore.getState().fileWorkingCopies[tab.id]).toMatchObject({
+      content: 'external',
+      savedContent: 'external',
+      diskBaseline: NEXT_BASELINE,
+    });
+  });
+
+  test('adopts the latest baseline when a clean Git Diff refreshes', () => {
+    const { tab } = gitDiffSession();
+    useAppStore.setState({ fileWorkingCopies: {} });
+    const state = useAppStore.getState();
+    state.syncGitDiffWorkingCopy(tab, 'disk', BASELINE);
+
+    state.syncGitDiffWorkingCopy(tab, 'external', NEXT_BASELINE);
+
+    expect(useAppStore.getState().fileWorkingCopies[tab.id]).toMatchObject({
+      content: 'external',
+      savedContent: 'external',
+      diskBaseline: NEXT_BASELINE,
+    });
+  });
+
+  test('keeps an unstaged diff draft across refresh and confirms before close', async () => {
+    const { session, tab } = gitDiffSession();
+    useAppStore.setState({ workspaceSession: session, fileWorkingCopies: {} });
+    const state = useAppStore.getState();
+    state.syncGitDiffWorkingCopy(tab, 'disk', BASELINE);
+    state.updateFileWorkingCopy(tab.id, 'restored hunk');
+    state.syncGitDiffWorkingCopy(tab, 'external refresh');
+
+    expect(useAppStore.getState().fileWorkingCopies[tab.id]).toMatchObject({
+      content: 'restored hunk',
+      savedContent: 'disk',
+    });
+    await state.closeTab(tab.id);
+    expect(useAppStore.getState().fileCloseConfirmation).toEqual({ tabId: tab.id });
+  });
+
+  test('confirms before closing an unmounted unstaged diff draft', async () => {
+    const { session, tab } = gitDiffSession();
+    const dirtyTab: GitDiffTab = { ...tab, dirtyDraftContent: 'persisted draft', diskBaseline: BASELINE };
+    useAppStore.setState({ workspaceSession: { ...session, tabs: [dirtyTab] }, fileWorkingCopies: {} });
+
+    await useAppStore.getState().closeTab(tab.id);
+
+    expect(useAppStore.getState().fileCloseConfirmation).toEqual({ tabId: tab.id });
+  });
+
+  test('detects persisted drafts outside the active Workspace before application close', async () => {
+    const previous = globalThis.window;
+    const responses: Array<{ requestId: number; proceed: boolean }> = [];
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          listDirtyWorkspaceDrafts: async () => [{
+            workspaceId: 'workspace-inactive' as WorkspaceId,
+            tabId: 'inactive-file',
+            owner: 'file' as const,
+            relativePath: 'notes.txt',
+            diskBaseline: BASELINE,
+          }],
+          lifecycle: {
+            respondToClose: (requestId: number, proceed: boolean) => responses.push({ requestId, proceed }),
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ fileWorkingCopies: {}, applicationCloseConfirmation: false, applicationCloseRequest: undefined });
+      await useAppStore.getState().requestApplicationClose({ requestId: 7, isQuitting: true });
+      expect(useAppStore.getState().applicationCloseConfirmation).toBeTrue();
+      expect(responses).toHaveLength(0);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('vetoes application close when draft persistence fails after the handshake', async () => {
+    const previous = globalThis.window;
+    const responses: Array<{ requestId: number; proceed: boolean }> = [];
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          updateWorkspaceSession: async () => { throw new Error('Draft persistence failed'); },
+          lifecycle: {
+            respondToClose: (requestId: number, proceed: boolean) => responses.push({ requestId, proceed }),
+          },
+        },
+      },
+    });
+    try {
+      const { session, tab } = fileSession();
+      useAppStore.setState({ workspaceSession: session, fileWorkingCopies: {} });
+      const state = useAppStore.getState();
+      state.initializeFileWorkingCopy(tab, 'disk', BASELINE);
+      state.updateFileWorkingCopy(tab.id, 'draft');
+
+      await state.requestApplicationClose({ requestId: 8, isQuitting: true });
+
+      expect(responses).toEqual([{ requestId: 8, proceed: false }]);
+      expect(useAppStore.getState()).toMatchObject({
+        applicationCloseConfirmation: false,
+        applicationCloseRequest: undefined,
+        workspaceError: 'Draft persistence failed',
+      });
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('dismisses application close confirmation when saving finds a conflict', async () => {
+    const previous = globalThis.window;
+    const responses: Array<{ requestId: number; proceed: boolean }> = [];
+    const { session: baseSession, tab: baseTab } = fileSession('draft');
+    const tab: FileTab = { ...baseTab, diskBaseline: BASELINE };
+    let session: WorkspaceSession = { ...baseSession, tabs: [tab] };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          listDirtyWorkspaceDrafts: async () => [{
+            workspaceId: WORKSPACE_ID,
+            tabId: tab.id,
+            owner: 'file' as const,
+            relativePath: tab.relativePath,
+            diskBaseline: BASELINE,
+          }],
+          getWorkspaceSession: async () => session,
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            session = next;
+            return next;
+          },
+          files: {
+            writeTextConditional: async () => ({ status: 'conflict' as const, baseline: NEXT_BASELINE }),
+            read: async () => ({
+              kind: 'text' as const,
+              relativePath: tab.relativePath,
+              content: 'external',
+              size: 8,
+              mtime: 2,
+              modifiedAt: new Date().toISOString(),
+              etag: '2-8',
+            }),
+          },
+          lifecycle: {
+            respondToClose: (requestId: number, proceed: boolean) => responses.push({ requestId, proceed }),
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        workspaceSession: session,
+        fileWorkingCopies: {},
+        applicationCloseConfirmation: true,
+        applicationCloseRequest: { requestId: 9, isQuitting: true },
+      });
+
+      await useAppStore.getState().confirmApplicationClose(true);
+
+      expect(responses).toEqual([{ requestId: 9, proceed: false }]);
+      expect(useAppStore.getState()).toMatchObject({
+        applicationCloseConfirmation: false,
+        applicationCloseRequest: undefined,
+      });
+      expect(useAppStore.getState().fileWorkingCopies[tab.id]?.conflict).toEqual(NEXT_BASELINE);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('saves a persisted draft from an inactive Workspace without mounting its editor', async () => {
+    const previous = globalThis.window;
+    const inactiveWorkspaceId = 'workspace-inactive' as WorkspaceId;
+    const { session: baseSession, tab: baseTab } = fileSession('persisted draft');
+    const tab: FileTab = { ...baseTab, workspaceId: inactiveWorkspaceId, diskBaseline: BASELINE };
+    let session: WorkspaceSession = { ...baseSession, workspaceId: inactiveWorkspaceId, tabs: [tab], activeTabId: tab.id };
+    const writes: string[] = [];
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          listDirtyWorkspaceDrafts: async () => [{
+            workspaceId: inactiveWorkspaceId,
+            tabId: tab.id,
+            owner: 'file' as const,
+            relativePath: tab.relativePath,
+            diskBaseline: BASELINE,
+          }],
+          getWorkspaceSession: async () => session,
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            session = next;
+            return next;
+          },
+          files: {
+            writeTextConditional: async (_workspaceId: WorkspaceId, relativePath: string, content: string) => {
+              writes.push(content);
+              return {
+                status: 'saved' as const,
+                result: { relativePath, size: content.length, mtime: 2, modifiedAt: new Date().toISOString(), etag: `2-${content.length}` },
+              };
+            },
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: undefined, fileWorkingCopies: {} });
+      expect(await useAppStore.getState().saveDirtyWorkingCopies()).toBeTrue();
+      expect(writes).toEqual(['persisted draft']);
+      expect((session.tabs[0] as FileTab).dirtyDraftContent).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('saves an unstaged diff draft only while its disk baseline is current', async () => {
+    const previous = globalThis.window;
+    const writes: string[] = [];
+    let diskContent = 'disk';
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          files: {
+            writeTextConditional: async (_workspaceId: WorkspaceId, relativePath: string, content: string) => {
+              if (diskContent !== 'disk' && diskContent !== 'restored hunk') {
+                return { status: 'conflict' as const, baseline: { kind: 'existing' as const, mtime: 3, size: diskContent.length, etag: `3-${diskContent.length}` } };
+              }
+              writes.push(content);
+              diskContent = content;
+              return { status: 'saved' as const, result: { relativePath, size: content.length, mtime: 2, modifiedAt: new Date().toISOString(), etag: `2-${content.length}` } };
+            },
+          },
+        },
+      },
+    });
+    try {
+      const { session, tab } = gitDiffSession();
+      useAppStore.setState({ workspaceSession: session, fileWorkingCopies: {} });
+      const state = useAppStore.getState();
+      state.syncGitDiffWorkingCopy(tab, 'disk', BASELINE);
+      state.updateFileWorkingCopy(tab.id, 'restored hunk');
+      expect(await state.saveFileTab(tab.id)).toBe(true);
+      expect(writes).toEqual(['restored hunk']);
+      expect(useAppStore.getState().fileWorkingCopies[tab.id]).toMatchObject({
+        content: 'restored hunk',
+        savedContent: 'restored hunk',
+      });
+
+      useAppStore.getState().updateFileWorkingCopy(tab.id, 'second draft');
+      diskContent = 'external change';
+      expect(await useAppStore.getState().saveFileTab(tab.id)).toBe(false);
+      expect(writes).toEqual(['restored hunk']);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('rebases descendant tabs and Working Copies after a directory rename', async () => {
+    const previous = globalThis.window;
+    const first: FileTab = { ...fileSession().tab, id: 'first-file', title: 'first.ts', relativePath: 'src/nested/first.ts' };
+    const second: FileTab = { ...fileSession().tab, id: 'second-file', title: 'second.ts', relativePath: 'src/second.ts' };
+    const session: WorkspaceSession = {
+      ...fileSession().session,
+      tabs: [first, second],
+      activeTabId: first.id,
+    };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          files: {
+            renameEntry: async () => ({
+              ok: true,
+              result: { previousRelativePath: 'src', relativePath: 'renamed', kind: 'directory' },
+            }),
+          },
+          updateWorkspaceSession: async (next: WorkspaceSession) => next,
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        workspaceSession: session,
+        fileWorkingCopies: {
+          [first.id]: { workspaceId: WORKSPACE_ID, relativePath: first.relativePath, content: 'dirty', savedContent: 'disk', revision: 1, savedRevision: 0 },
+        },
+      });
+
+      await useAppStore.getState().renameFileEntry('src', 'renamed');
+
+      expect(useAppStore.getState().workspaceSession?.tabs.map((tab) => (tab as FileTab).relativePath)).toEqual([
+        'renamed/nested/first.ts',
+        'renamed/second.ts',
+      ]);
+      expect(useAppStore.getState().fileWorkingCopies[first.id]).toMatchObject({ relativePath: 'renamed/nested/first.ts', content: 'dirty' });
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('keeps file state unchanged when a rename destination already exists', async () => {
+    const previous = globalThis.window;
+    const { session, tab } = fileSession('dirty');
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          files: { renameEntry: async () => ({ ok: false, reason: 'entry-exists' }) },
+          updateWorkspaceSession: async (next: WorkspaceSession) => next,
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        workspaceSession: session,
+        fileWorkingCopies: {
+          [tab.id]: { workspaceId: WORKSPACE_ID, relativePath: tab.relativePath, content: 'dirty', savedContent: 'disk', revision: 1, savedRevision: 0 },
+        },
+      });
+
+      const outcome = await useAppStore.getState().renameFileEntry('file.ts', 'occupied.ts');
+
+      expect(outcome).toEqual({ ok: false, reason: 'entry-exists' });
+      expect((useAppStore.getState().workspaceSession?.tabs[0] as FileTab).relativePath).toBe('file.ts');
+      expect(useAppStore.getState().fileWorkingCopies[tab.id]?.relativePath).toBe('file.ts');
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('closes descendant tabs and clears Working Copies after moving a directory to Trash', async () => {
+    const previous = globalThis.window;
+    const removed: FileTab = { ...fileSession().tab, id: 'removed-file', relativePath: 'src/removed.ts' };
+    const retained: FileTab = { ...fileSession().tab, id: 'retained-file', relativePath: 'tests/retained.ts' };
+    const session: WorkspaceSession = {
+      ...fileSession().session,
+      tabs: [removed, retained],
+      activeTabId: removed.id,
+    };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          files: { trashEntry: async () => null },
+          updateWorkspaceSession: async (next: WorkspaceSession) => next,
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        workspaceSession: session,
+        fileWorkingCopies: {
+          [removed.id]: { workspaceId: WORKSPACE_ID, relativePath: removed.relativePath, content: 'dirty', savedContent: 'disk', revision: 1, savedRevision: 0 },
+          [retained.id]: { workspaceId: WORKSPACE_ID, relativePath: retained.relativePath, content: 'same', savedContent: 'same', revision: 0, savedRevision: 0 },
+        },
+      });
+
+      await useAppStore.getState().trashFileEntry('src');
+
+      expect(useAppStore.getState().workspaceSession?.tabs.map(({ id }) => id)).toEqual([retained.id]);
+      expect(useAppStore.getState().workspaceSession?.activeTabId).toBe(retained.id);
+      expect(useAppStore.getState().fileWorkingCopies[removed.id]).toBeUndefined();
+      expect(useAppStore.getState().fileWorkingCopies[retained.id]).toBeDefined();
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('resolves a default Terminal title in an inactive Workspace', async () => {
+    const previous = globalThis.window;
+    const workspaceId = 'workspace-inactive' as WorkspaceId;
+    const terminal = createTerminalTab({
+      id: 'terminal-inactive',
+      paneId: 'pane-inactive',
+      title: 'New Terminal',
+      createdAt: new Date(0).toISOString(),
+    });
+    const session: WorkspaceSession = {
+      schemaVersion: 2,
+      workspaceId,
+      tabs: [terminal],
+      activeTabId: terminal.id,
+      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
+      updatedAt: new Date(0).toISOString(),
+    };
+    const updates: WorkspaceSession[] = [];
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          getWorkspaceSession: async () => session,
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            updates.push(next);
+            return next;
+          },
+        },
+      },
+    });
+    try {
+      await useAppStore.getState().resolveDefaultTerminalTitle(
+        workspaceId,
+        terminal.id,
+        'zsh in hearth',
+      );
+      expect(updates).toHaveLength(1);
+      expect(updates[0]?.tabs[0]?.title).toBe('zsh in hearth');
+      expect(useAppStore.getState().workspaceSession).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('serializes concurrent Terminal title resolutions in one inactive Workspace', async () => {
+    const previous = globalThis.window;
+    const workspaceId = 'workspace-concurrent-titles' as WorkspaceId;
+    const firstTerminal = createTerminalTab({
+      id: 'terminal-title-first',
+      paneId: 'pane-title-first',
+      title: 'New Terminal',
+      createdAt: new Date(0).toISOString(),
+    });
+    const secondTerminal = createTerminalTab({
+      id: 'terminal-title-second',
+      paneId: 'pane-title-second',
+      title: 'New Terminal',
+      createdAt: new Date(0).toISOString(),
+    });
+    let persisted: WorkspaceSession = {
+      schemaVersion: 2,
+      workspaceId,
+      tabs: [firstTerminal, secondTerminal],
+      activeTabId: firstTerminal.id,
+      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
+      updatedAt: new Date(0).toISOString(),
+    };
+    const firstWrite = deferred();
+    let writeCount = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          getWorkspaceSession: async () => persisted,
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            writeCount += 1;
+            if (writeCount === 1) await firstWrite.promise;
+            persisted = next;
+            return next;
+          },
+        },
+      },
+    });
+    try {
+      const first = useAppStore.getState().resolveDefaultTerminalTitle(workspaceId, firstTerminal.id, 'zsh in first');
+      const second = useAppStore.getState().resolveDefaultTerminalTitle(workspaceId, secondTerminal.id, 'zsh in second');
+      while (writeCount === 0) await Promise.resolve();
+      firstWrite.resolve();
+      await Promise.all([first, second]);
+
+      expect(writeCount).toBe(2);
+      expect(persisted.tabs.map((tab) => tab.title)).toEqual(['zsh in first', 'zsh in second']);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('rebases an inactive Terminal title after a concurrent tab close', async () => {
+    const previous = globalThis.window;
+    const workspaceId = 'workspace-title-close' as WorkspaceId;
+    const otherWorkspaceId = 'workspace-title-close-other' as WorkspaceId;
+    const closingTerminal = createTerminalTab({
+      id: 'terminal-closing',
+      paneId: 'pane-closing',
+      title: 'New Terminal',
+      createdAt: new Date(0).toISOString(),
+    });
+    const titledTerminal = createTerminalTab({
+      id: 'terminal-surviving',
+      paneId: 'pane-surviving',
+      title: 'New Terminal',
+      createdAt: new Date(0).toISOString(),
+    });
+    let persisted: WorkspaceSession = {
+      schemaVersion: 2,
+      workspaceId,
+      tabs: [closingTerminal, titledTerminal],
+      activeTabId: closingTerminal.id,
+      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
+      updatedAt: new Date(0).toISOString(),
+    };
+    const firstWrite = deferred();
+    let writeCount = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          terminal: {
+            closeTab: async () => ({ status: 'closed', sessionIds: [], forced: false }),
+          },
+          getWorkspaceSession: async () => persisted,
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            writeCount += 1;
+            if (writeCount === 1) await firstWrite.promise;
+            persisted = next;
+            return next;
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: persisted });
+      const closing = useAppStore.getState().closeTab(closingTerminal.id);
+      while (writeCount === 0) await Promise.resolve();
+      useAppStore.setState({
+        workspaceSession: { ...persisted, workspaceId: otherWorkspaceId },
+      });
+      const resolving = useAppStore.getState().resolveDefaultTerminalTitle(
+        workspaceId,
+        titledTerminal.id,
+        'zsh in surviving',
+      );
+      firstWrite.resolve();
+      await Promise.all([closing, resolving]);
+
+      expect(persisted.tabs.map((tab) => tab.id)).toEqual([titledTerminal.id]);
+      expect(persisted.tabs[0]?.title).toBe('zsh in surviving');
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('uses the live Workspace when a delayed Terminal title resolution becomes active', async () => {
+    const previous = globalThis.window;
+    const workspaceId = 'workspace-delayed-title' as WorkspaceId;
+    const otherWorkspaceId = 'workspace-other' as WorkspaceId;
+    const terminal = createTerminalTab({
+      id: 'terminal-delayed-title',
+      paneId: 'pane-delayed-title',
+      title: 'New Terminal',
+      createdAt: new Date(0).toISOString(),
+    });
+    const staleSession: WorkspaceSession = {
+      schemaVersion: 2,
+      workspaceId,
+      tabs: [terminal],
+      activeTabId: terminal.id,
+      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
+      updatedAt: new Date(0).toISOString(),
+    };
+    const liveFile: FileTab = { ...fileSession().tab, workspaceId };
+    const liveSession: WorkspaceSession = {
+      ...staleSession,
+      tabs: [liveFile, terminal],
+      activeTabId: liveFile.id,
+      updatedAt: new Date(1).toISOString(),
+    };
+    const fetchSession = deferredValue<WorkspaceSession>();
+    const updates: WorkspaceSession[] = [];
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          getWorkspaceSession: () => fetchSession.promise,
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            updates.push(next);
+            return next;
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        workspaceSession: { ...staleSession, workspaceId: otherWorkspaceId },
+      });
+      const resolving = useAppStore.getState().resolveDefaultTerminalTitle(
+        workspaceId,
+        terminal.id,
+        'zsh in hearth',
+      );
+      useAppStore.setState({ workspaceSession: liveSession });
+      fetchSession.resolve(staleSession);
+      await resolving;
+
+      expect(updates).toHaveLength(1);
+      expect(updates[0]?.tabs.map((tab) => tab.id)).toEqual([liveFile.id, terminal.id]);
+      expect(updates[0]?.activeTabId).toBe(liveFile.id);
+      expect(updates[0]?.tabs[1]?.title).toBe('zsh in hearth');
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('reports an inactive Workspace Terminal title persistence failure', async () => {
+    const previous = globalThis.window;
+    const workspaceId = 'workspace-title-error' as WorkspaceId;
+    const terminal = createTerminalTab({
+      id: 'terminal-title-error',
+      paneId: 'pane-title-error',
+      title: 'New Terminal',
+      createdAt: new Date(0).toISOString(),
+    });
+    const session: WorkspaceSession = {
+      schemaVersion: 2,
+      workspaceId,
+      tabs: [terminal],
+      activeTabId: terminal.id,
+      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
+      updatedAt: new Date(0).toISOString(),
+    };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          getWorkspaceSession: async () => session,
+          updateWorkspaceSession: async () => { throw new Error('Workspace update failed'); },
+        },
+      },
+    });
+    try {
+      await expect(useAppStore.getState().resolveDefaultTerminalTitle(
+        workspaceId,
+        terminal.id,
+        'zsh in hearth',
+      )).resolves.toBeUndefined();
+      expect(useAppStore.getState().workspaceError).toBe('Workspace update failed');
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('preserves a custom title equal to the automatic default sentinel', async () => {
+    const previous = globalThis.window;
+    const workspaceId = 'workspace-custom-terminal-title' as WorkspaceId;
+    const terminal = createTerminalTab({
+      id: 'terminal-custom-title',
+      paneId: 'pane-custom-title',
+      title: 'New Terminal',
+      createdAt: new Date(0).toISOString(),
+    });
+    let persisted: WorkspaceSession = {
+      schemaVersion: 2,
+      workspaceId,
+      tabs: [terminal],
+      activeTabId: terminal.id,
+      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
+      updatedAt: new Date(0).toISOString(),
+    };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          getWorkspaceSession: async () => persisted,
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            persisted = next;
+            return next;
+          },
+        },
+      },
+    });
+    try {
+      await useAppStore.getState().setTerminalTitle(workspaceId, terminal.id, 'New Terminal');
+      await useAppStore.getState().resolveDefaultTerminalTitle(workspaceId, terminal.id, 'zsh in hearth');
+
+      const updated = persisted.tabs[0];
+      expect(updated?.kind).toBe('terminal');
+      if (updated?.kind !== 'terminal') throw new Error('Expected Terminal tab.');
+      expect(updated.title).toBe('New Terminal');
+      expect(updated.customTitle).toBe('New Terminal');
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+});

@@ -1,0 +1,12 @@
+{
+  "name": "@hearth/core",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hearth/contracts": "workspace:*"
+  }
+}

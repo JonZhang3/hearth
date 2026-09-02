@@ -1,0 +1,57 @@
+# Hearth
+
+TypeScript/Electron desktop coding-agent application.
+
+## Commands
+
+| Task      | Command                |
+| --------- | ---------------------- |
+| Install   | `bun install`          |
+| Develop   | `bun run desktop:dev`  |
+| Test      | `bun run test`         |
+| Typecheck | `bun run typecheck`    |
+| Package   | `bun run desktop:make` |
+
+## Structure
+
+| Path                 | Purpose                                                        |
+| -------------------- | -------------------------------------------------------------- |
+| `apps/desktop`       | Electron Main, Preload, Renderer, Runtime entry, and packaging |
+| `packages/contracts` | Transport-neutral messages, DTOs, and schemas                  |
+| `packages/core`      | Pure domain rules                                              |
+| `packages/runtime`   | Provider, persistence, Git, PTY, and workspace runtime         |
+| `packages/ui`        | Shared shadcn components, theme tokens, and browser-only UI    |
+
+## Architecture
+
+- Keep Electron Main limited to lifecycle, native capabilities, security, and runtime supervision.
+- Expose narrow typed APIs through Preload; never expose raw `ipcRenderer` or Node.js APIs.
+- Keep Renderer web-only. Run Provider, Git, PTY, SQLite, and workspace operations in a supervised `utilityProcess` runtime.
+- Keep contracts transport-neutral so a future HTTP/WebSocket gateway does not change core behavior.
+- Keep `packages/ui` browser-only, use Hugeicons, and keep product features inside each app until they are genuinely shared.
+
+## Lifecycle Invariants
+
+- Keep the active Git Diff Editor mounted and full-width across right Sidebar and Source Control tab switches, preserving its Monaco models, undo history, selection, and view state.
+- Keep application shutdown Main-owned: complete Renderer dirty-draft confirmation before Runtime teardown, ignore Runtime `SIGINT`, and reserve Runtime `SIGTERM` for graceful Main-controlled shutdown.
+
+## Typography
+
+- Use `--ui-font-size` for product UI text and `--code-font-size` for source code, code content, Notebook code cells, and Terminal output.
+- Keep the UI font-size preference between `11px` and `16px`, and the code font-size preference between `8px` and `24px`; both default to `14px`.
+- Markdown body text uses `--ui-font-size`. Preserve the current `prose-sm` heading ratios: H1 `30/14`, H2 `20/14`, H3 `18/14`, and H4 `1` times the UI font size.
+- Markdown lead text, tables, captions, keyboard labels, H4-H6, and the KaTeX root use exactly `--ui-font-size`; preserve KaTeX's internal mathematical scale.
+- Markdown inline code uses `--ui-font-size` without generated backtick markers. Fenced code blocks use `--code-font-size`.
+- CSV previews use `--ui-font-size`; CSV source editing uses Monaco and `--code-font-size`.
+- Update mounted Monaco and Terminal instances without recreating editor models, undo history, view state, PTY sessions, or recovery state.
+- Do not introduce fixed font sizes on UI or code surfaces when the semantic typography tokens apply.
+
+## Entry Points
+
+| Task                           | File                                  |
+| ------------------------------ | ------------------------------------- |
+| Electron lifecycle and windows | `apps/desktop/src/main/index.ts`      |
+| Privileged Renderer bridge     | `apps/desktop/src/preload/index.ts`   |
+| Renderer bootstrap             | `apps/desktop/src/renderer/index.tsx` |
+| UtilityProcess bootstrap       | `apps/desktop/src/runtime.ts`         |
+| Packaging and Electron Fuses   | `apps/desktop/forge.config.ts`        |

@@ -1,0 +1,1163 @@
+import { memo, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Add01Icon, AlertCircleIcon, ArrowDown01Icon, ArrowLeft01Icon, ArrowRight02Icon, BotIcon, CancelCircleIcon, CheckmarkCircle02Icon, Delete01Icon, GitCompareArrowsIcon, InformationCircleIcon, LayoutTwoColumnIcon, LayoutTwoRowIcon, Loading03Icon, PaintBoardIcon, Refresh01Icon, Search01Icon, Settings02Icon, UploadCircle01Icon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { MAX_COMMIT_MESSAGE_PROMPT_LENGTH, type AvailableExternalApplication, type ExternalApplicationId, type ProviderSettingsEntry, type ProviderSettingsPatch, type ProviderKind, type ProviderEnvironmentBinding } from '@hearth/contracts';
+import { Alert, AlertDescription } from '@hearth/ui/components/alert';
+import { Button } from '@hearth/ui/components/button';
+import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from '@hearth/ui/components/command';
+import { Field, FieldError, FieldLabel } from '@hearth/ui/components/field';
+import { Input } from '@hearth/ui/components/input';
+import { Textarea } from '@hearth/ui/components/textarea';
+import { Spinner } from '@hearth/ui/components/spinner';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@hearth/ui/components/input-group';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/select';
+import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider } from '@hearth/ui/components/sidebar';
+import { Skeleton } from '@hearth/ui/components/skeleton';
+import { Switch } from '@hearth/ui/components/switch';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@hearth/ui/components/alert-dialog';
+import { cn } from '@hearth/ui/lib/utils';
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
+
+import { useAppStore, type LanguagePreference, type SettingsSection } from '../../store/app-store';
+import type { Theme } from '../../theme/theme-state';
+import type { ScrollbarPreference } from '../../theme/scrollbar-state';
+import { MAX_CODE_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, clampFontSize } from '../../theme/typography-state';
+import { ExternalApplicationIcon } from '../external-applications/external-application-icon';
+import { resolveDefaultExternalApplication } from '../external-applications/external-application-preference';
+import type { DiffLayoutPreference } from '../files/git-diff-preferences';
+import { MAX_AUTO_SAVE_DELAY_MS, MIN_AUTO_SAVE_DELAY_MS, type AutoSaveMode } from '../files/auto-save-preferences';
+import { SETTINGS_NAVIGATION_GROUPS } from './settings-navigation';
+import { filterSettingsSearchItems, type SettingsSearchItem } from './settings-search';
+import { ProviderIcon } from './provider-icons';
+import { ProviderModelList } from './provider-model-list';
+import { ProviderModelPicker } from './provider-model-picker';
+import { getProviderStatusPresentation, getProviderVersionPresentation, type ProviderStatusIconKind, type ProviderStatusTone } from './provider-presentation';
+import { RedactedSensitiveText } from './redacted-sensitive-text';
+
+type SettingsIcon = typeof Settings02Icon;
+
+const PROVIDER_STATUS_ICONS = {
+  check: CheckmarkCircle02Icon,
+  alert: AlertCircleIcon,
+  info: InformationCircleIcon,
+  x: CancelCircleIcon,
+} satisfies Record<ProviderStatusIconKind, SettingsIcon>;
+
+const PROVIDER_STATUS_TEXT_CLASSES = {
+  success: 'text-muted-foreground',
+  danger: 'text-destructive',
+  muted: 'text-muted-foreground',
+} satisfies Record<ProviderStatusTone, string>;
+
+const PROVIDER_STATUS_DOT_CLASSES = {
+  success: 'bg-emerald-500',
+  danger: 'bg-destructive',
+  muted: 'bg-muted-foreground/50',
+} satisfies Record<ProviderStatusTone, string>;
+
+const SECTIONS: ReadonlyArray<{ id: SettingsSection; icon: SettingsIcon }> = [
+  { id: 'general', icon: Settings02Icon },
+  { id: 'appearance', icon: PaintBoardIcon },
+  { id: 'git-source-control', icon: GitCompareArrowsIcon },
+  { id: 'providers', icon: BotIcon },
+];
+
+const LANGUAGES: ReadonlyArray<{ value: LanguagePreference; label: string }> = [
+  { value: 'system', label: 'System' },
+  { value: 'en', label: 'English' },
+  { value: 'ja', label: '日本語' },
+  { value: 'zh-CN', label: '简体中文' },
+  { value: 'zh-TW', label: '繁體中文（台灣）' },
+  { value: 'zh-HK', label: '繁體中文（香港）' },
+];
+
+const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
+const SCROLLBAR_PREFERENCES: readonly ScrollbarPreference[] = ['system', 'always', 'when-scrolling'];
+const DIFF_LAYOUTS: readonly DiffLayoutPreference[] = ['side-by-side', 'inline'];
+/** Maps each diff layout to the same visual language used by the diff editor. */
+const DIFF_LAYOUT_ICONS = {
+  'side-by-side': LayoutTwoColumnIcon,
+  inline: LayoutTwoRowIcon,
+} satisfies Record<DiffLayoutPreference, SettingsIcon>;
+
+/** Renders Settings with fixed navigation and state-driven section content. */
+export function SettingsPage() {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState('');
+  const { section, entries, externalApplications, setSection, closeSettings, loadProviders } = useAppStore(
+    useShallow((state) => ({
+      section: state.settingsSection,
+      entries: state.providerEntries,
+      externalApplications: state.availableExternalApplications,
+      setSection: state.setSettingsSection,
+      closeSettings: state.closeSettings,
+      loadProviders: state.loadProviders,
+    })),
+  );
+
+  useEffect(() => {
+    void loadProviders();
+  }, [loadProviders]);
+
+  const searchItems = useMemo(() => buildSettingsSearchItems(t, entries, externalApplications), [entries, externalApplications, t]);
+  const searchResults = useMemo(() => filterSettingsSearchItems(searchItems, query), [query, searchItems]);
+
+  /** Opens a search result after the destination section has rendered. */
+  const openSearchResult = (item: SettingsSearchItem) => {
+    setSection(item.section);
+    setQuery('');
+    requestAnimationFrame(() => {
+      window.dispatchEvent(new CustomEvent('hearth:settings:reveal', { detail: item.id }));
+      requestAnimationFrame(() => {
+        const target = document.getElementById(item.id);
+        target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target?.focus({ preventScroll: true });
+      });
+    });
+  };
+
+  return (
+    <SidebarProvider className="settings-ui-font-size h-svh min-h-0 bg-sidebar" style={{ '--sidebar-width': '16rem' } as React.CSSProperties} open onOpenChange={() => undefined}>
+      <SettingsSidebar
+        activeSection={section}
+        query={query}
+        results={searchResults}
+        onBack={closeSettings}
+        onQueryChange={setQuery}
+        onSectionChange={(nextSection) => {
+          setQuery('');
+          setSection(nextSection);
+        }}
+        onResultSelect={openSearchResult}
+      />
+
+      <div className="relative flex h-full min-h-0 min-w-0 flex-1 bg-sidebar md:py-2 md:pr-2">
+        <SidebarInset className="z-10 flex h-full min-h-0 flex-col overflow-hidden md:rounded-2xl md:shadow-sm">
+          <div className="window-drag-region h-13 shrink-0" />
+
+          <main className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-6 pb-20 sm:p-8 sm:pb-20">
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+              {section === 'general' ? <GeneralSettings /> : null}
+              {section === 'appearance' ? <AppearanceSettings /> : null}
+              {section === 'git-source-control' ? <GitSourceControlSettings /> : null}
+              {section === 'providers' ? <ProviderSettings /> : null}
+            </div>
+          </main>
+        </SidebarInset>
+      </div>
+    </SidebarProvider>
+  );
+}
+
+interface SettingsSidebarProps {
+  activeSection: SettingsSection;
+  query: string;
+  results: readonly SettingsSearchItem[];
+  onBack(): void;
+  onQueryChange(query: string): void;
+  onSectionChange(section: SettingsSection): void;
+  onResultSelect(item: SettingsSearchItem): void;
+}
+
+/** Renders fixed Settings navigation and cross-section search. */
+function SettingsSidebar({ activeSection, query, results, onBack, onQueryChange, onSectionChange, onResultSelect }: SettingsSidebarProps) {
+  const { t } = useTranslation();
+
+  return (
+    <Sidebar className="select-none" collapsible="none">
+      <SidebarHeader className="shrink-0 gap-2 p-0">
+        <div className="window-drag-region h-13 shrink-0" />
+        <div className="px-2">
+          <Button className="window-no-drag w-full justify-start font-normal text-muted-foreground" variant="ghost" size="default" onClick={onBack}>
+            <HugeiconsIcon icon={ArrowLeft01Icon} data-icon="inline-start" aria-hidden="true" />
+            {t('common.back')}
+          </Button>
+        </div>
+        <Command className="h-auto w-full rounded-none bg-transparent p-2" shouldFilter={false}>
+          <InputGroup>
+            <InputGroupAddon>
+              <HugeiconsIcon icon={Search01Icon} aria-hidden="true" strokeWidth={1.75} />
+            </InputGroupAddon>
+            <InputGroupInput type="search" value={query} placeholder={t('settings.search.placeholder')} aria-label={t('settings.search.placeholder')} onChange={(event) => onQueryChange(event.target.value)} />
+          </InputGroup>
+          {query.trim() ? (
+            <CommandList className="max-h-80 pt-2">
+              <CommandEmpty>{t('settings.search.noResults')}</CommandEmpty>
+              {results.length > 0 ? (
+                <CommandGroup>
+                  {results.map((item) => {
+                    const icon = SECTIONS.find((candidate) => candidate.id === item.section)?.icon ?? Settings02Icon;
+                    return (
+                      <CommandItem key={item.id} value={item.id} onSelect={() => onResultSelect(item)}>
+                        <HugeiconsIcon icon={icon} aria-hidden="true" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">{item.label}</span>
+                          <span className="block truncate text-muted-foreground">{item.sectionLabel}</span>
+                        </span>
+                      </CommandItem>
+                    );
+                  })}
+                </CommandGroup>
+              ) : null}
+            </CommandList>
+          ) : null}
+        </Command>
+      </SidebarHeader>
+
+      {!query.trim() ? (
+        <SidebarContent>
+          {SETTINGS_NAVIGATION_GROUPS.map((group) => (
+            <SidebarGroup className="py-1.5" key={group.labelKey}>
+              <SidebarGroupLabel className="h-6 px-2 font-normal tracking-normal text-muted-foreground/60">{t(group.labelKey)}</SidebarGroupLabel>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {group.sections.map((section) => {
+                    const item = SECTIONS.find((candidate) => candidate.id === section)!;
+                    return (
+                      <SidebarMenuItem key={item.id}>
+                        <SidebarMenuButton className="gap-2.5 font-normal data-[active=true]:font-normal" isActive={activeSection === item.id} onClick={() => onSectionChange(item.id)}>
+                          <HugeiconsIcon icon={item.icon} aria-hidden="true" strokeWidth={1.75} />
+                          <span>{t(`settings.sections.${item.id}`)}</span>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    );
+                  })}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          ))}
+        </SidebarContent>
+      ) : null}
+    </Sidebar>
+  );
+}
+
+/** Configures general application preferences. */
+function GeneralSettings() {
+  const { t } = useTranslation();
+  const { languagePreference, availableExternalApplications, externalApplicationsLoading, externalApplicationsError, defaultExternalApplicationId, autoSaveMode, autoSaveDelayMs, setLanguagePreference, loadExternalApplications, setDefaultExternalApplication, setAutoSaveMode, setAutoSaveDelayMs } = useAppStore(
+    useShallow((state) => ({
+      languagePreference: state.languagePreference,
+      availableExternalApplications: state.availableExternalApplications,
+      externalApplicationsLoading: state.externalApplicationsLoading,
+      externalApplicationsError: state.externalApplicationsError,
+      defaultExternalApplicationId: state.defaultExternalApplicationId,
+      autoSaveMode: state.autoSaveMode,
+      autoSaveDelayMs: state.autoSaveDelayMs,
+      setLanguagePreference: state.setLanguagePreference,
+      loadExternalApplications: state.loadExternalApplications,
+      setDefaultExternalApplication: state.setDefaultExternalApplication,
+      setAutoSaveMode: state.setAutoSaveMode,
+      setAutoSaveDelayMs: state.setAutoSaveDelayMs,
+    })),
+  );
+  const effectiveExternalApplicationId = resolveDefaultExternalApplication(defaultExternalApplicationId, availableExternalApplications);
+
+  useEffect(() => {
+    void loadExternalApplications();
+  }, [loadExternalApplications]);
+
+  return (
+    <>
+      <SettingsSection title={t('settings.sections.general')}>
+        <SettingsRow id="general-language" label={t('settings.language.title')} description={t('settings.language.description')}>
+          <Select value={languagePreference} onValueChange={(value) => void setLanguagePreference(value as LanguagePreference)}>
+            <SelectTrigger className="w-full sm:w-48" aria-label={t('settings.language.label')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="settings-ui-font-size">
+              <SelectGroup>
+                {LANGUAGES.map((language) => (
+                  <SelectItem key={language.value} value={language.value}>
+                    {language.value === 'system' ? t('settings.theme.system') : language.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </SettingsRow>
+        <SettingsRow id="general-auto-save" label={t('settings.autoSave.title')} description={t('settings.autoSave.description')}>
+          <Select value={autoSaveMode} onValueChange={(value) => setAutoSaveMode(value as AutoSaveMode)}>
+            <SelectTrigger className="w-full sm:w-52" aria-label={t('settings.autoSave.title')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="settings-ui-font-size">
+              <SelectGroup>
+                {(['off', 'after-delay', 'on-focus-change', 'on-window-change'] as const).map((mode) => (
+                  <SelectItem key={mode} value={mode}>
+                    {t(`settings.autoSave.${mode}`)}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </SettingsRow>
+        {autoSaveMode === 'after-delay' ? (
+          <SettingsRow id="general-auto-save-delay" label={t('settings.autoSave.delayTitle')} description={t('settings.autoSave.delayDescription')}>
+            <Input className="w-full sm:w-32" type="number" min={MIN_AUTO_SAVE_DELAY_MS} max={MAX_AUTO_SAVE_DELAY_MS} step={100} value={autoSaveDelayMs} onChange={(event) => setAutoSaveDelayMs(Number(event.target.value))} aria-label={t('settings.autoSave.delayTitle')} />
+          </SettingsRow>
+        ) : null}
+        <SettingsRow id="general-default-open-application" label={t('settings.defaultOpenApplication.title')} description={externalApplicationsError ? <span className="text-destructive">{t('settings.defaultOpenApplication.error')}</span> : t('settings.defaultOpenApplication.description')}>
+          <Select value={effectiveExternalApplicationId ?? undefined} disabled={externalApplicationsLoading || availableExternalApplications.length === 0} onValueChange={(value) => setDefaultExternalApplication(value as ExternalApplicationId)}>
+            <SelectTrigger className="w-full sm:w-56" aria-label={t('settings.defaultOpenApplication.label')}>
+              <SelectValue placeholder={t(externalApplicationsLoading ? 'settings.defaultOpenApplication.loading' : 'settings.defaultOpenApplication.empty')} />
+            </SelectTrigger>
+            <SelectContent className="settings-ui-font-size">
+              <SelectGroup>
+                {availableExternalApplications.map((application) => (
+                  <SelectItem key={application.id} value={application.id}>
+                    <ExternalApplicationIcon application={application} />
+                    <span>{application.label}</span>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </SettingsRow>
+      </SettingsSection>
+    </>
+  );
+}
+
+/** Applies the selected appearance immediately through the shared preference store. */
+function AppearanceSettings() {
+  const { t } = useTranslation();
+  const { theme, scrollbarPreference, uiFontSize, codeFontSize, setTheme, setScrollbarPreference, setUiFontSize, setCodeFontSize } = useAppStore(
+    useShallow((state) => ({
+      theme: state.theme,
+      scrollbarPreference: state.scrollbarPreference,
+      uiFontSize: state.uiFontSize,
+      codeFontSize: state.codeFontSize,
+      setTheme: state.setTheme,
+      setScrollbarPreference: state.setScrollbarPreference,
+      setUiFontSize: state.setUiFontSize,
+      setCodeFontSize: state.setCodeFontSize,
+    })),
+  );
+
+  return (
+    <SettingsSection title={t('settings.sections.appearance')}>
+      <SettingsRow id="appearance-theme" label={t('settings.theme.title')} description={t('settings.theme.description')}>
+        <Select value={theme} onValueChange={(value) => setTheme(value as Theme)}>
+          <SelectTrigger className="w-full sm:w-40" aria-label={t('settings.theme.title')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="settings-ui-font-size">
+            <SelectGroup>
+              {THEMES.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {t(`settings.theme.${value}`)}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </SettingsRow>
+      <SettingsRow id="appearance-scrollbars" label={t('settings.scrollbars.title')} description={t('settings.scrollbars.description')}>
+        <Select value={scrollbarPreference} onValueChange={(value) => setScrollbarPreference(value as ScrollbarPreference)}>
+          <SelectTrigger className="w-full sm:w-40" aria-label={t('settings.scrollbars.title')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="settings-ui-font-size">
+            <SelectGroup>
+              {SCROLLBAR_PREFERENCES.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {t(`settings.scrollbars.${value}`)}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </SettingsRow>
+      <SettingsRow id="appearance-ui-font-size" label={t('settings.uiFontSize.title')} description={t('settings.uiFontSize.description')}>
+        <FontSizeInput value={uiFontSize} minimum={MIN_UI_FONT_SIZE} maximum={MAX_UI_FONT_SIZE} label={t('settings.uiFontSize.title')} onChange={setUiFontSize} />
+      </SettingsRow>
+      <SettingsRow id="appearance-code-font-size" label={t('settings.codeFontSize.title')} description={t('settings.codeFontSize.description')}>
+        <FontSizeInput value={codeFontSize} minimum={MIN_CODE_FONT_SIZE} maximum={MAX_CODE_FONT_SIZE} label={t('settings.codeFontSize.title')} onChange={setCodeFontSize} />
+      </SettingsRow>
+    </SettingsSection>
+  );
+}
+
+/** Configures Git diff defaults and application-wide commit-message generation. */
+function GitSourceControlSettings() {
+  const { t } = useTranslation();
+  const { defaultDiffLayout, entries, applicationSettings, setDefaultDiffLayout, updateApplicationSettings } = useAppStore(
+    useShallow((state) => ({
+      defaultDiffLayout: state.defaultDiffLayout,
+      entries: state.providerEntries,
+      applicationSettings: state.providerApplicationSettings,
+      setDefaultDiffLayout: state.setDefaultDiffLayout,
+      updateApplicationSettings: state.updateProviderApplicationSettings,
+    })),
+  );
+  const selectableModelCount = entries.reduce(
+    (count, entry) => count + (entry.config.enabled ? (entry.snapshot?.models.filter(({ availability }) => availability !== 'unavailable').length ?? 0) : 0),
+    0,
+  );
+
+  return (
+    <SettingsSection title={t('settings.sections.git-source-control')}>
+      <SettingsRow id="git-source-control-default-layout" label={t('settings.gitSourceControl.defaultDiffLayoutTitle')} description={t('settings.gitSourceControl.defaultDiffLayoutDescription')}>
+        <Select value={defaultDiffLayout} onValueChange={(value) => setDefaultDiffLayout(value as DiffLayoutPreference)}>
+          <SelectTrigger className="w-full sm:w-44" aria-label={t('settings.gitSourceControl.defaultDiffLayoutTitle')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="settings-ui-font-size">
+            <SelectGroup>
+              {DIFF_LAYOUTS.map((layout) => (
+                <SelectItem key={layout} value={layout}>
+                  <HugeiconsIcon icon={DIFF_LAYOUT_ICONS[layout]} strokeWidth={1.7} aria-hidden="true" />
+                  {t(`settings.gitSourceControl.${layout}`)}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </SettingsRow>
+      <SettingsRow id="git-source-control-commit-message-model" label={t('settings.gitSourceControl.commitMessageModel')} description={t('settings.gitSourceControl.commitMessageModelDescription')}>
+        <ProviderModelPicker
+          entries={entries}
+          value={applicationSettings?.commitMessageModel ?? null}
+          ariaLabel={t('settings.gitSourceControl.commitMessageModel')}
+          disabled={!applicationSettings || selectableModelCount === 0}
+          onChange={(commitMessageModel) => void updateApplicationSettings({ commitMessageModel })}
+        />
+      </SettingsRow>
+      {applicationSettings ? (
+        <AutoSaveTextareaRow
+          id="git-source-control-commit-message-prompt"
+          label={t('settings.gitSourceControl.commitMessagePrompt')}
+          description={t('settings.gitSourceControl.commitMessagePromptDescription')}
+          value={applicationSettings.commitMessagePrompt}
+          maxLength={MAX_COMMIT_MESSAGE_PROMPT_LENGTH}
+          rows={4}
+          stacked
+          className="h-[calc(4lh+1rem+2px)] min-h-[calc(4lh+1rem+2px)] max-h-[calc(6lh+1rem+2px)] w-full resize-y overflow-y-auto sm:w-full"
+          onCommit={async (commitMessagePrompt) => {
+            await updateApplicationSettings({ commitMessagePrompt });
+          }}
+        />
+      ) : null}
+    </SettingsSection>
+  );
+}
+
+interface FontSizeInputProps {
+  value: number;
+  minimum: number;
+  maximum: number;
+  label: string;
+  onChange(value: number): void;
+}
+
+/** Edits one live integer preference while allowing a temporary empty draft. */
+function FontSizeInput({ value, minimum, maximum, label, onChange }: FontSizeInputProps) {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => setDraft(String(value)), [value]);
+
+  /** Commits the draft or restores the active preference when it is not numeric. */
+  const commit = () => {
+    if (draft.trim() === '') {
+      setDraft(String(value));
+      return;
+    }
+    const parsed = Number(draft);
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const next = clampFontSize(parsed, minimum, maximum);
+    setDraft(String(next));
+    onChange(next);
+  };
+
+  return (
+    <div className="flex items-center gap-3">
+      <Input
+        className="w-24 text-left tabular-nums"
+        type="number"
+        min={minimum}
+        max={maximum}
+        step={1}
+        inputMode="numeric"
+        aria-label={label}
+        value={draft}
+        onBlur={commit}
+        onChange={(event) => {
+          const nextDraft = event.target.value;
+          setDraft(nextDraft);
+          const parsed = Number(nextDraft);
+          if (nextDraft !== '' && Number.isInteger(parsed) && parsed >= minimum && parsed <= maximum) onChange(parsed);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            commit();
+            event.currentTarget.blur();
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            setDraft(String(value));
+          }
+        }}
+      />
+      <span className="w-5 text-muted-foreground">px</span>
+    </div>
+  );
+}
+
+/** Coordinates update preferences and Provider instance management. */
+function ProviderSettings() {
+  const { t } = useTranslation();
+  const { entries, applicationSettings, loading, refreshingAll, refreshingOne, error, refreshProviders, updateApplicationSettings } = useAppStore(
+    useShallow((state) => ({
+      entries: state.providerEntries,
+      applicationSettings: state.providerApplicationSettings,
+      loading: state.providersLoading,
+      refreshingAll: state.providersRefreshingAll,
+      refreshingOne: state.providerRefreshingIds.length > 0,
+      error: state.providersError,
+      refreshProviders: state.refreshProviders,
+      updateApplicationSettings: state.updateProviderApplicationSettings,
+    })),
+  );
+  const latestCheckedAt = entries
+    .map((entry) => entry.snapshot?.checkedAt)
+    .filter((value): value is string => Boolean(value))
+    .sort()
+    .at(-1);
+
+  return (
+    <div className="flex flex-col gap-8">
+      {error ? (
+        <Alert variant="destructive">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      <SettingsSection title={t('settings.providers.updates')}>
+        <SettingsRow id="provider-update-checks" label={t('settings.providers.updateChecks')} description={t('settings.providers.updateChecksDescription')}>
+          <Switch checked={applicationSettings?.checkForUpdates ?? true} aria-label={t('settings.providers.updateChecks')} disabled={!applicationSettings} onCheckedChange={(checkForUpdates) => void updateApplicationSettings({ checkForUpdates })} />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection
+        title={t('settings.sections.providers')}
+        headerAction={
+          <div className="flex items-center gap-2">
+            {latestCheckedAt ? (
+              <span className="text-muted-foreground">
+                {t('settings.providers.lastChecked', {
+                  time: new Date(latestCheckedAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  }),
+                })}
+              </span>
+            ) : null}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button variant="ghost" size="icon-sm" disabled={refreshingAll || refreshingOne} aria-label={t('settings.providers.refreshAll')} onClick={() => void refreshProviders()}>
+                  <HugeiconsIcon icon={Refresh01Icon} className={cn(refreshingAll && 'animate-spin')} aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent className="settings-ui-font-size pointer-events-none" side="bottom" sideOffset={6}>
+                {t('settings.providers.refreshAll')}
+              </TooltipContent>
+            </Tooltip>
+          </div>
+        }
+      >
+        {loading && entries.length === 0 ? (
+          <div className="space-y-3 p-5" aria-label={t('settings.providers.loading')}>
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        ) : entries.length > 0 ? (
+          entries.map((entry) => <ProviderEditor key={entry.config.instanceId} entry={entry} />)
+        ) : (
+          <p className="p-5 text-muted-foreground">{t('settings.providers.empty')}</p>
+        )}
+      </SettingsSection>
+
+    </div>
+  );
+}
+
+/** Renders one compact Provider row with progressive configuration disclosure. */
+const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: ProviderSettingsEntry }) {
+  const { t } = useTranslation();
+  const { updateProvider, deleteProvider, refreshProvider, maintainProvider } = useAppStore(
+    useShallow((state) => ({
+      updateProvider: state.updateProvider,
+      deleteProvider: state.deleteProvider,
+      refreshProvider: state.refreshProviders,
+      maintainProvider: state.maintainProvider,
+    })),
+  );
+  const refreshing = useAppStore((state) => state.providersRefreshingAll || state.providerRefreshingIds.includes(entry.config.instanceId));
+  const [expanded, setExpanded] = useState(false);
+  const [saveError, setSaveError] = useState<string>();
+  const [maintenanceBusy, setMaintenanceBusy] = useState(false);
+  const saving = useAppStore((state) => state.providerSavingIds.includes(entry.config.instanceId));
+  const statusPresentation = getProviderStatusPresentation(entry);
+  const StatusIcon = PROVIDER_STATUS_ICONS[statusPresentation.iconKind];
+  const versionPresentation = getProviderVersionPresentation(entry);
+  const maintenanceAction = !entry.config.enabled || !entry.snapshot
+    ? undefined
+    : !entry.snapshot.installed
+      ? ('install' as const)
+      : entry.maintenance.updateAvailable
+        ? ('update' as const)
+        : undefined;
+  const maintenanceMethod = maintenanceAction ? entry.maintenance.methods.find(({ actions, direct }) => direct && actions.includes(maintenanceAction)) : undefined;
+  const auth = entry.snapshot?.auth;
+  const showAuthMetadata = statusPresentation.labelKey === 'settings.providerStatus.authenticated';
+  const statusDetail = statusPresentation.detail === 'unknown-auth'
+    ? t('settings.providerStatus.details.unknownAuth')
+    : statusPresentation.detail === 'login' && auth?.loginCommand
+      ? t('settings.providerStatus.details.login', { command: auth.loginCommand })
+      : statusPresentation.detail === 'message'
+        ? entry.snapshot?.message
+        : undefined;
+
+  useEffect(() => {
+    const reveal = (event: Event) => {
+      const id = (event as CustomEvent<unknown>).detail;
+      if (typeof id === 'string' && id.startsWith(`provider-${entry.config.instanceId}-`)) setExpanded(true);
+    };
+    window.addEventListener('hearth:settings:reveal', reveal);
+    return () => window.removeEventListener('hearth:settings:reveal', reveal);
+  }, [entry.config.instanceId]);
+
+  /** Persists one typed patch and retains the draft error beside the affected instance. */
+  const commit = async (patch: Omit<ProviderSettingsPatch, 'instanceId'>) => {
+    try {
+      await updateProvider({ instanceId: entry.config.instanceId, ...patch });
+      setSaveError(undefined);
+    } catch (reason) {
+      setSaveError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
+  const maintain = async () => {
+    if (!maintenanceAction || !maintenanceMethod) return;
+    setMaintenanceBusy(true);
+    try {
+      await maintainProvider({
+        instanceId: entry.config.instanceId,
+        action: maintenanceAction,
+        methodId: maintenanceMethod.id,
+      });
+      setSaveError(undefined);
+    } catch (reason) {
+      setSaveError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setMaintenanceBusy(false);
+    }
+  };
+
+  return (
+    <div className="border-t border-border/60 first:border-t-0">
+      <div id={`provider-${entry.config.instanceId}-status`} tabIndex={-1} className="flex min-w-0 items-start gap-3 px-4 py-3.5 outline-none sm:px-5">
+        <span className="inline-flex h-5 w-3 shrink-0 items-center" aria-hidden="true">
+          <span className={cn('size-2 rounded-full', PROVIDER_STATUS_DOT_CLASSES[statusPresentation.tone])} />
+        </span>
+        <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-5" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <button type="button" className="min-w-0 truncate text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>
+              {entry.config.displayName}
+            </button>
+            {versionPresentation.kind === 'update' ? (
+              <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+                <span>{versionPresentation.current}</span>
+                <HugeiconsIcon icon={ArrowRight02Icon} className="size-3 text-muted-foreground/50" strokeWidth={1.75} aria-hidden="true" />
+                <span>{versionPresentation.latest}</span>
+              </span>
+            ) : (
+              <span className="truncate text-muted-foreground">{versionPresentation.current ?? t('settings.providers.noVersion')}</span>
+            )}
+            {maintenanceAction === 'update' && maintenanceMethod ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="provider-update-attention size-5 rounded-sm text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
+                disabled={maintenanceBusy}
+                aria-label={t('settings.providerStatus.updateTo', { version: versionPresentation.kind === 'update' ? versionPresentation.latest : entry.maintenance.latestVersion })}
+                title={t('settings.providerStatus.updateTo', { version: versionPresentation.kind === 'update' ? versionPresentation.latest : entry.maintenance.latestVersion })}
+                onClick={() => void maintain()}
+              >
+                <HugeiconsIcon icon={maintenanceBusy ? Loading03Icon : UploadCircle01Icon} className={cn('size-3.5', maintenanceBusy && 'animate-spin')} strokeWidth={1.75} aria-hidden="true" />
+              </Button>
+            ) : null}
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className={cn('inline-flex shrink-0 items-center gap-1.5', PROVIDER_STATUS_TEXT_CLASSES[statusPresentation.tone])}>
+              <HugeiconsIcon icon={StatusIcon} className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>{t(statusPresentation.labelKey)}</span>
+            </span>
+            {showAuthMetadata && auth?.account ? (
+              <>
+                <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground/80">
+                  <span className="shrink-0">{t('settings.providerStatus.connectedAs')}</span>
+                  <RedactedSensitiveText value={auth.account} revealLabel={t('settings.providerStatus.revealAccount')} hideLabel={t('settings.providerStatus.hideAccount')} />
+                </span>
+              </>
+            ) : null}
+            {showAuthMetadata && auth?.label ? (
+              <>
+                <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
+                <span className="min-w-0 text-muted-foreground/80 wrap-anywhere">{auth.label}</span>
+              </>
+            ) : null}
+            {statusDetail ? (
+              <>
+                <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
+                <span className="min-w-0 text-muted-foreground/80 wrap-anywhere">{statusDetail}</span>
+              </>
+            ) : null}
+          </div>
+        </div>
+        {maintenanceAction === 'install' && maintenanceMethod ? (
+          <Button className="self-center" variant="outline" size="xs" disabled={maintenanceBusy} onClick={() => void maintain()}>
+            {maintenanceBusy ? <Spinner data-icon="inline-start" /> : null}
+            {t('settings.providers.install')}
+          </Button>
+        ) : null}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button className="self-center" variant="ghost" size="icon-sm" disabled={!entry.config.enabled || refreshing} aria-label={t('settings.providers.refresh')} onClick={() => void refreshProvider(entry.config.instanceId)}>
+              <HugeiconsIcon icon={Refresh01Icon} className={cn(refreshing && 'animate-spin')} aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent className="settings-ui-font-size pointer-events-none" side="bottom" sideOffset={6}>
+            {t('settings.providers.refresh')}
+          </TooltipContent>
+        </Tooltip>
+        <Switch className="self-center" checked={entry.config.enabled} disabled={saving} aria-label={t('settings.providers.enabled')} onCheckedChange={(enabled) => void commit({ enabled })} />
+        <Button className="self-center" variant="ghost" size="icon-sm" aria-label={expanded ? t('settings.providers.collapse') : t('settings.providers.expand')} onClick={() => setExpanded((value) => !value)}>
+          <HugeiconsIcon icon={ArrowDown01Icon} className={cn('transition-transform duration-200', expanded && 'rotate-180')} aria-hidden="true" />
+        </Button>
+      </div>
+
+      {expanded ? (
+        <div className="relative border-t border-border/60 bg-muted/25 px-4 py-2 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-2 before:bg-linear-to-b before:from-border/40 before:to-transparent before:content-[''] after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-2 after:bg-linear-to-t after:from-border/40 after:to-transparent after:content-[''] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200 sm:px-6">
+          <AutoSaveInputRow id={`provider-${entry.config.instanceId}-name`} label={t('settings.providers.displayName')} value={entry.config.displayName} required onCommit={(displayName) => commit({ displayName })} />
+          <AutoSaveInputRow id={`provider-${entry.config.instanceId}-binary`} label={t('settings.providers.binaryPath')} description={t('settings.providers.binaryPathDescription')} value={entry.config.binaryPath} required onCommit={(binaryPath) => commit({ binaryPath })} />
+          <ProviderSpecificFields entry={entry} commit={commit} />
+          <EnvironmentBindingsEditor entry={entry} commit={commit} />
+          <ProviderModelList entry={entry} />
+          {saveError ? (
+            <div className="border-t border-border/60 p-4 sm:px-5">
+              <Alert variant="destructive">
+                <AlertDescription>{saveError}</AlertDescription>
+              </Alert>
+            </div>
+          ) : null}
+          {!entry.isDefault ? (
+            <div className="flex items-center justify-end border-t border-border/60 px-4 py-3 sm:px-5">
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button variant="destructive" size="xs">
+                    <HugeiconsIcon icon={Delete01Icon} data-icon="inline-start" />
+                    {t('common.delete')}
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent className="settings-ui-font-size">
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>{t('settings.providers.deleteTitle')}</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      {t('settings.providers.deleteDescription', {
+                        name: entry.config.displayName,
+                      })}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                    <AlertDialogAction variant="destructive" onClick={() => void deleteProvider(entry.config.instanceId)}>
+                      {t('common.delete')}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+});
+
+function ProviderSpecificFields({ entry, commit }: { entry: ProviderSettingsEntry; commit(patch: Omit<ProviderSettingsPatch, 'instanceId'>): Promise<void> }) {
+  const { t } = useTranslation();
+  const id = `provider-${entry.config.instanceId}`;
+  if (entry.config.kind === 'codex')
+    return (
+      <>
+        <AutoSaveInputRow id={`${id}-homePath`} label={t('settings.providers.homePath')} value={entry.config.homePath ?? ''} placeholder="~/.codex" onCommit={(value) => commit({ homePath: value || null })} />
+        <AutoSaveInputRow id={`${id}-shadowHomePath`} label={t('settings.providers.shadowHomePath')} description={t('settings.providers.shadowHomePathDescription')} value={entry.config.shadowHomePath ?? ''} placeholder="~/.codex-hearth/personal" onCommit={(value) => commit({ shadowHomePath: value || null })} />
+      </>
+    );
+  if (entry.config.kind === 'claude')
+    return (
+      <>
+        <AutoSaveInputRow id={`${id}-homePath`} label={t('settings.providers.homePath')} value={entry.config.homePath ?? ''} placeholder="~" onCommit={(value) => commit({ homePath: value || null })} />
+        <AutoSaveTextareaRow
+          id={`${id}-launchArgs`}
+          label={t('settings.providers.launchArgs')}
+          description={t('settings.providers.launchArgsDescription')}
+          value={entry.config.launchArgs.join('\n')}
+          placeholder="--chrome"
+          onCommit={(value) =>
+            commit({
+              launchArgs: value
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter(Boolean),
+            })
+          }
+        />
+      </>
+    );
+  if (entry.config.kind === 'opencode') return <AutoSaveInputRow id={`${id}-serverUrl`} label={t('settings.providers.serverUrl')} description={t('settings.providers.serverUrlDescription')} value={entry.config.serverUrl ?? ''} placeholder="http://127.0.0.1:4096" validate={(value) => !value || isValidUrl(value)} onCommit={(value) => commit({ serverUrl: value || null })} />;
+  return <AutoSaveInputRow id={`${id}-agentDir`} label={t('settings.providers.agentDir')} value={entry.config.agentDir ?? ''} placeholder="~/.pi/agent" onCommit={(value) => commit({ agentDir: value || null })} />;
+}
+
+function EnvironmentBindingsEditor({ entry, commit }: { entry: ProviderSettingsEntry; commit(patch: Omit<ProviderSettingsPatch, 'instanceId'>): Promise<void> }) {
+  const { t } = useTranslation();
+  const [bindings, setBindings] = useState<ProviderEnvironmentBinding[]>(entry.config.environmentBindings);
+  const [targetName, setTargetName] = useState('');
+  const [sourceName, setSourceName] = useState('');
+  useEffect(() => setBindings(entry.config.environmentBindings), [entry.config.environmentBindings]);
+  const add = () => {
+    const target = targetName.trim();
+    const source = sourceName.trim();
+    if (!isEnvironmentName(target) || !isEnvironmentName(source) || bindings.some((binding) => binding.targetName === target)) return;
+    const next = [...bindings, { targetName: target, sourceName: source }];
+    setBindings(next);
+    setTargetName('');
+    setSourceName('');
+    void commit({ environmentBindings: next });
+  };
+  return (
+    <SettingsRow id={`provider-${entry.config.instanceId}-environment`} label={t('settings.providers.environment')} description={t('settings.providers.environmentDescription')}>
+      <div className="w-full space-y-2 sm:w-96">
+        {bindings.map((binding) => (
+          <div key={binding.targetName} className="flex items-center gap-2">
+            <code className="min-w-0 flex-1 truncate">{binding.targetName}</code>
+            <span className="text-muted-foreground">→</span>
+            <code className="min-w-0 flex-1 truncate">{binding.sourceName}</code>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t('common.delete')}
+              onClick={() => {
+                const next = bindings.filter((item) => item !== binding);
+                setBindings(next);
+                void commit({ environmentBindings: next });
+              }}
+            >
+              <HugeiconsIcon icon={Delete01Icon} />
+            </Button>
+          </div>
+        ))}
+        <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
+          <Input value={targetName} placeholder={t('settings.providers.targetVariable')} aria-label={t('settings.providers.targetVariable')} onChange={(event) => setTargetName(event.target.value)} />
+          <Input
+            value={sourceName}
+            placeholder={t('settings.providers.systemVariable')}
+            aria-label={t('settings.providers.systemVariable')}
+            onChange={(event) => setSourceName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') add();
+            }}
+          />
+          <Button variant="outline" size="icon-sm" disabled={!isEnvironmentName(targetName.trim()) || !isEnvironmentName(sourceName.trim())} aria-label={t('common.add')} onClick={add}>
+            <HugeiconsIcon icon={Add01Icon} />
+          </Button>
+        </div>
+      </div>
+    </SettingsRow>
+  );
+}
+
+function AutoSaveInputRow({ id, label, description, value, placeholder, required, validate, onCommit }: { id: string; label: ReactNode; description?: ReactNode; value: string; placeholder?: string; required?: boolean; validate?(value: string): boolean; onCommit(value: string): Promise<void> }) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState(value);
+  const valid = (!required || Boolean(draft.trim())) && (validate?.(draft.trim()) ?? true);
+  useEffect(() => setDraft(value), [value]);
+  const save = () => {
+    const next = draft.trim();
+    if (valid && next !== value) void onCommit(next).catch(() => undefined);
+  };
+  const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      save();
+      event.currentTarget.blur();
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setDraft(value);
+      event.currentTarget.blur();
+    }
+  };
+  return (
+    <SettingsRow id={id} label={label} description={description}>
+      <Field className="w-full sm:w-72" data-invalid={!valid || undefined}>
+        <FieldLabel className="sr-only" htmlFor={`${id}-input`}>
+          {label}
+        </FieldLabel>
+        <Input id={`${id}-input`} value={draft} placeholder={placeholder} aria-invalid={!valid || undefined} onChange={(event) => setDraft(event.target.value)} onBlur={save} onKeyDown={keyDown} />
+        {!valid ? <FieldError>{t('settings.providers.invalidValue')}</FieldError> : null}
+      </Field>
+    </SettingsRow>
+  );
+}
+
+function AutoSaveTextareaRow({ id, label, description, value, placeholder, maxLength, rows, stacked = false, className, onCommit }: { id: string; label: ReactNode; description?: ReactNode; value: string; placeholder?: string; maxLength?: number; rows?: number; stacked?: boolean; className?: string; onCommit(value: string): Promise<void> }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <SettingsRow id={id} label={label} description={description} stacked={stacked}>
+      <Textarea
+        className={cn('min-h-20 w-full resize-y sm:w-72', className)}
+        value={draft}
+        placeholder={placeholder}
+        maxLength={maxLength}
+        rows={rows}
+        aria-labelledby={`${id}-label`}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => {
+          if (draft !== value) void onCommit(draft).catch(() => undefined);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            setDraft(value);
+            event.currentTarget.blur();
+          }
+        }}
+      />
+    </SettingsRow>
+  );
+}
+
+interface SettingsSectionProps {
+  title: ReactNode;
+  headerAction?: ReactNode;
+  children: ReactNode;
+}
+
+/** Groups related settings into one visually bounded section. */
+function SettingsSection({ title, headerAction, children }: SettingsSectionProps) {
+  return (
+    <section className="space-y-2.5">
+      <div className="flex min-h-5 items-center justify-between gap-4 px-1">
+        <h2 className="flex min-w-0 items-center gap-2 font-normal tracking-normal text-foreground/50">
+          <span className="inline-block h-px w-3 shrink-0 bg-border" aria-hidden="true" />
+          {title}
+        </h2>
+        {headerAction ? <div className="flex shrink-0 items-center justify-end">{headerAction}</div> : null}
+      </div>
+      <div className="relative overflow-visible rounded-2xl border bg-card text-card-foreground shadow-sm/4">{children}</div>
+    </section>
+  );
+}
+
+interface SettingsRowProps {
+  id: string;
+  label: ReactNode;
+  description?: ReactNode;
+  stacked?: boolean;
+  children: ReactNode;
+}
+
+/** Provides the shared label, description, and control alignment for one setting. */
+function SettingsRow({ id, label, description, stacked = false, children }: SettingsRowProps) {
+  return (
+    <div id={id} tabIndex={-1} className="scroll-mt-24 border-t border-border/60 px-4 py-3.5 outline-none first:border-t-0 sm:px-5">
+      <div className={cn('flex flex-col gap-3', !stacked && 'sm:flex-row sm:items-center sm:justify-between')}>
+        <div className="min-w-0 flex-1 space-y-1">
+          <h3 id={`${id}-label`} className="font-normal tracking-normal text-foreground">
+            {label}
+          </h3>
+          {description ? <p className="leading-5 text-muted-foreground/80">{description}</p> : null}
+        </div>
+        <div className={cn('flex w-full shrink-0 items-center', !stacked && 'sm:w-auto sm:justify-end')}>{children}</div>
+      </div>
+    </div>
+  );
+}
+
+/** Builds the localized, cross-section index used by Settings search. */
+function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettingsEntry[], externalApplications: readonly AvailableExternalApplication[]): SettingsSearchItem[] {
+  const sectionLabel = (section: SettingsSection) => t(`settings.sections.${section}`);
+  const items: SettingsSearchItem[] = [
+    {
+      id: 'general-language',
+      section: 'general',
+      sectionLabel: sectionLabel('general'),
+      label: t('settings.language.title'),
+      description: t('settings.language.description'),
+      keywords: LANGUAGES.map((language) => language.label),
+    },
+    {
+      id: 'general-auto-save',
+      section: 'general',
+      sectionLabel: sectionLabel('general'),
+      label: t('settings.autoSave.title'),
+      description: t('settings.autoSave.description'),
+      keywords: ['auto save', 'autosave', 'editor', 'diff', t('settings.autoSave.after-delay'), t('settings.autoSave.on-focus-change'), t('settings.autoSave.on-window-change')],
+    },
+    {
+      id: 'general-auto-save-delay',
+      section: 'general',
+      sectionLabel: sectionLabel('general'),
+      label: t('settings.autoSave.delayTitle'),
+      description: t('settings.autoSave.delayDescription'),
+      keywords: ['delay', 'milliseconds', 'ms'],
+    },
+    {
+      id: 'general-default-open-application',
+      section: 'general',
+      sectionLabel: sectionLabel('general'),
+      label: t('settings.defaultOpenApplication.title'),
+      description: t('settings.defaultOpenApplication.description'),
+      keywords: externalApplications.map(({ label }) => label),
+    },
+    {
+      id: 'appearance-theme',
+      section: 'appearance',
+      sectionLabel: sectionLabel('appearance'),
+      label: t('settings.theme.title'),
+      description: t('settings.theme.description'),
+      keywords: THEMES.map((theme) => t(`settings.theme.${theme}`)),
+    },
+    {
+      id: 'appearance-ui-font-size',
+      section: 'appearance',
+      sectionLabel: sectionLabel('appearance'),
+      label: t('settings.uiFontSize.title'),
+      description: t('settings.uiFontSize.description'),
+      keywords: ['font', 'size', 'px'],
+    },
+    {
+      id: 'appearance-scrollbars',
+      section: 'appearance',
+      sectionLabel: sectionLabel('appearance'),
+      label: t('settings.scrollbars.title'),
+      description: t('settings.scrollbars.description'),
+      keywords: SCROLLBAR_PREFERENCES.map((preference) => t(`settings.scrollbars.${preference}`)),
+    },
+    {
+      id: 'appearance-code-font-size',
+      section: 'appearance',
+      sectionLabel: sectionLabel('appearance'),
+      label: t('settings.codeFontSize.title'),
+      description: t('settings.codeFontSize.description'),
+      keywords: ['font', 'size', 'code', 'editor', 'terminal', 'px'],
+    },
+    {
+      id: 'git-source-control-default-layout',
+      section: 'git-source-control',
+      sectionLabel: sectionLabel('git-source-control'),
+      label: t('settings.gitSourceControl.defaultDiffLayoutTitle'),
+      description: t('settings.gitSourceControl.defaultDiffLayoutDescription'),
+      keywords: ['git', 'source control', 'diff', t('settings.groups.workflow'), ...DIFF_LAYOUTS.map((layout) => t(`settings.gitSourceControl.${layout}`))],
+    },
+    {
+      id: 'git-source-control-commit-message-model',
+      section: 'git-source-control',
+      sectionLabel: sectionLabel('git-source-control'),
+      label: t('settings.gitSourceControl.commitMessageModel'),
+      description: t('settings.gitSourceControl.commitMessageModelDescription'),
+      keywords: ['agent', 'provider', 'model', 'commit', 'generation'],
+    },
+    {
+      id: 'git-source-control-commit-message-prompt',
+      section: 'git-source-control',
+      sectionLabel: sectionLabel('git-source-control'),
+      label: t('settings.gitSourceControl.commitMessagePrompt'),
+      description: t('settings.gitSourceControl.commitMessagePromptDescription'),
+      keywords: ['prompt', 'instructions', 'commit', 'generation'],
+    },
+    {
+      id: 'provider-update-checks',
+      section: 'providers',
+      sectionLabel: sectionLabel('providers'),
+      label: t('settings.providers.updateChecks'),
+      description: t('settings.providers.updateChecksDescription'),
+      keywords: ['update', 'version', 'provider'],
+    },
+  ];
+
+  for (const entry of entries) {
+    const idPrefix = `provider-${entry.config.instanceId}`;
+    const shared = {
+      section: 'providers' as const,
+      sectionLabel: `${sectionLabel('providers')} · ${entry.config.displayName}`,
+      keywords: [entry.config.displayName, entry.config.kind],
+    };
+    items.push(
+      {
+        ...shared,
+        id: `${idPrefix}-status`,
+        label: t('settings.providers.availability'),
+        description: entry.snapshot?.message ?? t('settings.providers.availabilityDescription'),
+      },
+      {
+        ...shared,
+        id: `${idPrefix}-binary`,
+        label: t('settings.providers.binaryPath'),
+        description: t('settings.providers.binaryPathDescription'),
+      },
+      {
+        ...shared,
+        id: `${idPrefix}-models`,
+        label: t('settings.providers.models'),
+        keywords: ['model'],
+      },
+    );
+
+    for (const optionalField of providerSearchFields(entry.config.kind)) {
+      items.push({
+        ...shared,
+        id: `${idPrefix}-${optionalField}`,
+        label: t(`settings.providers.${optionalField}`),
+        description: optionalField === 'serverUrl' ? t('settings.providers.serverUrlDescription') : undefined,
+      });
+    }
+  }
+
+  return items;
+}
+
+type ProviderSearchField = 'homePath' | 'shadowHomePath' | 'launchArgs' | 'serverUrl' | 'agentDir' | 'environment';
+
+function providerSearchFields(kind: ProviderKind): ProviderSearchField[] {
+  if (kind === 'codex') return ['homePath', 'shadowHomePath', 'environment'];
+  if (kind === 'claude') return ['homePath', 'launchArgs', 'environment'];
+  if (kind === 'opencode') return ['serverUrl', 'environment'];
+  return ['agentDir', 'environment'];
+}
+
+function isValidUrl(value: string): boolean {
+  try {
+    new URL(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isEnvironmentName(value: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
+}

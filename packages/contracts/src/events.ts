@@ -1,0 +1,49 @@
+import { z } from 'zod';
+import { ProviderApplicationSettingsSchema, ProviderInstanceIdSchema, ProviderKindSchema, ProviderSnapshotSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
+import { RuntimeInstanceIdSchema, TerminalRuntimeEventSchema } from './terminal.ts';
+import { ProjectCloneProgressEventSchema } from './workspace.ts';
+import { FileChangedEventSchema } from './files.ts';
+import { GitChangedEventSchema } from './git.ts';
+
+export const RuntimeEventTypeSchema = z.enum([
+  'provider.changed', 'session.started', 'session.state.changed', 'session.exited',
+  'thread.recovery.failed', 'turn.started', 'turn.completed', 'turn.interrupted', 'turn.failed',
+  'content.delta', 'item.started', 'item.updated', 'item.completed',
+  'approval.requested', 'approval.resolved', 'userInput.requested', 'userInput.resolved',
+  'thread.forked', 'thread.history.changed', 'turn.steer.accepted', 'turn.steer.rejected',
+  'runtime.warning', 'runtime.error',
+  'codex.plan.updated', 'codex.diff.updated', 'codex.command.updated', 'codex.fileChange.updated',
+  'codex.mcp.updated', 'codex.hook.updated', 'codex.usage.updated', 'codex.rateLimits.updated', 'codex.model.rerouted',
+  'claude.task.updated', 'claude.subagent.updated', 'claude.hook.updated', 'claude.files.updated', 'claude.usage.updated',
+  'claude.permission.denied', 'claude.commands.changed',
+  'opencode.message.updated', 'opencode.todo.updated', 'opencode.diff.updated', 'opencode.permission.updated',
+  'opencode.question.updated', 'opencode.session.status', 'opencode.usage.updated',
+  'pi.queue.updated', 'pi.compaction.updated', 'pi.retry.updated', 'pi.model.updated', 'pi.thinking.updated',
+  'pi.resources.updated', 'pi.extensionUi.requested', 'pi.extensionUi.updated',
+]);
+export type RuntimeEventType = z.infer<typeof RuntimeEventTypeSchema>;
+export const ProviderRuntimeEventSchema = z.object({
+  eventId: z.string().min(1), type: RuntimeEventTypeSchema, createdAt: z.string().datetime(),
+  provider: ProviderKindSchema.optional(), providerInstanceId: ProviderInstanceIdSchema.optional(),
+  threadId: ThreadIdSchema.optional(), turnId: TurnIdSchema.optional(), itemId: z.string().optional(),
+  requestId: z.string().optional(), payload: z.record(z.string(), z.unknown()),
+  providerRefs: z.record(z.string(), z.string()).optional(),
+});
+export type ProviderRuntimeEvent = z.infer<typeof ProviderRuntimeEventSchema>;
+/** Narrow Renderer-facing event emitted after a Provider snapshot changes. */
+export const ProviderChangedEventSchema = ProviderRuntimeEventSchema.extend({
+  type: z.literal('provider.changed'),
+  providerInstanceId: ProviderInstanceIdSchema,
+  payload: z.object({
+    snapshot: ProviderSnapshotSchema,
+    applicationSettings: ProviderApplicationSettingsSchema,
+  }),
+});
+export type ProviderChangedEvent = z.infer<typeof ProviderChangedEventSchema>;
+export const RuntimeEventSchema = z.union([ProviderRuntimeEventSchema, TerminalRuntimeEventSchema, ProjectCloneProgressEventSchema, FileChangedEventSchema, GitChangedEventSchema]);
+export type RuntimeEvent = z.infer<typeof RuntimeEventSchema>;
+export const RuntimeEventEnvelopeSchema = z.object({
+  kind: z.literal('event'), runtimeInstanceId: RuntimeInstanceIdSchema,
+  sequence: z.number().int().nonnegative(), event: RuntimeEventSchema,
+});
+export type RuntimeEventEnvelope = z.infer<typeof RuntimeEventEnvelopeSchema>;

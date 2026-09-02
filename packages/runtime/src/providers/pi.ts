@@ -1,0 +1,642 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import type { ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, SendTurnInput, StartSessionInput, ThreadId, TurnId, TurnStartResult } from '@hearth/contracts';
+import { TurnIdSchema } from '@hearth/contracts';
+import { ThreadIdSchema } from '@hearth/contracts';
+import { randomUUID } from 'node:crypto';
+import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
+import { HearthRuntimeError } from '../errors';
+import { asRecord, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent } from './shared';
+
+interface PiContext {
+  session: ProviderSession;
+  sdkSession: any;
+  sessionRuntime: any;
+  unsubscribe: () => void;
+  extensionUi: Map<string, (value: unknown) => void>;
+}
+
+export class PiAdapter implements ProviderAdapter {
+  readonly kind = 'pi' as const;
+  readonly capabilities: ProviderCapabilities = {
+    provider: 'pi',
+    resume: true,
+    features: ['turn.steer', 'turn.followUp', 'turn.clearQueue', 'session.fork', 'session.navigateTree', 'session.compact', 'session.stats', 'session.setModel', 'session.setThinkingLevel', 'resources.skills', 'resources.extensions', 'resources.agents', 'resources.commands', 'resources.reload', 'commands.run', 'extensionUi'],
+  };
+  private readonly queue = makeEventQueue();
+  readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
+  private readonly sessions = new Map<ThreadId, PiContext>();
+
+  constructor(readonly config: ProviderInstanceConfig) {}
+
+  async probe(signal: AbortSignal): Promise<ProviderSnapshot> {
+    const checkedAt = now();
+    try {
+      if (signal.aborted) throw signal.reason;
+      const [models, version] = await Promise.all([
+        this.discoverModels(signal),
+        runCommand(this.config.binaryPath, ['--version'], this.config, signal)
+          .then(({ stdout, stderr }) => stdout.trim() || stderr.trim() || null)
+          .catch(() => null),
+      ]);
+      return {
+        instanceId: this.config.instanceId,
+        kind: 'pi',
+        displayName: this.config.displayName,
+        status: 'ready',
+        installed: true,
+        auth: { status: 'not_required' },
+        version,
+        models,
+        capabilities: this.capabilities,
+        checkedAt,
+        ...(models.length === 0
+          ? {
+              message: 'Pi is available, but no models are configured.',
+            }
+          : {}),
+      };
+    } catch (error) {
+      return {
+        instanceId: this.config.instanceId,
+        kind: 'pi',
+        displayName: this.config.displayName,
+        status: 'error',
+        installed: true,
+        auth: { status: 'not_required' },
+        version: null,
+        models: [],
+        capabilities: this.capabilities,
+        checkedAt,
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  async listModels(signal: AbortSignal): Promise<ReadonlyArray<ProviderModel>> {
+    if (signal.aborted) throw signal.reason;
+    return this.discoverModels(signal);
+  }
+
+  startSession(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
+    return this.openSession(input);
+  }
+
+  recoverSession({ session }: RecoverSessionInput): Promise<ProviderSession> {
+    if (session.resumeCursor?.provider !== 'pi') throw new HearthRuntimeError('RECOVERY_CURSOR_INVALID', 'Pi recovery cursor is missing.', false, 'pi');
+    return this.openSession(
+      {
+        threadId: session.threadId,
+        providerInstanceId: session.providerInstanceId,
+        cwd: session.cwd,
+        runtimeMode: session.runtimeMode,
+        modelSelection: session.modelSelection,
+      },
+      session.resumeCursor.sessionFile,
+    );
+  }
+
+  private async openSession(input: StartSessionInput & { threadId: ThreadId }, sessionFile?: string): Promise<ProviderSession> {
+    await this.stopSession(input.threadId).catch(() => undefined);
+    const sdk: any = await import('@earendil-works/pi-coding-agent');
+    const agentDir = this.agentDir();
+    const sessionManager = sessionFile ? sdk.SessionManager.open(sessionFile, undefined, input.cwd) : sdk.SessionManager.create(input.cwd);
+    const sessionRuntime = await this.createSessionRuntime(sdk, input, sessionManager);
+    return this.attachRuntime(input, sessionRuntime);
+  }
+
+  async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
+    const context = this.requireSession(input.threadId);
+    if (input.modelSelection) {
+      const registry = context.sdkSession.modelRegistry;
+      const model = this.findModel(registry, input.modelSelection.model);
+      if (!model) throw new HearthRuntimeError('MODEL_NOT_FOUND', `Pi model ${input.modelSelection.model} is unavailable.`, false, 'pi');
+      await context.sdkSession.setModel(model);
+    }
+    const turnId = TurnIdSchema.parse(id());
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'turn.started',
+        {},
+        {
+          threadId: input.threadId,
+          turnId,
+          providerRefs: { sessionId: context.sdkSession.sessionId },
+        },
+      ),
+    );
+    context.session = {
+      ...context.session,
+      status: 'running',
+      activeTurnId: turnId,
+      updatedAt: now(),
+      ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+    };
+    void context.sdkSession.prompt(input.input).catch((error: unknown) => this.failTurn(context, error));
+    return {
+      threadId: input.threadId,
+      turnId,
+      resumeCursor: context.session.resumeCursor,
+    };
+  }
+
+  async interruptTurn(input: InterruptTurnInput): Promise<void> {
+    await this.requireSession(input.threadId).sdkSession.abort();
+  }
+
+  async steerTurn(input: { threadId: ThreadId; input: string }): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    if (!context.session.activeTurnId) throw new HearthRuntimeError('TURN_NOT_ACTIVE', 'Pi has no active turn to steer.', false, 'pi');
+    await context.sdkSession.steer(input.input);
+    this.queue.push(runtimeEvent(this.config, 'turn.steer.accepted', { input: input.input }, { threadId: input.threadId, turnId: context.session.activeTurnId }));
+  }
+
+  async followUp(input: { threadId: ThreadId; input: string }): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    if (!context.session.activeTurnId) throw new HearthRuntimeError('TURN_NOT_ACTIVE', 'Pi has no active turn for a follow-up.', false, 'pi');
+    await context.sdkSession.followUp(input.input);
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'pi.queue.updated',
+        {
+          operation: 'followUp',
+          input: input.input,
+          pending: context.sdkSession.pendingMessageCount,
+        },
+        { threadId: input.threadId, turnId: context.session.activeTurnId },
+      ),
+    );
+  }
+
+  clearQueue(threadId: ThreadId): unknown {
+    const context = this.requireSession(threadId);
+    const cleared = context.sdkSession.clearQueue();
+    this.queue.push(runtimeEvent(this.config, 'pi.queue.updated', { operation: 'clear', cleared }, { threadId }));
+    return cleared;
+  }
+
+  async forkThread(input: { threadId: ThreadId; entryId: string; position?: 'before' | 'at' }): Promise<ProviderSession> {
+    const source = this.requireSession(input.threadId);
+    const sourceFile = source.sdkSession.sessionFile as string | undefined;
+    if (!sourceFile) throw new HearthRuntimeError('PI_SESSION_NOT_PERSISTED', 'Pi source session has no session file.', false, 'pi');
+    const sdk: any = await import('@earendil-works/pi-coding-agent');
+    const manager = sdk.SessionManager.open(sourceFile, undefined, source.session.cwd);
+    const inputBase = {
+      threadId: ThreadIdSchema.parse(randomUUID()),
+      providerInstanceId: source.session.providerInstanceId,
+      cwd: source.session.cwd,
+      runtimeMode: source.session.runtimeMode,
+      modelSelection: source.session.modelSelection,
+    };
+    const runtime = await this.createSessionRuntime(sdk, inputBase, manager);
+    const result = await runtime.fork(input.entryId, {
+      position: input.position ?? 'at',
+    });
+    if (result.cancelled) {
+      await runtime.dispose();
+      throw new HearthRuntimeError('PI_FORK_CANCELLED', 'Pi cancelled the session fork.', false, 'pi');
+    }
+    const child = await this.attachRuntime(inputBase, runtime);
+    this.queue.push(runtimeEvent(this.config, 'thread.forked', { sourceThreadId: input.threadId, forkPoint: input.entryId }, { threadId: child.threadId }));
+    return child;
+  }
+
+  async navigateTree(input: { threadId: ThreadId; entryId: string; summarize?: boolean }): Promise<unknown> {
+    const context = this.requireSession(input.threadId);
+    const result = await context.sdkSession.navigateTree(input.entryId, {
+      summarize: input.summarize ?? false,
+    });
+    if (!result.cancelled) this.queue.push(runtimeEvent(this.config, 'thread.history.changed', { operation: 'navigateTree', entryId: input.entryId }, { threadId: input.threadId }));
+    return result;
+  }
+
+  async compact(input: { threadId: ThreadId; instructions?: string }): Promise<unknown> {
+    const context = this.requireSession(input.threadId);
+    const result = await context.sdkSession.compact(input.instructions);
+    this.queue.push(runtimeEvent(this.config, 'pi.compaction.updated', { result }, { threadId: input.threadId }));
+    return result;
+  }
+
+  stats(threadId: ThreadId): unknown {
+    return this.requireSession(threadId).sdkSession.getSessionStats();
+  }
+
+  async setModel(input: { threadId: ThreadId; model: string }): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    const model = this.findModel(context.sdkSession.modelRegistry, input.model);
+    if (!model) throw new HearthRuntimeError('MODEL_NOT_FOUND', `Pi model ${input.model} is unavailable.`, false, 'pi');
+    await context.sdkSession.setModel(model);
+    context.session = {
+      ...context.session,
+      modelSelection: {
+        instanceId: this.config.instanceId,
+        model: input.model,
+      },
+      updatedAt: now(),
+    };
+    this.queue.push(runtimeEvent(this.config, 'pi.model.updated', { model: input.model }, { threadId: input.threadId }));
+    this.queue.push(runtimeEvent(this.config, 'session.state.changed', { modelSelection: context.session.modelSelection }, { threadId: input.threadId }));
+  }
+
+  setThinkingLevel(input: { threadId: ThreadId; level: string }): void {
+    const context = this.requireSession(input.threadId);
+    context.sdkSession.setThinkingLevel(input.level);
+    this.queue.push(runtimeEvent(this.config, 'pi.thinking.updated', { level: input.level }, { threadId: input.threadId }));
+  }
+
+  listSkills(threadId: ThreadId): unknown {
+    return this.requireSession(threadId).sdkSession.resourceLoader.getSkills();
+  }
+  listExtensions(threadId: ThreadId): unknown {
+    return this.requireSession(threadId).sdkSession.resourceLoader.getExtensions();
+  }
+  listAgents(threadId: ThreadId): unknown {
+    return this.requireSession(threadId).sdkSession.resourceLoader.getAgentsFiles();
+  }
+  listCommands(threadId: ThreadId): unknown {
+    const session = this.requireSession(threadId).sdkSession;
+    return {
+      prompts: session.promptTemplates,
+      skills: session.resourceLoader.getSkills().skills,
+    };
+  }
+  async reloadResources(threadId: ThreadId): Promise<unknown> {
+    const context = this.requireSession(threadId);
+    await context.sdkSession.reload();
+    const resources = {
+      skills: context.sdkSession.resourceLoader.getSkills(),
+      extensions: context.sdkSession.resourceLoader.getExtensions(),
+      agents: context.sdkSession.resourceLoader.getAgentsFiles(),
+    };
+    this.queue.push(runtimeEvent(this.config, 'pi.resources.updated', { resources }, { threadId }));
+    return resources;
+  }
+  async runCommand(input: { threadId: ThreadId; command: string; arguments?: string }): Promise<void> {
+    await this.requireSession(input.threadId).sdkSession.prompt(`/${input.command}${input.arguments ? ` ${input.arguments}` : ''}`);
+  }
+  respondExtensionUi(input: { threadId: ThreadId; requestId: string; value?: unknown; cancelled?: boolean }): void {
+    const context = this.requireSession(input.threadId);
+    const resolve = context.extensionUi.get(input.requestId);
+    if (!resolve) throw new HearthRuntimeError('EXTENSION_UI_NOT_FOUND', `Unknown Pi extension UI request ${input.requestId}.`, false, 'pi');
+    context.extensionUi.delete(input.requestId);
+    resolve(input.cancelled ? undefined : input.value);
+  }
+
+  async stopSession(threadId: ThreadId): Promise<void> {
+    const context = this.sessions.get(threadId);
+    if (!context) return;
+    context.unsubscribe();
+    await context.sessionRuntime.dispose().catch(() => undefined);
+    this.sessions.delete(threadId);
+    this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }));
+  }
+
+  async dispose(): Promise<void> {
+    await Promise.all([...this.sessions.keys()].map((threadId) => this.stopSession(threadId)));
+    this.queue.close();
+  }
+
+  private async discoverModels(signal: AbortSignal): Promise<ProviderModel[]> {
+    const rpcModels = await this.discoverModelsWithRpc(signal).catch(() => []);
+    if (rpcModels.length > 0) return rpcModels;
+    return this.discoverModelsWithSdk();
+  }
+
+  /** Discovers the installed CLI's account-specific models through its JSON-line RPC mode. */
+  private async discoverModelsWithRpc(signal: AbortSignal): Promise<ProviderModel[]> {
+    if (signal.aborted) throw signal.reason;
+    const child = spawn(this.config.binaryPath, ['--mode', 'rpc', '--no-session', '--no-skills', '--no-prompt-templates', '--no-context-files'], {
+      env: {
+        ...providerEnvironment(this.config),
+        PI_CODING_AGENT_DIR: this.agentDir(),
+        PI_SKIP_VERSION_CHECK: '1',
+      },
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    const responses = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
+    const rejectPending = (error: Error) => {
+      for (const response of responses.values()) response.reject(error);
+      responses.clear();
+    };
+    child.once('error', rejectPending);
+    child.once('exit', () => rejectPending(new Error('Pi RPC process exited before responding.')));
+    let stdoutBuffer = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdoutBuffer += chunk;
+      const lines = stdoutBuffer.split(/\r?\n/);
+      stdoutBuffer = lines.pop() ?? '';
+      for (const line of lines) {
+        try {
+          const value = JSON.parse(line) as unknown;
+          const record = asRecord(value);
+          const requestId = readString(record, 'id');
+          if (requestId) responses.get(requestId)?.resolve(value);
+        } catch {
+          // Ignore non-protocol stdout emitted by older CLI builds.
+        }
+      }
+    });
+    const stop = () => child.kill();
+    signal.addEventListener('abort', stop, { once: true });
+    const request = (requestId: string, type: string): Promise<unknown> =>
+      new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          responses.delete(requestId);
+          reject(new Error(`Pi RPC ${type} timed out.`));
+        }, 10_000);
+        responses.set(requestId, {
+          resolve: (value) => {
+            clearTimeout(timeout);
+            responses.delete(requestId);
+            resolve(value);
+          },
+          reject: (error) => {
+            clearTimeout(timeout);
+            responses.delete(requestId);
+            reject(error);
+          },
+        });
+        child.stdin.write(`${JSON.stringify({ id: requestId, type })}\n`, (error) => {
+          if (error) {
+            clearTimeout(timeout);
+            responses.delete(requestId);
+            reject(error);
+          }
+        });
+      });
+    try {
+      const available = await request('hearth-models', 'get_available_models');
+      const state = await request('hearth-state', 'get_state').catch(() => undefined);
+      return this.parseRpcModels(available, state);
+    } finally {
+      signal.removeEventListener('abort', stop);
+      child.kill();
+      await new Promise<void>((resolve) => {
+        if (child.exitCode !== null || child.signalCode !== null) resolve();
+        else child.once('exit', () => resolve());
+      });
+    }
+  }
+
+  /** Maps RPC responses to stable model metadata used by the shared catalog. */
+  private parseRpcModels(availableValue: unknown, stateValue: unknown): ProviderModel[] {
+    const available = asRecord(availableValue);
+    const availableData = asRecord(available?.data);
+    const values = Array.isArray(availableData?.models) ? availableData.models : [];
+    const state = asRecord(asRecord(stateValue)?.data);
+    const currentModel = asRecord(state?.model);
+    const defaultId = readString(currentModel, 'provider') && readString(currentModel, 'id')
+      ? `${readString(currentModel, 'provider')}/${readString(currentModel, 'id')}`
+      : undefined;
+    const currentThinking = readString(state, 'thinkingLevel');
+    return values.flatMap((value) => {
+      const model = asRecord(value);
+      const provider = readString(model, 'provider');
+      const modelId = readString(model, 'id');
+      if (!provider || !modelId) return [];
+      const idValue = `${provider}/${modelId}`;
+      const levelMap = asRecord(model?.thinkingLevelMap);
+      const reasoningEfforts = model?.reasoning === true
+        ? ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].filter((level) => {
+            if (!levelMap) return level !== 'xhigh' && level !== 'max';
+            return level in levelMap && levelMap[level] != null;
+          })
+        : [];
+      const isDefault = idValue === defaultId;
+      return [{
+        id: idValue,
+        name: readString(model, 'name') ?? modelId,
+        provider,
+        reasoning: reasoningEfforts.length > 0,
+        isDefault,
+        reasoningEfforts,
+        defaultReasoningEffort: isDefault && currentThinking && reasoningEfforts.includes(currentThinking)
+          ? currentThinking
+          : reasoningEfforts.includes('medium')
+            ? 'medium'
+            : reasoningEfforts[0],
+        serviceTiers: [],
+        availability: 'available' as const,
+      }];
+    });
+  }
+
+  /** Keeps the existing structured SDK discovery as a first-run fallback. */
+  private async discoverModelsWithSdk(): Promise<ProviderModel[]> {
+    const sdk: any = await import('@earendil-works/pi-coding-agent');
+    const agentDir = this.agentDir();
+    const authStorage = sdk.AuthStorage.create(join(agentDir, 'auth.json'));
+    const registry = sdk.ModelRegistry.create(authStorage, join(agentDir, 'models.json'));
+    return registry.getAvailable().map((model: any) => ({
+      id: `${model.provider}/${model.id}`,
+      name: model.name || model.id,
+      provider: model.provider,
+      reasoning: Boolean(model.reasoning),
+      isDefault: false,
+      reasoningEfforts: model.reasoning ? ['off', 'minimal', 'low', 'medium', 'high'] : [],
+      defaultReasoningEffort: model.reasoning ? 'medium' : undefined,
+      serviceTiers: [],
+      availability: 'available',
+    }));
+  }
+
+  private async createSessionRuntime(sdk: any, input: StartSessionInput & { threadId: ThreadId }, sessionManager: any): Promise<any> {
+    const agentDir = this.agentDir();
+    const createRuntime = async (options: { cwd: string; agentDir: string; sessionManager: any }) => {
+      const services = await sdk.createAgentSessionServices({
+        cwd: options.cwd,
+        agentDir: options.agentDir,
+      });
+      const model = input.modelSelection ? this.findModel(services.modelRegistry, input.modelSelection.model) : undefined;
+      if (input.modelSelection && !model) throw new HearthRuntimeError('MODEL_NOT_FOUND', `Pi model ${input.modelSelection.model} is unavailable.`, false, 'pi');
+      const result = await sdk.createAgentSessionFromServices({
+        services,
+        sessionManager: options.sessionManager,
+        ...(model ? { model } : {}),
+        ...(input.runtimeMode === 'approval-required' ? { tools: ['read', 'grep', 'find', 'ls'] } : {}),
+      });
+      return { ...result, services, diagnostics: services.diagnostics };
+    };
+    return sdk.createAgentSessionRuntime(createRuntime, {
+      cwd: input.cwd,
+      agentDir,
+      sessionManager,
+    });
+  }
+
+  private async attachRuntime(input: StartSessionInput & { threadId: ThreadId }, sessionRuntime: any): Promise<ProviderSession> {
+    const sdkSession = sessionRuntime.session;
+    const actualFile = sdkSession.sessionFile as string | undefined;
+    if (!actualFile) throw new HearthRuntimeError('PI_SESSION_NOT_PERSISTED', 'Pi did not create a persistent session file.', false, 'pi');
+    const timestamp = now();
+    const session: ProviderSession = {
+      threadId: input.threadId,
+      providerInstanceId: this.config.instanceId,
+      provider: 'pi',
+      status: 'ready',
+      cwd: input.cwd,
+      runtimeMode: input.runtimeMode,
+      ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+      resumeCursor: {
+        provider: 'pi',
+        sessionId: sdkSession.sessionId,
+        sessionFile: actualFile,
+      },
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    const context: PiContext = {
+      session,
+      sdkSession,
+      sessionRuntime,
+      unsubscribe: () => undefined,
+      extensionUi: new Map(),
+    };
+    context.unsubscribe = sdkSession.subscribe((event: unknown) => this.handleEvent(context, event));
+    this.sessions.set(input.threadId, context);
+    await sdkSession.bindExtensions({
+      uiContext: this.createExtensionUiContext(context),
+    });
+    this.queue.push(runtimeEvent(this.config, 'session.started', { resume: session.resumeCursor }, { threadId: input.threadId }));
+    return session;
+  }
+
+  private createExtensionUiContext(context: PiContext): any {
+    const request = (operation: string, payload: Record<string, unknown>, transform: (value: unknown) => unknown = (value) => value) => {
+      const requestId = id();
+      this.queue.push(runtimeEvent(this.config, 'pi.extensionUi.requested', { operation, ...payload }, { threadId: context.session.threadId, requestId }));
+      return new Promise((resolve) => context.extensionUi.set(requestId, (value) => resolve(transform(value))));
+    };
+    const update = (operation: string, payload: Record<string, unknown>) => {
+      this.queue.push(runtimeEvent(this.config, 'pi.extensionUi.updated', { operation, ...payload }, { threadId: context.session.threadId }));
+    };
+    return {
+      select: (title: string, options: string[], config?: unknown) => request('select', { title, options, config }, (value) => (typeof value === 'string' ? value : undefined)),
+      confirm: (title: string, message: string, config?: unknown) => request('confirm', { title, message, config }, Boolean),
+      input: (title: string, placeholder?: string, config?: unknown) => request('input', { title, placeholder, config }, (value) => (typeof value === 'string' ? value : undefined)),
+      editor: (title: string, prefill?: string) => request('editor', { title, prefill }, (value) => (typeof value === 'string' ? value : undefined)),
+      custom: () => request('custom', {}),
+      notify: (message: string, type?: string) => update('notify', { message, type }),
+      setStatus: (key: string, value?: string) => update('setStatus', { key, value }),
+      setWorkingMessage: (message?: string) => update('setWorkingMessage', { message }),
+      setWorkingVisible: (visible: boolean) => update('setWorkingVisible', { visible }),
+      setWorkingIndicator: (options?: unknown) => update('setWorkingIndicator', { options }),
+      setHiddenThinkingLabel: (label?: string) => update('setHiddenThinkingLabel', { label }),
+      setWidget: (key: string) => update('setWidget', { key }),
+      setFooter: () => update('setFooter', {}),
+      setHeader: () => update('setHeader', {}),
+      setTitle: (title: string) => update('setTitle', { title }),
+      pasteToEditor: (text: string) => update('pasteToEditor', { text }),
+      setEditorText: (text: string) => update('setEditorText', { text }),
+      getEditorText: () => '',
+      onTerminalInput: () => () => undefined,
+      addAutocompleteProvider: () => undefined,
+      setEditorComponent: () => undefined,
+      getEditorComponent: () => undefined,
+      theme: {},
+      getAllThemes: () => [],
+      getTheme: () => undefined,
+      setTheme: () => ({
+        success: false,
+        error: 'Themes are not available in the desktop runtime.',
+      }),
+      getToolsExpanded: () => false,
+      setToolsExpanded: (expanded: boolean) => update('setToolsExpanded', { expanded }),
+    };
+  }
+
+  private agentDir(): string {
+    const value = this.config.agentDir || '~/.pi/agent';
+    return value.startsWith('~/') ? join(homedir(), value.slice(2)) : value;
+  }
+
+  private findModel(registry: any, value: string): any {
+    const separator = value.indexOf('/');
+    return separator > 0 ? registry.find(value.slice(0, separator), value.slice(separator + 1)) : registry.getAll().find((model: any) => model.id === value);
+  }
+
+  private handleEvent(context: PiContext, value: unknown): void {
+    const event = asRecord(value);
+    const type = readString(event, 'type') ?? '';
+    const turnId = context.session.activeTurnId;
+    const entryId = readString(event, 'entryId') ?? readString(event, 'messageId');
+    const providerRefs = {
+      sessionId: context.sdkSession.sessionId,
+      ...(entryId ? { entryId } : {}),
+    };
+    if (type === 'message_update') {
+      const assistantEvent = asRecord(event?.assistantMessageEvent);
+      const delta = readString(assistantEvent, 'delta');
+      if (delta)
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'content.delta',
+            {
+              delta,
+              stream: assistantEvent?.type === 'thinking_delta' ? 'reasoning' : 'assistant',
+            },
+            { threadId: context.session.threadId, turnId, providerRefs },
+          ),
+        );
+    } else if (type === 'tool_execution_start' || type === 'tool_execution_update' || type === 'tool_execution_end') {
+      const eventType = type === 'tool_execution_start' ? 'item.started' : type === 'tool_execution_end' ? 'item.completed' : 'item.updated';
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          eventType,
+          { event },
+          {
+            threadId: context.session.threadId,
+            turnId,
+            itemId: readString(event, 'toolCallId'),
+            providerRefs,
+          },
+        ),
+      );
+    } else if (type === 'agent_end' && turnId) {
+      this.queue.push(runtimeEvent(this.config, 'turn.completed', {}, { threadId: context.session.threadId, turnId, providerRefs }));
+      context.session = {
+        ...context.session,
+        status: 'ready',
+        activeTurnId: undefined,
+        updatedAt: now(),
+      };
+    } else if (type.includes('queue')) {
+      this.queue.push(runtimeEvent(this.config, 'pi.queue.updated', { event }, { threadId: context.session.threadId, turnId }));
+    } else if (type.includes('compact')) {
+      this.queue.push(runtimeEvent(this.config, 'pi.compaction.updated', { event }, { threadId: context.session.threadId, turnId }));
+    } else if (type.includes('retry')) {
+      this.queue.push(runtimeEvent(this.config, 'pi.retry.updated', { event }, { threadId: context.session.threadId, turnId }));
+    } else if (type === 'thinking_level_changed') {
+      this.queue.push(runtimeEvent(this.config, 'pi.thinking.updated', { level: readString(event, 'level') }, { threadId: context.session.threadId, turnId }));
+    } else if (type === 'extension_ui_request') {
+      const requestId = readString(event, 'id') ?? id();
+      const respond = typeof event?.respond === 'function' ? (event.respond as (value: unknown) => void) : undefined;
+      if (respond) context.extensionUi.set(requestId, respond);
+      this.queue.push(runtimeEvent(this.config, 'pi.extensionUi.requested', { request: { ...event, respond: undefined } }, { threadId: context.session.threadId, requestId }));
+    }
+  }
+
+  private failTurn(context: PiContext, error: unknown): void {
+    const turnId = context.session.activeTurnId;
+    if (turnId) this.queue.push(runtimeEvent(this.config, 'turn.failed', { message: error instanceof Error ? error.message : String(error) }, { threadId: context.session.threadId, turnId }));
+    context.session = {
+      ...context.session,
+      status: 'error',
+      activeTurnId: undefined,
+      updatedAt: now(),
+      lastError: error instanceof Error ? error.message : String(error),
+    };
+  }
+
+  private requireSession(threadId: ThreadId): PiContext {
+    const context = this.sessions.get(threadId);
+    if (!context) throw new HearthRuntimeError('SESSION_NOT_FOUND', `No Pi session for ${threadId}.`, false, 'pi');
+    return context;
+  }
+}

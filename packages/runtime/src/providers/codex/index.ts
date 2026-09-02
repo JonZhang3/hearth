@@ -1,0 +1,462 @@
+import type { ApprovalResponseInput, ProviderAuth, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, SendTurnInput, StartSessionInput, ThreadId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
+import { ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
+import { randomUUID } from 'node:crypto';
+import type { ProviderAdapter, RecoverSessionInput, InterruptTurnInput } from '../../provider-adapter';
+import { HearthRuntimeError } from '../../errors';
+import { asRecord, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent } from '../shared';
+import { CodexAppServerClient } from './client';
+import { CodexAccountReadResultSchema, CodexModelListResultSchema, CodexObjectResultSchema, CodexThreadResultSchema, CodexThreadWithTurnsResultSchema, CodexTurnResultSchema } from './protocol';
+
+interface CodexContext {
+  session: ProviderSession;
+  client: CodexAppServerClient;
+  providerThreadId: string;
+  providerTurnId?: string;
+  pending: Map<string, { rpcId: string | number; kind: 'approval' | 'userInput' }>;
+}
+
+const MAX_MODEL_LIST_PAGES = 32;
+
+const CODEX_PLAN_LABELS: Readonly<Record<string, string>> = {
+  free: 'ChatGPT Free Subscription',
+  go: 'ChatGPT Go Subscription',
+  plus: 'ChatGPT Plus Subscription',
+  pro: 'ChatGPT Pro 20x Subscription',
+  prolite: 'ChatGPT Pro 5x Subscription',
+  team: 'ChatGPT Team Subscription',
+  self_serve_business_usage_based: 'ChatGPT Business Subscription',
+  business: 'ChatGPT Business Subscription',
+  enterprise_cbp_usage_based: 'ChatGPT Enterprise Subscription',
+  enterprise: 'ChatGPT Enterprise Subscription',
+  edu: 'ChatGPT Edu Subscription',
+  unknown: 'ChatGPT Subscription',
+};
+
+/** Converts app-server account metadata into Renderer-safe authentication details. */
+export function mapCodexAuth(accountResult: ReturnType<typeof CodexAccountReadResultSchema.parse>): ProviderAuth {
+  const account = accountResult.account;
+  if (!account) {
+    return accountResult.requiresOpenaiAuth === true
+      ? { status: 'unauthenticated', loginCommand: 'codex login' }
+      : { status: 'unknown' };
+  }
+  if (account.type === 'chatgpt') {
+    return {
+      status: 'authenticated',
+      ...(account.email?.trim() ? { account: account.email.trim() } : {}),
+      ...(account.planType && CODEX_PLAN_LABELS[account.planType]
+        ? { label: CODEX_PLAN_LABELS[account.planType] }
+        : {}),
+    };
+  }
+  if (account.type === 'apiKey') return { status: 'authenticated', label: 'OpenAI API Key' };
+  if (account.type === 'amazonBedrock') return { status: 'authenticated', label: 'Amazon Bedrock' };
+  return { status: 'authenticated' };
+}
+
+export class CodexAdapter implements ProviderAdapter {
+  readonly kind = 'codex' as const;
+  readonly capabilities: ProviderCapabilities = { provider: 'codex', resume: true, features: [
+    'turn.steer', 'thread.read', 'thread.fork', 'thread.revert', 'model.list', 'skills.list',
+    'mcp.status', 'mcp.oauth', 'account.usage', 'account.rateLimits', 'approval', 'userInput',
+  ] };
+  private readonly queue = makeEventQueue();
+  readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
+  private readonly sessions = new Map<ThreadId, CodexContext>();
+
+  constructor(readonly config: ProviderInstanceConfig) {}
+
+  async probe(signal: AbortSignal): Promise<ProviderSnapshot> {
+    const checkedAt = now();
+    let installed = false;
+    try {
+      const versionResult = await runCommand(this.config.binaryPath, ['--version'], this.config, signal);
+      installed = true;
+      const client = this.createClient(process.cwd());
+      try {
+        await this.initialize(client);
+        const account = CodexAccountReadResultSchema.parse(await client.request('account/read', {}));
+        const models = await this.listModelsWithClient(client);
+        const auth = mapCodexAuth(account);
+        return { instanceId: this.config.instanceId, kind: 'codex', displayName: this.config.displayName,
+          status: auth.status === 'unauthenticated' ? 'unauthenticated' : 'ready', installed: true, auth,
+          version: versionResult.stdout.trim() || versionResult.stderr.trim() || null, models,
+          capabilities: this.capabilities, checkedAt };
+      } finally { client.close(); }
+    } catch (error) {
+      return { instanceId: this.config.instanceId, kind: 'codex', displayName: this.config.displayName,
+        status: installed ? 'incompatible' : 'unavailable', installed, auth: { status: 'unknown' }, version: null, models: [],
+        capabilities: this.capabilities, checkedAt, message: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  async listModels(signal: AbortSignal): Promise<ReadonlyArray<ProviderModel>> {
+    if (signal.aborted) throw signal.reason;
+    const client = this.createClient(process.cwd());
+    try { await this.initialize(client); return await this.listModelsWithClient(client); }
+    finally { client.close(); }
+  }
+
+  async startSession(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
+    return this.openSession(input, undefined);
+  }
+
+  async recoverSession({ session }: RecoverSessionInput): Promise<ProviderSession> {
+    if (session.resumeCursor?.provider !== 'codex') throw new HearthRuntimeError('RECOVERY_CURSOR_INVALID', 'Codex recovery cursor is missing.', false, 'codex');
+    return this.openSession({ threadId: session.threadId, providerInstanceId: session.providerInstanceId, cwd: session.cwd, runtimeMode: session.runtimeMode, modelSelection: session.modelSelection }, session.resumeCursor.threadId);
+  }
+
+  private async openSession(input: StartSessionInput & { threadId: ThreadId }, resumeThreadId?: string): Promise<ProviderSession> {
+    await this.stopSession(input.threadId).catch(() => undefined);
+    const client = this.createClient(input.cwd);
+    try {
+      await this.initialize(client);
+      const openResult = CodexThreadResultSchema.parse(await client.request(resumeThreadId ? 'thread/resume' : 'thread/start', {
+        ...(resumeThreadId ? { threadId: resumeThreadId } : {}), cwd: input.cwd,
+        approvalPolicy: input.runtimeMode === 'full-access' ? 'never' : input.runtimeMode === 'auto-accept-edits' ? 'on-request' : 'untrusted',
+        sandbox: input.runtimeMode === 'full-access' ? 'danger-full-access' : input.runtimeMode === 'auto-accept-edits' ? 'workspace-write' : 'read-only',
+        ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
+      }));
+      const providerThreadId = openResult.thread.id;
+      const timestamp = now();
+      const session: ProviderSession = { threadId: input.threadId, providerInstanceId: this.config.instanceId,
+        provider: 'codex', status: 'ready', cwd: input.cwd, runtimeMode: input.runtimeMode,
+        ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+        resumeCursor: { provider: 'codex', threadId: providerThreadId }, createdAt: timestamp, updatedAt: timestamp };
+      const context: CodexContext = { session, client, providerThreadId, pending: new Map() };
+      this.sessions.set(input.threadId, context);
+      client.onNotification((method, params) => this.handleNotification(context, method, params));
+      client.onServerRequest((rpcId, method, params) => this.handleServerRequest(context, rpcId, method, params));
+      client.onExit((error) => this.handleProcessExit(context, error));
+      this.queue.push(runtimeEvent(this.config, 'session.started', { resume: session.resumeCursor }, { threadId: input.threadId }));
+      return session;
+    } catch (error) {
+      client.close();
+      throw error;
+    }
+  }
+
+  async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
+    const context = this.requireSession(input.threadId);
+    const response = CodexTurnResultSchema.parse(await context.client.request('turn/start', {
+      threadId: context.providerThreadId,
+      input: [{ type: 'text', text: input.input }],
+      ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
+    }));
+    const providerTurnId = response.turn.id;
+    const turnId = TurnIdSchema.parse(id());
+    context.providerTurnId = providerTurnId;
+    context.session = { ...context.session, status: 'running', activeTurnId: turnId, updatedAt: now() };
+    this.queue.push(runtimeEvent(this.config, 'turn.started', {}, { threadId: input.threadId, turnId,
+      providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } }));
+    return { threadId: input.threadId, turnId, resumeCursor: context.session.resumeCursor };
+  }
+
+  async interruptTurn(input: InterruptTurnInput): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    if (!context.session.activeTurnId || !context.providerTurnId) return;
+    await context.client.request('turn/interrupt', { threadId: context.providerThreadId, turnId: context.providerTurnId });
+  }
+
+  async steerTurn(input: { threadId: ThreadId; turnId: TurnStartResult['turnId']; input: string }): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    if (context.session.activeTurnId !== input.turnId || !context.providerTurnId) {
+      throw new HearthRuntimeError('TURN_NOT_ACTIVE', `Turn ${input.turnId} is not the active Codex turn.`, false, 'codex');
+    }
+    try {
+      await context.client.request('turn/steer', {
+        threadId: context.providerThreadId,
+        expectedTurnId: context.providerTurnId,
+        input: [{ type: 'text', text: input.input }],
+      });
+      this.queue.push(runtimeEvent(this.config, 'turn.steer.accepted', { input: input.input }, { threadId: input.threadId, turnId: input.turnId }));
+    } catch (error) {
+      this.queue.push(runtimeEvent(this.config, 'turn.steer.rejected', { input: input.input, message: error instanceof Error ? error.message : String(error) }, { threadId: input.threadId, turnId: input.turnId }));
+      throw error;
+    }
+  }
+
+  async readThread(threadId: ThreadId): Promise<unknown> {
+    const context = this.requireSession(threadId);
+    return CodexObjectResultSchema.parse(await context.client.request('thread/read', { threadId: context.providerThreadId, includeTurns: true }));
+  }
+
+  async forkThread(input: { threadId: ThreadId; lastTurnId?: string }): Promise<ProviderSession> {
+    const source = this.requireSession(input.threadId);
+    if (source.session.activeTurnId) throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Cannot fork a running Codex turn.', false, 'codex');
+    const result = CodexThreadResultSchema.parse(await source.client.request('thread/fork', {
+      threadId: source.providerThreadId,
+      ...(input.lastTurnId ? { lastTurnId: input.lastTurnId } : {}),
+      cwd: source.session.cwd,
+    }));
+    const childThreadId = ThreadIdSchema.parse(randomUUID());
+    const child = await this.openSession({
+      threadId: childThreadId,
+      providerInstanceId: source.session.providerInstanceId,
+      cwd: source.session.cwd,
+      runtimeMode: source.session.runtimeMode,
+      modelSelection: source.session.modelSelection,
+    }, result.thread.id);
+    this.queue.push(runtimeEvent(this.config, 'thread.forked', { sourceThreadId: input.threadId, forkPoint: input.lastTurnId }, { threadId: childThreadId }));
+    return child;
+  }
+
+  async revertThread(input: { threadId: ThreadId; beforeTurnId: string }): Promise<unknown> {
+    const context = this.requireSession(input.threadId);
+    if (context.session.activeTurnId) throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Cannot revert a running Codex turn.', false, 'codex');
+    let result: unknown;
+    try {
+      result = CodexObjectResultSchema.parse(await context.client.request('thread/revert', { threadId: context.providerThreadId, beforeTurnId: input.beforeTurnId }));
+    } catch (error) {
+      if (!(error instanceof HearthRuntimeError) || error.code !== 'CODEX_RPC_METHOD_NOT_FOUND') throw error;
+      result = await this.rollbackBeforeTurn(context, input.beforeTurnId);
+    }
+    this.queue.push(runtimeEvent(this.config, 'thread.history.changed', { operation: 'revert', beforeTurnId: input.beforeTurnId }, { threadId: input.threadId }));
+    return result;
+  }
+
+  /** Uses the deprecated rollback RPC only when an older app-server has no revert method. */
+  private async rollbackBeforeTurn(context: CodexContext, beforeTurnId: string): Promise<unknown> {
+    const current = CodexThreadWithTurnsResultSchema.parse(await context.client.request('thread/read', {
+      threadId: context.providerThreadId,
+      includeTurns: true,
+    }));
+    const turnIndex = current.thread.turns.findIndex((turn) => turn.id === beforeTurnId);
+    if (turnIndex < 0) throw new HearthRuntimeError('CODEX_TURN_NOT_FOUND', `Codex turn ${beforeTurnId} does not exist.`, false, 'codex');
+    const numTurns = current.thread.turns.length - turnIndex;
+    try {
+      return CodexThreadResultSchema.parse(await context.client.request('thread/rollback', {
+        threadId: context.providerThreadId,
+        numTurns,
+      }));
+    } catch (error) {
+      if (error instanceof HearthRuntimeError && error.code === 'CODEX_RPC_METHOD_NOT_FOUND') {
+        throw new HearthRuntimeError('CODEX_REVERT_UNSUPPORTED', 'This Codex app-server supports neither thread/revert nor thread/rollback.', false, 'codex');
+      }
+      throw error;
+    }
+  }
+
+  async listSkills(input: { threadId: ThreadId; forceReload?: boolean }): Promise<unknown> {
+    const context = this.requireSession(input.threadId);
+    return CodexObjectResultSchema.parse(await context.client.request('skills/list', { cwds: [context.session.cwd], forceReload: input.forceReload ?? false }));
+  }
+
+  async mcpStatus(threadId: ThreadId): Promise<unknown> {
+    return CodexObjectResultSchema.parse(await this.requireSession(threadId).client.request('mcpServerStatus/list', {}));
+  }
+
+  async startMcpOAuth(input: { threadId: ThreadId; serverName: string }): Promise<unknown> {
+    return CodexObjectResultSchema.parse(await this.requireSession(input.threadId).client.request('mcpServer/oauth/login', { name: input.serverName }));
+  }
+
+  async accountUsage(): Promise<unknown> { return this.withClient(async (client) => CodexObjectResultSchema.parse(await client.request('account/usage/read', {}))); }
+  async accountRateLimits(): Promise<unknown> { return this.withClient(async (client) => CodexObjectResultSchema.parse(await client.request('account/rateLimits/read', undefined))); }
+
+  async modelDetails(includeHidden = false): Promise<unknown> {
+    return this.withClient(async (client) => {
+      const models: unknown[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = CodexModelListResultSchema.parse(await client.request('model/list', {
+          includeHidden, ...(cursor ? { cursor } : {}), limit: 100,
+        }));
+        models.push(...(page.data ?? page.models ?? []));
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+      return { models };
+    });
+  }
+
+  async respondApproval(input: ApprovalResponseInput): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    const pending = context.pending.get(input.requestId);
+    if (!pending || pending.kind !== 'approval') throw new HearthRuntimeError('APPROVAL_NOT_FOUND', `Unknown Codex approval ${input.requestId}.`, false, 'codex');
+    context.pending.delete(input.requestId);
+    context.client.respond(pending.rpcId, { decision: input.decision });
+    this.queue.push(runtimeEvent(this.config, 'approval.resolved', { decision: input.decision }, { threadId: input.threadId, requestId: input.requestId }));
+  }
+
+  async respondUserInput(input: UserInputResponse): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    const pending = context.pending.get(input.requestId);
+    if (!pending || pending.kind !== 'userInput') throw new HearthRuntimeError('USER_INPUT_NOT_FOUND', `Unknown Codex user input ${input.requestId}.`, false, 'codex');
+    context.pending.delete(input.requestId);
+    context.client.respond(pending.rpcId, { answers: Object.fromEntries(Object.entries(input.answers).map(([key, answers]) => [key, { answers }])) });
+    this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { answers: input.answers }, { threadId: input.threadId, requestId: input.requestId }));
+  }
+
+  async stopSession(threadId: ThreadId): Promise<void> {
+    const context = this.sessions.get(threadId);
+    if (!context) return;
+    context.client.close();
+    this.sessions.delete(threadId);
+    this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }));
+  }
+
+  async dispose(): Promise<void> {
+    await Promise.all([...this.sessions.keys()].map((threadId) => this.stopSession(threadId)));
+    this.queue.close();
+  }
+
+  private createClient(cwd: string): CodexAppServerClient {
+    const home = this.config.homePath ? { CODEX_HOME: this.config.homePath } : {};
+    return new CodexAppServerClient(this.config.binaryPath, cwd, { ...providerEnvironment(this.config), ...home });
+  }
+
+  private async initialize(client: CodexAppServerClient): Promise<void> {
+    await client.request('initialize', { clientInfo: { name: 'hearth', title: 'Hearth', version: '1.0.0' }, capabilities: { experimentalApi: true } });
+    client.notify('initialized', {});
+  }
+
+  private parseModels(value: { data?: unknown[]; models?: unknown[] }): ProviderModel[] {
+    const data = Array.isArray(value?.data) ? value.data : Array.isArray(value?.models) ? value.models : [];
+    return data.flatMap((model) => {
+      const record = asRecord(model);
+      const modelId = readString(record, 'id') ?? readString(record, 'model');
+      if (!modelId) return [];
+      const reasoningEfforts = (Array.isArray(record?.supportedReasoningEfforts) ? record.supportedReasoningEfforts : []).flatMap((option) => {
+        if (typeof option === 'string') return [option];
+        const value = asRecord(option);
+        return readString(value, 'reasoningEffort') ? [readString(value, 'reasoningEffort')!] : [];
+      });
+      const tierValues = Array.isArray(record?.serviceTiers)
+        ? record.serviceTiers
+        : Array.isArray(record?.supportedServiceTiers)
+          ? record.supportedServiceTiers
+          : Array.isArray(record?.additionalSpeedTiers)
+            ? record.additionalSpeedTiers
+            : [];
+      const serviceTiers = tierValues.flatMap((option) => {
+        if (typeof option === 'string') return [option];
+        const value = asRecord(option);
+        return readString(value, 'id') ? [readString(value, 'id')!] : [];
+      });
+      return [{
+        id: modelId,
+        name: readString(record, 'displayName') ?? modelId,
+        reasoning: reasoningEfforts.length > 0,
+        isDefault: record?.isDefault === true,
+        reasoningEfforts,
+        defaultReasoningEffort: readString(record, 'defaultReasoningEffort'),
+        serviceTiers,
+        defaultServiceTier: readString(record, 'defaultServiceTier'),
+        availability: 'available' as const,
+      }];
+    });
+  }
+
+  private async listModelsWithClient(client: CodexAppServerClient): Promise<ProviderModel[]> {
+    const models: ProviderModel[] = [];
+    let cursor: string | undefined;
+    const visitedCursors = new Set<string>();
+    for (let pageIndex = 0; pageIndex < MAX_MODEL_LIST_PAGES; pageIndex += 1) {
+      const page = CodexModelListResultSchema.parse(await client.request('model/list', { ...(cursor ? { cursor } : {}), limit: 100 }));
+      models.push(...this.parseModels(page));
+      const nextCursor = page.nextCursor ?? undefined;
+      if (!nextCursor || visitedCursors.has(nextCursor)) break;
+      visitedCursors.add(nextCursor);
+      cursor = nextCursor;
+    }
+    return models;
+  }
+
+  private async withClient<T>(operation: (client: CodexAppServerClient) => Promise<T>): Promise<T> {
+    const client = this.createClient(process.cwd());
+    try { await this.initialize(client); return await operation(client); }
+    finally { client.close(); }
+  }
+
+  private handleServerRequest(context: CodexContext, rpcId: string | number, method: string, params: unknown): void {
+    const requestId = id();
+    const kind = method === 'item/tool/requestUserInput' ? 'userInput' : method.includes('requestApproval') ? 'approval' : undefined;
+    if (!kind) { context.client.respondError(rpcId, -32601, `Unsupported method ${method}`); return; }
+    context.pending.set(requestId, { rpcId, kind });
+    const parsed = CodexObjectResultSchema.safeParse(params);
+    if (!parsed.success) { context.client.respondError(rpcId, -32602, `Invalid params for ${method}`); return; }
+    const record = parsed.data;
+    const providerTurnId = readString(record, 'turnId') ?? context.providerTurnId;
+    const refs = { threadId: context.session.threadId, turnId: context.session.activeTurnId,
+      itemId: readString(record, 'itemId'), requestId,
+      ...(providerTurnId ? { providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } } : {}) };
+    this.queue.push(runtimeEvent(this.config, kind === 'approval' ? 'approval.requested' : 'userInput.requested', { method, params }, refs));
+  }
+
+  private handleNotification(context: CodexContext, method: string, params: unknown): void {
+    const parsed = CodexObjectResultSchema.safeParse(params);
+    if (!parsed.success) {
+      this.queue.push(runtimeEvent(this.config, 'runtime.warning', { method, message: 'Codex sent malformed notification params.' }, { threadId: context.session.threadId }));
+      return;
+    }
+    const record = parsed.data;
+    const providerTurnId = readString(record, 'turnId') ?? readString(asRecord(record?.turn), 'id') ?? context.providerTurnId;
+    const turnId = context.session.activeTurnId;
+    const refs = { threadId: context.session.threadId, ...(turnId ? { turnId } : {}),
+      ...(providerTurnId ? { providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } } : {}) };
+    if (method === 'turn/completed') {
+      const providerStatus = readString(record, 'status') ?? readString(asRecord(record?.turn), 'status');
+      const eventType = providerStatus === 'interrupted' ? 'turn.interrupted' : providerStatus === 'failed' ? 'turn.failed' : 'turn.completed';
+      context.session = { ...context.session, status: eventType === 'turn.failed' ? 'error' : eventType === 'turn.interrupted' ? 'interrupted' : 'ready',
+        activeTurnId: undefined, updatedAt: now() };
+      this.queue.push(runtimeEvent(this.config, eventType, eventType === 'turn.failed' ? { message: 'Codex turn failed.', params } : { params }, refs));
+      context.providerTurnId = undefined;
+    } else if (method === 'item/agentMessage/delta' || method === 'item/reasoning/textDelta' || method === 'item/reasoning/summaryTextDelta') {
+      const delta = readString(record, 'delta');
+      if (delta) this.queue.push(runtimeEvent(this.config, 'content.delta', { delta, stream: method.includes('reasoning') ? 'reasoning' : 'assistant' }, refs));
+    } else if (method === 'turn/plan/updated' || method === 'item/plan/delta') {
+      this.queue.push(runtimeEvent(this.config, 'codex.plan.updated', { params }, refs));
+    } else if (method === 'turn/diff/updated') {
+      this.queue.push(runtimeEvent(this.config, 'codex.diff.updated', { params }, refs));
+    } else if (method.includes('commandExecution') || method.startsWith('command/') || method.startsWith('process/')) {
+      this.queue.push(runtimeEvent(this.config, 'codex.command.updated', { method, params }, refs));
+    } else if (method.includes('fileChange')) {
+      this.queue.push(runtimeEvent(this.config, 'codex.fileChange.updated', { method, params }, refs));
+    } else if (method.includes('mcp')) {
+      this.queue.push(runtimeEvent(this.config, 'codex.mcp.updated', { method, params }, refs));
+    } else if (method.startsWith('hook/')) {
+      this.queue.push(runtimeEvent(this.config, 'codex.hook.updated', { method, params }, refs));
+    } else if (method === 'thread/tokenUsage/updated') {
+      this.queue.push(runtimeEvent(this.config, 'codex.usage.updated', { params }, refs));
+    } else if (method === 'account/rateLimits/updated') {
+      this.queue.push(runtimeEvent(this.config, 'codex.rateLimits.updated', { params }, refs));
+    } else if (method === 'model/rerouted') {
+      this.queue.push(runtimeEvent(this.config, 'codex.model.rerouted', { params }, refs));
+    } else if (method === 'warning' || method === 'configWarning' || method === 'deprecationNotice') {
+      this.queue.push(runtimeEvent(this.config, 'runtime.warning', { method, params }, refs));
+    } else if (method === 'item/started' || method === 'item/completed') {
+      this.queue.push(runtimeEvent(this.config, method === 'item/started' ? 'item.started' : 'item.completed', { params }, refs));
+    } else if (method === 'error') {
+      this.queue.push(runtimeEvent(this.config, 'runtime.error', { params }, refs));
+    }
+  }
+
+  private handleProcessExit(context: CodexContext, error: Error): void {
+    if (!this.sessions.has(context.session.threadId)) return;
+    const turnId = context.session.activeTurnId;
+    if (turnId) this.queue.push(runtimeEvent(this.config, 'turn.interrupted', { message: error.message, unexpectedExit: true }, { threadId: context.session.threadId, turnId }));
+    this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'crashed', message: error.message }, { threadId: context.session.threadId }));
+    context.session = { ...context.session, status: 'interrupted', activeTurnId: undefined, lastError: error.message, updatedAt: now() };
+    this.sessions.delete(context.session.threadId);
+    void this.recoverAfterExit(context.session);
+  }
+
+  private async recoverAfterExit(session: ProviderSession): Promise<void> {
+    const cursor = session.resumeCursor;
+    if (cursor?.provider !== 'codex') return;
+    try {
+      await this.openSession({ threadId: session.threadId, providerInstanceId: session.providerInstanceId,
+        cwd: session.cwd, runtimeMode: session.runtimeMode, modelSelection: session.modelSelection }, cursor.threadId);
+      this.queue.push(runtimeEvent(this.config, 'session.state.changed', { status: 'ready', recoveredAfterExit: true }, { threadId: session.threadId }));
+    } catch (error) {
+      this.queue.push(runtimeEvent(this.config, 'thread.recovery.failed', {
+        message: error instanceof Error ? error.message : String(error), unexpectedExit: true,
+      }, { threadId: session.threadId }));
+    }
+  }
+
+  private requireSession(threadId: ThreadId): CodexContext {
+    const context = this.sessions.get(threadId);
+    if (!context) throw new HearthRuntimeError('SESSION_NOT_FOUND', `No Codex session for ${threadId}.`, false, 'codex');
+    return context;
+  }
+}

@@ -1,0 +1,2 @@
+# Bun hashes patch files byte-for-byte; line-ending conversion would break installation.
+/patches/*.patch -text -diff

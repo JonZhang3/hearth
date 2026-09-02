@@ -1,0 +1,225 @@
+import { RUNTIME_PROTOCOL_VERSION, type RuntimeInstanceId, type RuntimeRequest } from '@hearth/contracts';
+import { RuntimeEventBus } from './event-bus';
+import { SessionSnapshotStore } from './session-store';
+import { SshTargetManager } from './ssh-target-manager.ts';
+import { RuntimeStorage } from './storage';
+import { TerminalManager } from './terminal-manager.ts';
+import { WorktreeManager } from './worktree-manager';
+import { AgentSessionBridge } from './agent-session-bridge.ts';
+import { ProviderRegistry } from './provider-registry.ts';
+import { FileManager } from './file-manager.ts';
+import { GitManager } from './git-manager.ts';
+import { dirname, join } from 'node:path';
+import { CommitMessageGenerator } from './commit-message-generator.ts';
+
+/** Coordinates the first-stage product modules exposed over the runtime seam. */
+export class RuntimeHost {
+  readonly storage: RuntimeStorage;
+  readonly events: RuntimeEventBus;
+  readonly worktrees: WorktreeManager;
+  readonly sessions: SessionSnapshotStore;
+  readonly sshTargets: SshTargetManager;
+  readonly terminals: TerminalManager;
+  readonly agentSessions: AgentSessionBridge;
+  readonly providers: ProviderRegistry;
+  readonly files: FileManager;
+  readonly git: GitManager;
+  readonly commitMessages: CommitMessageGenerator;
+  private readonly startedAt = new Date().toISOString();
+
+  constructor(
+    databasePath: string,
+    historyPath: string,
+    private readonly runtimeInstanceId: RuntimeInstanceId,
+  ) {
+    this.storage = new RuntimeStorage(databasePath);
+    this.events = new RuntimeEventBus(runtimeInstanceId);
+    this.worktrees = new WorktreeManager(this.storage, this.events);
+    this.sessions = new SessionSnapshotStore(this.storage);
+    this.sshTargets = new SshTargetManager(this.storage);
+    this.agentSessions = new AgentSessionBridge(this.storage, join(dirname(historyPath), 'agent-hooks'));
+    this.providers = new ProviderRegistry(this.storage, this.events);
+    this.files = new FileManager(this.storage, this.events);
+    this.git = new GitManager(this.storage, this.events);
+    this.commitMessages = new CommitMessageGenerator(this.providers, this.git);
+    this.terminals = new TerminalManager(runtimeInstanceId, this.storage, this.events, this.sshTargets, historyPath, this.agentSessions);
+  }
+
+  async start(): Promise<void> {
+    this.providers.initialize();
+    await this.agentSessions.start();
+    // Refresh every repository without allowing one missing path to block shell recovery.
+    await Promise.allSettled(this.storage.listProjects().map(({ project }) => this.worktrees.syncProject(project.id)));
+  }
+
+  async handle(request: RuntimeRequest): Promise<unknown> {
+    switch (request.method) {
+      case 'runtime.getStatus':
+        return {
+          protocolVersion: RUNTIME_PROTOCOL_VERSION,
+          runtimeInstanceId: this.runtimeInstanceId,
+          startedAt: this.startedAt,
+          pid: process.pid,
+        };
+      case 'runtime.flush':
+        this.sessions.flush();
+        this.terminals.flush();
+        return null;
+      case 'project.list':
+        return this.storage.listProjects();
+      case 'project.add':
+        return this.worktrees.addProject(request.params);
+      case 'project.clone':
+        return this.worktrees.cloneProject(request.params);
+      case 'project.create':
+        return this.worktrees.createProject(request.params);
+      case 'project.sync':
+        return this.worktrees.syncProject(request.params.projectId);
+      case 'workspaceSession.get':
+        return this.sessions.getWorkspace(request.params.workspaceId);
+      case 'workspaceSession.listDirtyDrafts':
+        return this.sessions.listDirtyDrafts();
+      case 'workspaceSession.update':
+        return this.sessions.updateWorkspace(request.params.session);
+      case 'applicationSession.get':
+        return this.sessions.getApplication();
+      case 'applicationSession.update':
+        return this.sessions.updateApplication(request.params.session);
+      case 'provider.list':
+        return this.providers.listSettings();
+      case 'provider.update':
+        return this.providers.updateSettings(request.params.patch);
+      case 'provider.delete':
+        return this.providers.deleteSettings(request.params.instanceId);
+      case 'provider.refresh':
+        return this.providers.refreshSettings(request.params.instanceId);
+      case 'provider.applicationSettings.get':
+        return this.providers.getApplicationSettings();
+      case 'provider.applicationSettings.update':
+        return this.providers.updateApplicationSettings(request.params.patch);
+      case 'provider.maintenance.prepare':
+        return this.providers.prepareMaintenance(request.params.input);
+      case 'provider.maintenance.execute':
+        return this.providers.executeMaintenance(request.params.resolutionId);
+      case 'provider.generateCommitMessage':
+        return this.commitMessages.generate(request.params.workspaceId);
+      case 'provider.cancelCommitMessageGeneration':
+        return this.commitMessages.cancel(request.params.workspaceId);
+      case 'files.listDirectory':
+        return this.files.listDirectory(request.params.workspaceId, request.params.relativePath);
+      case 'files.read':
+        return this.files.read(request.params.workspaceId, request.params.relativePath);
+      case 'files.writeText':
+        return this.files.writeText(request.params.workspaceId, request.params.relativePath, request.params.content);
+      case 'files.writeTextConditional':
+        return this.files.writeTextConditional(request.params.workspaceId, request.params.relativePath, request.params.content, request.params.baseline);
+      case 'files.createEntry':
+        return this.files.createEntry(request.params.workspaceId, request.params.parentRelativePath, request.params.name, request.params.kind);
+      case 'files.renameEntry':
+        return this.files.renameEntry(request.params.workspaceId, request.params.relativePath, request.params.name);
+      case 'files.copyEntry':
+        return this.files.copyEntry(request.params.workspaceId, request.params.sourceRelativePath, request.params.destinationDirectoryRelativePath);
+      case 'files.resolveNativeTarget':
+        return this.files.resolveNativeTarget(request.params.workspaceId, request.params.relativePath, request.params.purpose);
+      case 'files.watch':
+        return this.files.watch(request.params.workspaceId);
+      case 'files.unwatch':
+        return this.files.unwatch(request.params.workspaceId);
+      case 'git.status':
+        return this.git.status(request.params.workspaceId);
+      case 'git.watch':
+        return this.git.watch(request.params.workspaceId);
+      case 'git.unwatch':
+        return this.git.unwatch(request.params.workspaceId);
+      case 'git.compare':
+        return this.git.compare(request.params.workspaceId, request.params.target, request.params.untrackedPaths);
+      case 'git.historyContext':
+        return this.git.historyContext(request.params.workspaceId, request.params.selection);
+      case 'git.historyCount':
+        return this.git.historyCount(request.params.workspaceId, request.params.scope);
+      case 'git.history':
+        return this.git.history(request.params.workspaceId, request.params.scope, request.params.filter, request.params.cursor);
+      case 'git.historyAuthors':
+        return this.git.historyAuthors(request.params.workspaceId, request.params.scope);
+      case 'git.commitFiles':
+        return this.git.commitFiles(request.params.workspaceId, request.params.commit);
+      case 'git.branches':
+        return this.git.branches(request.params.workspaceId);
+      case 'git.remotes':
+        return this.git.remotes(request.params.workspaceId);
+      case 'git.diff':
+        return this.git.diff(request.params.workspaceId, request.params.source);
+      case 'git.change':
+        return this.git.change(request.params);
+      case 'git.commit':
+        return this.git.commit(request.params);
+      case 'git.createTag':
+        return this.git.createTag(request.params);
+      case 'git.branch':
+        return this.git.branch(request.params);
+      case 'git.recover':
+        return this.git.recover(request.params);
+      case 'git.remote':
+        return this.git.remote(request.params);
+      case 'notebook.runPythonCell':
+        return this.files.runPythonCell(request.params.workspaceId, request.params.relativePath, request.params.code, request.params.preamble);
+      case 'sshTarget.list':
+        return this.sshTargets.list();
+      case 'sshTarget.add':
+        return this.sshTargets.add(request.params.target);
+      case 'sshTarget.update':
+        return this.sshTargets.update(request.params.id, request.params.patch);
+      case 'sshTarget.remove':
+        return { removed: this.sshTargets.remove(request.params.id) };
+      case 'sshTarget.listConfigHosts':
+        return this.sshTargets.listConfigHosts(request.params.query);
+      case 'sshTarget.importConfig':
+        return {
+          targets: this.sshTargets.importConfig(request.params.aliases),
+        };
+      case 'sshTarget.resolve':
+        return this.sshTargets.resolve(request.params.id);
+      case 'terminal.create':
+        return this.terminals.create(request.params);
+      case 'terminal.write':
+        return this.terminals.write(request.params);
+      case 'terminal.resize':
+        return this.terminals.resize(request.params);
+      case 'terminal.signal':
+        return this.terminals.signal(request.params);
+      case 'terminal.inspectClose':
+        return this.terminals.inspectClose(request.params);
+      case 'terminal.close':
+        return this.terminals.close(request.params);
+      case 'terminal.closeTab':
+        return this.terminals.closeTab(request.params);
+      case 'terminal.list':
+        return this.terminals.list(request.params);
+      case 'terminal.getSnapshot':
+        return this.terminals.getSnapshot(request.params);
+      case 'terminal.ackData':
+        return this.terminals.acknowledge(request.params);
+      case 'terminal.setVisibility':
+        return this.terminals.setVisibility(request.params);
+      case 'terminal.clear':
+        return this.terminals.clear(request.params);
+      case 'terminal.classifyLinkTarget':
+        return this.terminals.classifyLinkTarget(request.params);
+      case 'terminal.resolveLinkTarget':
+        return this.terminals.resolveLinkTarget(request.params);
+      case 'terminal.shutdownAll':
+        return this.terminals.shutdownAll();
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.terminals.closeAll();
+    await this.providers.dispose();
+    await this.files.close();
+    await this.git.close();
+    await this.agentSessions.close();
+    this.sessions.close();
+    this.events.close();
+    this.storage.close();
+  }
+}

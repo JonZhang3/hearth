@@ -1,0 +1,575 @@
+import { describe, expect, test } from 'bun:test';
+import { DEFAULT_COMMIT_MESSAGE_PROMPT, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, type ProviderInstanceId } from '@hearth/contracts';
+
+import type { ProviderAdapter } from './provider-adapter';
+import { ProviderRegistry } from './provider-registry';
+
+const TEXT_GENERATION_CONFIG = ProviderInstanceConfigSchema.parse({
+  instanceId: 'codex',
+  kind: 'codex',
+  displayName: 'Codex',
+  enabled: true,
+  binaryPath: 'codex',
+});
+
+function createTextGenerationRegistry(adapter: ProviderAdapter): ProviderRegistry {
+  const registry = new ProviderRegistry(
+    {
+      insertProviderIfMissing: () => undefined,
+      upsertProvider: () => undefined,
+      listProviders: () => [TEXT_GENERATION_CONFIG],
+    } as never,
+    { on: () => () => undefined } as never,
+  );
+  (registry as unknown as { adapters: Map<ProviderInstanceId, ProviderAdapter> }).adapters.set(TEXT_GENERATION_CONFIG.instanceId, adapter);
+  (registry as unknown as { snapshots: Map<ProviderInstanceId, unknown> }).snapshots.set(TEXT_GENERATION_CONFIG.instanceId, {
+    instanceId: TEXT_GENERATION_CONFIG.instanceId,
+    kind: TEXT_GENERATION_CONFIG.kind,
+    displayName: TEXT_GENERATION_CONFIG.displayName,
+    status: 'ready',
+    installed: true,
+    auth: { status: 'authenticated' },
+    version: null,
+    models: [{ id: 'gpt-5', name: 'GPT-5', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
+    capabilities: { provider: TEXT_GENERATION_CONFIG.kind, resume: true, features: [] },
+    checkedAt: '2026-09-02T00:00:00.000Z',
+  });
+  return registry;
+}
+
+describe('Provider settings registry', () => {
+  test('returns disabled settings without hidden environment values', () => {
+    const configs = [
+      ProviderInstanceConfigSchema.parse({
+        instanceId: 'codex',
+        kind: 'codex',
+        displayName: 'Codex',
+        enabled: false,
+        binaryPath: '/custom/codex',
+        environmentVariables: { TOKEN: 'SYSTEM_TOKEN' },
+      }),
+    ];
+    let applicationSettings = ProviderApplicationSettingsSchema.parse({});
+    const storage = {
+      insertProviderIfMissing: () => undefined,
+      upsertProvider: (config: (typeof configs)[number]) => {
+        configs[0] = config;
+      },
+      listProviders: () => configs,
+      deleteProvider: () => false,
+      getProviderApplicationSettings: () => applicationSettings,
+      saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+    };
+    const registry = new ProviderRegistry(storage as never, { publish: () => undefined } as never);
+    registry.initialize();
+
+    expect(registry.listSettings()).toMatchObject([
+      {
+        config: {
+          instanceId: configs[0]!.instanceId,
+          kind: 'codex',
+          displayName: 'Codex',
+          enabled: false,
+          binaryPath: '/custom/codex',
+          environmentBindings: [{ targetName: 'TOKEN', sourceName: 'SYSTEM_TOKEN' }],
+        },
+        snapshot: null,
+        isDefault: true,
+      },
+    ]);
+  });
+
+  test('preserves hidden values and rejects fields owned by another Provider', async () => {
+    const configs = [
+      ProviderInstanceConfigSchema.parse({
+        instanceId: 'codex',
+        kind: 'codex',
+        displayName: 'Codex',
+        enabled: false,
+        binaryPath: 'codex',
+        environmentVariables: { TOKEN: 'SYSTEM_TOKEN' },
+      }),
+    ];
+    let applicationSettings = ProviderApplicationSettingsSchema.parse({});
+    const storage = {
+      insertProviderIfMissing: () => undefined,
+      upsertProvider: (config: (typeof configs)[number]) => {
+        configs[0] = config;
+      },
+      listProviders: () => configs,
+      deleteProvider: () => false,
+      getProviderApplicationSettings: () => applicationSettings,
+      saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+    };
+    const registry = new ProviderRegistry(storage as never, { publish: () => undefined } as never);
+    registry.initialize();
+
+    await registry.updateSettings({
+      instanceId: configs[0]!.instanceId,
+      binaryPath: '/custom/codex',
+      homePath: '/tmp/codex',
+    });
+    expect(configs[0]?.environmentVariables).toEqual({ TOKEN: 'SYSTEM_TOKEN' });
+    expect(configs[0]?.binaryPath).toBe('/custom/codex');
+    await expect(
+      registry.updateSettings({
+        instanceId: configs[0]!.instanceId,
+        serverUrl: 'http://localhost:4096',
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_PROVIDER_CONFIG' });
+  });
+
+  test('settles a refresh when an adapter ignores the abort signal', async () => {
+    const config = ProviderInstanceConfigSchema.parse({
+      instanceId: 'codex',
+      kind: 'codex',
+      displayName: 'Codex',
+      enabled: true,
+      binaryPath: 'codex',
+    });
+    const published: unknown[] = [];
+    const registry = new ProviderRegistry(
+      {
+        insertProviderIfMissing: () => undefined,
+        upsertProvider: () => undefined,
+        listProviders: () => [config],
+      } as never,
+      { publish: (event: unknown) => published.push(event) } as never,
+      5,
+    );
+    let probeSignal: AbortSignal | undefined;
+    const adapter = {
+      kind: config.kind,
+      config,
+      capabilities: { provider: config.kind, resume: true, features: [] },
+      events: { async *[Symbol.asyncIterator]() {} },
+      probe: (signal: AbortSignal) => {
+        probeSignal = signal;
+        return new Promise<never>(() => undefined);
+      },
+    } as unknown as ProviderAdapter;
+    const adapters = (
+      registry as unknown as {
+        adapters: Map<ProviderInstanceId, ProviderAdapter>;
+      }
+    ).adapters;
+    adapters.set(config.instanceId, adapter);
+
+    const snapshots = await registry.refresh(config.instanceId);
+
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0]).toMatchObject({
+      instanceId: config.instanceId,
+      status: 'error',
+      message: 'Provider probe timed out.',
+    });
+    expect(probeSignal?.aborted).toBe(true);
+    expect(published).toHaveLength(1);
+  });
+
+  test('stops a temporary text-generation session when its signal is aborted', async () => {
+    let resolveTurnStarted!: () => void;
+    const turnStarted = new Promise<void>((resolve) => {
+      resolveTurnStarted = resolve;
+    });
+    let stoppedSessions = 0;
+    const adapter = {
+      kind: TEXT_GENERATION_CONFIG.kind,
+      config: TEXT_GENERATION_CONFIG,
+      startSession: async () => ({}),
+      sendTurn: async (input: { threadId: string }) => {
+        resolveTurnStarted();
+        return { threadId: input.threadId, turnId: 'turn-1' };
+      },
+      stopSession: async () => {
+        stoppedSessions += 1;
+      },
+    } as unknown as ProviderAdapter;
+    const registry = createTextGenerationRegistry(adapter);
+    const controller = new AbortController();
+    const generation = registry.generateText({ instanceId: TEXT_GENERATION_CONFIG.instanceId, model: 'gpt-5' }, '/trusted/workspace', 'prompt', controller.signal);
+
+    await turnStarted;
+    controller.abort();
+
+    await expect(generation).rejects.toMatchObject({ code: 'TEXT_GENERATION_CANCELLED' });
+    expect(stoppedSessions).toBe(1);
+  });
+
+  test('settles cancellation during session startup and stops a session that starts later', async () => {
+    let resolveSessionStartup!: (session: unknown) => void;
+    const pendingSession = new Promise<unknown>((resolve) => {
+      resolveSessionStartup = resolve;
+    });
+    let sentTurns = 0;
+    let stoppedSessions = 0;
+    const adapter = {
+      kind: TEXT_GENERATION_CONFIG.kind,
+      config: TEXT_GENERATION_CONFIG,
+      startSession: () => pendingSession,
+      sendTurn: async () => {
+        sentTurns += 1;
+        return {};
+      },
+      stopSession: async () => {
+        stoppedSessions += 1;
+      },
+    } as unknown as ProviderAdapter;
+    const registry = createTextGenerationRegistry(adapter);
+    const controller = new AbortController();
+    const generation = registry.generateText({ instanceId: TEXT_GENERATION_CONFIG.instanceId, model: 'gpt-5' }, '/trusted/workspace', 'prompt', controller.signal);
+
+    controller.abort();
+
+    await expect(generation).rejects.toMatchObject({ code: 'TEXT_GENERATION_CANCELLED' });
+    expect(sentTurns).toBe(0);
+    expect(stoppedSessions).toBe(0);
+
+    resolveSessionStartup({});
+    await pendingSession;
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(stoppedSessions).toBe(1);
+  });
+
+  test('keeps cancellation when a pending session startup later fails', async () => {
+    let rejectSessionStartup!: (reason: unknown) => void;
+    const pendingSession = new Promise<unknown>((_resolve, reject) => {
+      rejectSessionStartup = reject;
+    });
+    let sentTurns = 0;
+    let stoppedSessions = 0;
+    const adapter = {
+      kind: TEXT_GENERATION_CONFIG.kind,
+      config: TEXT_GENERATION_CONFIG,
+      startSession: () => pendingSession,
+      sendTurn: async () => {
+        sentTurns += 1;
+        return {};
+      },
+      stopSession: async () => {
+        stoppedSessions += 1;
+      },
+    } as unknown as ProviderAdapter;
+    const registry = createTextGenerationRegistry(adapter);
+    const controller = new AbortController();
+    const generation = registry.generateText({ instanceId: TEXT_GENERATION_CONFIG.instanceId, model: 'gpt-5' }, '/trusted/workspace', 'prompt', controller.signal);
+
+    controller.abort();
+
+    await expect(generation).rejects.toMatchObject({ code: 'TEXT_GENERATION_CANCELLED' });
+    rejectSessionStartup(new Error('Session startup failed after cancellation.'));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(sentTurns).toBe(0);
+    expect(stoppedSessions).toBe(0);
+  });
+
+  test('limits update discovery to the refreshed Provider kind', async () => {
+    const configs = [
+      ProviderInstanceConfigSchema.parse({ instanceId: 'codex', kind: 'codex', displayName: 'Codex', enabled: true, binaryPath: 'codex' }),
+      ProviderInstanceConfigSchema.parse({ instanceId: 'claude', kind: 'claude', displayName: 'Claude Code', enabled: true, binaryPath: 'claude' }),
+    ];
+    let applicationSettings = ProviderApplicationSettingsSchema.parse({ checkForUpdates: true });
+    const registry = new ProviderRegistry(
+      {
+        insertProviderIfMissing: () => undefined,
+        upsertProvider: () => undefined,
+        listProviders: () => configs,
+        deleteProvider: () => false,
+        getProviderApplicationSettings: () => applicationSettings,
+        saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+      } as never,
+      { publish: () => undefined } as never,
+    );
+    const createAdapter = (config: (typeof configs)[number]) =>
+      ({
+        kind: config.kind,
+        config,
+        capabilities: { provider: config.kind, resume: true, features: [] },
+        events: { async *[Symbol.asyncIterator]() {} },
+        probe: async () => ({
+          instanceId: config.instanceId,
+          kind: config.kind,
+          displayName: config.displayName,
+          status: 'available',
+          installed: true,
+          auth: { status: 'unknown' },
+          version: null,
+          models: [],
+          capabilities: { provider: config.kind, resume: true, features: [] },
+          checkedAt: '2026-08-31T01:00:00.000Z',
+        }),
+      }) as unknown as ProviderAdapter;
+    const checkedKinds: string[][] = [];
+    const internal = registry as unknown as {
+      adapters: Map<ProviderInstanceId, ProviderAdapter>;
+      refreshLatestVersions(kinds?: readonly string[]): Promise<void>;
+    };
+    for (const config of configs) internal.adapters.set(config.instanceId, createAdapter(config));
+    internal.refreshLatestVersions = async (kinds) => {
+      checkedKinds.push([...(kinds ?? [])]);
+    };
+
+    await registry.refreshSettings(configs[0]!.instanceId);
+
+    expect(checkedKinds).toEqual([['codex']]);
+  });
+
+  test('hydrates a cached catalog and retains it when live discovery is empty', async () => {
+    const config = ProviderInstanceConfigSchema.parse({
+      instanceId: 'codex',
+      kind: 'codex',
+      displayName: 'Codex',
+      enabled: true,
+      binaryPath: 'codex',
+    });
+    let applicationSettings = ProviderApplicationSettingsSchema.parse({});
+    const storage: any = {
+      insertProviderIfMissing: () => undefined,
+      upsertProvider: () => undefined,
+      listProviders: () => [config],
+      deleteProvider: () => false,
+      getProviderApplicationSettings: () => applicationSettings,
+      saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+    };
+    const registry = new ProviderRegistry(storage, { publish: () => undefined } as never);
+    const adapter = {
+      kind: config.kind,
+      config,
+      capabilities: { provider: config.kind, resume: true, features: [] },
+      events: { async *[Symbol.asyncIterator]() {} },
+      probe: async () => ({
+        instanceId: config.instanceId,
+        kind: config.kind,
+        displayName: config.displayName,
+        status: 'error',
+        installed: true,
+        auth: { status: 'unknown' },
+        version: null,
+        models: [],
+        capabilities: { provider: config.kind, resume: true, features: [] },
+        checkedAt: '2026-08-31T01:00:00.000Z',
+      }),
+    } as unknown as ProviderAdapter;
+    const internal = registry as any;
+    internal.adapters.set(config.instanceId, adapter);
+    storage.getProviderModelCatalog = () => ({
+      instanceId: config.instanceId,
+      kind: config.kind,
+      configFingerprint: internal.modelCatalogFingerprint(config),
+      models: [{ id: 'cached-model', name: 'Cached Model', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
+      discoveredAt: '2026-08-31T00:00:00.000Z',
+    });
+
+    internal.hydrateCachedSnapshot(adapter);
+    expect(registry.list()[0]?.models.map(({ id }) => id)).toEqual(['cached-model']);
+
+    const [snapshot] = await registry.refresh(config.instanceId);
+    expect(snapshot?.models.map(({ id }) => id)).toEqual(['cached-model']);
+  });
+
+  test('persists the first available model after the first ready Provider probe', async () => {
+    const config = ProviderInstanceConfigSchema.parse({ instanceId: 'codex', kind: 'codex', displayName: 'Codex', enabled: true, binaryPath: 'codex' });
+    let applicationSettings = ProviderApplicationSettingsSchema.parse({});
+    const registry = new ProviderRegistry(
+      {
+        insertProviderIfMissing: () => undefined,
+        upsertProvider: () => undefined,
+        listProviders: () => [config],
+        deleteProvider: () => false,
+        getProviderApplicationSettings: () => applicationSettings,
+        saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+      } as never,
+      { publish: () => undefined } as never,
+    );
+    const adapter = {
+      kind: config.kind,
+      config,
+      capabilities: { provider: config.kind, resume: true, features: [] },
+      events: { async *[Symbol.asyncIterator]() {} },
+      probe: async () => ({
+        instanceId: config.instanceId,
+        kind: config.kind,
+        displayName: config.displayName,
+        status: 'ready',
+        installed: true,
+        auth: { status: 'authenticated' },
+        version: null,
+        models: [
+          { id: 'first-model', name: 'First', isDefault: false, reasoningEfforts: [], serviceTiers: [], availability: 'available' },
+          { id: 'default-model', name: 'Default', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' },
+        ],
+        capabilities: { provider: config.kind, resume: true, features: [] },
+        checkedAt: '2026-09-02T00:00:00.000Z',
+      }),
+    } as unknown as ProviderAdapter;
+    (registry as unknown as { adapters: Map<ProviderInstanceId, ProviderAdapter> }).adapters.set(config.instanceId, adapter);
+
+    await registry.refresh(config.instanceId);
+
+    expect(applicationSettings.commitMessageModel).toEqual({ instanceId: config.instanceId, model: 'first-model' });
+  });
+
+  test('does not let a later Provider win the initial selection while an earlier Provider is checking', () => {
+    const configs = [
+      ProviderInstanceConfigSchema.parse({ instanceId: 'codex', kind: 'codex', displayName: 'Codex', enabled: true, binaryPath: 'codex' }),
+      ProviderInstanceConfigSchema.parse({ instanceId: 'claude', kind: 'claude', displayName: 'Claude Code', enabled: true, binaryPath: 'claude' }),
+    ];
+    const registry = new ProviderRegistry(
+      {
+        insertProviderIfMissing: () => undefined,
+        upsertProvider: () => undefined,
+        listProviders: () => configs,
+        deleteProvider: () => false,
+        getProviderApplicationSettings: () => ProviderApplicationSettingsSchema.parse({}),
+        saveProviderApplicationSettings: (settings: unknown) => settings,
+      } as never,
+      { publish: () => undefined } as never,
+    );
+    const internal = registry as unknown as {
+      snapshots: Map<ProviderInstanceId, unknown>;
+      firstSettledOperationalSelection(): { instanceId: ProviderInstanceId; model: string } | null;
+    };
+    const capabilities = { provider: 'codex', resume: true, features: [] };
+    internal.snapshots.set(configs[0]!.instanceId, {
+      instanceId: configs[0]!.instanceId, kind: 'codex', displayName: 'Codex', status: 'checking', installed: false,
+      auth: { status: 'unknown' }, version: null, models: [], capabilities, checkedAt: '2026-09-02T00:00:00.000Z',
+    });
+    internal.snapshots.set(configs[1]!.instanceId, {
+      instanceId: configs[1]!.instanceId, kind: 'claude', displayName: 'Claude Code', status: 'ready', installed: true,
+      auth: { status: 'authenticated' }, version: null, models: [{ id: 'claude-ready', name: 'Claude Ready', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
+      capabilities: { ...capabilities, provider: 'claude' }, checkedAt: '2026-09-02T00:00:00.000Z',
+    });
+
+    expect(internal.firstSettledOperationalSelection()).toBeNull();
+    internal.snapshots.set(configs[0]!.instanceId, {
+      ...internal.snapshots.get(configs[0]!.instanceId) as object,
+      status: 'error',
+    });
+    expect(internal.firstSettledOperationalSelection()).toEqual({ instanceId: configs[1]!.instanceId, model: 'claude-ready' });
+  });
+
+  test('moves the persisted commit-message selection when its Provider is disabled', async () => {
+    const configs = [
+      ProviderInstanceConfigSchema.parse({ instanceId: 'custom-codex', kind: 'codex', displayName: 'Custom Codex', enabled: true, binaryPath: 'codex' }),
+      ProviderInstanceConfigSchema.parse({ instanceId: 'claude', kind: 'claude', displayName: 'Claude Code', enabled: true, binaryPath: 'claude' }),
+    ];
+    let applicationSettings = ProviderApplicationSettingsSchema.parse({
+      commitMessageModel: { instanceId: configs[0]!.instanceId, model: 'gpt-5' },
+    });
+    const registry = new ProviderRegistry(
+      {
+        insertProviderIfMissing: () => undefined,
+        upsertProvider: (next: (typeof configs)[number]) => {
+          const index = configs.findIndex(({ instanceId }) => instanceId === next.instanceId);
+          configs[index] = next;
+        },
+        listProviders: () => configs,
+        deleteProvider: () => false,
+        getProviderApplicationSettings: () => applicationSettings,
+        saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+      } as never,
+      { publish: () => undefined } as never,
+    );
+    const internal = registry as unknown as {
+      adapters: Map<ProviderInstanceId, ProviderAdapter>;
+      snapshots: Map<ProviderInstanceId, unknown>;
+    };
+    internal.adapters.set(configs[0]!.instanceId, { dispose: async () => undefined } as ProviderAdapter);
+    internal.snapshots.set(configs[1]!.instanceId, {
+      instanceId: configs[1]!.instanceId,
+      kind: 'claude',
+      displayName: 'Claude Code',
+      status: 'ready',
+      installed: true,
+      auth: { status: 'authenticated' },
+      version: null,
+      models: [{ id: 'claude-ready', name: 'Claude Ready', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
+      capabilities: { provider: 'claude', resume: true, features: [] },
+      checkedAt: '2026-09-02T00:00:00.000Z',
+    });
+
+    await registry.updateSettings({ instanceId: configs[0]!.instanceId, enabled: false });
+
+    expect(applicationSettings.commitMessageModel).toEqual({ instanceId: configs[1]!.instanceId, model: 'claude-ready' });
+  });
+
+  test('preserves the persisted selection while Provider discovery is unsettled', () => {
+    const config = ProviderInstanceConfigSchema.parse({
+      instanceId: 'codex',
+      kind: 'codex',
+      displayName: 'Codex',
+      enabled: true,
+      binaryPath: 'codex',
+    });
+    let applicationSettings = ProviderApplicationSettingsSchema.parse({
+      commitMessageModel: { instanceId: 'codex', model: 'gpt-5' },
+    });
+    let saveCount = 0;
+    const registry = new ProviderRegistry(
+      {
+        insertProviderIfMissing: () => undefined,
+        upsertProvider: () => undefined,
+        listProviders: () => [config],
+        deleteProvider: () => false,
+        getProviderApplicationSettings: () => applicationSettings,
+        saveProviderApplicationSettings: (settings: typeof applicationSettings) => {
+          saveCount += 1;
+          applicationSettings = settings;
+          return settings;
+        },
+      } as never,
+      { publish: () => undefined } as never,
+    );
+
+    expect(registry.getApplicationSettings().commitMessageModel).toEqual({ instanceId: config.instanceId, model: 'gpt-5' });
+    expect(saveCount).toBe(0);
+  });
+
+  test('uses only ready Provider snapshots for the effective commit-message selection', () => {
+    const configs = [
+      ProviderInstanceConfigSchema.parse({ instanceId: 'codex', kind: 'codex', displayName: 'Codex', enabled: true, binaryPath: 'codex' }),
+      ProviderInstanceConfigSchema.parse({ instanceId: 'claude', kind: 'claude', displayName: 'Claude Code', enabled: true, binaryPath: 'claude' }),
+    ];
+    let applicationSettings = ProviderApplicationSettingsSchema.parse({
+      commitMessageModel: { instanceId: 'codex', model: 'cached-model' },
+    });
+    const registry = new ProviderRegistry(
+      {
+        insertProviderIfMissing: () => undefined,
+        upsertProvider: () => undefined,
+        listProviders: () => configs,
+        deleteProvider: () => false,
+        getProviderApplicationSettings: () => applicationSettings,
+        saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+      } as never,
+      { publish: () => undefined } as never,
+    );
+    const snapshots = (registry as unknown as { snapshots: Map<ProviderInstanceId, unknown> }).snapshots;
+    const capabilities = { provider: 'codex', resume: true, features: [] };
+    const preferredSnapshot = {
+      instanceId: 'codex', kind: 'codex', displayName: 'Codex', status: 'error', installed: true,
+      auth: { status: 'unknown' }, version: null, models: [{ id: 'cached-model', name: 'Cached Model', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
+      capabilities, checkedAt: '2026-08-31T00:00:00.000Z',
+    } as const;
+    snapshots.set(configs[0]!.instanceId, preferredSnapshot);
+    snapshots.set(configs[1]!.instanceId, {
+      instanceId: 'claude', kind: 'claude', displayName: 'Claude Code', status: 'ready', installed: true,
+      auth: { status: 'authenticated' }, version: null, models: [{ id: 'claude-ready', name: 'Claude Ready', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
+      capabilities: { ...capabilities, provider: 'claude' }, checkedAt: '2026-08-31T00:00:00.000Z',
+    });
+
+    expect(registry.updateApplicationSettings({ commitMessageModel: { instanceId: configs[0]!.instanceId, model: 'cached-model' } }).commitMessageModel).toEqual({ instanceId: configs[0]!.instanceId, model: 'cached-model' });
+    expect(registry.updateApplicationSettings({ commitMessagePrompt: '   ' }).commitMessagePrompt).toBe(DEFAULT_COMMIT_MESSAGE_PROMPT);
+    for (const status of ['checking', 'unavailable', 'unauthenticated', 'incompatible', 'error'] as const) {
+      snapshots.set(configs[0]!.instanceId, { ...preferredSnapshot, status });
+      expect(registry.resolveCommitMessageSelection()).toEqual({ instanceId: configs[1]!.instanceId, model: 'claude-ready' });
+    }
+    snapshots.set(configs[0]!.instanceId, { ...preferredSnapshot, status: 'ready' });
+    expect(registry.resolveCommitMessageSelection()).toEqual({ instanceId: configs[0]!.instanceId, model: 'cached-model' });
+    expect(registry.getApplicationSettings().commitMessageModel).toEqual({ instanceId: configs[0]!.instanceId, model: 'cached-model' });
+  });
+});

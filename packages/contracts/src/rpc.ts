@@ -1,0 +1,299 @@
+import { z } from 'zod';
+import { RuntimeEventEnvelopeSchema } from './events.ts';
+import { SshConfigHostListResultSchema, SshConnectionProfileIdSchema, SshResolvedConfigSchema, SshTargetCreateSchema, SshTargetSchema, SshTargetUpdateSchema } from './ssh.ts';
+import { RuntimeInstanceIdSchema, TerminalAckDataParamsSchema, TerminalCloseGuardParamsSchema, TerminalCloseGuardResultSchema, TerminalCloseParamsSchema, TerminalCloseResultSchema, TerminalCloseTabParamsSchema, TerminalCloseTabResultSchema, TerminalClearParamsSchema, TerminalClearResultSchema, TerminalCreateParamsSchema, TerminalCreateResultSchema, TerminalGetSnapshotParamsSchema, TerminalListParamsSchema, TerminalListResultSchema, TerminalResizeParamsSchema, TerminalLinkClassificationSchema, TerminalSetVisibilityParamsSchema, TerminalShutdownAllResultSchema, TerminalSignalParamsSchema, TerminalClassifyLinkTargetParamsSchema, TerminalLinkTargetSchema, TerminalResolveLinkTargetParamsSchema, TerminalSnapshotSchema, TerminalWriteParamsSchema, TerminalWriteResultSchema } from './terminal.ts';
+import { ApplicationSessionSchema, ProjectAddInputSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectIdSchema, ProjectWithWorkspacesSchema, WorkspaceDirtyDraftRefSchema, WorkspaceIdSchema, WorkspaceSessionSchema } from './workspace.ts';
+import { CancelCommitMessageGenerationResultSchema, GenerateCommitMessageInputSchema, GenerateCommitMessageResultSchema, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderMaintenancePreviewSchema, ProviderMaintenanceResolutionIdSchema, ProviderMaintenanceResultSchema, ProviderSettingsEntrySchema, ProviderSettingsPatchSchema } from './provider.ts';
+import { FileDiskBaselineSchema } from './file-baseline.ts';
+import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileRelativePathSchema, FileRenameResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
+import { GitBranchActionInputSchema, GitBranchSchema, GitChangeInputSchema, GitCommitInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffResultSchema, GitDiffSourceSchema, GitFileStatusSchema, GitHistoryAuthorsResultSchema, GitHistoryContextInputSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitMutationResultSchema, GitRecoveryInputSchema, GitRefSchema, GitRemoteActionInputSchema, GitTagCreateInputSchema, GitRemoteSchema, GitStatusResultSchema } from './git.ts';
+
+export const RUNTIME_PROTOCOL_VERSION = 1 as const;
+export const RuntimeReadyEventSchema = z.object({
+  type: z.literal('runtime.ready'),
+  protocolVersion: z.literal(RUNTIME_PROTOCOL_VERSION),
+  runtimeInstanceId: RuntimeInstanceIdSchema,
+});
+export type RuntimeReadyEvent = z.infer<typeof RuntimeReadyEventSchema>;
+
+const EmptyParamsSchema = z.object({});
+const request = <M extends string, S extends z.ZodType>(method: M, params: S) =>
+  z.object({
+    kind: z.literal('request'),
+    id: z.string().min(1),
+    method: z.literal(method),
+    params,
+  });
+
+export const RuntimeRequestSchema = z.discriminatedUnion('method', [
+  request('runtime.getStatus', EmptyParamsSchema),
+  request('runtime.flush', EmptyParamsSchema),
+  request('project.list', EmptyParamsSchema),
+  request('project.add', ProjectAddInputSchema),
+  request('project.clone', ProjectCloneInputSchema),
+  request('project.create', ProjectCreateInputSchema),
+  request('project.sync', z.object({ projectId: ProjectIdSchema })),
+  request('workspaceSession.get', z.object({ workspaceId: WorkspaceIdSchema })),
+  request('workspaceSession.listDirtyDrafts', EmptyParamsSchema),
+  request('workspaceSession.update', z.object({ session: WorkspaceSessionSchema })),
+  request('applicationSession.get', EmptyParamsSchema),
+  request('applicationSession.update', z.object({ session: ApplicationSessionSchema })),
+  request('provider.list', EmptyParamsSchema),
+  request('provider.update', z.object({ patch: ProviderSettingsPatchSchema })),
+  request('provider.delete', z.object({ instanceId: ProviderInstanceIdSchema })),
+  request('provider.refresh', z.object({ instanceId: ProviderInstanceIdSchema.optional() })),
+  request('provider.applicationSettings.get', EmptyParamsSchema),
+  request('provider.applicationSettings.update', z.object({ patch: ProviderApplicationSettingsPatchSchema })),
+  request('provider.maintenance.prepare', z.object({ input: ProviderMaintenancePrepareInputSchema })),
+  request('provider.maintenance.execute', z.object({ resolutionId: ProviderMaintenanceResolutionIdSchema })),
+  request('provider.generateCommitMessage', GenerateCommitMessageInputSchema),
+  request('provider.cancelCommitMessageGeneration', GenerateCommitMessageInputSchema),
+  request(
+    'files.listDirectory',
+    z.object({
+      workspaceId: WorkspaceIdSchema,
+      relativePath: FileRelativePathSchema,
+    }),
+  ),
+  request(
+    'files.read',
+    z.object({
+      workspaceId: WorkspaceIdSchema,
+      relativePath: FileRelativePathSchema,
+    }),
+  ),
+  request(
+    'files.writeText',
+    z.object({
+      workspaceId: WorkspaceIdSchema,
+      relativePath: FileRelativePathSchema,
+      content: z.string(),
+    }),
+  ),
+  request(
+    'files.writeTextConditional',
+    z.object({
+      workspaceId: WorkspaceIdSchema,
+      relativePath: FileRelativePathSchema,
+      content: z.string(),
+      baseline: FileDiskBaselineSchema,
+    }),
+  ),
+  request(
+    'files.createEntry',
+    z.object({
+      workspaceId: WorkspaceIdSchema,
+      parentRelativePath: FileRelativePathSchema,
+      name: FileEntryNameSchema,
+      kind: z.enum(['file', 'directory']),
+    }),
+  ),
+  request(
+    'files.renameEntry',
+    z.object({
+      workspaceId: WorkspaceIdSchema,
+      relativePath: FileRelativePathSchema,
+      name: FileEntryNameSchema,
+    }),
+  ),
+  request(
+    'files.copyEntry',
+    z.object({
+      workspaceId: WorkspaceIdSchema,
+      sourceRelativePath: FileRelativePathSchema,
+      destinationDirectoryRelativePath: FileRelativePathSchema,
+    }),
+  ),
+  request(
+    'files.resolveNativeTarget',
+    z.object({
+      workspaceId: WorkspaceIdSchema,
+      relativePath: FileRelativePathSchema,
+      purpose: z.enum(['clipboard', 'reveal', 'trash', 'open']),
+    }),
+  ),
+  request('files.watch', z.object({ workspaceId: WorkspaceIdSchema })),
+  request('files.unwatch', z.object({ workspaceId: WorkspaceIdSchema })),
+  request('git.status', z.object({ workspaceId: WorkspaceIdSchema })),
+  request('git.watch', z.object({ workspaceId: WorkspaceIdSchema })),
+  request('git.unwatch', z.object({ workspaceId: WorkspaceIdSchema })),
+  request('git.compare', GitCompareInputSchema),
+  request('git.historyContext', GitHistoryContextInputSchema),
+  request('git.historyCount', z.object({ workspaceId: WorkspaceIdSchema, scope: GitHistoryScopeSchema })),
+  request('git.history', GitHistoryInputSchema),
+  request('git.historyAuthors', z.object({ workspaceId: WorkspaceIdSchema, scope: GitHistoryScopeSchema })),
+  request('git.commitFiles', z.object({ workspaceId: WorkspaceIdSchema, commit: GitRefSchema })),
+  request('git.branches', z.object({ workspaceId: WorkspaceIdSchema })),
+  request('git.remotes', z.object({ workspaceId: WorkspaceIdSchema })),
+  request('git.diff', z.object({ workspaceId: WorkspaceIdSchema, source: GitDiffSourceSchema })),
+  request('git.change', GitChangeInputSchema),
+  request('git.commit', GitCommitInputSchema),
+  request('git.createTag', GitTagCreateInputSchema),
+  request('git.branch', GitBranchActionInputSchema),
+  request('git.recover', GitRecoveryInputSchema),
+  request('git.remote', GitRemoteActionInputSchema),
+  request(
+    'notebook.runPythonCell',
+    z.object({
+      workspaceId: WorkspaceIdSchema,
+      relativePath: FileRelativePathSchema,
+      code: z.string(),
+      preamble: z.string().optional(),
+    }),
+  ),
+  request('sshTarget.list', EmptyParamsSchema),
+  request('sshTarget.add', z.object({ target: SshTargetCreateSchema })),
+  request(
+    'sshTarget.update',
+    z.object({
+      id: SshConnectionProfileIdSchema,
+      patch: SshTargetUpdateSchema,
+    }),
+  ),
+  request('sshTarget.remove', z.object({ id: SshConnectionProfileIdSchema })),
+  request('sshTarget.listConfigHosts', z.object({ query: z.string().max(256).optional() })),
+  request('sshTarget.importConfig', z.object({ aliases: z.array(z.string().min(1)).max(100).optional() })),
+  request('sshTarget.resolve', z.object({ id: SshConnectionProfileIdSchema })),
+  request('terminal.create', TerminalCreateParamsSchema),
+  request('terminal.write', TerminalWriteParamsSchema),
+  request('terminal.resize', TerminalResizeParamsSchema),
+  request('terminal.signal', TerminalSignalParamsSchema),
+  request('terminal.inspectClose', TerminalCloseGuardParamsSchema),
+  request('terminal.close', TerminalCloseParamsSchema),
+  request('terminal.closeTab', TerminalCloseTabParamsSchema),
+  request('terminal.list', TerminalListParamsSchema),
+  request('terminal.getSnapshot', TerminalGetSnapshotParamsSchema),
+  request('terminal.ackData', TerminalAckDataParamsSchema),
+  request('terminal.setVisibility', TerminalSetVisibilityParamsSchema),
+  request('terminal.clear', TerminalClearParamsSchema),
+  request('terminal.classifyLinkTarget', TerminalClassifyLinkTargetParamsSchema),
+  request('terminal.resolveLinkTarget', TerminalResolveLinkTargetParamsSchema),
+  request('terminal.shutdownAll', EmptyParamsSchema),
+]);
+export type RuntimeRequest = z.infer<typeof RuntimeRequestSchema>;
+export type RuntimeMethod = RuntimeRequest['method'];
+
+export const RuntimeResultSchemas = {
+  'runtime.getStatus': z.object({
+    protocolVersion: z.literal(RUNTIME_PROTOCOL_VERSION),
+    runtimeInstanceId: RuntimeInstanceIdSchema,
+    startedAt: z.string().datetime(),
+    pid: z.number().int().positive(),
+  }),
+  'runtime.flush': z.null(),
+  'project.list': z.array(ProjectWithWorkspacesSchema),
+  'project.add': ProjectAddResultSchema,
+  'project.clone': ProjectWithWorkspacesSchema,
+  'project.create': ProjectWithWorkspacesSchema,
+  'project.sync': ProjectWithWorkspacesSchema,
+  'workspaceSession.get': WorkspaceSessionSchema,
+  'workspaceSession.listDirtyDrafts': z.array(WorkspaceDirtyDraftRefSchema),
+  'workspaceSession.update': WorkspaceSessionSchema,
+  'applicationSession.get': ApplicationSessionSchema,
+  'applicationSession.update': ApplicationSessionSchema,
+  'sshTarget.list': z.array(SshTargetSchema),
+  'provider.list': z.array(ProviderSettingsEntrySchema),
+  'provider.update': ProviderSettingsEntrySchema,
+  'provider.delete': z.object({
+    removed: z.boolean(),
+    settings: ProviderApplicationSettingsSchema,
+  }),
+  'provider.refresh': z.array(ProviderSettingsEntrySchema),
+  'provider.applicationSettings.get': ProviderApplicationSettingsSchema,
+  'provider.applicationSettings.update': ProviderApplicationSettingsSchema,
+  'provider.maintenance.prepare': ProviderMaintenancePreviewSchema,
+  'provider.maintenance.execute': ProviderMaintenanceResultSchema,
+  'provider.generateCommitMessage': GenerateCommitMessageResultSchema,
+  'provider.cancelCommitMessageGeneration': CancelCommitMessageGenerationResultSchema,
+  'files.listDirectory': z.array(DirectoryEntrySchema),
+  'files.read': FileReadResultSchema,
+  'files.writeText': FileWriteResultSchema,
+  'files.writeTextConditional': FileConditionalWriteResultSchema,
+  'files.createEntry': FileMutationResultSchema,
+  'files.renameEntry': FileRenameResultSchema,
+  'files.copyEntry': FileMutationResultSchema,
+  'files.resolveNativeTarget': NativeFileTargetSchema,
+  'files.watch': z.null(),
+  'files.unwatch': z.null(),
+  'git.status': GitStatusResultSchema,
+  'git.watch': z.null(),
+  'git.unwatch': z.null(),
+  'git.compare': GitCompareResultSchema,
+  'git.historyContext': GitHistoryContextSchema,
+  'git.historyCount': GitHistoryCountResultSchema,
+  'git.history': GitHistoryPageSchema,
+  'git.historyAuthors': GitHistoryAuthorsResultSchema,
+  'git.commitFiles': z
+    .array(
+      GitDiffResultSchema.pick({ path: true }).extend({
+        previousPath: FileRelativePathSchema.optional(),
+        status: GitFileStatusSchema,
+      }),
+    )
+    .max(1_000),
+  'git.branches': z.array(GitBranchSchema).max(20_000),
+  'git.remotes': z.array(GitRemoteSchema).max(1_000),
+  'git.diff': GitDiffResultSchema,
+  'git.change': GitMutationResultSchema,
+  'git.commit': GitMutationResultSchema,
+  'git.createTag': GitMutationResultSchema,
+  'git.branch': GitMutationResultSchema,
+  'git.recover': GitMutationResultSchema,
+  'git.remote': GitMutationResultSchema,
+  'notebook.runPythonCell': NotebookRunResultSchema,
+  'sshTarget.add': SshTargetSchema,
+  'sshTarget.update': SshTargetSchema,
+  'sshTarget.remove': z.object({ removed: z.boolean() }),
+  'sshTarget.listConfigHosts': SshConfigHostListResultSchema,
+  'sshTarget.importConfig': z.object({ targets: z.array(SshTargetSchema) }),
+  'sshTarget.resolve': SshResolvedConfigSchema,
+  'terminal.create': TerminalCreateResultSchema,
+  'terminal.write': TerminalWriteResultSchema,
+  'terminal.resize': z.null(),
+  'terminal.signal': z.null(),
+  'terminal.inspectClose': TerminalCloseGuardResultSchema,
+  'terminal.close': TerminalCloseResultSchema,
+  'terminal.closeTab': TerminalCloseTabResultSchema,
+  'terminal.list': TerminalListResultSchema,
+  'terminal.getSnapshot': TerminalSnapshotSchema,
+  'terminal.ackData': z.null(),
+  'terminal.setVisibility': z.null(),
+  'terminal.clear': TerminalClearResultSchema,
+  'terminal.classifyLinkTarget': TerminalLinkClassificationSchema,
+  'terminal.resolveLinkTarget': TerminalLinkTargetSchema,
+  'terminal.shutdownAll': TerminalShutdownAllResultSchema,
+} satisfies Record<RuntimeMethod, z.ZodType>;
+
+export type RuntimeResult<M extends RuntimeMethod> = z.infer<(typeof RuntimeResultSchemas)[M]>;
+export function parseRuntimeResult<M extends RuntimeMethod>(method: M, value: unknown): RuntimeResult<M> {
+  return RuntimeResultSchemas[method].parse(value) as RuntimeResult<M>;
+}
+
+export const RuntimeErrorSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  retryable: z.boolean(),
+  provider: z.string().optional(),
+  details: z.record(z.string(), z.unknown()).optional(),
+});
+export type RuntimeError = z.infer<typeof RuntimeErrorSchema>;
+export const RuntimeResponseSchema = z.discriminatedUnion('ok', [
+  z.object({
+    kind: z.literal('response'),
+    id: z.string().min(1),
+    ok: z.literal(true),
+    result: z.unknown(),
+  }),
+  z.object({
+    kind: z.literal('response'),
+    id: z.string().min(1),
+    ok: z.literal(false),
+    error: RuntimeErrorSchema,
+  }),
+]);
+export type RuntimeResponse = z.infer<typeof RuntimeResponseSchema>;
+export const RuntimeWireMessageSchema = z.union([RuntimeRequestSchema, RuntimeResponseSchema, RuntimeEventEnvelopeSchema]);
+export type RuntimeWireMessage = z.infer<typeof RuntimeWireMessageSchema>;
+export function isRuntimeReadyEvent(value: unknown): value is RuntimeReadyEvent {
+  return RuntimeReadyEventSchema.safeParse(value).success;
+}

@@ -1,0 +1,762 @@
+import { randomUUID } from 'node:crypto';
+import { forkSession, query } from '@anthropic-ai/claude-agent-sdk';
+import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
+import type { ApprovalResponseInput, ProviderAuth, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, SendTurnInput, StartSessionInput, ThreadId, TurnId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
+import { ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
+import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
+import { AsyncQueue } from '../async-queue';
+import { HearthRuntimeError } from '../errors';
+import { asRecord, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runCommandResult, runtimeEvent } from './shared';
+import type { CommandResult } from './shared';
+
+type DecisionResolver = (value: unknown) => void;
+interface ClaudeContext {
+  session: ProviderSession;
+  promptQueue: AsyncQueue<unknown>;
+  queryRuntime: any;
+  pendingApprovals: Map<string, DecisionResolver>;
+  pendingUserInputs: Map<string, DecisionResolver>;
+  consumeTask: Promise<void>;
+}
+
+const CLAUDE_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+const CLAUDE_REASONING_MODELS = [
+  ['claude-fable-5', 'Claude Fable 5'],
+  ['claude-opus-5', 'Claude Opus 5'],
+  ['claude-opus-4-8', 'Claude Opus 4.8'],
+  ['claude-opus-4-7', 'Claude Opus 4.7'],
+  ['claude-opus-4-6', 'Claude Opus 4.6'],
+  ['claude-opus-4-5', 'Claude Opus 4.5'],
+  ['claude-sonnet-5', 'Claude Sonnet 5'],
+  ['claude-sonnet-4-6', 'Claude Sonnet 4.6'],
+] as const;
+const CLAUDE_MODELS: readonly ProviderModel[] = [
+  ...CLAUDE_REASONING_MODELS.map(([modelId, name]): ProviderModel => ({
+    id: modelId,
+    name,
+    provider: 'anthropic',
+    reasoning: true,
+    isDefault: modelId === 'claude-sonnet-5',
+    reasoningEfforts: [...CLAUDE_REASONING_EFFORTS],
+    defaultReasoningEffort: 'medium',
+    serviceTiers: [],
+    availability: 'unknown',
+  })),
+  {
+    id: 'claude-haiku-4-5',
+    name: 'Claude Haiku 4.5',
+    provider: 'anthropic',
+    reasoning: false,
+    isDefault: false,
+    reasoningEfforts: [],
+    serviceTiers: [],
+    availability: 'unknown',
+  },
+];
+
+const CLAUDE_SUBSCRIPTION_LABELS: Readonly<Record<string, string>> = {
+  claudemaxsubscription: 'Claude Max Subscription',
+  claudemax5xsubscription: 'Claude Max 5x Subscription',
+  claudemax20xsubscription: 'Claude Max 20x Subscription',
+  claudeenterprisesubscription: 'Claude Enterprise Subscription',
+  claudeteamsubscription: 'Claude Team Subscription',
+  claudeprosubscription: 'Claude Pro Subscription',
+  claudefreesubscription: 'Claude Free Subscription',
+  max: 'Claude Max Subscription',
+  maxplan: 'Claude Max Subscription',
+  max5: 'Claude Max 5x Subscription',
+  max20: 'Claude Max 20x Subscription',
+  enterprise: 'Claude Enterprise Subscription',
+  team: 'Claude Team Subscription',
+  pro: 'Claude Pro Subscription',
+  free: 'Claude Free Subscription',
+};
+
+const CLAUDE_API_PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  bedrock: 'Amazon Bedrock',
+  vertex: 'Google Vertex AI',
+  foundry: 'Microsoft Foundry',
+  anthropicAws: 'Anthropic on AWS',
+  anthropicGoogleCloud: 'Anthropic on Google Cloud',
+  mantle: 'Mantle',
+  gateway: 'Enterprise Gateway',
+};
+
+/** Non-secret authentication evidence returned by the Claude CLI status command. */
+export interface ClaudeAuthEvidence {
+  status: ProviderAuth['status'];
+  email?: string;
+  subscriptionType?: string;
+  authMethod?: string;
+  apiProvider?: string;
+}
+
+/** Parses the structured CLI status without exposing raw authentication output. */
+export function parseClaudeAuthStatus(result: CommandResult): ClaudeAuthEvidence {
+  let payload: Record<string, unknown> | undefined;
+  try {
+    payload = asRecord(JSON.parse(result.stdout));
+  } catch {
+    return { status: 'unknown' };
+  }
+  if (!payload || typeof payload.loggedIn !== 'boolean') return { status: 'unknown' };
+  if (!payload.loggedIn) return { status: 'unauthenticated' };
+  const account = asRecord(payload.account);
+  const email = readString(account, 'email') ?? readString(payload, 'email');
+  const subscriptionType = readString(account, 'subscriptionType') ?? readString(payload, 'subscriptionType');
+  const authMethod = readString(payload, 'authMethod');
+  const apiProvider = readString(payload, 'apiProvider');
+  return {
+    status: 'authenticated',
+    ...(email ? { email } : {}),
+    ...(subscriptionType ? { subscriptionType } : {}),
+    ...(authMethod ? { authMethod } : {}),
+    ...(apiProvider ? { apiProvider } : {}),
+  };
+}
+
+/** Combines authoritative CLI status with non-secret SDK account metadata. */
+export function mapClaudeAuth(value: unknown, evidence: ClaudeAuthEvidence): ProviderAuth {
+  if (evidence.status === 'unauthenticated') return { status: 'unauthenticated', loginCommand: 'claude auth login' };
+  if (evidence.status === 'unknown') return { status: 'unknown' };
+  const account = asRecord(value);
+  const email = readString(account, 'email') ?? evidence.email;
+  const subscriptionType = readString(account, 'subscriptionType') ?? evidence.subscriptionType;
+  const apiProvider = readString(account, 'apiProvider') ?? evidence.apiProvider;
+  const normalizedSubscription = subscriptionType?.toLowerCase().replace(/[\s_-]+/g, '');
+  const subscriptionLabel = normalizedSubscription ? CLAUDE_SUBSCRIPTION_LABELS[normalizedSubscription] : undefined;
+  const providerLabel = apiProvider && apiProvider !== 'firstParty' ? CLAUDE_API_PROVIDER_LABELS[apiProvider] : undefined;
+  const apiKeySource = readString(account, 'apiKeySource');
+  const tokenSource = readString(account, 'tokenSource');
+  const normalizedAuthMethod = evidence.authMethod?.toLowerCase().replace(/[\s_-]+/g, '');
+  const isApiKey = Boolean(apiKeySource) || normalizedAuthMethod === 'apikey' || normalizedAuthMethod === 'anthropicapikey';
+  const isToken = Boolean(tokenSource) || normalizedAuthMethod === 'oauthtoken' || normalizedAuthMethod === 'anthropicauthtoken';
+  const label = subscriptionLabel
+    ?? providerLabel
+    ?? (isApiKey ? 'Anthropic API Key' : undefined)
+    ?? (isToken ? 'Claude Auth Token' : undefined)
+    ?? (normalizedAuthMethod === 'claude.ai' || normalizedAuthMethod === 'claudeai' ? 'Claude Account' : undefined);
+  return {
+    status: 'authenticated',
+    ...(email ? { account: email } : {}),
+    ...(label ? { label } : {}),
+  };
+}
+
+export class ClaudeAdapter implements ProviderAdapter {
+  readonly kind = 'claude' as const;
+  readonly capabilities: ProviderCapabilities = {
+    provider: 'claude',
+    resume: true,
+    features: ['turn.steer', 'session.fork', 'files.rewind', 'session.configure', 'models.list', 'commands.list', 'agents.list', 'skills.reload', 'mcp.status', 'usage.context', 'permission', 'userInput'],
+  };
+  private readonly queue = makeEventQueue();
+  readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
+  private readonly sessions = new Map<ThreadId, ClaudeContext>();
+
+  constructor(readonly config: ProviderInstanceConfig) {}
+
+  async probe(signal: AbortSignal): Promise<ProviderSnapshot> {
+    const checkedAt = now();
+    try {
+      const output = await runCommand(this.config.binaryPath, ['--version'], this.config, signal);
+      const authEvidence = parseClaudeAuthStatus(await runCommandResult(this.config.binaryPath, ['auth', 'status', '--json'], this.config, signal));
+      if (authEvidence.status === 'unauthenticated') {
+        return {
+          instanceId: this.config.instanceId,
+          kind: 'claude',
+          displayName: this.config.displayName,
+          status: 'unauthenticated',
+          installed: true,
+          auth: mapClaudeAuth(undefined, authEvidence),
+          version: output.stdout.trim() || output.stderr.trim() || null,
+          models: CLAUDE_MODELS.map((model) => ({ ...model })),
+          capabilities: this.capabilities,
+          checkedAt,
+        };
+      }
+      const discovery = await this.discoverModels(signal).catch((error) => ({
+        models: CLAUDE_MODELS.map((model) => ({ ...model })),
+        account: undefined,
+        message: error instanceof Error ? error.message : String(error),
+      }));
+      const auth = mapClaudeAuth(discovery.account, authEvidence);
+      return {
+        instanceId: this.config.instanceId,
+        kind: 'claude',
+        displayName: this.config.displayName,
+        status: auth.status === 'unauthenticated' ? 'unauthenticated' : 'ready',
+        installed: true,
+        auth,
+        version: output.stdout.trim() || output.stderr.trim() || null,
+        models: discovery.models,
+        capabilities: this.capabilities,
+        checkedAt,
+        ...('message' in discovery ? { message: discovery.message } : {}),
+      };
+    } catch (error) {
+      return {
+        instanceId: this.config.instanceId,
+        kind: 'claude',
+        displayName: this.config.displayName,
+        status: 'unavailable',
+        installed: false,
+        auth: { status: 'unknown' },
+        version: null,
+        models: [],
+        capabilities: this.capabilities,
+        checkedAt,
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  async listModels(signal: AbortSignal): Promise<ReadonlyArray<ProviderModel>> {
+    return this.discoverModels(signal).then(({ models }) => models, () => CLAUDE_MODELS.map((model) => ({ ...model })));
+  }
+
+  /** Reads local SDK initialization metadata without sending a user prompt. */
+  private async discoverModels(signal: AbortSignal): Promise<{ models: ProviderModel[]; account: unknown }> {
+    const abortController = new AbortController();
+    const abort = () => abortController.abort(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    const prompt = (async function* (): AsyncGenerator<any> {
+      await new Promise<void>((resolve) => abortController.signal.addEventListener('abort', () => resolve(), { once: true }));
+    })();
+    const runtime: any = query({
+      prompt,
+      options: {
+        cwd: process.cwd(),
+        pathToClaudeCodeExecutable: this.config.binaryPath,
+        env: providerEnvironment(this.config),
+        settingSources: ['user', 'project', 'local'],
+        persistSession: false,
+        allowedTools: [],
+        abortController,
+        ...(this.extraArgs() ? { extraArgs: this.extraArgs() } : {}),
+      },
+    } as any);
+    try {
+      const initialization = asRecord(await runtime.initializationResult());
+      const sdkModels = Array.isArray(initialization?.models) ? initialization.models : [];
+      const models = this.mergeModelCatalog(sdkModels);
+      return {
+        models: models.length > 0 ? models : CLAUDE_MODELS.map((model) => ({ ...model })),
+        account: initialization?.account,
+      };
+    } finally {
+      signal.removeEventListener('abort', abort);
+      if (!abortController.signal.aborted) abortController.abort();
+      runtime.close();
+    }
+  }
+
+  /** Merges maintained ordering with account-specific SDK model availability. */
+  private mergeModelCatalog(values: readonly unknown[]): ProviderModel[] {
+    const discovered = new Map<string, ProviderModel>();
+    for (const value of values) {
+      const model = asRecord(value);
+      const rawId = readString(model, 'resolvedModel') ?? readString(model, 'value');
+      if (!rawId || ['default', 'sonnet', 'opus', 'haiku'].includes(rawId)) continue;
+      const efforts = Array.isArray(model?.supportedEffortLevels)
+        ? model.supportedEffortLevels.filter((effort): effort is string => typeof effort === 'string')
+        : [];
+      discovered.set(rawId, {
+        id: rawId,
+        name: readString(model, 'displayName') ?? rawId,
+        provider: 'anthropic',
+        reasoning: model?.supportsEffort === true || efforts.length > 0,
+        isDefault: rawId === 'claude-sonnet-5',
+        reasoningEfforts: efforts,
+        defaultReasoningEffort: efforts.includes('medium') ? 'medium' : efforts[0],
+        serviceTiers: model?.supportsFastMode === true ? ['fast'] : [],
+        defaultServiceTier: model?.supportsFastMode === true ? 'default' : undefined,
+        availability: 'available',
+      });
+    }
+    if (discovered.size === 0) return [];
+    const catalog = CLAUDE_MODELS.map((model) => discovered.get(model.id) ?? { ...model, availability: 'unavailable' as const });
+    for (const model of discovered.values()) if (!catalog.some(({ id: modelId }) => modelId === model.id)) catalog.push(model);
+    return catalog;
+  }
+
+  startSession(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
+    return this.openSession(input);
+  }
+
+  recoverSession({ session }: RecoverSessionInput): Promise<ProviderSession> {
+    if (session.resumeCursor?.provider !== 'claude') throw new HearthRuntimeError('RECOVERY_CURSOR_INVALID', 'Claude recovery cursor is missing.', false, 'claude');
+    return this.openSession(
+      {
+        threadId: session.threadId,
+        providerInstanceId: session.providerInstanceId,
+        cwd: session.cwd,
+        runtimeMode: session.runtimeMode,
+        modelSelection: session.modelSelection,
+      },
+      session.resumeCursor.sessionId,
+      session.resumeCursor.resumeSessionAt,
+    );
+  }
+
+  private async openSession(input: StartSessionInput & { threadId: ThreadId }, resume?: string, resumeSessionAt?: string): Promise<ProviderSession> {
+    await this.stopSession(input.threadId).catch(() => undefined);
+    const promptQueue = new AsyncQueue<unknown>();
+    const pendingApprovals = new Map<string, DecisionResolver>();
+    const pendingUserInputs = new Map<string, DecisionResolver>();
+    const sessionId = resume ?? randomUUID();
+    const prompt = promptQueue as AsyncIterable<any>;
+    const canUseTool = (toolName: string, toolInput: Record<string, unknown>, options: { signal: AbortSignal; toolUseID?: string }) => this.handlePermission(input.threadId, toolName, toolInput, options, pendingApprovals, pendingUserInputs);
+    const permissionMode = input.runtimeMode === 'full-access' ? 'bypassPermissions' : input.runtimeMode === 'auto-accept-edits' ? 'acceptEdits' : 'default';
+    const queryRuntime: any = query({
+      prompt,
+      options: {
+        cwd: input.cwd,
+        pathToClaudeCodeExecutable: this.config.binaryPath,
+        env: providerEnvironment(this.config),
+        settingSources: ['user', 'project', 'local'],
+        includePartialMessages: true,
+        enableFileCheckpointing: true,
+        canUseTool,
+        permissionMode,
+        ...(permissionMode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
+        ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
+        ...(this.extraArgs() ? { extraArgs: this.extraArgs() } : {}),
+        ...(resume ? { resume } : { sessionId }),
+        ...(resumeSessionAt ? { resumeSessionAt } : {}),
+      },
+    } as any);
+    const timestamp = now();
+    const session: ProviderSession = {
+      threadId: input.threadId,
+      providerInstanceId: this.config.instanceId,
+      provider: 'claude',
+      status: 'ready',
+      cwd: input.cwd,
+      runtimeMode: input.runtimeMode,
+      ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+      resumeCursor: {
+        provider: 'claude',
+        sessionId,
+        ...(resumeSessionAt ? { resumeSessionAt } : {}),
+      },
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    const context = {
+      session,
+      promptQueue,
+      queryRuntime,
+      pendingApprovals,
+      pendingUserInputs,
+      consumeTask: Promise.resolve(),
+    } as ClaudeContext;
+    this.sessions.set(input.threadId, context);
+    context.consumeTask = this.consume(context);
+    this.queue.push(runtimeEvent(this.config, 'session.started', { resume: session.resumeCursor }, { threadId: input.threadId }));
+    return session;
+  }
+
+  /** Converts validated line-based launch arguments to the SDK's flag map. */
+  private extraArgs(): Record<string, string | null> | undefined {
+    const entries = this.config.launchArgs.flatMap((argument) => {
+      const match = /^--([A-Za-z0-9][A-Za-z0-9-]*)(?:=(.*))?$/.exec(argument);
+      return match ? [[match[1], match[2] ?? null] as const] : [];
+    });
+    return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+  }
+
+  async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
+    const context = this.requireSession(input.threadId);
+    const turnId = context.session.activeTurnId ?? TurnIdSchema.parse(id());
+    if (input.modelSelection?.model && context.queryRuntime.setModel) await context.queryRuntime.setModel(input.modelSelection.model);
+    if (input.interactionMode && context.queryRuntime.setPermissionMode) {
+      await context.queryRuntime.setPermissionMode(input.interactionMode === 'plan' ? 'plan' : 'default');
+    }
+    if (!context.session.activeTurnId) this.queue.push(runtimeEvent(this.config, 'turn.started', {}, { threadId: input.threadId, turnId }));
+    context.session = {
+      ...context.session,
+      status: 'running',
+      activeTurnId: turnId,
+      updatedAt: now(),
+    };
+    context.promptQueue.push({
+      type: 'user',
+      session_id: (context.session.resumeCursor as { sessionId: string }).sessionId,
+      parent_tool_use_id: null,
+      message: { role: 'user', content: [{ type: 'text', text: input.input }] },
+    });
+    return {
+      threadId: input.threadId,
+      turnId,
+      resumeCursor: context.session.resumeCursor,
+    };
+  }
+
+  async interruptTurn(input: InterruptTurnInput): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    await context.queryRuntime.interrupt();
+  }
+
+  async steerTurn(input: { threadId: ThreadId; input: string }): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    if (!context.session.activeTurnId) throw new HearthRuntimeError('TURN_NOT_ACTIVE', 'Claude has no active turn to steer.', false, 'claude');
+    context.promptQueue.push({
+      type: 'user',
+      session_id: (context.session.resumeCursor as { sessionId: string }).sessionId,
+      parent_tool_use_id: null,
+      message: { role: 'user', content: [{ type: 'text', text: input.input }] },
+    });
+    this.queue.push(runtimeEvent(this.config, 'turn.steer.accepted', { input: input.input }, { threadId: input.threadId, turnId: context.session.activeTurnId }));
+  }
+
+  async forkThread(input: { threadId: ThreadId; upToMessageId?: string; title?: string }): Promise<ProviderSession> {
+    const source = this.requireSession(input.threadId);
+    const cursor = source.session.resumeCursor;
+    if (cursor?.provider !== 'claude') throw new HearthRuntimeError('RECOVERY_CURSOR_INVALID', 'Claude session id is missing.', false, 'claude');
+    const result = await forkSession(cursor.sessionId, {
+      dir: source.session.cwd,
+      ...(input.upToMessageId ? { upToMessageId: input.upToMessageId } : {}),
+      ...(input.title ? { title: input.title } : {}),
+    });
+    const childThreadId = ThreadIdSchema.parse(randomUUID());
+    const child = await this.openSession(
+      {
+        threadId: childThreadId,
+        providerInstanceId: source.session.providerInstanceId,
+        cwd: source.session.cwd,
+        runtimeMode: source.session.runtimeMode,
+        modelSelection: source.session.modelSelection,
+      },
+      result.sessionId,
+    );
+    this.queue.push(runtimeEvent(this.config, 'thread.forked', { sourceThreadId: input.threadId, forkPoint: input.upToMessageId }, { threadId: childThreadId }));
+    return child;
+  }
+
+  async rewindFiles(input: { threadId: ThreadId; userMessageId: string; dryRun: boolean }): Promise<unknown> {
+    const context = this.requireSession(input.threadId);
+    const result = await context.queryRuntime.rewindFiles(input.userMessageId, {
+      dryRun: input.dryRun,
+    });
+    if (!input.dryRun) this.queue.push(runtimeEvent(this.config, 'claude.files.updated', { operation: 'rewind', userMessageId: input.userMessageId, result }, { threadId: input.threadId }));
+    return result;
+  }
+
+  async configure(input: { threadId: ThreadId; model?: string; permissionMode?: string; maxThinkingTokens?: number | null }): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    if (input.model !== undefined) {
+      await context.queryRuntime.setModel(input.model);
+      context.session = {
+        ...context.session,
+        modelSelection: {
+          instanceId: this.config.instanceId,
+          model: input.model,
+        },
+        updatedAt: now(),
+      };
+      this.queue.push(runtimeEvent(this.config, 'session.state.changed', { modelSelection: context.session.modelSelection }, { threadId: input.threadId }));
+    }
+    if (input.permissionMode !== undefined) await context.queryRuntime.setPermissionMode(input.permissionMode);
+    if (input.maxThinkingTokens !== undefined) await context.queryRuntime.setMaxThinkingTokens(input.maxThinkingTokens);
+  }
+
+  async models(threadId: ThreadId): Promise<unknown> {
+    return this.requireSession(threadId).queryRuntime.supportedModels();
+  }
+  async commands(threadId: ThreadId): Promise<unknown> {
+    return this.requireSession(threadId).queryRuntime.supportedCommands();
+  }
+  async agents(threadId: ThreadId): Promise<unknown> {
+    return this.requireSession(threadId).queryRuntime.supportedAgents();
+  }
+  async reloadSkills(threadId: ThreadId): Promise<unknown> {
+    return this.requireSession(threadId).queryRuntime.reloadSkills();
+  }
+  async mcpStatus(threadId: ThreadId): Promise<unknown> {
+    return this.requireSession(threadId).queryRuntime.mcpServerStatus();
+  }
+  async contextUsage(threadId: ThreadId): Promise<unknown> {
+    return this.requireSession(threadId).queryRuntime.getContextUsage();
+  }
+
+  async respondPermission(input: ApprovalResponseInput): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    const resolve = context.pendingApprovals.get(input.requestId);
+    if (!resolve) throw new HearthRuntimeError('APPROVAL_NOT_FOUND', `Unknown Claude approval ${input.requestId}.`, false, 'claude');
+    context.pendingApprovals.delete(input.requestId);
+    resolve(input.decision);
+    this.queue.push(runtimeEvent(this.config, 'approval.resolved', { decision: input.decision }, { threadId: input.threadId, requestId: input.requestId }));
+  }
+
+  async respondUserInput(input: UserInputResponse): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    const resolve = context.pendingUserInputs.get(input.requestId);
+    if (!resolve) throw new HearthRuntimeError('USER_INPUT_NOT_FOUND', `Unknown Claude user input ${input.requestId}.`, false, 'claude');
+    context.pendingUserInputs.delete(input.requestId);
+    resolve(input.answers);
+    this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { answers: input.answers }, { threadId: input.threadId, requestId: input.requestId }));
+  }
+
+  async stopSession(threadId: ThreadId): Promise<void> {
+    const context = this.sessions.get(threadId);
+    if (!context) return;
+    context.promptQueue.close();
+    context.queryRuntime.close();
+    this.sessions.delete(threadId);
+    this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }));
+  }
+
+  async dispose(): Promise<void> {
+    await Promise.all([...this.sessions.keys()].map((threadId) => this.stopSession(threadId)));
+    this.queue.close();
+  }
+
+  private async consume(context: ClaudeContext): Promise<void> {
+    try {
+      for await (const message of context.queryRuntime as AsyncIterable<any>) this.handleMessage(context, message);
+    } catch (error) {
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'runtime.error',
+          { message: error instanceof Error ? error.message : String(error) },
+          {
+            threadId: context.session.threadId,
+            turnId: context.session.activeTurnId,
+          },
+        ),
+      );
+    } finally {
+      if (this.sessions.get(context.session.threadId) !== context) return;
+      const turnId = context.session.activeTurnId;
+      if (turnId)
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'turn.interrupted',
+            {
+              message: 'Claude query exited unexpectedly.',
+              unexpectedExit: true,
+            },
+            { threadId: context.session.threadId, turnId },
+          ),
+        );
+      for (const resolve of context.pendingApprovals.values()) resolve('cancel');
+      for (const resolve of context.pendingUserInputs.values()) resolve({});
+      context.pendingApprovals.clear();
+      context.pendingUserInputs.clear();
+      this.sessions.delete(context.session.threadId);
+      this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'crashed' }, { threadId: context.session.threadId }));
+    }
+  }
+
+  private handleMessage(context: ClaudeContext, message: unknown): void {
+    const record = asRecord(message);
+    const type = readString(record, 'type');
+    const subtype = readString(record, 'subtype');
+    const kind = subtype ?? type;
+    const turnId = context.session.activeTurnId;
+    if (type === 'stream_event') {
+      const event = asRecord(record?.event);
+      const delta = asRecord(event?.delta);
+      const text = readString(delta, 'text') ?? readString(delta, 'thinking');
+      if (text)
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'content.delta',
+            {
+              delta: text,
+              stream: readString(delta, 'thinking') ? 'reasoning' : 'assistant',
+            },
+            { threadId: context.session.threadId, turnId },
+          ),
+        );
+      const eventType = readString(event, 'type');
+      if (eventType === 'rate_limit_event') this.queue.push(runtimeEvent(this.config, 'claude.usage.updated', { event }, { threadId: context.session.threadId, turnId }));
+    } else if (type === 'assistant') {
+      const messageBody = asRecord(record?.message);
+      const content = Array.isArray(messageBody?.content) ? messageBody.content : [];
+      for (const block of content) {
+        const item = asRecord(block);
+        if (item?.type === 'tool_use')
+          this.queue.push(
+            runtimeEvent(
+              this.config,
+              'item.started',
+              { item },
+              {
+                threadId: context.session.threadId,
+                turnId,
+                itemId: readString(item, 'id'),
+              },
+            ),
+          );
+      }
+      const uuid = readString(record, 'uuid');
+      if (uuid && context.session.resumeCursor?.provider === 'claude') {
+        const resumeCursor = {
+          ...context.session.resumeCursor,
+          resumeSessionAt: uuid,
+        };
+        context.session = { ...context.session, resumeCursor };
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'session.state.changed',
+            { resumeCursor },
+            {
+              threadId: context.session.threadId,
+              turnId,
+              providerRefs: {
+                sessionId: resumeCursor.sessionId,
+                messageId: uuid,
+              },
+            },
+          ),
+        );
+      }
+    } else if (type === 'user') {
+      const messageBody = asRecord(record?.message);
+      const content = Array.isArray(messageBody?.content) ? messageBody.content : [];
+      for (const block of content) {
+        const item = asRecord(block);
+        if (item?.type === 'tool_result')
+          this.queue.push(
+            runtimeEvent(
+              this.config,
+              'item.completed',
+              { item },
+              {
+                threadId: context.session.threadId,
+                turnId,
+                itemId: readString(item, 'tool_use_id'),
+              },
+            ),
+          );
+      }
+    } else if (kind === 'tool_progress' || kind === 'task_progress' || kind === 'task_notification') {
+      this.queue.push(runtimeEvent(this.config, 'claude.task.updated', { message: record }, { threadId: context.session.threadId, turnId }));
+      if (kind === 'tool_progress')
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'item.updated',
+            { message: record },
+            {
+              threadId: context.session.threadId,
+              turnId,
+              itemId: readString(record, 'tool_use_id'),
+            },
+          ),
+        );
+      if (readString(record, 'subagent_type') || readString(record, 'agent_id')) {
+        this.queue.push(runtimeEvent(this.config, 'claude.subagent.updated', { message: record }, { threadId: context.session.threadId, turnId }));
+      }
+    } else if (kind === 'hook_started' || kind === 'hook_progress' || kind === 'hook_response') {
+      this.queue.push(runtimeEvent(this.config, 'claude.hook.updated', { message: record }, { threadId: context.session.threadId, turnId }));
+    } else if (kind === 'files_persisted') {
+      this.queue.push(runtimeEvent(this.config, 'claude.files.updated', { message: record }, { threadId: context.session.threadId, turnId }));
+    } else if (kind === 'rate_limit_event' || kind === 'usage') {
+      this.queue.push(runtimeEvent(this.config, 'claude.usage.updated', { message: record }, { threadId: context.session.threadId, turnId }));
+    } else if (kind === 'commands_changed') {
+      this.queue.push(runtimeEvent(this.config, 'claude.commands.changed', { message: record }, { threadId: context.session.threadId }));
+    } else if (kind === 'permission_denial') {
+      this.queue.push(runtimeEvent(this.config, 'claude.permission.denied', { message: record }, { threadId: context.session.threadId, turnId }));
+    } else if (type === 'result' && turnId) {
+      const failed = record?.is_error === true;
+      if (Array.isArray(record?.permission_denials) && record.permission_denials.length > 0) {
+        this.queue.push(runtimeEvent(this.config, 'claude.permission.denied', { denials: record.permission_denials }, { threadId: context.session.threadId, turnId }));
+      }
+      const cursor = context.session.resumeCursor?.provider === 'claude' ? context.session.resumeCursor : undefined;
+      this.queue.push(
+        runtimeEvent(this.config, failed ? 'turn.failed' : 'turn.completed', failed ? { message: readString(record, 'result') ?? 'Claude turn failed.' } : {}, {
+          threadId: context.session.threadId,
+          turnId,
+          ...(cursor
+            ? {
+                providerRefs: {
+                  sessionId: cursor.sessionId,
+                  ...(cursor.resumeSessionAt ? { messageId: cursor.resumeSessionAt } : {}),
+                },
+              }
+            : {}),
+        }),
+      );
+      context.session = {
+        ...context.session,
+        status: failed ? 'error' : 'ready',
+        activeTurnId: undefined,
+        updatedAt: now(),
+      };
+    }
+  }
+
+  private handlePermission(
+    threadId: ThreadId,
+    toolName: string,
+    toolInput: Record<string, unknown>,
+    options: {
+      signal: AbortSignal;
+      toolUseID?: string;
+      suggestions?: PermissionUpdate[];
+    },
+    approvals: Map<string, DecisionResolver>,
+    userInputs: Map<string, DecisionResolver>,
+  ): Promise<unknown> {
+    const requestId = id();
+    if (toolName === 'AskUserQuestion') {
+      this.queue.push(runtimeEvent(this.config, 'userInput.requested', { toolName, input: toolInput }, { threadId, requestId, itemId: options.toolUseID }));
+      return new Promise((resolve) => {
+        userInputs.set(requestId, (answers) =>
+          resolve({
+            behavior: 'allow',
+            updatedInput: { ...toolInput, answers },
+          }),
+        );
+        options.signal.addEventListener('abort', () => resolve({ behavior: 'deny', message: 'Cancelled.' }), { once: true });
+      });
+    }
+    const context = this.requireSession(threadId);
+    if (context.session.runtimeMode === 'full-access') return Promise.resolve({ behavior: 'allow', updatedInput: toolInput });
+    this.queue.push(runtimeEvent(this.config, 'approval.requested', { toolName, input: toolInput }, { threadId, requestId, itemId: options.toolUseID }));
+    return new Promise((resolve) => {
+      approvals.set(requestId, (decision) => {
+        if (decision === 'acceptForSession') {
+          const updatedPermissions = options.suggestions?.map((suggestion) => ({
+            ...suggestion,
+            destination: 'session' as const,
+          }));
+          if (!updatedPermissions?.length) {
+            this.queue.push(
+              runtimeEvent(
+                this.config,
+                'runtime.warning',
+                {
+                  message: 'Claude did not provide a session permission update; this approval applies once.',
+                  operation: 'claude.permission.acceptForSession',
+                },
+                { threadId, itemId: options.toolUseID },
+              ),
+            );
+          }
+          resolve({
+            behavior: 'allow',
+            updatedInput: toolInput,
+            ...(updatedPermissions?.length ? { updatedPermissions } : {}),
+          });
+          return;
+        }
+        resolve(decision === 'accept' ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: 'User denied tool execution.' });
+      });
+      options.signal.addEventListener('abort', () => resolve({ behavior: 'deny', message: 'Cancelled.' }), { once: true });
+    });
+  }
+
+  private requireSession(threadId: ThreadId): ClaudeContext {
+    const context = this.sessions.get(threadId);
+    if (!context) throw new HearthRuntimeError('SESSION_NOT_FOUND', `No Claude session for ${threadId}.`, false, 'claude');
+    return context;
+  }
+}

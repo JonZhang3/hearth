@@ -1,0 +1,122 @@
+import { z } from 'zod';
+
+import { FileDiskBaselineSchema } from './file-baseline.ts';
+import { WorkspaceIdSchema } from './workspace.ts';
+
+export const FileRelativePathSchema = z.string().max(4096).refine(
+  (value) => value === '' || (!value.startsWith('/') && !value.startsWith('\\') && !/^[A-Za-z]:/.test(value) && !value.split(/[\\/]/).includes('..') && !value.includes('\0')),
+  { message: 'File path must stay relative to its Workspace.' },
+);
+export type FileRelativePath = z.infer<typeof FileRelativePathSchema>;
+
+export const FileEntryNameSchema = z.string().min(1).max(255).refine(
+  (value) => value !== '.' && value !== '..' && !value.includes('/') && !value.includes('\\') && !value.includes('\0'),
+  { message: 'File name must be one direct path segment.' },
+);
+export type FileEntryName = z.infer<typeof FileEntryNameSchema>;
+
+export const FileEntryKindSchema = z.enum(['directory', 'file', 'symlink']);
+export type FileEntryKind = z.infer<typeof FileEntryKindSchema>;
+
+export const DirectoryEntrySchema = z.object({
+  name: z.string().min(1),
+  relativePath: FileRelativePathSchema,
+  kind: FileEntryKindSchema,
+  ignored: z.boolean(),
+  size: z.number().int().nonnegative().optional(),
+  modifiedAt: z.string().datetime().optional(),
+});
+export type DirectoryEntry = z.infer<typeof DirectoryEntrySchema>;
+
+const FileReadBaseSchema = z.object({
+  relativePath: FileRelativePathSchema,
+  size: z.number().int().nonnegative(),
+  mtime: z.number().finite().nonnegative(),
+  modifiedAt: z.string().datetime(),
+  etag: z.string().min(1),
+});
+
+export const FileReadResultSchema = z.discriminatedUnion('kind', [
+  FileReadBaseSchema.extend({ kind: z.literal('text'), content: z.string() }),
+  FileReadBaseSchema.extend({
+    kind: z.literal('binary-preview'),
+    contentBase64: z.string(),
+    mimeType: z.string().min(1),
+  }),
+  FileReadBaseSchema.extend({ kind: z.literal('unsupported-binary') }),
+]);
+export type FileReadResult = z.infer<typeof FileReadResultSchema>;
+
+export const FileWriteResultSchema = z.object({
+  relativePath: FileRelativePathSchema,
+  size: z.number().int().nonnegative(),
+  mtime: z.number().finite().nonnegative(),
+  modifiedAt: z.string().datetime(),
+  etag: z.string().min(1),
+});
+export type FileWriteResult = z.infer<typeof FileWriteResultSchema>;
+
+export const FileConditionalWriteResultSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('saved'), result: FileWriteResultSchema }),
+  z.object({ status: z.literal('conflict'), baseline: FileDiskBaselineSchema }),
+]);
+export type FileConditionalWriteResult = z.infer<typeof FileConditionalWriteResultSchema>;
+
+export const FileMutationResultSchema = z.object({
+  relativePath: FileRelativePathSchema,
+  kind: FileEntryKindSchema,
+});
+export type FileMutationResult = z.infer<typeof FileMutationResultSchema>;
+
+export const FileRenameResultSchema = FileMutationResultSchema.extend({
+  previousRelativePath: FileRelativePathSchema,
+});
+export type FileRenameResult = z.infer<typeof FileRenameResultSchema>;
+
+export const FileOperationFailureReasonSchema = z.enum(['entry-exists', 'failed']);
+export type FileOperationFailureReason = z.infer<typeof FileOperationFailureReasonSchema>;
+
+const FileOperationFailureSchema = z.object({
+  ok: z.literal(false),
+  reason: FileOperationFailureReasonSchema,
+});
+
+export const FileCreateOutcomeSchema = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), result: FileMutationResultSchema }),
+  FileOperationFailureSchema,
+]);
+export type FileCreateOutcome = z.infer<typeof FileCreateOutcomeSchema>;
+
+export const FileRenameOutcomeSchema = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), result: FileRenameResultSchema }),
+  FileOperationFailureSchema,
+]);
+export type FileRenameOutcome = z.infer<typeof FileRenameOutcomeSchema>;
+
+export const NativeFileTargetSchema = z.object({
+  absolutePath: z.string().min(1).max(32_768),
+  kind: FileEntryKindSchema,
+});
+export type NativeFileTarget = z.infer<typeof NativeFileTargetSchema>;
+
+export const FileChangedEventSchema = z.object({
+  eventId: z.string().min(1),
+  type: z.literal('files.changed'),
+  createdAt: z.string().datetime(),
+  workspaceId: WorkspaceIdSchema,
+  overflow: z.boolean(),
+  changes: z.array(z.object({
+    relativePath: FileRelativePathSchema,
+    change: z.enum(['created', 'changed', 'deleted']),
+    isDirectory: z.boolean().optional(),
+  })).max(5_000),
+});
+export type FileChangedEvent = z.infer<typeof FileChangedEventSchema>;
+
+export const NotebookRunResultSchema = z.object({
+  stdout: z.string(),
+  stderr: z.string(),
+  exitCode: z.number().int().nullable(),
+  error: z.string().optional(),
+});
+export type NotebookRunResult = z.infer<typeof NotebookRunResultSchema>;

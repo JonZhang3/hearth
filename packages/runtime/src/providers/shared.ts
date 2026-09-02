@@ -1,0 +1,161 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
+import type { ProviderInstanceConfig, ProviderRuntimeEvent, RuntimeEventType, ThreadId, TurnId } from '@hearth/contracts';
+import { AsyncQueue } from '../async-queue';
+import { HearthRuntimeError } from '../errors';
+
+export function now(): string {
+  return new Date().toISOString();
+}
+export function id(): string {
+  return randomUUID();
+}
+
+export function runtimeEvent(
+  config: ProviderInstanceConfig,
+  type: RuntimeEventType,
+  payload: Record<string, unknown>,
+  refs?: {
+    threadId?: ThreadId;
+    turnId?: TurnId;
+    itemId?: string;
+    requestId?: string;
+    providerRefs?: Record<string, string>;
+  },
+): ProviderRuntimeEvent {
+  return {
+    eventId: id(),
+    type,
+    createdAt: now(),
+    provider: config.kind,
+    providerInstanceId: config.instanceId,
+    payload: cloneSafeRecord(payload),
+    ...(refs?.threadId ? { threadId: refs.threadId } : {}),
+    ...(refs?.turnId ? { turnId: refs.turnId } : {}),
+    ...(refs?.itemId ? { itemId: refs.itemId } : {}),
+    ...(refs?.requestId ? { requestId: refs.requestId } : {}),
+    ...(refs?.providerRefs ? { providerRefs: refs.providerRefs } : {}),
+  };
+}
+
+/** Converts SDK payloads to plain structured-clone and JSON-safe values. */
+function cloneSafeRecord(value: Record<string, unknown>): Record<string, unknown> {
+  return cloneSafeValue(value, new WeakSet<object>()) as Record<string, unknown>;
+}
+
+function cloneSafeValue(value: unknown, seen: WeakSet<object>): unknown {
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (typeof value === 'bigint') return value.toString();
+  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') return null;
+  if (value instanceof Error) return { name: value.name, message: value.message };
+  if (Array.isArray(value)) return value.map((entry) => cloneSafeValue(entry, seen));
+  if (typeof value === 'object') {
+    if (seen.has(value)) return '[Circular]';
+    seen.add(value);
+    const result: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) result[key] = cloneSafeValue(entry, seen);
+    seen.delete(value);
+    return result;
+  }
+  return String(value);
+}
+
+export function makeEventQueue(): AsyncQueue<ProviderRuntimeEvent> {
+  return new AsyncQueue<ProviderRuntimeEvent>();
+}
+
+/** Resolves configured environment variable names without persisting their values. */
+export function providerEnvironment(config: ProviderInstanceConfig): NodeJS.ProcessEnv {
+  const environment: NodeJS.ProcessEnv = { ...process.env };
+  if (config.kind === 'codex') {
+    const codexHome = prepareCodexHome(config);
+    if (codexHome) environment.CODEX_HOME = codexHome;
+  } else if (config.kind === 'claude' && config.homePath) {
+    environment.HOME = expandHome(config.homePath);
+  }
+  for (const [targetName, sourceName] of Object.entries(config.environmentVariables ?? {})) {
+    const value = process.env[sourceName];
+    if (value !== undefined) environment[targetName] = value;
+  }
+  return environment;
+}
+
+const CODEX_SHARED_DIRECTORIES = ['sessions', 'archived_sessions', 'sqlite', 'shell_snapshots', 'worktrees', 'skills', 'plugins', 'cache', 'logs'] as const;
+
+/** Creates the account-isolated Codex home layout before launching a Provider process. */
+function prepareCodexHome(config: ProviderInstanceConfig): string | undefined {
+  const sharedHome = resolve(expandHome(config.homePath || '~/.codex'));
+  if (!config.shadowHomePath) return config.homePath ? sharedHome : undefined;
+  const shadowHome = resolve(expandHome(config.shadowHomePath));
+  if (shadowHome === sharedHome) throw new HearthRuntimeError('INVALID_PROVIDER_CONFIG', 'Codex shadow home must differ from CODEX_HOME.', false, 'codex');
+  mkdirSync(sharedHome, { recursive: true });
+  mkdirSync(shadowHome, { recursive: true });
+  for (const name of CODEX_SHARED_DIRECTORIES) {
+    const target = join(sharedHome, name);
+    const link = join(shadowHome, name);
+    mkdirSync(target, { recursive: true });
+    if (!existsSync(link)) {
+      symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+      continue;
+    }
+    const state = lstatSync(link);
+    const linkedTarget = state.isSymbolicLink() ? resolve(shadowHome, readlinkSync(link)) : undefined;
+    if (!state.isSymbolicLink() || linkedTarget !== target) {
+      throw new HearthRuntimeError('INVALID_PROVIDER_CONFIG', `Codex shadow home entry ${name} conflicts with shared state.`, false, 'codex');
+    }
+  }
+  return shadowHome;
+}
+
+function expandHome(value: string): string {
+  if (value === '~') return homedir();
+  if (value.startsWith('~/')) return join(homedir(), value.slice(2));
+  return isAbsolute(value) ? value : resolve(value);
+}
+
+export interface CommandResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+}
+
+/** Runs a short CLI probe without invoking a shell and preserves structured output from non-zero exits. */
+export function runCommandResult(command: string, args: ReadonlyArray<string>, config: ProviderInstanceConfig, signal: AbortSignal, cwd?: string): Promise<CommandResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, [...args], {
+      cwd,
+      env: providerEnvironment(config),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      signal,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    child.once('error', (error) => reject(new HearthRuntimeError('PROVIDER_NOT_INSTALLED', error.message, false, config.kind)));
+    child.once('exit', (code) => resolve({ stdout, stderr, exitCode: code ?? -1 }));
+  });
+}
+
+/** Runs a short CLI probe and rejects unsuccessful exit codes. */
+export async function runCommand(command: string, args: ReadonlyArray<string>, config: ProviderInstanceConfig, signal: AbortSignal, cwd?: string): Promise<{ stdout: string; stderr: string }> {
+  const result = await runCommandResult(command, args, config, signal, cwd);
+  if (result.exitCode !== 0) throw new HearthRuntimeError('PROVIDER_PROBE_FAILED', result.stderr.trim() || `${command} exited with ${result.exitCode}`, true, config.kind);
+  return { stdout: result.stdout, stderr: result.stderr };
+}
+
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+}
+
+export function readString(value: unknown, key: string): string | undefined {
+  const record = asRecord(value);
+  return typeof record?.[key] === 'string' ? record[key] : undefined;
+}

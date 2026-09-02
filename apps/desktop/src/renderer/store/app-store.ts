@@ -1,0 +1,1627 @@
+import type { AvailableExternalApplication, ApplicationSession, PlaceholderTabKind, FileTab, FileDiskBaseline, GitDiffSource, GitDiffTab, FileRenameOutcome, ProjectAddInput, ProjectAddResult, ProjectCloneInput, ProjectCreateInput, ProjectId, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderApplicationSettings, ProviderApplicationSettingsPatch, ProviderMaintenancePrepareInput, ProviderSettingsEntry, ProviderSettingsPatch, Workspace, WorkspaceDirtyDraftRef, WorkspaceId, WorkspaceSession, WorkspaceSidebarTool, ExternalApplicationId, SystemScrollbarVisibility } from '@hearth/contracts';
+import { TerminalTabSchema } from '@hearth/contracts';
+import { createTerminalTab } from '@hearth/core';
+import { create } from 'zustand';
+
+import { desktopI18n, resolveSupportedLocale, type SupportedLocale } from '../i18n';
+import { SIDEBAR_OPEN_STORAGE_KEY, SIDEBAR_WIDTH_STORAGE_KEY, clampSidebarWidth, readSidebarOpen, readSidebarWidth, writeShellPreference } from '../features/shell/shell-state';
+import { cacheSavedText, invalidateFileResource, prefetchFileRead } from '../features/files/file-resource-cache';
+import { isEditableGitDiffSource, syncGitDiffWorkingCopy as mergeGitDiffWorkingCopySnapshot } from '../features/files/git-diff-edit-state';
+import { deleteGitDiffToolbarState, readStoredDefaultDiffLayout, writeStoredDefaultDiffLayout, type DiffLayoutPreference } from '../features/files/git-diff-preferences';
+import { prepareWorkspaceForWindowOpen, removeWorkspaceTab, reorderTabsById, workspaceSessionsEqual, type TerminalCloseConfirmation } from '../features/workspace/workspace-state';
+import { DEFAULT_TAB_TITLES } from '../features/workspace/tab-titles';
+import { readDefaultExternalApplication, writeDefaultExternalApplication } from '../features/external-applications/external-application-preference';
+import { applyTheme, readStoredTheme, writeStoredTheme, type ResolvedTheme, type Theme } from '../theme/theme-state';
+import { CODE_FONT_SIZE_STORAGE_KEY, MAX_CODE_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, UI_FONT_SIZE_STORAGE_KEY, applyTypography, clampFontSize, readStoredCodeFontSize, readStoredUiFontSize, writeStoredFontSize } from '../theme/typography-state';
+import { applyScrollbarVisibility, readStoredScrollbarPreference, resolveScrollbarVisibility, writeStoredScrollbarPreference, type ResolvedScrollbarVisibility, type ScrollbarPreference } from '../theme/scrollbar-state';
+import { AUTO_SAVE_DELAY_STORAGE_KEY, AUTO_SAVE_MODE_STORAGE_KEY, clampAutoSaveDelay, readStoredAutoSaveDelay, readStoredAutoSaveMode, writeAutoSavePreference, type AutoSaveMode } from '../features/files/auto-save-preferences';
+
+export type TopLevelView = 'workbench' | 'settings';
+export type SettingsSection = 'general' | 'appearance' | 'git-source-control' | 'providers';
+export type LanguagePreference = 'system' | SupportedLocale;
+
+const LANGUAGE_STORAGE_KEY = 'hearth-language';
+
+interface WorkspaceSlice {
+  projects: ProjectWithWorkspaces[];
+  application?: ApplicationSession;
+  workspaceSession?: WorkspaceSession;
+  workspaceLoading: boolean;
+  workspaceError?: string;
+  terminalCloseConfirmation?: TerminalCloseConfirmation;
+  fileCloseConfirmation?: { tabId: string };
+  applicationCloseConfirmation: boolean;
+  applicationCloseRequest?: { requestId: number; isQuitting: boolean };
+  fileWorkingCopies: Record<string, FileWorkingCopy>;
+  initializeWorkspace(): Promise<void>;
+  addLocalProject(input: ProjectAddInput): Promise<ProjectAddResult>;
+  cloneProject(input: ProjectCloneInput): Promise<ProjectWithWorkspaces>;
+  createProject(input: ProjectCreateInput): Promise<ProjectWithWorkspaces>;
+  syncProject(projectId: ProjectId): Promise<void>;
+  selectWorkspace(workspace: Workspace): Promise<void>;
+  showStandaloneChat(): Promise<void>;
+  createTab(kind: PlaceholderTabKind): Promise<void>;
+  openFile(relativePath: string, title: string): Promise<void>;
+  openGitDiff(source: GitDiffSource, title: string): Promise<void>;
+  setSourceControlPreferences(preferences: WorkspaceSession['sidebar']['sourceControl']): Promise<void>;
+  updateFileTab(tabId: string, patch: Partial<Pick<FileTab, 'viewMode' | 'dirtyDraftContent' | 'diskBaseline'>>): Promise<void>;
+  /** Creates the live editor buffer without replacing an existing buffer for the same file tab. */
+  initializeFileWorkingCopy(tab: FileTab, diskContent: string, diskBaseline: FileDiskBaseline): void;
+  /** Creates or refreshes the writable snapshot behind an unstaged Git diff tab. */
+  syncGitDiffWorkingCopy(tab: GitDiffTab, modifiedContent: string, diskBaseline?: FileDiskBaseline): void;
+  /** Applies an editor mutation synchronously and returns the resulting live content. */
+  updateFileWorkingCopy(tabId: string, update: FileContentUpdate): string | undefined;
+  /** Replaces both live and saved content after an explicit disk reload. */
+  replaceFileWorkingCopy(tabId: string, content: string, diskBaseline: FileDiskBaseline): void;
+  /** Serializes file writes and preserves edits made after each write snapshot was captured. */
+  saveFileTab(tabId: string, content?: string, workspaceId?: WorkspaceId): Promise<boolean>;
+  saveDirtyWorkingCopies(options?: { revealOnFailure?: boolean }): Promise<boolean>;
+  resolveWorkingCopyConflict(tabId: string, action: 'reload' | 'keep', diskContent: string, baseline: FileDiskBaseline): Promise<void>;
+  /** Renames an entry and rebases every open descendant file tab and Working Copy. */
+  renameFileEntry(relativePath: string, name: string): Promise<FileRenameOutcome>;
+  /** Moves an entry to the platform Trash and removes every affected open file tab. */
+  trashFileEntry(relativePath: string): Promise<void>;
+  activateTab(tabId: string): Promise<void>;
+  closeTab(tabId: string, confirmedRunningProcess?: boolean): Promise<void>;
+  confirmTerminalClose(): Promise<void>;
+  cancelTerminalClose(): void;
+  confirmFileClose(save: boolean): Promise<void>;
+  cancelFileClose(): void;
+  requestApplicationClose(request: { requestId: number; isQuitting: boolean }): Promise<void>;
+  confirmApplicationClose(save: boolean): Promise<void>;
+  cancelApplicationClose(): void;
+  reorderTabs(orderedIds: string[]): Promise<void>;
+  resolveDefaultTerminalTitle(workspaceId: WorkspaceId, tabId: string, title: string): Promise<void>;
+  setTerminalTitle(workspaceId: WorkspaceId, tabId: string, title: string): Promise<void>;
+  setWorkspaceSidebarTool(activeTool: WorkspaceSidebarTool): Promise<void>;
+  setWorkspaceSidebarVisible(visible: boolean): Promise<void>;
+  setWorkspaceSidebarWidth(width: number): Promise<void>;
+}
+
+interface UiSlice {
+  activeView: TopLevelView;
+  previousViewBeforeSettings: TopLevelView;
+  settingsSection: SettingsSection;
+  shellSidebarOpen: boolean;
+  shellSidebarWidth: number;
+  addProjectOpen: boolean;
+  openSettings(section?: SettingsSection): void;
+  closeSettings(): void;
+  setSettingsSection(section: SettingsSection): void;
+  setShellSidebarOpen(open: boolean): void;
+  setShellSidebarWidth(width: number): void;
+  setAddProjectOpen(open: boolean): void;
+}
+
+interface PreferencesSlice {
+  theme: Theme;
+  resolvedTheme: ResolvedTheme;
+  uiFontSize: number;
+  codeFontSize: number;
+  autoSaveMode: AutoSaveMode;
+  autoSaveDelayMs: number;
+  defaultDiffLayout: DiffLayoutPreference;
+  scrollbarPreference: ScrollbarPreference;
+  resolvedScrollbarVisibility: ResolvedScrollbarVisibility;
+  systemScrollbarVisibility: SystemScrollbarVisibility;
+  languagePreference: LanguagePreference;
+  locale: SupportedLocale;
+  preferredSystemLanguages: readonly string[];
+  availableExternalApplications: AvailableExternalApplication[];
+  externalApplicationsLoading: boolean;
+  externalApplicationsError?: string;
+  defaultExternalApplicationId: ExternalApplicationId | null;
+  initializeTheme(): void;
+  syncSystemTheme(): void;
+  setTheme(theme: Theme): void;
+  initializeTypography(): void;
+  setUiFontSize(size: number): void;
+  setCodeFontSize(size: number): void;
+  setAutoSaveMode(mode: AutoSaveMode): void;
+  setAutoSaveDelayMs(delayMs: number): void;
+  setDefaultDiffLayout(layout: DiffLayoutPreference): void;
+  initializeScrollbarPreference(systemVisibility: SystemScrollbarVisibility): void;
+  setScrollbarPreference(preference: ScrollbarPreference): void;
+  syncSystemScrollbarVisibility(visibility: SystemScrollbarVisibility): void;
+  initializeLanguage(preferredLanguages: readonly string[], locale: SupportedLocale): void;
+  setLanguagePreference(preference: LanguagePreference): Promise<void>;
+  loadExternalApplications(): Promise<void>;
+  setDefaultExternalApplication(applicationId: ExternalApplicationId): void;
+}
+
+interface ProvidersSlice {
+  providerEntries: ProviderSettingsEntry[];
+  providerApplicationSettings?: ProviderApplicationSettings;
+  providersLoading: boolean;
+  providersRefreshingAll: boolean;
+  providerRefreshingIds: ProviderInstanceId[];
+  providerSavingIds: ProviderInstanceId[];
+  providersError?: string;
+  applyProviderChanged(event: ProviderChangedEvent): void;
+  loadProviders(): Promise<void>;
+  updateProvider(patch: ProviderSettingsPatch): Promise<ProviderSettingsEntry>;
+  deleteProvider(instanceId: ProviderInstanceId): Promise<void>;
+  refreshProviders(instanceId?: ProviderInstanceId): Promise<void>;
+  updateProviderApplicationSettings(patch: ProviderApplicationSettingsPatch): Promise<ProviderApplicationSettings>;
+  maintainProvider(input: ProviderMaintenancePrepareInput): Promise<void>;
+}
+
+export type AppStore = WorkspaceSlice & UiSlice & PreferencesSlice & ProvidersSlice;
+
+export interface FileWorkingCopy {
+  owner: 'file' | 'git-diff';
+  workspaceId: WorkspaceId;
+  relativePath: string;
+  content: string;
+  savedContent: string;
+  revision: number;
+  savedRevision: number;
+  diskBaseline?: FileDiskBaseline;
+  conflict?: FileDiskBaseline;
+}
+
+export type FileContentUpdate = string | ((currentContent: string) => string);
+
+let workspaceLoadPromise: Promise<void> | undefined;
+let workspaceRetryTimer: number | undefined;
+let workspaceMutationGeneration = 0;
+const workspaceWriteGenerations = new Map<WorkspaceId, number>();
+const workspaceMutationQueues = new Map<WorkspaceId, Promise<void>>();
+const closingTabs = new Set<string>();
+const fileSaveQueues = new Map<string, Promise<boolean>>();
+const fileSaveGenerations = new Map<string, number>();
+const fileMutationLocks = new Set<string>();
+const autoSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const workingCopyDraftTimers = new Map<WorkspaceId, ReturnType<typeof setTimeout>>();
+let providerLoadPromise: Promise<void> | undefined;
+const providerSaveQueues = new Map<ProviderInstanceId, Promise<unknown>>();
+let externalApplicationLoadPromise: Promise<void> | undefined;
+
+/** Returns whether the live Working Copy or its persisted fallback contains unsaved content. */
+function isFileTabDirty(state: Pick<AppStore, 'fileWorkingCopies'>, tab: FileTab): boolean {
+  const workingCopy = state.fileWorkingCopies[tab.id];
+  return workingCopy ? workingCopy.content !== workingCopy.savedContent : tab.dirtyDraftContent !== undefined;
+}
+
+/** Returns whether a tab has a live edit or a persisted draft while its view is unmounted. */
+function isWorkingCopyDirty(state: Pick<AppStore, 'fileWorkingCopies'>, tab: Pick<FileTab | GitDiffTab, 'id' | 'dirtyDraftContent'>): boolean {
+  const workingCopy = state.fileWorkingCopies[tab.id];
+  return workingCopy ? workingCopy.content !== workingCopy.savedContent : tab.dirtyDraftContent !== undefined;
+}
+
+/** Returns whether a file path identifies an entry or one of its descendants. */
+export function isFilePathWithin(relativePath: string, entryRelativePath: string): boolean {
+  return relativePath === entryRelativePath || relativePath.startsWith(`${entryRelativePath}/`);
+}
+
+/** Replaces one leading entry path while preserving an optional descendant suffix. */
+export function replaceFilePathPrefix(relativePath: string, previousPrefix: string, nextPrefix: string): string {
+  return relativePath === previousPrefix ? nextPrefix : `${nextPrefix}${relativePath.slice(previousPrefix.length)}`;
+}
+
+/** Cancels queued saves and waits for an already-started write before destructive close. */
+async function quiesceFileSave(tabId: string): Promise<void> {
+  fileSaveGenerations.set(tabId, (fileSaveGenerations.get(tabId) ?? 0) + 1);
+  await fileSaveQueues.get(tabId)?.catch(() => false);
+}
+
+/** Converts any transport or runtime failure into displayable text. */
+function errorMessage(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason);
+}
+
+/** Derives whether the persisted preference currently has a ready model or ready fallback. */
+export function hasOperationalCommitMessageModel(
+  state: Pick<AppStore, 'providerApplicationSettings' | 'providerEntries'>,
+): boolean {
+  if (!state.providerApplicationSettings?.commitMessageModel) return false;
+  return state.providerEntries.some((entry) =>
+    entry.config.enabled &&
+    entry.snapshot?.status === 'ready' &&
+    entry.snapshot.models.some(({ availability }) => availability !== 'unavailable'),
+  );
+}
+
+/** Serializes read-modify-write operations for one Workspace without blocking other Workspaces. */
+async function enqueueWorkspaceMutation<T>(workspaceId: WorkspaceId, mutation: () => Promise<T>): Promise<T> {
+  const previous = workspaceMutationQueues.get(workspaceId) ?? Promise.resolve();
+  const result = previous.catch(() => undefined).then(mutation);
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  workspaceMutationQueues.set(workspaceId, tail);
+  try {
+    return await result;
+  } finally {
+    if (workspaceMutationQueues.get(workspaceId) === tail) {
+      workspaceMutationQueues.delete(workspaceId);
+      workspaceWriteGenerations.delete(workspaceId);
+    }
+  }
+}
+
+/** Reads the explicit language preference without making storage mandatory. */
+export function readLanguagePreference(storage?: Pick<Storage, 'getItem'>): LanguagePreference {
+  try {
+    const value = storage?.getItem(LANGUAGE_STORAGE_KEY) ?? (typeof window === 'undefined' ? null : window.localStorage.getItem(LANGUAGE_STORAGE_KEY));
+    if (value === 'system' || value === 'en' || value === 'ja' || value === 'zh-CN' || value === 'zh-TW' || value === 'zh-HK') return value;
+  } catch {
+    // System language remains a safe default when storage is unavailable.
+  }
+  return 'system';
+}
+
+/** Resolves an explicit language or the closest supported system language. */
+export function resolveLanguagePreference(preference: LanguagePreference, preferredLanguages: readonly string[]): SupportedLocale {
+  return preference === 'system' ? resolveSupportedLocale(preferredLanguages) : preference;
+}
+
+/** Persists the explicit language preference without blocking live updates. */
+function writeLanguagePreference(preference: LanguagePreference): void {
+  try {
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, preference);
+  } catch {
+    // The current Renderer session still reflects the selected language.
+  }
+}
+
+/** Owns all Renderer state that is shared across product surfaces. */
+export const useAppStore = create<AppStore>()((set, get) => {
+  /** Persists the optimistic application snapshot and accepts Runtime normalization. */
+  const persistApplication = async (next: ApplicationSession): Promise<void> => {
+    set({ application: next });
+    try {
+      const normalized = await window.hearth.updateApplicationSession(next);
+      set({ application: normalized, workspaceError: undefined });
+    } catch (reason) {
+      set({ workspaceError: errorMessage(reason) });
+    }
+  };
+
+  interface PendingWorkspaceWrite {
+    generation: number;
+    rendererGeneration: number;
+    session: WorkspaceSession;
+  }
+
+  /** Applies the optimistic session immediately and identifies writes superseded in the same Workspace. */
+  const beginWorkspaceWrite = (next: WorkspaceSession): PendingWorkspaceWrite => {
+    const generation = (workspaceWriteGenerations.get(next.workspaceId) ?? 0) + 1;
+    workspaceWriteGenerations.set(next.workspaceId, generation);
+    const rendererGeneration = ++workspaceMutationGeneration;
+    set({ workspaceSession: next });
+    return { generation, rendererGeneration, session: next };
+  };
+
+  /** Commits an already-queued optimistic write while ignoring superseded requests and responses. */
+  const commitWorkspaceWrite = async (pending: PendingWorkspaceWrite, propagateErrors = false): Promise<void> => {
+    const { generation, rendererGeneration, session } = pending;
+    if (workspaceWriteGenerations.get(session.workspaceId) !== generation) return;
+    try {
+      const normalized = await window.hearth.updateWorkspaceSession(session);
+      if (workspaceMutationGeneration !== rendererGeneration) return;
+      const current = get().workspaceSession;
+      set({
+        workspaceSession: current && workspaceSessionsEqual(current, normalized) ? current : normalized,
+        workspaceError: undefined,
+      });
+    } catch (reason) {
+      if (workspaceMutationGeneration === rendererGeneration) set({ workspaceError: errorMessage(reason) });
+      if (propagateErrors) throw reason;
+    }
+  };
+
+  /** Persists one optimistic Workspace mutation through its per-Workspace serialization queue. */
+  const persistWorkspace = async (next: WorkspaceSession): Promise<void> => {
+    const pending = beginWorkspaceWrite(next);
+    await enqueueWorkspaceMutation(next.workspaceId, () => commitWorkspaceWrite(pending));
+  };
+
+  /** Rebases a background mutation on the latest authoritative Workspace inside its write queue. */
+  const mutateWorkspace = async (workspaceId: WorkspaceId, mutation: (session: WorkspaceSession) => WorkspaceSession | undefined, options?: { propagateErrors?: boolean }): Promise<void> => {
+    await enqueueWorkspaceMutation(workspaceId, async () => {
+      const activeBeforeRead = get().workspaceSession;
+      const fetched = activeBeforeRead?.workspaceId === workspaceId ? activeBeforeRead : await window.hearth.getWorkspaceSession(workspaceId);
+      const activeAfterRead = get().workspaceSession;
+      const base = activeAfterRead?.workspaceId === workspaceId ? activeAfterRead : fetched;
+      const next = mutation(base);
+      if (!next) return;
+
+      if (get().workspaceSession?.workspaceId === workspaceId) {
+        await commitWorkspaceWrite(beginWorkspaceWrite(next), options?.propagateErrors);
+        return;
+      }
+
+      await window.hearth.updateWorkspaceSession(next);
+      const newlyActive = get().workspaceSession;
+      if (newlyActive?.workspaceId === workspaceId) {
+        const rebased = mutation(newlyActive);
+        if (rebased) await commitWorkspaceWrite(beginWorkspaceWrite(rebased), options?.propagateErrors);
+      } else {
+        set({ workspaceError: undefined });
+      }
+    });
+  };
+
+  /** Activates the authoritative main Workspace returned by a Project mutation. */
+  const activateAddedProject = async (result: ProjectWithWorkspaces): Promise<ProjectWithWorkspaces> => {
+    set({ projects: await window.hearth.listProjects() });
+    const workspace = result.workspaces.find((item) => item.isMainWorktree) ?? result.workspaces[0];
+    if (workspace) await get().selectWorkspace(workspace);
+    set({ workspaceError: undefined });
+    return result;
+  };
+
+  /** Applies a patch to the durable Workspace sidebar snapshot. */
+  const updateWorkspaceSidebar = async (patch: Partial<WorkspaceSession['sidebar']>): Promise<void> => {
+    const session = get().workspaceSession;
+    if (!session) return;
+    await persistWorkspace({
+      ...session,
+      sidebar: { ...session.sidebar, ...patch },
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  /** Persists recoverable drafts for one Workspace without requiring it to remain active. */
+  const persistWorkingCopyDrafts = async (workspaceId: WorkspaceId, options?: { propagateErrors?: boolean }): Promise<void> => {
+    await mutateWorkspace(
+      workspaceId,
+      (session) => {
+        const copies = get().fileWorkingCopies;
+        let changed = false;
+        const tabs = session.tabs.map((tab) => {
+          const copy = copies[tab.id];
+          if (!copy || copy.workspaceId !== workspaceId) return tab;
+          const dirtyDraftContent = copy.content !== copy.savedContent ? copy.content : undefined;
+          if (tab.kind === 'file' && tab.status === 'ready') {
+            if (tab.dirtyDraftContent === dirtyDraftContent && JSON.stringify(tab.diskBaseline) === JSON.stringify(copy.diskBaseline)) return tab;
+            changed = true;
+            return {
+              ...tab,
+              dirtyDraftContent,
+              diskBaseline: copy.diskBaseline,
+            };
+          }
+          if (tab.kind === 'git-diff' && tab.status === 'ready' && isEditableGitDiffSource(tab.source)) {
+            if (tab.dirtyDraftContent === dirtyDraftContent && JSON.stringify(tab.diskBaseline) === JSON.stringify(copy.diskBaseline)) return tab;
+            changed = true;
+            return {
+              ...tab,
+              dirtyDraftContent,
+              ...(copy.diskBaseline ? { diskBaseline: copy.diskBaseline } : {}),
+            };
+          }
+          return tab;
+        });
+        return changed ? { ...session, tabs, updatedAt: new Date().toISOString() } : undefined;
+      },
+      options,
+    );
+  };
+
+  /** Removes recoverable draft payloads after an explicit application-wide discard. */
+  const discardWorkingCopyDrafts = async (workspaceId: WorkspaceId): Promise<void> => {
+    await mutateWorkspace(
+      workspaceId,
+      (session) => {
+        let changed = false;
+        const tabs = session.tabs.map((tab) => {
+          if (tab.kind === 'file' && tab.status === 'ready' && tab.dirtyDraftContent !== undefined) {
+            changed = true;
+            return { ...tab, dirtyDraftContent: undefined };
+          }
+          if (tab.kind === 'git-diff' && tab.status === 'ready' && isEditableGitDiffSource(tab.source) && (tab.dirtyDraftContent !== undefined || tab.diskBaseline !== undefined)) {
+            changed = true;
+            return {
+              ...tab,
+              dirtyDraftContent: undefined,
+              diskBaseline: undefined,
+            };
+          }
+          return tab;
+        });
+        return changed ? { ...session, tabs, updatedAt: new Date().toISOString() } : undefined;
+      },
+      { propagateErrors: true },
+    );
+  };
+
+  /** Merges durable draft references with newer live buffers without transferring inactive content. */
+  const collectDirtyWorkingCopies = async (): Promise<WorkspaceDirtyDraftRef[]> => {
+    const refs = new Map<string, WorkspaceDirtyDraftRef>();
+    const persisted = await window.hearth.listDirtyWorkspaceDrafts();
+    for (const ref of persisted) refs.set(`${ref.workspaceId}\0${ref.tabId}`, ref);
+    for (const [tabId, copy] of Object.entries(get().fileWorkingCopies)) {
+      const key = `${copy.workspaceId}\0${tabId}`;
+      if (copy.content === copy.savedContent) {
+        refs.delete(key);
+        continue;
+      }
+      refs.set(key, {
+        workspaceId: copy.workspaceId,
+        tabId,
+        owner: copy.owner,
+        relativePath: copy.relativePath,
+        diskBaseline: copy.diskBaseline,
+      });
+    }
+    return [...refs.values()];
+  };
+
+  /** Activates the first failed draft so its existing conflict surface can resolve the close blocker. */
+  const revealDirtyWorkingCopy = async (ref: WorkspaceDirtyDraftRef): Promise<void> => {
+    const session = await window.hearth.getWorkspaceSession(ref.workspaceId);
+    const nextSession =
+      session.activeTabId === ref.tabId
+        ? session
+        : await window.hearth.updateWorkspaceSession({
+            ...session,
+            activeTabId: ref.tabId,
+            updatedAt: new Date().toISOString(),
+          });
+    set({ workspaceSession: nextSession });
+    const application = get().application;
+    if (!application || application.currentWorkspaceId === ref.workspaceId) return;
+    const projectId = get().projects.find((entry) => entry.workspaces.some((workspace) => workspace.id === ref.workspaceId))?.project.id ?? application.currentProjectId;
+    await persistApplication({
+      ...application,
+      currentProjectId: projectId,
+      currentWorkspaceId: ref.workspaceId,
+      currentView: 'workspace',
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  /** Completes only the currently active application-close request. */
+  const finishApplicationCloseRequest = (requestId: number, proceed: boolean): void => {
+    if (get().applicationCloseRequest?.requestId !== requestId) return;
+    set({
+      applicationCloseConfirmation: false,
+      applicationCloseRequest: undefined,
+    });
+    window.hearth.lifecycle.respondToClose(requestId, proceed);
+  };
+
+  /** Schedules the current revision according to the selected Auto Save policy. */
+  const scheduleAutoSave = (tabId: string): void => {
+    const existing = autoSaveTimers.get(tabId);
+    if (existing !== undefined) globalThis.clearTimeout(existing);
+    autoSaveTimers.delete(tabId);
+    if (get().autoSaveMode !== 'after-delay') return;
+    const timer = globalThis.setTimeout(() => {
+      autoSaveTimers.delete(tabId);
+      void get().saveFileTab(tabId);
+    }, get().autoSaveDelayMs);
+    autoSaveTimers.set(tabId, timer);
+  };
+
+  /** Coalesces crash-recovery draft persistence per Workspace. */
+  const scheduleWorkingCopyDraftPersistence = (workspaceId: WorkspaceId): void => {
+    if (typeof window === 'undefined' || typeof window.hearth?.updateWorkspaceSession !== 'function') return;
+    const existing = workingCopyDraftTimers.get(workspaceId);
+    if (existing !== undefined) globalThis.clearTimeout(existing);
+    const timer = globalThis.setTimeout(() => {
+      workingCopyDraftTimers.delete(workspaceId);
+      if (typeof window !== 'undefined' && typeof window.hearth?.updateWorkspaceSession === 'function') {
+        void persistWorkingCopyDrafts(workspaceId);
+      }
+    }, 400);
+    workingCopyDraftTimers.set(workspaceId, timer);
+  };
+
+  return {
+    projects: [],
+    application: undefined,
+    workspaceSession: undefined,
+    workspaceLoading: true,
+    workspaceError: undefined,
+    terminalCloseConfirmation: undefined,
+    fileCloseConfirmation: undefined,
+    applicationCloseConfirmation: false,
+    applicationCloseRequest: undefined,
+    fileWorkingCopies: {},
+
+    async initializeWorkspace() {
+      if (workspaceLoadPromise) return workspaceLoadPromise;
+      workspaceLoadPromise = (async () => {
+        try {
+          const [projects, application, openReason] = await Promise.all([window.hearth.listProjects(), window.hearth.getApplicationSession(), window.hearth.getWindowOpenReason()]);
+          set({ projects, application });
+          if (application.currentWorkspaceId) {
+            const generation = ++workspaceMutationGeneration;
+            const persisted = await window.hearth.getWorkspaceSession(application.currentWorkspaceId);
+            const prepared = prepareWorkspaceForWindowOpen(persisted, openReason);
+            const session = prepared === persisted ? persisted : await window.hearth.updateWorkspaceSession(prepared);
+            if (workspaceMutationGeneration === generation) set({ workspaceSession: session });
+          }
+          set({ workspaceError: undefined, workspaceLoading: false });
+        } catch (reason) {
+          set({
+            workspaceError: errorMessage(reason),
+            workspaceLoading: false,
+          });
+          if (workspaceRetryTimer !== undefined) window.clearTimeout(workspaceRetryTimer);
+          workspaceRetryTimer = window.setTimeout(() => {
+            workspaceLoadPromise = undefined;
+            void get().initializeWorkspace();
+          }, 1_500);
+        } finally {
+          workspaceLoadPromise = undefined;
+        }
+      })();
+      return workspaceLoadPromise;
+    },
+
+    async selectWorkspace(workspace) {
+      const application = get().application;
+      if (!application) return;
+      const previousSession = get().workspaceSession;
+      if (previousSession && previousSession.workspaceId !== workspace.id) {
+        if (get().autoSaveMode === 'on-focus-change') await get().saveDirtyWorkingCopies();
+        await Promise.all(previousSession.tabs.map((tab) => fileSaveQueues.get(tab.id)?.catch(() => false)));
+        const draftTimer = workingCopyDraftTimers.get(previousSession.workspaceId);
+        if (draftTimer !== undefined) globalThis.clearTimeout(draftTimer);
+        workingCopyDraftTimers.delete(previousSession.workspaceId);
+        await persistWorkingCopyDrafts(previousSession.workspaceId);
+      }
+      const generation = ++workspaceMutationGeneration;
+      const session = await window.hearth.getWorkspaceSession(workspace.id);
+      if (workspaceMutationGeneration !== generation) return;
+      set({
+        workspaceSession: session,
+        fileWorkingCopies: get().fileWorkingCopies,
+      });
+      await persistApplication({
+        ...application,
+        currentProjectId: workspace.projectId,
+        currentWorkspaceId: workspace.id,
+        currentView: 'workspace',
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    async showStandaloneChat() {
+      const application = get().application;
+      if (!application) return;
+      await persistApplication({
+        ...application,
+        currentView: 'standalone-chat',
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    async addLocalProject(input) {
+      const result = await window.hearth.addProject(input);
+      return result.status === 'added' ? { ...result, project: await activateAddedProject(result.project) } : result;
+    },
+
+    async cloneProject(input) {
+      return activateAddedProject(await window.hearth.cloneProject(input));
+    },
+
+    async createProject(input) {
+      return activateAddedProject(await window.hearth.createProject(input));
+    },
+
+    async syncProject(projectId) {
+      try {
+        await window.hearth.syncProject(projectId);
+        set({
+          projects: await window.hearth.listProjects(),
+          workspaceError: undefined,
+        });
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+      }
+    },
+
+    async createTab(kind) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      const id = crypto.randomUUID();
+      const tab =
+        kind === 'terminal'
+          ? createTerminalTab({
+              id,
+              paneId: crypto.randomUUID(),
+              title: DEFAULT_TAB_TITLES[kind],
+            })
+          : {
+              id,
+              kind,
+              title: DEFAULT_TAB_TITLES[kind],
+              status: 'placeholder' as const,
+              createdAt: new Date().toISOString(),
+            };
+      await persistWorkspace({
+        ...session,
+        tabs: [...session.tabs, tab],
+        activeTabId: tab.id,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    async openFile(relativePath, title) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      void prefetchFileRead(session.workspaceId, relativePath).catch(() => undefined);
+      const existing = session.tabs.find((tab): tab is FileTab => tab.kind === 'file' && tab.status === 'ready' && tab.relativePath === relativePath);
+      if (existing) {
+        await persistWorkspace({
+          ...session,
+          activeTabId: existing.id,
+          updatedAt: new Date().toISOString(),
+        });
+        return;
+      }
+      const tab: FileTab = {
+        id: crypto.randomUUID(),
+        kind: 'file',
+        title,
+        status: 'ready',
+        workspaceId: session.workspaceId,
+        relativePath,
+        viewMode: 'preview',
+        createdAt: new Date().toISOString(),
+      };
+      await persistWorkspace({
+        ...session,
+        tabs: [...session.tabs, tab],
+        activeTabId: tab.id,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    async openGitDiff(source, title) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      const sourceKey = JSON.stringify(source);
+      const existing = session.tabs.find((tab): tab is GitDiffTab => tab.kind === 'git-diff' && tab.status === 'ready' && JSON.stringify(tab.source) === sourceKey);
+      if (existing) {
+        await persistWorkspace({
+          ...session,
+          activeTabId: existing.id,
+          updatedAt: new Date().toISOString(),
+        });
+        return;
+      }
+      const tab: GitDiffTab = {
+        id: crypto.randomUUID(),
+        kind: 'git-diff',
+        title,
+        status: 'ready',
+        workspaceId: session.workspaceId,
+        source,
+        createdAt: new Date().toISOString(),
+      };
+      await persistWorkspace({
+        ...session,
+        tabs: [...session.tabs, tab],
+        activeTabId: tab.id,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    async setSourceControlPreferences(preferences) {
+      await updateWorkspaceSidebar({ sourceControl: preferences });
+    },
+
+    async updateFileTab(tabId, patch) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      const current = session.tabs.find((tab): tab is FileTab => tab.id === tabId && tab.kind === 'file' && tab.status === 'ready');
+      if (!current || Object.entries(patch).every(([key, value]) => current[key as keyof FileTab] === value)) return;
+      const tabs = session.tabs.map((tab) => (tab.id === tabId && tab.kind === 'file' && tab.status === 'ready' ? { ...tab, ...patch } : tab));
+      await persistWorkspace({
+        ...session,
+        tabs,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    initializeFileWorkingCopy(tab, diskContent, diskBaseline) {
+      set((state) => {
+        const current = state.fileWorkingCopies[tab.id];
+        if (current?.workspaceId === tab.workspaceId && current.relativePath === tab.relativePath) return state;
+        const content = tab.dirtyDraftContent ?? diskContent;
+        const revision = content === diskContent ? 0 : 1;
+        return {
+          fileWorkingCopies: {
+            ...state.fileWorkingCopies,
+            [tab.id]: {
+              owner: 'file',
+              workspaceId: tab.workspaceId,
+              relativePath: tab.relativePath,
+              content,
+              savedContent: diskContent,
+              revision,
+              savedRevision: 0,
+              diskBaseline: tab.diskBaseline ?? (tab.dirtyDraftContent === undefined ? diskBaseline : undefined),
+              ...(tab.dirtyDraftContent !== undefined && !tab.diskBaseline ? { conflict: diskBaseline } : {}),
+            },
+          },
+        };
+      });
+    },
+
+    syncGitDiffWorkingCopy(tab, modifiedContent, diskBaseline) {
+      if (!isEditableGitDiffSource(tab.source)) return;
+      set((state) => {
+        const current = state.fileWorkingCopies[tab.id];
+        const next = mergeGitDiffWorkingCopySnapshot(
+          current,
+          {
+            workspaceId: tab.workspaceId,
+            relativePath: tab.source.path,
+          },
+          tab.dirtyDraftContent ?? modifiedContent,
+        );
+        if (next === current) return state;
+        const restoredPersistedDraft = !current && tab.dirtyDraftContent !== undefined;
+        return {
+          fileWorkingCopies: {
+            ...state.fileWorkingCopies,
+            [tab.id]: {
+              ...next,
+              owner: 'git-diff',
+              content: next.content,
+              savedContent: modifiedContent,
+              diskBaseline: restoredPersistedDraft ? tab.diskBaseline : (diskBaseline ?? tab.diskBaseline ?? current?.diskBaseline),
+              ...(current?.conflict ? { conflict: current.conflict } : {}),
+            },
+          },
+        };
+      });
+    },
+
+    updateFileWorkingCopy(tabId, update) {
+      let nextContent: string | undefined;
+      set((state) => {
+        const current = state.fileWorkingCopies[tabId];
+        if (!current) return state;
+        nextContent = typeof update === 'function' ? update(current.content) : update;
+        if (nextContent === current.content) return state;
+        return {
+          fileWorkingCopies: {
+            ...state.fileWorkingCopies,
+            [tabId]: {
+              ...current,
+              content: nextContent,
+              revision: current.revision + 1,
+            },
+          },
+        };
+      });
+      if (nextContent !== undefined) {
+        const copy = get().fileWorkingCopies[tabId];
+        if (copy) scheduleWorkingCopyDraftPersistence(copy.workspaceId);
+        scheduleAutoSave(tabId);
+      }
+      return nextContent;
+    },
+
+    replaceFileWorkingCopy(tabId, content, diskBaseline) {
+      set((state) => {
+        const current = state.fileWorkingCopies[tabId];
+        if (!current) return state;
+        const revision = current.revision + 1;
+        return {
+          fileWorkingCopies: {
+            ...state.fileWorkingCopies,
+            [tabId]: {
+              ...current,
+              content,
+              savedContent: content,
+              revision,
+              savedRevision: revision,
+              diskBaseline,
+              conflict: undefined,
+            },
+          },
+        };
+      });
+    },
+
+    async saveFileTab(tabId, content, workspaceId) {
+      if (fileMutationLocks.has(tabId)) return false;
+      if (content !== undefined) get().updateFileWorkingCopy(tabId, content);
+      const queuedGeneration = fileSaveGenerations.get(tabId) ?? 0;
+      const previousSave = fileSaveQueues.get(tabId) ?? Promise.resolve(true);
+      const queuedSave = previousSave
+        .catch(() => false)
+        .then(async () => {
+          if ((fileSaveGenerations.get(tabId) ?? 0) !== queuedGeneration) return false;
+          const state = get();
+          const workingCopy = state.fileWorkingCopies[tabId];
+          const activeOwnsTab = state.workspaceSession?.tabs.some((candidate) => candidate.id === tabId);
+          const ownerWorkspaceId = workingCopy?.workspaceId ?? workspaceId;
+          const session = activeOwnsTab ? state.workspaceSession : ownerWorkspaceId ? await window.hearth.getWorkspaceSession(ownerWorkspaceId) : undefined;
+          const sessionTab = session?.tabs.find((candidate) => candidate.id === tabId);
+          const fileTab = sessionTab?.kind === 'file' && sessionTab.status === 'ready' ? sessionTab : undefined;
+          const gitDiffTab = sessionTab?.kind === 'git-diff' && sessionTab.status === 'ready' && isEditableGitDiffSource(sessionTab.source) ? sessionTab : undefined;
+          if (!session || (!fileTab && !gitDiffTab)) return false;
+          const relativePath = fileTab?.relativePath ?? gitDiffTab!.source.path;
+          const nextContent = workingCopy?.content ?? fileTab?.dirtyDraftContent ?? gitDiffTab?.dirtyDraftContent;
+          if (nextContent === undefined) return true;
+          if (workingCopy && workingCopy.content === workingCopy.savedContent) return true;
+          const diskBaseline = workingCopy?.diskBaseline ?? fileTab?.diskBaseline ?? gitDiffTab?.diskBaseline;
+          if (workingCopy?.conflict) return false;
+          if (!diskBaseline) {
+            let savedContent = '';
+            let currentBaseline: FileDiskBaseline = { kind: 'missing' };
+            const disk = await window.hearth.files.read(session.workspaceId, relativePath).catch(() => undefined);
+            if (disk?.kind === 'text') {
+              savedContent = disk.content;
+              currentBaseline = {
+                kind: 'existing',
+                mtime: disk.mtime,
+                size: disk.size,
+                etag: disk.etag,
+              };
+            }
+            set((latestState) => ({
+              fileWorkingCopies: {
+                ...latestState.fileWorkingCopies,
+                [tabId]: {
+                  owner: fileTab ? 'file' : 'git-diff',
+                  workspaceId: session.workspaceId,
+                  relativePath,
+                  content: nextContent,
+                  savedContent,
+                  revision: 1,
+                  savedRevision: 0,
+                  conflict: currentBaseline,
+                },
+              },
+              workspaceError: desktopI18n.t('editor.saveConflict'),
+            }));
+            await persistWorkingCopyDrafts(session.workspaceId);
+            return false;
+          }
+          const savedRevision = workingCopy?.revision ?? 0;
+          try {
+            const outcome = await window.hearth.files.writeTextConditional(session.workspaceId, relativePath, nextContent, diskBaseline);
+            if (outcome.status === 'conflict') {
+              let savedContent = '';
+              if (outcome.baseline.kind === 'existing') {
+                const disk = await window.hearth.files.read(session.workspaceId, fileTab?.relativePath ?? gitDiffTab!.source.path).catch(() => undefined);
+                if (disk?.kind === 'text') savedContent = disk.content;
+              }
+              set((latestState) => {
+                const current = latestState.fileWorkingCopies[tabId];
+                const nextCopy: FileWorkingCopy = current
+                  ? { ...current, conflict: outcome.baseline }
+                  : {
+                      owner: fileTab ? 'file' : 'git-diff',
+                      workspaceId: session.workspaceId,
+                      relativePath: fileTab?.relativePath ?? gitDiffTab!.source.path,
+                      content: nextContent,
+                      savedContent,
+                      revision: 1,
+                      savedRevision: 0,
+                      diskBaseline,
+                      conflict: outcome.baseline,
+                    };
+                return {
+                  fileWorkingCopies: {
+                    ...latestState.fileWorkingCopies,
+                    [tabId]: nextCopy,
+                  },
+                  workspaceError: desktopI18n.t('editor.saveConflict'),
+                };
+              });
+              await persistWorkingCopyDrafts(session.workspaceId);
+              return false;
+            }
+            const result = outcome.result;
+            cacheSavedText(session.workspaceId, relativePath, nextContent, result);
+            if ((fileSaveGenerations.get(tabId) ?? 0) !== queuedGeneration) return false;
+            set((latestState) => {
+              const current = latestState.fileWorkingCopies[tabId];
+              if (!current) return latestState;
+              return {
+                fileWorkingCopies: {
+                  ...latestState.fileWorkingCopies,
+                  [tabId]: {
+                    ...current,
+                    savedContent: nextContent,
+                    savedRevision,
+                    diskBaseline: {
+                      kind: 'existing',
+                      mtime: result.mtime,
+                      size: result.size,
+                      etag: result.etag,
+                    },
+                    conflict: undefined,
+                  },
+                },
+              };
+            });
+            const latest = get().workspaceSession;
+            await persistWorkingCopyDrafts(session.workspaceId);
+            if (!workingCopy) {
+              await mutateWorkspace(session.workspaceId, (latest) => ({
+                ...latest,
+                tabs: latest.tabs.map((candidate) => {
+                  if (candidate.id !== tabId) return candidate;
+                  if (candidate.kind === 'file' && candidate.status === 'ready') {
+                    return {
+                      ...candidate,
+                      dirtyDraftContent: undefined,
+                      diskBaseline: {
+                        kind: 'existing' as const,
+                        mtime: result.mtime,
+                        size: result.size,
+                        etag: result.etag,
+                      },
+                    };
+                  }
+                  if (candidate.kind === 'git-diff' && candidate.status === 'ready' && isEditableGitDiffSource(candidate.source)) {
+                    return {
+                      ...candidate,
+                      dirtyDraftContent: undefined,
+                      diskBaseline: {
+                        kind: 'existing' as const,
+                        mtime: result.mtime,
+                        size: result.size,
+                        etag: result.etag,
+                      },
+                    };
+                  }
+                  return candidate;
+                }),
+                updatedAt: new Date().toISOString(),
+              }));
+            }
+            const currentCopy = get().fileWorkingCopies[tabId];
+            if (currentCopy && currentCopy.revision !== savedRevision) scheduleAutoSave(tabId);
+            return true;
+          } catch (reason) {
+            set({ workspaceError: errorMessage(reason) });
+            const current = get().fileWorkingCopies[tabId];
+            if (current && current.content !== current.savedContent && !current.conflict) scheduleAutoSave(tabId);
+            return false;
+          }
+        });
+      let trackedSave: Promise<boolean>;
+      trackedSave = queuedSave.finally(() => {
+        if (fileSaveQueues.get(tabId) === trackedSave) fileSaveQueues.delete(tabId);
+      });
+      fileSaveQueues.set(tabId, trackedSave);
+      return trackedSave;
+    },
+
+    async saveDirtyWorkingCopies(options) {
+      try {
+        const refs = await collectDirtyWorkingCopies();
+        refs.sort((left, right) => `${left.workspaceId}\0${left.relativePath}`.localeCompare(`${right.workspaceId}\0${right.relativePath}`));
+        for (const ref of refs) {
+          if (await get().saveFileTab(ref.tabId, undefined, ref.workspaceId)) continue;
+          if (options?.revealOnFailure) await revealDirtyWorkingCopy(ref);
+          return false;
+        }
+        return true;
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+        return false;
+      }
+    },
+
+    async resolveWorkingCopyConflict(tabId, action, diskContent, baseline) {
+      set((state) => {
+        const current = state.fileWorkingCopies[tabId];
+        if (!current) return state;
+        const revision = action === 'reload' ? current.revision + 1 : current.revision;
+        return {
+          fileWorkingCopies: {
+            ...state.fileWorkingCopies,
+            [tabId]:
+              action === 'reload'
+                ? {
+                    ...current,
+                    content: diskContent,
+                    savedContent: diskContent,
+                    revision,
+                    savedRevision: revision,
+                    diskBaseline: baseline,
+                    conflict: undefined,
+                  }
+                : {
+                    ...current,
+                    savedContent: diskContent,
+                    diskBaseline: baseline,
+                    conflict: undefined,
+                  },
+          },
+        };
+      });
+      const copy = get().fileWorkingCopies[tabId];
+      if (copy) await persistWorkingCopyDrafts(copy.workspaceId);
+    },
+
+    async renameFileEntry(relativePath, name) {
+      const session = get().workspaceSession;
+      if (!session) throw new Error('Workspace is unavailable.');
+      const affectedTabIds = new Set(session.tabs.filter((tab): tab is FileTab => tab.kind === 'file' && tab.status === 'ready' && isFilePathWithin(tab.relativePath, relativePath)).map((tab) => tab.id));
+      for (const [tabId, copy] of Object.entries(get().fileWorkingCopies)) {
+        if (copy.workspaceId === session.workspaceId && isFilePathWithin(copy.relativePath, relativePath)) affectedTabIds.add(tabId);
+      }
+      for (const tabId of affectedTabIds) fileMutationLocks.add(tabId);
+      await Promise.all([...affectedTabIds].map(quiesceFileSave));
+      try {
+        const outcome = await window.hearth.files.renameEntry(session.workspaceId, relativePath, name);
+        if (!outcome.ok) return outcome;
+        const result = outcome.result;
+        invalidateFileResource(session.workspaceId, result.previousRelativePath);
+        invalidateFileResource(session.workspaceId, result.relativePath);
+        set((state) => {
+          const fileWorkingCopies = { ...state.fileWorkingCopies };
+          for (const [tabId, copy] of Object.entries(fileWorkingCopies)) {
+            if (copy.workspaceId === session.workspaceId && isFilePathWithin(copy.relativePath, result.previousRelativePath)) {
+              fileWorkingCopies[tabId] = {
+                ...copy,
+                relativePath: replaceFilePathPrefix(copy.relativePath, result.previousRelativePath, result.relativePath),
+              };
+            }
+          }
+          return { fileWorkingCopies, workspaceError: undefined };
+        });
+        await mutateWorkspace(session.workspaceId, (latest) => ({
+          ...latest,
+          tabs: latest.tabs.map((tab) => {
+            if (tab.kind === 'file' && tab.status === 'ready' && isFilePathWithin(tab.relativePath, result.previousRelativePath)) {
+              const nextRelativePath = replaceFilePathPrefix(tab.relativePath, result.previousRelativePath, result.relativePath);
+              return {
+                ...tab,
+                relativePath: nextRelativePath,
+                title: nextRelativePath.split('/').at(-1) ?? tab.title,
+              };
+            }
+            if (tab.kind === 'git-diff' && tab.status === 'ready' && isFilePathWithin(tab.source.path, result.previousRelativePath)) {
+              const path = replaceFilePathPrefix(tab.source.path, result.previousRelativePath, result.relativePath);
+              const previousPath = tab.source.previousPath && isFilePathWithin(tab.source.previousPath, result.previousRelativePath) ? replaceFilePathPrefix(tab.source.previousPath, result.previousRelativePath, result.relativePath) : tab.source.previousPath;
+              return {
+                ...tab,
+                title: path.split('/').at(-1) ?? tab.title,
+                source: { ...tab.source, path, previousPath },
+              };
+            }
+            return tab;
+          }),
+          updatedAt: new Date().toISOString(),
+        }));
+        return outcome;
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+        throw reason;
+      } finally {
+        for (const tabId of affectedTabIds) fileMutationLocks.delete(tabId);
+      }
+    },
+
+    async trashFileEntry(relativePath) {
+      const session = get().workspaceSession;
+      if (!session) throw new Error('Workspace is unavailable.');
+      const affectedTabIds = new Set(session.tabs.filter((tab): tab is FileTab => tab.kind === 'file' && tab.status === 'ready' && isFilePathWithin(tab.relativePath, relativePath)).map((tab) => tab.id));
+      for (const [tabId, copy] of Object.entries(get().fileWorkingCopies)) {
+        if (copy.workspaceId === session.workspaceId && isFilePathWithin(copy.relativePath, relativePath)) affectedTabIds.add(tabId);
+      }
+      for (const tabId of affectedTabIds) fileMutationLocks.add(tabId);
+      await Promise.all([...affectedTabIds].map(quiesceFileSave));
+      const removedTabIds = new Set(affectedTabIds);
+      try {
+        await window.hearth.files.trashEntry(session.workspaceId, relativePath);
+        invalidateFileResource(session.workspaceId, relativePath);
+        await mutateWorkspace(session.workspaceId, (latest) => {
+          let next = latest;
+          for (const tab of latest.tabs) {
+            const matches = tab.kind === 'file' && tab.status === 'ready' ? isFilePathWithin(tab.relativePath, relativePath) : tab.kind === 'git-diff' && tab.status === 'ready' ? isFilePathWithin(tab.source.path, relativePath) : false;
+            if (!matches) continue;
+            removedTabIds.add(tab.id);
+            next = removeWorkspaceTab(next, tab.id) ?? next;
+          }
+          return next === latest ? undefined : next;
+        });
+        set((state) => {
+          const fileWorkingCopies = { ...state.fileWorkingCopies };
+          for (const [tabId, copy] of Object.entries(fileWorkingCopies)) {
+            if (removedTabIds.has(tabId) || (copy.workspaceId === session.workspaceId && isFilePathWithin(copy.relativePath, relativePath))) {
+              delete fileWorkingCopies[tabId];
+            }
+          }
+          return { fileWorkingCopies, workspaceError: undefined };
+        });
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+        throw reason;
+      } finally {
+        for (const tabId of affectedTabIds) fileMutationLocks.delete(tabId);
+      }
+    },
+
+    async activateTab(tabId) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      if (session.activeTabId !== tabId && get().autoSaveMode === 'on-focus-change' && session.activeTabId) {
+        await get().saveFileTab(session.activeTabId);
+      }
+      await persistWorkspace({
+        ...session,
+        activeTabId: tabId,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    async closeTab(tabId, confirmedRunningProcess = false) {
+      const initial = get().workspaceSession;
+      if (!initial || closingTabs.has(tabId)) return;
+      const fileTab = initial.tabs.find((tab): tab is FileTab => tab.id === tabId && tab.kind === 'file' && tab.status === 'ready');
+      const gitDiffTab = initial.tabs.find((tab): tab is GitDiffTab => tab.id === tabId && tab.kind === 'git-diff' && tab.status === 'ready');
+      const dirty = fileTab ? isFileTabDirty(get(), fileTab) : Boolean(gitDiffTab && isEditableGitDiffSource(gitDiffTab.source) && isWorkingCopyDirty(get(), gitDiffTab));
+      if (dirty && !confirmedRunningProcess) {
+        set({ fileCloseConfirmation: { tabId } });
+        return;
+      }
+      closingTabs.add(tabId);
+      try {
+        const workspaceId = initial.workspaceId;
+        const terminalTab = TerminalTabSchema.safeParse(initial.tabs.find((tab) => tab.id === tabId));
+        if (terminalTab.success) {
+          const result = await window.hearth.terminal.closeTab({
+            workspaceId,
+            tabId: terminalTab.data.id,
+            confirmedRunningProcess,
+          });
+          if (result.status === 'confirmation-required') {
+            set({
+              terminalCloseConfirmation: { tabId, processes: result.processes },
+            });
+            return;
+          }
+        }
+        await mutateWorkspace(workspaceId, (latest) => removeWorkspaceTab(latest, tabId));
+        const autoSaveTimer = autoSaveTimers.get(tabId);
+        if (autoSaveTimer !== undefined) globalThis.clearTimeout(autoSaveTimer);
+        autoSaveTimers.delete(tabId);
+        deleteGitDiffToolbarState(tabId);
+        set((state) => {
+          if (!(tabId in state.fileWorkingCopies)) return state;
+          const fileWorkingCopies = { ...state.fileWorkingCopies };
+          delete fileWorkingCopies[tabId];
+          return { fileWorkingCopies };
+        });
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+      } finally {
+        closingTabs.delete(tabId);
+      }
+    },
+
+    async confirmTerminalClose() {
+      const confirmation = get().terminalCloseConfirmation;
+      if (!confirmation) return;
+      set({ terminalCloseConfirmation: undefined });
+      await get().closeTab(confirmation.tabId, true);
+    },
+
+    cancelTerminalClose() {
+      set({ terminalCloseConfirmation: undefined });
+    },
+
+    async confirmFileClose(save) {
+      const confirmation = get().fileCloseConfirmation;
+      if (!confirmation) return;
+      if (save) {
+        if (!(await get().saveFileTab(confirmation.tabId))) {
+          const session = get().workspaceSession;
+          if (session && session.activeTabId !== confirmation.tabId) {
+            await persistWorkspace({
+              ...session,
+              activeTabId: confirmation.tabId,
+              updatedAt: new Date().toISOString(),
+            });
+          }
+          set({ fileCloseConfirmation: undefined });
+          return;
+        }
+        const sessionTab = get().workspaceSession?.tabs.find((candidate) => candidate.id === confirmation.tabId);
+        if (sessionTab?.kind === 'file' && sessionTab.status === 'ready' && isFileTabDirty(get(), sessionTab)) return;
+        if (sessionTab?.kind === 'git-diff' && sessionTab.status === 'ready' && isWorkingCopyDirty(get(), sessionTab)) return;
+      } else {
+        await quiesceFileSave(confirmation.tabId);
+      }
+      set({ fileCloseConfirmation: undefined });
+      await get().closeTab(confirmation.tabId, true);
+    },
+
+    cancelFileClose() {
+      set({ fileCloseConfirmation: undefined });
+    },
+
+    async requestApplicationClose(request) {
+      set({
+        applicationCloseConfirmation: false,
+        applicationCloseRequest: request,
+      });
+      try {
+        for (const [workspaceId, timer] of workingCopyDraftTimers) {
+          globalThis.clearTimeout(timer);
+          workingCopyDraftTimers.delete(workspaceId);
+        }
+        const workspaceIds = new Set(Object.values(get().fileWorkingCopies).map((copy) => copy.workspaceId));
+        await Promise.all([...workspaceIds].map((workspaceId) => persistWorkingCopyDrafts(workspaceId, { propagateErrors: true })));
+        if (get().applicationCloseRequest?.requestId !== request.requestId) return;
+        if ((await collectDirtyWorkingCopies()).length === 0) {
+          finishApplicationCloseRequest(request.requestId, true);
+          return;
+        }
+        if (get().applicationCloseRequest?.requestId === request.requestId) {
+          set({ applicationCloseConfirmation: true });
+        }
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+        finishApplicationCloseRequest(request.requestId, false);
+      }
+    },
+
+    async confirmApplicationClose(save) {
+      const request = get().applicationCloseRequest;
+      if (!request) return;
+      set({ applicationCloseConfirmation: false });
+      try {
+        const refs = await collectDirtyWorkingCopies();
+        const workspaceIds = new Set([...Object.values(get().fileWorkingCopies).map((copy) => copy.workspaceId), ...refs.map((ref) => ref.workspaceId)]);
+        if (save) {
+          if (!(await get().saveDirtyWorkingCopies({ revealOnFailure: true }))) {
+            finishApplicationCloseRequest(request.requestId, false);
+            return;
+          }
+          await Promise.all([...workspaceIds].map((workspaceId) => persistWorkingCopyDrafts(workspaceId, { propagateErrors: true })));
+        } else {
+          for (const timer of autoSaveTimers.values()) globalThis.clearTimeout(timer);
+          autoSaveTimers.clear();
+          await Promise.all(Object.keys(get().fileWorkingCopies).map(quiesceFileSave));
+          await Promise.all([...workspaceIds].map(discardWorkingCopyDrafts));
+          const discardedIds = new Set(refs.map((ref) => ref.tabId));
+          set((state) => {
+            const fileWorkingCopies = { ...state.fileWorkingCopies };
+            for (const tabId of discardedIds) delete fileWorkingCopies[tabId];
+            return { fileWorkingCopies };
+          });
+        }
+        finishApplicationCloseRequest(request.requestId, true);
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+        finishApplicationCloseRequest(request.requestId, false);
+      }
+    },
+
+    cancelApplicationClose() {
+      const request = get().applicationCloseRequest;
+      if (request) finishApplicationCloseRequest(request.requestId, false);
+    },
+
+    async reorderTabs(orderedIds) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      const tabs = reorderTabsById(session.tabs, orderedIds);
+      if (!tabs || tabs.every((tab, index) => tab === session.tabs[index])) return;
+      await persistWorkspace({
+        ...session,
+        tabs,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    async resolveDefaultTerminalTitle(workspaceId, tabId, title) {
+      try {
+        await mutateWorkspace(workspaceId, (session) => {
+          const tab = session.tabs.find((candidate) => candidate.id === tabId);
+          if (!tab || tab.kind !== 'terminal' || tab.customTitle !== null || tab.title !== DEFAULT_TAB_TITLES.terminal) return undefined;
+          return {
+            ...session,
+            tabs: session.tabs.map((candidate) => (candidate.id === tabId ? { ...candidate, title } : candidate)),
+            updatedAt: new Date().toISOString(),
+          };
+        });
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+      }
+    },
+
+    async setTerminalTitle(workspaceId, tabId, title) {
+      const normalizedTitle = title.trim();
+      if (!normalizedTitle) return;
+      try {
+        await mutateWorkspace(workspaceId, (session) => {
+          const tab = session.tabs.find((candidate) => candidate.id === tabId);
+          if (!tab || tab.kind !== 'terminal' || tab.customTitle === normalizedTitle) return undefined;
+          return {
+            ...session,
+            tabs: session.tabs.map((candidate) => (candidate.id === tabId ? { ...candidate, customTitle: normalizedTitle } : candidate)),
+            updatedAt: new Date().toISOString(),
+          };
+        });
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+      }
+    },
+
+    setWorkspaceSidebarTool: (activeTool) => updateWorkspaceSidebar({ activeTool }),
+    setWorkspaceSidebarVisible: (visible) => updateWorkspaceSidebar({ visible }),
+    setWorkspaceSidebarWidth: (width) => updateWorkspaceSidebar({ width }),
+
+    activeView: 'workbench',
+    previousViewBeforeSettings: 'workbench',
+    settingsSection: 'general',
+    shellSidebarOpen: readSidebarOpen(),
+    shellSidebarWidth: readSidebarWidth(),
+    addProjectOpen: false,
+    openSettings(section = 'general') {
+      const activeView = get().activeView;
+      set({
+        activeView: 'settings',
+        previousViewBeforeSettings: activeView === 'settings' ? get().previousViewBeforeSettings : activeView,
+        settingsSection: section,
+      });
+    },
+    closeSettings() {
+      set({
+        activeView: get().previousViewBeforeSettings,
+        settingsSection: 'general',
+      });
+    },
+    setSettingsSection: (settingsSection) => set({ settingsSection }),
+    setShellSidebarOpen(open) {
+      writeShellPreference(SIDEBAR_OPEN_STORAGE_KEY, String(open));
+      set({ shellSidebarOpen: open });
+    },
+    setShellSidebarWidth(width) {
+      const constrained = clampSidebarWidth(width);
+      writeShellPreference(SIDEBAR_WIDTH_STORAGE_KEY, String(constrained));
+      set({ shellSidebarWidth: constrained });
+    },
+    setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
+
+    theme: readStoredTheme(),
+    resolvedTheme: 'light',
+    uiFontSize: readStoredUiFontSize(),
+    codeFontSize: readStoredCodeFontSize(),
+    autoSaveMode: readStoredAutoSaveMode(),
+    autoSaveDelayMs: readStoredAutoSaveDelay(),
+    defaultDiffLayout: readStoredDefaultDiffLayout(),
+    scrollbarPreference: readStoredScrollbarPreference(),
+    resolvedScrollbarVisibility: 'transient',
+    systemScrollbarVisibility: 'transient',
+    languagePreference: readLanguagePreference(),
+    locale: 'en',
+    preferredSystemLanguages: [],
+    availableExternalApplications: [],
+    externalApplicationsLoading: true,
+    externalApplicationsError: undefined,
+    defaultExternalApplicationId: readDefaultExternalApplication(),
+    initializeTheme() {
+      set({ resolvedTheme: applyTheme(get().theme) });
+    },
+    syncSystemTheme() {
+      if (get().theme === 'system') set({ resolvedTheme: applyTheme('system') });
+    },
+    setTheme(theme) {
+      writeStoredTheme(theme);
+      set({ theme, resolvedTheme: applyTheme(theme) });
+    },
+    initializeTypography() {
+      applyTypography(get().uiFontSize, get().codeFontSize);
+    },
+    setUiFontSize(size) {
+      const uiFontSize = clampFontSize(size, MIN_UI_FONT_SIZE, MAX_UI_FONT_SIZE);
+      writeStoredFontSize(UI_FONT_SIZE_STORAGE_KEY, uiFontSize);
+      applyTypography(uiFontSize, get().codeFontSize);
+      set({ uiFontSize });
+    },
+    setCodeFontSize(size) {
+      const codeFontSize = clampFontSize(size, MIN_CODE_FONT_SIZE, MAX_CODE_FONT_SIZE);
+      writeStoredFontSize(CODE_FONT_SIZE_STORAGE_KEY, codeFontSize);
+      applyTypography(get().uiFontSize, codeFontSize);
+      set({ codeFontSize });
+    },
+    setAutoSaveMode(autoSaveMode) {
+      writeAutoSavePreference(AUTO_SAVE_MODE_STORAGE_KEY, autoSaveMode);
+      set({ autoSaveMode });
+      if (autoSaveMode !== 'after-delay') {
+        for (const timer of autoSaveTimers.values()) globalThis.clearTimeout(timer);
+        autoSaveTimers.clear();
+      } else {
+        for (const [tabId, copy] of Object.entries(get().fileWorkingCopies)) {
+          if (copy.content !== copy.savedContent && !copy.conflict) scheduleAutoSave(tabId);
+        }
+      }
+    },
+    setAutoSaveDelayMs(delayMs) {
+      const autoSaveDelayMs = clampAutoSaveDelay(delayMs);
+      writeAutoSavePreference(AUTO_SAVE_DELAY_STORAGE_KEY, String(autoSaveDelayMs));
+      set({ autoSaveDelayMs });
+      if (get().autoSaveMode === 'after-delay') {
+        for (const [tabId, copy] of Object.entries(get().fileWorkingCopies)) {
+          if (copy.content !== copy.savedContent && !copy.conflict) scheduleAutoSave(tabId);
+        }
+      }
+    },
+    setDefaultDiffLayout(defaultDiffLayout) {
+      writeStoredDefaultDiffLayout(defaultDiffLayout);
+      set({ defaultDiffLayout });
+    },
+    initializeScrollbarPreference(systemScrollbarVisibility) {
+      const resolvedScrollbarVisibility = resolveScrollbarVisibility(get().scrollbarPreference, systemScrollbarVisibility);
+      applyScrollbarVisibility(resolvedScrollbarVisibility);
+      set({ systemScrollbarVisibility, resolvedScrollbarVisibility });
+    },
+    setScrollbarPreference(scrollbarPreference) {
+      const resolvedScrollbarVisibility = resolveScrollbarVisibility(scrollbarPreference, get().systemScrollbarVisibility);
+      writeStoredScrollbarPreference(scrollbarPreference);
+      applyScrollbarVisibility(resolvedScrollbarVisibility);
+      set({ scrollbarPreference, resolvedScrollbarVisibility });
+    },
+    syncSystemScrollbarVisibility(systemScrollbarVisibility) {
+      if (get().scrollbarPreference !== 'system') {
+        set({ systemScrollbarVisibility });
+        return;
+      }
+      const resolvedScrollbarVisibility = resolveScrollbarVisibility('system', systemScrollbarVisibility);
+      applyScrollbarVisibility(resolvedScrollbarVisibility);
+      set({ systemScrollbarVisibility, resolvedScrollbarVisibility });
+    },
+    initializeLanguage(preferredSystemLanguages, locale) {
+      set({ preferredSystemLanguages, locale });
+    },
+    async setLanguagePreference(languagePreference) {
+      const locale = resolveLanguagePreference(languagePreference, get().preferredSystemLanguages);
+      writeLanguagePreference(languagePreference);
+      await desktopI18n.changeLanguage(locale);
+      await window.hearth.setLocale(locale).catch(() => null);
+      document.documentElement.lang = locale;
+      set({ languagePreference, locale });
+    },
+    async loadExternalApplications() {
+      if (externalApplicationLoadPromise) return externalApplicationLoadPromise;
+      set({ externalApplicationsLoading: true });
+      externalApplicationLoadPromise = window.hearth.externalApplications
+        .list()
+        .then((availableExternalApplications) => {
+          set({
+            availableExternalApplications,
+            externalApplicationsError: undefined,
+          });
+        })
+        .catch((reason) => {
+          set({ externalApplicationsError: errorMessage(reason) });
+        })
+        .finally(() => {
+          externalApplicationLoadPromise = undefined;
+          set({ externalApplicationsLoading: false });
+        });
+      return externalApplicationLoadPromise;
+    },
+    setDefaultExternalApplication(defaultExternalApplicationId) {
+      writeDefaultExternalApplication(defaultExternalApplicationId);
+      set({ defaultExternalApplicationId });
+    },
+
+    providerEntries: [],
+    providerApplicationSettings: undefined,
+    providersLoading: false,
+    providersRefreshingAll: false,
+    providerRefreshingIds: [],
+    providerSavingIds: [],
+    providersError: undefined,
+    applyProviderChanged(event) {
+      set((state) => ({
+        providerEntries: state.providerEntries.map((entry) =>
+          entry.config.instanceId === event.providerInstanceId ? { ...entry, snapshot: event.payload.snapshot } : entry,
+        ),
+        providerApplicationSettings: event.payload.applicationSettings,
+      }));
+    },
+    async loadProviders() {
+      if (providerLoadPromise) return providerLoadPromise;
+      set({ providersLoading: true });
+      providerLoadPromise = Promise.all([window.hearth.providers.list(), window.hearth.providers.getApplicationSettings()])
+        .then(([providerEntries, providerApplicationSettings]) => {
+          set({
+            providerEntries,
+            providerApplicationSettings,
+            providersError: undefined,
+          });
+        })
+        .catch((reason) => set({ providersError: errorMessage(reason) }))
+        .finally(() => {
+          providerLoadPromise = undefined;
+          set({ providersLoading: false });
+        });
+      return providerLoadPromise;
+    },
+    async updateProvider(patch) {
+      const previous = providerSaveQueues.get(patch.instanceId) ?? Promise.resolve();
+      const operation = previous
+        .catch(() => undefined)
+        .then(async () => {
+          set((state) => ({
+            providerSavingIds: [...new Set([...state.providerSavingIds, patch.instanceId])],
+            providersError: undefined,
+          }));
+          try {
+            const entry = await window.hearth.providers.update(patch);
+            const providerApplicationSettings = await window.hearth.providers.getApplicationSettings();
+            set({
+              providerEntries: get().providerEntries.map((current) => (current.config.instanceId === entry.config.instanceId ? entry : current)),
+              providerApplicationSettings,
+            });
+            return entry;
+          } catch (reason) {
+            set({ providersError: errorMessage(reason) });
+            throw reason;
+          } finally {
+            set((state) => ({
+              providerSavingIds: state.providerSavingIds.filter((id) => id !== patch.instanceId),
+            }));
+          }
+        });
+      providerSaveQueues.set(patch.instanceId, operation);
+      try {
+        return await operation;
+      } finally {
+        if (providerSaveQueues.get(patch.instanceId) === operation) providerSaveQueues.delete(patch.instanceId);
+      }
+    },
+    async deleteProvider(instanceId) {
+      const result = await window.hearth.providers.delete(instanceId);
+      set({
+        providerEntries: get().providerEntries.filter((entry) => entry.config.instanceId !== instanceId),
+        providerApplicationSettings: result.settings,
+      });
+    },
+    async refreshProviders(instanceId) {
+      const current = get();
+      if (instanceId) {
+        if (current.providersRefreshingAll || current.providerRefreshingIds.includes(instanceId)) return;
+        set((state) => ({
+          providerRefreshingIds: [...state.providerRefreshingIds, instanceId],
+          providersError: undefined,
+        }));
+      } else {
+        if (current.providersRefreshingAll || current.providerRefreshingIds.length > 0) return;
+        set({ providersRefreshingAll: true, providersError: undefined });
+      }
+      try {
+        set({
+          providerEntries: await window.hearth.providers.refresh(instanceId),
+        });
+        set({
+          providerApplicationSettings: await window.hearth.providers.getApplicationSettings(),
+        });
+      } catch (reason) {
+        set({ providersError: errorMessage(reason) });
+      } finally {
+        if (instanceId) {
+          set((state) => ({
+            providerRefreshingIds: state.providerRefreshingIds.filter((id) => id !== instanceId),
+          }));
+        } else {
+          set({ providersRefreshingAll: false });
+        }
+      }
+    },
+    async updateProviderApplicationSettings(patch) {
+      const providerApplicationSettings = await window.hearth.providers.updateApplicationSettings(patch);
+      set({ providerApplicationSettings });
+      return providerApplicationSettings;
+    },
+    async maintainProvider(input) {
+      const result = await window.hearth.providers.maintain(input);
+      if (!result) return;
+      await get().refreshProviders(input.instanceId);
+    },
+  };
+});

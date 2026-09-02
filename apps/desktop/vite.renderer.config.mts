@@ -1,0 +1,54 @@
+import { realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
+
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+import { defineConfig } from 'vite';
+
+const requireFromUiPackage = createRequire(
+  new URL('../../packages/ui/package.json', import.meta.url),
+);
+
+/** Resolves through Bun workspace symlinks so Vite can find Radix transitive dependencies. */
+function resolveUiDependency(packageName: string): string {
+  return realpathSync(requireFromUiPackage.resolve(packageName));
+}
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  worker: {
+    format: 'es',
+  },
+  optimizeDeps: {
+    // Workspace source changes must remain live during development instead of
+    // being hidden behind Vite's dependency pre-bundle cache.
+    exclude: ['@hearth/contracts', '@hearth/core', '@hearth/ui'],
+  },
+  resolve: {
+    preserveSymlinks: false,
+    // Resolve browser UI packages from their physical locations so Vite 5 can
+    // follow transitive dependencies under Bun's isolated workspace linker.
+    alias: {
+      cmdk: resolveUiDependency('cmdk'),
+      '@radix-ui/react-alert-dialog': resolveUiDependency(
+        '@radix-ui/react-alert-dialog',
+      ),
+      '@radix-ui/react-context-menu': resolveUiDependency(
+        '@radix-ui/react-context-menu',
+      ),
+      '@radix-ui/react-dialog': resolveUiDependency('@radix-ui/react-dialog'),
+      '@radix-ui/react-dropdown-menu': resolveUiDependency(
+        '@radix-ui/react-dropdown-menu',
+      ),
+      '@radix-ui/react-label': resolveUiDependency('@radix-ui/react-label'),
+      '@radix-ui/react-progress': resolveUiDependency('@radix-ui/react-progress'),
+      '@radix-ui/react-select': resolveUiDependency('@radix-ui/react-select'),
+      '@radix-ui/react-separator': resolveUiDependency('@radix-ui/react-separator'),
+      '@radix-ui/react-slot': resolveUiDependency('@radix-ui/react-slot'),
+      '@radix-ui/react-switch': resolveUiDependency('@radix-ui/react-switch'),
+      '@radix-ui/react-toggle': resolveUiDependency('@radix-ui/react-toggle'),
+      '@radix-ui/react-toggle-group': resolveUiDependency('@radix-ui/react-toggle-group'),
+      '@radix-ui/react-tooltip': resolveUiDependency('@radix-ui/react-tooltip'),
+    },
+  },
+});

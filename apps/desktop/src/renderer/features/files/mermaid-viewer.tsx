@@ -1,0 +1,44 @@
+import DOMPurify from 'dompurify';
+import { useEffect, useId, useRef, useState } from 'react';
+import type mermaidType from 'mermaid';
+
+import { useTheme } from '../../theme/theme-provider';
+
+let mermaidPromise: Promise<typeof mermaidType> | undefined;
+let renderQueue = Promise.resolve();
+
+function loadMermaid(): Promise<typeof mermaidType> {
+  mermaidPromise ??= import('mermaid').then((module) => module.default);
+  return mermaidPromise;
+}
+
+/** Serializes Mermaid's global renderer and sanitizes every generated SVG. */
+export function MermaidViewer({ content }: { content: string }) {
+  const { resolvedTheme } = useTheme();
+  const id = useId().replaceAll(':', '_');
+  const ref = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    let cancelled = false;
+    const render = async (): Promise<void> => {
+      try {
+        const mermaid = await loadMermaid();
+        if (cancelled) return;
+        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: resolvedTheme === 'dark' ? 'dark' : 'default', htmlLabels: false });
+        const result = await mermaid.render(`hearth-mermaid-${id}`, content);
+        if (!cancelled && ref.current) {
+          ref.current.innerHTML = DOMPurify.sanitize(result.svg, { USE_PROFILES: { svg: true } });
+          setError(undefined);
+        }
+      } catch (reason) {
+        if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+      }
+    };
+    renderQueue = renderQueue.then(render, render).then(() => undefined);
+    return () => { cancelled = true; };
+  }, [content, id, resolvedTheme]);
+
+  if (error) return <div className="file-scroll-surface flex h-full flex-col gap-3 overflow-auto bg-background p-4 text-foreground"><p className="text-sm text-destructive">Diagram error: {error}</p><pre className="code-font-size whitespace-pre-wrap">{content}</pre></div>;
+  return <div className="file-scroll-surface h-full overflow-auto bg-background p-6 text-foreground" ref={ref} />;
+}

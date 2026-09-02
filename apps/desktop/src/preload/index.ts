@@ -1,0 +1,490 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { ClipboardReadResult } from '../clipboard-text';
+import {
+  TerminalRuntimeEventSchema,
+  ProviderChangedEventSchema,
+  ProjectCloneProgressEventSchema,
+  type ApplicationSession,
+  AvailableExternalApplicationSchema,
+  type AvailableExternalApplication,
+  type ExternalApplicationId,
+  type ProjectAddInput,
+  type ProjectAddResult,
+  type ProjectCloneInput,
+  type ProjectCloneProgressEvent,
+  type ProjectCreateInput,
+  type ProjectId,
+  type ProjectWithWorkspaces,
+  type ProviderInstanceId,
+  type ProviderChangedEvent,
+  type ProviderApplicationSettings,
+  type ProviderApplicationSettingsPatch,
+  type ProviderMaintenancePrepareInput,
+  type ProviderMaintenanceResult,
+  type CancelCommitMessageGenerationResult,
+  type GenerateCommitMessageResult,
+  type ProviderSettingsEntry,
+  type ProviderSettingsPatch,
+  type SshConfigHostListResult,
+  type SshConnectionProfileId,
+  type SshResolvedConfig,
+  type SshTarget,
+  type SshTargetCreate,
+  type SshTargetUpdate,
+  type TerminalAckDataParams,
+  type TerminalClearParams,
+  type TerminalClearResult,
+  type TerminalCloseParams,
+  type TerminalCloseGuardParams,
+  type TerminalCloseGuardResult,
+  type TerminalCloseResult,
+  type TerminalCloseTabParams,
+  type TerminalCloseTabResult,
+  type TerminalCreateParams,
+  type TerminalCreateResult,
+  type TerminalGetSnapshotParams,
+  type TerminalListParams,
+  type TerminalListResult,
+  type TerminalLinkClassification,
+  type TerminalResizeParams,
+  type TerminalClassifyLinkTargetParams,
+  type TerminalResolveLinkTargetParams,
+  type TerminalRuntimeEvent,
+  type TerminalSetVisibilityParams,
+  type TerminalSignalParams,
+  type TerminalSnapshot,
+  type TerminalWriteParams,
+  type TerminalWriteResult,
+  type WorkspaceId,
+  type WorkspaceDirtyDraftRef,
+  type WorkspaceSession,
+  type DirectoryEntry,
+  type DesktopLocale,
+  type FileChangedEvent,
+  type FileReadResult,
+  type FileWriteResult,
+  type FileConditionalWriteResult,
+  type FileDiskBaseline,
+  type FileMutationResult,
+  type FileCreateOutcome,
+  FileCreateOutcomeSchema,
+  type FileRenameOutcome,
+  FileRenameOutcomeSchema,
+  type GitBranch,
+  type GitBranchActionInput,
+  type GitChangeInput,
+  type GitChangedEvent,
+  type GitCommitInput,
+  type GitCompareResult,
+  type GitDiffResult,
+  type GitDiffSource,
+  type GitFileStatus,
+  type GitHistoryCountResult,
+  type GitHistoryContext,
+  type GitHistoryAuthorsResult,
+  type GitHistoryFilter,
+  type GitHistoryPage,
+  type GitHistoryScope,
+  type GitHistorySelection,
+  type GitMutationResult,
+  type GitRecoveryInput,
+  type GitRemote,
+  type GitRemoteActionInput,
+  type GitStatusResult,
+  type GitTagCreateInput,
+  type NotebookRunResult,
+  FileChangedEventSchema,
+  GitChangedEventSchema,
+  SystemScrollbarVisibilitySchema,
+  type SystemScrollbarVisibility,
+} from '@hearth/contracts';
+
+export interface HearthFilesApi {
+  listDirectory(workspaceId: WorkspaceId, relativePath: string): Promise<DirectoryEntry[]>;
+  read(workspaceId: WorkspaceId, relativePath: string): Promise<FileReadResult>;
+  writeText(workspaceId: WorkspaceId, relativePath: string, content: string): Promise<FileWriteResult>;
+  writeTextConditional(workspaceId: WorkspaceId, relativePath: string, content: string, baseline: FileDiskBaseline): Promise<FileConditionalWriteResult>;
+  createEntry(workspaceId: WorkspaceId, parentRelativePath: string, name: string, kind: 'file' | 'directory'): Promise<FileCreateOutcome>;
+  renameEntry(workspaceId: WorkspaceId, relativePath: string, name: string): Promise<FileRenameOutcome>;
+  copyEntry(workspaceId: WorkspaceId, sourceRelativePath: string, destinationDirectoryRelativePath: string): Promise<FileMutationResult>;
+  copyNativeEntry(workspaceId: WorkspaceId, relativePath: string): Promise<null>;
+  copyText(text: string): Promise<null>;
+  revealEntry(workspaceId: WorkspaceId, relativePath: string): Promise<null>;
+  openWith(workspaceId: WorkspaceId, relativePath: string, applicationId: ExternalApplicationId): Promise<null>;
+  trashEntry(workspaceId: WorkspaceId, relativePath: string): Promise<null>;
+  watch(workspaceId: WorkspaceId): Promise<null>;
+  unwatch(workspaceId: WorkspaceId): Promise<null>;
+  onChanged(listener: (event: FileChangedEvent) => void): () => void;
+}
+
+export interface HearthGitApi {
+  watch(workspaceId: WorkspaceId): Promise<null>;
+  unwatch(workspaceId: WorkspaceId): Promise<null>;
+  onChanged(listener: (event: GitChangedEvent) => void): () => void;
+  status(workspaceId: WorkspaceId): Promise<GitStatusResult>;
+  compare(workspaceId: WorkspaceId, target: string, untrackedPaths?: readonly string[]): Promise<GitCompareResult>;
+  historyContext(workspaceId: WorkspaceId, selection: GitHistorySelection): Promise<GitHistoryContext>;
+  historyCount(workspaceId: WorkspaceId, scope: GitHistoryScope): Promise<GitHistoryCountResult>;
+  history(workspaceId: WorkspaceId, scope: GitHistoryScope, filter: GitHistoryFilter, cursor?: string): Promise<GitHistoryPage>;
+  historyAuthors(workspaceId: WorkspaceId, scope: GitHistoryScope): Promise<GitHistoryAuthorsResult>;
+  commitFiles(workspaceId: WorkspaceId, commit: string): Promise<Array<{ path: string; previousPath?: string; status: GitFileStatus }>>;
+  branches(workspaceId: WorkspaceId): Promise<GitBranch[]>;
+  remotes(workspaceId: WorkspaceId): Promise<GitRemote[]>;
+  diff(workspaceId: WorkspaceId, source: GitDiffSource): Promise<GitDiffResult>;
+  change(input: GitChangeInput): Promise<GitMutationResult>;
+  commit(input: GitCommitInput): Promise<GitMutationResult>;
+  createTag(input: GitTagCreateInput): Promise<GitMutationResult>;
+  branch(input: GitBranchActionInput): Promise<GitMutationResult>;
+  recover(input: GitRecoveryInput): Promise<GitMutationResult>;
+  remote(input: GitRemoteActionInput): Promise<GitMutationResult>;
+}
+
+export interface HearthExternalApplicationsApi {
+  list(): Promise<AvailableExternalApplication[]>;
+}
+
+export interface HearthClipboardApi {
+  /** Reads bounded plain text from the operating system clipboard. */
+  readText(): Promise<ClipboardReadResult>;
+  /** Writes bounded plain text to the operating system clipboard. */
+  writeText(text: string): Promise<null>;
+}
+
+export interface HearthNotebookApi {
+  runPythonCell(input: { workspaceId: WorkspaceId; relativePath: string; code: string; preamble?: string }): Promise<NotebookRunResult>;
+}
+
+export interface HearthTerminalApi {
+  create(params: TerminalCreateParams): Promise<TerminalCreateResult>;
+  write(params: TerminalWriteParams): Promise<TerminalWriteResult>;
+  resize(params: TerminalResizeParams): Promise<null>;
+  signal(params: TerminalSignalParams): Promise<null>;
+  inspectClose(params: TerminalCloseGuardParams): Promise<TerminalCloseGuardResult>;
+  close(params: TerminalCloseParams): Promise<TerminalCloseResult>;
+  closeTab(params: TerminalCloseTabParams): Promise<TerminalCloseTabResult>;
+  list(params: TerminalListParams): Promise<TerminalListResult>;
+  getSnapshot(params: TerminalGetSnapshotParams): Promise<TerminalSnapshot>;
+  ackData(params: TerminalAckDataParams): Promise<null>;
+  setVisibility(params: TerminalSetVisibilityParams): Promise<null>;
+  clear(params: TerminalClearParams): Promise<TerminalClearResult>;
+  resolveLinkTarget(params: TerminalClassifyLinkTargetParams): Promise<TerminalLinkClassification>;
+  openLinkTarget(params: TerminalResolveLinkTargetParams): Promise<null>;
+  onEvent(listener: (event: TerminalRuntimeEvent) => void): () => void;
+}
+
+export interface HearthSshTargetApi {
+  list(): Promise<SshTarget[]>;
+  add(target: SshTargetCreate): Promise<SshTarget>;
+  update(id: SshConnectionProfileId, patch: SshTargetUpdate): Promise<SshTarget>;
+  remove(id: SshConnectionProfileId): Promise<{ removed: boolean }>;
+  listConfigHosts(query?: string): Promise<SshConfigHostListResult>;
+  importConfig(aliases?: string[]): Promise<{ targets: SshTarget[] }>;
+  resolve(id: SshConnectionProfileId): Promise<SshResolvedConfig>;
+}
+
+export interface HearthProviderApi {
+  list(): Promise<ProviderSettingsEntry[]>;
+  update(patch: ProviderSettingsPatch): Promise<ProviderSettingsEntry>;
+  delete(instanceId: ProviderInstanceId): Promise<{ removed: boolean; settings: ProviderApplicationSettings }>;
+  refresh(instanceId?: ProviderInstanceId): Promise<ProviderSettingsEntry[]>;
+  getApplicationSettings(): Promise<ProviderApplicationSettings>;
+  updateApplicationSettings(patch: ProviderApplicationSettingsPatch): Promise<ProviderApplicationSettings>;
+  maintain(input: ProviderMaintenancePrepareInput): Promise<ProviderMaintenanceResult | null>;
+  generateCommitMessage(workspaceId: WorkspaceId): Promise<GenerateCommitMessageResult>;
+  cancelCommitMessageGeneration(workspaceId: WorkspaceId): Promise<CancelCommitMessageGenerationResult>;
+  onChanged(listener: (event: ProviderChangedEvent) => void): () => void;
+}
+
+export interface HearthDesktopApi {
+  /** Returns the operating system platform hosting the desktop application. */
+  getPlatform(): NodeJS.Platform;
+  /** Returns the operating system languages in the user's preferred order. */
+  getPreferredSystemLanguages(): Promise<string[]>;
+  /** Synchronizes the active product locale used by native desktop dialogs. */
+  setLocale(locale: DesktopLocale): Promise<null>;
+  getAppVersion(): Promise<string>;
+  /** Distinguishes a cold application launch from reopening a window in the same process. */
+  getWindowOpenReason(): Promise<'initial' | 'reactivation'>;
+  pickProjectDirectory(): Promise<string | null>;
+  getDefaultProjectParentDirectory(): Promise<string>;
+  listProjects(): Promise<ProjectWithWorkspaces[]>;
+  addProject(input: ProjectAddInput): Promise<ProjectAddResult>;
+  cloneProject(input: ProjectCloneInput): Promise<ProjectWithWorkspaces>;
+  createProject(input: ProjectCreateInput): Promise<ProjectWithWorkspaces>;
+  onProjectCloneProgress(listener: (event: ProjectCloneProgressEvent) => void): () => void;
+  syncProject(projectId: ProjectId): Promise<ProjectWithWorkspaces>;
+  getWorkspaceSession(workspaceId: WorkspaceId): Promise<WorkspaceSession>;
+  listDirtyWorkspaceDrafts(): Promise<WorkspaceDirtyDraftRef[]>;
+  updateWorkspaceSession(session: WorkspaceSession): Promise<WorkspaceSession>;
+  getApplicationSession(): Promise<ApplicationSession>;
+  updateApplicationSession(session: ApplicationSession): Promise<ApplicationSession>;
+  openExternal(url: string): Promise<void>;
+  readonly clipboard: HearthClipboardApi;
+  readonly terminal: HearthTerminalApi;
+  readonly providers: HearthProviderApi;
+  readonly sshTargets: HearthSshTargetApi;
+  readonly files: HearthFilesApi;
+  readonly git: HearthGitApi;
+  readonly externalApplications: HearthExternalApplicationsApi;
+  readonly notebook: HearthNotebookApi;
+  readonly system: {
+    getScrollbarVisibility(): Promise<SystemScrollbarVisibility>;
+    onResume(listener: () => void): () => void;
+  };
+  readonly lifecycle: {
+    notifyReady(): void;
+    onBeforeClose(listener: (request: { requestId: number; isQuitting: boolean }) => void): () => void;
+    respondToClose(requestId: number, proceed: boolean): void;
+  };
+}
+
+const terminal: HearthTerminalApi = {
+  create: (params) => ipcRenderer.invoke('hearth:terminal:create', params),
+  write: (params) => ipcRenderer.invoke('hearth:terminal:write', params),
+  resize: (params) => ipcRenderer.invoke('hearth:terminal:resize', params),
+  signal: (params) => ipcRenderer.invoke('hearth:terminal:signal', params),
+  inspectClose: (params) => ipcRenderer.invoke('hearth:terminal:inspect-close', params),
+  close: (params) => ipcRenderer.invoke('hearth:terminal:close', params),
+  closeTab: (params) => ipcRenderer.invoke('hearth:terminal:close-tab', params),
+  list: (params) => ipcRenderer.invoke('hearth:terminal:list', params),
+  getSnapshot: (params) => ipcRenderer.invoke('hearth:terminal:get-snapshot', params),
+  ackData: (params) => ipcRenderer.invoke('hearth:terminal:ack-data', params),
+  setVisibility: (params) => ipcRenderer.invoke('hearth:terminal:set-visibility', params),
+  clear: (params) => ipcRenderer.invoke('hearth:terminal:clear', params),
+  resolveLinkTarget: (params) => ipcRenderer.invoke('hearth:terminal:resolve-link-target', params),
+  openLinkTarget: (params) => ipcRenderer.invoke('hearth:terminal:open-link-target', params),
+  onEvent: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = TerminalRuntimeEventSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on('hearth:terminal:event', handler);
+    return () => ipcRenderer.removeListener('hearth:terminal:event', handler);
+  },
+};
+
+const sshTargets: HearthSshTargetApi = {
+  list: () => ipcRenderer.invoke('hearth:ssh-target:list'),
+  add: (target) => ipcRenderer.invoke('hearth:ssh-target:add', target),
+  update: (id, patch) => ipcRenderer.invoke('hearth:ssh-target:update', { id, patch }),
+  remove: (id) => ipcRenderer.invoke('hearth:ssh-target:remove', id),
+  listConfigHosts: (query) => ipcRenderer.invoke('hearth:ssh-target:list-config-hosts', query),
+  importConfig: (aliases) => ipcRenderer.invoke('hearth:ssh-target:import-config', aliases),
+  resolve: (id) => ipcRenderer.invoke('hearth:ssh-target:resolve', id),
+};
+
+const providers: HearthProviderApi = {
+  list: () => ipcRenderer.invoke('hearth:provider:list'),
+  update: (patch) => ipcRenderer.invoke('hearth:provider:update', patch),
+  delete: (instanceId) => ipcRenderer.invoke('hearth:provider:delete', instanceId),
+  refresh: (instanceId) => ipcRenderer.invoke('hearth:provider:refresh', instanceId),
+  getApplicationSettings: () => ipcRenderer.invoke('hearth:provider:application-settings:get'),
+  updateApplicationSettings: (patch) => ipcRenderer.invoke('hearth:provider:application-settings:update', patch),
+  maintain: (input) => ipcRenderer.invoke('hearth:provider:maintain', input),
+  generateCommitMessage: (workspaceId) => ipcRenderer.invoke('hearth:provider:generate-commit-message', workspaceId),
+  cancelCommitMessageGeneration: (workspaceId) => ipcRenderer.invoke('hearth:provider:cancel-commit-message-generation', workspaceId),
+  onChanged: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = ProviderChangedEventSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on('hearth:provider:changed', handler);
+    return () => ipcRenderer.removeListener('hearth:provider:changed', handler);
+  },
+};
+
+const files: HearthFilesApi = {
+  listDirectory: (workspaceId, relativePath) =>
+    ipcRenderer.invoke('hearth:files:list-directory', {
+      workspaceId,
+      relativePath,
+    }),
+  read: (workspaceId, relativePath) => ipcRenderer.invoke('hearth:files:read', { workspaceId, relativePath }),
+  writeText: (workspaceId, relativePath, content) =>
+    ipcRenderer.invoke('hearth:files:write-text', {
+      workspaceId,
+      relativePath,
+      content,
+    }),
+  writeTextConditional: (workspaceId, relativePath, content, baseline) =>
+    ipcRenderer.invoke('hearth:files:write-text-conditional', {
+      workspaceId,
+      relativePath,
+      content,
+      baseline,
+    }),
+  createEntry: async (workspaceId, parentRelativePath, name, kind) =>
+    FileCreateOutcomeSchema.parse(
+      await ipcRenderer.invoke('hearth:files:create-entry', {
+        workspaceId,
+        parentRelativePath,
+        name,
+        kind,
+      }),
+    ),
+  renameEntry: async (workspaceId, relativePath, name) =>
+    FileRenameOutcomeSchema.parse(
+      await ipcRenderer.invoke('hearth:files:rename-entry', {
+        workspaceId,
+        relativePath,
+        name,
+      }),
+    ),
+  copyEntry: (workspaceId, sourceRelativePath, destinationDirectoryRelativePath) =>
+    ipcRenderer.invoke('hearth:files:copy-entry', {
+      workspaceId,
+      sourceRelativePath,
+      destinationDirectoryRelativePath,
+    }),
+  copyNativeEntry: (workspaceId, relativePath) =>
+    ipcRenderer.invoke('hearth:files:copy-native-entry', {
+      workspaceId,
+      relativePath,
+    }),
+  copyText: (text) => ipcRenderer.invoke('hearth:files:copy-text', text),
+  revealEntry: (workspaceId, relativePath) =>
+    ipcRenderer.invoke('hearth:files:reveal-entry', {
+      workspaceId,
+      relativePath,
+    }),
+  openWith: (workspaceId, relativePath, applicationId) =>
+    ipcRenderer.invoke('hearth:files:open-with', {
+      workspaceId,
+      relativePath,
+      applicationId,
+    }),
+  trashEntry: (workspaceId, relativePath) =>
+    ipcRenderer.invoke('hearth:files:trash-entry', {
+      workspaceId,
+      relativePath,
+    }),
+  watch: (workspaceId) => ipcRenderer.invoke('hearth:files:watch', workspaceId),
+  unwatch: (workspaceId) => ipcRenderer.invoke('hearth:files:unwatch', workspaceId),
+  onChanged: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = FileChangedEventSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on('hearth:files:changed', handler);
+    return () => ipcRenderer.removeListener('hearth:files:changed', handler);
+  },
+};
+
+const git: HearthGitApi = {
+  watch: (workspaceId) => ipcRenderer.invoke('hearth:git:watch', workspaceId),
+  unwatch: (workspaceId) => ipcRenderer.invoke('hearth:git:unwatch', workspaceId),
+  onChanged: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = GitChangedEventSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on('hearth:git:changed', handler);
+    return () => ipcRenderer.removeListener('hearth:git:changed', handler);
+  },
+  status: (workspaceId) => ipcRenderer.invoke('hearth:git:status', { workspaceId }),
+  compare: (workspaceId, target, untrackedPaths) =>
+    ipcRenderer.invoke('hearth:git:compare', {
+      workspaceId,
+      target,
+      ...(untrackedPaths ? { untrackedPaths } : {}),
+    }),
+  historyContext: (workspaceId, selection) =>
+    ipcRenderer.invoke('hearth:git:history-context', {
+      workspaceId,
+      selection,
+    }),
+  historyCount: (workspaceId, scope) => ipcRenderer.invoke('hearth:git:history-count', { workspaceId, scope }),
+  history: (workspaceId, scope, filter, cursor) =>
+    ipcRenderer.invoke('hearth:git:history', {
+      workspaceId,
+      scope,
+      filter,
+      ...(cursor ? { cursor } : {}),
+    }),
+  historyAuthors: (workspaceId, scope) => ipcRenderer.invoke('hearth:git:history-authors', { workspaceId, scope }),
+  commitFiles: (workspaceId, commit) => ipcRenderer.invoke('hearth:git:commit-files', { workspaceId, commit }),
+  branches: (workspaceId) => ipcRenderer.invoke('hearth:git:branches', { workspaceId }),
+  remotes: (workspaceId) => ipcRenderer.invoke('hearth:git:remotes', { workspaceId }),
+  diff: (workspaceId, source) => ipcRenderer.invoke('hearth:git:diff', { workspaceId, source }),
+  change: (input) => ipcRenderer.invoke('hearth:git:change', input),
+  commit: (input) => ipcRenderer.invoke('hearth:git:commit', input),
+  createTag: (input) => ipcRenderer.invoke('hearth:git:create-tag', input),
+  branch: (input) => ipcRenderer.invoke('hearth:git:branch', input),
+  recover: (input) => ipcRenderer.invoke('hearth:git:recover', input),
+  remote: (input) => ipcRenderer.invoke('hearth:git:remote', input),
+};
+
+const clipboardApi: HearthClipboardApi = {
+  readText: () => ipcRenderer.invoke('hearth:clipboard:read-text'),
+  writeText: (text) => ipcRenderer.invoke('hearth:clipboard:write-text', text),
+};
+
+const desktopApi: HearthDesktopApi = {
+  getPlatform: () => process.platform,
+  getPreferredSystemLanguages: () => ipcRenderer.invoke('hearth:system:preferred-languages'),
+  setLocale: (locale) => ipcRenderer.invoke('hearth:system:set-locale', locale),
+  getAppVersion: () => ipcRenderer.invoke('hearth:system:app-version'),
+  getWindowOpenReason: () => ipcRenderer.invoke('hearth:window:open-reason'),
+  pickProjectDirectory: () => ipcRenderer.invoke('hearth:project:pick-directory'),
+  getDefaultProjectParentDirectory: () => ipcRenderer.invoke('hearth:project:default-parent-directory'),
+  listProjects: () => ipcRenderer.invoke('hearth:project:list'),
+  addProject: (input) => ipcRenderer.invoke('hearth:project:add', input),
+  cloneProject: (input) => ipcRenderer.invoke('hearth:project:clone', input),
+  createProject: (input) => ipcRenderer.invoke('hearth:project:create', input),
+  onProjectCloneProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = ProjectCloneProgressEventSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on('hearth:project:clone-progress', handler);
+    return () => ipcRenderer.removeListener('hearth:project:clone-progress', handler);
+  },
+  syncProject: (projectId) => ipcRenderer.invoke('hearth:project:sync', projectId),
+  getWorkspaceSession: (workspaceId) => ipcRenderer.invoke('hearth:workspace-session:get', workspaceId),
+  listDirtyWorkspaceDrafts: () => ipcRenderer.invoke('hearth:workspace-session:list-dirty-drafts'),
+  updateWorkspaceSession: (session) => ipcRenderer.invoke('hearth:workspace-session:update', session),
+  getApplicationSession: () => ipcRenderer.invoke('hearth:application-session:get'),
+  updateApplicationSession: (session) => ipcRenderer.invoke('hearth:application-session:update', session),
+  openExternal: (url) => ipcRenderer.invoke('hearth:external:open', url),
+  clipboard: clipboardApi,
+  terminal,
+  providers,
+  sshTargets,
+  files,
+  git,
+  externalApplications: {
+    list: async () => AvailableExternalApplicationSchema.array().parse(await ipcRenderer.invoke('hearth:external-application:list')),
+  },
+  notebook: {
+    runPythonCell: (input) => ipcRenderer.invoke('hearth:notebook:run-python-cell', input),
+  },
+  system: {
+    getScrollbarVisibility: async () => SystemScrollbarVisibilitySchema.parse(await ipcRenderer.invoke('hearth:system:scrollbar-visibility')),
+    onResume: (listener) => {
+      const handler = () => listener();
+      ipcRenderer.on('hearth:system:resume', handler);
+      return () => ipcRenderer.removeListener('hearth:system:resume', handler);
+    },
+  },
+  lifecycle: {
+    notifyReady: () => ipcRenderer.send('hearth:lifecycle:ready'),
+    onBeforeClose: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+        const request = value as { requestId?: unknown; isQuitting?: unknown };
+        if (!Number.isSafeInteger(request.requestId) || typeof request.isQuitting !== 'boolean') return;
+        const requestId = request.requestId as number;
+        ipcRenderer.send('hearth:lifecycle:close-ack', requestId);
+        listener({ requestId, isQuitting: request.isQuitting });
+      };
+      ipcRenderer.on('hearth:lifecycle:before-close', handler);
+      return () => ipcRenderer.removeListener('hearth:lifecycle:before-close', handler);
+    },
+    respondToClose: (requestId, proceed) =>
+      ipcRenderer.send('hearth:lifecycle:close-response', {
+        requestId,
+        proceed,
+      }),
+  },
+};
+
+contextBridge.exposeInMainWorld('hearth', desktopApi);

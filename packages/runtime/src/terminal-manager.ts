@@ -1,0 +1,765 @@
+import { randomUUID } from 'node:crypto';
+import { access } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import {
+  TerminalSessionIdSchema,
+  TerminalLinkResolutionIdSchema,
+  TerminalSessionSchema,
+  TerminalTabSchema,
+  type TerminalAckDataParams,
+  type TerminalClearParams,
+  type TerminalClearResult,
+  type TerminalClassifyLinkTargetParams,
+  type TerminalCloseParams,
+  type TerminalCloseGuardParams,
+  type TerminalCloseGuardResult,
+  type TerminalCloseResult,
+  type TerminalCloseTabParams,
+  type TerminalCloseTabResult,
+  type TerminalCreateParams,
+  type TerminalCreateResult,
+  type TerminalGetSnapshotParams,
+  type TerminalListParams,
+  type TerminalListResult,
+  type TerminalLinkClassification,
+  type TerminalLinkTarget,
+  type TerminalResizeParams,
+  type TerminalResolveLinkTargetParams,
+  type TerminalSession,
+  type TerminalSetVisibilityParams,
+  type TerminalShutdownAllResult,
+  type TerminalSignalParams,
+  type TerminalSnapshot,
+  type TerminalWriteParams,
+  type TerminalWriteResult,
+  type RuntimeInstanceId,
+  type WorkspaceSession,
+} from '@hearth/contracts';
+import { normalizeWorkspaceSession } from '@hearth/core';
+import { HearthRuntimeError } from './errors.ts';
+import type { RuntimeEventBus } from './event-bus.ts';
+import { HeadlessTerminalModel, SNAPSHOT_TOO_LARGE_MESSAGE } from './headless-terminal-model.ts';
+import { ResourceOwnershipRegistry } from './resource-ownership-registry.ts';
+import type { RuntimeStorage, TerminalAgentRecoveryRecord } from './storage.ts';
+import { TerminalHistoryStore } from './terminal-history.ts';
+import {
+  LocalExecutionTargetAdapter,
+  SystemOpenSshExecutionTargetAdapter,
+  WslExecutionTargetAdapter,
+  inferTerminalExit,
+  type ExecutionTargetAdapter,
+  type TerminalProcessHandle,
+} from './terminal-execution-target.ts';
+import { TerminalOutputFlow } from './terminal-output-flow.ts';
+import { TerminalOperationQueue } from './terminal-operation-queue.ts';
+import { classifyTerminalLinkTarget, resolveTerminalLinkTarget } from './terminal-link-target.ts';
+import type { SshTargetManager } from './ssh-target-manager.ts';
+import {
+  AgentSessionBridge,
+  buildAgentResumeArgv,
+} from './agent-session-bridge.ts';
+
+const CLOSE_GRACE_MS = 2_000;
+const CLOSE_CONFIRM_MS = 5_000;
+const CLOSE_HANGUP_GRACE_MS = 250;
+const AGENT_RECOVERY_AUDIT_MS = 60_000;
+const TERMINAL_LINK_RESOLUTION_TTL_MS = 5 * 60_000;
+const MAX_TERMINAL_LINK_RESOLUTIONS = 256;
+
+interface TerminalLinkResolution {
+  readonly pathText: string;
+  readonly cwd: string;
+  readonly createdAt: number;
+}
+
+/** Failed launches remain retryable across Runtime restarts until the user closes the Tab. */
+export function shouldRetainInactiveAgentRecovery(status: TerminalAgentRecoveryRecord['status']): boolean {
+  return status === 'failed';
+}
+
+/** Resolves when the process exits or the bounded wait expires. */
+export async function waitForExitOrTimeout(exitPromise: Promise<void>, timeoutMs: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      exitPromise.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+interface ManagedSession {
+  session: TerminalSession;
+  shellName: string;
+  process: TerminalProcessHandle;
+  model: HeadlessTerminalModel;
+  flow: TerminalOutputFlow;
+  output: TerminalOperationQueue;
+  closePromise?: Promise<TerminalCloseResult>;
+  exitPromise: Promise<void>;
+  resolveExit: () => void;
+  closingReason?: 'user-closed' | 'application-shutdown';
+  exitQueued: boolean;
+  forced: boolean;
+  disposeData: () => void;
+  disposeExit: () => void;
+  bridgeToken?: string;
+  linkResolutions: Map<string, TerminalLinkResolution>;
+}
+
+/** Deep Runtime Module for PTY lifecycle, recovery state, output credit, and ownership. */
+export class TerminalManager {
+  readonly ownership = new ResourceOwnershipRegistry();
+  private readonly sessions = new Map<string, ManagedSession>();
+  private readonly sessionsByPane = new Map<string, string>();
+  private readonly creates = new Map<string, Promise<TerminalCreateResult>>();
+  private readonly adapters = new Map<string, ExecutionTargetAdapter>();
+  private readonly history: TerminalHistoryStore;
+  private readonly recoveryAttemptedPaneKeys = new Set<string>();
+  private readonly recoveryAuditTimer: ReturnType<typeof setInterval>;
+  private recoveryAuditRunning = false;
+
+  constructor(
+    private readonly runtimeInstanceId: RuntimeInstanceId,
+    private readonly storage: RuntimeStorage,
+    private readonly events: RuntimeEventBus,
+    sshTargets: SshTargetManager,
+    historyPath: string,
+    private readonly agentBridge: AgentSessionBridge,
+  ) {
+    this.history = new TerminalHistoryStore(historyPath);
+    for (const adapter of [new LocalExecutionTargetAdapter(join(dirname(historyPath), 'agent-runners')), new WslExecutionTargetAdapter(), new SystemOpenSshExecutionTargetAdapter(sshTargets)]) {
+      this.adapters.set(adapter.kind, adapter);
+    }
+    this.recoveryAuditTimer = setInterval(() => void this.auditAgentRecoveryRecords(), AGENT_RECOVERY_AUDIT_MS);
+    this.recoveryAuditTimer.unref?.();
+  }
+
+  async create(input: TerminalCreateParams): Promise<TerminalCreateResult> {
+    const paneKey = this.paneKey(input);
+    const existingId = this.sessionsByPane.get(paneKey);
+    const existing = existingId ? this.sessions.get(existingId) : undefined;
+    if (existing && ['creating', 'running', 'exited'].includes(existing.session.state)) return { session: existing.session, shellName: existing.shellName, disposition: 'existing', agentRecovery: { status: 'none' } };
+    const pending = this.creates.get(paneKey);
+    if (pending) return { ...(await pending), disposition: 'existing' };
+    const creation = this.createSession(input, paneKey);
+    this.creates.set(paneKey, creation);
+    try { return await creation; } finally { this.creates.delete(paneKey); }
+  }
+
+  write(input: TerminalWriteParams): TerminalWriteResult {
+    const managed = this.require(input.sessionId);
+    if (managed.session.state !== 'running') throw new HearthRuntimeError('TERMINAL_NOT_WRITABLE', 'Terminal session is not writable.', true);
+    managed.process.write(input.data);
+    return { accepted: true };
+  }
+
+  resize(input: TerminalResizeParams): null {
+    const managed = this.require(input.sessionId);
+    if (managed.session.cols === input.cols && managed.session.rows === input.rows) return null;
+    managed.process.resize(input.cols, input.rows);
+    managed.model.resize(input.cols, input.rows);
+    managed.session = TerminalSessionSchema.parse({ ...managed.session, cols: input.cols, rows: input.rows });
+    return null;
+  }
+
+  signal(input: TerminalSignalParams): null {
+    this.require(input.sessionId).process.signal(input.signal);
+    return null;
+  }
+
+  async close(input: TerminalCloseParams, reason: 'user-closed' | 'application-shutdown' = 'user-closed'): Promise<TerminalCloseResult> {
+    const managed = this.require(input.sessionId);
+    if (managed.closePromise) return managed.closePromise;
+    if (reason === 'user-closed') {
+      const guard = await this.inspectClose(input);
+      if (guard.requiresConfirmation && !input.confirmedRunningProcess) {
+        throw new HearthRuntimeError(
+          'TERMINAL_CLOSE_CONFIRMATION_REQUIRED',
+          'The Terminal has a running foreground process.',
+          false,
+          undefined,
+          guard,
+        );
+      }
+    }
+    managed.closePromise = this.closeManaged(managed, input.deleteHistory, reason);
+    return managed.closePromise;
+  }
+
+  async inspectClose(input: TerminalCloseGuardParams): Promise<TerminalCloseGuardResult> {
+    const managed = this.require(input.sessionId);
+    if (managed.session.state === 'exited') {
+      return { sessionId: managed.session.id, requiresConfirmation: false, cwd: managed.session.cwd };
+    }
+    const activity = await managed.process.inspectClose();
+    return {
+      sessionId: managed.session.id,
+      requiresConfirmation: activity.requiresConfirmation,
+      ...(activity.processName ? { processName: activity.processName } : {}),
+      cwd: managed.session.cwd,
+    };
+  }
+
+  /** Closes every pane in one tab after pending creates settle, eliminating list/create races. */
+  async closeTab(input: TerminalCloseTabParams): Promise<TerminalCloseTabResult> {
+    const prefix = `${input.workspaceId}\0${input.tabId}\0`;
+    await Promise.allSettled(
+      [...this.creates.entries()]
+        .filter(([paneKey]) => paneKey.startsWith(prefix))
+        .map(([, creation]) => creation),
+    );
+    const managedSessions = [...this.sessions.values()].filter(
+      ({ session }) => session.workspaceId === input.workspaceId && session.tabId === input.tabId,
+    );
+    if (!input.confirmedRunningProcess) {
+      const guards = await Promise.all(managedSessions.map(({ session }) => this.inspectClose({ sessionId: session.id })));
+      const processes = guards.filter(({ requiresConfirmation }) => requiresConfirmation);
+      if (processes.length > 0) return { status: 'confirmation-required', processes };
+    }
+    const results = await Promise.all(managedSessions.map(({ session }) => this.close({
+      sessionId: session.id,
+      deleteHistory: true,
+      confirmedRunningProcess: input.confirmedRunningProcess,
+    })));
+    this.storage.deleteTerminalAgentRecovery(input.workspaceId, input.tabId);
+    return {
+      status: 'closed',
+      sessionIds: results.map(({ sessionId }) => sessionId),
+      forced: results.some(({ forced }) => forced),
+    };
+  }
+
+  list(input: TerminalListParams): TerminalListResult {
+    return {
+      sessions: [...this.sessions.values()].map(({ session }) => session).filter((session) =>
+        (!input.workspaceId || session.workspaceId === input.workspaceId) && (!input.tabId || session.tabId === input.tabId),
+      ),
+    };
+  }
+
+  /** Captures model and sequence state inside the same output queue used by clear and PTY data. */
+  async getSnapshot(input: TerminalGetSnapshotParams): Promise<TerminalSnapshot> {
+    const managed = this.require(input.sessionId);
+    try {
+      return await managed.output.run(async () => {
+        const ansi = await managed.model.serialize(input.scrollbackRows);
+        return {
+          sessionId: managed.session.id,
+          ansi,
+          cols: managed.session.cols,
+          rows: managed.session.rows,
+          throughSequence: managed.flow.latestSequence,
+          screen: managed.model.screen,
+          createdAt: new Date().toISOString(),
+          cwd: managed.session.cwd,
+        };
+      });
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== SNAPSHOT_TOO_LARGE_MESSAGE) throw error;
+      throw new HearthRuntimeError('TERMINAL_SNAPSHOT_TOO_LARGE', 'Terminal snapshot exceeds the protocol limit.');
+    }
+  }
+
+  acknowledge(input: TerminalAckDataParams): null {
+    this.require(input.sessionId).flow.acknowledge(input.throughSequence, input.processedBytes);
+    return null;
+  }
+
+  setVisibility(input: TerminalSetVisibilityParams): null {
+    // Visibility is advisory and may race with a confirmed close and session cleanup.
+    this.sessions.get(input.sessionId)?.flow.setVisibility(input.visible);
+    return null;
+  }
+
+  /** Clears every retained representation so a later Renderer mount cannot restore old output. */
+  async clear(input: TerminalClearParams): Promise<TerminalClearResult> {
+    const managed = this.require(input.sessionId);
+    const throughSequence = await managed.output.run(async () => {
+      await managed.model.clear();
+      const sequence = managed.flow.clear();
+      this.history.delete(managed.session.workspaceId, managed.session.paneId);
+      managed.process.clear();
+      return sequence;
+    });
+    return { throughSequence };
+  }
+
+  /** Resolves paths only for local sessions and never exposes remote filesystem assumptions. */
+  async classifyLinkTarget(input: TerminalClassifyLinkTargetParams): Promise<TerminalLinkClassification> {
+    const managed = this.require(input.sessionId);
+    if (managed.session.target.kind !== 'local') return { status: 'unavailable' };
+    const cwd = await this.refreshLocalCwd(managed);
+    const classification = await classifyTerminalLinkTarget(
+      input.pathText,
+      cwd,
+      this.storage.listProjects().flatMap(({ workspaces }) => workspaces),
+    );
+    if (classification.status === 'unavailable') return classification;
+    const resolutionId = TerminalLinkResolutionIdSchema.parse(randomUUID());
+    this.pruneLinkResolutions(managed);
+    managed.linkResolutions.set(resolutionId, { pathText: input.pathText, cwd, createdAt: Date.now() });
+    return { ...classification, resolutionId };
+  }
+
+  /** Resolves complete native targets only for privileged Main-process operations. */
+  async resolveLinkTarget(input: TerminalResolveLinkTargetParams): Promise<TerminalLinkTarget> {
+    const managed = this.require(input.sessionId);
+    if (managed.session.target.kind !== 'local') return { status: 'unavailable' };
+    this.pruneLinkResolutions(managed);
+    const resolution = managed.linkResolutions.get(input.resolutionId);
+    if (!resolution || resolution.pathText !== input.pathText) return { status: 'unavailable' };
+    return resolveTerminalLinkTarget(
+      input.pathText,
+      resolution.cwd,
+      this.storage.listProjects().flatMap(({ workspaces }) => workspaces),
+    );
+  }
+
+  async shutdownAll(): Promise<TerminalShutdownAllResult> {
+    await Promise.all([...this.sessions.values()].map(async (managed) => {
+      if (managed.session.target.kind !== 'local') return;
+      const record = this.storage.getTerminalAgentRecovery(
+        managed.session.workspaceId,
+        managed.session.tabId,
+        managed.session.paneId,
+      );
+      if (!record) return;
+      this.agentBridge.preserveRecoveryOnEnd(managed.bridgeToken);
+      if (shouldRetainInactiveAgentRecovery(record.status)) return;
+      const active = await managed.process.inspectClose().catch(() => ({ requiresConfirmation: true }));
+      if (!active.requiresConfirmation) {
+        this.storage.deleteTerminalAgentRecovery(record.workspaceId, record.tabId, record.paneId);
+        return;
+      }
+      this.storage.saveTerminalAgentRecovery({ ...record, status: 'quit', updatedAt: new Date().toISOString() });
+    }));
+    const sessions = await Promise.all([...this.sessions.values()].map(async (managed) => {
+      try {
+        const result = await this.close({ sessionId: managed.session.id, deleteHistory: false }, 'application-shutdown');
+        return { sessionId: result.sessionId, state: 'exited' as const, forced: result.forced };
+      } catch {
+        return { sessionId: managed.session.id, state: 'closing' as const, forced: managed.forced };
+      }
+    }));
+    this.clearOrdinaryHistoryAfterShutdown();
+    this.history.flush();
+    return { sessions };
+  }
+
+  async closeAll(): Promise<void> {
+    clearInterval(this.recoveryAuditTimer);
+    await this.shutdownAll();
+    this.history.close();
+  }
+
+  flush(): void {
+    this.history.flush();
+  }
+
+  private async createSession(input: TerminalCreateParams, paneKey: string): Promise<TerminalCreateResult> {
+    const sessionId = TerminalSessionIdSchema.parse(randomUUID());
+    let persistedRecovery = input.target.kind === 'local' && !this.recoveryAttemptedPaneKeys.has(paneKey)
+      ? this.storage.getTerminalAgentRecovery(input.workspaceId, input.tabId, input.paneId)
+      : undefined;
+    const skippedEphemeralPi = persistedRecovery?.agentKind === 'pi' && !buildAgentResumeArgv(persistedRecovery)
+      ? persistedRecovery
+      : undefined;
+    if (skippedEphemeralPi) {
+      this.storage.deleteTerminalAgentRecovery(input.workspaceId, input.tabId, input.paneId);
+      persistedRecovery = undefined;
+    }
+    const resumeArgs = persistedRecovery ? buildAgentResumeArgv(persistedRecovery) : undefined;
+    const executable = persistedRecovery && resumeArgs
+      ? this.agentBridge.resolveExecutable(persistedRecovery.agentKind)
+      : undefined;
+    let recoveryFailureMessage = persistedRecovery
+      ? !resumeArgs
+        ? 'The saved Agent session locator is no longer available.'
+        : process.platform === 'win32'
+          ? 'Agent session recovery is not available on Windows yet.'
+          : !executable
+            ? `The ${persistedRecovery.agentKind} CLI could not be resolved from the login shell.`
+            : undefined
+      : undefined;
+    let recovery = persistedRecovery && resumeArgs && executable && process.platform !== 'win32'
+      ? { record: persistedRecovery, executable, args: resumeArgs }
+      : undefined;
+    if (recovery) {
+      try {
+        await access(recovery.record.cwd);
+      } catch {
+        recoveryFailureMessage = `The saved working directory is no longer available: ${recovery.record.cwd}`;
+        recovery = undefined;
+      }
+    }
+    if (persistedRecovery) this.recoveryAttemptedPaneKeys.add(paneKey);
+    if (persistedRecovery && !recovery) {
+      this.storage.saveTerminalAgentRecovery({ ...persistedRecovery, status: 'failed', updatedAt: new Date().toISOString() });
+    }
+    if (recovery) {
+      this.storage.saveTerminalAgentRecovery({ ...recovery.record, status: 'claimed', updatedAt: new Date().toISOString() });
+    }
+    const cwd = recovery?.record.cwd ?? await this.resolveCwd(input);
+    const creating = TerminalSessionSchema.parse({
+      id: sessionId,
+      runtimeInstanceId: this.runtimeInstanceId,
+      workspaceId: input.workspaceId,
+      tabId: input.tabId,
+      paneId: input.paneId,
+      target: input.target,
+      state: 'creating',
+      cols: input.cols,
+      rows: input.rows,
+      cwd,
+      createdAt: new Date().toISOString(),
+      ...(input.target.kind === 'ssh' ? { exit: undefined } : {}),
+    });
+    this.publishSession(creating);
+    const adapter = this.adapters.get(input.target.kind);
+    if (!adapter) throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Terminal target ${input.target.kind} is unavailable.`, true);
+    try {
+      const bridgeBinding = input.target.kind === 'local' ? this.agentBridge.register({
+        workspaceId: input.workspaceId,
+        tabId: input.tabId,
+        paneId: input.paneId,
+        cwd,
+        config: this.agentBridge.getConfigurationEnvironment(),
+      }) : undefined;
+      let processHandle: TerminalProcessHandle;
+      let recoveryLaunchFailed = false;
+      try {
+        processHandle = await adapter.spawn(input, cwd, {
+          environment: {
+            ...this.agentBridge.getLaunchEnvironment(),
+            ...bridgeBinding?.env,
+            ...recovery?.record.config,
+          },
+          ...(recovery ? { agentResume: {
+            agent: recovery.record.agentKind,
+            executable: recovery.executable,
+            args: recovery.args,
+          } } : {}),
+        });
+      } catch (error) {
+        if (!recovery) {
+          this.agentBridge.unregister(bridgeBinding?.token);
+          throw error;
+        }
+        recoveryLaunchFailed = true;
+        recoveryFailureMessage = `The Agent recovery launcher could not start: ${error instanceof Error ? error.message : String(error)}`;
+        this.storage.saveTerminalAgentRecovery({
+          ...recovery.record,
+          status: 'failed',
+          updatedAt: new Date().toISOString(),
+        });
+        try {
+          processHandle = await adapter.spawn(input, cwd, {
+            environment: { ...this.agentBridge.getLaunchEnvironment(), ...bridgeBinding?.env },
+          });
+        } catch (fallbackError) {
+          this.agentBridge.unregister(bridgeBinding?.token);
+          throw fallbackError;
+        }
+      }
+      const model = new HeadlessTerminalModel(input.cols, input.rows);
+      const discardPriorHistory = Boolean(
+        skippedEphemeralPi || (persistedRecovery && (!recovery || recoveryLaunchFailed)),
+      );
+      if (discardPriorHistory) this.history.delete(input.workspaceId, input.paneId);
+      const priorHistory = discardPriorHistory ? '' : this.history.read(input.workspaceId, input.paneId);
+      if (priorHistory) model.write(`${priorHistory}\r\n\x1b[2m── previous session ended ──\x1b[0m\r\n`);
+      let managed!: ManagedSession;
+      const flow = new TerminalOutputFlow({
+        sessionId,
+        publishData: (event) => this.events.publish(event),
+        requireSnapshot: (event) => this.events.publish(event),
+        pauseProducer: () => processHandle.pause(),
+        resumeProducer: () => processHandle.resume(),
+      });
+      let resolveExit!: () => void;
+      const exitPromise = new Promise<void>((resolve) => { resolveExit = resolve; });
+      const running = TerminalSessionSchema.parse({
+        ...creating,
+        state: 'running',
+        process: processHandle.identity,
+        ...(input.target.kind === 'ssh' ? { remoteVerdict: 'live' } : {}),
+      });
+      managed = {
+        session: running,
+        shellName: processHandle.shellName,
+        process: processHandle,
+        model,
+        flow,
+        output: new TerminalOperationQueue(),
+        exitPromise,
+        resolveExit,
+        exitQueued: false,
+        forced: false,
+        linkResolutions: new Map(),
+        disposeData: () => {},
+        disposeExit: () => {},
+        ...(bridgeBinding ? { bridgeToken: bridgeBinding.token } : {}),
+      };
+      managed.disposeData = processHandle.onData((data) => {
+        const reservedBytes = flow.reserve(data);
+        managed.output.enqueue(async () => {
+          try {
+            await model.write(data);
+            this.history.append(input.workspaceId, input.paneId, data);
+            flow.commit(data, reservedBytes);
+          } catch (error) {
+            flow.release(reservedBytes);
+            throw error;
+          }
+        });
+      });
+      managed.disposeExit = processHandle.onExit(({ code, signal }) => this.queueExit(managed, code, signal));
+      this.sessions.set(sessionId, managed);
+      this.sessionsByPane.set(paneKey, sessionId);
+      this.history.setActive(input.workspaceId, input.paneId, true);
+      this.ownership.register({
+        workspaceId: input.workspaceId,
+        tabId: input.tabId,
+        paneId: input.paneId,
+        sessionId,
+        target: input.target,
+        rootProcess: processHandle.identity,
+        ownershipScope: processHandle.ownershipScope,
+        state: 'running',
+        createdAt: running.createdAt,
+      });
+      this.publishSession(running);
+      return {
+        session: running,
+        shellName: processHandle.shellName,
+        disposition: 'created',
+        agentRecovery: recovery && !recoveryLaunchFailed
+          ? { status: 'attempted', agent: recovery.record.agentKind }
+          : persistedRecovery
+            ? {
+                status: 'failed',
+                agent: persistedRecovery.agentKind,
+                message: recoveryFailureMessage ?? 'The saved Agent session could not be resumed.',
+              }
+            : skippedEphemeralPi
+              ? {
+                  status: 'skipped',
+                  agent: 'pi',
+                  message: 'Pi had not created a persisted session file before the previous Terminal ended.',
+                }
+            : { status: 'none' },
+      };
+    } catch (error) {
+      const failed = TerminalSessionSchema.parse({
+        ...creating,
+        state: 'failed',
+        exitedAt: new Date().toISOString(),
+        exit: { reason: 'spawn-failed', ...(input.target.kind === 'ssh' ? { remoteVerdict: 'unverifiable' } : {}) },
+      });
+      this.publishSession(failed);
+      if (error instanceof HearthRuntimeError) throw error;
+      throw new HearthRuntimeError('TERMINAL_SPAWN_FAILED', error instanceof Error ? error.message : String(error), true);
+    }
+  }
+
+  private async closeManaged(managed: ManagedSession, deleteHistory: boolean, reason: 'user-closed' | 'application-shutdown'): Promise<TerminalCloseResult> {
+    if (managed.session.state === 'exited') {
+      if (deleteHistory) this.history.delete(managed.session.workspaceId, managed.session.paneId);
+      this.cleanupManaged(managed);
+      return { sessionId: managed.session.id, state: 'exited', forced: managed.forced };
+    }
+    managed.closingReason = reason;
+    managed.session = TerminalSessionSchema.parse({
+      ...managed.session,
+      state: 'closing',
+      ...(managed.session.target.kind === 'ssh' ? { remoteVerdict: 'unverifiable' } : {}),
+    });
+    this.ownership.update(managed.session.id, { state: 'closing' });
+    this.publishSession(managed.session);
+    try {
+      managed.process.signal('SIGHUP');
+    } catch (error) {
+      if (!(await waitForExitOrTimeout(managed.exitPromise, 50))) throw error;
+    }
+    const exitedAfterHangup = await waitForExitOrTimeout(managed.exitPromise, CLOSE_HANGUP_GRACE_MS);
+    if (!exitedAfterHangup) {
+      try {
+        managed.process.signal('SIGTERM');
+      } catch (error) {
+        if (!(await waitForExitOrTimeout(managed.exitPromise, 50))) throw error;
+      }
+      const exitedDuringGrace = await waitForExitOrTimeout(
+        managed.exitPromise,
+        CLOSE_GRACE_MS - CLOSE_HANGUP_GRACE_MS,
+      );
+      if (exitedDuringGrace) {
+        if (deleteHistory) this.history.delete(managed.session.workspaceId, managed.session.paneId);
+        this.cleanupManaged(managed);
+        return { sessionId: managed.session.id, state: 'exited', forced: managed.forced };
+      }
+      try {
+        managed.process.signal('SIGKILL');
+        managed.forced = true;
+      } catch { /* Exit confirmation below handles an unavailable ownership boundary. */ }
+      const confirmed = await waitForExitOrTimeout(managed.exitPromise, CLOSE_CONFIRM_MS - CLOSE_GRACE_MS);
+      if (!confirmed) {
+        throw new HearthRuntimeError('TERMINAL_SHUTDOWN_INCOMPLETE', 'Terminal process did not exit.', true);
+      }
+    }
+    if (deleteHistory) this.history.delete(managed.session.workspaceId, managed.session.paneId);
+    this.cleanupManaged(managed);
+    return { sessionId: managed.session.id, state: 'exited', forced: managed.forced };
+  }
+
+  /** Stops accepting PTY data and orders exit publication after every observed output chunk. */
+  private queueExit(managed: ManagedSession, code: number, signal?: number): void {
+    if (managed.exitQueued || managed.session.state === 'exited') return;
+    managed.exitQueued = true;
+    managed.disposeData();
+    managed.disposeData = () => {};
+    managed.output.enqueue(() => this.finishExited(managed, code, signal));
+  }
+
+  /** Publishes the final sequence only after queued output has reached all retained representations. */
+  private finishExited(managed: ManagedSession, code: number, signal?: number): void {
+    if (managed.session.state === 'exited') return;
+    const inferred = inferTerminalExit(managed.session.target, code, signal);
+    const exit = managed.closingReason
+      ? { code, ...(signal !== undefined ? { signal: String(signal) } : {}), reason: managed.closingReason,
+          ...(managed.session.target.kind === 'ssh' ? { remoteVerdict: 'unverifiable' as const } : {}) }
+      : inferred;
+    managed.session = TerminalSessionSchema.parse({
+      ...managed.session,
+      state: 'exited',
+      exitedAt: new Date().toISOString(),
+      exit,
+      ...(managed.session.target.kind === 'ssh' ? { remoteVerdict: exit.remoteVerdict ?? 'unverifiable' } : {}),
+    });
+    try { this.ownership.update(managed.session.id, { state: 'exited' }); } catch { /* Spawn failures never register ownership. */ }
+    this.events.publish({
+      eventId: randomUUID(),
+      createdAt: new Date().toISOString(),
+      type: 'terminal.exit',
+      sessionId: managed.session.id,
+      lastSequence: managed.flow.latestSequence,
+      exit,
+    });
+    this.publishSession(managed.session);
+    managed.process.releaseOwnershipHelper(true);
+    managed.resolveExit();
+  }
+
+  private cleanupManaged(managed: ManagedSession): void {
+    managed.disposeData();
+    managed.disposeExit();
+    managed.model.dispose();
+    managed.process.releaseOwnershipHelper();
+    this.agentBridge.unregister(managed.bridgeToken);
+    this.sessions.delete(managed.session.id);
+    this.sessionsByPane.delete(this.paneKey(managed.session));
+    this.ownership.remove(managed.session.id);
+    this.history.setActive(managed.session.workspaceId, managed.session.paneId, false);
+  }
+
+  private publishSession(session: TerminalSession): void {
+    this.events.publish({ eventId: randomUUID(), createdAt: new Date().toISOString(), type: 'terminal.sessionChanged', session });
+  }
+
+  /** Removes normal-shell scrollback after a graceful app quit while retaining Agent recovery context. */
+  private clearOrdinaryHistoryAfterShutdown(): void {
+    for (const persisted of this.storage.listWorkspaceSessions()) {
+      let session: WorkspaceSession;
+      try {
+        session = normalizeWorkspaceSession(persisted);
+      } catch {
+        continue;
+      }
+      for (const candidate of session.tabs) {
+        const parsed = TerminalTabSchema.safeParse(candidate);
+        if (!parsed.success) continue;
+        for (const pane of parsed.data.panes) {
+          const recovery = this.storage.getTerminalAgentRecovery(
+            session.workspaceId,
+            parsed.data.id,
+            pane.id,
+          );
+          if (!recovery) this.history.delete(session.workspaceId, pane.id);
+        }
+      }
+    }
+  }
+
+  /** Checks only owned panes with an existing recovery record; it never scans system processes. */
+  private async auditAgentRecoveryRecords(): Promise<void> {
+    if (this.recoveryAuditRunning) return;
+    this.recoveryAuditRunning = true;
+    try {
+      await Promise.all([...this.sessions.values()].map(async (managed) => {
+        if (managed.session.target.kind !== 'local' || managed.session.state !== 'running') return;
+        const record = this.storage.getTerminalAgentRecovery(
+          managed.session.workspaceId,
+          managed.session.tabId,
+          managed.session.paneId,
+        );
+        if (!record) return;
+        if (shouldRetainInactiveAgentRecovery(record.status)) return;
+        const activity = await managed.process.inspectClose().catch(() => ({ requiresConfirmation: true }));
+        if (!activity.requiresConfirmation) {
+          this.storage.deleteTerminalAgentRecovery(record.workspaceId, record.tabId, record.paneId);
+          return;
+        }
+        this.storage.saveTerminalAgentRecovery({ ...record, status: 'live', updatedAt: new Date().toISOString() });
+      }));
+    } finally {
+      this.recoveryAuditRunning = false;
+    }
+  }
+
+  private require(sessionId: string): ManagedSession {
+    const managed = this.sessions.get(sessionId);
+    if (!managed) throw new HearthRuntimeError('TERMINAL_SESSION_NOT_FOUND', `Terminal session ${sessionId} does not exist.`);
+    return managed;
+  }
+
+  /** Refreshes local CWD from the owned process before classifying relative paths. */
+  private async refreshLocalCwd(managed: ManagedSession): Promise<string> {
+    const cwd = await managed.process.resolveCwd().catch(() => undefined);
+    if (!cwd || cwd === managed.session.cwd) return managed.session.cwd;
+    managed.session = TerminalSessionSchema.parse({ ...managed.session, cwd });
+    this.publishSession(managed.session);
+    return cwd;
+  }
+
+  /** Bounds short-lived link contexts and removes entries that can no longer be activated. */
+  private pruneLinkResolutions(managed: ManagedSession): void {
+    const oldestAllowed = Date.now() - TERMINAL_LINK_RESOLUTION_TTL_MS;
+    for (const [id, resolution] of managed.linkResolutions) {
+      if (resolution.createdAt < oldestAllowed) managed.linkResolutions.delete(id);
+    }
+    while (managed.linkResolutions.size >= MAX_TERMINAL_LINK_RESOLUTIONS) {
+      const oldestId = managed.linkResolutions.keys().next().value;
+      if (!oldestId) break;
+      managed.linkResolutions.delete(oldestId);
+    }
+  }
+
+  private paneKey(input: Pick<TerminalCreateParams | TerminalSession, 'workspaceId' | 'tabId' | 'paneId'>): string {
+    return `${input.workspaceId}\0${input.tabId}\0${input.paneId}`;
+  }
+
+  private async resolveCwd(input: TerminalCreateParams): Promise<string> {
+    if (input.target.kind === 'ssh') return homedir();
+    const cwd = input.cwd.kind === 'fixed' ? input.cwd.path : this.storage.getWorkspace(input.workspaceId)?.path;
+    if (!cwd) throw new HearthRuntimeError('TERMINAL_CWD_UNAVAILABLE', 'Terminal workspace directory is unavailable.', true);
+    if (input.target.kind === 'local') {
+      try { await access(cwd); } catch { throw new HearthRuntimeError('TERMINAL_CWD_UNAVAILABLE', `Cannot access terminal cwd ${cwd}.`, true); }
+    }
+    return cwd;
+  }
+}

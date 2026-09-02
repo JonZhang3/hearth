@@ -1,0 +1,599 @@
+import { execFile, spawn as spawnChild, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { homedir, hostname } from 'node:os';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readlink } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { createRequire } from 'node:module';
+import { promisify } from 'node:util';
+import type * as NodePty from 'node-pty';
+import type {
+  ProcessIdentity,
+  ResourceOwnershipRecord,
+  TerminalCreateParams,
+  TerminalExecutionTarget,
+  TerminalExit,
+  TerminalAgentKind,
+} from '@hearth/contracts';
+import { HearthRuntimeError } from './errors.ts';
+import { buildSystemSshArgs, findSystemSsh, resolveSshTarget } from './ssh-config.ts';
+import type { SshTargetManager } from './ssh-target-manager.ts';
+
+const runtimeRequire = createRequire(typeof __filename === 'string' ? __filename : import.meta.url);
+const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+const packagedNodePtyPath = resolvePackagedNodePtyPath(resourcesPath);
+const pty: typeof NodePty = runtimeRequire(packagedNodePtyPath ?? 'node-pty');
+const execFileAsync = promisify(execFile);
+
+/**
+ * Resolves the copied native module only in a packaged application.
+ * Electron also exposes resourcesPath during development, where the module is
+ * resolved from the workspace dependencies instead.
+ */
+export function resolvePackagedNodePtyPath(
+  electronResourcesPath: string | undefined,
+  fileExists: (path: string) => boolean = existsSync,
+): string | undefined {
+  if (!electronResourcesPath) return undefined;
+  const candidate = join(electronResourcesPath, 'node-pty', 'lib', 'index.js');
+  return fileExists(candidate) ? candidate : undefined;
+}
+
+interface OwnershipHelper {
+  release(killOwnedProcesses: boolean): void;
+}
+
+export interface TerminalProcessHandle {
+  readonly identity: ProcessIdentity;
+  readonly ownershipScope: ResourceOwnershipRecord['ownershipScope'];
+  readonly target: TerminalExecutionTarget;
+  readonly shellName: string;
+  resolveCwd(): Promise<string | undefined>;
+  inspectClose(): Promise<{ requiresConfirmation: boolean; processName?: string }>;
+  onData(listener: (data: string) => void): () => void;
+  onExit(listener: (exit: { code: number; signal?: number }) => void): () => void;
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  pause(): void;
+  resume(): void;
+  clear(): void;
+  signal(signal: 'SIGHUP' | 'SIGINT' | 'SIGTERM' | 'SIGKILL' | 'SIGWINCH'): void;
+  releaseOwnershipHelper(killOwnedProcesses?: boolean): void;
+}
+
+export interface ExecutionTargetAdapter {
+  readonly kind: TerminalExecutionTarget['kind'];
+  spawn(input: TerminalCreateParams, cwd: string, options?: TerminalSpawnOptions): Promise<TerminalProcessHandle>;
+}
+
+export interface TerminalSpawnOptions {
+  environment?: Record<string, string>;
+  agentResume?: { agent: TerminalAgentKind; executable: string; args: string[] };
+}
+
+class NodePtyHandle implements TerminalProcessHandle {
+  readonly identity: ProcessIdentity;
+  private helper?: OwnershipHelper;
+  private reportedCwd: string;
+  private oscTail = '';
+
+  constructor(
+    private readonly child: NodePty.IPty,
+    readonly target: TerminalExecutionTarget,
+    readonly ownershipScope: ResourceOwnershipRecord['ownershipScope'],
+    private readonly processName: string,
+    readonly shellName: string,
+    initialCwd: string,
+    superviseUnixGroup: boolean,
+    ownershipHelper?: OwnershipHelper,
+    private readonly agentStatePath?: string,
+  ) {
+    this.identity = { pid: child.pid, creationTime: Date.now() };
+    this.reportedCwd = initialCwd;
+    this.helper = ownershipHelper ?? (superviseUnixGroup ? startUnixOwnershipHelper(child.pid) : undefined);
+  }
+
+  onData(listener: (data: string) => void): () => void {
+    const disposable = this.child.onData((data) => {
+      this.captureReportedCwd(data);
+      listener(data);
+    });
+    return () => disposable.dispose();
+  }
+
+  /** Reads the local shell's operating-system CWD, falling back to a validated OSC 7 report. */
+  async resolveCwd(): Promise<string | undefined> {
+    if (this.target.kind !== 'local') return undefined;
+    try {
+      return await resolveLocalProcessCwd(this.child.pid, process.platform) ?? this.reportedCwd;
+    } catch {
+      // The shell may exit between link discovery and inspection; the last validated report remains usable.
+    }
+    return this.reportedCwd;
+  }
+
+  /** Preserves incomplete control sequences across PTY chunks and records the last local OSC 7 path. */
+  private captureReportedCwd(data: string): void {
+    const combined = `${this.oscTail}${data}`;
+    const pattern = /\x1b\]7;([^\x07\x1b]*)(?:\x07|\x1b\\)/gu;
+    for (const match of combined.matchAll(pattern)) {
+      const cwd = parseLocalFileUrl(match[1] ?? '', process.platform, this.reportedCwd);
+      if (cwd) this.reportedCwd = cwd;
+    }
+    const incompleteStart = combined.lastIndexOf('\x1b]7;');
+    const incomplete = incompleteStart >= 0 ? combined.slice(incompleteStart) : '';
+    this.oscTail = incomplete.length <= 32_768 && !/(?:\x07|\x1b\\)/u.test(incomplete) ? incomplete : '';
+  }
+
+  onExit(listener: (exit: { code: number; signal?: number }) => void): () => void {
+    const disposable = this.child.onExit(({ exitCode, signal }) => listener({ code: exitCode, ...(signal !== undefined ? { signal } : {}) }));
+    return () => disposable.dispose();
+  }
+
+  write(data: string): void { this.child.write(data); }
+  resize(cols: number, rows: number): void { this.child.resize(cols, rows); }
+  pause(): void { this.child.pause(); }
+  resume(): void { this.child.resume(); }
+  clear(): void { this.child.clear(); }
+
+  async inspectClose(): Promise<{ requiresConfirmation: boolean; processName?: string }> {
+    if (this.target.kind !== 'local') {
+      return { requiresConfirmation: true, processName: this.processName };
+    }
+    const agentIsRunning = this.agentStatePath ? readAgentRunnerState(this.agentStatePath) === 'agent' : false;
+    const requiresConfirmation = agentIsRunning || (process.platform === 'win32'
+      ? await hasWindowsDescendantProcess(this.child.pid)
+      : await hasUnixForegroundProcess(this.child.pid));
+    return { requiresConfirmation, ...(requiresConfirmation ? { processName: this.processName } : {}) };
+  }
+
+  signal(signal: 'SIGHUP' | 'SIGINT' | 'SIGTERM' | 'SIGKILL' | 'SIGWINCH'): void {
+    if (this.target.kind === 'ssh' && signal === 'SIGINT') {
+      this.child.write('\x03');
+      return;
+    }
+    if (signal === 'SIGWINCH') return;
+    try {
+      if (process.platform === 'win32') this.child.kill();
+      else process.kill(-this.child.pid, signal);
+    } catch (error) {
+      throw new HearthRuntimeError('TERMINAL_SIGNAL_FAILED', `Cannot send ${signal} to terminal process.`, true, undefined, {
+        platform: process.platform,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  releaseOwnershipHelper(killOwnedProcesses = false): void {
+    if (this.agentStatePath) {
+      try { unlinkSync(this.agentStatePath); } catch { /* The runner may already have removed its ephemeral state. */ }
+    }
+    if (!this.helper) return;
+    this.helper.release(killOwnedProcesses);
+    this.helper = undefined;
+  }
+}
+
+/** Resolves a local process CWD without relying on optional shell control sequences. */
+export async function resolveLocalProcessCwd(pid: number, platform: NodeJS.Platform): Promise<string | undefined> {
+  if (platform === 'linux') return readlink(`/proc/${pid}/cwd`);
+  if (platform !== 'darwin') return undefined;
+  const { stdout } = await execFileAsync('/usr/sbin/lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
+    timeout: 1_000,
+    maxBuffer: 16 * 1024,
+  });
+  return parseMacProcessCwd(stdout);
+}
+
+/** Extracts the cwd pathname from the field-oriented output produced by macOS lsof. */
+export function parseMacProcessCwd(output: string): string | undefined {
+  const pathLine = output.split(/\r?\n/u).find((line) => line.startsWith('n'));
+  return pathLine && pathLine.length > 1 ? pathLine.slice(1) : undefined;
+}
+
+/** Accepts only file URLs that identify the local machine and normalizes platform path syntax. */
+export function parseLocalFileUrl(value: string, platform: NodeJS.Platform, currentCwd = ''): string | undefined {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'file:') return undefined;
+    const localHosts = new Set(['', 'localhost', hostname().toLowerCase()]);
+    const pathname = decodeURIComponent(url.pathname);
+    if (platform !== 'win32') return localHosts.has(url.hostname.toLowerCase()) ? pathname : undefined;
+
+    const drivePath = pathname.replace(/^\/([A-Za-z]:[\/])/, '$1');
+    if (drivePath !== pathname) return drivePath;
+    const uncHost = /^\\\\([^\\]+)\\/u.exec(currentCwd)?.[1];
+    if (uncHost && url.hostname.toLowerCase() === uncHost.toLowerCase()) {
+      return `\\\\${url.hostname}${pathname.replaceAll('/', '\\')}`;
+    }
+    return localHosts.has(url.hostname.toLowerCase()) ? pathname : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Detects whether the PTY foreground process group differs from its interactive shell. */
+export async function hasUnixForegroundProcess(rootPid: number): Promise<boolean> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      const { stdout } = await execFileAsync('/bin/ps', ['-o', 'tpgid=', '-p', String(rootPid)], {
+        timeout: 1_000,
+        maxBuffer: 16 * 1024,
+      });
+      const foregroundGroup = Number(stdout.trim());
+      if (Number.isInteger(foregroundGroup) && foregroundGroup > 0) {
+        return foregroundGroup !== rootPid;
+      }
+    } catch {
+      break;
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+  }
+  // A failed or not-yet-ready inspection must not silently authorize a destructive close.
+  return true;
+}
+
+const WINDOWS_DESCENDANT_SCRIPT = String.raw`
+$root = [int]$args[0]
+$all = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId)
+$known = [System.Collections.Generic.HashSet[int]]::new()
+$known.Add($root) | Out-Null
+$found = $false
+do {
+  $changed = $false
+  foreach ($process in $all) {
+    if ($known.Contains([int]$process.ParentProcessId) -and -not $known.Contains([int]$process.ProcessId)) {
+      $known.Add([int]$process.ProcessId) | Out-Null
+      $found = $true
+      $changed = $true
+    }
+  }
+} while ($changed)
+if ($found) { 'active' } else { 'idle' }
+`;
+
+async function hasWindowsDescendantProcess(rootPid: number): Promise<boolean> {
+  try {
+    const executable = `${process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+    const { stdout } = await execFileAsync(executable, [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_DESCENDANT_SCRIPT, String(rootPid),
+    ], { timeout: 2_000, windowsHide: true, maxBuffer: 64 * 1024 });
+    return stdout.trim() === 'active';
+  } catch {
+    return true;
+  }
+}
+
+function startUnixOwnershipHelper(processGroupId: number): OwnershipHelper | undefined {
+  if (process.platform === 'win32') return undefined;
+  const script = [
+    'if IFS= read -r message && [ "$message" = released ]; then exit 0; fi',
+    'kill -TERM -- "-$1" 2>/dev/null || true',
+    'sleep 2',
+    'kill -KILL -- "-$1" 2>/dev/null || true',
+  ].join('; ');
+  const helper = spawnChild('/bin/sh', ['-c', script, 'hearth-terminal-owner', String(processGroupId)], {
+    detached: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  helper.stdout.resume();
+  helper.stderr.resume();
+  return {
+    release(killOwnedProcesses) {
+      helper.stdin.end(killOwnedProcesses ? undefined : 'released\n');
+      helper.unref();
+    },
+  };
+}
+
+const WINDOWS_JOB_SCRIPT = String.raw`
+param([int]$ProcessId)
+$source = @'
+using System;
+using System.Runtime.InteropServices;
+public static class HearthTerminalJob {
+  [StructLayout(LayoutKind.Sequential)] public struct IO_COUNTERS { public UInt64 ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount; }
+  [StructLayout(LayoutKind.Sequential)] public struct BASIC_LIMITS { public Int64 PerProcessUserTimeLimit, PerJobUserTimeLimit; public UInt32 LimitFlags; public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public UInt32 ActiveProcessLimit; public UIntPtr Affinity; public UInt32 PriorityClass, SchedulingClass; }
+  [StructLayout(LayoutKind.Sequential)] public struct EXTENDED_LIMITS { public BASIC_LIMITS BasicLimitInformation; public IO_COUNTERS IoInfo; public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed; }
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+  [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref EXTENDED_LIMITS info, uint length);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
+  [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+  public static IntPtr Attach(int pid) {
+    IntPtr job = CreateJobObject(IntPtr.Zero, null);
+    if (job == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+    EXTENDED_LIMITS limits = new EXTENDED_LIMITS(); limits.BasicLimitInformation.LimitFlags = 0x00002000;
+    if (!SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf(limits))) throw new System.ComponentModel.Win32Exception();
+    IntPtr process = OpenProcess(0x0001 | 0x0100, false, pid);
+    if (process == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+    try { if (!AssignProcessToJobObject(job, process)) throw new System.ComponentModel.Win32Exception(); }
+    finally { CloseHandle(process); }
+    return job;
+  }
+}
+'@
+Add-Type -TypeDefinition $source
+$job = [HearthTerminalJob]::Attach($ProcessId)
+[Console]::Out.WriteLine('READY')
+[Console]::Out.Flush()
+[Console]::In.ReadLine() | Out-Null
+[HearthTerminalJob]::CloseHandle($job) | Out-Null
+`;
+
+async function startWindowsJobHelper(processId: number): Promise<OwnershipHelper> {
+  const executable = `${process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+  const helper = spawnChild(executable, buildWindowsJobHelperArgs(processId), {
+    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+  });
+  let stderr = '';
+  helper.stderr.on('data', (chunk) => { stderr = `${stderr}${chunk}`.slice(-4_096); });
+  await new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Windows Job Object helper timed out.')), 5_000);
+    const onData = (chunk: Buffer) => {
+      if (!chunk.toString('utf8').includes('READY')) return;
+      clearTimeout(timeout);
+      helper.stdout.off('data', onData);
+      resolve();
+    };
+    helper.stdout.on('data', onData);
+    helper.once('error', (error) => { clearTimeout(timeout); reject(error); });
+    helper.once('exit', (code) => { clearTimeout(timeout); reject(new Error(`Windows Job Object helper exited with ${code}: ${stderr}`)); });
+  });
+  helper.stdout.resume();
+  helper.stderr.resume();
+  return {
+    release() {
+      helper.stdin.end('close\n');
+      helper.unref();
+    },
+  };
+}
+
+/** Builds a fixed PowerShell command whose only dynamic value is the validated root PID. */
+export function buildWindowsJobHelperArgs(processId: number): string[] {
+  return ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_JOB_SCRIPT, '-ProcessId', String(processId)];
+}
+
+const WSL_LEASE_SCRIPT = [
+  'lease="$1"; pidfile="$2"; requested_cwd="$3"',
+  'for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$lease" ] && break; sleep 1; done',
+  '[ -e "$lease" ] || exit 125',
+  'case "$requested_cwd" in [A-Za-z]:\\\\*) requested_cwd=$(wslpath -u "$requested_cwd");; esac',
+  '[ "$requested_cwd" = "~" ] && requested_cwd="$HOME"',
+  'cd -- "$requested_cwd" 2>/dev/null || cd -- "$HOME"',
+  'setsid bash -l & root=$!',
+  'umask 077; printf "%s\\n" "$root" > "$pidfile"',
+  'terminate() { kill -TERM -- "-$root" 2>/dev/null || true; sleep 2; kill -KILL -- "-$root" 2>/dev/null || true; }',
+  'trap "terminate; exit 129" HUP INT TERM',
+  '( while kill -0 "$root" 2>/dev/null; do',
+  '    [ -e "$lease" ] || { terminate; exit 0; }',
+  '    now=$(date +%s); modified=$(stat -c %Y "$lease" 2>/dev/null || printf 0)',
+  '    [ $((now - modified)) -lt 15 ] || { terminate; exit 0; }',
+  '    sleep 1',
+  '  done ) & monitor=$!',
+  'wait "$root"; status=$?',
+  'kill "$monitor" 2>/dev/null || true',
+  'rm -f -- "$lease" "$pidfile"',
+  'exit "$status"',
+].join('\n');
+
+const WSL_HEARTBEAT_SCRIPT = [
+  'umask 077; : > "$1"',
+  'while IFS= read -r message; do',
+  '  if [ "$message" = revoke ]; then rm -f -- "$1"; exit 0; fi',
+  '  touch -- "$1"',
+  'done',
+].join('\n');
+
+/** Builds fixed WSL wrapper argv while keeping distro, lease identity, and cwd out of shell source. */
+export function buildWslLaunchArgs(distro: string, leaseId: string, cwd: string): { terminal: string[]; heartbeat: string[]; leasePath: string; pidPath: string } {
+  const leasePath = `/tmp/hearth-terminal-${leaseId}.lease`;
+  const pidPath = `/tmp/hearth-terminal-${leaseId}.pid`;
+  return {
+    leasePath,
+    pidPath,
+    terminal: ['-d', distro, '--', 'sh', '-c', WSL_LEASE_SCRIPT, 'hearth-wsl-terminal', leasePath, pidPath, cwd],
+    heartbeat: ['-d', distro, '--', 'sh', '-c', WSL_HEARTBEAT_SCRIPT, 'hearth-wsl-heartbeat', leasePath],
+  };
+}
+
+function startWslLeaseHelper(executable: string, heartbeatArgs: string[]): OwnershipHelper {
+  const heartbeat = spawnChild(executable, heartbeatArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  heartbeat.stdout.resume();
+  heartbeat.stderr.resume();
+  heartbeat.on('error', () => { /* Lease expiry remains the cleanup fallback. */ });
+  const timer = setInterval(() => {
+    if (heartbeat.stdin.writable) heartbeat.stdin.write('renew\n');
+  }, 5_000);
+  timer.unref?.();
+  return {
+    release(killOwnedProcesses) {
+      clearInterval(timer);
+      heartbeat.stdin.end(killOwnedProcesses ? 'revoke\n' : undefined);
+      heartbeat.unref();
+    },
+  };
+}
+
+async function readWslRootPid(executable: string, distro: string, pidPath: string): Promise<number> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      const { stdout } = await execFileAsync(executable, ['-d', distro, '--', 'cat', pidPath], { timeout: 1_000, windowsHide: true });
+      const pid = Number(stdout.trim());
+      if (Number.isInteger(pid) && pid > 0) return pid;
+    } catch { /* The fixed wrapper may still be starting. */ }
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+  }
+  throw new HearthRuntimeError('TERMINAL_SPAWN_FAILED', 'WSL ownership helper did not report its Linux root PID.', true);
+}
+
+function terminalEnvironment(extra?: Record<string, string>): Record<string, string> {
+  const environment: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) environment[key] = value;
+  environment.TERM = environment.TERM || 'xterm-256color';
+  environment.COLORTERM = environment.COLORTERM || 'truecolor';
+  Object.assign(environment, extra);
+  return environment;
+}
+
+/** Prepends a dynamic OSC 7 report to cmd.exe prompts while preserving the user's prompt text. */
+function localTerminalEnvironment(file: string, extra?: Record<string, string>): Record<string, string> | undefined {
+  if (process.platform !== 'win32' || basename(file).toLowerCase() !== 'cmd.exe') return extra;
+  const inheritedPrompt = extra?.PROMPT ?? process.env.PROMPT ?? '$P$G';
+  return { ...extra, PROMPT: `$E]7;file://localhost/$P$E\\${inheritedPrompt}` };
+}
+
+function spawnPty(file: string, args: string[], input: TerminalCreateParams, cwd: string, environment?: Record<string, string>): NodePty.IPty {
+  try {
+    return pty.spawn(file, args, {
+      name: 'xterm-256color',
+      cols: input.cols,
+      rows: input.rows,
+      cwd,
+      env: terminalEnvironment(environment),
+      ...(process.platform === 'win32' ? { useConpty: true } : {}),
+    });
+  } catch (error) {
+    throw new HearthRuntimeError('TERMINAL_SPAWN_FAILED', `Cannot start terminal process: ${error instanceof Error ? error.message : String(error)}`, true);
+  }
+}
+
+export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
+  readonly kind = 'local' as const;
+
+  constructor(private readonly runnerDirectory?: string) {}
+
+  async spawn(input: TerminalCreateParams, cwd: string, options?: TerminalSpawnOptions): Promise<TerminalProcessHandle> {
+    const file = process.platform === 'win32' ? (process.env.COMSPEC || 'cmd.exe') : (process.env.SHELL || '/bin/zsh');
+    const resume = process.platform !== 'win32' ? options?.agentResume : undefined;
+    const runnerPath = resume && this.runnerDirectory ? ensurePosixAgentRunner(this.runnerDirectory) : undefined;
+    const agentStatePath = resume && this.runnerDirectory
+      ? join(this.runnerDirectory, `agent-resume-state-${randomUUID()}`)
+      : undefined;
+    const launchFile = resume && runnerPath ? '/bin/sh' : file;
+    const args = resume && runnerPath && agentStatePath
+      ? [runnerPath, agentStatePath, file, resume.executable, ...resume.args]
+      : process.platform === 'win32' ? [] : ['-l'];
+    const child = spawnPty(launchFile, args, input, cwd, localTerminalEnvironment(file, options?.environment));
+    if (process.platform === 'win32') {
+      try {
+        const helper = await startWindowsJobHelper(child.pid);
+        return new NodePtyHandle(child, input.target, { kind: 'windows-job', id: `job:${child.pid}:${randomUUID()}` }, basename(file), basename(file), cwd, false, helper);
+      } catch (error) {
+        try { child.kill(); } catch { /* Failed ownership setup still closes the ConPTY root. */ }
+        throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Cannot establish Windows Job Object ownership: ${error instanceof Error ? error.message : String(error)}`, true);
+      }
+    }
+    return new NodePtyHandle(
+      child,
+      input.target,
+      { kind: 'process-group', id: child.pid },
+      resume?.agent ?? basename(file),
+      basename(file),
+      cwd,
+      true,
+      undefined,
+      agentStatePath,
+    );
+  }
+}
+
+function ensurePosixAgentRunner(directory: string): string {
+  mkdirSync(directory, { recursive: true });
+  const path = join(directory, 'agent-resume-runner.sh');
+  const source = [
+    '#!/bin/sh',
+    'state_path="$1"',
+    'login_shell="$2"',
+    'shift 2',
+    'umask 077',
+    'printf "agent\\n" > "$state_path"',
+    '"$@"',
+    'status=$?',
+    'printf "shell\\n" > "$state_path"',
+    'printf "\\r\\n\\033[2m── agent process ended (%s); starting login shell ──\\033[0m\\r\\n" "$status"',
+    'exec "$login_shell" -l',
+    '',
+  ].join('\n');
+  try {
+    if (!existsSync(path) || readRunner(path) !== source) writeFileSync(path, source, { mode: 0o600 });
+  } catch (error) {
+    throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Cannot prepare the agent resume runner: ${error instanceof Error ? error.message : String(error)}`, true);
+  }
+  return path;
+}
+
+function readAgentRunnerState(path: string): 'agent' | 'shell' | undefined {
+  try {
+    const state = readFileSync(path, 'utf8').trim();
+    return state === 'agent' || state === 'shell' ? state : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readRunner(path: string): string {
+  return readFileSync(path, 'utf8');
+}
+
+export class WslExecutionTargetAdapter implements ExecutionTargetAdapter {
+  readonly kind = 'wsl' as const;
+
+  async spawn(input: TerminalCreateParams, cwd: string, options?: TerminalSpawnOptions): Promise<TerminalProcessHandle> {
+    if (process.platform !== 'win32' || input.target.kind !== 'wsl') throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', 'WSL is only available on Windows.', true);
+    const executable = `${process.env.WINDIR ?? 'C:\\Windows'}\\System32\\wsl.exe`;
+    try { accessSync(executable, constants.X_OK); } catch { throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', 'wsl.exe is unavailable.', true); }
+    const leaseId = randomUUID();
+    const incarnation = randomUUID();
+    const args = buildWslLaunchArgs(input.target.distro, leaseId, cwd);
+    const ownershipHelper = startWslLeaseHelper(executable, args.heartbeat);
+    let child: NodePty.IPty | undefined;
+    try {
+      child = spawnPty(executable, args.terminal, input, homedir(), options?.environment);
+      const rootPid = await readWslRootPid(executable, input.target.distro, args.pidPath);
+      return new NodePtyHandle(child, input.target, {
+        kind: 'wsl-scope', distro: input.target.distro, rootPid, incarnation, leaseId,
+      }, 'wsl', 'wsl', cwd, false, ownershipHelper);
+    } catch (error) {
+      ownershipHelper.release(true);
+      try { child?.kill(); } catch { /* Spawn failure owns best-effort cleanup. */ }
+      throw error;
+    }
+  }
+}
+
+export class SystemOpenSshExecutionTargetAdapter implements ExecutionTargetAdapter {
+  readonly kind = 'ssh' as const;
+
+  constructor(private readonly targets: SshTargetManager) {}
+
+  async spawn(input: TerminalCreateParams, _cwd: string, options?: TerminalSpawnOptions): Promise<TerminalProcessHandle> {
+    if (input.target.kind !== 'ssh') throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', 'SSH target is invalid.');
+    const target = this.targets.require(input.target.connectionProfileId);
+    await resolveSshTarget(target);
+    const executable = findSystemSsh();
+    if (!executable) throw new HearthRuntimeError('SSH_CLIENT_UNAVAILABLE', 'System OpenSSH client is unavailable.');
+    const child = spawnPty(executable, buildSystemSshArgs(target), input, homedir(), options?.environment);
+    const identity = { pid: child.pid, creationTime: Date.now() };
+    if (process.platform === 'win32') {
+      try {
+        const helper = await startWindowsJobHelper(child.pid);
+        return new NodePtyHandle(child, input.target, { kind: 'ssh-transport', localProcess: identity }, 'ssh', 'ssh', _cwd, false, helper);
+      } catch (error) {
+        try { child.kill(); } catch { /* Failed ownership setup still closes the SSH transport. */ }
+        throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Cannot establish Windows SSH transport ownership: ${error instanceof Error ? error.message : String(error)}`, true);
+      }
+    }
+    return new NodePtyHandle(child, input.target, { kind: 'ssh-transport', localProcess: identity }, 'ssh', 'ssh', _cwd, true);
+  }
+}
+
+export function inferTerminalExit(target: TerminalExecutionTarget, code: number, signal?: number): TerminalExit {
+  return {
+    code,
+    ...(signal !== undefined ? { signal: String(signal) } : {}),
+    reason: code === 255 && target.kind === 'ssh' ? 'transport-lost' : 'process-exited',
+    ...(target.kind === 'ssh' ? { remoteVerdict: code === 255 ? 'unverifiable' : 'exited' } : {}),
+  };
+}
