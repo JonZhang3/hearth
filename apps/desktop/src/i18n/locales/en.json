@@ -10,6 +10,14 @@
     "refresh": "Refresh",
     "pleaseWait": "Please wait"
   },
+  "nativeDialogs": {
+    "providerMaintenance": {
+      "install": { "title": "Install Agent", "message": "Install this Agent?", "confirm": "Install" },
+      "update": { "title": "Update Agent", "message": "Update this Agent?", "confirm": "Update" },
+      "commandIntroduction": "The following command will run:",
+      "cancel": "Cancel"
+    }
+  },
   "sourceControl": {
     "unavailable": "Source Control is unavailable for this Workspace.",
     "detachedHead": "Detached HEAD",

@@ -1,26 +1,14 @@
 import { createInstance } from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
-import en from './locales/en.json';
-import ja from './locales/ja.json';
-import zhCN from './locales/zh-CN.json';
-import zhHK from './locales/zh-HK.json';
-import zhTW from './locales/zh-TW.json';
+import {
+  I18NEXT_RESOURCES,
+  SUPPORTED_LOCALES,
+  TRANSLATION_CATALOGS,
+  type SupportedLocale,
+} from '../../i18n/resources';
 
-export const SUPPORTED_LOCALES = ['en', 'zh-CN', 'zh-TW', 'zh-HK', 'ja'] as const;
-export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
-
-export const TRANSLATION_CATALOGS = {
-  en,
-  ja,
-  'zh-CN': zhCN,
-  'zh-HK': zhHK,
-  'zh-TW': zhTW,
-} as const;
-
-const resources = Object.fromEntries(
-  Object.entries(TRANSLATION_CATALOGS).map(([locale, translation]) => [locale, { translation }]),
-);
+export { SUPPORTED_LOCALES, TRANSLATION_CATALOGS, type SupportedLocale } from '../../i18n/resources';
 
 /** Maps one BCP 47 language tag to the closest locale shipped by Hearth. */
 export function matchSupportedLocale(language: string): SupportedLocale | undefined {
@@ -74,7 +62,7 @@ export async function readPreferredLanguages(
 export async function initializeI18n(preferredLanguages: readonly string[]): Promise<SupportedLocale> {
   const locale = resolveSupportedLocale(preferredLanguages);
   await desktopI18n.use(initReactI18next).init({
-    resources,
+    resources: I18NEXT_RESOURCES,
     lng: locale,
     fallbackLng: 'en',
     defaultNS: 'translation',

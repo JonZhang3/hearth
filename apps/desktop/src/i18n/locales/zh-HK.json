@@ -1,5 +1,6 @@
 {
   "common": { "add": "新增", "back": "返回", "browse": "瀏覽", "cancel": "取消", "close": "關閉", "confirm": "確認", "delete": "刪除", "refresh": "重新整理", "pleaseWait": "請稍候" },
+  "nativeDialogs": { "providerMaintenance": { "install": { "title": "安裝智能體", "message": "確認安裝此智能體？", "confirm": "安裝" }, "update": { "title": "更新智能體", "message": "確認更新此智能體？", "confirm": "更新" }, "commandIntroduction": "將執行以下命令：", "cancel": "取消" } },
   "sourceControl": {
     "unavailable": "目前 Workspace 無法使用原始碼控制。", "detachedHead": "分離的 HEAD", "operationActive": "正在進行 {{operation}}", "continue": "繼續", "abort": "中止",
     "changes": "變更", "commits": "提交", "branches": "分支", "remotes": "遠端儲存庫", "treeView": "以樹狀方式檢視", "listView": "以清單方式檢視", "moreActions": "更多操作", "resizeSection": "調整{{section}}高度", "stageChanges": "暫存變更", "unstageChanges": "取消暫存", "discardChanges": "捨棄變更", "deleteUntracked": "刪除未追蹤檔案", "localBranches": "本機分支", "remoteBranches": "遠端分支",

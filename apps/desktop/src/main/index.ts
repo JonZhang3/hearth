@@ -60,6 +60,7 @@ import {
   GitTagCreateInputSchema,
 } from '@hearth/contracts';
 import { RuntimeClient, RuntimeRequestError } from './runtime-client';
+import { changeMainLocale, initializeMainI18n, mainI18n } from '../i18n/main';
 import { resolveDefaultProjectParentDirectory, resolveHearthDataRoot } from './data-root';
 import { WorkspaceWatchRegistry } from './file-watch-registry';
 import { writeNativeFileClipboard } from './native-file-clipboard';
@@ -93,7 +94,7 @@ let closeRequestSequence = 0;
 let pendingCloseRequest: { requestId: number; isQuitting: boolean; acknowledged: boolean } | undefined;
 let quitRendererAckTimer: ReturnType<typeof setTimeout> | undefined;
 let activeRuntimeInstanceId: RuntimeInstanceId | undefined;
-let terminalLinkLocale: DesktopLocale = 'en';
+let desktopLocale: DesktopLocale = 'en';
 type WindowOpenReason = 'initial' | 'reactivation';
 const windowOpenReasons = new Map<number, WindowOpenReason>();
 const runtimeWaiters = new Set<(client: RuntimeClient) => void>();
@@ -222,7 +223,7 @@ async function readTerminalApplicationIcon(targetPath: string): Promise<Electron
 
 /** Presents the only user-controlled authorization boundary for external Terminal paths. */
 async function confirmTerminalLinkAccess(request: TerminalLinkConfirmation<Electron.NativeImage>): Promise<boolean> {
-  const messages = terminalLinkMessages(terminalLinkLocale);
+  const messages = terminalLinkMessages(desktopLocale);
   const directoryDetail = request.directoryPath ? `\n\n${messages.directoryGrant(displayNativePath(request.directoryPath))}` : '';
   const options: Electron.MessageBoxOptions =
     request.kind === 'authorize-directory'
@@ -267,19 +268,16 @@ function displayNativePath(value: string): string {
   return JSON.stringify(value).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, (character) => `\\u${character.codePointAt(0)!.toString(16).padStart(4, '0')}`);
 }
 
-/** Builds a localized native confirmation for a privileged Provider maintenance command. */
+/** Builds a localized native confirmation whose default action uses the system accent color. */
 function providerMaintenanceDialog(action: 'install' | 'update', commandPreview: string): Electron.MessageBoxOptions {
-  const language = terminalLinkLocale.toLowerCase();
-  const chinese = language.startsWith('zh');
-  const japanese = language.startsWith('ja');
-  const operation = action === 'install' ? (chinese ? '安装' : japanese ? 'インストール' : 'Install') : chinese ? '更新' : japanese ? '更新' : 'Update';
+  const actionKey = `nativeDialogs.providerMaintenance.${action}` as const;
   return {
     type: 'warning',
-    title: chinese ? `${operation} Provider` : japanese ? `Provider を${operation}` : `${operation} Provider`,
-    message: chinese ? `确认${operation}此 Provider？` : japanese ? `この Provider を${operation}しますか？` : `${operation} this Provider?`,
-    detail: `${chinese ? '将执行以下命令：' : japanese ? '次のコマンドを実行します:' : 'The following command will run:'}\n\n${commandPreview}`,
-    buttons: [operation, chinese ? '取消' : japanese ? 'キャンセル' : 'Cancel'],
-    defaultId: 1,
+    title: mainI18n.t(`${actionKey}.title`),
+    message: mainI18n.t(`${actionKey}.message`),
+    detail: `${mainI18n.t('nativeDialogs.providerMaintenance.commandIntroduction')}\n\n${commandPreview}`,
+    buttons: [mainI18n.t(`${actionKey}.confirm`), mainI18n.t('nativeDialogs.providerMaintenance.cancel')],
+    defaultId: 0,
     cancelId: 1,
     noLink: true,
   };
@@ -653,9 +651,10 @@ function registerDesktopHandlers(): void {
     }
     return resolveSystemScrollbarVisibility(process.platform, macPreference);
   });
-  ipcMain.handle('hearth:system:set-locale', (event, input: unknown) => {
+  ipcMain.handle('hearth:system:set-locale', async (event, input: unknown) => {
     assertTrustedSender(event);
-    terminalLinkLocale = DesktopLocaleSchema.parse(input);
+    desktopLocale = DesktopLocaleSchema.parse(input);
+    await changeMainLocale(desktopLocale);
     return null;
   });
   ipcMain.handle('hearth:system:app-version', () => app.getVersion());
@@ -723,12 +722,14 @@ function registerDesktopHandlers(): void {
   );
   ipcMain.handle('hearth:provider:application-settings:get', async () => (await requireRuntimeClient()).request('provider.applicationSettings.get', {}));
   ipcMain.handle('hearth:provider:application-settings:update', async (_event, patch: unknown) => (await requireRuntimeClient()).request('provider.applicationSettings.update', { patch: ProviderApplicationSettingsPatchSchema.parse(patch) }));
-  ipcMain.handle('hearth:provider:maintain', async (_event, input: unknown) => {
+  ipcMain.handle('hearth:provider:maintain', async (event, input: unknown) => {
+    assertTrustedSender(event);
     const client = await requireRuntimeClient();
     const preview = await client.request('provider.maintenance.prepare', {
       input: ProviderMaintenancePrepareInputSchema.parse(input),
     });
-    const result = mainWindow ? await dialog.showMessageBox(mainWindow, providerMaintenanceDialog(preview.action, preview.commandPreview)) : await dialog.showMessageBox(providerMaintenanceDialog(preview.action, preview.commandPreview));
+    if (!mainWindow || mainWindow.isDestroyed()) return null;
+    const result = await dialog.showMessageBox(mainWindow, providerMaintenanceDialog(preview.action, preview.commandPreview));
     if (result.response !== 0) return null;
     return client.request('provider.maintenance.execute', { resolutionId: preview.resolutionId }, 610_000);
   });
@@ -1232,8 +1233,9 @@ function createWindow(openReason: WindowOpenReason): void {
   }
 }
 
-void app.whenReady().then(() => {
-  terminalLinkLocale = resolveTerminalLinkLocale(app.getPreferredSystemLanguages());
+void app.whenReady().then(async () => {
+  desktopLocale = resolveTerminalLinkLocale(app.getPreferredSystemLanguages());
+  await initializeMainI18n(desktopLocale);
   registerDesktopHandlers();
   startRuntime();
   createWindow('initial');
