@@ -3,7 +3,7 @@ import { ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
 import type { ProviderAdapter, RecoverSessionInput, InterruptTurnInput } from '../../provider-adapter';
 import { HearthRuntimeError } from '../../errors';
-import { asRecord, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent } from '../shared';
+import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolPresentation } from '../shared';
 import { CodexAppServerClient } from './client';
 import { CodexAccountReadResultSchema, CodexModelListResultSchema, CodexObjectResultSchema, CodexThreadResultSchema, CodexThreadWithTurnsResultSchema, CodexTurnResultSchema } from './protocol';
 
@@ -425,7 +425,7 @@ export class CodexAdapter implements ProviderAdapter {
       context.providerTurnId = undefined;
     } else if (method === 'item/agentMessage/delta' || method === 'item/reasoning/textDelta' || method === 'item/reasoning/summaryTextDelta') {
       const delta = readString(record, 'delta');
-      if (delta) this.queue.push(runtimeEvent(this.config, 'content.delta', { delta, stream: method.includes('reasoning') ? 'reasoning' : 'assistant' }, refs));
+      if (delta) this.queue.push(contentDeltaEvent(this.config, { delta, stream: method.includes('reasoning') ? 'reasoning' : 'assistant' }, refs));
     } else if (method === 'turn/plan/updated' || method === 'item/plan/delta') {
       this.queue.push(runtimeEvent(this.config, 'codex.plan.updated', { params }, refs));
     } else if (method === 'turn/diff/updated') {
@@ -447,7 +447,21 @@ export class CodexAdapter implements ProviderAdapter {
     } else if (method === 'warning' || method === 'configWarning' || method === 'deprecationNotice') {
       this.queue.push(runtimeEvent(this.config, 'runtime.warning', { method, params }, refs));
     } else if (method === 'item/started' || method === 'item/completed') {
-      this.queue.push(runtimeEvent(this.config, method === 'item/started' ? 'item.started' : 'item.completed', { params }, refs));
+      const item = asRecord(record.item);
+      const itemId = readString(item, 'id') ?? readString(record, 'itemId');
+      const presentation = codexToolPresentation(item);
+      if (presentation) {
+        this.queue.push(toolActivityEvent(
+          this.config,
+          method === 'item/started' ? 'item.started' : 'item.completed',
+          {
+            ...presentation,
+            status: method === 'item/started' ? 'running' : codexItemFailed(item) ? 'failed' : 'completed',
+            data: { params },
+          },
+          { ...refs, ...(itemId ? { itemId } : {}) },
+        ));
+      }
     } else if (method === 'error') {
       this.queue.push(runtimeEvent(this.config, 'runtime.error', { params }, refs));
     }
@@ -482,4 +496,26 @@ export class CodexAdapter implements ProviderAdapter {
     if (!context) throw new HearthRuntimeError('SESSION_NOT_FOUND', `No Codex session for ${threadId}.`, false, 'codex');
     return context;
   }
+}
+
+/** Maps Codex App Server item variants to one transport-neutral tool Activity. */
+function codexToolPresentation(item: Record<string, unknown> | undefined) {
+  if (!item) return undefined;
+  const itemType = readString(item, 'type') ?? '';
+  if (itemType === 'agentMessage' || itemType === 'reasoning' || itemType === 'plan') return undefined;
+  const toolName = readString(item, 'name') ?? readString(item, 'tool') ?? (itemType || 'Tool');
+  const input = item.input ?? item.arguments ?? item;
+  const base = toolPresentation(toolName, input);
+  const target = base.target
+    ?? readString(item, 'command')
+    ?? readString(item, 'path')
+    ?? readString(item, 'server');
+  const detail = readString(item, 'output') ?? readString(item, 'error') ?? readString(item, 'status');
+  return { toolName, ...base, ...(target ? { target } : {}), ...(detail ? { detail } : {}) };
+}
+
+/** Detects failure markers shared by Codex item completion variants. */
+function codexItemFailed(item: Record<string, unknown> | undefined): boolean {
+  const status = readString(item, 'status');
+  return status === 'failed' || status === 'error' || item?.isError === true;
 }

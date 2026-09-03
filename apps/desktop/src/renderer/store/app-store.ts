@@ -19,6 +19,7 @@ import { AUTO_SAVE_DELAY_STORAGE_KEY, AUTO_SAVE_MODE_STORAGE_KEY, clampAutoSaveD
 export type TopLevelView = 'workbench' | 'settings';
 export type SettingsSection = 'general' | 'appearance' | 'git-source-control' | 'providers';
 export type LanguagePreference = 'system' | SupportedLocale;
+export interface FileNavigationTarget { line: number; column?: number; nonce: number }
 
 const LANGUAGE_STORAGE_KEY = 'hearth-language';
 
@@ -34,6 +35,7 @@ interface WorkspaceSlice {
   applicationCloseConfirmation: boolean;
   applicationCloseRequest?: { requestId: number; isQuitting: boolean };
   fileWorkingCopies: Record<string, FileWorkingCopy>;
+  fileNavigationTargets: Record<string, FileNavigationTarget>;
   initializeWorkspace(): Promise<void>;
   addLocalProject(input: ProjectAddInput): Promise<ProjectAddResult>;
   cloneProject(input: ProjectCloneInput): Promise<ProjectWithWorkspaces>;
@@ -42,7 +44,7 @@ interface WorkspaceSlice {
   selectWorkspace(workspace: Workspace): Promise<void>;
   showStandaloneChat(): Promise<void>;
   createTab(kind: PlaceholderTabKind): Promise<void>;
-  openFile(relativePath: string, title: string): Promise<void>;
+  openFile(relativePath: string, title: string, target?: Omit<FileNavigationTarget, 'nonce'>): Promise<void>;
   openGitDiff(source: GitDiffSource, title: string): Promise<void>;
   setSourceControlPreferences(preferences: WorkspaceSession['sidebar']['sourceControl']): Promise<void>;
   updateFileTab(tabId: string, patch: Partial<Pick<FileTab, 'viewMode' | 'dirtyDraftContent' | 'diskBaseline'>>): Promise<void>;
@@ -716,6 +718,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     applicationCloseConfirmation: false,
     applicationCloseRequest: undefined,
     fileWorkingCopies: {},
+    fileNavigationTargets: {},
     chatThreads: {},
     chatScrollByThread: {},
 
@@ -1027,14 +1030,16 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
     },
 
-    async openFile(relativePath, title) {
+    async openFile(relativePath, title, target) {
       const session = get().workspaceSession;
       if (!session) return;
       void prefetchFileRead(session.workspaceId, relativePath).catch(() => undefined);
       const existing = session.tabs.find((tab): tab is FileTab => tab.kind === 'file' && tab.status === 'ready' && tab.relativePath === relativePath);
       if (existing) {
+        if (target) set((state) => ({ fileNavigationTargets: { ...state.fileNavigationTargets, [existing.id]: { ...target, nonce: Date.now() } } }));
         await persistWorkspace({
           ...session,
+          tabs: target ? session.tabs.map((tab) => tab.id === existing.id ? { ...existing, viewMode: 'source' as const } : tab) : session.tabs,
           activeTabId: existing.id,
           updatedAt: new Date().toISOString(),
         });
@@ -1047,9 +1052,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
         status: 'ready',
         workspaceId: session.workspaceId,
         relativePath,
-        viewMode: 'preview',
+        viewMode: target ? 'source' : 'preview',
         createdAt: new Date().toISOString(),
       };
+      if (target) set((state) => ({ fileNavigationTargets: { ...state.fileNavigationTargets, [tab.id]: { ...target, nonce: Date.now() } } }));
       await persistWorkspace({
         ...session,
         tabs: [...session.tabs, tab],
@@ -1602,6 +1608,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
         set((state) => {
           const fileWorkingCopies = { ...state.fileWorkingCopies };
           delete fileWorkingCopies[tabId];
+          const fileNavigationTargets = { ...state.fileNavigationTargets };
+          delete fileNavigationTargets[tabId];
           const chatScrollByThread = { ...state.chatScrollByThread };
           const chatThreads = { ...state.chatThreads };
           if (chatTab) {
@@ -1609,7 +1617,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             const cached = chatThreads[chatTab.threadId];
             if (cached && !cached.draftDirty && !cached.draftSaving && !cached.mutation) delete chatThreads[chatTab.threadId];
           }
-          return { fileWorkingCopies, chatScrollByThread, chatThreads };
+          return { fileWorkingCopies, fileNavigationTargets, chatScrollByThread, chatThreads };
         });
         if (chatInterruptError) set({ workspaceError: chatInterruptError });
       } catch (reason) {

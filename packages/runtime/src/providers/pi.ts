@@ -7,7 +7,7 @@ import { ThreadIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
 import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
 import { HearthRuntimeError } from '../errors';
-import { asRecord, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent } from './shared';
+import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolPresentation } from './shared';
 
 interface PiContext {
   session: ProviderSession;
@@ -578,26 +578,37 @@ export class PiAdapter implements ProviderAdapter {
     };
     if (type === 'message_update') {
       const assistantEvent = asRecord(event?.assistantMessageEvent);
+      const assistantEventType = readString(assistantEvent, 'type');
       const delta = readString(assistantEvent, 'delta');
-      if (delta)
+      if (delta && (assistantEventType === 'text_delta' || assistantEventType === 'thinking_delta'))
         this.queue.push(
-          runtimeEvent(
+          contentDeltaEvent(
             this.config,
-            'content.delta',
             {
               delta,
-              stream: assistantEvent?.type === 'thinking_delta' ? 'reasoning' : 'assistant',
+              stream: assistantEventType === 'thinking_delta' ? 'reasoning' : 'assistant',
             },
             { threadId: context.session.threadId, turnId, providerRefs },
           ),
         );
     } else if (type === 'tool_execution_start' || type === 'tool_execution_update' || type === 'tool_execution_end') {
       const eventType = type === 'tool_execution_start' ? 'item.started' : type === 'tool_execution_end' ? 'item.completed' : 'item.updated';
+      const toolName = readString(event, 'toolName') ?? 'Tool';
+      const input = event?.args;
+      const result = event?.result ?? event?.partialResult;
+      const presentation = toolPresentation(toolName, input);
+      const detail = toolDetail(result);
       this.queue.push(
-        runtimeEvent(
+        toolActivityEvent(
           this.config,
           eventType,
-          { event },
+          {
+            toolName,
+            ...presentation,
+            status: type === 'tool_execution_end' ? (event?.isError === true ? 'failed' : 'completed') : 'running',
+            ...(detail ? { detail } : {}),
+            data: { event },
+          },
           {
             threadId: context.session.threadId,
             turnId,
@@ -647,4 +658,18 @@ export class PiAdapter implements ProviderAdapter {
     if (!context) throw new HearthRuntimeError('SESSION_NOT_FOUND', `No Pi session for ${threadId}.`, false, 'pi');
     return context;
   }
+}
+
+/** Extracts bounded plain text from Pi's text-block or scalar tool results. */
+function toolDetail(value: unknown): string | undefined {
+  if (typeof value === 'string') return value.trim() || undefined;
+  const record = asRecord(value);
+  if (!record) return undefined;
+  if (typeof record.text === 'string') return record.text.trim() || undefined;
+  const content = Array.isArray(record.content) ? record.content : [];
+  const text = content.flatMap((entry) => {
+    const block = asRecord(entry);
+    return typeof block?.text === 'string' ? [block.text] : [];
+  }).join('\n').trim();
+  return text || undefined;
 }

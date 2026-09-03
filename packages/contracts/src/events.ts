@@ -23,6 +23,26 @@ export const RuntimeEventTypeSchema = z.enum([
   'pi.resources.updated', 'pi.extensionUi.requested', 'pi.extensionUi.updated',
 ]);
 export type RuntimeEventType = z.infer<typeof RuntimeEventTypeSchema>;
+
+/** Text-only content accepted by Chat projections from every Provider adapter. */
+export const ProviderContentDeltaPayloadSchema = z.object({
+  stream: z.enum(['assistant', 'reasoning']),
+  delta: z.string().min(1),
+  blockId: z.string().min(1).optional(),
+});
+export type ProviderContentDeltaPayload = z.infer<typeof ProviderContentDeltaPayloadSchema>;
+
+/** Transport-neutral presentation data for one logical Provider tool call. */
+export const ProviderToolActivityPayloadSchema = z.object({
+  toolName: z.string().trim().min(1),
+  action: z.enum(['read', 'edit', 'run', 'search', 'tool']),
+  target: z.string().optional(),
+  detail: z.string().optional(),
+  status: z.enum(['running', 'completed', 'failed']),
+  data: z.record(z.string(), z.unknown()).optional(),
+});
+export type ProviderToolActivityPayload = z.infer<typeof ProviderToolActivityPayloadSchema>;
+
 export const ProviderRuntimeEventSchema = z.object({
   eventId: z.string().min(1), type: RuntimeEventTypeSchema, createdAt: z.string().datetime(),
   provider: ProviderKindSchema.optional(), providerInstanceId: ProviderInstanceIdSchema.optional(),

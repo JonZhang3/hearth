@@ -145,11 +145,12 @@ function triggerClipboardAction(
 }
 
 /** Renders a local-worker Monaco model while retaining undo and view state across tab switches. */
-export function FileMonacoEditor({ modelPath, language, content, readOnly = false, onChange, onBlur }: {
+export function FileMonacoEditor({ modelPath, language, content, readOnly = false, navigationTarget, onChange, onBlur }: {
   modelPath: string;
   language: SyntaxLanguageId;
   content: string;
   readOnly?: boolean;
+  navigationTarget?: { line: number; column?: number; nonce: number };
   onChange: (content: string) => void;
   onBlur?: () => void;
 }) {
@@ -227,7 +228,7 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
       suppressChangeRef.current = false;
     }
     const saved = viewStates.get(modelPath);
-    if (saved) requestAnimationFrame(() => instance.restoreViewState(saved));
+    if (saved && !navigationTarget) requestAnimationFrame(() => instance.restoreViewState(saved));
     const container = instance.getContainerDomNode();
     const host = container.closest<HTMLElement>('.file-monaco-editor-host');
     const onPasteEvent = (event: ClipboardEvent): void => {
@@ -266,7 +267,7 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
       disposeContextMenuCursor.dispose();
       disposeBlur.dispose();
     };
-  }, [modelPath, onChange, t]);
+  }, [modelPath, navigationTarget, onChange, t]);
 
   /** Returns the current imperative editor without exposing it through React State or Props. */
   const getEditor = useCallback(() => editorRef.current, []);
@@ -281,6 +282,18 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
     instance?.pushUndoStop();
     suppressChangeRef.current = false;
   }, [content]);
+
+  /** Moves an existing Monaco model to a Chat-provided source location without recreating it. */
+  useEffect(() => {
+    const instance = editorRef.current;
+    const model = instance?.getModel();
+    if (!instance || !model || !navigationTarget) return;
+    const lineNumber = Math.min(navigationTarget.line, model.getLineCount());
+    const column = Math.min(navigationTarget.column ?? 1, model.getLineMaxColumn(lineNumber));
+    instance.setPosition({ lineNumber, column });
+    instance.revealPositionInCenter({ lineNumber, column });
+    instance.focus();
+  }, [editorGeneration, navigationTarget]);
 
   useLayoutEffect(() => () => {
     rememberViewState(modelPath, editorRef.current?.saveViewState() ?? null);

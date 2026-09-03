@@ -1,6 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { AlertCircleIcon, Attachment01Icon, Edit02Icon, EllipsisIcon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
+import { AlertCircleIcon, ArrowDown01Icon, Attachment01Icon, ComputerTerminal01Icon, Edit02Icon, EllipsisIcon, File01Icon, PencilLineIcon, Search01Icon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
 import type { ApprovalDecision, ChatActivity, ChatMessage, ChatTab, ModelSelection } from '@hearth/contracts';
 import type { RuntimeMode } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
@@ -15,7 +15,7 @@ import { TodoList } from '@hearth/ui/components/agents/todo-list';
 import { CodeBlock } from '@hearth/ui/components/agents/code-block';
 import { PromptInput } from '@hearth/ui/components/agents/prompt-input';
 import { cn } from '@hearth/ui/lib/utils';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -28,10 +28,8 @@ import { ProviderModelPicker } from '../providers/provider-model-picker';
 import { useAppStore } from '../../store/app-store';
 import { chatComposerLayout } from './chat-composer-layout';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
-
-type TimelineRow =
-  | { id: string; type: 'message'; createdAt: string; value: ChatMessage }
-  | { id: string; type: 'activity'; createdAt: string; value: ChatActivity };
+import { resolveChatFileLink } from './chat-file-links';
+import { buildChatTimeline } from './chat-timeline';
 
 /** Renders one durable Thread while keeping Workspace resources outside the Chat lifecycle. */
 export function ChatView({ tab }: { tab: ChatTab }) {
@@ -47,12 +45,15 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const respondChatApproval = useAppStore((state) => state.respondChatApproval);
   const respondChatUserInput = useAppStore((state) => state.respondChatUserInput);
   const setChatScroll = useAppStore((state) => state.setChatScroll);
+  const projects = useAppStore((state) => state.projects);
+  const openFile = useAppStore((state) => state.openFile);
   const snapshot = chatState?.snapshot;
   const draft = chatState?.draft ?? '';
   const error = chatState?.error;
   const submitting = chatState?.mutation === 'send';
   const configurationPending = chatState?.mutation === 'configuration';
   const [composerWidth, setComposerWidth] = useState<number | null>(null);
+  const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(() => new Set());
   const chatViewRef = useRef<HTMLElement | null>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -76,13 +77,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     return () => observer.disconnect();
   }, []);
 
-  const rows = useMemo<TimelineRow[]>(() => {
-    if (!snapshot) return [];
-    return [
-      ...snapshot.messages.map((value): TimelineRow => ({ id: `message:${value.id}`, type: 'message', createdAt: value.createdAt, value })),
-      ...snapshot.activities.map((value): TimelineRow => ({ id: `activity:${value.id}`, type: 'activity', createdAt: value.createdAt, value })),
-    ].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
-  }, [snapshot]);
+  const rows = useMemo(() => snapshot ? buildChatTimeline(snapshot) : [], [snapshot]);
+  const workspacePath = useMemo(() => projects.flatMap(({ workspaces }) => workspaces).find(({ id }) => id === tab.workspaceId)?.path, [projects, tab.workspaceId]);
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => viewportRef.current,
@@ -208,8 +204,14 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                   style={{ transform: `translateY(${item.start}px)` }}
                 >
                   {row.type === 'message'
-                    ? <ChatMessageRow message={row.value} />
-                    : <ChatActivityRow
+                    ? <ChatMessageRow message={row.value} workspacePath={workspacePath} onOpenFile={(relativePath, line, column) => void openFile(relativePath, relativePath.split('/').at(-1) ?? relativePath, line ? { line, ...(column ? { column } : {}) } : undefined)} />
+                    : row.type === 'tool-group'
+                      ? <ToolActivityGroup activities={row.values} expanded={expandedToolGroups.has(row.id)} onExpandedChange={(expanded) => setExpandedToolGroups((current) => {
+                          const next = new Set(current);
+                          if (expanded) next.add(row.id); else next.delete(row.id);
+                          return next;
+                        })} />
+                      : <ChatActivityRow
                         activity={row.value}
                         onApproval={(requestId, decision) => void respondChatApproval(tab.threadId, requestId, decision)}
                         onUserInput={(input) => void respondChatUserInput({ threadId: tab.threadId, ...input })}
@@ -353,7 +355,7 @@ function permissionIcon(mode: RuntimeMode) {
   return ShieldQuestionMarkIcon;
 }
 
-function ChatMessageRow({ message }: { message: ChatMessage }) {
+function ChatMessageRow({ message, workspacePath, onOpenFile }: { message: ChatMessage; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void }) {
   if (message.stream === 'reasoning') {
     return <AgentActivity items={[{ id: message.id, type: 'text', content: message.content }]} status={message.status === 'streaming' ? 'working' : 'complete'} defaultOpen={message.status === 'streaming'} />;
   }
@@ -363,7 +365,7 @@ function ChatMessageRow({ message }: { message: ChatMessage }) {
       <MessageContent>
         <MessageBubble variant={user ? 'soft' : 'ghost'}>
           <MessageBubbleContent className={cn(!user && 'w-full max-w-none', message.status === 'failed' && 'text-destructive')}>
-            <MarkdownContent content={message.content} streaming={message.status === 'streaming'} />
+            <MarkdownContent content={message.content} streaming={message.status === 'streaming'} workspacePath={workspacePath} onOpenFile={onOpenFile} />
           </MessageBubbleContent>
         </MessageBubble>
       </MessageContent>
@@ -371,26 +373,63 @@ function ChatMessageRow({ message }: { message: ChatMessage }) {
   );
 }
 
-function MarkdownContent({ content, streaming }: { content: string; streaming: boolean }) {
+function MarkdownContent({ content, streaming, workspacePath, onOpenFile }: { content: string; streaming: boolean; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void }) {
   return (
     <div className="markdown-preview prose prose-sm max-w-none break-words text-foreground dark:prose-invert prose-pre:bg-transparent prose-pre:p-0">
       <ReactMarkdown
+        urlTransform={(url) => url.startsWith('file:') ? url : defaultUrlTransform(url)}
         remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
         rehypePlugins={[rehypeKatex]}
         components={{
-          a: ({ href, children }) => <a href={href} onClick={(event) => { event.preventDefault(); if (href) void window.hearth.openExternal(href); }}>{children}</a>,
+          a: ({ href, children }) => {
+            const file = href && workspacePath ? resolveChatFileLink(href, workspacePath) : undefined;
+            if (file) return <button type="button" disabled={!file.openable} className={cn('font-mono underline underline-offset-2', file.openable ? 'cursor-pointer' : 'cursor-default text-muted-foreground')} title={file.path} onClick={() => file.relativePath && onOpenFile(file.relativePath, file.line, file.column)}>{children}</button>;
+            return <a href={href} onClick={(event) => { event.preventDefault(); if (href) void window.hearth.openExternal(href); }}>{children}</a>;
+          },
           pre: ({ children }) => <>{children}</>,
           code: ({ className, children }) => {
             const language = /language-([\w-]+)/.exec(className ?? '')?.[1];
             const value = String(children).replace(/\n$/, '');
             return language
               ? <CodeBlock code={value} language={agentCodeLanguage(language)} status={streaming ? 'streaming' : 'complete'} showLineNumbers={value.includes('\n')} />
-              : <code className={cn('markdown-inline-code', className)}>{children}</code>;
+              : (() => {
+                  const file = workspacePath ? resolveChatFileLink(value, workspacePath) : undefined;
+                  return file
+                    ? <button type="button" disabled={!file.openable} className={cn('markdown-inline-code font-mono', file.openable ? 'cursor-pointer hover:text-foreground' : 'cursor-default text-muted-foreground')} title={file.path} onClick={() => file.relativePath && onOpenFile(file.relativePath, file.line, file.column)}>{children}</button>
+                    : <code className={cn('markdown-inline-code', className)}>{children}</code>;
+                })();
           },
         }}
       >{content}</ReactMarkdown>
     </div>
   );
+}
+
+/** Shows the newest tool call by default and reveals previous calls in chronological order. */
+function ToolActivityGroup({ activities, expanded, onExpandedChange }: { activities: ChatActivity[]; expanded: boolean; onExpandedChange: (expanded: boolean) => void }) {
+  const previous = activities.slice(0, -1);
+  const visible = expanded ? activities : activities.slice(-1);
+  return <div className="space-y-0.5 text-sm">
+    {previous.length > 0 ? <button type="button" className="flex h-7 items-center gap-1.5 rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={expanded} onClick={() => onExpandedChange(!expanded)}>
+      <HugeiconsIcon icon={ArrowDown01Icon} className={cn('size-3.5 transition-transform', expanded && 'rotate-180')} aria-hidden="true" />
+      {expanded ? 'Show fewer tool calls' : `+${previous.length} previous tool ${previous.length === 1 ? 'call' : 'calls'}`}
+    </button> : null}
+    {visible.map((activity) => <ToolActivityRow key={activity.id} activity={activity} />)}
+  </div>;
+}
+
+/** Renders normalized and legacy tool Activities with the same compact visual vocabulary. */
+function ToolActivityRow({ activity }: { activity: ChatActivity }) {
+  const action = typeof activity.payload.action === 'string' ? activity.payload.action : 'tool';
+  const target = typeof activity.payload.target === 'string' ? activity.payload.target : activity.detail;
+  const icon = action === 'read' ? File01Icon : action === 'edit' ? PencilLineIcon : action === 'run' ? ComputerTerminal01Icon : action === 'search' ? Search01Icon : Wrench01Icon;
+  return <div className="flex min-h-8 min-w-0 items-center gap-2.5 rounded-md px-1.5 py-0.5 leading-5">
+    <HugeiconsIcon icon={icon} className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+    <span className="shrink-0 font-medium text-foreground/90">{activity.title}</span>
+    {target ? <span className="min-w-0 flex-1 truncate rounded-lg bg-muted/80 px-2.5 py-1 font-mono text-xs text-muted-foreground/70" title={target}>{target}</span> : null}
+    {activity.status === 'running' ? <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-foreground/50" aria-label="Running" /> : null}
+    {activity.status === 'failed' ? <HugeiconsIcon icon={AlertCircleIcon} className="size-4 shrink-0 text-destructive" aria-label="Failed" /> : null}
+  </div>;
 }
 
 function ChatActivityRow({

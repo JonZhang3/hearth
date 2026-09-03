@@ -34,6 +34,7 @@ export function FileEditor({ tab, workspacePath }: { tab: FileTab; workspacePath
   const saveFileTab = useAppStore((state) => state.saveFileTab);
   const autoSaveMode = useAppStore((state) => state.autoSaveMode);
   const workingCopy = useAppStore((state) => state.fileWorkingCopies[tab.id]);
+  const navigationTarget = useAppStore((state) => state.fileNavigationTargets[tab.id]);
   const initializeWorkingCopy = useAppStore((state) => state.initializeFileWorkingCopy);
   const updateWorkingCopy = useAppStore((state) => state.updateFileWorkingCopy);
   const replaceWorkingCopy = useAppStore((state) => state.replaceFileWorkingCopy);
@@ -173,7 +174,7 @@ export function FileEditor({ tab, workspacePath }: { tab: FileTab; workspacePath
   else if (result.kind === 'unsupported-binary') body = <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Binary file preview is not supported.</div>;
   else if (result.kind === 'binary-preview') body = <Suspense fallback={<ViewerFallback />}>{result.mimeType === 'application/pdf' ? <PdfViewer contentBase64={result.contentBase64} filePath={tab.relativePath} /> : <ImageViewer contentBase64={result.contentBase64} mimeType={result.mimeType} filePath={tab.relativePath} />}</Suspense>;
   else if (showingPreview && kind === 'markdown') body = preview;
-  else body = showingPreview ? <Suspense fallback={<ViewerFallback />}>{preview}</Suspense> : <FileMonacoEditor modelPath={modelPath} language={language} content={content} onChange={applyContentChange} onBlur={saveOnFocusChange} />;
+  else body = showingPreview ? <Suspense fallback={<ViewerFallback />}>{preview}</Suspense> : <FileMonacoEditor modelPath={modelPath} language={language} content={content} navigationTarget={navigationTarget} onChange={applyContentChange} onBlur={saveOnFocusChange} />;
 
   return <div className="file-editor-surface relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
     <div className="flex h-10 shrink-0 items-center gap-2 border-b px-2">

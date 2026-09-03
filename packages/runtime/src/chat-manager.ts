@@ -4,6 +4,7 @@ import {
   ChatActivitySchema,
   ChatMessageIdSchema,
   ChatMessageSchema,
+  ProviderToolActivityPayloadSchema,
   ChatTabSchema,
   ChatThreadSchema,
   ThreadIdSchema,
@@ -34,8 +35,8 @@ import type { SessionSnapshotStore } from './session-store.ts';
 const ACTIVITY_TYPES = new Set([
   'item.started', 'item.updated', 'item.completed',
   'approval.requested', 'approval.resolved', 'userInput.requested', 'userInput.resolved',
-  'codex.plan.updated', 'codex.diff.updated', 'codex.command.updated', 'codex.fileChange.updated',
-  'claude.task.updated', 'claude.subagent.updated', 'claude.files.updated',
+  'codex.plan.updated', 'codex.diff.updated',
+  'claude.files.updated',
   'opencode.todo.updated', 'opencode.diff.updated', 'opencode.permission.updated', 'opencode.question.updated',
   'pi.queue.updated', 'pi.compaction.updated', 'pi.retry.updated', 'pi.extensionUi.requested', 'pi.extensionUi.updated',
   'runtime.warning', 'runtime.error',
@@ -270,12 +271,25 @@ export class ChatManager {
     const identity = event.requestId ?? event.itemId ?? event.eventId;
     const existing = this.storage.getChatActivity(identity);
     const kind = activityKind(event.type);
-    const status = event.type.endsWith('.resolved') || event.type === 'item.completed' ? 'completed' : event.type.includes('failed') || kind === 'error' ? 'failed' : event.type.endsWith('.requested') ? 'pending' : 'running';
+    const normalizedTool = ProviderToolActivityPayloadSchema.safeParse(event.payload);
+    const status = normalizedTool.success
+      ? normalizedTool.data.status
+      : event.type.endsWith('.resolved') || event.type === 'item.completed'
+        ? 'completed'
+        : event.type.includes('failed') || kind === 'error'
+          ? 'failed'
+          : event.type.endsWith('.requested')
+            ? 'pending'
+            : 'running';
+    const payload = { ...(existing?.payload ?? {}), ...event.payload };
+    const detail = normalizedTool.success
+      ? normalizedTool.data.detail ?? normalizedTool.data.target ?? existing?.detail
+      : formatBoundedActivityDetail(payload);
     const activity = ChatActivitySchema.parse({
       id: identity, threadId: thread.id, ...(event.turnId ? { turnId: event.turnId } : {}),
       ...(event.itemId ? { itemId: event.itemId } : {}), ...(event.requestId ? { requestId: event.requestId } : {}),
-      kind, eventType: event.type, status, title: activityTitle(event.type, event.payload),
-      detail: formatBoundedActivityDetail(event.payload), payload: event.payload,
+      kind, eventType: event.type, status, title: activityTitle(event.type, payload),
+      ...(detail ? { detail } : {}), payload,
       createdAt: existing?.createdAt ?? event.createdAt, updatedAt: event.createdAt,
     });
     const next = ChatThreadSchema.parse({ ...thread, revision: thread.revision + 1, updatedAt: event.createdAt });
@@ -337,7 +351,7 @@ function activityKind(type: string): ChatActivity['kind'] {
 }
 
 function activityTitle(type: string, payload: Record<string, unknown>): string {
-  const toolName = typeof payload.toolName === 'string' ? payload.toolName : undefined;
+  const toolName = findNestedString(payload, ['toolName', 'tool', 'name']);
   if (toolName) return toolName;
   if (type === 'approval.requested') return 'Approval required';
   if (type === 'userInput.requested') return 'Input required';
@@ -346,6 +360,21 @@ function activityTitle(type: string, payload: Record<string, unknown>): string {
   if (type === 'runtime.warning') return 'Warning';
   if (type === 'runtime.error' || type.includes('failed')) return 'Request failed';
   return type.replaceAll('.', ' ');
+}
+
+/** Finds legacy Provider labels without requiring historical Activity rewrites. */
+function findNestedString(value: unknown, keys: readonly string[], depth = 0): string | undefined {
+  if (depth > 3 || !value || typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  for (const key of keys) {
+    const candidate = record[key];
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  for (const candidate of Object.values(record)) {
+    const nested = findNestedString(candidate, keys, depth + 1);
+    if (nested) return nested;
+  }
+  return undefined;
 }
 
 /** Serializes Activity payloads without exceeding the shared Contract limit. */

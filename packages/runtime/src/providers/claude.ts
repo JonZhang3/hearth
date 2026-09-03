@@ -6,7 +6,7 @@ import { ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
 import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
 import { AsyncQueue } from '../async-queue';
 import { HearthRuntimeError } from '../errors';
-import { asRecord, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runCommandResult, runtimeEvent } from './shared';
+import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runCommandResult, runtimeEvent, toolActivityEvent, toolPresentation } from './shared';
 import type { CommandResult } from './shared';
 
 type DecisionResolver = (value: unknown) => void;
@@ -16,6 +16,7 @@ interface ClaudeContext {
   queryRuntime: any;
   pendingApprovals: Map<string, DecisionResolver>;
   pendingUserInputs: Map<string, DecisionResolver>;
+  activeTools: Map<string, { toolName: string; input: unknown }>;
   consumeTask: Promise<void>;
 }
 
@@ -349,6 +350,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       queryRuntime,
       pendingApprovals,
       pendingUserInputs,
+      activeTools: new Map(),
       consumeTask: Promise.resolve(),
     } as ClaudeContext;
     this.sessions.set(input.threadId, context);
@@ -569,15 +571,19 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (type === 'stream_event') {
       const event = asRecord(record?.event);
       const delta = asRecord(event?.delta);
-      const text = readString(delta, 'text') ?? readString(delta, 'thinking');
+      const deltaType = readString(delta, 'type');
+      const text = deltaType === 'text_delta'
+        ? readString(delta, 'text')
+        : deltaType === 'thinking_delta'
+          ? readString(delta, 'thinking')
+          : undefined;
       if (text)
         this.queue.push(
-          runtimeEvent(
+          contentDeltaEvent(
             this.config,
-            'content.delta',
             {
               delta: text,
-              stream: readString(delta, 'thinking') ? 'reasoning' : 'assistant',
+              stream: deltaType === 'thinking_delta' ? 'reasoning' : 'assistant',
             },
             { threadId: context.session.threadId, turnId },
           ),
@@ -589,19 +595,24 @@ export class ClaudeAdapter implements ProviderAdapter {
       const content = Array.isArray(messageBody?.content) ? messageBody.content : [];
       for (const block of content) {
         const item = asRecord(block);
-        if (item?.type === 'tool_use')
+        if (item?.type === 'tool_use') {
+          const itemId = readString(item, 'id');
+          const toolName = readString(item, 'name') ?? 'Tool';
+          const input = item?.input;
+          if (itemId) context.activeTools.set(itemId, { toolName, input });
           this.queue.push(
-            runtimeEvent(
+            toolActivityEvent(
               this.config,
               'item.started',
-              { item },
+              { toolName, ...toolPresentation(toolName, input), status: 'running', data: { item } },
               {
                 threadId: context.session.threadId,
                 turnId,
-                itemId: readString(item, 'id'),
+                itemId,
               },
             ),
           );
+        }
       }
       const uuid = readString(record, 'uuid');
       if (uuid && context.session.resumeCursor?.provider === 'claude') {
@@ -631,35 +642,56 @@ export class ClaudeAdapter implements ProviderAdapter {
       const content = Array.isArray(messageBody?.content) ? messageBody.content : [];
       for (const block of content) {
         const item = asRecord(block);
-        if (item?.type === 'tool_result')
+        if (item?.type === 'tool_result') {
+          const itemId = readString(item, 'tool_use_id');
+          const activeTool = itemId ? context.activeTools.get(itemId) : undefined;
+          const toolName = activeTool?.toolName ?? 'Tool';
           this.queue.push(
-            runtimeEvent(
+            toolActivityEvent(
               this.config,
               'item.completed',
-              { item },
+              {
+                toolName,
+                ...toolPresentation(toolName, activeTool?.input),
+                status: item?.is_error === true ? 'failed' : 'completed',
+                ...toolResultDetail(item),
+                data: { item },
+              },
               {
                 threadId: context.session.threadId,
                 turnId,
-                itemId: readString(item, 'tool_use_id'),
+                itemId,
               },
             ),
           );
+          if (itemId) context.activeTools.delete(itemId);
+        }
       }
     } else if (kind === 'tool_progress' || kind === 'task_progress' || kind === 'task_notification') {
       this.queue.push(runtimeEvent(this.config, 'claude.task.updated', { message: record }, { threadId: context.session.threadId, turnId }));
-      if (kind === 'tool_progress')
+      if (kind === 'tool_progress') {
+        const itemId = readString(record, 'tool_use_id');
+        const activeTool = itemId ? context.activeTools.get(itemId) : undefined;
+        const toolName = activeTool?.toolName ?? readString(record, 'tool_name') ?? 'Tool';
         this.queue.push(
-          runtimeEvent(
+          toolActivityEvent(
             this.config,
             'item.updated',
-            { message: record },
+            {
+              toolName,
+              ...toolPresentation(toolName, activeTool?.input),
+              status: 'running',
+              ...(readString(record, 'summary') ? { detail: readString(record, 'summary') } : {}),
+              data: { message: record },
+            },
             {
               threadId: context.session.threadId,
               turnId,
-              itemId: readString(record, 'tool_use_id'),
+              itemId,
             },
           ),
         );
+      }
       if (readString(record, 'subagent_type') || readString(record, 'agent_id')) {
         this.queue.push(runtimeEvent(this.config, 'claude.subagent.updated', { message: record }, { threadId: context.session.threadId, turnId }));
       }
@@ -768,4 +800,15 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (!context) throw new HearthRuntimeError('SESSION_NOT_FOUND', `No Claude session for ${threadId}.`, false, 'claude');
     return context;
   }
+}
+
+/** Converts Claude tool-result content into a compact Activity detail. */
+function toolResultDetail(item: Record<string, unknown>): { detail?: string } {
+  if (typeof item.content === 'string') return item.content.trim() ? { detail: item.content.trim() } : {};
+  const content = Array.isArray(item.content) ? item.content : [];
+  const detail = content.flatMap((entry) => {
+    const block = asRecord(entry);
+    return typeof block?.text === 'string' ? [block.text] : [];
+  }).join('\n').trim();
+  return detail ? { detail } : {};
 }

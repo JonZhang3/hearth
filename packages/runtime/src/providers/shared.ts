@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import type { ProviderInstanceConfig, ProviderRuntimeEvent, RuntimeEventType, ThreadId, TurnId } from '@hearth/contracts';
+import { ProviderContentDeltaPayloadSchema, ProviderToolActivityPayloadSchema, type ProviderContentDeltaPayload, type ProviderInstanceConfig, type ProviderRuntimeEvent, type ProviderToolActivityPayload, type RuntimeEventType, type ThreadId, type TurnId } from '@hearth/contracts';
 import { AsyncQueue } from '../async-queue';
 import { HearthRuntimeError } from '../errors';
 
@@ -39,6 +39,60 @@ export function runtimeEvent(
     ...(refs?.requestId ? { requestId: refs.requestId } : {}),
     ...(refs?.providerRefs ? { providerRefs: refs.providerRefs } : {}),
   };
+}
+
+type RuntimeEventRefs = Parameters<typeof runtimeEvent>[3];
+
+/** Emits content only after the adapter has classified it as visible assistant or reasoning text. */
+export function contentDeltaEvent(
+  config: ProviderInstanceConfig,
+  payload: ProviderContentDeltaPayload,
+  refs?: RuntimeEventRefs,
+): ProviderRuntimeEvent {
+  return runtimeEvent(config, 'content.delta', ProviderContentDeltaPayloadSchema.parse(payload), refs);
+}
+
+/** Emits one normalized lifecycle update for a logical Provider tool call. */
+export function toolActivityEvent(
+  config: ProviderInstanceConfig,
+  type: 'item.started' | 'item.updated' | 'item.completed',
+  payload: ProviderToolActivityPayload,
+  refs?: RuntimeEventRefs,
+): ProviderRuntimeEvent {
+  return runtimeEvent(config, type, ProviderToolActivityPayloadSchema.parse(payload), refs);
+}
+
+/** Derives the compact action and target shared by Provider-specific tool payloads. */
+export function toolPresentation(toolName: string, input: unknown): Pick<ProviderToolActivityPayload, 'action' | 'target'> {
+  const normalizedName = toolName.toLowerCase();
+  const action = /(?:edit|write|patch|apply|filechange)/.test(normalizedName)
+    ? 'edit'
+    : /(?:bash|shell|exec|command|run)/.test(normalizedName)
+      ? 'run'
+      : /(?:grep|find|search|glob)/.test(normalizedName)
+        ? 'search'
+        : /(?:read|view|list|ls)/.test(normalizedName)
+          ? 'read'
+          : 'tool';
+  const record = asRecord(input);
+  const target = firstDisplayValue(record, action === 'run'
+    ? ['command', 'cmd', 'script']
+    : ['path', 'filePath', 'file_path', 'target', 'directory', 'query', 'pattern']);
+  return { action, ...(target ? { target } : {}) };
+}
+
+/** Selects one short human-readable value without serializing the full tool payload. */
+function firstDisplayValue(record: Record<string, unknown> | undefined, keys: readonly string[]): string | undefined {
+  if (!record) return undefined;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (Array.isArray(value)) {
+      const strings = value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0);
+      if (strings.length > 0) return strings.length === 1 ? strings[0]!.trim() : `${strings[0]!.trim()} +${strings.length - 1}`;
+    }
+  }
+  return undefined;
 }
 
 /** Converts SDK payloads to plain structured-clone and JSON-safe values. */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ProviderInstanceIdSchema, ProviderInstanceConfigSchema, ThreadIdSchema, type ProviderInstanceConfig, type ProviderSession } from '@hearth/contracts';
+import { ProviderInstanceIdSchema, ProviderInstanceConfigSchema, ProviderToolActivityPayloadSchema, ThreadIdSchema, type ProviderInstanceConfig, type ProviderSession } from '@hearth/contracts';
 import { HearthRuntimeError } from '../errors';
 import { ClaudeAdapter, mapClaudeAuth, parseClaudeAuthStatus } from './claude';
 import { CodexAdapter, mapCodexAuth } from './codex';
@@ -33,6 +33,59 @@ function session(provider: ProviderSession['provider']): ProviderSession {
 }
 
 describe('provider regression coverage', () => {
+  test('Provider adapters never project tool argument deltas as assistant content', () => {
+    const cases: Array<{ adapter: any; context: any; invoke: () => void }> = [];
+
+    const pi = new PiAdapter(config('pi')) as any;
+    const piEvents: any[] = [];
+    pi.queue.push = (event: any) => piEvents.push(event);
+    cases.push({ adapter: pi, context: {}, invoke: () => pi.handleEvent({ session: session('pi'), sdkSession: { sessionId: 'pi-session' } }, { type: 'message_update', assistantMessageEvent: { type: 'toolcall_delta', delta: '{"path":"secret.ts"}' } }) });
+
+    const opencode = new OpenCodeAdapter(config('opencode')) as any;
+    const openCodeEvents: any[] = [];
+    opencode.queue.push = (event: any) => openCodeEvents.push(event);
+    cases.push({ adapter: opencode, context: {}, invoke: () => opencode.handleEvent({ session: session('opencode'), sessionId: 'native-session', pendingPermissions: new Set(), pendingQuestions: new Set() }, { type: 'message.part.updated', properties: { sessionID: 'native-session', delta: '{"path":"secret.ts"}', part: { id: 'tool-1', type: 'tool', tool: 'read', state: { status: 'pending', input: {} } } } }) });
+
+    const claude = new ClaudeAdapter(config('claude')) as any;
+    const claudeEvents: any[] = [];
+    claude.queue.push = (event: any) => claudeEvents.push(event);
+    cases.push({ adapter: claude, context: {}, invoke: () => claude.handleMessage({ session: session('claude'), activeTools: new Map() }, { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: '{"path":"secret.ts"}' } } }) });
+
+    const codex = new CodexAdapter(config('codex')) as any;
+    const codexEvents: any[] = [];
+    codex.queue.push = (event: any) => codexEvents.push(event);
+    cases.push({ adapter: codex, context: {}, invoke: () => codex.handleNotification({ session: session('codex'), providerThreadId: 'native-thread' }, 'item/toolCall/delta', { delta: '{"path":"secret.ts"}' }) });
+
+    for (const candidate of cases) candidate.invoke();
+    expect([...piEvents, ...openCodeEvents, ...claudeEvents, ...codexEvents].filter(({ type }) => type === 'content.delta')).toEqual([]);
+  });
+
+  test('Provider adapters retain text deltas and normalize tool lifecycle payloads', () => {
+    const emitted: any[] = [];
+    const adapters = {
+      pi: new PiAdapter(config('pi')) as any,
+      opencode: new OpenCodeAdapter(config('opencode')) as any,
+      claude: new ClaudeAdapter(config('claude')) as any,
+      codex: new CodexAdapter(config('codex')) as any,
+    };
+    for (const adapter of Object.values(adapters)) adapter.queue.push = (event: any) => emitted.push(event);
+
+    adapters.pi.handleEvent({ session: session('pi'), sdkSession: { sessionId: 'pi-session' } }, { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'pi' } });
+    adapters.pi.handleEvent({ session: session('pi'), sdkSession: { sessionId: 'pi-session' } }, { type: 'tool_execution_start', toolCallId: 'pi-tool', toolName: 'read', args: { path: 'pi.ts' } });
+    adapters.opencode.handleEvent({ session: session('opencode'), sessionId: 'native-session', pendingPermissions: new Set(), pendingQuestions: new Set() }, { type: 'message.part.updated', properties: { sessionID: 'native-session', delta: 'opencode', part: { id: 'text-1', type: 'text' } } });
+    adapters.opencode.handleEvent({ session: session('opencode'), sessionId: 'native-session', pendingPermissions: new Set(), pendingQuestions: new Set() }, { type: 'message.part.updated', properties: { sessionID: 'native-session', part: { id: 'open-tool', type: 'tool', tool: 'edit', state: { status: 'pending', input: { path: 'open.ts' } } } } });
+    const claudeContext = { session: session('claude'), activeTools: new Map() };
+    adapters.claude.handleMessage(claudeContext, { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'claude' } } });
+    adapters.claude.handleMessage(claudeContext, { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'claude-tool', name: 'Read', input: { path: 'claude.ts' } }] } });
+    adapters.codex.handleNotification({ session: session('codex'), providerThreadId: 'native-thread' }, 'item/agentMessage/delta', { delta: 'codex' });
+    adapters.codex.handleNotification({ session: session('codex'), providerThreadId: 'native-thread' }, 'item/started', { item: { id: 'codex-tool', type: 'commandExecution', command: 'pwd' } });
+
+    expect(emitted.filter(({ type }) => type === 'content.delta').map(({ payload }) => payload.delta)).toEqual(['pi', 'opencode', 'claude', 'codex']);
+    const toolPayloads = emitted.filter(({ type }) => type === 'item.started').map(({ payload }) => ProviderToolActivityPayloadSchema.parse(payload));
+    expect(toolPayloads).toHaveLength(4);
+    expect(toolPayloads.map(({ target }) => target)).toEqual(['pi.ts', 'open.ts', 'claude.ts', 'pwd']);
+  });
+
   test('OpenCode keeps the native session on conservative permission rules', () => {
     const adapter = new OpenCodeAdapter(config('opencode'));
     const permissionRules = () => (adapter as any).basePermissionRules();

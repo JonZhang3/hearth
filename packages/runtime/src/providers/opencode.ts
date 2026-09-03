@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
 import { HearthRuntimeError } from '../errors';
 import { ProcessSupervisor } from '../process-supervisor';
-import { asRecord, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent } from './shared';
+import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolPresentation } from './shared';
 
 interface OpenCodeContext {
   session: ProviderSession;
@@ -582,14 +582,14 @@ export class OpenCodeAdapter implements ProviderAdapter {
     if (type === 'message.part.updated') {
       const part = asRecord(properties?.part);
       const delta = readString(properties, 'delta');
-      if (delta)
+      const partType = readString(part, 'type');
+      if (delta && (partType === 'text' || partType === 'reasoning'))
         this.queue.push(
-          runtimeEvent(
+          contentDeltaEvent(
             this.config,
-            'content.delta',
             {
               delta,
-              stream: part?.type === 'reasoning' ? 'reasoning' : 'assistant',
+              stream: partType === 'reasoning' ? 'reasoning' : 'assistant',
             },
             {
               threadId: context.session.threadId,
@@ -612,14 +612,25 @@ export class OpenCodeAdapter implements ProviderAdapter {
           },
         ),
       );
-      if (part?.type === 'tool') {
-        const status = readString(asRecord(part.state), 'status');
+      if (partType === 'tool') {
+        const state = asRecord(part?.state);
+        const status = readString(state, 'status');
         const itemType = status === 'completed' || status === 'error' ? 'item.completed' : status === 'running' ? 'item.updated' : 'item.started';
+        const toolName = readString(part, 'tool') ?? 'Tool';
+        const input = state?.input;
+        const presentation = toolPresentation(toolName, input);
+        const detail = readString(state, 'output') ?? readString(state, 'error') ?? readString(state, 'title');
         this.queue.push(
-          runtimeEvent(
+          toolActivityEvent(
             this.config,
             itemType,
-            { part },
+            {
+              toolName,
+              ...presentation,
+              ...(detail ? { detail } : {}),
+              status: status === 'error' ? 'failed' : status === 'completed' ? 'completed' : 'running',
+              data: { part },
+            },
             {
               threadId: context.session.threadId,
               turnId,
