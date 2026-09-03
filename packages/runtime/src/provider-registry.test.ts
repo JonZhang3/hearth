@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { DEFAULT_COMMIT_MESSAGE_PROMPT, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, type ProviderInstanceId } from '@hearth/contracts';
+import { DEFAULT_COMMIT_MESSAGE_PROMPT, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderInstanceIdSchema, ThreadIdSchema, TurnIdSchema, type ProviderInstanceId, type ProviderRuntimeEvent, type ProviderSession } from '@hearth/contracts';
 
 import type { ProviderAdapter } from './provider-adapter';
 import { ProviderRegistry } from './provider-registry';
@@ -38,6 +38,34 @@ function createTextGenerationRegistry(adapter: ProviderAdapter): ProviderRegistr
 }
 
 describe('Provider settings registry', () => {
+  test('settles active Sessions for both stopped and crashed exits', () => {
+    const instanceId = ProviderInstanceIdSchema.parse('codex');
+    const threadId = ThreadIdSchema.parse('thread-exit');
+    const turnId = TurnIdSchema.parse('turn-exit');
+    let stored: ProviderSession = {
+      threadId, providerInstanceId: instanceId, provider: 'codex', status: 'running', activeTurnId: turnId,
+      cwd: '/workspace', runtimeMode: 'approval-required', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+    const turns: string[] = [];
+    const registry = new ProviderRegistry({
+      getSession: () => stored,
+      saveSession: (session: ProviderSession) => { stored = session; },
+      saveTurn: (_threadId: string, _turnId: string, status: string) => { turns.push(status); },
+    } as never, {} as never);
+    const applySessionEvent = (registry as unknown as { applySessionEvent(event: ProviderRuntimeEvent): void }).applySessionEvent.bind(registry);
+
+    applySessionEvent({ eventId: 'exit-stopped', type: 'session.exited', createdAt: '2026-01-01T00:00:01.000Z', threadId, payload: { reason: 'stopped' } });
+    expect(stored.status).toBe('stopped');
+    expect(stored.activeTurnId).toBeUndefined();
+    expect(turns).toEqual(['interrupted']);
+
+    stored = { ...stored, status: 'running', activeTurnId: turnId };
+    applySessionEvent({ eventId: 'exit-crashed', type: 'session.exited', createdAt: '2026-01-01T00:00:02.000Z', threadId, payload: { reason: 'crashed', message: 'process exited' } });
+    expect(stored.status).toBe('interrupted');
+    expect(stored.lastError).toBe('process exited');
+    expect(turns).toEqual(['interrupted', 'interrupted']);
+  });
+
   test('returns disabled settings without hidden environment values', () => {
     const configs = [
       ProviderInstanceConfigSchema.parse({

@@ -23,13 +23,37 @@ describe('session manager invariants', () => {
     };
     const storage = {
       getSession: () => stored,
+      getTurnStatus: () => undefined,
       saveSession: (value: ProviderSession) => { stored = value; },
     };
     const manager = new SessionManager({ get: () => adapter } as never, storage as never, {} as never);
 
-    await manager.sendTurn({ threadId, input: 'first' });
+    await manager.sendTurn({ threadId, input: 'first', runtimeMode: 'full-access' });
     expect(stored.activeTurnId).toBe(turnId);
+    expect(stored.runtimeMode).toBe('full-access');
     expect(manager.sendTurn({ threadId, input: 'second' })).rejects.toMatchObject({ code: 'TURN_ALREADY_ACTIVE' });
+  });
+
+  test('does not restore running state after a turn settles before sendTurn returns', async () => {
+    let stored = session();
+    let turnStatus: string | undefined;
+    const adapter = {
+      sendTurn: async () => {
+        turnStatus = 'completed';
+        stored = { ...stored, status: 'ready', activeTurnId: undefined, updatedAt: '2026-01-01T00:00:01.000Z' };
+        return { threadId, turnId, resumeCursor: stored.resumeCursor };
+      },
+    };
+    const storage = {
+      getSession: () => stored,
+      getTurnStatus: () => turnStatus,
+      saveSession: (value: ProviderSession) => { stored = value; },
+    };
+    const manager = new SessionManager({ get: () => adapter } as never, storage as never, {} as never);
+
+    await manager.sendTurn({ threadId, input: 'fast response' });
+    expect(stored.status).toBe('ready');
+    expect(stored.activeTurnId).toBeUndefined();
   });
 
   test('keeps a failed recovery explicit and does not create a replacement session', async () => {
@@ -47,11 +71,36 @@ describe('session manager invariants', () => {
       { publish: (event: unknown) => published.push(event) } as never,
     );
 
-    await manager.recoverAll();
+    const results = await manager.recoverAll();
     expect(stored.status).toBe('recoveryFailed');
     expect(stored.activeTurnId).toBeUndefined();
     expect(stored.lastError).toBe('native session missing');
     expect(published).toHaveLength(1);
+    expect(results).toEqual([{ threadId, status: 'failed', interruptedTurnId: turnId }]);
+  });
+
+  test('recovers a stopped session with the current Chat configuration', async () => {
+    let stored = session('stopped');
+    const adapter = {
+      recoverSession: ({ session: candidate }: { session: ProviderSession }) => Promise.resolve({ ...candidate, status: 'ready' as const }),
+    };
+    const storage = {
+      getSession: () => stored,
+      saveSession: (value: ProviderSession) => { stored = value; },
+    };
+    const manager = new SessionManager({ get: () => adapter } as never, storage as never, { publish: () => undefined } as never);
+
+    const recovered = await manager.ensureReady({
+      threadId,
+      providerInstanceId,
+      cwd: '/current-workspace',
+      runtimeMode: 'full-access',
+      modelSelection: { instanceId: providerInstanceId, model: 'gpt-5.6' },
+    });
+    expect(recovered.status).toBe('ready');
+    expect(recovered.cwd).toBe('/current-workspace');
+    expect(recovered.runtimeMode).toBe('full-access');
+    expect(recovered.modelSelection?.model).toBe('gpt-5.6');
   });
 
   test('cleans up only idle non-running sessions', async () => {

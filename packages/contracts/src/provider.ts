@@ -159,6 +159,7 @@ export const SendTurnInputSchema = z.object({
   threadId: ThreadIdSchema,
   input: z.string().min(1),
   modelSelection: ModelSelectionSchema.optional(),
+  runtimeMode: RuntimeModeSchema.optional(),
   interactionMode: z.enum(['default', 'plan']).optional(),
 });
 export type SendTurnInput = z.infer<typeof SendTurnInputSchema>;

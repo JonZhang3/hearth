@@ -20,7 +20,7 @@ import {
   SidebarRightIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import type { FileTab, GitDiffTab, WorkspaceTab } from "@hearth/contracts";
+import type { ChatTab, FileTab, GitDiffTab, WorkspaceTab } from "@hearth/contracts";
 import type {
   PlaceholderTabKind,
   WorkspaceSidebarTool,
@@ -67,6 +67,7 @@ import { RetainedTerminalLayer } from "../terminal/retained-terminal-layer";
 import { FileExplorer } from "../files/file-explorer";
 import { FileEditor } from "../files/file-editor";
 import { GitDiffView } from "../files/git-diff-view";
+import { ChatView } from "../chat/chat-view";
 import { SourceControlPanel } from "../source-control/source-control-panel";
 import { workspaceNeedsFileWatch, workspaceNeedsGitWatch } from "../files/file-watch-policy";
 import { useWorkspaceFileWatch } from "../files/use-workspace-file-watch";
@@ -619,6 +620,23 @@ export function WorkspaceShell({ active }: { active: boolean }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <Dialog
+        open={Boolean(model.chatCloseConfirmation)}
+        onOpenChange={(open) => {
+          if (!open) model.cancelChatClose();
+        }}
+      >
+        <DialogContent closeLabel={t('common.close')}>
+          <DialogHeader>
+            <DialogTitle>{t('chat.closeTitle')}</DialogTitle>
+            <DialogDescription>{t('chat.closeDescription')}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose asChild><Button variant="outline">{t('common.cancel')}</Button></DialogClose>
+            <Button variant="destructive" onClick={() => void model.confirmChatClose()}>{t('chat.stopAndClose')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </SidebarProvider>
   );
 }
@@ -683,6 +701,11 @@ function isReadyGitDiffTab(tab: WorkspaceTab): tab is GitDiffTab {
   return tab.kind === 'git-diff' && 'status' in tab && tab.status === 'ready';
 }
 
+/** Narrows a validated Chat tab while preserving its immutable Thread reference. */
+function isReadyChatTab(tab: WorkspaceTab): tab is ChatTab {
+  return tab.kind === 'chat' && 'status' in tab && tab.status === 'ready' && 'threadId' in tab;
+}
+
 /** Displays file identity and overlays the live Working Copy dirty indicator. */
 function workspaceTabIcon(tab: WorkspaceTab) {
   if (isReadyFileTab(tab)) return <WorkspaceFileTabIcon tab={tab} />;
@@ -726,6 +749,7 @@ function renderTabContent(
     return <FileEditor tab={tab} workspacePath={workspacePath} />;
   }
   if (isReadyGitDiffTab(tab)) return <GitDiffView tab={tab} />;
+  if (isReadyChatTab(tab)) return <ChatView tab={tab} />;
   const placeholder = tab as { kind: string; title: string };
   return (
     <PlaceholderContent

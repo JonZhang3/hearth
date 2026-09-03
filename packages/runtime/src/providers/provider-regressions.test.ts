@@ -33,6 +33,36 @@ function session(provider: ProviderSession['provider']): ProviderSession {
 }
 
 describe('provider regression coverage', () => {
+  test('OpenCode keeps the native session on conservative permission rules', () => {
+    const adapter = new OpenCodeAdapter(config('opencode'));
+    const permissionRules = () => (adapter as any).basePermissionRules();
+
+    expect(permissionRules()).toEqual([
+      { permission: '*', pattern: '*', action: 'ask' },
+      { permission: 'question', pattern: '*', action: 'allow' },
+    ]);
+  });
+
+  test('OpenCode auto-approves only permissions allowed by the current runtime mode', () => {
+    const adapter = new OpenCodeAdapter(config('opencode'));
+    const shouldAutoApprove = (mode: ProviderSession['runtimeMode'], properties: Record<string, unknown>) =>
+      (adapter as any).shouldAutoApprovePermission(mode, properties);
+
+    expect(shouldAutoApprove('approval-required', { permission: 'edit' })).toBe(false);
+    expect(shouldAutoApprove('auto-accept-edits', { permission: 'edit' })).toBe(true);
+    expect(shouldAutoApprove('auto-accept-edits', { permission: 'bash' })).toBe(false);
+    expect(shouldAutoApprove('full-access', { permission: 'bash' })).toBe(true);
+  });
+
+  test('Codex maps runtime modes to turn-level permission overrides', () => {
+    const adapter = new CodexAdapter(config('codex'));
+    const overrides = (mode: ProviderSession['runtimeMode']) => (adapter as any).turnPermissionOverrides(mode);
+
+    expect(overrides('approval-required')).toMatchObject({ approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly' } });
+    expect(overrides('auto-accept-edits')).toMatchObject({ approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite' } });
+    expect(overrides('full-access')).toEqual({ approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } });
+  });
+
   test('OpenCode creates pending interactions only for asked events', () => {
     const adapter = new OpenCodeAdapter(config('opencode'));
     const context = {

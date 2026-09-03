@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject } from 'react';
 import { ArrowDown01Icon, Search01Icon, StarIcon, Tick02Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -32,8 +32,19 @@ interface ProviderModelMenuContentProps {
   onToggleFavorite(item: PickerModel): void;
 }
 
-/** Selects only cached Runtime models with bounded DOM work for large catalogs. */
-export function ProviderModelPicker({ entries, value, ariaLabel, disabled, onChange }: { entries: readonly ProviderSettingsEntry[]; value: ModelSelection | null; ariaLabel: string; disabled?: boolean; onChange(value: ModelSelection): void }) {
+export interface ProviderModelPickerProps {
+  entries: readonly ProviderSettingsEntry[];
+  value: ModelSelection | null;
+  ariaLabel: string;
+  disabled?: boolean;
+  presentation?: 'settings' | 'composer';
+  compact?: boolean;
+  collisionBoundaryRef?: MutableRefObject<HTMLElement | null>;
+  onChange(value: ModelSelection): void;
+}
+
+/** Selects cached Runtime models through one shared Settings and composer surface. */
+export function ProviderModelPicker({ entries, value, ariaLabel, disabled, presentation = 'settings', compact = false, collisionBoundaryRef, onChange }: ProviderModelPickerProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -82,16 +93,25 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, onCha
   const trigger = (
     <Button
       ref={triggerRef}
-      variant="outline"
-      className="w-full justify-between sm:w-72"
+      variant={presentation === 'composer' ? 'ghost' : 'outline'}
+      className={cn(
+        'justify-between',
+        presentation === 'composer'
+          ? cn(
+              'h-8 min-w-0 gap-1.5 rounded-xl border-0 bg-transparent px-2 text-[length:var(--ui-font-size)] font-normal text-muted-foreground shadow-none hover:bg-muted hover:text-foreground',
+              compact ? 'w-8 justify-center px-0' : 'w-auto max-w-52',
+            )
+          : 'w-full sm:w-72',
+      )}
       disabled={disabled}
       aria-label={ariaLabel}
+      title={compact && selected ? selected.model.name : undefined}
     >
-      <span className="flex min-w-0 items-center gap-2">
-        {selected ? <ProviderIcon kind={selected.entry.config.kind} displayName={selected.entry.config.displayName} className="size-4" /> : null}
-        <span className="truncate">{selected?.model.name ?? t('settings.providers.noModels')}</span>
+      <span className="flex min-w-0 items-center gap-1.5">
+        {selected ? <ProviderIcon kind={selected.entry.config.kind} displayName={selected.entry.config.displayName} className="size-3.5" /> : null}
+        <span className={cn('truncate', compact && selected && 'sr-only')}>{selected?.model.name ?? t('settings.providers.noModels')}</span>
       </span>
-      <HugeiconsIcon icon={ArrowDown01Icon} className="size-3.5 opacity-60" aria-hidden="true" />
+      <HugeiconsIcon icon={ArrowDown01Icon} className={cn('size-3.5 opacity-60', compact && selected && 'hidden')} aria-hidden="true" />
     </Button>
   );
 
@@ -99,7 +119,7 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, onCha
 
   return (
     <MorphPopover
-      className="w-full sm:w-auto"
+      className={presentation === 'composer' ? 'w-auto' : 'w-full sm:w-auto'}
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
@@ -107,7 +127,15 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, onCha
       }}
     >
       <MorphPopoverTrigger>{trigger}</MorphPopoverTrigger>
-      <MorphPopoverContent align="end" side="bottom" sideOffset={8} radius={16} className="settings-ui-font-size h-[440px] w-[min(580px,calc(100vw-2rem))] bg-popover text-popover-foreground">
+      <MorphPopoverContent
+        align="start"
+        side="bottom"
+        sideOffset={8}
+        radius={16}
+        collisionPadding={12}
+        collisionBoundaryRef={collisionBoundaryRef}
+        className="settings-ui-font-size h-[440px] w-[min(480px,calc(100vw-2rem))] bg-popover text-popover-foreground"
+      >
         <ProviderModelMenuContent
           activeGroup={group}
           ariaLabel={ariaLabel}
@@ -196,7 +224,7 @@ function ProviderModelMenuContent({ activeGroup, ariaLabel, availableEntries, mo
         <Button
           variant="ghost"
           size="icon-lg"
-          className={cn('rounded-xl', activeGroup === 'favorites' && 'bg-foreground/[0.09] text-foreground ring-1 ring-foreground/20 shadow-xs hover:bg-foreground/[0.12]')}
+          className={cn('rounded-xl', activeGroup === 'favorites' && 'rounded-lg bg-foreground/[0.09] text-foreground ring-1 ring-foreground/20 shadow-xs hover:bg-foreground/[0.12]')}
           title={t('settings.providers.favorite')}
           aria-label={t('settings.providers.favorite')}
           aria-pressed={activeGroup === 'favorites'}
@@ -212,7 +240,7 @@ function ProviderModelMenuContent({ activeGroup, ariaLabel, availableEntries, mo
               key={entry.config.instanceId}
               variant="ghost"
               size="icon-lg"
-              className={cn('rounded-xl', active && 'bg-foreground/[0.09] text-foreground ring-1 ring-foreground/20 shadow-xs hover:bg-foreground/[0.12]')}
+              className={cn('rounded-xl', active && 'rounded-lg bg-foreground/[0.09] text-foreground ring-1 ring-foreground/20 shadow-xs hover:bg-foreground/[0.12]')}
               title={entry.config.displayName}
               aria-label={entry.config.displayName}
               aria-pressed={active}
@@ -242,16 +270,18 @@ function ProviderModelMenuContent({ activeGroup, ariaLabel, availableEntries, mo
                 const selectedRow = item.entry.config.instanceId === selectedValue?.instanceId && item.model.id === selectedValue.model;
                 return (
                   <div key={`${item.entry.config.instanceId}:${item.model.id}`} className="absolute top-0 left-0 flex w-full items-center gap-2 px-1" style={{ height: row.size, transform: `translateY(${row.start}px)` }}>
-                    <button type="button" role="option" aria-selected={selectedRow} className={cn('flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring', row.index === activeIndex && 'bg-muted/70')} onClick={() => onChoose(item)} onFocus={() => setActiveIndex(row.index)}>
-                      <ProviderIcon kind={item.entry.config.kind} displayName={item.entry.config.displayName} className="size-5" />
+                    <button type="button" role="option" aria-selected={selectedRow} className={cn('flex min-w-0 flex-1 items-center rounded-md px-2 py-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring', row.index === activeIndex && 'bg-muted/70')} onClick={() => onChoose(item)} onFocus={() => setActiveIndex(row.index)}>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-normal">{item.model.name}</span>
-                        <span className="block truncate text-muted-foreground">{item.entry.config.displayName} · {item.model.id}</span>
+                        <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                          <ProviderIcon kind={item.entry.config.kind} displayName={item.entry.config.displayName} className="size-3.5 shrink-0" />
+                          <span className="truncate">{item.entry.config.displayName} · {item.model.id}</span>
+                        </span>
                       </span>
                       {selectedRow ? <HugeiconsIcon icon={Tick02Icon} className="size-4" aria-hidden="true" /> : null}
                     </button>
                     <Button variant="ghost" size="icon-sm" aria-label={t('settings.providers.favorite')} aria-pressed={item.favorite} onClick={() => onToggleFavorite(item)}>
-                      <span className={cn(!item.favorite && 'text-muted-foreground')} aria-hidden="true">{item.favorite ? '★' : '☆'}</span>
+                      <HugeiconsIcon icon={StarIcon} className={cn('size-4', item.favorite ? 'fill-current text-primary' : 'text-muted-foreground')} aria-hidden="true" />
                     </Button>
                   </div>
                 );

@@ -12,7 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/t
 import { cn } from '@hearth/ui/lib/utils';
 import { useTranslation } from 'react-i18next';
 
-import { availableProviderModels, PROVIDER_MODEL_PREFERENCES_CHANGED, readProviderModelPreferences, reorderProviderModels, restoreProviderModelOrder, selectableProviderModels, writeProviderModelPreferences } from './provider-model-preferences';
+import { availableProviderModels, PROVIDER_MODEL_PREFERENCES_CHANGED, readProviderModelPreferences, reorderProviderModels, restoreProviderModelOrder, selectableProviderModels, writeProviderModelPreferences } from '../providers/provider-model-preferences';
 
 const EMPTY_MODELS: readonly ProviderModel[] = [];
 const MODEL_ROW_HEIGHT = 52;

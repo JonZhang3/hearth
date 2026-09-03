@@ -108,6 +108,13 @@ export class PiAdapter implements ProviderAdapter {
 
   async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
     const context = this.requireSession(input.threadId);
+    const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
+    if (runtimeMode === 'approval-required') {
+      context.sdkSession.setActiveToolsByName(['read', 'grep', 'find', 'ls']);
+    } else {
+      const toolNames = context.sdkSession.getAllTools().map((tool: { name: string }) => tool.name);
+      context.sdkSession.setActiveToolsByName(toolNames);
+    }
     if (input.modelSelection) {
       const registry = context.sdkSession.modelRegistry;
       const model = this.findModel(registry, input.modelSelection.model);
@@ -131,6 +138,7 @@ export class PiAdapter implements ProviderAdapter {
       ...context.session,
       status: 'running',
       activeTurnId: turnId,
+      runtimeMode,
       updatedAt: now(),
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     };

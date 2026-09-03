@@ -52,7 +52,7 @@ const PROVIDER_ICONS: Record<ProviderKind, (props: ProviderSvgProps) => ReactNod
   pi: PiIcon,
 };
 
-/** Renders the stable brand glyph for one Provider kind. */
+/** Renders the shared stable brand glyph for one Provider kind. */
 export const ProviderIcon = memo(function ProviderIcon({ kind, displayName, className }: { kind: ProviderKind; displayName: string; className?: string }) {
   const Icon = PROVIDER_ICONS[kind];
   return (

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { orderProviderModels, reorderProviderModels, restoreProviderModelOrder, selectableProviderModels } from '../src/renderer/features/settings/provider-model-preferences';
+import { orderProviderModels, reorderProviderModels, restoreProviderModelOrder, selectableProviderModels } from '../src/renderer/features/providers/provider-model-preferences';
 
 describe('Provider model preferences', () => {
   test('keeps discovery order regardless of favorites', () => {

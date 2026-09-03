@@ -42,7 +42,6 @@ export default defineConfig({
       ),
       '@radix-ui/react-label': resolveUiDependency('@radix-ui/react-label'),
       '@radix-ui/react-progress': resolveUiDependency('@radix-ui/react-progress'),
-      '@radix-ui/react-select': resolveUiDependency('@radix-ui/react-select'),
       '@radix-ui/react-separator': resolveUiDependency('@radix-ui/react-separator'),
       '@radix-ui/react-slot': resolveUiDependency('@radix-ui/react-slot'),
       '@radix-ui/react-switch': resolveUiDependency('@radix-ui/react-switch'),

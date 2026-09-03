@@ -49,7 +49,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@hearth/ui/components/alert-dialog';
-import { Button, buttonVariants } from '@hearth/ui/components/button';
+import { Button } from '@hearth/ui/components/button';
 import { ButtonGroup } from '@hearth/ui/components/button-group';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@hearth/ui/components/collapsible';
 import {
@@ -91,7 +91,7 @@ import {
   SelectLabel,
   SelectTrigger,
   SelectValue,
-} from '@hearth/ui/components/select';
+} from '@hearth/ui/components/motion/select';
 import { Skeleton } from '@hearth/ui/components/skeleton';
 import { toast } from '@hearth/ui/components/sonner';
 import { Spinner } from '@hearth/ui/components/spinner';
@@ -1796,18 +1796,15 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="min-w-0 max-w-[35%] truncate">{currentBranch}</span>
           <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.8} className="size-3.5 shrink-0 text-muted-foreground" />
-          <Select value={target ?? undefined} onValueChange={(value) => void setPreferences({ ...preferences, targetBranch: value })}>
+          <Select className="min-w-0 max-w-full" value={target ?? undefined} onValueChange={(value) => void setPreferences({ ...preferences, targetBranch: value })}>
             <SelectTrigger
               size="sm"
-              className={cn(
-                buttonVariants({ variant: 'ghost', size: 'sm' }),
-                'h-7 w-fit min-w-0 max-w-full justify-start border-0 bg-transparent px-1.5 shadow-none focus-visible:ring-0 dark:bg-transparent [&>svg:last-child]:hidden',
-              )}
+              className="h-7 w-fit min-w-0 max-w-full justify-start border-0 bg-transparent px-1.5 font-normal shadow-none hover:bg-muted hover:text-foreground aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-foreground/20 dark:bg-transparent dark:hover:bg-muted dark:aria-expanded:bg-muted [&>span:last-child_svg]:size-3.5"
               aria-label={t('sourceControl.selectTarget')}
             >
               <SelectValue placeholder={t('sourceControl.selectTarget')} />
             </SelectTrigger>
-            <SelectContent align="start">
+            <SelectContent>
               {localTargets.length ? (
                 <SelectGroup>
                   <SelectLabel>{t('sourceControl.localBranches')}</SelectLabel>

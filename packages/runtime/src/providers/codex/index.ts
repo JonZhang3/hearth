@@ -138,18 +138,41 @@ export class CodexAdapter implements ProviderAdapter {
 
   async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
     const context = this.requireSession(input.threadId);
+    const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
+    const permissionOverrides = this.turnPermissionOverrides(runtimeMode);
     const response = CodexTurnResultSchema.parse(await context.client.request('turn/start', {
       threadId: context.providerThreadId,
       input: [{ type: 'text', text: input.input }],
+      ...permissionOverrides,
       ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
     }));
     const providerTurnId = response.turn.id;
     const turnId = TurnIdSchema.parse(id());
     context.providerTurnId = providerTurnId;
-    context.session = { ...context.session, status: 'running', activeTurnId: turnId, updatedAt: now() };
+    context.session = { ...context.session, status: 'running', activeTurnId: turnId, runtimeMode, updatedAt: now() };
     this.queue.push(runtimeEvent(this.config, 'turn.started', {}, { threadId: input.threadId, turnId,
       providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } }));
     return { threadId: input.threadId, turnId, resumeCursor: context.session.resumeCursor };
+  }
+
+  /** Maps the shared access mode to Codex turn-level approval and sandbox overrides. */
+  private turnPermissionOverrides(runtimeMode: ProviderSession['runtimeMode']): Record<string, unknown> {
+    if (runtimeMode === 'full-access') {
+      return { approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } };
+    }
+    if (runtimeMode === 'auto-accept-edits') {
+      return {
+        approvalPolicy: 'on-request',
+        sandboxPolicy: {
+          type: 'workspaceWrite',
+          writableRoots: [],
+          networkAccess: false,
+          excludeTmpdirEnvVar: false,
+          excludeSlashTmp: false,
+        },
+      };
+    }
+    return { approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly', networkAccess: false } };
   }
 
   async interruptTurn(input: InterruptTurnInput): Promise<void> {

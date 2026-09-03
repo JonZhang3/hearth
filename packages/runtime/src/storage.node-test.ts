@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, SshTargetSchema, WorkspaceIdSchema } from '@hearth/contracts';
+import { CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema } from '@hearth/contracts';
 import { RuntimeStorage } from './storage.ts';
 
 test('runtime storage migrates to product snapshots and removes experimental chat tables', () => {
@@ -41,7 +41,7 @@ test('runtime storage migrates to product snapshots and removes experimental cha
     assert.ok(!names.includes('runtime_events'));
     assert.deepEqual(
       (inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map(({ version }) => version),
-      [1, 2, 3],
+      [1, 2, 3, 4],
     );
     inspected.close();
   } finally {
@@ -56,7 +56,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (4, datetime('now'));
+      INSERT INTO schema_migrations VALUES (5, datetime('now'));
     `);
     unsupported.close();
 
@@ -65,7 +65,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const inspected = new DatabaseSync(path);
     assert.deepEqual(
       (inspected.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: number }>).map(({ version }) => version),
-      [4],
+      [5],
     );
     assert.equal(inspected.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'projects'").get(), undefined);
     inspected.close();
@@ -123,6 +123,96 @@ test('runtime storage inserts Provider defaults without replacing user settings'
   );
   assert.deepEqual(storage.listProviders(), [initial]);
   storage.close();
+});
+
+test('runtime storage locks Provider and model with the first durable Message', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-chat');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-chat');
+  storage.saveProject({ id: projectId, name: 'Chat', rootPath: '/tmp/hearth-chat', vcs: 'git', createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() });
+  storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/hearth-chat', branch: 'main', head: 'abc', isMainWorktree: true, availability: 'available' }]);
+  const threadId = ThreadIdSchema.parse('thread-chat');
+  const thread = storage.createChatThread(ChatThreadSchema.parse({
+    id: threadId, workspaceId, title: 'New Chat', providerInstanceId: null, modelId: null,
+    runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0,
+    configurationLocked: false, status: 'idle', activeTurnId: null, revision: 0, draft: '',
+    createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(),
+  }));
+  const configured = storage.updateChatThreadConfiguration(threadId, thread.revision, {
+    providerInstanceId: 'codex' as never, modelId: 'gpt-5', runtimeMode: 'approval-required', interactionMode: 'default',
+  });
+  const drafted = storage.updateChatDraft(threadId, 'draft');
+  assert.equal(drafted.configurationLocked, false);
+  const message = ChatMessageSchema.parse({
+    id: 'message-1', threadId, role: 'user', content: 'hello', status: 'completed',
+    createdAt: new Date(1).toISOString(), updatedAt: new Date(1).toISOString(),
+  });
+  const locked = storage.appendUserChatMessage(threadId, drafted.revision, message);
+  assert.equal(locked.configurationLocked, true);
+  assert.equal(locked.messageCount, 1);
+  const modesUpdated = storage.updateChatThreadConfiguration(threadId, locked.revision, {
+    providerInstanceId: configured.providerInstanceId,
+    modelId: configured.modelId,
+    runtimeMode: 'full-access',
+    interactionMode: 'plan',
+  });
+  assert.equal(modesUpdated.runtimeMode, 'full-access');
+  assert.equal(modesUpdated.interactionMode, 'plan');
+  assert.throws(
+    () => storage.updateChatThreadConfiguration(threadId, modesUpdated.revision, {
+      providerInstanceId: configured.providerInstanceId, modelId: 'gpt-5.1', runtimeMode: 'approval-required', interactionMode: 'default',
+    }),
+    /cannot change after the first message/,
+  );
+  storage.close();
+});
+
+test('runtime storage returns deterministic bounded Chat timeline windows', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-storage-chat-window-'));
+  try {
+    const path = join(directory, 'runtime.sqlite3');
+    const storage = new RuntimeStorage(path);
+    const projectId = ProjectIdSchema.parse('project-window');
+    const workspaceId = WorkspaceIdSchema.parse('workspace-window');
+    const threadId = ThreadIdSchema.parse('thread-window');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    storage.saveProject({ id: projectId, name: 'Window', rootPath: '/tmp/window', vcs: 'git', createdAt, updatedAt: createdAt });
+    storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/window', branch: 'main', head: 'abc', isMainWorktree: true, availability: 'available' }]);
+    storage.createChatThread(ChatThreadSchema.parse({
+      id: threadId, workspaceId, title: 'Window', providerInstanceId: null, modelId: null,
+      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: CHAT_SNAPSHOT_MESSAGE_LIMIT + 1,
+      configurationLocked: true, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: createdAt,
+    }));
+    storage.close();
+
+    const database = new DatabaseSync(path);
+    const insertMessage = database.prepare('INSERT INTO chat_messages(message_id, thread_id, snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)');
+    const insertActivity = database.prepare('INSERT INTO chat_activities(activity_id, thread_id, snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)');
+    database.exec('BEGIN');
+    for (let index = 0; index <= CHAT_SNAPSHOT_MESSAGE_LIMIT; index += 1) {
+      const id = `message-${String(index).padStart(5, '0')}`;
+      insertMessage.run(id, threadId, JSON.stringify({ id, threadId, role: 'assistant', stream: 'assistant', content: id, status: 'completed', createdAt, updatedAt: createdAt }), createdAt, createdAt);
+    }
+    for (let index = 0; index <= CHAT_SNAPSHOT_ACTIVITY_LIMIT; index += 1) {
+      const id = `activity-${String(index).padStart(5, '0')}`;
+      insertActivity.run(id, threadId, JSON.stringify({ id, threadId, kind: 'status', eventType: 'item.updated', status: 'completed', title: id, payload: {}, createdAt, updatedAt: createdAt }), createdAt, createdAt);
+    }
+    database.exec('COMMIT');
+    database.close();
+
+    const reopened = new RuntimeStorage(path);
+    const snapshot = reopened.getChatSnapshot(threadId);
+    assert.ok(snapshot);
+    assert.equal(snapshot.messages.length, CHAT_SNAPSHOT_MESSAGE_LIMIT);
+    assert.equal(snapshot.messages[0]?.id, 'message-00001');
+    assert.equal(snapshot.messages.at(-1)?.id, `message-${String(CHAT_SNAPSHOT_MESSAGE_LIMIT).padStart(5, '0')}`);
+    assert.equal(snapshot.activities.length, CHAT_SNAPSHOT_ACTIVITY_LIMIT);
+    assert.equal(snapshot.activities[0]?.id, 'activity-00001');
+    assert.equal(snapshot.activities.at(-1)?.id, `activity-${String(CHAT_SNAPSHOT_ACTIVITY_LIMIT).padStart(5, '0')}`);
+    reopened.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('runtime storage persists validated Provider model catalogs and cascades deletion', () => {

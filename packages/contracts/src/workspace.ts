@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { TerminalTabSchema } from './terminal.ts';
+import { ThreadIdSchema } from './provider.ts';
 
 export const ProjectIdSchema = z.string().min(1).brand<'ProjectId'>();
 export type ProjectId = z.infer<typeof ProjectIdSchema>;
@@ -185,6 +186,18 @@ export const PlaceholderTabSchema = z.object({
 }).passthrough();
 export type PlaceholderTab = z.infer<typeof PlaceholderTabSchema>;
 
+/** Binds one Workspace tab to exactly one durable Thread for the tab's lifetime. */
+export const ChatTabSchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('chat'),
+  title: z.string().min(1),
+  status: z.literal('ready'),
+  workspaceId: WorkspaceIdSchema,
+  threadId: ThreadIdSchema,
+  createdAt: z.string().datetime(),
+});
+export type ChatTab = z.infer<typeof ChatTabSchema>;
+
 export const FileTabViewModeSchema = z.enum(['source', 'preview']);
 export type FileTabViewMode = z.infer<typeof FileTabViewModeSchema>;
 
@@ -229,7 +242,7 @@ export type GitDiffTab = z.infer<typeof GitDiffTabSchema>;
 export const WorkspaceSidebarToolSchema = z.enum(['file-explorer', 'source-control', 'agent-chat-history']);
 export type WorkspaceSidebarTool = z.infer<typeof WorkspaceSidebarToolSchema>;
 
-export const WorkspaceTabSchema = z.union([TerminalTabSchema, FileTabSchema, GitDiffTabSchema, PlaceholderTabSchema]);
+export const WorkspaceTabSchema = z.union([TerminalTabSchema, FileTabSchema, GitDiffTabSchema, ChatTabSchema, PlaceholderTabSchema]);
 export type WorkspaceTab = z.infer<typeof WorkspaceTabSchema>;
 
 const WorkspaceSessionBodySchema = z.object({

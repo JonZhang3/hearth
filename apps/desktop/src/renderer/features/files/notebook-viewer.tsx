@@ -2,7 +2,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import DOMPurify from 'dompurify';
 import { Button } from '@hearth/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@hearth/ui/components/dialog';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/motion/select';
 import { Textarea } from '@hearth/ui/components/textarea';
 import { useMemo, useRef, useState } from 'react';
 import type { WorkspaceId } from '@hearth/contracts';
@@ -161,7 +161,7 @@ export function NotebookViewer({ workspaceId, relativePath, modelPath, content, 
           return <section key={cell.key} ref={virtualizer.measureElement} data-index={virtualCell.index} className="absolute left-0 top-0 w-full px-4 py-2" style={{ transform: `translateY(${virtualCell.start}px)` }}>
             <div className="overflow-hidden rounded-md border bg-background">
               <div className="flex items-center gap-1 border-b px-2 py-1">
-                <Select value={cell.kind} onValueChange={(value) => changeKind(virtualCell.index, value as CellKind)}><SelectTrigger className="h-7 w-28"><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="code">Code</SelectItem><SelectItem value="markdown">Markdown</SelectItem><SelectItem value="raw">Raw</SelectItem></SelectGroup></SelectContent></Select>
+                <Select className="w-28" value={cell.kind} onValueChange={(value) => changeKind(virtualCell.index, value as CellKind)}><SelectTrigger size="sm" className="w-full"><SelectValue /></SelectTrigger><SelectContent className="w-full"><SelectGroup><SelectItem value="code">Code</SelectItem><SelectItem value="markdown">Markdown</SelectItem><SelectItem value="raw">Raw</SelectItem></SelectGroup></SelectContent></Select>
                 {cell.kind === 'code' ? <Button variant="ghost" size="sm" disabled={running !== undefined} onClick={() => void runCell(virtualCell.index)}>{running === cell.key ? 'Running…' : 'Run'}</Button> : null}
                 <div className="ml-auto flex items-center gap-1"><Button variant="ghost" size="sm" disabled={virtualCell.index === 0} onClick={() => onChange((current) => mutateCells(current, (items) => { const [item] = items.splice(virtualCell.index, 1); items.splice(virtualCell.index - 1, 0, item); }))}>Up</Button><Button variant="ghost" size="sm" disabled={virtualCell.index === cells.length - 1} onClick={() => onChange((current) => mutateCells(current, (items) => { const [item] = items.splice(virtualCell.index, 1); items.splice(virtualCell.index + 1, 0, item); }))}>Down</Button><Button variant="ghost" size="sm" onClick={() => onChange((current) => mutateCells(current, (items) => { items.splice(virtualCell.index, 1); }))}>Delete</Button></div>
               </div>

@@ -106,4 +106,28 @@ describe('session snapshot store', () => {
       { workspaceId, tabId: 'diff-1', owner: 'git-diff', relativePath: 'code.ts', diskBaseline: { kind: 'missing' } },
     ]);
   });
+
+  test('rejects rebinding an existing Chat tab to another Thread', () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-chat');
+    const initial: WorkspaceSession = {
+      ...createWorkspaceSession(workspaceId),
+      tabs: [{
+        id: 'chat-1', kind: 'chat', title: 'Chat', status: 'ready', workspaceId,
+        threadId: 'thread-1' as never, createdAt: new Date(0).toISOString(),
+      }],
+      activeTabId: 'chat-1',
+    };
+    const store = new SessionSnapshotStore({
+      getWorkspaceSession: () => initial,
+      saveWorkspaceSessions: () => undefined,
+      getApplicationSession: () => undefined,
+      saveApplicationSession: () => undefined,
+    } as never);
+
+    expect(() => store.updateWorkspace({
+      ...initial,
+      tabs: [{ ...initial.tabs[0]!, threadId: 'thread-2' } as never],
+      updatedAt: new Date(1).toISOString(),
+    })).toThrow('cannot be rebound');
+  });
 });

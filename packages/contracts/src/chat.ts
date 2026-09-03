@@ -1,0 +1,116 @@
+import { z } from 'zod';
+import { ModelSelectionSchema, ProviderInstanceIdSchema, RuntimeModeSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
+import { WorkspaceIdSchema } from './workspace.ts';
+
+/** Maximum detail retained for one projected Chat activity. */
+export const CHAT_ACTIVITY_DETAIL_MAX_LENGTH = 256 * 1024;
+/** Maximum number of recent Messages returned in one Chat snapshot. */
+export const CHAT_SNAPSHOT_MESSAGE_LIMIT = 20_000;
+/** Maximum number of recent Activities returned in one Chat snapshot. */
+export const CHAT_SNAPSHOT_ACTIVITY_LIMIT = 40_000;
+
+export const ChatMessageIdSchema = z.string().min(1).brand<'ChatMessageId'>();
+export type ChatMessageId = z.infer<typeof ChatMessageIdSchema>;
+
+export const ChatMessageSchema = z.object({
+  id: ChatMessageIdSchema,
+  threadId: ThreadIdSchema,
+  turnId: TurnIdSchema.optional(),
+  role: z.enum(['user', 'assistant']),
+  stream: z.enum(['assistant', 'reasoning']).default('assistant'),
+  content: z.string().max(4 * 1024 * 1024),
+  status: z.enum(['pending', 'streaming', 'completed', 'failed']),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
+export const ChatActivitySchema = z.object({
+  id: z.string().min(1),
+  threadId: ThreadIdSchema,
+  turnId: TurnIdSchema.optional(),
+  itemId: z.string().optional(),
+  requestId: z.string().optional(),
+  kind: z.enum(['tool', 'approval', 'user-input', 'plan', 'diff', 'status', 'warning', 'error']),
+  eventType: z.string().min(1),
+  status: z.enum(['pending', 'running', 'completed', 'failed', 'resolved']),
+  title: z.string().min(1).max(512),
+  detail: z.string().max(CHAT_ACTIVITY_DETAIL_MAX_LENGTH).optional(),
+  payload: z.record(z.string(), z.unknown()),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type ChatActivity = z.infer<typeof ChatActivitySchema>;
+
+export const ChatThreadStatusSchema = z.enum(['idle', 'running', 'interrupted', 'failed', 'recovery-failed']);
+export type ChatThreadStatus = z.infer<typeof ChatThreadStatusSchema>;
+
+export const ChatThreadSchema = z.object({
+  id: ThreadIdSchema,
+  workspaceId: WorkspaceIdSchema,
+  title: z.string().trim().min(1).max(160),
+  providerInstanceId: ProviderInstanceIdSchema.nullable(),
+  modelId: z.string().min(1).nullable(),
+  runtimeMode: RuntimeModeSchema,
+  interactionMode: z.enum(['default', 'plan']),
+  messageCount: z.number().int().nonnegative(),
+  configurationLocked: z.boolean(),
+  status: ChatThreadStatusSchema,
+  activeTurnId: TurnIdSchema.nullable(),
+  revision: z.number().int().nonnegative(),
+  draft: z.string().max(256 * 1024),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type ChatThread = z.infer<typeof ChatThreadSchema>;
+
+export const ChatThreadSnapshotSchema = z.object({
+  thread: ChatThreadSchema,
+  messages: z.array(ChatMessageSchema).max(CHAT_SNAPSHOT_MESSAGE_LIMIT),
+  activities: z.array(ChatActivitySchema).max(CHAT_SNAPSHOT_ACTIVITY_LIMIT),
+});
+export type ChatThreadSnapshot = z.infer<typeof ChatThreadSnapshotSchema>;
+
+export const ChatThreadCreateInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  providerInstanceId: ProviderInstanceIdSchema.optional(),
+  modelId: z.string().min(1).optional(),
+  runtimeMode: RuntimeModeSchema.default('approval-required'),
+  interactionMode: z.enum(['default', 'plan']).default('default'),
+}).superRefine((value, context) => {
+  if ((value.providerInstanceId === undefined) !== (value.modelId === undefined)) {
+    context.addIssue({ code: 'custom', message: 'Provider and model must be selected together.' });
+  }
+});
+export type ChatThreadCreateInput = z.infer<typeof ChatThreadCreateInputSchema>;
+
+export const ChatThreadConfigurationInputSchema = z.object({
+  threadId: ThreadIdSchema,
+  expectedRevision: z.number().int().nonnegative(),
+  providerInstanceId: ProviderInstanceIdSchema,
+  modelId: z.string().min(1),
+  runtimeMode: RuntimeModeSchema.optional(),
+  interactionMode: z.enum(['default', 'plan']).optional(),
+});
+export type ChatThreadConfigurationInput = z.infer<typeof ChatThreadConfigurationInputSchema>;
+
+export const ChatSendInputSchema = z.object({
+  threadId: ThreadIdSchema,
+  content: z.string().trim().min(1).max(256 * 1024),
+  expectedRevision: z.number().int().nonnegative(),
+});
+export type ChatSendInput = z.infer<typeof ChatSendInputSchema>;
+
+export const ChatDraftUpdateInputSchema = z.object({
+  threadId: ThreadIdSchema,
+  draft: z.string().max(256 * 1024),
+});
+export type ChatDraftUpdateInput = z.infer<typeof ChatDraftUpdateInputSchema>;
+
+export const ChatTurnStartResultSchema = z.object({
+  snapshot: ChatThreadSnapshotSchema,
+  turnId: TurnIdSchema,
+});
+export type ChatTurnStartResult = z.infer<typeof ChatTurnStartResultSchema>;
+
+export const ChatModelSelectionSchema = ModelSelectionSchema;

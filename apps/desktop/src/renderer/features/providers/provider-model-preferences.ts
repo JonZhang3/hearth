@@ -1,5 +1,6 @@
 import type { ProviderInstanceId } from '@hearth/contracts';
 
+/** Storage key shared by every Provider model presentation surface. */
 const STORAGE_KEY = 'hearth-provider-model-preferences';
 export const PROVIDER_MODEL_PREFERENCES_CHANGED = 'hearth-provider-model-preferences-changed';
 

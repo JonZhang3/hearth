@@ -3,10 +3,11 @@ import { RuntimeEventEnvelopeSchema } from './events.ts';
 import { SshConfigHostListResultSchema, SshConnectionProfileIdSchema, SshResolvedConfigSchema, SshTargetCreateSchema, SshTargetSchema, SshTargetUpdateSchema } from './ssh.ts';
 import { RuntimeInstanceIdSchema, TerminalAckDataParamsSchema, TerminalCloseGuardParamsSchema, TerminalCloseGuardResultSchema, TerminalCloseParamsSchema, TerminalCloseResultSchema, TerminalCloseTabParamsSchema, TerminalCloseTabResultSchema, TerminalClearParamsSchema, TerminalClearResultSchema, TerminalCreateParamsSchema, TerminalCreateResultSchema, TerminalGetSnapshotParamsSchema, TerminalListParamsSchema, TerminalListResultSchema, TerminalResizeParamsSchema, TerminalLinkClassificationSchema, TerminalSetVisibilityParamsSchema, TerminalShutdownAllResultSchema, TerminalSignalParamsSchema, TerminalClassifyLinkTargetParamsSchema, TerminalLinkTargetSchema, TerminalResolveLinkTargetParamsSchema, TerminalSnapshotSchema, TerminalWriteParamsSchema, TerminalWriteResultSchema } from './terminal.ts';
 import { ApplicationSessionSchema, ProjectAddInputSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectIdSchema, ProjectWithWorkspacesSchema, WorkspaceDirtyDraftRefSchema, WorkspaceIdSchema, WorkspaceSessionSchema } from './workspace.ts';
-import { CancelCommitMessageGenerationResultSchema, GenerateCommitMessageInputSchema, GenerateCommitMessageResultSchema, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderMaintenancePreviewSchema, ProviderMaintenanceResolutionIdSchema, ProviderMaintenanceResultSchema, ProviderSettingsEntrySchema, ProviderSettingsPatchSchema } from './provider.ts';
+import { ApprovalResponseInputSchema, CancelCommitMessageGenerationResultSchema, GenerateCommitMessageInputSchema, GenerateCommitMessageResultSchema, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderMaintenancePreviewSchema, ProviderMaintenanceResolutionIdSchema, ProviderMaintenanceResultSchema, ProviderSettingsEntrySchema, ProviderSettingsPatchSchema, ThreadIdSchema, UserInputResponseSchema } from './provider.ts';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileRelativePathSchema, FileRenameResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
 import { GitBranchActionInputSchema, GitBranchSchema, GitChangeInputSchema, GitCommitInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffResultSchema, GitDiffSourceSchema, GitFileStatusSchema, GitHistoryAuthorsResultSchema, GitHistoryContextInputSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitMutationResultSchema, GitRecoveryInputSchema, GitRefSchema, GitRemoteActionInputSchema, GitTagCreateInputSchema, GitRemoteSchema, GitStatusResultSchema } from './git.ts';
+import { ChatDraftUpdateInputSchema, ChatSendInputSchema, ChatThreadConfigurationInputSchema, ChatThreadCreateInputSchema, ChatThreadSnapshotSchema, ChatTurnStartResultSchema } from './chat.ts';
 
 export const RUNTIME_PROTOCOL_VERSION = 1 as const;
 export const RuntimeReadyEventSchema = z.object({
@@ -48,6 +49,14 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('provider.maintenance.execute', z.object({ resolutionId: ProviderMaintenanceResolutionIdSchema })),
   request('provider.generateCommitMessage', GenerateCommitMessageInputSchema),
   request('provider.cancelCommitMessageGeneration', GenerateCommitMessageInputSchema),
+  request('chat.thread.create', ChatThreadCreateInputSchema),
+  request('chat.thread.get', z.object({ threadId: ThreadIdSchema })),
+  request('chat.thread.updateConfiguration', ChatThreadConfigurationInputSchema),
+  request('chat.draft.update', ChatDraftUpdateInputSchema),
+  request('chat.turn.start', ChatSendInputSchema),
+  request('chat.turn.interrupt', z.object({ threadId: ThreadIdSchema })),
+  request('chat.approval.respond', ApprovalResponseInputSchema),
+  request('chat.userInput.respond', UserInputResponseSchema),
   request(
     'files.listDirectory',
     z.object({
@@ -205,6 +214,14 @@ export const RuntimeResultSchemas = {
   'provider.maintenance.execute': ProviderMaintenanceResultSchema,
   'provider.generateCommitMessage': GenerateCommitMessageResultSchema,
   'provider.cancelCommitMessageGeneration': CancelCommitMessageGenerationResultSchema,
+  'chat.thread.create': ChatThreadSnapshotSchema,
+  'chat.thread.get': ChatThreadSnapshotSchema,
+  'chat.thread.updateConfiguration': ChatThreadSnapshotSchema,
+  'chat.draft.update': ChatThreadSnapshotSchema,
+  'chat.turn.start': ChatTurnStartResultSchema,
+  'chat.turn.interrupt': ChatThreadSnapshotSchema,
+  'chat.approval.respond': ChatThreadSnapshotSchema,
+  'chat.userInput.respond': ChatThreadSnapshotSchema,
   'files.listDirectory': z.array(DirectoryEntrySchema),
   'files.read': FileReadResultSchema,
   'files.writeText': FileWriteResultSchema,

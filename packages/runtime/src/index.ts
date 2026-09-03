@@ -12,6 +12,7 @@ export function createRuntimeReadyEvent(runtimeInstanceId: RuntimeInstanceId): R
 }
 
 export * from './host';
+export * from './chat-manager';
 export * from './file-manager';
 export * from './git-manager';
 export * from './agent-session-bridge';

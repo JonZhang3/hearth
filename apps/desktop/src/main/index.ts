@@ -58,6 +58,13 @@ import {
   GitRefSchema,
   GitRemoteActionInputSchema,
   GitTagCreateInputSchema,
+  ApprovalResponseInputSchema,
+  ChatDraftUpdateInputSchema,
+  ChatSendInputSchema,
+  ChatThreadConfigurationInputSchema,
+  ChatThreadCreateInputSchema,
+  ThreadIdSchema,
+  UserInputResponseSchema,
 } from '@hearth/contracts';
 import { RuntimeClient, RuntimeRequestError } from './runtime-client';
 import { changeMainLocale, initializeMainI18n, mainI18n } from '../i18n/main';
@@ -397,6 +404,7 @@ function startRuntime(): void {
         if (event.event.type === 'files.changed') mainWindow?.webContents.send('hearth:files:changed', event.event);
         if (event.event.type === 'git.changed') mainWindow?.webContents.send('hearth:git:changed', event.event);
         if (event.event.type === 'provider.changed') mainWindow?.webContents.send('hearth:provider:changed', event.event);
+        if (event.event.type === 'chat.updated') mainWindow?.webContents.send('hearth:chat:updated', event.event);
       });
       void Promise.all([restoreRuntimeFileWatches(runtimeClient, recovering), restoreRuntimeGitWatches(runtimeClient, recovering)]);
       if (runtimeStabilityTimer) clearTimeout(runtimeStabilityTimer);
@@ -735,6 +743,38 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:provider:generate-commit-message', async (_event, workspaceId: unknown) => (await requireRuntimeClient()).request('provider.generateCommitMessage', { workspaceId: WorkspaceIdSchema.parse(workspaceId) }, 70_000));
   ipcMain.handle('hearth:provider:cancel-commit-message-generation', async (_event, workspaceId: unknown) => (await requireRuntimeClient()).request('provider.cancelCommitMessageGeneration', { workspaceId: WorkspaceIdSchema.parse(workspaceId) }));
+  ipcMain.handle('hearth:chat:thread-create', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.thread.create', ChatThreadCreateInputSchema.parse(input));
+  });
+  ipcMain.handle('hearth:chat:thread-get', async (event, threadId: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.thread.get', { threadId: ThreadIdSchema.parse(threadId) });
+  });
+  ipcMain.handle('hearth:chat:thread-update-configuration', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.thread.updateConfiguration', ChatThreadConfigurationInputSchema.parse(input));
+  });
+  ipcMain.handle('hearth:chat:draft-update', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.draft.update', ChatDraftUpdateInputSchema.parse(input));
+  });
+  ipcMain.handle('hearth:chat:turn-start', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.turn.start', ChatSendInputSchema.parse(input), 70_000);
+  });
+  ipcMain.handle('hearth:chat:turn-interrupt', async (event, threadId: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.turn.interrupt', { threadId: ThreadIdSchema.parse(threadId) });
+  });
+  ipcMain.handle('hearth:chat:approval-respond', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.approval.respond', ApprovalResponseInputSchema.parse(input));
+  });
+  ipcMain.handle('hearth:chat:user-input-respond', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.userInput.respond', UserInputResponseSchema.parse(input));
+  });
   ipcMain.handle('hearth:git:status', async (_event, input: unknown) => {
     const value = input as { workspaceId?: unknown };
     return (await requireRuntimeClient()).request('git.status', {

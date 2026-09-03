@@ -8,8 +8,15 @@ interface ProviderSessionStorage {
   getSession(threadId: ThreadId): ProviderSession | undefined;
   saveSession(session: ProviderSession): void;
   saveTurn(threadId: ThreadId, turnId: TurnId, status: string, createdAt: string): void;
+  getTurnStatus(threadId: ThreadId, turnId: TurnId): string | undefined;
   listRecoverableSessions(): ProviderSession[];
   listSessions(): ProviderSession[];
+}
+
+export interface SessionRecoveryResult {
+  threadId: ThreadId;
+  status: 'recovered' | 'failed';
+  interruptedTurnId?: TurnId;
 }
 
 export class SessionManager {
@@ -41,9 +48,17 @@ export class SessionManager {
     }
     const adapter = this.providers.get(session.providerInstanceId);
     const result = await adapter.sendTurn(input);
-    this.storage.saveSession({ ...session, status: 'running', activeTurnId: result.turnId,
-      resumeCursor: result.resumeCursor ?? session.resumeCursor, modelSelection: input.modelSelection ?? session.modelSelection,
-      updatedAt: new Date().toISOString() });
+    const latest = this.storage.getSession(input.threadId) ?? session;
+    const turnStatus = this.storage.getTurnStatus(input.threadId, result.turnId);
+    const turnSettled = turnStatus === 'completed' || turnStatus === 'interrupted' || turnStatus === 'failed';
+    this.storage.saveSession({
+      ...latest,
+      ...(turnSettled ? {} : { status: 'running' as const, activeTurnId: result.turnId }),
+      resumeCursor: result.resumeCursor ?? latest.resumeCursor,
+      modelSelection: input.modelSelection ?? latest.modelSelection,
+      runtimeMode: input.runtimeMode ?? latest.runtimeMode,
+      updatedAt: new Date().toISOString(),
+    });
     return result;
   }
 
@@ -59,27 +74,55 @@ export class SessionManager {
     this.storage.saveSession({ ...session, status: 'stopped', activeTurnId: undefined, updatedAt: new Date().toISOString() });
   }
 
-  async recoverAll(): Promise<void> {
+  /** Recovers every persisted native Session and reports Turns interrupted by the prior process exit. */
+  async recoverAll(): Promise<SessionRecoveryResult[]> {
+    const results: SessionRecoveryResult[] = [];
     for (const persisted of this.storage.listRecoverableSessions()) {
       const recoveryStartedAt = new Date().toISOString();
-      if (persisted.status === 'running' && persisted.activeTurnId) {
-        this.storage.saveTurn(persisted.threadId, persisted.activeTurnId, 'interrupted', recoveryStartedAt);
-      }
+      const interruptedTurnId = persisted.status === 'running' ? persisted.activeTurnId : undefined;
+      if (interruptedTurnId) this.storage.saveTurn(persisted.threadId, interruptedTurnId, 'interrupted', recoveryStartedAt);
       const interrupted = persisted.status === 'running'
         ? { ...persisted, status: 'interrupted' as const, activeTurnId: undefined, updatedAt: recoveryStartedAt }
         : persisted;
       this.storage.saveSession(interrupted);
       try {
-        const recovered = await this.providers.get(interrupted.providerInstanceId).recoverSession({ session: interrupted });
-        this.storage.saveSession({ ...recovered, createdAt: interrupted.createdAt, lastError: undefined });
+        await this.recoverStoredSession(interrupted);
+        results.push({ threadId: interrupted.threadId, status: 'recovered', ...(interruptedTurnId ? { interruptedTurnId } : {}) });
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        this.storage.saveSession({ ...interrupted, status: 'recoveryFailed', activeTurnId: undefined, lastError: message, updatedAt: new Date().toISOString() });
-        this.events.publish({ eventId: randomUUID(), type: 'thread.recovery.failed', createdAt: new Date().toISOString(),
-          provider: interrupted.provider, providerInstanceId: interrupted.providerInstanceId,
-          threadId: interrupted.threadId, payload: { message } });
+        this.recordRecoveryFailure(interrupted, error);
+        results.push({ threadId: interrupted.threadId, status: 'failed', ...(interruptedTurnId ? { interruptedTurnId } : {}) });
       }
     }
+    return results;
+  }
+
+  /** Restores or recreates the native Session needed by a new Chat turn. */
+  async ensureReady(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
+    const existing = this.storage.getSession(input.threadId);
+    if (!existing) return this.start(input);
+    if (existing.status === 'ready' || existing.status === 'running' || existing.status === 'starting') return existing;
+
+    const candidate: ProviderSession = {
+      ...existing,
+      providerInstanceId: input.providerInstanceId,
+      cwd: input.cwd,
+      runtimeMode: input.runtimeMode,
+      modelSelection: input.modelSelection,
+      status: 'interrupted',
+      activeTurnId: undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    if (candidate.resumeCursor) {
+      try {
+        return await this.recoverStoredSession(candidate);
+      } catch (error) {
+        this.recordRecoveryFailure(candidate, error);
+        throw error;
+      }
+    }
+
+    this.storage.saveSession({ ...candidate, status: 'stopped' });
+    return this.start(input);
   }
 
   /** Stops inactive sessions while preserving running turns and pending interactions. */
@@ -98,5 +141,23 @@ export class SessionManager {
     const session = this.storage.getSession(threadId);
     if (!session) throw new HearthRuntimeError('SESSION_NOT_FOUND', `No persisted session for ${threadId}.`);
     return session;
+  }
+
+  /** Persists a recovered Session without replacing its original creation time. */
+  private async recoverStoredSession(session: ProviderSession): Promise<ProviderSession> {
+    const recovered = await this.providers.get(session.providerInstanceId).recoverSession({ session });
+    const next = { ...recovered, createdAt: session.createdAt, lastError: undefined };
+    this.storage.saveSession(next);
+    return next;
+  }
+
+  /** Persists and publishes a recoverable failure for both startup and on-demand recovery. */
+  private recordRecoveryFailure(session: ProviderSession, error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+    const createdAt = new Date().toISOString();
+    this.storage.saveSession({ ...session, status: 'recoveryFailed', activeTurnId: undefined, lastError: message, updatedAt: createdAt });
+    this.events.publish({ eventId: randomUUID(), type: 'thread.recovery.failed', createdAt,
+      provider: session.provider, providerInstanceId: session.providerInstanceId,
+      threadId: session.threadId, payload: { message } });
   }
 }

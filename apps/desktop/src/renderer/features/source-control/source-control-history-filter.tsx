@@ -8,7 +8,7 @@ import { Field, FieldError, FieldGroup, FieldLabel } from '@hearth/ui/components
 import { Input } from '@hearth/ui/components/input';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@hearth/ui/components/input-group';
 import { Popover, PopoverContent, PopoverTrigger } from '@hearth/ui/components/popover';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/motion/select';
 import { Spinner } from '@hearth/ui/components/spinner';
 import { useTranslation } from 'react-i18next';
 
@@ -139,7 +139,7 @@ export function SourceControlHistoryFilter({
                   <FieldLabel>{t('sourceControl.historyDate')}</FieldLabel>
                   <Select value={datePreset} onValueChange={(value) => onDatePresetChange(value as HistoryDatePreset)}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
+                    <SelectContent className="w-full">
                       <SelectGroup>
                         <SelectItem value="all">{t('sourceControl.historyDateAll')}</SelectItem>
                         <SelectItem value="today">{t('sourceControl.historyDateToday')}</SelectItem>

@@ -1,0 +1,321 @@
+import { randomUUID } from 'node:crypto';
+import {
+  CHAT_ACTIVITY_DETAIL_MAX_LENGTH,
+  ChatActivitySchema,
+  ChatMessageIdSchema,
+  ChatMessageSchema,
+  ChatThreadSchema,
+  ThreadIdSchema,
+  type ApprovalResponseInput,
+  type ChatActivity,
+  type ChatDraftUpdateInput,
+  type ChatSendInput,
+  type ChatThread,
+  type ChatThreadConfigurationInput,
+  type ChatThreadCreateInput,
+  type ChatThreadSnapshot,
+  type ChatTurnStartResult,
+  type ProviderRuntimeEvent,
+  type ThreadId,
+  type UserInputResponse,
+} from '@hearth/contracts';
+import type { RuntimeEventBus } from './event-bus.ts';
+import { HearthRuntimeError } from './errors.ts';
+import type { ProviderRegistry } from './provider-registry.ts';
+import { SessionManager } from './session-manager.ts';
+import type { RuntimeStorage } from './storage.ts';
+
+const ACTIVITY_TYPES = new Set([
+  'item.started', 'item.updated', 'item.completed',
+  'approval.requested', 'approval.resolved', 'userInput.requested', 'userInput.resolved',
+  'codex.plan.updated', 'codex.diff.updated', 'codex.command.updated', 'codex.fileChange.updated',
+  'claude.task.updated', 'claude.subagent.updated', 'claude.files.updated',
+  'opencode.todo.updated', 'opencode.diff.updated', 'opencode.permission.updated', 'opencode.question.updated',
+  'pi.queue.updated', 'pi.compaction.updated', 'pi.retry.updated', 'pi.extensionUi.requested', 'pi.extensionUi.updated',
+  'runtime.warning', 'runtime.error',
+]);
+
+/** Owns durable Thread projections while Provider adapters remain responsible for native sessions. */
+export class ChatManager {
+  readonly sessions: SessionManager;
+  private readonly unsubscribe: () => void;
+
+  constructor(
+    private readonly storage: RuntimeStorage,
+    private readonly providers: ProviderRegistry,
+    private readonly events: RuntimeEventBus,
+  ) {
+    this.sessions = new SessionManager(providers, storage, events);
+    this.unsubscribe = events.on(({ event }) => {
+      if ('payload' in event && event.threadId && event.type !== 'provider.changed') this.applyProviderEvent(event);
+    });
+  }
+
+  async start(): Promise<void> {
+    const results = await this.sessions.recoverAll();
+    for (const result of results) {
+      if (result.status !== 'recovered' || !result.interruptedTurnId) continue;
+      this.settleInterruptedThread(result.threadId, result.interruptedTurnId, new Date().toISOString(), `recovery:${result.interruptedTurnId}:${randomUUID()}`);
+    }
+  }
+
+  create(input: ChatThreadCreateInput): ChatThreadSnapshot {
+    const workspace = this.storage.getWorkspace(input.workspaceId);
+    if (!workspace || workspace.availability !== 'available') throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
+    if (input.providerInstanceId && input.modelId) this.assertModel(input.providerInstanceId, input.modelId);
+    const now = new Date().toISOString();
+    const thread = ChatThreadSchema.parse({
+      id: ThreadIdSchema.parse(randomUUID()), workspaceId: input.workspaceId, title: 'New Chat',
+      providerInstanceId: input.providerInstanceId ?? null, modelId: input.modelId ?? null,
+      runtimeMode: input.runtimeMode, interactionMode: input.interactionMode,
+      messageCount: 0, configurationLocked: false, status: 'idle', activeTurnId: null,
+      revision: 0, draft: '', createdAt: now, updatedAt: now,
+    });
+    this.storage.createChatThread(thread);
+    this.publish(thread);
+    return { thread, messages: [], activities: [] };
+  }
+
+  get(threadId: ThreadId): ChatThreadSnapshot {
+    const snapshot = this.storage.getChatSnapshot(threadId);
+    if (!snapshot) throw new HearthRuntimeError('CHAT_THREAD_NOT_FOUND', `Thread ${threadId} does not exist.`);
+    return snapshot;
+  }
+
+  updateConfiguration(input: ChatThreadConfigurationInput): ChatThreadSnapshot {
+    const current = this.get(input.threadId).thread;
+    const modelSelectionChanged = current.providerInstanceId !== input.providerInstanceId || current.modelId !== input.modelId;
+    if (modelSelectionChanged) this.assertModel(input.providerInstanceId, input.modelId);
+    const thread = this.storage.updateChatThreadConfiguration(input.threadId, input.expectedRevision, {
+      providerInstanceId: input.providerInstanceId,
+      modelId: input.modelId,
+      runtimeMode: input.runtimeMode ?? current.runtimeMode,
+      interactionMode: input.interactionMode ?? current.interactionMode,
+    });
+    this.publish(thread);
+    return this.get(thread.id);
+  }
+
+  updateDraft(input: ChatDraftUpdateInput): ChatThreadSnapshot {
+    const thread = this.storage.updateChatDraft(input.threadId, input.draft);
+    this.publish(thread);
+    return this.get(thread.id);
+  }
+
+  async send(input: ChatSendInput): Promise<ChatTurnStartResult> {
+    const before = this.get(input.threadId).thread;
+    if (before.status === 'running') throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Wait for the current turn or stop it before sending another message.');
+    const now = new Date().toISOString();
+    const message = ChatMessageSchema.parse({
+      id: ChatMessageIdSchema.parse(randomUUID()), threadId: before.id, role: 'user', content: input.content,
+      status: 'completed', createdAt: now, updatedAt: now,
+    });
+    let thread = this.storage.appendUserChatMessage(before.id, input.expectedRevision, message);
+    this.publish(thread);
+    try {
+      const workspace = this.storage.getWorkspace(thread.workspaceId);
+      if (!workspace || workspace.availability !== 'available') throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
+      if (!thread.providerInstanceId || !thread.modelId) throw new HearthRuntimeError('CHAT_THREAD_CONFIGURATION_REQUIRED', 'Select a Provider and model before sending.');
+      await this.sessions.ensureReady({
+        threadId: thread.id, providerInstanceId: thread.providerInstanceId, cwd: workspace.path,
+        runtimeMode: thread.runtimeMode,
+        modelSelection: { instanceId: thread.providerInstanceId, model: thread.modelId },
+      });
+      const result = await this.sessions.sendTurn({
+        threadId: thread.id, input: input.content,
+        modelSelection: { instanceId: thread.providerInstanceId, model: thread.modelId },
+        runtimeMode: thread.runtimeMode,
+        interactionMode: thread.interactionMode,
+      });
+      const current = this.get(thread.id).thread;
+      if (current.status === 'running' && current.activeTurnId === null) {
+        thread = ChatThreadSchema.parse({ ...current, activeTurnId: result.turnId, revision: current.revision + 1, updatedAt: new Date().toISOString() });
+        this.storage.saveChatThread(thread);
+        this.publish(thread);
+      }
+      return { snapshot: this.get(thread.id), turnId: result.turnId };
+    } catch (error) {
+      const current = this.get(thread.id).thread;
+      const failed = ChatThreadSchema.parse({ ...current, status: current.status === 'recovery-failed' ? 'recovery-failed' : 'failed', activeTurnId: null, revision: current.revision + 1, updatedAt: new Date().toISOString() });
+      this.storage.saveChatThread(failed);
+      this.storage.saveChatMessageProjection(failed, { ...message, status: 'failed', updatedAt: failed.updatedAt }, randomUUID(), 'message.failed');
+      this.publish(failed);
+      throw error;
+    }
+  }
+
+  async interrupt(threadId: ThreadId): Promise<ChatThreadSnapshot> {
+    const current = this.get(threadId).thread;
+    if (current.status === 'running') await this.sessions.interrupt(threadId, current.activeTurnId ?? undefined);
+    const latest = this.get(threadId).thread;
+    const thread = ChatThreadSchema.parse({ ...latest, status: 'interrupted', activeTurnId: null, revision: latest.revision + 1, updatedAt: new Date().toISOString() });
+    this.storage.saveChatThread(thread);
+    this.publish(thread);
+    return this.get(threadId);
+  }
+
+  async respondApproval(input: ApprovalResponseInput): Promise<ChatThreadSnapshot> {
+    const session = this.requireSession(input.threadId);
+    if (session.provider === 'codex') await this.providers.getCodex(session.providerInstanceId).respondApproval(input);
+    else if (session.provider === 'claude') await this.providers.getClaude(session.providerInstanceId).respondPermission(input);
+    else if (session.provider === 'opencode') await this.providers.getOpenCode(session.providerInstanceId).respondPermission(input);
+    else throw new HearthRuntimeError('CHAT_INTERACTION_UNSUPPORTED', 'This Provider cannot respond to tool approvals.');
+    return this.get(input.threadId);
+  }
+
+  async respondUserInput(input: UserInputResponse): Promise<ChatThreadSnapshot> {
+    const session = this.requireSession(input.threadId);
+    if (session.provider === 'codex') await this.providers.getCodex(session.providerInstanceId).respondUserInput(input);
+    else if (session.provider === 'claude') await this.providers.getClaude(session.providerInstanceId).respondUserInput(input);
+    else if (session.provider === 'opencode') await this.providers.getOpenCode(session.providerInstanceId).respondQuestion(input);
+    else throw new HearthRuntimeError('CHAT_INTERACTION_UNSUPPORTED', 'This Provider cannot respond to structured questions.');
+    return this.get(input.threadId);
+  }
+
+  close(): void {
+    this.unsubscribe();
+  }
+
+  private applyProviderEvent(event: ProviderRuntimeEvent): void {
+    if (!event.threadId) return;
+    const current = this.storage.getChatThread(event.threadId);
+    if (!current) return;
+    if (event.type === 'content.delta' && event.turnId && typeof event.payload.delta === 'string') {
+      this.applyContentDelta(current, event as ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> });
+      return;
+    }
+    if (event.type === 'turn.completed' || event.type === 'turn.interrupted' || event.type === 'turn.failed' || event.type === 'thread.recovery.failed') {
+      this.applyTurnState(current, event);
+      return;
+    }
+    if (event.type === 'session.exited') {
+      const turnId = current.activeTurnId ?? event.turnId;
+      if (current.status === 'running' || turnId) {
+        this.settleInterruptedThread(current.id, turnId, event.createdAt, event.eventId);
+      }
+      return;
+    }
+    if (ACTIVITY_TYPES.has(event.type)) this.applyActivity(current, event);
+  }
+
+  private applyContentDelta(thread: ChatThread, event: ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> }): void {
+    const stream = event.payload.stream === 'reasoning' ? 'reasoning' : 'assistant';
+    const id = ChatMessageIdSchema.parse(`${event.turnId}:${stream}`);
+    const existing = this.storage.getChatMessage(id);
+    const message = ChatMessageSchema.parse(existing
+      ? { ...existing, content: `${existing.content}${event.payload.delta}`, status: 'streaming', updatedAt: event.createdAt }
+      : { id, threadId: thread.id, turnId: event.turnId, role: 'assistant', stream, content: event.payload.delta, status: 'streaming', createdAt: event.createdAt, updatedAt: event.createdAt });
+    const next = ChatThreadSchema.parse({ ...thread, status: 'running', activeTurnId: event.turnId, revision: thread.revision + 1, updatedAt: event.createdAt });
+    this.storage.saveChatMessageProjection(next, message, event.eventId, event.type);
+    this.publish(this.storage.getChatThread(thread.id)!);
+  }
+
+  private applyTurnState(thread: ChatThread, event: ProviderRuntimeEvent): void {
+    const status = event.type === 'turn.completed' ? 'idle' : event.type === 'turn.interrupted' ? 'interrupted' : event.type === 'thread.recovery.failed' ? 'recovery-failed' : 'failed';
+    let next = ChatThreadSchema.parse({ ...thread, status, activeTurnId: null, revision: thread.revision + 1, updatedAt: event.createdAt });
+    const snapshot = this.storage.getChatSnapshot(thread.id)!;
+    for (const message of snapshot.messages) {
+      if (message.status !== 'streaming' || (event.turnId && message.turnId !== event.turnId)) continue;
+      const completed = ChatMessageSchema.parse({ ...message, status: status === 'failed' ? 'failed' : 'completed', updatedAt: event.createdAt });
+      this.storage.saveChatMessageProjection(next, completed, `${event.eventId}:${message.id}`, event.type);
+      next = this.storage.getChatThread(thread.id)!;
+    }
+    this.storage.saveChatThread(next);
+    if (status === 'failed' || status === 'recovery-failed') this.applyActivity(next, event);
+    this.publish(next);
+  }
+
+  private applyActivity(thread: ChatThread, event: ProviderRuntimeEvent): void {
+    const identity = event.requestId ?? event.itemId ?? event.eventId;
+    const existing = this.storage.getChatActivity(identity);
+    const kind = activityKind(event.type);
+    const status = event.type.endsWith('.resolved') || event.type === 'item.completed' ? 'completed' : event.type.includes('failed') || kind === 'error' ? 'failed' : event.type.endsWith('.requested') ? 'pending' : 'running';
+    const activity = ChatActivitySchema.parse({
+      id: identity, threadId: thread.id, ...(event.turnId ? { turnId: event.turnId } : {}),
+      ...(event.itemId ? { itemId: event.itemId } : {}), ...(event.requestId ? { requestId: event.requestId } : {}),
+      kind, eventType: event.type, status, title: activityTitle(event.type, event.payload),
+      detail: formatBoundedActivityDetail(event.payload), payload: event.payload,
+      createdAt: existing?.createdAt ?? event.createdAt, updatedAt: event.createdAt,
+    });
+    const next = ChatThreadSchema.parse({ ...thread, revision: thread.revision + 1, updatedAt: event.createdAt });
+    this.storage.saveChatActivityProjection(next, activity, event.eventId);
+    this.publish(next);
+  }
+
+  /** Settles Chat projections when recovery or a native Session exit interrupts a Turn. */
+  private settleInterruptedThread(threadId: ThreadId, turnId: ProviderRuntimeEvent['turnId'], createdAt: string, eventId: string): void {
+    const current = this.storage.getChatThread(threadId);
+    if (!current) return;
+    let next = ChatThreadSchema.parse({
+      ...current,
+      status: current.status === 'running' ? 'interrupted' : current.status,
+      activeTurnId: null,
+      revision: current.revision + 1,
+      updatedAt: createdAt,
+    });
+    const snapshot = this.storage.getChatSnapshot(threadId)!;
+    for (const message of snapshot.messages) {
+      if (message.status !== 'streaming' || (turnId && message.turnId !== turnId)) continue;
+      this.storage.saveChatMessageProjection(next, { ...message, status: 'completed', updatedAt: createdAt }, `${eventId}:message:${message.id}`, 'turn.interrupted');
+      next = this.storage.getChatThread(threadId)!;
+    }
+    for (const activity of this.storage.listPendingChatActivities(threadId, turnId)) {
+      this.storage.saveChatActivityProjection(next, { ...activity, status: 'failed', updatedAt: createdAt }, `${eventId}:activity:${activity.id}`);
+      next = this.storage.getChatThread(threadId)!;
+    }
+    this.storage.saveChatThread(next);
+    this.publish(next);
+  }
+
+  private assertModel(instanceId: ChatThreadConfigurationInput['providerInstanceId'], modelId: string): void {
+    const snapshot = this.providers.list().find((candidate) => candidate.instanceId === instanceId);
+    if (!snapshot) throw new HearthRuntimeError('PROVIDER_NOT_FOUND', `Provider instance ${instanceId} is unavailable.`);
+    if (!snapshot.models.some((model) => model.id === modelId && model.availability !== 'unavailable')) throw new HearthRuntimeError('MODEL_NOT_FOUND', `Model ${modelId} is unavailable.`);
+  }
+
+  private requireSession(threadId: ThreadId) {
+    const session = this.storage.getSession(threadId);
+    if (!session) throw new HearthRuntimeError('SESSION_NOT_FOUND', `Thread ${threadId} has no Provider session.`);
+    return session;
+  }
+
+  private publish(thread: ChatThread): void {
+    this.events.publish({ eventId: randomUUID(), type: 'chat.updated', createdAt: new Date().toISOString(), workspaceId: thread.workspaceId, threadId: thread.id, revision: thread.revision, status: thread.status });
+  }
+}
+
+function activityKind(type: string): ChatActivity['kind'] {
+  if (type.startsWith('approval.')) return 'approval';
+  if (type.startsWith('userInput.') || type.includes('question')) return 'user-input';
+  if (type.includes('plan') || type.includes('todo')) return 'plan';
+  if (type.includes('diff') || type.includes('fileChange') || type.includes('files.')) return 'diff';
+  if (type === 'runtime.warning') return 'warning';
+  if (type === 'runtime.error' || type.includes('failed')) return 'error';
+  if (type.startsWith('item.') || type.includes('command') || type.includes('task') || type.includes('subagent')) return 'tool';
+  return 'status';
+}
+
+function activityTitle(type: string, payload: Record<string, unknown>): string {
+  const toolName = typeof payload.toolName === 'string' ? payload.toolName : undefined;
+  if (toolName) return toolName;
+  if (type === 'approval.requested') return 'Approval required';
+  if (type === 'userInput.requested') return 'Input required';
+  if (type.includes('plan') || type.includes('todo')) return 'Plan updated';
+  if (type.includes('diff') || type.includes('files.')) return 'Files changed';
+  if (type === 'runtime.warning') return 'Warning';
+  if (type === 'runtime.error' || type.includes('failed')) return 'Request failed';
+  return type.replaceAll('.', ' ');
+}
+
+/** Serializes Activity payloads without exceeding the shared Contract limit. */
+export function formatBoundedActivityDetail(payload: Record<string, unknown>): string | undefined {
+  try {
+    const value = JSON.stringify(payload, null, 2);
+    const marker = '\n…';
+    return value.length > CHAT_ACTIVITY_DETAIL_MAX_LENGTH
+      ? `${value.slice(0, CHAT_ACTIVITY_DETAIL_MAX_LENGTH - marker.length)}${marker}`
+      : value;
+  } catch {
+    return undefined;
+  }
+}

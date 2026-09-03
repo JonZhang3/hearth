@@ -698,12 +698,15 @@ export class ProviderRegistry {
         lastError: undefined,
         updatedAt: event.createdAt,
       };
-    } else if (event.type === 'session.exited' && event.payload.reason === 'crashed') {
+    } else if (event.type === 'session.exited') {
+      if (session.activeTurnId) this.storage.saveTurn(event.threadId, session.activeTurnId, 'interrupted', event.createdAt, event.providerRefs);
+      const crashed = event.payload.reason === 'crashed';
       next = {
         ...next,
-        status: 'interrupted',
+        status: crashed ? 'interrupted' : 'stopped',
         activeTurnId: undefined,
         updatedAt: event.createdAt,
+        ...(crashed && typeof event.payload.message === 'string' ? { lastError: event.payload.message } : {}),
       };
     }
     if (next !== session) this.storage.saveSession(next);

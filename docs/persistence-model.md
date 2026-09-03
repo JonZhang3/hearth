@@ -13,13 +13,14 @@ The main ownership rules are:
 | Unsaved File/Git Diff edits | Hearth recovery state | Dirty draft and disk baseline inside the Workspace Session snapshot |
 | Application navigation | Hearth | Singleton Application Session snapshot in SQLite |
 | Provider configuration and model cache | Hearth and the configured Provider | Provider records, application settings, and validated model catalogs in SQLite |
+| Chat Threads and Timeline | Hearth | Append-only events plus validated Thread, Message, Activity, Provider session, and Turn projections in SQLite |
 | Git worktrees and repository content | Git and filesystem | Synchronized Workspace metadata only; no repository-content copy |
 | SSH targets | Hearth and explicitly imported OpenSSH configuration | Non-secret target configuration in SQLite |
 | Terminal output | Runtime terminal model | Bounded ANSI history files outside SQLite |
 | Electron profile data | Electron/Chromium | Operating-system application directories |
 | Window state | Electron Main | `window-size.json` under Electron `userData` |
 
-Chat tabs and Standalone Chat are still placeholders. Hearth does not currently create durable product Thread, message, turn, tool-call, or transcript tables.
+Workspace Chat tabs reference durable product Threads. Standalone Chat remains a placeholder and does not create an application-scoped Thread.
 
 ## Storage locations
 
@@ -53,13 +54,20 @@ Current tables:
 - `workspace_sessions`;
 - `application_session`;
 - `ssh_targets`;
-- `terminal_agent_recovery`.
+- `terminal_agent_recovery`;
+- `chat_threads`;
+- `chat_messages`;
+- `chat_activities`;
+- `chat_events`;
+- `provider_sessions`;
+- `provider_turns`.
 
 The current migration chain is:
 
 1. v1 creates Project, Workspace, session, SSH target, Terminal recovery, and Provider instance storage;
 2. v2 adds application-wide Provider settings;
 3. v3 adds Provider model catalogs and normalizes existing Provider configuration.
+4. v4 adds Workspace Chat events, projections, and Provider session recovery metadata.
 
 Runtime requires a contiguous supported migration history and rejects unknown versions. An early pre-release v1 database containing experimental `threads`, `session_bindings`, `turns`, or `runtime_events` tables is normalized to the current product baseline; those experimental tables are not part of the supported schema.
 
@@ -91,6 +99,7 @@ The tab union contains:
 - `TerminalTab`: stable pane IDs, layout, target, Shell profile, cwd policy, title, and optional custom title;
 - `FileTab`: Workspace-relative file identity, view mode, optional dirty draft, and optional disk baseline;
 - `GitDiffTab`: typed status/commit diff source and, only for an editable unstaged diff, optional dirty draft and disk baseline;
+- `ChatTab`: one immutable Workspace and Thread reference;
 - `PlaceholderTab`: recoverable data for unimplemented or unknown future kinds.
 
 Workspace Session must not contain:
@@ -125,7 +134,9 @@ Standalone Chat does not create a fabricated Workspace, Thread, or Provider sess
 
 `provider_model_catalogs` stores a validated model list, Provider kind, configuration fingerprint, and discovery time. The configuration fingerprint prevents a catalog from being reused after its relevant Provider configuration changes. Deleting a Provider instance cascades to its catalog.
 
-Provider-native sessions and transcripts are not copied into the current SQLite schema. Provider-native history remains authoritative if product Chat is implemented later.
+Workspace Chat persists normalized messages and activities as Hearth product state. `provider_sessions` and `provider_turns` retain validated resume cursors, status, and native references needed to reconnect the matching adapter. Provider-native data remains Provider-owned and is not exposed directly to Renderer.
+
+The first user Message, `messageCount`, and `configurationLocked` update in one immediate transaction. Drafts do not lock configuration. Once locked, Runtime rejects Provider or model changes even if Renderer state is stale or bypassed.
 
 ## SSH targets
 
@@ -179,19 +190,15 @@ Renderer submits complete schema-validated snapshots. It does not control SQLite
 
 ## Restart recovery
 
-1. Runtime opens SQLite, validates migrations 1 through 3, and enables WAL.
+1. Runtime opens SQLite, validates migrations 1 through 4, and enables WAL.
 2. Runtime initializes Provider configuration and refreshes known Projects without allowing one unavailable path to block startup.
 3. Renderer reads Project, Workspace, and Application Session state.
 4. Selecting a Workspace loads and normalizes its Workspace Session.
-5. File, Git Diff, Terminal, and placeholder tabs are restored with sidebar state.
+5. File, Git Diff, Terminal, Chat, and placeholder tabs are restored with sidebar state.
 6. Dirty drafts remain recoverable and are checked before application shutdown.
 7. Missing Workspace paths remain `unavailable` instead of blocking startup.
 8. A regular-folder Project is upgraded when synchronization observes a Git repository.
 
 Terminal recovery then follows the separate lifecycle described in [`terminal-architecture.md`](./terminal-architecture.md): stable pane configuration is restored, live Runtime sessions are attached when possible, and new PTYs receive new Runtime session IDs.
 
-## Future Chat persistence constraints
-
-If product Chat persistence is added, Hearth should persist only product identity, scope, lifecycle, and provider-location metadata required to reopen provider-owned state. Provider-native transcript content remains the message/tool source of truth unless an explicit architecture decision changes that contract.
-
-Transcript readers should remain Provider-specific, bounded, incremental, tolerant of incomplete trailing records, and keyed by resolved transcript identity rather than session ID alone.
+Chat recovery loads the latest Thread snapshot and ordered Timeline projections, then resumes supported Provider sessions from validated cursors. A previously running Turn becomes interrupted before recovery; failure remains explicit and does not create a replacement Thread or change its locked Provider and model.

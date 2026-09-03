@@ -11,6 +11,7 @@ import { FileManager } from './file-manager.ts';
 import { GitManager } from './git-manager.ts';
 import { dirname, join } from 'node:path';
 import { CommitMessageGenerator } from './commit-message-generator.ts';
+import { ChatManager } from './chat-manager.ts';
 
 /** Coordinates the first-stage product modules exposed over the runtime seam. */
 export class RuntimeHost {
@@ -25,6 +26,7 @@ export class RuntimeHost {
   readonly files: FileManager;
   readonly git: GitManager;
   readonly commitMessages: CommitMessageGenerator;
+  readonly chat: ChatManager;
   private readonly startedAt = new Date().toISOString();
 
   constructor(
@@ -42,11 +44,13 @@ export class RuntimeHost {
     this.files = new FileManager(this.storage, this.events);
     this.git = new GitManager(this.storage, this.events);
     this.commitMessages = new CommitMessageGenerator(this.providers, this.git);
+    this.chat = new ChatManager(this.storage, this.providers, this.events);
     this.terminals = new TerminalManager(runtimeInstanceId, this.storage, this.events, this.sshTargets, historyPath, this.agentSessions);
   }
 
   async start(): Promise<void> {
     this.providers.initialize();
+    await this.chat.start();
     await this.agentSessions.start();
     // Refresh every repository without allowing one missing path to block shell recovery.
     await Promise.allSettled(this.storage.listProjects().map(({ project }) => this.worktrees.syncProject(project.id)));
@@ -105,6 +109,22 @@ export class RuntimeHost {
         return this.commitMessages.generate(request.params.workspaceId);
       case 'provider.cancelCommitMessageGeneration':
         return this.commitMessages.cancel(request.params.workspaceId);
+      case 'chat.thread.create':
+        return this.chat.create(request.params);
+      case 'chat.thread.get':
+        return this.chat.get(request.params.threadId);
+      case 'chat.thread.updateConfiguration':
+        return this.chat.updateConfiguration(request.params);
+      case 'chat.draft.update':
+        return this.chat.updateDraft(request.params);
+      case 'chat.turn.start':
+        return this.chat.send(request.params);
+      case 'chat.turn.interrupt':
+        return this.chat.interrupt(request.params.threadId);
+      case 'chat.approval.respond':
+        return this.chat.respondApproval(request.params);
+      case 'chat.userInput.respond':
+        return this.chat.respondUserInput(request.params);
       case 'files.listDirectory':
         return this.files.listDirectory(request.params.workspaceId, request.params.relativePath);
       case 'files.read':
@@ -214,6 +234,7 @@ export class RuntimeHost {
 
   async close(): Promise<void> {
     await this.terminals.closeAll();
+    this.chat.close();
     await this.providers.dispose();
     await this.files.close();
     await this.git.close();

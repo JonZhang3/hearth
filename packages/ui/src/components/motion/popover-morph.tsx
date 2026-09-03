@@ -18,12 +18,14 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { usePopoverPortalPosition } from "./popover-position";
+import {
+  resolvePopoverPosition,
+  type PopoverAlign as Align,
+  type PopoverSide as Side,
+  usePopoverPortalPosition,
+} from "./popover-position";
 import { EASE_OUT, SPRING_PANEL } from "@hearth/ui/lib/ease";
 import { cn } from "@hearth/ui/lib/utils";
-
-type Side = "top" | "bottom";
-type Align = "start" | "end";
 
 type MorphContextValue = {
   open: boolean;
@@ -194,17 +196,19 @@ export function MorphPopoverTrigger({ children }: MorphPopoverTriggerProps) {
   });
 }
 
-const originFor = (side: Side, align: Align) =>
-  `${side === "bottom" ? "top" : "bottom"} ${align === "end" ? "right" : "left"}`;
+const originFor = (side: Side, anchorX: number) =>
+  `${anchorX}px ${side === "bottom" ? "top" : "bottom"}`;
 
-// A clip that hides everything but the corner nearest the trigger, so the
-// panel appears to grow out of it. inset(top right bottom left).
-function clipHidden(side: Side, align: Align, radius: number) {
-  const top = side === "bottom" ? "0%" : "92%";
-  const bottom = side === "bottom" ? "92%" : "0%";
-  const right = align === "end" ? "0%" : "92%";
-  const left = align === "end" ? "92%" : "0%";
-  return `inset(${top} ${right} ${bottom} ${left} round ${radius}px)`;
+// Keep the hidden clip tethered to the measured trigger even after the panel
+// flips alignment or shifts away from its preferred edge.
+function clipHidden(side: Side, anchorX: number, width: number, height: number, radius: number) {
+  const horizontalRadius = Math.min(radius, width / 2);
+  const verticalSize = Math.min(radius * 2, height);
+  const top = side === "bottom" ? 0 : Math.max(0, height - verticalSize);
+  const bottom = side === "bottom" ? Math.max(0, height - verticalSize) : 0;
+  const right = Math.max(0, width - anchorX - horizontalRadius);
+  const left = Math.max(0, anchorX - horizontalRadius);
+  return `inset(${top}px ${right}px ${bottom}px ${left}px round ${radius}px)`;
 }
 const clipShown = (radius: number) => `inset(0% 0% 0% 0% round ${radius}px)`;
 
@@ -220,6 +224,10 @@ export interface MorphPopoverContentProps {
   sideOffset?: number;
   /** Panel corner radius, in px. Default 16. */
   radius?: number;
+  /** Minimum distance between the panel and collision boundary edges, in px. Default 8. */
+  collisionPadding?: number;
+  /** Optional element whose visible rect constrains the portalled panel. */
+  collisionBoundaryRef?: React.MutableRefObject<HTMLElement | null>;
   className?: string;
 }
 
@@ -229,6 +237,8 @@ export function MorphPopoverContent({
   align = "end",
   sideOffset = 8,
   radius = 16,
+  collisionPadding = 8,
+  collisionBoundaryRef,
   className,
 }: MorphPopoverContentProps) {
   const ctx = useMorphContext("MorphPopoverContent");
@@ -237,20 +247,19 @@ export function MorphPopoverContent({
   const layout = usePopoverPortalPosition(
     ctx.triggerRef,
     ctx.contentRef,
+    collisionBoundaryRef,
     portalReady && ctx.open,
   );
 
   useEffect(() => setPortalReady(true), []);
-  const left = layout
-    ? align === "end"
-      ? layout.trigger.left + layout.trigger.width - layout.content.width
-      : layout.trigger.left
-    : 0;
-  const top = layout
-    ? side === "bottom"
-      ? layout.trigger.top + layout.trigger.height + sideOffset
-      : layout.trigger.top - layout.content.height - sideOffset
-    : 0;
+  const position = layout
+    ? resolvePopoverPosition(layout, { side, align, sideOffset, collisionPadding, anchorPadding: radius })
+    : null;
+  const resolvedSide = position?.side ?? side;
+  const resolvedAlign = position?.align ?? align;
+  const contentWidth = Math.min(layout?.content.width ?? 0, position?.availableWidth ?? 0);
+  const contentHeight = Math.min(layout?.content.height ?? 0, position?.availableHeight ?? 0);
+  const anchorX = position?.anchorX ?? (align === "end" ? contentWidth - radius : radius);
 
   // Both directions travel between the exact same hidden/show states. Exit
   // targets "hidden" directly instead of introducing separate choreography.
@@ -264,7 +273,7 @@ export function MorphPopoverContent({
     ? undefined
     : {
         hidden: {
-          clipPath: clipHidden(side, align, radius),
+          clipPath: clipHidden(resolvedSide, anchorX, contentWidth, contentHeight, radius),
           transition: MORPH_CLIP_TRANSITION,
         },
         show: {
@@ -281,6 +290,8 @@ export function MorphPopoverContent({
       {ctx.open ? (
         <motion.div
           data-morph-popover-portal=""
+          data-side={resolvedSide}
+          data-align={resolvedAlign}
           // Wrapper carries the shadow as a drop-shadow filter, which hugs the
           // clipped shape below (box-shadow would just get clipped away).
           variants={wrap}
@@ -289,10 +300,10 @@ export function MorphPopoverContent({
           exit={reduce ? { opacity: 0 } : "hidden"}
           transition={reduce ? { duration: 0.12 } : undefined}
           style={{
-            left,
-            top,
+            left: position?.left ?? 0,
+            top: position?.top ?? 0,
             visibility: layout ? "visible" : "hidden",
-            transformOrigin: originFor(side, align),
+            transformOrigin: originFor(resolvedSide, anchorX),
           }}
           className="fixed z-[9999] [filter:drop-shadow(0_10px_18px_rgba(0,0,0,0.14))]"
         >
@@ -302,7 +313,11 @@ export function MorphPopoverContent({
             role="dialog"
             aria-labelledby={ctx.triggerId}
             variants={clip}
-            style={{ borderRadius: radius }}
+            style={{
+              borderRadius: radius,
+              maxWidth: position?.availableWidth,
+              maxHeight: position?.availableHeight,
+            }}
             className={cn(
               "overflow-hidden border border-border bg-background",
               className,

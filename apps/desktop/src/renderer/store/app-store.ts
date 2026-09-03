@@ -1,4 +1,4 @@
-import type { AvailableExternalApplication, ApplicationSession, PlaceholderTabKind, FileTab, FileDiskBaseline, GitDiffSource, GitDiffTab, FileRenameOutcome, ProjectAddInput, ProjectAddResult, ProjectCloneInput, ProjectCreateInput, ProjectId, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderApplicationSettings, ProviderApplicationSettingsPatch, ProviderMaintenancePrepareInput, ProviderSettingsEntry, ProviderSettingsPatch, Workspace, WorkspaceDirtyDraftRef, WorkspaceId, WorkspaceSession, WorkspaceSidebarTool, ExternalApplicationId, SystemScrollbarVisibility } from '@hearth/contracts';
+import type { AvailableExternalApplication, ApplicationSession, ChatTab, PlaceholderTabKind, FileTab, FileDiskBaseline, GitDiffSource, GitDiffTab, FileRenameOutcome, ProjectAddInput, ProjectAddResult, ProjectCloneInput, ProjectCreateInput, ProjectId, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderApplicationSettings, ProviderApplicationSettingsPatch, ProviderMaintenancePrepareInput, ProviderSettingsEntry, ProviderSettingsPatch, Workspace, WorkspaceDirtyDraftRef, WorkspaceId, WorkspaceSession, WorkspaceSidebarTool, ExternalApplicationId, SystemScrollbarVisibility } from '@hearth/contracts';
 import { TerminalTabSchema } from '@hearth/contracts';
 import { createTerminalTab } from '@hearth/core';
 import { create } from 'zustand';
@@ -15,6 +15,7 @@ import { applyTheme, readStoredTheme, writeStoredTheme, type ResolvedTheme, type
 import { CODE_FONT_SIZE_STORAGE_KEY, MAX_CODE_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, UI_FONT_SIZE_STORAGE_KEY, applyTypography, clampFontSize, readStoredCodeFontSize, readStoredUiFontSize, writeStoredFontSize } from '../theme/typography-state';
 import { applyScrollbarVisibility, readStoredScrollbarPreference, resolveScrollbarVisibility, writeStoredScrollbarPreference, type ResolvedScrollbarVisibility, type ScrollbarPreference } from '../theme/scrollbar-state';
 import { AUTO_SAVE_DELAY_STORAGE_KEY, AUTO_SAVE_MODE_STORAGE_KEY, clampAutoSaveDelay, readStoredAutoSaveDelay, readStoredAutoSaveMode, writeAutoSavePreference, type AutoSaveMode } from '../features/files/auto-save-preferences';
+import { flushChatDrafts } from '../features/chat/chat-draft-save-coordinator';
 
 export type TopLevelView = 'workbench' | 'settings';
 export type SettingsSection = 'general' | 'appearance' | 'git-source-control' | 'providers';
@@ -29,6 +30,7 @@ interface WorkspaceSlice {
   workspaceLoading: boolean;
   workspaceError?: string;
   terminalCloseConfirmation?: TerminalCloseConfirmation;
+  chatCloseConfirmation?: { tabId: string };
   fileCloseConfirmation?: { tabId: string };
   applicationCloseConfirmation: boolean;
   applicationCloseRequest?: { requestId: number; isQuitting: boolean };
@@ -65,6 +67,8 @@ interface WorkspaceSlice {
   closeTab(tabId: string, confirmedRunningProcess?: boolean): Promise<void>;
   confirmTerminalClose(): Promise<void>;
   cancelTerminalClose(): void;
+  confirmChatClose(): Promise<void>;
+  cancelChatClose(): void;
   confirmFileClose(save: boolean): Promise<void>;
   cancelFileClose(): void;
   requestApplicationClose(request: { requestId: number; isQuitting: boolean }): Promise<void>;
@@ -220,6 +224,24 @@ export function hasOperationalCommitMessageModel(
     entry.snapshot?.status === 'ready' &&
     entry.snapshot.models.some(({ availability }) => availability !== 'unavailable'),
   );
+}
+
+/** Creates the durable Thread before persisting its immutable Chat Tab reference. */
+async function createChatTab(workspaceId: WorkspaceId, tabId: string): Promise<ChatTab> {
+  const snapshot = await window.hearth.chat.createThread({
+    workspaceId,
+    runtimeMode: 'approval-required',
+    interactionMode: 'default',
+  });
+  return {
+    id: tabId,
+    kind: 'chat',
+    title: snapshot.thread.title,
+    status: 'ready',
+    workspaceId,
+    threadId: snapshot.thread.id,
+    createdAt: new Date().toISOString(),
+  };
 }
 
 /** Serializes read-modify-write operations for one Workspace without blocking other Workspaces. */
@@ -518,6 +540,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     workspaceLoading: true,
     workspaceError: undefined,
     terminalCloseConfirmation: undefined,
+    chatCloseConfirmation: undefined,
     fileCloseConfirmation: undefined,
     applicationCloseConfirmation: false,
     applicationCloseRequest: undefined,
@@ -628,7 +651,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
               paneId: crypto.randomUUID(),
               title: DEFAULT_TAB_TITLES[kind],
             })
-          : {
+          : kind === 'chat'
+            ? await createChatTab(session.workspaceId, id)
+            : {
               id,
               kind,
               title: DEFAULT_TAB_TITLES[kind],
@@ -1159,10 +1184,23 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (!initial || closingTabs.has(tabId)) return;
       const fileTab = initial.tabs.find((tab): tab is FileTab => tab.id === tabId && tab.kind === 'file' && tab.status === 'ready');
       const gitDiffTab = initial.tabs.find((tab): tab is GitDiffTab => tab.id === tabId && tab.kind === 'git-diff' && tab.status === 'ready');
+      const chatTab = initial.tabs.find((tab): tab is ChatTab => tab.id === tabId && tab.kind === 'chat' && tab.status === 'ready');
       const dirty = fileTab ? isFileTabDirty(get(), fileTab) : Boolean(gitDiffTab && isEditableGitDiffSource(gitDiffTab.source) && isWorkingCopyDirty(get(), gitDiffTab));
       if (dirty && !confirmedRunningProcess) {
         set({ fileCloseConfirmation: { tabId } });
         return;
+      }
+      if (chatTab && !confirmedRunningProcess) {
+        try {
+          const snapshot = await window.hearth.chat.getThread(chatTab.threadId);
+          if (snapshot.thread.status === 'running' || snapshot.activities.some((activity) => activity.status === 'pending')) {
+            set({ chatCloseConfirmation: { tabId } });
+            return;
+          }
+        } catch (reason) {
+          set({ workspaceError: errorMessage(reason) });
+          return;
+        }
       }
       closingTabs.add(tabId);
       try {
@@ -1181,6 +1219,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             return;
           }
         }
+        if (chatTab && confirmedRunningProcess) await window.hearth.chat.interrupt(chatTab.threadId);
         await mutateWorkspace(workspaceId, (latest) => removeWorkspaceTab(latest, tabId));
         const autoSaveTimer = autoSaveTimers.get(tabId);
         if (autoSaveTimer !== undefined) globalThis.clearTimeout(autoSaveTimer);
@@ -1208,6 +1247,17 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     cancelTerminalClose() {
       set({ terminalCloseConfirmation: undefined });
+    },
+
+    async confirmChatClose() {
+      const confirmation = get().chatCloseConfirmation;
+      if (!confirmation) return;
+      set({ chatCloseConfirmation: undefined });
+      await get().closeTab(confirmation.tabId, true);
+    },
+
+    cancelChatClose() {
+      set({ chatCloseConfirmation: undefined });
     },
 
     async confirmFileClose(save) {
@@ -1246,6 +1296,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         applicationCloseRequest: request,
       });
       try {
+        await flushChatDrafts();
         for (const [workspaceId, timer] of workingCopyDraftTimers) {
           globalThis.clearTimeout(timer);
           workingCopyDraftTimers.delete(workspaceId);
@@ -1271,6 +1322,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (!request) return;
       set({ applicationCloseConfirmation: false });
       try {
+        await flushChatDrafts();
         const refs = await collectDirtyWorkingCopies();
         const workspaceIds = new Set([...Object.values(get().fileWorkingCopies).map((copy) => copy.workspaceId), ...refs.map((ref) => ref.workspaceId)]);
         if (save) {

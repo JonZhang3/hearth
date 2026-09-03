@@ -97,6 +97,17 @@ import {
   GitChangedEventSchema,
   SystemScrollbarVisibilitySchema,
   type SystemScrollbarVisibility,
+  ChatUpdatedEventSchema,
+  type ApprovalResponseInput,
+  type ChatDraftUpdateInput,
+  type ChatSendInput,
+  type ChatThreadConfigurationInput,
+  type ChatThreadCreateInput,
+  type ChatThreadSnapshot,
+  type ChatTurnStartResult,
+  type ChatUpdatedEvent,
+  type ThreadId,
+  type UserInputResponse,
 } from '@hearth/contracts';
 
 export interface HearthFilesApi {
@@ -195,6 +206,18 @@ export interface HearthProviderApi {
   onChanged(listener: (event: ProviderChangedEvent) => void): () => void;
 }
 
+export interface HearthChatApi {
+  createThread(input: ChatThreadCreateInput): Promise<ChatThreadSnapshot>;
+  getThread(threadId: ThreadId): Promise<ChatThreadSnapshot>;
+  updateConfiguration(input: ChatThreadConfigurationInput): Promise<ChatThreadSnapshot>;
+  updateDraft(input: ChatDraftUpdateInput): Promise<ChatThreadSnapshot>;
+  send(input: ChatSendInput): Promise<ChatTurnStartResult>;
+  interrupt(threadId: ThreadId): Promise<ChatThreadSnapshot>;
+  respondApproval(input: ApprovalResponseInput): Promise<ChatThreadSnapshot>;
+  respondUserInput(input: UserInputResponse): Promise<ChatThreadSnapshot>;
+  onUpdated(listener: (event: ChatUpdatedEvent) => void): () => void;
+}
+
 export interface HearthDesktopApi {
   /** Returns the operating system platform hosting the desktop application. */
   getPlatform(): NodeJS.Platform;
@@ -222,6 +245,7 @@ export interface HearthDesktopApi {
   readonly clipboard: HearthClipboardApi;
   readonly terminal: HearthTerminalApi;
   readonly providers: HearthProviderApi;
+  readonly chat: HearthChatApi;
   readonly sshTargets: HearthSshTargetApi;
   readonly files: HearthFilesApi;
   readonly git: HearthGitApi;
@@ -290,6 +314,25 @@ const providers: HearthProviderApi = {
     };
     ipcRenderer.on('hearth:provider:changed', handler);
     return () => ipcRenderer.removeListener('hearth:provider:changed', handler);
+  },
+};
+
+const chat: HearthChatApi = {
+  createThread: (input) => ipcRenderer.invoke('hearth:chat:thread-create', input),
+  getThread: (threadId) => ipcRenderer.invoke('hearth:chat:thread-get', threadId),
+  updateConfiguration: (input) => ipcRenderer.invoke('hearth:chat:thread-update-configuration', input),
+  updateDraft: (input) => ipcRenderer.invoke('hearth:chat:draft-update', input),
+  send: (input) => ipcRenderer.invoke('hearth:chat:turn-start', input),
+  interrupt: (threadId) => ipcRenderer.invoke('hearth:chat:turn-interrupt', threadId),
+  respondApproval: (input) => ipcRenderer.invoke('hearth:chat:approval-respond', input),
+  respondUserInput: (input) => ipcRenderer.invoke('hearth:chat:user-input-respond', input),
+  onUpdated: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = ChatUpdatedEventSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on('hearth:chat:updated', handler);
+    return () => ipcRenderer.removeListener('hearth:chat:updated', handler);
   },
 };
 
@@ -449,6 +492,7 @@ const desktopApi: HearthDesktopApi = {
   clipboard: clipboardApi,
   terminal,
   providers,
+  chat,
   sshTargets,
   files,
   git,

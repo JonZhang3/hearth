@@ -1,6 +1,7 @@
 import { ApplicationSessionSchema, WorkspaceSessionSchema, type ApplicationSession, type WorkspaceDirtyDraftRef, type WorkspaceId, type WorkspaceSession } from '@hearth/contracts';
 import { createApplicationSession, createWorkspaceSession, normalizeWorkspaceSession } from '@hearth/core';
 import type { RuntimeStorage } from './storage';
+import { HearthRuntimeError } from './errors.ts';
 
 const WRITE_DEBOUNCE_MS = 1_000;
 const MAX_WRITE_DELAY_MS = 5_000;
@@ -35,6 +36,14 @@ export class SessionSnapshotStore {
 
   updateWorkspace(input: WorkspaceSession): WorkspaceSession {
     const session = normalizeWorkspaceSession(input);
+    const previous = this.getWorkspace(session.workspaceId);
+    for (const tab of previous.tabs) {
+      if (tab.kind !== 'chat' || tab.status !== 'ready' || !('threadId' in tab)) continue;
+      const next = session.tabs.find((candidate) => candidate.id === tab.id);
+      if (next && (next.kind !== 'chat' || next.status !== 'ready' || !('threadId' in next) || next.threadId !== tab.threadId || next.workspaceId !== tab.workspaceId)) {
+        throw new HearthRuntimeError('CHAT_TAB_BINDING_IMMUTABLE', 'A Chat tab cannot be rebound to another Thread.');
+      }
+    }
     this.workspaceSessions.set(session.workspaceId, session);
     this.dirtyWorkspaceIds.add(session.workspaceId);
     this.scheduleFlush();

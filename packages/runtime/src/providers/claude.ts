@@ -369,15 +369,24 @@ export class ClaudeAdapter implements ProviderAdapter {
   async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
     const context = this.requireSession(input.threadId);
     const turnId = context.session.activeTurnId ?? TurnIdSchema.parse(id());
+    const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
     if (input.modelSelection?.model && context.queryRuntime.setModel) await context.queryRuntime.setModel(input.modelSelection.model);
-    if (input.interactionMode && context.queryRuntime.setPermissionMode) {
-      await context.queryRuntime.setPermissionMode(input.interactionMode === 'plan' ? 'plan' : 'default');
+    if (context.queryRuntime.setPermissionMode) {
+      const permissionMode = input.interactionMode === 'plan'
+        ? 'plan'
+        : runtimeMode === 'full-access'
+          ? 'bypassPermissions'
+          : runtimeMode === 'auto-accept-edits'
+            ? 'acceptEdits'
+            : 'default';
+      await context.queryRuntime.setPermissionMode(permissionMode);
     }
     if (!context.session.activeTurnId) this.queue.push(runtimeEvent(this.config, 'turn.started', {}, { threadId: input.threadId, turnId }));
     context.session = {
       ...context.session,
       status: 'running',
       activeTurnId: turnId,
+      runtimeMode,
       updatedAt: now(),
     };
     context.promptQueue.push({

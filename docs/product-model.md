@@ -15,7 +15,7 @@ Application
         │   ├── Terminal
         │   ├── File
         │   ├── Git Diff
-        │   ├── Chat (placeholder)
+        │   ├── Chat
         │   └── Browser (placeholder)
         └── Workspace tools sidebar
             ├── File Explorer
@@ -38,7 +38,7 @@ Standalone Chat is application-scoped and must not be represented as a synthetic
 | File Explorer | Implemented | Bounded listing and watching, create, rename, copy, trash, native open/reveal, visibility filters, and inline editing. |
 | Source Control | Implemented | Status, compare, history, diffs, stage/unstage/discard, commit, tag, branch, recovery, and remote actions. |
 | Provider Settings | Implemented | Provider discovery, configuration, model catalogs, application-wide model selection, and maintenance actions. |
-| Chat Tab | Placeholder | It has a recoverable tab identity but no product Chat UI or Thread binding. |
+| Chat Tab | Implemented | Workspace-scoped Thread UI with durable messages, activities, Provider sessions, streaming updates, approvals, questions, plans, and drafts. |
 | Browser Tab | Placeholder | It has a recoverable tab identity but no live WebView resource. |
 | Standalone Chat | Placeholder | Navigation exists, but no application-level Chat resource is created. |
 | Agent Chat History | Placeholder | The Workspace tool exists but does not expose Provider history. |
@@ -83,6 +83,7 @@ Workspace identity, not a tab, authorizes filesystem and Git operations. Rendere
 - `TerminalTab` stores a stable pane model and launch configuration, not a live Runtime session;
 - `FileTab` stores file identity, view mode, and only the unsaved content and disk baseline needed for recovery;
 - `GitDiffTab` stores a typed diff source and only permits a dirty working copy for an unstaged status diff;
+- `ChatTab` stores one immutable Workspace and Thread reference, not Provider or Workspace resources;
 - `PlaceholderTab` preserves known unimplemented and unknown future kinds.
 
 Tabs support activation, ordering, closing, and restart recovery. Invalid active references are normalized. Unknown kinds remain recoverable and render as generic placeholders.
@@ -90,6 +91,8 @@ Tabs support activation, ordering, closing, and restart recovery. Invalid active
 The active Git Diff Editor remains mounted and full-width while the right sidebar changes visibility or switches tools, preserving Monaco models, selection, undo history, and view state.
 
 Closing a File or editable Git Diff tab must resolve dirty-draft policy before removing it. Closing a Terminal tab is a Runtime operation: the process ownership boundary is inspected and stopped, session and history cleanup completes, and only then is the tab removed from the Workspace snapshot.
+
+A Chat tab binds to exactly one Thread ID for its complete lifetime. Closing an idle tab removes only the view reference. Closing a running response or pending interaction requires confirmation and interrupts the active turn while retaining the durable Thread.
 
 ## Terminal ownership
 
@@ -124,16 +127,16 @@ File Explorer and Source Control are live Workspace resources. Agent Chat Histor
 
 ## Provider boundary
 
-Provider adapters and settings exist in Runtime, but the current Workspace and Standalone Chat surfaces do not create product Chat Threads. Provider-native sessions used by maintenance or bounded text-generation features are not Workspace tabs.
+Provider adapters and settings exist in Runtime. Workspace Chat creates Hearth-owned Threads while Standalone Chat remains a placeholder. Provider-native sessions used by maintenance or bounded text-generation features are not Workspace tabs.
 
-When Chat is implemented, the intended ownership remains:
+Chat ownership is:
 
 - `Thread`: Hearth-owned Chat identity, title, scope, and lifecycle;
 - Provider binding: location of provider-native session and transcript state;
 - `ChatTab`: a Workspace reference to a Workspace-scoped Thread;
 - Standalone Chat: an application-scoped Thread that does not belong to a Workspace.
 
-Provider-native history remains authoritative for messages and tool activity unless a future contract explicitly changes that policy.
+Runtime normalizes Provider events into append-only product events and durable Timeline projections. Provider-native cursors remain recovery metadata and do not replace the Hearth-owned Thread projection.
 
 ## Domain invariants
 
@@ -148,6 +151,8 @@ Provider-native history remains authoritative for messages and tool activity unl
 9. Terminal pane identity is recoverable; Terminal session identity is not reusable across Runtime instances.
 10. Hearth-owned Terminal process scopes must be explicitly reclaimed during application shutdown.
 11. Renderer input never grants filesystem, Git, process, or credential authority by itself.
+12. A Chat tab cannot change its Thread ID after creation.
+13. Provider and model configuration can change only before the first durable Message; the first Message locks both values atomically.
 
 ## Layer boundaries
 

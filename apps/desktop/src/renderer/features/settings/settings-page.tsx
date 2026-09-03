@@ -10,7 +10,7 @@ import { Input } from '@hearth/ui/components/input';
 import { Textarea } from '@hearth/ui/components/textarea';
 import { Spinner } from '@hearth/ui/components/spinner';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@hearth/ui/components/input-group';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/motion/select';
 import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider } from '@hearth/ui/components/sidebar';
 import { Skeleton } from '@hearth/ui/components/skeleton';
 import { Switch } from '@hearth/ui/components/switch';
@@ -31,9 +31,9 @@ import type { DiffLayoutPreference } from '../files/git-diff-preferences';
 import { MAX_AUTO_SAVE_DELAY_MS, MIN_AUTO_SAVE_DELAY_MS, type AutoSaveMode } from '../files/auto-save-preferences';
 import { SETTINGS_NAVIGATION_GROUPS } from './settings-navigation';
 import { filterSettingsSearchItems, type SettingsSearchItem } from './settings-search';
-import { ProviderIcon } from './provider-icons';
+import { ProviderIcon } from '../providers/provider-icons';
 import { ProviderModelList } from './provider-model-list';
-import { ProviderModelPicker } from './provider-model-picker';
+import { ProviderModelPicker } from '../providers/provider-model-picker';
 import { getProviderStatusPresentation, getProviderVersionPresentation, type ProviderStatusIconKind, type ProviderStatusTone } from './provider-presentation';
 import { RedactedSensitiveText } from './redacted-sensitive-text';
 
@@ -264,11 +264,11 @@ function GeneralSettings() {
     <>
       <SettingsSection title={t('settings.sections.general')}>
         <SettingsRow id="general-language" label={t('settings.language.title')} description={t('settings.language.description')}>
-          <Select value={languagePreference} onValueChange={(value) => void setLanguagePreference(value as LanguagePreference)}>
-            <SelectTrigger className="w-full sm:w-48" aria-label={t('settings.language.label')}>
+          <Select className="w-full sm:w-48" value={languagePreference} onValueChange={(value) => void setLanguagePreference(value as LanguagePreference)}>
+            <SelectTrigger className="w-full" aria-label={t('settings.language.label')}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="settings-ui-font-size">
+            <SelectContent className="w-full settings-ui-font-size">
               <SelectGroup>
                 {LANGUAGES.map((language) => (
                   <SelectItem key={language.value} value={language.value}>
@@ -280,11 +280,11 @@ function GeneralSettings() {
           </Select>
         </SettingsRow>
         <SettingsRow id="general-auto-save" label={t('settings.autoSave.title')} description={t('settings.autoSave.description')}>
-          <Select value={autoSaveMode} onValueChange={(value) => setAutoSaveMode(value as AutoSaveMode)}>
-            <SelectTrigger className="w-full sm:w-52" aria-label={t('settings.autoSave.title')}>
+          <Select className="w-full sm:w-52" value={autoSaveMode} onValueChange={(value) => setAutoSaveMode(value as AutoSaveMode)}>
+            <SelectTrigger className="w-full" aria-label={t('settings.autoSave.title')}>
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="settings-ui-font-size">
+            <SelectContent className="w-full settings-ui-font-size">
               <SelectGroup>
                 {(['off', 'after-delay', 'on-focus-change', 'on-window-change'] as const).map((mode) => (
                   <SelectItem key={mode} value={mode}>
@@ -301,14 +301,14 @@ function GeneralSettings() {
           </SettingsRow>
         ) : null}
         <SettingsRow id="general-default-open-application" label={t('settings.defaultOpenApplication.title')} description={externalApplicationsError ? <span className="text-destructive">{t('settings.defaultOpenApplication.error')}</span> : t('settings.defaultOpenApplication.description')}>
-          <Select value={effectiveExternalApplicationId ?? undefined} disabled={externalApplicationsLoading || availableExternalApplications.length === 0} onValueChange={(value) => setDefaultExternalApplication(value as ExternalApplicationId)}>
-            <SelectTrigger className="w-full sm:w-56" aria-label={t('settings.defaultOpenApplication.label')}>
+          <Select className="w-full sm:w-56" value={effectiveExternalApplicationId ?? undefined} disabled={externalApplicationsLoading || availableExternalApplications.length === 0} onValueChange={(value) => setDefaultExternalApplication(value as ExternalApplicationId)}>
+            <SelectTrigger className="w-full" aria-label={t('settings.defaultOpenApplication.label')}>
               <SelectValue placeholder={t(externalApplicationsLoading ? 'settings.defaultOpenApplication.loading' : 'settings.defaultOpenApplication.empty')} />
             </SelectTrigger>
-            <SelectContent className="settings-ui-font-size">
+            <SelectContent className="w-full settings-ui-font-size">
               <SelectGroup>
                 {availableExternalApplications.map((application) => (
-                  <SelectItem key={application.id} value={application.id}>
+                  <SelectItem key={application.id} value={application.id} textValue={application.label} label={<><ExternalApplicationIcon application={application} /><span>{application.label}</span></>}>
                     <ExternalApplicationIcon application={application} />
                     <span>{application.label}</span>
                   </SelectItem>
@@ -341,11 +341,11 @@ function AppearanceSettings() {
   return (
     <SettingsSection title={t('settings.sections.appearance')}>
       <SettingsRow id="appearance-theme" label={t('settings.theme.title')} description={t('settings.theme.description')}>
-        <Select value={theme} onValueChange={(value) => setTheme(value as Theme)}>
-          <SelectTrigger className="w-full sm:w-40" aria-label={t('settings.theme.title')}>
+        <Select className="w-full sm:w-40" value={theme} onValueChange={(value) => setTheme(value as Theme)}>
+          <SelectTrigger className="w-full" aria-label={t('settings.theme.title')}>
             <SelectValue />
           </SelectTrigger>
-          <SelectContent className="settings-ui-font-size">
+          <SelectContent className="w-full settings-ui-font-size">
             <SelectGroup>
               {THEMES.map((value) => (
                 <SelectItem key={value} value={value}>
@@ -357,11 +357,11 @@ function AppearanceSettings() {
         </Select>
       </SettingsRow>
       <SettingsRow id="appearance-scrollbars" label={t('settings.scrollbars.title')} description={t('settings.scrollbars.description')}>
-        <Select value={scrollbarPreference} onValueChange={(value) => setScrollbarPreference(value as ScrollbarPreference)}>
-          <SelectTrigger className="w-full sm:w-40" aria-label={t('settings.scrollbars.title')}>
+        <Select className="w-full sm:w-40" value={scrollbarPreference} onValueChange={(value) => setScrollbarPreference(value as ScrollbarPreference)}>
+          <SelectTrigger className="w-full" aria-label={t('settings.scrollbars.title')}>
             <SelectValue />
           </SelectTrigger>
-          <SelectContent className="settings-ui-font-size">
+          <SelectContent className="w-full settings-ui-font-size">
             <SelectGroup>
               {SCROLLBAR_PREFERENCES.map((value) => (
                 <SelectItem key={value} value={value}>
@@ -402,14 +402,14 @@ function GitSourceControlSettings() {
   return (
     <SettingsSection title={t('settings.sections.git-source-control')}>
       <SettingsRow id="git-source-control-default-layout" label={t('settings.gitSourceControl.defaultDiffLayoutTitle')} description={t('settings.gitSourceControl.defaultDiffLayoutDescription')}>
-        <Select value={defaultDiffLayout} onValueChange={(value) => setDefaultDiffLayout(value as DiffLayoutPreference)}>
-          <SelectTrigger className="w-full sm:w-44" aria-label={t('settings.gitSourceControl.defaultDiffLayoutTitle')}>
+        <Select className="w-full sm:w-44" value={defaultDiffLayout} onValueChange={(value) => setDefaultDiffLayout(value as DiffLayoutPreference)}>
+          <SelectTrigger className="w-full" aria-label={t('settings.gitSourceControl.defaultDiffLayoutTitle')}>
             <SelectValue />
           </SelectTrigger>
-          <SelectContent className="settings-ui-font-size">
+          <SelectContent className="w-full settings-ui-font-size">
             <SelectGroup>
               {DIFF_LAYOUTS.map((layout) => (
-                <SelectItem key={layout} value={layout}>
+                <SelectItem key={layout} value={layout} textValue={t(`settings.gitSourceControl.${layout}`)} label={<><HugeiconsIcon icon={DIFF_LAYOUT_ICONS[layout]} strokeWidth={1.7} aria-hidden="true" />{t(`settings.gitSourceControl.${layout}`)}</>}>
                   <HugeiconsIcon icon={DIFF_LAYOUT_ICONS[layout]} strokeWidth={1.7} aria-hidden="true" />
                   {t(`settings.gitSourceControl.${layout}`)}
                 </SelectItem>

@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { ProviderApplicationSettingsSchema, ProviderInstanceIdSchema, ProviderKindSchema, ProviderSnapshotSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
 import { RuntimeInstanceIdSchema, TerminalRuntimeEventSchema } from './terminal.ts';
-import { ProjectCloneProgressEventSchema } from './workspace.ts';
+import { ProjectCloneProgressEventSchema, WorkspaceIdSchema } from './workspace.ts';
 import { FileChangedEventSchema } from './files.ts';
 import { GitChangedEventSchema } from './git.ts';
+import { ChatThreadStatusSchema } from './chat.ts';
 
 export const RuntimeEventTypeSchema = z.enum([
   'provider.changed', 'session.started', 'session.state.changed', 'session.exited',
@@ -40,7 +41,17 @@ export const ProviderChangedEventSchema = ProviderRuntimeEventSchema.extend({
   }),
 });
 export type ProviderChangedEvent = z.infer<typeof ProviderChangedEventSchema>;
-export const RuntimeEventSchema = z.union([ProviderRuntimeEventSchema, TerminalRuntimeEventSchema, ProjectCloneProgressEventSchema, FileChangedEventSchema, GitChangedEventSchema]);
+export const ChatUpdatedEventSchema = z.object({
+  eventId: z.string().min(1),
+  type: z.literal('chat.updated'),
+  createdAt: z.string().datetime(),
+  workspaceId: WorkspaceIdSchema,
+  threadId: ThreadIdSchema,
+  revision: z.number().int().nonnegative(),
+  status: ChatThreadStatusSchema,
+});
+export type ChatUpdatedEvent = z.infer<typeof ChatUpdatedEventSchema>;
+export const RuntimeEventSchema = z.union([ProviderRuntimeEventSchema, ChatUpdatedEventSchema, TerminalRuntimeEventSchema, ProjectCloneProgressEventSchema, FileChangedEventSchema, GitChangedEventSchema]);
 export type RuntimeEvent = z.infer<typeof RuntimeEventSchema>;
 export const RuntimeEventEnvelopeSchema = z.object({
   kind: z.literal('event'), runtimeInstanceId: RuntimeInstanceIdSchema,
