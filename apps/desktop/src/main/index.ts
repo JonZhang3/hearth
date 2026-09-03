@@ -62,7 +62,8 @@ import {
   ChatDraftUpdateInputSchema,
   ChatSendInputSchema,
   ChatThreadConfigurationInputSchema,
-  ChatThreadCreateInputSchema,
+  ChatTabCreateInputSchema,
+  ChatThreadStatesInputSchema,
   ThreadIdSchema,
   UserInputResponseSchema,
 } from '@hearth/contracts';
@@ -743,9 +744,13 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:provider:generate-commit-message', async (_event, workspaceId: unknown) => (await requireRuntimeClient()).request('provider.generateCommitMessage', { workspaceId: WorkspaceIdSchema.parse(workspaceId) }, 70_000));
   ipcMain.handle('hearth:provider:cancel-commit-message-generation', async (_event, workspaceId: unknown) => (await requireRuntimeClient()).request('provider.cancelCommitMessageGeneration', { workspaceId: WorkspaceIdSchema.parse(workspaceId) }));
-  ipcMain.handle('hearth:chat:thread-create', async (event, input: unknown) => {
+  ipcMain.handle('hearth:chat:tab-create', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.thread.create', ChatThreadCreateInputSchema.parse(input));
+    return (await requireRuntimeClient()).request('chat.tab.create', ChatTabCreateInputSchema.parse(input));
+  });
+  ipcMain.handle('hearth:chat:thread-states', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.thread.states', ChatThreadStatesInputSchema.parse(input));
   });
   ipcMain.handle('hearth:chat:thread-get', async (event, threadId: unknown) => {
     assertTrustedSender(event);

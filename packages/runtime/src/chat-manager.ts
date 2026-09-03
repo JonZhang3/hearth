@@ -4,16 +4,21 @@ import {
   ChatActivitySchema,
   ChatMessageIdSchema,
   ChatMessageSchema,
+  ChatTabSchema,
   ChatThreadSchema,
   ThreadIdSchema,
+  WorkspaceSessionSchema,
   type ApprovalResponseInput,
   type ChatActivity,
   type ChatDraftUpdateInput,
   type ChatSendInput,
+  type ChatTabCreateInput,
+  type ChatTabCreateResult,
   type ChatThread,
   type ChatThreadConfigurationInput,
   type ChatThreadCreateInput,
   type ChatThreadSnapshot,
+  type ChatThreadStatesResult,
   type ChatTurnStartResult,
   type ProviderRuntimeEvent,
   type ThreadId,
@@ -24,6 +29,7 @@ import { HearthRuntimeError } from './errors.ts';
 import type { ProviderRegistry } from './provider-registry.ts';
 import { SessionManager } from './session-manager.ts';
 import type { RuntimeStorage } from './storage.ts';
+import type { SessionSnapshotStore } from './session-store.ts';
 
 const ACTIVITY_TYPES = new Set([
   'item.started', 'item.updated', 'item.completed',
@@ -59,7 +65,36 @@ export class ChatManager {
     }
   }
 
-  create(input: ChatThreadCreateInput): ChatThreadSnapshot {
+  /** Atomically creates one durable Thread and the only Tab initially bound to it. */
+  createTab(input: ChatTabCreateInput, sessions: SessionSnapshotStore): ChatTabCreateResult {
+    const thread = this.buildThread(input);
+    const current = sessions.getWorkspace(input.workspaceId);
+    if (current.tabs.some(({ id }) => id === input.tabId)) {
+      throw new HearthRuntimeError('WORKSPACE_TAB_ALREADY_EXISTS', `Tab ${input.tabId} already exists.`);
+    }
+    const tab = ChatTabSchema.parse({
+      id: input.tabId,
+      kind: 'chat',
+      title: thread.title,
+      status: 'ready',
+      workspaceId: input.workspaceId,
+      threadId: thread.id,
+      createdAt: thread.createdAt,
+    });
+    const workspaceSession = WorkspaceSessionSchema.parse({
+      ...current,
+      tabs: [...current.tabs, tab],
+      activeTabId: tab.id,
+      updatedAt: thread.createdAt,
+    });
+    this.storage.createChatThreadWithWorkspaceSession(thread, workspaceSession);
+    sessions.adoptPersistedWorkspace(workspaceSession);
+    this.publish(thread);
+    return { workspaceSession, snapshot: { thread, messages: [], activities: [] } };
+  }
+
+  /** Builds and validates an initial Thread without mutating persistence. */
+  private buildThread(input: ChatThreadCreateInput): ChatThread {
     const workspace = this.storage.getWorkspace(input.workspaceId);
     if (!workspace || workspace.availability !== 'available') throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
     if (input.providerInstanceId && input.modelId) this.assertModel(input.providerInstanceId, input.modelId);
@@ -71,15 +106,21 @@ export class ChatManager {
       messageCount: 0, configurationLocked: false, status: 'idle', activeTurnId: null,
       revision: 0, draft: '', createdAt: now, updatedAt: now,
     });
-    this.storage.createChatThread(thread);
-    this.publish(thread);
-    return { thread, messages: [], activities: [] };
+    return thread;
   }
 
   get(threadId: ThreadId): ChatThreadSnapshot {
     const snapshot = this.storage.getChatSnapshot(threadId);
     if (!snapshot) throw new HearthRuntimeError('CHAT_THREAD_NOT_FOUND', `Thread ${threadId} does not exist.`);
     return snapshot;
+  }
+
+  /** Returns lightweight durable Thread state without loading Timeline projections. */
+  getStates(threadIds: readonly ThreadId[]): ChatThreadStatesResult {
+    return threadIds.flatMap((threadId) => {
+      const thread = this.storage.getChatThread(threadId);
+      return thread ? [thread] : [];
+    });
   }
 
   updateConfiguration(input: ChatThreadConfigurationInput): ChatThreadSnapshot {

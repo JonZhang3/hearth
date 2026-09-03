@@ -22,6 +22,7 @@ window.hearth.lifecycle.onBeforeClose((request) => {
   void useAppStore.getState().requestApplicationClose(request);
 });
 window.hearth.providers.onChanged((event) => useAppStore.getState().applyProviderChanged(event));
+window.hearth.chat.onUpdated((event) => useAppStore.getState().applyChatUpdated(event));
 window.hearth.lifecycle.notifyReady();
 
 const root = document.getElementById('root');

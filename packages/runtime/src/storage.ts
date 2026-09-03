@@ -485,6 +485,30 @@ export class RuntimeStorage {
     return value;
   }
 
+  /** Creates a Thread and its immutable Workspace Tab binding in one durable transaction. */
+  createChatThreadWithWorkspaceSession(thread: ChatThread, session: WorkspaceSession): void {
+    const threadValue = ChatThreadSchema.parse(thread);
+    const sessionValue = WorkspaceSessionSchema.parse(session);
+    if (threadValue.workspaceId !== sessionValue.workspaceId) {
+      throw new HearthRuntimeError('CHAT_THREAD_WORKSPACE_MISMATCH', 'A Chat Thread and its Tab must belong to the same Workspace.');
+    }
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      this.database
+        .prepare('INSERT INTO chat_threads(thread_id, workspace_id, snapshot_json, updated_at) VALUES (?, ?, ?, ?)')
+        .run(threadValue.id, threadValue.workspaceId, JSON.stringify(threadValue), threadValue.updatedAt);
+      this.database.prepare(`
+        INSERT INTO workspace_sessions(workspace_id, schema_version, snapshot_json, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,
+          snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
+      `).run(sessionValue.workspaceId, sessionValue.schemaVersion, JSON.stringify(sessionValue), sessionValue.updatedAt);
+      this.database.exec('COMMIT');
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   /** Returns a validated Thread projection and ignores no persisted fields. */
   getChatThread(threadId: ThreadId): ChatThread | undefined {
     const row = this.database.prepare('SELECT snapshot_json FROM chat_threads WHERE thread_id = ?').get(threadId) as { snapshot_json: string } | undefined;

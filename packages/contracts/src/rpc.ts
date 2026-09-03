@@ -7,7 +7,7 @@ import { ApprovalResponseInputSchema, CancelCommitMessageGenerationResultSchema,
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileRelativePathSchema, FileRenameResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
 import { GitBranchActionInputSchema, GitBranchSchema, GitChangeInputSchema, GitCommitInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffResultSchema, GitDiffSourceSchema, GitFileStatusSchema, GitHistoryAuthorsResultSchema, GitHistoryContextInputSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitMutationResultSchema, GitRecoveryInputSchema, GitRefSchema, GitRemoteActionInputSchema, GitTagCreateInputSchema, GitRemoteSchema, GitStatusResultSchema } from './git.ts';
-import { ChatDraftUpdateInputSchema, ChatSendInputSchema, ChatThreadConfigurationInputSchema, ChatThreadCreateInputSchema, ChatThreadSnapshotSchema, ChatTurnStartResultSchema } from './chat.ts';
+import { ChatDraftUpdateInputSchema, ChatSendInputSchema, ChatTabCreateInputSchema, ChatTabCreateResultSchema, ChatThreadConfigurationInputSchema, ChatThreadSnapshotSchema, ChatThreadStatesInputSchema, ChatThreadStatesResultSchema, ChatTurnStartResultSchema } from './chat.ts';
 
 export const RUNTIME_PROTOCOL_VERSION = 1 as const;
 export const RuntimeReadyEventSchema = z.object({
@@ -49,7 +49,8 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('provider.maintenance.execute', z.object({ resolutionId: ProviderMaintenanceResolutionIdSchema })),
   request('provider.generateCommitMessage', GenerateCommitMessageInputSchema),
   request('provider.cancelCommitMessageGeneration', GenerateCommitMessageInputSchema),
-  request('chat.thread.create', ChatThreadCreateInputSchema),
+  request('chat.tab.create', ChatTabCreateInputSchema),
+  request('chat.thread.states', ChatThreadStatesInputSchema),
   request('chat.thread.get', z.object({ threadId: ThreadIdSchema })),
   request('chat.thread.updateConfiguration', ChatThreadConfigurationInputSchema),
   request('chat.draft.update', ChatDraftUpdateInputSchema),
@@ -214,7 +215,8 @@ export const RuntimeResultSchemas = {
   'provider.maintenance.execute': ProviderMaintenanceResultSchema,
   'provider.generateCommitMessage': GenerateCommitMessageResultSchema,
   'provider.cancelCommitMessageGeneration': CancelCommitMessageGenerationResultSchema,
-  'chat.thread.create': ChatThreadSnapshotSchema,
+  'chat.tab.create': ChatTabCreateResultSchema,
+  'chat.thread.states': ChatThreadStatesResultSchema,
   'chat.thread.get': ChatThreadSnapshotSchema,
   'chat.thread.updateConfiguration': ChatThreadSnapshotSchema,
   'chat.draft.update': ChatThreadSnapshotSchema,

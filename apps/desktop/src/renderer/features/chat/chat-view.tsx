@@ -1,7 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { AlertCircleIcon, Attachment01Icon, Edit02Icon, EllipsisIcon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
-import type { ChatActivity, ChatMessage, ChatTab, ChatThreadSnapshot, ModelSelection } from '@hearth/contracts';
+import type { ApprovalDecision, ChatActivity, ChatMessage, ChatTab, ModelSelection } from '@hearth/contracts';
 import type { RuntimeMode } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@hearth/ui/components/dropdown-menu';
@@ -21,13 +21,12 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ProviderModelPicker } from '../providers/provider-model-picker';
 import { useAppStore } from '../../store/app-store';
 import { chatComposerLayout } from './chat-composer-layout';
-import { registerChatDraftFlusher } from './chat-draft-save-coordinator';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
 
 type TimelineRow =
@@ -39,72 +38,31 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const { t } = useTranslation();
   const providerEntries = useAppStore((state) => state.providerEntries);
   const loadProviders = useAppStore((state) => state.loadProviders);
-  const [snapshot, setSnapshot] = useState<ChatThreadSnapshot>();
-  const [draft, setDraft] = useState('');
-  const [error, setError] = useState<string>();
-  const [submitting, setSubmitting] = useState(false);
-  const [configurationPending, setConfigurationPending] = useState(false);
+  const chatState = useAppStore((state) => state.chatThreads[tab.threadId]);
+  const loadChatThread = useAppStore((state) => state.loadChatThread);
+  const configureChatThread = useAppStore((state) => state.configureChatThread);
+  const setChatDraft = useAppStore((state) => state.setChatDraft);
+  const sendChatMessage = useAppStore((state) => state.sendChatMessage);
+  const interruptChatThread = useAppStore((state) => state.interruptChatThread);
+  const respondChatApproval = useAppStore((state) => state.respondChatApproval);
+  const respondChatUserInput = useAppStore((state) => state.respondChatUserInput);
+  const setChatScroll = useAppStore((state) => state.setChatScroll);
+  const snapshot = chatState?.snapshot;
+  const draft = chatState?.draft ?? '';
+  const error = chatState?.error;
+  const submitting = chatState?.mutation === 'send';
+  const configurationPending = chatState?.mutation === 'configuration';
   const [composerWidth, setComposerWidth] = useState<number | null>(null);
   const chatViewRef = useRef<HTMLElement | null>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const followOutputRef = useRef(true);
-  const draftTimerRef = useRef<number | undefined>(undefined);
-  const draftWriteRef = useRef<Promise<void>>(Promise.resolve());
-  const draftValueRef = useRef('');
-  const draftDirtyRef = useRef(false);
-  const refreshInFlightRef = useRef<Promise<void> | undefined>(undefined);
-
-  const applySnapshot = useCallback((next: ChatThreadSnapshot) => {
-    setSnapshot((current) => !current || next.thread.revision >= current.thread.revision ? next : current);
-  }, []);
-
-  /** Serializes draft writes so a delayed save cannot restore text after a Message is sent. */
-  const persistDraft = useCallback((value: string) => {
-    const operation = draftWriteRef.current.then(() => window.hearth.chat.updateDraft({ threadId: tab.threadId, draft: value }));
-    draftWriteRef.current = operation.then(() => undefined, () => undefined);
-    return operation.then((next) => {
-      if (draftValueRef.current === value) draftDirtyRef.current = false;
-      return next;
-    });
-  }, [tab.threadId]);
-
-  /** Persists the latest draft value and repeats if input changes during the write. */
-  const flushDraft = useCallback(async () => {
-    if (draftTimerRef.current !== undefined) {
-      window.clearTimeout(draftTimerRef.current);
-      draftTimerRef.current = undefined;
-    }
-    while (draftDirtyRef.current) await persistDraft(draftValueRef.current);
-  }, [persistDraft]);
-
-  const refresh = useCallback(() => {
-    if (refreshInFlightRef.current) return refreshInFlightRef.current;
-    const request = window.hearth.chat.getThread(tab.threadId)
-      .then(applySnapshot)
-      .catch((reason) => setError(errorMessage(reason)))
-      .finally(() => { refreshInFlightRef.current = undefined; });
-    refreshInFlightRef.current = request;
-    return request;
-  }, [applySnapshot, tab.threadId]);
+  const followOutputRef = useRef(useAppStore.getState().chatScrollByThread[tab.threadId]?.followOutput ?? true);
+  const restoredScrollRef = useRef(false);
 
   useEffect(() => {
     void loadProviders();
-    void window.hearth.chat.getThread(tab.threadId).then((next) => {
-      applySnapshot(next);
-      setDraft(next.thread.draft);
-      draftValueRef.current = next.thread.draft;
-      draftDirtyRef.current = false;
-    }).catch((reason) => setError(errorMessage(reason)));
-    return window.hearth.chat.onUpdated((event) => {
-      if (event.threadId === tab.threadId) void refresh();
-    });
-  }, [applySnapshot, loadProviders, refresh, tab.threadId]);
-
-  useEffect(
-    () => registerChatDraftFlusher(tab.threadId, flushDraft),
-    [flushDraft, tab.threadId],
-  );
+    void loadChatThread(tab.threadId);
+  }, [loadChatThread, loadProviders, tab.threadId]);
 
   /** Tracks the Composer's actual width so Sidebar changes use the correct compact layout. */
   useLayoutEffect(() => {
@@ -133,8 +91,35 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     overscan: 8,
   });
 
+  /** Restores a semantic Timeline anchor after the virtual list has measured its rows. */
+  useLayoutEffect(() => {
+    if (restoredScrollRef.current || rows.length === 0) return;
+    restoredScrollRef.current = true;
+    const saved = useAppStore.getState().chatScrollByThread[tab.threadId] ?? { followOutput: true };
+    followOutputRef.current = saved.followOutput;
+    requestAnimationFrame(() => {
+      if (saved.followOutput) {
+        virtualizer.scrollToIndex(rows.length - 1, { align: 'end' });
+        return;
+      }
+      const anchorIndex = saved.anchorId ? rows.findIndex(({ id }) => id === saved.anchorId) : -1;
+      if (anchorIndex < 0) {
+        followOutputRef.current = true;
+        setChatScroll(tab.threadId, { followOutput: true });
+        virtualizer.scrollToIndex(rows.length - 1, { align: 'end' });
+        return;
+      }
+      virtualizer.scrollToIndex(anchorIndex, { align: 'start' });
+      requestAnimationFrame(() => {
+        const viewport = viewportRef.current;
+        const anchor = virtualizer.getVirtualItems().find(({ index }) => index === anchorIndex);
+        if (viewport && anchor) viewport.scrollTop = anchor.start + (saved.anchorOffset ?? 0);
+      });
+    });
+  }, [rows, setChatScroll, tab.threadId, virtualizer]);
+
   useEffect(() => {
-    if (!followOutputRef.current || rows.length === 0) return;
+    if (!restoredScrollRef.current || !followOutputRef.current || rows.length === 0) return;
     requestAnimationFrame(() => virtualizer.scrollToIndex(rows.length - 1, { align: 'end' }));
   }, [rows.length, snapshot?.thread.revision, virtualizer]);
 
@@ -149,92 +134,35 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     ? normalizeChatRuntimeMode(providerKind, persistedRuntimeMode)
     : persistedRuntimeMode;
   const locked = snapshot?.thread.configurationLocked ?? false;
-  const running = snapshot?.thread.status === 'running';
+  const running = (chatState?.status ?? snapshot?.thread.status) === 'running';
   const { compactControls: compactComposer, compactModelPicker } = chatComposerLayout(composerWidth);
 
   /** Saves a new selection against the latest Thread revision before the first Message exists. */
-  const selectModel = async (selection: ModelSelection) => {
+  const selectModel = (selection: ModelSelection) => {
     if (!snapshot || locked || running || configurationPending) return;
     const nextEntry = providerEntries.find((entry) => entry.config.instanceId === selection.instanceId);
     const nextRuntimeMode = nextEntry
       ? normalizeChatRuntimeMode(nextEntry.config.kind, snapshot.thread.runtimeMode)
       : snapshot.thread.runtimeMode;
-    setError(undefined);
-    setConfigurationPending(true);
-    try {
-      applySnapshot(await window.hearth.chat.updateConfiguration({
-        threadId: tab.threadId,
-        expectedRevision: snapshot.thread.revision,
-        providerInstanceId: selection.instanceId,
-        modelId: selection.model,
-        runtimeMode: nextRuntimeMode,
-      }));
-    } catch (reason) {
-      setError(errorMessage(reason));
-      await refresh();
-    } finally {
-      setConfigurationPending(false);
-    }
+    void configureChatThread(tab.threadId, { ...selection, runtimeMode: nextRuntimeMode });
   };
 
   /** Persists modes independently from the Provider and model lock. */
-  const updateModes = async (patch: { interactionMode?: 'default' | 'plan'; runtimeMode?: RuntimeMode }) => {
+  const updateModes = (patch: { interactionMode?: 'default' | 'plan'; runtimeMode?: RuntimeMode }) => {
     if (!snapshot || !selected || running || configurationPending) return;
-    setConfigurationPending(true);
-    setError(undefined);
-    try {
-      applySnapshot(await window.hearth.chat.updateConfiguration({
-        threadId: tab.threadId,
-        expectedRevision: snapshot.thread.revision,
-        providerInstanceId: selected.instanceId,
-        modelId: selected.model,
-        ...patch,
-      }));
-    } catch (reason) {
-      setError(errorMessage(reason));
-      await refresh();
-    } finally {
-      setConfigurationPending(false);
-    }
+    void configureChatThread(tab.threadId, { ...selected, ...patch });
   };
 
   /** Debounces durable draft writes without treating draft content as a Message. */
   const changeDraft = (value: string) => {
-    setDraft(value);
-    draftValueRef.current = value;
-    draftDirtyRef.current = true;
-    if (draftTimerRef.current !== undefined) window.clearTimeout(draftTimerRef.current);
-    draftTimerRef.current = window.setTimeout(() => {
-      draftTimerRef.current = undefined;
-      void persistDraft(value).then(applySnapshot).catch(() => undefined);
-    }, 350);
+    setChatDraft(tab.threadId, value);
   };
 
   /** Flushes the draft revision before sending so Runtime can enforce optimistic concurrency. */
-  const send = async () => {
-    const content = draft.trim();
-    if (!snapshot || !content || !selected || running || submitting) return;
-    setSubmitting(true);
-    setError(undefined);
-    try {
-      if (draftTimerRef.current !== undefined) {
-        window.clearTimeout(draftTimerRef.current);
-        draftTimerRef.current = undefined;
-      }
-      const withDraft = await persistDraft(draft);
-      applySnapshot(withDraft);
-      const result = await window.hearth.chat.send({ threadId: tab.threadId, content, expectedRevision: withDraft.thread.revision });
-      applySnapshot(result.snapshot);
-      setDraft('');
-      draftValueRef.current = '';
-      draftDirtyRef.current = false;
-      followOutputRef.current = true;
-    } catch (reason) {
-      setError(errorMessage(reason));
-      await refresh();
-    } finally {
-      setSubmitting(false);
-    }
+  const send = () => {
+    followOutputRef.current = true;
+    setChatScroll(tab.threadId, { followOutput: true });
+    void sendChatMessage(tab.threadId);
   };
 
   if (!snapshot) {
@@ -248,7 +176,17 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         className="app-scrollbar min-h-0 flex-1 overflow-auto"
         onScroll={(event) => {
           const viewport = event.currentTarget;
-          followOutputRef.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96;
+          const followOutput = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96;
+          followOutputRef.current = followOutput;
+          if (followOutput) {
+            setChatScroll(tab.threadId, { followOutput: true });
+            return;
+          }
+          const anchor = virtualizer.getVirtualItems().find(({ end }) => end >= viewport.scrollTop);
+          setChatScroll(tab.threadId, {
+            followOutput: false,
+            ...(anchor ? { anchorId: rows[anchor.index]?.id, anchorOffset: viewport.scrollTop - anchor.start } : {}),
+          });
         }}
       >
         {rows.length === 0 ? (
@@ -271,7 +209,11 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                 >
                   {row.type === 'message'
                     ? <ChatMessageRow message={row.value} />
-                    : <ChatActivityRow activity={row.value} onRefresh={refresh} />}
+                    : <ChatActivityRow
+                        activity={row.value}
+                        onApproval={(requestId, decision) => void respondChatApproval(tab.threadId, requestId, decision)}
+                        onUserInput={(input) => void respondChatUserInput({ threadId: tab.threadId, ...input })}
+                      />}
                 </div>
               );
             })}
@@ -292,7 +234,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             onValueChange={changeDraft}
             onSubmit={() => send()}
             loading={running}
-            onStop={() => void window.hearth.chat.interrupt(tab.threadId).then(applySnapshot)}
+            onStop={() => void interruptChatThread(tab.threadId)}
             submitDisabled={!selected || submitting}
             readOnly={running || submitting}
             placeholder={t('chat.placeholder')}
@@ -451,15 +393,23 @@ function MarkdownContent({ content, streaming }: { content: string; streaming: b
   );
 }
 
-function ChatActivityRow({ activity, onRefresh }: { activity: ChatActivity; onRefresh: () => Promise<void> }) {
+function ChatActivityRow({
+  activity,
+  onApproval,
+  onUserInput,
+}: {
+  activity: ChatActivity;
+  onApproval: (requestId: string, decision: ApprovalDecision) => void;
+  onUserInput: (input: { requestId: string; answers: Record<string, string[]> }) => void;
+}) {
   if (activity.kind === 'approval') {
     return <ToolApproval
       tool={activity.title}
       description={activity.detail}
       status={activity.status === 'pending' ? 'pending' : activity.status === 'failed' ? 'error' : 'complete'}
-      onApprove={activity.requestId ? () => void window.hearth.chat.respondApproval({ threadId: activity.threadId, requestId: activity.requestId!, decision: 'accept' }).then(onRefresh) : undefined}
-      onAlwaysAllow={activity.requestId ? () => void window.hearth.chat.respondApproval({ threadId: activity.threadId, requestId: activity.requestId!, decision: 'acceptForSession' }).then(onRefresh) : undefined}
-      onDeny={activity.requestId ? () => void window.hearth.chat.respondApproval({ threadId: activity.threadId, requestId: activity.requestId!, decision: 'decline' }).then(onRefresh) : undefined}
+      onApprove={activity.requestId ? () => onApproval(activity.requestId!, 'accept') : undefined}
+      onAlwaysAllow={activity.requestId ? () => onApproval(activity.requestId!, 'acceptForSession') : undefined}
+      onDeny={activity.requestId ? () => onApproval(activity.requestId!, 'decline') : undefined}
     />;
   }
   if (activity.kind === 'user-input') {
@@ -474,7 +424,7 @@ function ChatActivityRow({ activity, onRefresh }: { activity: ChatActivity; onRe
           id,
           [...answer.selected, ...(answer.custom?.trim() ? [answer.custom.trim()] : [])],
         ]));
-        void window.hearth.chat.respondUserInput({ threadId: activity.threadId, requestId: activity.requestId!, answers: values }).then(onRefresh);
+        onUserInput({ requestId: activity.requestId!, answers: values });
       } : undefined}
     />;
   }
@@ -542,8 +492,4 @@ function agentCodeLanguage(language: string): 'bash' | 'diff' | 'json' | 'text' 
   if (language === 'js' || language === 'jsx') return 'tsx';
   if (language === 'bash' || language === 'diff' || language === 'json' || language === 'tsx' || language === 'typescript') return language;
   return 'text';
-}
-
-function errorMessage(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
 }

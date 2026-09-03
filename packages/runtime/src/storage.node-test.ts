@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema } from '@hearth/contracts';
+import { CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema } from '@hearth/contracts';
 import { RuntimeStorage } from './storage.ts';
 
 test('runtime storage migrates to product snapshots and removes experimental chat tables', () => {
@@ -165,6 +165,68 @@ test('runtime storage locks Provider and model with the first durable Message', 
     /cannot change after the first message/,
   );
   storage.close();
+});
+
+test('runtime storage creates Chat Threads and Tab bindings atomically', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-storage-chat-tab-'));
+  try {
+    const path = join(directory, 'runtime.sqlite3');
+    const storage = new RuntimeStorage(path);
+    const projectId = ProjectIdSchema.parse('project-chat-tab');
+    const workspaceId = WorkspaceIdSchema.parse('workspace-chat-tab');
+    const createdAt = new Date(0).toISOString();
+    storage.saveProject({ id: projectId, name: 'Chat', rootPath: '/tmp/chat-tab', vcs: 'git', createdAt, updatedAt: createdAt });
+    storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/chat-tab', branch: 'main', head: 'abc', isMainWorktree: true, availability: 'available' }]);
+    const thread = ChatThreadSchema.parse({
+      id: ThreadIdSchema.parse('thread-atomic'), workspaceId, title: 'New Chat', providerInstanceId: null, modelId: null,
+      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: false,
+      status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: createdAt,
+    });
+    const session = WorkspaceSessionSchema.parse({
+      schemaVersion: 2 as const,
+      workspaceId,
+      tabs: [{ id: 'chat-tab', kind: 'chat' as const, title: 'New Chat', status: 'ready' as const, workspaceId, threadId: thread.id, createdAt }],
+      activeTabId: 'chat-tab',
+      sidebar: {
+        visible: true,
+        width: 320,
+        activeTool: 'file-explorer' as const,
+        sourceControl: {
+          viewMode: 'tree' as const,
+          historyViewMode: 'tree' as const,
+          collapsedSections: ['commits', 'branches', 'remotes'] as const,
+          collapsedChangeAreas: [],
+          sectionHeights: { commits: null, branches: null, remotes: null },
+          targetBranch: null,
+          historyFollowComparison: true,
+          historyRefFilter: { mode: 'auto' as const },
+          collapsedBranchPaths: [],
+        },
+      },
+      updatedAt: createdAt,
+    });
+    storage.createChatThreadWithWorkspaceSession(thread, session);
+    assert.equal(storage.getChatThread(thread.id)?.id, thread.id);
+    assert.equal(storage.getWorkspaceSession(workspaceId)?.tabs[0]?.id, 'chat-tab');
+
+    const database = new DatabaseSync(path);
+    database.exec("CREATE TRIGGER reject_workspace_update BEFORE UPDATE ON workspace_sessions BEGIN SELECT RAISE(ABORT, 'workspace write failed'); END");
+    database.close();
+    const rejectedThread = ChatThreadSchema.parse({ ...thread, id: ThreadIdSchema.parse('thread-rejected') });
+    const rejectedSession = WorkspaceSessionSchema.parse({
+      ...session,
+      tabs: [...session.tabs, {
+        id: 'chat-tab-rejected', kind: 'chat', title: 'New Chat', status: 'ready',
+        workspaceId, threadId: rejectedThread.id, createdAt,
+      }],
+    });
+    assert.throws(() => storage.createChatThreadWithWorkspaceSession(rejectedThread, rejectedSession), /workspace write failed/);
+    assert.equal(storage.getChatThread(rejectedThread.id), undefined);
+    assert.equal(storage.getWorkspaceSession(workspaceId)?.tabs.length, 1);
+    storage.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('runtime storage returns deterministic bounded Chat timeline windows', () => {

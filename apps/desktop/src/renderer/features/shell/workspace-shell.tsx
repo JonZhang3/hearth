@@ -628,12 +628,12 @@ export function WorkspaceShell({ active }: { active: boolean }) {
       >
         <DialogContent closeLabel={t('common.close')}>
           <DialogHeader>
-            <DialogTitle>{t('chat.closeTitle')}</DialogTitle>
-            <DialogDescription>{t('chat.closeDescription')}</DialogDescription>
+            <DialogTitle>{t(model.chatCloseConfirmation?.reason === 'status-unavailable' ? 'chatCloseUnavailable.title' : 'chat.closeTitle')}</DialogTitle>
+            <DialogDescription>{t(model.chatCloseConfirmation?.reason === 'status-unavailable' ? 'chatCloseUnavailable.description' : 'chat.closeDescription')}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <DialogClose asChild><Button variant="outline">{t('common.cancel')}</Button></DialogClose>
-            <Button variant="destructive" onClick={() => void model.confirmChatClose()}>{t('chat.stopAndClose')}</Button>
+            <Button variant="destructive" onClick={() => void model.confirmChatClose()}>{t(model.chatCloseConfirmation?.reason === 'status-unavailable' ? 'chatCloseUnavailable.action' : 'chat.stopAndClose')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

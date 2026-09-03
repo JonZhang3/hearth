@@ -102,7 +102,10 @@ import {
   type ChatDraftUpdateInput,
   type ChatSendInput,
   type ChatThreadConfigurationInput,
-  type ChatThreadCreateInput,
+  type ChatTabCreateInput,
+  type ChatTabCreateResult,
+  type ChatThread,
+  type ChatThreadStatesInput,
   type ChatThreadSnapshot,
   type ChatTurnStartResult,
   type ChatUpdatedEvent,
@@ -207,7 +210,8 @@ export interface HearthProviderApi {
 }
 
 export interface HearthChatApi {
-  createThread(input: ChatThreadCreateInput): Promise<ChatThreadSnapshot>;
+  createTab(input: ChatTabCreateInput): Promise<ChatTabCreateResult>;
+  getStates(input: ChatThreadStatesInput): Promise<ChatThread[]>;
   getThread(threadId: ThreadId): Promise<ChatThreadSnapshot>;
   updateConfiguration(input: ChatThreadConfigurationInput): Promise<ChatThreadSnapshot>;
   updateDraft(input: ChatDraftUpdateInput): Promise<ChatThreadSnapshot>;
@@ -318,7 +322,8 @@ const providers: HearthProviderApi = {
 };
 
 const chat: HearthChatApi = {
-  createThread: (input) => ipcRenderer.invoke('hearth:chat:thread-create', input),
+  createTab: (input) => ipcRenderer.invoke('hearth:chat:tab-create', input),
+  getStates: (input) => ipcRenderer.invoke('hearth:chat:thread-states', input),
   getThread: (threadId) => ipcRenderer.invoke('hearth:chat:thread-get', threadId),
   updateConfiguration: (input) => ipcRenderer.invoke('hearth:chat:thread-update-configuration', input),
   updateDraft: (input) => ipcRenderer.invoke('hearth:chat:draft-update', input),

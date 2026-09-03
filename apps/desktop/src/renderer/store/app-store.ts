@@ -1,4 +1,4 @@
-import type { AvailableExternalApplication, ApplicationSession, ChatTab, PlaceholderTabKind, FileTab, FileDiskBaseline, GitDiffSource, GitDiffTab, FileRenameOutcome, ProjectAddInput, ProjectAddResult, ProjectCloneInput, ProjectCreateInput, ProjectId, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderApplicationSettings, ProviderApplicationSettingsPatch, ProviderMaintenancePrepareInput, ProviderSettingsEntry, ProviderSettingsPatch, Workspace, WorkspaceDirtyDraftRef, WorkspaceId, WorkspaceSession, WorkspaceSidebarTool, ExternalApplicationId, SystemScrollbarVisibility } from '@hearth/contracts';
+import type { ApprovalDecision, AvailableExternalApplication, ApplicationSession, ChatTab, ChatThreadSnapshot, ChatThreadStatus, ChatUpdatedEvent, ModelSelection, PlaceholderTabKind, FileTab, FileDiskBaseline, GitDiffSource, GitDiffTab, FileRenameOutcome, ProjectAddInput, ProjectAddResult, ProjectCloneInput, ProjectCreateInput, ProjectId, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderApplicationSettings, ProviderApplicationSettingsPatch, ProviderMaintenancePrepareInput, ProviderSettingsEntry, ProviderSettingsPatch, RuntimeMode, ThreadId, UserInputResponse, Workspace, WorkspaceDirtyDraftRef, WorkspaceId, WorkspaceSession, WorkspaceSidebarTool, ExternalApplicationId, SystemScrollbarVisibility } from '@hearth/contracts';
 import { TerminalTabSchema } from '@hearth/contracts';
 import { createTerminalTab } from '@hearth/core';
 import { create } from 'zustand';
@@ -15,7 +15,6 @@ import { applyTheme, readStoredTheme, writeStoredTheme, type ResolvedTheme, type
 import { CODE_FONT_SIZE_STORAGE_KEY, MAX_CODE_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, UI_FONT_SIZE_STORAGE_KEY, applyTypography, clampFontSize, readStoredCodeFontSize, readStoredUiFontSize, writeStoredFontSize } from '../theme/typography-state';
 import { applyScrollbarVisibility, readStoredScrollbarPreference, resolveScrollbarVisibility, writeStoredScrollbarPreference, type ResolvedScrollbarVisibility, type ScrollbarPreference } from '../theme/scrollbar-state';
 import { AUTO_SAVE_DELAY_STORAGE_KEY, AUTO_SAVE_MODE_STORAGE_KEY, clampAutoSaveDelay, readStoredAutoSaveDelay, readStoredAutoSaveMode, writeAutoSavePreference, type AutoSaveMode } from '../features/files/auto-save-preferences';
-import { flushChatDrafts } from '../features/chat/chat-draft-save-coordinator';
 
 export type TopLevelView = 'workbench' | 'settings';
 export type SettingsSection = 'general' | 'appearance' | 'git-source-control' | 'providers';
@@ -30,7 +29,7 @@ interface WorkspaceSlice {
   workspaceLoading: boolean;
   workspaceError?: string;
   terminalCloseConfirmation?: TerminalCloseConfirmation;
-  chatCloseConfirmation?: { tabId: string };
+  chatCloseConfirmation?: { tabId: string; reason: 'active' | 'status-unavailable' };
   fileCloseConfirmation?: { tabId: string };
   applicationCloseConfirmation: boolean;
   applicationCloseRequest?: { requestId: number; isQuitting: boolean };
@@ -80,6 +79,40 @@ interface WorkspaceSlice {
   setWorkspaceSidebarTool(activeTool: WorkspaceSidebarTool): Promise<void>;
   setWorkspaceSidebarVisible(visible: boolean): Promise<void>;
   setWorkspaceSidebarWidth(width: number): Promise<void>;
+}
+
+export interface ChatThreadState {
+  snapshot?: ChatThreadSnapshot;
+  draft: string;
+  draftDirty: boolean;
+  draftSaving: boolean;
+  loading: boolean;
+  mutation?: 'configuration' | 'send' | 'interrupt' | 'approval' | 'user-input';
+  status?: ChatThreadStatus;
+  observedRevision: number;
+  error?: string;
+}
+
+export interface ChatScrollState {
+  followOutput: boolean;
+  anchorId?: string;
+  anchorOffset?: number;
+}
+
+interface ChatSlice {
+  chatThreads: Record<string, ChatThreadState>;
+  chatScrollByThread: Record<string, ChatScrollState>;
+  applyChatUpdated(event: ChatUpdatedEvent): void;
+  loadChatThread(threadId: ThreadId): Promise<void>;
+  configureChatThread(threadId: ThreadId, configuration: ModelSelection & { runtimeMode?: RuntimeMode; interactionMode?: 'default' | 'plan' }): Promise<void>;
+  setChatDraft(threadId: ThreadId, draft: string): void;
+  flushChatDraft(threadId: ThreadId): Promise<void>;
+  flushAllChatDrafts(): Promise<void>;
+  sendChatMessage(threadId: ThreadId): Promise<void>;
+  interruptChatThread(threadId: ThreadId): Promise<void>;
+  respondChatApproval(threadId: ThreadId, requestId: string, decision: ApprovalDecision): Promise<void>;
+  respondChatUserInput(input: UserInputResponse): Promise<void>;
+  setChatScroll(threadId: ThreadId, scroll: ChatScrollState): void;
 }
 
 interface UiSlice {
@@ -150,7 +183,7 @@ interface ProvidersSlice {
   maintainProvider(input: ProviderMaintenancePrepareInput): Promise<void>;
 }
 
-export type AppStore = WorkspaceSlice & UiSlice & PreferencesSlice & ProvidersSlice;
+export type AppStore = WorkspaceSlice & UiSlice & PreferencesSlice & ProvidersSlice & ChatSlice;
 
 export interface FileWorkingCopy {
   owner: 'file' | 'git-diff';
@@ -177,6 +210,10 @@ const fileSaveGenerations = new Map<string, number>();
 const fileMutationLocks = new Set<string>();
 const autoSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const workingCopyDraftTimers = new Map<WorkspaceId, ReturnType<typeof setTimeout>>();
+const chatDraftTimers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
+const chatDraftFlushes = new Map<ThreadId, Promise<void>>();
+const chatRefreshes = new Map<ThreadId, Promise<void>>();
+const chatRefreshTargets = new Map<ThreadId, number>();
 let providerLoadPromise: Promise<void> | undefined;
 const providerSaveQueues = new Map<ProviderInstanceId, Promise<unknown>>();
 let externalApplicationLoadPromise: Promise<void> | undefined;
@@ -226,24 +263,6 @@ export function hasOperationalCommitMessageModel(
   );
 }
 
-/** Creates the durable Thread before persisting its immutable Chat Tab reference. */
-async function createChatTab(workspaceId: WorkspaceId, tabId: string): Promise<ChatTab> {
-  const snapshot = await window.hearth.chat.createThread({
-    workspaceId,
-    runtimeMode: 'approval-required',
-    interactionMode: 'default',
-  });
-  return {
-    id: tabId,
-    kind: 'chat',
-    title: snapshot.thread.title,
-    status: 'ready',
-    workspaceId,
-    threadId: snapshot.thread.id,
-    createdAt: new Date().toISOString(),
-  };
-}
-
 /** Serializes read-modify-write operations for one Workspace without blocking other Workspaces. */
 async function enqueueWorkspaceMutation<T>(workspaceId: WorkspaceId, mutation: () => Promise<T>): Promise<T> {
   const previous = workspaceMutationQueues.get(workspaceId) ?? Promise.resolve();
@@ -290,6 +309,158 @@ function writeLanguagePreference(preference: LanguagePreference): void {
 
 /** Owns all Renderer state that is shared across product surfaces. */
 export const useAppStore = create<AppStore>()((set, get) => {
+  /** Merges a Runtime snapshot without replacing a newer local draft. */
+  const applyChatSnapshot = (snapshot: ChatThreadSnapshot): void => {
+    const threadId = snapshot.thread.id;
+    set((state) => {
+      const current = state.chatThreads[threadId];
+      if (current?.snapshot && snapshot.thread.revision < current.snapshot.thread.revision) return state;
+      return {
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: {
+            snapshot,
+            draft: current?.draftDirty ? current.draft : snapshot.thread.draft,
+            draftDirty: current?.draftDirty ?? false,
+            draftSaving: current?.draftSaving ?? false,
+            loading: current?.loading ?? false,
+            mutation: current?.mutation,
+            status: snapshot.thread.status,
+            observedRevision: Math.max(current?.observedRevision ?? 0, snapshot.thread.revision),
+            error: current?.error,
+          },
+        },
+      };
+    });
+  };
+
+  /** Fetches snapshots serially until the cache reaches the newest observed event revision. */
+  const refreshChatThread = (threadId: ThreadId, targetRevision = 0, clearError = false): Promise<void> => {
+    chatRefreshTargets.set(threadId, Math.max(chatRefreshTargets.get(threadId) ?? 0, targetRevision));
+    const existing = chatRefreshes.get(threadId);
+    if (existing) return existing;
+    set((state) => ({
+      chatThreads: {
+        ...state.chatThreads,
+        [threadId]: {
+          ...state.chatThreads[threadId],
+          draft: state.chatThreads[threadId]?.draft ?? '',
+          draftDirty: state.chatThreads[threadId]?.draftDirty ?? false,
+          draftSaving: state.chatThreads[threadId]?.draftSaving ?? false,
+          loading: true,
+          observedRevision: Math.max(state.chatThreads[threadId]?.observedRevision ?? 0, targetRevision),
+        },
+      },
+    }));
+    const operation = (async () => {
+      try {
+        while (true) {
+          const snapshot = await window.hearth.chat.getThread(threadId);
+          applyChatSnapshot(snapshot);
+          if (snapshot.thread.revision >= (chatRefreshTargets.get(threadId) ?? 0)) break;
+        }
+        set((state) => ({
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: {
+              ...state.chatThreads[threadId]!,
+              loading: false,
+              error: clearError ? undefined : state.chatThreads[threadId]!.error,
+            },
+          },
+        }));
+      } catch (reason) {
+        set((state) => ({
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: { ...state.chatThreads[threadId]!, loading: false, error: errorMessage(reason) },
+          },
+        }));
+        throw reason;
+      } finally {
+        chatRefreshes.delete(threadId);
+        chatRefreshTargets.delete(threadId);
+      }
+    })();
+    chatRefreshes.set(threadId, operation);
+    return operation;
+  };
+
+  /** Persists every draft revision for one Thread without depending on a mounted View. */
+  const flushChatDraft = (threadId: ThreadId): Promise<void> => {
+    const timer = chatDraftTimers.get(threadId);
+    if (timer !== undefined) globalThis.clearTimeout(timer);
+    chatDraftTimers.delete(threadId);
+    const existing = chatDraftFlushes.get(threadId);
+    if (existing) return existing;
+    const operation = (async () => {
+      set((state) => {
+        const current = state.chatThreads[threadId];
+        return current ? { chatThreads: { ...state.chatThreads, [threadId]: { ...current, draftSaving: true } } } : state;
+      });
+      try {
+        while (get().chatThreads[threadId]?.draftDirty) {
+          const value = get().chatThreads[threadId]!.draft;
+          const snapshot = await window.hearth.chat.updateDraft({ threadId, draft: value });
+          applyChatSnapshot(snapshot);
+          set((state) => {
+            const current = state.chatThreads[threadId];
+            if (!current || current.draft !== value) return state;
+            return { chatThreads: { ...state.chatThreads, [threadId]: { ...current, draftDirty: false, error: undefined } } };
+          });
+        }
+      } catch (reason) {
+        set((state) => {
+          const current = state.chatThreads[threadId];
+          return current ? { chatThreads: { ...state.chatThreads, [threadId]: { ...current, error: errorMessage(reason) } } } : state;
+        });
+        throw reason;
+      } finally {
+        set((state) => {
+          const current = state.chatThreads[threadId];
+          return current ? { chatThreads: { ...state.chatThreads, [threadId]: { ...current, draftSaving: false } } } : state;
+        });
+        chatDraftFlushes.delete(threadId);
+        if (!get().chatThreads[threadId]?.draftDirty) {
+          const trailingTimer = chatDraftTimers.get(threadId);
+          if (trailingTimer !== undefined) globalThis.clearTimeout(trailingTimer);
+          chatDraftTimers.delete(threadId);
+        }
+      }
+    })();
+    chatDraftFlushes.set(threadId, operation);
+    return operation;
+  };
+
+  /** Hydrates lightweight Agent work state for every Chat Tab without loading its Timeline. */
+  const hydrateChatThreadStates = async (session: WorkspaceSession): Promise<void> => {
+    if (typeof window.hearth.chat?.getStates !== 'function') return;
+    const threadIds = session.tabs.flatMap((tab) => tab.kind === 'chat' && tab.status === 'ready' ? [tab.threadId] : []);
+    if (threadIds.length === 0) return;
+    try {
+      const threads = await window.hearth.chat.getStates({ threadIds });
+      set((state) => {
+        const chatThreads = { ...state.chatThreads };
+        for (const thread of threads) {
+          const current = chatThreads[thread.id];
+          if (current && current.observedRevision > thread.revision) continue;
+          chatThreads[thread.id] = {
+            ...current,
+            draft: current?.draftDirty ? current.draft : thread.draft,
+            draftDirty: current?.draftDirty ?? false,
+            draftSaving: current?.draftSaving ?? false,
+            loading: current?.loading ?? false,
+            status: thread.status,
+            observedRevision: thread.revision,
+          };
+        }
+        return { chatThreads };
+      });
+    } catch (reason) {
+      set({ workspaceError: errorMessage(reason) });
+    }
+  };
+
   /** Persists the optimistic application snapshot and accepts Runtime normalization. */
   const persistApplication = async (next: ApplicationSession): Promise<void> => {
     set({ application: next });
@@ -545,6 +716,184 @@ export const useAppStore = create<AppStore>()((set, get) => {
     applicationCloseConfirmation: false,
     applicationCloseRequest: undefined,
     fileWorkingCopies: {},
+    chatThreads: {},
+    chatScrollByThread: {},
+
+    applyChatUpdated(event) {
+      const cached = get().chatThreads[event.threadId];
+      set((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [event.threadId]: event.revision < (state.chatThreads[event.threadId]?.observedRevision ?? 0)
+            ? state.chatThreads[event.threadId]!
+            : {
+                ...state.chatThreads[event.threadId],
+                draft: state.chatThreads[event.threadId]?.draft ?? '',
+                draftDirty: state.chatThreads[event.threadId]?.draftDirty ?? false,
+                draftSaving: state.chatThreads[event.threadId]?.draftSaving ?? false,
+                loading: state.chatThreads[event.threadId]?.loading ?? false,
+                status: event.status,
+                observedRevision: event.revision,
+              },
+        },
+      }));
+      if (cached?.snapshot) void refreshChatThread(event.threadId, event.revision).catch(() => undefined);
+    },
+
+    async loadChatThread(threadId) {
+      const current = get().chatThreads[threadId];
+      if (current?.snapshot && !current.error && current.snapshot.thread.revision >= current.observedRevision) return;
+      await refreshChatThread(threadId, current?.observedRevision ?? 0, true).catch(() => undefined);
+    },
+
+    async configureChatThread(threadId, configuration) {
+      const current = get().chatThreads[threadId];
+      if (!current?.snapshot || current.mutation) return;
+      set((state) => ({
+        chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'configuration', error: undefined } },
+      }));
+      try {
+        applyChatSnapshot(await window.hearth.chat.updateConfiguration({
+          threadId,
+          expectedRevision: get().chatThreads[threadId]!.snapshot!.thread.revision,
+          providerInstanceId: configuration.instanceId,
+          modelId: configuration.model,
+          ...(configuration.runtimeMode ? { runtimeMode: configuration.runtimeMode } : {}),
+          ...(configuration.interactionMode ? { interactionMode: configuration.interactionMode } : {}),
+        }));
+      } catch (reason) {
+        set((state) => ({
+          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } },
+        }));
+        await refreshChatThread(threadId).catch(() => undefined);
+      } finally {
+        set((state) => ({
+          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } },
+        }));
+      }
+    },
+
+    setChatDraft(threadId, draft) {
+      set((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: {
+            ...state.chatThreads[threadId],
+            draft,
+            draftDirty: true,
+            draftSaving: state.chatThreads[threadId]?.draftSaving ?? false,
+            loading: state.chatThreads[threadId]?.loading ?? false,
+            observedRevision: state.chatThreads[threadId]?.observedRevision ?? 0,
+          },
+        },
+      }));
+      const existing = chatDraftTimers.get(threadId);
+      if (existing !== undefined) globalThis.clearTimeout(existing);
+      chatDraftTimers.set(threadId, globalThis.setTimeout(() => {
+        chatDraftTimers.delete(threadId);
+        void flushChatDraft(threadId).catch(() => undefined);
+      }, 350));
+    },
+
+    flushChatDraft,
+
+    async flushAllChatDrafts() {
+      const threadIds = Object.entries(get().chatThreads)
+        .filter(([, state]) => state.draftDirty || state.draftSaving)
+        .map(([threadId]) => threadId as ThreadId);
+      await Promise.all(threadIds.map((threadId) => flushChatDraft(threadId)));
+      await Promise.all([...chatDraftFlushes.values()]);
+    },
+
+    async sendChatMessage(threadId) {
+      const current = get().chatThreads[threadId];
+      const content = current?.draft.trim();
+      if (!current?.snapshot || !content || current.mutation || current.status === 'running') return;
+      set((state) => ({
+        chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'send', error: undefined } },
+        chatScrollByThread: { ...state.chatScrollByThread, [threadId]: { followOutput: true } },
+      }));
+      try {
+        await flushChatDraft(threadId);
+        const latest = get().chatThreads[threadId]?.snapshot;
+        if (!latest) return;
+        const result = await window.hearth.chat.send({ threadId, content, expectedRevision: latest.thread.revision });
+        applyChatSnapshot(result.snapshot);
+        set((state) => ({
+          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, draft: '', draftDirty: false } },
+        }));
+      } catch (reason) {
+        set((state) => ({
+          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } },
+        }));
+        await refreshChatThread(threadId).catch(() => undefined);
+      } finally {
+        set((state) => ({
+          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } },
+        }));
+      }
+    },
+
+    async interruptChatThread(threadId) {
+      const current = get().chatThreads[threadId];
+      if (current?.mutation === 'interrupt') return;
+      if (current) set((state) => ({
+        chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'interrupt', error: undefined } },
+      }));
+      try {
+        applyChatSnapshot(await window.hearth.chat.interrupt(threadId));
+      } catch (reason) {
+        if (get().chatThreads[threadId]) set((state) => ({
+          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } },
+        }));
+      } finally {
+        if (get().chatThreads[threadId]) set((state) => ({
+          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } },
+        }));
+      }
+    },
+
+    async respondChatApproval(threadId, requestId, decision) {
+      const current = get().chatThreads[threadId];
+      if (!current || current.mutation) return;
+      set((state) => ({
+        chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'approval', error: undefined } },
+      }));
+      try {
+        applyChatSnapshot(await window.hearth.chat.respondApproval({ threadId, requestId, decision }));
+      } catch (reason) {
+        set((state) => ({
+          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } },
+        }));
+      } finally {
+        set((state) => ({
+          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } },
+        }));
+      }
+    },
+
+    async respondChatUserInput(input) {
+      const current = get().chatThreads[input.threadId];
+      if (!current || current.mutation) return;
+      set((state) => ({
+        chatThreads: { ...state.chatThreads, [input.threadId]: { ...state.chatThreads[input.threadId]!, mutation: 'user-input', error: undefined } },
+      }));
+      try {
+        applyChatSnapshot(await window.hearth.chat.respondUserInput(input));
+      } catch (reason) {
+        set((state) => ({
+          chatThreads: { ...state.chatThreads, [input.threadId]: { ...state.chatThreads[input.threadId]!, error: errorMessage(reason) } },
+        }));
+      } finally {
+        set((state) => ({
+          chatThreads: { ...state.chatThreads, [input.threadId]: { ...state.chatThreads[input.threadId]!, mutation: undefined } },
+        }));
+      }
+    },
+
+    setChatScroll(threadId, scroll) {
+      set((state) => ({ chatScrollByThread: { ...state.chatScrollByThread, [threadId]: scroll } }));
+    },
 
     async initializeWorkspace() {
       if (workspaceLoadPromise) return workspaceLoadPromise;
@@ -557,7 +906,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
             const persisted = await window.hearth.getWorkspaceSession(application.currentWorkspaceId);
             const prepared = prepareWorkspaceForWindowOpen(persisted, openReason);
             const session = prepared === persisted ? persisted : await window.hearth.updateWorkspaceSession(prepared);
-            if (workspaceMutationGeneration === generation) set({ workspaceSession: session });
+            if (workspaceMutationGeneration === generation) {
+              set({ workspaceSession: session });
+              void hydrateChatThreadStates(session);
+            }
           }
           set({ workspaceError: undefined, workspaceLoading: false });
         } catch (reason) {
@@ -596,6 +948,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         workspaceSession: session,
         fileWorkingCopies: get().fileWorkingCopies,
       });
+      void hydrateChatThreadStates(session);
       await persistApplication({
         ...application,
         currentProjectId: workspace.projectId,
@@ -644,28 +997,34 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const session = get().workspaceSession;
       if (!session) return;
       const id = crypto.randomUUID();
-      const tab =
-        kind === 'terminal'
-          ? createTerminalTab({
-              id,
-              paneId: crypto.randomUUID(),
-              title: DEFAULT_TAB_TITLES[kind],
-            })
-          : kind === 'chat'
-            ? await createChatTab(session.workspaceId, id)
-            : {
-              id,
-              kind,
-              title: DEFAULT_TAB_TITLES[kind],
-              status: 'placeholder' as const,
-              createdAt: new Date().toISOString(),
-            };
-      await persistWorkspace({
-        ...session,
-        tabs: [...session.tabs, tab],
-        activeTabId: tab.id,
-        updatedAt: new Date().toISOString(),
-      });
+      try {
+        if (kind === 'chat') {
+          await enqueueWorkspaceMutation(session.workspaceId, async () => {
+            const result = await window.hearth.chat.createTab({
+              workspaceId: session.workspaceId,
+              tabId: id,
+              runtimeMode: 'approval-required',
+              interactionMode: 'default',
+            });
+            applyChatSnapshot(result.snapshot);
+            if (get().workspaceSession?.workspaceId === session.workspaceId) {
+              set({ workspaceSession: result.workspaceSession, workspaceError: undefined });
+            }
+          });
+          return;
+        }
+        const tab = kind === 'terminal'
+          ? createTerminalTab({ id, paneId: crypto.randomUUID(), title: DEFAULT_TAB_TITLES[kind] })
+          : { id, kind, title: DEFAULT_TAB_TITLES[kind], status: 'placeholder' as const, createdAt: new Date().toISOString() };
+        await persistWorkspace({
+          ...session,
+          tabs: [...session.tabs, tab],
+          activeTabId: tab.id,
+          updatedAt: new Date().toISOString(),
+        });
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+      }
     },
 
     async openFile(relativePath, title) {
@@ -1191,20 +1550,29 @@ export const useAppStore = create<AppStore>()((set, get) => {
         return;
       }
       if (chatTab && !confirmedRunningProcess) {
-        try {
-          const snapshot = await window.hearth.chat.getThread(chatTab.threadId);
-          if (snapshot.thread.status === 'running' || snapshot.activities.some((activity) => activity.status === 'pending')) {
-            set({ chatCloseConfirmation: { tabId } });
+        const cached = get().chatThreads[chatTab.threadId];
+        if (cached?.status === 'running' || cached?.snapshot?.activities.some((activity) => activity.status === 'pending')) {
+          set({ chatCloseConfirmation: { tabId, reason: 'active' } });
+          return;
+        }
+        if (!cached?.snapshot) {
+          try {
+            const snapshot = await window.hearth.chat.getThread(chatTab.threadId);
+            applyChatSnapshot(snapshot);
+            if (snapshot.thread.status === 'running' || snapshot.activities.some((activity) => activity.status === 'pending')) {
+              set({ chatCloseConfirmation: { tabId, reason: 'active' } });
+              return;
+            }
+          } catch (reason) {
+            set({ workspaceError: errorMessage(reason), chatCloseConfirmation: { tabId, reason: 'status-unavailable' } });
             return;
           }
-        } catch (reason) {
-          set({ workspaceError: errorMessage(reason) });
-          return;
         }
       }
       closingTabs.add(tabId);
       try {
         const workspaceId = initial.workspaceId;
+        let chatInterruptError: string | undefined;
         const terminalTab = TerminalTabSchema.safeParse(initial.tabs.find((tab) => tab.id === tabId));
         if (terminalTab.success) {
           const result = await window.hearth.terminal.closeTab({
@@ -1219,18 +1587,31 @@ export const useAppStore = create<AppStore>()((set, get) => {
             return;
           }
         }
-        if (chatTab && confirmedRunningProcess) await window.hearth.chat.interrupt(chatTab.threadId);
+        if (chatTab && confirmedRunningProcess) {
+          try {
+            applyChatSnapshot(await window.hearth.chat.interrupt(chatTab.threadId));
+          } catch (reason) {
+            chatInterruptError = errorMessage(reason);
+          }
+        }
         await mutateWorkspace(workspaceId, (latest) => removeWorkspaceTab(latest, tabId));
         const autoSaveTimer = autoSaveTimers.get(tabId);
         if (autoSaveTimer !== undefined) globalThis.clearTimeout(autoSaveTimer);
         autoSaveTimers.delete(tabId);
         deleteGitDiffToolbarState(tabId);
         set((state) => {
-          if (!(tabId in state.fileWorkingCopies)) return state;
           const fileWorkingCopies = { ...state.fileWorkingCopies };
           delete fileWorkingCopies[tabId];
-          return { fileWorkingCopies };
+          const chatScrollByThread = { ...state.chatScrollByThread };
+          const chatThreads = { ...state.chatThreads };
+          if (chatTab) {
+            delete chatScrollByThread[chatTab.threadId];
+            const cached = chatThreads[chatTab.threadId];
+            if (cached && !cached.draftDirty && !cached.draftSaving && !cached.mutation) delete chatThreads[chatTab.threadId];
+          }
+          return { fileWorkingCopies, chatScrollByThread, chatThreads };
         });
+        if (chatInterruptError) set({ workspaceError: chatInterruptError });
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
       } finally {
@@ -1296,7 +1677,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         applicationCloseRequest: request,
       });
       try {
-        await flushChatDrafts();
+        await get().flushAllChatDrafts();
         for (const [workspaceId, timer] of workingCopyDraftTimers) {
           globalThis.clearTimeout(timer);
           workingCopyDraftTimers.delete(workspaceId);
@@ -1322,7 +1703,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (!request) return;
       set({ applicationCloseConfirmation: false });
       try {
-        await flushChatDrafts();
+        await get().flushAllChatDrafts();
         const refs = await collectDirtyWorkingCopies();
         const workspaceIds = new Set([...Object.values(get().fileWorkingCopies).map((copy) => copy.workspaceId), ...refs.map((ref) => ref.workspaceId)]);
         if (save) {

@@ -50,6 +50,14 @@ export class SessionSnapshotStore {
     return session;
   }
 
+  /** Adopts a Workspace snapshot already committed by another Runtime-owned transaction. */
+  adoptPersistedWorkspace(input: WorkspaceSession): WorkspaceSession {
+    const session = normalizeWorkspaceSession(input);
+    this.workspaceSessions.set(session.workspaceId, session);
+    this.dirtyWorkspaceIds.delete(session.workspaceId);
+    return session;
+  }
+
   /** Lists persisted dirty editor owners without transferring their potentially large draft content. */
   listDirtyDrafts(): WorkspaceDirtyDraftRef[] {
     const sessions = new Map<WorkspaceId, WorkspaceSession>();

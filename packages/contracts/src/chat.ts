@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ModelSelectionSchema, ProviderInstanceIdSchema, RuntimeModeSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
-import { WorkspaceIdSchema } from './workspace.ts';
+import { WorkspaceIdSchema, WorkspaceSessionSchema } from './workspace.ts';
 
 /** Maximum detail retained for one projected Chat activity. */
 export const CHAT_ACTIVITY_DETAIL_MAX_LENGTH = 256 * 1024;
@@ -64,6 +64,14 @@ export const ChatThreadSchema = z.object({
 });
 export type ChatThread = z.infer<typeof ChatThreadSchema>;
 
+export const ChatThreadStatesInputSchema = z.object({
+  threadIds: z.array(ThreadIdSchema).max(200),
+});
+export type ChatThreadStatesInput = z.infer<typeof ChatThreadStatesInputSchema>;
+
+export const ChatThreadStatesResultSchema = z.array(ChatThreadSchema).max(200);
+export type ChatThreadStatesResult = z.infer<typeof ChatThreadStatesResultSchema>;
+
 export const ChatThreadSnapshotSchema = z.object({
   thread: ChatThreadSchema,
   messages: z.array(ChatMessageSchema).max(CHAT_SNAPSHOT_MESSAGE_LIMIT),
@@ -71,18 +79,34 @@ export const ChatThreadSnapshotSchema = z.object({
 });
 export type ChatThreadSnapshot = z.infer<typeof ChatThreadSnapshotSchema>;
 
-export const ChatThreadCreateInputSchema = z.object({
+const ChatThreadCreateFieldsSchema = z.object({
   workspaceId: WorkspaceIdSchema,
   providerInstanceId: ProviderInstanceIdSchema.optional(),
   modelId: z.string().min(1).optional(),
   runtimeMode: RuntimeModeSchema.default('approval-required'),
   interactionMode: z.enum(['default', 'plan']).default('default'),
-}).superRefine((value, context) => {
+});
+
+/** Validates that Provider and model are always selected as one configuration. */
+function validateModelSelection(value: { providerInstanceId?: string; modelId?: string }, context: z.RefinementCtx): void {
   if ((value.providerInstanceId === undefined) !== (value.modelId === undefined)) {
     context.addIssue({ code: 'custom', message: 'Provider and model must be selected together.' });
   }
-});
+}
+
+export const ChatThreadCreateInputSchema = ChatThreadCreateFieldsSchema.superRefine(validateModelSelection);
 export type ChatThreadCreateInput = z.infer<typeof ChatThreadCreateInputSchema>;
+
+export const ChatTabCreateInputSchema = ChatThreadCreateFieldsSchema.extend({
+  tabId: z.string().min(1),
+}).superRefine(validateModelSelection);
+export type ChatTabCreateInput = z.infer<typeof ChatTabCreateInputSchema>;
+
+export const ChatTabCreateResultSchema = z.object({
+  workspaceSession: WorkspaceSessionSchema,
+  snapshot: ChatThreadSnapshotSchema,
+});
+export type ChatTabCreateResult = z.infer<typeof ChatTabCreateResultSchema>;
 
 export const ChatThreadConfigurationInputSchema = z.object({
   threadId: ThreadIdSchema,
