@@ -198,6 +198,28 @@ export const ChatTabSchema = z.object({
 });
 export type ChatTab = z.infer<typeof ChatTabSchema>;
 
+export const BrowserViewportSchema = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('fill') }),
+  z.object({ mode: z.literal('responsive'), width: z.number().int().min(320).max(3_840), height: z.number().int().min(240).max(2_160) }),
+]);
+export type BrowserViewport = z.infer<typeof BrowserViewportSchema>;
+
+/** Persists only reconstructable browser state; page contents remain owned by Chromium. */
+export const BrowserTabSchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('browser'),
+  title: z.string().min(1),
+  status: z.literal('ready'),
+  workspaceId: WorkspaceIdSchema,
+  url: z.string().min(1).max(16_384),
+  profileId: z.string().min(1).max(128),
+  viewport: BrowserViewportSchema,
+  zoom: z.number().min(0.25).max(5),
+  colorScheme: z.enum(['system', 'light', 'dark']),
+  createdAt: z.string().datetime(),
+});
+export type BrowserTab = z.infer<typeof BrowserTabSchema>;
+
 export const FileTabViewModeSchema = z.enum(['source', 'preview']);
 export type FileTabViewMode = z.infer<typeof FileTabViewModeSchema>;
 
@@ -242,7 +264,7 @@ export type GitDiffTab = z.infer<typeof GitDiffTabSchema>;
 export const WorkspaceSidebarToolSchema = z.enum(['file-explorer', 'source-control', 'agent-chat-history']);
 export type WorkspaceSidebarTool = z.infer<typeof WorkspaceSidebarToolSchema>;
 
-export const WorkspaceTabSchema = z.union([TerminalTabSchema, FileTabSchema, GitDiffTabSchema, ChatTabSchema, PlaceholderTabSchema]);
+export const WorkspaceTabSchema = z.union([TerminalTabSchema, FileTabSchema, GitDiffTabSchema, ChatTabSchema, BrowserTabSchema, PlaceholderTabSchema]);
 export type WorkspaceTab = z.infer<typeof WorkspaceTabSchema>;
 
 const WorkspaceSessionBodySchema = z.object({

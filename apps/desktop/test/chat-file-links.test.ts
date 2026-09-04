@@ -26,4 +26,28 @@ describe('Chat file links', () => {
   test('does not reinterpret web links as files', () => {
     expect(resolveChatFileLink('https://example.com/file.ts', workspace)).toBeUndefined();
   });
+
+  test('supports angle brackets and strips query or hash decorations', () => {
+    expect(resolveChatFileLink('<packages/ui/src/index.ts?plain=1#L12>', workspace)).toMatchObject({
+      relativePath: 'packages/ui/src/index.ts',
+      line: 12,
+      openable: true,
+    });
+  });
+
+  test('compares Windows Workspace paths without case sensitivity', () => {
+    expect(resolveChatFileLink('c:\\work\\hearth\\src\\index.ts:9', 'C:\\Work\\Hearth')).toMatchObject({
+      relativePath: 'src/index.ts',
+      line: 9,
+      openable: true,
+    });
+  });
+
+  test('preserves UNC paths and rejects executable URL schemes', () => {
+    expect(resolveChatFileLink('\\\\server\\share\\file.ts', '\\\\server\\share')).toMatchObject({
+      relativePath: 'file.ts',
+      openable: true,
+    });
+    expect(resolveChatFileLink('javascript:alert(1)', workspace)).toBeUndefined();
+  });
 });

@@ -1,4 +1,4 @@
-import type { ApprovalDecision, AvailableExternalApplication, ApplicationSession, ChatTab, ChatThreadSnapshot, ChatThreadStatus, ChatUpdatedEvent, ModelSelection, PlaceholderTabKind, FileTab, FileDiskBaseline, GitDiffSource, GitDiffTab, FileRenameOutcome, ProjectAddInput, ProjectAddResult, ProjectCloneInput, ProjectCreateInput, ProjectId, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderApplicationSettings, ProviderApplicationSettingsPatch, ProviderMaintenancePrepareInput, ProviderSettingsEntry, ProviderSettingsPatch, RuntimeMode, ThreadId, UserInputResponse, Workspace, WorkspaceDirtyDraftRef, WorkspaceId, WorkspaceSession, WorkspaceSidebarTool, ExternalApplicationId, SystemScrollbarVisibility } from '@hearth/contracts';
+import type { ApprovalDecision, AvailableExternalApplication, ApplicationSession, BrowserTab, ChatTab, ChatThreadSnapshot, ChatThreadStatus, ChatUpdatedEvent, ModelSelection, PlaceholderTabKind, FileTab, FileDiskBaseline, GitDiffSource, GitDiffTab, FileRenameOutcome, ProjectAddInput, ProjectAddResult, ProjectCloneInput, ProjectCreateInput, ProjectId, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderApplicationSettings, ProviderApplicationSettingsPatch, ProviderMaintenancePrepareInput, ProviderSettingsEntry, ProviderSettingsPatch, RuntimeMode, ThreadId, UserInputResponse, Workspace, WorkspaceDirtyDraftRef, WorkspaceId, WorkspaceSession, WorkspaceSidebarTool, ExternalApplicationId, SystemScrollbarVisibility } from '@hearth/contracts';
 import { TerminalTabSchema } from '@hearth/contracts';
 import { createTerminalTab } from '@hearth/core';
 import { create } from 'zustand';
@@ -20,6 +20,13 @@ export type TopLevelView = 'workbench' | 'settings';
 export type SettingsSection = 'general' | 'appearance' | 'git-source-control' | 'providers';
 export type LanguagePreference = 'system' | SupportedLocale;
 export interface FileNavigationTarget { line: number; column?: number; nonce: number }
+
+export type ChatConfigurationField = 'provider' | 'model' | 'interactionMode' | 'runtimeMode';
+
+export type ChatConfigurationUpdate =
+  | { field: 'provider' | 'model'; selection: ModelSelection; runtimeMode?: RuntimeMode }
+  | { field: 'interactionMode'; value: 'default' | 'plan' }
+  | { field: 'runtimeMode'; value: RuntimeMode };
 
 const LANGUAGE_STORAGE_KEY = 'hearth-language';
 
@@ -44,6 +51,7 @@ interface WorkspaceSlice {
   selectWorkspace(workspace: Workspace): Promise<void>;
   showStandaloneChat(): Promise<void>;
   createTab(kind: PlaceholderTabKind): Promise<void>;
+  updateBrowserTab(tabId: string, patch: Partial<Pick<BrowserTab, 'title' | 'url' | 'profileId' | 'viewport' | 'zoom' | 'colorScheme'>>): Promise<void>;
   openFile(relativePath: string, title: string, target?: Omit<FileNavigationTarget, 'nonce'>): Promise<void>;
   openGitDiff(source: GitDiffSource, title: string): Promise<void>;
   setSourceControlPreferences(preferences: WorkspaceSession['sidebar']['sourceControl']): Promise<void>;
@@ -90,6 +98,7 @@ export interface ChatThreadState {
   draftSaving: boolean;
   loading: boolean;
   mutation?: 'configuration' | 'send' | 'interrupt' | 'approval' | 'user-input';
+  configurationPendingFields?: ChatConfigurationField[];
   status?: ChatThreadStatus;
   observedRevision: number;
   error?: string;
@@ -106,7 +115,7 @@ interface ChatSlice {
   chatScrollByThread: Record<string, ChatScrollState>;
   applyChatUpdated(event: ChatUpdatedEvent): void;
   loadChatThread(threadId: ThreadId): Promise<void>;
-  configureChatThread(threadId: ThreadId, configuration: ModelSelection & { runtimeMode?: RuntimeMode; interactionMode?: 'default' | 'plan' }): Promise<void>;
+  configureChatThread(threadId: ThreadId, update: ChatConfigurationUpdate): Promise<void>;
   setChatDraft(threadId: ThreadId, draft: string): void;
   flushChatDraft(threadId: ThreadId): Promise<void>;
   flushAllChatDrafts(): Promise<void>;
@@ -216,6 +225,14 @@ const chatDraftTimers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
 const chatDraftFlushes = new Map<ThreadId, Promise<void>>();
 const chatRefreshes = new Map<ThreadId, Promise<void>>();
 const chatRefreshTargets = new Map<ThreadId, number>();
+const chatConfigurationQueues = new Map<ThreadId, Promise<void>>();
+const chatConfigurationPendingCounts = new Map<ThreadId, Map<ChatConfigurationField, number>>();
+const chatDesiredConfigurations = new Map<ThreadId, {
+  providerInstanceId: ProviderInstanceId;
+  modelId: string;
+  runtimeMode: RuntimeMode;
+  interactionMode: 'default' | 'plan';
+}>();
 let providerLoadPromise: Promise<void> | undefined;
 const providerSaveQueues = new Map<ProviderInstanceId, Promise<unknown>>();
 let externalApplicationLoadPromise: Promise<void> | undefined;
@@ -327,6 +344,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             draftSaving: current?.draftSaving ?? false,
             loading: current?.loading ?? false,
             mutation: current?.mutation,
+            configurationPendingFields: current?.configurationPendingFields,
             status: snapshot.thread.status,
             observedRevision: Math.max(current?.observedRevision ?? 0, snapshot.thread.revision),
             error: current?.error,
@@ -749,31 +767,89 @@ export const useAppStore = create<AppStore>()((set, get) => {
       await refreshChatThread(threadId, current?.observedRevision ?? 0, true).catch(() => undefined);
     },
 
-    async configureChatThread(threadId, configuration) {
+    async configureChatThread(threadId, update) {
       const current = get().chatThreads[threadId];
-      if (!current?.snapshot || current.mutation) return;
+      if (!current?.snapshot || (current.mutation && current.mutation !== 'configuration')) return;
+
+      const thread = current.snapshot.thread;
+      const existingDesired = chatDesiredConfigurations.get(threadId);
+      const providerInstanceId = existingDesired?.providerInstanceId ?? thread.providerInstanceId;
+      const modelId = existingDesired?.modelId ?? thread.modelId;
+      if ((!providerInstanceId || !modelId) && update.field !== 'provider' && update.field !== 'model') return;
+
+      /** Represents the complete desired configuration so queued updates cannot revert earlier choices. */
+      const desired = {
+        providerInstanceId: update.field === 'provider' || update.field === 'model' ? update.selection.instanceId : providerInstanceId!,
+        modelId: update.field === 'provider' || update.field === 'model' ? update.selection.model : modelId!,
+        runtimeMode: update.field === 'runtimeMode'
+          ? update.value
+          : update.field === 'provider' || update.field === 'model'
+            ? update.runtimeMode ?? existingDesired?.runtimeMode ?? thread.runtimeMode
+            : existingDesired?.runtimeMode ?? thread.runtimeMode,
+        interactionMode: update.field === 'interactionMode'
+          ? update.value
+          : existingDesired?.interactionMode ?? thread.interactionMode,
+      };
+      chatDesiredConfigurations.set(threadId, desired);
+
+      const counts = chatConfigurationPendingCounts.get(threadId) ?? new Map<ChatConfigurationField, number>();
+      counts.set(update.field, (counts.get(update.field) ?? 0) + 1);
+      chatConfigurationPendingCounts.set(threadId, counts);
       set((state) => ({
-        chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'configuration', error: undefined } },
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: {
+            ...state.chatThreads[threadId]!,
+            mutation: 'configuration',
+            configurationPendingFields: [...counts.keys()],
+            error: undefined,
+          },
+        },
       }));
-      try {
-        applyChatSnapshot(await window.hearth.chat.updateConfiguration({
-          threadId,
-          expectedRevision: get().chatThreads[threadId]!.snapshot!.thread.revision,
-          providerInstanceId: configuration.instanceId,
-          modelId: configuration.model,
-          ...(configuration.runtimeMode ? { runtimeMode: configuration.runtimeMode } : {}),
-          ...(configuration.interactionMode ? { interactionMode: configuration.interactionMode } : {}),
-        }));
-      } catch (reason) {
+
+      /** Serializes configuration writes because each request uses the latest durable revision. */
+      const previous = chatConfigurationQueues.get(threadId) ?? Promise.resolve();
+      let operation!: Promise<void>;
+      operation = previous.catch(() => undefined).then(async () => {
+        const latest = get().chatThreads[threadId]?.snapshot;
+        if (!latest) return;
+        try {
+          applyChatSnapshot(await window.hearth.chat.updateConfiguration({
+            threadId,
+            expectedRevision: latest.thread.revision,
+            ...desired,
+          }));
+        } catch (reason) {
+          set((state) => ({
+            chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } },
+          }));
+          await refreshChatThread(threadId).catch(() => undefined);
+        }
+      }).finally(() => {
+        const pendingCounts = chatConfigurationPendingCounts.get(threadId);
+        const nextCount = (pendingCounts?.get(update.field) ?? 1) - 1;
+        if (nextCount > 0) pendingCounts?.set(update.field, nextCount);
+        else pendingCounts?.delete(update.field);
+        if (pendingCounts?.size === 0) chatConfigurationPendingCounts.delete(threadId);
+
+        const pendingFields = pendingCounts ? [...pendingCounts.keys()] : [];
         set((state) => ({
-          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } },
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: {
+              ...state.chatThreads[threadId]!,
+              mutation: pendingFields.length > 0 ? 'configuration' : undefined,
+              configurationPendingFields: pendingFields.length > 0 ? pendingFields : undefined,
+            },
+          },
         }));
-        await refreshChatThread(threadId).catch(() => undefined);
-      } finally {
-        set((state) => ({
-          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } },
-        }));
-      }
+        if (chatConfigurationQueues.get(threadId) === operation) {
+          chatConfigurationQueues.delete(threadId);
+          chatDesiredConfigurations.delete(threadId);
+        }
+      });
+      chatConfigurationQueues.set(threadId, operation);
+      await operation;
     },
 
     setChatDraft(threadId, draft) {
@@ -1018,7 +1094,21 @@ export const useAppStore = create<AppStore>()((set, get) => {
         }
         const tab = kind === 'terminal'
           ? createTerminalTab({ id, paneId: crypto.randomUUID(), title: DEFAULT_TAB_TITLES[kind] })
-          : { id, kind, title: DEFAULT_TAB_TITLES[kind], status: 'placeholder' as const, createdAt: new Date().toISOString() };
+          : kind === 'browser'
+            ? {
+                id,
+                kind,
+                title: DEFAULT_TAB_TITLES[kind],
+                status: 'ready' as const,
+                workspaceId: session.workspaceId,
+                url: 'about:blank',
+                profileId: 'default',
+                viewport: { mode: 'fill' as const },
+                zoom: 1,
+                colorScheme: 'system' as const,
+                createdAt: new Date().toISOString(),
+              }
+            : { id, kind, title: DEFAULT_TAB_TITLES[kind], status: 'placeholder' as const, createdAt: new Date().toISOString() };
         await persistWorkspace({
           ...session,
           tabs: [...session.tabs, tab],
@@ -1090,6 +1180,18 @@ export const useAppStore = create<AppStore>()((set, get) => {
         ...session,
         tabs: [...session.tabs, tab],
         activeTabId: tab.id,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    async updateBrowserTab(tabId, patch) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      const current = session.tabs.find((tab): tab is BrowserTab => tab.id === tabId && tab.kind === 'browser' && tab.status === 'ready');
+      if (!current || Object.entries(patch).every(([key, value]) => current[key as keyof BrowserTab] === value)) return;
+      await persistWorkspace({
+        ...session,
+        tabs: session.tabs.map((tab) => tab.id === tabId ? { ...current, ...patch } : tab),
         updatedAt: new Date().toISOString(),
       });
     },

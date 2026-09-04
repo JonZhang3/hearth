@@ -22,6 +22,7 @@ import {
   type ChatThreadStatesResult,
   type ChatTurnStartResult,
   type ProviderRuntimeEvent,
+  type ProviderToolActivityPayload,
   type ThreadId,
   type UserInputResponse,
 } from '@hearth/contracts';
@@ -105,7 +106,7 @@ export class ChatManager {
       providerInstanceId: input.providerInstanceId ?? null, modelId: input.modelId ?? null,
       runtimeMode: input.runtimeMode, interactionMode: input.interactionMode,
       messageCount: 0, configurationLocked: false, status: 'idle', activeTurnId: null,
-      revision: 0, draft: '', createdAt: now, updatedAt: now,
+      nextOrdinal: 0, revision: 0, draft: '', createdAt: now, updatedAt: now,
     });
     return thread;
   }
@@ -150,7 +151,7 @@ export class ChatManager {
     const now = new Date().toISOString();
     const message = ChatMessageSchema.parse({
       id: ChatMessageIdSchema.parse(randomUUID()), threadId: before.id, role: 'user', content: input.content,
-      status: 'completed', createdAt: now, updatedAt: now,
+      ordinal: before.nextOrdinal, status: 'completed', createdAt: now, updatedAt: now,
     });
     let thread = this.storage.appendUserChatMessage(before.id, input.expectedRevision, message);
     this.publish(thread);
@@ -242,12 +243,25 @@ export class ChatManager {
 
   private applyContentDelta(thread: ChatThread, event: ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> }): void {
     const stream = event.payload.stream === 'reasoning' ? 'reasoning' : 'assistant';
-    const id = ChatMessageIdSchema.parse(`${event.turnId}:${stream}`);
+    const blockId = typeof event.payload.blockId === 'string'
+      ? event.payload.blockId
+      : event.itemId ?? stream;
+    const id = ChatMessageIdSchema.parse(`${event.turnId}:${stream}:${blockId}`);
     const existing = this.storage.getChatMessage(id);
     const message = ChatMessageSchema.parse(existing
       ? { ...existing, content: `${existing.content}${event.payload.delta}`, status: 'streaming', updatedAt: event.createdAt }
-      : { id, threadId: thread.id, turnId: event.turnId, role: 'assistant', stream, content: event.payload.delta, status: 'streaming', createdAt: event.createdAt, updatedAt: event.createdAt });
-    const next = ChatThreadSchema.parse({ ...thread, status: 'running', activeTurnId: event.turnId, revision: thread.revision + 1, updatedAt: event.createdAt });
+      : {
+          id, threadId: thread.id, turnId: event.turnId, role: 'assistant', stream,
+          ...(event.itemId ? { itemId: event.itemId } : {}), blockId,
+          ordinal: thread.nextOrdinal, content: event.payload.delta, status: 'streaming',
+          createdAt: event.createdAt, updatedAt: event.createdAt,
+        });
+    const next = ChatThreadSchema.parse({
+      ...thread,
+      nextOrdinal: existing ? thread.nextOrdinal : thread.nextOrdinal + 1,
+      status: 'running', activeTurnId: event.turnId,
+      revision: thread.revision + 1, updatedAt: event.createdAt,
+    });
     this.storage.saveChatMessageProjection(next, message, event.eventId, event.type);
     this.publish(this.storage.getChatThread(thread.id)!);
   }
@@ -268,12 +282,12 @@ export class ChatManager {
   }
 
   private applyActivity(thread: ChatThread, event: ProviderRuntimeEvent): void {
-    const identity = event.requestId ?? event.itemId ?? event.eventId;
+    const normalizedTool = ProviderToolActivityPayloadSchema.safeParse(event.payload);
+    const identity = event.requestId ?? normalizedTool.data?.toolCallId ?? event.itemId ?? event.eventId;
     const existing = this.storage.getChatActivity(identity);
     const kind = activityKind(event.type);
-    const normalizedTool = ProviderToolActivityPayloadSchema.safeParse(event.payload);
     const status = normalizedTool.success
-      ? normalizedTool.data.status
+      ? normalizedActivityStatus(normalizedTool.data.status)
       : event.type.endsWith('.resolved') || event.type === 'item.completed'
         ? 'completed'
         : event.type.includes('failed') || kind === 'error'
@@ -288,11 +302,21 @@ export class ChatManager {
     const activity = ChatActivitySchema.parse({
       id: identity, threadId: thread.id, ...(event.turnId ? { turnId: event.turnId } : {}),
       ...(event.itemId ? { itemId: event.itemId } : {}), ...(event.requestId ? { requestId: event.requestId } : {}),
-      kind, eventType: event.type, status, title: activityTitle(event.type, payload),
+      ...(normalizedTool.success && normalizedTool.data.toolCallId ? { toolCallId: normalizedTool.data.toolCallId } : {}),
+      ordinal: existing?.ordinal ?? thread.nextOrdinal,
+      kind, eventType: event.type, status,
+      title: normalizedTool.success
+        ? normalizedTool.data.title ?? activityTitleForItem(normalizedTool.data.itemType)
+        : activityTitle(event.type, payload),
       ...(detail ? { detail } : {}), payload,
       createdAt: existing?.createdAt ?? event.createdAt, updatedAt: event.createdAt,
     });
-    const next = ChatThreadSchema.parse({ ...thread, revision: thread.revision + 1, updatedAt: event.createdAt });
+    const next = ChatThreadSchema.parse({
+      ...thread,
+      nextOrdinal: existing ? thread.nextOrdinal : thread.nextOrdinal + 1,
+      revision: thread.revision + 1,
+      updatedAt: event.createdAt,
+    });
     this.storage.saveChatActivityProjection(next, activity, event.eventId);
     this.publish(next);
   }
@@ -360,6 +384,30 @@ function activityTitle(type: string, payload: Record<string, unknown>): string {
   if (type === 'runtime.warning') return 'Warning';
   if (type === 'runtime.error' || type.includes('failed')) return 'Request failed';
   return type.replaceAll('.', ' ');
+}
+
+/** Maps transport lifecycle states onto persisted Chat activity states. */
+function normalizedActivityStatus(status: 'inProgress' | 'completed' | 'failed' | 'declined' | 'stopped'): ChatActivity['status'] {
+  if (status === 'inProgress') return 'running';
+  if (status === 'declined' || status === 'stopped') return 'resolved';
+  return status;
+}
+
+/** Provides consistent concise labels without exposing Provider tool names. */
+function activityTitleForItem(itemType: ProviderToolActivityPayload['itemType']): string {
+  switch (itemType) {
+    case 'command': return 'Ran command';
+    case 'file-read': return 'Read file';
+    case 'file-change': return 'Changed files';
+    case 'search': return 'Searched files';
+    case 'mcp': return 'Used MCP tool';
+    case 'subagent': return 'Used agent';
+    case 'web-search': return 'Searched the web';
+    case 'image-view': return 'Viewed image';
+    case 'plan': return 'Updated plan';
+    case 'compaction': return 'Compacted context';
+    default: return 'Used tool';
+  }
 }
 
 /** Finds legacy Provider labels without requiring historical Activity rewrites. */

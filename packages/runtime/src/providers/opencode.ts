@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
 import { HearthRuntimeError } from '../errors';
 import { ProcessSupervisor } from '../process-supervisor';
-import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolPresentation } from './shared';
+import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from './shared';
 
 interface OpenCodeContext {
   session: ProviderSession;
@@ -590,6 +590,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
             {
               delta,
               stream: partType === 'reasoning' ? 'reasoning' : 'assistant',
+              ...(readString(part, 'id') ? { blockId: readString(part, 'id') } : {}),
             },
             {
               threadId: context.session.threadId,
@@ -617,6 +618,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         const status = readString(state, 'status');
         const itemType = status === 'completed' || status === 'error' ? 'item.completed' : status === 'running' ? 'item.updated' : 'item.started';
         const toolName = readString(part, 'tool') ?? 'Tool';
+        const toolCallId = readString(part, 'callID') ?? readString(part, 'id');
         const input = state?.input;
         const presentation = toolPresentation(toolName, input);
         const detail = readString(state, 'output') ?? readString(state, 'error') ?? readString(state, 'title');
@@ -626,15 +628,17 @@ export class OpenCodeAdapter implements ProviderAdapter {
             itemType,
             {
               toolName,
+              ...(toolCallId ? { toolCallId } : {}),
+              itemType: toolItemType(toolName),
               ...presentation,
               ...(detail ? { detail } : {}),
-              status: status === 'error' ? 'failed' : status === 'completed' ? 'completed' : 'running',
+              status: status === 'error' ? 'failed' : status === 'completed' ? 'completed' : 'inProgress',
               data: { part },
             },
             {
               threadId: context.session.threadId,
               turnId,
-              itemId: readString(part, 'id'),
+              itemId: toolCallId,
               providerRefs,
             },
           ),

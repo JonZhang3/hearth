@@ -81,6 +81,22 @@ export function toolPresentation(toolName: string, input: unknown): Pick<Provide
   return { action, ...(target ? { target } : {}) };
 }
 
+/** Classifies a native tool name into the stable activity type consumed by Chat. */
+export function toolItemType(toolName: string): ProviderToolActivityPayload['itemType'] {
+  const name = toolName.toLowerCase();
+  if (/(?:bash|shell|exec|command|run)/.test(name)) return 'command';
+  if (/(?:edit|write|patch|apply|filechange)/.test(name)) return 'file-change';
+  if (/(?:read|view)/.test(name)) return 'file-read';
+  if (/(?:grep|find|search|glob)/.test(name)) return 'search';
+  if (/(?:mcp)/.test(name)) return 'mcp';
+  if (/(?:subagent|agent|task)/.test(name)) return 'subagent';
+  if (/(?:web[_-]?search)/.test(name)) return 'web-search';
+  if (/(?:image)/.test(name)) return 'image-view';
+  if (/(?:plan|todo)/.test(name)) return 'plan';
+  if (/(?:compact)/.test(name)) return 'compaction';
+  return 'tool';
+}
+
 /** Selects one short human-readable value without serializing the full tool payload. */
 function firstDisplayValue(record: Record<string, unknown> | undefined, keys: readonly string[]): string | undefined {
   if (!record) return undefined;

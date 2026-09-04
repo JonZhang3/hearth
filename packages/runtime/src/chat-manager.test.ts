@@ -74,3 +74,47 @@ describe('Chat activity detail bounds', () => {
     expect(() => ChatActivitySchema.shape.detail.unwrap().parse(detail)).not.toThrow();
   });
 });
+
+describe('Chat provider projections', () => {
+  test('preserves content and tool order while updating one logical tool row', () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-projection');
+    const threadId = ThreadIdSchema.parse('thread-projection');
+    const turnId = TurnIdSchema.parse('turn-projection');
+    const providerInstanceId = ProviderInstanceIdSchema.parse('pi');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    let thread = ChatThreadSchema.parse({
+      id: threadId, workspaceId, title: 'Projection', providerInstanceId, modelId: 'model',
+      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0,
+      configurationLocked: true, status: 'running', activeTurnId: turnId, revision: 0,
+      draft: '', createdAt, updatedAt: createdAt,
+    });
+    const messages = new Map<string, ChatMessage>();
+    const activities = new Map<string, ReturnType<typeof ChatActivitySchema.parse>>();
+    const storage = {
+      getChatThread: () => thread,
+      getChatMessage: (id: string) => messages.get(id),
+      getChatActivity: (id: string) => activities.get(id),
+      getChatSnapshot: () => ({ thread, messages: [...messages.values()], activities: [...activities.values()] }),
+      saveChatMessageProjection: (next: ChatThread, message: ChatMessage) => { thread = next; messages.set(message.id, message); },
+      saveChatActivityProjection: (next: ChatThread, activity: ReturnType<typeof ChatActivitySchema.parse>) => { thread = next; activities.set(activity.id, activity); },
+    };
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-projection'));
+    const manager = new ChatManager(storage as never, {} as never, eventBus);
+    const publish = (eventId: string, type: 'content.delta' | 'item.started' | 'item.completed', payload: Record<string, unknown>, itemId?: string) => eventBus.publish({
+      eventId, type, createdAt, provider: 'pi', providerInstanceId, threadId, turnId,
+      ...(itemId ? { itemId } : {}), payload,
+    });
+
+    publish('content-1', 'content.delta', { stream: 'assistant', blockId: '0', delta: 'before' });
+    publish('tool-1-start', 'item.started', { toolName: 'read', toolCallId: 'call-1', itemType: 'file-read', action: 'read', target: 'a.ts', status: 'inProgress' }, 'call-1');
+    publish('tool-1-end', 'item.completed', { toolName: 'read', toolCallId: 'call-1', itemType: 'file-read', action: 'read', target: 'a.ts', status: 'completed' }, 'call-1');
+    publish('content-2', 'content.delta', { stream: 'assistant', blockId: '2', delta: 'after' });
+
+    expect([...messages.values()].map(({ content, ordinal }) => [content, ordinal])).toEqual([['before', 0], ['after', 2]]);
+    expect([...activities.values()]).toHaveLength(1);
+    expect(activities.get('call-1')).toMatchObject({ status: 'completed', ordinal: 1, title: 'Read file' });
+    expect(thread.nextOrdinal).toBe(3);
+    manager.close();
+    eventBus.close();
+  });
+});

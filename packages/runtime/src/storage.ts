@@ -626,6 +626,7 @@ export class RuntimeStorage {
       const next = ChatThreadSchema.parse({
         ...current,
         messageCount: current.messageCount + 1,
+        nextOrdinal: Math.max(current.nextOrdinal, value.ordinal + 1),
         configurationLocked: true,
         status: 'running',
         draft: '',

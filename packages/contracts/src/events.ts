@@ -35,10 +35,16 @@ export type ProviderContentDeltaPayload = z.infer<typeof ProviderContentDeltaPay
 /** Transport-neutral presentation data for one logical Provider tool call. */
 export const ProviderToolActivityPayloadSchema = z.object({
   toolName: z.string().trim().min(1),
+  toolCallId: z.string().min(1).optional(),
+  itemType: z.enum([
+    'command', 'file-read', 'file-change', 'search', 'mcp', 'subagent',
+    'web-search', 'image-view', 'plan', 'compaction', 'tool',
+  ]).default('tool'),
   action: z.enum(['read', 'edit', 'run', 'search', 'tool']),
+  title: z.string().trim().min(1).max(512).optional(),
   target: z.string().optional(),
   detail: z.string().optional(),
-  status: z.enum(['running', 'completed', 'failed']),
+  status: z.enum(['inProgress', 'completed', 'failed', 'declined', 'stopped']),
   data: z.record(z.string(), z.unknown()).optional(),
 });
 export type ProviderToolActivityPayload = z.infer<typeof ProviderToolActivityPayloadSchema>;

@@ -7,7 +7,7 @@ import { ThreadIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
 import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
 import { HearthRuntimeError } from '../errors';
-import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolPresentation } from './shared';
+import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from './shared';
 
 interface PiContext {
   session: ProviderSession;
@@ -580,6 +580,8 @@ export class PiAdapter implements ProviderAdapter {
       const assistantEvent = asRecord(event?.assistantMessageEvent);
       const assistantEventType = readString(assistantEvent, 'type');
       const delta = readString(assistantEvent, 'delta');
+      const contentIndex = typeof assistantEvent?.contentIndex === 'number' ? String(assistantEvent.contentIndex) : undefined;
+      const blockId = [entryId, contentIndex].filter(Boolean).join(':') || undefined;
       if (delta && (assistantEventType === 'text_delta' || assistantEventType === 'thinking_delta'))
         this.queue.push(
           contentDeltaEvent(
@@ -587,8 +589,9 @@ export class PiAdapter implements ProviderAdapter {
             {
               delta,
               stream: assistantEventType === 'thinking_delta' ? 'reasoning' : 'assistant',
+              ...(blockId ? { blockId } : {}),
             },
-            { threadId: context.session.threadId, turnId, providerRefs },
+            { threadId: context.session.threadId, turnId, ...(entryId ? { itemId: entryId } : {}), providerRefs },
           ),
         );
     } else if (type === 'tool_execution_start' || type === 'tool_execution_update' || type === 'tool_execution_end') {
@@ -604,8 +607,10 @@ export class PiAdapter implements ProviderAdapter {
           eventType,
           {
             toolName,
+            ...(readString(event, 'toolCallId') ? { toolCallId: readString(event, 'toolCallId') } : {}),
+            itemType: toolItemType(toolName),
             ...presentation,
-            status: type === 'tool_execution_end' ? (event?.isError === true ? 'failed' : 'completed') : 'running',
+            status: type === 'tool_execution_end' ? (event?.isError === true ? 'failed' : 'completed') : 'inProgress',
             ...(detail ? { detail } : {}),
             data: { event },
           },

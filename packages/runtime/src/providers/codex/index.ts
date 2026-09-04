@@ -3,7 +3,7 @@ import { ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
 import type { ProviderAdapter, RecoverSessionInput, InterruptTurnInput } from '../../provider-adapter';
 import { HearthRuntimeError } from '../../errors';
-import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolPresentation } from '../shared';
+import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from '../shared';
 import { CodexAppServerClient } from './client';
 import { CodexAccountReadResultSchema, CodexModelListResultSchema, CodexObjectResultSchema, CodexThreadResultSchema, CodexThreadWithTurnsResultSchema, CodexTurnResultSchema } from './protocol';
 
@@ -412,9 +412,10 @@ export class CodexAdapter implements ProviderAdapter {
       return;
     }
     const record = parsed.data;
+    const itemId = readString(record, 'itemId') ?? readString(asRecord(record?.item), 'id');
     const providerTurnId = readString(record, 'turnId') ?? readString(asRecord(record?.turn), 'id') ?? context.providerTurnId;
     const turnId = context.session.activeTurnId;
-    const refs = { threadId: context.session.threadId, ...(turnId ? { turnId } : {}),
+    const refs = { threadId: context.session.threadId, ...(turnId ? { turnId } : {}), ...(itemId ? { itemId } : {}),
       ...(providerTurnId ? { providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } } : {}) };
     if (method === 'turn/completed') {
       const providerStatus = readString(record, 'status') ?? readString(asRecord(record?.turn), 'status');
@@ -425,7 +426,11 @@ export class CodexAdapter implements ProviderAdapter {
       context.providerTurnId = undefined;
     } else if (method === 'item/agentMessage/delta' || method === 'item/reasoning/textDelta' || method === 'item/reasoning/summaryTextDelta') {
       const delta = readString(record, 'delta');
-      if (delta) this.queue.push(contentDeltaEvent(this.config, { delta, stream: method.includes('reasoning') ? 'reasoning' : 'assistant' }, refs));
+      if (delta) this.queue.push(contentDeltaEvent(this.config, {
+        delta,
+        stream: method.includes('reasoning') ? 'reasoning' : 'assistant',
+        ...(itemId ? { blockId: itemId } : {}),
+      }, refs));
     } else if (method === 'turn/plan/updated' || method === 'item/plan/delta') {
       this.queue.push(runtimeEvent(this.config, 'codex.plan.updated', { params }, refs));
     } else if (method === 'turn/diff/updated') {
@@ -456,7 +461,9 @@ export class CodexAdapter implements ProviderAdapter {
           method === 'item/started' ? 'item.started' : 'item.completed',
           {
             ...presentation,
-            status: method === 'item/started' ? 'running' : codexItemFailed(item) ? 'failed' : 'completed',
+            ...(itemId ? { toolCallId: itemId } : {}),
+            itemType: toolItemType(presentation.toolName),
+            status: method === 'item/started' ? 'inProgress' : codexItemFailed(item) ? 'failed' : 'completed',
             data: { params },
           },
           { ...refs, ...(itemId ? { itemId } : {}) },

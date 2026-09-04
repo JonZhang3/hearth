@@ -6,7 +6,7 @@ import { ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
 import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
 import { AsyncQueue } from '../async-queue';
 import { HearthRuntimeError } from '../errors';
-import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runCommandResult, runtimeEvent, toolActivityEvent, toolPresentation } from './shared';
+import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runCommandResult, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from './shared';
 import type { CommandResult } from './shared';
 
 type DecisionResolver = (value: unknown) => void;
@@ -572,6 +572,9 @@ export class ClaudeAdapter implements ProviderAdapter {
       const event = asRecord(record?.event);
       const delta = asRecord(event?.delta);
       const deltaType = readString(delta, 'type');
+      const blockIndex = typeof event?.index === 'number' ? String(event.index) : undefined;
+      const messageId = readString(record, 'uuid');
+      const blockId = [messageId, blockIndex].filter(Boolean).join(':') || undefined;
       const text = deltaType === 'text_delta'
         ? readString(delta, 'text')
         : deltaType === 'thinking_delta'
@@ -584,8 +587,9 @@ export class ClaudeAdapter implements ProviderAdapter {
             {
               delta: text,
               stream: deltaType === 'thinking_delta' ? 'reasoning' : 'assistant',
+              ...(blockId ? { blockId } : {}),
             },
-            { threadId: context.session.threadId, turnId },
+            { threadId: context.session.threadId, turnId, ...(messageId ? { itemId: messageId } : {}) },
           ),
         );
       const eventType = readString(event, 'type');
@@ -604,7 +608,7 @@ export class ClaudeAdapter implements ProviderAdapter {
             toolActivityEvent(
               this.config,
               'item.started',
-              { toolName, ...toolPresentation(toolName, input), status: 'running', data: { item } },
+              { toolName, toolCallId: itemId, itemType: toolItemType(toolName), ...toolPresentation(toolName, input), status: 'inProgress', data: { item } },
               {
                 threadId: context.session.threadId,
                 turnId,
@@ -652,6 +656,8 @@ export class ClaudeAdapter implements ProviderAdapter {
               'item.completed',
               {
                 toolName,
+                ...(itemId ? { toolCallId: itemId } : {}),
+                itemType: toolItemType(toolName),
                 ...toolPresentation(toolName, activeTool?.input),
                 status: item?.is_error === true ? 'failed' : 'completed',
                 ...toolResultDetail(item),
@@ -679,8 +685,10 @@ export class ClaudeAdapter implements ProviderAdapter {
             'item.updated',
             {
               toolName,
+              ...(itemId ? { toolCallId: itemId } : {}),
+              itemType: toolItemType(toolName),
               ...toolPresentation(toolName, activeTool?.input),
-              status: 'running',
+              status: 'inProgress',
               ...(readString(record, 'summary') ? { detail: readString(record, 'summary') } : {}),
               data: { message: record },
             },

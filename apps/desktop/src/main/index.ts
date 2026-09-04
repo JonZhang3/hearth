@@ -83,6 +83,7 @@ import { resolveTerminalLinkLocale, terminalLinkMessages } from './terminal-link
 import { readWindowState, writeWindowState, type WindowSize } from './window-size';
 import { resolveSystemScrollbarVisibility } from './system-scrollbar-visibility';
 import { matchesPendingCloseRequest, resolveWindowCloseAction } from './window-close-decision';
+import { isAllowedBrowserGuestUrl, isAllowedBrowserPartition } from './browser-guest-policy';
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string;
 declare const MAIN_WINDOW_VITE_NAME: string;
@@ -1169,11 +1170,39 @@ function createWindow(openReason: WindowOpenReason): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webviewTag: true,
     },
   });
   if (initialState.maximized) window.maximize();
   mainWindow = window;
   installPrivilegedNavigationPolicy(window.webContents, (url) => shell.openExternal(url), MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  /** Restricts every guest before Chromium creates its renderer process. */
+  window.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    if (!isAllowedBrowserPartition(params.partition ?? '') || !isAllowedBrowserGuestUrl(params.src)) {
+      event.preventDefault();
+      return;
+    }
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.webSecurity = true;
+    webPreferences.allowRunningInsecureContent = false;
+  });
+  /** Keeps subsequent guest navigation and browser-created windows inside the same URL policy. */
+  window.webContents.on('did-attach-webview', (_event, guest) => {
+    guest.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+      return { action: 'deny' };
+    });
+    guest.on('will-navigate', (event, url) => {
+      if (!isAllowedBrowserGuestUrl(url)) event.preventDefault();
+    });
+    guest.on('will-redirect', (event, url) => {
+      if (!isAllowedBrowserGuestUrl(url)) event.preventDefault();
+    });
+    guest.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  });
   const webContentsId = window.webContents.id;
   const recoveryPolicy = new RendererRecoveryPolicy(RENDERER_RECOVERY_WINDOW_MS);
   let windowSizeSaveTimer: ReturnType<typeof setTimeout> | undefined;

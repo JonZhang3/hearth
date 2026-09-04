@@ -60,6 +60,18 @@ describe('provider regression coverage', () => {
     expect([...piEvents, ...openCodeEvents, ...claudeEvents, ...codexEvents].filter(({ type }) => type === 'content.delta')).toEqual([]);
   });
 
+  test('Pi keeps streamed content blocks distinct across tool calls', () => {
+    const adapter = new PiAdapter(config('pi')) as any;
+    const emitted: any[] = [];
+    adapter.queue.push = (event: any) => emitted.push(event);
+    const context = { session: session('pi'), sdkSession: { sessionId: 'pi-session' } };
+
+    adapter.handleEvent(context, { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'before' } });
+    adapter.handleEvent(context, { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 2, delta: 'after' } });
+
+    expect(emitted.map(({ payload }) => payload.blockId)).toEqual(['0', '2']);
+  });
+
   test('Provider adapters retain text deltas and normalize tool lifecycle payloads', () => {
     const emitted: any[] = [];
     const adapters = {
@@ -84,6 +96,8 @@ describe('provider regression coverage', () => {
     const toolPayloads = emitted.filter(({ type }) => type === 'item.started').map(({ payload }) => ProviderToolActivityPayloadSchema.parse(payload));
     expect(toolPayloads).toHaveLength(4);
     expect(toolPayloads.map(({ target }) => target)).toEqual(['pi.ts', 'open.ts', 'claude.ts', 'pwd']);
+    expect(toolPayloads.map(({ toolCallId }) => toolCallId)).toEqual(['pi-tool', 'open-tool', 'claude-tool', 'codex-tool']);
+    expect(toolPayloads.map(({ itemType }) => itemType)).toEqual(['file-read', 'file-change', 'file-read', 'command']);
   });
 
   test('OpenCode keeps the native session on conservative permission rules', () => {

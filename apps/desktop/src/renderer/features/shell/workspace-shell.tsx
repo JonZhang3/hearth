@@ -13,14 +13,13 @@ import {
   BrowserIcon,
   Chat01Icon,
   ComputerTerminal01Icon,
-  File01Icon,
   Files01Icon,
   GitMergeIcon,
   HistoryIcon,
   SidebarRightIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import type { ChatTab, FileTab, GitDiffTab, WorkspaceTab } from "@hearth/contracts";
+import type { BrowserTab, ChatTab, FileTab, GitDiffTab, WorkspaceTab } from "@hearth/contracts";
 import type {
   PlaceholderTabKind,
   WorkspaceSidebarTool,
@@ -68,6 +67,7 @@ import { FileExplorer } from "../files/file-explorer";
 import { FileEditor } from "../files/file-editor";
 import { GitDiffView } from "../files/git-diff-view";
 import { ChatView } from "../chat/chat-view";
+import { BrowserTabView } from "../browser/browser-tab-view";
 import { SourceControlPanel } from "../source-control/source-control-panel";
 import { workspaceNeedsFileWatch, workspaceNeedsGitWatch } from "../files/file-watch-policy";
 import { useWorkspaceFileWatch } from "../files/use-workspace-file-watch";
@@ -82,6 +82,7 @@ import {
 import { SidebarResizeHandle } from "./sidebar-resize-handle";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { WorkspaceToolsResizeHandle } from "./workspace-tools-resize-handle";
+import { FileTypeIcon } from '../../components/file-type-icon';
 
 const RESOURCE_ACTIONS: ReadonlyArray<{
   kind: Exclude<PlaceholderTabKind, "file">;
@@ -706,10 +707,16 @@ function isReadyChatTab(tab: WorkspaceTab): tab is ChatTab {
   return tab.kind === 'chat' && 'status' in tab && tab.status === 'ready' && 'threadId' in tab;
 }
 
+/** Narrows a validated Browser tab to its reconstructable guest state. */
+function isReadyBrowserTab(tab: WorkspaceTab): tab is BrowserTab {
+  return tab.kind === 'browser' && 'status' in tab && tab.status === 'ready' && 'url' in tab;
+}
+
 /** Displays file identity and overlays the live Working Copy dirty indicator. */
 function workspaceTabIcon(tab: WorkspaceTab) {
   if (isReadyFileTab(tab)) return <WorkspaceFileTabIcon tab={tab} />;
   if (isReadyGitDiffTab(tab)) return <WorkspaceGitDiffTabIcon tab={tab} />;
+  if (isReadyBrowserTab(tab)) return <HugeiconsIcon icon={BrowserIcon} className="size-4" strokeWidth={1.6} />;
   return undefined;
 }
 
@@ -732,7 +739,7 @@ function WorkspaceFileTabIcon({ tab }: { tab: FileTab }) {
     return workingCopy ? workingCopy.content !== workingCopy.savedContent : tab.dirtyDraftContent !== undefined;
   });
   return <span className="relative grid size-4 place-items-center">
-    <HugeiconsIcon icon={File01Icon} className="size-4" strokeWidth={1.6} />
+    <FileTypeIcon path={tab.relativePath} />
     {dirty ? <span className="absolute -top-0.5 -left-0.5 size-1.5 rounded-full bg-primary ring-2 ring-background" /> : null}
   </span>;
 }
@@ -750,6 +757,7 @@ function renderTabContent(
   }
   if (isReadyGitDiffTab(tab)) return <GitDiffView tab={tab} />;
   if (isReadyChatTab(tab)) return <ChatView tab={tab} />;
+  if (isReadyBrowserTab(tab)) return <BrowserTabView tab={tab} />;
   const placeholder = tab as { kind: string; title: string };
   return (
     <PlaceholderContent

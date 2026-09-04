@@ -2,7 +2,6 @@ import {
   Add01Icon,
   ArrowDown01Icon,
   Delete01Icon,
-  File01Icon,
   Folder01Icon,
   FolderOpenIcon,
   MinusSignIcon,
@@ -12,9 +11,11 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import type { GitFileArea, GitFileStatus } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useInsertionEffect, useMemo } from 'react';
 
 import type { VirtualTreeRowAdapter } from '../../components/virtual-tree/virtual-tree';
+import { bindFileTypeIcon, ensureFileTypeIconSprite } from '../../components/file-type-icon';
+import { useTheme } from '../../theme/theme-provider';
 import type { SourceControlTreeRow } from './source-control-tree-model';
 
 const SOURCE_CONTROL_ROW_FONT = '14px ui-sans-serif, system-ui, sans-serif';
@@ -127,7 +128,7 @@ function renderSourceControlRowSlot(labels: SourceControlRowLabels) {
       <span data-row-chevron className="inline-flex transition-transform duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"><HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="size-3.5 text-muted-foreground" /></span>
       <span data-row-folder-closed><HugeiconsIcon icon={Folder01Icon} strokeWidth={1.7} className="size-4 text-muted-foreground" /></span>
       <span data-row-folder-open><HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.7} className="size-4 text-muted-foreground" /></span>
-      <span data-row-file><HugeiconsIcon icon={File01Icon} strokeWidth={1.7} className="size-4 text-muted-foreground" /></span>
+      <span data-row-file className="size-4 shrink-0" />
       <span className="flex min-w-0 flex-1 items-center gap-1">
         <span data-row-name className="min-w-0 truncate" />
         <span data-row-secondary-label className="min-w-0 flex-1 truncate text-muted-foreground" />
@@ -194,6 +195,8 @@ export function useSourceControlRowAdapter({
   labels,
   openingAreas,
 }: SourceControlRowAdapterOptions): VirtualTreeRowAdapter<SourceControlTreeRow, SourceControlRowSlot> {
+  const { resolvedTheme } = useTheme();
+  useInsertionEffect(ensureFileTypeIconSprite, []);
   const bindSlot = useCallback((slot: SourceControlRowSlot, row: SourceControlTreeRow, index: number): boolean => {
     const isArea = row.kind === 'area';
     const isDirectory = row.kind === 'directory';
@@ -226,6 +229,7 @@ export function useSourceControlRowAdapter({
     slot.folderClosedIcon.hidden = !isDirectory || row.expanded;
     slot.folderOpenIcon.hidden = !isDirectory || !row.expanded;
     slot.fileIcon.hidden = !isFile;
+    if (isFile) bindFileTypeIcon(slot.fileIcon, row.path || row.label, resolvedTheme === 'dark' ? 'dark' : 'light');
     slot.name.textContent = isArea ? labels.areas[row.area] ?? row.label : row.label;
     slot.name.title = row.path || slot.name.textContent;
     slot.secondaryLabel.hidden = !hasSecondaryLabel;
@@ -246,7 +250,7 @@ export function useSourceControlRowAdapter({
     bindAction(slot.actionStage, hasStage, busy, labels.stage);
     bindAction(slot.actionUnstage, hasUnstage, busy, labels.unstage);
     return true;
-  }, [busy, closingAreas, formatNumber, labels, openingAreas]);
+  }, [busy, closingAreas, formatNumber, labels, openingAreas, resolvedTheme]);
 
   const getRowWidth = useCallback((row: SourceControlTreeRow): number => {
     const statsWidth = (row.change?.additions ? formatNumber(row.change.additions).length * 8 + 12 : 0)

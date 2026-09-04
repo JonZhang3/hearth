@@ -30,6 +30,7 @@ import {
   VirtualTreeViewport, type VirtualTreeViewportHandle,
 } from '../../components/virtual-tree/virtual-tree';
 import { isFilePathWithin, replaceFilePathPrefix, useAppStore } from '../../store/app-store';
+import { useTheme } from '../../theme/theme-provider';
 import { ExternalApplicationIcon } from '../external-applications/external-application-icon';
 import { absoluteFilePath } from './file-path';
 import {
@@ -205,6 +206,7 @@ function isValidEntryName(name: string): boolean {
 
 /** Renders Workspace files with native context actions, inline editing, and virtualized directory loading. */
 export function FileExplorer({ workspaceId, workspacePath, rootName }: { workspaceId: WorkspaceId; workspacePath: string; rootName: string }) {
+  const { resolvedTheme } = useTheme();
   const { t } = useTranslation();
   const openFile = useAppStore((state) => state.openFile);
   const renameFileEntry = useAppStore((state) => state.renameFileEntry);
@@ -781,6 +783,7 @@ export function FileExplorer({ workspaceId, workspacePath, rootName }: { workspa
     indent: TREE_INDENT,
     interactiveRowKey,
     renamingItem,
+    theme: resolvedTheme,
   });
 
   const rootOpenInState = resolveFileExplorerOpenInState(

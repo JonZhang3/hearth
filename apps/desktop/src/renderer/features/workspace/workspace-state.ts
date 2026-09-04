@@ -30,10 +30,28 @@ export function prepareWorkspaceForWindowOpen(
   openReason: WindowOpenReason,
   createIds: () => { tabId: string; paneId: string } = () => ({ tabId: crypto.randomUUID(), paneId: crypto.randomUUID() }),
 ): WorkspaceSession {
-  if (openReason !== 'initial' || session.tabs.length > 0) return session;
+  const tabs = session.tabs.map((tab) => tab.kind === 'browser' && tab.status === 'placeholder'
+    ? {
+        id: tab.id,
+        kind: 'browser' as const,
+        title: tab.title,
+        status: 'ready' as const,
+        workspaceId: session.workspaceId,
+        url: 'about:blank',
+        profileId: 'default',
+        viewport: { mode: 'fill' as const },
+        zoom: 1,
+        colorScheme: 'system' as const,
+        createdAt: tab.createdAt,
+      }
+    : tab);
+  const normalized = tabs.some((tab, index) => tab !== session.tabs[index])
+    ? { ...session, tabs, updatedAt: new Date().toISOString() }
+    : session;
+  if (openReason !== 'initial' || normalized.tabs.length > 0) return normalized;
   const { tabId, paneId } = createIds();
   const tab = createTerminalTab({ id: tabId, paneId, title: DEFAULT_TAB_TITLES.terminal });
-  return { ...session, tabs: [tab], activeTabId: tab.id, updatedAt: new Date().toISOString() };
+  return { ...normalized, tabs: [tab], activeTabId: tab.id, updatedAt: new Date().toISOString() };
 }
 
 /** Removes one tab from the latest Workspace snapshot and repairs the active selection. */

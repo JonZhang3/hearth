@@ -98,7 +98,7 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
         'justify-between',
         presentation === 'composer'
           ? cn(
-              'h-8 min-w-0 gap-1.5 rounded-xl border-0 bg-transparent px-2 text-[length:var(--ui-font-size)] font-normal text-muted-foreground shadow-none hover:bg-muted hover:text-foreground',
+              'h-8 min-w-0 gap-1.5 rounded-xl border-0 bg-transparent px-2 text-[length:var(--ui-font-size)] font-normal text-foreground/85 shadow-none hover:bg-muted hover:text-foreground disabled:text-muted-foreground',
               compact ? 'w-8 justify-center px-0' : 'w-auto max-w-52',
             )
           : 'w-full sm:w-72',
@@ -109,7 +109,7 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
     >
       <span className="flex min-w-0 items-center gap-1.5">
         {selected ? <ProviderIcon kind={selected.entry.config.kind} displayName={selected.entry.config.displayName} className="size-3.5" /> : null}
-        <span className={cn('truncate', compact && selected && 'sr-only')}>{selected?.model.name ?? t('settings.providers.noModels')}</span>
+        <span className={cn('truncate', !selected && 'text-muted-foreground', compact && selected && 'sr-only')}>{selected?.model.name ?? t('settings.providers.noModels')}</span>
       </span>
       <HugeiconsIcon icon={ArrowDown01Icon} className={cn('size-3.5 opacity-60', compact && selected && 'hidden')} aria-hidden="true" />
     </Button>

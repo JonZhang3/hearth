@@ -1,6 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { AlertCircleIcon, ArrowDown01Icon, Attachment01Icon, ComputerTerminal01Icon, Edit02Icon, EllipsisIcon, File01Icon, PencilLineIcon, Search01Icon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
+import { AlertCircleIcon, ArrowDown01Icon, ArrowRight01Icon, Attachment01Icon, CancelCircleIcon, CheckmarkCircle02Icon, ComputerTerminal01Icon, Edit02Icon, EllipsisIcon, File01Icon, MinusSignIcon, PencilLineIcon, Search01Icon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
 import type { ApprovalDecision, ChatActivity, ChatMessage, ChatTab, ModelSelection } from '@hearth/contracts';
 import type { RuntimeMode } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
@@ -12,14 +12,8 @@ import { ToolApproval } from '@hearth/ui/components/agents/tool-approval';
 import { ApprovalCard } from '@hearth/ui/components/agents/approval-card/index';
 import type { ApprovalCardQuestion } from '@hearth/ui/components/agents/approval-card/types';
 import { TodoList } from '@hearth/ui/components/agents/todo-list';
-import { CodeBlock } from '@hearth/ui/components/agents/code-block';
 import { PromptInput } from '@hearth/ui/components/agents/prompt-input';
 import { cn } from '@hearth/ui/lib/utils';
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
-import remarkBreaks from 'remark-breaks';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
-import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -28,8 +22,8 @@ import { ProviderModelPicker } from '../providers/provider-model-picker';
 import { useAppStore } from '../../store/app-store';
 import { chatComposerLayout } from './chat-composer-layout';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
-import { resolveChatFileLink } from './chat-file-links';
 import { buildChatTimeline } from './chat-timeline';
+import { ChatMarkdown } from './chat-markdown';
 
 /** Renders one durable Thread while keeping Workspace resources outside the Chat lifecycle. */
 export function ChatView({ tab }: { tab: ChatTab }) {
@@ -52,6 +46,11 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const error = chatState?.error;
   const submitting = chatState?.mutation === 'send';
   const configurationPending = chatState?.mutation === 'configuration';
+  const pendingConfigurationFields = chatState?.configurationPendingFields;
+  const providerPending = pendingConfigurationFields?.includes('provider') ?? false;
+  const modelPending = providerPending || (pendingConfigurationFields?.includes('model') ?? false);
+  const interactionModePending = providerPending || (pendingConfigurationFields?.includes('interactionMode') ?? false);
+  const runtimeModePending = providerPending || (pendingConfigurationFields?.includes('runtimeMode') ?? false);
   const [composerWidth, setComposerWidth] = useState<number | null>(null);
   const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(() => new Set());
   const chatViewRef = useRef<HTMLElement | null>(null);
@@ -135,18 +134,27 @@ export function ChatView({ tab }: { tab: ChatTab }) {
 
   /** Saves a new selection against the latest Thread revision before the first Message exists. */
   const selectModel = (selection: ModelSelection) => {
-    if (!snapshot || locked || running || configurationPending) return;
+    if (!snapshot || locked || running || modelPending) return;
     const nextEntry = providerEntries.find((entry) => entry.config.instanceId === selection.instanceId);
     const nextRuntimeMode = nextEntry
       ? normalizeChatRuntimeMode(nextEntry.config.kind, snapshot.thread.runtimeMode)
       : snapshot.thread.runtimeMode;
-    void configureChatThread(tab.threadId, { ...selection, runtimeMode: nextRuntimeMode });
+    void configureChatThread(tab.threadId, {
+      field: selection.instanceId === selected?.instanceId ? 'model' : 'provider',
+      selection,
+      runtimeMode: nextRuntimeMode,
+    });
   };
 
   /** Persists modes independently from the Provider and model lock. */
   const updateModes = (patch: { interactionMode?: 'default' | 'plan'; runtimeMode?: RuntimeMode }) => {
-    if (!snapshot || !selected || running || configurationPending) return;
-    void configureChatThread(tab.threadId, { ...selected, ...patch });
+    if (!snapshot || !selected || running || providerPending) return;
+    if (patch.interactionMode && !interactionModePending) {
+      void configureChatThread(tab.threadId, { field: 'interactionMode', value: patch.interactionMode });
+    }
+    if (patch.runtimeMode && !runtimeModePending) {
+      void configureChatThread(tab.threadId, { field: 'runtimeMode', value: patch.runtimeMode });
+    }
   };
 
   /** Debounces durable draft writes without treating draft content as a Message. */
@@ -237,7 +245,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             onSubmit={() => send()}
             loading={running}
             onStop={() => void interruptChatThread(tab.threadId)}
-            submitDisabled={!selected || submitting}
+            submitDisabled={!selected || submitting || configurationPending}
             readOnly={running || submitting}
             placeholder={t('chat.placeholder')}
             aria-label={t('chat.placeholder')}
@@ -250,10 +258,10 @@ export function ChatView({ tab }: { tab: ChatTab }) {
               <Button variant="ghost" size="icon-sm" disabled title={t('chat.attachmentsDeferred')} aria-label={t('chat.attachmentsDeferred')}>
                 <HugeiconsIcon icon={Attachment01Icon} className="size-4" aria-hidden="true" />
               </Button>
-              <ProviderModelPicker entries={providerEntries} value={selected} ariaLabel={t('chat.model')} disabled={locked || running || configurationPending} presentation="composer" compact={compactModelPicker} collisionBoundaryRef={chatViewRef} onChange={(value) => void selectModel(value)} />
+              <ProviderModelPicker entries={providerEntries} value={selected} ariaLabel={t('chat.model')} disabled={locked || running || modelPending} presentation="composer" compact={compactModelPicker} collisionBoundaryRef={chatViewRef} onChange={(value) => void selectModel(value)} />
               {!compactComposer ? <Select
                 value={snapshot.thread.interactionMode}
-                disabled={running || configurationPending}
+                disabled={running || interactionModePending}
                 onValueChange={(value) => {
                   void updateModes({ interactionMode: value as 'default' | 'plan' });
                 }}
@@ -268,7 +276,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
               </Select> : null}
               {!compactComposer ? <Select
                 value={runtimeMode}
-                disabled={!providerKind || running || configurationPending}
+                disabled={!providerKind || running || runtimeModePending}
                 onValueChange={(value) => {
                   void updateModes({ runtimeMode: value as RuntimeMode });
                 }}
@@ -285,7 +293,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                 </SelectTrigger>
                 <SelectContent className="w-[min(360px,calc(100vw-2rem))]">
                   {permissionOptions.map((option) => {
-                    const selectedOption = option.value === runtimeMode;
+                    const fullAccess = option.value === 'full-access';
                     const triggerLabel = option.value === 'full-access' ? t('chat.fullAccess') : t(option.labelKey);
                     return (
                       <SelectItem
@@ -295,16 +303,16 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                         label={<><HugeiconsIcon icon={permissionIcon(option.value)} className="size-3.5 shrink-0" aria-hidden="true" /><span>{triggerLabel}</span></>}
                         className={cn(
                           'items-start px-3 py-2.5',
-                          selectedOption && option.value === 'full-access' && 'bg-orange-500/10 text-orange-500 hover:bg-orange-500/15',
+                          fullAccess && 'text-orange-500 focus:text-orange-500',
                         )}
                       >
                         <span className="flex min-w-0 items-start gap-2.5">
-                          <HugeiconsIcon icon={permissionIcon(option.value)} className="mt-0.5 size-4.5 shrink-0" aria-hidden="true" />
+                          <HugeiconsIcon icon={permissionIcon(option.value)} className={cn('mt-0.5 size-4.5 shrink-0', fullAccess && 'text-orange-500')} aria-hidden="true" />
                           <span className="min-w-0">
-                            <span className={cn('block text-[length:var(--ui-font-size)] text-foreground', selectedOption && option.value === 'full-access' && 'text-orange-500')}>
+                            <span className={cn('block text-[length:var(--ui-font-size)] text-foreground', fullAccess && 'text-orange-500')}>
                               {t(option.labelKey)}
                             </span>
-                            <span className={cn('mt-0.5 block text-[length:var(--ui-font-size)] leading-4 text-muted-foreground', selectedOption && option.value === 'full-access' && 'text-orange-500')}>
+                            <span className={cn('mt-0.5 block text-[length:var(--ui-font-size)] leading-4 text-muted-foreground', fullAccess && 'text-orange-500/80')}>
                               {t(option.descriptionKey)}
                             </span>
                           </span>
@@ -317,7 +325,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
               {compactComposer ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon-sm" className="shrink-0" disabled={!providerKind || running || configurationPending} aria-label={t('chat.moreControls')}>
+                    <Button variant="ghost" size="icon-sm" className="shrink-0" disabled={!providerKind || running || interactionModePending || runtimeModePending} aria-label={t('chat.moreControls')}>
                       <HugeiconsIcon icon={EllipsisIcon} className="size-4" aria-hidden="true" />
                     </Button>
                   </DropdownMenuTrigger>
@@ -365,7 +373,7 @@ function ChatMessageRow({ message, workspacePath, onOpenFile }: { message: ChatM
       <MessageContent>
         <MessageBubble variant={user ? 'soft' : 'ghost'}>
           <MessageBubbleContent className={cn(!user && 'w-full max-w-none', message.status === 'failed' && 'text-destructive')}>
-            <MarkdownContent content={message.content} streaming={message.status === 'streaming'} workspacePath={workspacePath} onOpenFile={onOpenFile} />
+            <ChatMarkdown content={message.content} streaming={message.status === 'streaming'} workspacePath={workspacePath} onOpenFile={onOpenFile} />
           </MessageBubbleContent>
         </MessageBubble>
       </MessageContent>
@@ -373,62 +381,44 @@ function ChatMessageRow({ message, workspacePath, onOpenFile }: { message: ChatM
   );
 }
 
-function MarkdownContent({ content, streaming, workspacePath, onOpenFile }: { content: string; streaming: boolean; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void }) {
-  return (
-    <div className="markdown-preview prose prose-sm max-w-none break-words text-foreground dark:prose-invert prose-pre:bg-transparent prose-pre:p-0">
-      <ReactMarkdown
-        urlTransform={(url) => url.startsWith('file:') ? url : defaultUrlTransform(url)}
-        remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
-        rehypePlugins={[rehypeKatex]}
-        components={{
-          a: ({ href, children }) => {
-            const file = href && workspacePath ? resolveChatFileLink(href, workspacePath) : undefined;
-            if (file) return <button type="button" disabled={!file.openable} className={cn('font-mono underline underline-offset-2', file.openable ? 'cursor-pointer' : 'cursor-default text-muted-foreground')} title={file.path} onClick={() => file.relativePath && onOpenFile(file.relativePath, file.line, file.column)}>{children}</button>;
-            return <a href={href} onClick={(event) => { event.preventDefault(); if (href) void window.hearth.openExternal(href); }}>{children}</a>;
-          },
-          pre: ({ children }) => <>{children}</>,
-          code: ({ className, children }) => {
-            const language = /language-([\w-]+)/.exec(className ?? '')?.[1];
-            const value = String(children).replace(/\n$/, '');
-            return language
-              ? <CodeBlock code={value} language={agentCodeLanguage(language)} status={streaming ? 'streaming' : 'complete'} showLineNumbers={value.includes('\n')} />
-              : (() => {
-                  const file = workspacePath ? resolveChatFileLink(value, workspacePath) : undefined;
-                  return file
-                    ? <button type="button" disabled={!file.openable} className={cn('markdown-inline-code font-mono', file.openable ? 'cursor-pointer hover:text-foreground' : 'cursor-default text-muted-foreground')} title={file.path} onClick={() => file.relativePath && onOpenFile(file.relativePath, file.line, file.column)}>{children}</button>
-                    : <code className={cn('markdown-inline-code', className)}>{children}</code>;
-                })();
-          },
-        }}
-      >{content}</ReactMarkdown>
-    </div>
-  );
-}
-
 /** Shows the newest tool call by default and reveals previous calls in chronological order. */
 function ToolActivityGroup({ activities, expanded, onExpandedChange }: { activities: ChatActivity[]; expanded: boolean; onExpandedChange: (expanded: boolean) => void }) {
   const previous = activities.slice(0, -1);
-  const visible = expanded ? activities : activities.slice(-1);
+  const latest = activities.at(-1);
   return <div className="space-y-0.5 text-sm">
+    {latest ? <ToolActivityRow activity={latest} /> : null}
     {previous.length > 0 ? <button type="button" className="flex h-7 items-center gap-1.5 rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={expanded} onClick={() => onExpandedChange(!expanded)}>
       <HugeiconsIcon icon={ArrowDown01Icon} className={cn('size-3.5 transition-transform', expanded && 'rotate-180')} aria-hidden="true" />
       {expanded ? 'Show fewer tool calls' : `+${previous.length} previous tool ${previous.length === 1 ? 'call' : 'calls'}`}
     </button> : null}
-    {visible.map((activity) => <ToolActivityRow key={activity.id} activity={activity} />)}
+    {expanded ? previous.map((activity) => <ToolActivityRow key={activity.id} activity={activity} />) : null}
   </div>;
 }
 
 /** Renders normalized and legacy tool Activities with the same compact visual vocabulary. */
 function ToolActivityRow({ activity }: { activity: ChatActivity }) {
+  const [expanded, setExpanded] = useState(false);
   const action = typeof activity.payload.action === 'string' ? activity.payload.action : 'tool';
   const target = typeof activity.payload.target === 'string' ? activity.payload.target : activity.detail;
   const icon = action === 'read' ? File01Icon : action === 'edit' ? PencilLineIcon : action === 'run' ? ComputerTerminal01Icon : action === 'search' ? Search01Icon : Wrench01Icon;
-  return <div className="flex min-h-8 min-w-0 items-center gap-2.5 rounded-md px-1.5 py-0.5 leading-5">
-    <HugeiconsIcon icon={icon} className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
-    <span className="shrink-0 font-medium text-foreground/90">{activity.title}</span>
-    {target ? <span className="min-w-0 flex-1 truncate rounded-lg bg-muted/80 px-2.5 py-1 font-mono text-xs text-muted-foreground/70" title={target}>{target}</span> : null}
-    {activity.status === 'running' ? <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-foreground/50" aria-label="Running" /> : null}
-    {activity.status === 'failed' ? <HugeiconsIcon icon={AlertCircleIcon} className="size-4 shrink-0 text-destructive" aria-label="Failed" /> : null}
+  const expandable = Boolean(activity.detail && activity.detail !== target);
+  const stateIcon = activity.status === 'completed'
+    ? CheckmarkCircle02Icon
+    : activity.status === 'failed'
+      ? CancelCircleIcon
+      : activity.status === 'resolved'
+        ? MinusSignIcon
+        : undefined;
+  return <div className="min-w-0">
+    <button type="button" disabled={!expandable} aria-expanded={expandable ? expanded : undefined} onClick={() => setExpanded((value) => !value)} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 text-left leading-5 enabled:hover:bg-muted/50">
+      <HugeiconsIcon icon={icon} className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+      <span className="shrink-0 font-medium text-foreground/90">{activity.title}</span>
+      {target ? <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={target}>{target}</span> : <span className="flex-1" />}
+      {activity.status === 'running' || activity.status === 'pending' ? <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-foreground/50" aria-label="Running" /> : null}
+      {stateIcon ? <HugeiconsIcon icon={stateIcon} className={cn('size-4 shrink-0', activity.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')} aria-label={activity.status} /> : null}
+      {expandable ? <HugeiconsIcon icon={ArrowRight01Icon} className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-90')} aria-hidden="true" /> : null}
+    </button>
+    {expanded && activity.detail ? <div className="ml-5 border-l pl-3"><pre className="app-scrollbar code-font-size max-h-64 overflow-auto whitespace-pre-wrap break-words py-2 font-mono text-muted-foreground">{activity.detail}</pre></div> : null}
   </div>;
 }
 
@@ -523,12 +513,4 @@ function firstString(record: Record<string, unknown>, keys: readonly string[]): 
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function agentCodeLanguage(language: string): 'bash' | 'diff' | 'json' | 'text' | 'tsx' | 'typescript' {
-  if (language === 'sh' || language === 'shell') return 'bash';
-  if (language === 'ts') return 'typescript';
-  if (language === 'js' || language === 'jsx') return 'tsx';
-  if (language === 'bash' || language === 'diff' || language === 'json' || language === 'tsx' || language === 'typescript') return language;
-  return 'text';
 }

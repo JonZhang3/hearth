@@ -215,6 +215,28 @@ describe("workspace Renderer state", () => {
     expect(prepareWorkspaceForWindowOpen(existing, "initial")).toBe(existing);
   });
 
+  test("upgrades persisted Browser placeholders without changing tab identity", () => {
+    const workspaceId = WorkspaceIdSchema.parse(crypto.randomUUID());
+    const session = createWorkspaceSession(workspaceId);
+    const legacy = {
+      ...session,
+      tabs: [{ id: 'browser-existing', kind: 'browser', title: 'New Browser', status: 'placeholder', createdAt: new Date(0).toISOString() }],
+      activeTabId: 'browser-existing',
+    } as WorkspaceSession;
+
+    const prepared = prepareWorkspaceForWindowOpen(legacy, 'reactivation');
+
+    expect(prepared.tabs[0]).toMatchObject({
+      id: 'browser-existing',
+      kind: 'browser',
+      status: 'ready',
+      workspaceId,
+      url: 'about:blank',
+      profileId: 'default',
+    });
+    expect(prepared.activeTabId).toBe('browser-existing');
+  });
+
   test("retains equivalent Runtime normalization results", () => {
     const session = createWorkspaceSession(WorkspaceIdSchema.parse(crypto.randomUUID()));
     expect(workspaceSessionsEqual(session, structuredClone(session))).toBeTrue();

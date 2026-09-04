@@ -1,10 +1,9 @@
-import {
-  ArrowDown01Icon, File01Icon, Folder01Icon, FolderOpenIcon,
-} from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, Folder01Icon, FolderOpenIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useInsertionEffect, useMemo } from 'react';
 
 import type { VirtualTreeRowAdapter } from '../../components/virtual-tree/virtual-tree';
+import { bindFileTypeIcon, ensureFileTypeIconSprite } from '../../components/file-type-icon';
 import type { FileExplorerRow } from './file-explorer-tree-model';
 
 const FILE_NAME_FONT = '14px ui-sans-serif, system-ui, sans-serif';
@@ -33,6 +32,7 @@ interface FileExplorerRowAdapterOptions {
   indent: number;
   interactiveRowKey?: string;
   renamingItem?: string;
+  theme: 'light' | 'dark';
 }
 
 /** Returns a stable DOM id for active-descendant focus semantics. */
@@ -81,7 +81,7 @@ function renderFileExplorerRowSlot() {
       <span data-pool-chevron><HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="size-4 text-muted-foreground" /></span>
       <span data-pool-folder><HugeiconsIcon icon={Folder01Icon} strokeWidth={1.6} className="size-4 text-muted-foreground" /></span>
       <span data-pool-folder-open><HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.6} className="size-4 text-muted-foreground" /></span>
-      <span data-pool-file><HugeiconsIcon icon={File01Icon} strokeWidth={1.6} className="size-4 text-muted-foreground" /></span>
+      <span data-pool-file className="size-4 shrink-0" />
       <span data-pool-name className="shrink-0" />
     </div>
   );
@@ -111,8 +111,9 @@ export function useFileExplorerRowAdapter(
 ): VirtualTreeRowAdapter<FileExplorerRow, FileExplorerRowSlot> {
   const {
     contextItemId, contextMenuOpen, expandedPaths, focusedPath, indent,
-    interactiveRowKey, renamingItem,
+    interactiveRowKey, renamingItem, theme,
   } = options;
+  useInsertionEffect(ensureFileTypeIconSprite, []);
 
   /** Binds one flattened file row to an existing physical slot. */
   const bindSlot = useCallback((slot: FileExplorerRowSlot, row: FileExplorerRow): boolean => {
@@ -144,9 +145,10 @@ export function useFileExplorerRowAdapter(
     slot.folderIcon.hidden = !isDirectory || expanded;
     slot.folderOpenIcon.hidden = !isDirectory || !expanded;
     slot.fileIcon.hidden = isDirectory;
+    if (!isDirectory) bindFileTypeIcon(slot.fileIcon, row.entry.relativePath, theme);
     slot.name.textContent = row.entry.name;
     return true;
-  }, [contextItemId, contextMenuOpen, expandedPaths, focusedPath, indent, interactiveRowKey]);
+  }, [contextItemId, contextMenuOpen, expandedPaths, focusedPath, indent, interactiveRowKey, theme]);
 
   /** Calculates the horizontal extent, including the active inline editor. */
   const getRowWidth = useCallback(
