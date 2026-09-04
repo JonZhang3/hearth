@@ -19,6 +19,7 @@ import {
   type ChatThreadConfigurationInput,
   type ChatThreadCreateInput,
   type ChatThreadSnapshot,
+  type ChatThreadReadInput,
   type ChatThreadStatesResult,
   type ChatTurnStartResult,
   type ProviderRuntimeEvent,
@@ -42,6 +43,9 @@ const ACTIVITY_TYPES = new Set([
   'pi.queue.updated', 'pi.compaction.updated', 'pi.retry.updated', 'pi.extensionUi.requested', 'pi.extensionUi.updated',
   'runtime.warning', 'runtime.error',
 ]);
+
+/** Bounds every default snapshot response to the newest conversation window. */
+const DEFAULT_CHAT_TURN_LIMIT = 25;
 
 /** Owns durable Thread projections while Provider adapters remain responsible for native sessions. */
 export class ChatManager {
@@ -111,8 +115,11 @@ export class ChatManager {
     return thread;
   }
 
-  get(threadId: ThreadId): ChatThreadSnapshot {
-    const snapshot = this.storage.getChatSnapshot(threadId);
+  get(threadId: ThreadId, page?: Pick<ChatThreadReadInput, 'turnLimit' | 'beforeCursor'>): ChatThreadSnapshot {
+    const snapshot = this.storage.getChatSnapshot(threadId, {
+      turnLimit: page?.turnLimit ?? DEFAULT_CHAT_TURN_LIMIT,
+      ...(page?.beforeCursor ? { beforeCursor: page.beforeCursor } : {}),
+    });
     if (!snapshot) throw new HearthRuntimeError('CHAT_THREAD_NOT_FOUND', `Thread ${threadId} does not exist.`);
     return snapshot;
   }
@@ -150,7 +157,7 @@ export class ChatManager {
     if (before.status === 'running') throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Wait for the current turn or stop it before sending another message.');
     const now = new Date().toISOString();
     const message = ChatMessageSchema.parse({
-      id: ChatMessageIdSchema.parse(randomUUID()), threadId: before.id, role: 'user', content: input.content,
+      id: input.messageId, threadId: before.id, role: 'user', content: input.content,
       ordinal: before.nextOrdinal, status: 'completed', createdAt: now, updatedAt: now,
     });
     let thread = this.storage.appendUserChatMessage(before.id, input.expectedRevision, message);
@@ -172,14 +179,37 @@ export class ChatManager {
       });
       const current = this.get(thread.id).thread;
       if (current.status === 'running' && current.activeTurnId === null) {
-        thread = ChatThreadSchema.parse({ ...current, activeTurnId: result.turnId, revision: current.revision + 1, updatedAt: new Date().toISOString() });
+        const startedAt = new Date().toISOString();
+        thread = ChatThreadSchema.parse({
+          ...current,
+          activeTurnId: result.turnId,
+          latestTurn: {
+            turnId: result.turnId,
+            state: 'running',
+            requestedAt: message.createdAt,
+            startedAt,
+            completedAt: null,
+            assistantMessageId: null,
+          },
+          revision: current.revision + 1,
+          updatedAt: startedAt,
+        });
         this.storage.saveChatThread(thread);
+        this.storage.saveChatMessageProjection(thread, { ...message, turnId: result.turnId }, `${result.turnId}:user-message`, 'message.turn-assigned');
         this.publish(thread);
       }
       return { snapshot: this.get(thread.id), turnId: result.turnId };
     } catch (error) {
       const current = this.get(thread.id).thread;
-      const failed = ChatThreadSchema.parse({ ...current, status: current.status === 'recovery-failed' ? 'recovery-failed' : 'failed', activeTurnId: null, revision: current.revision + 1, updatedAt: new Date().toISOString() });
+      const completedAt = new Date().toISOString();
+      const failed = ChatThreadSchema.parse({
+        ...current,
+        status: current.status === 'recovery-failed' ? 'recovery-failed' : 'failed',
+        activeTurnId: null,
+        latestTurn: current.latestTurn ? { ...current.latestTurn, state: 'error', completedAt } : null,
+        revision: current.revision + 1,
+        updatedAt: completedAt,
+      });
       this.storage.saveChatThread(failed);
       this.storage.saveChatMessageProjection(failed, { ...message, status: 'failed', updatedAt: failed.updatedAt }, randomUUID(), 'message.failed');
       this.publish(failed);
@@ -191,7 +221,15 @@ export class ChatManager {
     const current = this.get(threadId).thread;
     if (current.status === 'running') await this.sessions.interrupt(threadId, current.activeTurnId ?? undefined);
     const latest = this.get(threadId).thread;
-    const thread = ChatThreadSchema.parse({ ...latest, status: 'interrupted', activeTurnId: null, revision: latest.revision + 1, updatedAt: new Date().toISOString() });
+    const completedAt = new Date().toISOString();
+    const thread = ChatThreadSchema.parse({
+      ...latest,
+      status: 'interrupted',
+      activeTurnId: null,
+      latestTurn: latest.latestTurn ? { ...latest.latestTurn, state: 'interrupted', completedAt } : null,
+      revision: latest.revision + 1,
+      updatedAt: completedAt,
+    });
     this.storage.saveChatThread(thread);
     this.publish(thread);
     return this.get(threadId);
@@ -223,6 +261,10 @@ export class ChatManager {
     if (!event.threadId) return;
     const current = this.storage.getChatThread(event.threadId);
     if (!current) return;
+    if (event.type === 'turn.started' && event.turnId) {
+      this.applyTurnStarted(current, event as ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> });
+      return;
+    }
     if (event.type === 'content.delta' && event.turnId && typeof event.payload.delta === 'string') {
       this.applyContentDelta(current, event as ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> });
       return;
@@ -239,6 +281,34 @@ export class ChatManager {
       return;
     }
     if (ACTIVITY_TYPES.has(event.type)) this.applyActivity(current, event);
+  }
+
+  /** Binds the latest pending user message to the Provider Turn before streamed output arrives. */
+  private applyTurnStarted(thread: ChatThread, event: ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> }): void {
+    if (thread.activeTurnId === event.turnId && thread.latestTurn?.turnId === event.turnId) return;
+    const snapshot = this.storage.getChatSnapshot(thread.id)!;
+    const userMessage = snapshot.messages.findLast((message) => message.role === 'user' && !message.turnId);
+    const next = ChatThreadSchema.parse({
+      ...thread,
+      status: 'running',
+      activeTurnId: event.turnId,
+      latestTurn: {
+        turnId: event.turnId,
+        state: 'running',
+        requestedAt: userMessage?.createdAt ?? event.createdAt,
+        startedAt: event.createdAt,
+        completedAt: null,
+        assistantMessageId: null,
+      },
+      revision: thread.revision + 1,
+      updatedAt: event.createdAt,
+    });
+    if (userMessage) {
+      this.storage.saveChatMessageProjection(next, { ...userMessage, turnId: event.turnId }, `${event.eventId}:user-message`, 'message.turn-assigned');
+    } else {
+      this.storage.saveChatThread(next);
+    }
+    this.publish(this.storage.getChatThread(thread.id)!);
   }
 
   private applyContentDelta(thread: ChatThread, event: ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> }): void {
@@ -260,6 +330,16 @@ export class ChatManager {
       ...thread,
       nextOrdinal: existing ? thread.nextOrdinal : thread.nextOrdinal + 1,
       status: 'running', activeTurnId: event.turnId,
+      latestTurn: thread.latestTurn?.turnId === event.turnId
+        ? thread.latestTurn
+        : {
+            turnId: event.turnId,
+            state: 'running',
+            requestedAt: event.createdAt,
+            startedAt: event.createdAt,
+            completedAt: null,
+            assistantMessageId: null,
+          },
       revision: thread.revision + 1, updatedAt: event.createdAt,
     });
     this.storage.saveChatMessageProjection(next, message, event.eventId, event.type);
@@ -268,7 +348,27 @@ export class ChatManager {
 
   private applyTurnState(thread: ChatThread, event: ProviderRuntimeEvent): void {
     const status = event.type === 'turn.completed' ? 'idle' : event.type === 'turn.interrupted' ? 'interrupted' : event.type === 'thread.recovery.failed' ? 'recovery-failed' : 'failed';
-    let next = ChatThreadSchema.parse({ ...thread, status, activeTurnId: null, revision: thread.revision + 1, updatedAt: event.createdAt });
+    const eventTurnId = event.turnId ?? thread.activeTurnId;
+    const assistantMessageId = eventTurnId
+      ? this.storage.getChatSnapshot(thread.id)?.messages.findLast((message) => message.turnId === eventTurnId && message.role === 'assistant' && message.stream === 'assistant')?.id ?? null
+      : null;
+    let next = ChatThreadSchema.parse({
+      ...thread,
+      status,
+      activeTurnId: null,
+      latestTurn: eventTurnId
+        ? {
+            turnId: eventTurnId,
+            state: status === 'idle' ? 'completed' : status === 'interrupted' ? 'interrupted' : 'error',
+            requestedAt: thread.latestTurn?.turnId === eventTurnId ? thread.latestTurn.requestedAt : event.createdAt,
+            startedAt: thread.latestTurn?.turnId === eventTurnId ? thread.latestTurn.startedAt : null,
+            completedAt: event.createdAt,
+            assistantMessageId,
+          }
+        : thread.latestTurn,
+      revision: thread.revision + 1,
+      updatedAt: event.createdAt,
+    });
     const snapshot = this.storage.getChatSnapshot(thread.id)!;
     for (const message of snapshot.messages) {
       if (message.status !== 'streaming' || (event.turnId && message.turnId !== event.turnId)) continue;
@@ -329,6 +429,16 @@ export class ChatManager {
       ...current,
       status: current.status === 'running' ? 'interrupted' : current.status,
       activeTurnId: null,
+      latestTurn: turnId
+        ? {
+            turnId,
+            state: 'interrupted',
+            requestedAt: current.latestTurn?.turnId === turnId ? current.latestTurn.requestedAt : createdAt,
+            startedAt: current.latestTurn?.turnId === turnId ? current.latestTurn.startedAt : null,
+            completedAt: createdAt,
+            assistantMessageId: current.latestTurn?.turnId === turnId ? current.latestTurn.assistantMessageId : null,
+          }
+        : current.latestTurn,
       revision: current.revision + 1,
       updatedAt: createdAt,
     });

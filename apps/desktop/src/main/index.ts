@@ -62,6 +62,7 @@ import {
   ChatDraftUpdateInputSchema,
   ChatSendInputSchema,
   ChatThreadConfigurationInputSchema,
+  ChatThreadReadInputSchema,
   ChatTabCreateInputSchema,
   ChatThreadStatesInputSchema,
   ThreadIdSchema,
@@ -753,9 +754,9 @@ function registerDesktopHandlers(): void {
     assertTrustedSender(event);
     return (await requireRuntimeClient()).request('chat.thread.states', ChatThreadStatesInputSchema.parse(input));
   });
-  ipcMain.handle('hearth:chat:thread-get', async (event, threadId: unknown) => {
+  ipcMain.handle('hearth:chat:thread-get', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.thread.get', { threadId: ThreadIdSchema.parse(threadId) });
+    return (await requireRuntimeClient()).request('chat.thread.get', ChatThreadReadInputSchema.parse(input));
   });
   ipcMain.handle('hearth:chat:thread-update-configuration', async (event, input: unknown) => {
     assertTrustedSender(event);
@@ -855,6 +856,13 @@ function registerDesktopHandlers(): void {
     return (await requireRuntimeClient()).request('files.read', {
       workspaceId: WorkspaceIdSchema.parse(value.workspaceId),
       relativePath: FileRelativePathSchema.parse(value.relativePath),
+    });
+  });
+  ipcMain.handle('hearth:files:resolve-references', async (_event, input: unknown) => {
+    const value = input as { workspaceId?: unknown; relativePaths?: unknown };
+    return (await requireRuntimeClient()).request('files.resolveReferences', {
+      workspaceId: WorkspaceIdSchema.parse(value.workspaceId),
+      relativePaths: FileRelativePathSchema.array().max(100).parse(value.relativePaths),
     });
   });
   ipcMain.handle('hearth:files:write-text', async (_event, input: unknown) => {

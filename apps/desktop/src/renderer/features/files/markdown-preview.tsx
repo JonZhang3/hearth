@@ -7,11 +7,14 @@ import remarkFrontmatter from 'remark-frontmatter';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import 'katex/dist/katex.min.css';
+import { LinkSquare01Icon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { ComponentPropsWithoutRef } from 'react';
 import type { WorkspaceId } from '@hearth/contracts';
 import { cn } from '@hearth/ui/lib/utils';
 
+import { FileTypeIcon } from '../../components/file-type-icon';
 import { useAppStore } from '../../store/app-store';
 import { getMarkdownImageSnapshot, loadMarkdownImage, subscribeMarkdownImage } from './markdown-image-resource';
 import { MermaidViewer } from './mermaid-viewer';
@@ -62,13 +65,26 @@ export function MarkdownPreview({ workspaceId, relativePath, content }: Markdown
       rehypePlugins={[rehypeRaw, rehypeSanitize, rehypeKatex]}
       components={{
         img: MarkdownImage,
-        a: ({ href, children, ...props }) => <a {...props} href={href} onClick={(event) => {
-          if (!href || href.startsWith('#')) return;
-          event.preventDefault();
-          if (/^https?:/i.test(href)) { void window.hearth.openExternal(href); return; }
-          const path = resolveRelative(relativePath, href);
-          if (path) void openFile(path, path.split('/').at(-1) ?? path);
-        }}>{children}</a>,
+        a: ({ href, children, node, ...props }) => {
+          const textLink = node?.children.some((child) => child.type === 'text'
+            ? child.value.trim().length > 0
+            : child.type === 'element' && child.tagName !== 'img') ?? true;
+          const localPath = href && !href.startsWith('#') && !/^(?:https?:|data:|blob:)/i.test(href)
+            ? resolveRelative(relativePath, href)
+            : undefined;
+          return <a {...props} href={href} className={cn(props.className, textLink && 'markdown-inline-link')} onClick={(event) => {
+            if (!href || href.startsWith('#')) return;
+            event.preventDefault();
+            if (/^https?:/i.test(href)) { void window.hearth.openExternal(href); return; }
+            const path = resolveRelative(relativePath, href);
+            if (path) void openFile(path, path.split('/').at(-1) ?? path);
+          }}>
+            {textLink ? localPath
+              ? <FileTypeIcon path={localPath} />
+              : <HugeiconsIcon icon={LinkSquare01Icon} aria-hidden="true" /> : null}
+            {textLink ? <span className="markdown-inline-link-label">{children}</span> : children}
+          </a>;
+        },
         code: ({ className, children, ...props }) => className === 'language-mermaid'
           ? <MermaidViewer content={String(children).trimEnd()} />
           : className?.startsWith('language-')

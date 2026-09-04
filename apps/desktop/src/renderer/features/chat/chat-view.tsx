@@ -1,12 +1,14 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { AlertCircleIcon, ArrowDown01Icon, ArrowRight01Icon, Attachment01Icon, CancelCircleIcon, CheckmarkCircle02Icon, ComputerTerminal01Icon, Edit02Icon, EllipsisIcon, File01Icon, MinusSignIcon, PencilLineIcon, Search01Icon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
-import type { ApprovalDecision, ChatActivity, ChatMessage, ChatTab, ModelSelection } from '@hearth/contracts';
+import { AlertCircleIcon, ArrowDown01Icon, ArrowRight01Icon, Attachment01Icon, CancelCircleIcon, CheckmarkCircle02Icon, ComputerTerminal01Icon, Copy01Icon, Edit02Icon, EllipsisIcon, File01Icon, MinusSignIcon, PencilLineIcon, Search01Icon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
+import type { ApprovalDecision, ChatActivity, ChatMessage, ChatMessageId, ChatTab, ModelSelection, TurnId, WorkspaceId } from '@hearth/contracts';
 import type { RuntimeMode } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@hearth/ui/components/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/motion/select';
-import { Message, MessageBubble, MessageBubbleContent, MessageContent } from '@hearth/ui/components/agents/message';
+import { Message, MessageBubble, MessageBubbleCollapsible, MessageBubbleContent, MessageContent, MessageFooter } from '@hearth/ui/components/agents/message';
+import { ThinkingShimmer } from '@hearth/ui/components/agents/loading-states/thinking-shimmer';
 import { AgentActivity } from '@hearth/ui/components/agents/agent-activity/index';
 import { ToolApproval } from '@hearth/ui/components/agents/tool-approval';
 import { ApprovalCard } from '@hearth/ui/components/agents/approval-card/index';
@@ -32,6 +34,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const loadProviders = useAppStore((state) => state.loadProviders);
   const chatState = useAppStore((state) => state.chatThreads[tab.threadId]);
   const loadChatThread = useAppStore((state) => state.loadChatThread);
+  const loadEarlierChatTurns = useAppStore((state) => state.loadEarlierChatTurns);
   const configureChatThread = useAppStore((state) => state.configureChatThread);
   const setChatDraft = useAppStore((state) => state.setChatDraft);
   const sendChatMessage = useAppStore((state) => state.sendChatMessage);
@@ -53,11 +56,15 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const runtimeModePending = providerPending || (pendingConfigurationFields?.includes('runtimeMode') ?? false);
   const [composerWidth, setComposerWidth] = useState<number | null>(null);
   const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(() => new Set());
+  const [expandedTurns, setExpandedTurns] = useState<Set<TurnId>>(() => new Set());
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const chatViewRef = useRef<HTMLElement | null>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const followOutputRef = useRef(useAppStore.getState().chatScrollByThread[tab.threadId]?.followOutput ?? true);
   const restoredScrollRef = useRef(false);
+  const historyAnchorRef = useRef<{ id: string; offset: number } | null>(null);
+  const positionedSendAnchorRef = useRef<ChatMessageId | null>(null);
 
   useEffect(() => {
     void loadProviders();
@@ -76,7 +83,11 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     return () => observer.disconnect();
   }, []);
 
-  const rows = useMemo(() => snapshot ? buildChatTimeline(snapshot) : [], [snapshot]);
+  const rows = useMemo(() => snapshot ? buildChatTimeline(snapshot, {
+    ...(chatState?.optimisticMessage ? { optimisticMessage: chatState.optimisticMessage } : {}),
+    ...(chatState?.sendStartedAt ? { sendStartedAt: chatState.sendStartedAt } : {}),
+    expandedTurnIds: expandedTurns,
+  }) : [], [chatState?.optimisticMessage, chatState?.sendStartedAt, expandedTurns, snapshot]);
   const workspacePath = useMemo(() => projects.flatMap(({ workspaces }) => workspaces).find(({ id }) => id === tab.workspaceId)?.path, [projects, tab.workspaceId]);
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -117,6 +128,33 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     if (!restoredScrollRef.current || !followOutputRef.current || rows.length === 0) return;
     requestAnimationFrame(() => virtualizer.scrollToIndex(rows.length - 1, { align: 'end' }));
   }, [rows.length, snapshot?.thread.revision, virtualizer]);
+
+  /** Restores the first visible row after older Turn rows are prepended. */
+  useLayoutEffect(() => {
+    const anchor = historyAnchorRef.current;
+    if (!anchor || chatState?.loading) return;
+    const index = rows.findIndex(({ id }) => id === anchor.id);
+    historyAnchorRef.current = null;
+    if (index < 0) return;
+    virtualizer.scrollToIndex(index, { align: 'start' });
+    requestAnimationFrame(() => {
+      const viewport = viewportRef.current;
+      const item = virtualizer.getVirtualItems().find((candidate) => candidate.index === index);
+      if (viewport && item) viewport.scrollTop = item.start + anchor.offset;
+    });
+  }, [chatState?.loading, rows, virtualizer]);
+
+  /** Positions each submitted user message once and then leaves scrolling under user control. */
+  useLayoutEffect(() => {
+    const messageId = chatState?.sendAnchorMessageId;
+    if (!messageId || positionedSendAnchorRef.current === messageId) return;
+    const index = rows.findIndex(({ id }) => id === `message:${messageId}`);
+    if (index < 0) return;
+    positionedSendAnchorRef.current = messageId;
+    followOutputRef.current = false;
+    setChatScroll(tab.threadId, { followOutput: false, anchorId: `message:${messageId}`, anchorOffset: -24 });
+    requestAnimationFrame(() => virtualizer.scrollToIndex(index, { align: 'start' }));
+  }, [chatState?.sendAnchorMessageId, rows, setChatScroll, tab.threadId, virtualizer]);
 
   const selected: ModelSelection | null = snapshot?.thread.providerInstanceId && snapshot.thread.modelId
     ? { instanceId: snapshot.thread.providerInstanceId, model: snapshot.thread.modelId }
@@ -164,8 +202,6 @@ export function ChatView({ tab }: { tab: ChatTab }) {
 
   /** Flushes the draft revision before sending so Runtime can enforce optimistic concurrency. */
   const send = () => {
-    followOutputRef.current = true;
-    setChatScroll(tab.threadId, { followOutput: true });
     void sendChatMessage(tab.threadId);
   };
 
@@ -175,13 +211,15 @@ export function ChatView({ tab }: { tab: ChatTab }) {
 
   return (
     <section ref={chatViewRef} className="flex min-h-0 flex-1 flex-col bg-background">
-      <div
+      <div className="relative min-h-0 flex-1">
+        <div
         ref={viewportRef}
-        className="app-scrollbar min-h-0 flex-1 overflow-auto"
+        className="app-scrollbar h-full overflow-auto"
         onScroll={(event) => {
           const viewport = event.currentTarget;
           const followOutput = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96;
           followOutputRef.current = followOutput;
+          setShowScrollToBottom(!followOutput);
           if (followOutput) {
             setChatScroll(tab.threadId, { followOutput: true });
             return;
@@ -193,13 +231,22 @@ export function ChatView({ tab }: { tab: ChatTab }) {
           });
         }}
       >
+        {snapshot.page?.hasMore ? <div className="flex h-10 items-center justify-center">
+          <Button type="button" variant="ghost" size="sm" disabled={chatState?.loading} onClick={() => {
+            const viewport = viewportRef.current;
+            const first = virtualizer.getVirtualItems().find(({ end }) => end >= (viewport?.scrollTop ?? 0));
+            const row = first ? rows[first.index] : undefined;
+            if (viewport && first && row) historyAnchorRef.current = { id: row.id, offset: viewport.scrollTop - first.start };
+            void loadEarlierChatTurns(tab.threadId);
+          }}>{t('chat.loadEarlier')}</Button>
+        </div> : null}
         {rows.length === 0 ? (
           <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center px-6 text-center">
             <div className="text-lg font-medium">{t('chat.emptyTitle')}</div>
             <p className="mt-2 max-w-md text-sm text-muted-foreground">{t('chat.emptyDescription')}</p>
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-3xl px-5 py-6" style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+          <div className="mx-auto w-full max-w-3xl px-5 py-6" style={{ height: Math.max(virtualizer.getTotalSize(), chatState?.sendAnchorMessageId ? (viewportRef.current?.clientHeight ?? 0) + virtualizer.getTotalSize() : 0), position: 'relative' }}>
             {virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index];
               if (!row) return null;
@@ -212,7 +259,17 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                   style={{ transform: `translateY(${item.start}px)` }}
                 >
                   {row.type === 'message'
-                    ? <ChatMessageRow message={row.value} workspacePath={workspacePath} onOpenFile={(relativePath, line, column) => void openFile(relativePath, relativePath.split('/').at(-1) ?? relativePath, line ? { line, ...(column ? { column } : {}) } : undefined)} />
+                    ? <ChatMessageRow message={row.value} terminal={row.terminal} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={(relativePath, line, column) => void openFile(relativePath, relativePath.split('/').at(-1) ?? relativePath, line ? { line, ...(column ? { column } : {}) } : undefined)} />
+                    : row.type === 'working'
+                      ? <WorkingRow startedAt={row.startedAt} />
+                      : row.type === 'thinking'
+                        ? <div className="flex h-8 items-center px-1 text-sm text-muted-foreground"><ThinkingShimmer>{t('chat.thinking')}</ThinkingShimmer></div>
+                        : row.type === 'turn-fold'
+                          ? <TurnFoldRow durationMs={row.durationMs} expandable={row.hidden.length > 0} expanded={expandedTurns.has(row.turnId)} onExpandedChange={(expanded) => setExpandedTurns((current) => {
+                              const next = new Set(current);
+                              if (expanded) next.add(row.turnId); else next.delete(row.turnId);
+                              return next;
+                            })} />
                     : row.type === 'tool-group'
                       ? <ToolActivityGroup activities={row.values} expanded={expandedToolGroups.has(row.id)} onExpandedChange={(expanded) => setExpandedToolGroups((current) => {
                           const next = new Set(current);
@@ -229,6 +286,13 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             })}
           </div>
         )}
+        </div>
+        {showScrollToBottom ? <Button type="button" variant="secondary" size="icon-sm" className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-sm" aria-label={t('chat.scrollToBottom')} onClick={() => {
+          followOutputRef.current = true;
+          setShowScrollToBottom(false);
+          setChatScroll(tab.threadId, { followOutput: true });
+          virtualizer.scrollToIndex(rows.length - 1, { align: 'end' });
+        }}><HugeiconsIcon icon={ArrowDown01Icon} className="size-4" aria-hidden="true" /></Button> : null}
       </div>
 
       <div className="shrink-0 px-4 pb-4">
@@ -363,22 +427,75 @@ function permissionIcon(mode: RuntimeMode) {
   return ShieldQuestionMarkIcon;
 }
 
-function ChatMessageRow({ message, workspacePath, onOpenFile }: { message: ChatMessage; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void }) {
+/** Displays active Turn elapsed time without causing the virtual Timeline to re-render each second. */
+function WorkingRow({ startedAt }: { startedAt: string }) {
+  const { t } = useTranslation();
+  const [elapsed, setElapsed] = useState(() => Math.max(0, Date.now() - Date.parse(startedAt)));
+  useEffect(() => {
+    const update = () => setElapsed(Math.max(0, Date.now() - Date.parse(startedAt)));
+    update();
+    const timer = globalThis.setInterval(update, 1_000);
+    return () => globalThis.clearInterval(timer);
+  }, [startedAt]);
+  return <div className="flex h-8 items-center border-b px-1 text-sm text-muted-foreground tabular-nums">{t('chat.workingFor', { duration: formatDuration(elapsed) })}</div>;
+}
+
+/** Toggles the intermediate output of one completed Turn. */
+function TurnFoldRow({ durationMs, expandable, expanded, onExpandedChange }: { durationMs: number | null; expandable: boolean; expanded: boolean; onExpandedChange: (expanded: boolean) => void }) {
+  const { t } = useTranslation();
+  const label = durationMs === null ? t('chat.worked') : t('chat.workedFor', { duration: formatDuration(durationMs) });
+  if (!expandable) return <div className="flex h-9 w-full items-center border-b px-1 text-sm text-muted-foreground tabular-nums">{label}</div>;
+  return <button type="button" className="flex h-9 w-full items-center gap-1.5 border-b px-1 text-left text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={expanded} onClick={() => onExpandedChange(!expanded)}>
+    <span>{label}</span>
+    <HugeiconsIcon icon={ArrowRight01Icon} className={cn('size-4 transition-transform duration-150', expanded && 'rotate-90')} aria-hidden="true" />
+  </button>;
+}
+
+/** Formats compact elapsed time using the same units in active and settled Turn rows. */
+function formatDuration(milliseconds: number): string {
+  const seconds = Math.max(0, Math.round(milliseconds / 1_000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${seconds % 60}s`;
+}
+
+function ChatMessageRow({ message, terminal, workspaceId, workspacePath, onOpenFile }: { message: ChatMessage; terminal: boolean; workspaceId: WorkspaceId; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void }) {
+  const { t, i18n } = useTranslation();
   if (message.stream === 'reasoning') {
     return <AgentActivity items={[{ id: message.id, type: 'text', content: message.content }]} status={message.status === 'streaming' ? 'working' : 'complete'} defaultOpen={message.status === 'streaming'} />;
   }
   const user = message.role === 'user';
+  const collapsible = user && (message.content.length > 420 || message.content.split('\n').length > 6);
+  const body = <ChatMarkdown content={message.content} streaming={message.status === 'streaming'} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />;
+  const showFooter = user || terminal && message.status === 'completed' && message.content.trim().length > 0;
   return (
-    <Message from={message.role} animateIn={message.status === 'pending'}>
+    <Message from={message.role} animateIn={message.status === 'pending'} className="group/message">
       <MessageContent>
         <MessageBubble variant={user ? 'soft' : 'ghost'}>
           <MessageBubbleContent className={cn(!user && 'w-full max-w-none', message.status === 'failed' && 'text-destructive')}>
-            <ChatMarkdown content={message.content} streaming={message.status === 'streaming'} workspacePath={workspacePath} onOpenFile={onOpenFile} />
+            {collapsible ? <MessageBubbleCollapsible collapsedLines={6} moreLabel={t('chat.showFullMessage')} lessLabel={t('chat.showLess')}>{body}</MessageBubbleCollapsible> : body}
           </MessageBubbleContent>
         </MessageBubble>
+        {showFooter ? <MessageFooter className="opacity-100 transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/message:opacity-100 [@media(hover:hover)]:group-focus-within/message:opacity-100">
+          <MessageTimestamp value={user ? message.createdAt : message.updatedAt} locale={i18n.resolvedLanguage} />
+          <CopyMessageButton content={message.content} label={t('chat.copyMessage')} />
+        </MessageFooter> : null}
       </MessageContent>
     </Message>
   );
+}
+
+/** Shows a compact timestamp with the full local date available on hover or focus. */
+function MessageTimestamp({ value, locale }: { value: string; locale?: string }) {
+  const date = new Date(value);
+  const short = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(date);
+  const full = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' }).format(date);
+  return <Tooltip><TooltipTrigger asChild><time dateTime={value} className="tabular-nums">{short}</time></TooltipTrigger><TooltipContent side="top">{full}</TooltipContent></Tooltip>;
+}
+
+/** Copies the source message through the narrow desktop Clipboard bridge. */
+function CopyMessageButton({ content, label }: { content: string; label: string }) {
+  return <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon-xs" aria-label={label} onClick={() => void window.hearth.clipboard.writeText(content)}><HugeiconsIcon icon={Copy01Icon} className="size-3.5" aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{label}</TooltipContent></Tooltip>;
 }
 
 /** Shows the newest tool call by default and reveals previous calls in chronological order. */

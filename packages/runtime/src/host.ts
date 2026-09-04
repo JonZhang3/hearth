@@ -114,7 +114,7 @@ export class RuntimeHost {
       case 'chat.thread.states':
         return this.chat.getStates(request.params.threadIds);
       case 'chat.thread.get':
-        return this.chat.get(request.params.threadId);
+        return this.chat.get(request.params.threadId, request.params);
       case 'chat.thread.updateConfiguration':
         return this.chat.updateConfiguration(request.params);
       case 'chat.draft.update':
@@ -131,6 +131,8 @@ export class RuntimeHost {
         return this.files.listDirectory(request.params.workspaceId, request.params.relativePath);
       case 'files.read':
         return this.files.read(request.params.workspaceId, request.params.relativePath);
+      case 'files.resolveReferences':
+        return this.files.resolveReferences(request.params.workspaceId, request.params.relativePaths);
       case 'files.writeText':
         return this.files.writeText(request.params.workspaceId, request.params.relativePath, request.params.content);
       case 'files.writeTextConditional':

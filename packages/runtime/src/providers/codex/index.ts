@@ -505,11 +505,24 @@ export class CodexAdapter implements ProviderAdapter {
   }
 }
 
+const CODEX_TOOL_ITEM_TYPES = new Set([
+  'commandExecution',
+  'fileChange',
+  'mcpToolCall',
+  'dynamicToolCall',
+  'collabAgentToolCall',
+  'subAgentActivity',
+  'webSearch',
+  'imageView',
+  'imageGeneration',
+  'sleep',
+]);
+
 /** Maps Codex App Server item variants to one transport-neutral tool Activity. */
 function codexToolPresentation(item: Record<string, unknown> | undefined) {
   if (!item) return undefined;
   const itemType = readString(item, 'type') ?? '';
-  if (itemType === 'agentMessage' || itemType === 'reasoning' || itemType === 'plan') return undefined;
+  if (!CODEX_TOOL_ITEM_TYPES.has(itemType)) return undefined;
   const toolName = readString(item, 'name') ?? readString(item, 'tool') ?? (itemType || 'Tool');
   const input = item.input ?? item.arguments ?? item;
   const base = toolPresentation(toolName, input);

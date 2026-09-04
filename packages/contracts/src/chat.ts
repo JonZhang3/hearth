@@ -12,6 +12,16 @@ export const CHAT_SNAPSHOT_ACTIVITY_LIMIT = 40_000;
 export const ChatMessageIdSchema = z.string().min(1).brand<'ChatMessageId'>();
 export type ChatMessageId = z.infer<typeof ChatMessageIdSchema>;
 
+export const ChatLatestTurnSchema = z.object({
+  turnId: TurnIdSchema,
+  state: z.enum(['running', 'interrupted', 'completed', 'error']),
+  requestedAt: z.string().datetime(),
+  startedAt: z.string().datetime().nullable(),
+  completedAt: z.string().datetime().nullable(),
+  assistantMessageId: ChatMessageIdSchema.nullable(),
+});
+export type ChatLatestTurn = z.infer<typeof ChatLatestTurnSchema>;
+
 export const ChatMessageSchema = z.object({
   id: ChatMessageIdSchema,
   threadId: ThreadIdSchema,
@@ -63,6 +73,7 @@ export const ChatThreadSchema = z.object({
   configurationLocked: z.boolean(),
   status: ChatThreadStatusSchema,
   activeTurnId: TurnIdSchema.nullable(),
+  latestTurn: ChatLatestTurnSchema.nullable().default(null),
   revision: z.number().int().nonnegative(),
   draft: z.string().max(256 * 1024),
   createdAt: z.string().datetime(),
@@ -78,10 +89,21 @@ export type ChatThreadStatesInput = z.infer<typeof ChatThreadStatesInputSchema>;
 export const ChatThreadStatesResultSchema = z.array(ChatThreadSchema).max(200);
 export type ChatThreadStatesResult = z.infer<typeof ChatThreadStatesResultSchema>;
 
+export const ChatThreadReadInputSchema = z.object({
+  threadId: ThreadIdSchema,
+  turnLimit: z.number().int().min(1).max(100).default(25),
+  beforeCursor: z.string().regex(/^\d+$/).optional(),
+});
+export type ChatThreadReadInput = z.infer<typeof ChatThreadReadInputSchema>;
+
 export const ChatThreadSnapshotSchema = z.object({
   thread: ChatThreadSchema,
   messages: z.array(ChatMessageSchema).max(CHAT_SNAPSHOT_MESSAGE_LIMIT),
   activities: z.array(ChatActivitySchema).max(CHAT_SNAPSHOT_ACTIVITY_LIMIT),
+  page: z.object({
+    beforeCursor: z.string().min(1).nullable(),
+    hasMore: z.boolean(),
+  }).optional(),
 });
 export type ChatThreadSnapshot = z.infer<typeof ChatThreadSnapshotSchema>;
 
@@ -126,6 +148,7 @@ export type ChatThreadConfigurationInput = z.infer<typeof ChatThreadConfiguratio
 
 export const ChatSendInputSchema = z.object({
   threadId: ThreadIdSchema,
+  messageId: ChatMessageIdSchema,
   content: z.string().trim().min(1).max(256 * 1024),
   expectedRevision: z.number().int().nonnegative(),
 });

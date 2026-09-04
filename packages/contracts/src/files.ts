@@ -9,6 +9,12 @@ export const FileRelativePathSchema = z.string().max(4096).refine(
 );
 export type FileRelativePath = z.infer<typeof FileRelativePathSchema>;
 
+export const FileReferenceResolutionSchema = z.object({
+  requestedPath: FileRelativePathSchema,
+  resolvedPath: FileRelativePathSchema.nullable(),
+});
+export type FileReferenceResolution = z.infer<typeof FileReferenceResolutionSchema>;
+
 export const FileEntryNameSchema = z.string().min(1).max(255).refine(
   (value) => value !== '.' && value !== '..' && !value.includes('/') && !value.includes('\\') && !value.includes('\0'),
   { message: 'File name must be one direct path segment.' },

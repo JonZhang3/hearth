@@ -1,4 +1,4 @@
-import { ArrowLeft01Icon, ArrowRight02Icon, Cancel01Icon, Refresh01Icon } from '@hugeicons/core-free-icons';
+import { ArrowLeft01Icon, ArrowRight02Icon, BrowserIcon, Cancel01Icon, Refresh01Icon, Search01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { BrowserTab } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
@@ -6,8 +6,6 @@ import { cn } from '@hearth/ui/lib/utils';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAppStore } from '../../store/app-store';
-
-const HOME_URL = 'https://www.google.com/';
 
 /** Converts address-bar input into an allowed browser URL or a web search. */
 export function resolveBrowserAddress(input: string): string {
@@ -29,11 +27,15 @@ export function browserPartition(tab: BrowserTab): string {
 /** Hosts one isolated Chromium guest and persists only navigation controls. */
 export function BrowserTabView({ tab }: { tab: BrowserTab }) {
   const webviewRef = useRef<Electron.WebviewTag>(null);
+  const zoomRef = useRef(tab.zoom);
+  zoomRef.current = tab.zoom;
   const updateBrowserTab = useAppStore((state) => state.updateBrowserTab);
   const [address, setAddress] = useState(tab.url === 'about:blank' ? '' : tab.url);
   const [loading, setLoading] = useState(false);
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
+  const hasWebview = tab.url !== 'about:blank';
+  const partition = browserPartition(tab);
 
   const persistNavigation = useCallback((url: string, title?: string) => {
     setAddress(url === 'about:blank' ? '' : url);
@@ -44,6 +46,7 @@ export function BrowserTabView({ tab }: { tab: BrowserTab }) {
   }, [tab.id, tab.title, updateBrowserTab]);
 
   useEffect(() => {
+    if (!hasWebview) return;
     const webview = webviewRef.current;
     if (!webview) return;
     const syncHistory = (): void => {
@@ -61,30 +64,45 @@ export function BrowserTabView({ tab }: { tab: BrowserTab }) {
       const url = webview.getURL();
       if (url) setAddress(url);
     };
+    const handleDomReady = (): void => applyBrowserZoom(webview, zoomRef.current);
     webview.addEventListener('did-start-loading', handleStart);
     webview.addEventListener('did-stop-loading', handleStop);
     webview.addEventListener('did-navigate', handleNavigate);
     webview.addEventListener('did-navigate-in-page', handleNavigate);
+    webview.addEventListener('dom-ready', handleDomReady);
     return () => {
       webview.removeEventListener('did-start-loading', handleStart);
       webview.removeEventListener('did-stop-loading', handleStop);
       webview.removeEventListener('did-navigate', handleNavigate);
       webview.removeEventListener('did-navigate-in-page', handleNavigate);
+      webview.removeEventListener('dom-ready', handleDomReady);
     };
-  }, [persistNavigation]);
+  }, [hasWebview, partition, persistNavigation]);
 
   useEffect(() => {
-    webviewRef.current?.setZoomFactor(tab.zoom);
-  }, [tab.zoom]);
+    setLoading(false);
+    setCanGoBack(false);
+    setCanGoForward(false);
+  }, [hasWebview, partition]);
+
+  useEffect(() => {
+    if (!hasWebview || !webviewRef.current) return;
+    applyBrowserZoom(webviewRef.current, tab.zoom);
+  }, [hasWebview, partition, tab.zoom]);
 
   const navigate = (): void => {
     const url = resolveBrowserAddress(address);
     setAddress(url === 'about:blank' ? '' : url);
-    webviewRef.current?.loadURL(url).catch(() => undefined);
+    const webview = webviewRef.current;
+    if (webview) {
+      webview.loadURL(url).catch(() => undefined);
+      return;
+    }
+    void updateBrowserTab(tab.id, { url });
   };
   const viewport = tab.viewport.mode === 'responsive' ? tab.viewport : undefined;
 
-  return <div className="flex h-full min-h-0 flex-col bg-background">
+  return <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
     <div className="flex shrink-0 items-center gap-1 border-b bg-muted/30 px-2 py-1.5">
       <Button variant="ghost" size="icon-sm" aria-label="Back" disabled={!canGoBack} onClick={() => webviewRef.current?.goBack()}><HugeiconsIcon icon={ArrowLeft01Icon} /></Button>
       <Button variant="ghost" size="icon-sm" aria-label="Forward" disabled={!canGoForward} onClick={() => webviewRef.current?.goForward()}><HugeiconsIcon icon={ArrowRight02Icon} /></Button>
@@ -119,14 +137,43 @@ export function BrowserTabView({ tab }: { tab: BrowserTab }) {
       </select>
     </div>
     <div className={cn('app-scrollbar flex min-h-0 flex-1 justify-center overflow-auto', viewport && 'bg-muted/50 p-4')}>
-      <webview
-        key={browserPartition(tab)}
-        ref={webviewRef}
-        src={tab.url || HOME_URL}
-        partition={browserPartition(tab)}
-        className="min-h-0 bg-white shadow-sm"
-        style={viewport ? { width: viewport.width, minHeight: viewport.height, height: viewport.height } : { width: '100%', height: '100%' }}
-      />
+      {!hasWebview ? (
+        <div className="flex min-h-full w-full items-center justify-center px-6">
+          <form className="w-full max-w-xl" onSubmit={(event) => { event.preventDefault(); navigate(); }}>
+            <div className="mb-5 flex justify-center text-muted-foreground/70">
+              <HugeiconsIcon icon={BrowserIcon} className="size-10" strokeWidth={1.4} aria-hidden="true" />
+            </div>
+            <label className="flex h-11 items-center gap-2 rounded-xl border border-input bg-background px-3 shadow-sm focus-within:ring-2 focus-within:ring-ring">
+              <HugeiconsIcon icon={Search01Icon} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <input
+                value={address}
+                onChange={(event) => setAddress(event.target.value)}
+                placeholder="Search or enter address"
+                aria-label="Address"
+                className="min-w-0 flex-1 bg-transparent text-[length:var(--ui-font-size)] outline-none"
+              />
+            </label>
+          </form>
+        </div>
+      ) : (
+        <webview
+          key={partition}
+          ref={webviewRef}
+          src={tab.url}
+          partition={partition}
+          className="min-h-0 bg-white shadow-sm"
+          style={viewport ? { width: viewport.width, minHeight: viewport.height, height: viewport.height } : { width: '100%', height: '100%' }}
+        />
+      )}
     </div>
   </div>;
+}
+
+/** Applies Zoom when the guest is ready and tolerates the brief pre-attachment window. */
+function applyBrowserZoom(webview: Electron.WebviewTag, zoom: number): void {
+  try {
+    webview.setZoomFactor(zoom);
+  } catch {
+    // The dom-ready listener retries after Chromium finishes attaching the guest.
+  }
 }

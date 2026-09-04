@@ -5,9 +5,9 @@ import { RuntimeInstanceIdSchema, TerminalAckDataParamsSchema, TerminalCloseGuar
 import { ApplicationSessionSchema, ProjectAddInputSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectIdSchema, ProjectWithWorkspacesSchema, WorkspaceDirtyDraftRefSchema, WorkspaceIdSchema, WorkspaceSessionSchema } from './workspace.ts';
 import { ApprovalResponseInputSchema, CancelCommitMessageGenerationResultSchema, GenerateCommitMessageInputSchema, GenerateCommitMessageResultSchema, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderMaintenancePreviewSchema, ProviderMaintenanceResolutionIdSchema, ProviderMaintenanceResultSchema, ProviderSettingsEntrySchema, ProviderSettingsPatchSchema, ThreadIdSchema, UserInputResponseSchema } from './provider.ts';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
-import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileRelativePathSchema, FileRenameResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
+import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileReferenceResolutionSchema, FileRelativePathSchema, FileRenameResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
 import { GitBranchActionInputSchema, GitBranchSchema, GitChangeInputSchema, GitCommitInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffResultSchema, GitDiffSourceSchema, GitFileStatusSchema, GitHistoryAuthorsResultSchema, GitHistoryContextInputSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitMutationResultSchema, GitRecoveryInputSchema, GitRefSchema, GitRemoteActionInputSchema, GitTagCreateInputSchema, GitRemoteSchema, GitStatusResultSchema } from './git.ts';
-import { ChatDraftUpdateInputSchema, ChatSendInputSchema, ChatTabCreateInputSchema, ChatTabCreateResultSchema, ChatThreadConfigurationInputSchema, ChatThreadSnapshotSchema, ChatThreadStatesInputSchema, ChatThreadStatesResultSchema, ChatTurnStartResultSchema } from './chat.ts';
+import { ChatDraftUpdateInputSchema, ChatSendInputSchema, ChatTabCreateInputSchema, ChatTabCreateResultSchema, ChatThreadConfigurationInputSchema, ChatThreadReadInputSchema, ChatThreadSnapshotSchema, ChatThreadStatesInputSchema, ChatThreadStatesResultSchema, ChatTurnStartResultSchema } from './chat.ts';
 
 export const RUNTIME_PROTOCOL_VERSION = 1 as const;
 export const RuntimeReadyEventSchema = z.object({
@@ -51,7 +51,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('provider.cancelCommitMessageGeneration', GenerateCommitMessageInputSchema),
   request('chat.tab.create', ChatTabCreateInputSchema),
   request('chat.thread.states', ChatThreadStatesInputSchema),
-  request('chat.thread.get', z.object({ threadId: ThreadIdSchema })),
+  request('chat.thread.get', ChatThreadReadInputSchema),
   request('chat.thread.updateConfiguration', ChatThreadConfigurationInputSchema),
   request('chat.draft.update', ChatDraftUpdateInputSchema),
   request('chat.turn.start', ChatSendInputSchema),
@@ -70,6 +70,13 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
     z.object({
       workspaceId: WorkspaceIdSchema,
       relativePath: FileRelativePathSchema,
+    }),
+  ),
+  request(
+    'files.resolveReferences',
+    z.object({
+      workspaceId: WorkspaceIdSchema,
+      relativePaths: z.array(FileRelativePathSchema).max(100),
     }),
   ),
   request(
@@ -226,6 +233,7 @@ export const RuntimeResultSchemas = {
   'chat.userInput.respond': ChatThreadSnapshotSchema,
   'files.listDirectory': z.array(DirectoryEntrySchema),
   'files.read': FileReadResultSchema,
+  'files.resolveReferences': z.array(FileReferenceResolutionSchema),
   'files.writeText': FileWriteResultSchema,
   'files.writeTextConditional': FileConditionalWriteResultSchema,
   'files.createEntry': FileMutationResultSchema,

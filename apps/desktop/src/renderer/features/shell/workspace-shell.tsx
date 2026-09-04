@@ -313,7 +313,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
                       t,
                       !standalone,
                     ),
-                    contentTransition: tab.kind === "terminal" ? "lightweight" as const : "standard" as const,
+                    contentTransition: tab.kind === "terminal" || tab.kind === "browser" ? "lightweight" as const : "standard" as const,
                   }))}
                   value={model.workspaceSession.activeTabId}
                   panelOverlay={

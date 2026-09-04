@@ -100,6 +100,36 @@ describe('provider regression coverage', () => {
     expect(toolPayloads.map(({ itemType }) => itemType)).toEqual(['file-read', 'file-change', 'file-read', 'command']);
   });
 
+  test('Codex ignores non-tool item lifecycle events', () => {
+    const adapter = new CodexAdapter(config('codex')) as any;
+    const emitted: any[] = [];
+    adapter.queue.push = (event: any) => emitted.push(event);
+    const context = { session: session('codex'), providerThreadId: 'native-thread' };
+
+    for (const type of ['userMessage', 'agentMessage', 'reasoning', 'plan']) {
+      adapter.handleNotification(context, 'item/started', { item: { id: type, type, text: 'hello' } });
+      adapter.handleNotification(context, 'item/completed', { item: { id: type, type, text: 'hello' } });
+    }
+
+    expect(emitted.filter(({ type }) => type.startsWith('item.'))).toEqual([]);
+  });
+
+  test('Codex preserves sleep item lifecycle events', () => {
+    const adapter = new CodexAdapter(config('codex')) as any;
+    const emitted: any[] = [];
+    adapter.queue.push = (event: any) => emitted.push(event);
+    const context = { session: session('codex'), providerThreadId: 'native-thread' };
+
+    adapter.handleNotification(context, 'item/started', { item: { id: 'sleep-1', type: 'sleep', durationMs: 1_000 } });
+    adapter.handleNotification(context, 'item/completed', { item: { id: 'sleep-1', type: 'sleep', durationMs: 1_000 } });
+
+    const lifecycle = emitted.filter(({ type }) => type.startsWith('item.'));
+    expect(lifecycle.map(({ type }) => type)).toEqual(['item.started', 'item.completed']);
+    expect(lifecycle.map(({ itemId }) => itemId)).toEqual(['sleep-1', 'sleep-1']);
+    expect(lifecycle.map(({ payload }) => payload.status)).toEqual(['inProgress', 'completed']);
+    expect(lifecycle.every(({ payload }) => payload.data.params.item.durationMs === 1_000)).toBe(true);
+  });
+
   test('OpenCode keeps the native session on conservative permission rules', () => {
     const adapter = new OpenCodeAdapter(config('opencode'));
     const permissionRules = () => (adapter as any).basePermissionRules();

@@ -104,6 +104,51 @@ describe('Workspace file manager', () => {
     await manager.close();
   });
 
+  test('resolves exact and unique suffix file references without guessing ambiguous names', async () => {
+    const { root, manager } = await createFixture();
+    await mkdir(join(root, 'apps', 'desktop', 'src', 'main'), { recursive: true });
+    await mkdir(join(root, 'apps', 'desktop', 'src', 'preload'), { recursive: true });
+    await writeFile(join(root, 'apps', 'desktop', 'src', 'main', 'index.ts'), 'main');
+    await writeFile(join(root, 'apps', 'desktop', 'src', 'preload', 'index.ts'), 'preload');
+
+    expect(await manager.resolveReferences(workspaceId, [
+      'apps/desktop/src/main/index.ts',
+      'preload/index.ts',
+      'index.ts',
+      'missing.ts',
+    ])).toEqual([
+      { requestedPath: 'apps/desktop/src/main/index.ts', resolvedPath: 'apps/desktop/src/main/index.ts' },
+      { requestedPath: 'preload/index.ts', resolvedPath: 'apps/desktop/src/preload/index.ts' },
+      { requestedPath: 'index.ts', resolvedPath: null },
+      { requestedPath: 'missing.ts', resolvedPath: null },
+    ]);
+    await manager.close();
+  });
+
+  test('prefers exact casing and skips generated search trees and symbolic links', async () => {
+    const { root, manager } = await createFixture();
+    await mkdir(join(root, 'src'));
+    await mkdir(join(root, 'other'));
+    await mkdir(join(root, 'node_modules'));
+    await writeFile(join(root, 'src', 'File.ts'), 'source');
+    await writeFile(join(root, 'other', 'file.ts'), 'exact');
+    await writeFile(join(root, 'node_modules', 'hidden.ts'), 'hidden');
+    await symlink(join(root, 'src', 'file.ts'), join(root, 'linked.ts'));
+    const outside = await mkdtemp(join(tmpdir(), 'hearth-reference-outside-'));
+    temporaryDirectories.push(outside);
+    await writeFile(join(outside, 'escaped.ts'), 'outside');
+    await symlink(outside, join(root, 'external'));
+
+    expect(await manager.resolveReferences(workspaceId, ['file.ts', 'FILE.ts', 'hidden.ts', 'linked.ts', 'external/escaped.ts'])).toEqual([
+      { requestedPath: 'file.ts', resolvedPath: 'other/file.ts' },
+      { requestedPath: 'FILE.ts', resolvedPath: null },
+      { requestedPath: 'hidden.ts', resolvedPath: null },
+      { requestedPath: 'linked.ts', resolvedPath: null },
+      { requestedPath: 'external/escaped.ts', resolvedPath: null },
+    ]);
+    await manager.close();
+  });
+
   test('conditionally saves matching files and rejects changed baselines', async () => {
     const { root, manager } = await createFixture();
     await writeFile(join(root, 'file.txt'), 'before');

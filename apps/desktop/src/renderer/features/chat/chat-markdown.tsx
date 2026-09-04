@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
@@ -6,18 +6,22 @@ import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
+import { LinkSquare01Icon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
 
 import { CodeBlock } from '@hearth/ui/components/agents/code-block';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@hearth/ui/components/context-menu';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
+import { Popover, PopoverAnchor, PopoverContent } from '@hearth/ui/components/popover';
 import { cn } from '@hearth/ui/lib/utils';
+import type { WorkspaceId } from '@hearth/contracts';
 
 import { FileTypeIcon, fileNameForLanguage } from '../../components/file-type-icon';
-import { resolveChatFileLink, type ChatFileLink } from './chat-file-links';
+import { buildChatFileParentSuffixes, confirmChatFileLink, extractChatFileLinks, resolveChatFileLink, type ChatFileLink } from './chat-file-links';
 
 interface ChatMarkdownProps {
   content: string;
   streaming: boolean;
+  workspaceId?: WorkspaceId;
   workspacePath?: string;
   onOpenFile: (relativePath: string, line?: number, column?: number) => void;
 }
@@ -31,7 +35,46 @@ const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
 };
 
 /** Renders safe Chat Markdown with Workspace-aware file navigation. */
-export function ChatMarkdown({ content, streaming, workspacePath, onOpenFile }: ChatMarkdownProps) {
+export function ChatMarkdown({ content, streaming, workspaceId, workspacePath, onOpenFile }: ChatMarkdownProps) {
+  const parsedFileLinks = useMemo(
+    () => workspacePath && !streaming ? extractChatFileLinks(content, workspacePath) : [],
+    [content, streaming, workspacePath],
+  );
+  const requestedPaths = useMemo(
+    () => [...new Set(parsedFileLinks.flatMap((target) => target.relativePath ? [target.relativePath] : []))].slice(0, 100),
+    [parsedFileLinks],
+  );
+  const [resolvedPaths, setResolvedPaths] = useState<Map<string, string | null>>(() => new Map());
+
+  useEffect(() => {
+    if (streaming || !workspaceId || requestedPaths.length === 0) return;
+    let active = true;
+    void window.hearth.files.resolveReferences(workspaceId, requestedPaths).then((resolutions) => {
+      if (!active) return;
+      setResolvedPaths(new Map(resolutions.map(({ requestedPath, resolvedPath }) => [requestedPath, resolvedPath])));
+    }).catch(() => {
+      if (active) setResolvedPaths(new Map(requestedPaths.map((path) => [path, null])));
+    });
+    return () => { active = false; };
+  }, [requestedPaths, streaming, workspaceId]);
+
+  const renderedFileLinks = useMemo(
+    () => parsedFileLinks.map((target) => materializeChatFileLink(target, resolvedPaths, workspacePath)),
+    [parsedFileLinks, resolvedPaths, workspacePath],
+  );
+  const parentSuffixes = useMemo(
+    () => buildChatFileParentSuffixes(renderedFileLinks.map(({ path }) => path)),
+    [renderedFileLinks],
+  );
+  const fileTag = (target: ChatFileLink, children: ReactNode) => {
+    const renderedTarget = materializeChatFileLink(target, resolvedPaths, workspacePath);
+    return <MarkdownFileTag
+      target={renderedTarget}
+      parentSuffix={parentSuffixes.get(renderedTarget.path.replaceAll('\\', '/'))}
+      onOpenFile={onOpenFile}
+    >{children}</MarkdownFileTag>;
+  };
+
   return <div className="markdown-preview prose prose-sm max-w-none break-words text-foreground dark:prose-invert prose-pre:bg-transparent prose-pre:p-0">
     <ReactMarkdown
       urlTransform={(url) => url.startsWith('file:') ? url : defaultUrlTransform(url)}
@@ -41,7 +84,7 @@ export function ChatMarkdown({ content, streaming, workspacePath, onOpenFile }: 
         a: ({ href, children }) => {
           const target = href && workspacePath ? resolveChatFileLink(href, workspacePath) : undefined;
           return target
-            ? <MarkdownFileTag target={target} onOpenFile={onOpenFile}>{children}</MarkdownFileTag>
+            ? fileTag(target, children)
             : <ExternalMarkdownLink href={href}>{children}</ExternalMarkdownLink>;
         },
         pre: ({ children }) => <>{children}</>,
@@ -51,7 +94,7 @@ export function ChatMarkdown({ content, streaming, workspacePath, onOpenFile }: 
           if (language) return <MarkdownCodeBlock code={value} language={language} streaming={streaming} />;
           const target = workspacePath ? resolveChatFileLink(value, workspacePath) : undefined;
           return target
-            ? <MarkdownFileTag target={target} onOpenFile={onOpenFile}>{children}</MarkdownFileTag>
+            ? fileTag(target, children)
             : <code className={cn('markdown-inline-code', className)}>{children}</code>;
         },
         table: ({ children }) => <div className="app-scrollbar my-4 overflow-x-auto"><table>{children}</table></div>,
@@ -65,6 +108,18 @@ export function ChatMarkdown({ content, streaming, workspacePath, onOpenFile }: 
   </div>;
 }
 
+/** Uses only Runtime-confirmed paths as openable file targets. */
+function materializeChatFileLink(
+  target: ChatFileLink,
+  resolvedPaths: ReadonlyMap<string, string | null>,
+  workspacePath?: string,
+): ChatFileLink {
+  if (!target.relativePath || !workspacePath) return target;
+  const resolvedPath = resolvedPaths.get(target.relativePath);
+  if (!resolvedPath) return { ...target, path: target.sourcePath, openable: false };
+  return confirmChatFileLink(target, resolvedPath, workspacePath);
+}
+
 /** Extracts Markdown text without serializing React element objects. */
 function plainText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -75,47 +130,53 @@ function plainText(node: ReactNode): string {
   return '';
 }
 
-function MarkdownFileTag({ target, onOpenFile, children }: {
+function MarkdownFileTag({ target, parentSuffix, onOpenFile, children }: {
   target: ChatFileLink;
+  parentSuffix?: string;
   onOpenFile: ChatMarkdownProps['onOpenFile'];
   children: ReactNode;
 }) {
-  const label = plainText(children).trim() || target.path.split('/').at(-1) || target.path;
+  const [pathOpen, setPathOpen] = useState(false);
+  const normalizedPath = target.path.replaceAll('\\', '/');
+  const basename = normalizedPath.split('/').at(-1) || plainText(children).trim() || target.path;
   const location = target.line ? `L${target.line}${target.column ? `:C${target.column}` : ''}` : undefined;
+  const displayPath = parentSuffix ? `${parentSuffix}/${basename}` : basename;
+  const label = [displayPath, location].filter(Boolean).join(' · ');
   const open = () => {
-    if (target.relativePath) onOpenFile(target.relativePath, target.line, target.column);
+    if (target.openable && target.relativePath) onOpenFile(target.relativePath, target.line, target.column);
   };
-  return <Tooltip>
-    <ContextMenu>
-      <TooltipTrigger asChild>
+  return <ContextMenu>
+    <Popover open={pathOpen} onOpenChange={setPathOpen}>
+      <PopoverAnchor asChild>
         <ContextMenuTrigger asChild>
-          <button type="button" disabled={!target.openable} onClick={open} className={cn(
-            'not-prose inline-flex max-w-full items-center gap-1 rounded-md bg-muted/80 px-1.5 py-0.5 align-baseline font-mono text-[length:var(--ui-font-size)] text-foreground/85',
-            target.openable && 'cursor-pointer hover:bg-accent',
-          )}>
-            <FileTypeIcon path={target.path} className="size-3.5" />
-            <span className="truncate">{label}</span>
-            {location ? <span className="shrink-0 text-muted-foreground">{location}</span> : null}
+          <button type="button" disabled={!target.openable} onClick={open} onPointerEnter={() => setPathOpen(true)} onPointerLeave={() => setPathOpen(false)} onFocus={() => setPathOpen(true)} onBlur={() => setPathOpen(false)} className="markdown-inline-link not-prose border-0 bg-transparent p-0 align-baseline font-mono text-[length:var(--ui-font-size)]">
+            <FileTypeIcon path={target.path} />
+            <span className="markdown-inline-link-label">{label}</span>
           </button>
         </ContextMenuTrigger>
-      </TooltipTrigger>
-      <ContextMenuContent>
-        <ContextMenuItem disabled={!target.openable} onSelect={open}>Open file</ContextMenuItem>
-        {target.relativePath ? <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(target.relativePath!)}>Copy relative path</ContextMenuItem> : null}
-        <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(target.path)}>Copy full path</ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
-    <TooltipContent className="max-w-[min(40rem,calc(100vw-2rem))] font-mono">{target.path}</TooltipContent>
-  </Tooltip>;
+      </PopoverAnchor>
+      <PopoverContent side="top" onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()} className="pointer-events-none w-[min(24rem,var(--radix-popover-content-available-width))] whitespace-normal font-mono leading-5 [overflow-wrap:anywhere]">
+        {target.path}
+      </PopoverContent>
+    </Popover>
+    <ContextMenuContent>
+      <ContextMenuItem disabled={!target.openable} onSelect={open}>Open file</ContextMenuItem>
+      {target.relativePath ? <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(target.relativePath!)}>Copy relative path</ContextMenuItem> : null}
+      <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(target.path)}>Copy full path</ContextMenuItem>
+    </ContextMenuContent>
+  </ContextMenu>;
 }
 
 function ExternalMarkdownLink({ href, children }: { href?: string; children: ReactNode }) {
   return <ContextMenu>
     <ContextMenuTrigger asChild>
-      <a href={href} onClick={(event) => {
+      <a href={href} className="markdown-inline-link" onClick={(event) => {
         event.preventDefault();
         if (href) void window.hearth.openExternal(href);
-      }}>{children}</a>
+      }}>
+        {href ? <HugeiconsIcon icon={LinkSquare01Icon} aria-hidden="true" /> : null}
+        <span className="markdown-inline-link-label">{children}</span>
+      </a>
     </ContextMenuTrigger>
     <ContextMenuContent>
       <ContextMenuItem disabled={!href} onSelect={() => href && void window.hearth.openExternal(href)}>Open link</ContextMenuItem>

@@ -1,15 +1,27 @@
 import { describe, expect, test } from 'bun:test';
-import { resolveChatFileLink } from '../src/renderer/features/chat/chat-file-links';
+import { buildChatFileParentSuffixes, confirmChatFileLink, extractChatFileLinks, resolveChatFileLink } from '../src/renderer/features/chat/chat-file-links';
 
 describe('Chat file links', () => {
   const workspace = '/Users/jon/Developer/Hearth';
 
   test('resolves Workspace-relative paths with source positions', () => {
     expect(resolveChatFileLink('packages/ui/src/index.ts:42:7', workspace)).toEqual({
-      path: '/Users/jon/Developer/Hearth/packages/ui/src/index.ts',
+      path: 'packages/ui/src/index.ts',
+      sourcePath: 'packages/ui/src/index.ts',
       relativePath: 'packages/ui/src/index.ts',
       line: 42,
       column: 7,
+      openable: false,
+    });
+  });
+
+  test('marks only Runtime-confirmed paths as openable', () => {
+    const parsed = resolveChatFileLink('preload/index.ts:8', workspace);
+    expect(parsed).toBeDefined();
+    expect(confirmChatFileLink(parsed!, 'apps/desktop/src/preload/index.ts', workspace)).toMatchObject({
+      path: '/Users/jon/Developer/Hearth/apps/desktop/src/preload/index.ts',
+      relativePath: 'apps/desktop/src/preload/index.ts',
+      line: 8,
       openable: true,
     });
   });
@@ -17,6 +29,7 @@ describe('Chat file links', () => {
   test('supports file URLs and keeps outside-Workspace files non-openable', () => {
     expect(resolveChatFileLink('file:///Users/jon/Other/file.ts#L8C2', workspace)).toEqual({
       path: '/Users/jon/Other/file.ts',
+      sourcePath: '/Users/jon/Other/file.ts',
       line: 8,
       column: 2,
       openable: false,
@@ -31,7 +44,7 @@ describe('Chat file links', () => {
     expect(resolveChatFileLink('<packages/ui/src/index.ts?plain=1#L12>', workspace)).toMatchObject({
       relativePath: 'packages/ui/src/index.ts',
       line: 12,
-      openable: true,
+      openable: false,
     });
   });
 
@@ -39,15 +52,69 @@ describe('Chat file links', () => {
     expect(resolveChatFileLink('c:\\work\\hearth\\src\\index.ts:9', 'C:\\Work\\Hearth')).toMatchObject({
       relativePath: 'src/index.ts',
       line: 9,
-      openable: true,
+      openable: false,
     });
   });
 
   test('preserves UNC paths and rejects executable URL schemes', () => {
     expect(resolveChatFileLink('\\\\server\\share\\file.ts', '\\\\server\\share')).toMatchObject({
       relativePath: 'file.ts',
-      openable: true,
+      openable: false,
     });
     expect(resolveChatFileLink('javascript:alert(1)', workspace)).toBeUndefined();
+  });
+
+  test('extracts file references outside fenced code only', () => {
+    const links = extractChatFileLinks(
+      '[main](apps/desktop/src/main/index.ts) and `preload/index.ts`\n```ts\n`ignored.ts`\n```',
+      workspace,
+    );
+    expect(links.map(({ sourcePath }) => sourcePath)).toEqual([
+      'apps/desktop/src/main/index.ts',
+      'preload/index.ts',
+    ]);
+  });
+
+  test('extracts reference-style links and raw HTML anchors', () => {
+    const links = extractChatFileLinks(
+      '[main][entry]\n\n[entry]: apps/desktop/src/main/index.ts\n\n<a href="apps/desktop/src/preload/index.ts">preload</a>',
+      workspace,
+    );
+
+    expect(links.map(({ sourcePath }) => sourcePath)).toEqual([
+      'apps/desktop/src/main/index.ts',
+      'apps/desktop/src/preload/index.ts',
+    ]);
+  });
+
+  test('ignores inline code inside fenced code and external or dangerous links', () => {
+    const links = extractChatFileLinks(
+      '[web](https://example.com/file.ts) [unsafe](javascript:alert(1)) `src/kept.ts`\n```ts\n`src/ignored.ts`\n```',
+      workspace,
+    );
+
+    expect(links.map(({ sourcePath }) => sourcePath)).toEqual(['src/kept.ts']);
+  });
+
+  test('adds the shortest distinguishing parent suffix for matching filename stems', () => {
+    const suffixes = buildChatFileParentSuffixes([
+      '/workspace/apps/desktop/src/main/index.ts',
+      '/workspace/apps/desktop/src/preload/index.ts',
+      '/workspace/apps/desktop/src/renderer/index.tsx',
+    ]);
+    expect(suffixes.get('/workspace/apps/desktop/src/main/index.ts')).toBe('src/main');
+    expect(suffixes.get('/workspace/apps/desktop/src/preload/index.ts')).toBe('src/preload');
+    expect(suffixes.get('/workspace/apps/desktop/src/renderer/index.tsx')).toBe('src/renderer');
+  });
+
+  test('expands through colliding parent names and ignores repeated references', () => {
+    const suffixes = buildChatFileParentSuffixes([
+      '/workspace/packages/a/src/index.ts',
+      '/workspace/apps/a/src/index.ts',
+      '/workspace/apps/a/src/index.ts',
+    ]);
+    expect(suffixes.get('/workspace/packages/a/src/index.ts')).toBe('packages/a/src');
+    expect(suffixes.get('/workspace/apps/a/src/index.ts')).toBe('apps/a/src');
+    expect(suffixes.size).toBe(2);
   });
 });

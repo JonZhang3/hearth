@@ -27,3 +27,8 @@ export function shouldExcludeFromDirectoryListing(name: string): boolean {
 export function shouldExcludeFromFileWatch(name: string): boolean {
   return FILE_WATCHER_IGNORE_SET.has(name) || SYSTEM_METADATA_FILES.has(name) || name.startsWith('._') || name.startsWith(INTERNAL_WRITE_PREFIX);
 }
+
+/** Prevents bounded reference searches from descending into high-cost generated trees. */
+export function shouldExcludeFromFileSearch(name: string): boolean {
+  return shouldExcludeFromFileWatch(name);
+}

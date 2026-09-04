@@ -516,9 +516,50 @@ export class RuntimeStorage {
   }
 
   /** Loads the newest bounded Timeline window and restores chronological order. */
-  getChatSnapshot(threadId: ThreadId): ChatThreadSnapshot | undefined {
+  getChatSnapshot(threadId: ThreadId, page?: { turnLimit?: number; beforeCursor?: string }): ChatThreadSnapshot | undefined {
     const thread = this.getChatThread(threadId);
     if (!thread) return undefined;
+    if (page) {
+      const turnLimit = Math.max(1, Math.min(100, page.turnLimit ?? 25));
+      const beforeOrdinal = page.beforeCursor === undefined ? null : Number.parseInt(page.beforeCursor, 10);
+      const boundaries = this.database.prepare(`
+        SELECT CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) AS ordinal
+        FROM chat_messages
+        WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'
+          AND (? IS NULL OR CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?)
+        ORDER BY ordinal DESC
+        LIMIT ?
+      `).all(threadId, beforeOrdinal, beforeOrdinal, turnLimit) as Array<{ ordinal: number }>;
+      const lowerOrdinal = boundaries.at(-1)?.ordinal ?? 0;
+      const hasMore = Boolean(this.database.prepare(`
+        SELECT 1 FROM chat_messages
+        WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'
+          AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?
+        LIMIT 1
+      `).get(threadId, lowerOrdinal));
+      const messages = this.database.prepare(`
+        SELECT snapshot_json FROM chat_messages
+        WHERE thread_id = ?
+          AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?
+          AND (? IS NULL OR CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?)
+        ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, message_id
+        LIMIT ?
+      `).all(threadId, lowerOrdinal, beforeOrdinal, beforeOrdinal, CHAT_SNAPSHOT_MESSAGE_LIMIT) as Array<{ snapshot_json: string }>;
+      const activities = this.database.prepare(`
+        SELECT snapshot_json FROM chat_activities
+        WHERE thread_id = ?
+          AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?
+          AND (? IS NULL OR CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?)
+        ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, activity_id
+        LIMIT ?
+      `).all(threadId, lowerOrdinal, beforeOrdinal, beforeOrdinal, CHAT_SNAPSHOT_ACTIVITY_LIMIT) as Array<{ snapshot_json: string }>;
+      return {
+        thread,
+        messages: messages.map(({ snapshot_json }) => ChatMessageSchema.parse(JSON.parse(snapshot_json))),
+        activities: activities.map(({ snapshot_json }) => ChatActivitySchema.parse(JSON.parse(snapshot_json))),
+        page: { beforeCursor: hasMore ? String(lowerOrdinal) : null, hasMore },
+      };
+    }
     const messages = this.database
       .prepare(`
         SELECT snapshot_json
@@ -622,6 +663,8 @@ export class RuntimeStorage {
       if (current.revision !== expectedRevision) throw new HearthRuntimeError('CHAT_THREAD_REVISION_CONFLICT', 'The Thread changed before the message could be sent.', true);
       if (!current.providerInstanceId || !current.modelId) throw new HearthRuntimeError('CHAT_THREAD_CONFIGURATION_REQUIRED', 'Select a Provider and model before sending.');
       const value = ChatMessageSchema.parse(message);
+      const duplicate = this.database.prepare('SELECT thread_id FROM chat_messages WHERE message_id = ?').get(value.id) as { thread_id: string } | undefined;
+      if (duplicate) throw new HearthRuntimeError('CHAT_MESSAGE_ALREADY_EXISTS', `Message ${value.id} already exists.`);
       this.writeChatMessage(value);
       const next = ChatThreadSchema.parse({
         ...current,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CHAT_ACTIVITY_DETAIL_MAX_LENGTH, ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProviderInstanceIdSchema, ProviderSessionSchema, RuntimeInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, type ChatMessage, type ChatThread, type ProviderSession } from '@hearth/contracts';
+import { CHAT_ACTIVITY_DETAIL_MAX_LENGTH, ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProviderInstanceIdSchema, ProviderSessionSchema, RuntimeInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, type ChatMessage, type ChatThread, type ProviderSession, type ThreadId } from '@hearth/contracts';
 
 import { ChatManager, formatBoundedActivityDetail } from './chat-manager';
 import { RuntimeEventBus } from './event-bus';
@@ -72,6 +72,58 @@ describe('Chat activity detail bounds', () => {
     expect(detail?.length).toBe(CHAT_ACTIVITY_DETAIL_MAX_LENGTH);
     expect(detail?.endsWith('\n…')).toBe(true);
     expect(() => ChatActivitySchema.shape.detail.unwrap().parse(detail)).not.toThrow();
+  });
+});
+
+describe('Chat snapshot pagination', () => {
+  test('uses the latest bounded page for default reads and draft mutations', () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-pagination');
+    const threadId = ThreadIdSchema.parse('thread-pagination');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    let thread = ChatThreadSchema.parse({
+      id: threadId, workspaceId, title: 'Pagination', providerInstanceId: null, modelId: null,
+      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 100,
+      configurationLocked: false, status: 'idle', activeTurnId: null, revision: 0,
+      draft: '', createdAt, updatedAt: createdAt,
+    });
+    const pages: Array<{ turnLimit?: number; beforeCursor?: string } | undefined> = [];
+    const storage = {
+      getChatSnapshot: (_threadId: ThreadId, page?: { turnLimit?: number; beforeCursor?: string }) => {
+        pages.push(page);
+        return { thread, messages: [], activities: [], page: { beforeCursor: null, hasMore: false } };
+      },
+      updateChatDraft: (_threadId: ThreadId, draft: string) => {
+        thread = ChatThreadSchema.parse({ ...thread, draft, revision: thread.revision + 1 });
+        return thread;
+      },
+    };
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-pagination'));
+    const manager = new ChatManager(storage as never, {} as never, eventBus);
+
+    manager.get(threadId);
+    manager.updateDraft({ threadId, draft: 'unsent text' });
+
+    expect(pages).toEqual([{ turnLimit: 25 }, { turnLimit: 25 }]);
+    manager.close();
+    eventBus.close();
+  });
+
+  test('preserves an explicit history cursor', () => {
+    const threadId = ThreadIdSchema.parse('thread-history-page');
+    const pages: Array<{ turnLimit?: number; beforeCursor?: string } | undefined> = [];
+    const storage = {
+      getChatSnapshot: (_threadId: ThreadId, page?: { turnLimit?: number; beforeCursor?: string }) => {
+        pages.push(page);
+        return { thread: {} };
+      },
+    };
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-history-page'));
+    const manager = new ChatManager(storage as never, {} as never, eventBus);
+
+    expect(() => manager.get(threadId, { turnLimit: 10, beforeCursor: '42' })).not.toThrow();
+    expect(pages).toEqual([{ turnLimit: 10, beforeCursor: '42' }]);
+    manager.close();
+    eventBus.close();
   });
 });
 

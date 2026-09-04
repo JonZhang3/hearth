@@ -256,8 +256,26 @@ describe('runtime contracts', () => {
           purpose: 'reveal',
         },
       },
+      {
+        kind: 'request',
+        id: 'resolve-file-references',
+        method: 'files.resolveReferences',
+        params: {
+          workspaceId: 'workspace-1',
+          relativePaths: ['src/index.ts', 'index.ts'],
+        },
+      },
     ];
     for (const request of requests) expect(RuntimeRequestSchema.safeParse(request).success).toBeTrue();
+    expect(RuntimeRequestSchema.safeParse({
+      kind: 'request',
+      id: 'too-many-file-references',
+      method: 'files.resolveReferences',
+      params: {
+        workspaceId: 'workspace-1',
+        relativePaths: Array.from({ length: 101 }, (_, index) => `src/file-${index}.ts`),
+      },
+    }).success).toBeFalse();
   });
 
   test('limits desktop file mutation failures to safe reasons', () => {

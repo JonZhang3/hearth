@@ -277,6 +277,47 @@ test('runtime storage returns deterministic bounded Chat timeline windows', () =
   }
 });
 
+test('runtime storage pages Chat history by complete user turns', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-storage-chat-pages-'));
+  try {
+    const path = join(directory, 'runtime.sqlite3');
+    const storage = new RuntimeStorage(path);
+    const projectId = ProjectIdSchema.parse('project-pages');
+    const workspaceId = WorkspaceIdSchema.parse('workspace-pages');
+    const threadId = ThreadIdSchema.parse('thread-pages');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    storage.saveProject({ id: projectId, name: 'Pages', rootPath: '/tmp/pages', vcs: 'git', createdAt, updatedAt: createdAt });
+    storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/pages', branch: 'main', head: 'abc', isMainWorktree: true, availability: 'available' }]);
+    storage.createChatThread(ChatThreadSchema.parse({
+      id: threadId, workspaceId, title: 'Pages', providerInstanceId: null, modelId: null,
+      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 8,
+      configurationLocked: true, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: createdAt,
+    }));
+    storage.close();
+
+    const database = new DatabaseSync(path);
+    const insert = database.prepare('INSERT INTO chat_messages(message_id, thread_id, snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)');
+    for (let ordinal = 0; ordinal < 8; ordinal += 1) {
+      const id = `page-message-${ordinal}`;
+      const role = ordinal % 2 === 0 ? 'user' : 'assistant';
+      const timestamp = new Date(Date.parse(createdAt) + ordinal).toISOString();
+      insert.run(id, threadId, JSON.stringify({ id, threadId, ordinal, role, stream: 'assistant', content: id, status: 'completed', createdAt: timestamp, updatedAt: timestamp }), timestamp, timestamp);
+    }
+    database.close();
+
+    const reopened = new RuntimeStorage(path);
+    const newest = reopened.getChatSnapshot(threadId, { turnLimit: 2 });
+    assert.deepEqual(newest?.messages.map(({ ordinal }) => ordinal), [4, 5, 6, 7]);
+    assert.deepEqual(newest?.page, { beforeCursor: '4', hasMore: true });
+    const older = reopened.getChatSnapshot(threadId, { turnLimit: 2, beforeCursor: newest?.page?.beforeCursor ?? undefined });
+    assert.deepEqual(older?.messages.map(({ ordinal }) => ordinal), [0, 1, 2, 3]);
+    assert.deepEqual(older?.page, { beforeCursor: null, hasMore: false });
+    reopened.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('runtime storage persists validated Provider model catalogs and cascades deletion', () => {
   const storage = new RuntimeStorage(':memory:');
   const config = ProviderInstanceConfigSchema.parse({

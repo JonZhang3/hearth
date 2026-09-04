@@ -62,6 +62,7 @@ import {
   type DesktopLocale,
   type FileChangedEvent,
   type FileReadResult,
+  type FileReferenceResolution,
   type FileWriteResult,
   type FileConditionalWriteResult,
   type FileDiskBaseline,
@@ -116,6 +117,7 @@ import {
 export interface HearthFilesApi {
   listDirectory(workspaceId: WorkspaceId, relativePath: string): Promise<DirectoryEntry[]>;
   read(workspaceId: WorkspaceId, relativePath: string): Promise<FileReadResult>;
+  resolveReferences(workspaceId: WorkspaceId, relativePaths: readonly string[]): Promise<FileReferenceResolution[]>;
   writeText(workspaceId: WorkspaceId, relativePath: string, content: string): Promise<FileWriteResult>;
   writeTextConditional(workspaceId: WorkspaceId, relativePath: string, content: string, baseline: FileDiskBaseline): Promise<FileConditionalWriteResult>;
   createEntry(workspaceId: WorkspaceId, parentRelativePath: string, name: string, kind: 'file' | 'directory'): Promise<FileCreateOutcome>;
@@ -212,7 +214,7 @@ export interface HearthProviderApi {
 export interface HearthChatApi {
   createTab(input: ChatTabCreateInput): Promise<ChatTabCreateResult>;
   getStates(input: ChatThreadStatesInput): Promise<ChatThread[]>;
-  getThread(threadId: ThreadId): Promise<ChatThreadSnapshot>;
+  getThread(threadId: ThreadId, beforeCursor?: string): Promise<ChatThreadSnapshot>;
   updateConfiguration(input: ChatThreadConfigurationInput): Promise<ChatThreadSnapshot>;
   updateDraft(input: ChatDraftUpdateInput): Promise<ChatThreadSnapshot>;
   send(input: ChatSendInput): Promise<ChatTurnStartResult>;
@@ -324,7 +326,7 @@ const providers: HearthProviderApi = {
 const chat: HearthChatApi = {
   createTab: (input) => ipcRenderer.invoke('hearth:chat:tab-create', input),
   getStates: (input) => ipcRenderer.invoke('hearth:chat:thread-states', input),
-  getThread: (threadId) => ipcRenderer.invoke('hearth:chat:thread-get', threadId),
+  getThread: (threadId, beforeCursor) => ipcRenderer.invoke('hearth:chat:thread-get', { threadId, turnLimit: 25, ...(beforeCursor ? { beforeCursor } : {}) }),
   updateConfiguration: (input) => ipcRenderer.invoke('hearth:chat:thread-update-configuration', input),
   updateDraft: (input) => ipcRenderer.invoke('hearth:chat:draft-update', input),
   send: (input) => ipcRenderer.invoke('hearth:chat:turn-start', input),
@@ -348,6 +350,7 @@ const files: HearthFilesApi = {
       relativePath,
     }),
   read: (workspaceId, relativePath) => ipcRenderer.invoke('hearth:files:read', { workspaceId, relativePath }),
+  resolveReferences: (workspaceId, relativePaths) => ipcRenderer.invoke('hearth:files:resolve-references', { workspaceId, relativePaths }),
   writeText: (workspaceId, relativePath, content) =>
     ipcRenderer.invoke('hearth:files:write-text', {
       workspaceId,

@@ -1,28 +1,120 @@
-import type { ChatActivity, ChatMessage, ChatThreadSnapshot } from '@hearth/contracts';
+import type { ChatActivity, ChatMessage, ChatThreadSnapshot, TurnId } from '@hearth/contracts';
+
+type OrderedTimelineRow =
+  | { id: string; type: 'message'; createdAt: string; ordinal: number; value: ChatMessage; terminal: boolean }
+  | { id: string; type: 'activity'; createdAt: string; ordinal: number; value: ChatActivity };
 
 export type ChatTimelineRow =
-  | { id: string; type: 'message'; createdAt: string; ordinal: number; value: ChatMessage }
-  | { id: string; type: 'activity'; createdAt: string; ordinal: number; value: ChatActivity }
-  | { id: string; type: 'tool-group'; createdAt: string; ordinal: number; values: ChatActivity[] };
+  | OrderedTimelineRow
+  | { id: string; type: 'tool-group'; createdAt: string; ordinal: number; values: ChatActivity[] }
+  | { id: string; type: 'turn-fold'; createdAt: string; ordinal: number; turnId: TurnId; durationMs: number | null; hidden: OrderedTimelineRow[] }
+  | { id: string; type: 'working'; createdAt: string; ordinal: number; startedAt: string }
+  | { id: string; type: 'thinking'; createdAt: string; ordinal: number };
+
+export interface ChatTimelineOptions {
+  optimisticMessage?: ChatMessage;
+  sendStartedAt?: string;
+  expandedTurnIds?: ReadonlySet<TurnId>;
+}
+
+/** Finds the last visible assistant response for each Turn and for legacy unkeyed response segments. */
+export function terminalAssistantMessageIds(messages: readonly ChatMessage[]): Set<string> {
+  const result = new Map<string, string>();
+  let unkeyedResponse = 0;
+  for (const message of [...messages].sort((left, right) => left.ordinal - right.ordinal || left.createdAt.localeCompare(right.createdAt))) {
+    if (message.role === 'user') {
+      unkeyedResponse += 1;
+      continue;
+    }
+    if (message.stream && message.stream !== 'assistant') continue;
+    result.set(message.turnId ? `turn:${message.turnId}` : `unkeyed:${unkeyedResponse}`, message.id);
+  }
+  return new Set(result.values());
+}
+
+/** Builds the ordered source rows once so every later Timeline decision uses the same boundaries. */
+function orderedRows(snapshot: ChatThreadSnapshot, optimisticMessage?: ChatMessage): OrderedTimelineRow[] {
+  const messages = optimisticMessage && !snapshot.messages.some(({ id }) => id === optimisticMessage.id)
+    ? [...snapshot.messages, optimisticMessage]
+    : snapshot.messages;
+  const terminalIds = terminalAssistantMessageIds(messages);
+  return [
+    ...messages.map((value) => ({ id: `message:${value.id}`, type: 'message' as const, createdAt: value.createdAt, ordinal: value.ordinal ?? 0, value, terminal: terminalIds.has(value.id) })),
+    ...snapshot.activities.map((value) => ({ id: `activity:${value.id}`, type: 'activity' as const, createdAt: value.createdAt, ordinal: value.ordinal ?? 0, value })),
+  ].sort((left, right) => left.ordinal - right.ordinal || left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+}
+
+/** Keeps failures and unresolved interactions outside completed-turn disclosure. */
+function canFold(row: OrderedTimelineRow): boolean {
+  if (row.type === 'message') return row.value.role === 'assistant' && !row.terminal;
+  if (row.value.kind === 'error' || row.value.kind === 'warning' || row.value.status === 'failed') return false;
+  return !((row.value.kind === 'approval' || row.value.kind === 'user-input') && (row.value.status === 'pending' || row.value.status === 'running'));
+}
+
+/** Derives completed-turn disclosures directly from messages and activities instead of persisted summaries. */
+function foldSettledTurns(rows: OrderedTimelineRow[], snapshot: ChatThreadSnapshot, expandedTurnIds: ReadonlySet<TurnId>): ChatTimelineRow[] {
+  const activeTurnId = snapshot.thread?.status === 'running' ? snapshot.thread.activeTurnId ?? snapshot.thread.latestTurn?.turnId : undefined;
+  const hiddenIds = new Set<string>();
+  const foldAt = new Map<string, Extract<ChatTimelineRow, { type: 'turn-fold' }>>();
+  for (const [terminalIndex, terminal] of rows.entries()) {
+    if (terminal.type !== 'message' || !terminal.terminal || !terminal.value.turnId || terminal.value.turnId === activeTurnId || terminal.value.status === 'streaming') continue;
+    const turnId = terminal.value.turnId;
+    let boundary = terminalIndex - 1;
+    while (boundary >= 0) {
+      const candidate = rows[boundary]!;
+      if (candidate.type === 'message' && candidate.value.role === 'user') break;
+      const candidateTurnId = candidate.type === 'message' ? candidate.value.turnId : candidate.value.turnId;
+      if (candidateTurnId !== turnId) break;
+      boundary -= 1;
+    }
+    const hidden = rows.slice(boundary + 1, terminalIndex).filter(canFold);
+    const latestTurn = snapshot.thread?.latestTurn?.turnId === turnId ? snapshot.thread.latestTurn : undefined;
+    const start = latestTurn?.startedAt ?? latestTurn?.requestedAt ?? rows[boundary]?.createdAt ?? terminal.createdAt;
+    const end = latestTurn?.completedAt ?? terminal.value.updatedAt;
+    const duration = Date.parse(end) - Date.parse(start);
+    foldAt.set(terminal.id, { id: `turn-fold:${turnId}`, type: 'turn-fold', createdAt: terminal.createdAt, ordinal: terminal.ordinal, turnId, durationMs: Number.isFinite(duration) && duration >= 0 ? duration : null, hidden });
+    if (!expandedTurnIds.has(turnId)) for (const row of hidden) hiddenIds.add(row.id);
+  }
+  const result: ChatTimelineRow[] = [];
+  for (const row of rows) {
+    const fold = foldAt.get(row.id);
+    if (fold) result.push(fold);
+    if (!hiddenIds.has(row.id)) result.push(row);
+  }
+  return result;
+}
 
 /** Groups adjacent tool Activities from the same Turn while preserving Timeline order. */
-export function buildChatTimeline(snapshot: ChatThreadSnapshot): ChatTimelineRow[] {
-  const ordered: Array<Exclude<ChatTimelineRow, { type: 'tool-group' }>> = [
-    ...snapshot.messages.map((value) => ({ id: `message:${value.id}`, type: 'message' as const, createdAt: value.createdAt, ordinal: value.ordinal, value })),
-    ...snapshot.activities.map((value) => ({ id: `activity:${value.id}`, type: 'activity' as const, createdAt: value.createdAt, ordinal: value.ordinal, value })),
-  ].sort((left, right) => left.ordinal - right.ordinal || left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
-  const rows: ChatTimelineRow[] = [];
-  for (const row of ordered) {
-    const previous = rows.at(-1);
+function groupTools(rows: ChatTimelineRow[]): ChatTimelineRow[] {
+  const result: ChatTimelineRow[] = [];
+  for (const row of rows) {
+    const previous = result.at(-1);
     if (row.type === 'activity' && row.value.kind === 'tool') {
-      if (previous?.type === 'tool-group' && previous.values.at(-1)?.turnId === row.value.turnId) {
-        previous.values.push(row.value);
-      } else {
-        rows.push({ id: `tool-group:${row.value.id}`, type: 'tool-group', createdAt: row.createdAt, ordinal: row.ordinal, values: [row.value] });
-      }
-    } else {
-      rows.push(row);
-    }
+      if (previous?.type === 'tool-group' && previous.values.at(-1)?.turnId === row.value.turnId) previous.values.push(row.value);
+      else result.push({ id: `tool-group:${row.value.id}`, type: 'tool-group', createdAt: row.createdAt, ordinal: row.ordinal, values: [row.value] });
+    } else result.push(row);
   }
-  return rows;
+  return result;
+}
+
+/** Projects one Thread into the compact row set consumed by the virtual Chat Timeline. */
+export function buildChatTimeline(snapshot: ChatThreadSnapshot, options: ChatTimelineOptions = {}): ChatTimelineRow[] {
+  const ordered = orderedRows(snapshot, options.optimisticMessage);
+  const rows = foldSettledTurns(ordered, snapshot, options.expandedTurnIds ?? new Set());
+  const running = snapshot.thread?.status === 'running' || options.optimisticMessage !== undefined;
+  if (running) {
+    const lastUserIndex = rows.findLastIndex((row) => row.type === 'message' && row.value.role === 'user');
+    const startedAt = snapshot.thread?.latestTurn?.startedAt ?? options.sendStartedAt ?? rows[lastUserIndex]?.createdAt ?? new Date().toISOString();
+    const ordinal = (rows[lastUserIndex]?.ordinal ?? -1) + 0.1;
+    rows.splice(lastUserIndex + 1, 0, { id: 'working:active-turn', type: 'working', createdAt: startedAt, ordinal, startedAt });
+    const hasVisibleActivity = rows.slice(lastUserIndex + 2).some((row) =>
+      row.type === 'activity' && (row.value.kind === 'tool' || row.value.kind === 'error')
+      || row.type === 'activity'
+        && (row.value.kind === 'approval' || row.value.kind === 'user-input')
+        && (row.value.status === 'pending' || row.value.status === 'running')
+      || row.type === 'message' && row.value.role === 'assistant' && row.value.content.length > 0,
+    );
+    if (!hasVisibleActivity) rows.splice(lastUserIndex + 2, 0, { id: 'thinking:active-turn', type: 'thinking', createdAt: startedAt, ordinal: ordinal + 0.01 });
+  }
+  return groupTools(rows);
 }

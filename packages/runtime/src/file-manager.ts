@@ -6,13 +6,14 @@ import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from '
 import { subscribe, type AsyncSubscription, type Event as WatcherEvent } from '@parcel/watcher';
 import ignore, { type Ignore } from 'ignore';
 
-import type { DirectoryEntry, FileChangedEvent, FileConditionalWriteResult, FileDiskBaseline, FileMutationResult, FileReadResult, FileRenameResult, FileWriteResult, NativeFileTarget, NotebookRunResult, WorkspaceId } from '@hearth/contracts';
+import type { DirectoryEntry, FileChangedEvent, FileConditionalWriteResult, FileDiskBaseline, FileMutationResult, FileReadResult, FileReferenceResolution, FileRenameResult, FileWriteResult, NativeFileTarget, NotebookRunResult, WorkspaceId } from '@hearth/contracts';
 
 import type { RuntimeEventBus } from './event-bus';
 import { coalesceFileChanges, type FileChange } from './file-watch-batch';
 import {
   FILE_WATCHER_IGNORE_PATTERNS,
   shouldExcludeFromDirectoryListing,
+  shouldExcludeFromFileSearch,
   shouldExcludeFromFileWatch,
 } from './file-system-ignore-policy';
 import { HearthRuntimeError } from './errors';
@@ -23,6 +24,7 @@ const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const BINARY_PROBE_BYTES = 8 * 1024;
 const MAX_DIRECTORY_ENTRIES = 100_000;
 const MAX_DIRECTORY_RETAINED_BYTES = 12 * 1024 * 1024;
+const MAX_REFERENCE_SEARCH_ENTRIES = 100_000;
 const MAX_IGNORE_FILE_BYTES = 1024 * 1024;
 const WATCH_TRAILING_MS = 150;
 const WATCH_MAX_WAIT_MS = 500;
@@ -98,6 +100,33 @@ export class FileManager {
       if (left.kind !== 'directory' && right.kind === 'directory') return 1;
       return left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: 'base' });
     });
+  }
+
+  /** Resolves file references exactly first, then by one unambiguous Workspace-relative suffix. */
+  async resolveReferences(workspaceId: WorkspaceId, relativePaths: readonly string[]): Promise<FileReferenceResolution[]> {
+    const rootPath = await this.workspaceRoot(workspaceId);
+    const requestedPaths = relativePaths.map(normalizeReferencePath);
+    const uniquePaths = [...new Set(requestedPaths)];
+    const resolvedByRequest = new Map<string, string | null>();
+    const unresolved: string[] = [];
+
+    for (const requestedPath of uniquePaths) {
+      const exact = await resolveExactWorkspaceFile(rootPath, requestedPath);
+      if (exact) resolvedByRequest.set(requestedPath, exact);
+      else unresolved.push(requestedPath);
+    }
+
+    if (unresolved.length > 0) {
+      const suffixMatches = await findWorkspaceSuffixMatches(rootPath, unresolved);
+      for (const requestedPath of unresolved) {
+        resolvedByRequest.set(requestedPath, suffixMatches.get(requestedPath) ?? null);
+      }
+    }
+
+    return requestedPaths.map((requestedPath) => ({
+      requestedPath,
+      resolvedPath: resolvedByRequest.get(requestedPath) ?? null,
+    }));
   }
 
   /** Reads one bounded Workspace file and classifies it for text or binary preview. */
@@ -601,6 +630,74 @@ export class FileManager {
     if (expected === 'directory' ? !metadata.isDirectory() : !metadata.isFile()) throw new Error(`Path is not a ${expected}.`);
     return canonical;
   }
+}
+
+/** Normalizes a transport-validated relative path to portable path segments. */
+function normalizeReferencePath(relativePath: string): string {
+  const segments = relativePath.replaceAll('\\', '/').split('/').filter((segment) => segment && segment !== '.');
+  if (segments.includes('..')) throw new Error('File reference escapes its Workspace.');
+  return segments.join('/');
+}
+
+/** Returns one existing regular file without following a symbolic-link endpoint. */
+async function resolveExactWorkspaceFile(rootPath: string, relativePath: string): Promise<string | null> {
+  if (!relativePath) return null;
+  const candidate = resolveContainedPath(rootPath, relativePath);
+  try {
+    const metadata = await lstat(candidate);
+    if (metadata.isSymbolicLink() || !metadata.isFile()) return null;
+    const canonical = await realpath(candidate);
+    const canonicalRelativePath = relative(rootPath, canonical);
+    if (canonicalRelativePath === '..' || canonicalRelativePath.startsWith(`..${sep}`) || isAbsolute(canonicalRelativePath)) return null;
+    return canonicalRelativePath.split(sep).join('/');
+  } catch (error) {
+    if (isMissingPathError(error)) return null;
+    throw error;
+  }
+}
+
+/** Scans the Workspace once and accepts only suffixes that identify one file. */
+async function findWorkspaceSuffixMatches(rootPath: string, requestedPaths: readonly string[]): Promise<Map<string, string | null>> {
+  const exactMatches = new Map(requestedPaths.map((path) => [path, new Set<string>()]));
+  const foldedMatches = new Map(requestedPaths.map((path) => [path, new Set<string>()]));
+  const directories = [''];
+  let visitedEntries = 0;
+
+  while (directories.length > 0) {
+    const directory = directories.pop() ?? '';
+    const entries = await readdir(resolve(rootPath, directory), { withFileTypes: true });
+    for (const entry of entries) {
+      visitedEntries += 1;
+      if (visitedEntries > MAX_REFERENCE_SEARCH_ENTRIES) {
+        return new Map(requestedPaths.map((path) => [path, null]));
+      }
+      if (shouldExcludeFromFileSearch(entry.name)) continue;
+      const candidate = directory ? `${directory}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        directories.push(candidate);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      for (const requestedPath of requestedPaths) {
+        const exact = exactMatches.get(requestedPath);
+        if (exact && exact.size < 2 && pathHasSuffix(candidate, requestedPath)) exact.add(candidate);
+        const folded = foldedMatches.get(requestedPath);
+        if (folded && folded.size < 2 && pathHasSuffix(candidate.toLowerCase(), requestedPath.toLowerCase())) folded.add(candidate);
+      }
+    }
+  }
+
+  return new Map(requestedPaths.map((requestedPath) => {
+    const exact = [...(exactMatches.get(requestedPath) ?? [])];
+    if (exact.length > 0) return [requestedPath, exact.length === 1 ? exact[0]! : null];
+    const folded = [...(foldedMatches.get(requestedPath) ?? [])];
+    return [requestedPath, folded.length === 1 ? folded[0]! : null];
+  }));
+}
+
+/** Matches only complete portable path segments rather than arbitrary substrings. */
+function pathHasSuffix(candidate: string, requestedPath: string): boolean {
+  return candidate === requestedPath || candidate.endsWith(`/${requestedPath}`);
 }
 
 /** Copies one top-level entry exclusively and removes only a partially created destination on failure. */
