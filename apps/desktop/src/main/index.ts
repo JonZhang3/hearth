@@ -93,6 +93,7 @@ import { BrowserGuestManager } from './browser-guest-manager';
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string;
 declare const MAIN_WINDOW_VITE_NAME: string;
 
+const APPLICATION_ICON_FILE_NAME = 'Hearth.png';
 let runtimeProcess: Electron.UtilityProcess | undefined;
 let runtimeClient: RuntimeClient | undefined;
 let mainWindow: BrowserWindow | undefined;
@@ -360,6 +361,13 @@ function spawnExternalApplication(command: string, args: readonly string[]): Pro
 /** Converts Runtime failures into the bounded error vocabulary exposed to the Renderer. */
 function fileOperationFailureReason(error: unknown): FileOperationFailureReason {
   return error instanceof RuntimeRequestError && error.runtimeError.code === 'FILE_ENTRY_EXISTS' ? 'entry-exists' : 'failed';
+}
+
+/** Resolves the PNG used by development Dock icons and non-macOS application windows. */
+function resolveApplicationIconPath(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, APPLICATION_ICON_FILE_NAME)
+    : path.join(app.getAppPath(), 'assets', APPLICATION_ICON_FILE_NAME);
 }
 
 // Keep the development Electron profile separate from the packaged Hearth profile.
@@ -1216,7 +1224,7 @@ function createWindow(openReason: WindowOpenReason): void {
           titleBarStyle: 'hiddenInset' as const,
           trafficLightPosition: { x: 16, y: 21 },
         }
-      : {}),
+      : { icon: resolveApplicationIconPath() }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -1360,6 +1368,8 @@ function createWindow(openReason: WindowOpenReason): void {
 }
 
 void app.whenReady().then(async () => {
+  // Packaged macOS applications use the bundle icon; development needs an explicit Dock icon.
+  if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(resolveApplicationIconPath());
   desktopLocale = resolveTerminalLinkLocale(app.getPreferredSystemLanguages());
   await initializeMainI18n(desktopLocale);
   registerDesktopHandlers();

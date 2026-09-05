@@ -10,18 +10,30 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import { join } from 'node:path';
 
 const nodePtyResource = join(__dirname, '.native', 'node-pty');
+const appIconBase = join(__dirname, 'assets', 'Hearth');
+const appIconPng = `${appIconBase}.png`;
+const linuxAppIcons = Object.fromEntries(
+  [16, 24, 32, 48, 64, 128, 256, 512].map((size) => [
+    `${size}x${size}`,
+    join(__dirname, 'assets', 'linux', `${size}x${size}`, 'Hearth.png'),
+  ]),
+);
+// The underlying Linux installers support an icon-size map, while Forge 7 types expose only a string.
+const linuxMakerIcon = linuxAppIcons as unknown as string;
 
 const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
-    extraResource: [nodePtyResource],
+    // The extensionless base lets Electron Packager select .icon/.icns on macOS and .ico on Windows.
+    icon: appIconBase,
+    extraResource: [nodePtyResource, appIconPng],
   },
   rebuildConfig: {},
   makers: [
-    new MakerSquirrel({}),
+    new MakerSquirrel({ setupIcon: `${appIconBase}.ico` }),
     new MakerZIP({}, ['darwin']),
-    new MakerRpm({}),
-    new MakerDeb({}),
+    new MakerRpm({ options: { icon: linuxMakerIcon } }),
+    new MakerDeb({ options: { icon: linuxMakerIcon } }),
   ],
   plugins: [
     new AutoUnpackNativesPlugin({}),
