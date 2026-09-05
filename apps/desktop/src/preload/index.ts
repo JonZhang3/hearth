@@ -144,7 +144,7 @@ export interface HearthGitApi {
   unwatch(workspaceId: WorkspaceId): Promise<null>;
   onChanged(listener: (event: GitChangedEvent) => void): () => void;
   status(workspaceId: WorkspaceId): Promise<GitStatusResult>;
-  compare(workspaceId: WorkspaceId, target: string, untrackedPaths?: readonly string[]): Promise<GitCompareResult>;
+  compare(workspaceId: WorkspaceId, target: string, untrackedPaths?: readonly string[]): Promise<GitCompareResult | null>;
   historyContext(workspaceId: WorkspaceId, selection: GitHistorySelection): Promise<GitHistoryContext>;
   historyCount(workspaceId: WorkspaceId, scope: GitHistoryScope): Promise<GitHistoryCountResult>;
   history(workspaceId: WorkspaceId, scope: GitHistoryScope, filter: GitHistoryFilter, cursor?: string): Promise<GitHistoryPage>;

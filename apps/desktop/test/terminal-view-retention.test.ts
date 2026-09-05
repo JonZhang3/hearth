@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import {
+  ProjectWithWorkspacesSchema,
+  WorkspaceSessionSchema,
+} from "@hearth/contracts";
 
+import {
+  projectRetainedTerminalViews,
+  terminalViewKey,
+} from "../src/renderer/features/terminal/retained-terminal-layer";
 import {
   TERMINAL_COLD_PARK_DELAY_MS,
   TERMINAL_HOT_RETAIN_MS,
@@ -29,6 +37,63 @@ function clock(
 }
 
 describe("Terminal hidden view retention", () => {
+  test("preserves validated Terminal tab identity across retained view projections", () => {
+    const createdAt = "2026-09-05T00:00:00.000Z";
+    const project = ProjectWithWorkspacesSchema.parse({
+      project: {
+        id: "project-1",
+        name: "Project",
+        rootPath: "/workspace",
+        vcs: "git",
+        createdAt,
+        updatedAt: createdAt,
+      },
+      workspaces: [{
+        id: "workspace-1",
+        projectId: "project-1",
+        path: "/workspace",
+        branch: "main",
+        head: "abc123",
+        isMainWorktree: true,
+        availability: "available",
+      }],
+    });
+    const session = WorkspaceSessionSchema.parse({
+      schemaVersion: 2,
+      workspaceId: "workspace-1",
+      tabs: [{
+        id: "terminal-1",
+        kind: "terminal",
+        title: "Terminal",
+        customTitle: null,
+        createdAt,
+        activePaneId: "pane-1",
+        layout: { kind: "leaf", paneId: "pane-1" },
+        panes: [{
+          id: "pane-1",
+          target: { kind: "local" },
+          cwd: { kind: "workspace" },
+          createdAt,
+        }],
+      }],
+      activeTabId: "terminal-1",
+      sidebar: {
+        visible: true,
+        width: 300,
+        activeTool: "file-explorer",
+      },
+      updatedAt: createdAt,
+    });
+    const tab = session.tabs[0]!;
+    const key = terminalViewKey(session.workspaceId, tab.id);
+
+    const first = projectRetainedTerminalViews(new Map(), [project], session, true);
+    const second = projectRetainedTerminalViews(first, [project], session, true);
+
+    expect(first.get(key)?.tab).toBe(tab);
+    expect(second.get(key)?.tab).toBe(first.get(key)?.tab);
+  });
+
   test("keeps views mounted before the cold park delay", () => {
     const target = view("workspace-1", 1);
     const parking = selectTerminalParking({

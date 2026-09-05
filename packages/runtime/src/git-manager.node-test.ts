@@ -124,6 +124,7 @@ test('GitManager groups changes and supports commit, comparison, history, and br
     git(root, 'config', 'user.email', 'hearth@example.invalid');
 
     const comparison = await manager.compare(workspaceId, 'main');
+    assert.ok(comparison);
     assert.equal(comparison.ahead, 1);
     assert.equal(comparison.targetHead, git(root, 'rev-parse', 'main'));
     assert.deepEqual(comparison.entries[0], {
@@ -138,15 +139,18 @@ test('GitManager groups changes and supports commit, comparison, history, and br
     writeFileSync(join(root, 'binary.dat'), Buffer.from([0, 1, 2]));
     writeFileSync(join(root, 'oversized.txt'), Buffer.alloc(2 * 1024 * 1024 + 1, 97));
     const workingTreeComparison = await manager.compare(workspaceId, 'main', ['draft.txt', 'binary.dat', 'oversized.txt']);
+    assert.ok(workingTreeComparison);
     assert.deepEqual(workingTreeComparison.lineStats, {
       additions: 4,
       deletions: 1,
     });
     const selfComparison = await manager.compare(workspaceId, 'feature/source-control', ['draft.txt', 'binary.dat', 'oversized.txt']);
+    assert.ok(selfComparison);
     assert.equal(selfComparison.ahead, 0);
     assert.equal(selfComparison.behind, 0);
     assert.deepEqual(selfComparison.lineStats, { additions: 3, deletions: 0 });
-    assert.equal((await manager.compare(workspaceId, 'main')).lineStats, undefined);
+    assert.equal((await manager.compare(workspaceId, 'main'))?.lineStats, undefined);
+    assert.equal(await manager.compare(workspaceId, 'missing-comparison-target'), null);
     git(root, 'update-ref', 'refs/remotes/origin/feature/source-control', 'HEAD');
     git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/feature/source-control');
     const snapshotHead = git(root, 'rev-parse', 'HEAD');
@@ -790,6 +794,7 @@ test('GitManager represents unrelated histories and publishes external metadata 
     git(root, 'add', 'orphan.txt');
     git(root, 'commit', '-m', 'Orphan commit');
     const comparison = await manager.compare(workspaceId, 'main', []);
+    assert.ok(comparison);
     assert.equal(comparison.mergeBase, null);
     assert.equal(comparison.ahead, 1);
     assert.equal(comparison.behind, 1);

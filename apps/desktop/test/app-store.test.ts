@@ -6,6 +6,7 @@ import {
   hasOperationalCommitMessageModel,
   readLanguagePreference,
   resolveLanguagePreference,
+  selectWorkspaceBrowserReferences,
   useAppStore,
 } from '../src/renderer/store/app-store';
 
@@ -13,6 +14,44 @@ const WORKSPACE_ID = 'workspace-files' as WorkspaceId;
 const BASELINE: FileDiskBaseline = { kind: 'existing', mtime: 1, size: 4, etag: '1-4' };
 const NEXT_BASELINE: FileDiskBaseline = { kind: 'existing', mtime: 2, size: 8, etag: '2-8' };
 const CHAT_THREAD_ID = 'thread-chat-store' as ThreadId;
+
+describe('Workspace Browser reference selector', () => {
+  test('keeps unmatched and missing Workspace snapshots referentially stable', () => {
+    const missingFirst = selectWorkspaceBrowserReferences({}, WORKSPACE_ID);
+    const missingSecond = selectWorkspaceBrowserReferences({}, WORKSPACE_ID);
+    const otherWorkspace = {
+      ...chatSession().session,
+      workspaceId: 'workspace-other' as WorkspaceId,
+      browser: { pendingReferences: [], recentEntries: [] },
+    };
+
+    expect(missingFirst).toBe(missingSecond);
+    expect(selectWorkspaceBrowserReferences(
+      { workspaceSession: otherWorkspace },
+      WORKSPACE_ID,
+    )).toBe(missingFirst);
+  });
+
+  test('returns the active Workspace Browser reference array without copying it', () => {
+    const pendingReferences = [{
+      id: 'reference-1',
+      url: 'https://example.com',
+      selector: '#content',
+      tagName: 'main',
+      text: 'Content',
+      createdAt: new Date(0).toISOString(),
+    }];
+    const session = {
+      ...chatSession().session,
+      browser: { pendingReferences, recentEntries: [] },
+    };
+
+    expect(selectWorkspaceBrowserReferences(
+      { workspaceSession: session },
+      WORKSPACE_ID,
+    )).toBe(pendingReferences);
+  });
+});
 
 function chatSnapshot(revision = 0, draft = '', status: ChatThreadSnapshot['thread']['status'] = 'idle'): ChatThreadSnapshot {
   const createdAt = new Date(0).toISOString();

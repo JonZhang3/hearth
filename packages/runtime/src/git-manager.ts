@@ -172,11 +172,18 @@ export class GitManager {
   /** Compares HEAD and the working tree with one validated target using bounded untracked paths from status. */
   async compare(workspaceId: WorkspaceId, target: string, untrackedPaths?: readonly string[]) {
     const root = this.requireRoot(workspaceId);
-    const targetHead = await this.verifyRef(root, target);
-    const [mergeBaseResult, counts] = await Promise.all([this.git(root, ['merge-base', '--', targetHead, 'HEAD'], GIT_TIMEOUT_MS, [1]), this.git(root, ['rev-list', '--left-right', '--count', `${targetHead}...HEAD`])]);
+    const [targetHead, head] = await Promise.all([
+      this.optionalCommitRef(root, target),
+      this.optionalCommitRef(root, 'HEAD'),
+    ]);
+    if (!targetHead || !head) return null;
+    const [mergeBaseResult, counts] = await Promise.all([
+      this.git(root, ['merge-base', '--', targetHead, head], GIT_TIMEOUT_MS, [1]),
+      this.git(root, ['rev-list', '--left-right', '--count', `${targetHead}...${head}`]),
+    ]);
     const mergeBase = mergeBaseResult.stdout.trim() || null;
     const baseline = mergeBase ?? targetHead;
-    const [entries, stats, lineStats] = await Promise.all([this.readNameStatus(root, baseline, 'HEAD', 'committed'), this.readNumstat(root, ['diff', '--numstat', '-z', '--find-renames', `${baseline}..HEAD`]), this.readComparisonLineStats(root, baseline, untrackedPaths)]);
+    const [entries, stats, lineStats] = await Promise.all([this.readNameStatus(root, baseline, head, 'committed'), this.readNumstat(root, ['diff', '--numstat', '-z', '--find-renames', `${baseline}..${head}`]), this.readComparisonLineStats(root, baseline, untrackedPaths)]);
     const [behind = 0, ahead = 0] = counts.stdout.trim().split(/\s+/).map(Number);
     return GitCompareResultSchema.parse({
       target,
@@ -763,6 +770,13 @@ export class GitManager {
     if (!ref || ref.startsWith('-') || ref.includes('\0')) throw new HearthRuntimeError('INVALID_GIT_REF', 'The Git ref is invalid.');
     const result = await this.git(root, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`]);
     return result.stdout.trim();
+  }
+
+  /** Resolves an optional comparison ref without treating an absent commit as an operational failure. */
+  private async optionalCommitRef(root: string, ref: string): Promise<string | null> {
+    if (!ref || ref.startsWith('-') || ref.includes('\0')) throw new HearthRuntimeError('INVALID_GIT_REF', 'The Git ref is invalid.');
+    const result = await this.git(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], GIT_TIMEOUT_MS, [1]);
+    return result.stdout.trim() || null;
   }
 
   /** Removes URL user information and query fragments before remote metadata crosses the Runtime boundary. */

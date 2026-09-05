@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ApplicationSessionSchema, AvailableExternalApplicationSchema, BrowserGuestRegistrationSchema, BrowserPreviewFrameSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, OpenWithApplicationInputSchema, DirectoryEntrySchema, FileCreateOutcomeSchema, FileRenameOutcomeSchema, GenerateCommitMessageResultSchema, GitChangedEventSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffSourceSchema, GitDiffTabSchema, GitHistoryAuthorsResultSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryItemSchema, GitTagCreateInputSchema, PlaceholderTabSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCloneProgressEventSchema, ProjectCreateInputSchema, parseProjectCloneRemoteUrl, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderAuthSchema, ProviderCapabilitiesSchema, ProviderModelSchema, ProviderResumeCursorSchema, RuntimeReadyEventSchema, RuntimeRequestSchema, RuntimeResponseSchema, RuntimeWireMessageSchema, TerminalAgentProviderSessionSchema, TerminalLinkClassificationSchema, TerminalLinkTargetSchema, TerminalTabSchema, WorkspaceSessionSchema } from './index';
+import { ApplicationSessionSchema, AvailableExternalApplicationSchema, BrowserGuestRegistrationSchema, BrowserPreviewFrameSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, OpenWithApplicationInputSchema, DirectoryEntrySchema, FileCreateOutcomeSchema, FileRenameOutcomeSchema, GenerateCommitMessageResultSchema, GitChangedEventSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffSourceSchema, GitDiffTabSchema, GitHistoryAuthorsResultSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryItemSchema, GitTagCreateInputSchema, PlaceholderTabSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCloneProgressEventSchema, ProjectCreateInputSchema, parseProjectCloneRemoteUrl, parseRuntimeResult, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderAuthSchema, ProviderCapabilitiesSchema, ProviderModelSchema, ProviderResumeCursorSchema, RuntimeReadyEventSchema, RuntimeRequestSchema, RuntimeResponseSchema, RuntimeWireMessageSchema, TerminalAgentProviderSessionSchema, TerminalLinkClassificationSchema, TerminalLinkTargetSchema, TerminalTabSchema, WorkspaceSessionSchema } from './index';
 
 describe('runtime contracts', () => {
   const operationId = '00000000-0000-4000-8000-000000000001';
@@ -305,6 +305,7 @@ describe('runtime contracts', () => {
   });
 
   test('bounds Git comparison paths and preserves optional aggregate line statistics', () => {
+    expect(parseRuntimeResult('git.compare', null)).toBeNull();
     expect(
       GitCompareInputSchema.parse({
         workspaceId: 'workspace-1',

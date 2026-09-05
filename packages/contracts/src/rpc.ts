@@ -248,7 +248,7 @@ export const RuntimeResultSchemas = {
   'git.status': GitStatusResultSchema,
   'git.watch': z.null(),
   'git.unwatch': z.null(),
-  'git.compare': GitCompareResultSchema,
+  'git.compare': GitCompareResultSchema.nullable(),
   'git.historyContext': GitHistoryContextSchema,
   'git.historyCount': GitHistoryCountResultSchema,
   'git.history': GitHistoryPageSchema,

@@ -7,7 +7,6 @@ import {
   useState,
 } from "react";
 import {
-  TerminalTabSchema,
   type ProjectWithWorkspaces,
   type TerminalTab,
   type WorkspaceId,
@@ -48,10 +47,9 @@ export function terminalViewKey(workspaceId: WorkspaceId, tabId: string): string
 
 /** Narrows recoverable Workspace entries to concrete Terminal tabs. */
 function terminalTabs(session: WorkspaceSession): TerminalTab[] {
-  return session.tabs.flatMap((candidate) => {
-    const parsed = TerminalTabSchema.safeParse(candidate);
-    return parsed.success ? [parsed.data] : [];
-  });
+  return session.tabs.filter(
+    (candidate): candidate is TerminalTab => candidate.kind === "terminal",
+  );
 }
 
 /** Compares the identities and current snapshots consumed by mounted Terminal views. */
@@ -237,11 +235,9 @@ export function RetainedTerminalLayer({
   const activeWorkspaceId = workbenchVisible ? currentSession?.workspaceId : undefined;
   const activeKey = useMemo(() => {
     if (!workbenchVisible || !currentSession?.activeTabId) return undefined;
-    const active = TerminalTabSchema.safeParse(
-      currentSession.tabs.find((tab) => tab.id === currentSession.activeTabId),
-    );
-    return active.success
-      ? terminalViewKey(currentSession.workspaceId, active.data.id)
+    const active = currentSession.tabs.find((tab) => tab.id === currentSession.activeTabId);
+    return active?.kind === "terminal"
+      ? terminalViewKey(currentSession.workspaceId, active.id)
       : undefined;
   }, [currentSession, workbenchVisible]);
 

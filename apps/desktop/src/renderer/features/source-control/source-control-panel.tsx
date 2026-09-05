@@ -200,15 +200,19 @@ function errorMessage(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
-/** Returns the preferred comparison ref from persisted selection, remote HEAD, or upstream. */
-function resolveTarget(
+/** Returns a live comparison ref from persisted selection, remote HEAD, or upstream. */
+export function resolveComparisonTarget(
   preferred: string | null,
   status: GitStatusResult,
+  branches: readonly GitBranch[],
   remotes: readonly GitRemote[],
 ): string | null {
-  if (preferred) return preferred;
+  const liveTargets = new Set(branches.flatMap((branch) => [branch.name, branch.fullName]));
+  if (preferred && liveTargets.has(preferred)) return preferred;
   const remote = remotes.find((item) => item.name === 'origin' && item.headBranch) ?? remotes.find((item) => item.headBranch);
-  return remote?.headBranch ? `${remote.name}/${remote.headBranch}` : status.upstream;
+  const remoteHead = remote?.headBranch ? `${remote.name}/${remote.headBranch}` : null;
+  if (remoteHead && liveTargets.has(remoteHead)) return remoteHead;
+  return status.upstream && liveTargets.has(status.upstream) ? status.upstream : null;
 }
 
 /** Resolves the persisted Commits range while allowing Header comparison to take temporary ownership. */
@@ -674,7 +678,7 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
     () => new Set(preferences?.collapsedBranchPaths ?? []),
     [preferences?.collapsedBranchPaths],
   );
-  const target = status ? resolveTarget(preferences?.targetBranch ?? null, status, remotes) : null;
+  const target = status ? resolveComparisonTarget(preferences?.targetBranch ?? null, status, branches, remotes) : null;
   const activeCompare = compare?.target === target ? compare : undefined;
   const historyScope = historyContext?.scope;
   const historyScopeKey = getHistoryScopeKey(historyScope);
@@ -796,7 +800,7 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
         window.hearth.git.remotes(workspaceId),
       ]);
       if (refreshGeneration.current !== generation) return;
-      const nextTarget = resolveTarget(preferences?.targetBranch ?? null, nextStatus, nextRemotes);
+      const nextTarget = resolveComparisonTarget(preferences?.targetBranch ?? null, nextStatus, nextBranches, nextRemotes);
       // A missing path list tells Runtime that the bounded status result cannot produce a complete total.
       const untrackedPaths = nextStatus.didHitLimit
         ? undefined
@@ -826,7 +830,7 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
       setStatus(nextStatus);
       setBranches(nextBranches);
       setRemotes(nextRemotes);
-      setCompare(nextCompare);
+      setCompare(nextCompare ?? undefined);
       setHistoryContext(nextHistoryContext);
     } catch (reason) {
       if (refreshGeneration.current === generation) toast.error(errorMessage(reason));

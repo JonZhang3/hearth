@@ -21,7 +21,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ProviderModelPicker } from '../providers/provider-model-picker';
-import { useAppStore } from '../../store/app-store';
+import { selectWorkspaceBrowserReferences, useAppStore } from '../../store/app-store';
 import { chatComposerLayout } from './chat-composer-layout';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
 import { buildChatTimeline } from './chat-timeline';
@@ -44,7 +44,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const setChatScroll = useAppStore((state) => state.setChatScroll);
   const projects = useAppStore((state) => state.projects);
   const openFile = useAppStore((state) => state.openFile);
-  const pendingBrowserReferences = useAppStore((state) => state.workspaceSession?.workspaceId === tab.workspaceId ? state.workspaceSession.browser.pendingReferences : []);
+  const pendingBrowserReferences = useAppStore((state) =>
+    selectWorkspaceBrowserReferences(state, tab.workspaceId));
   const removeBrowserReference = useAppStore((state) => state.removeBrowserReference);
   const snapshot = chatState?.snapshot;
   const draft = chatState?.draft ?? '';

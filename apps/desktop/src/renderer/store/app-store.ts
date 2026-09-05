@@ -203,6 +203,18 @@ interface ProvidersSlice {
 
 export type AppStore = WorkspaceSlice & UiSlice & PreferencesSlice & ProvidersSlice & ChatSlice;
 
+const EMPTY_BROWSER_REFERENCES: readonly BrowserPendingReference[] = [];
+
+/** Returns a referentially stable Browser reference snapshot for one Workspace Chat. */
+export function selectWorkspaceBrowserReferences(
+  state: Pick<AppStore, 'workspaceSession'>,
+  workspaceId: WorkspaceId,
+): readonly BrowserPendingReference[] {
+  return state.workspaceSession?.workspaceId === workspaceId
+    ? state.workspaceSession.browser.pendingReferences
+    : EMPTY_BROWSER_REFERENCES;
+}
+
 export interface FileWorkingCopy {
   owner: 'file' | 'git-diff';
   workspaceId: WorkspaceId;
