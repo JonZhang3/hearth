@@ -1,4 +1,4 @@
-import type { ApprovalDecision, AvailableExternalApplication, ApplicationSession, BrowserTab, ChatMessage, ChatMessageId, ChatTab, ChatThreadSnapshot, ChatThreadStatus, ChatUpdatedEvent, ModelSelection, PlaceholderTabKind, FileTab, FileDiskBaseline, GitDiffSource, GitDiffTab, FileRenameOutcome, ProjectAddInput, ProjectAddResult, ProjectCloneInput, ProjectCreateInput, ProjectId, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderApplicationSettings, ProviderApplicationSettingsPatch, ProviderMaintenancePrepareInput, ProviderSettingsEntry, ProviderSettingsPatch, RuntimeMode, ThreadId, UserInputResponse, Workspace, WorkspaceDirtyDraftRef, WorkspaceId, WorkspaceSession, WorkspaceSidebarTool, ExternalApplicationId, SystemScrollbarVisibility } from '@hearth/contracts';
+import type { ApprovalDecision, AvailableExternalApplication, ApplicationSession, BrowserPendingReference, BrowserRecentEntry, BrowserTab, ChatMessage, ChatMessageId, ChatTab, ChatThreadSnapshot, ChatThreadStatus, ChatUpdatedEvent, ModelSelection, PlaceholderTabKind, FileTab, FileDiskBaseline, GitDiffSource, GitDiffTab, FileRenameOutcome, ProjectAddInput, ProjectAddResult, ProjectCloneInput, ProjectCreateInput, ProjectId, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderApplicationSettings, ProviderApplicationSettingsPatch, ProviderMaintenancePrepareInput, ProviderSettingsEntry, ProviderSettingsPatch, RuntimeMode, ThreadId, UserInputResponse, Workspace, WorkspaceDirtyDraftRef, WorkspaceId, WorkspaceSession, WorkspaceSidebarTool, ExternalApplicationId, SystemScrollbarVisibility } from '@hearth/contracts';
 import { TerminalTabSchema } from '@hearth/contracts';
 import { createTerminalTab } from '@hearth/core';
 import { create } from 'zustand';
@@ -51,7 +51,10 @@ interface WorkspaceSlice {
   selectWorkspace(workspace: Workspace): Promise<void>;
   showStandaloneChat(): Promise<void>;
   createTab(kind: PlaceholderTabKind): Promise<void>;
-  updateBrowserTab(tabId: string, patch: Partial<Pick<BrowserTab, 'title' | 'url' | 'profileId' | 'viewport' | 'zoom' | 'colorScheme'>>): Promise<void>;
+  updateBrowserTab(tabId: string, patch: Partial<Pick<BrowserTab, 'title' | 'url' | 'profileId' | 'viewport' | 'zoom' | 'colorScheme' | 'faviconUrl'>>): Promise<void>;
+  removeBrowserRecentEntry(url: string): Promise<void>;
+  addBrowserReference(reference: BrowserPendingReference): Promise<void>;
+  removeBrowserReference(referenceId: string): Promise<void>;
   openFile(relativePath: string, title: string, target?: Omit<FileNavigationTarget, 'nonce'>): Promise<void>;
   openGitDiff(source: GitDiffSource, title: string): Promise<void>;
   setSourceControlPreferences(preferences: WorkspaceSession['sidebar']['sourceControl']): Promise<void>;
@@ -319,6 +322,22 @@ export function readLanguagePreference(storage?: Pick<Storage, 'getItem'>): Lang
 /** Resolves an explicit language or the closest supported system language. */
 export function resolveLanguagePreference(preference: LanguagePreference, preferredLanguages: readonly string[]): SupportedLocale {
   return preference === 'system' ? resolveSupportedLocale(preferredLanguages) : preference;
+}
+
+/** Moves one visited page to the front while preserving metadata learned by later Webview events. */
+export function upsertBrowserRecentEntry(entries: readonly BrowserRecentEntry[], tab: BrowserTab, patch: Partial<Pick<BrowserTab, 'url' | 'title' | 'faviconUrl'>>): BrowserRecentEntry[] {
+  if (!/^https?:\/\//i.test(tab.url) || !('url' in patch || 'title' in patch || 'faviconUrl' in patch)) return [...entries];
+  const existing = entries.find((entry) => entry.url === tab.url);
+  const title = typeof patch.title === 'string' ? patch.title.trim().slice(0, 512) : existing?.title;
+  const faviconUrl = typeof patch.faviconUrl === 'string' ? patch.faviconUrl : existing?.faviconUrl;
+  return [
+    {
+      url: tab.url,
+      ...(title ? { title } : {}),
+      ...(faviconUrl ? { faviconUrl } : {}),
+    },
+    ...entries.filter((entry) => entry.url !== tab.url),
+  ].slice(0, 20);
 }
 
 /** Persists the explicit language preference without blocking live updates. */
@@ -1263,9 +1282,53 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (!session) return;
       const current = session.tabs.find((tab): tab is BrowserTab => tab.id === tabId && tab.kind === 'browser' && tab.status === 'ready');
       if (!current || Object.entries(patch).every(([key, value]) => current[key as keyof BrowserTab] === value)) return;
+      const navigated = typeof patch.url === 'string' && patch.url !== current.url;
+      const nextTab: BrowserTab = {
+        ...current,
+        ...patch,
+      };
+      if (navigated && patch.faviconUrl === undefined) delete nextTab.faviconUrl;
+      const browser = session.browser ?? { pendingReferences: [], recentEntries: [] };
       await persistWorkspace({
         ...session,
-        tabs: session.tabs.map((tab) => tab.id === tabId ? { ...current, ...patch } : tab),
+        browser: { ...browser, recentEntries: upsertBrowserRecentEntry(browser.recentEntries, nextTab, patch) },
+        tabs: session.tabs.map((tab) => tab.id === tabId ? nextTab : tab),
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    async removeBrowserRecentEntry(url) {
+      const workspaceId = get().workspaceSession?.workspaceId;
+      if (!workspaceId) return;
+      await mutateWorkspace(workspaceId, (session) => {
+        const browser = session.browser ?? { pendingReferences: [], recentEntries: [] };
+        if (!browser.recentEntries.some((entry) => entry.url === url)) return undefined;
+        return {
+          ...session,
+          browser: { ...browser, recentEntries: browser.recentEntries.filter((entry) => entry.url !== url) },
+          updatedAt: new Date().toISOString(),
+        };
+      });
+    },
+
+    async addBrowserReference(reference) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      const browser = session.browser ?? { pendingReferences: [], recentEntries: [] };
+      await persistWorkspace({
+        ...session,
+        browser: { ...browser, pendingReferences: [...browser.pendingReferences.filter(({ id }) => id !== reference.id), reference].slice(-20) },
+        updatedAt: new Date().toISOString(),
+      });
+    },
+
+    async removeBrowserReference(referenceId) {
+      const session = get().workspaceSession;
+      const browser = session?.browser ?? { pendingReferences: [], recentEntries: [] };
+      if (!session || !browser.pendingReferences.some(({ id }) => id === referenceId)) return;
+      await persistWorkspace({
+        ...session,
+        browser: { ...browser, pendingReferences: browser.pendingReferences.filter(({ id }) => id !== referenceId) },
         updatedAt: new Date().toISOString(),
       });
     },
@@ -1726,6 +1789,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const fileTab = initial.tabs.find((tab): tab is FileTab => tab.id === tabId && tab.kind === 'file' && tab.status === 'ready');
       const gitDiffTab = initial.tabs.find((tab): tab is GitDiffTab => tab.id === tabId && tab.kind === 'git-diff' && tab.status === 'ready');
       const chatTab = initial.tabs.find((tab): tab is ChatTab => tab.id === tabId && tab.kind === 'chat' && tab.status === 'ready');
+      const browserTab = initial.tabs.find((tab): tab is BrowserTab => tab.id === tabId && tab.kind === 'browser' && tab.status === 'ready');
       const dirty = fileTab ? isFileTabDirty(get(), fileTab) : Boolean(gitDiffTab && isEditableGitDiffSource(gitDiffTab.source) && isWorkingCopyDirty(get(), gitDiffTab));
       if (dirty && !confirmedRunningProcess) {
         set({ fileCloseConfirmation: { tabId } });
@@ -1774,6 +1838,14 @@ export const useAppStore = create<AppStore>()((set, get) => {
             applyChatSnapshot(await window.hearth.chat.interrupt(chatTab.threadId));
           } catch (reason) {
             chatInterruptError = errorMessage(reason);
+          }
+        }
+        if (browserTab) {
+          try {
+            // Main must release listeners and CDP ownership before React removes the Webview.
+            await window.hearth.browser.closeTab(browserTab.id);
+          } catch {
+            // A guest that Chromium already destroyed must not make the Workspace tab undeletable.
           }
         }
         await mutateWorkspace(workspaceId, (latest) => removeWorkspaceTab(latest, tabId));

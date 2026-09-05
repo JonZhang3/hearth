@@ -21,6 +21,7 @@ export function createWorkspaceSession(workspaceId: WorkspaceId): WorkspaceSessi
     workspaceId,
     tabs: [],
     activeTabId: null,
+    browser: { pendingReferences: [], recentEntries: [] },
     sidebar: {
       visible: true,
       width: DEFAULT_WORKSPACE_SIDEBAR_WIDTH,

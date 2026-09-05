@@ -12,6 +12,7 @@ import { GitManager } from './git-manager.ts';
 import { dirname, join } from 'node:path';
 import { CommitMessageGenerator } from './commit-message-generator.ts';
 import { ChatManager } from './chat-manager.ts';
+import { BrowserLocalServerManager } from './browser-local-server-manager.ts';
 
 /** Coordinates the first-stage product modules exposed over the runtime seam. */
 export class RuntimeHost {
@@ -27,6 +28,7 @@ export class RuntimeHost {
   readonly git: GitManager;
   readonly commitMessages: CommitMessageGenerator;
   readonly chat: ChatManager;
+  readonly browserLocalServers: BrowserLocalServerManager;
   private readonly startedAt = new Date().toISOString();
 
   constructor(
@@ -45,6 +47,7 @@ export class RuntimeHost {
     this.git = new GitManager(this.storage, this.events);
     this.commitMessages = new CommitMessageGenerator(this.providers, this.git);
     this.chat = new ChatManager(this.storage, this.providers, this.events);
+    this.browserLocalServers = new BrowserLocalServerManager(this.storage);
     this.terminals = new TerminalManager(runtimeInstanceId, this.storage, this.events, this.sshTargets, historyPath, this.agentSessions);
   }
 
@@ -89,6 +92,8 @@ export class RuntimeHost {
         return this.sessions.getApplication();
       case 'applicationSession.update':
         return this.sessions.updateApplication(request.params.session);
+      case 'browser.localServers.list':
+        return this.browserLocalServers.list(request.params.workspaceId);
       case 'provider.list':
         return this.providers.listSettings();
       case 'provider.update':

@@ -8,6 +8,7 @@ import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileReferenceResolutionSchema, FileRelativePathSchema, FileRenameResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
 import { GitBranchActionInputSchema, GitBranchSchema, GitChangeInputSchema, GitCommitInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffResultSchema, GitDiffSourceSchema, GitFileStatusSchema, GitHistoryAuthorsResultSchema, GitHistoryContextInputSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitMutationResultSchema, GitRecoveryInputSchema, GitRefSchema, GitRemoteActionInputSchema, GitTagCreateInputSchema, GitRemoteSchema, GitStatusResultSchema } from './git.ts';
 import { ChatDraftUpdateInputSchema, ChatSendInputSchema, ChatTabCreateInputSchema, ChatTabCreateResultSchema, ChatThreadConfigurationInputSchema, ChatThreadReadInputSchema, ChatThreadSnapshotSchema, ChatThreadStatesInputSchema, ChatThreadStatesResultSchema, ChatTurnStartResultSchema } from './chat.ts';
+import { BrowserLocalServerSchema } from './browser.ts';
 
 export const RUNTIME_PROTOCOL_VERSION = 1 as const;
 export const RuntimeReadyEventSchema = z.object({
@@ -39,6 +40,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('workspaceSession.update', z.object({ session: WorkspaceSessionSchema })),
   request('applicationSession.get', EmptyParamsSchema),
   request('applicationSession.update', z.object({ session: ApplicationSessionSchema })),
+  request('browser.localServers.list', z.object({ workspaceId: WorkspaceIdSchema })),
   request('provider.list', EmptyParamsSchema),
   request('provider.update', z.object({ patch: ProviderSettingsPatchSchema })),
   request('provider.delete', z.object({ instanceId: ProviderInstanceIdSchema })),
@@ -208,6 +210,7 @@ export const RuntimeResultSchemas = {
   'workspaceSession.update': WorkspaceSessionSchema,
   'applicationSession.get': ApplicationSessionSchema,
   'applicationSession.update': ApplicationSessionSchema,
+  'browser.localServers.list': z.array(BrowserLocalServerSchema).max(8),
   'sshTarget.list': z.array(SshTargetSchema),
   'provider.list': z.array(ProviderSettingsEntrySchema),
   'provider.update': ProviderSettingsEntrySchema,

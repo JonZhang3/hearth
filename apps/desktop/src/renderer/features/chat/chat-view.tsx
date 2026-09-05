@@ -1,11 +1,11 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { AlertCircleIcon, ArrowDown01Icon, ArrowRight01Icon, Attachment01Icon, CancelCircleIcon, CheckmarkCircle02Icon, ComputerTerminal01Icon, Copy01Icon, Edit02Icon, EllipsisIcon, File01Icon, MinusSignIcon, PencilLineIcon, Search01Icon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
-import type { ApprovalDecision, ChatActivity, ChatMessage, ChatMessageId, ChatTab, ModelSelection, TurnId, WorkspaceId } from '@hearth/contracts';
+import type { ApprovalDecision, BrowserPendingReference, ChatActivity, ChatMessage, ChatMessageId, ChatTab, ModelSelection, TurnId, WorkspaceId } from '@hearth/contracts';
 import type { RuntimeMode } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@hearth/ui/components/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@hearth/ui/components/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/motion/select';
 import { Message, MessageBubble, MessageBubbleCollapsible, MessageBubbleContent, MessageContent, MessageFooter } from '@hearth/ui/components/agents/message';
 import { ThinkingShimmer } from '@hearth/ui/components/agents/loading-states/thinking-shimmer';
@@ -44,6 +44,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const setChatScroll = useAppStore((state) => state.setChatScroll);
   const projects = useAppStore((state) => state.projects);
   const openFile = useAppStore((state) => state.openFile);
+  const pendingBrowserReferences = useAppStore((state) => state.workspaceSession?.workspaceId === tab.workspaceId ? state.workspaceSession.browser.pendingReferences : []);
+  const removeBrowserReference = useAppStore((state) => state.removeBrowserReference);
   const snapshot = chatState?.snapshot;
   const draft = chatState?.draft ?? '';
   const error = chatState?.error;
@@ -200,6 +202,14 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     setChatDraft(tab.threadId, value);
   };
 
+  /** Adds an explicitly selected browser element to the draft and consumes its pending reference. */
+  const attachBrowserReference = (reference: BrowserPendingReference) => {
+    const text = reference.text ? `\nText: ${reference.text}` : '';
+    const block = `Browser element:\nURL: ${reference.url}\nSelector: ${reference.selector}${text}`;
+    changeDraft(draft ? `${draft}\n\n${block}` : block);
+    void removeBrowserReference(reference.id);
+  };
+
   /** Flushes the draft revision before sending so Runtime can enforce optimistic concurrency. */
   const send = () => {
     void sendChatMessage(tab.threadId);
@@ -319,9 +329,10 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             maxRows={9}
             className={cn('bg-card shadow-sm', error && 'rounded-t-none')}
             leadingAction={<div className="flex min-w-0 flex-1 items-center gap-1">
-              <Button variant="ghost" size="icon-sm" disabled title={t('chat.attachmentsDeferred')} aria-label={t('chat.attachmentsDeferred')}>
-                <HugeiconsIcon icon={Attachment01Icon} className="size-4" aria-hidden="true" />
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" disabled={pendingBrowserReferences.length === 0 || running || submitting} title={pendingBrowserReferences.length === 0 ? t('chat.attachmentsDeferred') : 'Attach browser reference'} aria-label={pendingBrowserReferences.length === 0 ? t('chat.attachmentsDeferred') : 'Attach browser reference'}><HugeiconsIcon icon={Attachment01Icon} className="size-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-80"><DropdownMenuLabel>Browser references</DropdownMenuLabel><DropdownMenuGroup>{pendingBrowserReferences.map((reference) => <DropdownMenuItem key={reference.id} onSelect={() => attachBrowserReference(reference)} className="items-start"><span className="flex min-w-0 flex-col"><span className="truncate font-mono text-xs">{reference.selector}</span><span className="truncate text-xs text-muted-foreground">{reference.url}</span></span></DropdownMenuItem>)}</DropdownMenuGroup></DropdownMenuContent>
+              </DropdownMenu>
               <ProviderModelPicker entries={providerEntries} value={selected} ariaLabel={t('chat.model')} disabled={locked || running || modelPending} presentation="composer" compact={compactModelPicker} collisionBoundaryRef={chatViewRef} onChange={(value) => void selectModel(value)} />
               {!compactComposer ? <Select
                 value={snapshot.thread.interactionMode}

@@ -10,11 +10,11 @@ import {
 } from "react";
 import {
   Add01Icon,
-  BrowserIcon,
   Chat01Icon,
   ComputerTerminal01Icon,
   Files01Icon,
   GitMergeIcon,
+  Globe02Icon,
   HistoryIcon,
   SidebarRightIcon,
 } from "@hugeicons/core-free-icons";
@@ -67,7 +67,7 @@ import { FileExplorer } from "../files/file-explorer";
 import { FileEditor } from "../files/file-editor";
 import { GitDiffView } from "../files/git-diff-view";
 import { ChatView } from "../chat/chat-view";
-import { BrowserTabView } from "../browser/browser-tab-view";
+import { RetainedBrowserLayer } from "../browser/retained-browser-layer";
 import { SourceControlPanel } from "../source-control/source-control-panel";
 import { workspaceNeedsFileWatch, workspaceNeedsGitWatch } from "../files/file-watch-policy";
 import { useWorkspaceFileWatch } from "../files/use-workspace-file-watch";
@@ -90,7 +90,7 @@ const RESOURCE_ACTIONS: ReadonlyArray<{
 }> = [
   { kind: "chat", icon: Chat01Icon },
   { kind: "terminal", icon: ComputerTerminal01Icon },
-  { kind: "browser", icon: BrowserIcon },
+  { kind: "browser", icon: Globe02Icon },
 ];
 
 const RIGHT_TOOLS = [
@@ -317,13 +317,16 @@ export function WorkspaceShell({ active }: { active: boolean }) {
                   }))}
                   value={model.workspaceSession.activeTabId}
                   panelOverlay={
-                    <RetainedTerminalLayer
-                      projects={model.projects}
-                      currentSession={model.workspaceSession}
-                      workbenchVisible={terminalWorkbenchVisible}
-                      onDefaultTitleResolved={model.resolveDefaultTerminalTitle}
-                      onTitleChange={model.setTerminalTitle}
-                    />
+                    <>
+                      <RetainedTerminalLayer
+                        projects={model.projects}
+                        currentSession={model.workspaceSession}
+                        workbenchVisible={terminalWorkbenchVisible}
+                        onDefaultTitleResolved={model.resolveDefaultTerminalTitle}
+                        onTitleChange={model.setTerminalTitle}
+                      />
+                      <RetainedBrowserLayer currentSession={model.workspaceSession} workbenchVisible={!standalone} />
+                    </>
                   }
                   onValueChange={(tabId) => {
                     if (tabId) void model.activateTab(tabId);
@@ -716,7 +719,7 @@ function isReadyBrowserTab(tab: WorkspaceTab): tab is BrowserTab {
 function workspaceTabIcon(tab: WorkspaceTab) {
   if (isReadyFileTab(tab)) return <WorkspaceFileTabIcon tab={tab} />;
   if (isReadyGitDiffTab(tab)) return <WorkspaceGitDiffTabIcon tab={tab} />;
-  if (isReadyBrowserTab(tab)) return <HugeiconsIcon icon={BrowserIcon} className="size-4" strokeWidth={1.6} />;
+  if (isReadyBrowserTab(tab)) return <HugeiconsIcon icon={Globe02Icon} className="size-4" strokeWidth={1.6} />;
   return undefined;
 }
 
@@ -757,7 +760,7 @@ function renderTabContent(
   }
   if (isReadyGitDiffTab(tab)) return <GitDiffView tab={tab} />;
   if (isReadyChatTab(tab)) return <ChatView tab={tab} />;
-  if (isReadyBrowserTab(tab)) return <BrowserTabView tab={tab} />;
+  if (isReadyBrowserTab(tab)) return null;
   const placeholder = tab as { kind: string; title: string };
   return (
     <PlaceholderContent

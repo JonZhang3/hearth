@@ -90,6 +90,7 @@ describe('session snapshot store', () => {
         },
       ],
       activeTabId: 'file-1',
+      browser: { pendingReferences: [], recentEntries: [] },
       sidebar: emptySession.sidebar,
       updatedAt: new Date(0).toISOString(),
     };

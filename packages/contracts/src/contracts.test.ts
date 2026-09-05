@@ -1,8 +1,23 @@
 import { describe, expect, test } from 'bun:test';
-import { ApplicationSessionSchema, AvailableExternalApplicationSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, OpenWithApplicationInputSchema, DirectoryEntrySchema, FileCreateOutcomeSchema, FileRenameOutcomeSchema, GenerateCommitMessageResultSchema, GitChangedEventSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffSourceSchema, GitDiffTabSchema, GitHistoryAuthorsResultSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryItemSchema, GitTagCreateInputSchema, PlaceholderTabSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCloneProgressEventSchema, ProjectCreateInputSchema, parseProjectCloneRemoteUrl, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderAuthSchema, ProviderCapabilitiesSchema, ProviderModelSchema, ProviderResumeCursorSchema, RuntimeReadyEventSchema, RuntimeRequestSchema, RuntimeResponseSchema, RuntimeWireMessageSchema, TerminalAgentProviderSessionSchema, TerminalLinkClassificationSchema, TerminalLinkTargetSchema, TerminalTabSchema, WorkspaceSessionSchema } from './index';
+import { ApplicationSessionSchema, AvailableExternalApplicationSchema, BrowserGuestRegistrationSchema, BrowserPreviewFrameSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, OpenWithApplicationInputSchema, DirectoryEntrySchema, FileCreateOutcomeSchema, FileRenameOutcomeSchema, GenerateCommitMessageResultSchema, GitChangedEventSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffSourceSchema, GitDiffTabSchema, GitHistoryAuthorsResultSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryItemSchema, GitTagCreateInputSchema, PlaceholderTabSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCloneProgressEventSchema, ProjectCreateInputSchema, parseProjectCloneRemoteUrl, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderAuthSchema, ProviderCapabilitiesSchema, ProviderModelSchema, ProviderResumeCursorSchema, RuntimeReadyEventSchema, RuntimeRequestSchema, RuntimeResponseSchema, RuntimeWireMessageSchema, TerminalAgentProviderSessionSchema, TerminalLinkClassificationSchema, TerminalLinkTargetSchema, TerminalTabSchema, WorkspaceSessionSchema } from './index';
 
 describe('runtime contracts', () => {
   const operationId = '00000000-0000-4000-8000-000000000001';
+
+  test('validates Browser guest presentation defaults and preview frames', () => {
+    expect(BrowserGuestRegistrationSchema.parse({
+      tabId: 'browser-1',
+      workspaceId: 'workspace-1',
+      webContentsId: 42,
+      partition: 'persist:hearth-browser-default',
+      zoom: 1.25,
+      colorScheme: 'dark',
+    })).toMatchObject({ zoom: 1.25, colorScheme: 'dark' });
+    expect(BrowserPreviewFrameSchema.parse({
+      dataUrl: 'data:image/jpeg;base64,abc',
+      createdAt: new Date(0).toISOString(),
+    }).dataUrl).toStartWith('data:image/jpeg');
+  });
 
   test('defaults commit-message settings and drops the removed text-generation field', () => {
     expect(ProviderApplicationSettingsSchema.parse({ textGenerationModel: { instanceId: 'codex', model: 'gpt-5' } })).toEqual({
@@ -784,6 +799,11 @@ describe('runtime contracts', () => {
       updatedAt: '2026-01-01T00:00:00.000Z',
     };
     expect(WorkspaceSessionSchema.safeParse(workspaceSession).success).toBeTrue();
+    const legacyBrowserHistory = WorkspaceSessionSchema.parse({
+      ...workspaceSession,
+      browser: { pendingReferences: [], recentUrls: ['https://example.com/'] },
+    });
+    expect(legacyBrowserHistory.browser.recentEntries).toEqual([{ url: 'https://example.com/' }]);
     const legacySourceControl = WorkspaceSessionSchema.parse({
       ...workspaceSession,
       sidebar: {

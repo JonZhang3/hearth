@@ -464,6 +464,108 @@ describe('Renderer application store', () => {
 
       await useAppStore.getState().updateBrowserTab(created.id, { url: 'https://example.com/', zoom: 1.25 });
       expect(persisted.tabs[0]).toMatchObject({ id: created.id, url: 'https://example.com/', zoom: 1.25 });
+      expect(persisted.browser.recentEntries).toEqual([{ url: 'https://example.com/' }]);
+
+      await useAppStore.getState().updateBrowserTab(created.id, { title: 'Example', faviconUrl: 'https://example.com/favicon.ico' });
+      expect(persisted.browser.recentEntries).toEqual([{
+        url: 'https://example.com/',
+        title: 'Example',
+        faviconUrl: 'https://example.com/favicon.ico',
+      }]);
+
+      await useAppStore.getState().updateBrowserTab(created.id, { url: 'https://second.example/' });
+      expect(persisted.tabs[0]).not.toHaveProperty('faviconUrl');
+      expect(persisted.browser.recentEntries).toEqual([
+        { url: 'https://second.example/' },
+        { url: 'https://example.com/', title: 'Example', faviconUrl: 'https://example.com/favicon.ico' },
+      ]);
+
+      await useAppStore.getState().removeBrowserRecentEntry('https://example.com/');
+      expect(persisted.browser.recentEntries).toEqual([{ url: 'https://second.example/' }]);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('releases a Browser guest before removing its Workspace tab', async () => {
+    const previous = globalThis.window;
+    const { session } = chatSession();
+    const tab: BrowserTab = {
+      id: 'browser-tab',
+      kind: 'browser',
+      title: 'Example',
+      status: 'ready',
+      workspaceId: WORKSPACE_ID,
+      url: 'https://example.com/',
+      profileId: 'default',
+      viewport: { mode: 'fill' },
+      zoom: 1,
+      colorScheme: 'system',
+      createdAt: new Date(0).toISOString(),
+    };
+    const events: string[] = [];
+    const browserSession: WorkspaceSession = { ...session, tabs: [tab], activeTabId: tab.id };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          browser: {
+            closeTab: async () => {
+              events.push('guest-closed');
+              return null;
+            },
+          },
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            events.push('workspace-updated');
+            return next;
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: browserSession });
+      await useAppStore.getState().closeTab(tab.id);
+
+      expect(events).toEqual(['guest-closed', 'workspace-updated']);
+      expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(0);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('removes a Browser tab when its guest was already destroyed', async () => {
+    const previous = globalThis.window;
+    const { session } = chatSession();
+    const tab: BrowserTab = {
+      id: 'destroyed-browser-tab',
+      kind: 'browser',
+      title: 'Example',
+      status: 'ready',
+      workspaceId: WORKSPACE_ID,
+      url: 'https://example.com/',
+      profileId: 'default',
+      viewport: { mode: 'fill' },
+      zoom: 1,
+      colorScheme: 'system',
+      createdAt: new Date(0).toISOString(),
+    };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          browser: { closeTab: async () => { throw new Error('Browser guest is not available.'); } },
+          updateWorkspaceSession: async (next: WorkspaceSession) => next,
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: { ...session, tabs: [tab], activeTabId: tab.id } });
+      await useAppStore.getState().closeTab(tab.id);
+
+      expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(0);
+      expect(useAppStore.getState().workspaceError).toBeUndefined();
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });

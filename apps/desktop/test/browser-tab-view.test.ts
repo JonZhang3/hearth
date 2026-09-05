@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { BrowserTab, WorkspaceId } from '@hearth/contracts';
 
-import { browserPartition, resolveBrowserAddress } from '../src/renderer/features/browser/browser-tab-view';
+import { browserLocalServersEqual, browserPartition, readBrowserGuestId, resolveBrowserAddress, selectBrowserFaviconUrl } from '../src/renderer/features/browser/browser-tab-view';
 
 const tab = {
   id: 'browser-tab', kind: 'browser', title: 'Browser', status: 'ready',
@@ -13,6 +13,7 @@ describe('Browser tab state', () => {
   test('normalizes hosts and search queries without accepting arbitrary schemes', () => {
     expect(resolveBrowserAddress('example.com/docs')).toBe('https://example.com/docs');
     expect(resolveBrowserAddress('https://example.com')).toBe('https://example.com');
+    expect(resolveBrowserAddress('localhost:5173')).toBe('http://localhost:5173');
     expect(resolveBrowserAddress('browser integration')).toBe('https://www.google.com/search?q=browser%20integration');
     expect(resolveBrowserAddress('javascript:alert(1)')).toBe('https://www.google.com/search?q=javascript%3Aalert(1)');
   });
@@ -21,5 +22,24 @@ describe('Browser tab state', () => {
     expect(browserPartition(tab)).toBe('persist:hearth-browser-default');
     expect(browserPartition({ ...tab, profileId: 'workspace' })).toBe('persist:hearth-browser-workspace-workspace-browser');
     expect(browserPartition({ ...tab, profileId: 'private' })).toBe('hearth-browser-private-browser-tab');
+  });
+
+  test('accepts only bounded HTTP favicon metadata', () => {
+    expect(selectBrowserFaviconUrl(['/favicon.png'], 'https://example.com/docs')).toBe('https://example.com/favicon.png');
+    expect(selectBrowserFaviconUrl(['file:///tmp/favicon.png', 'https://cdn.example.com/favicon.svg'], 'https://example.com')).toBe('https://cdn.example.com/favicon.svg');
+    expect(selectBrowserFaviconUrl(['data:image/png;base64,abc'], 'https://example.com')).toBeUndefined();
+  });
+
+  test('keeps equivalent local server snapshots referentially stable', () => {
+    const servers = [{ host: 'localhost', port: 5173, url: 'http://localhost:5173/', processName: 'node', pid: 42 }];
+    expect(browserLocalServersEqual(servers, [...servers])).toBeTrue();
+    expect(browserLocalServersEqual(servers, [{ ...servers[0]!, pid: 43 }])).toBeFalse();
+  });
+
+  test('waits for a live Webview guest before reading its ID', () => {
+    expect(readBrowserGuestId(undefined)).toBeUndefined();
+    expect(readBrowserGuestId({ getWebContentsId: () => { throw new Error('guest is not attached'); } })).toBeUndefined();
+    expect(readBrowserGuestId({ getWebContentsId: () => 0 })).toBeUndefined();
+    expect(readBrowserGuestId({ getWebContentsId: () => 42 })).toBe(42);
   });
 });

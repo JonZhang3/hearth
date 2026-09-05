@@ -1,0 +1,53 @@
+import { z } from 'zod';
+import { WorkspaceIdSchema } from './workspace.ts';
+
+export const BrowserTabIdSchema = z.string().min(1).max(256);
+
+export const BrowserGuestRegistrationSchema = z.object({
+  tabId: BrowserTabIdSchema,
+  workspaceId: WorkspaceIdSchema,
+  webContentsId: z.number().int().positive(),
+  partition: z.string().min(1).max(256),
+  zoom: z.number().min(0.25).max(5),
+  colorScheme: z.enum(['system', 'light', 'dark']),
+});
+export type BrowserGuestRegistration = z.infer<typeof BrowserGuestRegistrationSchema>;
+
+export const BrowserGuestCommandSchema = z.discriminatedUnion('action', [
+  z.object({ tabId: BrowserTabIdSchema, action: z.literal('navigate'), url: z.string().min(1).max(16_384) }),
+  z.object({ tabId: BrowserTabIdSchema, action: z.enum(['back', 'forward', 'reload', 'hard-reload', 'stop', 'open-devtools']) }),
+  z.object({ tabId: BrowserTabIdSchema, action: z.literal('set-zoom'), zoom: z.number().min(0.25).max(5) }),
+  z.object({ tabId: BrowserTabIdSchema, action: z.literal('set-color-scheme'), colorScheme: z.enum(['system', 'light', 'dark']) }),
+  z.object({ tabId: BrowserTabIdSchema, action: z.enum(['clear-cookies', 'clear-cache']) }),
+]);
+export type BrowserGuestCommand = z.infer<typeof BrowserGuestCommandSchema>;
+
+export const BrowserCaptureArtifactSchema = z.object({
+  path: z.string().min(1),
+  dataUrl: z.string().min(1),
+  createdAt: z.string().datetime(),
+});
+export type BrowserCaptureArtifact = z.infer<typeof BrowserCaptureArtifactSchema>;
+
+export const BrowserPreviewFrameSchema = z.object({
+  dataUrl: z.string().min(1),
+  createdAt: z.string().datetime(),
+});
+export type BrowserPreviewFrame = z.infer<typeof BrowserPreviewFrameSchema>;
+
+export const BrowserElementReferenceSchema = z.object({
+  url: z.string().max(16_384),
+  selector: z.string().min(1).max(4_096),
+  tagName: z.string().min(1).max(128),
+  text: z.string().max(2_000),
+});
+export type BrowserElementReference = z.infer<typeof BrowserElementReferenceSchema>;
+
+export const BrowserLocalServerSchema = z.object({
+  host: z.string().min(1).max(253),
+  port: z.number().int().min(1).max(65_535),
+  url: z.string().url().max(2_048),
+  processName: z.string().min(1).max(256).optional(),
+  pid: z.number().int().positive(),
+});
+export type BrowserLocalServer = z.infer<typeof BrowserLocalServerSchema>;

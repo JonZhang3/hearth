@@ -204,6 +204,15 @@ export const BrowserViewportSchema = z.discriminatedUnion('mode', [
 ]);
 export type BrowserViewport = z.infer<typeof BrowserViewportSchema>;
 
+const BrowserFaviconUrlSchema = z.string().url().max(4_096).refine((value) => /^https?:\/\//i.test(value));
+
+export const BrowserRecentEntrySchema = z.object({
+  url: z.string().url().max(16_384),
+  title: z.string().min(1).max(512).optional(),
+  faviconUrl: BrowserFaviconUrlSchema.optional(),
+});
+export type BrowserRecentEntry = z.infer<typeof BrowserRecentEntrySchema>;
+
 /** Persists only reconstructable browser state; page contents remain owned by Chromium. */
 export const BrowserTabSchema = z.object({
   id: z.string().min(1),
@@ -216,9 +225,20 @@ export const BrowserTabSchema = z.object({
   viewport: BrowserViewportSchema,
   zoom: z.number().min(0.25).max(5),
   colorScheme: z.enum(['system', 'light', 'dark']),
+  faviconUrl: BrowserFaviconUrlSchema.optional(),
   createdAt: z.string().datetime(),
 });
 export type BrowserTab = z.infer<typeof BrowserTabSchema>;
+
+export const BrowserPendingReferenceSchema = z.object({
+  id: z.string().min(1),
+  url: z.string().max(16_384),
+  selector: z.string().min(1).max(4_096),
+  tagName: z.string().min(1).max(128),
+  text: z.string().max(2_000),
+  createdAt: z.string().datetime(),
+});
+export type BrowserPendingReference = z.infer<typeof BrowserPendingReferenceSchema>;
 
 export const FileTabViewModeSchema = z.enum(['source', 'preview']);
 export type FileTabViewMode = z.infer<typeof FileTabViewModeSchema>;
@@ -267,10 +287,24 @@ export type WorkspaceSidebarTool = z.infer<typeof WorkspaceSidebarToolSchema>;
 export const WorkspaceTabSchema = z.union([TerminalTabSchema, FileTabSchema, GitDiffTabSchema, ChatTabSchema, BrowserTabSchema, PlaceholderTabSchema]);
 export type WorkspaceTab = z.infer<typeof WorkspaceTabSchema>;
 
+const WorkspaceBrowserStateSchema = z.preprocess((input) => {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
+  const browser = input as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(browser, 'recentEntries') || !Array.isArray(browser.recentUrls)) return browser;
+  return {
+    ...browser,
+    recentEntries: browser.recentUrls.flatMap((url) => typeof url === 'string' ? [{ url }] : []),
+  };
+}, z.object({
+  pendingReferences: z.array(BrowserPendingReferenceSchema).max(20),
+  recentEntries: z.array(BrowserRecentEntrySchema).max(20).default([]),
+}));
+
 const WorkspaceSessionBodySchema = z.object({
   workspaceId: WorkspaceIdSchema,
   tabs: z.array(WorkspaceTabSchema),
   activeTabId: z.string().min(1).nullable(),
+  browser: WorkspaceBrowserStateSchema.default({ pendingReferences: [], recentEntries: [] }),
   sidebar: z.object({
     visible: z.boolean(),
     width: z.number().int().min(240),

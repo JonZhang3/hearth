@@ -441,6 +441,7 @@ test('runtime storage persists Project, Workspace, and recovery snapshots', () =
           },
         ],
         activeTabId: 'tab-1',
+        browser: { pendingReferences: [], recentEntries: [] },
         sidebar: {
           visible: true,
           width: 360,

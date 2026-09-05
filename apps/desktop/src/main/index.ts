@@ -65,6 +65,9 @@ import {
   ChatThreadReadInputSchema,
   ChatTabCreateInputSchema,
   ChatThreadStatesInputSchema,
+  BrowserGuestCommandSchema,
+  BrowserGuestRegistrationSchema,
+  BrowserTabIdSchema,
   ThreadIdSchema,
   UserInputResponseSchema,
 } from '@hearth/contracts';
@@ -85,6 +88,7 @@ import { readWindowState, writeWindowState, type WindowSize } from './window-siz
 import { resolveSystemScrollbarVisibility } from './system-scrollbar-visibility';
 import { matchesPendingCloseRequest, resolveWindowCloseAction } from './window-close-decision';
 import { isAllowedBrowserGuestUrl, isAllowedBrowserPartition } from './browser-guest-policy';
+import { BrowserGuestManager } from './browser-guest-manager';
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string;
 declare const MAIN_WINDOW_VITE_NAME: string;
@@ -363,6 +367,7 @@ if (!app.isPackaged) app.setName('Hearth Dev');
 
 // Hearth-owned Runtime data remains independent from Electron's platform-managed profile.
 const hearthDataRoot = resolveHearthDataRoot(homedir(), app.isPackaged);
+const browserGuests = new BrowserGuestManager(path.join(hearthDataRoot, 'browser-artifacts'));
 mkdirSync(hearthDataRoot, { recursive: true });
 app.setAppLogsPath();
 
@@ -715,6 +720,45 @@ function registerDesktopHandlers(): void {
       session: ApplicationSessionSchema.parse(session),
     }),
   );
+  ipcMain.handle('hearth:browser:register', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    await browserGuests.register(event.sender, BrowserGuestRegistrationSchema.parse(input));
+    return null;
+  });
+  ipcMain.handle('hearth:browser:close-tab', async (event, tabId: unknown) => {
+    assertTrustedSender(event);
+    await browserGuests.closeTab(event.sender, BrowserTabIdSchema.parse(tabId));
+    return null;
+  });
+  ipcMain.handle('hearth:browser:command', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    await browserGuests.command(event.sender, BrowserGuestCommandSchema.parse(input));
+    return null;
+  });
+  ipcMain.handle('hearth:browser:capture', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const value = input as { tabId?: unknown; persist?: unknown };
+    if (typeof value.tabId !== 'string' || !value.tabId || typeof value.persist !== 'boolean') throw new Error('Browser capture input is invalid.');
+    return browserGuests.capture(event.sender, value.tabId, value.persist);
+  });
+  ipcMain.handle('hearth:browser:capture-frame', async (event, tabId: unknown) => {
+    assertTrustedSender(event);
+    return browserGuests.captureFrame(event.sender, BrowserTabIdSchema.parse(tabId));
+  });
+  ipcMain.handle('hearth:browser:pick-element', async (event, tabId: unknown) => {
+    assertTrustedSender(event);
+    if (typeof tabId !== 'string' || !tabId) throw new Error('Browser tab id is invalid.');
+    return browserGuests.pickElement(event.sender, tabId);
+  });
+  ipcMain.handle('hearth:browser:toggle-preview', async (event, tabId: unknown) => {
+    assertTrustedSender(event);
+    if (typeof tabId !== 'string' || !tabId) throw new Error('Browser tab id is invalid.');
+    return browserGuests.togglePreview(event.sender, tabId);
+  });
+  ipcMain.handle('hearth:browser:local-servers', async (event, workspaceId: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('browser.localServers.list', { workspaceId: WorkspaceIdSchema.parse(workspaceId) });
+  });
   ipcMain.handle('hearth:provider:list', async () => (await requireRuntimeClient()).request('provider.list', {}));
   ipcMain.handle('hearth:provider:update', async (_event, patch: unknown) =>
     (await requireRuntimeClient()).request('provider.update', {
@@ -1337,7 +1381,10 @@ app.on('activate', () => {
 });
 
 app.on('before-quit', (event) => {
-  if (quitCompleted) return;
+  if (quitCompleted) {
+    browserGuests.closeAll();
+    return;
+  }
   if (!rendererCloseApproved && mainWindow && !mainWindow.isDestroyed()) {
     event.preventDefault();
     if (!rendererReady || rendererProcessGone || (mainWindow.webContents.isCrashed?.() ?? false)) {
@@ -1351,6 +1398,7 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   if (quitting) return;
   quitting = true;
+  browserGuests.closeAll();
   if (restartTimer) clearTimeout(restartTimer);
   if (runtimeStabilityTimer) clearTimeout(runtimeStabilityTimer);
   void (async () => {

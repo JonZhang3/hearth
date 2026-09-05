@@ -112,6 +112,12 @@ import {
   type ChatUpdatedEvent,
   type ThreadId,
   type UserInputResponse,
+  type BrowserCaptureArtifact,
+  type BrowserElementReference,
+  type BrowserGuestCommand,
+  type BrowserGuestRegistration,
+  type BrowserLocalServer,
+  type BrowserPreviewFrame,
 } from '@hearth/contracts';
 
 export interface HearthFilesApi {
@@ -224,6 +230,19 @@ export interface HearthChatApi {
   onUpdated(listener: (event: ChatUpdatedEvent) => void): () => void;
 }
 
+export interface HearthBrowserApi {
+  /** Registers a guest only after Chromium has attached it to the trusted Renderer. */
+  register(input: BrowserGuestRegistration): Promise<null>;
+  /** Releases Main-owned resources before the Renderer removes a Browser tab. */
+  closeTab(tabId: string): Promise<null>;
+  command(input: BrowserGuestCommand): Promise<null>;
+  capture(tabId: string, persist?: boolean): Promise<BrowserCaptureArtifact>;
+  captureFrame(tabId: string): Promise<BrowserPreviewFrame>;
+  pickElement(tabId: string): Promise<BrowserElementReference | null>;
+  togglePreview(tabId: string): Promise<boolean>;
+  listLocalServers(workspaceId: WorkspaceId): Promise<BrowserLocalServer[]>;
+}
+
 export interface HearthDesktopApi {
   /** Returns the operating system platform hosting the desktop application. */
   getPlatform(): NodeJS.Platform;
@@ -252,6 +271,7 @@ export interface HearthDesktopApi {
   readonly terminal: HearthTerminalApi;
   readonly providers: HearthProviderApi;
   readonly chat: HearthChatApi;
+  readonly browser: HearthBrowserApi;
   readonly sshTargets: HearthSshTargetApi;
   readonly files: HearthFilesApi;
   readonly git: HearthGitApi;
@@ -341,6 +361,17 @@ const chat: HearthChatApi = {
     ipcRenderer.on('hearth:chat:updated', handler);
     return () => ipcRenderer.removeListener('hearth:chat:updated', handler);
   },
+};
+
+const browser: HearthBrowserApi = {
+  register: (input) => ipcRenderer.invoke('hearth:browser:register', input),
+  closeTab: (tabId) => ipcRenderer.invoke('hearth:browser:close-tab', tabId),
+  command: (input) => ipcRenderer.invoke('hearth:browser:command', input),
+  capture: (tabId, persist = true) => ipcRenderer.invoke('hearth:browser:capture', { tabId, persist }),
+  captureFrame: (tabId) => ipcRenderer.invoke('hearth:browser:capture-frame', tabId),
+  pickElement: (tabId) => ipcRenderer.invoke('hearth:browser:pick-element', tabId),
+  togglePreview: (tabId) => ipcRenderer.invoke('hearth:browser:toggle-preview', tabId),
+  listLocalServers: (workspaceId) => ipcRenderer.invoke('hearth:browser:local-servers', workspaceId),
 };
 
 const files: HearthFilesApi = {
@@ -501,6 +532,7 @@ const desktopApi: HearthDesktopApi = {
   terminal,
   providers,
   chat,
+  browser,
   sshTargets,
   files,
   git,
