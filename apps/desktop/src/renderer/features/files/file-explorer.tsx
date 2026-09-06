@@ -29,6 +29,7 @@ import { useTranslation } from 'react-i18next';
 import {
   VirtualTreeViewport, type VirtualTreeViewportHandle,
 } from '../../components/virtual-tree/virtual-tree';
+import { TREE_LEVEL_INDENT } from '../../components/virtual-tree/tree-layout';
 import { isFilePathWithin, replaceFilePathPrefix, useAppStore } from '../../store/app-store';
 import { useTheme } from '../../theme/theme-provider';
 import { ExternalApplicationIcon } from '../external-applications/external-application-icon';
@@ -62,7 +63,6 @@ const TREE_ROW_HEIGHT = 32;
 const TREE_OVERSCAN = 20;
 /** Biases the row cache toward the active scroll direction before rows become visible. */
 const TREE_LOOK_AHEAD = 520;
-const TREE_INDENT = 20;
 const DIRECTORY_REFRESH_CONCURRENCY = 6;
 
 interface CopiedEntry {
@@ -126,7 +126,7 @@ function FileExplorerEntryRow(props: FileExplorerEntryRowProps) {
       aria-level={level + 1}
       aria-expanded={isDirectory ? expanded : undefined}
       className="z-10 h-full w-max min-w-full ps-(--tree-padding) outline-hidden select-none"
-      style={{ '--tree-padding': `${level * TREE_INDENT}px` } as CSSProperties}
+      style={{ '--tree-padding': `${level * TREE_LEVEL_INDENT}px` } as CSSProperties}
     >
       <span
         data-slot="tree-item-label"
@@ -780,7 +780,7 @@ export function FileExplorer({ workspaceId, workspacePath, rootName }: { workspa
     contextMenuOpen,
     expandedPaths,
     focusedPath,
-    indent: TREE_INDENT,
+    indent: TREE_LEVEL_INDENT,
     interactiveRowKey,
     renamingItem,
     theme: resolvedTheme,
@@ -822,7 +822,7 @@ export function FileExplorer({ workspaceId, workspacePath, rootName }: { workspa
             role="treeitem"
             aria-level={interactiveRow.level + 1}
             className="h-full w-max min-w-full select-none"
-            style={{ paddingInlineStart: interactiveRow.level * TREE_INDENT }}
+            style={{ paddingInlineStart: interactiveRow.level * TREE_LEVEL_INDENT }}
           >
             <div className={cn('flex h-8 w-max min-w-full items-center gap-1 whitespace-nowrap rounded-md bg-background px-2 py-1 text-sm', !isDirectory && 'ps-7')}>
               {isDirectory ? <span aria-hidden="true" className="size-4 shrink-0" /> : null}

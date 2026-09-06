@@ -14,13 +14,17 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/t
 import { useCallback, useInsertionEffect, useMemo } from 'react';
 
 import type { VirtualTreeRowAdapter } from '../../components/virtual-tree/virtual-tree';
+import {
+  TREE_DISCLOSURE_COLUMN_WIDTH,
+  TREE_LEVEL_INDENT,
+  TREE_ROW_INLINE_PADDING,
+} from '../../components/virtual-tree/tree-layout';
 import { bindFileTypeIcon, ensureFileTypeIconSprite } from '../../components/file-type-icon';
 import { useTheme } from '../../theme/theme-provider';
 import type { SourceControlTreeRow } from './source-control-tree-model';
 
 const SOURCE_CONTROL_ROW_FONT = '14px ui-sans-serif, system-ui, sans-serif';
 const SOURCE_CONTROL_ROW_FIXED_WIDTH = 158;
-const SOURCE_CONTROL_TREE_INDENT = 16;
 
 const STATUS_LABELS: Record<GitFileStatus, string> = {
   added: 'A',
@@ -123,11 +127,11 @@ function renderSourceControlRowSlot(labels: SourceControlRowLabels) {
   return (
     <div
       data-slot="source-control-tree-item"
-      className="group relative flex h-8 w-full min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded-md pr-4 pl-2 text-sm transition-colors hover:bg-accent"
+      className="group relative flex h-8 w-full min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded-md pe-4 text-sm transition-colors hover:bg-accent"
     >
-      <span data-row-chevron className="inline-flex transition-transform duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"><HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="size-3.5 text-muted-foreground" /></span>
-      <span data-row-folder-closed><HugeiconsIcon icon={Folder01Icon} strokeWidth={1.7} className="size-4 text-muted-foreground" /></span>
-      <span data-row-folder-open><HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.7} className="size-4 text-muted-foreground" /></span>
+      <span data-row-chevron className="inline-flex transition-transform duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"><HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="size-4 text-muted-foreground" /></span>
+      <span data-row-folder-closed><HugeiconsIcon icon={Folder01Icon} strokeWidth={1.6} className="size-4 text-muted-foreground" /></span>
+      <span data-row-folder-open><HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.6} className="size-4 text-muted-foreground" /></span>
       <span data-row-file className="size-4 shrink-0" />
       <span className="flex min-w-0 flex-1 items-center gap-1">
         <span data-row-name className="min-w-0 truncate" />
@@ -214,7 +218,8 @@ export function useSourceControlRowAdapter({
     slot.root.dataset.changeRowId = row.id;
     slot.root.setAttribute('role', 'treeitem');
     slot.root.setAttribute('aria-level', String(row.depth + 1));
-    slot.root.style.paddingInlineStart = `${row.depth * SOURCE_CONTROL_TREE_INDENT}px`;
+    slot.root.style.paddingInlineStart = `${row.depth * TREE_LEVEL_INDENT}px`;
+    slot.label.style.paddingInlineStart = `${TREE_ROW_INLINE_PADDING + (row.treeView && !isExpandable ? TREE_DISCLOSURE_COLUMN_WIDTH : 0)}px`;
     if (isExpandable) slot.root.setAttribute('aria-expanded', String(expanded));
     else slot.root.removeAttribute('aria-expanded');
     slot.label.classList.toggle('h-8', !hasGroupSpacing);
@@ -256,7 +261,8 @@ export function useSourceControlRowAdapter({
     const statsWidth = (row.change?.additions ? formatNumber(row.change.additions).length * 8 + 12 : 0)
       + (row.change?.deletions ? formatNumber(row.change.deletions).length * 8 + 12 : 0);
     const secondaryLabelWidth = row.secondaryLabel ? measureLabel(row.secondaryLabel) + 4 : 0;
-    return Math.ceil(measureLabel(row.label) + secondaryLabelWidth) + row.depth * SOURCE_CONTROL_TREE_INDENT
+    return Math.ceil(measureLabel(row.label) + secondaryLabelWidth) + row.depth * TREE_LEVEL_INDENT
+      + (row.treeView && row.kind === 'file' ? TREE_DISCLOSURE_COLUMN_WIDTH : 0)
       + SOURCE_CONTROL_ROW_FIXED_WIDTH + statsWidth;
   }, [formatNumber]);
   const renderSlot = useCallback(() => renderSourceControlRowSlot(labels), [labels]);

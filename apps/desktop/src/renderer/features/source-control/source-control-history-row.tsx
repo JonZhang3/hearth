@@ -1,4 +1,4 @@
-import { ArrowDown01Icon, CloudIcon, CopyIcon, File01Icon, Folder01Icon, FolderOpenIcon, GitBranchIcon, LinkSquare01Icon, Tag01Icon, Target02Icon } from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, CloudIcon, CopyIcon, Folder01Icon, FolderOpenIcon, GitBranchIcon, LinkSquare01Icon, Tag01Icon, Target02Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { GitFileArea, GitFileStatus, GitHistoryItem, GitHistoryRef } from '@hearth/contracts';
 import { Avatar, AvatarFallback, AvatarImage } from '@hearth/ui/components/avatar';
@@ -16,6 +16,9 @@ import { cn } from '@hearth/ui/lib/utils';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { FileTypeIcon } from '../../components/file-type-icon';
+import { getTreeRowContentInset, TREE_LEVEL_INDENT } from '../../components/virtual-tree/tree-layout';
+
 import { getAuthorInitials, getGitHubAvatarUrl } from './source-control-history-actions';
 import type { HistoryGraphColor, HistoryGraphLane, HistoryGraphRow } from './source-control-history-graph';
 import { getDisplayHistoryRefs, getVisibleHistoryRefLimit } from './source-control-history-refs';
@@ -25,7 +28,7 @@ const GRAPH_ROW_HEIGHT = 32;
 export type CommitHistoryDisplayRow =
   | { key: string; kind: 'commit'; graph: HistoryGraphRow }
   | { key: string; kind: 'directory'; scope: string; path: string; label: string; depth: number; fileCount: number; expanded: boolean; collapseKeys: readonly string[]; lanes: readonly HistoryGraphLane[] }
-  | { key: string; kind: 'file'; path: string; label?: string; secondaryLabel?: string; depth?: number; previousPath?: string; status: GitFileStatus; area?: GitFileArea; commit?: string; lanes: readonly HistoryGraphLane[] }
+  | { key: string; kind: 'file'; path: string; label?: string; secondaryLabel?: string; depth?: number; treeView?: boolean; previousPath?: string; status: GitFileStatus; area?: GitFileArea; commit?: string; lanes: readonly HistoryGraphLane[] }
   | { key: string; kind: 'boundary'; boundary: 'worktree' | 'incoming' | 'outgoing'; label: string; detail?: string; lanes: readonly HistoryGraphLane[]; color: HistoryGraphColor; startsGraph?: boolean }
   | { key: string; kind: 'gap'; label: string };
 
@@ -196,8 +199,15 @@ export function CommitHistoryRow({
     return (
       <button type="button" className="flex h-full w-full min-w-0 items-center text-left hover:bg-accent/60" onClick={() => onOpenFile(row)}>
         <HistoryGraphSvg lanes={row.lanes} metrics={metrics} />
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 pe-2 ps-1" style={{ paddingInlineStart: `${depth * 16 + 4}px` }}>
-          <HugeiconsIcon icon={File01Icon} aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.7} />
+        <span
+          className={cn('flex min-w-0 flex-1 items-center pe-2', row.treeView ? 'gap-1' : 'gap-1.5')}
+          style={{
+            paddingInlineStart: row.treeView
+              ? getTreeRowContentInset(depth, false)
+              : depth * TREE_LEVEL_INDENT + 4,
+          }}
+        >
+          <FileTypeIcon path={row.path} className={row.treeView ? 'size-4' : 'size-3.5'} />
           <span className="min-w-0 truncate" title={row.path}>{row.label ?? row.path}</span>
           {row.secondaryLabel ? <span className="min-w-0 flex-1 truncate text-muted-foreground" title={row.path}>{row.secondaryLabel}</span> : <span className="min-w-0 flex-1" />}
           <span className="shrink-0 text-muted-foreground">{row.status.slice(0, 1).toUpperCase()}</span>
@@ -214,9 +224,9 @@ export function CommitHistoryRow({
         onClick={() => onToggle(row)}
       >
         <HistoryGraphSvg lanes={row.lanes} metrics={metrics} />
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 pe-2 ps-1" style={{ paddingInlineStart: `${row.depth * 16 + 4}px` }}>
-          <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" className={cn('size-3 shrink-0 text-muted-foreground transition-transform', !row.expanded && '-rotate-90')} strokeWidth={2} />
-          <HugeiconsIcon icon={row.expanded ? FolderOpenIcon : Folder01Icon} aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.7} />
+        <span className="flex min-w-0 flex-1 items-center gap-1 pe-2" style={{ paddingInlineStart: `${getTreeRowContentInset(row.depth, true)}px` }}>
+          <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" className={cn('size-4 shrink-0 text-muted-foreground transition-transform', !row.expanded && '-rotate-90')} strokeWidth={2} />
+          <HugeiconsIcon icon={row.expanded ? FolderOpenIcon : Folder01Icon} aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.6} />
           <span className="min-w-0 flex-1 truncate" title={row.path}>{row.label}</span>
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{row.fileCount}</span>
         </span>

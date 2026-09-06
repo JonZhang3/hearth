@@ -29,6 +29,7 @@ describe('Source Control tree projection', () => {
     expect(rows.find((row) => row.id === 'directory:unstaged:apps/desktop')).toMatchObject({
       label: 'apps/desktop',
       fileCount: 2,
+      treeView: true,
       collapseKeys: ['unstaged:apps', 'unstaged:apps/desktop'],
     });
     expect(rows.find((row) => row.id === 'directory:unstaged:apps/desktop')?.actions).toEqual({
@@ -65,6 +66,7 @@ describe('Source Control tree projection', () => {
     expect(unstagedFile).toMatchObject({
       label: 'main.ts',
       secondaryLabel: 'apps/desktop/src',
+      treeView: false,
     });
     expect(rootFile).toMatchObject({
       label: 'README.md',

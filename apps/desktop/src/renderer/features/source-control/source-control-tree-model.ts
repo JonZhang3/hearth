@@ -20,6 +20,7 @@ export interface SourceControlTreeRow {
   path: string;
   fileCount: number;
   expanded: boolean;
+  treeView: boolean;
   collapseKeys: readonly string[];
   change?: GitFileChange;
   actions: SourceControlActionPaths;
@@ -51,6 +52,7 @@ function createFileRow(change: GitFileChange, depth: number, showParentPath: boo
     path: change.path,
     fileCount: 1,
     expanded: false,
+    treeView: !showParentPath,
     collapseKeys: [],
     change,
     actions: createActionPaths(change.area, [change]),
@@ -86,6 +88,7 @@ export function projectSourceControlRows(
       path: '',
       fileCount: areaEntries.length,
       expanded,
+      treeView: mode === 'tree',
       collapseKeys: [],
       actions: createActionPaths(area, areaEntries),
     });
@@ -114,6 +117,7 @@ export function projectSourceControlRows(
         path: projected.path,
         fileCount: projected.descendants.length,
         expanded: projected.expanded,
+        treeView: true,
         collapseKeys,
         actions: createActionPaths(area, projected.descendants),
       });
