@@ -18,6 +18,7 @@ import {
   ProjectCreateInputSchema,
   ProjectIdSchema,
   ProviderApplicationSettingsPatchSchema,
+  ProviderBackgroundActivitySchema,
   ProviderInstanceIdSchema,
   ProviderMaintenancePrepareInputSchema,
   ProviderSettingsPatchSchema,
@@ -121,8 +122,22 @@ const runtimeGitWatchedWorkspaces = new Set<WorkspaceId>();
 const runtimeGitWatchStarts = new Map<WorkspaceId, Promise<void>>();
 const boundWatchOwners = new Set<number>();
 let runtimeReadyCount = 0;
+let hostSuspended = false;
+let hostLocked = false;
+let hostLowPower = false;
+let hostThermalState: 'unknown' | 'nominal' | 'fair' | 'serious' | 'critical' = 'unknown';
 // Readiness is only considered stable after the runtime survives startup work.
 const RUNTIME_STABLE_AFTER_MS = 30_000;
+
+/** Sends current host constraints to the Runtime without coupling it to Electron. */
+function updateProviderHostPower(): void {
+  void runtimeClient?.request('provider.hostPower.update', {
+    suspended: hostSuspended,
+    locked: hostLocked,
+    lowPower: hostLowPower,
+    thermalState: hostThermalState,
+  }).catch(() => null);
+}
 // A second Renderer failure inside this window requires an explicit user decision.
 const RENDERER_RECOVERY_WINDOW_MS = 60_000;
 const QUIT_RENDERER_ACK_TIMEOUT_MS = 10_000;
@@ -409,6 +424,7 @@ function startRuntime(): void {
       child.postMessage({ type: 'runtime.connect' }, [port1]);
       runtimeClient?.close();
       runtimeClient = new RuntimeClient(port2);
+      updateProviderHostPower();
       activeRuntimeInstanceId = message.runtimeInstanceId;
       for (const resolve of runtimeWaiters) resolve(runtimeClient);
       runtimeWaiters.clear();
@@ -783,6 +799,10 @@ function registerDesktopHandlers(): void {
       ...(instanceId === undefined ? {} : { instanceId: ProviderInstanceIdSchema.parse(instanceId) }),
     }),
   );
+  ipcMain.handle('hearth:provider:background-activity', async (event, activity: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('provider.backgroundActivity.report', ProviderBackgroundActivitySchema.parse(activity));
+  });
   ipcMain.handle('hearth:provider:application-settings:get', async () => (await requireRuntimeClient()).request('provider.applicationSettings.get', {}));
   ipcMain.handle('hearth:provider:application-settings:update', async (_event, patch: unknown) => (await requireRuntimeClient()).request('provider.applicationSettings.update', { patch: ProviderApplicationSettingsPatchSchema.parse(patch) }));
   ipcMain.handle('hearth:provider:maintain', async (event, input: unknown) => {
@@ -1375,7 +1395,32 @@ void app.whenReady().then(async () => {
   registerDesktopHandlers();
   startRuntime();
   createWindow('initial');
-  powerMonitor.on('resume', () => mainWindow?.webContents.send('hearth:system:resume'));
+  hostThermalState = powerMonitor.getCurrentThermalState();
+  powerMonitor.on('suspend', () => {
+    hostSuspended = true;
+    updateProviderHostPower();
+  });
+  powerMonitor.on('resume', () => {
+    hostSuspended = false;
+    updateProviderHostPower();
+    mainWindow?.webContents.send('hearth:system:resume');
+  });
+  powerMonitor.on('lock-screen', () => {
+    hostLocked = true;
+    updateProviderHostPower();
+  });
+  powerMonitor.on('unlock-screen', () => {
+    hostLocked = false;
+    updateProviderHostPower();
+  });
+  powerMonitor.on('thermal-state-change', ({ state }) => {
+    hostThermalState = state;
+    updateProviderHostPower();
+  });
+  powerMonitor.on('speed-limit-change', ({ limit }) => {
+    hostLowPower = limit < 100;
+    updateProviderHostPower();
+  });
 });
 
 app.on('window-all-closed', () => {

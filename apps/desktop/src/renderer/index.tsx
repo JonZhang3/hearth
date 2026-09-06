@@ -13,6 +13,35 @@ import { resolveLanguagePreference, useAppStore } from './store/app-store';
 useAppStore.getState().initializeTheme();
 useAppStore.getState().initializeTypography();
 
+const PROVIDER_ACTIVITY_REPORT_INTERVAL_MS = 25_000;
+const PROVIDER_ACTIVITY_TTL_MS = 45_000;
+const PROVIDER_RECENT_INTERACTION_MS = 45_000;
+let lastProviderInteractionAt = Date.now();
+
+/** Renews the background Provider lease only while this Renderer represents active user demand. */
+function reportProviderBackgroundActivity(): void {
+  const now = Date.now();
+  void window.hearth.providers.reportBackgroundActivity({
+    visible: document.visibilityState === 'visible',
+    focused: document.hasFocus(),
+    recentlyInteracted: now - lastProviderInteractionAt <= PROVIDER_RECENT_INTERACTION_MS,
+    scope: 'provider-status',
+    ttlMs: PROVIDER_ACTIVITY_TTL_MS,
+    observedAt: new Date(now).toISOString(),
+  }).catch(() => null);
+}
+
+for (const eventName of ['pointerdown', 'keydown'] as const) {
+  window.addEventListener(eventName, () => {
+    lastProviderInteractionAt = Date.now();
+    reportProviderBackgroundActivity();
+  }, { passive: true });
+}
+window.addEventListener('focus', reportProviderBackgroundActivity);
+document.addEventListener('visibilitychange', reportProviderBackgroundActivity);
+setInterval(reportProviderBackgroundActivity, PROVIDER_ACTIVITY_REPORT_INTERVAL_MS);
+reportProviderBackgroundActivity();
+
 window.addEventListener('blur', () => {
   const state = useAppStore.getState();
   if (state.autoSaveMode === 'on-window-change') void state.saveDirtyWorkingCopies();

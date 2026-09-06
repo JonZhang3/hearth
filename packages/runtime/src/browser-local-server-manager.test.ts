@@ -1,9 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import type { WorkspaceId } from '@hearth/contracts';
 import { mapWithConcurrency, parseListeningProcesses } from './browser-local-server-manager';
-import { BrowserLocalServerManager } from './browser-local-server-manager';
+import { BrowserLocalServerManager, filterInternalProcesses } from './browser-local-server-manager';
 
 describe('Browser local server discovery', () => {
+  test('excludes only Runtime-owned PIDs before probing', () => {
+    const listeners = [
+      { pid: 10, name: 'opencode', port: 60863 },
+      { pid: 11, name: 'opencode', port: 60864 },
+    ];
+    expect(filterInternalProcesses(listeners, { has: (pid) => pid === 10 })).toEqual([listeners[1]!]);
+  });
   test('parses IPv4, IPv6, and wildcard listeners from field-oriented lsof output', () => {
     expect(parseListeningProcesses([
       'p100', 'cnode', 'nTCP *:5173 (LISTEN)',

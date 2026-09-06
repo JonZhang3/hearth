@@ -5,6 +5,7 @@ import type { ProviderAdapter, RecoverSessionInput, InterruptTurnInput } from '.
 import { HearthRuntimeError } from '../../errors';
 import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from '../shared';
 import { CodexAppServerClient } from './client';
+import type { InternalProcessRegistry } from '../../internal-process-registry.ts';
 import { CodexAccountReadResultSchema, CodexModelListResultSchema, CodexObjectResultSchema, CodexThreadResultSchema, CodexThreadWithTurnsResultSchema, CodexTurnResultSchema } from './protocol';
 
 interface CodexContext {
@@ -64,7 +65,7 @@ export class CodexAdapter implements ProviderAdapter {
   readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
   private readonly sessions = new Map<ThreadId, CodexContext>();
 
-  constructor(readonly config: ProviderInstanceConfig) {}
+  constructor(readonly config: ProviderInstanceConfig, private readonly processRegistry?: InternalProcessRegistry) {}
 
   async probe(signal: AbortSignal): Promise<ProviderSnapshot> {
     const checkedAt = now();
@@ -73,6 +74,10 @@ export class CodexAdapter implements ProviderAdapter {
       const versionResult = await runCommand(this.config.binaryPath, ['--version'], this.config, signal);
       installed = true;
       const client = this.createClient(process.cwd());
+      const handleAbort = (): void => {
+        void client.close();
+      };
+      signal.addEventListener('abort', handleAbort, { once: true });
       try {
         await this.initialize(client);
         const account = CodexAccountReadResultSchema.parse(await client.request('account/read', {}));
@@ -82,19 +87,15 @@ export class CodexAdapter implements ProviderAdapter {
           status: auth.status === 'unauthenticated' ? 'unauthenticated' : 'ready', installed: true, auth,
           version: versionResult.stdout.trim() || versionResult.stderr.trim() || null, models,
           capabilities: this.capabilities, checkedAt };
-      } finally { client.close(); }
+      } finally {
+        signal.removeEventListener('abort', handleAbort);
+        await client.close();
+      }
     } catch (error) {
       return { instanceId: this.config.instanceId, kind: 'codex', displayName: this.config.displayName,
         status: installed ? 'incompatible' : 'unavailable', installed, auth: { status: 'unknown' }, version: null, models: [],
         capabilities: this.capabilities, checkedAt, message: error instanceof Error ? error.message : String(error) };
     }
-  }
-
-  async listModels(signal: AbortSignal): Promise<ReadonlyArray<ProviderModel>> {
-    if (signal.aborted) throw signal.reason;
-    const client = this.createClient(process.cwd());
-    try { await this.initialize(client); return await this.listModelsWithClient(client); }
-    finally { client.close(); }
   }
 
   async startSession(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
@@ -131,7 +132,7 @@ export class CodexAdapter implements ProviderAdapter {
       this.queue.push(runtimeEvent(this.config, 'session.started', { resume: session.resumeCursor }, { threadId: input.threadId }));
       return session;
     } catch (error) {
-      client.close();
+      await client.close();
       throw error;
     }
   }
@@ -312,7 +313,7 @@ export class CodexAdapter implements ProviderAdapter {
   async stopSession(threadId: ThreadId): Promise<void> {
     const context = this.sessions.get(threadId);
     if (!context) return;
-    context.client.close();
+    await context.client.close();
     this.sessions.delete(threadId);
     this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }));
   }
@@ -324,7 +325,7 @@ export class CodexAdapter implements ProviderAdapter {
 
   private createClient(cwd: string): CodexAppServerClient {
     const home = this.config.homePath ? { CODEX_HOME: this.config.homePath } : {};
-    return new CodexAppServerClient(this.config.binaryPath, cwd, { ...providerEnvironment(this.config), ...home });
+    return new CodexAppServerClient(this.config.binaryPath, cwd, { ...providerEnvironment(this.config), ...home }, this.processRegistry);
   }
 
   private async initialize(client: CodexAppServerClient): Promise<void> {
@@ -387,7 +388,7 @@ export class CodexAdapter implements ProviderAdapter {
   private async withClient<T>(operation: (client: CodexAppServerClient) => Promise<T>): Promise<T> {
     const client = this.createClient(process.cwd());
     try { await this.initialize(client); return await operation(client); }
-    finally { client.close(); }
+    finally { await client.close(); }
   }
 
   private handleServerRequest(context: CodexContext, rpcId: string | number, method: string, params: unknown): void {

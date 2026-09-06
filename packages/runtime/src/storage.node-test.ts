@@ -41,12 +41,51 @@ test('runtime storage migrates to product snapshots and removes experimental cha
     assert.ok(!names.includes('runtime_events'));
     assert.deepEqual(
       (inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map(({ version }) => version),
-      [1, 2, 3, 4],
+      [1, 2, 3, 4, 5],
     );
     inspected.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('runtime storage persists a full Provider snapshot independently from the legacy model catalog', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const config = ProviderInstanceConfigSchema.parse({
+    instanceId: 'opencode',
+    kind: 'opencode',
+    displayName: 'OpenCode',
+    enabled: true,
+    binaryPath: 'opencode',
+  });
+  storage.upsertProvider(config);
+  const checkedAt = '2026-01-01T00:00:00.000Z';
+  storage.saveProviderSnapshotCache({
+    instanceId: config.instanceId,
+    kind: config.kind,
+    configFingerprint: 'fingerprint',
+    checkedAt,
+    snapshot: {
+      instanceId: config.instanceId,
+      kind: config.kind,
+      displayName: config.displayName,
+      status: 'ready',
+      installed: true,
+      auth: { status: 'not_required' },
+      version: '1.0.0',
+      models: [],
+      capabilities: {
+        provider: 'opencode',
+        resume: true,
+        features: [],
+      },
+      checkedAt,
+    },
+  });
+  assert.equal(storage.getProviderSnapshotCache(config.instanceId)?.snapshot.status, 'ready');
+  assert.deepEqual(storage.getProviderSnapshotCache(config.instanceId)?.snapshot.models, []);
+  assert.equal(storage.getProviderModelCatalog(config.instanceId), undefined);
+  storage.close();
 });
 
 test('runtime storage rejects unsupported migration versions without rewriting the database', () => {

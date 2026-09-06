@@ -3,7 +3,7 @@ import { RuntimeEventEnvelopeSchema } from './events.ts';
 import { SshConfigHostListResultSchema, SshConnectionProfileIdSchema, SshResolvedConfigSchema, SshTargetCreateSchema, SshTargetSchema, SshTargetUpdateSchema } from './ssh.ts';
 import { RuntimeInstanceIdSchema, TerminalAckDataParamsSchema, TerminalCloseGuardParamsSchema, TerminalCloseGuardResultSchema, TerminalCloseParamsSchema, TerminalCloseResultSchema, TerminalCloseTabParamsSchema, TerminalCloseTabResultSchema, TerminalClearParamsSchema, TerminalClearResultSchema, TerminalCreateParamsSchema, TerminalCreateResultSchema, TerminalGetSnapshotParamsSchema, TerminalListParamsSchema, TerminalListResultSchema, TerminalResizeParamsSchema, TerminalLinkClassificationSchema, TerminalSetVisibilityParamsSchema, TerminalShutdownAllResultSchema, TerminalSignalParamsSchema, TerminalClassifyLinkTargetParamsSchema, TerminalLinkTargetSchema, TerminalResolveLinkTargetParamsSchema, TerminalSnapshotSchema, TerminalWriteParamsSchema, TerminalWriteResultSchema } from './terminal.ts';
 import { ApplicationSessionSchema, ProjectAddInputSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectIdSchema, ProjectWithWorkspacesSchema, WorkspaceDirtyDraftRefSchema, WorkspaceIdSchema, WorkspaceSessionSchema } from './workspace.ts';
-import { ApprovalResponseInputSchema, CancelCommitMessageGenerationResultSchema, GenerateCommitMessageInputSchema, GenerateCommitMessageResultSchema, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderMaintenancePreviewSchema, ProviderMaintenanceResolutionIdSchema, ProviderMaintenanceResultSchema, ProviderSettingsEntrySchema, ProviderSettingsPatchSchema, ThreadIdSchema, UserInputResponseSchema } from './provider.ts';
+import { ApprovalResponseInputSchema, CancelCommitMessageGenerationResultSchema, GenerateCommitMessageInputSchema, GenerateCommitMessageResultSchema, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderBackgroundActivitySchema, ProviderHostPowerStateSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderMaintenancePreviewSchema, ProviderMaintenanceResolutionIdSchema, ProviderMaintenanceResultSchema, ProviderSettingsEntrySchema, ProviderSettingsPatchSchema, ThreadIdSchema, UserInputResponseSchema } from './provider.ts';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileReferenceResolutionSchema, FileRelativePathSchema, FileRenameResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
 import { GitBranchActionInputSchema, GitBranchSchema, GitChangeInputSchema, GitCommitInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffResultSchema, GitDiffSourceSchema, GitFileStatusSchema, GitHistoryAuthorsResultSchema, GitHistoryContextInputSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitMutationResultSchema, GitRecoveryInputSchema, GitRefSchema, GitRemoteActionInputSchema, GitTagCreateInputSchema, GitRemoteSchema, GitStatusResultSchema } from './git.ts';
@@ -45,6 +45,8 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('provider.update', z.object({ patch: ProviderSettingsPatchSchema })),
   request('provider.delete', z.object({ instanceId: ProviderInstanceIdSchema })),
   request('provider.refresh', z.object({ instanceId: ProviderInstanceIdSchema.optional() })),
+  request('provider.backgroundActivity.report', ProviderBackgroundActivitySchema),
+  request('provider.hostPower.update', ProviderHostPowerStateSchema),
   request('provider.applicationSettings.get', EmptyParamsSchema),
   request('provider.applicationSettings.update', z.object({ patch: ProviderApplicationSettingsPatchSchema })),
   request('provider.maintenance.prepare', z.object({ input: ProviderMaintenancePrepareInputSchema })),
@@ -219,6 +221,8 @@ export const RuntimeResultSchemas = {
     settings: ProviderApplicationSettingsSchema,
   }),
   'provider.refresh': z.array(ProviderSettingsEntrySchema),
+  'provider.backgroundActivity.report': z.null(),
+  'provider.hostPower.update': z.null(),
   'provider.applicationSettings.get': ProviderApplicationSettingsSchema,
   'provider.applicationSettings.update': ProviderApplicationSettingsSchema,
   'provider.maintenance.prepare': ProviderMaintenancePreviewSchema,

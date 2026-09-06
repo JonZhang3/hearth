@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { HearthRuntimeError } from '../../errors';
 import { CodexJsonRpcMessageSchema } from './protocol';
+import type { InternalProcessRegistry } from '../../internal-process-registry.ts';
 
 interface PendingRequest { timeout: ReturnType<typeof setTimeout>; resolve(value: unknown): void; reject(error: Error): void; }
 type NotificationHandler = (method: string, params: unknown) => void;
@@ -16,11 +17,20 @@ export class CodexAppServerClient {
   private serverRequestHandler?: ServerRequestHandler;
   private exitHandler?: ExitHandler;
   private closing = false;
+  private closeTask?: Promise<void>;
+  private readonly termination: Promise<void>;
+  private resolveTermination!: () => void;
+  private terminated = false;
 
-  constructor(binaryPath: string, cwd: string, environment: NodeJS.ProcessEnv) {
+  constructor(binaryPath: string, cwd: string, environment: NodeJS.ProcessEnv, processRegistry?: InternalProcessRegistry) {
     this.child = spawn(binaryPath, ['app-server'], {
       cwd, env: environment, stdio: ['pipe', 'pipe', 'pipe'],
     });
+    // Observe termination for the entire process lifetime so close never waits for an event that already occurred.
+    this.termination = new Promise<void>((resolve) => {
+      this.resolveTermination = resolve;
+    });
+    processRegistry?.track(this.child);
     let buffered = '';
     this.child.stdout.setEncoding('utf8');
     this.child.stdout.on('data', (chunk: string) => {
@@ -32,8 +42,12 @@ export class CodexAppServerClient {
     this.child.stderr.setEncoding('utf8');
     // Always drain stderr. Provider diagnostics must never block the protocol pipe.
     this.child.stderr.on('data', () => undefined);
-    this.child.once('error', (error) => this.handleExit(error));
+    this.child.once('error', (error) => {
+      this.markTerminated();
+      this.handleExit(error);
+    });
     this.child.once('exit', (code) => {
+      this.markTerminated();
       if (!this.closing) this.handleExit(new Error(`Codex app-server exited with code ${code}.`));
     });
   }
@@ -101,12 +115,43 @@ export class CodexAppServerClient {
     this.pending.clear();
   }
 
-  close(): void {
-    if (this.closing) return;
+  async close(): Promise<void> {
+    if (this.closeTask) return this.closeTask;
     this.closing = true;
     this.failAll(new HearthRuntimeError('CODEX_PROCESS_CLOSED', 'Codex app-server was closed.', true, 'codex'));
-    this.child.stdin.end();
+    if (this.child.stdin.writable) this.child.stdin.end();
+    if (this.child.exitCode !== null || this.child.signalCode !== null) this.markTerminated();
+    this.closeTask = this.closeProcess();
+    return this.closeTask;
+  }
+
+  /** Terminates the process with a bounded graceful period and a bounded forced period. */
+  private async closeProcess(): Promise<void> {
+    if (this.terminated) return;
     this.child.kill('SIGTERM');
+    if (await this.waitForTermination(2_000)) return;
+    this.child.kill('SIGKILL');
+    await this.waitForTermination(2_000);
+  }
+
+  /** Waits for the construction-time termination signal without leaving a timer behind. */
+  private async waitForTermination(timeoutMs: number): Promise<boolean> {
+    if (this.terminated) return true;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<false>((resolve) => {
+      timeout = setTimeout(() => resolve(false), timeoutMs);
+      timeout.unref();
+    });
+    const terminated = await Promise.race([this.termination.then(() => true as const), expired]);
+    if (timeout) clearTimeout(timeout);
+    return terminated;
+  }
+
+  /** Settles the shared termination signal exactly once for exit, signal, and spawn-error paths. */
+  private markTerminated(): void {
+    if (this.terminated) return;
+    this.terminated = true;
+    this.resolveTermination();
   }
 
   private handleExit(error: Error): void {

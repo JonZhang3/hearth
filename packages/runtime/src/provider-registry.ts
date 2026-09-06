@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { DEFAULT_COMMIT_MESSAGE_PROMPT, ModelSelectionSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderModelSchema, ProviderResumeCursorSchema, ThreadIdSchema, type ModelSelection, type ProviderApplicationSettings, type ProviderApplicationSettingsPatch, type ProviderInstanceConfig, type ProviderInstanceId, type ProviderMaintenanceResolutionId, type ProviderModel, type ProviderModelCatalog, type ProviderRuntimeEvent, type ProviderSettingsEntry, type ProviderSettingsPatch, type ProviderSnapshot, type ThreadId } from '@hearth/contracts';
+import { DEFAULT_COMMIT_MESSAGE_PROMPT, ModelSelectionSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderModelSchema, ProviderResumeCursorSchema, ThreadIdSchema, type ModelSelection, type ProviderApplicationSettings, type ProviderApplicationSettingsPatch, type ProviderBackgroundActivity, type ProviderHostPowerState, type ProviderInstanceConfig, type ProviderInstanceId, type ProviderMaintenanceResolutionId, type ProviderModel, type ProviderModelCatalog, type ProviderRuntimeEvent, type ProviderSettingsEntry, type ProviderSettingsPatch, type ProviderSnapshot, type ProviderSnapshotCache, type ThreadId } from '@hearth/contracts';
 import type { ProviderAdapter } from './provider-adapter';
 import { HearthRuntimeError } from './errors';
 import type { RuntimeEventBus } from './event-bus';
@@ -8,6 +8,8 @@ import { CodexAdapter } from './providers/codex';
 import { OpenCodeAdapter } from './providers/opencode';
 import { PiAdapter } from './providers/pi';
 import { PACKAGE_NAMES, ProviderMaintenanceManager } from './provider-maintenance.ts';
+import type { InternalProcessRegistry } from './internal-process-registry.ts';
+import { ProviderBackgroundPolicy } from './provider-background-policy.ts';
 
 // Provider probes must not keep Settings RPC requests pending indefinitely.
 const DEFAULT_PROVIDER_PROBE_TIMEOUT_MS = 10_000;
@@ -57,6 +59,8 @@ interface ProviderRegistryStorage {
   deleteProvider(instanceId: string): boolean;
   getProviderModelCatalog?(instanceId: string): ProviderModelCatalog | undefined;
   saveProviderModelCatalog?(catalog: ProviderModelCatalog): ProviderModelCatalog;
+  getProviderSnapshotCache?(instanceId: string): ProviderSnapshotCache | undefined;
+  saveProviderSnapshotCache?(cache: ProviderSnapshotCache): ProviderSnapshotCache;
   getProviderApplicationSettings(): ProviderApplicationSettings;
   saveProviderApplicationSettings(settings: ProviderApplicationSettings): ProviderApplicationSettings;
   getSession?(threadId: ThreadId): import('@hearth/contracts').ProviderSession | undefined;
@@ -67,8 +71,15 @@ interface ProviderRegistryStorage {
 export class ProviderRegistry {
   private readonly adapters = new Map<ProviderInstanceId, ProviderAdapter>();
   private readonly snapshots = new Map<ProviderInstanceId, ProviderSnapshot>();
-  private readonly eventTasks: Promise<void>[] = [];
+  private readonly eventTasks = new Set<Promise<void>>();
+  private readonly probeTasks = new Map<ProviderInstanceId, { adapter: ProviderAdapter; task: Promise<ProviderSnapshot> }>();
+  private readonly probeControllers = new Map<ProviderInstanceId, { generation: number; controller: AbortController }>();
+  private readonly probeGenerations = new Map<ProviderInstanceId, number>();
+  private readonly adapterGenerations = new Map<ProviderInstanceId, number>();
+  private readonly settledAdapterGenerations = new Map<ProviderInstanceId, number>();
+  private readonly verifiedAdapterGenerations = new Map<ProviderInstanceId, number>();
   private readonly maintenance: ProviderMaintenanceManager;
+  private readonly backgroundPolicy = new ProviderBackgroundPolicy();
   private readonly latestVersions = new Map<ProviderInstanceConfig['kind'], { version: string | null; expiresAt: number }>();
   private updateTimer?: NodeJS.Timeout;
   private checkingUpdates = false;
@@ -77,6 +88,7 @@ export class ProviderRegistry {
     private readonly storage: ProviderRegistryStorage,
     private readonly eventBus: RuntimeEventBus,
     private readonly probeTimeoutMs = DEFAULT_PROVIDER_PROBE_TIMEOUT_MS,
+    private readonly processRegistry?: InternalProcessRegistry,
   ) {
     this.maintenance = new ProviderMaintenanceManager((instanceId) => this.storage.listProviders().find((config) => config.instanceId === instanceId));
   }
@@ -87,12 +99,15 @@ export class ProviderRegistry {
       if (!config.enabled) continue;
       const adapter = this.createAdapter(config);
       this.adapters.set(config.instanceId, adapter);
+      this.advanceAdapterGeneration(config.instanceId);
       this.hydrateCachedSnapshot(adapter);
-      this.eventTasks.push(this.consumeEvents(adapter));
+      this.trackEvents(adapter);
     }
-    void this.refreshSettings().catch(() => undefined);
+    void this.refresh().catch(() => undefined);
+    if (this.getApplicationSettings().checkForUpdates) void this.refreshLatestVersions().catch(() => undefined);
     this.updateTimer = setInterval(() => {
-      void this.refreshSettings().catch(() => undefined);
+      if (this.backgroundPolicy.shouldRefresh()) void this.refreshPeriodic().catch(() => undefined);
+      if (this.getApplicationSettings().checkForUpdates) void this.refreshLatestVersions().catch(() => undefined);
     }, UPDATE_REFRESH_INTERVAL_MS);
     this.updateTimer.unref();
   }
@@ -131,13 +146,6 @@ export class ProviderRegistry {
     if (!current) throw new HearthRuntimeError('PROVIDER_NOT_FOUND', `Provider instance ${patch.instanceId} is not configured.`);
     this.validatePatch(current, patch);
 
-    const existingAdapter = this.adapters.get(current.instanceId);
-    if (existingAdapter) {
-      await existingAdapter.dispose();
-      this.adapters.delete(current.instanceId);
-    }
-    this.snapshots.delete(current.instanceId);
-
     const next = ProviderInstanceConfigSchema.parse({
       ...current,
       ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
@@ -156,11 +164,30 @@ export class ProviderRegistry {
     });
     this.storage.upsertProvider(next);
 
+    const existingAdapter = this.adapters.get(current.instanceId);
+    const runtimeUnchanged = current.enabled === next.enabled && this.modelCatalogFingerprint(current) === this.modelCatalogFingerprint(next);
+    if (existingAdapter && runtimeUnchanged) {
+      Object.assign(existingAdapter.config, { displayName: next.displayName });
+      const snapshot = this.snapshots.get(next.instanceId);
+      if (snapshot) {
+        const updated = { ...snapshot, displayName: next.displayName };
+        this.snapshots.set(next.instanceId, updated);
+        this.publishSnapshot(updated, next);
+      }
+      return this.requireSettingsEntry(next.instanceId);
+    }
+
+    this.invalidateProbe(current.instanceId);
+    if (existingAdapter) await existingAdapter.dispose();
+    this.adapters.delete(current.instanceId);
+    this.snapshots.delete(current.instanceId);
+    this.advanceAdapterGeneration(current.instanceId);
+
     if (next.enabled) {
       const adapter = this.createAdapter(next);
       this.adapters.set(next.instanceId, adapter);
       this.hydrateCachedSnapshot(adapter);
-      this.eventTasks.push(this.consumeEvents(adapter));
+      this.trackEvents(adapter);
       await this.probeAdapter(adapter);
     } else {
       this.replaceCommitMessageSelectionForUnavailableInstance(next.instanceId);
@@ -172,9 +199,11 @@ export class ProviderRegistry {
   async deleteSettings(instanceId: ProviderInstanceId): Promise<{ removed: boolean; settings: ProviderApplicationSettings }> {
     if (DEFAULT_PROVIDER_IDS.has(instanceId)) throw new HearthRuntimeError('PROVIDER_DEFAULT_DELETE', 'Default Provider instances cannot be deleted.');
     const adapter = this.adapters.get(instanceId);
+    this.invalidateProbe(instanceId);
     if (adapter) await adapter.dispose();
     this.adapters.delete(instanceId);
     this.snapshots.delete(instanceId);
+    this.advanceAdapterGeneration(instanceId);
     const removed = this.storage.deleteProvider(instanceId);
     const current = this.storage.getProviderApplicationSettings();
     const settings = current.commitMessageModel?.instanceId === instanceId
@@ -190,6 +219,16 @@ export class ProviderRegistry {
     const adapters = instanceId ? [this.get(instanceId)] : [...this.adapters.values()];
     const snapshots = await Promise.all(adapters.map((adapter) => this.probeAdapter(adapter)));
     return snapshots;
+  }
+
+  /** Records the Renderer activity lease used only by periodic Provider work. */
+  reportBackgroundActivity(activity: ProviderBackgroundActivity): void {
+    this.backgroundPolicy.reportActivity(activity);
+  }
+
+  /** Applies Main-owned power constraints to periodic Provider work. */
+  updateHostPower(state: ProviderHostPowerState): void {
+    this.backgroundPolicy.updateHostState(state);
   }
 
   /** Refreshes Provider status and returns the complete settings list. */
@@ -236,7 +275,8 @@ export class ProviderRegistry {
   async executeMaintenance(resolutionId: ProviderMaintenanceResolutionId) {
     const result = await this.maintenance.execute(resolutionId);
     await this.refresh(result.instanceId);
-    await this.refreshLatestVersions();
+    const kind = this.storage.listProviders().find(({ instanceId }) => instanceId === result.instanceId)?.kind;
+    if (kind && this.getApplicationSettings().checkForUpdates) await this.refreshLatestVersions([kind]);
     return result;
   }
 
@@ -347,6 +387,7 @@ export class ProviderRegistry {
 
   async dispose(): Promise<void> {
     if (this.updateTimer) clearInterval(this.updateTimer);
+    for (const instanceId of this.adapters.keys()) this.invalidateProbe(instanceId);
     await Promise.all([...this.adapters.values()].map((adapter) => adapter.dispose()));
     await Promise.allSettled(this.eventTasks);
     this.adapters.clear();
@@ -355,19 +396,38 @@ export class ProviderRegistry {
   private createAdapter(config: ProviderInstanceConfig): ProviderAdapter {
     switch (config.kind) {
       case 'codex':
-        return new CodexAdapter(config);
+        return new CodexAdapter(config, this.processRegistry);
       case 'claude':
         return new ClaudeAdapter(config);
       case 'opencode':
-        return new OpenCodeAdapter(config);
+        return new OpenCodeAdapter(config, this.processRegistry);
       case 'pi':
-        return new PiAdapter(config);
+        return new PiAdapter(config, this.processRegistry);
     }
   }
 
   /** Probes one adapter while converting failures into an isolated status snapshot. */
   private async probeAdapter(adapter: ProviderAdapter): Promise<ProviderSnapshot> {
+    const instanceId = adapter.config.instanceId;
+    if (!this.adapterGenerations.has(instanceId)) this.advanceAdapterGeneration(instanceId);
+    const current = this.probeTasks.get(instanceId);
+    if (current?.adapter === adapter) return current.task;
+    const generation = (this.probeGenerations.get(instanceId) ?? 0) + 1;
+    const adapterGeneration = this.adapterGenerations.get(instanceId)!;
+    this.probeGenerations.set(instanceId, generation);
+    const task = this.runProbe(adapter, generation, adapterGeneration);
+    this.probeTasks.set(instanceId, { adapter, task });
+    try {
+      return await task;
+    } finally {
+      if (this.probeTasks.get(instanceId)?.task === task) this.probeTasks.delete(instanceId);
+    }
+  }
+
+  /** Runs one bounded probe and commits it only while its adapter generation remains current. */
+  private async runProbe(adapter: ProviderAdapter, generation: number, adapterGeneration: number): Promise<ProviderSnapshot> {
     const controller = new AbortController();
+    this.probeControllers.set(adapter.config.instanceId, { generation, controller });
     const timeoutError = new Error('Provider probe timed out.');
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_resolve, reject) => {
@@ -387,8 +447,13 @@ export class ProviderRegistry {
       };
     } finally {
       if (timeout) clearTimeout(timeout);
+      if (this.probeControllers.get(adapter.config.instanceId)?.generation === generation) this.probeControllers.delete(adapter.config.instanceId);
     }
-    if (this.adapters.get(adapter.config.instanceId) !== adapter) return snapshot;
+    if (
+      this.adapters.get(adapter.config.instanceId) !== adapter
+      || this.probeGenerations.get(adapter.config.instanceId) !== generation
+      || this.adapterGenerations.get(adapter.config.instanceId) !== adapterGeneration
+    ) return snapshot;
     const discoveredModels = this.normalizeModels(snapshot.models);
     const previousModels = this.snapshots.get(adapter.config.instanceId)?.models ?? [];
     if (discoveredModels.length > 0) {
@@ -401,10 +466,20 @@ export class ProviderRegistry {
         discoveredAt,
       });
       snapshot = { ...snapshot, models: discoveredModels };
-    } else if (previousModels.length > 0) {
+    } else if (previousModels.length > 0 && (adapter.kind !== 'opencode' || snapshot.status !== 'ready')) {
       snapshot = { ...snapshot, models: previousModels };
     }
     this.snapshots.set(adapter.config.instanceId, snapshot);
+    this.settledAdapterGenerations.set(adapter.config.instanceId, adapterGeneration);
+    if (snapshot.status === 'ready') this.verifiedAdapterGenerations.set(adapter.config.instanceId, adapterGeneration);
+    else this.verifiedAdapterGenerations.delete(adapter.config.instanceId);
+    this.storage.saveProviderSnapshotCache?.({
+      instanceId: adapter.config.instanceId,
+      kind: adapter.config.kind,
+      configFingerprint: this.modelCatalogFingerprint(adapter.config),
+      snapshot,
+      checkedAt: snapshot.checkedAt,
+    });
     let applicationSettings = typeof this.storage.getProviderApplicationSettings === 'function'
       ? this.storage.getProviderApplicationSettings()
       : ProviderApplicationSettingsSchema.parse({});
@@ -417,15 +492,20 @@ export class ProviderRegistry {
         });
       }
     }
+    this.publishSnapshot(snapshot, adapter.config, applicationSettings);
+    return snapshot;
+  }
+
+  /** Publishes one committed snapshot with current application settings. */
+  private publishSnapshot(snapshot: ProviderSnapshot, config: ProviderInstanceConfig, applicationSettings = this.storage.getProviderApplicationSettings()): void {
     this.eventBus.publish({
       eventId: randomUUID(),
       type: 'provider.changed',
       createdAt: new Date().toISOString(),
-      provider: adapter.config.kind,
-      providerInstanceId: adapter.config.instanceId,
+      provider: config.kind,
+      providerInstanceId: config.instanceId,
       payload: { snapshot, applicationSettings },
     });
-    return snapshot;
   }
 
   /** Builds a stable pre-probe status using the adapter's declared capabilities. */
@@ -489,12 +569,12 @@ export class ProviderRegistry {
     return models.some(({ id, availability }) => id === selection.model && availability !== 'unavailable');
   }
 
-  /** Requires a ready snapshot in addition to an available model catalog entry. */
+  /** Requires a live ready probe for the current adapter generation and an available model entry. */
   private isOperationalSelection(selection: ModelSelection): boolean {
     const config = this.storage.listProviders().find((candidate) => candidate.instanceId === selection.instanceId);
     if (!config?.enabled) return false;
     const snapshot = this.snapshots.get(config.instanceId);
-    if (snapshot?.status !== 'ready') return false;
+    if (!snapshot || !this.isVerifiedSnapshot(config.instanceId, snapshot)) return false;
     return snapshot.models.some(({ id, availability }) => id === selection.model && availability !== 'unavailable');
   }
 
@@ -503,7 +583,7 @@ export class ProviderRegistry {
     for (const config of this.orderedConfigs()) {
       if (!config.enabled) continue;
       const snapshot = this.snapshots.get(config.instanceId);
-      if (snapshot?.status !== 'ready') continue;
+      if (!snapshot || !this.isVerifiedSnapshot(config.instanceId, snapshot)) continue;
       const model = snapshot.models.find(({ availability }) => availability !== 'unavailable');
       if (model)
         return ModelSelectionSchema.parse({
@@ -519,8 +599,9 @@ export class ProviderRegistry {
     for (const config of this.orderedConfigs()) {
       if (!config.enabled) continue;
       const snapshot = this.snapshots.get(config.instanceId);
-      if (!snapshot || snapshot.status === 'checking') return null;
-      if (snapshot.status !== 'ready') continue;
+      const adapterGeneration = this.adapterGenerations.get(config.instanceId);
+      if (adapterGeneration === undefined || this.settledAdapterGenerations.get(config.instanceId) !== adapterGeneration) return null;
+      if (!snapshot || !this.isVerifiedSnapshot(config.instanceId, snapshot)) continue;
       const model = snapshot.models.find(({ availability }) => availability !== 'unavailable');
       if (model) return ModelSelectionSchema.parse({ instanceId: config.instanceId, model: model.id });
     }
@@ -539,13 +620,34 @@ export class ProviderRegistry {
 
   /** Hydrates a stale catalog before any live Provider process is started. */
   private hydrateCachedSnapshot(adapter: ProviderAdapter): void {
+    const fingerprint = this.modelCatalogFingerprint(adapter.config);
+    const cached = this.storage.getProviderSnapshotCache?.(adapter.config.instanceId);
+    if (cached && cached.kind === adapter.config.kind && cached.configFingerprint === fingerprint) {
+      this.snapshots.set(adapter.config.instanceId, { ...cached.snapshot, displayName: adapter.config.displayName });
+      return;
+    }
     const catalog = this.storage.getProviderModelCatalog?.(adapter.config.instanceId);
-    if (!catalog || catalog.kind !== adapter.config.kind || catalog.configFingerprint !== this.modelCatalogFingerprint(adapter.config)) return;
+    if (!catalog || catalog.kind !== adapter.config.kind || catalog.configFingerprint !== fingerprint) return;
     this.snapshots.set(adapter.config.instanceId, {
       ...this.checkingSnapshot(adapter.config),
       models: catalog.models,
       checkedAt: catalog.discoveredAt,
     });
+  }
+
+  /** Returns whether the snapshot was produced by a successful live probe of the active adapter. */
+  private isVerifiedSnapshot(instanceId: ProviderInstanceId, snapshot: ProviderSnapshot): boolean {
+    const adapterGeneration = this.adapterGenerations.get(instanceId);
+    return snapshot.status === 'ready' && adapterGeneration !== undefined && this.verifiedAdapterGenerations.get(instanceId) === adapterGeneration;
+  }
+
+  /** Starts a new adapter generation and revokes all operational proof from the replaced generation. */
+  private advanceAdapterGeneration(instanceId: ProviderInstanceId): number {
+    const generation = (this.adapterGenerations.get(instanceId) ?? 0) + 1;
+    this.adapterGenerations.set(instanceId, generation);
+    this.settledAdapterGenerations.delete(instanceId);
+    this.verifiedAdapterGenerations.delete(instanceId);
+    return generation;
   }
 
   /** Produces a deterministic fingerprint without resolving or persisting environment values. */
@@ -580,6 +682,29 @@ export class ProviderRegistry {
       if (leftDefault !== rightDefault) return leftDefault ? -1 : 1;
       return (PROVIDER_KIND_ORDER.get(left.kind) ?? 99) - (PROVIDER_KIND_ORDER.get(right.kind) ?? 99) || left.displayName.localeCompare(right.displayName);
     });
+  }
+
+  /** Refreshes only Providers whose probes do not create a service solely for inventory. */
+  private async refreshPeriodic(): Promise<void> {
+    await Promise.all([...this.adapters.values()].filter(({ kind }) => kind !== 'opencode').map((adapter) => this.probeAdapter(adapter)));
+  }
+
+  /** Invalidates in-flight results before an adapter is replaced or removed. */
+  private invalidateProbe(instanceId: ProviderInstanceId): void {
+    this.probeControllers.get(instanceId)?.controller.abort(new Error('Provider configuration changed.'));
+    this.probeControllers.delete(instanceId);
+    this.probeGenerations.set(instanceId, (this.probeGenerations.get(instanceId) ?? 0) + 1);
+    this.probeTasks.delete(instanceId);
+  }
+
+  /** Tracks event consumers without retaining settled tasks for the Registry lifetime. */
+  private trackEvents(adapter: ProviderAdapter): void {
+    const task = this.consumeEvents(adapter);
+    this.eventTasks.add(task);
+    void task.then(
+      () => this.eventTasks.delete(task),
+      () => this.eventTasks.delete(task),
+    );
   }
 
   /** Refreshes npm registry advisories for the requested Provider kinds. */

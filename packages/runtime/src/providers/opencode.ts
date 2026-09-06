@@ -1,5 +1,3 @@
-import type { ChildProcess } from 'node:child_process';
-import { createServer } from 'node:net';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
 import type { ApprovalResponseInput, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, RuntimeMode, SendTurnInput, StartSessionInput, ThreadId, TurnId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
 import { TurnIdSchema } from '@hearth/contracts';
@@ -7,7 +5,8 @@ import { ThreadIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
 import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
 import { HearthRuntimeError } from '../errors';
-import { ProcessSupervisor } from '../process-supervisor';
+import type { InternalProcessRegistry } from '../internal-process-registry.ts';
+import { OpenCodeServerOwner } from './opencode-server-owner.ts';
 import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from './shared';
 
 interface OpenCodeContext {
@@ -17,9 +16,11 @@ interface OpenCodeContext {
   abortEvents: AbortController;
   pendingPermissions: Set<string>;
   pendingQuestions: Set<string>;
+  releaseServer: () => Promise<void>;
 }
 
 const OPENCODE_AUTO_APPROVED_PERMISSIONS = new Set(['read', 'edit', 'glob', 'grep', 'list', 'todowrite', 'question', 'lsp', 'skill', 'repo_overview']);
+const OPENCODE_SERVER_IDLE_TIMEOUT_MS = 30_000;
 
 export class OpenCodeAdapter implements ProviderAdapter {
   readonly kind = 'opencode' as const;
@@ -31,10 +32,15 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private readonly queue = makeEventQueue();
   readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
   private readonly sessions = new Map<ThreadId, OpenCodeContext>();
-  private readonly supervisor = new ProcessSupervisor();
-  private server?: { url: string; child?: ChildProcess };
+  private readonly serverOwner: OpenCodeServerOwner;
 
-  constructor(readonly config: ProviderInstanceConfig) {}
+  constructor(
+    readonly config: ProviderInstanceConfig,
+    processRegistry?: InternalProcessRegistry,
+    serverIdleTimeoutMs = OPENCODE_SERVER_IDLE_TIMEOUT_MS,
+  ) {
+    this.serverOwner = new OpenCodeServerOwner(config, processRegistry, serverIdleTimeoutMs, (code) => this.handleServerExit(code));
+  }
 
   async probe(signal: AbortSignal): Promise<ProviderSnapshot> {
     const checkedAt = now();
@@ -46,9 +52,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         installed = true;
         version = output.stdout.trim() || output.stderr.trim() || null;
       }
-      const server = await this.ensureServer();
-      const client: any = this.createClient(server.url);
-      const models = await this.readModels(client);
+      const models = await this.serverOwner.withServer(signal, async (server) => this.readModels(this.createClient(server.url)));
       return {
         instanceId: this.config.instanceId,
         kind: 'opencode',
@@ -78,12 +82,6 @@ export class OpenCodeAdapter implements ProviderAdapter {
     }
   }
 
-  async listModels(signal: AbortSignal): Promise<ReadonlyArray<ProviderModel>> {
-    if (signal.aborted) throw signal.reason;
-    const server = await this.ensureServer();
-    return this.readModels(this.createClient(server.url));
-  }
-
   async startSession(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
     return this.openSession(input);
   }
@@ -104,26 +102,34 @@ export class OpenCodeAdapter implements ProviderAdapter {
 
   private async openSession(input: StartSessionInput & { threadId: ThreadId }, resumeSessionId?: string): Promise<ProviderSession> {
     await this.stopSession(input.threadId).catch(() => undefined);
-    const server = await this.ensureServer();
-    const client: any = this.createClient(server.url, input.cwd);
+    const lease = await this.serverOwner.acquire();
+    const client: any = this.createClient(lease.server.url, input.cwd);
     let providerSession: Record<string, unknown> | undefined;
-    if (resumeSessionId) {
-      const response = await client.session.get({
-        sessionID: resumeSessionId,
-        directory: input.cwd,
-      });
-      providerSession = asRecord(response.data);
-      if (!providerSession) throw new HearthRuntimeError('RECOVERY_SESSION_MISSING', `OpenCode session ${resumeSessionId} no longer exists.`, false, 'opencode');
-    } else {
-      const response = await client.session.create({
-        title: `Hearth ${input.threadId}`,
-        directory: input.cwd,
-        permission: this.basePermissionRules(),
-      });
-      providerSession = asRecord(response.data);
+    try {
+      if (resumeSessionId) {
+        const response = await client.session.get({
+          sessionID: resumeSessionId,
+          directory: input.cwd,
+        });
+        providerSession = asRecord(response.data);
+        if (!providerSession) throw new HearthRuntimeError('RECOVERY_SESSION_MISSING', `OpenCode session ${resumeSessionId} no longer exists.`, false, 'opencode');
+      } else {
+        const response = await client.session.create({
+          title: `Hearth ${input.threadId}`,
+          directory: input.cwd,
+          permission: this.basePermissionRules(),
+        });
+        providerSession = asRecord(response.data);
+      }
+    } catch (error) {
+      await lease.release(true);
+      throw error;
     }
     const sessionId = readString(providerSession, 'id');
-    if (!sessionId) throw new HearthRuntimeError('OPENCODE_PROTOCOL_ERROR', 'OpenCode did not return a session id.', false, 'opencode');
+    if (!sessionId) {
+      await lease.release(true);
+      throw new HearthRuntimeError('OPENCODE_PROTOCOL_ERROR', 'OpenCode did not return a session id.', false, 'opencode');
+    }
     const timestamp = now();
     const session: ProviderSession = {
       threadId: input.threadId,
@@ -144,6 +150,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       abortEvents: new AbortController(),
       pendingPermissions: new Set(),
       pendingQuestions: new Set(),
+      releaseServer: lease.release,
     };
     this.sessions.set(input.threadId, context);
     void this.consumeEvents(context);
@@ -409,47 +416,14 @@ export class OpenCodeAdapter implements ProviderAdapter {
     context.abortEvents.abort();
     await context.client.session.abort({ sessionID: context.sessionId, directory: context.session.cwd }).catch(() => undefined);
     this.sessions.delete(threadId);
+    await context.releaseServer();
     this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }));
   }
 
   async dispose(): Promise<void> {
     await Promise.all([...this.sessions.keys()].map((threadId) => this.stopSession(threadId)));
-    await this.supervisor.dispose();
-    this.server = undefined;
+    await this.serverOwner.dispose();
     this.queue.close();
-  }
-
-  private async ensureServer(): Promise<{ url: string; child?: ChildProcess }> {
-    if (this.server) return this.server;
-    if (this.config.serverUrl) return (this.server = { url: this.config.serverUrl });
-    const port = await this.reservePort();
-    const child = this.supervisor.spawn(this.config.binaryPath, ['serve', '--hostname=127.0.0.1', `--port=${port}`], {
-      env: providerEnvironment(this.config),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const url = await new Promise<string>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Timed out waiting for OpenCode server.')), 10_000);
-      let output = '';
-      child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
-        output += chunk;
-        const match = output.match(/opencode server listening.*?(https?:\/\/[^\s]+)/i);
-        if (match?.[1]) {
-          clearTimeout(timeout);
-          resolve(match[1]);
-        }
-      });
-      child.stderr?.setEncoding('utf8').on('data', () => undefined);
-      child.once('error', (error) => {
-        clearTimeout(timeout);
-        reject(error);
-      });
-      child.once('exit', (code) => {
-        clearTimeout(timeout);
-        if (!output.match(/opencode server listening.*?(https?:\/\/[^\s]+)/i)) reject(new Error(`OpenCode server exited with ${code}.`));
-        this.handleServerExit(code);
-      });
-    });
-    return (this.server = { url, child });
   }
 
   /** Creates an authenticated client for external servers without persisting the password value. */
@@ -468,17 +442,6 @@ export class OpenCodeAdapter implements ProviderAdapter {
     });
   }
 
-  private reservePort(): Promise<number> {
-    return new Promise((resolve, reject) => {
-      const server = createServer();
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', () => {
-        const address = server.address();
-        const port = typeof address === 'object' && address ? address.port : 0;
-        server.close(() => resolve(port));
-      });
-    });
-  }
 
   /** Returns only models from Providers that OpenCode reports as connected. */
   private async readModels(client: any): Promise<ProviderModel[]> {
@@ -750,8 +713,6 @@ export class OpenCodeAdapter implements ProviderAdapter {
   }
 
   private handleServerExit(code: number | null): void {
-    if (!this.server?.child) return;
-    this.server = undefined;
     const interrupted = [...this.sessions.values()].map((context) => context.session);
     for (const context of this.sessions.values()) {
       const turnId = context.session.activeTurnId;
@@ -769,6 +730,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         );
       this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'crashed', code }, { threadId: context.session.threadId }));
       context.abortEvents.abort();
+      void context.releaseServer();
     }
     this.sessions.clear();
     void this.recoverAfterServerExit(interrupted);

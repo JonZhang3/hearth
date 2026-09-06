@@ -4,6 +4,7 @@ import { resolve, sep } from 'node:path';
 import type { BrowserLocalServer, WorkspaceId } from '@hearth/contracts';
 import type { RuntimeStorage } from './storage.ts';
 import { resolveLocalProcessCwd } from './terminal-execution-target.ts';
+import type { InternalProcessRegistry } from './internal-process-registry.ts';
 
 const execFile = promisify(execFileCallback);
 const MAX_CANDIDATES = 64;
@@ -32,7 +33,10 @@ export class BrowserLocalServerManager {
   private readonly inFlight = new Map<WorkspaceId, Promise<BrowserLocalServer[]>>();
   private readonly probeCache = new Map<string, CachedProbe>();
 
-  constructor(private readonly storage: RuntimeStorage) {}
+  constructor(
+    private readonly storage: RuntimeStorage,
+    private readonly internalProcesses?: InternalProcessRegistry,
+  ) {}
 
   async list(workspaceId: WorkspaceId): Promise<BrowserLocalServer[]> {
     const current = this.inFlight.get(workspaceId);
@@ -52,7 +56,7 @@ export class BrowserLocalServerManager {
     if (!workspace || workspace.availability !== 'available' || process.platform === 'win32') return [];
 
     const [listeners, processTree] = await Promise.all([listListeningProcesses(), readProcessTree()]);
-    const candidates = listeners.slice(0, MAX_CANDIDATES);
+    const candidates = filterInternalProcesses(listeners, this.internalProcesses).slice(0, MAX_CANDIDATES);
     const cwdCache = new Map<number, Promise<string | undefined>>();
     const relatedPids = new Set((await Promise.all([...new Set(candidates.map((listener) => listener.pid))].map(async (pid) =>
       await isWorkspaceProcess(pid, workspace.path, processTree, cwdCache) ? pid : undefined,
@@ -80,6 +84,11 @@ export class BrowserLocalServerManager {
     }
     return server;
   }
+}
+
+/** Excludes Runtime-owned listeners while preserving user-owned services with the same process name. */
+export function filterInternalProcesses(listeners: readonly ListenerProcess[], registry?: Pick<InternalProcessRegistry, 'has'>): ListenerProcess[] {
+  return listeners.filter(({ pid }) => !registry?.has(pid));
 }
 
 /** Runs asynchronous work with a fixed upper bound and preserves input ordering. */

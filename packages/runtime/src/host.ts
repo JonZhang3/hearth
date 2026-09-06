@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { CommitMessageGenerator } from './commit-message-generator.ts';
 import { ChatManager } from './chat-manager.ts';
 import { BrowserLocalServerManager } from './browser-local-server-manager.ts';
+import { InternalProcessRegistry } from './internal-process-registry.ts';
 
 /** Coordinates the first-stage product modules exposed over the runtime seam. */
 export class RuntimeHost {
@@ -29,6 +30,7 @@ export class RuntimeHost {
   readonly commitMessages: CommitMessageGenerator;
   readonly chat: ChatManager;
   readonly browserLocalServers: BrowserLocalServerManager;
+  private readonly internalProcesses = new InternalProcessRegistry();
   private readonly startedAt = new Date().toISOString();
 
   constructor(
@@ -42,12 +44,12 @@ export class RuntimeHost {
     this.sessions = new SessionSnapshotStore(this.storage);
     this.sshTargets = new SshTargetManager(this.storage);
     this.agentSessions = new AgentSessionBridge(this.storage, join(dirname(historyPath), 'agent-hooks'));
-    this.providers = new ProviderRegistry(this.storage, this.events);
+    this.providers = new ProviderRegistry(this.storage, this.events, undefined, this.internalProcesses);
     this.files = new FileManager(this.storage, this.events);
     this.git = new GitManager(this.storage, this.events);
     this.commitMessages = new CommitMessageGenerator(this.providers, this.git);
     this.chat = new ChatManager(this.storage, this.providers, this.events);
-    this.browserLocalServers = new BrowserLocalServerManager(this.storage);
+    this.browserLocalServers = new BrowserLocalServerManager(this.storage, this.internalProcesses);
     this.terminals = new TerminalManager(runtimeInstanceId, this.storage, this.events, this.sshTargets, historyPath, this.agentSessions);
   }
 
@@ -102,6 +104,12 @@ export class RuntimeHost {
         return this.providers.deleteSettings(request.params.instanceId);
       case 'provider.refresh':
         return this.providers.refreshSettings(request.params.instanceId);
+      case 'provider.backgroundActivity.report':
+        this.providers.reportBackgroundActivity(request.params);
+        return null;
+      case 'provider.hostPower.update':
+        this.providers.updateHostPower(request.params);
+        return null;
       case 'provider.applicationSettings.get':
         return this.providers.getApplicationSettings();
       case 'provider.applicationSettings.update':

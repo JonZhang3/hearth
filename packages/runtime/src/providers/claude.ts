@@ -212,10 +212,6 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
   }
 
-  async listModels(signal: AbortSignal): Promise<ReadonlyArray<ProviderModel>> {
-    return this.discoverModels(signal).then(({ models }) => models, () => CLAUDE_MODELS.map((model) => ({ ...model })));
-  }
-
   /** Reads local SDK initialization metadata without sending a user prompt. */
   private async discoverModels(signal: AbortSignal): Promise<{ models: ProviderModel[]; account: unknown }> {
     const abortController = new AbortController();

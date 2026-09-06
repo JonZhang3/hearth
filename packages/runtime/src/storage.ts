@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ApplicationSessionSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, PersistedWorkspaceSessionSchema, ProjectIdSchema, ProjectSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderModelCatalogSchema, ProviderSessionSchema, SshConnectionProfileIdSchema, SshTargetSchema, WorkspaceIdSchema, WorkspaceSchema, WorkspaceSessionSchema, type ApplicationSession, type ChatActivity, type ChatMessage, type ChatThread, type ChatThreadSnapshot, type Project, type ProjectId, type ProjectWithWorkspaces, type ProviderInstanceConfig, type ProviderApplicationSettings, type ProviderModelCatalog, type ProviderSession, type PersistedWorkspaceSession, type SshConnectionProfileId, type SshTarget, type ThreadId, type TurnId, type Workspace, type WorkspaceId, type WorkspaceSession, type TerminalAgentKind } from '@hearth/contracts';
+import { ApplicationSessionSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, PersistedWorkspaceSessionSchema, ProjectIdSchema, ProjectSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderModelCatalogSchema, ProviderSessionSchema, ProviderSnapshotCacheSchema, SshConnectionProfileIdSchema, SshTargetSchema, WorkspaceIdSchema, WorkspaceSchema, WorkspaceSessionSchema, type ApplicationSession, type ChatActivity, type ChatMessage, type ChatThread, type ChatThreadSnapshot, type Project, type ProjectId, type ProjectWithWorkspaces, type ProviderInstanceConfig, type ProviderApplicationSettings, type ProviderModelCatalog, type ProviderSession, type ProviderSnapshotCache, type PersistedWorkspaceSession, type SshConnectionProfileId, type SshTarget, type ThreadId, type TurnId, type Workspace, type WorkspaceId, type WorkspaceSession, type TerminalAgentKind } from '@hearth/contracts';
 import { HearthRuntimeError } from './errors.ts';
 
 /** Identifies the former built-in prompt so it can be upgraded without replacing user-authored prompts. */
@@ -67,12 +67,13 @@ export class RuntimeStorage {
       `);
 
       const appliedVersions = this.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>;
-      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version !== 1 && version !== 2 && version !== 3 && version !== 4);
+      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5);
       const hasVersionOne = appliedVersions.some(({ version }) => version === 1);
       const hasVersionTwo = appliedVersions.some(({ version }) => version === 2);
       const hasVersionThree = appliedVersions.some(({ version }) => version === 3);
       const hasVersionFour = appliedVersions.some(({ version }) => version === 4);
-      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree)) {
+      const hasVersionFive = appliedVersions.some(({ version }) => version === 5);
+      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour)) {
         throw new Error(`Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`);
       }
 
@@ -232,6 +233,16 @@ export class RuntimeStorage {
         );
         INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (4, datetime('now'));
       `);
+      this.database.exec(`
+        CREATE TABLE IF NOT EXISTS provider_snapshot_cache (
+          instance_id TEXT PRIMARY KEY REFERENCES provider_instances(instance_id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          config_fingerprint TEXT NOT NULL,
+          snapshot_json TEXT NOT NULL,
+          checked_at TEXT NOT NULL
+        );
+        INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (5, datetime('now'));
+      `);
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
@@ -305,6 +316,39 @@ export class RuntimeStorage {
           discovered_at=excluded.discovered_at
       `)
       .run(value.instanceId, value.kind, value.configFingerprint, JSON.stringify(value.models), value.discoveredAt);
+    return value;
+  }
+
+  /** Returns a validated full Provider snapshot and ignores malformed durable data. */
+  getProviderSnapshotCache(instanceId: string): ProviderSnapshotCache | undefined {
+    const row = this.database
+      .prepare('SELECT kind, config_fingerprint, snapshot_json, checked_at FROM provider_snapshot_cache WHERE instance_id = ?')
+      .get(instanceId) as { kind: string; config_fingerprint: string; snapshot_json: string; checked_at: string } | undefined;
+    if (!row) return undefined;
+    try {
+      const parsed = ProviderSnapshotCacheSchema.safeParse({
+        instanceId,
+        kind: row.kind,
+        configFingerprint: row.config_fingerprint,
+        snapshot: JSON.parse(row.snapshot_json),
+        checkedAt: row.checked_at,
+      });
+      return parsed.success ? parsed.data : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Atomically replaces one cached full Provider snapshot. */
+  saveProviderSnapshotCache(cache: ProviderSnapshotCache): ProviderSnapshotCache {
+    const value = ProviderSnapshotCacheSchema.parse(cache);
+    this.database.prepare(`
+      INSERT INTO provider_snapshot_cache(instance_id, kind, config_fingerprint, snapshot_json, checked_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(instance_id) DO UPDATE SET kind=excluded.kind,
+        config_fingerprint=excluded.config_fingerprint, snapshot_json=excluded.snapshot_json,
+        checked_at=excluded.checked_at
+    `).run(value.instanceId, value.kind, value.configFingerprint, JSON.stringify(value.snapshot), value.checkedAt);
     return value;
   }
 

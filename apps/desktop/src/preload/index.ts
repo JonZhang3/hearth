@@ -19,6 +19,7 @@ import {
   type ProviderChangedEvent,
   type ProviderApplicationSettings,
   type ProviderApplicationSettingsPatch,
+  type ProviderBackgroundActivity,
   type ProviderMaintenancePrepareInput,
   type ProviderMaintenanceResult,
   type CancelCommitMessageGenerationResult,
@@ -209,6 +210,7 @@ export interface HearthProviderApi {
   update(patch: ProviderSettingsPatch): Promise<ProviderSettingsEntry>;
   delete(instanceId: ProviderInstanceId): Promise<{ removed: boolean; settings: ProviderApplicationSettings }>;
   refresh(instanceId?: ProviderInstanceId): Promise<ProviderSettingsEntry[]>;
+  reportBackgroundActivity(activity: ProviderBackgroundActivity): Promise<null>;
   getApplicationSettings(): Promise<ProviderApplicationSettings>;
   updateApplicationSettings(patch: ProviderApplicationSettingsPatch): Promise<ProviderApplicationSettings>;
   maintain(input: ProviderMaintenancePrepareInput): Promise<ProviderMaintenanceResult | null>;
@@ -328,6 +330,7 @@ const providers: HearthProviderApi = {
   update: (patch) => ipcRenderer.invoke('hearth:provider:update', patch),
   delete: (instanceId) => ipcRenderer.invoke('hearth:provider:delete', instanceId),
   refresh: (instanceId) => ipcRenderer.invoke('hearth:provider:refresh', instanceId),
+  reportBackgroundActivity: (activity) => ipcRenderer.invoke('hearth:provider:background-activity', activity),
   getApplicationSettings: () => ipcRenderer.invoke('hearth:provider:application-settings:get'),
   updateApplicationSettings: (patch) => ipcRenderer.invoke('hearth:provider:application-settings:update', patch),
   maintain: (input) => ipcRenderer.invoke('hearth:provider:maintain', input),

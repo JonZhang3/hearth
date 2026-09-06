@@ -110,6 +110,34 @@ export const ProviderSnapshotSchema = z.object({
 });
 export type ProviderSnapshot = z.infer<typeof ProviderSnapshotSchema>;
 
+/** Durable full Provider snapshot keyed by instance and runtime configuration. */
+export const ProviderSnapshotCacheSchema = z.object({
+  instanceId: ProviderInstanceIdSchema,
+  kind: ProviderKindSchema,
+  configFingerprint: z.string().min(1),
+  snapshot: ProviderSnapshotSchema,
+  checkedAt: z.string().datetime(),
+});
+export type ProviderSnapshotCache = z.infer<typeof ProviderSnapshotCacheSchema>;
+
+export const ProviderBackgroundActivitySchema = z.object({
+  visible: z.boolean(),
+  focused: z.boolean(),
+  recentlyInteracted: z.boolean(),
+  scope: z.literal('provider-status'),
+  ttlMs: z.number().int().min(1_000).max(120_000),
+  observedAt: z.string().datetime(),
+});
+export type ProviderBackgroundActivity = z.infer<typeof ProviderBackgroundActivitySchema>;
+
+export const ProviderHostPowerStateSchema = z.object({
+  suspended: z.boolean(),
+  locked: z.boolean(),
+  lowPower: z.boolean(),
+  thermalState: z.enum(['unknown', 'nominal', 'fair', 'serious', 'critical']),
+});
+export type ProviderHostPowerState = z.infer<typeof ProviderHostPowerStateSchema>;
+
 export const ProviderResumeCursorSchema = z.discriminatedUnion('provider', [
   z.object({ provider: z.literal('codex'), threadId: z.string().min(1) }),
   z.object({

@@ -252,6 +252,26 @@ describe('provider regression coverage', () => {
     });
   });
 
+  test('Codex close settles promptly after a spawn error has already occurred', async () => {
+    const client = new CodexAppServerClient('/path/that/does/not/exist/codex', process.cwd(), process.env);
+    await Bun.sleep(20);
+    const startedAt = Date.now();
+
+    await client.close();
+
+    expect(Date.now() - startedAt).toBeLessThan(500);
+  });
+
+  test('Codex close settles promptly after the process has already exited', async () => {
+    const client = new CodexAppServerClient('/bin/sh', process.cwd(), process.env);
+    await Bun.sleep(20);
+    const startedAt = Date.now();
+
+    await client.close();
+
+    expect(Date.now() - startedAt).toBeLessThan(500);
+  });
+
   test('Codex closes a client when session initialization fails', async () => {
     const adapter = new CodexAdapter(config('codex'));
     let closed = 0;

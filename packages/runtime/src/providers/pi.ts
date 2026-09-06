@@ -7,6 +7,7 @@ import { ThreadIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
 import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
 import { HearthRuntimeError } from '../errors';
+import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from './shared';
 
 interface PiContext {
@@ -28,7 +29,7 @@ export class PiAdapter implements ProviderAdapter {
   readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
   private readonly sessions = new Map<ThreadId, PiContext>();
 
-  constructor(readonly config: ProviderInstanceConfig) {}
+  constructor(readonly config: ProviderInstanceConfig, private readonly processRegistry?: InternalProcessRegistry) {}
 
   async probe(signal: AbortSignal): Promise<ProviderSnapshot> {
     const checkedAt = now();
@@ -72,11 +73,6 @@ export class PiAdapter implements ProviderAdapter {
         message: error instanceof Error ? error.message : String(error),
       };
     }
-  }
-
-  async listModels(signal: AbortSignal): Promise<ReadonlyArray<ProviderModel>> {
-    if (signal.aborted) throw signal.reason;
-    return this.discoverModels(signal);
   }
 
   startSession(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
@@ -308,8 +304,14 @@ export class PiAdapter implements ProviderAdapter {
   }
 
   private async discoverModels(signal: AbortSignal): Promise<ProviderModel[]> {
-    const rpcModels = await this.discoverModelsWithRpc(signal).catch(() => []);
+    let rpcModels: ProviderModel[] = [];
+    try {
+      rpcModels = await this.discoverModelsWithRpc(signal);
+    } catch (error) {
+      if (signal.aborted) throw signal.reason ?? error;
+    }
     if (rpcModels.length > 0) return rpcModels;
+    if (signal.aborted) throw signal.reason;
     return this.discoverModelsWithSdk();
   }
 
@@ -324,6 +326,7 @@ export class PiAdapter implements ProviderAdapter {
       },
       stdio: ['pipe', 'pipe', 'ignore'],
     });
+    this.processRegistry?.track(child);
     const responses = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
     const rejectPending = (error: Error) => {
       for (const response of responses.values()) response.reject(error);
@@ -348,7 +351,7 @@ export class PiAdapter implements ProviderAdapter {
         }
       }
     });
-    const stop = () => child.kill();
+    const stop = () => child.kill('SIGTERM');
     signal.addEventListener('abort', stop, { once: true });
     const request = (requestId: string, type: string): Promise<unknown> =>
       new Promise((resolve, reject) => {
@@ -382,10 +385,26 @@ export class PiAdapter implements ProviderAdapter {
       return this.parseRpcModels(available, state);
     } finally {
       signal.removeEventListener('abort', stop);
-      child.kill();
+      child.kill('SIGTERM');
       await new Promise<void>((resolve) => {
         if (child.exitCode !== null || child.signalCode !== null) resolve();
-        else child.once('exit', () => resolve());
+        else {
+          let settled = false;
+          const finish = (): void => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(force);
+            resolve();
+          };
+          const force = setTimeout(() => {
+            child.kill('SIGKILL');
+            const fallback = setTimeout(finish, 2_000);
+            fallback.unref();
+          }, 2_000);
+          force.unref();
+          child.once('exit', finish);
+          child.once('error', finish);
+        }
       });
     }
   }
