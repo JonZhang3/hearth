@@ -410,8 +410,8 @@ function GitSourceControlSettings() {
           <SelectContent className="w-full settings-ui-font-size">
             <SelectGroup>
               {DIFF_LAYOUTS.map((layout) => (
-                <SelectItem key={layout} value={layout} textValue={t(`settings.gitSourceControl.${layout}`)} label={<><HugeiconsIcon icon={DIFF_LAYOUT_ICONS[layout]} strokeWidth={1.7} aria-hidden="true" />{t(`settings.gitSourceControl.${layout}`)}</>}>
-                  <HugeiconsIcon icon={DIFF_LAYOUT_ICONS[layout]} strokeWidth={1.7} aria-hidden="true" />
+                <SelectItem key={layout} value={layout} textValue={t(`settings.gitSourceControl.${layout}`)} label={<><HugeiconsIcon icon={DIFF_LAYOUT_ICONS[layout]} className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />{t(`settings.gitSourceControl.${layout}`)}</>}>
+                  <HugeiconsIcon icon={DIFF_LAYOUT_ICONS[layout]} className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />
                   {t(`settings.gitSourceControl.${layout}`)}
                 </SelectItem>
               ))}
