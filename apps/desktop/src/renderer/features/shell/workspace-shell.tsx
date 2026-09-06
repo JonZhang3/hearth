@@ -15,7 +15,6 @@ import {
   Files01Icon,
   GitMergeIcon,
   Globe02Icon,
-  HistoryIcon,
   SidebarRightIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -96,10 +95,9 @@ const RESOURCE_ACTIONS: ReadonlyArray<{
 const RIGHT_TOOLS = [
   { id: "file-explorer", labelKey: "workspace.files", icon: Files01Icon },
   { id: "source-control", labelKey: "workspace.sourceControl", icon: GitMergeIcon },
-  { id: "agent-chat-history", labelKey: "workspace.agentHistory", icon: HistoryIcon },
 ] as const satisfies ReadonlyArray<{
   id: WorkspaceSidebarTool;
-  labelKey: "workspace.files" | "workspace.sourceControl" | "workspace.agentHistory";
+  labelKey: "workspace.files" | "workspace.sourceControl";
   icon: typeof Files01Icon;
 }>;
 

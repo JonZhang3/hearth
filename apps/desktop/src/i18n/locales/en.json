@@ -174,7 +174,6 @@
     "toggleSidebar": "Toggle sidebar"
   },
   "workspace": { "unsavedTitle": "Save changes?", "unsavedTabDescription": "This tab has unsaved changes. Save them before closing?", "unsavedApplicationDescription": "Some files have unsaved changes. Save them before closing Hearth?", "save": "Save", "discard": "Discard",
-    "agentHistory": "Agent History",
     "browser": "Browser",
     "chat": "Chat",
     "createResource": "Create resource",

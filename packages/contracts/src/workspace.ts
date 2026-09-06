@@ -281,7 +281,7 @@ export const GitDiffTabSchema = GitDiffTabBodySchema.transform((tab): z.output<t
 });
 export type GitDiffTab = z.infer<typeof GitDiffTabSchema>;
 
-export const WorkspaceSidebarToolSchema = z.enum(['file-explorer', 'source-control', 'agent-chat-history']);
+export const WorkspaceSidebarToolSchema = z.enum(['file-explorer', 'source-control']);
 export type WorkspaceSidebarTool = z.infer<typeof WorkspaceSidebarToolSchema>;
 
 export const WorkspaceTabSchema = z.union([TerminalTabSchema, FileTabSchema, GitDiffTabSchema, ChatTabSchema, BrowserTabSchema, PlaceholderTabSchema]);
@@ -300,44 +300,46 @@ const WorkspaceBrowserStateSchema = z.preprocess((input) => {
   recentEntries: z.array(BrowserRecentEntrySchema).max(20).default([]),
 }));
 
+const WorkspaceSidebarStateSchema = z.object({
+  visible: z.boolean(),
+  width: z.number().int().min(240),
+  activeTool: WorkspaceSidebarToolSchema,
+  sourceControl: z.object({
+    viewMode: z.enum(['tree', 'list']),
+    historyViewMode: z.enum(['tree', 'list']).default('tree'),
+    collapsedSections: z.array(z.enum(['changes', 'commits', 'branches', 'remotes'])).max(4),
+    collapsedChangeAreas: z.array(z.enum(['conflict', 'committed', 'staged', 'unstaged', 'untracked'])).max(5).default([]),
+    sectionHeights: z.object({
+      commits: z.number().int().min(160).max(4096).nullable(),
+      branches: z.number().int().min(160).max(4096).nullable(),
+      remotes: z.number().int().min(144).max(4096).nullable(),
+    }).default({ commits: null, branches: null, remotes: null }),
+    targetBranch: z.string().min(1).max(1024).nullable(),
+    historyFollowComparison: z.boolean().default(true),
+    historyRefFilter: z.discriminatedUnion('mode', [
+      z.object({ mode: z.enum(['auto', 'all']) }),
+      z.object({ mode: z.literal('custom'), refs: z.array(z.string().min(1).max(1_100)).min(1).max(100) }),
+    ]).default({ mode: 'auto' }),
+    collapsedBranchPaths: z.array(z.string().min(1).max(1024)).max(200).default([]),
+  }).default({
+    viewMode: 'tree',
+    historyViewMode: 'tree',
+    collapsedSections: ['commits', 'branches', 'remotes'],
+    collapsedChangeAreas: [],
+    sectionHeights: { commits: null, branches: null, remotes: null },
+    targetBranch: null,
+    historyFollowComparison: true,
+    historyRefFilter: { mode: 'auto' },
+    collapsedBranchPaths: [],
+  }),
+});
+
 const WorkspaceSessionBodySchema = z.object({
   workspaceId: WorkspaceIdSchema,
   tabs: z.array(WorkspaceTabSchema),
   activeTabId: z.string().min(1).nullable(),
   browser: WorkspaceBrowserStateSchema.default({ pendingReferences: [], recentEntries: [] }),
-  sidebar: z.object({
-    visible: z.boolean(),
-    width: z.number().int().min(240),
-    activeTool: WorkspaceSidebarToolSchema,
-    sourceControl: z.object({
-      viewMode: z.enum(['tree', 'list']),
-      historyViewMode: z.enum(['tree', 'list']).default('tree'),
-      collapsedSections: z.array(z.enum(['changes', 'commits', 'branches', 'remotes'])).max(4),
-      collapsedChangeAreas: z.array(z.enum(['conflict', 'committed', 'staged', 'unstaged', 'untracked'])).max(5).default([]),
-      sectionHeights: z.object({
-        commits: z.number().int().min(160).max(4096).nullable(),
-        branches: z.number().int().min(160).max(4096).nullable(),
-        remotes: z.number().int().min(144).max(4096).nullable(),
-      }).default({ commits: null, branches: null, remotes: null }),
-      targetBranch: z.string().min(1).max(1024).nullable(),
-      historyFollowComparison: z.boolean().default(true),
-      historyRefFilter: z.discriminatedUnion('mode', [
-        z.object({ mode: z.enum(['auto', 'all']) }),
-        z.object({ mode: z.literal('custom'), refs: z.array(z.string().min(1).max(1_100)).min(1).max(100) }),
-      ]).default({ mode: 'auto' }),
-      collapsedBranchPaths: z.array(z.string().min(1).max(1024)).max(200).default([]),
-    }).default({
-      viewMode: 'tree',
-      historyViewMode: 'tree',
-      collapsedSections: ['commits', 'branches', 'remotes'],
-      collapsedChangeAreas: [],
-      sectionHeights: { commits: null, branches: null, remotes: null },
-      targetBranch: null,
-      historyFollowComparison: true,
-      historyRefFilter: { mode: 'auto' },
-      collapsedBranchPaths: [],
-    }),
-  }),
+  sidebar: WorkspaceSidebarStateSchema,
   updatedAt: z.string().datetime(),
 });
 
