@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ModelSelectionSchema, ProviderInstanceIdSchema, RuntimeModeSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
+import { ModelSelectionOptionsSchema, ModelSelectionSchema, ProviderInstanceIdSchema, RuntimeModeSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
 import { WorkspaceIdSchema, WorkspaceSessionSchema } from './workspace.ts';
 
 /** Maximum detail retained for one projected Chat activity. */
@@ -66,6 +66,7 @@ export const ChatThreadSchema = z.object({
   title: z.string().trim().min(1).max(160),
   providerInstanceId: ProviderInstanceIdSchema.nullable(),
   modelId: z.string().min(1).nullable(),
+  modelOptions: ModelSelectionOptionsSchema.default({}),
   runtimeMode: RuntimeModeSchema,
   interactionMode: z.enum(['default', 'plan']),
   messageCount: z.number().int().nonnegative(),
@@ -111,14 +112,18 @@ const ChatThreadCreateFieldsSchema = z.object({
   workspaceId: WorkspaceIdSchema,
   providerInstanceId: ProviderInstanceIdSchema.optional(),
   modelId: z.string().min(1).optional(),
+  modelOptions: ModelSelectionOptionsSchema.optional(),
   runtimeMode: RuntimeModeSchema.default('approval-required'),
   interactionMode: z.enum(['default', 'plan']).default('default'),
 });
 
 /** Validates that Provider and model are always selected as one configuration. */
-function validateModelSelection(value: { providerInstanceId?: string; modelId?: string }, context: z.RefinementCtx): void {
+function validateModelSelection(value: { providerInstanceId?: string; modelId?: string; modelOptions?: Record<string, unknown> }, context: z.RefinementCtx): void {
   if ((value.providerInstanceId === undefined) !== (value.modelId === undefined)) {
     context.addIssue({ code: 'custom', message: 'Provider and model must be selected together.' });
+  }
+  if (Object.keys(value.modelOptions ?? {}).length > 0 && !value.modelId) {
+    context.addIssue({ code: 'custom', message: 'Model options require a Provider and model.' });
   }
 }
 
@@ -141,6 +146,7 @@ export const ChatThreadConfigurationInputSchema = z.object({
   expectedRevision: z.number().int().nonnegative(),
   providerInstanceId: ProviderInstanceIdSchema,
   modelId: z.string().min(1),
+  modelOptions: ModelSelectionOptionsSchema.optional(),
   runtimeMode: RuntimeModeSchema.optional(),
   interactionMode: z.enum(['default', 'plan']).optional(),
 });

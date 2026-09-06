@@ -3,6 +3,7 @@ import { ArrowDown01Icon, Search01Icon, StarIcon, Tick02Icon } from '@hugeicons/
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { ModelSelection, ProviderModel, ProviderSettingsEntry } from '@hearth/contracts';
+import { normalizeModelSelection } from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@hearth/ui/components/input-group';
 import { MorphPopover, MorphPopoverContent, MorphPopoverTrigger } from '@hearth/ui/components/motion/popover-morph';
@@ -75,7 +76,7 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
 
   /** Persists a model selection and dismisses the controlled menu. */
   const choose = (item: PickerModel) => {
-    onChange({ instanceId: item.entry.config.instanceId, model: item.model.id });
+    onChange(normalizeModelSelection({ instanceId: item.entry.config.instanceId, model: item.model.id }, item.model));
     setOpen(false);
     requestAnimationFrame(() => triggerRef.current?.focus());
   };
@@ -101,7 +102,7 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
               'h-8 min-w-0 gap-1.5 rounded-xl border-0 bg-transparent px-2 text-[length:var(--ui-font-size)] font-normal text-foreground/85 shadow-none hover:bg-muted hover:text-foreground disabled:text-muted-foreground',
               compact ? 'w-8 justify-center px-0' : 'w-auto max-w-52',
             )
-          : 'w-full sm:w-72',
+          : 'w-full sm:w-60',
       )}
       disabled={disabled}
       aria-label={ariaLabel}
@@ -157,7 +158,7 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
 function ProviderModelMenuContent({ activeGroup, ariaLabel, availableEntries, models, query, selectedValue, onChoose, onGroupChange, onQueryChange, onToggleFavorite }: ProviderModelMenuContentProps) {
   const { t } = useTranslation();
   const deferredQuery = useDeferredValue(query.trim().toLocaleLowerCase());
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const visibleModels = useMemo(() => models.filter((item) => {
@@ -178,7 +179,7 @@ function ProviderModelMenuContent({ activeGroup, ariaLabel, availableEntries, mo
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  useEffect(() => setActiveIndex(0), [activeGroup, deferredQuery]);
+  useEffect(() => setActiveIndex(-1), [activeGroup, deferredQuery]);
 
   /** Moves the active virtual row without mounting the full catalog. */
   const moveActive = (direction: number) => {

@@ -3,6 +3,7 @@ import { forkSession, query } from '@anthropic-ai/claude-agent-sdk';
 import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import type { ApprovalResponseInput, ProviderAuth, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, SendTurnInput, StartSessionInput, ThreadId, TurnId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
 import { ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
+import { getReasoningEffort } from '@hearth/core';
 import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
 import { AsyncQueue } from '../async-queue';
 import { HearthRuntimeError } from '../errors';
@@ -305,6 +306,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     const prompt = promptQueue as AsyncIterable<any>;
     const canUseTool = (toolName: string, toolInput: Record<string, unknown>, options: { signal: AbortSignal; toolUseID?: string }) => this.handlePermission(input.threadId, toolName, toolInput, options, pendingApprovals, pendingUserInputs);
     const permissionMode = input.runtimeMode === 'full-access' ? 'bypassPermissions' : input.runtimeMode === 'auto-accept-edits' ? 'acceptEdits' : 'default';
+    const effort = getReasoningEffort(input.modelSelection);
     const queryRuntime: any = query({
       prompt,
       options: {
@@ -318,6 +320,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         permissionMode,
         ...(permissionMode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
         ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
+        ...(effort ? { effort } : {}),
         ...(this.extraArgs() ? { extraArgs: this.extraArgs() } : {}),
         ...(resume ? { resume } : { sessionId }),
         ...(resumeSessionAt ? { resumeSessionAt } : {}),

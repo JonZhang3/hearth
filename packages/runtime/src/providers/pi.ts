@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, SendTurnInput, StartSessionInput, ThreadId, TurnId, TurnStartResult } from '@hearth/contracts';
+import { getReasoningEffort } from '@hearth/core';
 import { TurnIdSchema } from '@hearth/contracts';
 import { ThreadIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
@@ -117,6 +118,8 @@ export class PiAdapter implements ProviderAdapter {
       if (!model) throw new HearthRuntimeError('MODEL_NOT_FOUND', `Pi model ${input.modelSelection.model} is unavailable.`, false, 'pi');
       await context.sdkSession.setModel(model);
     }
+    const effort = getReasoningEffort(input.modelSelection);
+    if (effort) context.sdkSession.setThinkingLevel(effort);
     const turnId = TurnIdSchema.parse(id());
     this.queue.push(
       runtimeEvent(
@@ -497,6 +500,8 @@ export class PiAdapter implements ProviderAdapter {
 
   private async attachRuntime(input: StartSessionInput & { threadId: ThreadId }, sessionRuntime: any): Promise<ProviderSession> {
     const sdkSession = sessionRuntime.session;
+    const effort = getReasoningEffort(input.modelSelection);
+    if (effort) sdkSession.setThinkingLevel(effort);
     const actualFile = sdkSession.sessionFile as string | undefined;
     if (!actualFile) throw new HearthRuntimeError('PI_SESSION_NOT_PERSISTED', 'Pi did not create a persistent session file.', false, 'pi');
     const timestamp = now();

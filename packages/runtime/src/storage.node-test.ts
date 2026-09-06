@@ -178,7 +178,7 @@ test('runtime storage locks Provider and model with the first durable Message', 
     createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(),
   }));
   const configured = storage.updateChatThreadConfiguration(threadId, thread.revision, {
-    providerInstanceId: 'codex' as never, modelId: 'gpt-5', runtimeMode: 'approval-required', interactionMode: 'default',
+    providerInstanceId: 'codex' as never, modelId: 'gpt-5', modelOptions: {}, runtimeMode: 'approval-required', interactionMode: 'default',
   });
   const drafted = storage.updateChatDraft(threadId, 'draft');
   assert.equal(drafted.configurationLocked, false);
@@ -192,6 +192,7 @@ test('runtime storage locks Provider and model with the first durable Message', 
   const modesUpdated = storage.updateChatThreadConfiguration(threadId, locked.revision, {
     providerInstanceId: configured.providerInstanceId,
     modelId: configured.modelId,
+    modelOptions: configured.modelOptions,
     runtimeMode: 'full-access',
     interactionMode: 'plan',
   });
@@ -199,7 +200,7 @@ test('runtime storage locks Provider and model with the first durable Message', 
   assert.equal(modesUpdated.interactionMode, 'plan');
   assert.throws(
     () => storage.updateChatThreadConfiguration(threadId, modesUpdated.revision, {
-      providerInstanceId: configured.providerInstanceId, modelId: 'gpt-5.1', runtimeMode: 'approval-required', interactionMode: 'default',
+      providerInstanceId: configured.providerInstanceId, modelId: 'gpt-5.1', modelOptions: {}, runtimeMode: 'approval-required', interactionMode: 'default',
     }),
     /cannot change after the first message/,
   );
@@ -385,11 +386,13 @@ test('runtime storage persists application-wide Provider settings', () => {
   const initial = storage.getProviderApplicationSettings();
   assert.deepEqual(initial, {
     checkForUpdates: true,
+    defaultChatModel: null,
     commitMessageModel: null,
     commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT,
   });
   const saved = storage.saveProviderApplicationSettings({
     checkForUpdates: false,
+    defaultChatModel: null,
     commitMessageModel: {
       instanceId: ProviderInstanceConfigSchema.parse({
         instanceId: 'codex',
@@ -430,6 +433,7 @@ test('runtime storage drops the removed text-generation preference without a SQL
     const reopened = new RuntimeStorage(path);
     assert.deepEqual(reopened.getProviderApplicationSettings(), {
       checkForUpdates: false,
+      defaultChatModel: null,
       commitMessageModel: null,
       commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT,
     });

@@ -319,6 +319,7 @@ describe('Renderer application store', () => {
       expectedRevision: number;
       providerInstanceId: ProviderInstanceId;
       modelId: string;
+      modelOptions: Record<string, string | number | boolean>;
       runtimeMode: RuntimeMode;
       interactionMode: 'default' | 'plan';
     }> = [];
@@ -336,6 +337,7 @@ describe('Renderer application store', () => {
                   ...chatSnapshot(2).thread,
                   providerInstanceId: input.providerInstanceId,
                   modelId: input.modelId,
+                  modelOptions: input.modelOptions,
                   runtimeMode: input.runtimeMode,
                   interactionMode: input.interactionMode,
                 },
@@ -350,6 +352,7 @@ describe('Renderer application store', () => {
       const snapshot = chatSnapshot();
       snapshot.thread.providerInstanceId = providerInstanceId;
       snapshot.thread.modelId = 'model-a';
+      snapshot.thread.modelOptions = { reasoningEffort: 'low' };
       useAppStore.setState({
         chatThreads: {
           [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 },
@@ -358,7 +361,7 @@ describe('Renderer application store', () => {
 
       const modelUpdate = useAppStore.getState().configureChatThread(CHAT_THREAD_ID, {
         field: 'model',
-        selection: { instanceId: providerInstanceId, model: 'model-b' },
+        selection: { instanceId: providerInstanceId, model: 'model-b', options: { reasoningEffort: 'high' } },
       });
       while (requests.length === 0) await Promise.resolve();
       const runtimeUpdate = useAppStore.getState().configureChatThread(CHAT_THREAD_ID, {
@@ -372,6 +375,7 @@ describe('Renderer application store', () => {
       const firstSnapshot = chatSnapshot(1);
       firstSnapshot.thread.providerInstanceId = providerInstanceId;
       firstSnapshot.thread.modelId = 'model-b';
+      firstSnapshot.thread.modelOptions = { reasoningEffort: 'high' };
       firstUpdate.resolve(firstSnapshot);
       while (requests.length < 2) await Promise.resolve();
       await Promise.all([modelUpdate, runtimeUpdate]);
@@ -380,6 +384,7 @@ describe('Renderer application store', () => {
         expectedRevision: 1,
         providerInstanceId,
         modelId: 'model-b',
+        modelOptions: { reasoningEffort: 'high' },
         runtimeMode: 'full-access',
       });
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({

@@ -51,6 +51,56 @@ function createTextGenerationRegistry(adapter: ProviderAdapter): ProviderRegistr
   return registry;
 }
 
+/** Creates a deletable Provider with an optional verified fallback model. */
+function createDeletionRegistry(applicationSettingsInput: unknown, withFallback = true) {
+  const deletedConfig = ProviderInstanceConfigSchema.parse({ instanceId: 'custom-codex', kind: 'codex', displayName: 'Custom Codex', enabled: true, binaryPath: 'codex' });
+  const fallbackConfig = ProviderInstanceConfigSchema.parse({ instanceId: 'custom-claude', kind: 'claude', displayName: 'Custom Claude', enabled: true, binaryPath: 'claude' });
+  let configs = withFallback ? [deletedConfig, fallbackConfig] : [deletedConfig];
+  let applicationSettings = ProviderApplicationSettingsSchema.parse(applicationSettingsInput);
+  const registry = new ProviderRegistry(
+    {
+      insertProviderIfMissing: () => undefined,
+      upsertProvider: () => undefined,
+      listProviders: () => configs,
+      deleteProvider: (instanceId: ProviderInstanceId) => {
+        const next = configs.filter((config) => config.instanceId !== instanceId);
+        const removed = next.length !== configs.length;
+        configs = next;
+        return removed;
+      },
+      getProviderApplicationSettings: () => applicationSettings,
+      saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+    } as never,
+    { publish: () => undefined } as never,
+  );
+  const internal = registry as unknown as {
+    adapters: Map<ProviderInstanceId, ProviderAdapter>;
+    snapshots: Map<ProviderInstanceId, unknown>;
+  };
+  internal.adapters.set(deletedConfig.instanceId, { dispose: async () => undefined } as ProviderAdapter);
+  if (withFallback) {
+    internal.snapshots.set(fallbackConfig.instanceId, {
+      instanceId: fallbackConfig.instanceId,
+      kind: fallbackConfig.kind,
+      displayName: fallbackConfig.displayName,
+      status: 'ready',
+      installed: true,
+      auth: { status: 'authenticated' },
+      version: null,
+      models: [{ id: 'claude-ready', name: 'Claude Ready', isDefault: true, reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'high', serviceTiers: [], availability: 'available' }],
+      capabilities: { provider: fallbackConfig.kind, resume: true, features: [] },
+      checkedAt: '2026-09-02T00:00:00.000Z',
+    });
+    markSnapshotVerified(registry, fallbackConfig.instanceId);
+  }
+  return {
+    registry,
+    deletedConfig,
+    fallbackConfig,
+    readSettings: () => applicationSettings,
+  };
+}
+
 describe('Provider settings registry', () => {
   test('settles active Sessions for both stopped and crashed exits', () => {
     const instanceId = ProviderInstanceIdSchema.parse('codex');
@@ -504,7 +554,7 @@ describe('Provider settings registry', () => {
         version: null,
         models: [
           { id: 'first-model', name: 'First', isDefault: false, reasoningEfforts: [], serviceTiers: [], availability: 'available' },
-          { id: 'default-model', name: 'Default', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' },
+          { id: 'default-model', name: 'Default', isDefault: true, reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'high', serviceTiers: [], availability: 'available' },
         ],
         capabilities: { provider: config.kind, resume: true, features: [] },
         checkedAt: '2026-09-02T00:00:00.000Z',
@@ -514,7 +564,9 @@ describe('Provider settings registry', () => {
 
     await registry.refresh(config.instanceId);
 
-    expect(applicationSettings.commitMessageModel).toEqual({ instanceId: config.instanceId, model: 'first-model' });
+    const expectedSelection = { instanceId: config.instanceId, model: 'default-model', options: { reasoningEffort: 'high' } };
+    expect(applicationSettings.commitMessageModel).toEqual(expectedSelection);
+    expect(applicationSettings.defaultChatModel).toEqual(expectedSelection);
   });
 
   test('does not let a later Provider win the initial selection while an earlier Provider is checking', () => {
@@ -564,6 +616,7 @@ describe('Provider settings registry', () => {
       ProviderInstanceConfigSchema.parse({ instanceId: 'claude', kind: 'claude', displayName: 'Claude Code', enabled: true, binaryPath: 'claude' }),
     ];
     let applicationSettings = ProviderApplicationSettingsSchema.parse({
+      defaultChatModel: { instanceId: configs[0]!.instanceId, model: 'gpt-5' },
       commitMessageModel: { instanceId: configs[0]!.instanceId, model: 'gpt-5' },
     });
     const registry = new ProviderRegistry(
@@ -602,6 +655,45 @@ describe('Provider settings registry', () => {
     await registry.updateSettings({ instanceId: configs[0]!.instanceId, enabled: false });
 
     expect(applicationSettings.commitMessageModel).toEqual({ instanceId: configs[1]!.instanceId, model: 'claude-ready' });
+    expect(applicationSettings.defaultChatModel).toEqual({ instanceId: configs[0]!.instanceId, model: 'gpt-5' });
+  });
+
+  test('moves both persisted model selections when their Provider is deleted', async () => {
+    const setup = createDeletionRegistry({
+      defaultChatModel: { instanceId: 'custom-codex', model: 'gpt-5' },
+      commitMessageModel: { instanceId: 'custom-codex', model: 'gpt-5' },
+    });
+
+    const result = await setup.registry.deleteSettings(setup.deletedConfig.instanceId);
+
+    const fallback = { instanceId: setup.fallbackConfig.instanceId, model: 'claude-ready', options: { reasoningEffort: 'high' } };
+    expect(result.removed).toBeTrue();
+    expect(result.settings.defaultChatModel).toEqual(fallback);
+    expect(result.settings.commitMessageModel).toEqual(fallback);
+  });
+
+  test('moves only the default Chat selection when deleting its Provider', async () => {
+    const setup = createDeletionRegistry({
+      defaultChatModel: { instanceId: 'custom-codex', model: 'gpt-5' },
+      commitMessageModel: { instanceId: 'custom-claude', model: 'claude-ready', options: { reasoningEffort: 'low' } },
+    });
+
+    await setup.registry.deleteSettings(setup.deletedConfig.instanceId);
+
+    expect(setup.readSettings().defaultChatModel).toEqual({ instanceId: setup.fallbackConfig.instanceId, model: 'claude-ready', options: { reasoningEffort: 'high' } });
+    expect(setup.readSettings().commitMessageModel).toEqual({ instanceId: setup.fallbackConfig.instanceId, model: 'claude-ready', options: { reasoningEffort: 'low' } });
+  });
+
+  test('clears persisted model selections when deleting the last available Provider', async () => {
+    const setup = createDeletionRegistry({
+      defaultChatModel: { instanceId: 'custom-codex', model: 'gpt-5' },
+      commitMessageModel: { instanceId: 'custom-codex', model: 'gpt-5' },
+    }, false);
+
+    await setup.registry.deleteSettings(setup.deletedConfig.instanceId);
+
+    expect(setup.readSettings().defaultChatModel).toBeNull();
+    expect(setup.readSettings().commitMessageModel).toBeNull();
   });
 
   test('preserves the persisted selection while Provider discovery is unsettled', () => {
@@ -613,6 +705,7 @@ describe('Provider settings registry', () => {
       binaryPath: 'codex',
     });
     let applicationSettings = ProviderApplicationSettingsSchema.parse({
+      defaultChatModel: { instanceId: 'codex', model: 'gpt-5' },
       commitMessageModel: { instanceId: 'codex', model: 'gpt-5' },
     });
     let saveCount = 0;
@@ -634,6 +727,8 @@ describe('Provider settings registry', () => {
 
     expect(registry.getApplicationSettings().commitMessageModel).toEqual({ instanceId: config.instanceId, model: 'gpt-5' });
     expect(saveCount).toBe(0);
+    expect(registry.updateApplicationSettings({ checkForUpdates: false }).checkForUpdates).toBe(false);
+    expect(saveCount).toBe(1);
   });
 
   test('uses only ready Provider snapshots for the effective commit-message selection', () => {
@@ -642,6 +737,7 @@ describe('Provider settings registry', () => {
       ProviderInstanceConfigSchema.parse({ instanceId: 'claude', kind: 'claude', displayName: 'Claude Code', enabled: true, binaryPath: 'claude' }),
     ];
     let applicationSettings = ProviderApplicationSettingsSchema.parse({
+      defaultChatModel: { instanceId: 'codex', model: 'cached-model' },
       commitMessageModel: { instanceId: 'codex', model: 'cached-model' },
     });
     const registry = new ProviderRegistry(
@@ -672,13 +768,18 @@ describe('Provider settings registry', () => {
     markSnapshotVerified(registry, configs[1]!.instanceId);
 
     expect(registry.updateApplicationSettings({ commitMessageModel: { instanceId: configs[0]!.instanceId, model: 'cached-model' } }).commitMessageModel).toEqual({ instanceId: configs[0]!.instanceId, model: 'cached-model' });
+    expect(() => registry.updateApplicationSettings({
+      defaultChatModel: { instanceId: configs[0]!.instanceId, model: 'cached-model', options: { reasoningEffort: 'unsupported' } },
+    })).toThrow('unavailable');
     expect(registry.updateApplicationSettings({ commitMessagePrompt: '   ' }).commitMessagePrompt).toBe(DEFAULT_COMMIT_MESSAGE_PROMPT);
     for (const status of ['checking', 'unavailable', 'unauthenticated', 'incompatible', 'error'] as const) {
       snapshots.set(configs[0]!.instanceId, { ...preferredSnapshot, status });
       expect(registry.resolveCommitMessageSelection()).toEqual({ instanceId: configs[1]!.instanceId, model: 'claude-ready' });
+      expect(registry.resolveDefaultChatSelection()).toEqual({ instanceId: configs[1]!.instanceId, model: 'claude-ready' });
     }
     snapshots.set(configs[0]!.instanceId, { ...preferredSnapshot, status: 'ready' });
     expect(registry.resolveCommitMessageSelection()).toEqual({ instanceId: configs[0]!.instanceId, model: 'cached-model' });
+    expect(registry.resolveDefaultChatSelection()).toEqual({ instanceId: configs[0]!.instanceId, model: 'cached-model' });
     expect(registry.getApplicationSettings().commitMessageModel).toEqual({ instanceId: configs[0]!.instanceId, model: 'cached-model' });
   });
 

@@ -670,13 +670,15 @@ export class RuntimeStorage {
   updateChatThreadConfiguration(
     threadId: ThreadId,
     expectedRevision: number,
-    patch: Pick<ChatThread, 'providerInstanceId' | 'modelId' | 'runtimeMode' | 'interactionMode'>,
+    patch: Pick<ChatThread, 'providerInstanceId' | 'modelId' | 'modelOptions' | 'runtimeMode' | 'interactionMode'>,
   ): ChatThread {
     this.database.exec('BEGIN IMMEDIATE');
     try {
       const current = this.requireChatThread(threadId);
       if (current.revision !== expectedRevision) throw new HearthRuntimeError('CHAT_THREAD_REVISION_CONFLICT', 'The Thread changed before its configuration could be saved.', true);
-      const modelSelectionChanged = current.providerInstanceId !== patch.providerInstanceId || current.modelId !== patch.modelId;
+      const modelSelectionChanged = current.providerInstanceId !== patch.providerInstanceId
+        || current.modelId !== patch.modelId
+        || JSON.stringify(current.modelOptions) !== JSON.stringify(patch.modelOptions);
       if ((current.configurationLocked || current.messageCount > 0) && modelSelectionChanged) {
         throw new HearthRuntimeError('CHAT_THREAD_CONFIGURATION_LOCKED', 'Provider and model cannot change after the first message.');
       }

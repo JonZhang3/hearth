@@ -34,6 +34,7 @@ import { filterSettingsSearchItems, type SettingsSearchItem } from './settings-s
 import { ProviderIcon } from '../providers/provider-icons';
 import { ProviderModelList } from './provider-model-list';
 import { ProviderModelPicker } from '../providers/provider-model-picker';
+import { ProviderReasoningEffortSelect } from '../providers/provider-reasoning-effort-select';
 import { getProviderStatusPresentation, getProviderVersionPresentation, type ProviderStatusIconKind, type ProviderStatusTone } from './provider-presentation';
 import { RedactedSensitiveText } from './redacted-sensitive-text';
 
@@ -419,13 +420,22 @@ function GitSourceControlSettings() {
         </Select>
       </SettingsRow>
       <SettingsRow id="git-source-control-commit-message-model" label={t('settings.gitSourceControl.commitMessageModel')} description={t('settings.gitSourceControl.commitMessageModelDescription')}>
-        <ProviderModelPicker
-          entries={entries}
-          value={applicationSettings?.commitMessageModel ?? null}
-          ariaLabel={t('settings.gitSourceControl.commitMessageModel')}
-          disabled={!applicationSettings || selectableModelCount === 0}
-          onChange={(commitMessageModel) => void updateApplicationSettings({ commitMessageModel })}
-        />
+        <div className="flex w-full flex-wrap items-center justify-end gap-1.5">
+          <ProviderModelPicker
+            entries={entries}
+            value={applicationSettings?.commitMessageModel ?? null}
+            ariaLabel={t('settings.gitSourceControl.commitMessageModel')}
+            disabled={!applicationSettings || selectableModelCount === 0}
+            onChange={(commitMessageModel) => void updateApplicationSettings({ commitMessageModel })}
+          />
+          <ProviderReasoningEffortSelect
+            entries={entries}
+            value={applicationSettings?.commitMessageModel ?? null}
+            ariaLabel={t('settings.reasoningEffort')}
+            disabled={!applicationSettings}
+            onChange={(commitMessageModel) => void updateApplicationSettings({ commitMessageModel })}
+          />
+        </div>
       </SettingsRow>
       {applicationSettings ? (
         <AutoSaveTextareaRow
@@ -530,6 +540,10 @@ function ProviderSettings() {
     .filter((value): value is string => Boolean(value))
     .sort()
     .at(-1);
+  const selectableModelCount = entries.reduce(
+    (count, entry) => count + (entry.config.enabled ? (entry.snapshot?.models.filter(({ availability }) => availability !== 'unavailable').length ?? 0) : 0),
+    0,
+  );
 
   return (
     <div className="flex flex-col gap-8">
@@ -539,7 +553,25 @@ function ProviderSettings() {
         </Alert>
       ) : null}
 
-      <SettingsSection title={t('settings.providers.updates')}>
+      <SettingsSection title={t('settings.providers.general')}>
+        <SettingsRow id="provider-default-chat-model" label={t('settings.providers.defaultChatModel')} description={t('settings.providers.defaultChatModelDescription')}>
+          <div className="flex w-full flex-wrap items-center justify-end gap-1.5">
+            <ProviderModelPicker
+              entries={entries}
+              value={applicationSettings?.defaultChatModel ?? null}
+              ariaLabel={t('settings.providers.defaultChatModel')}
+              disabled={!applicationSettings || selectableModelCount === 0}
+              onChange={(defaultChatModel) => void updateApplicationSettings({ defaultChatModel })}
+            />
+            <ProviderReasoningEffortSelect
+              entries={entries}
+              value={applicationSettings?.defaultChatModel ?? null}
+              ariaLabel={t('settings.reasoningEffort')}
+              disabled={!applicationSettings}
+              onChange={(defaultChatModel) => void updateApplicationSettings({ defaultChatModel })}
+            />
+          </div>
+        </SettingsRow>
         <SettingsRow id="provider-update-checks" label={t('settings.providers.updateChecks')} description={t('settings.providers.updateChecksDescription')}>
           <Switch checked={applicationSettings?.checkForUpdates ?? true} aria-label={t('settings.providers.updateChecks')} disabled={!applicationSettings} onCheckedChange={(checkForUpdates) => void updateApplicationSettings({ checkForUpdates })} />
         </SettingsRow>
@@ -1088,6 +1120,14 @@ function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettin
       label: t('settings.gitSourceControl.commitMessagePrompt'),
       description: t('settings.gitSourceControl.commitMessagePromptDescription'),
       keywords: ['prompt', 'instructions', 'commit', 'generation'],
+    },
+    {
+      id: 'provider-default-chat-model',
+      section: 'providers',
+      sectionLabel: sectionLabel('providers'),
+      label: t('settings.providers.defaultChatModel'),
+      description: t('settings.providers.defaultChatModelDescription'),
+      keywords: ['agent', 'provider', 'model', 'effort', 'chat'],
     },
     {
       id: 'provider-update-checks',

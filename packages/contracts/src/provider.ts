@@ -12,10 +12,13 @@ export type TurnId = z.infer<typeof TurnIdSchema>;
 export const ProviderInstanceIdSchema = z.string().min(1).brand<'ProviderInstanceId'>();
 export type ProviderInstanceId = z.infer<typeof ProviderInstanceIdSchema>;
 
+export const ModelSelectionOptionsSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
+export type ModelSelectionOptions = z.infer<typeof ModelSelectionOptionsSchema>;
+
 export const ModelSelectionSchema = z.object({
   instanceId: ProviderInstanceIdSchema,
   model: z.string().min(1),
-  options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+  options: ModelSelectionOptionsSchema.optional(),
 });
 export type ModelSelection = z.infer<typeof ModelSelectionSchema>;
 
@@ -287,6 +290,7 @@ export const MAX_COMMIT_MESSAGE_PROMPT_LENGTH = 4_000;
 
 export const ProviderApplicationSettingsSchema = z.object({
   checkForUpdates: z.boolean().default(true),
+  defaultChatModel: ModelSelectionSchema.nullable().default(null),
   commitMessageModel: ModelSelectionSchema.nullable().default(null),
   commitMessagePrompt: z.string().max(MAX_COMMIT_MESSAGE_PROMPT_LENGTH).default(DEFAULT_COMMIT_MESSAGE_PROMPT),
 });
@@ -294,6 +298,7 @@ export type ProviderApplicationSettings = z.infer<typeof ProviderApplicationSett
 export const ProviderApplicationSettingsPatchSchema = z
   .object({
     checkForUpdates: z.boolean().optional(),
+    defaultChatModel: ModelSelectionSchema.nullable().optional(),
     commitMessageModel: ModelSelectionSchema.nullable().optional(),
     commitMessagePrompt: z.string().max(MAX_COMMIT_MESSAGE_PROMPT_LENGTH).optional(),
   })

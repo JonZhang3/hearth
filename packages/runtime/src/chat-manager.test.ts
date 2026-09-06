@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CHAT_ACTIVITY_DETAIL_MAX_LENGTH, ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProviderInstanceIdSchema, ProviderSessionSchema, RuntimeInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, type ChatMessage, type ChatThread, type ProviderSession, type ThreadId } from '@hearth/contracts';
+import { CHAT_ACTIVITY_DETAIL_MAX_LENGTH, ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProviderInstanceIdSchema, ProviderSessionSchema, RuntimeInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, type ChatMessage, type ChatThread, type ProviderSession, type ThreadId } from '@hearth/contracts';
 
 import { ChatManager, formatBoundedActivityDetail } from './chat-manager';
 import { RuntimeEventBus } from './event-bus';
@@ -57,6 +57,132 @@ describe('Chat manager recovery', () => {
     expect(thread.status).toBe('interrupted');
     expect(thread.activeTurnId).toBeNull();
     expect(message.status).toBe('completed');
+    manager.close();
+    eventBus.close();
+  });
+});
+
+describe('Chat defaults', () => {
+  test('applies the application model and effort when creating a new Chat', () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-default-chat');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const currentSession = WorkspaceSessionSchema.parse({
+      schemaVersion: 2,
+      workspaceId,
+      tabs: [],
+      activeTabId: null,
+      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
+      updatedAt: createdAt,
+    });
+    let savedThread: ChatThread | undefined;
+    const storage = {
+      getWorkspace: () => ({ availability: 'available' }),
+      createChatThreadWithWorkspaceSession: (thread: ChatThread) => { savedThread = thread; },
+    };
+    const providers = {
+      resolveDefaultChatSelection: () => ({
+        instanceId: ProviderInstanceIdSchema.parse('codex'),
+        model: 'gpt-5.6',
+        options: { reasoningEffort: 'high' },
+      }),
+    };
+    const sessions = {
+      getWorkspace: () => currentSession,
+      adoptPersistedWorkspace: () => undefined,
+    };
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-default-chat'));
+    const manager = new ChatManager(storage as never, providers as never, eventBus);
+
+    const result = manager.createTab({
+      workspaceId,
+      tabId: 'tab-default-chat',
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+    }, sessions as never);
+
+    expect(result.snapshot.thread).toMatchObject({
+      providerInstanceId: 'codex',
+      modelId: 'gpt-5.6',
+      modelOptions: { reasoningEffort: 'high' },
+    });
+    expect(savedThread).toEqual(result.snapshot.thread);
+    manager.close();
+    eventBus.close();
+  });
+});
+
+describe('Chat configuration', () => {
+  test('preserves stale model options for mode-only updates and rejects an explicit unsupported effort', () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-chat-configuration');
+    const threadId = ThreadIdSchema.parse('thread-chat-configuration');
+    const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    let thread = ChatThreadSchema.parse({
+      id: threadId,
+      workspaceId,
+      title: 'Configured Chat',
+      providerInstanceId,
+      modelId: 'gpt-5.6',
+      modelOptions: { serviceTier: 'fast', reasoningEffort: 'ultra' },
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'idle',
+      activeTurnId: null,
+      revision: 0,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    let providerListCalls = 0;
+    const storage = {
+      getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
+      updateChatThreadConfiguration: (_threadId: ThreadId, _expectedRevision: number, patch: Partial<ChatThread>) => {
+        thread = ChatThreadSchema.parse({ ...thread, ...patch, revision: thread.revision + 1 });
+        return thread;
+      },
+    };
+    const providers = {
+      list: () => {
+        providerListCalls += 1;
+        return [{
+          instanceId: providerInstanceId,
+          models: [{ id: 'gpt-5.6', name: 'GPT-5.6', isDefault: true, reasoningEfforts: ['low'], serviceTiers: [], availability: 'available' }],
+        }];
+      },
+    };
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-chat-configuration'));
+    const manager = new ChatManager(storage as never, providers as never, eventBus);
+
+    manager.updateConfiguration({
+      threadId,
+      expectedRevision: 0,
+      providerInstanceId,
+      modelId: 'gpt-5.6',
+      runtimeMode: 'full-access',
+    });
+    manager.updateConfiguration({
+      threadId,
+      expectedRevision: 1,
+      providerInstanceId,
+      modelId: 'gpt-5.6',
+      modelOptions: { reasoningEffort: 'ultra', serviceTier: 'fast' },
+      interactionMode: 'plan',
+    });
+
+    expect(thread.runtimeMode).toBe('full-access');
+    expect(thread.interactionMode).toBe('plan');
+    expect(thread.modelOptions).toEqual({ serviceTier: 'fast', reasoningEffort: 'ultra' });
+    expect(providerListCalls).toBe(0);
+    expect(() => manager.updateConfiguration({
+      threadId,
+      expectedRevision: 2,
+      providerInstanceId,
+      modelId: 'gpt-5.6',
+      modelOptions: { serviceTier: 'fast', reasoningEffort: 'max' },
+    })).toThrow('Reasoning effort max is unavailable');
+    expect(providerListCalls).toBe(1);
     manager.close();
     eventBus.close();
   });

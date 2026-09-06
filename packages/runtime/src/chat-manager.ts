@@ -4,6 +4,7 @@ import {
   ChatActivitySchema,
   ChatMessageIdSchema,
   ChatMessageSchema,
+  ModelSelectionSchema,
   ProviderToolActivityPayloadSchema,
   ChatTabSchema,
   ChatThreadSchema,
@@ -27,6 +28,7 @@ import {
   type ThreadId,
   type UserInputResponse,
 } from '@hearth/contracts';
+import { getReasoningEffort, normalizeModelSelection } from '@hearth/core';
 import type { RuntimeEventBus } from './event-bus.ts';
 import { HearthRuntimeError } from './errors.ts';
 import type { ProviderRegistry } from './provider-registry.ts';
@@ -46,6 +48,12 @@ const ACTIVITY_TYPES = new Set([
 
 /** Bounds every default snapshot response to the newest conversation window. */
 const DEFAULT_CHAT_TURN_LIMIT = 25;
+
+/** Compares primitive model options without depending on object key insertion order. */
+function modelOptionsEqual(left: ChatThread['modelOptions'], right: ChatThread['modelOptions']): boolean {
+  const leftKeys = Object.keys(left);
+  return leftKeys.length === Object.keys(right).length && leftKeys.every((key) => left[key] === right[key]);
+}
 
 /** Owns durable Thread projections while Provider adapters remain responsible for native sessions. */
 export class ChatManager {
@@ -103,11 +111,14 @@ export class ChatManager {
   private buildThread(input: ChatThreadCreateInput): ChatThread {
     const workspace = this.storage.getWorkspace(input.workspaceId);
     if (!workspace || workspace.availability !== 'available') throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
-    if (input.providerInstanceId && input.modelId) this.assertModel(input.providerInstanceId, input.modelId);
+    const selection = input.providerInstanceId && input.modelId
+      ? this.resolveModelSelection(input.providerInstanceId, input.modelId, input.modelOptions ?? {}, true)
+      : this.providers.resolveDefaultChatSelection();
     const now = new Date().toISOString();
     const thread = ChatThreadSchema.parse({
       id: ThreadIdSchema.parse(randomUUID()), workspaceId: input.workspaceId, title: 'New Chat',
-      providerInstanceId: input.providerInstanceId ?? null, modelId: input.modelId ?? null,
+      providerInstanceId: selection?.instanceId ?? null, modelId: selection?.model ?? null,
+      modelOptions: selection?.options ?? {},
       runtimeMode: input.runtimeMode, interactionMode: input.interactionMode,
       messageCount: 0, configurationLocked: false, status: 'idle', activeTurnId: null,
       nextOrdinal: 0, revision: 0, draft: '', createdAt: now, updatedAt: now,
@@ -134,11 +145,17 @@ export class ChatManager {
 
   updateConfiguration(input: ChatThreadConfigurationInput): ChatThreadSnapshot {
     const current = this.get(input.threadId).thread;
-    const modelSelectionChanged = current.providerInstanceId !== input.providerInstanceId || current.modelId !== input.modelId;
-    if (modelSelectionChanged) this.assertModel(input.providerInstanceId, input.modelId);
+    const requestedOptions = input.modelOptions ?? current.modelOptions;
+    const sameSelection = current.providerInstanceId === input.providerInstanceId
+      && current.modelId === input.modelId
+      && modelOptionsEqual(current.modelOptions, requestedOptions);
+    const selection = sameSelection
+      ? { instanceId: input.providerInstanceId, model: input.modelId, options: current.modelOptions }
+      : this.resolveModelSelection(input.providerInstanceId, input.modelId, requestedOptions, true);
     const thread = this.storage.updateChatThreadConfiguration(input.threadId, input.expectedRevision, {
-      providerInstanceId: input.providerInstanceId,
-      modelId: input.modelId,
+      providerInstanceId: selection.instanceId,
+      modelId: selection.model,
+      modelOptions: selection.options ?? {},
       runtimeMode: input.runtimeMode ?? current.runtimeMode,
       interactionMode: input.interactionMode ?? current.interactionMode,
     });
@@ -166,14 +183,15 @@ export class ChatManager {
       const workspace = this.storage.getWorkspace(thread.workspaceId);
       if (!workspace || workspace.availability !== 'available') throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
       if (!thread.providerInstanceId || !thread.modelId) throw new HearthRuntimeError('CHAT_THREAD_CONFIGURATION_REQUIRED', 'Select a Provider and model before sending.');
+      const modelSelection = this.resolveModelSelection(thread.providerInstanceId, thread.modelId, thread.modelOptions, false);
       await this.sessions.ensureReady({
         threadId: thread.id, providerInstanceId: thread.providerInstanceId, cwd: workspace.path,
         runtimeMode: thread.runtimeMode,
-        modelSelection: { instanceId: thread.providerInstanceId, model: thread.modelId },
+        modelSelection,
       });
       const result = await this.sessions.sendTurn({
         threadId: thread.id, input: input.content,
-        modelSelection: { instanceId: thread.providerInstanceId, model: thread.modelId },
+        modelSelection,
         runtimeMode: thread.runtimeMode,
         interactionMode: thread.interactionMode,
       });
@@ -456,10 +474,23 @@ export class ChatManager {
     this.publish(next);
   }
 
-  private assertModel(instanceId: ChatThreadConfigurationInput['providerInstanceId'], modelId: string): void {
+  /** Validates one model and normalizes its effort against the current Provider catalog. */
+  private resolveModelSelection(
+    instanceId: ChatThreadConfigurationInput['providerInstanceId'],
+    modelId: string,
+    modelOptions: NonNullable<ChatThreadConfigurationInput['modelOptions']>,
+    rejectUnsupportedEffort: boolean,
+  ) {
     const snapshot = this.providers.list().find((candidate) => candidate.instanceId === instanceId);
     if (!snapshot) throw new HearthRuntimeError('PROVIDER_NOT_FOUND', `Provider instance ${instanceId} is unavailable.`);
-    if (!snapshot.models.some((model) => model.id === modelId && model.availability !== 'unavailable')) throw new HearthRuntimeError('MODEL_NOT_FOUND', `Model ${modelId} is unavailable.`);
+    const model = snapshot.models.find((candidate) => candidate.id === modelId && candidate.availability !== 'unavailable');
+    if (!model) throw new HearthRuntimeError('MODEL_NOT_FOUND', `Model ${modelId} is unavailable.`);
+    const selection = ModelSelectionSchema.parse({ instanceId, model: modelId, ...(Object.keys(modelOptions).length > 0 ? { options: modelOptions } : {}) });
+    const effort = getReasoningEffort(selection);
+    if (rejectUnsupportedEffort && effort && !model.reasoningEfforts.includes(effort)) {
+      throw new HearthRuntimeError('MODEL_NOT_FOUND', `Reasoning effort ${effort} is unavailable for model ${modelId}.`);
+    }
+    return normalizeModelSelection(selection, model);
   }
 
   private requireSession(threadId: ThreadId) {

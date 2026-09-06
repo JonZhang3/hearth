@@ -22,6 +22,7 @@ describe('runtime contracts', () => {
   test('defaults commit-message settings and drops the removed text-generation field', () => {
     expect(ProviderApplicationSettingsSchema.parse({ textGenerationModel: { instanceId: 'codex', model: 'gpt-5' } })).toEqual({
       checkForUpdates: true,
+      defaultChatModel: null,
       commitMessageModel: null,
       commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT,
     });

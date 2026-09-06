@@ -21,10 +21,10 @@ export type SettingsSection = 'general' | 'appearance' | 'git-source-control' | 
 export type LanguagePreference = 'system' | SupportedLocale;
 export interface FileNavigationTarget { line: number; column?: number; nonce: number }
 
-export type ChatConfigurationField = 'provider' | 'model' | 'interactionMode' | 'runtimeMode';
+export type ChatConfigurationField = 'provider' | 'model' | 'effort' | 'interactionMode' | 'runtimeMode';
 
 export type ChatConfigurationUpdate =
-  | { field: 'provider' | 'model'; selection: ModelSelection; runtimeMode?: RuntimeMode }
+  | { field: 'provider' | 'model' | 'effort'; selection: ModelSelection; runtimeMode?: RuntimeMode }
   | { field: 'interactionMode'; value: 'default' | 'plan' }
   | { field: 'runtimeMode'; value: RuntimeMode };
 
@@ -249,6 +249,7 @@ const chatConfigurationPendingCounts = new Map<ThreadId, Map<ChatConfigurationFi
 const chatDesiredConfigurations = new Map<ThreadId, {
   providerInstanceId: ProviderInstanceId;
   modelId: string;
+  modelOptions: NonNullable<ModelSelection['options']>;
   runtimeMode: RuntimeMode;
   interactionMode: 'default' | 'plan';
 }>();
@@ -857,15 +858,17 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const existingDesired = chatDesiredConfigurations.get(threadId);
       const providerInstanceId = existingDesired?.providerInstanceId ?? thread.providerInstanceId;
       const modelId = existingDesired?.modelId ?? thread.modelId;
-      if ((!providerInstanceId || !modelId) && update.field !== 'provider' && update.field !== 'model') return;
+      const changesModelSelection = update.field === 'provider' || update.field === 'model' || update.field === 'effort';
+      if ((!providerInstanceId || !modelId) && !changesModelSelection) return;
 
       /** Represents the complete desired configuration so queued updates cannot revert earlier choices. */
       const desired = {
-        providerInstanceId: update.field === 'provider' || update.field === 'model' ? update.selection.instanceId : providerInstanceId!,
-        modelId: update.field === 'provider' || update.field === 'model' ? update.selection.model : modelId!,
+        providerInstanceId: changesModelSelection ? update.selection.instanceId : providerInstanceId!,
+        modelId: changesModelSelection ? update.selection.model : modelId!,
+        modelOptions: changesModelSelection ? (update.selection.options ?? {}) : (existingDesired?.modelOptions ?? thread.modelOptions),
         runtimeMode: update.field === 'runtimeMode'
           ? update.value
-          : update.field === 'provider' || update.field === 'model'
+          : changesModelSelection
             ? update.runtimeMode ?? existingDesired?.runtimeMode ?? thread.runtimeMode
             : existingDesired?.runtimeMode ?? thread.runtimeMode,
         interactionMode: update.field === 'interactionMode'

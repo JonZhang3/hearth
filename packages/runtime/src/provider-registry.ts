@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_COMMIT_MESSAGE_PROMPT, ModelSelectionSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderModelSchema, ProviderResumeCursorSchema, ThreadIdSchema, type ModelSelection, type ProviderApplicationSettings, type ProviderApplicationSettingsPatch, type ProviderBackgroundActivity, type ProviderHostPowerState, type ProviderInstanceConfig, type ProviderInstanceId, type ProviderMaintenanceResolutionId, type ProviderModel, type ProviderModelCatalog, type ProviderRuntimeEvent, type ProviderSettingsEntry, type ProviderSettingsPatch, type ProviderSnapshot, type ProviderSnapshotCache, type ThreadId } from '@hearth/contracts';
+import { getReasoningEffort, normalizeModelSelection } from '@hearth/core';
 import type { ProviderAdapter } from './provider-adapter';
 import { HearthRuntimeError } from './errors';
 import type { RuntimeEventBus } from './event-bus';
@@ -206,10 +207,14 @@ export class ProviderRegistry {
     this.advanceAdapterGeneration(instanceId);
     const removed = this.storage.deleteProvider(instanceId);
     const current = this.storage.getProviderApplicationSettings();
-    const settings = current.commitMessageModel?.instanceId === instanceId
+    const replaceCommit = current.commitMessageModel?.instanceId === instanceId;
+    const replaceDefault = current.defaultChatModel?.instanceId === instanceId;
+    const fallback = replaceCommit || replaceDefault ? this.firstOperationalSelection() : null;
+    const settings = replaceCommit || replaceDefault
       ? this.storage.saveProviderApplicationSettings({
           ...current,
-          commitMessageModel: this.firstOperationalSelection(),
+          ...(replaceCommit ? { commitMessageModel: fallback } : {}),
+          ...(replaceDefault ? { defaultChatModel: fallback } : {}),
         })
       : current;
     return { removed, settings };
@@ -254,8 +259,11 @@ export class ProviderRegistry {
         ? { commitMessagePrompt: patch.commitMessagePrompt.trim() || DEFAULT_COMMIT_MESSAGE_PROMPT }
         : {}),
     });
-    if (next.commitMessageModel && !this.isKnownSelection(next.commitMessageModel)) {
-      throw new HearthRuntimeError('MODEL_NOT_FOUND', 'The selected commit-message model is unavailable.');
+    if (patch.defaultChatModel && !this.isKnownSelection(patch.defaultChatModel, true)) {
+      throw new HearthRuntimeError('MODEL_NOT_FOUND', 'The selected default Chat model or effort is unavailable.');
+    }
+    if (patch.commitMessageModel && !this.isKnownSelection(patch.commitMessageModel, true)) {
+      throw new HearthRuntimeError('MODEL_NOT_FOUND', 'The selected commit-message model or effort is unavailable.');
     }
     return this.storage.saveProviderApplicationSettings(next);
   }
@@ -264,7 +272,13 @@ export class ProviderRegistry {
   resolveCommitMessageSelection(): ModelSelection | null {
     const preferred = this.storage.getProviderApplicationSettings().commitMessageModel;
     if (!preferred) return null;
-    return this.isOperationalSelection(preferred) ? preferred : this.firstOperationalSelection();
+    return this.resolveOperationalSelection(preferred) ?? this.firstOperationalSelection();
+  }
+
+  /** Resolves the application default for a newly created Chat without rewriting a stale preference. */
+  resolveDefaultChatSelection(): ModelSelection | null {
+    const preferred = this.storage.getProviderApplicationSettings().defaultChatModel;
+    return (preferred ? this.resolveOperationalSelection(preferred) : null) ?? this.firstOperationalSelection();
   }
 
   /** Parses a maintenance request before the manager validates current Provider state. */
@@ -282,8 +296,9 @@ export class ProviderRegistry {
 
   /** Runs a bounded, temporary read-only Provider turn and returns assistant text only. */
   async generateText(selection: ModelSelection, cwd: string, prompt: string, signal?: AbortSignal): Promise<string> {
-    if (!this.isOperationalSelection(selection)) throw new HearthRuntimeError('MODEL_NOT_FOUND', 'The selected text generation model is unavailable.');
-    const adapter = this.get(selection.instanceId);
+    const resolvedSelection = this.resolveOperationalSelection(selection);
+    if (!resolvedSelection) throw new HearthRuntimeError('MODEL_NOT_FOUND', 'The selected text generation model is unavailable.');
+    const adapter = this.get(resolvedSelection.instanceId);
     if (signal?.aborted) throw new HearthRuntimeError('TEXT_GENERATION_CANCELLED', 'Commit-message generation was cancelled.', true, adapter.kind);
     const threadId = ThreadIdSchema.parse(randomUUID());
     let output = '';
@@ -324,10 +339,10 @@ export class ProviderRegistry {
     try {
       sessionStartup = adapter.startSession({
         threadId,
-        providerInstanceId: selection.instanceId,
+        providerInstanceId: resolvedSelection.instanceId,
         cwd,
         runtimeMode: 'approval-required',
-        modelSelection: selection,
+        modelSelection: resolvedSelection,
       }).then((session) => {
         sessionStarted = true;
         return session;
@@ -337,7 +352,7 @@ export class ProviderRegistry {
       await Promise.race([adapter.sendTurn({
         threadId,
         input: prompt,
-        modelSelection: selection,
+        modelSelection: resolvedSelection,
         interactionMode: 'plan',
       }), cancellation]);
       const result = (await Promise.race([completion, cancellation])).trim();
@@ -483,12 +498,13 @@ export class ProviderRegistry {
     let applicationSettings = typeof this.storage.getProviderApplicationSettings === 'function'
       ? this.storage.getProviderApplicationSettings()
       : ProviderApplicationSettingsSchema.parse({});
-    if (!applicationSettings.commitMessageModel) {
-      const commitMessageModel = this.firstSettledOperationalSelection();
-      if (commitMessageModel) {
+    if (!applicationSettings.commitMessageModel || !applicationSettings.defaultChatModel) {
+      const initialSelection = this.firstSettledOperationalSelection();
+      if (initialSelection) {
         applicationSettings = this.storage.saveProviderApplicationSettings({
           ...applicationSettings,
-          commitMessageModel,
+          ...(!applicationSettings.commitMessageModel ? { commitMessageModel: initialSelection } : {}),
+          ...(!applicationSettings.defaultChatModel ? { defaultChatModel: initialSelection } : {}),
         });
       }
     }
@@ -562,11 +578,14 @@ export class ProviderRegistry {
   }
 
   /** Checks catalog membership without treating a stale model as current execution readiness. */
-  private isKnownSelection(selection: ModelSelection): boolean {
+  private isKnownSelection(selection: ModelSelection, validateEffort = false): boolean {
     const config = this.storage.listProviders().find((candidate) => candidate.instanceId === selection.instanceId);
     if (!config?.enabled) return false;
     const models = this.snapshots.get(config.instanceId)?.models ?? [];
-    return models.some(({ id, availability }) => id === selection.model && availability !== 'unavailable');
+    const model = models.find(({ id, availability }) => id === selection.model && availability !== 'unavailable');
+    if (!model) return false;
+    const effort = getReasoningEffort(selection);
+    return !validateEffort || !effort || model.reasoningEfforts.includes(effort);
   }
 
   /** Requires a live ready probe for the current adapter generation and an available model entry. */
@@ -578,18 +597,26 @@ export class ProviderRegistry {
     return snapshot.models.some(({ id, availability }) => id === selection.model && availability !== 'unavailable');
   }
 
+  /** Returns a catalog-normalized selection only when the current Provider generation is ready. */
+  private resolveOperationalSelection(selection: ModelSelection): ModelSelection | null {
+    if (!this.isOperationalSelection(selection)) return null;
+    const model = this.snapshots.get(selection.instanceId)?.models.find(({ id }) => id === selection.model);
+    return model ? normalizeModelSelection(selection, model) : null;
+  }
+
   /** Selects the first available model from the first ready Provider without mutating a persisted preference. */
   private firstOperationalSelection(): ModelSelection | null {
     for (const config of this.orderedConfigs()) {
       if (!config.enabled) continue;
       const snapshot = this.snapshots.get(config.instanceId);
       if (!snapshot || !this.isVerifiedSnapshot(config.instanceId, snapshot)) continue;
-      const model = snapshot.models.find(({ availability }) => availability !== 'unavailable');
+      const availableModels = snapshot.models.filter(({ availability }) => availability !== 'unavailable');
+      const model = availableModels.find(({ isDefault }) => isDefault) ?? availableModels[0];
       if (model)
-        return ModelSelectionSchema.parse({
+        return normalizeModelSelection(ModelSelectionSchema.parse({
           instanceId: config.instanceId,
           model: model.id,
-        });
+        }), model);
     }
     return null;
   }
@@ -602,8 +629,9 @@ export class ProviderRegistry {
       const adapterGeneration = this.adapterGenerations.get(config.instanceId);
       if (adapterGeneration === undefined || this.settledAdapterGenerations.get(config.instanceId) !== adapterGeneration) return null;
       if (!snapshot || !this.isVerifiedSnapshot(config.instanceId, snapshot)) continue;
-      const model = snapshot.models.find(({ availability }) => availability !== 'unavailable');
-      if (model) return ModelSelectionSchema.parse({ instanceId: config.instanceId, model: model.id });
+      const availableModels = snapshot.models.filter(({ availability }) => availability !== 'unavailable');
+      const model = availableModels.find(({ isDefault }) => isDefault) ?? availableModels[0];
+      if (model) return normalizeModelSelection(ModelSelectionSchema.parse({ instanceId: config.instanceId, model: model.id }), model);
     }
     return null;
   }
