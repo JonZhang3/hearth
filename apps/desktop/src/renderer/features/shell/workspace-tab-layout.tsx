@@ -585,7 +585,7 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
             return (
               <Tooltip>
                 <TooltipTrigger asChild>{renderedTab}</TooltipTrigger>
-                <TooltipContent side="bottom" sideOffset={6}>{tool.title ?? tool.label}</TooltipContent>
+                <TooltipContent side="bottom" sideOffset={2}>{tool.title ?? tool.label}</TooltipContent>
               </Tooltip>
             );
           }
