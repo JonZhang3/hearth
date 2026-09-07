@@ -782,11 +782,7 @@ test('GitManager represents unrelated histories and publishes external metadata 
       },
     ]);
     manager = new GitManager(storage, events);
-    const initialChange = waitForChange();
     await manager.watch(workspaceId);
-    const initialChanged = await Promise.race([initialChange, new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('Timed out waiting for initial git.changed.')), 5_000))]);
-    assert.equal(initialChanged.type, 'git.changed');
-    assert.equal(initialChanged.origin, 'watch');
 
     const externalChange = waitForChange();
     git(root, 'switch', '--orphan', 'orphan');
@@ -815,6 +811,59 @@ test('GitManager represents unrelated histories and publishes external metadata 
     assert.equal(mutationChanged.origin, 'mutation');
   } finally {
     await manager?.close();
+    storage.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('GitManager defers branch divergence and pins visible details to revisions', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hearth-branch-details-'));
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-branch-details');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-branch-details');
+  try {
+    git(root, 'init', '-b', 'main');
+    git(root, 'config', 'user.name', 'Hearth Test');
+    git(root, 'config', 'user.email', 'hearth@example.invalid');
+    git(root, 'commit', '--allow-empty', '-m', 'Base');
+    const base = git(root, 'rev-parse', 'HEAD');
+    git(root, 'remote', 'add', 'origin', 'https://example.invalid/repository.git');
+    git(root, 'update-ref', 'refs/remotes/origin/main', base);
+    git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    git(root, 'branch', '--set-upstream-to=origin/main', 'main');
+    git(root, 'commit', '--allow-empty', '-m', 'Ahead');
+    const head = git(root, 'rev-parse', 'HEAD');
+    for (let index = 0; index < 12; index++) {
+      git(root, 'branch', `feature-${index}`);
+      git(root, 'branch', '--set-upstream-to=origin/main', `feature-${index}`);
+    }
+    const now = new Date().toISOString();
+    storage.saveProject({ id: projectId, name: 'Branch details', rootPath: root, vcs: 'git', createdAt: now, updatedAt: now });
+    storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: root, branch: 'main', head, isMainWorktree: true, availability: 'available' }]);
+    const manager = new GitManager(storage);
+    const lightweight = await manager.branches(workspaceId, false);
+    const full = await manager.branches(workspaceId);
+    assert.equal(lightweight.length, 14);
+    assert.ok(lightweight.every((branch) => !branch.fullName.endsWith('/HEAD')));
+    assert.deepEqual(lightweight.map(({ ahead, behind, ...rest }) => rest), full.map(({ ahead, behind, ...rest }) => rest));
+    assert.equal(lightweight.find((branch) => branch.current)?.ahead, null);
+    assert.equal(full.find((branch) => branch.current)?.ahead, 1);
+    assert.equal((await manager.status(workspaceId)).ahead, 1);
+    const refs = lightweight.filter((branch) => branch.upstream).map((branch) => branch.fullName);
+    const results = await Promise.all([
+      manager.branchDivergence({ workspaceId, refs: refs.slice(0, 6) }),
+      manager.branchDivergence({ workspaceId, refs: refs.slice(6) }),
+    ]);
+    assert.ok(results.flat().every((detail) => detail.target === head && detail.upstreamTarget === base && detail.ahead === 1 && detail.behind === 0 && !detail.unavailable));
+    git(root, 'update-ref', '-d', 'refs/remotes/origin/main');
+    const gone = await manager.branchDivergence({ workspaceId, refs: ['refs/heads/main', 'refs/heads/deleted'] });
+    assert.ok(gone.every((detail) => detail.unavailable && detail.ahead === null && detail.behind === null));
+    assert.equal(gone[0]?.target, head);
+    assert.equal(gone[1]?.target, null);
+    await assert.rejects(manager.branchDivergence({ workspaceId, refs: Array.from({ length: 65 }, () => 'refs/heads/main') }));
+    await assert.rejects(manager.branchDivergence({ workspaceId, refs: ['--all'] }));
+    await manager.close();
+  } finally {
     storage.close();
     rmSync(root, { recursive: true, force: true });
   }

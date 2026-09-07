@@ -537,6 +537,8 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
       title: tool.title,
       icon: tool.icon,
       content: tool.content,
+      // Avoid blur compositing when restoring a populated Source Control panel.
+      contentTransition: tool.id === 'source-control' ? 'lightweight' as const : 'standard' as const,
       disabled: tool.disabled,
       closable: false,
       reorderable: false,

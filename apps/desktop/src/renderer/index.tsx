@@ -4,6 +4,7 @@ import { I18nextProvider } from 'react-i18next';
 import { TooltipProvider } from '@hearth/ui/components/tooltip';
 
 import { App } from './App';
+import { clearSourceControlData, invalidateInactiveSourceControlData, invalidateSourceControlData } from './features/source-control/source-control-data';
 import './index.css';
 import { ThemeProvider } from './theme/theme-provider';
 import { ScrollbarProvider } from './theme/scrollbar-provider';
@@ -52,6 +53,16 @@ window.hearth.lifecycle.onBeforeClose((request) => {
 });
 window.hearth.providers.onChanged((event) => useAppStore.getState().applyProviderChanged(event));
 window.hearth.chat.onUpdated((event) => useAppStore.getState().applyChatUpdated(event));
+window.hearth.files.onChanged((event) => invalidateSourceControlData(event.workspaceId, event.overflow ? 'full' : 'files'));
+window.hearth.git.onChanged((event) => {
+  if (event.origin === 'mutation') invalidateInactiveSourceControlData(event.workspaceId, 'full');
+  else invalidateSourceControlData(event.workspaceId, 'full');
+});
+// Prune removed workspaces even when their Source Control panel is unmounted.
+useAppStore.subscribe((state, previous) => {
+  if (state.projects !== previous.projects) clearSourceControlData(new Set(state.projects.flatMap((project) => project.workspaces.map((workspace) => workspace.id))));
+});
+window.hearth.lifecycle.onRuntimeRestart(() => clearSourceControlData());
 window.hearth.lifecycle.notifyReady();
 
 const root = document.getElementById('root');

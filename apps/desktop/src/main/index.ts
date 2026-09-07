@@ -48,6 +48,8 @@ import {
   type RuntimeInstanceId,
   type WorkspaceId,
   GitBranchActionInputSchema,
+  GitBranchesInputSchema,
+  GitBranchDivergenceInputSchema,
   GitChangeInputSchema,
   GitCommitInputSchema,
   GitCompareInputSchema,
@@ -426,6 +428,7 @@ function startRuntime(): void {
       runtimeClient = new RuntimeClient(port2);
       updateProviderHostPower();
       activeRuntimeInstanceId = message.runtimeInstanceId;
+      if (recovering) mainWindow?.webContents.send('hearth:lifecycle:runtime-restart');
       for (const resolve of runtimeWaiters) resolve(runtimeClient);
       runtimeWaiters.clear();
       runtimeClient.subscribe((event) => {
@@ -565,6 +568,7 @@ async function restoreRuntimeGitWatches(client: RuntimeClient, recovering: boole
             type: 'git.changed',
             createdAt: new Date().toISOString(),
             workspaceId,
+            origin: 'lifecycle',
           });
         }
       } catch (error) {
@@ -891,12 +895,10 @@ function registerDesktopHandlers(): void {
       commit: GitRefSchema.parse(value.commit),
     });
   });
-  ipcMain.handle('hearth:git:branches', async (_event, input: unknown) => {
-    const value = input as { workspaceId?: unknown };
-    return (await requireRuntimeClient()).request('git.branches', {
-      workspaceId: WorkspaceIdSchema.parse(value.workspaceId),
-    });
-  });
+  ipcMain.handle('hearth:git:branches', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('git.branches', GitBranchesInputSchema.parse(input)));
+  ipcMain.handle('hearth:git:branch-divergence', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('git.branchDivergence', GitBranchDivergenceInputSchema.parse(input)));
   ipcMain.handle('hearth:git:remotes', async (_event, input: unknown) => {
     const value = input as { workspaceId?: unknown };
     return (await requireRuntimeClient()).request('git.remotes', {
@@ -1116,11 +1118,14 @@ function registerDesktopHandlers(): void {
     if (!gitWatchRegistry.retain(event.sender.id, parsedWorkspaceId)) return null;
     try {
       await ensureRuntimeGitWatch(await requireRuntimeClient(), parsedWorkspaceId);
+      // A newly established watcher starts from a fresh baseline and cannot report changes
+      // that happened while it was stopped, so force one Renderer reconciliation.
       event.sender.send('hearth:git:changed', {
         eventId: crypto.randomUUID(),
         type: 'git.changed',
         createdAt: new Date().toISOString(),
         workspaceId: parsedWorkspaceId,
+        origin: 'lifecycle',
       });
       return null;
     } catch (error) {

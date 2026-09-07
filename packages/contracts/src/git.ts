@@ -153,8 +153,10 @@ export type GitHistoryInput = z.infer<typeof GitHistoryInputSchema>;
 export const GitHistoryItemSchema = z.object({
   id: z.string().min(1).max(128),
   parentIds: z.array(z.string().min(1).max(128)).max(100),
-  subject: z.string().max(100_000),
-  message: z.string().max(100_000),
+  // Existing repositories may contain messages beyond Hearth's commit input limit.
+  // History remains bounded by the page size and the Runtime Git output limit.
+  subject: z.string(),
+  message: z.string(),
   author: z.string().max(1_000),
   authorEmail: z.string().max(1_000),
   authoredAt: z.string().datetime({ offset: true }),
@@ -197,12 +199,36 @@ export const GitBranchSchema = z.object({
   current: z.boolean(),
   target: z.string().max(128).nullable(),
   upstream: z.string().max(1024).nullable(),
-  ahead: z.number().int().nonnegative(),
-  behind: z.number().int().nonnegative(),
+  ahead: z.number().int().nonnegative().nullable(),
+  behind: z.number().int().nonnegative().nullable(),
   subject: z.string().max(100_000),
   checkedOutWorkspaceId: WorkspaceIdSchema.nullable(),
 });
 export type GitBranch = z.infer<typeof GitBranchSchema>;
+
+/** Requests cheap branch metadata independently from optional graph traversal. */
+export const GitBranchesInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  includeDivergence: z.boolean().default(true),
+});
+
+/** Bounds branch detail work and accepts only canonical branch namespaces. */
+export const GitBranchDivergenceInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  refs: z.array(GitRefSchema.refine((ref) => ref.startsWith('refs/heads/') || ref.startsWith('refs/remotes/'))).max(64),
+});
+export type GitBranchDivergenceInput = z.infer<typeof GitBranchDivergenceInputSchema>;
+
+/** Pins divergence counts to immutable branch and upstream revisions. */
+export const GitBranchDivergenceSchema = z.object({
+  fullName: GitRefSchema,
+  target: z.string().nullable(),
+  upstreamTarget: z.string().nullable(),
+  ahead: z.number().int().nonnegative().nullable(),
+  behind: z.number().int().nonnegative().nullable(),
+  unavailable: z.boolean(),
+});
+export type GitBranchDivergence = z.infer<typeof GitBranchDivergenceSchema>;
 
 export const GitRemoteSchema = z.object({
   name: GitRemoteNameSchema,

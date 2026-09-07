@@ -524,6 +524,21 @@ describe('runtime contracts', () => {
         refs: [],
       }).message,
     ).toBe('Subject\n\nBody');
+
+    const oversizedExistingMessage = `Subject\n\n${'x'.repeat(100_001)}`;
+    expect(
+      GitHistoryItemSchema.parse({
+        id: 'fedcba9876543210',
+        parentIds: [],
+        subject: 'Subject',
+        message: oversizedExistingMessage,
+        author: 'Author',
+        authorEmail: 'author@example.invalid',
+        authoredAt: '2026-01-01T00:00:00.000Z',
+        committedAt: '2026-01-01T00:00:00.000Z',
+        refs: [],
+      }).message.length,
+    ).toBe(oversizedExistingMessage.length);
   });
 
   test('validates lightweight and annotated tag creation requests', () => {

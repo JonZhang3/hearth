@@ -20,6 +20,7 @@
   },
   "browser": { "actionFailed": "Browser action failed.", "pageLoadFailed": "Page failed to load.", "elementReady": "Element reference ready to attach.", "elementPickerFailed": "Element picker failed.", "screenshotSaved": "Screenshot saved.", "screenshotFailed": "Screenshot failed.", "navigation": "Navigation", "back": "Back", "forward": "Forward", "stop": "Stop", "refresh": "Refresh", "addressPlaceholder": "Search or enter URL", "address": "Address", "addressEmptyPlaceholder": "Search or enter address", "openInSystemBrowser": "Open in system browser", "cancelPicker": "Cancel picker with Esc", "pickElement": "Pick element", "captureScreenshot": "Capture screenshot", "closeFloatingPreview": "Close floating preview", "floatPreview": "Float preview", "floatingPreview": "Floating browser preview", "responsive": "Responsive", "mobile": "Mobile", "tablet": "Tablet", "desktop": "Desktop", "viewportWidth": "Viewport width", "viewportHeight": "Viewport height", "rotateViewport": "Rotate viewport", "more": "More", "hardReload": "Hard reload", "openDevTools": "Open DevTools", "closeSeparatePreview": "Close separate preview window", "openSeparatePreview": "Open separate preview window", "showDeviceToolbar": "Show device toolbar", "hideDeviceToolbar": "Hide device toolbar", "appearance": "Appearance", "system": "System", "light": "Light", "dark": "Dark", "profile": "Profile", "profileDefault": "Default", "profileWorkspace": "Workspace", "profilePrivate": "Private", "profileCurrent": "Profile: {{profile}}", "zoom": "Zoom", "zoomOut": "Zoom out", "zoomIn": "Zoom in", "resetZoom": "Reset zoom", "clearCookies": "Clear cookies", "clearCache": "Clear cache", "noPreviewTitle": "No preview yet", "noPreviewDescription": "Type a URL above, or run a development server in this Workspace.", "recentlyUsed": "Recently used", "removeRecent": "Remove from recently used", "localServers": "Local servers", "localServer": "Local server", "localServersDescription": "Only live servers associated with this Workspace are shown." },
   "sourceControl": {
+    "refreshing": "Refreshing",
     "unavailable": "Source Control is unavailable for this Workspace.",
     "detachedHead": "Detached HEAD",
     "operationActive": "{{operation}} is in progress",
@@ -68,6 +69,9 @@
     "comparisonDeletions": "{{count}} lines deleted",
     "comparisonLines": "{{summary}}",
     "comparisonSeparator": ", ",
+    "comparisonNoDifference": "No differences",
+    "comparisonUnavailable": "Comparison unavailable",
+    "comparisonLinesUnavailable": "Line statistics unavailable",
     "clean": "No changes on this branch",
     "loadMore": "Load more",
     "historySearchPlaceholder": "Search message or hash",

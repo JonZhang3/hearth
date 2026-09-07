@@ -5,7 +5,7 @@ import { lstat, open, readFile, readlink, realpath, stat } from 'node:fs/promise
 import { promisify } from 'node:util';
 import { resolve } from 'node:path';
 
-import { FileRelativePathSchema, GitBranchSchema, GitCompareResultSchema, GitDiffResultSchema, GitHistoryAuthorsResultSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryFilterSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitHistorySelectionSchema, GitMutationResultSchema, GitRemoteSchema, GitStatusResultSchema, type GitBranchActionInput, type GitChangeInput, type GitCommitInput, type GitDiffSource, type GitChangedOrigin, type GitFileArea, type GitFileChange, type GitFileStatus, type GitRecoveryInput, type GitHistoryFilter, type GitHistoryItem, type GitHistoryReference, type GitHistoryScope, type GitHistorySelection, type GitRemoteActionInput, type GitTagCreateInput, type WorkspaceId } from '@hearth/contracts';
+import { GitBranchDivergenceInputSchema, type GitBranchDivergenceInput, type GitBranchDivergence, FileRelativePathSchema, GitBranchSchema, GitCompareResultSchema, GitDiffResultSchema, GitHistoryAuthorsResultSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryFilterSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitHistorySelectionSchema, GitMutationResultSchema, GitRemoteSchema, GitStatusResultSchema, type GitBranchActionInput, type GitChangeInput, type GitCommitInput, type GitDiffSource, type GitChangedOrigin, type GitFileArea, type GitFileChange, type GitFileStatus, type GitRecoveryInput, type GitHistoryFilter, type GitHistoryItem, type GitHistoryReference, type GitHistoryScope, type GitHistorySelection, type GitRemoteActionInput, type GitTagCreateInput, type WorkspaceId } from '@hearth/contracts';
 
 import { HearthRuntimeError } from './errors.ts';
 import type { RuntimeEventBus } from './event-bus.ts';
@@ -24,7 +24,7 @@ const GIT_UNTRACKED_STAT_FILE_LIMIT = 2 * 1024 * 1024;
 const GIT_UNTRACKED_STAT_TOTAL_LIMIT = 16 * 1024 * 1024;
 const GIT_UNTRACKED_STAT_CONCURRENCY = 8;
 const GIT_WATCH_INTERVAL_MS = 2_000;
-const GIT_WATCH_SAFETY_TICKS = 30;
+const GIT_WATCH_REFS_DIGEST_TICKS = 30;
 const GIT_CHANGE_DEBOUNCE_MS = 200;
 const COMMIT_CONTEXT_SUMMARY_LIMIT = 6 * 1024;
 const COMMIT_CONTEXT_PATCH_LIMIT = 40 * 1024;
@@ -74,6 +74,7 @@ interface GitWatchState {
   currentRef?: string;
   disposed: boolean;
   gitDir: string;
+  refsDigest: string;
   root: string;
   signature: string;
   tick: number;
@@ -89,6 +90,9 @@ export class GitManager {
   private readonly events?: Pick<RuntimeEventBus, 'publish'>;
   private readonly watches = new Map<WorkspaceId, GitWatchState>();
   private readonly storage: RuntimeStorage;
+  // Share the four-worker budget across overlapping viewport batches and workspaces.
+  private divergenceWorkers = 0;
+  private readonly divergenceWaiters: Array<() => void> = [];
 
   constructor(storage: RuntimeStorage, events?: Pick<RuntimeEventBus, 'publish'>) {
     this.storage = storage;
@@ -356,9 +360,9 @@ export class GitManager {
   }
 
   /** Lists local and remote refs with upstream divergence and worktree occupancy. */
-  async branches(workspaceId: WorkspaceId) {
+  async branches(workspaceId: WorkspaceId, includeDivergence = true) {
     const root = this.requireRoot(workspaceId);
-    const [refs, worktrees] = await Promise.all([this.git(root, ['for-each-ref', '--format=%(refname)%00%(refname:short)%00%(objectname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(subject)%00%(HEAD)%1e', 'refs/heads', 'refs/remotes']), this.git(root, ['worktree', 'list', '--porcelain'])]);
+    const [refs, worktrees] = await Promise.all([this.git(root, ['for-each-ref', `--format=%(refname)%00%(refname:short)%00%(objectname)%00%(upstream:short)%00${includeDivergence ? '%(upstream:track,nobracket)' : ''}%00%(subject)%00%(HEAD)%1e`, 'refs/heads', 'refs/remotes']), this.git(root, ['worktree', 'list', '--porcelain'])]);
     const occupied = this.parseOccupiedBranches(worktrees.stdout);
     return refs.stdout
       .split('\x1e')
@@ -377,13 +381,37 @@ export class GitManager {
           current: head === '*',
           target: target || null,
           upstream: upstream || null,
-          ahead,
-          behind,
+          ahead: includeDivergence || !upstream ? ahead : null,
+          behind: includeDivergence || !upstream ? behind : null,
           subject,
           checkedOutWorkspaceId: occupiedWorkspace?.id ?? null,
         });
       })
       .filter((branch) => !branch.fullName.endsWith('/HEAD'));
+  }
+
+  /** Reads only requested graph details, with immutable revisions and a shared concurrency limit. */
+  async branchDivergence(input: GitBranchDivergenceInput): Promise<GitBranchDivergence[]> {
+    const { workspaceId, refs } = GitBranchDivergenceInputSchema.parse(input);
+    const root = this.requireRoot(workspaceId);
+    return Promise.all([...new Set(refs)].map(async (fullName) => {
+      if (this.divergenceWorkers >= 4) await new Promise<void>((resolve) => this.divergenceWaiters.push(resolve));
+      else this.divergenceWorkers += 1;
+      try {
+        const metadata = await this.git(root, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(upstream)', '--', fullName]);
+        const record = metadata.stdout.split('\n').map((line) => line.split('\0')).find(([ref]) => ref === fullName);
+        const target = record?.[1] || null;
+        const upstreamTarget = record?.[2] ? await this.optionalCommitRef(root, record[2]) : null;
+        if (!target || !upstreamTarget) return { fullName, target, upstreamTarget, ahead: null, behind: null, unavailable: true };
+        const result = await this.git(root, ['rev-list', '--left-right', '--count', `${target}...${upstreamTarget}`, '--']);
+        const [ahead = 0, behind = 0] = result.stdout.trim().split(/\s+/).map(Number);
+        return { fullName, target, upstreamTarget, ahead, behind, unavailable: false };
+      } finally {
+        const next = this.divergenceWaiters.shift();
+        if (next) next();
+        else this.divergenceWorkers -= 1;
+      }
+    }));
   }
 
   /** Lists remote URLs, symbolic HEADs and remote branches. */
@@ -557,13 +585,16 @@ export class GitManager {
       commonDir: resolve(root, commonDirOutput.stdout.trim()),
       disposed: false,
       gitDir: resolve(root, gitDirOutput.stdout.trim()),
+      refsDigest: '',
       root,
       signature: '',
       tick: 0,
     };
-    state.signature = await this.readGitMetadataSignature(state);
+    [state.signature, state.refsDigest] = await Promise.all([
+      this.readGitMetadataSignature(state),
+      this.readGitRefsDigest(state),
+    ]);
     this.watches.set(workspaceId, state);
-    this.scheduleChanged(workspaceId);
     this.scheduleWatchTick(workspaceId, state);
     return null;
   }
@@ -652,7 +683,13 @@ export class GitManager {
     return createHash('sha256').update(signatures.join('\n')).digest('base64url');
   }
 
-  /** Schedules one non-overlapping metadata sample and a bounded safety refresh. */
+  /** Hashes ref names and object IDs so nested loose refs cannot remain stale indefinitely. */
+  private async readGitRefsDigest(state: GitWatchState): Promise<string> {
+    const result = await this.git(state.root, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes', 'refs/tags']);
+    return createHash('sha256').update(result.stdout).digest('base64url');
+  }
+
+  /** Schedules one non-overlapping metadata sample and periodic complete refs digest. */
   private scheduleWatchTick(workspaceId: WorkspaceId, state: GitWatchState): void {
     state.timer = setTimeout(() => {
       void this.runWatchTick(workspaceId, state);
@@ -660,13 +697,20 @@ export class GitManager {
     state.timer.unref?.();
   }
 
-  /** Publishes only changed samples, plus one periodic convergence signal. */
+  /** Publishes changed metadata and confirms the complete refs namespace once per minute. */
   private async runWatchTick(workspaceId: WorkspaceId, state: GitWatchState): Promise<void> {
     try {
       const signature = await this.readGitMetadataSignature(state);
       if (state.disposed || this.watches.get(workspaceId) !== state) return;
       state.tick += 1;
-      if (signature !== state.signature || state.tick % GIT_WATCH_SAFETY_TICKS === 0) {
+      let refsChanged = false;
+      if (state.tick % GIT_WATCH_REFS_DIGEST_TICKS === 0) {
+        const refsDigest = await this.readGitRefsDigest(state);
+        if (state.disposed || this.watches.get(workspaceId) !== state) return;
+        refsChanged = refsDigest !== state.refsDigest;
+        state.refsDigest = refsDigest;
+      }
+      if (signature !== state.signature || refsChanged) {
         state.signature = signature;
         this.scheduleChanged(workspaceId);
       }

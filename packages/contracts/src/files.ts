@@ -110,6 +110,7 @@ export const FileChangedEventSchema = z.object({
   type: z.literal('files.changed'),
   createdAt: z.string().datetime(),
   workspaceId: WorkspaceIdSchema,
+  origin: z.enum(['watch', 'lifecycle']).optional(),
   overflow: z.boolean(),
   changes: z.array(z.object({
     relativePath: FileRelativePathSchema,

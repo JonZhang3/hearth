@@ -31,14 +31,14 @@ interface SourceControlHistoryScopeProps {
 
 const HISTORY_REF_RESULT_LIMIT = 200;
 
-/** Renders a bounded searchable history range picker without mounting every repository ref. */
-export function SourceControlHistoryScope({ disabled, filter, refs, onChange }: SourceControlHistoryScopeProps) {
+/** Builds bounded ref rows only when the context menu mounts its content. */
+function HistoryScopeRefRows({ refs, query, selectedRefs, onToggle }: {
+  refs: readonly GitHistoryReference[];
+  query: string;
+  selectedRefs: ReadonlySet<string>;
+  onToggle: (fullName: string) => void;
+}) {
   const { t } = useTranslation();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const contentRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const selectedRefs = useMemo(() => new Set(filter.mode === 'custom' ? filter.refs : []), [filter]);
   const visibleRefs = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
     return refs.filter((ref) => !normalized || `${ref.name} ${ref.fullName}`.toLocaleLowerCase().includes(normalized))
@@ -50,6 +50,36 @@ export function SourceControlHistoryScope({ disabled, filter, refs, onChange }: 
     tag: visibleRefs.filter((ref) => ref.kind === 'tag'),
   }), [visibleRefs]);
 
+  return (<>
+        {visibleRefs.length === 0 ? (
+          <ContextMenuItem disabled>{t('sourceControl.historyNoRefs')}</ContextMenuItem>
+        ) : null}
+        {(['local', 'remote', 'tag'] as const).map((kind) => groupedRefs[kind].length ? (
+          <ContextMenuGroup key={kind}>
+            <ContextMenuLabel>{t(`sourceControl.historyRefGroup.${kind}`)}</ContextMenuLabel>
+            {groupedRefs[kind].map((ref) => (
+              <ContextMenuCheckboxItem
+                key={ref.fullName}
+                checked={selectedRefs.has(ref.fullName)}
+                onCheckedChange={() => onToggle(ref.fullName)}
+                onSelect={(event) => event.preventDefault()}
+              >
+                <span className="min-w-0 flex-1 truncate">{ref.name}</span>
+              </ContextMenuCheckboxItem>
+            ))}
+          </ContextMenuGroup>
+        ) : null)}
+  </>);
+}
+
+/** Renders a bounded searchable history range picker without mounting every repository ref. */
+export function SourceControlHistoryScope({ disabled, filter, refs, onChange }: SourceControlHistoryScopeProps) {
+  const { t } = useTranslation();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const contentRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const selectedRefs = useMemo(() => new Set(filter.mode === 'custom' ? filter.refs : []), [filter]);
   useEffect(() => {
     if (!menuOpen) return;
     const frame = requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -152,24 +182,7 @@ export function SourceControlHistoryScope({ disabled, filter, refs, onChange }: 
           <ContextMenuRadioItem value="all">{t('sourceControl.historyRangeAll')}</ContextMenuRadioItem>
         </ContextMenuRadioGroup>
         <ContextMenuSeparator />
-        {visibleRefs.length === 0 ? (
-          <ContextMenuItem disabled>{t('sourceControl.historyNoRefs')}</ContextMenuItem>
-        ) : null}
-        {(['local', 'remote', 'tag'] as const).map((kind) => groupedRefs[kind].length ? (
-          <ContextMenuGroup key={kind}>
-            <ContextMenuLabel>{t(`sourceControl.historyRefGroup.${kind}`)}</ContextMenuLabel>
-            {groupedRefs[kind].map((ref) => (
-              <ContextMenuCheckboxItem
-                key={ref.fullName}
-                checked={selectedRefs.has(ref.fullName)}
-                onCheckedChange={() => toggleRef(ref.fullName)}
-                onSelect={(event) => event.preventDefault()}
-              >
-                <span className="min-w-0 flex-1 truncate">{ref.name}</span>
-              </ContextMenuCheckboxItem>
-            ))}
-          </ContextMenuGroup>
-        ) : null)}
+        <HistoryScopeRefRows refs={refs} query={query} selectedRefs={selectedRefs} onToggle={toggleRef} />
       </ContextMenuContent>
     </ContextMenu>
   );

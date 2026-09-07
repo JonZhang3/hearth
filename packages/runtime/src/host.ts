@@ -181,7 +181,9 @@ export class RuntimeHost {
       case 'git.commitFiles':
         return this.git.commitFiles(request.params.workspaceId, request.params.commit);
       case 'git.branches':
-        return this.git.branches(request.params.workspaceId);
+        return this.git.branches(request.params.workspaceId, request.params.includeDivergence);
+      case 'git.branchDivergence':
+        return this.git.branchDivergence(request.params);
       case 'git.remotes':
         return this.git.remotes(request.params.workspaceId);
       case 'git.diff':

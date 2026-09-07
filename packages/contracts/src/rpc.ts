@@ -6,7 +6,7 @@ import { ApplicationSessionSchema, ProjectAddInputSchema, ProjectAddResultSchema
 import { ApprovalResponseInputSchema, CancelCommitMessageGenerationResultSchema, GenerateCommitMessageInputSchema, GenerateCommitMessageResultSchema, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderBackgroundActivitySchema, ProviderHostPowerStateSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderMaintenancePreviewSchema, ProviderMaintenanceResolutionIdSchema, ProviderMaintenanceResultSchema, ProviderSettingsEntrySchema, ProviderSettingsPatchSchema, ThreadIdSchema, UserInputResponseSchema } from './provider.ts';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileReferenceResolutionSchema, FileRelativePathSchema, FileRenameResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
-import { GitBranchActionInputSchema, GitBranchSchema, GitChangeInputSchema, GitCommitInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffResultSchema, GitDiffSourceSchema, GitFileStatusSchema, GitHistoryAuthorsResultSchema, GitHistoryContextInputSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitMutationResultSchema, GitRecoveryInputSchema, GitRefSchema, GitRemoteActionInputSchema, GitTagCreateInputSchema, GitRemoteSchema, GitStatusResultSchema } from './git.ts';
+import { GitBranchesInputSchema, GitBranchDivergenceInputSchema, GitBranchDivergenceSchema, GitBranchActionInputSchema, GitBranchSchema, GitChangeInputSchema, GitCommitInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffResultSchema, GitDiffSourceSchema, GitFileStatusSchema, GitHistoryAuthorsResultSchema, GitHistoryContextInputSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitMutationResultSchema, GitRecoveryInputSchema, GitRefSchema, GitRemoteActionInputSchema, GitTagCreateInputSchema, GitRemoteSchema, GitStatusResultSchema } from './git.ts';
 import { ChatDraftUpdateInputSchema, ChatSendInputSchema, ChatTabCreateInputSchema, ChatTabCreateResultSchema, ChatThreadConfigurationInputSchema, ChatThreadReadInputSchema, ChatThreadSnapshotSchema, ChatThreadStatesInputSchema, ChatThreadStatesResultSchema, ChatTurnStartResultSchema } from './chat.ts';
 import { BrowserLocalServerSchema } from './browser.ts';
 
@@ -144,7 +144,8 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('git.history', GitHistoryInputSchema),
   request('git.historyAuthors', z.object({ workspaceId: WorkspaceIdSchema, scope: GitHistoryScopeSchema })),
   request('git.commitFiles', z.object({ workspaceId: WorkspaceIdSchema, commit: GitRefSchema })),
-  request('git.branches', z.object({ workspaceId: WorkspaceIdSchema })),
+  request('git.branches', GitBranchesInputSchema),
+  request('git.branchDivergence', GitBranchDivergenceInputSchema),
   request('git.remotes', z.object({ workspaceId: WorkspaceIdSchema })),
   request('git.diff', z.object({ workspaceId: WorkspaceIdSchema, source: GitDiffSourceSchema })),
   request('git.change', GitChangeInputSchema),
@@ -266,6 +267,7 @@ export const RuntimeResultSchemas = {
     )
     .max(1_000),
   'git.branches': z.array(GitBranchSchema).max(20_000),
+  'git.branchDivergence': z.array(GitBranchDivergenceSchema).max(64),
   'git.remotes': z.array(GitRemoteSchema).max(1_000),
   'git.diff': GitDiffResultSchema,
   'git.change': GitMutationResultSchema,

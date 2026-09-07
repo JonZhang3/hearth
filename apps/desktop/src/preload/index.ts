@@ -82,6 +82,8 @@ import {
   type GitDiffSource,
   type GitFileStatus,
   type GitHistoryCountResult,
+  type GitBranchDivergence,
+  type GitBranchDivergenceInput,
   type GitHistoryContext,
   type GitHistoryAuthorsResult,
   type GitHistoryFilter,
@@ -151,7 +153,9 @@ export interface HearthGitApi {
   history(workspaceId: WorkspaceId, scope: GitHistoryScope, filter: GitHistoryFilter, cursor?: string): Promise<GitHistoryPage>;
   historyAuthors(workspaceId: WorkspaceId, scope: GitHistoryScope): Promise<GitHistoryAuthorsResult>;
   commitFiles(workspaceId: WorkspaceId, commit: string): Promise<Array<{ path: string; previousPath?: string; status: GitFileStatus }>>;
-  branches(workspaceId: WorkspaceId): Promise<GitBranch[]>;
+  branches(workspaceId: WorkspaceId, includeDivergence?: boolean): Promise<GitBranch[]>;
+  /** Reads bounded branch graph details for the visible list range. */
+  branchDivergence(input: GitBranchDivergenceInput): Promise<GitBranchDivergence[]>;
   remotes(workspaceId: WorkspaceId): Promise<GitRemote[]>;
   diff(workspaceId: WorkspaceId, source: GitDiffSource): Promise<GitDiffResult>;
   change(input: GitChangeInput): Promise<GitMutationResult>;
@@ -285,6 +289,8 @@ export interface HearthDesktopApi {
   };
   readonly lifecycle: {
     notifyReady(): void;
+    /** Invalidates volatile Renderer caches after Runtime replacement. */
+    onRuntimeRestart(listener: () => void): () => void;
     onBeforeClose(listener: (request: { requestId: number; isQuitting: boolean }) => void): () => void;
     respondToClose(requestId: number, proceed: boolean): void;
   };
@@ -488,7 +494,8 @@ const git: HearthGitApi = {
     }),
   historyAuthors: (workspaceId, scope) => ipcRenderer.invoke('hearth:git:history-authors', { workspaceId, scope }),
   commitFiles: (workspaceId, commit) => ipcRenderer.invoke('hearth:git:commit-files', { workspaceId, commit }),
-  branches: (workspaceId) => ipcRenderer.invoke('hearth:git:branches', { workspaceId }),
+  branches: (workspaceId, includeDivergence = true) => ipcRenderer.invoke('hearth:git:branches', { workspaceId, includeDivergence }),
+  branchDivergence: (input) => ipcRenderer.invoke('hearth:git:branch-divergence', input),
   remotes: (workspaceId) => ipcRenderer.invoke('hearth:git:remotes', { workspaceId }),
   diff: (workspaceId, source) => ipcRenderer.invoke('hearth:git:diff', { workspaceId, source }),
   change: (input) => ipcRenderer.invoke('hearth:git:change', input),
@@ -555,6 +562,11 @@ const desktopApi: HearthDesktopApi = {
   },
   lifecycle: {
     notifyReady: () => ipcRenderer.send('hearth:lifecycle:ready'),
+    onRuntimeRestart: (listener) => {
+      const handler = (): void => listener();
+      ipcRenderer.on('hearth:lifecycle:runtime-restart', handler);
+      return () => ipcRenderer.removeListener('hearth:lifecycle:runtime-restart', handler);
+    },
     onBeforeClose: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
         const request = value as { requestId?: unknown; isQuitting?: unknown };

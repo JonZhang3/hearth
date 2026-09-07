@@ -286,11 +286,11 @@ export function WorkspaceShell({ active }: { active: boolean }) {
             description={t('workspace.sourceControlUnavailableDescription')}
           />
         ) : (
-          <SourceControlPanel key={workspaceId} workspaceId={workspaceId} projectId={projectId} />
+          <SourceControlPanel key={workspaceId} workspaceId={workspaceId} projectId={projectId} active={active} />
         ),
       };
     });
-  }, [projectId, sourceControlUnavailable, t, workspaceId, workspacePath]);
+  }, [active, projectId, sourceControlUnavailable, t, workspaceId, workspacePath]);
 
   const startContent = useMemo(() => isMac ? (
     !sidebarOpen ? <div className="w-28" aria-hidden="true" /> : null
