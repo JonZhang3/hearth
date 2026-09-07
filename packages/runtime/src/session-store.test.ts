@@ -75,8 +75,7 @@ describe('session snapshot store', () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-drafts');
     const emptySession = createWorkspaceSession(workspaceId);
     const session: WorkspaceSession = {
-      schemaVersion: 2,
-      workspaceId,
+      ...emptySession,
       tabs: [
         {
           id: 'file-1', kind: 'file', title: 'notes.txt', status: 'ready', workspaceId,
@@ -90,8 +89,7 @@ describe('session snapshot store', () => {
         },
       ],
       activeTabId: 'file-1',
-      browser: { pendingReferences: [], recentEntries: [] },
-      sidebar: emptySession.sidebar,
+      tabGroups: [{ ...emptySession.tabGroups[0]!, tabIds: ['file-1', 'diff-1'], activeTabId: 'file-1' }],
       updatedAt: new Date(0).toISOString(),
     };
     const store = new SessionSnapshotStore({
@@ -110,13 +108,15 @@ describe('session snapshot store', () => {
 
   test('rejects rebinding an existing Chat tab to another Thread', () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-chat');
+    const emptySession = createWorkspaceSession(workspaceId);
     const initial: WorkspaceSession = {
-      ...createWorkspaceSession(workspaceId),
+      ...emptySession,
       tabs: [{
         id: 'chat-1', kind: 'chat', title: 'Chat', status: 'ready', workspaceId,
         threadId: 'thread-1' as never, createdAt: new Date(0).toISOString(),
       }],
       activeTabId: 'chat-1',
+      tabGroups: [{ ...emptySession.tabGroups[0]!, tabIds: ['chat-1'], activeTabId: 'chat-1' }],
     };
     const store = new SessionSnapshotStore({
       getWorkspaceSession: () => initial,

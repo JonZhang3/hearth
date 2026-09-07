@@ -793,10 +793,13 @@ describe('runtime contracts', () => {
 
   test('validates recoverable snapshots', () => {
     const workspaceSession = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       workspaceId: 'workspace-1',
       tabs: [],
       activeTabId: null,
+      tabGroups: [{ id: 'workspace-1:root', tabIds: [], activeTabId: null }],
+      mainLayout: { kind: 'leaf', groupId: 'workspace-1:root' },
+      focusedGroupId: 'workspace-1:root',
       sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
       updatedAt: '2026-01-01T00:00:00.000Z',
     };

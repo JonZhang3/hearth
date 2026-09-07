@@ -284,6 +284,39 @@ export type GitDiffTab = z.infer<typeof GitDiffTabSchema>;
 export const WorkspaceSidebarToolSchema = z.enum(['file-explorer', 'source-control']);
 export type WorkspaceSidebarTool = z.infer<typeof WorkspaceSidebarToolSchema>;
 
+export const WorkspaceTabGroupIdSchema = z.string().min(1).brand<'WorkspaceTabGroupId'>();
+export type WorkspaceTabGroupId = z.infer<typeof WorkspaceTabGroupIdSchema>;
+
+export const WorkspaceTabGroupSchema = z.object({
+  id: WorkspaceTabGroupIdSchema,
+  tabIds: z.array(z.string().min(1)),
+  activeTabId: z.string().min(1).nullable(),
+});
+export type WorkspaceTabGroup = z.infer<typeof WorkspaceTabGroupSchema>;
+
+export type WorkspaceTabGroupLayoutNode =
+  | { kind: 'leaf'; groupId: WorkspaceTabGroupId }
+  | {
+      kind: 'split';
+      direction: 'horizontal' | 'vertical';
+      ratio: number;
+      first: WorkspaceTabGroupLayoutNode;
+      second: WorkspaceTabGroupLayoutNode;
+    };
+
+export const WorkspaceTabGroupLayoutNodeSchema: z.ZodType<WorkspaceTabGroupLayoutNode> = z.lazy(() =>
+  z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('leaf'), groupId: WorkspaceTabGroupIdSchema }),
+    z.object({
+      kind: z.literal('split'),
+      direction: z.enum(['horizontal', 'vertical']),
+      ratio: z.number().min(0.15).max(0.85),
+      first: WorkspaceTabGroupLayoutNodeSchema,
+      second: WorkspaceTabGroupLayoutNodeSchema,
+    }),
+  ]),
+);
+
 export const WorkspaceTabSchema = z.union([TerminalTabSchema, FileTabSchema, GitDiffTabSchema, ChatTabSchema, BrowserTabSchema, PlaceholderTabSchema]);
 export type WorkspaceTab = z.infer<typeof WorkspaceTabSchema>;
 
@@ -304,6 +337,8 @@ const WorkspaceSidebarStateSchema = z.object({
   visible: z.boolean(),
   width: z.number().int().min(240),
   activeTool: WorkspaceSidebarToolSchema,
+  tabIds: z.array(z.string().min(1)).default([]),
+  activeTabId: z.string().min(1).nullable().default(null),
   sourceControl: z.object({
     viewMode: z.enum(['tree', 'list']),
     historyViewMode: z.enum(['tree', 'list']).default('tree'),
@@ -343,7 +378,79 @@ const WorkspaceSessionBodySchema = z.object({
   updatedAt: z.string().datetime(),
 });
 
-export const WorkspaceSessionSchema = WorkspaceSessionBodySchema.extend({ schemaVersion: z.literal(2) });
+const WorkspaceSessionV2Schema = WorkspaceSessionBodySchema.extend({ schemaVersion: z.literal(2) });
+
+const WorkspaceSessionV3BodySchema = WorkspaceSessionBodySchema.extend({
+  tabGroups: z.array(WorkspaceTabGroupSchema).min(1).max(4),
+  mainLayout: WorkspaceTabGroupLayoutNodeSchema,
+  focusedGroupId: WorkspaceTabGroupIdSchema,
+});
+
+/** Enforces the bounded layout and unique Tab placement persisted by the Workspace. */
+function validateWorkspaceLayout(
+  session: z.infer<typeof WorkspaceSessionV3BodySchema>,
+  context: z.RefinementCtx,
+): void {
+  const groupIds = new Set<string>(session.tabGroups.map((group) => group.id));
+  const leafIds: string[] = [];
+  let maximumDepth = 0;
+  const visit = (node: WorkspaceTabGroupLayoutNode, depth: number): void => {
+    maximumDepth = Math.max(maximumDepth, depth);
+    if (node.kind === 'leaf') leafIds.push(node.groupId);
+    else {
+      visit(node.first, depth + 1);
+      visit(node.second, depth + 1);
+    }
+  };
+  visit(session.mainLayout, 0);
+  if (groupIds.size !== session.tabGroups.length) {
+    context.addIssue({ code: 'custom', message: 'Workspace Tab Group identities must be unique.' });
+  }
+  if (maximumDepth > 2) context.addIssue({ code: 'custom', message: 'Workspace layout exceeds two split levels.' });
+  if (leafIds.length > 4) context.addIssue({ code: 'custom', message: 'Workspace layout exceeds four Tab Groups.' });
+  if (new Set(leafIds).size !== leafIds.length || leafIds.some((id) => !groupIds.has(id))) {
+    context.addIssue({ code: 'custom', message: 'Workspace layout contains invalid Tab Group references.' });
+  }
+  if (leafIds.some((id) => !groupIds.has(id)) || session.tabGroups.some((group) => !leafIds.includes(group.id))) {
+    context.addIssue({ code: 'custom', message: 'Workspace Tab Groups must match the layout leaves.' });
+  }
+  if (!groupIds.has(session.focusedGroupId)) {
+    context.addIssue({ code: 'custom', message: 'Focused Tab Group must exist.' });
+  }
+
+  const tabsById = new Map(session.tabs.map((tab) => [tab.id, tab]));
+  if (tabsById.size !== session.tabs.length) {
+    context.addIssue({ code: 'custom', message: 'Workspace Tab identities must be unique.' });
+  }
+  const placements = [...session.tabGroups.flatMap((group) => group.tabIds), ...session.sidebar.tabIds];
+  if (placements.length !== new Set(placements).size || placements.some((id) => !tabsById.has(id))) {
+    context.addIssue({ code: 'custom', message: 'Workspace Tabs must have one valid placement.' });
+  }
+  if (session.tabs.some((tab) => !placements.includes(tab.id))) {
+    context.addIssue({ code: 'custom', message: 'Every Workspace Tab must have a placement.' });
+  }
+  for (const group of session.tabGroups) {
+    if ((group.tabIds.length === 0) !== (group.activeTabId === null) || (group.activeTabId !== null && !group.tabIds.includes(group.activeTabId))) {
+      context.addIssue({ code: 'custom', message: 'Active Group Tab must belong to its Tab Group.' });
+    }
+  }
+  if (session.tabGroups.length > 1 && session.tabGroups.some((group) => group.tabIds.length === 0)) {
+    context.addIssue({ code: 'custom', message: 'Only a sole root Tab Group may be empty.' });
+  }
+  if ((session.tabs.length === 0) !== (session.activeTabId === null) || (session.activeTabId !== null && !tabsById.has(session.activeTabId))) {
+    context.addIssue({ code: 'custom', message: 'Active Workspace Tab must exist when content Tabs are open.' });
+  }
+  if (session.sidebar.activeTabId !== null && !session.sidebar.tabIds.includes(session.sidebar.activeTabId)) {
+    context.addIssue({ code: 'custom', message: 'Active Sidebar Tab must belong to the Sidebar.' });
+  }
+  const sidebarKinds = new Set(['terminal', 'browser', 'file', 'git-diff']);
+  if (session.sidebar.tabIds.some((id) => !sidebarKinds.has(tabsById.get(id)?.kind ?? ''))) {
+    context.addIssue({ code: 'custom', message: 'The Sidebar contains an unsupported Tab kind.' });
+  }
+}
+
+export const WorkspaceSessionSchema = WorkspaceSessionV3BodySchema.extend({ schemaVersion: z.literal(3) })
+  .superRefine(validateWorkspaceLayout);
 export type WorkspaceSession = z.infer<typeof WorkspaceSessionSchema>;
 
 /** Locates one persisted editable draft without transferring its content eagerly. */
@@ -359,7 +466,7 @@ export type WorkspaceDirtyDraftRef = z.infer<typeof WorkspaceDirtyDraftRefSchema
 export const WorkspaceSessionV1Schema = WorkspaceSessionBodySchema.extend({ schemaVersion: z.literal(1) });
 export type WorkspaceSessionV1 = z.infer<typeof WorkspaceSessionV1Schema>;
 
-export const PersistedWorkspaceSessionSchema = z.union([WorkspaceSessionSchema, WorkspaceSessionV1Schema]);
+export const PersistedWorkspaceSessionSchema = z.union([WorkspaceSessionSchema, WorkspaceSessionV2Schema, WorkspaceSessionV1Schema]);
 /** Accepts older persisted snapshots whose newly introduced preference groups are defaulted during parsing. */
 export type PersistedWorkspaceSession = z.input<typeof PersistedWorkspaceSessionSchema>;
 

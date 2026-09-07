@@ -1,5 +1,5 @@
 import type { TerminalCloseGuardResult, WorkspaceSession } from '@hearth/contracts';
-import { createTerminalTab } from '@hearth/core';
+import { createTerminalTab, insertWorkspaceTab, removeWorkspaceTabFromSession } from '@hearth/core';
 
 import { DEFAULT_TAB_TITLES } from './tab-titles';
 
@@ -51,16 +51,10 @@ export function prepareWorkspaceForWindowOpen(
   if (openReason !== 'initial' || normalized.tabs.length > 0) return normalized;
   const { tabId, paneId } = createIds();
   const tab = createTerminalTab({ id: tabId, paneId, title: DEFAULT_TAB_TITLES.terminal });
-  return { ...normalized, tabs: [tab], activeTabId: tab.id, updatedAt: new Date().toISOString() };
+  return insertWorkspaceTab(normalized, tab);
 }
 
 /** Removes one tab from the latest Workspace snapshot and repairs the active selection. */
 export function removeWorkspaceTab(session: WorkspaceSession, tabId: string): WorkspaceSession | undefined {
-  const index = session.tabs.findIndex((tab) => tab.id === tabId);
-  if (index < 0) return undefined;
-  const tabs = session.tabs.filter((tab) => tab.id !== tabId);
-  const activeTabId = session.activeTabId === tabId
-    ? (tabs[Math.min(index, tabs.length - 1)]?.id ?? null)
-    : session.activeTabId;
-  return { ...session, tabs, activeTabId, updatedAt: new Date().toISOString() };
+  return removeWorkspaceTabFromSession(session, tabId);
 }

@@ -4,8 +4,25 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema } from '@hearth/contracts';
+import { CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
 import { RuntimeStorage } from './storage.ts';
+
+/** Creates the smallest current Workspace snapshot required by storage tests. */
+function emptyWorkspaceSession(workspaceId: ReturnType<typeof WorkspaceIdSchema.parse>) {
+  const groupId = WorkspaceTabGroupIdSchema.parse(`${workspaceId}:group`);
+  return WorkspaceSessionSchema.parse({
+    schemaVersion: 3,
+    workspaceId,
+    tabs: [],
+    activeTabId: null,
+    tabGroups: [{ id: groupId, tabIds: [], activeTabId: null }],
+    mainLayout: { kind: 'leaf', groupId },
+    focusedGroupId: groupId,
+    browser: { pendingReferences: [], recentEntries: [] },
+    sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
+    updatedAt: new Date(0).toISOString(),
+  });
+}
 
 test('runtime storage migrates to product snapshots and removes experimental chat tables', () => {
   const directory = mkdtempSync(join(tmpdir(), 'hearth-storage-'));
@@ -222,27 +239,12 @@ test('runtime storage creates Chat Threads and Tab bindings atomically', () => {
       runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: false,
       status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: createdAt,
     });
+    const baseSession = emptyWorkspaceSession(workspaceId);
     const session = WorkspaceSessionSchema.parse({
-      schemaVersion: 2 as const,
-      workspaceId,
+      ...baseSession,
       tabs: [{ id: 'chat-tab', kind: 'chat' as const, title: 'New Chat', status: 'ready' as const, workspaceId, threadId: thread.id, createdAt }],
       activeTabId: 'chat-tab',
-      sidebar: {
-        visible: true,
-        width: 320,
-        activeTool: 'file-explorer' as const,
-        sourceControl: {
-          viewMode: 'tree' as const,
-          historyViewMode: 'tree' as const,
-          collapsedSections: ['commits', 'branches', 'remotes'] as const,
-          collapsedChangeAreas: [],
-          sectionHeights: { commits: null, branches: null, remotes: null },
-          targetBranch: null,
-          historyFollowComparison: true,
-          historyRefFilter: { mode: 'auto' as const },
-          collapsedBranchPaths: [],
-        },
-      },
+      tabGroups: [{ ...baseSession.tabGroups[0]!, tabIds: ['chat-tab'], activeTabId: 'chat-tab' }],
       updatedAt: createdAt,
     });
     storage.createChatThreadWithWorkspaceSession(thread, session);
@@ -259,6 +261,7 @@ test('runtime storage creates Chat Threads and Tab bindings atomically', () => {
         id: 'chat-tab-rejected', kind: 'chat', title: 'New Chat', status: 'ready',
         workspaceId, threadId: rejectedThread.id, createdAt,
       }],
+      tabGroups: session.tabGroups.map((group) => ({ ...group, tabIds: [...group.tabIds, 'chat-tab-rejected'] })),
     });
     assert.throws(() => storage.createChatThreadWithWorkspaceSession(rejectedThread, rejectedSession), /workspace write failed/);
     assert.equal(storage.getChatThread(rejectedThread.id), undefined);
@@ -472,8 +475,7 @@ test('runtime storage persists Project, Workspace, and recovery snapshots', () =
     ]);
     storage.saveWorkspaceSessions([
       {
-        schemaVersion: 2,
-        workspaceId,
+        ...emptyWorkspaceSession(workspaceId),
         tabs: [
           {
             id: 'tab-1',
@@ -484,11 +486,13 @@ test('runtime storage persists Project, Workspace, and recovery snapshots', () =
           },
         ],
         activeTabId: 'tab-1',
-        browser: { pendingReferences: [], recentEntries: [] },
+        tabGroups: [{ ...emptyWorkspaceSession(workspaceId).tabGroups[0]!, tabIds: ['tab-1'], activeTabId: 'tab-1' }],
         sidebar: {
           visible: true,
           width: 360,
           activeTool: 'source-control',
+          tabIds: [],
+          activeTabId: null,
           sourceControl: {
             viewMode: 'tree',
             historyViewMode: 'list',

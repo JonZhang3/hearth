@@ -4,23 +4,16 @@ import {
   ProjectSchema,
   TerminalLinkResolutionIdSchema,
   WorkspaceSchema,
-  WorkspaceSessionSchema,
   type WorkspaceId,
   type WorkspaceSession,
 } from '@hearth/contracts';
+import { createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';
 
 import { openTerminalWorkspaceTarget } from '../src/renderer/features/terminal/terminal-workspace-link';
 import { useAppStore } from '../src/renderer/store/app-store';
 
 function emptyWorkspaceSession(workspaceId: WorkspaceId): WorkspaceSession {
-  return WorkspaceSessionSchema.parse({
-    schemaVersion: 2,
-    workspaceId,
-    tabs: [],
-    activeTabId: null,
-    sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-    updatedAt: new Date(0).toISOString(),
-  });
+  return createWorkspaceSession(workspaceId);
 }
 
 afterEach(() => {
@@ -135,14 +128,12 @@ test('does not let an older link reopen a file after a newer link in the same Wo
     id: 'workspace-target', projectId: project.id, path: '/project/target', branch: 'target',
     head: null, isMainWorktree: false, availability: 'available',
   });
-  const session = WorkspaceSessionSchema.parse({
-    ...emptyWorkspaceSession(workspace.id),
-    tabs: [
-      { id: 'file-a', kind: 'file', title: 'a.ts', status: 'ready', workspaceId: workspace.id, relativePath: 'a.ts', viewMode: 'preview', createdAt: new Date(0).toISOString() },
-      { id: 'file-b', kind: 'file', title: 'b.ts', status: 'ready', workspaceId: workspace.id, relativePath: 'b.ts', viewMode: 'preview', createdAt: new Date(0).toISOString() },
-    ],
-    activeTabId: 'file-a',
-  });
+  const firstTab = { id: 'file-a', kind: 'file', title: 'a.ts', status: 'ready', workspaceId: workspace.id, relativePath: 'a.ts', viewMode: 'preview', createdAt: new Date(0).toISOString() } as const;
+  const secondTab = { id: 'file-b', kind: 'file', title: 'b.ts', status: 'ready', workspaceId: workspace.id, relativePath: 'b.ts', viewMode: 'preview', createdAt: new Date(0).toISOString() } as const;
+  const session = insertWorkspaceTab(
+    insertWorkspaceTab(emptyWorkspaceSession(workspace.id), secondTab),
+    firstTab,
+  );
   let firstRead = true;
   let releaseFirst!: (session: WorkspaceSession) => void;
   const pendingFirst = new Promise<WorkspaceSession>((resolve) => { releaseFirst = resolve; });

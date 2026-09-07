@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ModelSelectionOptionsSchema, ModelSelectionSchema, ProviderInstanceIdSchema, RuntimeModeSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
-import { WorkspaceIdSchema, WorkspaceSessionSchema } from './workspace.ts';
+import { WorkspaceIdSchema, WorkspaceSessionSchema, WorkspaceTabGroupIdSchema } from './workspace.ts';
 
 /** Maximum detail retained for one projected Chat activity. */
 export const CHAT_ACTIVITY_DETAIL_MAX_LENGTH = 256 * 1024;
@@ -132,6 +132,7 @@ export type ChatThreadCreateInput = z.infer<typeof ChatThreadCreateInputSchema>;
 
 export const ChatTabCreateInputSchema = ChatThreadCreateFieldsSchema.extend({
   tabId: z.string().min(1),
+  targetGroupId: WorkspaceTabGroupIdSchema,
 }).superRefine(validateModelSelection);
 export type ChatTabCreateInput = z.infer<typeof ChatTabCreateInputSchema>;
 

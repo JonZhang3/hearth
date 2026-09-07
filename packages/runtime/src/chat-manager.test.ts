@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { CHAT_ACTIVITY_DETAIL_MAX_LENGTH, ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProviderInstanceIdSchema, ProviderSessionSchema, RuntimeInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, type ChatMessage, type ChatThread, type ProviderSession, type ThreadId } from '@hearth/contracts';
+import { createWorkspaceSession } from '@hearth/core';
 
 import { ChatManager, formatBoundedActivityDetail } from './chat-manager';
 import { RuntimeEventBus } from './event-bus';
@@ -66,14 +67,7 @@ describe('Chat defaults', () => {
   test('applies the application model and effort when creating a new Chat', () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-default-chat');
     const createdAt = '2026-01-01T00:00:00.000Z';
-    const currentSession = WorkspaceSessionSchema.parse({
-      schemaVersion: 2,
-      workspaceId,
-      tabs: [],
-      activeTabId: null,
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: createdAt,
-    });
+    const currentSession = WorkspaceSessionSchema.parse({ ...createWorkspaceSession(workspaceId), updatedAt: createdAt });
     let savedThread: ChatThread | undefined;
     const storage = {
       getWorkspace: () => ({ availability: 'available' }),
@@ -96,6 +90,7 @@ describe('Chat defaults', () => {
     const result = manager.createTab({
       workspaceId,
       tabId: 'tab-default-chat',
+      targetGroupId: currentSession.focusedGroupId,
       runtimeMode: 'approval-required',
       interactionMode: 'default',
     }, sessions as never);

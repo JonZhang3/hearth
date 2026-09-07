@@ -1,8 +1,24 @@
 import { describe, expect, test } from 'bun:test';
-import { WorkspaceIdSchema } from '@hearth/contracts';
-import { createWorkspaceSession, normalizeWorkspaceSession } from './workspace';
+import { WorkspaceIdSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
+import { createTerminalTab, createWorkspaceSession, moveWorkspaceTab, normalizeWorkspaceSession, removeWorkspaceTabFromSession, reorderWorkspaceSidebarTabs, workspaceLayoutDepth } from './workspace';
 
 describe('workspace session rules', () => {
+  test('persists a Sidebar permutation without changing content or fixed tool state', () => {
+    const session = createWorkspaceSession(WorkspaceIdSchema.parse('workspace-1'));
+    session.tabs = ['a', 'b'].map((id) => createTerminalTab({ id, paneId: `${id}-pane` }));
+    session.sidebar.tabIds = session.tabs.map((tab) => tab.id);
+    session.sidebar.activeTabId = session.tabs[0]!.id;
+    session.activeTabId = session.tabs[0]!.id;
+    const next = reorderWorkspaceSidebarTabs(session, ['b', 'a']);
+    expect(next.sidebar.tabIds).toEqual(['b', 'a']);
+    expect(next.tabs).toEqual(session.tabs);
+    expect(next.sidebar.activeTabId).toBe(session.sidebar.activeTabId);
+    expect(next.sidebar.width).toBe(session.sidebar.width);
+    expect(next.sidebar.activeTool).toBe(session.sidebar.activeTool);
+    for (const invalid of [['a'], ['b', 'b'], ['a', 'unknown'], ['a', 'b']]) {
+      expect(reorderWorkspaceSidebarTabs(session, invalid)).toBe(session);
+    }
+  });
   test('creates an empty recoverable shell snapshot', () => {
     const session = createWorkspaceSession(WorkspaceIdSchema.parse('workspace-1'));
     expect(session.tabs).toEqual([]);
@@ -10,6 +26,8 @@ describe('workspace session rules', () => {
       visible: true,
       width: 320,
       activeTool: 'file-explorer',
+      tabIds: [],
+      activeTabId: null,
       sourceControl: {
         viewMode: 'tree',
         historyViewMode: 'tree',
@@ -56,7 +74,7 @@ describe('workspace session rules', () => {
       sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
       updatedAt: now,
     });
-    expect(session.schemaVersion).toBe(2);
+    expect(session.schemaVersion).toBe(3);
     expect(session.tabs[0]).toMatchObject({
       id: 'terminal-1',
       kind: 'terminal',
@@ -84,5 +102,88 @@ describe('workspace session rules', () => {
         updatedAt: now,
       }),
     ).toThrow('duplicate tab');
+  });
+
+  test('moves eligible Tabs into the Sidebar but keeps Chat in the main layout', () => {
+    const now = '2026-01-01T00:00:00.000Z';
+    const session = normalizeWorkspaceSession({
+      schemaVersion: 2,
+      workspaceId: WorkspaceIdSchema.parse('workspace-1'),
+      tabs: [
+        { id: 'chat-1', kind: 'chat', title: 'Chat', status: 'placeholder', createdAt: now },
+        { id: 'browser-1', kind: 'browser', title: 'Browser', status: 'placeholder', createdAt: now },
+      ],
+      activeTabId: 'chat-1',
+      sidebar: { visible: true, width: 360, activeTool: 'file-explorer' },
+      updatedAt: now,
+    });
+    const chatMove = moveWorkspaceTab(session, 'chat-1', { kind: 'sidebar' });
+    expect(chatMove).toBe(session);
+
+    const browserMove = moveWorkspaceTab(session, 'browser-1', { kind: 'sidebar' });
+    expect(browserMove.sidebar.tabIds).toEqual(['browser-1']);
+    expect(browserMove.sidebar.width).toBe(360);
+    expect(browserMove.tabGroups[0]?.tabIds).toEqual(['chat-1']);
+
+    const closed = removeWorkspaceTabFromSession(browserMove, 'browser-1');
+    expect(closed?.sidebar.width).toBe(360);
+
+    const restored = moveWorkspaceTab(browserMove, 'browser-1', {
+      kind: 'group',
+      groupId: browserMove.focusedGroupId,
+    });
+    expect(restored.sidebar.tabIds).toEqual([]);
+    expect(restored.sidebar.width).toBe(360);
+  });
+
+  test('rejects future resource kinds from the Sidebar', () => {
+    const now = '2026-01-01T00:00:00.000Z';
+    const session = normalizeWorkspaceSession({
+      schemaVersion: 2,
+      workspaceId: WorkspaceIdSchema.parse('workspace-1'),
+      tabs: [{ id: 'future-1', kind: 'future-resource', title: 'Future', status: 'placeholder', createdAt: now }],
+      activeTabId: 'future-1',
+      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
+      updatedAt: now,
+    });
+    expect(moveWorkspaceTab(session, 'future-1', { kind: 'sidebar' })).toBe(session);
+  });
+
+  test('bounds nested splits to two levels and four Groups', () => {
+    const now = '2026-01-01T00:00:00.000Z';
+    let session = normalizeWorkspaceSession({
+      schemaVersion: 2,
+      workspaceId: WorkspaceIdSchema.parse('workspace-1'),
+      tabs: ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, kind: 'future-resource', title: id, status: 'placeholder' as const, createdAt: now })),
+      activeTabId: 'a',
+      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
+      updatedAt: now,
+    });
+    const root = session.focusedGroupId;
+    session = moveWorkspaceTab(session, 'b', { kind: 'split', groupId: root, groupIdHint: WorkspaceTabGroupIdSchema.parse('group-b'), direction: 'right' });
+    session = moveWorkspaceTab(session, 'c', { kind: 'split', groupId: root, groupIdHint: WorkspaceTabGroupIdSchema.parse('group-c'), direction: 'down' });
+    session = moveWorkspaceTab(session, 'd', { kind: 'split', groupId: WorkspaceTabGroupIdSchema.parse('group-b'), groupIdHint: WorkspaceTabGroupIdSchema.parse('group-d'), direction: 'down' });
+    expect(session.tabGroups).toHaveLength(4);
+    expect(workspaceLayoutDepth(session.mainLayout)).toBe(2);
+    expect(moveWorkspaceTab(session, 'e', { kind: 'split', groupId: root, groupIdHint: WorkspaceTabGroupIdSchema.parse('group-e'), direction: 'left' })).toBe(session);
+  });
+
+  test('collapses an empty source Group after moving its last Tab', () => {
+    const now = '2026-01-01T00:00:00.000Z';
+    let session = normalizeWorkspaceSession({
+      schemaVersion: 2,
+      workspaceId: WorkspaceIdSchema.parse('workspace-1'),
+      tabs: ['a', 'b'].map((id) => ({ id, kind: 'future-resource', title: id, status: 'placeholder' as const, createdAt: now })),
+      activeTabId: 'a',
+      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
+      updatedAt: now,
+    });
+    const root = session.focusedGroupId;
+    const second = WorkspaceTabGroupIdSchema.parse('group-b');
+    session = moveWorkspaceTab(session, 'b', { kind: 'split', groupId: root, groupIdHint: second, direction: 'right' });
+    session = moveWorkspaceTab(session, 'b', { kind: 'group', groupId: root });
+    expect(session.tabGroups).toHaveLength(1);
+    expect(session.mainLayout).toEqual({ kind: 'leaf', groupId: root });
+    expect(session.tabGroups[0]?.tabIds).toEqual(['a', 'b']);
   });
 });

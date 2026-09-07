@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   Suspense,
@@ -18,7 +19,7 @@ import {
   SidebarRightIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import type { BrowserTab, ChatTab, FileTab, GitDiffTab, WorkspaceTab } from "@hearth/contracts";
+import type { BrowserTab, ChatTab, FileTab, GitDiffTab, WorkspaceTab, WorkspaceTabGroupId } from "@hearth/contracts";
 import type {
   PlaceholderTabKind,
   WorkspaceSidebarTool,
@@ -47,7 +48,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@hearth/ui/components/empty";
-import { MorphingTabs } from "@hearth/ui/components/motion/morphing-tabs";
 import {
   SidebarInset,
   SidebarProvider,
@@ -81,6 +81,8 @@ import {
 import { SidebarResizeHandle } from "./sidebar-resize-handle";
 import { WorkspaceSidebar } from "./workspace-sidebar";
 import { WorkspaceToolsResizeHandle } from "./workspace-tools-resize-handle";
+import { WorkspaceTabLayout } from "./workspace-tab-layout";
+import { visibleWorkspaceTabIds } from "./workspace-tab-surfaces";
 import { FileTypeIcon } from '../../components/file-type-icon';
 
 const RESOURCE_ACTIONS: ReadonlyArray<{
@@ -115,6 +117,46 @@ function openCreateResourceMenu(event: ReactMouseEvent<HTMLButtonElement>): void
   }));
 }
 
+/** Owns one Group-local resource menu so multiple split headers do not share open state. */
+function CreateResourceControl({
+  groupId,
+  onCreate,
+}: {
+  groupId: WorkspaceTabGroupId;
+  onCreate: (kind: Exclude<PlaceholderTabKind, 'file'>, groupId: WorkspaceTabGroupId) => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <ContextMenu open={open} onOpenChange={setOpen}>
+      <ContextMenuTrigger asChild>
+        <Button
+          className={cn('window-no-drag shrink-0', TOOLBAR_ICON_BUTTON_CLASS)}
+          aria-label={t('workspace.createResource')}
+          aria-expanded={open}
+          aria-haspopup="menu"
+          title={t('workspace.createResource')}
+          variant="ghost"
+          size="icon-sm"
+          onClick={openCreateResourceMenu}
+        >
+          <HugeiconsIcon icon={Add01Icon} aria-hidden="true" strokeWidth={1.75} />
+        </Button>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuGroup>
+          {RESOURCE_ACTIONS.map((action) => (
+            <ContextMenuItem key={action.kind} onSelect={() => onCreate(action.kind, groupId)}>
+              <HugeiconsIcon icon={action.icon} aria-hidden="true" strokeWidth={1.75} />
+              {t(TAB_TITLE_KEYS[action.kind])}
+            </ContextMenuItem>
+          ))}
+        </ContextMenuGroup>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
 /** Registers the product-owned Sidebar shortcut against the active Sidebar adapter. */
 function WorkspaceSidebarShortcut({ active }: { active: boolean }) {
   const { toggleSidebar } = useSidebar();
@@ -139,7 +181,6 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   const { t } = useTranslation();
   const shellRootRef = useRef<HTMLDivElement>(null);
   const [shellWidth, setShellWidth] = useState(() => window.innerWidth);
-  const [createResourceMenuOpen, setCreateResourceMenuOpen] = useState(false);
   const sidebarOpen = useAppStore((state) => state.shellSidebarOpen);
   const sidebarWidth = useAppStore((state) => state.shellSidebarWidth);
   const addProjectOpen = useAppStore((state) => state.addProjectOpen);
@@ -215,6 +256,121 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   } as CSSProperties;
   const standalone = model.application?.currentView === "standalone-chat";
   const terminalWorkbenchVisible = Boolean(active && !standalone && model.workspaceSession);
+  const workspaceId = model.workspaceSession?.workspaceId;
+  const workspacePath = model.currentWorkspace?.path;
+  const projectId = model.currentProject?.id;
+  const sourceControlUnavailable = model.currentProject?.vcs === 'none';
+
+  const sidebarTools = useMemo(() => {
+    if (!workspaceId || !workspacePath || !projectId) return [];
+    return RIGHT_TOOLS.map((tool) => {
+      const unavailable = tool.id === 'source-control' && sourceControlUnavailable;
+      const label = t(tool.labelKey);
+      return {
+        id: tool.id,
+        label,
+        title: unavailable ? t('workspace.sourceControlUnavailableReason') : label,
+        disabled: unavailable,
+        icon: <HugeiconsIcon icon={tool.icon} className="size-4" aria-hidden="true" strokeWidth={1.75} />,
+        content: tool.id === 'file-explorer' ? (
+          <FileExplorer
+            key={workspaceId}
+            rootName={terminalLocationName(workspacePath)}
+            workspacePath={workspacePath}
+            workspaceId={workspaceId}
+          />
+        ) : unavailable ? (
+          <PlaceholderContent
+            compact
+            title={t('workspace.sourceControlUnavailable')}
+            description={t('workspace.sourceControlUnavailableDescription')}
+          />
+        ) : (
+          <SourceControlPanel key={workspaceId} workspaceId={workspaceId} projectId={projectId} />
+        ),
+      };
+    });
+  }, [projectId, sourceControlUnavailable, t, workspaceId, workspacePath]);
+
+  const startContent = useMemo(() => isMac ? (
+    !sidebarOpen ? <div className="w-28" aria-hidden="true" /> : null
+  ) : (
+    <div className="window-no-drag px-1">
+      <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />
+    </div>
+  ), [isMac, sidebarOpen, t]);
+  const endContent = useMemo(() => (
+    <div className="window-no-drag flex items-center px-2">
+      <Button
+        className={TOOLBAR_ICON_BUTTON_CLASS}
+        aria-label={model.workspaceSession?.sidebar.visible ? t('workspace.hideTools') : t('workspace.showTools')}
+        title={model.workspaceSession?.sidebar.visible ? t('workspace.hideTools') : t('workspace.showTools')}
+        variant="ghost"
+        size="icon-sm"
+        onClick={() => void model.setSidebarVisible(!model.workspaceSession?.sidebar.visible)}
+      >
+        <HugeiconsIcon icon={SidebarRightIcon} data-icon="inline-start" strokeWidth={1.75} />
+      </Button>
+    </div>
+  ), [model.setSidebarVisible, model.workspaceSession?.sidebar.visible, t]);
+  const emptyContent = useMemo(() => (
+    <PlaceholderContent title={t('workspace.emptyTitle')} description={t('workspace.emptyDescription')} />
+  ), [t]);
+  const createControl = useCallback((groupId: WorkspaceTabGroupId) => (
+    <CreateResourceControl groupId={groupId} onCreate={model.createTab} />
+  ), [model.createTab]);
+  const renderWorkspaceTabContent = useCallback(
+    (tab: WorkspaceTab) => workspacePath ? renderTabContent(workspacePath, tab, t, !standalone) : null,
+    [standalone, t, workspacePath],
+  );
+  const getWorkspaceTabTitle = useCallback((tab: WorkspaceTab) => getTabDisplayTitle(tab, t), [t]);
+  const handleActivateTab = useCallback((tabId: string) => { void model.activateTab(tabId); }, [model.activateTab]);
+  const handleActivateTool = useCallback((toolId: WorkspaceSidebarTool) => { void model.setSidebarTool(toolId); }, [model.setSidebarTool]);
+  const handleCloseTab = useCallback((tabId: string) => { void model.closeTab(tabId); }, [model.closeTab]);
+  const handleMoveTab = useCallback((tabId: string, target: Parameters<typeof model.moveTab>[1]) => { void model.moveTab(tabId, target); }, [model.moveTab]);
+  const handleReorderTabs = useCallback((groupId: WorkspaceTabGroupId, orderedIds: string[]) => { void model.reorderTabs(groupId, orderedIds); }, [model.reorderTabs]);
+  const handleReorderSidebarTabs = useCallback((orderedIds: string[]) => { void model.reorderSidebarTabs(orderedIds); }, [model.reorderSidebarTabs]);
+  const handleResizeSplit = useCallback((path: readonly ('first' | 'second')[], ratio: number) => { void model.setWorkspaceSplitRatio(path, ratio); }, [model.setWorkspaceSplitRatio]);
+  const surfaceTabIds = useMemo(() => {
+    if (!model.workspaceSession) return [];
+    const tabsById = new Map(model.workspaceSession.tabs.map((tab) => [tab.id, tab]));
+    return visibleWorkspaceTabIds(model.workspaceSession, !standalone).filter((tabId) => {
+      const tab = tabsById.get(tabId);
+      return tab?.kind === 'browser' || (tab?.kind === 'terminal' && terminalWorkbenchVisible);
+    });
+  }, [model.workspaceSession?.sidebar.activeTabId, model.workspaceSession?.sidebar.visible, model.workspaceSession?.tabGroups, model.workspaceSession?.tabs, standalone, terminalWorkbenchVisible]);
+  const retainedContent = useMemo(() => (
+    <>
+      <RetainedTerminalLayer
+        projects={model.projects}
+        currentSession={model.workspaceSession}
+        workbenchVisible={terminalWorkbenchVisible}
+        onDefaultTitleResolved={model.resolveDefaultTerminalTitle}
+        onTitleChange={model.setTerminalTitle}
+      />
+      <RetainedBrowserLayer currentSession={model.workspaceSession} workbenchVisible={!standalone} />
+    </>
+  ), [
+    model.projects,
+    model.resolveDefaultTerminalTitle,
+    model.setTerminalTitle,
+    model.workspaceSession?.activeTabId,
+    model.workspaceSession?.browser.recentEntries,
+    model.workspaceSession?.sidebar.activeTabId,
+    model.workspaceSession?.sidebar.visible,
+    model.workspaceSession?.tabGroups,
+    model.workspaceSession?.tabs,
+    model.workspaceSession?.workspaceId,
+    standalone,
+    terminalWorkbenchVisible,
+  ]);
+  const workspaceSidebarResizeHandle = useMemo(() => workspaceSidebarVisible ? (
+    <WorkspaceToolsResizeHandle
+      maxWidth={layoutWidths.maxWorkspaceSidebarWidth}
+      width={layoutWidths.workspaceSidebarWidth}
+      onWidthCommit={handleWorkspaceSidebarWidthCommit}
+    />
+  ) : null, [handleWorkspaceSidebarWidthCommit, layoutWidths.maxWorkspaceSidebarWidth, layoutWidths.workspaceSidebarWidth, workspaceSidebarVisible]);
 
   return (
     <SidebarProvider
@@ -288,234 +444,32 @@ export function WorkspaceShell({ active }: { active: boolean }) {
                 aria-hidden={standalone}
                 inert={standalone}
               >
-              <main
-                className="flex flex-1 flex-col"
-                style={{ minWidth: MIN_WORKSPACE_MAIN_WIDTH }}
-              >
-                <MorphingTabs
-                  ariaLabel={t('workspace.tabs')}
-                  className="window-drag-region h-full"
-                  classNames={{
-                    rail: "select-none",
-                    tab: "window-no-drag",
-                    close: "window-no-drag",
-                    content: "window-no-drag",
-                  }}
-                  items={model.workspaceSession.tabs.map((tab) => ({
-                    id: tab.id,
-                    label: getTabDisplayTitle(tab, t),
-                    icon: workspaceTabIcon(tab),
-                    content: renderTabContent(
-                      model.currentWorkspace!.path,
-                      tab,
-                      t,
-                      !standalone,
-                    ),
-                    contentTransition: tab.kind === "terminal" || tab.kind === "browser" ? "lightweight" as const : "standard" as const,
-                  }))}
-                  value={model.workspaceSession.activeTabId}
-                  panelOverlay={
-                    <>
-                      <RetainedTerminalLayer
-                        projects={model.projects}
-                        currentSession={model.workspaceSession}
-                        workbenchVisible={terminalWorkbenchVisible}
-                        onDefaultTitleResolved={model.resolveDefaultTerminalTitle}
-                        onTitleChange={model.setTerminalTitle}
-                      />
-                      <RetainedBrowserLayer currentSession={model.workspaceSession} workbenchVisible={!standalone} />
-                    </>
-                  }
-                  onValueChange={(tabId) => {
-                    if (tabId) void model.activateTab(tabId);
-                  }}
-                  onOrderChange={(orderedIds) =>
-                    void model.reorderTabs(orderedIds)
-                  }
-                  onClose={(tabId) => void model.closeTab(tabId)}
-                  startContent={
-                    isMac ? (
-                      !sidebarOpen ? (
-                        <div className="w-28" aria-hidden="true" />
-                      ) : null
-                    ) : (
-                      <div className="window-no-drag px-1">
-                        <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />
-                      </div>
-                    )
-                  }
-                  tabEndContent={
-                    <ContextMenu
-                      open={createResourceMenuOpen}
-                      onOpenChange={setCreateResourceMenuOpen}
-                    >
-                      <ContextMenuTrigger asChild>
-                        <Button
-                          className={cn(
-                            "window-no-drag",
-                            TOOLBAR_ICON_BUTTON_CLASS,
-                          )}
-                          aria-label={t('workspace.createResource')}
-                          aria-expanded={createResourceMenuOpen}
-                          aria-haspopup="menu"
-                          title={t('workspace.createResource')}
-                          variant="ghost"
-                          size="icon-sm"
-                          onClick={openCreateResourceMenu}
-                        >
-                          <HugeiconsIcon
-                            icon={Add01Icon}
-                            aria-hidden="true"
-                            strokeWidth={1.75}
-                          />
-                        </Button>
-                      </ContextMenuTrigger>
-                      <ContextMenuContent>
-                        <ContextMenuGroup>
-                          {RESOURCE_ACTIONS.map((action) => (
-                            <ContextMenuItem
-                              key={action.kind}
-                              onSelect={() => void model.createTab(action.kind)}
-                            >
-                              <HugeiconsIcon
-                                icon={action.icon}
-                                aria-hidden="true"
-                                strokeWidth={1.75}
-                              />
-                              {t(TAB_TITLE_KEYS[action.kind])}
-                            </ContextMenuItem>
-                          ))}
-                        </ContextMenuGroup>
-                      </ContextMenuContent>
-                    </ContextMenu>
-                  }
-                  endContent={
-                    <div className="window-no-drag flex items-center px-2">
-                      <Button
-                        className={TOOLBAR_ICON_BUTTON_CLASS}
-                        aria-label={
-                          model.workspaceSession.sidebar.visible
-                            ? t('workspace.hideTools')
-                            : t('workspace.showTools')
-                        }
-                        title={
-                          model.workspaceSession.sidebar.visible
-                            ? t('workspace.hideTools')
-                            : t('workspace.showTools')
-                        }
-                        variant="ghost"
-                        size="icon-sm"
-                        onClick={() =>
-                          void model.setSidebarVisible(
-                            !model.workspaceSession?.sidebar.visible,
-                          )
-                        }
-                      >
-                        <HugeiconsIcon
-                          icon={SidebarRightIcon}
-                          data-icon="inline-start"
-                          strokeWidth={1.75}
-                        />
-                      </Button>
-                    </div>
-                  }
-                  emptyContent={
-                    <PlaceholderContent
-                      title={t('workspace.emptyTitle')}
-                      description={t('workspace.emptyDescription')}
-                    />
-                  }
+                <WorkspaceTabLayout
+                  session={model.workspaceSession}
+                  mainMinWidth={MIN_WORKSPACE_MAIN_WIDTH}
+                  mainAriaLabel={t('workspace.tabs')}
+                  sidebarAriaLabel={t('workspace.tools')}
+                  sidebarVisible={workspaceSidebarVisible}
+                  sidebarWidth={layoutWidths.workspaceSidebarWidth}
+                  sidebarResizeHandle={workspaceSidebarResizeHandle}
+                  sidebarTools={sidebarTools}
+                  startContent={startContent}
+                  endContent={endContent}
+                  emptyContent={emptyContent}
+                  createControl={createControl}
+                  renderTabContent={renderWorkspaceTabContent}
+                  renderTabIcon={workspaceTabIcon}
+                  getTabTitle={getWorkspaceTabTitle}
+                  surfaceTabIds={surfaceTabIds}
+                  retainedContent={retainedContent}
+                  onActivateTab={handleActivateTab}
+                  onActivateTool={handleActivateTool}
+                  onCloseTab={handleCloseTab}
+                  onMoveTab={handleMoveTab}
+                  onReorderTabs={handleReorderTabs}
+                  onReorderSidebarTabs={handleReorderSidebarTabs}
+                  onResizeSplit={handleResizeSplit}
                 />
-              </main>
-              <aside
-                className={cn(
-                  "workspace-tools-sidebar relative flex shrink-0 select-none flex-col overflow-hidden border-l",
-                  !workspaceSidebarVisible && "border-transparent",
-                )}
-                data-workspace-tools-sidebar
-                style={{ width: layoutWidths.workspaceSidebarWidth }}
-                aria-hidden={!workspaceSidebarVisible}
-                inert={!workspaceSidebarVisible}
-              >
-                {workspaceSidebarVisible && (
-                  <WorkspaceToolsResizeHandle
-                    maxWidth={layoutWidths.maxWorkspaceSidebarWidth}
-                    width={layoutWidths.workspaceSidebarWidth}
-                    onWidthCommit={handleWorkspaceSidebarWidthCommit}
-                  />
-                )}
-                <MorphingTabs
-                  ariaLabel={t('workspace.tools')}
-                  className="h-full w-full min-w-60 self-stretch"
-                  classNames={{
-                    root: "w-full",
-                    tab: "justify-center px-0 text-center",
-                    icon: "size-5",
-                    label: "sr-only",
-                    content: "w-full [&>div]:w-full",
-                  }}
-                  items={RIGHT_TOOLS.map((tool) => {
-                    const sourceControlUnavailable =
-                      tool.id === "source-control" &&
-                      model.currentProject?.vcs === "none";
-                    const label = t(tool.labelKey);
-                    return {
-                      id: tool.id,
-                      label,
-                      title: sourceControlUnavailable
-                        ? t('workspace.sourceControlUnavailableReason')
-                        : label,
-                      disabled: sourceControlUnavailable,
-                      icon: (
-                        <HugeiconsIcon
-                          icon={tool.icon}
-                          className="size-4"
-                          aria-hidden="true"
-                          strokeWidth={1.75}
-                        />
-                      ),
-                      content: !standalone && tool.id === "file-explorer" ? (
-                        // Workspace identity owns the file cache and expansion state.
-                        <FileExplorer
-                          key={model.workspaceSession!.workspaceId}
-                          rootName={terminalLocationName(model.currentWorkspace!.path)}
-                          workspacePath={model.currentWorkspace!.path}
-                          workspaceId={model.workspaceSession!.workspaceId}
-                        />
-                      ) : !standalone && sourceControlUnavailable ? (
-                        <PlaceholderContent
-                          compact
-                          title={t('workspace.sourceControlUnavailable')}
-                          description={t('workspace.sourceControlUnavailableDescription')}
-                        />
-                      ) : !standalone && tool.id === "source-control" ? (
-                        // Workspace identity owns Git snapshots, cursors, and pending request generations.
-                        <SourceControlPanel
-                          key={model.workspaceSession!.workspaceId}
-                          workspaceId={model.workspaceSession!.workspaceId}
-                          projectId={model.currentProject!.id}
-                        />
-                      ) : !standalone ? (
-                        <PlaceholderContent
-                          compact
-                          title={label}
-                          description={t('workspace.toolReserved')}
-                        />
-                      ) : null,
-                    };
-                  })}
-                  reorderable={false}
-                  value={model.workspaceSession.sidebar.activeTool}
-                  onValueChange={(toolId) => {
-                    const selectedTool = RIGHT_TOOLS.find(
-                      (tool) => tool.id === toolId,
-                    );
-                    if (selectedTool) {
-                      void model.setSidebarTool(selectedTool.id);
-                    }
-                  }}
-                />
-              </aside>
               </div>
               {standalone ? (
                 <PlaceholderContent

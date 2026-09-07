@@ -83,15 +83,6 @@ import { Input } from '@hearth/ui/components/input';
 import { NumberTicker } from '@hearth/ui/components/motion/number-ticker';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@hearth/ui/components/empty';
 import { Field, FieldGroup, FieldLabel } from '@hearth/ui/components/field';
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from '@hearth/ui/components/motion/select';
 import { Skeleton } from '@hearth/ui/components/skeleton';
 import { toast } from '@hearth/ui/components/sonner';
 import { Spinner } from '@hearth/ui/components/spinner';
@@ -126,6 +117,7 @@ import { buildHistoryDateFilter, type HistoryDatePreset, SourceControlHistoryFil
 import { EMPTY_HISTORY_GRAPH_STATE, projectHistoryGraphPage, type HistoryGraphLane } from './source-control-history-graph';
 import { CommitHistoryRow, type CommitHistoryDisplayRow } from './source-control-history-row';
 import { SourceControlHistoryScope, type HistoryRefFilter } from './source-control-history-scope';
+import { SourceControlTargetPicker } from './source-control-target-picker';
 import { getSourceControlActionPolicy } from './source-control-action-policy';
 import { useSourceControlRowAdapter } from './source-control-row-adapter';
 import {
@@ -952,6 +944,13 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
     void setPreferences({ ...preferences, historyFollowComparison: pressed });
   }, [preferences, setPreferences]);
 
+  /** Persists a changed comparison target without subscribing the picker to unrelated panel state. */
+  const setComparisonTarget = useCallback((value: string): void => {
+    const currentPreferences = preferencesRef.current;
+    if (!currentPreferences || currentPreferences.targetBranch === value) return;
+    void setPreferences({ ...currentPreferences, targetBranch: value });
+  }, [setPreferences]);
+
   /** Interpolates all sibling heights together so flex redistribution remains continuous in both directions. */
   useLayoutEffect(() => {
     const previousLayout = previousSectionLayoutRef.current;
@@ -1696,8 +1695,6 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
   if (!status || !preferences) return <div className="p-4 text-sm text-muted-foreground">{t('sourceControl.unavailable')}</div>;
 
   const currentBranch = status.branch ?? t('sourceControl.detachedHead');
-  const localTargets = branches.filter((branch) => branch.kind === 'local');
-  const remoteTargets = branches.filter((branch) => branch.kind === 'remote' && branch.name !== status.branch && !branch.fullName.endsWith('/HEAD'));
   const compareAhead = activeCompare?.ahead ?? 0;
   const compareBehind = activeCompare?.behind ?? 0;
   const compareAdditions = activeCompare?.lineStats?.additions ?? 0;
@@ -1802,29 +1799,12 @@ export function SourceControlPanel({ workspaceId, projectId }: SourceControlPane
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="min-w-0 max-w-[35%] truncate">{currentBranch}</span>
           <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.8} className="size-3.5 shrink-0 text-muted-foreground" />
-          <Select className="min-w-0 max-w-full" value={target ?? undefined} onValueChange={(value) => void setPreferences({ ...preferences, targetBranch: value })}>
-            <SelectTrigger
-              size="sm"
-              className="h-7 w-fit min-w-0 max-w-full justify-start border-0 bg-transparent px-1.5 font-normal shadow-none hover:bg-muted hover:text-foreground aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-foreground/20 dark:bg-transparent dark:hover:bg-muted dark:aria-expanded:bg-muted [&>span:last-child_svg]:size-3.5"
-              aria-label={t('sourceControl.selectTarget')}
-            >
-              <SelectValue placeholder={t('sourceControl.selectTarget')} />
-            </SelectTrigger>
-            <SelectContent>
-              {localTargets.length ? (
-                <SelectGroup>
-                  <SelectLabel>{t('sourceControl.localBranches')}</SelectLabel>
-                  {localTargets.map((branch) => <SelectItem key={branch.fullName} value={branch.name}>{branch.name}</SelectItem>)}
-                </SelectGroup>
-              ) : null}
-              {remoteTargets.length ? (
-                <SelectGroup>
-                  <SelectLabel>{t('sourceControl.remoteBranches')}</SelectLabel>
-                  {remoteTargets.map((branch) => <SelectItem key={branch.fullName} value={branch.name}>{branch.name}</SelectItem>)}
-                </SelectGroup>
-              ) : null}
-            </SelectContent>
-          </Select>
+          <SourceControlTargetPicker
+            branches={branches}
+            currentBranch={status.branch}
+            value={target}
+            onValueChange={setComparisonTarget}
+          />
         </div>
         <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs tabular-nums">
           {hasComparisonMetrics ? (

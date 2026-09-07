@@ -80,7 +80,8 @@ body,
   -webkit-app-region: no-drag;
 }
 
-.sidebar-resize-handle::after {
+.sidebar-resize-handle::after,
+.workspace-split-resize-handle::after {
   position: absolute;
   top: 50%;
   left: 50%;
@@ -90,7 +91,7 @@ body,
   content: "";
   opacity: 0;
   background: linear-gradient(
-    to bottom,
+    var(--resize-highlight-direction, to bottom),
     transparent,
     color-mix(in srgb, var(--primary) 85%, transparent),
     transparent
@@ -106,7 +107,9 @@ body,
 }
 
 .sidebar-resize-handle:hover::after,
-.sidebar-resize-handle:focus-visible::after {
+.sidebar-resize-handle:focus-visible::after,
+.workspace-split-resize-handle:hover::after,
+.workspace-split-resize-handle:focus-visible::after {
   opacity: 0.9;
 }
 
@@ -115,17 +118,29 @@ body,
 }
 
 .sidebar-resize-handle:active::after,
+.workspace-split-resize-handle[data-resizing]::after,
 body[data-sidebar-resizing="left"]
   .sidebar-resize-handle[data-resize-side="left"]::after,
 body[data-sidebar-resizing="right"]
   .sidebar-resize-handle[data-resize-side="right"]::after {
   opacity: 1;
   background: linear-gradient(
-    to bottom,
+    var(--resize-highlight-direction, to bottom),
     transparent,
     var(--primary),
     transparent
   );
+}
+
+.workspace-split-resize-handle {
+  touch-action: none;
+  user-select: none;
+}
+
+.workspace-split-resize-handle[aria-orientation="horizontal"]::after {
+  --resize-highlight-direction: to right;
+  width: 90%;
+  height: 2px;
 }
 
 body[data-sidebar-resizing] {

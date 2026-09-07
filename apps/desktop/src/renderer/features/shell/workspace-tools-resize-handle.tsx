@@ -11,6 +11,7 @@ import {
   clampWorkspaceSidebarWidth,
   resizeWorkspaceSidebarFromKey,
 } from './shell-state';
+import { WORKSPACE_SURFACE_LAYERS } from './workspace-tab-surfaces';
 
 interface WorkspaceToolsResizeHandleProps {
   maxWidth: number;
@@ -29,7 +30,7 @@ interface PointerResizeState {
   transitionDuration: string;
 }
 
-/** Provides live pointer and keyboard resizing for the right-anchored Workspace tools sidebar. */
+/** Provides live pointer and keyboard resizing above retained Tab surfaces in the right Sidebar. */
 export function WorkspaceToolsResizeHandle({
   maxWidth,
   width,
@@ -162,8 +163,9 @@ export function WorkspaceToolsResizeHandle({
 
   return (
     <div
-      className="workspace-tools-resize-handle sidebar-resize-handle absolute inset-y-0 -left-1 z-10 w-2 outline-none"
+      className="workspace-tools-resize-handle sidebar-resize-handle absolute inset-y-0 -left-1 w-2 outline-none"
       data-resize-side="right"
+      style={{ zIndex: WORKSPACE_SURFACE_LAYERS.resizeHandle }}
       role="separator"
       aria-label={t('workspace.resizeTools')}
       aria-orientation="vertical"

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { BrowserTab, ChatTab, ChatThreadSnapshot, FileDiskBaseline, FileTab, GitDiffTab, ProviderInstanceId, ProviderSettingsEntry, RuntimeMode, ThreadId, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
-import { createTerminalTab } from '@hearth/core';
+import { createTerminalTab, createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';
 
 import {
   hasOperationalCommitMessageModel,
@@ -53,6 +53,36 @@ describe('Workspace Browser reference selector', () => {
   });
 });
 
+describe('Workspace Sidebar updates', () => {
+  test('skips persistence when the selected tool is already active', async () => {
+    const previous = globalThis.window;
+    const session = createWorkspaceSession(WORKSPACE_ID);
+    let writes = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            writes += 1;
+            return next;
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: session });
+
+      await useAppStore.getState().setWorkspaceSidebarTool(session.sidebar.activeTool);
+
+      expect(writes).toBe(0);
+      expect(useAppStore.getState().workspaceSession).toBe(session);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+});
+
 function chatSnapshot(revision = 0, draft = '', status: ChatThreadSnapshot['thread']['status'] = 'idle'): ChatThreadSnapshot {
   const createdAt = new Date(0).toISOString();
   return {
@@ -85,14 +115,7 @@ function chatSession(): { session: WorkspaceSession; tab: ChatTab } {
   };
   return {
     tab,
-    session: {
-      schemaVersion: 2,
-      workspaceId: WORKSPACE_ID,
-      tabs: [tab],
-      activeTabId: tab.id,
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: new Date(0).toISOString(),
-    },
+    session: insertWorkspaceTab(createWorkspaceSession(WORKSPACE_ID), tab),
   };
 }
 
@@ -110,14 +133,7 @@ function fileSession(draft?: string): { session: WorkspaceSession; tab: FileTab 
   };
   return {
     tab,
-    session: {
-      schemaVersion: 2,
-      workspaceId: WORKSPACE_ID,
-      tabs: [tab],
-      activeTabId: tab.id,
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: new Date(0).toISOString(),
-    },
+    session: insertWorkspaceTab(createWorkspaceSession(WORKSPACE_ID), tab),
   };
 }
 
@@ -133,14 +149,21 @@ function gitDiffSession(): { session: WorkspaceSession; tab: GitDiffTab } {
   };
   return {
     tab,
-    session: {
-      schemaVersion: 2,
-      workspaceId: WORKSPACE_ID,
-      tabs: [tab],
-      activeTabId: tab.id,
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: new Date(0).toISOString(),
-    },
+    session: insertWorkspaceTab(createWorkspaceSession(WORKSPACE_ID), tab),
+  };
+}
+
+/** Replaces a fixture's content Tabs while preserving a valid single-Group layout. */
+function withTabs(session: WorkspaceSession, tabs: WorkspaceSession['tabs'], activeTabId = tabs[0]?.id ?? null): WorkspaceSession {
+  const group = session.tabGroups[0]!;
+  return {
+    ...session,
+    tabs,
+    activeTabId,
+    focusedGroupId: group.id,
+    tabGroups: [{ ...group, tabIds: tabs.map((tab) => tab.id), activeTabId }],
+    mainLayout: { kind: 'leaf', groupId: group.id },
+    sidebar: { ...session.sidebar, tabIds: [], activeTabId: null },
   };
 }
 
@@ -446,7 +469,7 @@ describe('Renderer application store', () => {
   test('handles an atomic Chat Tab creation failure without changing the Workspace', async () => {
     const previous = globalThis.window;
     const { session } = chatSession();
-    const emptySession = { ...session, tabs: [], activeTabId: null };
+    const emptySession = withTabs(session, []);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: { hearth: { chat: { createTab: async () => { throw new Error('Atomic create failed'); } } } },
@@ -465,14 +488,14 @@ describe('Renderer application store', () => {
   test('adopts an atomically created Chat Tab and Thread Snapshot together', async () => {
     const previous = globalThis.window;
     const { session } = chatSession();
-    const emptySession = { ...session, tabs: [], activeTabId: null };
+    const emptySession = withTabs(session, []);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: {
         hearth: {
           chat: {
             createTab: async (input: { tabId: string }) => ({
-              workspaceSession: { ...emptySession, tabs: [{ ...session.tabs[0]!, id: input.tabId }], activeTabId: input.tabId },
+              workspaceSession: withTabs(emptySession, [{ ...session.tabs[0]!, id: input.tabId }], input.tabId),
               snapshot: chatSnapshot(),
             }),
           },
@@ -495,7 +518,7 @@ describe('Renderer application store', () => {
   test('creates and updates a reconstructable Browser tab', async () => {
     const previous = globalThis.window;
     const { session } = chatSession();
-    let persisted = { ...session, tabs: [], activeTabId: null } as WorkspaceSession;
+    let persisted = withTabs(session, []);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: { hearth: { updateWorkspaceSession: async (next: WorkspaceSession) => { persisted = next; return next; } } },
@@ -549,7 +572,7 @@ describe('Renderer application store', () => {
       createdAt: new Date(0).toISOString(),
     };
     const events: string[] = [];
-    const browserSession: WorkspaceSession = { ...session, tabs: [tab], activeTabId: tab.id };
+    const browserSession = withTabs(session, [tab], tab.id);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: {
@@ -605,7 +628,7 @@ describe('Renderer application store', () => {
       },
     });
     try {
-      useAppStore.setState({ workspaceSession: { ...session, tabs: [tab], activeTabId: tab.id } });
+      useAppStore.setState({ workspaceSession: withTabs(session, [tab], tab.id) });
       await useAppStore.getState().closeTab(tab.id);
 
       expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(0);
@@ -1034,11 +1057,7 @@ describe('Renderer application store', () => {
     const previous = globalThis.window;
     const first: FileTab = { ...fileSession().tab, id: 'first-file', title: 'first.ts', relativePath: 'src/nested/first.ts' };
     const second: FileTab = { ...fileSession().tab, id: 'second-file', title: 'second.ts', relativePath: 'src/second.ts' };
-    const session: WorkspaceSession = {
-      ...fileSession().session,
-      tabs: [first, second],
-      activeTabId: first.id,
-    };
+    const session = withTabs(fileSession().session, [first, second], first.id);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: {
@@ -1109,11 +1128,7 @@ describe('Renderer application store', () => {
     const previous = globalThis.window;
     const removed: FileTab = { ...fileSession().tab, id: 'removed-file', relativePath: 'src/removed.ts' };
     const retained: FileTab = { ...fileSession().tab, id: 'retained-file', relativePath: 'tests/retained.ts' };
-    const session: WorkspaceSession = {
-      ...fileSession().session,
-      tabs: [removed, retained],
-      activeTabId: removed.id,
-    };
+    const session = withTabs(fileSession().session, [removed, retained], removed.id);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: {
@@ -1153,14 +1168,7 @@ describe('Renderer application store', () => {
       title: 'New Terminal',
       createdAt: new Date(0).toISOString(),
     });
-    const session: WorkspaceSession = {
-      schemaVersion: 2,
-      workspaceId,
-      tabs: [terminal],
-      activeTabId: terminal.id,
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: new Date(0).toISOString(),
-    };
+    const session = withTabs(createWorkspaceSession(workspaceId), [terminal], terminal.id);
     const updates: WorkspaceSession[] = [];
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
@@ -1204,14 +1212,7 @@ describe('Renderer application store', () => {
       title: 'New Terminal',
       createdAt: new Date(0).toISOString(),
     });
-    let persisted: WorkspaceSession = {
-      schemaVersion: 2,
-      workspaceId,
-      tabs: [firstTerminal, secondTerminal],
-      activeTabId: firstTerminal.id,
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: new Date(0).toISOString(),
-    };
+    let persisted = withTabs(createWorkspaceSession(workspaceId), [firstTerminal, secondTerminal], firstTerminal.id);
     const firstWrite = deferred();
     let writeCount = 0;
     Object.defineProperty(globalThis, 'window', {
@@ -1259,14 +1260,7 @@ describe('Renderer application store', () => {
       title: 'New Terminal',
       createdAt: new Date(0).toISOString(),
     });
-    let persisted: WorkspaceSession = {
-      schemaVersion: 2,
-      workspaceId,
-      tabs: [closingTerminal, titledTerminal],
-      activeTabId: closingTerminal.id,
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: new Date(0).toISOString(),
-    };
+    let persisted = withTabs(createWorkspaceSession(workspaceId), [closingTerminal, titledTerminal], closingTerminal.id);
     const firstWrite = deferred();
     let writeCount = 0;
     Object.defineProperty(globalThis, 'window', {
@@ -1319,19 +1313,10 @@ describe('Renderer application store', () => {
       title: 'New Terminal',
       createdAt: new Date(0).toISOString(),
     });
-    const staleSession: WorkspaceSession = {
-      schemaVersion: 2,
-      workspaceId,
-      tabs: [terminal],
-      activeTabId: terminal.id,
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: new Date(0).toISOString(),
-    };
+    const staleSession = withTabs(createWorkspaceSession(workspaceId), [terminal], terminal.id);
     const liveFile: FileTab = { ...fileSession().tab, workspaceId };
-    const liveSession: WorkspaceSession = {
-      ...staleSession,
-      tabs: [liveFile, terminal],
-      activeTabId: liveFile.id,
+    const liveSession = {
+      ...withTabs(staleSession, [liveFile, terminal], liveFile.id),
       updatedAt: new Date(1).toISOString(),
     };
     const fetchSession = deferredValue<WorkspaceSession>();
@@ -1380,14 +1365,7 @@ describe('Renderer application store', () => {
       title: 'New Terminal',
       createdAt: new Date(0).toISOString(),
     });
-    const session: WorkspaceSession = {
-      schemaVersion: 2,
-      workspaceId,
-      tabs: [terminal],
-      activeTabId: terminal.id,
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: new Date(0).toISOString(),
-    };
+    const session = withTabs(createWorkspaceSession(workspaceId), [terminal], terminal.id);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: {
@@ -1419,14 +1397,7 @@ describe('Renderer application store', () => {
       title: 'New Terminal',
       createdAt: new Date(0).toISOString(),
     });
-    let persisted: WorkspaceSession = {
-      schemaVersion: 2,
-      workspaceId,
-      tabs: [terminal],
-      activeTabId: terminal.id,
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: new Date(0).toISOString(),
-    };
+    let persisted = withTabs(createWorkspaceSession(workspaceId), [terminal], terminal.id);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: {

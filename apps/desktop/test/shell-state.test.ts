@@ -19,7 +19,7 @@ import {
   resizeWorkspaceSidebarFromKey,
   writeShellPreference,
 } from "../src/renderer/features/shell/shell-state";
-import { createTerminalTab, createWorkspaceSession } from "@hearth/core";
+import { createTerminalTab, createWorkspaceSession, insertWorkspaceTab } from "@hearth/core";
 import { WorkspaceIdSchema } from "@hearth/contracts";
 import {
   reorderTabsById,
@@ -211,18 +211,20 @@ describe("workspace Renderer state", () => {
     expect(prepareWorkspaceForWindowOpen(empty, "reactivation")).toBe(empty);
 
     const terminal = createTerminalTab({ id: "terminal-existing", paneId: "pane-existing" });
-    const existing = { ...empty, tabs: [terminal], activeTabId: terminal.id };
+    const existing = insertWorkspaceTab(empty, terminal);
     expect(prepareWorkspaceForWindowOpen(existing, "initial")).toBe(existing);
   });
 
   test("upgrades persisted Browser placeholders without changing tab identity", () => {
     const workspaceId = WorkspaceIdSchema.parse(crypto.randomUUID());
     const session = createWorkspaceSession(workspaceId);
-    const legacy = {
-      ...session,
-      tabs: [{ id: 'browser-existing', kind: 'browser', title: 'New Browser', status: 'placeholder', createdAt: new Date(0).toISOString() }],
-      activeTabId: 'browser-existing',
-    } as WorkspaceSession;
+    const legacy = insertWorkspaceTab(session, {
+      id: 'browser-existing',
+      kind: 'browser',
+      title: 'New Browser',
+      status: 'placeholder',
+      createdAt: new Date(0).toISOString(),
+    }) as WorkspaceSession;
 
     const prepared = prepareWorkspaceForWindowOpen(legacy, 'reactivation');
 
@@ -250,7 +252,7 @@ describe("workspace Renderer state", () => {
     const base = createWorkspaceSession(workspaceId);
     const closing = createTerminalTab({ id: "terminal-closing", paneId: "pane-closing" });
     const added = createTerminalTab({ id: "terminal-added", paneId: "pane-added" });
-    const latest = { ...base, tabs: [closing, added], activeTabId: closing.id };
+    const latest = insertWorkspaceTab(insertWorkspaceTab(base, closing), added);
 
     const result = removeWorkspaceTab(latest, closing.id);
 

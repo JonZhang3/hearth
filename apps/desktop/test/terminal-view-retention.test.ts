@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   ProjectWithWorkspacesSchema,
-  WorkspaceSessionSchema,
 } from "@hearth/contracts";
+import { createWorkspaceSession, insertWorkspaceTab } from "@hearth/core";
 
 import {
   projectRetainedTerminalViews,
@@ -58,37 +58,27 @@ describe("Terminal hidden view retention", () => {
         availability: "available",
       }],
     });
-    const session = WorkspaceSessionSchema.parse({
-      schemaVersion: 2,
-      workspaceId: "workspace-1",
-      tabs: [{
-        id: "terminal-1",
-        kind: "terminal",
-        title: "Terminal",
-        customTitle: null,
+    const terminal = {
+      id: "terminal-1",
+      kind: "terminal",
+      title: "Terminal",
+      customTitle: null,
+      createdAt,
+      activePaneId: "pane-1",
+      layout: { kind: "leaf", paneId: "pane-1" },
+      panes: [{
+        id: "pane-1",
+        target: { kind: "local" },
+        cwd: { kind: "workspace" },
         createdAt,
-        activePaneId: "pane-1",
-        layout: { kind: "leaf", paneId: "pane-1" },
-        panes: [{
-          id: "pane-1",
-          target: { kind: "local" },
-          cwd: { kind: "workspace" },
-          createdAt,
-        }],
       }],
-      activeTabId: "terminal-1",
-      sidebar: {
-        visible: true,
-        width: 300,
-        activeTool: "file-explorer",
-      },
-      updatedAt: createdAt,
-    });
+    } as const;
+    const session = insertWorkspaceTab(createWorkspaceSession(project.workspaces[0]!.id), terminal);
     const tab = session.tabs[0]!;
     const key = terminalViewKey(session.workspaceId, tab.id);
 
-    const first = projectRetainedTerminalViews(new Map(), [project], session, true);
-    const second = projectRetainedTerminalViews(first, [project], session, true);
+    const first = projectRetainedTerminalViews(new Map(), [project], session, [tab.id]);
+    const second = projectRetainedTerminalViews(first, [project], session, [tab.id]);
 
     expect(first.get(key)?.tab).toBe(tab);
     expect(second.get(key)?.tab).toBe(first.get(key)?.tab);

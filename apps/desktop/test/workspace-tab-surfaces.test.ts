@@ -1,0 +1,72 @@
+import fs from 'node:fs';
+import { describe, expect, test } from 'bun:test';
+
+import {
+  WORKSPACE_SURFACE_LAYERS,
+  normalizeWorkspaceSurfaceGeometry,
+  resolveWorkspaceSurfaceGeometry,
+  selectWorkspaceSurfaceUpdates,
+  workspaceSurfaceGeometryEqual,
+} from '../src/renderer/features/shell/workspace-tab-surfaces';
+
+describe('Workspace retained surface geometry', () => {
+  test('normalizes insignificant sub-pixel jitter before comparing placement', () => {
+    const first = normalizeWorkspaceSurfaceGeometry({ height: 400.001, left: 12.004, top: 40, width: 799.999 });
+    const second = normalizeWorkspaceSurfaceGeometry({ height: 400.002, left: 12.003, top: 40.004, width: 800.001 });
+
+    expect(first).toEqual({ height: 400, left: 12, top: 40, width: 800 });
+    expect(workspaceSurfaceGeometryEqual(first, second)).toBe(true);
+  });
+
+  test('detects a material placement change', () => {
+    const current = normalizeWorkspaceSurfaceGeometry({ height: 400, left: 12, top: 40, width: 800 });
+    const next = normalizeWorkspaceSurfaceGeometry({ height: 400, left: 13, top: 40, width: 800 });
+
+    expect(workspaceSurfaceGeometryEqual(current, next)).toBe(false);
+  });
+
+  test('projects main and Sidebar anchors from the same Workspace root origin', () => {
+    const root = { height: 900, left: 100, top: 50, width: 1400 };
+    const main = resolveWorkspaceSurfaceGeometry(root, { height: 820, left: 120, top: 90, width: 900 });
+    const sidebar = resolveWorkspaceSurfaceGeometry(root, { height: 820, left: 1024, top: 90, width: 456 });
+
+    expect(main).toEqual({ height: 820, left: 20, top: 40, width: 900 });
+    expect(sidebar).toEqual({ height: 820, left: 924, top: 40, width: 456 });
+  });
+
+  test('selects only surfaces with material geometry changes', () => {
+    const cached = new Map([
+      ['main', { height: 820, left: 20, top: 40, width: 900 }],
+      ['sidebar', { height: 820, left: 924, top: 40, width: 456 }],
+    ]);
+    const updates = selectWorkspaceSurfaceUpdates(cached, [
+      { tabId: 'main', geometry: { height: 820, left: 20, top: 40, width: 900 } },
+      { tabId: 'sidebar', geometry: { height: 820, left: 900, top: 40, width: 480 } },
+    ]);
+
+    expect(updates).toEqual([
+      { tabId: 'sidebar', geometry: { height: 820, left: 900, top: 40, width: 480 } },
+    ]);
+  });
+
+  test('keeps interaction layers above retained surfaces', () => {
+    expect(WORKSPACE_SURFACE_LAYERS.retained).toBeLessThan(WORKSPACE_SURFACE_LAYERS.resizeHandle);
+    expect(WORKSPACE_SURFACE_LAYERS.resizeHandle).toBeLessThan(WORKSPACE_SURFACE_LAYERS.dropPreview);
+    expect(WORKSPACE_SURFACE_LAYERS.dropPreview).toBeLessThan(WORKSPACE_SURFACE_LAYERS.dragOverlay);
+  });
+
+  test('scopes surface lookup and clipping to the owning Workspace layout', () => {
+    const surfaceSource = fs.readFileSync(new URL('../src/renderer/features/shell/workspace-tab-surfaces.tsx', import.meta.url), 'utf8');
+    const layoutSource = fs.readFileSync(new URL('../src/renderer/features/shell/workspace-tab-layout.tsx', import.meta.url), 'utf8');
+    const browserSource = fs.readFileSync(new URL('../src/renderer/features/browser/retained-browser-layer.tsx', import.meta.url), 'utf8');
+    const terminalSource = fs.readFileSync(new URL('../src/renderer/features/terminal/retained-terminal-layer.tsx', import.meta.url), 'utf8');
+
+    expect(surfaceSource).toContain('const root = layoutRootRef.current;');
+    expect(surfaceSource).toContain('const surface = plane.querySelector');
+    expect(surfaceSource).not.toContain('document.querySelector');
+    expect(layoutSource).toContain('flex-col overflow-visible border-l');
+    expect(layoutSource).toContain('flex-1 flex-col overflow-hidden');
+    expect(browserSource).not.toContain('left-0 z-10 min-h-0');
+    expect(terminalSource).not.toContain('left-0 z-10 min-h-0');
+  });
+});

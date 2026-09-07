@@ -1,6 +1,6 @@
-import type { ApprovalDecision, AvailableExternalApplication, ApplicationSession, BrowserPendingReference, BrowserRecentEntry, BrowserTab, ChatMessage, ChatMessageId, ChatTab, ChatThreadSnapshot, ChatThreadStatus, ChatUpdatedEvent, ModelSelection, PlaceholderTabKind, FileTab, FileDiskBaseline, GitDiffSource, GitDiffTab, FileRenameOutcome, ProjectAddInput, ProjectAddResult, ProjectCloneInput, ProjectCreateInput, ProjectId, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderApplicationSettings, ProviderApplicationSettingsPatch, ProviderMaintenancePrepareInput, ProviderSettingsEntry, ProviderSettingsPatch, RuntimeMode, ThreadId, UserInputResponse, Workspace, WorkspaceDirtyDraftRef, WorkspaceId, WorkspaceSession, WorkspaceSidebarTool, ExternalApplicationId, SystemScrollbarVisibility } from '@hearth/contracts';
+import type { ApprovalDecision, AvailableExternalApplication, ApplicationSession, BrowserPendingReference, BrowserRecentEntry, BrowserTab, ChatMessage, ChatMessageId, ChatTab, ChatThreadSnapshot, ChatThreadStatus, ChatUpdatedEvent, ModelSelection, PlaceholderTabKind, FileTab, FileDiskBaseline, GitDiffSource, GitDiffTab, FileRenameOutcome, ProjectAddInput, ProjectAddResult, ProjectCloneInput, ProjectCreateInput, ProjectId, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderApplicationSettings, ProviderApplicationSettingsPatch, ProviderMaintenancePrepareInput, ProviderSettingsEntry, ProviderSettingsPatch, RuntimeMode, ThreadId, UserInputResponse, Workspace, WorkspaceDirtyDraftRef, WorkspaceId, WorkspaceSession, WorkspaceSidebarTool, WorkspaceTabGroupId, ExternalApplicationId, SystemScrollbarVisibility } from '@hearth/contracts';
 import { TerminalTabSchema } from '@hearth/contracts';
-import { createTerminalTab } from '@hearth/core';
+import { activateWorkspaceTab, createTerminalTab, insertWorkspaceTab, moveWorkspaceTab, reorderWorkspaceGroupTabs, reorderWorkspaceSidebarTabs, setWorkspaceSplitRatio, type WorkspaceTabMoveTarget } from '@hearth/core';
 import { create } from 'zustand';
 
 import { desktopI18n, resolveSupportedLocale, type SupportedLocale } from '../i18n';
@@ -8,7 +8,7 @@ import { SIDEBAR_OPEN_STORAGE_KEY, SIDEBAR_WIDTH_STORAGE_KEY, clampSidebarWidth,
 import { cacheSavedText, invalidateFileResource, prefetchFileRead } from '../features/files/file-resource-cache';
 import { isEditableGitDiffSource, syncGitDiffWorkingCopy as mergeGitDiffWorkingCopySnapshot } from '../features/files/git-diff-edit-state';
 import { deleteGitDiffToolbarState, readStoredDefaultDiffLayout, writeStoredDefaultDiffLayout, type DiffLayoutPreference } from '../features/files/git-diff-preferences';
-import { prepareWorkspaceForWindowOpen, removeWorkspaceTab, reorderTabsById, workspaceSessionsEqual, type TerminalCloseConfirmation } from '../features/workspace/workspace-state';
+import { prepareWorkspaceForWindowOpen, removeWorkspaceTab, workspaceSessionsEqual, type TerminalCloseConfirmation } from '../features/workspace/workspace-state';
 import { DEFAULT_TAB_TITLES } from '../features/workspace/tab-titles';
 import { readDefaultExternalApplication, writeDefaultExternalApplication } from '../features/external-applications/external-application-preference';
 import { applyTheme, readStoredTheme, writeStoredTheme, type ResolvedTheme, type Theme } from '../theme/theme-state';
@@ -50,7 +50,7 @@ interface WorkspaceSlice {
   syncProject(projectId: ProjectId): Promise<void>;
   selectWorkspace(workspace: Workspace): Promise<void>;
   showStandaloneChat(): Promise<void>;
-  createTab(kind: PlaceholderTabKind): Promise<void>;
+  createTab(kind: PlaceholderTabKind, groupId?: WorkspaceTabGroupId): Promise<void>;
   updateBrowserTab(tabId: string, patch: Partial<Pick<BrowserTab, 'title' | 'url' | 'profileId' | 'viewport' | 'zoom' | 'colorScheme' | 'faviconUrl'>>): Promise<void>;
   removeBrowserRecentEntry(url: string): Promise<void>;
   addBrowserReference(reference: BrowserPendingReference): Promise<void>;
@@ -86,7 +86,10 @@ interface WorkspaceSlice {
   requestApplicationClose(request: { requestId: number; isQuitting: boolean }): Promise<void>;
   confirmApplicationClose(save: boolean): Promise<void>;
   cancelApplicationClose(): void;
-  reorderTabs(orderedIds: string[]): Promise<void>;
+  reorderTabs(groupId: WorkspaceTabGroupId, orderedIds: string[]): Promise<void>;
+  reorderSidebarTabs(orderedIds: string[]): Promise<void>;
+  moveTab(tabId: string, target: WorkspaceTabMoveTarget): Promise<void>;
+  setWorkspaceSplitRatio(path: readonly ('first' | 'second')[], ratio: number): Promise<void>;
   resolveDefaultTerminalTitle(workspaceId: WorkspaceId, tabId: string, title: string): Promise<void>;
   setTerminalTitle(workspaceId: WorkspaceId, tabId: string, title: string): Promise<void>;
   setWorkspaceSidebarTool(activeTool: WorkspaceSidebarTool): Promise<void>;
@@ -623,6 +626,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
   const updateWorkspaceSidebar = async (patch: Partial<WorkspaceSession['sidebar']>): Promise<void> => {
     const session = get().workspaceSession;
     if (!session) return;
+    const changed = (Object.keys(patch) as Array<keyof WorkspaceSession['sidebar']>)
+      .some((key) => !Object.is(session.sidebar[key], patch[key]));
+    if (!changed) return;
     await persistWorkspace({
       ...session,
       sidebar: { ...session.sidebar, ...patch },
@@ -719,14 +725,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
   /** Activates the first failed draft so its existing conflict surface can resolve the close blocker. */
   const revealDirtyWorkingCopy = async (ref: WorkspaceDirtyDraftRef): Promise<void> => {
     const session = await window.hearth.getWorkspaceSession(ref.workspaceId);
-    const nextSession =
-      session.activeTabId === ref.tabId
-        ? session
-        : await window.hearth.updateWorkspaceSession({
-            ...session,
-            activeTabId: ref.tabId,
-            updatedAt: new Date().toISOString(),
-          });
+    const nextSession = session.activeTabId === ref.tabId
+      ? session
+      : await window.hearth.updateWorkspaceSession(activateWorkspaceTab(session, ref.tabId));
     set({ workspaceSession: nextSession });
     const application = get().application;
     if (!application || application.currentWorkspaceId === ref.workspaceId) return;
@@ -1180,9 +1181,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
     },
 
-    async createTab(kind) {
+    async createTab(kind, requestedGroupId) {
       const session = get().workspaceSession;
       if (!session) return;
+      const groupId = session.tabGroups.some((group) => group.id === requestedGroupId)
+        ? requestedGroupId!
+        : session.focusedGroupId;
       const id = crypto.randomUUID();
       try {
         if (kind === 'chat') {
@@ -1190,6 +1194,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             const result = await window.hearth.chat.createTab({
               workspaceId: session.workspaceId,
               tabId: id,
+              targetGroupId: groupId,
               runtimeMode: 'approval-required',
               interactionMode: 'default',
             });
@@ -1217,12 +1222,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
                 createdAt: new Date().toISOString(),
               }
             : { id, kind, title: DEFAULT_TAB_TITLES[kind], status: 'placeholder' as const, createdAt: new Date().toISOString() };
-        await persistWorkspace({
-          ...session,
-          tabs: [...session.tabs, tab],
-          activeTabId: tab.id,
-          updatedAt: new Date().toISOString(),
-        });
+        await persistWorkspace(insertWorkspaceTab(session, tab, groupId));
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
       }
@@ -1235,12 +1235,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const existing = session.tabs.find((tab): tab is FileTab => tab.kind === 'file' && tab.status === 'ready' && tab.relativePath === relativePath);
       if (existing) {
         if (target) set((state) => ({ fileNavigationTargets: { ...state.fileNavigationTargets, [existing.id]: { ...target, nonce: Date.now() } } }));
-        await persistWorkspace({
+        await persistWorkspace(activateWorkspaceTab({
           ...session,
           tabs: target ? session.tabs.map((tab) => tab.id === existing.id ? { ...existing, viewMode: 'source' as const } : tab) : session.tabs,
-          activeTabId: existing.id,
-          updatedAt: new Date().toISOString(),
-        });
+        }, existing.id));
         return;
       }
       const tab: FileTab = {
@@ -1254,12 +1252,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         createdAt: new Date().toISOString(),
       };
       if (target) set((state) => ({ fileNavigationTargets: { ...state.fileNavigationTargets, [tab.id]: { ...target, nonce: Date.now() } } }));
-      await persistWorkspace({
-        ...session,
-        tabs: [...session.tabs, tab],
-        activeTabId: tab.id,
-        updatedAt: new Date().toISOString(),
-      });
+      await persistWorkspace(insertWorkspaceTab(session, tab));
     },
 
     async openGitDiff(source, title) {
@@ -1268,11 +1261,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const sourceKey = JSON.stringify(source);
       const existing = session.tabs.find((tab): tab is GitDiffTab => tab.kind === 'git-diff' && tab.status === 'ready' && JSON.stringify(tab.source) === sourceKey);
       if (existing) {
-        await persistWorkspace({
-          ...session,
-          activeTabId: existing.id,
-          updatedAt: new Date().toISOString(),
-        });
+        await persistWorkspace(activateWorkspaceTab(session, existing.id));
         return;
       }
       const tab: GitDiffTab = {
@@ -1284,12 +1273,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         source,
         createdAt: new Date().toISOString(),
       };
-      await persistWorkspace({
-        ...session,
-        tabs: [...session.tabs, tab],
-        activeTabId: tab.id,
-        updatedAt: new Date().toISOString(),
-      });
+      await persistWorkspace(insertWorkspaceTab(session, tab));
     },
 
     async updateBrowserTab(tabId, patch) {
@@ -1791,11 +1775,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (session.activeTabId !== tabId && get().autoSaveMode === 'on-focus-change' && session.activeTabId) {
         await get().saveFileTab(session.activeTabId);
       }
-      await persistWorkspace({
-        ...session,
-        activeTabId: tabId,
-        updatedAt: new Date().toISOString(),
-      });
+      await persistWorkspace(activateWorkspaceTab(session, tabId));
     },
 
     async closeTab(tabId, confirmedRunningProcess = false) {
@@ -1919,11 +1899,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         if (!(await get().saveFileTab(confirmation.tabId))) {
           const session = get().workspaceSession;
           if (session && session.activeTabId !== confirmation.tabId) {
-            await persistWorkspace({
-              ...session,
-              activeTabId: confirmation.tabId,
-              updatedAt: new Date().toISOString(),
-            });
+            await persistWorkspace(activateWorkspaceTab(session, confirmation.tabId));
           }
           set({ fileCloseConfirmation: undefined });
           return;
@@ -2007,16 +1983,36 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (request) finishApplicationCloseRequest(request.requestId, false);
     },
 
-    async reorderTabs(orderedIds) {
+    async reorderTabs(groupId, orderedIds) {
       const session = get().workspaceSession;
       if (!session) return;
-      const tabs = reorderTabsById(session.tabs, orderedIds);
-      if (!tabs || tabs.every((tab, index) => tab === session.tabs[index])) return;
-      await persistWorkspace({
-        ...session,
-        tabs,
-        updatedAt: new Date().toISOString(),
-      });
+      const next = reorderWorkspaceGroupTabs(session, groupId, orderedIds);
+      if (next === session) return;
+      await persistWorkspace(next);
+    },
+
+    /** Persists one completed native Sidebar reorder without moving individual resources. */
+    async reorderSidebarTabs(orderedIds) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      const next = reorderWorkspaceSidebarTabs(session, orderedIds);
+      if (next !== session) await persistWorkspace(next);
+    },
+
+    async moveTab(tabId, target) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      const next = moveWorkspaceTab(session, tabId, target);
+      if (next === session) return;
+      await persistWorkspace(next);
+    },
+
+    async setWorkspaceSplitRatio(path, ratio) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      const next = setWorkspaceSplitRatio(session, path, ratio);
+      if (next === session) return;
+      await persistWorkspace(next);
     },
 
     async resolveDefaultTerminalTitle(workspaceId, tabId, title) {
@@ -2053,7 +2049,14 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
     },
 
-    setWorkspaceSidebarTool: (activeTool) => updateWorkspaceSidebar({ activeTool }),
+    async setWorkspaceSidebarTool(activeTool) {
+      const activeTabId = get().workspaceSession?.sidebar.activeTabId;
+      if (get().workspaceSession?.sidebar.activeTool === activeTool && !activeTabId) return;
+      if (activeTabId && get().autoSaveMode === 'on-focus-change') {
+        await get().saveFileTab(activeTabId);
+      }
+      await updateWorkspaceSidebar({ activeTool, activeTabId: null });
+    },
     setWorkspaceSidebarVisible: (visible) => updateWorkspaceSidebar({ visible }),
     setWorkspaceSidebarWidth: (width) => updateWorkspaceSidebar({ width }),
 

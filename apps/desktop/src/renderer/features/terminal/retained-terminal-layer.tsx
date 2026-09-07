@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -20,6 +21,9 @@ import {
   type TerminalRetentionClocks,
   type TerminalRetentionView,
 } from "./terminal-view-retention";
+import {
+  visibleWorkspaceTabIds,
+} from "../shell/workspace-tab-surfaces";
 
 export interface RetainedTerminalView {
   key: string;
@@ -76,7 +80,7 @@ export function projectRetainedTerminalViews(
   retained: ReadonlyMap<string, RetainedTerminalView>,
   projects: readonly ProjectWithWorkspaces[],
   currentSession: WorkspaceSession | undefined,
-  retainActiveTerminal: boolean,
+  visibleTabIds: readonly string[],
 ): Map<string, RetainedTerminalView> {
   const workspacePaths = new Map<WorkspaceId, string>();
   for (const project of projects) {
@@ -103,16 +107,18 @@ export function projectRetainedTerminalViews(
     next.set(key, { ...view, workspacePath, tab: currentTab });
   }
 
-  if (!retainActiveTerminal || !workspacePath || !currentSession.activeTabId) return next;
-  const activeTab = currentTabsById.get(currentSession.activeTabId);
-  if (!activeTab) return next;
-  const key = terminalViewKey(currentSession.workspaceId, activeTab.id);
-  next.set(key, {
-    key,
-    workspaceId: currentSession.workspaceId,
-    workspacePath,
-    tab: activeTab,
-  });
+  if (!workspacePath) return next;
+  for (const tabId of visibleTabIds) {
+    const tab = currentTabsById.get(tabId);
+    if (!tab) continue;
+    const key = terminalViewKey(currentSession.workspaceId, tab.id);
+    next.set(key, {
+      key,
+      workspaceId: currentSession.workspaceId,
+      workspacePath,
+      tab,
+    });
+  }
   return next;
 }
 
@@ -120,6 +126,7 @@ export function projectRetainedTerminalViews(
 function synchronizeClocks(input: {
   views: readonly RetainedTerminalView[];
   activeKey?: string;
+  visibleKeys: ReadonlySet<string>;
   activeWorkspaceId?: WorkspaceId;
   nowMs: number;
   sequenceRef: { current: number };
@@ -133,6 +140,7 @@ function synchronizeClocks(input: {
   const {
     views,
     activeKey,
+    visibleKeys,
     activeWorkspaceId,
     nowMs,
     sequenceRef,
@@ -166,7 +174,7 @@ function synchronizeClocks(input: {
     tabActivationSequences.set(activeKey, sequenceRef.current);
   }
   for (const view of views) {
-    if (view.key === activeKey) {
+    if (visibleKeys.has(view.key)) {
       tabClocks.delete(view.key);
     } else if (!tabClocks.has(view.key)) {
       tabClocks.set(view.key, {
@@ -199,7 +207,7 @@ function synchronizeClocks(input: {
 }
 
 /** Keeps activated Terminal views warm and schedules bounded cold parking without polling. */
-export function RetainedTerminalLayer({
+function RetainedTerminalLayerComponent({
   projects,
   currentSession,
   workbenchVisible,
@@ -220,16 +228,19 @@ export function RetainedTerminalLayer({
   const workspaceClocksRef = useRef(new Map<string, TerminalRetentionClock>());
   const tabActivationSequencesRef = useRef(new Map<string, number>());
   const workspaceActivationSequencesRef = useRef(new Map<string, number>());
-
+  const visibleTabIds = useMemo(
+    () => visibleWorkspaceTabIds(currentSession, workbenchVisible),
+    [currentSession, workbenchVisible],
+  );
   const views = useMemo(
     () =>
       projectRetainedTerminalViews(
         retained,
         projects,
         currentSession,
-        workbenchVisible,
+        visibleTabIds,
       ),
-    [currentSession, projects, retained, workbenchVisible],
+    [currentSession, projects, retained, visibleTabIds],
   );
   const viewList = useMemo(() => [...views.values()], [views]);
   const activeWorkspaceId = workbenchVisible ? currentSession?.workspaceId : undefined;
@@ -240,6 +251,9 @@ export function RetainedTerminalLayer({
       ? terminalViewKey(currentSession.workspaceId, active.id)
       : undefined;
   }, [currentSession, workbenchVisible]);
+  const visibleKeys = useMemo(() => new Set(
+    currentSession ? visibleTabIds.map((tabId) => terminalViewKey(currentSession.workspaceId, tabId)) : [],
+  ), [currentSession, visibleTabIds]);
 
   useEffect(() => {
     if (!retainedViewsEqual(retained, views)) setRetained(views);
@@ -258,6 +272,7 @@ export function RetainedTerminalLayer({
     synchronizeClocks({
       views: viewList,
       activeKey,
+      visibleKeys,
       activeWorkspaceId,
       nowMs: Date.now(),
       sequenceRef,
@@ -269,7 +284,7 @@ export function RetainedTerminalLayer({
       workspaceClocks: workspaceClocksRef.current,
     });
     setParkingRevision((revision) => revision + 1);
-  }, [activeKey, activeWorkspaceId, viewIdentity]);
+  }, [activeKey, activeWorkspaceId, viewIdentity, visibleKeys]);
 
   const retentionViews = useMemo<TerminalRetentionView[]>(
     () =>
@@ -315,7 +330,7 @@ export function RetainedTerminalLayer({
   return (
     <>
       {viewList.map((view) => {
-        const visible = view.key === activeKey;
+        const visible = visibleKeys.has(view.key);
         const workspaceParked =
           view.workspaceId !== activeWorkspaceId &&
           parking.parkedWorkspaceIds.has(view.workspaceId);
@@ -324,7 +339,7 @@ export function RetainedTerminalLayer({
         return (
           <div
             key={view.key}
-            className="absolute inset-0 z-10 min-h-0 min-w-0"
+            className="absolute top-0 left-0 min-h-0 min-w-0"
             style={{
               display: visible ? "flex" : "none",
               opacity: visible ? 1 : 0,
@@ -333,6 +348,7 @@ export function RetainedTerminalLayer({
             aria-hidden={!visible}
             inert={!visible}
             data-terminal-view-key={view.key}
+            data-workspace-retained-surface={view.tab.id}
           >
             <TerminalTabView
               workspaceId={view.workspaceId}
@@ -352,3 +368,19 @@ export function RetainedTerminalLayer({
     </>
   );
 }
+
+/** Isolates retained Terminal views from Sidebar tool and preference updates. */
+export const RetainedTerminalLayer = memo(RetainedTerminalLayerComponent, (previous, next) => {
+  const previousSession = previous.currentSession;
+  const nextSession = next.currentSession;
+  return previous.projects === next.projects
+    && previous.workbenchVisible === next.workbenchVisible
+    && previous.onDefaultTitleResolved === next.onDefaultTitleResolved
+    && previous.onTitleChange === next.onTitleChange
+    && previousSession?.workspaceId === nextSession?.workspaceId
+    && previousSession?.tabs === nextSession?.tabs
+    && previousSession?.tabGroups === nextSession?.tabGroups
+    && previousSession?.activeTabId === nextSession?.activeTabId
+    && previousSession?.sidebar.visible === nextSession?.sidebar.visible
+    && previousSession?.sidebar.activeTabId === nextSession?.sidebar.activeTabId;
+});

@@ -28,7 +28,7 @@ import {
   type ThreadId,
   type UserInputResponse,
 } from '@hearth/contracts';
-import { getReasoningEffort, normalizeModelSelection } from '@hearth/core';
+import { getReasoningEffort, insertWorkspaceTab, normalizeModelSelection } from '@hearth/core';
 import type { RuntimeEventBus } from './event-bus.ts';
 import { HearthRuntimeError } from './errors.ts';
 import type { ProviderRegistry } from './provider-registry.ts';
@@ -95,12 +95,10 @@ export class ChatManager {
       threadId: thread.id,
       createdAt: thread.createdAt,
     });
-    const workspaceSession = WorkspaceSessionSchema.parse({
-      ...current,
-      tabs: [...current.tabs, tab],
-      activeTabId: tab.id,
-      updatedAt: thread.createdAt,
-    });
+    if (!current.tabGroups.some((group) => group.id === input.targetGroupId)) {
+      throw new HearthRuntimeError('WORKSPACE_TAB_GROUP_NOT_FOUND', 'The selected Tab Group is unavailable.');
+    }
+    const workspaceSession = WorkspaceSessionSchema.parse(insertWorkspaceTab(current, tab, input.targetGroupId));
     this.storage.createChatThreadWithWorkspaceSession(thread, workspaceSession);
     sessions.adoptPersistedWorkspace(workspaceSession);
     this.publish(thread);

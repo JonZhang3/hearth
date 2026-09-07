@@ -21,6 +21,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentPropsWithRef,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
@@ -30,6 +31,8 @@ import { TOUCH_GESTURE_CLASS, capturePointer } from "@hearth/ui/lib/touch";
 import { cn } from "@hearth/ui/lib/utils";
 
 export type MorphingTabsItem = {
+  /** Keeps fixed navigation items selectable while excluding them from reordering. */
+  reorderable?: boolean;
   id: string;
   label: string;
   title?: string;
@@ -37,6 +40,11 @@ export type MorphingTabsItem = {
   content: ReactNode;
   contentTransition?: "standard" | "lightweight";
   disabled?: boolean;
+  /** Keeps fixed navigation items out of the closeable document-tab contract. */
+  closable?: boolean;
+  tabClassName?: string;
+  iconClassName?: string;
+  labelClassName?: string;
 };
 
 export type MorphingTabsClassNames = {
@@ -50,15 +58,23 @@ export type MorphingTabsClassNames = {
   content?: string;
 };
 
+export type MorphingTabsPanelProps = Omit<ComponentPropsWithRef<"div">, "children"> & {
+  [attribute: `data-${string}`]: string | number | boolean | undefined;
+};
+
 export interface MorphingTabsProps {
+  /** Delegates movement outside the source rail; true suspends local reordering. */
+  onTabDrag?: (event: MorphingTabDragEvent) => boolean;
+  /** Reserves one animated slot for a Tab currently dragged from another rail. */
+  externalInsertion?: MorphingTabsExternalInsertion | null;
+  /** Reports the viewport rectangle of the reserved external slot. */
+  onExternalInsertionRectChange?: (rect: MorphingTabsExternalInsertionRect | null) => void;
   items: MorphingTabsItem[];
   value?: string | null;
   defaultValue?: string | null;
   onValueChange?: (id: string | null) => void;
   /** Called once after a pointer drag or keyboard reorder completes. */
   onOrderChange?: (ids: string[]) => void;
-  /** Controls pointer and keyboard reordering without changing tab selection. */
-  reorderable?: boolean;
   /** Enables the close affordance on every tab when provided. */
   onClose?: (id: string) => void;
   /** Renders controls or platform spacing before the measured tab rail. */
@@ -71,15 +87,48 @@ export interface MorphingTabsProps {
   emptyContent?: ReactNode;
   /** Renders stable panel-level content that must survive active item changes. */
   panelOverlay?: ReactNode;
+  /** Adds product-owned drag targets or anchors without replacing the animated panel. */
+  panelProps?: MorphingTabsPanelProps;
+  /** Wraps one rendered Tab with product-owned interactions such as cross-region dragging. */
+  renderTab?: (item: MorphingTabsItem, tab: ReactNode) => ReactNode;
   ariaLabel?: string;
   className?: string;
   classNames?: MorphingTabsClassNames;
 }
 
+/** Browser-only gesture data shared with an optional external drop coordinator. */
+export type MorphingTabDragEvent = {
+  phase: 'start' | 'move' | 'end' | 'cancel';
+  id: string;
+  x: number;
+  y: number;
+  sourceRect: { left: number; top: number; width: number; height: number };
+  offsetX: number;
+  offsetY: number;
+};
+
+/** Describes a transient insertion slot without adding a synthetic Tab item. */
+export type MorphingTabsExternalInsertion = {
+  sessionId: string;
+  id: string;
+  index: number;
+};
+
+/** Provides the measured slot bounds used to size the global drag preview. */
+export type MorphingTabsExternalInsertionRect = MorphingTabsExternalInsertion & {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
+
 type DragSession = {
   id: string;
   pointerId: number;
   originX: number;
+  originY: number;
+  external: boolean;
+  lastEvent: MorphingTabDragEvent;
   startLeft: number;
   startIndex: number;
   targetIndex: number;
@@ -301,13 +350,17 @@ export function MorphingTabs({
   defaultValue,
   onValueChange,
   onOrderChange,
-  reorderable = true,
+  onTabDrag,
+  externalInsertion,
+  onExternalInsertionRectChange,
   onClose,
   startContent,
   tabEndContent,
   endContent,
   emptyContent,
   panelOverlay,
+  panelProps,
+  renderTab,
   ariaLabel = "Tabs",
   className,
   classNames,
@@ -321,8 +374,12 @@ export function MorphingTabs({
     [items],
   );
   const [order, setOrder] = useState(itemIds);
-  const orderRef = useRef(order);
-  orderRef.current = order;
+  const effectiveOrder = order;
+  const previousItemIdsRef = useRef(itemIds);
+  const orderRef = useRef(effectiveOrder);
+  orderRef.current = effectiveOrder;
+  const externalInsertionRectChangeRef = useRef(onExternalInsertionRectChange);
+  externalInsertionRectChangeRef.current = onExternalInsertionRectChange;
 
   const [internalValue, setInternalValue] = useState<string | null>(
     defaultValue ?? itemIds[0] ?? null,
@@ -337,6 +394,9 @@ export function MorphingTabs({
     {},
   );
   const dragRef = useRef<DragSession | null>(null);
+  const onTabDragRef = useRef(onTabDrag);
+  onTabDragRef.current = onTabDrag;
+  const suppressClickRef = useRef(false);
   const dragAnimationRef = useRef<ReturnType<typeof animateValue> | null>(null);
   const surfaceAnimationRef = useRef<ReturnType<typeof animateValue> | null>(
     null,
@@ -347,25 +407,37 @@ export function MorphingTabs({
   const [dragTargetIndex, setDragTargetIndex] = useState(-1);
   const dragLeft = useMotionValue(SURFACE_INSET);
   const surfaceLeft = useMotionValue(SURFACE_INSET);
+  const { className: panelClassName, ref: panelRef, ...resolvedPanelProps } = panelProps ?? {};
+
+  // Keep the reserved slot through the render where the real item first arrives.
+  // The item replaces the slot only after the controlled order contains its id.
+  const activeExternalInsertion = useMemo(() => externalInsertion
+    && !effectiveOrder.includes(externalInsertion.id)
+    && !draggingId
+    ? {
+      ...externalInsertion,
+      index: Math.max(0, Math.min(externalInsertion.index, effectiveOrder.length)),
+    }
+    : null, [draggingId, effectiveOrder, externalInsertion]);
+  const layoutCount = effectiveOrder.length + (activeExternalInsertion ? 1 : 0);
 
   useEffect(() => {
+    // Equivalent parent renders must not reset an uncontrolled local order.
+    if (sameOrder(previousItemIdsRef.current, itemIds)) return;
+    previousItemIdsRef.current = itemIds;
     setOrder((current) => {
-      const available = new Set(itemIds);
-      const retained = current.filter((id) => available.has(id));
-      const retainedSet = new Set(retained);
-      const added = itemIds.filter((id) => !retainedSet.has(id));
-      const next = [...retained, ...added];
-      return sameOrder(current, next) ? current : next;
+      if (dragRef.current) return current;
+      return sameOrder(current, itemIds) ? current : itemIds;
     });
   }, [itemIds]);
 
   const orderedItems = useMemo(
     () =>
-      order.flatMap((id) => {
+      effectiveOrder.flatMap((id) => {
         const item = itemMap.get(id);
         return item ? [item] : [];
       }),
-    [itemMap, order],
+    [effectiveOrder, itemMap],
   );
 
   const firstEnabledItem =
@@ -386,7 +458,7 @@ export function MorphingTabs({
   // Every tier fits inside the panel by construction, so no tab is ever cut off
   // and the notch never has to be clamped away from the tab that cut it.
   const { tabWidth, slotGap } = useMemo(() => {
-    const count = order.length;
+    const count = layoutCount;
     if (!surfaceWidth || count === 0) {
       return { tabWidth: MAX_TAB_WIDTH, slotGap: tabGap };
     }
@@ -408,40 +480,69 @@ export function MorphingTabs({
       return { tabWidth: MIN_TAB_WIDTH, slotGap: Math.max(0, gap) };
     }
     return { tabWidth: Math.max(0, widthAt(0)), slotGap: 0 };
-  }, [hasTabEndContent, order.length, surfaceWidth, tabGap]);
+  }, [hasTabEndContent, layoutCount, surfaceWidth, tabGap]);
 
   const slotLefts = useMemo(
-    () => order.map((_, index) => SURFACE_INSET + index * (tabWidth + slotGap)),
-    [order, slotGap, tabWidth],
+    () => Array.from({ length: layoutCount }, (_, index) => SURFACE_INSET + index * (tabWidth + slotGap)),
+    [layoutCount, slotGap, tabWidth],
   );
   const tabEndLeft =
-    SURFACE_INSET + order.length * tabWidth + order.length * slotGap;
+    SURFACE_INSET + layoutCount * tabWidth + layoutCount * slotGap;
 
-  const dragStartIndex = draggingId ? order.indexOf(draggingId) : -1;
+  const dragStartIndex = draggingId ? effectiveOrder.indexOf(draggingId) : -1;
 
   const visualIndexFor = useCallback(
     (index: number) => {
-      if (dragStartIndex < 0 || dragTargetIndex < 0) return index;
-      if (index === dragStartIndex) return dragTargetIndex;
+      let visualIndex = index;
+      if (dragStartIndex >= 0 && dragTargetIndex >= 0) {
+        if (index === dragStartIndex) visualIndex = dragTargetIndex;
 
-      if (
-        dragTargetIndex > dragStartIndex &&
-        index > dragStartIndex &&
-        index <= dragTargetIndex
-      ) {
-        return index - 1;
+        if (
+          dragTargetIndex > dragStartIndex &&
+          index > dragStartIndex &&
+          index <= dragTargetIndex
+        ) {
+          visualIndex = index - 1;
+        }
+        if (
+          dragTargetIndex < dragStartIndex &&
+          index >= dragTargetIndex &&
+          index < dragStartIndex
+        ) {
+          visualIndex = index + 1;
+        }
       }
-      if (
-        dragTargetIndex < dragStartIndex &&
-        index >= dragTargetIndex &&
-        index < dragStartIndex
-      ) {
-        return index + 1;
-      }
-      return index;
+
+      return activeExternalInsertion && visualIndex >= activeExternalInsertion.index
+        ? visualIndex + 1
+        : visualIndex;
     },
-    [dragStartIndex, dragTargetIndex],
+    [activeExternalInsertion, dragStartIndex, dragTargetIndex],
   );
+
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const slotLeft = activeExternalInsertion
+      ? slotLefts[activeExternalInsertion.index]
+      : undefined;
+    if (!surface || !activeExternalInsertion || slotLeft === undefined) {
+      externalInsertionRectChangeRef.current?.(null);
+      return;
+    }
+
+    const surfaceRect = surface.getBoundingClientRect();
+    externalInsertionRectChangeRef.current?.({
+      ...activeExternalInsertion,
+      left: surfaceRect.left + slotLeft,
+      top: surfaceRect.top + TAB_TOP,
+      width: tabWidth,
+      height: TAB_HEIGHT,
+    });
+  }, [activeExternalInsertion, slotLefts, tabWidth]);
+
+  useEffect(() => () => {
+    externalInsertionRectChangeRef.current?.(null);
+  }, []);
 
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
@@ -520,9 +621,9 @@ export function MorphingTabs({
   const startDrag = useCallback(
     (id: string, event: ReactPointerEvent<HTMLDivElement>) => {
       if (
-        !reorderable ||
         event.button !== 0 ||
         itemMap.get(id)?.disabled ||
+        itemMap.get(id)?.reorderable === false ||
         dragRef.current
       ) {
         return;
@@ -530,6 +631,7 @@ export function MorphingTabs({
 
       const startIndex = orderRef.current.indexOf(id);
       if (startIndex < 0) return;
+      suppressClickRef.current = false;
       const capturedSlots = orderRef.current.map(
         (_, index) => SURFACE_INSET + index * (tabWidth + slotGap),
       );
@@ -539,10 +641,18 @@ export function MorphingTabs({
       dragAnimationRef.current?.stop();
       dragAnimationRef.current = null;
       dragLeft.set(startLeft);
+      const sourceRect = event.currentTarget.getBoundingClientRect();
       dragRef.current = {
         id,
         pointerId: event.pointerId,
         originX: event.clientX,
+        originY: event.clientY,
+        external: false,
+        lastEvent: {
+          phase: 'start', id, x: event.clientX, y: event.clientY,
+          sourceRect: { left: sourceRect.left, top: sourceRect.top, width: sourceRect.width, height: sourceRect.height },
+          offsetX: event.clientX - sourceRect.left, offsetY: event.clientY - sourceRect.top,
+        },
         startLeft,
         startIndex,
         targetIndex: startIndex,
@@ -552,7 +662,7 @@ export function MorphingTabs({
         slotLefts: capturedSlots,
       };
     },
-    [dragLeft, itemMap, reorderable, slotGap, tabWidth],
+    [dragLeft, itemMap, slotGap, tabWidth],
   );
 
   const moveDrag = useCallback(
@@ -561,11 +671,13 @@ export function MorphingTabs({
       if (!drag || drag.finishing || drag.pointerId !== event.pointerId) return;
 
       const delta = event.clientX - drag.originX;
-      if (!drag.moved && Math.abs(delta) < DRAG_THRESHOLD) return;
+      if (!drag.moved && Math.hypot(delta, event.clientY - drag.originY) < DRAG_THRESHOLD) return;
       event.preventDefault();
 
       if (!drag.moved) {
         drag.moved = true;
+        suppressClickRef.current = true;
+        onTabDragRef.current?.(drag.lastEvent);
         capturePointer(event.currentTarget, event.pointerId);
         if (drag.id === activeId) {
           surfaceAnimationRef.current?.stop();
@@ -575,8 +687,29 @@ export function MorphingTabs({
         setDragTargetIndex(drag.startIndex);
       }
 
-      const minLeft = drag.slotLefts[0];
-      const maxLeft = drag.slotLefts[drag.slotLefts.length - 1];
+      drag.lastEvent = { ...drag.lastEvent, phase: 'move', x: event.clientX, y: event.clientY };
+      const external = onTabDragRef.current?.(drag.lastEvent) ?? false;
+      if (external) {
+        if (!drag.external) {
+          setDraggingId(null);
+          setDragTargetIndex(-1);
+        }
+        drag.external = true;
+        return;
+      }
+      if (drag.external) {
+        setDraggingId(drag.id);
+        setDragTargetIndex(drag.startIndex);
+        drag.targetIndex = drag.startIndex;
+      }
+      drag.external = false;
+      // Fixed items form barriers for both pointer and keyboard reordering.
+      let minIndex = drag.startIndex;
+      let maxIndex = drag.startIndex;
+      while (minIndex > 0 && itemMap.get(drag.startOrder[minIndex - 1]!)?.reorderable !== false) minIndex--;
+      while (maxIndex < drag.startOrder.length - 1 && itemMap.get(drag.startOrder[maxIndex + 1]!)?.reorderable !== false) maxIndex++;
+      const minLeft = drag.slotLefts[minIndex];
+      const maxLeft = drag.slotLefts[maxIndex];
       if (minLeft === undefined || maxLeft === undefined) return;
       const visualLeft = Math.max(
         minLeft,
@@ -587,7 +720,7 @@ export function MorphingTabs({
       if (visualLeft >= drag.startLeft) {
         for (
           let index = drag.startIndex + 1;
-          index < drag.slotLefts.length;
+          index <= maxIndex;
           index += 1
         ) {
           const slotLeft = drag.slotLefts[index];
@@ -596,7 +729,7 @@ export function MorphingTabs({
           }
         }
       } else {
-        for (let index = drag.startIndex - 1; index >= 0; index -= 1) {
+        for (let index = drag.startIndex - 1; index >= minIndex; index -= 1) {
           const slotLeft = drag.slotLefts[index];
           if (slotLeft !== undefined && visualLeft <= slotLeft + tabWidth / 2) {
             targetIndex = index;
@@ -610,16 +743,27 @@ export function MorphingTabs({
         setDragTargetIndex(targetIndex);
       }
     },
-    [activeId, dragLeft, surfaceLeft, tabWidth],
+    [activeId, dragLeft, surfaceLeft, tabWidth, itemMap],
   );
 
   const finishDrag = useCallback(
-    (pointerId: number) => {
+    (pointerId: number, cancelled = false) => {
       const drag = dragRef.current;
-      if (!drag || drag.pointerId !== pointerId || drag.finishing) return;
+      if (!drag || drag.pointerId !== pointerId || (drag.finishing && !cancelled)) return;
 
       if (!drag.moved) {
         dragRef.current = null;
+        return;
+      }
+
+      const external = onTabDragRef.current?.({ ...drag.lastEvent, phase: cancelled ? 'cancel' : 'end' }) ?? drag.external;
+      if (cancelled || external) {
+        dragRef.current = null;
+        dragAnimationRef.current?.stop();
+        dragAnimationRef.current = null;
+        dragLeft.set(drag.startLeft);
+        setDraggingId(null);
+        setDragTargetIndex(-1);
         return;
       }
 
@@ -687,15 +831,37 @@ export function MorphingTabs({
 
   useEffect(() => {
     const finishFromWindow = (event: PointerEvent) => {
-      finishDrag(event.pointerId);
+      const drag = dragRef.current;
+      if (drag && drag.pointerId === event.pointerId) drag.lastEvent = { ...drag.lastEvent, x: event.clientX, y: event.clientY };
+      finishDrag(event.pointerId, event.type === 'pointercancel');
     };
     window.addEventListener("pointerup", finishFromWindow, true);
     window.addEventListener("pointercancel", finishFromWindow, true);
+    const cancelWithEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && dragRef.current) finishDrag(dragRef.current.pointerId, true);
+    };
+    window.addEventListener('keydown', cancelWithEscape, true);
     return () => {
       window.removeEventListener("pointerup", finishFromWindow, true);
       window.removeEventListener("pointercancel", finishFromWindow, true);
+      window.removeEventListener('keydown', cancelWithEscape, true);
     };
   }, [finishDrag]);
+
+  useEffect(() => {
+    const drag = dragRef.current;
+    if (drag && !sameOrder(drag.startOrder, itemIds)) {
+      finishDrag(drag.pointerId, true);
+      setOrder(itemIds);
+    }
+  }, [itemIds, finishDrag]);
+
+  useEffect(() => () => {
+    const drag = dragRef.current;
+    if (drag?.moved && !drag.finishing) onTabDragRef.current?.({ ...drag.lastEvent, phase: 'cancel' });
+    dragRef.current = null;
+    dragAnimationRef.current?.stop();
+  }, []);
 
   const moveBy = useCallback(
     (id: string, direction: -1 | 1) => {
@@ -706,7 +872,9 @@ export function MorphingTabs({
         index < 0 ||
         nextIndex < 0 ||
         nextIndex >= current.length ||
-        itemMap.get(id)?.disabled
+        itemMap.get(id)?.disabled ||
+        itemMap.get(id)?.reorderable === false ||
+        itemMap.get(current[nextIndex]!)?.reorderable === false
       ) {
         return;
       }
@@ -721,7 +889,6 @@ export function MorphingTabs({
       if (index < 0) return;
 
       if (
-        reorderable &&
         event.altKey &&
         (event.key === "ArrowLeft" || event.key === "ArrowRight")
       ) {
@@ -740,11 +907,12 @@ export function MorphingTabs({
       setActive(nextId);
       requestAnimationFrame(() => tabButtonRefs.current[nextId]?.focus());
     },
-    [moveBy, reorderable, setActive],
+    [moveBy, setActive],
   );
 
   return (
     <div
+      onPointerDownCapture={() => { suppressClickRef.current = false; }}
       className={cn(
         "relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-secondary text-foreground",
         classNames?.root,
@@ -774,6 +942,112 @@ export function MorphingTabs({
               const visualIndex = visualIndexFor(index);
               const targetLeft = slotLefts[visualIndex] ?? SURFACE_INSET;
               const tabId = `${uid}-tab-${safeId(item.id)}`;
+              const renderedTab = (
+                <div
+                  style={{
+                    width: tabWidth,
+                    height: TAB_HEIGHT,
+                    marginTop: TAB_TOP,
+                  }}
+                  className="relative flex items-stretch"
+                >
+                  {!isActive ? (
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "absolute inset-0 rounded-lg transition-colors duration-200",
+                        isDragging
+                          ? "bg-background"
+                          : "bg-transparent group-hover:bg-background/80",
+                      )}
+                    />
+                  ) : null}
+
+                  <button
+                    ref={(node) => {
+                      tabButtonRefs.current[item.id] = node;
+                    }}
+                    id={tabId}
+                    type="button"
+                    title={item.title}
+                    role="tab"
+                    aria-selected={isActive}
+                    aria-controls={`${uid}-panel`}
+                    aria-disabled={item.disabled || undefined}
+                    tabIndex={isActive ? 0 : -1}
+                    disabled={item.disabled}
+                    onClick={() => {
+                      if (suppressClickRef.current) { suppressClickRef.current = false; return; }
+                      const drag = dragRef.current;
+                      if (drag?.id === item.id && drag.moved) return;
+                      setActive(item.id);
+                    }}
+                    onKeyDown={(event) => handleTabKeyDown(item.id, event)}
+                    className={cn(
+                      "group relative z-10 flex h-full w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-t-lg px-3 pr-8 text-left outline-none transition-colors",
+                      isActive
+                        ? "text-foreground"
+                        : "text-muted-foreground hover:text-foreground",
+                      classNames?.tab,
+                      item.tabClassName,
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "pointer-events-none absolute inset-1 opacity-0 transition-opacity group-focus-visible:opacity-100",
+                        isActive
+                          ? "rounded-md ring-2 ring-ring/50"
+                          : "rounded-md ring-2 ring-ring/60",
+                      )}
+                    />
+                    {item.icon ? (
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "grid size-5 shrink-0 place-items-center",
+                          classNames?.icon,
+                          item.iconClassName,
+                        )}
+                      >
+                        {item.icon}
+                      </span>
+                    ) : null}
+                    <span
+                      className={cn(
+                        "min-w-0 truncate text-xs font-medium leading-none",
+                        classNames?.label,
+                        item.labelClassName,
+                      )}
+                    >
+                      {item.label}
+                    </span>
+                  </button>
+
+                  {onClose && item.closable !== false ? (
+                    <button
+                      type="button"
+                      aria-label={`Close ${item.label}`}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onClose(item.id);
+                      }}
+                      className={cn(
+                        "absolute right-1.5 top-1/2 z-20 grid size-6 -translate-y-1/2 place-items-center rounded-md text-muted-foreground/70 transition-[color,background-color,opacity] hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5",
+                        !isActive && "opacity-0 group-hover:opacity-100",
+                        classNames?.close,
+                      )}
+                    >
+                      <HugeiconsIcon
+                        aria-hidden
+                        icon={Cancel01Icon}
+                        strokeWidth={1.5}
+                      />
+                    </button>
+                  ) : null}
+                </div>
+              );
 
               return (
                 <SpringTab
@@ -795,20 +1069,16 @@ export function MorphingTabs({
                     // The drag is ours end to end, so iPadOS must not answer the
                     // press with its callout or a native drag of the label.
                     "group absolute left-0 top-0 flex touch-pan-y items-stretch",
-                    reorderable && TOUCH_GESTURE_CLASS,
+                    TOUCH_GESTURE_CLASS,
                     item.disabled && "cursor-not-allowed",
                     !item.disabled &&
-                      (reorderable
-                        ? isDragging
-                          ? "cursor-grabbing"
-                          : "cursor-grab"
-                        : "cursor-pointer"),
+                      (item.reorderable === false ? "cursor-pointer" : isDragging ? "cursor-grabbing" : "cursor-grab"),
                   )}
                   registerPosition={registerPosition}
                   onPointerDown={(event) => startDrag(item.id, event)}
                   onPointerMove={moveDrag}
                   onPointerUp={(event) => finishDrag(event.pointerId)}
-                  onPointerCancel={(event) => finishDrag(event.pointerId)}
+                  onPointerCancel={(event) => finishDrag(event.pointerId, true)}
                   // A touch is implicitly captured by whatever it landed on —
                   // here the label inside the tab — so the moment the drag takes
                   // the capture for the tab itself, that child *loses* it, and
@@ -819,119 +1089,24 @@ export function MorphingTabs({
                   // capture, which is why this only ever bit on a real finger.
                   onLostPointerCapture={(event) => {
                     if (event.target !== event.currentTarget) return;
-                    finishDrag(event.pointerId);
+                    // Normal pointerup releases capture while the reorder is settling.
+                    if (dragRef.current?.finishing) return;
+                    finishDrag(event.pointerId, true);
                   }}
                 >
-                  <div
-                    style={{
-                      width: tabWidth,
-                      height: TAB_HEIGHT,
-                      marginTop: TAB_TOP,
-                    }}
-                    className="relative flex items-stretch"
-                  >
-                    {!isActive ? (
-                      <span
-                        aria-hidden
-                        className={cn(
-                          "absolute inset-0 rounded-lg transition-colors duration-200",
-                          isDragging
-                            ? "bg-background"
-                            : "bg-transparent group-hover:bg-background/80",
-                        )}
-                      />
-                    ) : null}
-
-                    <button
-                      ref={(node) => {
-                        tabButtonRefs.current[item.id] = node;
-                      }}
-                      id={tabId}
-                      type="button"
-                      title={item.title}
-                      role="tab"
-                      aria-selected={isActive}
-                      aria-controls={`${uid}-panel`}
-                      aria-disabled={item.disabled || undefined}
-                      tabIndex={isActive ? 0 : -1}
-                      disabled={item.disabled}
-                      onClick={() => {
-                        const drag = dragRef.current;
-                        if (drag?.id === item.id && drag.moved) return;
-                        setActive(item.id);
-                      }}
-                      onKeyDown={(event) => handleTabKeyDown(item.id, event)}
-                      className={cn(
-                        "group relative z-10 flex h-full w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-t-lg px-3 pr-8 text-left outline-none transition-colors",
-                        isActive
-                          ? "text-foreground"
-                          : "text-muted-foreground hover:text-foreground",
-                        classNames?.tab,
-                      )}
-                    >
-                      <span
-                        aria-hidden
-                        className={cn(
-                          "pointer-events-none absolute inset-1 opacity-0 transition-opacity group-focus-visible:opacity-100",
-                          isActive
-                            ? "rounded-md ring-2 ring-ring/50"
-                            : "rounded-md ring-2 ring-ring/60",
-                        )}
-                      />
-                      {item.icon ? (
-                        <span
-                          aria-hidden
-                          className={cn(
-                            "grid size-5 shrink-0 place-items-center",
-                            classNames?.icon,
-                          )}
-                        >
-                          {item.icon}
-                        </span>
-                      ) : null}
-                      <span
-                        className={cn(
-                          "min-w-0 truncate text-xs font-medium leading-none",
-                          classNames?.label,
-                        )}
-                      >
-                        {item.label}
-                      </span>
-                    </button>
-
-                    {onClose ? (
-                      <button
-                        type="button"
-                        aria-label={`Close ${item.label}`}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onClose(item.id);
-                        }}
-                        className={cn(
-                          "absolute right-1.5 top-1/2 z-20 grid size-6 -translate-y-1/2 place-items-center rounded-md text-muted-foreground/70 transition-[color,background-color,opacity] hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5",
-                          !isActive && "opacity-0 group-hover:opacity-100",
-                          classNames?.close,
-                        )}
-                      >
-                        <HugeiconsIcon
-                          aria-hidden
-                          icon={Cancel01Icon}
-                          strokeWidth={1.5}
-                        />
-                      </button>
-                    ) : null}
-                  </div>
+                  {renderTab ? renderTab(item, renderedTab) : renderedTab}
                 </SpringTab>
               );
             })}
             {tabEndContent ? (
-              <div
-                style={{ transform: `translate3d(${tabEndLeft}px, 0, 0)` }}
+              <motion.div
+                initial={false}
+                animate={{ x: tabEndLeft }}
+                transition={reduce ? { duration: 0 } : SPRING_GLIDE}
                 className="absolute left-0 top-0 z-40 flex h-full w-12 items-center justify-center px-2"
               >
                 {tabEndContent}
-              </div>
+              </motion.div>
             ) : null}
           </div>
         </div>
@@ -943,12 +1118,15 @@ export function MorphingTabs({
       </div>
 
       <div
+        {...resolvedPanelProps}
+        ref={panelRef}
         id={`${uid}-panel`}
         role="tabpanel"
         aria-labelledby={`${uid}-tab-${safeId(activeId ?? "empty")}`}
         className={cn(
           "relative z-20 flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background text-foreground",
           classNames?.content,
+          panelClassName,
         )}
       >
         {panelOverlay}
