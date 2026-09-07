@@ -1137,12 +1137,12 @@ export function MorphingTabs({
               initial={
                 reduce || activeItem.contentTransition === "lightweight"
                   ? { opacity: 0 }
-                  : { opacity: 0, y: 8, filter: "blur(6px)" }
+                  : { opacity: 0, y: 8 }
               }
               animate={
                 activeItem.contentTransition === "lightweight"
                   ? { opacity: 1 }
-                  : { opacity: 1, y: 0, filter: "blur(0px)" }
+                  : { opacity: 1, y: 0 }
               }
               exit={
                 activeItem.contentTransition === "lightweight"
@@ -1158,7 +1158,6 @@ export function MorphingTabs({
                   : {
                       opacity: 0,
                       y: -5,
-                      filter: "blur(5px)",
                       transition: { duration: 0.12, ease: EASE_OUT },
                     }
               }
