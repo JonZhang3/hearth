@@ -26,6 +26,7 @@ import {
   type MorphingTabsItem,
   type MorphingTabDragEvent,
 } from '@hearth/ui/components/motion/morphing-tabs';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { cn } from '@hearth/ui/lib/utils';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -534,7 +535,6 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
     ...props.sidebarTools.map((tool) => ({
       id: tool.id,
       label: tool.label,
-      title: tool.title,
       icon: tool.icon,
       content: tool.content,
       disabled: tool.disabled,
@@ -580,6 +580,15 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
         panelProps={{ 'data-workspace-tab-anchor': activeContent?.id }}
         panelOverlay={panelOverlay}
         renderTab={(item, renderedTab) => {
+          const tool = props.sidebarTools.find((candidate) => candidate.id === item.id);
+          if (tool) {
+            return (
+              <Tooltip>
+                <TooltipTrigger asChild>{renderedTab}</TooltipTrigger>
+                <TooltipContent side="bottom" sideOffset={6}>{tool.title ?? tool.label}</TooltipContent>
+              </Tooltip>
+            );
+          }
           const index = contentTabs.findIndex((tab) => tab.id === item.id);
           const tab = contentTabs[index];
           return tab ? (
