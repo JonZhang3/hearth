@@ -1,4 +1,5 @@
 {
+  "notifications": { "agent": { "workspace": "Workspace", "done": "The Agent finished its current turn.", "permission": "The Agent needs permission to continue.", "question": "The Agent needs your input to continue." } },
   "common": {
     "add": "Add",
     "back": "Back",
@@ -175,7 +176,10 @@
     "settings": "Settings",
     "settingsUnavailable": "Settings is not available yet",
     "standaloneChat": "Standalone Chat",
-    "toggleSidebar": "Toggle sidebar"
+    "toggleSidebar": "Toggle sidebar",
+    "agentCount": "{{count}} agents",
+    "unreadAgent": "Agent completed",
+    "agentActivity": { "idle": "Idle", "working": "Working", "waiting-permission": "Permission", "waiting-input": "Input", "done": "Done", "unknown": "Unknown" }
   },
   "workspace": { "unsavedTitle": "Save changes?", "unsavedTabDescription": "This tab has unsaved changes. Save them before closing?", "unsavedApplicationDescription": "Some files have unsaved changes. Save them before closing Hearth?", "save": "Save", "discard": "Discard",
     "browser": "Browser",
@@ -305,7 +309,8 @@
     "title": "Settings",
     "search": { "placeholder": "Search settings", "noResults": "No settings found" },
     "groups": { "general": "General", "workflow": "Workflow", "aiCapabilities": "AI capabilities" },
-    "sections": { "general": "General", "appearance": "Appearance", "git-source-control": "Git & Source Control", "providers": "Agents" },
+    "sections": { "general": "General", "notifications": "Notifications", "appearance": "Appearance", "git-source-control": "Git & Source Control", "providers": "Agents" },
+    "notifications": { "timing": "Notification timing", "timingDescription": "Choose when Hearth may show native notifications.", "never": "Never", "when-unfocused": "Only when unfocused", "always": "Always", "permission": "Enable permission notifications", "permissionDescription": "Notify when an Agent needs permission to continue.", "question": "Enable question notifications", "questionDescription": "Notify when an Agent needs your input to continue." },
     "language": { "title": "Language", "description": "Choose the language used throughout the application.", "label": "Application language" },
     "autoSave": { "title": "Auto Save", "description": "Save file and editable Git diff changes automatically.", "off": "Off", "after-delay": "After delay", "on-focus-change": "On editor focus change", "on-window-change": "On window focus change", "delayTitle": "Auto Save delay", "delayDescription": "Milliseconds to wait after the last edit before saving." },
     "defaultOpenApplication": { "title": "Default file opening location", "description": "Choose the default application for opening files and folders.", "label": "Default application", "loading": "Detecting applications…", "empty": "No applications available", "error": "Installed applications could not be detected." },

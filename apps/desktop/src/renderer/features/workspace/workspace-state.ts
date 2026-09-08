@@ -1,14 +1,10 @@
 import type { TerminalCloseGuardResult, WorkspaceSession } from '@hearth/contracts';
-import { createTerminalTab, insertWorkspaceTab, removeWorkspaceTabFromSession } from '@hearth/core';
-
-import { DEFAULT_TAB_TITLES } from './tab-titles';
+import { removeWorkspaceTabFromSession } from '@hearth/core';
 
 export interface TerminalCloseConfirmation {
   tabId: string;
   processes: TerminalCloseGuardResult[];
 }
-
-export type WindowOpenReason = 'initial' | 'reactivation';
 
 /** Returns tabs in the requested order only when every current tab appears exactly once. */
 export function reorderTabsById<T extends { id: string }>(tabs: readonly T[], orderedIds: readonly string[]): T[] | undefined {
@@ -24,12 +20,8 @@ export function workspaceSessionsEqual(left: WorkspaceSession, right: WorkspaceS
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-/** Seeds a fresh Local Terminal only for an empty Workspace on a cold application launch. */
-export function prepareWorkspaceForWindowOpen(
-  session: WorkspaceSession,
-  openReason: WindowOpenReason,
-  createIds: () => { tabId: string; paneId: string } = () => ({ tabId: crypto.randomUUID(), paneId: crypto.randomUUID() }),
-): WorkspaceSession {
+/** Normalizes reconstructable resources without creating product content on application launch. */
+export function prepareWorkspaceForWindowOpen(session: WorkspaceSession): WorkspaceSession {
   const tabs = session.tabs.map((tab) => tab.kind === 'browser' && tab.status === 'placeholder'
     ? {
         id: tab.id,
@@ -48,10 +40,7 @@ export function prepareWorkspaceForWindowOpen(
   const normalized = tabs.some((tab, index) => tab !== session.tabs[index])
     ? { ...session, tabs, updatedAt: new Date().toISOString() }
     : session;
-  if (openReason !== 'initial' || normalized.tabs.length > 0) return normalized;
-  const { tabId, paneId } = createIds();
-  const tab = createTerminalTab({ id: tabId, paneId, title: DEFAULT_TAB_TITLES.terminal });
-  return insertWorkspaceTab(normalized, tab);
+  return normalized;
 }
 
 /** Removes one tab from the latest Workspace snapshot and repairs the active selection. */

@@ -23,6 +23,25 @@ export type ShellProfileId = z.infer<typeof ShellProfileIdSchema>;
 export const TerminalAgentKindSchema = z.enum(['codex', 'claude', 'pi', 'opencode']);
 export type TerminalAgentKind = z.infer<typeof TerminalAgentKindSchema>;
 
+export const TerminalAgentActivitySchema = z.enum(['idle', 'working', 'waiting-permission', 'waiting-input', 'done', 'unknown']);
+export type TerminalAgentActivity = z.infer<typeof TerminalAgentActivitySchema>;
+export const TerminalAgentChatTitleSourceSchema = z.enum(['native', 'prompt']);
+export type TerminalAgentChatTitleSource = z.infer<typeof TerminalAgentChatTitleSourceSchema>;
+
+/** Ephemeral Agent identity and activity owned by the live terminal session. */
+export const TerminalAgentStateSchema = z.object({
+  kind: TerminalAgentKindSchema,
+  activity: TerminalAgentActivitySchema,
+  generation: z.number().int().nonnegative(),
+  statusSequence: z.number().int().nonnegative(),
+  updatedAt: z.string().datetime(),
+  providerSessionId: z.string().min(1).max(512).optional(),
+  chatTitle: z.string().min(1).refine((value) => Array.from(value).length <= 80, 'Agent chat title exceeds 80 Unicode characters.').optional(),
+  chatTitleSource: TerminalAgentChatTitleSourceSchema.optional(),
+  replayed: z.boolean().optional(),
+});
+export type TerminalAgentState = z.infer<typeof TerminalAgentStateSchema>;
+
 export const TerminalAgentProviderSessionSchema = z.object({
   key: z.literal('session_id'),
   id: z.string().min(1).max(512).refine(
@@ -125,6 +144,8 @@ export const TerminalSessionSchema = z.object({
   rows: z.number().int().positive(),
   cwd: z.string(),
   process: ProcessIdentitySchema.optional(),
+  agent: TerminalAgentStateSchema.optional(),
+  terminalTitle: z.string().min(1).max(128).optional(),
   createdAt: z.string().datetime(),
   exitedAt: z.string().datetime().optional(),
   exit: TerminalExitSchema.optional(),

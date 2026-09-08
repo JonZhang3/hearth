@@ -1098,7 +1098,15 @@ export function MorphingTabs({
                 </SpringTab>
               );
             })}
-            {tabEndContent ? (
+            {tabEndContent && layoutCount === 0 ? (
+              <div
+                data-morphing-tabs-empty-end-control
+                style={{ left: tabEndLeft }}
+                className="absolute top-0 z-40 flex h-full w-12 items-center justify-center px-2"
+              >
+                {tabEndContent}
+              </div>
+            ) : tabEndContent ? (
               <motion.div
                 initial={false}
                 animate={{ x: tabEndLeft }}

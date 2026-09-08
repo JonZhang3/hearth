@@ -57,6 +57,7 @@ describe('Workspace retained surface geometry', () => {
 
   test('scopes surface lookup and clipping to the owning Workspace layout', () => {
     const surfaceSource = fs.readFileSync(new URL('../src/renderer/features/shell/workspace-tab-surfaces.tsx', import.meta.url), 'utf8');
+    const rendererCss = fs.readFileSync(new URL('../src/renderer/index.css', import.meta.url), 'utf8');
     const layoutSource = fs.readFileSync(new URL('../src/renderer/features/shell/workspace-tab-layout.tsx', import.meta.url), 'utf8');
     const browserSource = fs.readFileSync(new URL('../src/renderer/features/browser/retained-browser-layer.tsx', import.meta.url), 'utf8');
     const terminalSource = fs.readFileSync(new URL('../src/renderer/features/terminal/retained-terminal-layer.tsx', import.meta.url), 'utf8');
@@ -64,9 +65,24 @@ describe('Workspace retained surface geometry', () => {
     expect(surfaceSource).toContain('const root = layoutRootRef.current;');
     expect(surfaceSource).toContain('const surface = plane.querySelector');
     expect(surfaceSource).not.toContain('document.querySelector');
+    expect(surfaceSource).toContain('new MutationObserver(scheduleUpdate)');
+    expect(surfaceSource).toContain('mutationObserver.observe(plane, { childList: true })');
+    expect(surfaceSource).toContain("surface.setAttribute('data-workspace-surface-placed', '')");
+    expect(rendererCss).toContain('[data-workspace-retained-surface]:not([data-workspace-surface-placed])');
     expect(layoutSource).toContain('flex-col overflow-visible border-l');
     expect(layoutSource).toContain('flex-1 flex-col overflow-hidden');
     expect(browserSource).not.toContain('left-0 z-10 min-h-0');
     expect(terminalSource).not.toContain('left-0 z-10 min-h-0');
+  });
+
+  test('keeps the empty Tab create control out of the transformed draggable-region path', () => {
+    const tabsSource = fs.readFileSync(new URL('../../../packages/ui/src/components/motion/morphing-tabs.tsx', import.meta.url), 'utf8');
+
+    expect(tabsSource).toContain('tabEndContent && layoutCount === 0');
+    expect(tabsSource).toContain('data-morphing-tabs-empty-end-control');
+    expect(tabsSource).toContain('style={{ left: tabEndLeft }}');
+    expect(tabsSource).toContain('animate={{ x: tabEndLeft }}');
+    expect(tabsSource).toContain('onPointerMove={moveDrag}');
+    expect(tabsSource).toContain('onPointerUp={(event) => finishDrag(event.pointerId)}');
   });
 });

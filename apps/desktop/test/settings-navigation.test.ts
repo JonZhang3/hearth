@@ -7,7 +7,7 @@ describe('Settings navigation', () => {
     expect(SETTINGS_NAVIGATION_GROUPS).toEqual([
       {
         labelKey: 'settings.groups.general',
-        sections: ['general', 'appearance'],
+        sections: ['general', 'notifications', 'appearance'],
       },
       {
         labelKey: 'settings.groups.workflow',

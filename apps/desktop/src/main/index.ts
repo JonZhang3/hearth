@@ -74,9 +74,11 @@ import {
   BrowserTabIdSchema,
   ThreadIdSchema,
   UserInputResponseSchema,
+  SystemNotificationRequestSchema,
 } from '@hearth/contracts';
 import { RuntimeClient, RuntimeRequestError } from './runtime-client';
 import { changeMainLocale, initializeMainI18n, mainI18n } from '../i18n/main';
+import { NotificationService } from './notification-service';
 import { resolveDefaultProjectParentDirectory, resolveHearthDataRoot } from './data-root';
 import { WorkspaceWatchRegistry } from './file-watch-registry';
 import { writeNativeFileClipboard } from './native-file-clipboard';
@@ -101,6 +103,13 @@ const APPLICATION_ICON_FILE_NAME = 'Hearth.png';
 let runtimeProcess: Electron.UtilityProcess | undefined;
 let runtimeClient: RuntimeClient | undefined;
 let mainWindow: BrowserWindow | undefined;
+const notificationService = new NotificationService((target) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  mainWindow.webContents.send('hearth:notification:activated', target);
+});
 let restartTimer: ReturnType<typeof setTimeout> | undefined;
 let runtimeStabilityTimer: ReturnType<typeof setTimeout> | undefined;
 let restartAttempt = 0;
@@ -114,8 +123,6 @@ let pendingCloseRequest: { requestId: number; isQuitting: boolean; acknowledged:
 let quitRendererAckTimer: ReturnType<typeof setTimeout> | undefined;
 let activeRuntimeInstanceId: RuntimeInstanceId | undefined;
 let desktopLocale: DesktopLocale = 'en';
-type WindowOpenReason = 'initial' | 'reactivation';
-const windowOpenReasons = new Map<number, WindowOpenReason>();
 const runtimeWaiters = new Set<(client: RuntimeClient) => void>();
 const fileWatchRegistry = new WorkspaceWatchRegistry();
 const gitWatchRegistry = new WorkspaceWatchRegistry();
@@ -659,6 +666,10 @@ async function copyNativeEntryToClipboard(absolutePath: string): Promise<void> {
 
 /** Registers the narrow desktop interface used by the sandboxed Renderer. */
 function registerDesktopHandlers(): void {
+  ipcMain.handle('hearth:notification:dispatch', (event, input: unknown) => {
+    assertTrustedSender(event);
+    return notificationService.dispatch(SystemNotificationRequestSchema.parse(input));
+  });
   ipcMain.on('hearth:lifecycle:ready', (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return;
     rendererReady = true;
@@ -682,7 +693,6 @@ function registerDesktopHandlers(): void {
     if (isQuitting) app.quit();
     else mainWindow.close();
   });
-  ipcMain.handle('hearth:window:open-reason', (event) => windowOpenReasons.get(event.sender.id) ?? 'initial');
   ipcMain.handle('hearth:system:preferred-languages', () => app.getPreferredSystemLanguages());
   ipcMain.handle('hearth:system:scrollbar-visibility', (event) => {
     assertTrustedSender(event);
@@ -1229,7 +1239,7 @@ function zodStringArray(value: unknown): string[] {
 /**
  * Creates the primary application window with an isolated renderer.
  */
-function createWindow(openReason: WindowOpenReason): void {
+function createWindow(): void {
   rendererCloseApproved = false;
   rendererReady = false;
   rendererProcessGone = false;
@@ -1293,7 +1303,6 @@ function createWindow(openReason: WindowOpenReason): void {
   const webContentsId = window.webContents.id;
   const recoveryPolicy = new RendererRecoveryPolicy(RENDERER_RECOVERY_WINDOW_MS);
   let windowSizeSaveTimer: ReturnType<typeof setTimeout> | undefined;
-  windowOpenReasons.set(webContentsId, openReason);
 
   /** Saves the latest normal bounds and whether the native window is maximized. */
   const persistWindowState = (): void => {
@@ -1368,7 +1377,6 @@ function createWindow(openReason: WindowOpenReason): void {
   window.on('closed', () => {
     clearPendingCloseRequest();
     if (windowSizeSaveTimer) clearTimeout(windowSizeSaveTimer);
-    windowOpenReasons.delete(webContentsId);
     if (mainWindow === window) mainWindow = undefined;
   });
   window.on('close', (event) => {
@@ -1401,7 +1409,7 @@ void app.whenReady().then(async () => {
   await initializeMainI18n(desktopLocale);
   registerDesktopHandlers();
   startRuntime();
-  createWindow('initial');
+  createWindow();
   hostThermalState = powerMonitor.getCurrentThermalState();
   powerMonitor.on('suspend', () => {
     hostSuspended = true;
@@ -1438,7 +1446,7 @@ app.on('window-all-closed', () => {
 
 app.on('activate', () => {
   if (!mainWindow) {
-    createWindow('reactivation');
+    createWindow();
   }
 });
 

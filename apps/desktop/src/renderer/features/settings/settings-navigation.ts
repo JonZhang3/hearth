@@ -9,7 +9,7 @@ export interface SettingsNavigationGroup {
 export const SETTINGS_NAVIGATION_GROUPS: readonly SettingsNavigationGroup[] = [
   {
     labelKey: 'settings.groups.general',
-    sections: ['general', 'appearance'],
+    sections: ['general', 'notifications', 'appearance'],
   },
   {
     labelKey: 'settings.groups.workflow',

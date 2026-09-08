@@ -1,4 +1,4 @@
-import { TerminalPaneIdSchema, TerminalTabIdSchema, type ApprovalDecision, type AvailableExternalApplication, type ApplicationSession, type BrowserPendingReference, type BrowserRecentEntry, type BrowserTab, type ChatMessage, type ChatMessageId, type ChatTab, type ChatThreadSnapshot, type ChatThreadStatus, type ChatUpdatedEvent, type ModelSelection, type PlaceholderTabKind, type FileTab, type FileDiskBaseline, type GitDiffSource, type GitDiffTab, type FileRenameOutcome, type ProjectAddInput, type ProjectAddResult, type ProjectCloneInput, type ProjectCreateInput, type ProjectId, type ProjectWithWorkspaces, type ProviderChangedEvent, type ProviderInstanceId, type ProviderApplicationSettings, type ProviderApplicationSettingsPatch, type ProviderMaintenancePrepareInput, type ProviderSettingsEntry, type ProviderSettingsPatch, type RuntimeMode, type ThreadId, type UserInputResponse, type Workspace, type WorkspaceDirtyDraftRef, type WorkspaceId, type WorkspaceSession, type WorkspaceSidebarTool, type WorkspaceTabGroupId, type ExternalApplicationId, type SystemScrollbarVisibility } from '@hearth/contracts';
+import { TerminalPaneIdSchema, TerminalTabIdSchema, type ApprovalDecision, type AvailableExternalApplication, type ApplicationSession, type BrowserPendingReference, type BrowserRecentEntry, type BrowserTab, type ChatMessage, type ChatMessageId, type ChatTab, type ChatThreadSnapshot, type ChatThreadStatus, type ChatUpdatedEvent, type ModelSelection, type PlaceholderTabKind, type FileTab, type FileDiskBaseline, type GitDiffSource, type GitDiffTab, type FileRenameOutcome, type ProjectAddInput, type ProjectAddResult, type ProjectCloneInput, type ProjectCreateInput, type ProjectId, type ProjectWithWorkspaces, type ProviderChangedEvent, type ProviderInstanceId, type ProviderApplicationSettings, type ProviderApplicationSettingsPatch, type ProviderMaintenancePrepareInput, type ProviderSettingsEntry, type ProviderSettingsPatch, type RuntimeMode, type TerminalRuntimeEvent, type TerminalSession, type ThreadId, type UserInputResponse, type Workspace, type WorkspaceDirtyDraftRef, type WorkspaceId, type WorkspaceSession, type WorkspaceSidebarTool, type WorkspaceTabGroupId, type ExternalApplicationId, type SystemScrollbarVisibility } from '@hearth/contracts';
 import { TerminalTabSchema } from '@hearth/contracts';
 import { activateWorkspaceTab, createTerminalTab, insertWorkspaceTab, moveWorkspaceTab, reorderWorkspaceGroupTabs, reorderWorkspaceSidebarTabs, setWorkspaceSplitRatio, type WorkspaceTabMoveTarget } from '@hearth/core';
 import { create } from 'zustand';
@@ -15,9 +15,10 @@ import { applyTheme, readStoredTheme, writeStoredTheme, type ResolvedTheme, type
 import { CODE_FONT_SIZE_STORAGE_KEY, MAX_CODE_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, UI_FONT_SIZE_STORAGE_KEY, applyTypography, clampFontSize, readStoredCodeFontSize, readStoredUiFontSize, writeStoredFontSize } from '../theme/typography-state';
 import { applyScrollbarVisibility, readStoredScrollbarPreference, resolveScrollbarVisibility, writeStoredScrollbarPreference, type ResolvedScrollbarVisibility, type ScrollbarPreference } from '../theme/scrollbar-state';
 import { AUTO_SAVE_DELAY_STORAGE_KEY, AUTO_SAVE_MODE_STORAGE_KEY, clampAutoSaveDelay, readStoredAutoSaveDelay, readStoredAutoSaveMode, writeAutoSavePreference, type AutoSaveMode } from '../features/files/auto-save-preferences';
+import { readNotificationPreferences, writeNotificationPreference, type NotificationPreferences } from '../features/settings/notification-preferences';
 
 export type TopLevelView = 'workbench' | 'settings';
-export type SettingsSection = 'general' | 'appearance' | 'git-source-control' | 'providers';
+export type SettingsSection = 'general' | 'notifications' | 'appearance' | 'git-source-control' | 'providers';
 export type LanguagePreference = 'system' | SupportedLocale;
 export interface FileNavigationTarget { line: number; column?: number; nonce: number }
 
@@ -43,6 +44,12 @@ interface WorkspaceSlice {
   applicationCloseRequest?: { requestId: number; isQuitting: boolean };
   fileWorkingCopies: Record<string, FileWorkingCopy>;
   fileNavigationTargets: Record<string, FileNavigationTarget>;
+  terminalSessions: Record<string, TerminalSession>;
+  unreadAgentSessions: Record<string, boolean>;
+  applyTerminalEvent(event: TerminalRuntimeEvent): void;
+  loadTerminalSessions(): Promise<void>;
+  resetTerminalSessions(): void;
+  clearVisibleAgentUnread(): void;
   initializeWorkspace(): Promise<void>;
   addLocalProject(input: ProjectAddInput): Promise<ProjectAddResult>;
   cloneProject(input: ProjectCloneInput): Promise<ProjectWithWorkspaces>;
@@ -77,6 +84,7 @@ interface WorkspaceSlice {
   /** Moves an entry to the platform Trash and removes every affected open file tab. */
   trashFileEntry(relativePath: string): Promise<void>;
   activateTab(tabId: string): Promise<void>;
+  activateTerminalPane(workspaceId: WorkspaceId, tabId: string, paneId: string): Promise<void>;
   closeTab(tabId: string, confirmedRunningProcess?: boolean): Promise<void>;
   confirmTerminalClose(): Promise<void>;
   cancelTerminalClose(): void;
@@ -170,6 +178,8 @@ interface PreferencesSlice {
   externalApplicationsLoading: boolean;
   externalApplicationsError?: string;
   defaultExternalApplicationId: ExternalApplicationId | null;
+  notificationPreferences: NotificationPreferences;
+  setNotificationPreference<K extends keyof NotificationPreferences>(key: K, value: NotificationPreferences[K]): void;
   initializeTheme(): void;
   syncSystemTheme(): void;
   setTheme(theme: Theme): void;
@@ -209,6 +219,52 @@ export type AppStore = WorkspaceSlice & UiSlice & PreferencesSlice & ProvidersSl
 
 const EMPTY_BROWSER_REFERENCES: readonly BrowserPendingReference[] = [];
 
+interface RendererVisibilitySnapshot {
+  documentVisible: boolean;
+  windowFocused: boolean;
+}
+
+/** Determines whether one Terminal pane is actually visible in the focused Workspace surface. */
+export function isAgentPaneVisible(
+  state: Pick<AppStore, 'activeView' | 'application' | 'workspaceSession'>,
+  session: Pick<TerminalSession, 'workspaceId' | 'tabId' | 'paneId'>,
+  visibility: RendererVisibilitySnapshot,
+): boolean {
+  if (!visibility.documentVisible || !visibility.windowFocused || state.activeView !== 'workbench') return false;
+  if (state.application?.currentView !== 'workspace' || state.application.currentWorkspaceId !== session.workspaceId) return false;
+  const workspace = state.workspaceSession;
+  if (!workspace || workspace.workspaceId !== session.workspaceId) return false;
+  const tabVisible = workspace.tabGroups.some((group) => group.activeTabId === session.tabId)
+    || (workspace.sidebar.visible && workspace.sidebar.activeTabId === session.tabId);
+  if (!tabVisible) return false;
+  const tab = workspace.tabs.find((candidate) => candidate.id === session.tabId);
+  const terminal = tab ? TerminalTabSchema.safeParse(tab) : undefined;
+  if (!terminal?.success) return false;
+  const activePane = terminal.data.panes.find((pane) => pane.id === terminal.data.activePaneId) ?? terminal.data.panes[0];
+  return activePane?.id === session.paneId;
+}
+
+/** Reads the current Renderer visibility without coupling the pure visibility rule to browser globals. */
+function readRendererVisibility(): RendererVisibilitySnapshot {
+  return {
+    documentVisible: typeof document !== 'undefined' && document.visibilityState === 'visible',
+    windowFocused: typeof document !== 'undefined' && document.hasFocus(),
+  };
+}
+
+/** Merges a list snapshot while retaining Session objects changed by newer realtime events. */
+function mergeLoadedTerminalSessions(
+  listed: readonly TerminalSession[],
+  baseline: Readonly<Record<string, TerminalSession>>,
+  current: Readonly<Record<string, TerminalSession>>,
+): Record<string, TerminalSession> {
+  const next = Object.fromEntries(listed.map((session) => [session.id, session]));
+  for (const [sessionId, session] of Object.entries(current)) {
+    if (baseline[sessionId] !== session) next[sessionId] = session;
+  }
+  return next;
+}
+
 /** Returns a referentially stable Browser reference snapshot for one Workspace Chat. */
 export function selectWorkspaceBrowserReferences(
   state: Pick<AppStore, 'workspaceSession'>,
@@ -236,6 +292,7 @@ export type FileContentUpdate = string | ((currentContent: string) => string);
 let workspaceLoadPromise: Promise<void> | undefined;
 let workspaceRetryTimer: number | undefined;
 let workspaceMutationGeneration = 0;
+let terminalSessionLoadGeneration = 0;
 const workspaceWriteGenerations = new Map<WorkspaceId, number>();
 const workspaceMutationQueues = new Map<WorkspaceId, Promise<void>>();
 const closingTabs = new Set<string>();
@@ -792,8 +849,72 @@ export const useAppStore = create<AppStore>()((set, get) => {
     applicationCloseRequest: undefined,
     fileWorkingCopies: {},
     fileNavigationTargets: {},
+    terminalSessions: {},
+    unreadAgentSessions: {},
     chatThreads: {},
     chatScrollByThread: {},
+
+    applyTerminalEvent(event) {
+      if (event.type === 'terminal.runtimeLost') {
+        get().resetTerminalSessions();
+        return;
+      }
+      if (event.type !== 'terminal.sessionChanged') return;
+      set((state) => {
+        const previous = state.terminalSessions[event.session.id];
+        const completed = event.session.agent?.activity === 'done'
+          && event.session.agent.replayed !== true
+          && previous?.agent?.activity !== 'done';
+        const targetVisible = isAgentPaneVisible(state, event.session, readRendererVisibility());
+        return {
+          terminalSessions: { ...state.terminalSessions, [event.session.id]: event.session },
+          unreadAgentSessions: completed && !targetVisible
+            ? { ...state.unreadAgentSessions, [event.session.id]: true }
+            : state.unreadAgentSessions,
+        };
+      });
+    },
+
+    async loadTerminalSessions() {
+      const generation = ++terminalSessionLoadGeneration;
+      const baseline = get().terminalSessions;
+      const result = await window.hearth.terminal.list({});
+      if (generation !== terminalSessionLoadGeneration) return;
+      set((state) => {
+        if (generation !== terminalSessionLoadGeneration) return state;
+        const terminalSessions = mergeLoadedTerminalSessions(result.sessions, baseline, state.terminalSessions);
+        const unreadAgentSessions = { ...state.unreadAgentSessions };
+        let unreadChanged = false;
+        for (const sessionId of Object.keys(unreadAgentSessions)) {
+          if (terminalSessions[sessionId]) continue;
+          delete unreadAgentSessions[sessionId];
+          unreadChanged = true;
+        }
+        return {
+          terminalSessions,
+          unreadAgentSessions: unreadChanged ? unreadAgentSessions : state.unreadAgentSessions,
+        };
+      });
+    },
+
+    resetTerminalSessions() {
+      terminalSessionLoadGeneration += 1;
+      set({ terminalSessions: {}, unreadAgentSessions: {} });
+    },
+
+    clearVisibleAgentUnread() {
+      const visibility = readRendererVisibility();
+      set((state) => {
+        let unreadAgentSessions: Record<string, boolean> | undefined;
+        for (const sessionId of Object.keys(state.unreadAgentSessions)) {
+          const session = state.terminalSessions[sessionId];
+          if (!session || !isAgentPaneVisible(state, session, visibility)) continue;
+          unreadAgentSessions ??= { ...state.unreadAgentSessions };
+          delete unreadAgentSessions[sessionId];
+        }
+        return unreadAgentSessions ? { unreadAgentSessions } : state;
+      });
+    },
 
     applyChatUpdated(event) {
       const cached = get().chatThreads[event.threadId];
@@ -1088,12 +1209,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (workspaceLoadPromise) return workspaceLoadPromise;
       workspaceLoadPromise = (async () => {
         try {
-          const [projects, application, openReason] = await Promise.all([window.hearth.listProjects(), window.hearth.getApplicationSession(), window.hearth.getWindowOpenReason()]);
+          const [projects, application] = await Promise.all([window.hearth.listProjects(), window.hearth.getApplicationSession()]);
           set({ projects, application });
           if (application.currentWorkspaceId) {
             const generation = ++workspaceMutationGeneration;
             const persisted = await window.hearth.getWorkspaceSession(application.currentWorkspaceId);
-            const prepared = prepareWorkspaceForWindowOpen(persisted, openReason);
+            const prepared = prepareWorkspaceForWindowOpen(persisted);
             const session = prepared === persisted ? persisted : await window.hearth.updateWorkspaceSession(prepared);
             if (workspaceMutationGeneration === generation) {
               set({ workspaceSession: session });
@@ -1251,6 +1372,31 @@ export const useAppStore = create<AppStore>()((set, get) => {
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
       }
+    },
+
+    async activateTerminalPane(workspaceId, tabId, paneId) {
+      const currentWorkspace = get().projects.flatMap(({ workspaces }) => workspaces).find((workspace) => workspace.id === workspaceId);
+      if (!currentWorkspace) return;
+      if (get().activeView !== 'workbench') set({ activeView: 'workbench' });
+      if (get().application?.currentWorkspaceId !== workspaceId) await get().selectWorkspace(currentWorkspace);
+      else if (get().application?.currentView !== 'workspace') {
+        const application = get().application;
+        if (application) await persistApplication({ ...application, currentView: 'workspace', updatedAt: new Date().toISOString() });
+      }
+      const session = get().workspaceSession;
+      if (!session || session.workspaceId !== workspaceId) return;
+      const next = activateWorkspaceTab({
+        ...session,
+        tabs: session.tabs.map((tab) => {
+          if (tab.id !== tabId) return tab;
+          const terminal = TerminalTabSchema.safeParse(tab);
+          return terminal.success && terminal.data.panes.some((pane) => pane.id === paneId)
+            ? { ...terminal.data, activePaneId: TerminalPaneIdSchema.parse(paneId) }
+            : tab;
+        }),
+      }, tabId);
+      await persistWorkspace(next);
+      get().clearVisibleAgentUnread();
     },
 
     async openFile(relativePath, title, target) {
@@ -1801,6 +1947,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         await get().saveFileTab(session.activeTabId);
       }
       await persistWorkspace(activateWorkspaceTab(session, tabId));
+      get().clearVisibleAgentUnread();
     },
 
     async closeTab(tabId, confirmedRunningProcess = false) {
@@ -2134,6 +2281,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
     externalApplicationsLoading: true,
     externalApplicationsError: undefined,
     defaultExternalApplicationId: readDefaultExternalApplication(),
+    notificationPreferences: readNotificationPreferences(),
+    setNotificationPreference(key, value) {
+      writeNotificationPreference(key, value);
+      set((state) => ({ notificationPreferences: { ...state.notificationPreferences, [key]: value } }));
+    },
     initializeTheme() {
       set({ resolvedTheme: applyTheme(get().theme) });
     },

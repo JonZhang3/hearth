@@ -10,6 +10,7 @@ export class HeadlessTerminalModel {
   private readonly terminal: Terminal;
   private readonly serializer = new SerializeAddon();
   private writes = Promise.resolve();
+  private readonly titleListeners = new Set<(title: string) => void>();
 
   constructor(cols: number, rows: number) {
     // SerializeAddon reads the proposed buffer API to capture terminal state.
@@ -20,6 +21,15 @@ export class HeadlessTerminalModel {
       allowProposedApi: true,
     });
     this.terminal.loadAddon(this.serializer);
+    this.terminal.onTitleChange((title) => {
+      for (const listener of this.titleListeners) listener(title);
+    });
+  }
+
+  /** Observes parsed OSC 0/2 titles from the authoritative terminal model. */
+  onTitleChange(listener: (title: string) => void): () => void {
+    this.titleListeners.add(listener);
+    return () => this.titleListeners.delete(listener);
   }
 
   /** Applies one output chunk and resolves after xterm has parsed it. */

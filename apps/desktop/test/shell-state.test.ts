@@ -194,25 +194,20 @@ describe("desktop shell state", () => {
 });
 
 describe("workspace Renderer state", () => {
-  test("seeds one Local Terminal only for an empty cold-start Workspace", () => {
+  test("preserves an empty Workspace when opening a window", () => {
     const empty = createWorkspaceSession(WorkspaceIdSchema.parse(crypto.randomUUID()));
-    const seeded = prepareWorkspaceForWindowOpen(empty, "initial", () => ({
-      tabId: "terminal-initial",
-      paneId: "pane-initial",
-    }));
+    const prepared = prepareWorkspaceForWindowOpen(empty);
 
-    expect(seeded.tabs).toHaveLength(1);
-    expect(seeded.tabs[0]?.kind).toBe("terminal");
-    expect(seeded.activeTabId).toBe("terminal-initial");
+    expect(prepared).toBe(empty);
+    expect(prepared.tabs).toHaveLength(0);
+    expect(prepared.activeTabId).toBeNull();
   });
 
-  test("preserves empty reactivated Workspaces and existing cold-start layouts", () => {
+  test("preserves existing Workspace layouts", () => {
     const empty = createWorkspaceSession(WorkspaceIdSchema.parse(crypto.randomUUID()));
-    expect(prepareWorkspaceForWindowOpen(empty, "reactivation")).toBe(empty);
-
     const terminal = createTerminalTab({ id: "terminal-existing", paneId: "pane-existing" });
     const existing = insertWorkspaceTab(empty, terminal);
-    expect(prepareWorkspaceForWindowOpen(existing, "initial")).toBe(existing);
+    expect(prepareWorkspaceForWindowOpen(existing)).toBe(existing);
   });
 
   test("upgrades persisted Browser placeholders without changing tab identity", () => {
@@ -226,7 +221,7 @@ describe("workspace Renderer state", () => {
       createdAt: new Date(0).toISOString(),
     }) as WorkspaceSession;
 
-    const prepared = prepareWorkspaceForWindowOpen(legacy, 'reactivation');
+    const prepared = prepareWorkspaceForWindowOpen(legacy);
 
     expect(prepared.tabs[0]).toMatchObject({
       id: 'browser-existing',

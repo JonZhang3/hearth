@@ -1,0 +1,214 @@
+import { existsSync } from 'node:fs';
+import { open, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import type { TerminalAgentChatTitleSource, TerminalAgentKind } from '@hearth/contracts';
+
+export interface AgentChatTitle {
+  title: string;
+  source: TerminalAgentChatTitleSource;
+}
+
+/** Keeps the first prompt stable while allowing a Provider-native title to replace it. */
+export function mergeAgentChatTitle(
+  existing: AgentChatTitle | undefined,
+  incoming: AgentChatTitle | undefined,
+  sessionChanged: boolean,
+): AgentChatTitle | undefined {
+  const current = sessionChanged ? undefined : existing;
+  if (!incoming) return current;
+  return incoming.source === 'native' || !current ? incoming : current;
+}
+
+export interface AgentSessionTitleInput {
+  kind: TerminalAgentKind;
+  providerSessionId: string;
+  sessionFile?: string;
+  config: Readonly<Record<string, string>>;
+}
+
+const MAX_TITLE_CHARACTERS = 80;
+const MAX_SESSION_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_CODEX_INDEX_BYTES = 8 * 1024 * 1024;
+const TITLE_FILE_CACHE_LIMIT = 128;
+const titleFileCache = new Map<string, { signature: string; pending: Promise<AgentChatTitle | undefined> }>();
+
+/** Normalizes untrusted Provider text into a compact product-facing title. */
+export function normalizeAgentChatTitle(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value
+    .replace(/[\u0000-\u001f\u007f]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  if (!normalized) return undefined;
+  return Array.from(normalized).slice(0, MAX_TITLE_CHARACTERS).join('');
+}
+
+/** Extracts a native title or first user prompt carried by an authenticated hook. */
+export function resolveAgentHookChatTitle(
+  source: TerminalAgentKind,
+  eventName: string,
+  payload: Record<string, unknown>,
+): AgentChatTitle | undefined {
+  const properties = asRecord(payload.properties) ?? payload;
+  const info = asRecord(properties.info);
+  const explicitNativeTitle = firstTitle([
+    payload.customTitle,
+    payload.aiTitle,
+    payload.thread_name,
+    payload.threadName,
+    properties.customTitle,
+    properties.aiTitle,
+    properties.thread_name,
+    properties.threadName,
+  ]);
+  const sessionNativeTitle = source === 'opencode' && (eventName === 'sessioncreated' || eventName === 'sessionupdated')
+    ? firstTitle([info?.title, properties.title])
+    : undefined;
+  const nativeTitle = explicitNativeTitle ?? sessionNativeTitle;
+  if (nativeTitle) return { title: nativeTitle, source: 'native' };
+  if (!isPromptEvent(eventName)) return undefined;
+  const prompt = firstTitle([payload.prompt, properties.prompt]);
+  return prompt ? { title: prompt, source: 'prompt' } : undefined;
+}
+
+/** Reads a Provider-owned title without exposing transcript paths outside Runtime. */
+export async function readAgentSessionChatTitle(input: AgentSessionTitleInput): Promise<AgentChatTitle | undefined> {
+  if (input.kind === 'codex') {
+    const codexHome = input.config.CODEX_HOME || join(homedir(), '.codex');
+    return readCachedTitle(`codex:${codexHome}:${input.providerSessionId}`, join(codexHome, 'session_index.jsonl'), () => readCodexTitle(input));
+  }
+  if ((input.kind === 'claude' || input.kind === 'pi') && input.sessionFile && existsSync(input.sessionFile)) {
+    return readCachedTitle(`${input.kind}:${input.sessionFile}:${input.providerSessionId}`, input.sessionFile, () => readJsonLinesTitle(input.kind as 'claude' | 'pi', input.sessionFile!, input.providerSessionId));
+  }
+  return undefined;
+}
+
+/** Reuses title reads until the underlying Provider file changes. */
+async function readCachedTitle(key: string, path: string, reader: () => Promise<AgentChatTitle | undefined>): Promise<AgentChatTitle | undefined> {
+  let signature: string;
+  try {
+    const metadata = await stat(path);
+    signature = `${metadata.size}:${metadata.mtimeMs}`;
+  } catch {
+    return undefined;
+  }
+  const cached = titleFileCache.get(key);
+  if (cached?.signature === signature) return cached.pending;
+  const pending = reader();
+  titleFileCache.delete(key);
+  titleFileCache.set(key, { signature, pending });
+  while (titleFileCache.size > TITLE_FILE_CACHE_LIMIT) {
+    const oldest = titleFileCache.keys().next().value;
+    if (oldest) titleFileCache.delete(oldest);
+    else break;
+  }
+  return pending;
+}
+
+function isPromptEvent(eventName: string): boolean {
+  return eventName === 'userpromptsubmit' || eventName === 'beforeagentstart';
+}
+
+function firstTitle(values: readonly unknown[]): string | undefined {
+  for (const value of values) {
+    const title = normalizeAgentChatTitle(value);
+    if (title) return title;
+  }
+  return undefined;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+/** Reads Codex's append-only title index and keeps the newest matching entry. */
+async function readCodexTitle(input: AgentSessionTitleInput): Promise<AgentChatTitle | undefined> {
+  const codexHome = input.config.CODEX_HOME || join(homedir(), '.codex');
+  const path = join(codexHome, 'session_index.jsonl');
+  if (!existsSync(path)) return undefined;
+  let contents: string;
+  try {
+    contents = await readBoundedTail(path, MAX_CODEX_INDEX_BYTES);
+  } catch {
+    return undefined;
+  }
+  let title: string | undefined;
+  for (const line of contents.split('\n')) {
+    const record = parseRecord(line);
+    if (record?.id !== input.providerSessionId) continue;
+    title = firstTitle([record.thread_name, record.title]) ?? title;
+  }
+  return title ? { title, source: 'native' } : undefined;
+}
+
+/** Parses bounded local Claude and Pi JSONL transcripts for title metadata and the first user turn. */
+async function readJsonLinesTitle(kind: 'claude' | 'pi', path: string, providerSessionId: string): Promise<AgentChatTitle | undefined> {
+  let contents: string;
+  try {
+    contents = await readBoundedTail(path, MAX_SESSION_FILE_BYTES);
+  } catch {
+    return undefined;
+  }
+  let nativeTitle: string | undefined;
+  let generatedTitle: string | undefined;
+  let customTitle: string | undefined;
+  let promptTitle: string | undefined;
+  for (const line of contents.split('\n')) {
+    const record = parseRecord(line);
+    if (!record) continue;
+    const sessionId = normalizeAgentChatTitle(record.sessionId ?? record.id);
+    if (sessionId && sessionId !== providerSessionId) continue;
+    if (kind === 'claude') {
+      if (record.type === 'custom-title') customTitle = firstTitle([record.customTitle]) ?? customTitle;
+      else if (record.type === 'ai-title') generatedTitle = firstTitle([record.aiTitle]) ?? generatedTitle;
+      else if (!nativeTitle && record.type === 'agent-name') nativeTitle = firstTitle([record.agentName]);
+    } else if (record.type === 'session' || record.type === 'session_info') {
+      nativeTitle = firstTitle([record.name, record.title]) ?? nativeTitle;
+    }
+    if (!promptTitle && record.type === 'message') {
+      const message = asRecord(record.message);
+      if (message?.role === 'user') promptTitle = extractMessageText(message.content);
+    }
+  }
+  const resolvedNativeTitle = customTitle ?? generatedTitle ?? nativeTitle;
+  return resolvedNativeTitle
+    ? { title: resolvedNativeTitle, source: 'native' }
+    : promptTitle ? { title: promptTitle, source: 'prompt' } : undefined;
+}
+
+function extractMessageText(content: unknown): string | undefined {
+  if (typeof content === 'string') return normalizeAgentChatTitle(content);
+  if (!Array.isArray(content)) return undefined;
+  return normalizeAgentChatTitle(content.flatMap((part) => {
+    const record = asRecord(part);
+    return record?.type === 'text' && typeof record.text === 'string' ? [record.text] : [];
+  }).join(' '));
+}
+
+function parseRecord(line: string): Record<string, unknown> | undefined {
+  try {
+    return asRecord(JSON.parse(line) as unknown);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reads only the newest bounded bytes from an append-oriented Provider file. */
+async function readBoundedTail(path: string, maxBytes: number): Promise<string> {
+  const file = await open(path, 'r');
+  try {
+    const metadata = await file.stat();
+    const length = Math.min(metadata.size, maxBytes);
+    const buffer = Buffer.allocUnsafe(length);
+    let offset = 0;
+    while (offset < length) {
+      const { bytesRead } = await file.read(buffer, offset, length - offset, metadata.size - length + offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    return buffer.subarray(0, offset).toString('utf8');
+  } finally {
+    await file.close();
+  }
+}

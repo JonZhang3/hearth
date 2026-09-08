@@ -19,9 +19,16 @@ import { promisify } from 'node:util';
 import {
   TerminalAgentKindSchema,
   TerminalAgentProviderSessionSchema,
+  type TerminalAgentActivity,
+  type TerminalAgentChatTitleSource,
   type TerminalAgentKind,
 } from '@hearth/contracts';
 import type { RuntimeStorage, TerminalAgentRecoveryRecord } from './storage.ts';
+import {
+  readAgentSessionChatTitle,
+  resolveAgentHookChatTitle,
+  type AgentChatTitle,
+} from './agent-session-title.ts';
 
 const MAX_REQUEST_BYTES = 256 * 1024;
 const MANAGED_MARKER = 'hearth-agent-session';
@@ -29,6 +36,18 @@ const MANAGED_HOOK_TIMEOUT_SECONDS = 10;
 const CONFIG_ENV_KEYS = ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'OPENCODE_CONFIG_DIR', 'PI_CODING_AGENT_DIR'] as const;
 const AGENT_KINDS = TerminalAgentKindSchema.options;
 const execFileAsync = promisify(execFile);
+const ENDPOINT_FILE_NAME = 'endpoint.env';
+
+export interface AgentHookUpdate {
+  token: string;
+  kind: TerminalAgentKind;
+  activity: TerminalAgentActivity;
+  providerSessionId?: string;
+  chatTitle?: string;
+  chatTitleSource?: TerminalAgentChatTitleSource;
+  ended: boolean;
+  replayed?: boolean;
+}
 
 export interface AgentRuntimeProbe {
   environment: Record<string, string>;
@@ -43,6 +62,7 @@ interface BridgeBinding {
   cwd: string;
   config: Record<string, string>;
   preserveRecoveryOnEnd: boolean;
+  sessionFile?: string;
 }
 
 /** Receives authenticated, non-secret session identity emitted by supported CLI hooks. */
@@ -51,6 +71,7 @@ export class AgentSessionBridge {
   private server?: Server;
   private endpoint?: string;
   private probe: AgentRuntimeProbe = { environment: {}, executables: {} };
+  private updateListener?: (update: AgentHookUpdate) => void;
 
   constructor(private readonly storage: RuntimeStorage, private readonly scriptsDirectory: string) {}
 
@@ -65,10 +86,11 @@ export class AgentSessionBridge {
     const address = this.server.address();
     if (!address || typeof address === 'string') throw new Error('Agent session bridge did not bind a TCP port.');
     this.endpoint = `http://127.0.0.1:${address.port}`;
+    writeEndpointFile(join(this.scriptsDirectory, ENDPOINT_FILE_NAME), this.endpoint);
     if (process.env.HEARTH_AGENT_HOOKS_ENABLED === '1') installManagedAgentHooks(this.scriptsDirectory, this.probe);
   }
 
-  register(binding: Omit<BridgeBinding, 'preserveRecoveryOnEnd'>): { token: string; env: Record<string, string> } {
+  register(binding: Omit<BridgeBinding, 'preserveRecoveryOnEnd'>): { token: string; env: Record<string, string>; replay: () => void } {
     if (!this.endpoint) throw new Error('Agent session bridge is not started.');
     const token = randomBytes(32).toString('hex');
     this.bindings.set(token, {
@@ -76,12 +98,58 @@ export class AgentSessionBridge {
       config: { ...this.probe.environment, ...binding.config },
       preserveRecoveryOnEnd: false,
     });
+    const spoolDirectory = join(this.scriptsDirectory, 'spool');
+    mkdirSync(spoolDirectory, { recursive: true, mode: 0o700 });
+    const paneHash = createHash('sha256').update(`${binding.workspaceId}\0${binding.tabId}\0${binding.paneId}`).digest('hex');
+    const spoolFile = join(spoolDirectory, `${paneHash}.jsonl`);
+    if (!existsSync(spoolFile)) writeFileSync(spoolFile, '', { mode: 0o600 });
     return {
       token,
+      replay: () => this.drainSpool(spoolFile, token),
       env: {
         HEARTH_AGENT_SESSION_ENDPOINT: this.endpoint,
+        HEARTH_AGENT_SESSION_ENDPOINT_FILE: join(this.scriptsDirectory, ENDPOINT_FILE_NAME),
         HEARTH_AGENT_SESSION_TOKEN: token,
+        HEARTH_AGENT_SESSION_SPOOL_FILE: spoolFile,
       },
+    };
+  }
+
+  /** Replays bounded, pane-owned hook events without generating historical notifications. */
+  private drainSpool(path: string, token: string): void {
+    if (!existsSync(path)) return;
+    try {
+      const binding = this.bindings.get(token);
+      const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean).slice(-1_024);
+      writeFileSync(path, '', { mode: 0o600 });
+      for (const line of lines) {
+        const record = JSON.parse(line) as { source?: unknown; payload?: unknown; receivedAt?: unknown };
+        const source = TerminalAgentKindSchema.safeParse(record.source);
+        if (!source.success || !record.payload || typeof record.payload !== 'object' || Array.isArray(record.payload)) continue;
+        if (typeof record.receivedAt === 'number' && record.receivedAt < Date.now() - 7 * 24 * 60 * 60_000) continue;
+        const normalized = normalizeHookPayload(source.data, record.payload as Record<string, unknown>);
+        if (!normalized) continue;
+        if (binding && normalized.session?.sessionFile) binding.sessionFile = normalized.session.sessionFile;
+        this.updateListener?.({
+          token,
+          kind: source.data,
+          activity: normalized.activity === 'working' ? 'unknown' : normalized.activity,
+          ...(normalized.session ? { providerSessionId: normalized.session.id } : {}),
+          ...(normalized.chatTitle ? { chatTitle: normalized.chatTitle.title, chatTitleSource: normalized.chatTitle.source } : {}),
+          ended: normalized.ended,
+          replayed: true,
+        });
+      }
+    } catch {
+      // Corrupt or inaccessible spool data must never affect terminal startup.
+    }
+  }
+
+  /** Delivers normalized hook activity to the owning TerminalManager. */
+  onUpdate(listener: (update: AgentHookUpdate) => void): () => void {
+    this.updateListener = listener;
+    return () => {
+      if (this.updateListener === listener) this.updateListener = undefined;
     };
   }
 
@@ -108,6 +176,18 @@ export class AgentSessionBridge {
     return { ...(this.probe.path ? { PATH: this.probe.path } : {}), ...this.probe.environment };
   }
 
+  /** Resolves the current Provider-owned title for one authenticated Terminal binding. */
+  async resolveSessionTitle(token: string, kind: TerminalAgentKind, providerSessionId: string): Promise<AgentChatTitle | undefined> {
+    const binding = this.bindings.get(token);
+    if (!binding) return undefined;
+    return readAgentSessionChatTitle({
+      kind,
+      providerSessionId,
+      sessionFile: binding.sessionFile,
+      config: binding.config,
+    });
+  }
+
   async close(): Promise<void> {
     this.bindings.clear();
     const server = this.server;
@@ -132,9 +212,18 @@ export class AgentSessionBridge {
         response.writeHead(202).end();
         return;
       }
+      if (normalized.session?.sessionFile) binding.sessionFile = normalized.session.sessionFile;
+      this.updateListener?.({
+        token: token as string,
+        kind: source,
+        activity: normalized.activity,
+        ...(normalized.session ? { providerSessionId: normalized.session.id } : {}),
+        ...(normalized.chatTitle ? { chatTitle: normalized.chatTitle.title, chatTitleSource: normalized.chatTitle.source } : {}),
+        ended: normalized.ended,
+      });
       if (normalized.ended && !binding.preserveRecoveryOnEnd) {
         this.storage.deleteTerminalAgentRecovery(binding.workspaceId, binding.tabId, binding.paneId);
-      } else if (!normalized.ended) {
+      } else if (!normalized.ended && normalized.session) {
         const now = new Date().toISOString();
         this.storage.saveTerminalAgentRecovery({
           ...binding,
@@ -183,7 +272,7 @@ async function readJsonBody(request: IncomingMessage): Promise<Record<string, un
 function normalizeHookPayload(
   source: TerminalAgentKind,
   payload: Record<string, unknown>,
-): { session: { key: 'session_id'; id: string; sessionFile?: string }; ended: boolean } | undefined {
+): { session?: { key: 'session_id'; id: string; sessionFile?: string }; activity: TerminalAgentActivity; chatTitle?: AgentChatTitle; ended: boolean } | undefined {
   const properties = payload.properties && typeof payload.properties === 'object'
     ? payload.properties as Record<string, unknown>
     : payload;
@@ -192,25 +281,63 @@ function normalizeHookPayload(
     : properties.session_id ?? payload.session_id;
   const sessionFileValue = source === 'pi'
     ? properties.session_file ?? payload.session_file
+    : source === 'claude'
+      ? properties.transcript_path ?? properties.transcriptPath ?? payload.transcript_path ?? payload.transcriptPath
+      : undefined;
+  const safeSessionFile = typeof sessionFileValue === 'string'
+    && isAbsolute(sessionFileValue)
+    && existsSync(sessionFileValue)
+    ? sessionFileValue
     : undefined;
   const parsed = TerminalAgentProviderSessionSchema.safeParse({
     key: 'session_id',
     id: idValue,
-    ...(typeof sessionFileValue === 'string' ? { sessionFile: sessionFileValue } : {}),
+    ...(safeSessionFile ? { sessionFile: safeSessionFile } : {}),
   });
-  if (
-    !parsed.success
-    || (source === 'pi' && (
-      !parsed.data.sessionFile
-      || !isAbsolute(parsed.data.sessionFile)
-      || !existsSync(parsed.data.sessionFile)
-    ))
-  ) return undefined;
-  const eventName = String(payload.hook_event_name ?? payload.eventName ?? payload.type ?? '').toLowerCase();
+  if (idValue !== undefined && !parsed.success) return undefined;
+  const session = parsed.success && (source !== 'pi' || safeSessionFile) ? parsed.data : undefined;
+  const eventName = String(payload.hook_event_name ?? payload.eventName ?? payload.type ?? '').toLowerCase().replaceAll(/[._-]/gu, '');
+  const activity = resolveHookActivity(source, eventName, payload);
+  const chatTitle = resolveAgentHookChatTitle(source, eventName, payload);
+  if (!session && !activity && !chatTitle) return undefined;
   return {
-    session: parsed.data,
-    ended: ['sessionend', 'session_end', 'session.shutdown', 'session_shutdown', 'session.deleted'].includes(eventName),
+    ...(session ? { session } : {}),
+    activity: activity ?? 'unknown',
+    ...(chatTitle ? { chatTitle } : {}),
+    ended: ['sessionend', 'sessionshutdown', 'sessiondeleted'].includes(eventName),
   };
+}
+
+/** Maps only provider events with stable lifecycle meaning. */
+function resolveHookActivity(source: TerminalAgentKind, eventName: string, payload: Record<string, unknown>): TerminalAgentActivity | undefined {
+  if (['sessionstart', 'sessioncreated'].includes(eventName)) return 'idle';
+  if (['sessionend', 'sessionshutdown', 'sessiondeleted'].includes(eventName)) return 'done';
+  if (source === 'pi') {
+    if (['beforeagentstart', 'agentstart'].includes(eventName)) return 'working';
+    if (eventName === 'agentend') return 'done';
+  }
+  if (source === 'opencode') {
+    const status = String((payload.properties as Record<string, unknown> | undefined)?.status ?? '').toLowerCase();
+    if (['sessionbusy', 'messagepart'].includes(eventName) || (eventName === 'sessionstatus' && status.includes('busy'))) return 'working';
+    if (eventName === 'sessionidle' || (eventName === 'sessionstatus' && status.includes('idle'))) return 'done';
+    if (['permissionrequest', 'permissionasked'].includes(eventName)) return 'waiting-permission';
+    if (['askuserquestion', 'questionasked'].includes(eventName)) return 'waiting-input';
+  }
+  if (['userpromptsubmit', 'beforeagentstart'].includes(eventName)) return 'working';
+  if (['permissionrequest', 'permissionrequested'].includes(eventName)) return 'waiting-permission';
+  if (['askuserquestion', 'question'].includes(eventName)) return 'waiting-input';
+  if (['stop', 'stopfailure', 'agentend'].includes(eventName)) return 'done';
+  const toolName = String(payload.tool_name ?? payload.toolName ?? '').toLowerCase();
+  if (toolName.includes('askuserquestion')) return 'waiting-input';
+  return undefined;
+}
+
+/** Replaces the endpoint atomically so long-lived managed hooks never cache a dead port. */
+function writeEndpointFile(path: string, endpoint: string): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, `HEARTH_AGENT_SESSION_ENDPOINT=${endpoint}\n`, { mode: 0o600 });
+  renameSync(temporary, path);
 }
 
 /** Returns only configuration locations required to reopen provider-owned state. */
@@ -326,9 +453,19 @@ export function removeManagedAgentHooks(scriptsDirectory: string, probe: AgentRu
 
 function posixHookScript(agent: TerminalAgentKind): string {
   return `#!/bin/sh\n${agent === 'claude' ? "printf '{}\\n'\n" : ''}` +
-    '[ -n "$HEARTH_AGENT_SESSION_ENDPOINT" ] && [ -n "$HEARTH_AGENT_SESSION_TOKEN" ] || { command -p cat >/dev/null 2>&1 || :; exit 0; }\n' +
-    `curl -fsS --connect-timeout 0.25 --max-time 1 -X POST "$HEARTH_AGENT_SESSION_ENDPOINT/hook/${agent}" ` +
-    '-H "Content-Type: application/json" -H "X-Hearth-Agent-Session-Token: $HEARTH_AGENT_SESSION_TOKEN" --data-binary @- >/dev/null 2>&1 || true\n';
+    'payload=$(command -p cat 2>/dev/null || cat)\n' +
+    '[ -n "$HEARTH_AGENT_SESSION_TOKEN" ] || exit 0\n' +
+    'if [ -n "$HEARTH_AGENT_SESSION_ENDPOINT_FILE" ] && [ -r "$HEARTH_AGENT_SESSION_ENDPOINT_FILE" ]; then\n' +
+    '  endpoint=$(sed -n "s/^HEARTH_AGENT_SESSION_ENDPOINT=//p" "$HEARTH_AGENT_SESSION_ENDPOINT_FILE" 2>/dev/null | tail -n 1)\n' +
+    'else endpoint=${HEARTH_AGENT_SESSION_ENDPOINT:-}; fi\n' +
+    '[ -n "$endpoint" ] || exit 0\n' +
+    `if ! curl -fsS --connect-timeout 0.25 --max-time 1 -X POST "$endpoint/hook/${agent}" ` +
+    '-H "Content-Type: application/json" -H "X-Hearth-Agent-Session-Token: $HEARTH_AGENT_SESSION_TOKEN" --data-binary "$payload" >/dev/null 2>&1; then\n' +
+    '  if [ -n "$HEARTH_AGENT_SESSION_SPOOL_FILE" ]; then\n' +
+    '    if [ -f "$HEARTH_AGENT_SESSION_SPOOL_FILE" ]; then size=$(wc -c < "$HEARTH_AGENT_SESSION_SPOOL_FILE" 2>/dev/null || printf 0); else size=0; fi\n' +
+    `    [ "$size" -ge 5242880 ] || printf '{"source":"${agent}","receivedAt":%s,"payload":%s}\\n' "$(($(date +%s 2>/dev/null || printf 0) * 1000))" "$payload" >> "$HEARTH_AGENT_SESSION_SPOOL_FILE" 2>/dev/null || true\n` +
+    '  fi\n' +
+    'fi\nexit 0\n';
 }
 
 function managedCommandMatches(value: unknown, agent: TerminalAgentKind): boolean {
@@ -380,7 +517,7 @@ function installClaudeHook(scriptPath: string, configDirectory?: string): void {
   const hooks = readHooksMap(config);
   if (!hooks) return;
   const command = `/bin/sh ${quotePosix(scriptPath)}`;
-  for (const event of ['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd']) {
+  for (const event of ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PreToolUse', 'Stop', 'SessionEnd']) {
     if (hooks[event] !== undefined && !Array.isArray(hooks[event])) return;
     const current = Array.isArray(hooks[event]) ? hooks[event] as unknown[] : [];
     hooks[event] = [...removeManagedHookDefinitions(current, 'claude'), {
@@ -472,10 +609,13 @@ function removeCodexHook(configDirectory?: string): void {
 function installOpenCodePlugin(configDirectory?: string): void {
   const root = configDirectory || join(homedir(), '.config', 'opencode');
   const path = join(root, 'plugins', `${MANAGED_MARKER}.js`);
-  writeManagedFile(path, `// ${MANAGED_MARKER}\nconst post = async (event) => {\n` +
-    '  const endpoint = process.env.HEARTH_AGENT_SESSION_ENDPOINT; const token = process.env.HEARTH_AGENT_SESSION_TOKEN;\n' +
+  writeManagedFile(path, `// ${MANAGED_MARKER}\nconst messageRoles = new Map();\nconst childSessions = new Set();\nconst post = async (event) => {\n` +
+    '  let endpoint = process.env.HEARTH_AGENT_SESSION_ENDPOINT; const token = process.env.HEARTH_AGENT_SESSION_TOKEN; try { const fs = await import("node:fs"); const file = process.env.HEARTH_AGENT_SESSION_ENDPOINT_FILE; const match = file ? fs.readFileSync(file, "utf8").match(/^HEARTH_AGENT_SESSION_ENDPOINT=(.+)$/m) : null; if (match?.[1]) endpoint = match[1].trim(); } catch {}\n' +
     '  if (!endpoint || !token) return; const properties = event?.properties || {};\n' +
-    '  await fetch(endpoint + "/hook/opencode", { method: "POST", headers: { "content-type": "application/json", "x-hearth-agent-session-token": token }, body: JSON.stringify({ type: event?.type, properties }) }).catch(() => {});\n' +
+    '  const sessionID = properties.sessionID || properties.sessionId || properties.info?.id; if (properties.info?.parentID) { if (sessionID) { childSessions.add(sessionID); if (childSessions.size > 256) childSessions.delete(childSessions.values().next().value); } return; } if (sessionID && childSessions.has(sessionID)) return;\n' +
+    '  if (event?.type === "message.updated" && properties.info?.id) { messageRoles.set(properties.info.id, properties.info.role); if (messageRoles.size > 256) messageRoles.delete(messageRoles.keys().next().value); }\n' +
+    '  const part = properties.part; const isUserText = event?.type === "message.part.updated" && part?.type === "text" && part.synthetic !== true && messageRoles.get(part.messageID) === "user";\n' +
+    '  const payload = isUserText ? { type: "UserPromptSubmit", properties: { sessionID }, prompt: part.text.slice(0, 4096) } : { type: event?.type, properties: { ...properties, ...(sessionID ? { sessionID } : {}) } }; await fetch(endpoint + "/hook/opencode", { method: "POST", headers: { "content-type": "application/json", "x-hearth-agent-session-token": token }, body: JSON.stringify(payload), signal: AbortSignal.timeout(1000) }).catch(async () => { const path = process.env.HEARTH_AGENT_SESSION_SPOOL_FILE; if (!path) return; try { const fs = await import("node:fs"); if (!fs.existsSync(path) || fs.statSync(path).size < 5242880) fs.appendFileSync(path, JSON.stringify({ source: "opencode", receivedAt: Date.now(), payload }) + "\\n"); } catch {} });\n' +
     '};\nexport const HearthAgentSession = async () => ({ event: async ({ event }) => post(event) });\nexport default HearthAgentSession;\n');
 }
 
@@ -485,9 +625,9 @@ function installPiExtension(configDirectory?: string): void {
   writeManagedFile(path, `// ${MANAGED_MARKER}\nexport default function (pi) {\n` +
     '  let session = {};\n' +
     '  const update = (ctx) => { const manager = ctx?.sessionManager; const session_id = manager?.getSessionId?.(); const session_file = manager?.getSessionFile?.(); if (typeof session_id === "string" && session_id && typeof session_file === "string" && session_file) session = { session_id, session_file }; };\n' +
-    '  const post = async (eventName, ctx) => { update(ctx); const endpoint = process.env.HEARTH_AGENT_SESSION_ENDPOINT; const token = process.env.HEARTH_AGENT_SESSION_TOKEN; const session_id = session.session_id; const session_file = session.session_file; if (!endpoint || !token || !session_id || !session_file) return; let persisted = false; try { persisted = require("fs").existsSync(session_file); } catch {} if (!persisted) return; await fetch(endpoint + "/hook/pi", { method: "POST", headers: { "content-type": "application/json", "x-hearth-agent-session-token": token }, body: JSON.stringify({ eventName, session_id, session_file }) }).catch(() => {}); };\n' +
+    '  const post = async (eventName, ctx, event) => { update(ctx); let endpoint = process.env.HEARTH_AGENT_SESSION_ENDPOINT; const token = process.env.HEARTH_AGENT_SESSION_TOKEN; const session_id = session.session_id; const session_file = session.session_file; try { const file = process.env.HEARTH_AGENT_SESSION_ENDPOINT_FILE; const match = file ? require("fs").readFileSync(file, "utf8").match(/^HEARTH_AGENT_SESSION_ENDPOINT=(.+)$/m) : null; if (match?.[1]) endpoint = match[1].trim(); } catch {} if (!endpoint || !token || !session_id || !session_file) return; let persisted = false; try { persisted = require("fs").existsSync(session_file); } catch {} if (!persisted) return; const payload = { eventName, session_id, session_file, ...(typeof event?.prompt === "string" ? { prompt: event.prompt.slice(0, 4096) } : {}) }; await fetch(endpoint + "/hook/pi", { method: "POST", headers: { "content-type": "application/json", "x-hearth-agent-session-token": token }, body: JSON.stringify(payload), signal: AbortSignal.timeout(1000) }).catch(() => { const path = process.env.HEARTH_AGENT_SESSION_SPOOL_FILE; if (!path) return; try { const fs = require("fs"); if (!fs.existsSync(path) || fs.statSync(path).size < 5242880) fs.appendFileSync(path, JSON.stringify({ source: "pi", receivedAt: Date.now(), payload }) + "\\n"); } catch {} }); };\n' +
     '  pi.on("session_start", (_event, ctx) => void post("session_start", ctx));\n' +
-    '  pi.on("before_agent_start", (_event, ctx) => void post("before_agent_start", ctx));\n' +
+    '  pi.on("before_agent_start", (event, ctx) => void post("before_agent_start", ctx, event));\n' +
     '  pi.on("agent_end", (_event, ctx) => void post("agent_end", ctx));\n' +
     '}\n');
 }

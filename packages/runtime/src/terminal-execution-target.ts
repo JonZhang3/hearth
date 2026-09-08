@@ -7,17 +7,19 @@ import { basename, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
 import type * as NodePty from 'node-pty';
-import type {
-  ProcessIdentity,
-  ResourceOwnershipRecord,
-  TerminalCreateParams,
-  TerminalExecutionTarget,
-  TerminalExit,
-  TerminalAgentKind,
+import {
+  TerminalAgentKindSchema,
+  type ProcessIdentity,
+  type ResourceOwnershipRecord,
+  type TerminalCreateParams,
+  type TerminalExecutionTarget,
+  type TerminalExit,
+  type TerminalAgentKind,
 } from '@hearth/contracts';
 import { HearthRuntimeError } from './errors.ts';
 import { buildSystemSshArgs, findSystemSsh, resolveSshTarget } from './ssh-config.ts';
 import type { SshTargetManager } from './ssh-target-manager.ts';
+import { prepareLocalShellLaunch } from './terminal-shell-integration.ts';
 
 const runtimeRequire = createRequire(typeof __filename === 'string' ? __filename : import.meta.url);
 const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
@@ -48,8 +50,10 @@ export interface TerminalProcessHandle {
   readonly ownershipScope: ResourceOwnershipRecord['ownershipScope'];
   readonly target: TerminalExecutionTarget;
   readonly shellName: string;
+  readonly commandMarkers: boolean;
   resolveCwd(): Promise<string | undefined>;
   inspectClose(): Promise<{ requiresConfirmation: boolean; processName?: string }>;
+  inspectForeground(): Promise<{ kind: 'agent' | 'shell' | 'other' | 'unknown'; agent?: TerminalAgentKind }>;
   onData(listener: (data: string) => void): () => void;
   onExit(listener: (exit: { code: number; signal?: number }) => void): () => void;
   write(data: string): void;
@@ -83,6 +87,7 @@ class NodePtyHandle implements TerminalProcessHandle {
     readonly ownershipScope: ResourceOwnershipRecord['ownershipScope'],
     private readonly processName: string,
     readonly shellName: string,
+    readonly commandMarkers: boolean,
     initialCwd: string,
     superviseUnixGroup: boolean,
     ownershipHelper?: OwnershipHelper,
@@ -145,6 +150,31 @@ class NodePtyHandle implements TerminalProcessHandle {
       ? await hasWindowsDescendantProcess(this.child.pid)
       : await hasUnixForegroundProcess(this.child.pid));
     return { requiresConfirmation, ...(requiresConfirmation ? { processName: this.processName } : {}) };
+  }
+
+  /** Identifies the local foreground command without treating an unavailable process table as exit proof. */
+  async inspectForeground(): Promise<{ kind: 'agent' | 'shell' | 'other' | 'unknown'; agent?: TerminalAgentKind }> {
+    if (this.target.kind !== 'local') return { kind: 'unknown' };
+    const runnerState = this.agentStatePath ? readAgentRunnerState(this.agentStatePath) : undefined;
+    if (runnerState === 'agent') return { kind: 'agent' };
+    if (process.platform === 'win32') {
+      const descendants = await readWindowsDescendantProcesses(this.child.pid);
+      if (!descendants) return { kind: 'unknown' };
+      for (const process of descendants) {
+        const agent = recognizeTerminalAgentProcess(process.processName, process.commandLine);
+        if (agent) return { kind: 'agent', agent };
+      }
+      return descendants.length > 0 ? { kind: 'other' } : { kind: 'shell' };
+    }
+    const foregroundChain = await readUnixForegroundProcessChain(this.child.pid);
+    if (!foregroundChain?.length) return { kind: 'unknown' };
+    for (const process of foregroundChain) {
+      const agent = recognizeTerminalAgentProcess(process.processName, process.commandLine);
+      if (agent) return { kind: 'agent', agent };
+    }
+    const base = executableBaseName(foregroundChain[0]?.processName ?? '');
+    const shell = this.shellName.split('/').at(-1)?.toLowerCase().replace(/\.exe$/u, '') ?? '';
+    return base === shell ? { kind: 'shell' } : { kind: 'other' };
   }
 
   signal(signal: 'SIGHUP' | 'SIGINT' | 'SIGTERM' | 'SIGKILL' | 'SIGWINCH'): void {
@@ -233,34 +263,147 @@ export async function hasUnixForegroundProcess(rootPid: number): Promise<boolean
   return true;
 }
 
+interface InspectedProcess {
+  pid: number;
+  parentPid: number;
+  processGroupId?: number;
+  processName: string;
+  commandLine: string;
+}
+
+/** Reads the foreground process and its ancestors so nested shells remain owned by the outer Agent. */
+async function readUnixForegroundProcessChain(rootPid: number): Promise<InspectedProcess[] | undefined> {
+  try {
+    const { stdout: groupOutput } = await execFileAsync('/bin/ps', ['-o', 'tpgid=', '-p', String(rootPid)], {
+      timeout: 1_000,
+      maxBuffer: 16 * 1024,
+    });
+    const foregroundGroup = Number(groupOutput.trim());
+    if (!Number.isInteger(foregroundGroup) || foregroundGroup <= 0) return undefined;
+    const { stdout } = await execFileAsync('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,comm=,args='], {
+      timeout: 1_000,
+      maxBuffer: 2 * 1024 * 1024,
+    });
+    const processes = new Map<number, InspectedProcess>();
+    for (const line of stdout.split(/\r?\n/u)) {
+      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)(?:\s+(.*))?$/u.exec(line);
+      if (!match) continue;
+      const process = {
+        pid: Number(match[1]),
+        parentPid: Number(match[2]),
+        processGroupId: Number(match[3]),
+        processName: match[4] ?? '',
+        commandLine: match[5] ?? '',
+      };
+      processes.set(process.pid, process);
+    }
+    const chain: InspectedProcess[] = [];
+    const visited = new Set<number>();
+    const foregroundProcesses = [...processes.values()].filter((process) => process.processGroupId === foregroundGroup);
+    for (const foregroundProcess of foregroundProcesses) {
+      let current: InspectedProcess | undefined = foregroundProcess;
+      while (current && !visited.has(current.pid)) {
+        chain.push(current);
+        visited.add(current.pid);
+        if (current.pid === rootPid) break;
+        current = processes.get(current.parentPid);
+      }
+    }
+    return chain.length > 0 ? chain : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const INTERPRETER_AGENT_PATHS: Partial<Record<TerminalAgentKind, readonly string[]>> = {
+  codex: ['/@openai/codex/', '/codex/bin/'],
+  claude: ['/@anthropic-ai/claude-code/'],
+  pi: ['/@mariozechner/pi-coding-agent/'],
+  opencode: ['/opencode-ai/'],
+};
+
+/** Recognizes supported Provider CLIs from either native executables or fixed interpreter entrypoint paths. */
+export function recognizeTerminalAgentProcess(processName: string, commandLine = ''): TerminalAgentKind | undefined {
+  const base = executableBaseName(processName);
+  const direct = TerminalAgentKindSchema.options.find((candidate) => base === candidate || base.startsWith(`${candidate}-`));
+  if (direct) return direct;
+  if (!['node', 'bun', 'python', 'python3'].includes(base)) return undefined;
+  const entrypoint = readInterpreterEntrypoint(commandLine, base);
+  if (!entrypoint) return undefined;
+  const normalizedEntrypoint = entrypoint.toLowerCase().replaceAll('\\', '/');
+  return TerminalAgentKindSchema.options.find((candidate) => INTERPRETER_AGENT_PATHS[candidate]?.some((path) => normalizedEntrypoint.includes(path)));
+}
+
+/** Extracts only the interpreter entrypoint, excluding arbitrary command arguments from identity matching. */
+function readInterpreterEntrypoint(commandLine: string, interpreter: string): string | undefined {
+  const tokens: string[] = [];
+  const pattern = /"([^"]*)"|'([^']*)'|(\S+)/gu;
+  for (const match of commandLine.matchAll(pattern)) tokens.push(match[1] ?? match[2] ?? match[3] ?? '');
+  const optionsWithValue = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader']);
+  const firstArgument = executableBaseName(tokens[0] ?? '') === interpreter ? 1 : 0;
+  for (let index = firstArgument; index < tokens.length; index += 1) {
+    const token = tokens[index] ?? '';
+    if (token === '--') continue;
+    if (token.startsWith('-')) {
+      if (optionsWithValue.has(token)) index += 1;
+      if (['-e', '--eval', '-p', '--print'].includes(token)) return undefined;
+      continue;
+    }
+    return token;
+  }
+  return undefined;
+}
+
+function executableBaseName(value: string): string {
+  return value.split(/[\\/]/u).at(-1)?.toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/u, '') ?? '';
+}
+
 const WINDOWS_DESCENDANT_SCRIPT = String.raw`
 $root = [int]$args[0]
-$all = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId)
+$all = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, CommandLine)
 $known = [System.Collections.Generic.HashSet[int]]::new()
 $known.Add($root) | Out-Null
-$found = $false
+$descendants = @()
 do {
   $changed = $false
   foreach ($process in $all) {
     if ($known.Contains([int]$process.ParentProcessId) -and -not $known.Contains([int]$process.ProcessId)) {
       $known.Add([int]$process.ProcessId) | Out-Null
-      $found = $true
+      $descendants += $process
       $changed = $true
     }
   }
 } while ($changed)
-if ($found) { 'active' } else { 'idle' }
+@($descendants) | ConvertTo-Json -Compress
 `;
 
 async function hasWindowsDescendantProcess(rootPid: number): Promise<boolean> {
+  const descendants = await readWindowsDescendantProcesses(rootPid);
+  return descendants === undefined || descendants.length > 0;
+}
+
+/** Reads owned Windows descendants without trusting cached process state. */
+async function readWindowsDescendantProcesses(rootPid: number): Promise<InspectedProcess[] | undefined> {
   try {
     const executable = `${process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
     const { stdout } = await execFileAsync(executable, [
       '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_DESCENDANT_SCRIPT, String(rootPid),
     ], { timeout: 2_000, windowsHide: true, maxBuffer: 64 * 1024 });
-    return stdout.trim() === 'active';
+    const parsed: unknown = JSON.parse(stdout.trim() || '[]');
+    const rows = Array.isArray(parsed) ? parsed : [parsed];
+    return rows.flatMap((row) => {
+      if (!row || typeof row !== 'object') return [];
+      const value = row as Record<string, unknown>;
+      const pid = Number(value.ProcessId);
+      const parentPid = Number(value.ParentProcessId);
+      const processName = typeof value.Name === 'string' ? value.Name : '';
+      const commandLine = typeof value.CommandLine === 'string' ? value.CommandLine : '';
+      return Number.isInteger(pid) && Number.isInteger(parentPid) && processName
+        ? [{ pid, parentPid, processName, commandLine }]
+        : [];
+    });
   } catch {
-    return true;
+    return undefined;
   }
 }
 
@@ -437,13 +580,6 @@ function terminalEnvironment(extra?: Record<string, string>): Record<string, str
   return environment;
 }
 
-/** Prepends a dynamic OSC 7 report to cmd.exe prompts while preserving the user's prompt text. */
-function localTerminalEnvironment(file: string, extra?: Record<string, string>): Record<string, string> | undefined {
-  if (process.platform !== 'win32' || basename(file).toLowerCase() !== 'cmd.exe') return extra;
-  const inheritedPrompt = extra?.PROMPT ?? process.env.PROMPT ?? '$P$G';
-  return { ...extra, PROMPT: `$E]7;file://localhost/$P$E\\${inheritedPrompt}` };
-}
-
 function spawnPty(file: string, args: string[], input: TerminalCreateParams, cwd: string, environment?: Record<string, string>): NodePty.IPty {
   try {
     return pty.spawn(file, args, {
@@ -466,6 +602,17 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
 
   async spawn(input: TerminalCreateParams, cwd: string, options?: TerminalSpawnOptions): Promise<TerminalProcessHandle> {
     const file = process.platform === 'win32' ? (process.env.COMSPEC || 'cmd.exe') : (process.env.SHELL || '/bin/zsh');
+    const shellLaunch = this.runnerDirectory
+      ? prepareLocalShellLaunch(file, join(this.runnerDirectory, 'shell-integration'), options?.environment)
+      : {
+          kind: 'unknown' as const,
+          args: process.platform === 'win32' ? [] : ['-l'],
+          environment: {},
+          commandMarkers: false,
+          integrationRoot: '',
+          continuationValue: '',
+          originalZdotdirPresent: false,
+        };
     const agentLaunch = options?.agentLaunch;
     const runnerPath = agentLaunch && this.runnerDirectory
       ? process.platform === 'win32'
@@ -480,10 +627,13 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
       : file;
     const args = agentLaunch && runnerPath && agentStatePath
       ? process.platform === 'win32'
-        ? ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', runnerPath, agentStatePath, file, agentLaunch.executable, ...agentLaunch.args]
-        : [runnerPath, agentStatePath, file, agentLaunch.executable, ...agentLaunch.args]
-      : process.platform === 'win32' ? [] : ['-l'];
-    const child = spawnPty(launchFile, args, input, cwd, localTerminalEnvironment(file, options?.environment));
+        ? ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', runnerPath, agentStatePath, file, shellLaunch.kind, shellLaunch.continuationValue, agentLaunch.executable, ...agentLaunch.args]
+        : [runnerPath, agentStatePath, file, shellLaunch.kind, shellLaunch.integrationRoot, shellLaunch.originalZdotdirPresent ? '1' : '0', shellLaunch.continuationValue, agentLaunch.executable, ...agentLaunch.args]
+      : shellLaunch.args;
+    const environment = agentLaunch
+      ? options?.environment
+      : { ...options?.environment, ...shellLaunch.environment };
+    const child = spawnPty(launchFile, args, input, cwd, environment);
     if (process.platform === 'win32') {
       try {
         const helper = await startWindowsJobHelper(child.pid);
@@ -493,6 +643,7 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
           { kind: 'windows-job', id: `job:${child.pid}:${randomUUID()}` },
           agentLaunch?.agent ?? basename(file),
           basename(file),
+          shellLaunch.commandMarkers,
           cwd,
           false,
           helper,
@@ -509,6 +660,7 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
       { kind: 'process-group', id: child.pid },
       agentLaunch?.agent ?? basename(file),
       basename(file),
+      shellLaunch.commandMarkers,
       cwd,
       true,
       undefined,
@@ -525,6 +677,8 @@ function ensureWindowsAgentRunner(directory: string): string {
     'param(',
     '  [Parameter(Mandatory=$true)][string]$StatePath,',
     '  [Parameter(Mandatory=$true)][string]$LoginShell,',
+    '  [Parameter(Mandatory=$true)][string]$ShellKind,',
+    '  [Parameter(Mandatory=$true)][string]$ShellBootstrap,',
     '  [Parameter(Mandatory=$true)][string]$Executable,',
     '  [Parameter(ValueFromRemainingArguments=$true)][string[]]$AgentArgs',
     ')',
@@ -533,7 +687,14 @@ function ensureWindowsAgentRunner(directory: string): string {
     '$status = $LASTEXITCODE',
     "Set-Content -LiteralPath $StatePath -Value 'shell' -NoNewline",
     '[Console]::Write("`r`n$([char]27)[2m── agent process ended ($status); starting login shell ──$([char]27)[0m`r`n")',
-    '& $LoginShell',
+    'if ($ShellKind -eq "powershell") {',
+    '  & $LoginShell -NoLogo -NoExit -EncodedCommand $ShellBootstrap',
+    '} elseif ($ShellKind -eq "cmd") {',
+    '  $env:PROMPT = $ShellBootstrap',
+    '  & $LoginShell',
+    '} else {',
+    '  & $LoginShell',
+    '}',
     'exit $LASTEXITCODE',
     '',
   ].join('\r\n');
@@ -552,14 +713,32 @@ function ensurePosixAgentRunner(directory: string): string {
     '#!/bin/sh',
     'state_path="$1"',
     'login_shell="$2"',
-    'shift 2',
+    'shell_kind="$3"',
+    'integration_root="$4"',
+    'original_zdotdir_present="$5"',
+    'continuation_value="$6"',
+    'shift 6',
     'umask 077',
     'printf "agent\\n" > "$state_path"',
     '"$@"',
     'status=$?',
     'printf "shell\\n" > "$state_path"',
+    'printf "\\033]133;D;%s\\007" "$status"',
     'printf "\\r\\n\\033[2m── agent process ended (%s); starting login shell ──\\033[0m\\r\\n" "$status"',
-    'exec "$login_shell" -l',
+    'case "$shell_kind" in',
+    '  zsh)',
+    '    HEARTH_ORIGINAL_ZDOTDIR_PRESENT="$original_zdotdir_present" HEARTH_ORIGINAL_ZDOTDIR="$continuation_value" ZDOTDIR="$integration_root/zsh" exec "$login_shell" -l',
+    '    ;;',
+    '  bash)',
+    '    exec "$login_shell" --rcfile "$integration_root/bash/rcfile" -i',
+    '    ;;',
+    '  fish)',
+    '    HEARTH_FISH_INTEGRATION_PATH="$continuation_value" exec "$login_shell" -l -C \'source "$HEARTH_FISH_INTEGRATION_PATH"; set -e HEARTH_FISH_INTEGRATION_PATH\'',
+    '    ;;',
+    '  *)',
+    '    exec "$login_shell" -l',
+    '    ;;',
+    'esac',
     '',
   ].join('\n');
   try {
@@ -600,7 +779,7 @@ export class WslExecutionTargetAdapter implements ExecutionTargetAdapter {
       const rootPid = await readWslRootPid(executable, input.target.distro, args.pidPath);
       return new NodePtyHandle(child, input.target, {
         kind: 'wsl-scope', distro: input.target.distro, rootPid, incarnation, leaseId,
-      }, 'wsl', 'wsl', cwd, false, ownershipHelper);
+      }, 'wsl', 'wsl', false, cwd, false, ownershipHelper);
     } catch (error) {
       ownershipHelper.release(true);
       try { child?.kill(); } catch { /* Spawn failure owns best-effort cleanup. */ }
@@ -625,13 +804,13 @@ export class SystemOpenSshExecutionTargetAdapter implements ExecutionTargetAdapt
     if (process.platform === 'win32') {
       try {
         const helper = await startWindowsJobHelper(child.pid);
-        return new NodePtyHandle(child, input.target, { kind: 'ssh-transport', localProcess: identity }, 'ssh', 'ssh', _cwd, false, helper);
+        return new NodePtyHandle(child, input.target, { kind: 'ssh-transport', localProcess: identity }, 'ssh', 'ssh', false, _cwd, false, helper);
       } catch (error) {
         try { child.kill(); } catch { /* Failed ownership setup still closes the SSH transport. */ }
         throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Cannot establish Windows SSH transport ownership: ${error instanceof Error ? error.message : String(error)}`, true);
       }
     }
-    return new NodePtyHandle(child, input.target, { kind: 'ssh-transport', localProcess: identity }, 'ssh', 'ssh', _cwd, true);
+    return new NodePtyHandle(child, input.target, { kind: 'ssh-transport', localProcess: identity }, 'ssh', 'ssh', false, _cwd, true);
   }
 }
 

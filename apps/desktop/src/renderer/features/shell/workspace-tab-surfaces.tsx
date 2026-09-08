@@ -97,20 +97,34 @@ function WorkspaceSurfacePlaneComponent({
     const plane = planeRef.current;
     if (!root || !plane || tabIds.length === 0) return;
 
-    const entries = tabIds.flatMap((tabId) => {
+    const cached = new Map<string, WorkspaceSurfaceGeometry>();
+    const cachedSurfaces = new Map<string, HTMLElement>();
+    const observedAnchors = new Set<HTMLElement>();
+    let frame: number | undefined;
+
+    /** Resolves the current DOM nodes because retained surfaces may mount after the plane effect. */
+    const collectEntries = () => tabIds.flatMap((tabId) => {
       const escapedId = CSS.escape(tabId);
       const anchor = root.querySelector<HTMLElement>(`[data-workspace-tab-anchor="${escapedId}"]`);
       const surface = plane.querySelector<HTMLElement>(`[data-workspace-retained-surface="${escapedId}"]`);
       return anchor && surface ? [{ anchor, surface, tabId }] : [];
     });
-    const surfacesByTabId = new Map(entries.map(({ surface, tabId }) => [tabId, surface]));
-    const cached = new Map<string, WorkspaceSurfaceGeometry>();
-    let frame: number | undefined;
 
     /** Reads all geometry before writing styles so one surface cannot invalidate another measurement. */
     const update = (): void => {
       frame = undefined;
+      const entries = collectEntries();
       const rootRect = root.getBoundingClientRect();
+      for (const { anchor, surface, tabId } of entries) {
+        if (!observedAnchors.has(anchor)) {
+          observedAnchors.add(anchor);
+          resizeObserver.observe(anchor);
+        }
+        if (cachedSurfaces.get(tabId) !== surface) {
+          cachedSurfaces.set(tabId, surface);
+          cached.delete(tabId);
+        }
+      }
       const placements = entries.map(({ anchor, tabId }) => ({
         tabId,
         geometry: resolveWorkspaceSurfaceGeometry(rootRect, anchor.getBoundingClientRect()),
@@ -118,11 +132,12 @@ function WorkspaceSurfacePlaneComponent({
       const updates = selectWorkspaceSurfaceUpdates(cached, placements);
       for (const { geometry, tabId } of updates) cached.set(tabId, geometry);
       for (const { geometry, tabId } of updates) {
-        const surface = surfacesByTabId.get(tabId);
+        const surface = cachedSurfaces.get(tabId);
         if (!surface) continue;
         surface.style.transform = `translate3d(${geometry.left}px, ${geometry.top}px, 0)`;
         surface.style.width = `${geometry.width}px`;
         surface.style.height = `${geometry.height}px`;
+        surface.setAttribute('data-workspace-surface-placed', '');
       }
     };
 
@@ -132,13 +147,15 @@ function WorkspaceSurfacePlaneComponent({
       frame = window.requestAnimationFrame(update);
     };
 
-    update();
-    const observer = new ResizeObserver(scheduleUpdate);
-    observer.observe(root);
-    for (const { anchor } of entries) observer.observe(anchor);
+    const resizeObserver = new ResizeObserver(scheduleUpdate);
+    const mutationObserver = new MutationObserver(scheduleUpdate);
+    resizeObserver.observe(root);
+    mutationObserver.observe(plane, { childList: true });
     window.addEventListener('resize', scheduleUpdate);
+    update();
     return () => {
-      observer.disconnect();
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
       window.removeEventListener('resize', scheduleUpdate);
       if (frame !== undefined) window.cancelAnimationFrame(frame);
     };

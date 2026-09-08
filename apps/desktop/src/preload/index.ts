@@ -19,6 +19,9 @@ import {
   type ProviderChangedEvent,
   type ProviderApplicationSettings,
   type ProviderApplicationSettingsPatch,
+  SystemNotificationRequestSchema,
+  type NotificationNavigationTarget,
+  type SystemNotificationRequest,
   type ProviderBackgroundActivity,
   type ProviderMaintenancePrepareInput,
   type ProviderMaintenanceResult,
@@ -202,6 +205,11 @@ export interface HearthTerminalApi {
   onEvent(listener: (event: TerminalRuntimeEvent) => void): () => void;
 }
 
+export interface HearthNotificationApi {
+  dispatch(request: SystemNotificationRequest): Promise<{ shown: boolean }>;
+  onActivated(listener: (target: NotificationNavigationTarget) => void): () => void;
+}
+
 export interface HearthSshTargetApi {
   list(): Promise<SshTarget[]>;
   add(target: SshTargetCreate): Promise<SshTarget>;
@@ -260,8 +268,6 @@ export interface HearthDesktopApi {
   /** Synchronizes the active product locale used by native desktop dialogs. */
   setLocale(locale: DesktopLocale): Promise<null>;
   getAppVersion(): Promise<string>;
-  /** Distinguishes a cold application launch from reopening a window in the same process. */
-  getWindowOpenReason(): Promise<'initial' | 'reactivation'>;
   pickProjectDirectory(): Promise<string | null>;
   getDefaultProjectParentDirectory(): Promise<string>;
   listProjects(): Promise<ProjectWithWorkspaces[]>;
@@ -278,6 +284,7 @@ export interface HearthDesktopApi {
   openExternal(url: string): Promise<void>;
   readonly clipboard: HearthClipboardApi;
   readonly terminal: HearthTerminalApi;
+  readonly notifications: HearthNotificationApi;
   readonly providers: HearthProviderApi;
   readonly chat: HearthChatApi;
   readonly browser: HearthBrowserApi;
@@ -353,6 +360,15 @@ const providers: HearthProviderApi = {
     };
     ipcRenderer.on('hearth:provider:changed', handler);
     return () => ipcRenderer.removeListener('hearth:provider:changed', handler);
+  },
+};
+
+const notifications: HearthNotificationApi = {
+  dispatch: (request) => ipcRenderer.invoke('hearth:notification:dispatch', SystemNotificationRequestSchema.parse(request)),
+  onActivated: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, target: NotificationNavigationTarget) => listener(target);
+    ipcRenderer.on('hearth:notification:activated', handler);
+    return () => ipcRenderer.removeListener('hearth:notification:activated', handler);
   },
 };
 
@@ -520,7 +536,6 @@ const desktopApi: HearthDesktopApi = {
   getPreferredSystemLanguages: () => ipcRenderer.invoke('hearth:system:preferred-languages'),
   setLocale: (locale) => ipcRenderer.invoke('hearth:system:set-locale', locale),
   getAppVersion: () => ipcRenderer.invoke('hearth:system:app-version'),
-  getWindowOpenReason: () => ipcRenderer.invoke('hearth:window:open-reason'),
   pickProjectDirectory: () => ipcRenderer.invoke('hearth:project:pick-directory'),
   getDefaultProjectParentDirectory: () => ipcRenderer.invoke('hearth:project:default-parent-directory'),
   listProjects: () => ipcRenderer.invoke('hearth:project:list'),
@@ -544,6 +559,7 @@ const desktopApi: HearthDesktopApi = {
   openExternal: (url) => ipcRenderer.invoke('hearth:external:open', url),
   clipboard: clipboardApi,
   terminal,
+  notifications,
   providers,
   chat,
   browser,

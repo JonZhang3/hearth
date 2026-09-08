@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import {
   buildWindowsJobHelperArgs,
   buildWslLaunchArgs,
+  recognizeTerminalAgentProcess,
   resolvePackagedNodePtyPath,
 } from './terminal-execution-target';
 
@@ -30,4 +31,11 @@ test('Windows Job Object helper enables kill-on-close and passes PID as argv dat
   expect(args.at(-1)).toBe('4242');
   expect(args[4]).toContain('0x00002000');
   expect(args[4]).toContain('AssignProcessToJobObject');
+});
+
+test('foreground Agent recognition accepts native binaries and fixed interpreter entrypoints', () => {
+  expect(recognizeTerminalAgentProcess('/opt/homebrew/bin/codex')).toBe('codex');
+  expect(recognizeTerminalAgentProcess('/usr/bin/node', '/usr/bin/node /opt/lib/node_modules/@openai/codex/bin/codex.js')).toBe('codex');
+  expect(recognizeTerminalAgentProcess('/usr/bin/node', '/tmp/project/codex-notes.js')).toBeUndefined();
+  expect(recognizeTerminalAgentProcess('/usr/bin/node', '/tmp/project/server.js --help /opt/lib/node_modules/@openai/codex/bin/codex.js')).toBeUndefined();
 });

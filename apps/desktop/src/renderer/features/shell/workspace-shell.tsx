@@ -19,7 +19,7 @@ import {
   SidebarRightIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import type { BrowserTab, ChatTab, FileTab, GitDiffTab, ProviderInstanceId, ProviderSettingsEntry, WorkspaceTab, WorkspaceTabGroupId } from "@hearth/contracts";
+import { TerminalTabSchema, type BrowserTab, type ChatTab, type FileTab, type GitDiffTab, type ProviderInstanceId, type ProviderSettingsEntry, type TerminalTab, type WorkspaceTab, type WorkspaceTabGroupId } from "@hearth/contracts";
 import type {
   PlaceholderTabKind,
   WorkspaceSidebarTool,
@@ -86,6 +86,7 @@ import { WorkspaceTabLayout } from "./workspace-tab-layout";
 import { visibleWorkspaceTabIds } from "./workspace-tab-surfaces";
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { ProviderIcon } from '../providers/provider-icons';
+import { providerDisplayName, terminalSessionDisplayTitle } from '../providers/provider-presentation';
 
 const RESOURCE_ACTIONS: ReadonlyArray<{
   kind: Exclude<PlaceholderTabKind, "file">;
@@ -219,6 +220,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   const setAddProjectOpen = useAppStore((state) => state.setAddProjectOpen);
   const initializeWorkspace = useAppStore((state) => state.initializeWorkspace);
   const providerEntries = useAppStore((state) => state.providerEntries);
+  const terminalSessions = useAppStore((state) => state.terminalSessions);
   const loadProviders = useAppStore((state) => state.loadProviders);
   const openSettings = useAppStore((state) => state.openSettings);
   const model = useWorkspaceModel();
@@ -364,7 +366,14 @@ export function WorkspaceShell({ active }: { active: boolean }) {
     (tab: WorkspaceTab) => workspacePath ? renderTabContent(workspacePath, tab, t, !standalone) : null,
     [standalone, t, workspacePath],
   );
-  const getWorkspaceTabTitle = useCallback((tab: WorkspaceTab) => getTabDisplayTitle(tab, t), [t]);
+  const getWorkspaceTabTitle = useCallback((tab: WorkspaceTab) => {
+    if (tab.kind === 'terminal' && tab.customTitle === null) {
+      const session = Object.values(terminalSessions).find((candidate) => candidate.tabId === tab.id && candidate.paneId === tab.activePaneId);
+      const sessionTitle = session ? terminalSessionDisplayTitle(session.agent, session.terminalTitle) : undefined;
+      if (sessionTitle) return sessionTitle;
+    }
+    return getTabDisplayTitle(tab, t);
+  }, [t, terminalSessions]);
   const handleActivateTab = useCallback((tabId: string) => { void model.activateTab(tabId); }, [model.activateTab]);
   const handleActivateTool = useCallback((toolId: WorkspaceSidebarTool) => { void model.setSidebarTool(toolId); }, [model.setSidebarTool]);
   const handleCloseTab = useCallback((tabId: string) => { void model.closeTab(tabId); }, [model.closeTab]);
@@ -713,7 +722,31 @@ function workspaceTabIcon(tab: WorkspaceTab) {
   if (isReadyFileTab(tab)) return <WorkspaceFileTabIcon tab={tab} />;
   if (isReadyGitDiffTab(tab)) return <WorkspaceGitDiffTabIcon tab={tab} />;
   if (isReadyBrowserTab(tab)) return <HugeiconsIcon icon={Globe02Icon} className="size-4" strokeWidth={1.6} />;
+  const terminal = TerminalTabSchema.safeParse(tab);
+  if (terminal.success) return <TerminalAgentTabIcon tab={terminal.data} />;
   return undefined;
+}
+
+/** Displays live Provider identity and activity for the active pane in a Terminal tab. */
+function TerminalAgentTabIcon({ tab }: { tab: TerminalTab }) {
+  const session = useAppStore((state) => Object.values(state.terminalSessions).find(
+    (candidate) => candidate.tabId === tab.id && candidate.paneId === tab.activePaneId,
+  ));
+  if (!session?.agent) {
+    return (
+      <span className="grid size-4 shrink-0 place-items-center">
+        <HugeiconsIcon icon={ComputerTerminal01Icon} className="size-4" strokeWidth={1.6} aria-hidden="true" />
+      </span>
+    );
+  }
+  const waiting = session.agent.activity === 'waiting-input' || session.agent.activity === 'waiting-permission';
+  return (
+    <span className="relative grid size-4 shrink-0 place-items-center">
+      <ProviderIcon kind={session.agent.kind} displayName={providerDisplayName(session.agent.kind)} className="size-3.5" />
+      {session.agent.activity === 'working' ? <span className="absolute -top-0.5 -right-0.5 size-1.5 animate-pulse rounded-full bg-primary ring-2 ring-background" /> : null}
+      {waiting ? <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-amber-500 ring-2 ring-background" /> : null}
+    </span>
+  );
 }
 
 /** Displays Git diff identity and any unsaved modified-side draft. */

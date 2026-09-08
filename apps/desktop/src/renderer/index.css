@@ -18,6 +18,11 @@ body,
   -webkit-app-region: no-drag;
 }
 
+/** Prevents a retained surface from painting at the Workspace origin before its anchor is measured. */
+[data-workspace-retained-surface]:not([data-workspace-surface-placed]) {
+  visibility: hidden;
+}
+
 /** Keeps every Settings surface, including portaled overlays, on the user UI size. */
 .settings-ui-font-size,
 .settings-ui-font-size * {

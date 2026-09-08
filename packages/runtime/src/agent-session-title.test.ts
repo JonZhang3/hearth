@@ -1,0 +1,68 @@
+import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { TerminalAgentStateSchema } from '@hearth/contracts';
+import { mergeAgentChatTitle, normalizeAgentChatTitle, readAgentSessionChatTitle, resolveAgentHookChatTitle } from './agent-session-title.ts';
+
+describe('Agent Session title', () => {
+  test('uses native hook titles before prompt fallbacks', () => {
+    expect(resolveAgentHookChatTitle('claude', 'userpromptsubmit', {
+      hook_event_name: 'UserPromptSubmit',
+      prompt: 'Explain this repository',
+    })).toEqual({ title: 'Explain this repository', source: 'prompt' });
+    expect(resolveAgentHookChatTitle('opencode', 'sessionupdated', {
+      type: 'session.updated',
+      properties: { info: { title: 'Fix login flow' } },
+    })).toEqual({ title: 'Fix login flow', source: 'native' });
+  });
+
+  test('keeps the first prompt until a native title arrives and resets it for a new Session', () => {
+    const first = { title: 'First prompt', source: 'prompt' as const };
+    expect(mergeAgentChatTitle(first, { title: 'Later prompt', source: 'prompt' }, false)).toEqual(first);
+    expect(mergeAgentChatTitle(first, { title: 'Native title', source: 'native' }, false))
+      .toEqual({ title: 'Native title', source: 'native' });
+    expect(mergeAgentChatTitle(first, undefined, true)).toBeUndefined();
+  });
+
+  test('normalizes whitespace, controls, and Unicode length', () => {
+    expect(normalizeAgentChatTitle('  Fix\n\tlogin\u0000 flow  ')).toBe('Fix login flow');
+    expect(Array.from(normalizeAgentChatTitle('你'.repeat(100))!)).toHaveLength(80);
+    expect(TerminalAgentStateSchema.parse({
+      kind: 'codex',
+      activity: 'working',
+      generation: 1,
+      statusSequence: 1,
+      updatedAt: new Date(0).toISOString(),
+      chatTitle: '😀'.repeat(80),
+      chatTitleSource: 'prompt',
+    }).chatTitle).toBe('😀'.repeat(80));
+  });
+
+  test('reads native Codex and Claude titles and Pi prompt fallbacks', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-agent-title-'));
+    try {
+      writeFileSync(join(directory, 'session_index.jsonl'), [
+        JSON.stringify({ id: 'codex-1', thread_name: 'Initial title' }),
+        JSON.stringify({ id: 'codex-1', thread_name: 'Current title' }),
+      ].join('\n'));
+      expect(await readAgentSessionChatTitle({ kind: 'codex', providerSessionId: 'codex-1', config: { CODEX_HOME: directory } }))
+        .toEqual({ title: 'Current title', source: 'native' });
+
+      const claudeFile = join(directory, 'claude.jsonl');
+      writeFileSync(claudeFile, [
+        JSON.stringify({ type: 'message', sessionId: 'claude-1', message: { role: 'user', content: 'First question' } }),
+        JSON.stringify({ type: 'ai-title', sessionId: 'claude-1', aiTitle: 'Generated discussion title' }),
+      ].join('\n'));
+      expect(await readAgentSessionChatTitle({ kind: 'claude', providerSessionId: 'claude-1', sessionFile: claudeFile, config: {} }))
+        .toEqual({ title: 'Generated discussion title', source: 'native' });
+
+      const piFile = join(directory, 'pi.jsonl');
+      writeFileSync(piFile, JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'Build the feature' }] } }));
+      expect(await readAgentSessionChatTitle({ kind: 'pi', providerSessionId: 'pi-1', sessionFile: piFile, config: {} }))
+        .toEqual({ title: 'Build the feature', source: 'prompt' });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});

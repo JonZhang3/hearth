@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeInstanceIdSchema, TerminalPaneIdSchema, TerminalTabIdSchema, WorkspaceIdSchema, type ProviderInstanceId, type WorkspaceSession } from '@hearth/contracts';
 import { createWorkspaceSession } from '@hearth/core';
-import { shouldRetainInactiveAgentRecovery, TerminalManager, waitForExitOrTimeout } from './terminal-manager.ts';
+import { shouldRetainInactiveAgentRecovery, terminalTitleAfterAgentExit, TerminalManager, waitForExitOrTimeout } from './terminal-manager.ts';
 
 describe('Terminal close lifecycle', () => {
   test('keeps a Provider launch transient and removes it when the unopened Tab closes', async () => {
@@ -64,5 +64,11 @@ describe('Terminal close lifecycle', () => {
     expect(shouldRetainInactiveAgentRecovery('live')).toBeFalse();
     expect(shouldRetainInactiveAgentRecovery('quit')).toBeFalse();
     expect(shouldRetainInactiveAgentRecovery('claimed')).toBeFalse();
+  });
+
+  test('keeps a shell title and replaces an absent or Provider-owned title after Agent exit', () => {
+    expect(terminalTitleAfterAgentExit('zsh in hearth', 'codex', 'zsh', '/work/hearth')).toBe('zsh in hearth');
+    expect(terminalTitleAfterAgentExit('Codex', 'codex', 'zsh', '/work/hearth')).toBe('zsh in hearth');
+    expect(terminalTitleAfterAgentExit(undefined, 'codex', '/bin/zsh', '/work/hearth')).toBe('zsh in hearth');
   });
 });

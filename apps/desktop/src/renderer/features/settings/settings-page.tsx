@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Add01Icon, AlertCircleIcon, ArrowDown01Icon, ArrowLeft01Icon, ArrowRight02Icon, BotIcon, CancelCircleIcon, CheckmarkCircle02Icon, Delete01Icon, GitCompareArrowsIcon, InformationCircleIcon, LayoutTwoColumnIcon, LayoutTwoRowIcon, Loading03Icon, PaintBoardIcon, Refresh01Icon, Search01Icon, Settings02Icon, UploadCircle01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { MAX_COMMIT_MESSAGE_PROMPT_LENGTH, type AvailableExternalApplication, type ExternalApplicationId, type ProviderSettingsEntry, type ProviderSettingsPatch, type ProviderKind, type ProviderEnvironmentBinding } from '@hearth/contracts';
+import { MAX_COMMIT_MESSAGE_PROMPT_LENGTH, type AvailableExternalApplication, type ExternalApplicationId, type NotificationTiming, type ProviderSettingsEntry, type ProviderSettingsPatch, type ProviderKind, type ProviderEnvironmentBinding } from '@hearth/contracts';
 import { Alert, AlertDescription } from '@hearth/ui/components/alert';
 import { Button } from '@hearth/ui/components/button';
 import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from '@hearth/ui/components/command';
@@ -61,6 +61,7 @@ const PROVIDER_STATUS_DOT_CLASSES = {
 
 const SECTIONS: ReadonlyArray<{ id: SettingsSection; icon: SettingsIcon }> = [
   { id: 'general', icon: Settings02Icon },
+  { id: 'notifications', icon: InformationCircleIcon },
   { id: 'appearance', icon: PaintBoardIcon },
   { id: 'git-source-control', icon: GitCompareArrowsIcon },
   { id: 'providers', icon: BotIcon },
@@ -142,6 +143,7 @@ export function SettingsPage() {
           <main className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-6 pb-20 sm:p-8 sm:pb-20">
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
               {section === 'general' ? <GeneralSettings /> : null}
+              {section === 'notifications' ? <NotificationSettings /> : null}
               {section === 'appearance' ? <AppearanceSettings /> : null}
               {section === 'git-source-control' ? <GitSourceControlSettings /> : null}
               {section === 'providers' ? <ProviderSettings /> : null}
@@ -320,6 +322,34 @@ function GeneralSettings() {
         </SettingsRow>
       </SettingsSection>
     </>
+  );
+}
+
+/** Configures generic native notification delivery and Agent interaction categories. */
+function NotificationSettings() {
+  const { t } = useTranslation();
+  const { preferences, setPreference } = useAppStore(useShallow((state) => ({
+    preferences: state.notificationPreferences,
+    setPreference: state.setNotificationPreference,
+  })));
+  const disabled = preferences.timing === 'never';
+  return (
+    <SettingsSection title={t('settings.sections.notifications')}>
+      <SettingsRow id="notifications-timing" label={t('settings.notifications.timing')} description={t('settings.notifications.timingDescription')}>
+        <Select className="w-full sm:w-48" value={preferences.timing} onValueChange={(value) => setPreference('timing', value as NotificationTiming)}>
+          <SelectTrigger className="w-full" aria-label={t('settings.notifications.timing')}><SelectValue /></SelectTrigger>
+          <SelectContent className="w-full settings-ui-font-size"><SelectGroup>
+            {(['never', 'when-unfocused', 'always'] as const).map((timing) => <SelectItem key={timing} value={timing}>{t(`settings.notifications.${timing}`)}</SelectItem>)}
+          </SelectGroup></SelectContent>
+        </Select>
+      </SettingsRow>
+      <SettingsRow id="notifications-permission" label={t('settings.notifications.permission')} description={t('settings.notifications.permissionDescription')}>
+        <Switch checked={preferences.permissionEnabled} disabled={disabled} onCheckedChange={(value) => setPreference('permissionEnabled', value)} aria-label={t('settings.notifications.permission')} />
+      </SettingsRow>
+      <SettingsRow id="notifications-question" label={t('settings.notifications.question')} description={t('settings.notifications.questionDescription')}>
+        <Switch checked={preferences.questionEnabled} disabled={disabled} onCheckedChange={(value) => setPreference('questionEnabled', value)} aria-label={t('settings.notifications.question')} />
+      </SettingsRow>
+    </SettingsSection>
   );
 }
 
@@ -1056,6 +1086,30 @@ function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettin
       label: t('settings.autoSave.delayTitle'),
       description: t('settings.autoSave.delayDescription'),
       keywords: ['delay', 'milliseconds', 'ms'],
+    },
+    {
+      id: 'notifications-timing',
+      section: 'notifications',
+      sectionLabel: sectionLabel('notifications'),
+      label: t('settings.notifications.timing'),
+      description: t('settings.notifications.timingDescription'),
+      keywords: ['notification', 'focus', t('settings.notifications.when-unfocused')],
+    },
+    {
+      id: 'notifications-permission',
+      section: 'notifications',
+      sectionLabel: sectionLabel('notifications'),
+      label: t('settings.notifications.permission'),
+      description: t('settings.notifications.permissionDescription'),
+      keywords: ['agent', 'permission'],
+    },
+    {
+      id: 'notifications-question',
+      section: 'notifications',
+      sectionLabel: sectionLabel('notifications'),
+      label: t('settings.notifications.question'),
+      description: t('settings.notifications.questionDescription'),
+      keywords: ['agent', 'question', 'input'],
     },
     {
       id: 'general-default-open-application',

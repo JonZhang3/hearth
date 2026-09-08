@@ -61,8 +61,15 @@ describe('agent session recovery', () => {
       deleteTerminalAgentRecovery(...identity: string[]) { deleted.push(identity); },
     } as unknown as RuntimeStorage;
     const bridge = new AgentSessionBridge(storage, directory);
+    const updates: Array<{ kind: string; activity: string; ended: boolean; chatTitle?: string; chatTitleSource?: string }> = [];
     try {
       await bridge.start();
+      bridge.onUpdate(({ kind, activity, ended, chatTitle, chatTitleSource }) => updates.push({
+        kind,
+        activity,
+        ended,
+        ...(chatTitle ? { chatTitle, chatTitleSource } : {}),
+      }));
       const registration = bridge.register({
         workspaceId: 'workspace-1',
         tabId: 'tab-1',
@@ -91,6 +98,19 @@ describe('agent session recovery', () => {
       expect(deleted).toHaveLength(0);
       expect((await post('session-1', token, 'SessionEnd')).status).toBe(204);
       expect(deleted).toHaveLength(1);
+      expect(updates).toContainEqual({ kind: 'codex', activity: 'done', ended: true });
+      expect((await fetch(`${endpoint}/hook/codex`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hearth-agent-session-token': token },
+        body: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'session-1', prompt: 'Fix the login flow' }),
+      })).status).toBe(204);
+      expect(updates).toContainEqual({
+        kind: 'codex',
+        activity: 'working',
+        ended: false,
+        chatTitle: 'Fix the login flow',
+        chatTitleSource: 'prompt',
+      });
       expect((await post('session-1')).status).toBe(204);
       bridge.preserveRecoveryOnEnd(token);
       expect((await post('session-1', token, 'SessionEnd')).status).toBe(204);
@@ -101,8 +121,9 @@ describe('agent session recovery', () => {
         headers: { 'content-type': 'application/json', 'x-hearth-agent-session-token': token },
         body: JSON.stringify({ eventName: 'session_start', session_id: 'pi-session-1', session_file: plannedPiFile }),
       });
-      expect((await postPi()).status).toBe(202);
-      expect(saved).toHaveLength(2);
+      expect((await postPi()).status).toBe(204);
+      expect(saved).toHaveLength(3);
+      expect(updates).toContainEqual({ kind: 'pi', activity: 'idle', ended: false });
       writeFileSync(plannedPiFile, '{}\n');
       expect((await postPi()).status).toBe(204);
       expect(saved.at(-1)).toMatchObject({ agentKind: 'pi', sessionFile: plannedPiFile });
@@ -112,7 +133,7 @@ describe('agent session recovery', () => {
         body: JSON.stringify({ session_id: `session-${'x'.repeat(256 * 1024)}` }),
       }).then((response) => response.status).catch(() => 0);
       expect(oversizedStatus).not.toBe(204);
-      expect(saved).toHaveLength(3);
+      expect(saved).toHaveLength(4);
     } finally {
       await bridge.close();
       rmSync(directory, { recursive: true, force: true });
@@ -158,13 +179,15 @@ describe('agent session recovery', () => {
       expect(statSync(join(claudeHome, 'settings.json')).mtimeMs).toBe(firstClaudeModifiedAt);
       expect(statSync(join(codexHome, 'config.toml')).mtimeMs).toBe(firstCodexTrustModifiedAt);
       expect(codexHooks.match(/hearth-agent-session/g)?.length).toBe(3);
-      expect(claudeSettings.match(/hearth-agent-session/g)?.length).toBe(4);
+      expect(claudeSettings.match(/hearth-agent-session/g)?.length).toBe(6);
       expect(codexHooks.match(/"timeout": 10/g)?.length).toBe(3);
-      expect(claudeSettings.match(/"timeout": 10/g)?.length).toBe(4);
+      expect(claudeSettings.match(/"timeout": 10/g)?.length).toBe(6);
       expect(codexHooks).toContain('user-hook');
       expect(claudeSettings).toContain('user-hook');
       const piExtension = readFileSync(join(piHome, 'extensions', 'hearth-agent-session.ts'), 'utf8');
       expect(piExtension).toContain('existsSync(session_file)');
+      expect(piExtension).toContain('event.prompt.slice(0, 4096)');
+      expect(readFileSync(join(openCodeHome, 'plugins', 'hearth-agent-session.js'), 'utf8')).toContain('UserPromptSubmit');
       expect(firstCodexTrust).toContain('[features]\nhooks = true');
       expect(firstCodexTrust).toContain('[other]\nhooks = true');
       expect(firstCodexTrust.split(/\n\s*\[/, 1)[0]).not.toMatch(/^hooks\s*=/m);

@@ -5,6 +5,7 @@ export * from './file-baseline.ts';
 export * from './files.ts';
 export * from './git.ts';
 export * from './locale.ts';
+export * from './notification.ts';
 export * from './provider.ts';
 export * from './provider-rpc.ts';
 export * from './chat.ts';

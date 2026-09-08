@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import type { BrowserTab, ChatTab, ChatThreadSnapshot, FileDiskBaseline, FileTab, GitDiffTab, ProviderChangedEvent, ProviderInstanceId, ProviderSettingsEntry, RuntimeMode, ThreadId, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
-import { createTerminalTab, createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';
+import type { ApplicationSession, BrowserTab, ChatTab, ChatThreadSnapshot, FileDiskBaseline, FileTab, GitDiffTab, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderSettingsEntry, RuntimeMode, TerminalSession, ThreadId, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
+import { createTerminalTab, createWorkspaceSession, insertWorkspaceTab, moveWorkspaceTab } from '@hearth/core';
 
 import {
   hasOperationalCommitMessageModel,
   readLanguagePreference,
   resolveLanguagePreference,
+  isAgentPaneVisible,
   selectWorkspaceBrowserReferences,
   useAppStore,
 } from '../src/renderer/store/app-store';
@@ -179,6 +180,77 @@ function deferredValue<T>(): { promise: Promise<T>; resolve: (value: T) => void 
   return { promise, resolve };
 }
 
+/** Creates a complete Terminal Session fixture for realtime and hydration tests. */
+function terminalRuntimeSession(input: {
+  activity?: NonNullable<TerminalSession['agent']>['activity'];
+  id: string;
+  paneId?: string;
+  replayed?: boolean;
+  statusSequence?: number;
+  tabId?: string;
+}): TerminalSession {
+  const createdAt = new Date(0).toISOString();
+  return {
+    id: input.id as TerminalSession['id'],
+    runtimeInstanceId: 'runtime-terminal-test' as TerminalSession['runtimeInstanceId'],
+    workspaceId: WORKSPACE_ID as TerminalSession['workspaceId'],
+    tabId: (input.tabId ?? 'terminal-tab') as TerminalSession['tabId'],
+    paneId: (input.paneId ?? 'terminal-pane') as TerminalSession['paneId'],
+    target: { kind: 'local' },
+    state: 'running',
+    cols: 80,
+    rows: 24,
+    cwd: '/workspace',
+    ...(input.activity ? {
+      agent: {
+        kind: 'codex',
+        activity: input.activity,
+        generation: 1,
+        statusSequence: input.statusSequence ?? 1,
+        updatedAt: createdAt,
+        ...(input.replayed ? { replayed: true } : {}),
+      },
+    } : {}),
+    createdAt,
+  };
+}
+
+/** Creates the application snapshot needed by Terminal pane visibility tests. */
+function terminalApplication(currentView: ApplicationSession['currentView'] = 'workspace'): ApplicationSession {
+  return {
+    schemaVersion: 1,
+    currentProjectId: null,
+    currentWorkspaceId: WORKSPACE_ID,
+    currentView,
+    standaloneChatStatus: 'placeholder',
+    updatedAt: new Date(0).toISOString(),
+  };
+}
+
+/** Creates the Project tree used to resolve notification targets back to a Workspace. */
+function terminalProject(): ProjectWithWorkspaces {
+  const createdAt = new Date(0).toISOString();
+  return {
+    project: {
+      id: 'project-terminal-test' as ProjectWithWorkspaces['project']['id'],
+      name: 'Terminal test',
+      rootPath: '/workspace',
+      vcs: 'git',
+      createdAt,
+      updatedAt: createdAt,
+    },
+    workspaces: [{
+      id: WORKSPACE_ID,
+      projectId: 'project-terminal-test' as ProjectWithWorkspaces['project']['id'],
+      path: '/workspace',
+      branch: 'main',
+      head: '0000000',
+      isMainWorktree: true,
+      availability: 'available',
+    }],
+  };
+}
+
 function installFileWindow(writeText: () => Promise<void>): { writes: string[]; restore: () => void } {
   const previous = globalThis.window;
   const writes: string[] = [];
@@ -206,7 +278,11 @@ function installFileWindow(writeText: () => Promise<void>): { writes: string[]; 
 
 afterEach(() => {
   useAppStore.setState({
+    projects: [],
+    application: undefined,
     workspaceSession: undefined,
+    terminalSessions: {},
+    unreadAgentSessions: {},
     fileWorkingCopies: {},
     chatThreads: {},
     chatScrollByThread: {},
@@ -224,6 +300,190 @@ afterEach(() => {
 });
 
 describe('Renderer application store', () => {
+  test('updates replayed Agent state without marking a historical completion unread', () => {
+    const replayed = terminalRuntimeSession({ id: 'terminal-replayed', activity: 'done', replayed: true });
+
+    useAppStore.getState().applyTerminalEvent({
+      type: 'terminal.sessionChanged',
+      eventId: 'event-replayed',
+      createdAt: new Date(0).toISOString(),
+      session: replayed,
+    });
+
+    expect(useAppStore.getState().terminalSessions[replayed.id]).toBe(replayed);
+    expect(useAppStore.getState().unreadAgentSessions[replayed.id]).toBeUndefined();
+  });
+
+  test('matches Terminal visibility to the rendered workbench, split Groups, Sidebar, and active pane', () => {
+    const firstTab = createTerminalTab({ id: 'terminal-first', paneId: 'pane-first', createdAt: new Date(0).toISOString() });
+    const secondTab = createTerminalTab({ id: 'terminal-second', paneId: 'pane-second', createdAt: new Date(0).toISOString() });
+    const withFirst = insertWorkspaceTab(createWorkspaceSession(WORKSPACE_ID), firstTab);
+    const withSecond = insertWorkspaceTab(withFirst, secondTab);
+    const split = moveWorkspaceTab(withSecond, secondTab.id, {
+      kind: 'split',
+      groupId: withSecond.focusedGroupId,
+      direction: 'right',
+      groupIdHint: 'terminal-second-group' as WorkspaceSession['focusedGroupId'],
+    });
+    const firstSession = terminalRuntimeSession({ id: 'terminal-first-session', tabId: firstTab.id, paneId: firstTab.activePaneId });
+    const visible = { documentVisible: true, windowFocused: true };
+
+    expect(isAgentPaneVisible({ activeView: 'workbench', application: terminalApplication(), workspaceSession: split }, firstSession, visible)).toBe(true);
+    expect(isAgentPaneVisible({ activeView: 'settings', application: terminalApplication(), workspaceSession: split }, firstSession, visible)).toBe(false);
+    expect(isAgentPaneVisible({ activeView: 'workbench', application: terminalApplication('standalone-chat'), workspaceSession: split }, firstSession, visible)).toBe(false);
+    expect(isAgentPaneVisible({ activeView: 'workbench', application: terminalApplication(), workspaceSession: split }, firstSession, { ...visible, documentVisible: false })).toBe(false);
+    expect(isAgentPaneVisible({ activeView: 'workbench', application: terminalApplication(), workspaceSession: split }, { ...firstSession, paneId: 'pane-hidden' as TerminalSession['paneId'] }, visible)).toBe(false);
+
+    const sidebar = moveWorkspaceTab(split, firstTab.id, { kind: 'sidebar' });
+    expect(isAgentPaneVisible({ activeView: 'workbench', application: terminalApplication(), workspaceSession: sidebar }, firstSession, visible)).toBe(true);
+    expect(isAgentPaneVisible({ activeView: 'workbench', application: terminalApplication(), workspaceSession: { ...sidebar, sidebar: { ...sidebar.sidebar, visible: false } } }, firstSession, visible)).toBe(false);
+  });
+
+  test('clears unread state only for Agent panes that are currently visible', () => {
+    const previousDocument = globalThis.document;
+    const tab = createTerminalTab({ id: 'terminal-tab', paneId: 'terminal-pane', createdAt: new Date(0).toISOString() });
+    const workspaceSession = insertWorkspaceTab(createWorkspaceSession(WORKSPACE_ID), tab);
+    const visibleSession = terminalRuntimeSession({ id: 'terminal-visible', activity: 'done' });
+    const hiddenSession = terminalRuntimeSession({ id: 'terminal-hidden', activity: 'done', tabId: 'terminal-hidden-tab', paneId: 'terminal-hidden-pane' });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: { hasFocus: () => true, visibilityState: 'visible' },
+    });
+    try {
+      useAppStore.setState({
+        activeView: 'workbench',
+        application: terminalApplication(),
+        workspaceSession,
+        terminalSessions: { [visibleSession.id]: visibleSession, [hiddenSession.id]: hiddenSession },
+        unreadAgentSessions: { [visibleSession.id]: true, [hiddenSession.id]: true },
+      });
+
+      useAppStore.getState().clearVisibleAgentUnread();
+
+      expect(useAppStore.getState().unreadAgentSessions).toEqual({ [hiddenSession.id]: true });
+    } finally {
+      if (previousDocument === undefined) delete (globalThis as { document?: Document }).document;
+      else Object.defineProperty(globalThis, 'document', { configurable: true, value: previousDocument });
+    }
+  });
+
+  test('opens a notification target from Settings and clears unread only after its pane is visible', async () => {
+    const previousWindow = globalThis.window;
+    const previousDocument = globalThis.document;
+    const tab = createTerminalTab({ id: 'terminal-tab', paneId: 'terminal-pane', createdAt: new Date(0).toISOString() });
+    const workspaceSession = insertWorkspaceTab(createWorkspaceSession(WORKSPACE_ID), tab);
+    const terminalSession = terminalRuntimeSession({ id: 'terminal-notification', activity: 'done' });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          updateApplicationSession: async (application: ApplicationSession) => application,
+          updateWorkspaceSession: async (session: WorkspaceSession) => session,
+        },
+      },
+    });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: { hasFocus: () => true, visibilityState: 'visible' },
+    });
+    try {
+      useAppStore.setState({
+        activeView: 'settings',
+        application: terminalApplication('standalone-chat'),
+        projects: [terminalProject()],
+        workspaceSession,
+        terminalSessions: { [terminalSession.id]: terminalSession },
+        unreadAgentSessions: { [terminalSession.id]: true },
+      });
+
+      await useAppStore.getState().activateTerminalPane(WORKSPACE_ID, tab.id, tab.activePaneId);
+
+      expect(useAppStore.getState()).toMatchObject({
+        activeView: 'workbench',
+        application: { currentView: 'workspace', currentWorkspaceId: WORKSPACE_ID },
+        workspaceSession: { activeTabId: tab.id },
+        unreadAgentSessions: {},
+      });
+    } finally {
+      if (previousWindow === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previousWindow });
+      if (previousDocument === undefined) delete (globalThis as { document?: Document }).document;
+      else Object.defineProperty(globalThis, 'document', { configurable: true, value: previousDocument });
+    }
+  });
+
+  test('retains realtime Session updates that arrive while Terminal hydration is pending', async () => {
+    const previous = globalThis.window;
+    const response = deferredValue<{ sessions: TerminalSession[] }>();
+    const baseline = terminalRuntimeSession({ id: 'terminal-racing', activity: 'working', statusSequence: 1 });
+    const realtime = terminalRuntimeSession({ id: 'terminal-racing', activity: 'done', statusSequence: 2 });
+    const untouched = terminalRuntimeSession({ id: 'terminal-untouched', activity: 'idle' });
+    const removed = terminalRuntimeSession({ id: 'terminal-removed', activity: 'done' });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: { terminal: { list: async () => response.promise } } },
+    });
+    try {
+      useAppStore.setState({
+        terminalSessions: { [baseline.id]: baseline, [removed.id]: removed },
+        unreadAgentSessions: { [removed.id]: true },
+      });
+      const loading = useAppStore.getState().loadTerminalSessions();
+      useAppStore.getState().applyTerminalEvent({
+        type: 'terminal.sessionChanged',
+        eventId: 'event-realtime',
+        createdAt: new Date(0).toISOString(),
+        session: realtime,
+      });
+      response.resolve({ sessions: [baseline, untouched] });
+      await loading;
+
+      expect(useAppStore.getState().terminalSessions[baseline.id]).toBe(realtime);
+      expect(useAppStore.getState().terminalSessions[untouched.id]).toBe(untouched);
+      expect(useAppStore.getState().terminalSessions[removed.id]).toBeUndefined();
+      expect(useAppStore.getState().unreadAgentSessions[removed.id]).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('ignores superseded and reset Terminal hydration responses', async () => {
+    const previous = globalThis.window;
+    const first = deferredValue<{ sessions: TerminalSession[] }>();
+    const second = deferredValue<{ sessions: TerminalSession[] }>();
+    let request = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: { terminal: { list: async () => (++request === 1 ? first.promise : second.promise) } } },
+    });
+    try {
+      const stale = terminalRuntimeSession({ id: 'terminal-stale', activity: 'idle' });
+      const current = terminalRuntimeSession({ id: 'terminal-current', activity: 'working' });
+      const firstLoad = useAppStore.getState().loadTerminalSessions();
+      const secondLoad = useAppStore.getState().loadTerminalSessions();
+      second.resolve({ sessions: [current] });
+      await secondLoad;
+      first.resolve({ sessions: [stale] });
+      await firstLoad;
+      expect(Object.values(useAppStore.getState().terminalSessions)).toEqual([current]);
+
+      const resetResponse = deferredValue<{ sessions: TerminalSession[] }>();
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { hearth: { terminal: { list: async () => resetResponse.promise } } },
+      });
+      const resetLoad = useAppStore.getState().loadTerminalSessions();
+      useAppStore.getState().resetTerminalSessions();
+      resetResponse.resolve({ sessions: [stale] });
+      await resetLoad;
+      expect(useAppStore.getState().terminalSessions).toEqual({});
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
   test('keeps the latest Chat draft while an earlier save is in flight', async () => {
     const previous = globalThis.window;
     const firstWrite = deferredValue<ChatThreadSnapshot>();

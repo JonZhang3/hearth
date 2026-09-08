@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   TerminalSessionIdSchema,
   TerminalLinkResolutionIdSchema,
@@ -55,6 +55,8 @@ import {
   type TerminalProcessHandle,
 } from './terminal-execution-target.ts';
 import { TerminalOutputFlow } from './terminal-output-flow.ts';
+import { TerminalOsc133Scanner } from './terminal-osc133.ts';
+import { TerminalInputBoundaryScanner } from './terminal-input-boundary.ts';
 import { TerminalOperationQueue } from './terminal-operation-queue.ts';
 import { classifyTerminalLinkTarget, resolveTerminalLinkTarget } from './terminal-link-target.ts';
 import type { SshTargetManager } from './ssh-target-manager.ts';
@@ -62,15 +64,31 @@ import {
   AgentSessionBridge,
   buildAgentResumeArgv,
 } from './agent-session-bridge.ts';
+import { mergeAgentChatTitle } from './agent-session-title.ts';
 import type { ProviderTerminalLaunch } from './provider-registry.ts';
 import type { SessionSnapshotStore } from './session-store.ts';
 
 const CLOSE_GRACE_MS = 2_000;
 const CLOSE_CONFIRM_MS = 5_000;
 const CLOSE_HANGUP_GRACE_MS = 250;
-const AGENT_RECOVERY_AUDIT_MS = 60_000;
+const AGENT_RECOVERY_AUDIT_MS = 10_000;
 const TERMINAL_LINK_RESOLUTION_TTL_MS = 5 * 60_000;
 const MAX_TERMINAL_LINK_RESOLUTIONS = 256;
+const AGENT_FALLBACK_INSPECTION_MS = 2_000;
+const AGENT_TITLE_REFRESH_MS = 20_000;
+
+type AgentInspectionReason = 'command-started' | 'command-finished' | 'input-boundary' | 'fallback' | 'audit' | 'visible';
+
+/** Removes control characters and bounds OSC titles before they cross the Runtime boundary. */
+function normalizeTerminalTitle(value: string): string | undefined {
+  const title = value
+    .replace(/^((?:π|Pi)\s+)?[\u2800-\u28ff]\s*/u, '$1')
+    .replace(/[\u0000-\u001f\u007f]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, 128);
+  return title || undefined;
+}
 
 interface TerminalLinkResolution {
   readonly pathText: string;
@@ -113,7 +131,17 @@ interface ManagedSession {
   forced: boolean;
   disposeData: () => void;
   disposeExit: () => void;
+  disposeTitle: () => void;
   bridgeToken?: string;
+  osc133: TerminalOsc133Scanner;
+  inputBoundary: TerminalInputBoundaryScanner;
+  agentInspectionGeneration: number;
+  agentInspectionTimer?: ReturnType<typeof setTimeout>;
+  agentFallbackTimer?: ReturnType<typeof setTimeout>;
+  agentExitConfirmed: boolean;
+  agentTitleRefreshGeneration: number;
+  agentTitleRefreshPending: boolean;
+  agentTitleRefreshedAt: number;
   linkResolutions: Map<string, TerminalLinkResolution>;
 }
 
@@ -145,6 +173,52 @@ export class TerminalManager {
     }
     this.recoveryAuditTimer = setInterval(() => void this.auditAgentRecoveryRecords(), AGENT_RECOVERY_AUDIT_MS);
     this.recoveryAuditTimer.unref?.();
+    this.agentBridge.onUpdate?.((update) => {
+      const managed = [...this.sessions.values()].find((candidate) => candidate.bridgeToken === update.token);
+      if (!managed || managed.session.state !== 'running') return;
+      const previous = managed.session.agent;
+      if (!previous && update.ended) return;
+      if (!previous && managed.agentExitConfirmed) {
+        void this.inspectAgentForeground(managed, 0, 'visible', [1_200, 6_000]);
+        return;
+      }
+      const agentIdentityChanged = Boolean(
+        (previous && previous.kind !== update.kind)
+        || (update.providerSessionId && previous?.providerSessionId !== update.providerSessionId),
+      );
+      const generation = previous?.kind === update.kind && !agentIdentityChanged
+        ? previous.generation
+        : (previous?.generation ?? 0) + 1;
+      const title = mergeAgentChatTitle(
+        previous?.chatTitle && previous.chatTitleSource
+          ? { title: previous.chatTitle, source: previous.chatTitleSource }
+          : undefined,
+        update.chatTitle && update.chatTitleSource
+          ? { title: update.chatTitle, source: update.chatTitleSource }
+          : undefined,
+        agentIdentityChanged,
+      );
+      managed.session = TerminalSessionSchema.parse({
+        ...managed.session,
+        ...(isShellFallbackTitle(managed.session.terminalTitle, managed.shellName, managed.session.cwd) ? { terminalTitle: undefined } : {}),
+        agent: {
+          kind: update.kind,
+          activity: update.activity,
+          generation,
+          statusSequence: (previous?.statusSequence ?? 0) + 1,
+          updatedAt: new Date().toISOString(),
+          ...(update.providerSessionId ? { providerSessionId: update.providerSessionId } : {}),
+          ...(title ? { chatTitle: title.title, chatTitleSource: title.source } : {}),
+          ...(update.replayed ? { replayed: true } : {}),
+        },
+      });
+      this.publishSession(managed.session);
+      const currentAgent = managed.session.agent;
+      if (currentAgent?.providerSessionId) {
+        void this.refreshAgentChatTitle(managed, agentIdentityChanged || !currentAgent.chatTitle);
+      }
+      this.syncFallbackInspection(managed);
+    });
   }
 
   /** Creates a persisted Terminal tab and registers its one-shot Provider launch inside Runtime memory. */
@@ -186,6 +260,9 @@ export class TerminalManager {
     const managed = this.require(input.sessionId);
     if (managed.session.state !== 'running') throw new HearthRuntimeError('TERMINAL_NOT_WRITABLE', 'Terminal session is not writable.', true);
     managed.process.write(input.data);
+    if (!managed.process.commandMarkers && managed.inputBoundary.scan(input.data)) {
+      this.scheduleAgentInspection(managed, 'input-boundary');
+    }
     return { accepted: true };
   }
 
@@ -306,7 +383,9 @@ export class TerminalManager {
 
   setVisibility(input: TerminalSetVisibilityParams): null {
     // Visibility is advisory and may race with a confirmed close and session cleanup.
-    this.sessions.get(input.sessionId)?.flow.setVisibility(input.visible);
+    const managed = this.sessions.get(input.sessionId);
+    managed?.flow.setVisibility(input.visible);
+    if (input.visible && managed) this.scheduleAgentInspection(managed, 'visible');
     return null;
   }
 
@@ -542,6 +621,15 @@ export class TerminalManager {
         ...creating,
         state: 'running',
         process: processHandle.identity,
+        ...(agentLaunch ? {
+          agent: {
+            kind: agentLaunch.agent,
+            activity: 'idle',
+            generation: 1,
+            statusSequence: 0,
+            updatedAt: new Date().toISOString(),
+          },
+        } : {}),
         ...(input.target.kind === 'ssh' ? { remoteVerdict: 'live' } : {}),
       });
       managed = {
@@ -558,9 +646,27 @@ export class TerminalManager {
         linkResolutions: new Map(),
         disposeData: () => {},
         disposeExit: () => {},
+        disposeTitle: () => {},
+        osc133: new TerminalOsc133Scanner(
+          () => this.scheduleAgentInspection(managed, 'command-started'),
+          () => this.scheduleAgentInspection(managed, 'command-finished'),
+        ),
+        inputBoundary: new TerminalInputBoundaryScanner(),
+        agentInspectionGeneration: 0,
+        agentExitConfirmed: false,
+        agentTitleRefreshGeneration: 0,
+        agentTitleRefreshPending: false,
+        agentTitleRefreshedAt: 0,
         ...(bridgeBinding ? { bridgeToken: bridgeBinding.token } : {}),
       };
+      managed.disposeTitle = model.onTitleChange((rawTitle) => {
+        const title = normalizeTerminalTitle(rawTitle);
+        if (!title || title === managed.session.terminalTitle) return;
+        managed.session = TerminalSessionSchema.parse({ ...managed.session, terminalTitle: title });
+        this.publishSession(managed.session);
+      });
       managed.disposeData = processHandle.onData((data) => {
+        managed.osc133.scan(data);
         const reservedBytes = flow.reserve(data);
         managed.output.enqueue(async () => {
           try {
@@ -589,8 +695,10 @@ export class TerminalManager {
         createdAt: running.createdAt,
       });
       this.publishSession(running);
+      this.syncFallbackInspection(managed);
+      bridgeBinding?.replay();
       return {
-        session: running,
+        session: managed.session,
         shellName: processHandle.shellName,
         disposition: 'created',
         agentRecovery: recovery && !recoveryLaunchFailed
@@ -690,6 +798,7 @@ export class TerminalManager {
       : inferred;
     managed.session = TerminalSessionSchema.parse({
       ...managed.session,
+      agent: undefined,
       state: 'exited',
       exitedAt: new Date().toISOString(),
       exit,
@@ -712,6 +821,10 @@ export class TerminalManager {
   private cleanupManaged(managed: ManagedSession): void {
     managed.disposeData();
     managed.disposeExit();
+    managed.disposeTitle();
+    if (managed.agentInspectionTimer) clearTimeout(managed.agentInspectionTimer);
+    if (managed.agentFallbackTimer) clearTimeout(managed.agentFallbackTimer);
+    managed.agentTitleRefreshGeneration += 1;
     managed.model.dispose();
     managed.process.releaseOwnershipHelper();
     this.agentBridge.unregister(managed.bridgeToken);
@@ -756,6 +869,15 @@ export class TerminalManager {
     try {
       await Promise.all([...this.sessions.values()].map(async (managed) => {
         if (managed.session.target.kind !== 'local' || managed.session.state !== 'running') return;
+        if (managed.session.agent && Date.now() - Date.parse(managed.session.agent.updatedAt) >= 30 * 60_000 && managed.session.agent.activity !== 'unknown') {
+          managed.session = TerminalSessionSchema.parse({
+            ...managed.session,
+            agent: { ...managed.session.agent, activity: 'unknown', statusSequence: managed.session.agent.statusSequence + 1, updatedAt: new Date().toISOString() },
+          });
+          this.publishSession(managed.session);
+        }
+        if (managed.session.agent) await this.inspectAgentForeground(managed, managed.session.agent.generation, 'audit');
+        if (managed.session.agent?.providerSessionId) void this.refreshAgentChatTitle(managed, false);
         const record = this.storage.getTerminalAgentRecovery(
           managed.session.workspaceId,
           managed.session.tabId,
@@ -773,6 +895,101 @@ export class TerminalManager {
     } finally {
       this.recoveryAuditRunning = false;
     }
+  }
+
+  /** Schedules a bounded process-table confirmation after a shell or input boundary settles. */
+  private scheduleAgentInspection(managed: ManagedSession, reason: AgentInspectionReason): void {
+    if (managed.session.target.kind !== 'local' || managed.session.state !== 'running') return;
+    if (reason === 'command-finished' && !managed.session.agent) return;
+    if (reason === 'command-started' || reason === 'input-boundary') managed.agentExitConfirmed = false;
+    if (managed.agentInspectionTimer) clearTimeout(managed.agentInspectionTimer);
+    const expectedGeneration = managed.session.agent?.generation ?? 0;
+    managed.agentInspectionTimer = setTimeout(() => {
+      managed.agentInspectionTimer = undefined;
+      const retries = reason === 'audit' || reason === 'fallback' ? [] : [1_200, 6_000];
+      void this.inspectAgentForeground(managed, expectedGeneration, reason, retries);
+    }, 350);
+    managed.agentInspectionTimer.unref?.();
+  }
+
+  /** Applies only conclusive foreground evidence and fences stale asynchronous observations. */
+  private async inspectAgentForeground(
+    managed: ManagedSession,
+    expectedGeneration: number,
+    reason: AgentInspectionReason,
+    retryDelays: readonly number[] = [],
+  ): Promise<void> {
+    const inspection = ++managed.agentInspectionGeneration;
+    const observed = await managed.process.inspectForeground().catch(() => ({ kind: 'unknown' as const }));
+    if (
+      managed.session.state !== 'running'
+      || inspection !== managed.agentInspectionGeneration
+      || (managed.session.agent?.generation ?? 0) !== expectedGeneration
+    ) return;
+    const launchMayStillBeStarting = observed.kind === 'shell'
+      && !managed.session.agent
+      && (reason === 'command-started' || reason === 'input-boundary');
+    if ((observed.kind === 'unknown' || observed.kind === 'other' || launchMayStillBeStarting) && retryDelays.length > 0) {
+      managed.agentInspectionTimer = setTimeout(() => {
+        managed.agentInspectionTimer = undefined;
+        void this.inspectAgentForeground(managed, expectedGeneration, reason, retryDelays.slice(1));
+      }, retryDelays[0]);
+      managed.agentInspectionTimer.unref?.();
+      return;
+    }
+    if (observed.kind === 'agent' && observed.agent && !managed.session.agent) {
+      managed.agentExitConfirmed = false;
+      managed.session = TerminalSessionSchema.parse({
+        ...managed.session,
+        ...(isShellFallbackTitle(managed.session.terminalTitle, managed.shellName, managed.session.cwd) ? { terminalTitle: undefined } : {}),
+        agent: {
+          kind: observed.agent,
+          activity: 'unknown',
+          generation: expectedGeneration + 1,
+          statusSequence: 0,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+      this.publishSession(managed.session);
+      this.syncFallbackInspection(managed);
+      return;
+    }
+    if (observed.kind !== 'shell' || !managed.session.agent || reason === 'command-started') return;
+    const exitingAgent = managed.session.agent.kind;
+    managed.agentExitConfirmed = true;
+    managed.session = TerminalSessionSchema.parse({
+      ...managed.session,
+      agent: undefined,
+      terminalTitle: terminalTitleAfterAgentExit(
+        managed.session.terminalTitle,
+        exitingAgent,
+        managed.shellName,
+        managed.session.cwd,
+      ),
+    });
+    this.publishSession(managed.session);
+    this.syncFallbackInspection(managed);
+  }
+
+  /** Keeps markerless local shells accurate without polling panes that cannot currently show an Agent. */
+  private syncFallbackInspection(managed: ManagedSession): void {
+    if (managed.agentFallbackTimer) {
+      clearTimeout(managed.agentFallbackTimer);
+      managed.agentFallbackTimer = undefined;
+    }
+    if (
+      managed.process.commandMarkers
+      || managed.session.target.kind !== 'local'
+      || managed.session.state !== 'running'
+      || !managed.session.agent
+      || this.sessions.get(managed.session.id) !== managed
+    ) return;
+    managed.agentFallbackTimer = setTimeout(() => {
+      managed.agentFallbackTimer = undefined;
+      void this.inspectAgentForeground(managed, managed.session.agent?.generation ?? 0, 'fallback')
+        .finally(() => this.syncFallbackInspection(managed));
+    }, AGENT_FALLBACK_INSPECTION_MS);
+    managed.agentFallbackTimer.unref?.();
   }
 
   private require(sessionId: string): ManagedSession {
@@ -807,6 +1024,41 @@ export class TerminalManager {
     return `${input.workspaceId}\0${input.tabId}\0${input.paneId}`;
   }
 
+  /** Refreshes a live Agent title while fencing exits, replacements, and stale asynchronous reads. */
+  private async refreshAgentChatTitle(managed: ManagedSession, immediate: boolean): Promise<void> {
+    const agent = managed.session.agent;
+    if (!agent?.providerSessionId || !managed.bridgeToken || managed.agentTitleRefreshPending) return;
+    if (!immediate && Date.now() - managed.agentTitleRefreshedAt < AGENT_TITLE_REFRESH_MS) return;
+    managed.agentTitleRefreshPending = true;
+    managed.agentTitleRefreshedAt = Date.now();
+    const requestGeneration = ++managed.agentTitleRefreshGeneration;
+    const expectedAgentGeneration = agent.generation;
+    const expectedProviderSessionId = agent.providerSessionId;
+    try {
+      const resolved = await this.agentBridge.resolveSessionTitle(
+        managed.bridgeToken,
+        agent.kind,
+        expectedProviderSessionId,
+      );
+      const current = managed.session.agent;
+      if (
+        !resolved
+        || requestGeneration !== managed.agentTitleRefreshGeneration
+        || current?.generation !== expectedAgentGeneration
+        || current.providerSessionId !== expectedProviderSessionId
+        || (resolved.source === 'prompt' && current.chatTitleSource === 'native')
+        || (current.chatTitle === resolved.title && current.chatTitleSource === resolved.source)
+      ) return;
+      managed.session = TerminalSessionSchema.parse({
+        ...managed.session,
+        agent: { ...current, chatTitle: resolved.title, chatTitleSource: resolved.source },
+      });
+      this.publishSession(managed.session);
+    } finally {
+      if (requestGeneration === managed.agentTitleRefreshGeneration) managed.agentTitleRefreshPending = false;
+    }
+  }
+
   private async resolveCwd(input: TerminalCreateParams): Promise<string> {
     if (input.target.kind === 'ssh') return homedir();
     const cwd = input.cwd.kind === 'fixed' ? input.cwd.path : this.storage.getWorkspace(input.workspaceId)?.path;
@@ -816,4 +1068,27 @@ export class TerminalManager {
     }
     return cwd;
   }
+}
+
+const PROVIDER_TERMINAL_TITLES: Record<NonNullable<TerminalSession['agent']>['kind'], readonly string[]> = {
+  codex: ['codex'],
+  claude: ['claude', 'claude code'],
+  opencode: ['opencode'],
+  pi: ['pi', 'π'],
+};
+
+/** Preserves a shell-owned title and replaces only an absent or Provider-owned title after Agent exit. */
+export function terminalTitleAfterAgentExit(
+  currentTitle: string | undefined,
+  agent: NonNullable<TerminalSession['agent']>['kind'],
+  shellName: string,
+  cwd: string,
+): string {
+  const normalized = currentTitle?.trim().toLowerCase();
+  if (currentTitle && normalized && !PROVIDER_TERMINAL_TITLES[agent].includes(normalized)) return currentTitle;
+  return `${basename(shellName)} in ${basename(cwd) || cwd}`;
+}
+
+function isShellFallbackTitle(title: string | undefined, shellName: string, cwd: string): boolean {
+  return title === `${basename(shellName)} in ${basename(cwd) || cwd}`;
 }
