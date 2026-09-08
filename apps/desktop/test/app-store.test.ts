@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import type { BrowserTab, ChatTab, ChatThreadSnapshot, FileDiskBaseline, FileTab, GitDiffTab, ProviderInstanceId, ProviderSettingsEntry, RuntimeMode, ThreadId, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
+import type { BrowserTab, ChatTab, ChatThreadSnapshot, FileDiskBaseline, FileTab, GitDiffTab, ProviderChangedEvent, ProviderInstanceId, ProviderSettingsEntry, RuntimeMode, ThreadId, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
 import { createTerminalTab, createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';
 
 import {
@@ -515,6 +515,51 @@ describe('Renderer application store', () => {
     }
   });
 
+  test('creates a Provider Terminal in the requested Tab Group through the Runtime transaction', async () => {
+    const previous = globalThis.window;
+    const { session } = chatSession();
+    const emptySession = withTabs(session, []);
+    let received: Record<string, unknown> | undefined;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          terminal: {
+            createProviderTab: async (input: { tabId: string; paneId: string; targetGroupId: string; providerInstanceId: string }) => {
+              received = input;
+              const tab = createTerminalTab({
+                id: input.tabId,
+                paneId: input.paneId,
+                title: 'Codex',
+              });
+              return { workspaceSession: insertWorkspaceTab(emptySession, tab, input.targetGroupId as never) };
+            },
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: emptySession });
+      await useAppStore.getState().createProviderTerminal('codex' as ProviderInstanceId, emptySession.focusedGroupId);
+
+      expect(received).toMatchObject({
+        workspaceId: emptySession.workspaceId,
+        targetGroupId: emptySession.focusedGroupId,
+        providerInstanceId: 'codex',
+      });
+      expect(useAppStore.getState().workspaceSession?.tabs[0]).toMatchObject({
+        kind: 'terminal',
+        title: 'Codex',
+      });
+      expect(useAppStore.getState().workspaceSession?.tabGroups[0]?.activeTabId).toBe(
+        useAppStore.getState().workspaceSession?.tabs[0]?.id,
+      );
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
   test('creates and updates a reconstructable Browser tab', async () => {
     const previous = globalThis.window;
     const { session } = chatSession();
@@ -661,6 +706,48 @@ describe('Renderer application store', () => {
     expect(hasOperationalCommitMessageModel(state)).toBe(true);
     state.providerApplicationSettings = { ...state.providerApplicationSettings!, commitMessageModel: null };
     expect(hasOperationalCommitMessageModel(state)).toBe(false);
+  });
+
+  test('uses Runtime-owned Provider Terminal readiness from change events', () => {
+    const entry = {
+      config: { instanceId: 'codex', enabled: true },
+      snapshot: { status: 'checking' },
+      terminalLaunchable: false,
+    } as ProviderSettingsEntry;
+    useAppStore.setState({ providerEntries: [entry] });
+
+    useAppStore.getState().applyProviderChanged({
+      providerInstanceId: 'codex',
+      payload: {
+        snapshot: { ...entry.snapshot!, status: 'ready' },
+        terminalLaunchable: false,
+        applicationSettings: {
+          checkForUpdates: true,
+          defaultChatModel: null,
+          commitMessageModel: null,
+          commitMessagePrompt: 'Write a concise subject.',
+        },
+      },
+    } as ProviderChangedEvent);
+
+    expect(useAppStore.getState().providerEntries[0]?.snapshot?.status).toBe('ready');
+    expect(useAppStore.getState().providerEntries[0]?.terminalLaunchable).toBeFalse();
+
+    useAppStore.getState().applyProviderChanged({
+      providerInstanceId: 'codex',
+      payload: {
+        snapshot: { ...entry.snapshot!, status: 'unauthenticated' },
+        terminalLaunchable: true,
+        applicationSettings: {
+          checkForUpdates: true,
+          defaultChatModel: null,
+          commitMessageModel: null,
+          commitMessagePrompt: 'Write a concise subject.',
+        },
+      },
+    } as ProviderChangedEvent);
+    expect(useAppStore.getState().providerEntries[0]?.snapshot?.status).toBe('unauthenticated');
+    expect(useAppStore.getState().providerEntries[0]?.terminalLaunchable).toBeTrue();
   });
 
   test('opens a Settings section and returns without persisting navigation', () => {

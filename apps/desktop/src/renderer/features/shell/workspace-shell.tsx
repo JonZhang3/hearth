@@ -19,7 +19,7 @@ import {
   SidebarRightIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import type { BrowserTab, ChatTab, FileTab, GitDiffTab, WorkspaceTab, WorkspaceTabGroupId } from "@hearth/contracts";
+import type { BrowserTab, ChatTab, FileTab, GitDiffTab, ProviderInstanceId, ProviderSettingsEntry, WorkspaceTab, WorkspaceTabGroupId } from "@hearth/contracts";
 import type {
   PlaceholderTabKind,
   WorkspaceSidebarTool,
@@ -39,6 +39,7 @@ import {
   ContextMenuContent,
   ContextMenuGroup,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@hearth/ui/components/context-menu";
 import {
@@ -84,6 +85,7 @@ import { WorkspaceToolsResizeHandle } from "./workspace-tools-resize-handle";
 import { WorkspaceTabLayout } from "./workspace-tab-layout";
 import { visibleWorkspaceTabIds } from "./workspace-tab-surfaces";
 import { FileTypeIcon } from '../../components/file-type-icon';
+import { ProviderIcon } from '../providers/provider-icons';
 
 const RESOURCE_ACTIONS: ReadonlyArray<{
   kind: Exclude<PlaceholderTabKind, "file">;
@@ -121,9 +123,13 @@ function openCreateResourceMenu(event: ReactMouseEvent<HTMLButtonElement>): void
 function CreateResourceControl({
   groupId,
   onCreate,
+  onCreateProviderTerminal,
+  providers,
 }: {
   groupId: WorkspaceTabGroupId;
   onCreate: (kind: Exclude<PlaceholderTabKind, 'file'>, groupId: WorkspaceTabGroupId) => void;
+  onCreateProviderTerminal: (providerInstanceId: ProviderInstanceId, groupId: WorkspaceTabGroupId) => void;
+  providers: readonly ProviderSettingsEntry[];
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -152,6 +158,30 @@ function CreateResourceControl({
             </ContextMenuItem>
           ))}
         </ContextMenuGroup>
+        {providers.length > 0 ? (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuGroup>
+              {providers.map((entry) => {
+                const launchable = entry.terminalLaunchable === true;
+                const status = !launchable && entry.snapshot?.status === 'ready'
+                  ? 'checking'
+                  : entry.snapshot?.status ?? 'checking';
+                return (
+                  <ContextMenuItem
+                    key={entry.config.instanceId}
+                    disabled={!launchable}
+                    onSelect={() => onCreateProviderTerminal(entry.config.instanceId, groupId)}
+                  >
+                    <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-4" />
+                    <span className="min-w-0 flex-1 truncate">{entry.config.displayName}</span>
+                    {status !== 'ready' ? <span className="text-muted-foreground">{t(`settings.providers.status.${status}`)}</span> : null}
+                  </ContextMenuItem>
+                );
+              })}
+            </ContextMenuGroup>
+          </>
+        ) : null}
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -188,6 +218,8 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   const setSidebarWidth = useAppStore((state) => state.setShellSidebarWidth);
   const setAddProjectOpen = useAppStore((state) => state.setAddProjectOpen);
   const initializeWorkspace = useAppStore((state) => state.initializeWorkspace);
+  const providerEntries = useAppStore((state) => state.providerEntries);
+  const loadProviders = useAppStore((state) => state.loadProviders);
   const openSettings = useAppStore((state) => state.openSettings);
   const model = useWorkspaceModel();
   const isMac = window.hearth.getPlatform() === "darwin";
@@ -200,6 +232,10 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   useEffect(() => {
     void initializeWorkspace();
   }, [initializeWorkspace]);
+
+  useEffect(() => {
+    void loadProviders();
+  }, [loadProviders]);
 
   /** Tracks the actual shell width so persisted Sidebar preferences cannot squeeze the content. */
   useLayoutEffect(() => {
@@ -317,8 +353,13 @@ export function WorkspaceShell({ active }: { active: boolean }) {
     <PlaceholderContent title={t('workspace.emptyTitle')} description={t('workspace.emptyDescription')} />
   ), [t]);
   const createControl = useCallback((groupId: WorkspaceTabGroupId) => (
-    <CreateResourceControl groupId={groupId} onCreate={model.createTab} />
-  ), [model.createTab]);
+    <CreateResourceControl
+      groupId={groupId}
+      onCreate={model.createTab}
+      onCreateProviderTerminal={model.createProviderTerminal}
+      providers={providerEntries.filter(({ config }) => config.enabled)}
+    />
+  ), [model.createProviderTerminal, model.createTab, providerEntries]);
   const renderWorkspaceTabContent = useCallback(
     (tab: WorkspaceTab) => workspacePath ? renderTabContent(workspacePath, tab, t, !standalone) : null,
     [standalone, t, workspacePath],

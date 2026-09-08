@@ -43,6 +43,8 @@ import {
   type TerminalCloseTabResult,
   type TerminalCreateParams,
   type TerminalCreateResult,
+  type TerminalProviderTabCreateInput,
+  type TerminalProviderTabCreateResult,
   type TerminalGetSnapshotParams,
   type TerminalListParams,
   type TerminalListResult,
@@ -183,6 +185,7 @@ export interface HearthNotebookApi {
 
 export interface HearthTerminalApi {
   create(params: TerminalCreateParams): Promise<TerminalCreateResult>;
+  createProviderTab(input: TerminalProviderTabCreateInput): Promise<TerminalProviderTabCreateResult>;
   write(params: TerminalWriteParams): Promise<TerminalWriteResult>;
   resize(params: TerminalResizeParams): Promise<null>;
   signal(params: TerminalSignalParams): Promise<null>;
@@ -298,6 +301,7 @@ export interface HearthDesktopApi {
 
 const terminal: HearthTerminalApi = {
   create: (params) => ipcRenderer.invoke('hearth:terminal:create', params),
+  createProviderTab: (input) => ipcRenderer.invoke('hearth:terminal:create-provider-tab', input),
   write: (params) => ipcRenderer.invoke('hearth:terminal:write', params),
   resize: (params) => ipcRenderer.invoke('hearth:terminal:resize', params),
   signal: (params) => ipcRenderer.invoke('hearth:terminal:signal', params),

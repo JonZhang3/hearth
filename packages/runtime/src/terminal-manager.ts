@@ -19,6 +19,8 @@ import {
   type TerminalCloseTabResult,
   type TerminalCreateParams,
   type TerminalCreateResult,
+  type TerminalProviderTabCreateInput,
+  type TerminalProviderTabCreateResult,
   type TerminalGetSnapshotParams,
   type TerminalListParams,
   type TerminalListResult,
@@ -35,8 +37,9 @@ import {
   type TerminalWriteResult,
   type RuntimeInstanceId,
   type WorkspaceSession,
+  type ProviderInstanceId,
 } from '@hearth/contracts';
-import { normalizeWorkspaceSession } from '@hearth/core';
+import { createTerminalTab, insertWorkspaceTab, normalizeWorkspaceSession } from '@hearth/core';
 import { HearthRuntimeError } from './errors.ts';
 import type { RuntimeEventBus } from './event-bus.ts';
 import { HeadlessTerminalModel, SNAPSHOT_TOO_LARGE_MESSAGE } from './headless-terminal-model.ts';
@@ -59,6 +62,8 @@ import {
   AgentSessionBridge,
   buildAgentResumeArgv,
 } from './agent-session-bridge.ts';
+import type { ProviderTerminalLaunch } from './provider-registry.ts';
+import type { SessionSnapshotStore } from './session-store.ts';
 
 const CLOSE_GRACE_MS = 2_000;
 const CLOSE_CONFIRM_MS = 5_000;
@@ -118,6 +123,7 @@ export class TerminalManager {
   private readonly sessions = new Map<string, ManagedSession>();
   private readonly sessionsByPane = new Map<string, string>();
   private readonly creates = new Map<string, Promise<TerminalCreateResult>>();
+  private readonly pendingProviderLaunches = new Map<string, ProviderInstanceId>();
   private readonly adapters = new Map<string, ExecutionTargetAdapter>();
   private readonly history: TerminalHistoryStore;
   private readonly recoveryAttemptedPaneKeys = new Set<string>();
@@ -131,6 +137,7 @@ export class TerminalManager {
     sshTargets: SshTargetManager,
     historyPath: string,
     private readonly agentBridge: AgentSessionBridge,
+    private readonly resolveProviderLaunch: (instanceId: ProviderInstanceId, cwd: string) => ProviderTerminalLaunch,
   ) {
     this.history = new TerminalHistoryStore(historyPath);
     for (const adapter of [new LocalExecutionTargetAdapter(join(dirname(historyPath), 'agent-runners')), new WslExecutionTargetAdapter(), new SystemOpenSshExecutionTargetAdapter(sshTargets)]) {
@@ -138,6 +145,29 @@ export class TerminalManager {
     }
     this.recoveryAuditTimer = setInterval(() => void this.auditAgentRecoveryRecords(), AGENT_RECOVERY_AUDIT_MS);
     this.recoveryAuditTimer.unref?.();
+  }
+
+  /** Creates a persisted Terminal tab and registers its one-shot Provider launch inside Runtime memory. */
+  createProviderTab(input: TerminalProviderTabCreateInput, sessions: SessionSnapshotStore, title: string): TerminalProviderTabCreateResult {
+    const workspace = this.storage.getWorkspace(input.workspaceId);
+    if (!workspace || workspace.availability !== 'available') {
+      throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
+    }
+    const current = sessions.getWorkspace(input.workspaceId);
+    if (current.tabs.some(({ id }) => id === input.tabId)) {
+      throw new HearthRuntimeError('WORKSPACE_TAB_ALREADY_EXISTS', `Tab ${input.tabId} already exists.`);
+    }
+    if (!current.tabGroups.some(({ id }) => id === input.targetGroupId)) {
+      throw new HearthRuntimeError('WORKSPACE_TAB_GROUP_NOT_FOUND', 'The selected Tab Group is unavailable.');
+    }
+    const tab = createTerminalTab({ id: input.tabId, paneId: input.paneId, title });
+    const workspaceSession = sessions.updateWorkspace(insertWorkspaceTab(current, tab, input.targetGroupId));
+    this.pendingProviderLaunches.set(this.paneKey({
+      workspaceId: input.workspaceId,
+      tabId: input.tabId,
+      paneId: input.paneId,
+    }), input.providerInstanceId);
+    return { workspaceSession };
   }
 
   async create(input: TerminalCreateParams): Promise<TerminalCreateResult> {
@@ -209,6 +239,9 @@ export class TerminalManager {
   /** Closes every pane in one tab after pending creates settle, eliminating list/create races. */
   async closeTab(input: TerminalCloseTabParams): Promise<TerminalCloseTabResult> {
     const prefix = `${input.workspaceId}\0${input.tabId}\0`;
+    for (const paneKey of this.pendingProviderLaunches.keys()) {
+      if (paneKey.startsWith(prefix)) this.pendingProviderLaunches.delete(paneKey);
+    }
     await Promise.allSettled(
       [...this.creates.entries()]
         .filter(([paneKey]) => paneKey.startsWith(prefix))
@@ -322,6 +355,7 @@ export class TerminalManager {
   }
 
   async shutdownAll(): Promise<TerminalShutdownAllResult> {
+    this.pendingProviderLaunches.clear();
     await Promise.all([...this.sessions.values()].map(async (managed) => {
       if (managed.session.target.kind !== 'local') return;
       const record = this.storage.getTerminalAgentRecovery(
@@ -406,6 +440,19 @@ export class TerminalManager {
       this.storage.saveTerminalAgentRecovery({ ...recovery.record, status: 'claimed', updatedAt: new Date().toISOString() });
     }
     const cwd = recovery?.record.cwd ?? await this.resolveCwd(input);
+    const pendingProviderInstanceId = input.target.kind === 'local'
+      ? this.pendingProviderLaunches.get(paneKey)
+      : undefined;
+    this.pendingProviderLaunches.delete(paneKey);
+    let providerLaunch: ProviderTerminalLaunch | undefined;
+    let providerLaunchFailureMessage: string | undefined;
+    if (!recovery && pendingProviderInstanceId) {
+      try {
+        providerLaunch = this.resolveProviderLaunch(pendingProviderInstanceId, cwd);
+      } catch (error) {
+        providerLaunchFailureMessage = `The Provider CLI could not be started: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
     const creating = TerminalSessionSchema.parse({
       id: sessionId,
       runtimeInstanceId: this.runtimeInstanceId,
@@ -433,31 +480,35 @@ export class TerminalManager {
       }) : undefined;
       let processHandle: TerminalProcessHandle;
       let recoveryLaunchFailed = false;
+      const agentLaunch = recovery
+        ? { agent: recovery.record.agentKind, executable: recovery.executable, args: recovery.args }
+        : providerLaunch;
       try {
         processHandle = await adapter.spawn(input, cwd, {
           environment: {
             ...this.agentBridge.getLaunchEnvironment(),
+            ...providerLaunch?.environment,
             ...bridgeBinding?.env,
             ...recovery?.record.config,
           },
-          ...(recovery ? { agentResume: {
-            agent: recovery.record.agentKind,
-            executable: recovery.executable,
-            args: recovery.args,
-          } } : {}),
+          ...(agentLaunch ? { agentLaunch } : {}),
         });
       } catch (error) {
-        if (!recovery) {
+        if (!agentLaunch) {
           this.agentBridge.unregister(bridgeBinding?.token);
           throw error;
         }
-        recoveryLaunchFailed = true;
-        recoveryFailureMessage = `The Agent recovery launcher could not start: ${error instanceof Error ? error.message : String(error)}`;
-        this.storage.saveTerminalAgentRecovery({
-          ...recovery.record,
-          status: 'failed',
-          updatedAt: new Date().toISOString(),
-        });
+        if (recovery) {
+          recoveryLaunchFailed = true;
+          recoveryFailureMessage = `The Agent recovery launcher could not start: ${error instanceof Error ? error.message : String(error)}`;
+          this.storage.saveTerminalAgentRecovery({
+            ...recovery.record,
+            status: 'failed',
+            updatedAt: new Date().toISOString(),
+          });
+        } else {
+          providerLaunchFailureMessage = `The Provider CLI launcher could not start: ${error instanceof Error ? error.message : String(error)}`;
+        }
         try {
           processHandle = await adapter.spawn(input, cwd, {
             environment: { ...this.agentBridge.getLaunchEnvironment(), ...bridgeBinding?.env },
@@ -474,6 +525,9 @@ export class TerminalManager {
       if (discardPriorHistory) this.history.delete(input.workspaceId, input.paneId);
       const priorHistory = discardPriorHistory ? '' : this.history.read(input.workspaceId, input.paneId);
       if (priorHistory) model.write(`${priorHistory}\r\n\x1b[2m── previous session ended ──\x1b[0m\r\n`);
+      if (providerLaunchFailureMessage) {
+        await model.write(`\x1b[33m${providerLaunchFailureMessage}\x1b[0m\r\n`);
+      }
       let managed!: ManagedSession;
       const flow = new TerminalOutputFlow({
         sessionId,

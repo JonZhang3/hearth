@@ -26,6 +26,7 @@ function entry(overrides: { enabled?: boolean; status?: NonNullable<ProviderSett
       capabilities: { provider: 'codex', resume: true, features: [] },
       checkedAt: '2026-08-31T00:00:00.000Z',
     },
+    terminalLaunchable: ['ready', 'unauthenticated'].includes(overrides.status ?? 'ready'),
     isDefault: true,
     maintenance: {
       methods: [],

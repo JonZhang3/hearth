@@ -1,4 +1,4 @@
-import type { ApprovalDecision, AvailableExternalApplication, ApplicationSession, BrowserPendingReference, BrowserRecentEntry, BrowserTab, ChatMessage, ChatMessageId, ChatTab, ChatThreadSnapshot, ChatThreadStatus, ChatUpdatedEvent, ModelSelection, PlaceholderTabKind, FileTab, FileDiskBaseline, GitDiffSource, GitDiffTab, FileRenameOutcome, ProjectAddInput, ProjectAddResult, ProjectCloneInput, ProjectCreateInput, ProjectId, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderApplicationSettings, ProviderApplicationSettingsPatch, ProviderMaintenancePrepareInput, ProviderSettingsEntry, ProviderSettingsPatch, RuntimeMode, ThreadId, UserInputResponse, Workspace, WorkspaceDirtyDraftRef, WorkspaceId, WorkspaceSession, WorkspaceSidebarTool, WorkspaceTabGroupId, ExternalApplicationId, SystemScrollbarVisibility } from '@hearth/contracts';
+import { TerminalPaneIdSchema, TerminalTabIdSchema, type ApprovalDecision, type AvailableExternalApplication, type ApplicationSession, type BrowserPendingReference, type BrowserRecentEntry, type BrowserTab, type ChatMessage, type ChatMessageId, type ChatTab, type ChatThreadSnapshot, type ChatThreadStatus, type ChatUpdatedEvent, type ModelSelection, type PlaceholderTabKind, type FileTab, type FileDiskBaseline, type GitDiffSource, type GitDiffTab, type FileRenameOutcome, type ProjectAddInput, type ProjectAddResult, type ProjectCloneInput, type ProjectCreateInput, type ProjectId, type ProjectWithWorkspaces, type ProviderChangedEvent, type ProviderInstanceId, type ProviderApplicationSettings, type ProviderApplicationSettingsPatch, type ProviderMaintenancePrepareInput, type ProviderSettingsEntry, type ProviderSettingsPatch, type RuntimeMode, type ThreadId, type UserInputResponse, type Workspace, type WorkspaceDirtyDraftRef, type WorkspaceId, type WorkspaceSession, type WorkspaceSidebarTool, type WorkspaceTabGroupId, type ExternalApplicationId, type SystemScrollbarVisibility } from '@hearth/contracts';
 import { TerminalTabSchema } from '@hearth/contracts';
 import { activateWorkspaceTab, createTerminalTab, insertWorkspaceTab, moveWorkspaceTab, reorderWorkspaceGroupTabs, reorderWorkspaceSidebarTabs, setWorkspaceSplitRatio, type WorkspaceTabMoveTarget } from '@hearth/core';
 import { create } from 'zustand';
@@ -51,6 +51,7 @@ interface WorkspaceSlice {
   selectWorkspace(workspace: Workspace): Promise<void>;
   showStandaloneChat(): Promise<void>;
   createTab(kind: PlaceholderTabKind, groupId?: WorkspaceTabGroupId): Promise<void>;
+  createProviderTerminal(providerInstanceId: ProviderInstanceId, groupId?: WorkspaceTabGroupId): Promise<void>;
   updateBrowserTab(tabId: string, patch: Partial<Pick<BrowserTab, 'title' | 'url' | 'profileId' | 'viewport' | 'zoom' | 'colorScheme' | 'faviconUrl'>>): Promise<void>;
   removeBrowserRecentEntry(url: string): Promise<void>;
   addBrowserReference(reference: BrowserPendingReference): Promise<void>;
@@ -1228,6 +1229,30 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
     },
 
+    async createProviderTerminal(providerInstanceId, requestedGroupId) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      const groupId = session.tabGroups.some((group) => group.id === requestedGroupId)
+        ? requestedGroupId!
+        : session.focusedGroupId;
+      try {
+        await enqueueWorkspaceMutation(session.workspaceId, async () => {
+          const result = await window.hearth.terminal.createProviderTab({
+            workspaceId: session.workspaceId,
+            tabId: TerminalTabIdSchema.parse(crypto.randomUUID()),
+            paneId: TerminalPaneIdSchema.parse(crypto.randomUUID()),
+            targetGroupId: groupId,
+            providerInstanceId,
+          });
+          if (get().workspaceSession?.workspaceId === session.workspaceId) {
+            set({ workspaceSession: result.workspaceSession, workspaceError: undefined });
+          }
+        });
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+      }
+    },
+
     async openFile(relativePath, title, target) {
       const session = get().workspaceSession;
       if (!session) return;
@@ -2226,7 +2251,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
     applyProviderChanged(event) {
       set((state) => ({
         providerEntries: state.providerEntries.map((entry) =>
-          entry.config.instanceId === event.providerInstanceId ? { ...entry, snapshot: event.payload.snapshot } : entry,
+          entry.config.instanceId === event.providerInstanceId
+            ? {
+                ...entry,
+                snapshot: event.payload.snapshot,
+                terminalLaunchable: event.payload.terminalLaunchable,
+              }
+            : entry,
         ),
         providerApplicationSettings: event.payload.applicationSettings,
       }));

@@ -26,6 +26,7 @@ export function useWorkspaceModel() {
       selectWorkspace: state.selectWorkspace,
       showStandaloneChat: state.showStandaloneChat,
       createTab: state.createTab,
+      createProviderTerminal: state.createProviderTerminal,
       updateBrowserTab: state.updateBrowserTab,
       activateTab: state.activateTab,
       closeTab: state.closeTab,

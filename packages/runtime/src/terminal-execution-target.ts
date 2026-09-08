@@ -68,7 +68,7 @@ export interface ExecutionTargetAdapter {
 
 export interface TerminalSpawnOptions {
   environment?: Record<string, string>;
-  agentResume?: { agent: TerminalAgentKind; executable: string; args: string[] };
+  agentLaunch?: { agent: TerminalAgentKind; executable: string; args: string[] };
 }
 
 class NodePtyHandle implements TerminalProcessHandle {
@@ -466,20 +466,38 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
 
   async spawn(input: TerminalCreateParams, cwd: string, options?: TerminalSpawnOptions): Promise<TerminalProcessHandle> {
     const file = process.platform === 'win32' ? (process.env.COMSPEC || 'cmd.exe') : (process.env.SHELL || '/bin/zsh');
-    const resume = process.platform !== 'win32' ? options?.agentResume : undefined;
-    const runnerPath = resume && this.runnerDirectory ? ensurePosixAgentRunner(this.runnerDirectory) : undefined;
-    const agentStatePath = resume && this.runnerDirectory
-      ? join(this.runnerDirectory, `agent-resume-state-${randomUUID()}`)
+    const agentLaunch = options?.agentLaunch;
+    const runnerPath = agentLaunch && this.runnerDirectory
+      ? process.platform === 'win32'
+        ? ensureWindowsAgentRunner(this.runnerDirectory)
+        : ensurePosixAgentRunner(this.runnerDirectory)
       : undefined;
-    const launchFile = resume && runnerPath ? '/bin/sh' : file;
-    const args = resume && runnerPath && agentStatePath
-      ? [runnerPath, agentStatePath, file, resume.executable, ...resume.args]
+    const agentStatePath = agentLaunch && this.runnerDirectory
+      ? join(this.runnerDirectory, `agent-launch-state-${randomUUID()}`)
+      : undefined;
+    const launchFile = agentLaunch && runnerPath
+      ? process.platform === 'win32' ? 'powershell.exe' : '/bin/sh'
+      : file;
+    const args = agentLaunch && runnerPath && agentStatePath
+      ? process.platform === 'win32'
+        ? ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', runnerPath, agentStatePath, file, agentLaunch.executable, ...agentLaunch.args]
+        : [runnerPath, agentStatePath, file, agentLaunch.executable, ...agentLaunch.args]
       : process.platform === 'win32' ? [] : ['-l'];
     const child = spawnPty(launchFile, args, input, cwd, localTerminalEnvironment(file, options?.environment));
     if (process.platform === 'win32') {
       try {
         const helper = await startWindowsJobHelper(child.pid);
-        return new NodePtyHandle(child, input.target, { kind: 'windows-job', id: `job:${child.pid}:${randomUUID()}` }, basename(file), basename(file), cwd, false, helper);
+        return new NodePtyHandle(
+          child,
+          input.target,
+          { kind: 'windows-job', id: `job:${child.pid}:${randomUUID()}` },
+          agentLaunch?.agent ?? basename(file),
+          basename(file),
+          cwd,
+          false,
+          helper,
+          agentStatePath,
+        );
       } catch (error) {
         try { child.kill(); } catch { /* Failed ownership setup still closes the ConPTY root. */ }
         throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Cannot establish Windows Job Object ownership: ${error instanceof Error ? error.message : String(error)}`, true);
@@ -489,7 +507,7 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
       child,
       input.target,
       { kind: 'process-group', id: child.pid },
-      resume?.agent ?? basename(file),
+      agentLaunch?.agent ?? basename(file),
       basename(file),
       cwd,
       true,
@@ -499,9 +517,37 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
   }
 }
 
+/** Creates the Windows launcher that returns to the configured shell after the Agent exits. */
+function ensureWindowsAgentRunner(directory: string): string {
+  mkdirSync(directory, { recursive: true });
+  const path = join(directory, 'agent-launch-runner.ps1');
+  const source = [
+    'param(',
+    '  [Parameter(Mandatory=$true)][string]$StatePath,',
+    '  [Parameter(Mandatory=$true)][string]$LoginShell,',
+    '  [Parameter(Mandatory=$true)][string]$Executable,',
+    '  [Parameter(ValueFromRemainingArguments=$true)][string[]]$AgentArgs',
+    ')',
+    "Set-Content -LiteralPath $StatePath -Value 'agent' -NoNewline",
+    '& $Executable @AgentArgs',
+    '$status = $LASTEXITCODE',
+    "Set-Content -LiteralPath $StatePath -Value 'shell' -NoNewline",
+    '[Console]::Write("`r`n$([char]27)[2m── agent process ended ($status); starting login shell ──$([char]27)[0m`r`n")',
+    '& $LoginShell',
+    'exit $LASTEXITCODE',
+    '',
+  ].join('\r\n');
+  try {
+    if (!existsSync(path) || readRunner(path) !== source) writeFileSync(path, source, { mode: 0o600 });
+  } catch (error) {
+    throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Cannot prepare the Windows agent launcher: ${error instanceof Error ? error.message : String(error)}`, true);
+  }
+  return path;
+}
+
 function ensurePosixAgentRunner(directory: string): string {
   mkdirSync(directory, { recursive: true });
-  const path = join(directory, 'agent-resume-runner.sh');
+  const path = join(directory, 'agent-launch-runner.sh');
   const source = [
     '#!/bin/sh',
     'state_path="$1"',
@@ -519,7 +565,7 @@ function ensurePosixAgentRunner(directory: string): string {
   try {
     if (!existsSync(path) || readRunner(path) !== source) writeFileSync(path, source, { mode: 0o600 });
   } catch (error) {
-    throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Cannot prepare the agent resume runner: ${error instanceof Error ? error.message : String(error)}`, true);
+    throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Cannot prepare the Agent launcher: ${error instanceof Error ? error.message : String(error)}`, true);
   }
   return path;
 }

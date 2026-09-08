@@ -50,7 +50,15 @@ export class RuntimeHost {
     this.commitMessages = new CommitMessageGenerator(this.providers, this.git);
     this.chat = new ChatManager(this.storage, this.providers, this.events);
     this.browserLocalServers = new BrowserLocalServerManager(this.storage, this.internalProcesses);
-    this.terminals = new TerminalManager(runtimeInstanceId, this.storage, this.events, this.sshTargets, historyPath, this.agentSessions);
+    this.terminals = new TerminalManager(
+      runtimeInstanceId,
+      this.storage,
+      this.events,
+      this.sshTargets,
+      historyPath,
+      this.agentSessions,
+      (instanceId, cwd) => this.providers.resolveTerminalLaunch(instanceId, cwd),
+    );
   }
 
   async start(): Promise<void> {
@@ -220,6 +228,10 @@ export class RuntimeHost {
         return this.sshTargets.resolve(request.params.id);
       case 'terminal.create':
         return this.terminals.create(request.params);
+      case 'terminal.providerTab.create': {
+        const provider = this.providers.assertTerminalLaunchable(request.params.providerInstanceId);
+        return this.terminals.createProviderTab(request.params, this.sessions, provider.displayName);
+      }
       case 'terminal.write':
         return this.terminals.write(request.params);
       case 'terminal.resize':

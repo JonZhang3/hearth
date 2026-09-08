@@ -153,6 +153,17 @@ export function providerEnvironment(config: ProviderInstanceConfig): NodeJS.Proc
   return environment;
 }
 
+/** Builds the concrete non-optional environment used by an interactive Provider CLI. */
+export function providerTerminalEnvironment(config: ProviderInstanceConfig): Record<string, string> {
+  const environment = providerEnvironment(config);
+  if (config.kind === 'pi') {
+    environment.PI_CODING_AGENT_DIR = expandHome(config.agentDir || '~/.pi/agent');
+  }
+  return Object.fromEntries(
+    Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined),
+  );
+}
+
 const CODEX_SHARED_DIRECTORIES = ['sessions', 'archived_sessions', 'sqlite', 'shell_snapshots', 'worktrees', 'skills', 'plugins', 'cache', 'logs'] as const;
 
 /** Creates the account-isolated Codex home layout before launching a Provider process. */

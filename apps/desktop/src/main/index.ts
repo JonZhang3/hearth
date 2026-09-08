@@ -31,6 +31,7 @@ import {
   TerminalClearParamsSchema,
   TerminalCloseTabParamsSchema,
   TerminalCreateParamsSchema,
+  TerminalProviderTabCreateInputSchema,
   TerminalGetSnapshotParamsSchema,
   TerminalListParamsSchema,
   TerminalClassifyLinkTargetParamsSchema,
@@ -1194,6 +1195,7 @@ function registerDesktopHandlers(): void {
   );
 
   ipcMain.handle('hearth:terminal:create', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.create', TerminalCreateParamsSchema.parse(input)));
+  ipcMain.handle('hearth:terminal:create-provider-tab', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.providerTab.create', TerminalProviderTabCreateInputSchema.parse(input)));
   ipcMain.handle('hearth:terminal:write', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.write', TerminalWriteParamsSchema.parse(input)));
   ipcMain.handle('hearth:terminal:resize', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.resize', TerminalResizeParamsSchema.parse(input)));
   ipcMain.handle('hearth:terminal:signal', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.signal', TerminalSignalParamsSchema.parse(input)));

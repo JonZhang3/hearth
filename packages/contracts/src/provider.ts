@@ -260,6 +260,7 @@ export type ProviderMaintenanceInfo = z.infer<typeof ProviderMaintenanceInfoSche
 export const ProviderSettingsEntrySchema = z.object({
   config: ProviderSettingsConfigSchema,
   snapshot: ProviderSnapshotSchema.nullable(),
+  terminalLaunchable: z.boolean(),
   isDefault: z.boolean(),
   maintenance: ProviderMaintenanceInfoSchema,
 });

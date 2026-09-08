@@ -63,6 +63,7 @@ export const ProviderChangedEventSchema = ProviderRuntimeEventSchema.extend({
   providerInstanceId: ProviderInstanceIdSchema,
   payload: z.object({
     snapshot: ProviderSnapshotSchema,
+    terminalLaunchable: z.boolean(),
     applicationSettings: ProviderApplicationSettingsSchema,
   }),
 });

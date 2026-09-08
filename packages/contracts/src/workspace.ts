@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
-import { TerminalTabSchema } from './terminal.ts';
-import { ThreadIdSchema } from './provider.ts';
+import { TerminalPaneIdSchema, TerminalTabIdSchema, TerminalTabSchema } from './terminal.ts';
+import { ProviderInstanceIdSchema, ThreadIdSchema } from './provider.ts';
 
 export const ProjectIdSchema = z.string().min(1).brand<'ProjectId'>();
 export type ProjectId = z.infer<typeof ProjectIdSchema>;
@@ -287,6 +287,16 @@ export type WorkspaceSidebarTool = z.infer<typeof WorkspaceSidebarToolSchema>;
 export const WorkspaceTabGroupIdSchema = z.string().min(1).brand<'WorkspaceTabGroupId'>();
 export type WorkspaceTabGroupId = z.infer<typeof WorkspaceTabGroupIdSchema>;
 
+/** Requests one ordinary Terminal tab whose first process is an enabled Provider CLI. */
+export const TerminalProviderTabCreateInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  tabId: TerminalTabIdSchema,
+  paneId: TerminalPaneIdSchema,
+  targetGroupId: WorkspaceTabGroupIdSchema,
+  providerInstanceId: ProviderInstanceIdSchema,
+});
+export type TerminalProviderTabCreateInput = z.infer<typeof TerminalProviderTabCreateInputSchema>;
+
 export const WorkspaceTabGroupSchema = z.object({
   id: WorkspaceTabGroupIdSchema,
   tabIds: z.array(z.string().min(1)),
@@ -452,6 +462,12 @@ function validateWorkspaceLayout(
 export const WorkspaceSessionSchema = WorkspaceSessionV3BodySchema.extend({ schemaVersion: z.literal(3) })
   .superRefine(validateWorkspaceLayout);
 export type WorkspaceSession = z.infer<typeof WorkspaceSessionSchema>;
+
+/** Returns the Runtime-owned Workspace snapshot after creating a Provider Terminal tab. */
+export const TerminalProviderTabCreateResultSchema = z.object({
+  workspaceSession: WorkspaceSessionSchema,
+});
+export type TerminalProviderTabCreateResult = z.infer<typeof TerminalProviderTabCreateResultSchema>;
 
 /** Locates one persisted editable draft without transferring its content eagerly. */
 export const WorkspaceDirtyDraftRefSchema = z.object({

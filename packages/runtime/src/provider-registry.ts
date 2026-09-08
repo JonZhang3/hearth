@@ -11,6 +11,15 @@ import { PiAdapter } from './providers/pi';
 import { PACKAGE_NAMES, ProviderMaintenanceManager } from './provider-maintenance.ts';
 import type { InternalProcessRegistry } from './internal-process-registry.ts';
 import { ProviderBackgroundPolicy } from './provider-background-policy.ts';
+import { providerTerminalEnvironment } from './providers/shared.ts';
+
+/** Contains the Runtime-only executable, argv, and environment for one interactive Provider CLI. */
+export interface ProviderTerminalLaunch {
+  agent: ProviderInstanceConfig['kind'];
+  executable: string;
+  args: string[];
+  environment: Record<string, string>;
+}
 
 // Provider probes must not keep Settings RPC requests pending indefinitely.
 const DEFAULT_PROVIDER_PROBE_TIMEOUT_MS = 10_000;
@@ -133,12 +142,54 @@ export class ProviderRegistry {
 
   /** Returns safe persisted settings with the latest probe for every Provider. */
   listSettings(): ProviderSettingsEntry[] {
-    return this.orderedConfigs().map((config) => ({
-      config: this.toSettingsConfig(config),
-      snapshot: config.enabled ? (this.snapshots.get(config.instanceId) ?? this.checkingSnapshot(config)) : null,
-      isDefault: DEFAULT_PROVIDER_IDS.has(config.instanceId),
-      maintenance: this.maintenance.info(config, this.snapshots.get(config.instanceId)?.version ?? null, this.latestVersions.get(config.kind)?.version ?? null, this.checkingUpdates),
-    }));
+    return this.orderedConfigs().map((config) => {
+      const snapshot = this.snapshots.get(config.instanceId);
+      return {
+        config: this.toSettingsConfig(config),
+        snapshot: config.enabled ? (snapshot ?? this.checkingSnapshot(config)) : null,
+        terminalLaunchable: config.enabled && Boolean(snapshot && this.isTerminalLaunchableSnapshot(config.instanceId, snapshot)),
+        isDefault: DEFAULT_PROVIDER_IDS.has(config.instanceId),
+        maintenance: this.maintenance.info(config, snapshot?.version ?? null, this.latestVersions.get(config.kind)?.version ?? null, this.checkingUpdates),
+      };
+    });
+  }
+
+  /** Validates that the latest live Provider generation may create a new CLI Terminal. */
+  assertTerminalLaunchable(instanceId: ProviderInstanceId): ProviderInstanceConfig {
+    const config = this.storage.listProviders().find((candidate) => candidate.instanceId === instanceId);
+    if (!config) throw new HearthRuntimeError('PROVIDER_NOT_FOUND', `Provider instance ${instanceId} is not configured.`);
+    if (!config.enabled) throw new HearthRuntimeError('PROVIDER_DISABLED', `Provider instance ${instanceId} is disabled.`);
+    const snapshot = this.snapshots.get(instanceId);
+    if (!snapshot || !this.isTerminalLaunchableSnapshot(instanceId, snapshot)) {
+      throw new HearthRuntimeError('PROVIDER_NOT_READY', `Provider instance ${instanceId} cannot start an interactive CLI.`, true, config.kind);
+    }
+    return config;
+  }
+
+  /** Resolves an interactive CLI launch entirely inside Runtime-owned configuration. */
+  resolveTerminalLaunch(instanceId: ProviderInstanceId, cwd: string): ProviderTerminalLaunch {
+    const config = this.assertTerminalLaunchable(instanceId);
+    const environment = providerTerminalEnvironment(config);
+    let openCodeUrl: string | undefined;
+    if (config.kind === 'opencode' && config.serverUrl) {
+      const url = new URL(config.serverUrl);
+      if (url.username) environment.OPENCODE_SERVER_USERNAME = decodeURIComponent(url.username);
+      if (url.password) environment.OPENCODE_SERVER_PASSWORD = decodeURIComponent(url.password);
+      url.username = '';
+      url.password = '';
+      openCodeUrl = url.toString();
+    }
+    const args = config.kind === 'claude'
+      ? [...config.launchArgs]
+      : openCodeUrl
+        ? ['attach', openCodeUrl, '--dir', cwd]
+        : [];
+    return {
+      agent: config.kind,
+      executable: config.binaryPath,
+      args,
+      environment,
+    };
   }
 
   /** Persists an editable patch and replaces the affected adapter without exposing hidden fields. */
@@ -520,7 +571,11 @@ export class ProviderRegistry {
       createdAt: new Date().toISOString(),
       provider: config.kind,
       providerInstanceId: config.instanceId,
-      payload: { snapshot, applicationSettings },
+      payload: {
+        snapshot,
+        terminalLaunchable: config.enabled && this.isTerminalLaunchableSnapshot(config.instanceId, snapshot),
+        applicationSettings,
+      },
     });
   }
 
@@ -667,6 +722,15 @@ export class ProviderRegistry {
   private isVerifiedSnapshot(instanceId: ProviderInstanceId, snapshot: ProviderSnapshot): boolean {
     const adapterGeneration = this.adapterGenerations.get(instanceId);
     return snapshot.status === 'ready' && adapterGeneration !== undefined && this.verifiedAdapterGenerations.get(instanceId) === adapterGeneration;
+  }
+
+  /** Allows an installed CLI to open for either normal use or interactive authentication. */
+  private isTerminalLaunchableSnapshot(instanceId: ProviderInstanceId, snapshot: ProviderSnapshot): boolean {
+    const adapterGeneration = this.adapterGenerations.get(instanceId);
+    return snapshot.installed
+      && (snapshot.status === 'ready' || snapshot.status === 'unauthenticated')
+      && adapterGeneration !== undefined
+      && this.settledAdapterGenerations.get(instanceId) === adapterGeneration;
   }
 
   /** Starts a new adapter generation and revokes all operational proof from the replaced generation. */

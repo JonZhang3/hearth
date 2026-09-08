@@ -102,6 +102,100 @@ function createDeletionRegistry(applicationSettingsInput: unknown, withFallback 
 }
 
 describe('Provider settings registry', () => {
+  test('resolves an OpenCode Terminal launch only from a verified live instance', () => {
+    const config = ProviderInstanceConfigSchema.parse({
+      instanceId: 'opencode-remote',
+      kind: 'opencode',
+      displayName: 'Remote OpenCode',
+      enabled: true,
+      binaryPath: '/opt/tools/opencode',
+      serverUrl: 'http://agent:p%40ss@127.0.0.1:4096',
+    });
+    const published: ProviderRuntimeEvent[] = [];
+    const registry = new ProviderRegistry(
+      { listProviders: () => [config] } as never,
+      { publish: (event: ProviderRuntimeEvent) => published.push(event) } as never,
+    );
+    const instanceId = config.instanceId;
+    const snapshot = {
+      instanceId,
+      kind: config.kind,
+      displayName: config.displayName,
+      status: 'ready',
+      installed: true,
+      auth: { status: 'not_required' },
+      version: '1.0.0',
+      models: [],
+      capabilities: { provider: 'opencode', resume: true, features: [] },
+      checkedAt: '2026-09-08T00:00:00.000Z',
+    } as const;
+    (registry as unknown as { snapshots: Map<ProviderInstanceId, unknown> }).snapshots.set(instanceId, snapshot);
+
+    expect(() => registry.resolveTerminalLaunch(instanceId, '/workspace')).toThrow('cannot start');
+    const publishSnapshot = (registry as unknown as {
+      publishSnapshot(value: unknown, providerConfig: unknown, applicationSettings: unknown): void;
+    }).publishSnapshot.bind(registry);
+    publishSnapshot(snapshot, config, ProviderApplicationSettingsSchema.parse({}));
+    expect(published.at(-1)?.payload.terminalLaunchable).toBeFalse();
+    markSnapshotVerified(registry, instanceId);
+
+    expect(registry.resolveTerminalLaunch(instanceId, '/workspace')).toMatchObject({
+      agent: 'opencode',
+      executable: '/opt/tools/opencode',
+      args: ['attach', 'http://127.0.0.1:4096/', '--dir', '/workspace'],
+      environment: {
+        OPENCODE_SERVER_USERNAME: 'agent',
+        OPENCODE_SERVER_PASSWORD: 'p@ss',
+      },
+    });
+    expect(registry.listSettings()[0]?.terminalLaunchable).toBeTrue();
+    publishSnapshot(snapshot, config, ProviderApplicationSettingsSchema.parse({}));
+    expect(published.at(-1)?.payload.terminalLaunchable).toBeTrue();
+
+    config.serverUrl = 'http://agent:%ZZ@127.0.0.1:4096';
+    expect(() => registry.resolveTerminalLaunch(instanceId, '/workspace')).toThrow();
+  });
+
+  test('allows an installed unauthenticated Provider to open its interactive CLI', () => {
+    const config = ProviderInstanceConfigSchema.parse({
+      instanceId: 'codex-login',
+      kind: 'codex',
+      displayName: 'Codex Login',
+      enabled: true,
+      binaryPath: '/opt/tools/codex',
+    });
+    const published: ProviderRuntimeEvent[] = [];
+    const registry = new ProviderRegistry(
+      { listProviders: () => [config] } as never,
+      { publish: (event: ProviderRuntimeEvent) => published.push(event) } as never,
+    );
+    const snapshot = {
+      instanceId: config.instanceId,
+      kind: config.kind,
+      displayName: config.displayName,
+      status: 'unauthenticated',
+      installed: true,
+      auth: { status: 'unauthenticated', loginCommand: 'codex login' },
+      version: '1.0.0',
+      models: [],
+      capabilities: { provider: 'codex', resume: true, features: [] },
+      checkedAt: '2026-09-08T00:00:00.000Z',
+    } as const;
+    (registry as unknown as { snapshots: Map<ProviderInstanceId, unknown> }).snapshots.set(config.instanceId, snapshot);
+    markSnapshotSettled(registry, config.instanceId);
+
+    expect(registry.listSettings()[0]?.terminalLaunchable).toBeTrue();
+    expect(registry.resolveTerminalLaunch(config.instanceId, '/workspace')).toMatchObject({
+      agent: 'codex',
+      executable: '/opt/tools/codex',
+      args: [],
+    });
+    (registry as unknown as {
+      publishSnapshot(value: unknown, providerConfig: unknown, applicationSettings: unknown): void;
+    }).publishSnapshot(snapshot, config, ProviderApplicationSettingsSchema.parse({}));
+    expect(published.at(-1)?.payload.terminalLaunchable).toBeTrue();
+  });
+
   test('settles active Sessions for both stopped and crashed exits', () => {
     const instanceId = ProviderInstanceIdSchema.parse('codex');
     const threadId = ThreadIdSchema.parse('thread-exit');
