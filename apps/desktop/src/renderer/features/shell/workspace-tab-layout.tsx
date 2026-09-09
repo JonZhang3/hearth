@@ -1021,8 +1021,9 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
     <>
       <div ref={layoutRootRef} className="relative isolate flex min-h-0 min-w-0 flex-1 overflow-hidden" data-workspace-tab-layout-root>
         <WorkspaceMainArea firstGroupId={leafIds[0]!} groupsById={groupsById} lastGroupId={leafIds.at(-1)!} props={childProps} tabsById={tabsById} />
+        {/* Keep the Sidebar in layout so its width can transition to and from zero. */}
         <aside
-          className={cn('workspace-tools-sidebar relative flex shrink-0 select-none flex-col overflow-visible border-l', !props.sidebarVisible && 'hidden')}
+          className={cn('workspace-tools-sidebar relative flex min-w-0 shrink-0 select-none flex-col overflow-visible border-l', !props.sidebarVisible && 'border-transparent')}
           data-workspace-tab-sidebar
           data-workspace-tools-sidebar
           style={{ width: props.sidebarWidth }}
