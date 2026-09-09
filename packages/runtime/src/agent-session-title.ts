@@ -25,9 +25,11 @@ export interface AgentSessionTitleInput {
   providerSessionId: string;
   sessionFile?: string;
   config: Readonly<Record<string, string>>;
+  afterByteOffset?: number;
 }
 
 const MAX_TITLE_CHARACTERS = 80;
+const MAX_NOTIFICATION_CHARACTERS = 4_096;
 const MAX_SESSION_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_CODEX_INDEX_BYTES = 8 * 1024 * 1024;
 const TITLE_FILE_CACHE_LIMIT = 128;
@@ -42,6 +44,18 @@ export function normalizeAgentChatTitle(value: unknown): string | undefined {
     .trim();
   if (!normalized) return undefined;
   return Array.from(normalized).slice(0, MAX_TITLE_CHARACTERS).join('');
+}
+
+/** Normalizes Provider-authored text for transport to product notifications. */
+export function normalizeAgentNotificationText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  if (!normalized) return undefined;
+  return Array.from(normalized).slice(0, MAX_NOTIFICATION_CHARACTERS).join('');
 }
 
 /** Extracts a native title or first user prompt carried by an authenticated hook. */
@@ -186,6 +200,43 @@ function extractMessageText(content: unknown): string | undefined {
   }).join(' '));
 }
 
+/** Reads the newest assistant-authored text from a bounded Provider transcript tail. */
+export async function readAgentSessionLastAssistantMessage(input: AgentSessionTitleInput): Promise<string | undefined> {
+  if (!input.sessionFile || !existsSync(input.sessionFile)) return undefined;
+  let contents: string;
+  try {
+    contents = await readBoundedTail(input.sessionFile, MAX_SESSION_FILE_BYTES, input.afterByteOffset);
+  } catch {
+    return undefined;
+  }
+  let latest: string | undefined;
+  for (const line of contents.split('\n')) {
+    const record = parseRecord(line);
+    if (!record) continue;
+    const message = asRecord(record.message);
+    const payload = asRecord(record.payload);
+    const payloadMessage = asRecord(payload?.message);
+    for (const candidate of [message, payloadMessage, payload]) {
+      if (candidate?.role !== 'assistant') continue;
+      latest = extractNotificationContent(candidate.content ?? candidate.text ?? candidate.message) ?? latest;
+    }
+  }
+  return latest;
+}
+
+/** Extracts text only from known message content shapes and ignores tool payload objects. */
+function extractNotificationContent(content: unknown): string | undefined {
+  if (typeof content === 'string') return normalizeAgentNotificationText(content);
+  if (!Array.isArray(content)) return undefined;
+  const text = content.flatMap((part) => {
+    if (typeof part === 'string') return [part];
+    const record = asRecord(part);
+    if (!record || !['text', 'output_text'].includes(String(record.type ?? ''))) return [];
+    return typeof record.text === 'string' ? [record.text] : [];
+  }).join(' ');
+  return normalizeAgentNotificationText(text);
+}
+
 function parseRecord(line: string): Record<string, unknown> | undefined {
   try {
     return asRecord(JSON.parse(line) as unknown);
@@ -195,15 +246,16 @@ function parseRecord(line: string): Record<string, unknown> | undefined {
 }
 
 /** Reads only the newest bounded bytes from an append-oriented Provider file. */
-async function readBoundedTail(path: string, maxBytes: number): Promise<string> {
+async function readBoundedTail(path: string, maxBytes: number, afterByteOffset?: number): Promise<string> {
   const file = await open(path, 'r');
   try {
     const metadata = await file.stat();
-    const length = Math.min(metadata.size, maxBytes);
+    const start = Math.max(afterByteOffset ?? 0, metadata.size - maxBytes);
+    const length = Math.max(0, metadata.size - start);
     const buffer = Buffer.allocUnsafe(length);
     let offset = 0;
     while (offset < length) {
-      const { bytesRead } = await file.read(buffer, offset, length - offset, metadata.size - length + offset);
+      const { bytesRead } = await file.read(buffer, offset, length - offset, start + offset);
       if (bytesRead === 0) break;
       offset += bytesRead;
     }

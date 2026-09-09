@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+const { execFileSync, spawn } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } = require('node:fs');
+const { createRequire } = require('node:module');
+const path = require('node:path');
+
+const repositoryRoot = path.resolve(__dirname, '..');
+const desktopRoot = path.join(repositoryRoot, 'apps', 'desktop');
+const desktopRequire = createRequire(path.join(desktopRoot, 'package.json'));
+const environment = { ...process.env };
+const macBundleId = 'ai.hearthwork';
+// Bump this value whenever the development bundle signing or validation policy changes.
+const macSignaturePolicyVersion = 4;
+const electronLoadTimeoutMs = 5_000;
+delete environment.ELECTRON_RUN_AS_NODE;
+delete environment.ELECTRON_OVERRIDE_DIST_PATH;
+
+/** Returns the SHA-256 digest of a file that affects the cached application bundle. */
+function digestFile(filePath) {
+  return createHash('sha256').update(readFileSync(filePath)).digest('hex');
+}
+
+/** Runs Electron as Node to prove that macOS can map the signed framework into the executable. */
+function assertElectronBundleLoads(targetApp, expectedVersion) {
+  const executable = path.join(targetApp, 'Contents', 'MacOS', 'Electron');
+  const actualVersion = execFileSync(executable, ['-p', 'process.versions.electron'], {
+    encoding: 'utf8',
+    env: { ...environment, ELECTRON_RUN_AS_NODE: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: electronLoadTimeoutMs,
+  }).trim();
+  if (actualVersion !== expectedVersion) {
+    throw new Error(`Expected Electron ${expectedVersion}, but the cached bundle loaded ${actualVersion || 'no version'}.`);
+  }
+}
+
+/** Checks the inexpensive cache contract plus an actual framework-loading probe. */
+function isReusableMacBundle({ targetApp, marker, expectedMarker, electronVersion }) {
+  const requiredFiles = [
+    path.join(targetApp, 'Contents', 'MacOS', 'Electron'),
+    path.join(targetApp, 'Contents', 'MacOS', 'hearth-notification-permission'),
+    path.join(targetApp, 'Contents', 'Resources', 'Hearth.icns'),
+    path.join(targetApp, 'Contents', 'Resources', 'electron.icns'),
+    path.join(targetApp, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'),
+  ];
+  if (!existsSync(marker) || requiredFiles.some((filePath) => !existsSync(filePath))) return false;
+  try {
+    if (readFileSync(marker, 'utf8') !== expectedMarker) return false;
+    assertElectronBundleLoads(targetApp, electronVersion);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Moves an invalid cache aside so a potentially running bundle is never overwritten. */
+function quarantineMacBundle(cacheRoot, cacheKey) {
+  if (!existsSync(cacheRoot)) return;
+  const quarantineRoot = path.join(desktopRoot, '.electron-dev', 'quarantine');
+  mkdirSync(quarantineRoot, { recursive: true });
+  const quarantinePath = path.join(quarantineRoot, `${cacheKey}-${Date.now()}-${process.pid}`);
+  renameSync(cacheRoot, quarantinePath);
+  console.warn(`[hearth-dev] Invalid macOS bundle cache moved to ${quarantinePath}`);
+}
+
+/** Creates, signs, and validates a development Electron bundle before marking it reusable. */
+function buildMacBundle({ sourceApp, targetApp, marker, expectedMarker, electronVersion }) {
+  const cacheRoot = path.dirname(targetApp);
+  mkdirSync(cacheRoot, { recursive: true });
+  cpSync(sourceApp, targetApp, { recursive: true, verbatimSymlinks: true });
+  const plist = path.join(targetApp, 'Contents', 'Info.plist');
+  for (const [key, value] of [['CFBundleIdentifier', macBundleId], ['CFBundleName', 'Hearth Dev'], ['CFBundleDisplayName', 'Hearth Dev'], ['CFBundleIconFile', 'electron.icns']]) {
+    execFileSync('/usr/bin/plutil', ['-replace', key, '-string', value, plist]);
+  }
+  const applicationIcon = path.join(desktopRoot, 'assets', 'Hearth.icns');
+  cpSync(applicationIcon, path.join(targetApp, 'Contents', 'Resources', 'Hearth.icns'));
+  // Existing development registrations may still resolve Electron's stock
+  // resource name, so both icon paths must contain the Hearth artwork.
+  cpSync(applicationIcon, path.join(targetApp, 'Contents', 'Resources', 'electron.icns'));
+  execFileSync(process.execPath, [
+    path.join(desktopRoot, 'scripts', 'build-notification-permission-macos.cjs'),
+    '--output', path.join(targetApp, 'Contents', 'MacOS', 'hearth-notification-permission'),
+    '--bundle-id', macBundleId,
+  ], { stdio: 'inherit' });
+  execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', targetApp], { stdio: 'inherit' });
+  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', targetApp], { stdio: 'inherit' });
+  assertElectronBundleLoads(targetApp, electronVersion);
+  writeFileSync(marker, expectedMarker);
+}
+
+/** Refreshes LaunchServices after the signed development bundle changes identity resources. */
+function registerMacBundle(targetApp) {
+  const lsregister = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+  try {
+    execFileSync(lsregister, ['-u', targetApp], { stdio: 'ignore' });
+  } catch { /* The bundle may not have been registered yet. */ }
+  execFileSync(lsregister, ['-f', targetApp], { stdio: 'ignore' });
+}
+
+if (process.platform === 'darwin') {
+  const electronExecutable = desktopRequire('electron');
+  const sourceApp = path.resolve(electronExecutable, '../../..');
+  const electronVersion = desktopRequire('electron/package.json').version;
+  const helperSource = path.join(desktopRoot, 'native', 'notification-permission-macos', 'main.swift');
+  const helperBuildScript = path.join(desktopRoot, 'scripts', 'build-notification-permission-macos.cjs');
+  const applicationIcon = path.join(desktopRoot, 'assets', 'Hearth.icns');
+  const cacheKey = createHash('sha256').update(JSON.stringify({
+    signaturePolicy: macSignaturePolicyVersion,
+    arch: process.arch,
+    electronVersion,
+    bundleId: macBundleId,
+    helperSource: digestFile(helperSource),
+    helperBuildScript: digestFile(helperBuildScript),
+    applicationIcon: digestFile(applicationIcon),
+  })).digest('hex').slice(0, 16);
+  const cacheRoot = path.join(desktopRoot, '.electron-dev', cacheKey);
+  const targetApp = path.join(cacheRoot, 'Electron.app');
+  const marker = path.join(cacheRoot, '.ready');
+  const expectedMarker = `${JSON.stringify({ cacheKey, electronVersion, signaturePolicy: macSignaturePolicyVersion })}\n`;
+  const bundle = { sourceApp, targetApp, marker, expectedMarker, electronVersion };
+  if (!isReusableMacBundle(bundle)) {
+    quarantineMacBundle(cacheRoot, cacheKey);
+    try {
+      buildMacBundle(bundle);
+    } catch (error) {
+      quarantineMacBundle(cacheRoot, cacheKey);
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`[hearth-dev] Failed to create a loadable macOS development bundle: ${message}`);
+    }
+  }
+  registerMacBundle(targetApp);
+  environment.ELECTRON_OVERRIDE_DIST_PATH = cacheRoot;
+}
+
+const child = spawn('bun', ['run', '--cwd', 'apps/desktop', 'start', ...process.argv.slice(2)], {
+  cwd: repositoryRoot,
+  env: environment,
+  stdio: 'inherit',
+});
+child.once('error', (error) => {
+  console.error(`[hearth-dev] Failed to start Bun: ${error.message}`);
+  process.exit(1);
+});
+child.once('exit', (code, signal) => {
+  if (signal) process.kill(process.pid, signal);
+  else process.exit(code ?? 1);
+});

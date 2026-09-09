@@ -25,6 +25,7 @@ import {
 } from '@hearth/contracts';
 import type { RuntimeStorage, TerminalAgentRecoveryRecord } from './storage.ts';
 import {
+  readAgentSessionLastAssistantMessage,
   readAgentSessionChatTitle,
   resolveAgentHookChatTitle,
   type AgentChatTitle,
@@ -45,6 +46,11 @@ export interface AgentHookUpdate {
   providerSessionId?: string;
   chatTitle?: string;
   chatTitleSource?: TerminalAgentChatTitleSource;
+  lastAssistantMessage?: string;
+  interactionMessage?: string;
+  toolName?: string;
+  toolInput?: string;
+  resetTurn?: boolean;
   ended: boolean;
   replayed?: boolean;
 }
@@ -62,6 +68,8 @@ interface BridgeBinding {
   cwd: string;
   config: Record<string, string>;
   preserveRecoveryOnEnd: boolean;
+  turnSequence: number;
+  turnTranscriptOffset?: number;
   sessionFile?: string;
 }
 
@@ -90,13 +98,14 @@ export class AgentSessionBridge {
     if (process.env.HEARTH_AGENT_HOOKS_ENABLED === '1') installManagedAgentHooks(this.scriptsDirectory, this.probe);
   }
 
-  register(binding: Omit<BridgeBinding, 'preserveRecoveryOnEnd'>): { token: string; env: Record<string, string>; replay: () => void } {
+  register(binding: Omit<BridgeBinding, 'preserveRecoveryOnEnd' | 'turnSequence'>): { token: string; env: Record<string, string>; replay: () => void } {
     if (!this.endpoint) throw new Error('Agent session bridge is not started.');
     const token = randomBytes(32).toString('hex');
     this.bindings.set(token, {
       ...binding,
       config: { ...this.probe.environment, ...binding.config },
       preserveRecoveryOnEnd: false,
+      turnSequence: 0,
     });
     const spoolDirectory = join(this.scriptsDirectory, 'spool');
     mkdirSync(spoolDirectory, { recursive: true, mode: 0o700 });
@@ -129,13 +138,16 @@ export class AgentSessionBridge {
         if (typeof record.receivedAt === 'number' && record.receivedAt < Date.now() - 7 * 24 * 60 * 60_000) continue;
         const normalized = normalizeHookPayload(source.data, record.payload as Record<string, unknown>);
         if (!normalized) continue;
-        if (binding && normalized.session?.sessionFile) binding.sessionFile = normalized.session.sessionFile;
+        if (binding && normalized.sessionFileCandidate) binding.sessionFile = normalized.sessionFileCandidate;
+        if (binding && normalized.resetTurn) binding.turnSequence += 1;
         this.updateListener?.({
           token,
           kind: source.data,
           activity: normalized.activity === 'working' ? 'unknown' : normalized.activity,
           ...(normalized.session ? { providerSessionId: normalized.session.id } : {}),
           ...(normalized.chatTitle ? { chatTitle: normalized.chatTitle.title, chatTitleSource: normalized.chatTitle.source } : {}),
+          ...normalized.notification,
+          ...(normalized.resetTurn ? { resetTurn: true } : {}),
           ended: normalized.ended,
           replayed: true,
         });
@@ -212,21 +224,32 @@ export class AgentSessionBridge {
         response.writeHead(202).end();
         return;
       }
-      if (normalized.session?.sessionFile) binding.sessionFile = normalized.session.sessionFile;
+      if (normalized.sessionFileCandidate) binding.sessionFile = normalized.sessionFileCandidate;
+      if (normalized.resetTurn) {
+        binding.turnSequence += 1;
+        binding.turnTranscriptOffset = binding.sessionFile ? (readFileSize(binding.sessionFile) ?? 0) : undefined;
+      }
+      const turnSequence = binding.turnSequence;
       this.updateListener?.({
         token: token as string,
         kind: source,
         activity: normalized.activity,
         ...(normalized.session ? { providerSessionId: normalized.session.id } : {}),
         ...(normalized.chatTitle ? { chatTitle: normalized.chatTitle.title, chatTitleSource: normalized.chatTitle.source } : {}),
+        ...normalized.notification,
+        ...(normalized.resetTurn ? { resetTurn: true } : {}),
         ended: normalized.ended,
       });
       if (normalized.ended && !binding.preserveRecoveryOnEnd) {
         this.storage.deleteTerminalAgentRecovery(binding.workspaceId, binding.tabId, binding.paneId);
-      } else if (!normalized.ended && normalized.session) {
+      } else if (!normalized.ended && normalized.session && (source !== 'pi' || normalized.session.sessionFile)) {
         const now = new Date().toISOString();
         this.storage.saveTerminalAgentRecovery({
-          ...binding,
+          workspaceId: binding.workspaceId,
+          tabId: binding.tabId,
+          paneId: binding.paneId,
+          cwd: binding.cwd,
+          config: binding.config,
           agentKind: source,
           providerSessionId: normalized.session.id,
           ...(normalized.session.sessionFile ? { sessionFile: normalized.session.sessionFile } : {}),
@@ -236,10 +259,57 @@ export class AgentSessionBridge {
         });
       }
       response.writeHead(204).end();
+      if (normalized.activity === 'done' && !normalized.notification.lastAssistantMessage && binding.sessionFile && binding.turnTranscriptOffset !== undefined) {
+        void this.enrichCompletion(token as string, source, normalized, binding.sessionFile, binding.turnTranscriptOffset, turnSequence);
+      }
     } catch {
       response.writeHead(400).end();
     }
   }
+
+  /** Enriches a completed turn from a transcript without delaying the Provider hook response. */
+  private async enrichCompletion(
+    token: string,
+    kind: TerminalAgentKind,
+    normalized: NormalizedHookPayload,
+    sessionFile: string,
+    afterByteOffset: number,
+    turnSequence: number,
+  ): Promise<void> {
+    for (const delay of [0, 200, 800]) {
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      const binding = this.bindings.get(token);
+      if (!binding || binding.turnSequence !== turnSequence) return;
+      const providerSessionId = normalized.session?.id;
+      if (!providerSessionId) return;
+      const lastAssistantMessage = await readAgentSessionLastAssistantMessage({
+        kind,
+        providerSessionId,
+        sessionFile,
+        config: binding.config,
+        afterByteOffset,
+      });
+      const currentBinding = this.bindings.get(token);
+      // Transcript I/O may overlap the next prompt or pane teardown.
+      if (currentBinding !== binding || currentBinding.turnSequence !== turnSequence) return;
+      if (!lastAssistantMessage) continue;
+      this.updateListener?.({
+        token,
+        kind,
+        activity: 'done',
+        providerSessionId,
+        lastAssistantMessage,
+        ended: normalized.ended,
+      });
+      return;
+    }
+  }
+}
+
+/** Reads a transcript boundary without allowing file failures to affect hook delivery. */
+function readFileSize(path: string | undefined): number | undefined {
+  if (!path) return undefined;
+  try { return statSync(path).size; } catch { return undefined; }
 }
 
 function readSource(url: string | undefined): TerminalAgentKind | undefined {
@@ -269,10 +339,27 @@ async function readJsonBody(request: IncomingMessage): Promise<Record<string, un
   return parsed as Record<string, unknown>;
 }
 
+interface HookNotificationDetails {
+  lastAssistantMessage?: string;
+  interactionMessage?: string;
+  toolName?: string;
+  toolInput?: string;
+}
+
+interface NormalizedHookPayload {
+  session?: { key: 'session_id'; id: string; sessionFile?: string };
+  sessionFileCandidate?: string;
+  activity: TerminalAgentActivity;
+  chatTitle?: AgentChatTitle;
+  notification: HookNotificationDetails;
+  resetTurn: boolean;
+  ended: boolean;
+}
+
 function normalizeHookPayload(
   source: TerminalAgentKind,
   payload: Record<string, unknown>,
-): { session?: { key: 'session_id'; id: string; sessionFile?: string }; activity: TerminalAgentActivity; chatTitle?: AgentChatTitle; ended: boolean } | undefined {
+): NormalizedHookPayload | undefined {
   const properties = payload.properties && typeof payload.properties === 'object'
     ? payload.properties as Record<string, unknown>
     : payload;
@@ -281,13 +368,17 @@ function normalizeHookPayload(
     : properties.session_id ?? payload.session_id;
   const sessionFileValue = source === 'pi'
     ? properties.session_file ?? payload.session_file
-    : source === 'claude'
+    : source === 'claude' || source === 'codex'
       ? properties.transcript_path ?? properties.transcriptPath ?? payload.transcript_path ?? payload.transcriptPath
       : undefined;
-  const safeSessionFile = typeof sessionFileValue === 'string'
+  const sessionFileCandidate = typeof sessionFileValue === 'string'
+    && sessionFileValue.length <= 4_096
     && isAbsolute(sessionFileValue)
-    && existsSync(sessionFileValue)
+    && !/[\u0000-\u001f\u007f]/u.test(sessionFileValue)
     ? sessionFileValue
+    : undefined;
+  const safeSessionFile = sessionFileCandidate && existsSync(sessionFileCandidate)
+    ? sessionFileCandidate
     : undefined;
   const parsed = TerminalAgentProviderSessionSchema.safeParse({
     key: 'session_id',
@@ -295,30 +386,135 @@ function normalizeHookPayload(
     ...(safeSessionFile ? { sessionFile: safeSessionFile } : {}),
   });
   if (idValue !== undefined && !parsed.success) return undefined;
-  const session = parsed.success && (source !== 'pi' || safeSessionFile) ? parsed.data : undefined;
+  const session = parsed.success ? parsed.data : undefined;
   const eventName = String(payload.hook_event_name ?? payload.eventName ?? payload.type ?? '').toLowerCase().replaceAll(/[._-]/gu, '');
   const activity = resolveHookActivity(source, eventName, payload);
   const chatTitle = resolveAgentHookChatTitle(source, eventName, payload);
+  const notification = resolveHookNotificationDetails(activity, payload, properties);
   if (!session && !activity && !chatTitle) return undefined;
   return {
     ...(session ? { session } : {}),
+    ...(sessionFileCandidate ? { sessionFileCandidate } : {}),
     activity: activity ?? 'unknown',
     ...(chatTitle ? { chatTitle } : {}),
+    notification,
+    resetTurn: ['sessionstart', 'sessioncreated', 'userpromptsubmit', 'beforeagentstart'].includes(eventName),
     ended: ['sessionend', 'sessionshutdown', 'sessiondeleted'].includes(eventName),
   };
+}
+
+/** Extracts bounded, user-visible notification details from known Provider hook fields. */
+function resolveHookNotificationDetails(
+  activity: TerminalAgentActivity | undefined,
+  payload: Record<string, unknown>,
+  properties: Record<string, unknown>,
+): HookNotificationDetails {
+  const toolInputValue = properties.tool_input ?? properties.toolInput ?? properties.input
+    ?? payload.tool_input ?? payload.toolInput ?? payload.input;
+  const toolName = firstNotificationText([
+    properties.tool_name,
+    properties.toolName,
+    properties.name,
+    payload.tool_name,
+    payload.toolName,
+  ], 128);
+  const toolInput = resolveToolInputPreview(toolInputValue);
+  const lastAssistantMessage = firstNotificationText([
+    properties.last_assistant_message,
+    properties.lastAssistantMessage,
+    properties.prompt_response,
+    payload.last_assistant_message,
+    payload.lastAssistantMessage,
+    payload.prompt_response,
+    properties.role === 'assistant' ? properties.text : undefined,
+    payload.role === 'assistant' ? payload.text : undefined,
+    readAssistantMessage(properties.message),
+    readAssistantMessage(payload.message),
+  ]);
+  const interactionMessage = activity === 'waiting-input' || activity === 'waiting-permission'
+    ? firstNotificationText([
+        properties.question,
+        payload.question,
+        readQuestionText(toolInputValue),
+        activity === 'waiting-input' ? lastAssistantMessage : undefined,
+      ])
+    : undefined;
+  return {
+    ...(lastAssistantMessage ? { lastAssistantMessage } : {}),
+    ...(interactionMessage ? { interactionMessage } : {}),
+    ...(toolName ? { toolName } : {}),
+    ...(toolInput ? { toolInput } : {}),
+  };
+}
+
+/** Returns the first normalized string without serializing arbitrary Provider objects. */
+function firstNotificationText(values: readonly unknown[], maxCharacters = 4_096): string | undefined {
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    const normalized = value
+      .replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, '')
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, ' ')
+      .replace(/\s+/gu, ' ')
+      .trim();
+    if (normalized) return Array.from(normalized).slice(0, maxCharacters).join('');
+  }
+  return undefined;
+}
+
+/** Reads assistant text from the Provider's structured message shape. */
+function readAssistantMessage(value: unknown): string | undefined {
+  if (!isRecord(value) || value.role !== 'assistant') return undefined;
+  if (typeof value.content === 'string') return value.content;
+  if (!Array.isArray(value.content)) return undefined;
+  return value.content.flatMap((part) => {
+    if (typeof part === 'string') return [part];
+    if (!isRecord(part) || !['text', 'output_text'].includes(String(part.type ?? ''))) return [];
+    return typeof part.text === 'string' ? [part.text] : [];
+  }).join(' ');
+}
+
+/** Reads concrete questions from AskUserQuestion-compatible tool input. */
+function readQuestionText(value: unknown): string | undefined {
+  if (!isRecord(value)) return undefined;
+  const questions = Array.isArray(value.questions) ? value.questions : [];
+  return questions.flatMap((question) => {
+    if (!isRecord(question)) return [];
+    return typeof question.question === 'string' ? [question.question] : [];
+  }).join(' ');
+}
+
+/** Builds a safe preview from common tool input fields. */
+function resolveToolInputPreview(value: unknown): string | undefined {
+  if (typeof value === 'string') return firstNotificationText([value]);
+  if (!isRecord(value)) return undefined;
+  return firstNotificationText([
+    value.command,
+    value.file_path,
+    value.path,
+    value.query,
+    value.description,
+    value.prompt,
+    readQuestionText(value),
+  ]);
 }
 
 /** Maps only provider events with stable lifecycle meaning. */
 function resolveHookActivity(source: TerminalAgentKind, eventName: string, payload: Record<string, unknown>): TerminalAgentActivity | undefined {
   if (['sessionstart', 'sessioncreated'].includes(eventName)) return 'idle';
   if (['sessionend', 'sessionshutdown', 'sessiondeleted'].includes(eventName)) return 'done';
+  const properties = isRecord(payload.properties) ? payload.properties : payload;
+  const toolName = String(properties.tool_name ?? properties.toolName ?? payload.tool_name ?? payload.toolName ?? '')
+    .toLowerCase()
+    .replaceAll(/[._-]/gu, '');
   if (source === 'pi') {
-    if (['beforeagentstart', 'agentstart'].includes(eventName)) return 'working';
+    if (['toolcall', 'toolexecutionstart'].includes(eventName) && (toolName === 'ask' || toolName.includes('askuserquestion'))) return 'waiting-input';
+    if (['beforeagentstart', 'agentstart', 'messageend', 'toolcall', 'toolexecutionstart', 'toolexecutionend'].includes(eventName)) return 'working';
     if (eventName === 'agentend') return 'done';
   }
   if (source === 'opencode') {
-    const status = String((payload.properties as Record<string, unknown> | undefined)?.status ?? '').toLowerCase();
-    if (['sessionbusy', 'messagepart'].includes(eventName) || (eventName === 'sessionstatus' && status.includes('busy'))) return 'working';
+    const statusValue = (payload.properties as Record<string, unknown> | undefined)?.status;
+    const status = String(isRecord(statusValue) ? statusValue.type ?? '' : statusValue ?? '').toLowerCase();
+    if (['sessionbusy', 'messagepart', 'assistantmessage'].includes(eventName) || (eventName === 'sessionstatus' && status.includes('busy'))) return 'working';
     if (eventName === 'sessionidle' || (eventName === 'sessionstatus' && status.includes('idle'))) return 'done';
     if (['permissionrequest', 'permissionasked'].includes(eventName)) return 'waiting-permission';
     if (['askuserquestion', 'questionasked'].includes(eventName)) return 'waiting-input';
@@ -327,8 +523,7 @@ function resolveHookActivity(source: TerminalAgentKind, eventName: string, paylo
   if (['permissionrequest', 'permissionrequested'].includes(eventName)) return 'waiting-permission';
   if (['askuserquestion', 'question'].includes(eventName)) return 'waiting-input';
   if (['stop', 'stopfailure', 'agentend'].includes(eventName)) return 'done';
-  const toolName = String(payload.tool_name ?? payload.toolName ?? '').toLowerCase();
-  if (toolName.includes('askuserquestion')) return 'waiting-input';
+  if (toolName.includes('askuserquestion') || toolName.includes('requestuserinput')) return 'waiting-input';
   return undefined;
 }
 
@@ -427,7 +622,9 @@ export function installManagedAgentHooks(scriptsDirectory: string, probe: AgentR
   for (const agent of AGENT_KINDS) {
     if (!probe.executables[agent]) continue;
     const path = join(scriptsDirectory, `${MANAGED_MARKER}-${agent}.sh`);
-    writeManagedFile(path, posixHookScript(agent));
+    // This dedicated application directory also contains older generated scripts
+    // without an ownership marker; refresh them without touching user hook files.
+    writeManagedFile(path, posixHookScript(agent), false);
     scripts.set(agent, path);
   }
   const installs = [
@@ -452,7 +649,7 @@ export function removeManagedAgentHooks(scriptsDirectory: string, probe: AgentRu
 }
 
 function posixHookScript(agent: TerminalAgentKind): string {
-  return `#!/bin/sh\n${agent === 'claude' ? "printf '{}\\n'\n" : ''}` +
+  return `#!/bin/sh\n# ${MANAGED_MARKER}\n${agent === 'claude' ? "printf '{}\\n'\n" : ''}` +
     'payload=$(command -p cat 2>/dev/null || cat)\n' +
     '[ -n "$HEARTH_AGENT_SESSION_TOKEN" ] || exit 0\n' +
     'if [ -n "$HEARTH_AGENT_SESSION_ENDPOINT_FILE" ] && [ -r "$HEARTH_AGENT_SESSION_ENDPOINT_FILE" ]; then\n' +
@@ -609,27 +806,77 @@ function removeCodexHook(configDirectory?: string): void {
 function installOpenCodePlugin(configDirectory?: string): void {
   const root = configDirectory || join(homedir(), '.config', 'opencode');
   const path = join(root, 'plugins', `${MANAGED_MARKER}.js`);
-  writeManagedFile(path, `// ${MANAGED_MARKER}\nconst messageRoles = new Map();\nconst childSessions = new Set();\nconst post = async (event) => {\n` +
-    '  let endpoint = process.env.HEARTH_AGENT_SESSION_ENDPOINT; const token = process.env.HEARTH_AGENT_SESSION_TOKEN; try { const fs = await import("node:fs"); const file = process.env.HEARTH_AGENT_SESSION_ENDPOINT_FILE; const match = file ? fs.readFileSync(file, "utf8").match(/^HEARTH_AGENT_SESSION_ENDPOINT=(.+)$/m) : null; if (match?.[1]) endpoint = match[1].trim(); } catch {}\n' +
-    '  if (!endpoint || !token) return; const properties = event?.properties || {};\n' +
-    '  const sessionID = properties.sessionID || properties.sessionId || properties.info?.id; if (properties.info?.parentID) { if (sessionID) { childSessions.add(sessionID); if (childSessions.size > 256) childSessions.delete(childSessions.values().next().value); } return; } if (sessionID && childSessions.has(sessionID)) return;\n' +
-    '  if (event?.type === "message.updated" && properties.info?.id) { messageRoles.set(properties.info.id, properties.info.role); if (messageRoles.size > 256) messageRoles.delete(messageRoles.keys().next().value); }\n' +
-    '  const part = properties.part; const isUserText = event?.type === "message.part.updated" && part?.type === "text" && part.synthetic !== true && messageRoles.get(part.messageID) === "user";\n' +
-    '  const payload = isUserText ? { type: "UserPromptSubmit", properties: { sessionID }, prompt: part.text.slice(0, 4096) } : { type: event?.type, properties: { ...properties, ...(sessionID ? { sessionID } : {}) } }; await fetch(endpoint + "/hook/opencode", { method: "POST", headers: { "content-type": "application/json", "x-hearth-agent-session-token": token }, body: JSON.stringify(payload), signal: AbortSignal.timeout(1000) }).catch(async () => { const path = process.env.HEARTH_AGENT_SESSION_SPOOL_FILE; if (!path) return; try { const fs = await import("node:fs"); if (!fs.existsSync(path) || fs.statSync(path).size < 5242880) fs.appendFileSync(path, JSON.stringify({ source: "opencode", receivedAt: Date.now(), payload }) + "\\n"); } catch {} });\n' +
-    '};\nexport const HearthAgentSession = async () => ({ event: async ({ event }) => post(event) });\nexport default HearthAgentSession;\n');
+  writeManagedFile(path, buildOpenCodePluginSource());
+}
+
+/** Builds the managed OpenCode plugin with exact session ownership and turn-local reply state. */
+export function buildOpenCodePluginSource(): string {
+  return `// ${MANAGED_MARKER}
+const messageRoles = new Map();
+const assistantBySession = new Map();
+const childSessions = new Set();
+const remember = (map, key, value, limit = 256) => { if (!key) return; map.set(key, value); if (map.size > limit) map.delete(map.keys().next().value); };
+const rememberChild = (sessionID) => { if (!sessionID) return; childSessions.add(sessionID); if (childSessions.size > 256) childSessions.delete(childSessions.values().next().value); };
+const post = async (event) => {
+  let endpoint = process.env.HEARTH_AGENT_SESSION_ENDPOINT;
+  const token = process.env.HEARTH_AGENT_SESSION_TOKEN;
+  try { const fs = await import("node:fs"); const file = process.env.HEARTH_AGENT_SESSION_ENDPOINT_FILE; const match = file ? fs.readFileSync(file, "utf8").match(/^HEARTH_AGENT_SESSION_ENDPOINT=(.+)$/m) : null; if (match?.[1]) endpoint = match[1].trim(); } catch {}
+  if (!endpoint || !token) return;
+  const properties = event?.properties || {};
+  const part = properties.part;
+  const sessionID = properties.sessionID || properties.sessionId || part?.sessionID || properties.info?.sessionID || (event?.type === "session.created" ? properties.info?.id : undefined);
+  if (event?.type === "session.created" && properties.info?.parentID) { rememberChild(sessionID); return; }
+  if (sessionID && childSessions.has(sessionID)) return;
+  if (event?.type === "message.updated" && properties.info?.id) remember(messageRoles, properties.info.id, properties.info.role);
+  const role = part?.messageID ? messageRoles.get(part.messageID) : undefined;
+  const isText = event?.type === "message.part.updated" && part?.type === "text" && part.synthetic !== true && typeof part.text === "string";
+  const isUserText = isText && role === "user";
+  const isAssistantText = isText && role === "assistant";
+  if (isUserText && sessionID) assistantBySession.delete(sessionID);
+  if (isAssistantText && sessionID) remember(assistantBySession, sessionID, part.text.slice(0, 4096));
+  const status = typeof properties.status === "string" ? properties.status : properties.status?.type;
+  const isDone = event?.type === "session.idle" || (event?.type === "session.status" && status === "idle");
+  const lastAssistantMessage = isDone && sessionID ? assistantBySession.get(sessionID) : undefined;
+  const payload = isUserText
+    ? { type: "UserPromptSubmit", properties: { sessionID }, prompt: part.text.slice(0, 4096) }
+    : isAssistantText
+      ? { type: "AssistantMessage", properties: { sessionID }, role: "assistant", text: part.text.slice(0, 4096) }
+      : { type: event?.type, properties: { ...properties, ...(sessionID ? { sessionID } : {}), ...(lastAssistantMessage ? { lastAssistantMessage } : {}) } };
+  await fetch(endpoint + "/hook/opencode", { method: "POST", headers: { "content-type": "application/json", "x-hearth-agent-session-token": token }, body: JSON.stringify(payload), signal: AbortSignal.timeout(1000) }).catch(async () => { const path = process.env.HEARTH_AGENT_SESSION_SPOOL_FILE; if (!path) return; try { const fs = await import("node:fs"); if (!fs.existsSync(path) || fs.statSync(path).size < 5242880) fs.appendFileSync(path, JSON.stringify({ source: "opencode", receivedAt: Date.now(), payload }) + "\\n"); } catch {} });
+};
+export const HearthAgentSession = async () => ({ event: async ({ event }) => post(event) });
+export default HearthAgentSession;
+`;
 }
 
 function installPiExtension(configDirectory?: string): void {
   const root = configDirectory || join(homedir(), '.pi', 'agent');
   const path = join(root, 'extensions', `${MANAGED_MARKER}.ts`);
-  writeManagedFile(path, `// ${MANAGED_MARKER}\nexport default function (pi) {\n` +
-    '  let session = {};\n' +
-    '  const update = (ctx) => { const manager = ctx?.sessionManager; const session_id = manager?.getSessionId?.(); const session_file = manager?.getSessionFile?.(); if (typeof session_id === "string" && session_id && typeof session_file === "string" && session_file) session = { session_id, session_file }; };\n' +
-    '  const post = async (eventName, ctx, event) => { update(ctx); let endpoint = process.env.HEARTH_AGENT_SESSION_ENDPOINT; const token = process.env.HEARTH_AGENT_SESSION_TOKEN; const session_id = session.session_id; const session_file = session.session_file; try { const file = process.env.HEARTH_AGENT_SESSION_ENDPOINT_FILE; const match = file ? require("fs").readFileSync(file, "utf8").match(/^HEARTH_AGENT_SESSION_ENDPOINT=(.+)$/m) : null; if (match?.[1]) endpoint = match[1].trim(); } catch {} if (!endpoint || !token || !session_id || !session_file) return; let persisted = false; try { persisted = require("fs").existsSync(session_file); } catch {} if (!persisted) return; const payload = { eventName, session_id, session_file, ...(typeof event?.prompt === "string" ? { prompt: event.prompt.slice(0, 4096) } : {}) }; await fetch(endpoint + "/hook/pi", { method: "POST", headers: { "content-type": "application/json", "x-hearth-agent-session-token": token }, body: JSON.stringify(payload), signal: AbortSignal.timeout(1000) }).catch(() => { const path = process.env.HEARTH_AGENT_SESSION_SPOOL_FILE; if (!path) return; try { const fs = require("fs"); if (!fs.existsSync(path) || fs.statSync(path).size < 5242880) fs.appendFileSync(path, JSON.stringify({ source: "pi", receivedAt: Date.now(), payload }) + "\\n"); } catch {} }); };\n' +
-    '  pi.on("session_start", (_event, ctx) => void post("session_start", ctx));\n' +
-    '  pi.on("before_agent_start", (event, ctx) => void post("before_agent_start", ctx, event));\n' +
-    '  pi.on("agent_end", (_event, ctx) => void post("agent_end", ctx));\n' +
-    '}\n');
+  writeManagedFile(path, buildPiExtensionSource());
+}
+
+/** Builds the managed Pi extension with bounded delivery and a turn-local assistant reply. */
+export function buildPiExtensionSource(): string {
+  return `// ${MANAGED_MARKER}
+export default function (pi) {
+  let session = {};
+  let lastAssistantMessage;
+  let deliveryActive = false;
+  let pendingPayload;
+  const update = (ctx) => { const manager = ctx?.sessionManager; const session_id = manager?.getSessionId?.(); const session_file = manager?.getSessionFile?.(); if (typeof session_id === "string" && session_id) session = { session_id, ...(typeof session_file === "string" && session_file ? { session_file } : {}) }; };
+  const extractAssistantText = (message) => message?.role === "assistant" ? (typeof message.content === "string" ? message.content : Array.isArray(message.content) ? message.content.filter((part) => part?.type === "text" && typeof part.text === "string").map((part) => part.text).join(" ") : "") : "";
+  const send = async (payload) => { let endpoint = process.env.HEARTH_AGENT_SESSION_ENDPOINT; const token = process.env.HEARTH_AGENT_SESSION_TOKEN; try { const file = process.env.HEARTH_AGENT_SESSION_ENDPOINT_FILE; const match = file ? require("fs").readFileSync(file, "utf8").match(/^HEARTH_AGENT_SESSION_ENDPOINT=(.+)$/m) : null; if (match?.[1]) endpoint = match[1].trim(); } catch {} if (!endpoint || !token || !payload.session_id) return; await fetch(endpoint + "/hook/pi", { method: "POST", headers: { "content-type": "application/json", "x-hearth-agent-session-token": token }, body: JSON.stringify(payload), signal: AbortSignal.timeout(1000) }).catch(() => { const path = process.env.HEARTH_AGENT_SESSION_SPOOL_FILE; if (!path) return; try { const fs = require("fs"); if (!fs.existsSync(path) || fs.statSync(path).size < 5242880) fs.appendFileSync(path, JSON.stringify({ source: "pi", receivedAt: Date.now(), payload }) + "\\n"); } catch {} }); };
+  const drain = () => { if (deliveryActive || !pendingPayload) return; const payload = pendingPayload; pendingPayload = undefined; deliveryActive = true; void send(payload).finally(() => { deliveryActive = false; drain(); }); };
+  const post = (eventName, ctx, event, extra = {}) => { update(ctx); pendingPayload = { eventName, ...session, ...(typeof event?.prompt === "string" ? { prompt: event.prompt.slice(0, 4096) } : {}), ...(typeof event?.toolName === "string" ? { tool_name: event.toolName.slice(0, 128) } : {}), ...(event?.args ?? event?.input ? { tool_input: event?.args ?? event?.input } : {}), ...extra }; drain(); };
+  pi.on("session_start", (_event, ctx) => post("session_start", ctx));
+  pi.on("before_agent_start", (event, ctx) => { lastAssistantMessage = undefined; post("before_agent_start", ctx, event); });
+  pi.on("message_end", (event, ctx) => { const text = extractAssistantText(event?.message); if (!text) return; lastAssistantMessage = text.slice(0, 4096); post("message_end", ctx, event, { role: "assistant", text: lastAssistantMessage }); });
+  pi.on("tool_call", (event, ctx) => post("tool_call", ctx, event));
+  pi.on("tool_execution_start", (event, ctx) => post("tool_execution_start", ctx, event));
+  pi.on("tool_execution_end", (event, ctx) => post("tool_execution_end", ctx, event));
+  pi.on("agent_end", (_event, ctx) => post("agent_end", ctx, undefined, lastAssistantMessage ? { lastAssistantMessage } : {}));
+}
+`;
 }
 
 function readJsonConfig(path: string): Record<string, unknown> | undefined {

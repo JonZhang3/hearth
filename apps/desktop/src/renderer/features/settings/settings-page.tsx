@@ -1,8 +1,8 @@
-import { memo, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Add01Icon, AlertCircleIcon, ArrowDown01Icon, ArrowLeft01Icon, ArrowRight02Icon, BotIcon, CancelCircleIcon, CheckmarkCircle02Icon, Delete01Icon, GitCompareArrowsIcon, InformationCircleIcon, LayoutTwoColumnIcon, LayoutTwoRowIcon, Loading03Icon, PaintBoardIcon, Refresh01Icon, Search01Icon, Settings02Icon, UploadCircle01Icon } from '@hugeicons/core-free-icons';
+import { memo, useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Add01Icon, AlertCircleIcon, ArrowDown01Icon, ArrowLeft01Icon, ArrowRight02Icon, BotIcon, CancelCircleIcon, CheckmarkCircle02Icon, Delete01Icon, GitCompareArrowsIcon, InformationCircleIcon, LayoutTwoColumnIcon, LayoutTwoRowIcon, Loading03Icon, Notification01Icon, PaintBoardIcon, Refresh01Icon, Search01Icon, Settings02Icon, UploadCircle01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { MAX_COMMIT_MESSAGE_PROMPT_LENGTH, type AvailableExternalApplication, type ExternalApplicationId, type NotificationTiming, type ProviderSettingsEntry, type ProviderSettingsPatch, type ProviderKind, type ProviderEnvironmentBinding } from '@hearth/contracts';
-import { Alert, AlertDescription } from '@hearth/ui/components/alert';
+import { MAX_COMMIT_MESSAGE_PROMPT_LENGTH, type AvailableExternalApplication, type ExternalApplicationId, type NotificationPermissionStatus, type NotificationTiming, type ProviderSettingsEntry, type ProviderSettingsPatch, type ProviderKind, type ProviderEnvironmentBinding } from '@hearth/contracts';
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@hearth/ui/components/alert';
 import { Button } from '@hearth/ui/components/button';
 import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from '@hearth/ui/components/command';
 import { Field, FieldError, FieldLabel } from '@hearth/ui/components/field';
@@ -13,6 +13,8 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@hearth/ui/compone
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/motion/select';
 import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider } from '@hearth/ui/components/sidebar';
 import { Skeleton } from '@hearth/ui/components/skeleton';
+import { Slider } from '@hearth/ui/components/slider';
+import { toast } from '@hearth/ui/components/sonner';
 import { Switch } from '@hearth/ui/components/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@hearth/ui/components/alert-dialog';
@@ -37,6 +39,9 @@ import { ProviderModelPicker } from '../providers/provider-model-picker';
 import { ProviderReasoningEffortSelect } from '../providers/provider-reasoning-effort-select';
 import { getProviderStatusPresentation, getProviderVersionPresentation, type ProviderStatusIconKind, type ProviderStatusTone } from './provider-presentation';
 import { RedactedSensitiveText } from './redacted-sensitive-text';
+import { resolveNotificationPermissionPresentation, type NotificationPermissionPresentation } from './notification-permission-presentation';
+import { NOTIFICATION_SOUND_OPTIONS, playNotificationSound } from '../notification-sound';
+import type { NotificationSoundId } from './notification-preferences';
 
 type SettingsIcon = typeof Settings02Icon;
 
@@ -61,7 +66,7 @@ const PROVIDER_STATUS_DOT_CLASSES = {
 
 const SECTIONS: ReadonlyArray<{ id: SettingsSection; icon: SettingsIcon }> = [
   { id: 'general', icon: Settings02Icon },
-  { id: 'notifications', icon: InformationCircleIcon },
+  { id: 'notifications', icon: Notification01Icon },
   { id: 'appearance', icon: PaintBoardIcon },
   { id: 'git-source-control', icon: GitCompareArrowsIcon },
   { id: 'providers', icon: BotIcon },
@@ -333,8 +338,60 @@ function NotificationSettings() {
     setPreference: state.setNotificationPreference,
   })));
   const disabled = preferences.timing === 'never';
+  const [soundVolumeDraft, setSoundVolumeDraft] = useState(preferences.soundVolume);
+  const [systemStatus, setSystemStatus] = useState<NotificationPermissionStatus>();
+  const [checking, setChecking] = useState(false);
+  const refreshStatus = useCallback(async () => {
+    setChecking(true);
+    try { setSystemStatus(await window.hearth.notifications.getPermissionStatus()); }
+    finally { setChecking(false); }
+  }, []);
+
+  useEffect(() => {
+    void refreshStatus();
+    window.addEventListener('focus', refreshStatus);
+    return () => window.removeEventListener('focus', refreshStatus);
+  }, [refreshStatus]);
+
+  useEffect(() => setSoundVolumeDraft(preferences.soundVolume), [preferences.soundVolume]);
+
+  /** Requests native permission and refreshes the authoritative system state. */
+  const requestNotificationPermission = async () => {
+    setChecking(true);
+    try {
+      setSystemStatus(await window.hearth.notifications.requestPermission());
+      setSystemStatus(await window.hearth.notifications.getPermissionStatus());
+    } finally { setChecking(false); }
+  };
+  const permissionPresentation = resolveNotificationPermissionPresentation(systemStatus, preferences.timing);
+
+  /** Opens the operating-system notification pane. */
+  const openNotificationSettings = () => {
+    void window.hearth.notifications.openSystemSettings();
+  };
+
+  /** Persists a sound choice and previews bundled sounds from the start. */
+  const selectNotificationSound = async (sound: NotificationSoundId) => {
+    setPreference('sound', sound);
+    if (sound !== 'system' && !await playNotificationSound(sound, soundVolumeDraft)) {
+      toast.error(t('settings.notifications.soundPlaybackFailed'));
+    }
+  };
+
   return (
-    <SettingsSection title={t('settings.sections.notifications')}>
+    <SettingsSection
+      id="notifications-system-permission"
+      title={t('settings.sections.notifications')}
+      notice={(
+        <NotificationPermissionNotice
+          presentation={permissionPresentation}
+          checking={checking}
+          onRequest={() => void requestNotificationPermission()}
+          onOpenSettings={openNotificationSettings}
+          onRefresh={() => void refreshStatus()}
+        />
+      )}
+    >
       <SettingsRow id="notifications-timing" label={t('settings.notifications.timing')} description={t('settings.notifications.timingDescription')}>
         <Select className="w-full sm:w-48" value={preferences.timing} onValueChange={(value) => setPreference('timing', value as NotificationTiming)}>
           <SelectTrigger className="w-full" aria-label={t('settings.notifications.timing')}><SelectValue /></SelectTrigger>
@@ -343,6 +400,32 @@ function NotificationSettings() {
           </SelectGroup></SelectContent>
         </Select>
       </SettingsRow>
+      <SettingsRow id="notifications-sound" label={t('settings.notifications.sound')} description={t('settings.notifications.soundDescription')}>
+        <Select className="w-full sm:w-72" value={preferences.sound} disabled={disabled} onValueChange={(value) => void selectNotificationSound(value as NotificationSoundId)}>
+          <SelectTrigger className="w-full" aria-label={t('settings.notifications.sound')}><SelectValue /></SelectTrigger>
+          <SelectContent className="w-full settings-ui-font-size"><SelectGroup>
+            <SelectItem value="system">{t('settings.notifications.systemSound')}</SelectItem>
+            {NOTIFICATION_SOUND_OPTIONS.map((sound) => <SelectItem key={sound.id} value={sound.id}>{sound.title}</SelectItem>)}
+          </SelectGroup></SelectContent>
+        </Select>
+      </SettingsRow>
+      {preferences.sound !== 'system' ? (
+        <SettingsRow id="notifications-sound-volume" label={t('settings.notifications.soundVolume')} description={t('settings.notifications.soundVolumeDescription')}>
+          <div className="flex w-full items-center gap-3 sm:w-96">
+            <Slider
+              value={[soundVolumeDraft]}
+              min={0}
+              max={100}
+              step={1}
+              disabled={disabled}
+              onValueChange={([value]) => setSoundVolumeDraft(value)}
+              onValueCommit={([value]) => setPreference('soundVolume', value)}
+              aria-label={t('settings.notifications.soundVolume')}
+            />
+            <span className="w-10 shrink-0 text-right font-mono text-muted-foreground tabular-nums">{soundVolumeDraft}%</span>
+          </div>
+        </SettingsRow>
+      ) : null}
       <SettingsRow id="notifications-permission" label={t('settings.notifications.permission')} description={t('settings.notifications.permissionDescription')}>
         <Switch checked={preferences.permissionEnabled} disabled={disabled} onCheckedChange={(value) => setPreference('permissionEnabled', value)} aria-label={t('settings.notifications.permission')} />
       </SettingsRow>
@@ -350,6 +433,42 @@ function NotificationSettings() {
         <Switch checked={preferences.questionEnabled} disabled={disabled} onCheckedChange={(value) => setPreference('questionEnabled', value)} aria-label={t('settings.notifications.question')} />
       </SettingsRow>
     </SettingsSection>
+  );
+}
+
+/** Renders the actionable permission state without showing a redundant authorized row. */
+function NotificationPermissionNotice({
+  presentation,
+  checking,
+  onRequest,
+  onOpenSettings,
+  onRefresh,
+}: {
+  presentation: NotificationPermissionPresentation;
+  checking: boolean;
+  onRequest: () => void;
+  onOpenSettings: () => void;
+  onRefresh: () => void;
+}) {
+  const { t } = useTranslation();
+  if (!['request', 'blocked', 'unknown'].includes(presentation)) return null;
+  const blocked = presentation === 'blocked';
+  const request = presentation === 'request';
+  const titleKey = request ? 'requestTitle' : blocked ? 'blockedTitle' : 'unknownTitle';
+  const descriptionKey = request ? 'requestDescription' : blocked ? 'blockedDescription' : 'unknownDescription';
+  const action = request ? onRequest : blocked ? onOpenSettings : onRefresh;
+  return (
+    <Alert variant={blocked ? 'warning' : 'default'} className="rounded-2xl px-4 py-3.5 sm:min-h-20 sm:pr-52">
+      <HugeiconsIcon icon={blocked ? AlertCircleIcon : InformationCircleIcon} />
+      <AlertTitle>{t(`notifications.permissionAlert.${titleKey}`)}</AlertTitle>
+      <AlertDescription>{t(`notifications.permissionAlert.${descriptionKey}`)}</AlertDescription>
+      <AlertAction className="static col-span-full mt-2 justify-self-start sm:absolute sm:top-1/2 sm:right-4 sm:col-span-1 sm:mt-0 sm:-translate-y-1/2 sm:justify-self-auto">
+        <Button type="button" size="sm" variant={blocked ? 'default' : 'outline'} disabled={checking} onClick={action}>
+          {blocked ? <HugeiconsIcon icon={Settings02Icon} data-icon="inline-start" /> : null}
+          {t(request ? 'notifications.requestPermission' : blocked ? 'notifications.openSystemSettings' : 'notifications.checkAgain')}
+        </Button>
+      </AlertAction>
+    </Alert>
   );
 }
 
@@ -1013,15 +1132,17 @@ function AutoSaveTextareaRow({ id, label, description, value, placeholder, maxLe
 }
 
 interface SettingsSectionProps {
+  id?: string;
   title: ReactNode;
   headerAction?: ReactNode;
+  notice?: ReactNode;
   children: ReactNode;
 }
 
 /** Groups related settings into one visually bounded section. */
-function SettingsSection({ title, headerAction, children }: SettingsSectionProps) {
+function SettingsSection({ id, title, headerAction, notice, children }: SettingsSectionProps) {
   return (
-    <section className="space-y-2.5">
+    <section id={id} tabIndex={id ? -1 : undefined} className="scroll-mt-24 flex flex-col gap-2.5 outline-none">
       <div className="flex min-h-5 items-center justify-between gap-4 px-1">
         <h2 className="flex min-w-0 items-center gap-2 font-normal tracking-normal text-foreground/50">
           <span className="inline-block h-px w-3 shrink-0 bg-border" aria-hidden="true" />
@@ -1029,6 +1150,7 @@ function SettingsSection({ title, headerAction, children }: SettingsSectionProps
         </h2>
         {headerAction ? <div className="flex shrink-0 items-center justify-end">{headerAction}</div> : null}
       </div>
+      {notice}
       <div className="relative overflow-visible rounded-2xl border bg-card text-card-foreground shadow-sm/4">{children}</div>
     </section>
   );
@@ -1088,12 +1210,28 @@ function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettin
       keywords: ['delay', 'milliseconds', 'ms'],
     },
     {
+      id: 'notifications-system-permission',
+      section: 'notifications',
+      sectionLabel: sectionLabel('notifications'),
+      label: t('notifications.systemPermission'),
+      description: t('notifications.systemPermissionDescription'),
+      keywords: ['notification', 'system', 'permission'],
+    },
+    {
       id: 'notifications-timing',
       section: 'notifications',
       sectionLabel: sectionLabel('notifications'),
       label: t('settings.notifications.timing'),
       description: t('settings.notifications.timingDescription'),
       keywords: ['notification', 'focus', t('settings.notifications.when-unfocused')],
+    },
+    {
+      id: 'notifications-sound',
+      section: 'notifications',
+      sectionLabel: sectionLabel('notifications'),
+      label: t('settings.notifications.sound'),
+      description: t('settings.notifications.soundDescription'),
+      keywords: ['notification', 'sound', 'audio', 'volume', t('settings.notifications.soundVolume'), ...NOTIFICATION_SOUND_OPTIONS.map(({ title }) => title)],
     },
     {
       id: 'notifications-permission',

@@ -250,6 +250,8 @@ export class RuntimeHost {
         return this.terminals.getSnapshot(request.params);
       case 'terminal.ackData':
         return this.terminals.acknowledge(request.params);
+      case 'terminal.ready':
+        return this.terminals.ready(request.params);
       case 'terminal.setVisibility':
         return this.terminals.setVisibility(request.params);
       case 'terminal.clear':

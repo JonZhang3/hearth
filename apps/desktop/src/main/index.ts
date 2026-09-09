@@ -37,6 +37,7 @@ import {
   TerminalClassifyLinkTargetParamsSchema,
   TerminalResolveLinkTargetParamsSchema,
   TerminalResizeParamsSchema,
+  TerminalReadyParamsSchema,
   TerminalSetVisibilityParamsSchema,
   TerminalSignalParamsSchema,
   TerminalWriteParamsSchema,
@@ -109,7 +110,7 @@ const notificationService = new NotificationService((target) => {
   mainWindow.show();
   mainWindow.focus();
   mainWindow.webContents.send('hearth:notification:activated', target);
-});
+}, resolveApplicationIconPath);
 let restartTimer: ReturnType<typeof setTimeout> | undefined;
 let runtimeStabilityTimer: ReturnType<typeof setTimeout> | undefined;
 let restartAttempt = 0;
@@ -670,6 +671,18 @@ function registerDesktopHandlers(): void {
     assertTrustedSender(event);
     return notificationService.dispatch(SystemNotificationRequestSchema.parse(input));
   });
+  ipcMain.handle('hearth:notification:get-permission-status', (event) => {
+    assertTrustedSender(event);
+    return notificationService.getPermissionStatus();
+  });
+  ipcMain.handle('hearth:notification:request-permission', (event) => {
+    assertTrustedSender(event);
+    return notificationService.requestPermission();
+  });
+  ipcMain.handle('hearth:notification:open-system-settings', (event) => {
+    assertTrustedSender(event);
+    return notificationService.openSystemSettings();
+  });
   ipcMain.on('hearth:lifecycle:ready', (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) return;
     rendererReady = true;
@@ -1215,6 +1228,7 @@ function registerDesktopHandlers(): void {
   ipcMain.handle('hearth:terminal:list', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.list', TerminalListParamsSchema.parse(input)));
   ipcMain.handle('hearth:terminal:get-snapshot', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.getSnapshot', TerminalGetSnapshotParamsSchema.parse(input)));
   ipcMain.handle('hearth:terminal:ack-data', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.ackData', TerminalAckDataParamsSchema.parse(input)));
+  ipcMain.handle('hearth:terminal:ready', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.ready', TerminalReadyParamsSchema.parse(input)));
   ipcMain.handle('hearth:terminal:set-visibility', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.setVisibility', TerminalSetVisibilityParamsSchema.parse(input)));
   ipcMain.handle('hearth:terminal:clear', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.clear', TerminalClearParamsSchema.parse(input)));
   ipcMain.handle('hearth:terminal:resolve-link-target', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.classifyLinkTarget', TerminalClassifyLinkTargetParamsSchema.parse(input)));
@@ -1410,6 +1424,7 @@ void app.whenReady().then(async () => {
   registerDesktopHandlers();
   startRuntime();
   createWindow();
+  void notificationService.requestInitialPermission();
   hostThermalState = powerMonitor.getCurrentThermalState();
   powerMonitor.on('suspend', () => {
     hostSuspended = true;

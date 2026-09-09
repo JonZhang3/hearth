@@ -93,8 +93,10 @@ function WorkspaceSurfacePlaneComponent({
   const identity = tabIds.join('\u0001');
 
   useLayoutEffect(() => {
-    const root = layoutRootRef.current;
     const plane = planeRef.current;
+    // Child layout effects run before the parent's host ref is attached on
+    // first mount. The committed DOM already identifies the owning root.
+    const root = layoutRootRef.current ?? plane?.closest<HTMLElement>('[data-workspace-tab-layout-root]');
     if (!root || !plane || tabIds.length === 0) return;
 
     const cached = new Map<string, WorkspaceSurfaceGeometry>();

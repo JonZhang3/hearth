@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { RuntimeEventEnvelopeSchema } from './events.ts';
 import { SshConfigHostListResultSchema, SshConnectionProfileIdSchema, SshResolvedConfigSchema, SshTargetCreateSchema, SshTargetSchema, SshTargetUpdateSchema } from './ssh.ts';
-import { RuntimeInstanceIdSchema, TerminalAckDataParamsSchema, TerminalCloseGuardParamsSchema, TerminalCloseGuardResultSchema, TerminalCloseParamsSchema, TerminalCloseResultSchema, TerminalCloseTabParamsSchema, TerminalCloseTabResultSchema, TerminalClearParamsSchema, TerminalClearResultSchema, TerminalCreateParamsSchema, TerminalCreateResultSchema, TerminalGetSnapshotParamsSchema, TerminalListParamsSchema, TerminalListResultSchema, TerminalResizeParamsSchema, TerminalLinkClassificationSchema, TerminalSetVisibilityParamsSchema, TerminalShutdownAllResultSchema, TerminalSignalParamsSchema, TerminalClassifyLinkTargetParamsSchema, TerminalLinkTargetSchema, TerminalResolveLinkTargetParamsSchema, TerminalSnapshotSchema, TerminalWriteParamsSchema, TerminalWriteResultSchema } from './terminal.ts';
+import { RuntimeInstanceIdSchema, TerminalAckDataParamsSchema, TerminalCloseGuardParamsSchema, TerminalCloseGuardResultSchema, TerminalCloseParamsSchema, TerminalCloseResultSchema, TerminalCloseTabParamsSchema, TerminalCloseTabResultSchema, TerminalClearParamsSchema, TerminalClearResultSchema, TerminalCreateParamsSchema, TerminalCreateResultSchema, TerminalGetSnapshotParamsSchema, TerminalListParamsSchema, TerminalListResultSchema, TerminalReadyParamsSchema, TerminalResizeParamsSchema, TerminalLinkClassificationSchema, TerminalSetVisibilityParamsSchema, TerminalShutdownAllResultSchema, TerminalSignalParamsSchema, TerminalClassifyLinkTargetParamsSchema, TerminalLinkTargetSchema, TerminalResolveLinkTargetParamsSchema, TerminalSnapshotSchema, TerminalWriteParamsSchema, TerminalWriteResultSchema } from './terminal.ts';
 import { ApplicationSessionSchema, ProjectAddInputSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectIdSchema, ProjectWithWorkspacesSchema, TerminalProviderTabCreateInputSchema, TerminalProviderTabCreateResultSchema, WorkspaceDirtyDraftRefSchema, WorkspaceIdSchema, WorkspaceSessionSchema } from './workspace.ts';
 import { ApprovalResponseInputSchema, CancelCommitMessageGenerationResultSchema, GenerateCommitMessageInputSchema, GenerateCommitMessageResultSchema, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderBackgroundActivitySchema, ProviderHostPowerStateSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderMaintenancePreviewSchema, ProviderMaintenanceResolutionIdSchema, ProviderMaintenanceResultSchema, ProviderSettingsEntrySchema, ProviderSettingsPatchSchema, ThreadIdSchema, UserInputResponseSchema } from './provider.ts';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
@@ -187,6 +187,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('terminal.list', TerminalListParamsSchema),
   request('terminal.getSnapshot', TerminalGetSnapshotParamsSchema),
   request('terminal.ackData', TerminalAckDataParamsSchema),
+  request('terminal.ready', TerminalReadyParamsSchema),
   request('terminal.setVisibility', TerminalSetVisibilityParamsSchema),
   request('terminal.clear', TerminalClearParamsSchema),
   request('terminal.classifyLinkTarget', TerminalClassifyLinkTargetParamsSchema),
@@ -295,6 +296,7 @@ export const RuntimeResultSchemas = {
   'terminal.list': TerminalListResultSchema,
   'terminal.getSnapshot': TerminalSnapshotSchema,
   'terminal.ackData': z.null(),
+  'terminal.ready': z.null(),
   'terminal.setVisibility': z.null(),
   'terminal.clear': TerminalClearResultSchema,
   'terminal.classifyLinkTarget': TerminalLinkClassificationSchema,

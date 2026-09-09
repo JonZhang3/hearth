@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type ITheme } from "@xterm/xterm";
 import type {
   TerminalDataEvent,
   TerminalExit,
@@ -55,7 +55,8 @@ import {
   waitForTerminalWritesParsed,
 } from "./terminal-output-lifecycle";
 import {
-  buildTerminalTheme,
+  defaultTerminalThemeId,
+  getBuiltinTerminalTheme,
   terminalPaneExecutionKey,
   terminalRgbaToHex,
   TERMINAL_FONT_FAMILY,
@@ -75,7 +76,7 @@ type AvailablePathTarget = Exclude<TerminalLinkClassification, { status: 'unavai
 type TerminalLinkAction = { kind: 'url'; url: string } | { kind: 'path'; value: AvailablePathTarget; params: TerminalResolveLinkTargetParams; link: TerminalFileLink };
 type TerminalMenuMode = { kind: 'terminal' } | { kind: 'link'; target: TerminalLinkAction };
 
-/** Converts a browser-resolved CSS color to the alpha-aware hex format accepted by xterm. */
+/** Converts a resolved application color to the restricted syntax accepted by xterm WebGL. */
 function terminalCompatibleColor(context: CanvasRenderingContext2D | null, value: string): string {
   if (!context || !value || (typeof CSS !== 'undefined' && !CSS.supports('color', value))) return '';
   try {
@@ -90,7 +91,7 @@ function terminalCompatibleColor(context: CanvasRenderingContext2D | null, value
   }
 }
 
-/** Resolves inherited selection tokens without passing unsupported CSS Color 4 syntax to xterm. */
+/** Keeps selection aligned with the App primary color while normalizing CSS Color 4 values for xterm. */
 function terminalSelectionColors(host: HTMLElement): { active: string; inactive: string } {
   const ownerDocument = host.ownerDocument;
   const probe = ownerDocument.createElement('span');
@@ -113,6 +114,16 @@ function terminalSelectionColors(host: HTMLElement): { active: string; inactive:
   }
 }
 
+/** Applies application selection tokens without allowing App surface colors into the terminal palette. */
+function terminalThemeWithSelection(host: HTMLElement, theme: ITheme): ITheme {
+  const selection = terminalSelectionColors(host);
+  return {
+    ...theme,
+    selectionBackground: selection.active || theme.selectionBackground,
+    selectionInactiveBackground: selection.inactive || theme.selectionInactiveBackground,
+  };
+}
+
 /** Renders the single persisted pane and attaches it to its disposable Runtime session. */
 export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTitleChange, onParkReadyChange, active }: TerminalTabViewProps) {
   const platform = window.hearth.getPlatform();
@@ -130,6 +141,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
   const linkMenuInvocationRef = useRef(false);
   const pendingSelectAllRef = useRef(false);
   const activeRef = useRef(active);
+  const releaseAgentLaunchRef = useRef<() => void>(() => undefined);
   const onDefaultTitleResolvedRef = useRef(onDefaultTitleResolved);
   const onParkReadyChangeRef = useRef(onParkReadyChange);
   const [error, setError] = useState<string>();
@@ -138,6 +150,10 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
   const [menuMode, setMenuMode] = useState<TerminalMenuMode>({ kind: 'terminal' });
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const { resolvedTheme } = useTheme();
+  const terminalTheme = useMemo(
+    () => getBuiltinTerminalTheme(defaultTerminalThemeId(resolvedTheme)),
+    [resolvedTheme],
+  );
   const pane = tab.panes.find((candidate) => candidate.id === tab.activePaneId) ?? tab.panes[0];
   const executionKey = useMemo(() => (pane ? terminalPaneExecutionKey(pane) : undefined), [pane]);
 
@@ -178,7 +194,9 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
   useEffect(() => {
     const sessionId = sessionIdRef.current;
     if (!sessionId) return;
-    void window.hearth.terminal.setVisibility({ sessionId, visible: active });
+    void window.hearth.terminal.setVisibility({ sessionId, visible: active }).then(() => {
+      if (activeRef.current) releaseAgentLaunchRef.current();
+    });
     if (active) {
       notifySyncTerminalFit();
       requestAnimationFrame(() => {
@@ -191,10 +209,10 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     const terminal = terminalRef.current;
     const host = hostRef.current;
     if (!terminal || !host) return;
-    const styles = window.getComputedStyle(host);
-    terminal.options.theme = buildTerminalTheme(resolvedTheme, styles.backgroundColor, styles.color, terminalSelectionColors(host));
+    terminal.options.theme = terminalThemeWithSelection(host, terminalTheme);
     terminal.options.minimumContrastRatio = resolvedTheme === "light" ? 4.5 : 1;
-  }, [resolvedTheme]);
+    terminal.refresh(0, Math.max(0, terminal.rows - 1));
+  }, [resolvedTheme, terminalTheme]);
 
   useLayoutEffect(() => {
     const terminal = terminalRef.current;
@@ -238,7 +256,8 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     const clearPendingData: TerminalDataEvent[] = [];
     let clearOperation: Promise<void> | undefined;
     let inputQueue = Promise.resolve();
-    const hostStyles = window.getComputedStyle(host);
+    let readySessionId: TerminalSessionId | undefined;
+    let readyInFlightSessionId: TerminalSessionId | undefined;
     const terminal = new Terminal({
       cursorBlink: true,
       fontFamily: TERMINAL_FONT_FAMILY,
@@ -250,7 +269,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       scrollback: 5_000,
       scrollbar: { width: SCROLLBAR_TRACK_SIZE },
       minimumContrastRatio: resolvedTheme === "light" ? 4.5 : 1,
-      theme: buildTerminalTheme(resolvedTheme, hostStyles.backgroundColor, hostStyles.color, terminalSelectionColors(host)),
+      theme: terminalThemeWithSelection(host, terminalTheme),
     });
     terminalRef.current = terminal;
     const fit = new FitAddon();
@@ -377,33 +396,65 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       exitRenderedGeneration = outputLifecycle.generation;
       terminal.write(terminalExitMarker(exit));
     };
-    const hydrate = async (id: TerminalSessionId) => {
+    /** Releases a deferred Provider only after this visible xterm can return terminal responses. */
+    const releaseAgentLaunchIfReady = async (id: TerminalSessionId): Promise<void> => {
+      if (
+        disposed
+        || sessionId !== id
+        || !hydrated
+        || !writable
+        || !activeRef.current
+        || readySessionId === id
+        || readyInFlightSessionId === id
+      ) return;
+      await inputQueue;
+      if (disposed || sessionId !== id || !hydrated || !writable || !activeRef.current) return;
+      readyInFlightSessionId = id;
+      try {
+        await window.hearth.terminal.ready({ sessionId: id });
+        if (!disposed && sessionId === id) readySessionId = id;
+      } catch {
+        // Runtime replacement reattaches the pane and retries readiness for the new session.
+      } finally {
+        if (readyInFlightSessionId === id) readyInFlightSessionId = undefined;
+      }
+    };
+    releaseAgentLaunchRef.current = () => {
+      const id = sessionId;
+      if (id) void releaseAgentLaunchIfReady(id);
+    };
+
+    const hydrate = async (id: TerminalSessionId): Promise<boolean> => {
       const generation = outputLifecycle.beginHydration();
-      if (generation === undefined) return;
+      if (generation === undefined) return false;
       hydrated = false;
       onParkReadyChangeRef.current(false);
       const snapshot = await window.hearth.terminal.getSnapshot({ sessionId: id });
-      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return;
+      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
       terminal.reset();
       await new Promise<void>((resolve) => terminal.write(snapshot.ansi, resolve));
-      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return;
+      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
       lastSequence = snapshot.throughSequence;
       await window.hearth.terminal.ackData({
         sessionId: id,
         throughSequence: snapshot.throughSequence,
         processedBytes,
       });
-      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return;
+      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
       const queued = terminalEventsAfterSequence([pendingData.splice(0)], snapshot.throughSequence);
       if (hasTerminalSequenceGap(queued, snapshot.throughSequence)) {
         pendingData.push(...queued);
         void hydrate(id);
-        return;
+        return false;
       }
       hydrated = true;
       queued.forEach(renderData);
+      await waitForTerminalWritesParsed(terminal);
+      if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
       renderExit();
       onParkReadyChangeRef.current(true);
+      await releaseAgentLaunchIfReady(id);
+      return true;
     };
     clearRef.current = () => {
       if (clearOperation) return clearOperation;
@@ -472,6 +523,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       if (event.type === "terminal.runtimeLost") {
         if (sessionId) terminal.write("\r\n\x1b[31m── terminal runtime stopped; a new session is required ──\x1b[0m\r\n");
         sessionId = undefined;
+        readyInFlightSessionId = undefined;
         attachedSessionId = undefined;
         writable = false;
         writableRef.current = false;
@@ -525,6 +577,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
           }
         });
     });
+    /** Releases pending attachment once initial geometry is ready or the view is disposed. */
     const resolveGeometryWaiters = () => {
       for (const resolve of geometryWaiters.splice(0)) resolve();
     };
@@ -660,13 +713,6 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       runtimeFitScheduler.request();
     }
 
-    /** Applies known discrete layout changes before paint instead of waiting for the observer. */
-    const fitRuntimeSynchronously = () => {
-      if (disposed || !initialGeometryReady) return;
-      runtimeFitScheduler.runSynchronously();
-    };
-    fitTerminalRef.current = fitRuntimeSynchronously;
-
     const runInitialFit = () => {
       fitFrame = undefined;
       if (disposed || initialGeometryReady || !fontsReady) return;
@@ -719,6 +765,20 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     const scheduleInitialFit = () => {
       if (fitFrame === undefined) fitFrame = window.requestAnimationFrame(runInitialFit);
     };
+    /** Wakes pending initialization or repaints an already attached visible surface. */
+    const synchronizeTerminalSurface = () => {
+      if (disposed) return;
+      if (!initialGeometryReady) {
+        initialMeasurementRetryFrames = 0;
+        scheduleInitialFit();
+        return;
+      }
+      runtimeFitScheduler.runSynchronously();
+      attachWebglAfterFit();
+      terminal.refresh(0, Math.max(0, terminal.rows - 1));
+    };
+    fitTerminalRef.current = synchronizeTerminalSurface;
+    /** Keeps Provider startup behind a measured grid so terminal queries see final dimensions. */
     const waitForInitialGeometry = () => new Promise<void>((resolve) => {
       if (initialGeometryReady) {
         resolve();
@@ -735,18 +795,18 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       }
     });
     resizeObserver.observe(host);
-    const unsubscribeSyncTerminalFit = onSyncTerminalFit(fitRuntimeSynchronously);
+    const unsubscribeSyncTerminalFit = onSyncTerminalFit(synchronizeTerminalSurface);
     void document.fonts.ready.then(() => {
       if (disposed) return;
       fontsReady = true;
       initialMeasurementRetryFrames = 0;
       scheduleInitialFit();
     });
+    if (activeRef.current) synchronizeTerminalSurface();
     const unsubscribeResume = window.hearth.system.onResume(() => {
       webglDisabledAfterContextLoss = false;
       webglAttachFailed = false;
-      safeFit();
-      attachWebglAfterFit();
+      synchronizeTerminalSurface();
       if (sessionId) void hydrate(sessionId);
     });
 
@@ -841,6 +901,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       unsubscribeSyncTerminalFit();
       resizeObserver.disconnect();
       inputDisposable.dispose();
+      releaseAgentLaunchRef.current = () => undefined;
       resizeDisposable.dispose();
       scrollDisposable.dispose();
       writeParsedDisposable.dispose();
@@ -851,7 +912,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       cwdHandler.dispose();
       fit.dispose();
       terminal.dispose();
-      if (fitTerminalRef.current === fitRuntimeSynchronously) fitTerminalRef.current = () => undefined;
+      if (fitTerminalRef.current === synchronizeTerminalSurface) fitTerminalRef.current = () => undefined;
       if (terminalRef.current === terminal) terminalRef.current = undefined;
     };
   }, [copySelection, executionKey, openSystemLink, pasteClipboard, platform, runPrimaryLinkAction, t, tab.id, workspaceId]);
@@ -870,12 +931,17 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
         <ContextMenuTrigger asChild>
           <section
             ref={menuTriggerRef}
-            className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background text-foreground"
+            className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+            style={{ backgroundColor: terminalTheme.background, color: terminalTheme.foreground }}
             onContextMenu={() => {
               if (!linkMenuInvocationRef.current) setMenuMode({ kind: 'terminal' });
             }}
           >
-            <div ref={hostRef} className="terminal-host min-h-0 min-w-0 flex-1 bg-background p-1 text-foreground" />
+            <div
+              ref={hostRef}
+              className="terminal-host min-h-0 min-w-0 flex-1 p-1"
+              style={{ backgroundColor: terminalTheme.background, color: terminalTheme.foreground }}
+            />
             {error ? <div className="absolute inset-x-3 bottom-3 rounded-md bg-destructive px-3 py-2 text-xs text-destructive-foreground">{error}</div> : null}
           </section>
         </ContextMenuTrigger>

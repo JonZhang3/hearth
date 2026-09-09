@@ -20,7 +20,11 @@ import {
   type ProviderApplicationSettings,
   type ProviderApplicationSettingsPatch,
   SystemNotificationRequestSchema,
+  NotificationDispatchResultSchema,
+  NotificationPermissionStatusSchema,
   type NotificationNavigationTarget,
+  type NotificationDispatchResult,
+  type NotificationPermissionStatus,
   type SystemNotificationRequest,
   type ProviderBackgroundActivity,
   type ProviderMaintenancePrepareInput,
@@ -51,6 +55,7 @@ import {
   type TerminalGetSnapshotParams,
   type TerminalListParams,
   type TerminalListResult,
+  type TerminalReadyParams,
   type TerminalLinkClassification,
   type TerminalResizeParams,
   type TerminalClassifyLinkTargetParams,
@@ -198,6 +203,7 @@ export interface HearthTerminalApi {
   list(params: TerminalListParams): Promise<TerminalListResult>;
   getSnapshot(params: TerminalGetSnapshotParams): Promise<TerminalSnapshot>;
   ackData(params: TerminalAckDataParams): Promise<null>;
+  ready(params: TerminalReadyParams): Promise<null>;
   setVisibility(params: TerminalSetVisibilityParams): Promise<null>;
   clear(params: TerminalClearParams): Promise<TerminalClearResult>;
   resolveLinkTarget(params: TerminalClassifyLinkTargetParams): Promise<TerminalLinkClassification>;
@@ -206,7 +212,10 @@ export interface HearthTerminalApi {
 }
 
 export interface HearthNotificationApi {
-  dispatch(request: SystemNotificationRequest): Promise<{ shown: boolean }>;
+  dispatch(request: SystemNotificationRequest): Promise<NotificationDispatchResult>;
+  getPermissionStatus(): Promise<NotificationPermissionStatus>;
+  requestPermission(): Promise<NotificationPermissionStatus>;
+  openSystemSettings(): Promise<void>;
   onActivated(listener: (target: NotificationNavigationTarget) => void): () => void;
 }
 
@@ -318,6 +327,7 @@ const terminal: HearthTerminalApi = {
   list: (params) => ipcRenderer.invoke('hearth:terminal:list', params),
   getSnapshot: (params) => ipcRenderer.invoke('hearth:terminal:get-snapshot', params),
   ackData: (params) => ipcRenderer.invoke('hearth:terminal:ack-data', params),
+  ready: (params) => ipcRenderer.invoke('hearth:terminal:ready', params),
   setVisibility: (params) => ipcRenderer.invoke('hearth:terminal:set-visibility', params),
   clear: (params) => ipcRenderer.invoke('hearth:terminal:clear', params),
   resolveLinkTarget: (params) => ipcRenderer.invoke('hearth:terminal:resolve-link-target', params),
@@ -364,7 +374,10 @@ const providers: HearthProviderApi = {
 };
 
 const notifications: HearthNotificationApi = {
-  dispatch: (request) => ipcRenderer.invoke('hearth:notification:dispatch', SystemNotificationRequestSchema.parse(request)),
+  dispatch: async (request) => NotificationDispatchResultSchema.parse(await ipcRenderer.invoke('hearth:notification:dispatch', SystemNotificationRequestSchema.parse(request))),
+  getPermissionStatus: async () => NotificationPermissionStatusSchema.parse(await ipcRenderer.invoke('hearth:notification:get-permission-status')),
+  requestPermission: async () => NotificationPermissionStatusSchema.parse(await ipcRenderer.invoke('hearth:notification:request-permission')),
+  openSystemSettings: () => ipcRenderer.invoke('hearth:notification:open-system-settings'),
   onActivated: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, target: NotificationNavigationTarget) => listener(target);
     ipcRenderer.on('hearth:notification:activated', handler);

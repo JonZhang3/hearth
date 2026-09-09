@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import type { RuntimeStorage, TerminalAgentRecoveryRecord } from './storage.ts';
 import {
   AgentSessionBridge,
+  buildOpenCodePluginSource,
   buildAgentResumeArgv,
+  buildPiExtensionSource,
   installManagedAgentHooks,
   readAgentConfigEnvironment,
   removeManagedAgentHooks,
@@ -26,6 +28,29 @@ const base: TerminalAgentRecoveryRecord = {
 };
 
 describe('agent session recovery', () => {
+  test('refreshes application-owned hook scripts that predate the content marker', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-hook-refresh-'));
+    const scripts = join(directory, 'scripts');
+    const script = join(scripts, 'hearth-agent-session-codex.sh');
+    mkdirSync(scripts, { recursive: true });
+    writeFileSync(script, '#!/bin/sh\nexit 0\n');
+    const probe: AgentRuntimeProbe = {
+      environment: { CODEX_HOME: join(directory, 'codex') },
+      executables: { codex: '/bin/sh' },
+    };
+    try {
+      installManagedAgentHooks(scripts, probe);
+      const installed = readFileSync(script, 'utf8');
+      expect(installed).toContain('# hearth-agent-session');
+      expect(installed).toContain('HEARTH_AGENT_SESSION_SPOOL_FILE');
+      expect(installed).toContain('HEARTH_AGENT_SESSION_ENDPOINT_FILE');
+      installManagedAgentHooks(scripts, probe);
+      expect(readFileSync(script, 'utf8')).toBe(installed);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test('builds only fixed provider-native resume argv', () => {
     expect(buildAgentResumeArgv(base)).toEqual(['resume', 'session-1']);
     expect(buildAgentResumeArgv({ ...base, agentKind: 'claude' })).toEqual(['--resume', 'session-1']);
@@ -61,14 +86,18 @@ describe('agent session recovery', () => {
       deleteTerminalAgentRecovery(...identity: string[]) { deleted.push(identity); },
     } as unknown as RuntimeStorage;
     const bridge = new AgentSessionBridge(storage, directory);
-    const updates: Array<{ kind: string; activity: string; ended: boolean; chatTitle?: string; chatTitleSource?: string }> = [];
+    const updates: Array<{ kind: string; activity: string; ended: boolean; chatTitle?: string; chatTitleSource?: string; lastAssistantMessage?: string; interactionMessage?: string; toolName?: string; toolInput?: string }> = [];
     try {
       await bridge.start();
-      bridge.onUpdate(({ kind, activity, ended, chatTitle, chatTitleSource }) => updates.push({
+      bridge.onUpdate(({ kind, activity, ended, chatTitle, chatTitleSource, lastAssistantMessage, interactionMessage, toolName, toolInput }) => updates.push({
         kind,
         activity,
         ended,
         ...(chatTitle ? { chatTitle, chatTitleSource } : {}),
+        ...(lastAssistantMessage ? { lastAssistantMessage } : {}),
+        ...(interactionMessage ? { interactionMessage } : {}),
+        ...(toolName ? { toolName } : {}),
+        ...(toolInput ? { toolInput } : {}),
       }));
       const registration = bridge.register({
         workspaceId: 'workspace-1',
@@ -111,6 +140,39 @@ describe('agent session recovery', () => {
         chatTitle: 'Fix the login flow',
         chatTitleSource: 'prompt',
       });
+      expect((await fetch(`${endpoint}/hook/codex`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hearth-agent-session-token': token },
+        body: JSON.stringify({
+          hook_event_name: 'PreToolUse',
+          session_id: 'session-1',
+          tool_name: 'request_user_input',
+          tool_input: { questions: [{ question: 'Which environment should I use?' }] },
+        }),
+      })).status).toBe(204);
+      expect(updates).toContainEqual({
+        kind: 'codex',
+        activity: 'waiting-input',
+        ended: false,
+        interactionMessage: 'Which environment should I use?',
+        toolName: 'request_user_input',
+        toolInput: 'Which environment should I use?',
+      });
+      expect((await fetch(`${endpoint}/hook/codex`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hearth-agent-session-token': token },
+        body: JSON.stringify({
+          hook_event_name: 'Stop',
+          session_id: 'session-1',
+          last_assistant_message: 'Implemented the notification content.',
+        }),
+      })).status).toBe(204);
+      expect(updates).toContainEqual({
+        kind: 'codex',
+        activity: 'done',
+        ended: false,
+        lastAssistantMessage: 'Implemented the notification content.',
+      });
       expect((await post('session-1')).status).toBe(204);
       bridge.preserveRecoveryOnEnd(token);
       expect((await post('session-1', token, 'SessionEnd')).status).toBe(204);
@@ -122,7 +184,7 @@ describe('agent session recovery', () => {
         body: JSON.stringify({ eventName: 'session_start', session_id: 'pi-session-1', session_file: plannedPiFile }),
       });
       expect((await postPi()).status).toBe(204);
-      expect(saved).toHaveLength(3);
+      expect(saved).toHaveLength(5);
       expect(updates).toContainEqual({ kind: 'pi', activity: 'idle', ended: false });
       writeFileSync(plannedPiFile, '{}\n');
       expect((await postPi()).status).toBe(204);
@@ -133,7 +195,7 @@ describe('agent session recovery', () => {
         body: JSON.stringify({ session_id: `session-${'x'.repeat(256 * 1024)}` }),
       }).then((response) => response.status).catch(() => 0);
       expect(oversizedStatus).not.toBe(204);
-      expect(saved).toHaveLength(4);
+      expect(saved).toHaveLength(6);
     } finally {
       await bridge.close();
       rmSync(directory, { recursive: true, force: true });
@@ -185,7 +247,8 @@ describe('agent session recovery', () => {
       expect(codexHooks).toContain('user-hook');
       expect(claudeSettings).toContain('user-hook');
       const piExtension = readFileSync(join(piHome, 'extensions', 'hearth-agent-session.ts'), 'utf8');
-      expect(piExtension).toContain('existsSync(session_file)');
+      expect(piExtension).toContain('pendingPayload =');
+      expect(piExtension).toContain('lastAssistantMessage ? { lastAssistantMessage }');
       expect(piExtension).toContain('event.prompt.slice(0, 4096)');
       expect(readFileSync(join(openCodeHome, 'plugins', 'hearth-agent-session.js'), 'utf8')).toContain('UserPromptSubmit');
       expect(firstCodexTrust).toContain('[features]\nhooks = true');
@@ -199,6 +262,111 @@ describe('agent session recovery', () => {
       expect(existsSync(join(openCodeHome, 'plugins', 'hearth-agent-session.js'))).toBeFalse();
       expect(existsSync(join(piHome, 'extensions', 'hearth-agent-session.ts'))).toBeFalse();
     } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('preserves concrete completion messages from every Provider hook shape', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-agent-completions-'));
+    const bridge = new AgentSessionBridge({
+      saveTerminalAgentRecovery() {},
+      deleteTerminalAgentRecovery() {},
+    } as unknown as RuntimeStorage, directory);
+    const completions: Array<{ kind: string; message?: string }> = [];
+    try {
+      await bridge.start();
+      bridge.onUpdate((update) => {
+        if (update.activity === 'done') completions.push({ kind: update.kind, message: update.lastAssistantMessage });
+      });
+      const registration = bridge.register({ workspaceId: 'workspace-1', tabId: 'tab-1', paneId: 'pane-1', cwd: '/workspace', config: {} });
+      const endpoint = registration.env.HEARTH_AGENT_SESSION_ENDPOINT!;
+      const headers = { 'content-type': 'application/json', 'x-hearth-agent-session-token': registration.env.HEARTH_AGENT_SESSION_TOKEN! };
+      const post = (provider: string, payload: Record<string, unknown>) => fetch(`${endpoint}/hook/${provider}`, {
+        method: 'POST', headers, body: JSON.stringify(payload),
+      });
+
+      expect((await post('codex', { hook_event_name: 'Stop', session_id: 'codex-1', last_assistant_message: 'Codex reply.' })).status).toBe(204);
+      expect((await post('claude', { hook_event_name: 'Stop', session_id: 'claude-1', last_assistant_message: 'Claude reply.' })).status).toBe(204);
+      expect((await post('pi', { eventName: 'agent_end', session_id: 'pi-1', lastAssistantMessage: 'Pi reply.' })).status).toBe(204);
+      expect((await post('opencode', { type: 'session.idle', properties: { sessionID: 'opencode-1', lastAssistantMessage: 'OpenCode reply.' } })).status).toBe(204);
+
+      expect(completions).toEqual([
+        { kind: 'codex', message: 'Codex reply.' },
+        { kind: 'claude', message: 'Claude reply.' },
+        { kind: 'pi', message: 'Pi reply.' },
+        { kind: 'opencode', message: 'OpenCode reply.' },
+      ]);
+    } finally {
+      await bridge.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('publishes transcript enrichment only for the current binding and turn', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-agent-enrichment-race-'));
+    const transcript = join(directory, 'pi-session.jsonl');
+    writeFileSync(transcript, JSON.stringify({
+      type: 'message',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'Stale reply.' }] },
+    }));
+    const bridge = new AgentSessionBridge({
+      saveTerminalAgentRecovery() {},
+      deleteTerminalAgentRecovery() {},
+    } as unknown as RuntimeStorage, directory);
+    const updates: string[] = [];
+    try {
+      await bridge.start();
+      bridge.onUpdate((update) => {
+        if (update.lastAssistantMessage) updates.push(update.lastAssistantMessage);
+      });
+      const registration = bridge.register({
+        workspaceId: 'workspace-1', tabId: 'tab-1', paneId: 'pane-1', cwd: '/workspace', config: {},
+      });
+      const internal = bridge as unknown as {
+        bindings: Map<string, { turnSequence: number }>;
+        enrichCompletion(
+          token: string,
+          kind: 'pi',
+          normalized: { session: { id: string }; ended: boolean },
+          sessionFile: string,
+          afterByteOffset: number,
+          turnSequence: number,
+        ): Promise<void>;
+      };
+      const token = registration.env.HEARTH_AGENT_SESSION_TOKEN!;
+      const enrichment = internal.enrichCompletion(
+        token, 'pi', { session: { id: 'pi-session-1' }, ended: false }, transcript, 0, 0,
+      );
+      // A prompt hook increments this sequence while transcript I/O is pending.
+      internal.bindings.get(token)!.turnSequence += 1;
+      await enrichment;
+      expect(updates).toEqual([]);
+
+      const removed = bridge.register({
+        workspaceId: 'workspace-1', tabId: 'tab-2', paneId: 'pane-2', cwd: '/workspace', config: {},
+      });
+      const removedToken = removed.env.HEARTH_AGENT_SESSION_TOKEN!;
+      const removedEnrichment = internal.enrichCompletion(
+        removedToken, 'pi', { session: { id: 'pi-session-1' }, ended: false }, transcript, 0, 0,
+      );
+      bridge.unregister(removedToken);
+      await removedEnrichment;
+      expect(updates).toEqual([]);
+
+      const current = bridge.register({
+        workspaceId: 'workspace-1', tabId: 'tab-3', paneId: 'pane-3', cwd: '/workspace', config: {},
+      });
+      await internal.enrichCompletion(
+        current.env.HEARTH_AGENT_SESSION_TOKEN!,
+        'pi',
+        { session: { id: 'pi-session-1' }, ended: false },
+        transcript,
+        0,
+        0,
+      );
+      expect(updates).toEqual(['Stale reply.']);
+    } finally {
+      await bridge.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });
@@ -256,7 +424,79 @@ describe('agent session recovery', () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  test('bounds Pi hook delivery and attaches the current assistant reply to completion', async () => {
+    const handlers = new Map<string, (event: unknown, context: unknown) => void>();
+    const requests: Array<Record<string, unknown>> = [];
+    let releaseFirst: (() => void) | undefined;
+    const fetchMock = (async (_url: string, init: { body?: string }) => {
+      requests.push(JSON.parse(init.body ?? '{}') as Record<string, unknown>);
+      if (requests.length === 1) await new Promise<void>((resolve) => { releaseFirst = resolve; });
+      return { ok: true };
+    }) as typeof fetch;
+    const source = buildPiExtensionSource().replace('export default function (pi)', 'return function (pi)');
+    const factory = Function('fetch', 'process', 'AbortSignal', 'require', source)(
+      fetchMock,
+      { env: { HEARTH_AGENT_SESSION_ENDPOINT: 'http://127.0.0.1:1', HEARTH_AGENT_SESSION_TOKEN: 'token' } },
+      { timeout: () => undefined },
+      undefined,
+    ) as (pi: { on: (name: string, handler: (event: unknown, context: unknown) => void) => void }) => void;
+    factory({ on: (name, handler) => handlers.set(name, handler) });
+    const context = { sessionManager: { getSessionId: () => 'pi-session', getSessionFile: () => '/not-created-yet.jsonl' } };
+
+    handlers.get('before_agent_start')?.({ prompt: 'hi' }, context);
+    handlers.get('message_end')?.({ message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'private' }, { type: 'text', text: 'Hi! What can I help you with today?' }] } }, context);
+    handlers.get('agent_end')?.({}, context);
+    await waitFor(() => requests.length === 1);
+    releaseFirst?.();
+    await waitFor(() => requests.length === 2);
+
+    expect(requests.map(({ eventName }) => eventName)).toEqual(['before_agent_start', 'agent_end']);
+    expect(requests[1]).toMatchObject({
+      session_id: 'pi-session',
+      session_file: '/not-created-yet.jsonl',
+      lastAssistantMessage: 'Hi! What can I help you with today?',
+    });
+    expect(JSON.stringify(requests)).not.toContain('private');
+  });
+
+  test('binds OpenCode assistant parts to their session and carries them into idle', async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    const source = buildOpenCodePluginSource()
+      .replace('export const HearthAgentSession =', 'const HearthAgentSession =')
+      .replace('export default HearthAgentSession;', 'return HearthAgentSession;');
+    const factory = Function('fetch', 'process', 'AbortSignal', source)(
+      (async (_url: string, init: { body?: string }) => {
+        requests.push(JSON.parse(init.body ?? '{}') as Record<string, unknown>);
+        return { ok: true };
+      }) as typeof fetch,
+      { env: { HEARTH_AGENT_SESSION_ENDPOINT: 'http://127.0.0.1:1', HEARTH_AGENT_SESSION_TOKEN: 'token' } },
+      { timeout: () => undefined },
+    ) as () => Promise<{ event: (input: { event: unknown }) => Promise<void> }>;
+    const plugin = await factory();
+
+    await plugin.event({ event: { type: 'message.updated', properties: { sessionID: 'session-1', info: { id: 'message-1', role: 'assistant' } } } });
+    await plugin.event({ event: { type: 'message.part.updated', properties: { sessionID: 'session-1', part: { messageID: 'message-1', type: 'text', text: 'OpenCode reply.' } } } });
+    await plugin.event({ event: { type: 'session.idle', properties: { sessionID: 'session-1' } } });
+
+    expect(requests[1]).toMatchObject({ type: 'AssistantMessage', properties: { sessionID: 'session-1' }, role: 'assistant', text: 'OpenCode reply.' });
+    expect(requests[2]).toMatchObject({ type: 'session.idle', properties: { sessionID: 'session-1', lastAssistantMessage: 'OpenCode reply.' } });
+
+    await plugin.event({ event: { type: 'message.updated', properties: { sessionID: 'session-1', info: { id: 'message-2', role: 'user' } } } });
+    await plugin.event({ event: { type: 'message.part.updated', properties: { sessionID: 'session-1', part: { messageID: 'message-2', type: 'text', text: 'Next turn' } } } });
+    await plugin.event({ event: { type: 'session.idle', properties: { sessionID: 'session-1' } } });
+    expect(requests.at(-1)).toMatchObject({ type: 'session.idle', properties: { sessionID: 'session-1' } });
+    expect((requests.at(-1)?.properties as Record<string, unknown>).lastAssistantMessage).toBeUndefined();
+  });
 });
+
+async function waitFor(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (predicate()) return;
+    await Bun.sleep(5);
+  }
+  throw new Error('Timed out waiting for generated hook delivery.');
+}
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

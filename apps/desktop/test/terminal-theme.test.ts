@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import { TerminalPaneConfigSchema } from "@hearth/contracts";
 import {
-  buildTerminalTheme,
+  BUILTIN_TERMINAL_THEME_IDS,
+  defaultTerminalThemeId,
+  getBuiltinTerminalTheme,
   TERMINAL_FONT_FAMILY,
   terminalPaneExecutionKey,
   terminalRgbaToHex,
@@ -21,21 +23,23 @@ describe("Terminal appearance", () => {
     expect(TERMINAL_FONT_FAMILY).toContain('"Noto Sans Mono CJK SC"');
   });
 
-  test("uses App surface colors and complete ANSI variants", () => {
-    const theme = buildTerminalTheme("light", "rgb(255, 255, 255)", "rgb(23, 23, 23)", {
-      active: "#ea580c66",
-      inactive: "#ea580c3d",
-    });
-    expect(theme.background).toBe("rgb(255, 255, 255)");
-    expect(theme.foreground).toBe("rgb(23, 23, 23)");
-    expect(theme.selectionBackground).toBe("#ea580c66");
-    expect(theme.selectionInactiveBackground).toBe("#ea580c3d");
-    for (const key of ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"] as const) {
-      expect(theme[key]).toBeTruthy();
+  test("uses independent built-in themes with WebGL-compatible colors", () => {
+    expect(defaultTerminalThemeId("light")).toBe("hearth-light");
+    expect(defaultTerminalThemeId("dark")).toBe("hearth-dark");
+    for (const id of BUILTIN_TERMINAL_THEME_IDS) {
+      const theme = getBuiltinTerminalTheme(id);
+      for (const key of ["background", "foreground", "cursor", "cursorAccent", "selectionBackground", "selectionForeground", "selectionInactiveBackground", "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"] as const) {
+        expect(theme[key]).toMatch(/^#[\da-f]{6}(?:[\da-f]{2})?$/i);
+      }
     }
+    const light = getBuiltinTerminalTheme("hearth-light");
+    expect(light.background).toBe("#ffffff");
+    expect(light.foreground).toBe("#2e3434");
+    light.foreground = "#123456";
+    expect(getBuiltinTerminalTheme("hearth-light").foreground).toBe("#2e3434");
   });
 
-  test("serializes resolved selection channels to xterm-compatible alpha hex", () => {
+  test("serializes application selection colors to xterm-compatible alpha hex", () => {
     expect(terminalRgbaToHex(234, 88, 12, 102)).toBe("#ea580c66");
     expect(terminalRgbaToHex(173, 63, 22, 143)).toBe("#ad3f168f");
   });
@@ -49,7 +53,7 @@ describe("Terminal appearance", () => {
   });
 
   test("uses the shared xterm scrollbar appearance", () => {
-    const theme = buildTerminalTheme("dark", "rgb(10, 10, 10)", "rgb(240, 240, 240)");
+    const theme = getBuiltinTerminalTheme("hearth-dark");
     expect(SCROLLBAR_TRACK_SIZE).toBe(12);
     expect(theme.scrollbarSliderBackground).toBeUndefined();
     expect(theme.scrollbarSliderHoverBackground).toBeUndefined();

@@ -11,6 +11,8 @@ import { ThemeProvider } from './theme/theme-provider';
 import { ScrollbarProvider } from './theme/scrollbar-provider';
 import { desktopI18n, initializeI18n, readPreferredLanguages } from './i18n';
 import { resolveLanguagePreference, useAppStore } from './store/app-store';
+import { buildAgentNotification, buildAgentNotificationId, resolveNotificationWorkspaceName } from './features/agent-notification';
+import { dispatchConfiguredSystemNotification } from './features/notification-sound';
 
 useAppStore.getState().initializeTheme();
 useAppStore.getState().initializeTypography();
@@ -19,6 +21,58 @@ const PROVIDER_ACTIVITY_REPORT_INTERVAL_MS = 25_000;
 const PROVIDER_ACTIVITY_TTL_MS = 45_000;
 const PROVIDER_RECENT_INTERACTION_MS = 45_000;
 let lastProviderInteractionAt = Date.now();
+// Runtime enrichment normally spends up to 1s on retries, leaving additional
+// time for transcript reads and IPC without delaying the deadline when another
+// snapshot enriches the same completed turn.
+const AGENT_COMPLETION_NOTIFICATION_DELAY_MS = 1_500;
+const pendingAgentCompletionNotifications = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Dispatches notification copy from the newest matching Agent snapshot after transcript enrichment. */
+function dispatchAgentStatusNotification(
+  sessionId: string,
+  generation: number,
+  notificationSequence: number,
+  activity: 'done' | 'waiting-input' | 'waiting-permission',
+): void {
+  const state = useAppStore.getState();
+  const session = state.terminalSessions[sessionId];
+  const agent = session?.agent;
+  if (!session || !agent || agent.generation !== generation || agent.activity !== activity) return;
+  const owner = state.projects.find(({ workspaces }) => workspaces.some(({ id }) => id === session.workspaceId));
+  const workspace = owner?.workspaces.find(({ id }) => id === session.workspaceId);
+  const content = buildAgentNotification({
+    agent,
+    projectName: owner?.project.name,
+    workspaceName: workspace ? resolveNotificationWorkspaceName(workspace.branch, workspace.path) : undefined,
+    labels: {
+      actions: {
+        done: desktopI18n.t('agentNotification.actions.done'),
+        'waiting-input': desktopI18n.t('agentNotification.actions.question'),
+        'waiting-permission': desktopI18n.t('agentNotification.actions.permission'),
+      },
+      conversation: (title) => desktopI18n.t('agentNotification.conversation', { title }),
+      fallbacks: {
+        done: desktopI18n.t('notifications.agent.done'),
+        'waiting-input': desktopI18n.t('notifications.agent.question'),
+        'waiting-permission': desktopI18n.t('notifications.agent.permission'),
+      },
+    },
+  });
+  if (!content) return;
+  const preferences = state.notificationPreferences;
+  void dispatchConfiguredSystemNotification({
+    id: buildAgentNotificationId(session.id, agent.generation, notificationSequence, activity),
+    category: 'agent-status',
+    ...content,
+    timing: preferences.timing,
+    target: {
+      kind: 'terminal-pane',
+      workspaceId: session.workspaceId,
+      tabId: session.tabId,
+      paneId: session.paneId,
+    },
+  }, preferences).catch(() => undefined);
+}
 
 /** Renews the background Provider lease only while this Renderer represents active user demand. */
 function reportProviderBackgroundActivity(): void {
@@ -59,7 +113,13 @@ window.hearth.terminal.onEvent((event) => {
     ? useAppStore.getState().terminalSessions[event.session.id]
     : undefined;
   useAppStore.getState().applyTerminalEvent(event);
-  if (event.type !== 'terminal.sessionChanged' || !event.session.agent || event.session.agent.replayed) return;
+  if (event.type !== 'terminal.sessionChanged') return;
+  const existingTimer = pendingAgentCompletionNotifications.get(event.session.id);
+  if ((!event.session.agent || event.session.agent.activity !== 'done') && existingTimer) {
+    clearTimeout(existingTimer);
+    pendingAgentCompletionNotifications.delete(event.session.id);
+  }
+  if (!event.session.agent || event.session.agent.replayed) return;
   const agent = event.session.agent;
   if (previous?.agent?.statusSequence === agent.statusSequence && previous.agent.generation === agent.generation) return;
   const preferences = useAppStore.getState().notificationPreferences;
@@ -68,22 +128,17 @@ window.hearth.terminal.onEvent((event) => {
   if (agent.activity !== 'done' && !isPermission && !isQuestion) return;
   if (previous?.agent?.activity === agent.activity) return;
   if ((isPermission && !preferences.permissionEnabled) || (isQuestion && !preferences.questionEnabled)) return;
-  const provider = agent.kind === 'claude' ? 'Claude Code' : agent.kind === 'opencode' ? 'OpenCode' : agent.kind === 'pi' ? 'Pi' : 'Codex';
-  const workspace = useAppStore.getState().projects.flatMap(({ workspaces }) => workspaces).find(({ id }) => id === event.session.workspaceId);
-  const bodyKey = agent.activity === 'done' ? 'notifications.agent.done' : isPermission ? 'notifications.agent.permission' : 'notifications.agent.question';
-  void window.hearth.notifications.dispatch({
-    id: `${event.session.id}:${agent.generation}:${agent.statusSequence}:${agent.activity}`,
-    category: 'agent-status',
-    title: `${provider} · ${workspace?.branch ?? desktopI18n.t('notifications.agent.workspace')}`,
-    body: desktopI18n.t(bodyKey),
-    timing: preferences.timing,
-    target: {
-      kind: 'terminal-pane',
-      workspaceId: event.session.workspaceId,
-      tabId: event.session.tabId,
-      paneId: event.session.paneId,
-    },
-  }).catch(() => undefined);
+  const activity = agent.activity as 'done' | 'waiting-input' | 'waiting-permission';
+  if (activity === 'done') {
+    if (existingTimer) clearTimeout(existingTimer);
+    const timer = setTimeout(() => {
+      pendingAgentCompletionNotifications.delete(event.session.id);
+      dispatchAgentStatusNotification(event.session.id, agent.generation, agent.statusSequence, activity);
+    }, AGENT_COMPLETION_NOTIFICATION_DELAY_MS);
+    pendingAgentCompletionNotifications.set(event.session.id, timer);
+    return;
+  }
+  dispatchAgentStatusNotification(event.session.id, agent.generation, agent.statusSequence, activity);
 });
 window.hearth.notifications.onActivated((target) => {
   if (target.kind === 'terminal-pane') void useAppStore.getState().activateTerminalPane(WorkspaceIdSchema.parse(target.workspaceId), target.tabId, target.paneId);

@@ -62,7 +62,7 @@ describe('Workspace retained surface geometry', () => {
     const browserSource = fs.readFileSync(new URL('../src/renderer/features/browser/retained-browser-layer.tsx', import.meta.url), 'utf8');
     const terminalSource = fs.readFileSync(new URL('../src/renderer/features/terminal/retained-terminal-layer.tsx', import.meta.url), 'utf8');
 
-    expect(surfaceSource).toContain('const root = layoutRootRef.current;');
+    expect(surfaceSource).toContain("layoutRootRef.current ?? plane?.closest<HTMLElement>('[data-workspace-tab-layout-root]')");
     expect(surfaceSource).toContain('const surface = plane.querySelector');
     expect(surfaceSource).not.toContain('document.querySelector');
     expect(surfaceSource).toContain('new MutationObserver(scheduleUpdate)');

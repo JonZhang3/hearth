@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TerminalAgentStateSchema } from '@hearth/contracts';
-import { mergeAgentChatTitle, normalizeAgentChatTitle, readAgentSessionChatTitle, resolveAgentHookChatTitle } from './agent-session-title.ts';
+import { mergeAgentChatTitle, normalizeAgentChatTitle, readAgentSessionChatTitle, readAgentSessionLastAssistantMessage, resolveAgentHookChatTitle } from './agent-session-title.ts';
 
 describe('Agent Session title', () => {
   test('uses native hook titles before prompt fallbacks', () => {
@@ -61,6 +61,17 @@ describe('Agent Session title', () => {
       writeFileSync(piFile, JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'Build the feature' }] } }));
       expect(await readAgentSessionChatTitle({ kind: 'pi', providerSessionId: 'pi-1', sessionFile: piFile, config: {} }))
         .toEqual({ title: 'Build the feature', source: 'prompt' });
+      writeFileSync(piFile, [
+        JSON.stringify({ type: 'message', message: { role: 'user', content: 'Build the feature' } }),
+        JSON.stringify({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'Implemented it.' }] } }),
+      ].join('\n'));
+      expect(await readAgentSessionLastAssistantMessage({ kind: 'pi', providerSessionId: 'pi-1', sessionFile: piFile, config: {} }))
+        .toBe('Implemented it.');
+      const turnBoundary = statSync(piFile).size;
+      appendFileSync(piFile, `\n${JSON.stringify({ type: 'message', message: { role: 'user', content: 'Next turn' } })}`);
+      expect(await readAgentSessionLastAssistantMessage({
+        kind: 'pi', providerSessionId: 'pi-1', sessionFile: piFile, config: {}, afterByteOffset: turnBoundary,
+      })).toBeUndefined();
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

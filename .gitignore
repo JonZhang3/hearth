@@ -9,6 +9,7 @@ out
 dist
 .vite
 .native
+.electron-dev
 *.tgz
 .turbo
 *.tsbuildinfo

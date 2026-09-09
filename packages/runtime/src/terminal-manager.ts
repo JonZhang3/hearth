@@ -24,6 +24,7 @@ import {
   type TerminalGetSnapshotParams,
   type TerminalListParams,
   type TerminalListResult,
+  type TerminalReadyParams,
   type TerminalLinkClassification,
   type TerminalLinkTarget,
   type TerminalResizeParams,
@@ -96,9 +97,14 @@ interface TerminalLinkResolution {
   readonly createdAt: number;
 }
 
-/** Failed launches remain retryable across Runtime restarts until the user closes the Tab. */
+/** Unfinished or failed recovery launches remain retryable until the user closes the Tab. */
 export function shouldRetainInactiveAgentRecovery(status: TerminalAgentRecoveryRecord['status']): boolean {
-  return status === 'failed';
+  return status === 'claimed' || status === 'failed';
+}
+
+/** Replays prior ANSI only when no Provider-native resume will redraw the conversation. */
+export function shouldReplayPriorTerminalHistory(recoveryPrepared: boolean, recoveryLaunchFailed: boolean): boolean {
+  return !recoveryPrepared || recoveryLaunchFailed;
 }
 
 /** Resolves when the process exits or the bounded wait expires. */
@@ -157,6 +163,8 @@ export class TerminalManager {
   private readonly recoveryAttemptedPaneKeys = new Set<string>();
   private readonly recoveryAuditTimer: ReturnType<typeof setInterval>;
   private recoveryAuditRunning = false;
+  // Shutdown owns recovery checkpoints once process teardown can begin.
+  private shuttingDown = false;
 
   constructor(
     private readonly runtimeInstanceId: RuntimeInstanceId,
@@ -189,6 +197,7 @@ export class TerminalManager {
       const generation = previous?.kind === update.kind && !agentIdentityChanged
         ? previous.generation
         : (previous?.generation ?? 0) + 1;
+      const resetTurn = agentIdentityChanged || update.resetTurn;
       const title = mergeAgentChatTitle(
         previous?.chatTitle && previous.chatTitleSource
           ? { title: previous.chatTitle, source: previous.chatTitleSource }
@@ -198,6 +207,10 @@ export class TerminalManager {
           : undefined,
         agentIdentityChanged,
       );
+      const providerSessionId = update.providerSessionId ?? (agentIdentityChanged ? undefined : previous?.providerSessionId);
+      const lastAssistantMessage = update.lastAssistantMessage ?? (resetTurn ? undefined : previous?.lastAssistantMessage);
+      const toolName = update.toolName ?? (resetTurn ? undefined : previous?.toolName);
+      const toolInput = update.toolInput ?? (resetTurn ? undefined : previous?.toolInput);
       managed.session = TerminalSessionSchema.parse({
         ...managed.session,
         ...(isShellFallbackTitle(managed.session.terminalTitle, managed.shellName, managed.session.cwd) ? { terminalTitle: undefined } : {}),
@@ -207,8 +220,12 @@ export class TerminalManager {
           generation,
           statusSequence: (previous?.statusSequence ?? 0) + 1,
           updatedAt: new Date().toISOString(),
-          ...(update.providerSessionId ? { providerSessionId: update.providerSessionId } : {}),
+          ...(providerSessionId ? { providerSessionId } : {}),
           ...(title ? { chatTitle: title.title, chatTitleSource: title.source } : {}),
+          ...(lastAssistantMessage ? { lastAssistantMessage } : {}),
+          ...(update.interactionMessage ? { interactionMessage: update.interactionMessage } : {}),
+          ...(toolName ? { toolName } : {}),
+          ...(toolInput ? { toolInput } : {}),
           ...(update.replayed ? { replayed: true } : {}),
         },
       });
@@ -381,6 +398,13 @@ export class TerminalManager {
     return null;
   }
 
+  /** Releases a pending Provider CLI only while its Terminal session is still live. */
+  ready(input: TerminalReadyParams): null {
+    const managed = this.sessions.get(input.sessionId);
+    if (managed?.session.state === 'running') managed.process.releaseAgentLaunch();
+    return null;
+  }
+
   setVisibility(input: TerminalSetVisibilityParams): null {
     // Visibility is advisory and may race with a confirmed close and session cleanup.
     const managed = this.sessions.get(input.sessionId);
@@ -434,6 +458,8 @@ export class TerminalManager {
   }
 
   async shutdownAll(): Promise<TerminalShutdownAllResult> {
+    this.shuttingDown = true;
+    clearInterval(this.recoveryAuditTimer);
     this.pendingProviderLaunches.clear();
     await Promise.all([...this.sessions.values()].map(async (managed) => {
       if (managed.session.target.kind !== 'local') return;
@@ -555,7 +581,8 @@ export class TerminalManager {
         tabId: input.tabId,
         paneId: input.paneId,
         cwd,
-        config: this.agentBridge.getConfigurationEnvironment(),
+        config: { ...this.agentBridge.getConfigurationEnvironment(), ...recovery?.record.config },
+        ...(recovery?.record.sessionFile ? { sessionFile: recovery.record.sessionFile } : {}),
       }) : undefined;
       let processHandle: TerminalProcessHandle;
       let recoveryLaunchFailed = false;
@@ -598,11 +625,11 @@ export class TerminalManager {
         }
       }
       const model = new HeadlessTerminalModel(input.cols, input.rows);
-      const discardPriorHistory = Boolean(
-        skippedEphemeralPi || (persistedRecovery && (!recovery || recoveryLaunchFailed)),
-      );
-      if (discardPriorHistory) this.history.delete(input.workspaceId, input.paneId);
-      const priorHistory = discardPriorHistory ? '' : this.history.read(input.workspaceId, input.paneId);
+      // A Provider-native resume redraws its own conversation. Replaying the old
+      // terminal ANSI first would duplicate the complete TUI and its transcript.
+      const priorHistory = shouldReplayPriorTerminalHistory(Boolean(recovery), recoveryLaunchFailed)
+        ? this.history.read(input.workspaceId, input.paneId)
+        : '';
       if (priorHistory) model.write(`${priorHistory}\r\n\x1b[2m── previous session ended ──\x1b[0m\r\n`);
       if (providerLaunchFailureMessage) {
         await model.write(`\x1b[33m${providerLaunchFailureMessage}\x1b[0m\r\n`);
@@ -627,6 +654,9 @@ export class TerminalManager {
             activity: 'idle',
             generation: 1,
             statusSequence: 0,
+            // Native resume already has an exact identity; a new hook may not
+            // arrive until the user submits another prompt.
+            ...(recovery && !recoveryLaunchFailed ? { providerSessionId: recovery.record.providerSessionId } : {}),
             updatedAt: new Date().toISOString(),
           },
         } : {}),
@@ -864,7 +894,7 @@ export class TerminalManager {
 
   /** Checks only owned panes with an existing recovery record; it never scans system processes. */
   private async auditAgentRecoveryRecords(): Promise<void> {
-    if (this.recoveryAuditRunning) return;
+    if (this.recoveryAuditRunning || this.shuttingDown) return;
     this.recoveryAuditRunning = true;
     try {
       await Promise.all([...this.sessions.values()].map(async (managed) => {
@@ -877,6 +907,7 @@ export class TerminalManager {
           this.publishSession(managed.session);
         }
         if (managed.session.agent) await this.inspectAgentForeground(managed, managed.session.agent.generation, 'audit');
+        if (this.shuttingDown || managed.session.state !== 'running') return;
         if (managed.session.agent?.providerSessionId) void this.refreshAgentChatTitle(managed, false);
         const record = this.storage.getTerminalAgentRecovery(
           managed.session.workspaceId,
@@ -886,6 +917,9 @@ export class TerminalManager {
         if (!record) return;
         if (shouldRetainInactiveAgentRecovery(record.status)) return;
         const activity = await managed.process.inspectClose().catch(() => ({ requiresConfirmation: true }));
+        // An inspection started while running may complete after shutdown has
+        // saved a checkpoint and terminated the process. It is no longer exit evidence.
+        if (this.shuttingDown || managed.session.state !== 'running') return;
         if (!activity.requiresConfirmation) {
           this.storage.deleteTerminalAgentRecovery(record.workspaceId, record.tabId, record.paneId);
           return;

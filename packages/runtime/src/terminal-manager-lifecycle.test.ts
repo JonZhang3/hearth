@@ -4,9 +4,62 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeInstanceIdSchema, TerminalPaneIdSchema, TerminalTabIdSchema, WorkspaceIdSchema, type ProviderInstanceId, type WorkspaceSession } from '@hearth/contracts';
 import { createWorkspaceSession } from '@hearth/core';
-import { shouldRetainInactiveAgentRecovery, terminalTitleAfterAgentExit, TerminalManager, waitForExitOrTimeout } from './terminal-manager.ts';
+import { shouldReplayPriorTerminalHistory, shouldRetainInactiveAgentRecovery, terminalTitleAfterAgentExit, TerminalManager, waitForExitOrTimeout } from './terminal-manager.ts';
+import type { TerminalAgentRecoveryRecord } from './storage.ts';
 
 describe('Terminal close lifecycle', () => {
+  test('does not let an in-flight process audit delete the shutdown checkpoint', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'hearth-recovery-shutdown-'));
+    let record: TerminalAgentRecoveryRecord | undefined = {
+      workspaceId: 'workspace-1', tabId: 'tab-1', paneId: 'pane-1',
+      agentKind: 'codex', providerSessionId: 'conversation-1', cwd: directory,
+      config: {}, status: 'live', capturedAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    };
+    let finishAudit!: (value: { requiresConfirmation: boolean }) => void;
+    const inspection = new Promise<{ requiresConfirmation: boolean }>((resolve) => { finishAudit = resolve; });
+    let inspections = 0;
+    const manager = new TerminalManager(
+      RuntimeInstanceIdSchema.parse('runtime-test'),
+      {
+        getTerminalAgentRecovery: () => record,
+        saveTerminalAgentRecovery: (next: TerminalAgentRecoveryRecord) => { record = next; },
+        deleteTerminalAgentRecovery: () => { record = undefined; },
+        listWorkspaceSessions: () => [],
+      } as never,
+      { publish: () => undefined } as never, {} as never, directory,
+      { preserveRecoveryOnEnd: () => undefined } as never,
+      () => { throw new Error('No new launch is expected during shutdown.'); },
+    );
+    const internals = manager as unknown as {
+      sessions: Map<string, unknown>;
+      auditAgentRecoveryRecords(): Promise<void>;
+    };
+    internals.sessions.set('terminal-1', {
+      session: { id: 'terminal-1', workspaceId: 'workspace-1', tabId: 'tab-1', paneId: 'pane-1', target: { kind: 'local' }, state: 'running' },
+      process: { inspectClose: () => ++inspections === 1 ? inspection : Promise.resolve({ requiresConfirmation: true }) },
+    });
+    // Simulate successful teardown while the older process inspection is still pending.
+    manager.close = async ({ sessionId }) => {
+      internals.sessions.clear();
+      return { sessionId, state: 'exited', forced: false };
+    };
+    try {
+      const audit = internals.auditAgentRecoveryRecords();
+      await manager.shutdownAll();
+      expect(record?.status).toBe('quit');
+      finishAudit({ requiresConfirmation: false });
+      await audit;
+      expect(record).toMatchObject({ status: 'quit', providerSessionId: 'conversation-1' });
+      await manager.closeAll();
+      expect(record?.providerSessionId).toBe('conversation-1');
+    } finally {
+      finishAudit({ requiresConfirmation: false });
+      internals.sessions.clear();
+      await manager.closeAll();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   test('keeps a Provider launch transient and removes it when the unopened Tab closes', async () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-provider-terminal');
     let workspaceSession = createWorkspaceSession(workspaceId);
@@ -59,11 +112,17 @@ describe('Terminal close lifecycle', () => {
     expect(await waitForExitOrTimeout(new Promise<void>(() => {}), 5)).toBe(false);
   });
 
-  test('retains failed recovery points for the next Runtime but not normal inactive sessions', () => {
+  test('retains unfinished recovery points for the next Runtime but not normal inactive sessions', () => {
     expect(shouldRetainInactiveAgentRecovery('failed')).toBeTrue();
+    expect(shouldRetainInactiveAgentRecovery('claimed')).toBeTrue();
     expect(shouldRetainInactiveAgentRecovery('live')).toBeFalse();
     expect(shouldRetainInactiveAgentRecovery('quit')).toBeFalse();
-    expect(shouldRetainInactiveAgentRecovery('claimed')).toBeFalse();
+  });
+
+  test('lets a Provider-native resume redraw its conversation without replaying prior ANSI', () => {
+    expect(shouldReplayPriorTerminalHistory(true, false)).toBeFalse();
+    expect(shouldReplayPriorTerminalHistory(true, true)).toBeTrue();
+    expect(shouldReplayPriorTerminalHistory(false, false)).toBeTrue();
   });
 
   test('keeps a shell title and replaces an absent or Provider-owned title after Agent exit', () => {

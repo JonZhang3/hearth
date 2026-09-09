@@ -61,6 +61,8 @@ export interface TerminalProcessHandle {
   pause(): void;
   resume(): void;
   clear(): void;
+  /** Releases a deferred Provider CLI after the Renderer can answer terminal queries. */
+  releaseAgentLaunch(): void;
   signal(signal: 'SIGHUP' | 'SIGINT' | 'SIGTERM' | 'SIGKILL' | 'SIGWINCH'): void;
   releaseOwnershipHelper(killOwnedProcesses?: boolean): void;
 }
@@ -92,6 +94,7 @@ class NodePtyHandle implements TerminalProcessHandle {
     superviseUnixGroup: boolean,
     ownershipHelper?: OwnershipHelper,
     private readonly agentStatePath?: string,
+    private readonly agentReadyPath?: string,
   ) {
     this.identity = { pid: child.pid, creationTime: Date.now() };
     this.reportedCwd = initialCwd;
@@ -140,6 +143,13 @@ class NodePtyHandle implements TerminalProcessHandle {
   pause(): void { this.child.pause(); }
   resume(): void { this.child.resume(); }
   clear(): void { this.child.clear(); }
+
+  /** Creates the one-shot runner gate without recreating it after a repeated ready request. */
+  releaseAgentLaunch(): void {
+    if (!this.agentReadyPath || this.agentLaunchReleased) return;
+    writeFileSync(this.agentReadyPath, 'ready\n', { mode: 0o600 });
+    this.agentLaunchReleased = true;
+  }
 
   async inspectClose(): Promise<{ requiresConfirmation: boolean; processName?: string }> {
     if (this.target.kind !== 'local') {
@@ -198,10 +208,15 @@ class NodePtyHandle implements TerminalProcessHandle {
     if (this.agentStatePath) {
       try { unlinkSync(this.agentStatePath); } catch { /* The runner may already have removed its ephemeral state. */ }
     }
+    if (this.agentReadyPath) {
+      try { unlinkSync(this.agentReadyPath); } catch { /* The runner may already have consumed its ephemeral gate. */ }
+    }
     if (!this.helper) return;
     this.helper.release(killOwnedProcesses);
     this.helper = undefined;
   }
+
+  private agentLaunchReleased = false;
 }
 
 /** Resolves a local process CWD without relying on optional shell control sequences. */
@@ -622,13 +637,16 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
     const agentStatePath = agentLaunch && this.runnerDirectory
       ? join(this.runnerDirectory, `agent-launch-state-${randomUUID()}`)
       : undefined;
+    const agentReadyPath = agentLaunch && this.runnerDirectory
+      ? join(this.runnerDirectory, `agent-launch-ready-${randomUUID()}`)
+      : undefined;
     const launchFile = agentLaunch && runnerPath
       ? process.platform === 'win32' ? 'powershell.exe' : '/bin/sh'
       : file;
-    const args = agentLaunch && runnerPath && agentStatePath
+    const args = agentLaunch && runnerPath && agentStatePath && agentReadyPath
       ? process.platform === 'win32'
-        ? ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', runnerPath, agentStatePath, file, shellLaunch.kind, shellLaunch.continuationValue, agentLaunch.executable, ...agentLaunch.args]
-        : [runnerPath, agentStatePath, file, shellLaunch.kind, shellLaunch.integrationRoot, shellLaunch.originalZdotdirPresent ? '1' : '0', shellLaunch.continuationValue, agentLaunch.executable, ...agentLaunch.args]
+        ? ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', runnerPath, agentStatePath, agentReadyPath, file, shellLaunch.kind, shellLaunch.continuationValue, agentLaunch.executable, ...agentLaunch.args]
+        : [runnerPath, agentStatePath, agentReadyPath, file, shellLaunch.kind, shellLaunch.integrationRoot, shellLaunch.originalZdotdirPresent ? '1' : '0', shellLaunch.continuationValue, agentLaunch.executable, ...agentLaunch.args]
       : shellLaunch.args;
     const environment = agentLaunch
       ? options?.environment
@@ -648,6 +666,7 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
           false,
           helper,
           agentStatePath,
+          agentReadyPath,
         );
       } catch (error) {
         try { child.kill(); } catch { /* Failed ownership setup still closes the ConPTY root. */ }
@@ -665,6 +684,7 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
       true,
       undefined,
       agentStatePath,
+      agentReadyPath,
     );
   }
 }
@@ -676,12 +696,15 @@ function ensureWindowsAgentRunner(directory: string): string {
   const source = [
     'param(',
     '  [Parameter(Mandatory=$true)][string]$StatePath,',
+    '  [Parameter(Mandatory=$true)][string]$ReadyPath,',
     '  [Parameter(Mandatory=$true)][string]$LoginShell,',
     '  [Parameter(Mandatory=$true)][string]$ShellKind,',
     '  [Parameter(Mandatory=$true)][string]$ShellBootstrap,',
     '  [Parameter(Mandatory=$true)][string]$Executable,',
     '  [Parameter(ValueFromRemainingArguments=$true)][string[]]$AgentArgs',
     ')',
+    'while (-not (Test-Path -LiteralPath $ReadyPath)) { Start-Sleep -Milliseconds 10 }',
+    'Remove-Item -LiteralPath $ReadyPath -Force -ErrorAction SilentlyContinue',
     "Set-Content -LiteralPath $StatePath -Value 'agent' -NoNewline",
     '& $Executable @AgentArgs',
     '$status = $LASTEXITCODE',
@@ -706,19 +729,22 @@ function ensureWindowsAgentRunner(directory: string): string {
   return path;
 }
 
-function ensurePosixAgentRunner(directory: string): string {
+export function ensurePosixAgentRunner(directory: string): string {
   mkdirSync(directory, { recursive: true });
   const path = join(directory, 'agent-launch-runner.sh');
   const source = [
     '#!/bin/sh',
     'state_path="$1"',
-    'login_shell="$2"',
-    'shell_kind="$3"',
-    'integration_root="$4"',
-    'original_zdotdir_present="$5"',
-    'continuation_value="$6"',
-    'shift 6',
+    'ready_path="$2"',
+    'login_shell="$3"',
+    'shell_kind="$4"',
+    'integration_root="$5"',
+    'original_zdotdir_present="$6"',
+    'continuation_value="$7"',
+    'shift 7',
     'umask 077',
+    'while [ ! -f "$ready_path" ]; do sleep 0.01; done',
+    'rm -f "$ready_path"',
     'printf "agent\\n" > "$state_path"',
     '"$@"',
     'status=$?',

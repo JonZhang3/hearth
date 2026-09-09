@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 const utf8Encoder = new TextEncoder();
 import { SshConnectionProfileIdSchema } from './ssh.ts';
+import { unicodeTextSchema } from './unicode-text.ts';
 
 // Kept local to avoid a runtime import cycle: workspace owns TerminalTab persistence,
 // while terminal sessions only need the same branded string representation.
@@ -36,8 +37,12 @@ export const TerminalAgentStateSchema = z.object({
   statusSequence: z.number().int().nonnegative(),
   updatedAt: z.string().datetime(),
   providerSessionId: z.string().min(1).max(512).optional(),
-  chatTitle: z.string().min(1).refine((value) => Array.from(value).length <= 80, 'Agent chat title exceeds 80 Unicode characters.').optional(),
+  chatTitle: unicodeTextSchema(80, 'Agent chat title').optional(),
   chatTitleSource: TerminalAgentChatTitleSourceSchema.optional(),
+  lastAssistantMessage: unicodeTextSchema(4_096, 'Assistant message').optional(),
+  interactionMessage: unicodeTextSchema(4_096, 'Interaction message').optional(),
+  toolName: unicodeTextSchema(128, 'Tool name').optional(),
+  toolInput: unicodeTextSchema(4_096, 'Tool input').optional(),
   replayed: z.boolean().optional(),
 });
 export type TerminalAgentState = z.infer<typeof TerminalAgentStateSchema>;
@@ -238,6 +243,8 @@ export const TerminalSnapshotSchema = z.object({
 export type TerminalSnapshot = z.infer<typeof TerminalSnapshotSchema>;
 export const TerminalAckDataParamsSchema = z.object({ sessionId: TerminalSessionIdSchema, throughSequence: z.number().int().nonnegative(), processedBytes: z.number().int().nonnegative() });
 export type TerminalAckDataParams = z.infer<typeof TerminalAckDataParamsSchema>;
+export const TerminalReadyParamsSchema = z.object({ sessionId: TerminalSessionIdSchema });
+export type TerminalReadyParams = z.infer<typeof TerminalReadyParamsSchema>;
 export const TerminalSetVisibilityParamsSchema = z.object({ sessionId: TerminalSessionIdSchema, visible: z.boolean() });
 export type TerminalSetVisibilityParams = z.infer<typeof TerminalSetVisibilityParamsSchema>;
 export const TerminalClearParamsSchema = z.object({ sessionId: TerminalSessionIdSchema });

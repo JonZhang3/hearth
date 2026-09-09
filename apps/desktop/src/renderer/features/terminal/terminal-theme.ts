@@ -59,22 +59,41 @@ const LIGHT_ANSI = {
   brightWhite: "#3d3d3d",
 } satisfies ITheme;
 
-/** Builds an xterm palette whose base surface exactly matches the active App theme. */
-export function buildTerminalTheme(
-  mode: ResolvedTheme,
-  background: string,
-  foreground: string,
-  selection: { active: string; inactive: string } = { active: "", inactive: "" },
-): ITheme {
-  return {
-    ...(mode === "dark" ? DARK_ANSI : LIGHT_ANSI),
-    background,
-    foreground,
-    cursor: foreground,
-    cursorAccent: background,
-    selectionBackground: selection.active || (mode === "dark" ? "#5a7898" : "#accef7"),
-    selectionForeground: foreground,
-    selectionInactiveBackground: selection.inactive || (mode === "dark" ? "#42566a" : "#c9ddf5"),
+export const BUILTIN_TERMINAL_THEME_IDS = ["hearth-light", "hearth-dark"] as const;
+export type BuiltinTerminalThemeId = (typeof BUILTIN_TERMINAL_THEME_IDS)[number];
+
+/** Keeps terminal colors independent from App CSS syntax so every xterm renderer receives supported values. */
+const BUILTIN_TERMINAL_THEMES: Record<BuiltinTerminalThemeId, Readonly<ITheme>> = {
+  "hearth-light": {
+    ...LIGHT_ANSI,
+    background: "#ffffff",
+    foreground: "#2e3434",
+    cursor: "#2e3434",
+    cursorAccent: "#ffffff",
+    selectionBackground: "#accef7",
+    selectionForeground: "#2e3434",
+    selectionInactiveBackground: "#c9ddf5",
     overviewRulerBorder: "transparent",
-  };
+  },
+  "hearth-dark": {
+    ...DARK_ANSI,
+    background: "#282c34",
+    foreground: "#ffffff",
+    cursor: "#ffffff",
+    cursorAccent: "#282c34",
+    selectionBackground: "#5a7898",
+    selectionForeground: "#ffffff",
+    selectionInactiveBackground: "#42566a",
+    overviewRulerBorder: "transparent",
+  },
+};
+
+/** Maps the App appearance to the built-in terminal theme used until user selection is introduced. */
+export function defaultTerminalThemeId(mode: ResolvedTheme): BuiltinTerminalThemeId {
+  return mode === "dark" ? "hearth-dark" : "hearth-light";
+}
+
+/** Returns a fresh xterm theme so runtime OSC mutations cannot alter the shared built-in definition. */
+export function getBuiltinTerminalTheme(id: BuiltinTerminalThemeId): ITheme {
+  return { ...BUILTIN_TERMINAL_THEMES[id] };
 }

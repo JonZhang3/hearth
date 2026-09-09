@@ -13,4 +13,5 @@ export * from './rpc.ts';
 export * from './ssh.ts';
 export * from './system.ts';
 export * from './terminal.ts';
+export * from './unicode-text.ts';
 export * from './workspace.ts';
