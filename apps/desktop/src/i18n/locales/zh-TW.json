@@ -7,7 +7,7 @@
   "sourceControl": {
     "refreshing": "正在重新整理",
     "unavailable": "目前 Workspace 無法使用原始碼控制。", "detachedHead": "分離的 HEAD", "operationActive": "正在進行 {{operation}}", "continue": "繼續", "abort": "中止",
-    "changes": "變更", "commits": "提交", "branches": "分支", "remotes": "遠端儲存庫", "treeView": "以樹狀方式檢視", "listView": "以清單方式檢視", "moreActions": "更多操作", "resizeSection": "調整{{section}}高度", "stageChanges": "暫存變更", "unstageChanges": "取消暫存", "discardChanges": "捨棄變更", "deleteUntracked": "刪除未追蹤檔案", "localBranches": "本機分支", "remoteBranches": "遠端分支",
+    "changes": "變更", "commits": "提交", "branches": "分支", "remotes": "遠端儲存庫", "treeView": "以樹狀方式檢視", "listView": "以清單方式檢視", "moreActions": "更多操作", "resizeSection": "調整{{section}}高度", "discardAllChanges": "捨棄所有變更", "stageAllChanges": "暫存所有變更", "stageChanges": "暫存變更", "unstageChanges": "取消暫存", "discardChanges": "捨棄變更", "deleteUntracked": "刪除未追蹤檔案", "localBranches": "本機分支", "remoteBranches": "遠端分支",
     "commitPlaceholder": "提交訊息", "generateCommitMessage": "生成提交訊息", "cancelCommitMessageGeneration": "停止生成提交訊息", "cancelCommitMessageGenerationFailed": "無法停止生成提交訊息。", "generateCommitMessageDescription": "優先使用已暫存變更，否則使用全部工作區變更。", "generateCommitMessageUnavailable": "請先在「Git 與原始碼控制」設定中選擇提交訊息模型。", "generateCommitMessageFailed": "生成提交訊息失敗。", "commit": "提交", "commitStagedChanges": "提交已暫存的變更", "enterCommitMessageToCommit": "輸入提交訊息以進行提交", "stageAll": "全部暫存", "amendCommit": "修訂提交", "commitAll": "提交全部", "commitPush": "提交並推送", "commitSync": "提交並同步", "amend": "修訂上次提交", "signoff": "加入簽署",
     "push": "推送", "forcePush": "強制推送", "createPr": "建立 PR — 暫不支援目前託管平台", "pushBeforePr": "建立 PR 前推送 — 暫不支援目前託管平台",
     "pull": "拉取", "fastForward": "僅快進拉取", "sync": "同步", "rebaseFrom": "從 {{branch}} 變基", "fetch": "擷取", "publishBranch": "發佈分支",

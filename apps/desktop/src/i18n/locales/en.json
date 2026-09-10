@@ -36,7 +36,7 @@
     "listView": "View as List",
     "moreActions": "More actions",
     "resizeSection": "Resize {{section}} height",
-    "stageChanges": "Stage changes",
+    "discardAllChanges": "Discard all changes", "stageAllChanges": "Stage all changes", "stageChanges": "Stage changes",
     "unstageChanges": "Unstage changes",
     "discardChanges": "Discard changes",
     "deleteUntracked": "Delete untracked files",

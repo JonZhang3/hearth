@@ -15,15 +15,15 @@ describe('Source Control tree projection', () => {
     const rows = projectSourceControlRows(entries, 'tree', new Set(), new Set());
 
     expect(rows.map((row) => `${row.kind}:${row.area}:${row.path || row.label}`)).toEqual([
-      'area:staged:staged',
-      'directory:staged:apps/desktop/src',
-      'file:staged:apps/desktop/src/main.ts',
       'area:unstaged:unstaged',
       'directory:unstaged:apps/desktop',
       'directory:unstaged:apps/desktop/src',
       'file:unstaged:apps/desktop/src/main.ts',
       'file:unstaged:apps/desktop/package.json',
       'file:unstaged:README.md',
+      'area:staged:staged',
+      'directory:staged:apps/desktop/src',
+      'file:staged:apps/desktop/src/main.ts',
     ]);
     expect(rows.filter((row) => row.kind === 'directory').every((row) => row.expanded)).toBeTrue();
     expect(rows.find((row) => row.id === 'directory:unstaged:apps/desktop')).toMatchObject({

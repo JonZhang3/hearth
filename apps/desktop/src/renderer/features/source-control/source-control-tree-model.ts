@@ -2,7 +2,8 @@ import type { GitFileArea, GitFileChange } from '@hearth/contracts';
 
 import { projectSourceControlFileTree } from './source-control-file-tree';
 
-const AREA_ORDER: readonly GitFileArea[] = ['conflict', 'committed', 'staged', 'unstaged', 'untracked'];
+// Keep working changes before staged changes in both list and tree views.
+const AREA_ORDER: readonly GitFileArea[] = ['conflict', 'committed', 'unstaged', 'untracked', 'staged'];
 
 export interface SourceControlActionPaths {
   discard: readonly string[];

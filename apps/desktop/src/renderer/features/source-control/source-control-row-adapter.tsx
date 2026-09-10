@@ -11,7 +11,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import type { GitFileArea, GitFileStatus } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
-import { useCallback, useInsertionEffect, useMemo } from 'react';
+import { useCallback, useInsertionEffect, useMemo, useRef, useState } from 'react';
 
 import type { VirtualTreeRowAdapter } from '../../components/virtual-tree/virtual-tree';
 import {
@@ -55,7 +55,9 @@ export interface SourceControlRowLabels {
   areas: Record<GitFileArea, string>;
   delete: string;
   discard: string;
+  discardAll: string;
   stage: string;
+  stageAll: string;
   unstage: string;
 }
 
@@ -110,14 +112,20 @@ function SourceControlRowAction({
   icon: typeof Add01Icon;
   label: string;
 }) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [tooltipLabel, setTooltipLabel] = useState(label);
+
   return (
-    <Tooltip>
+    <Tooltip onOpenChange={(open) => {
+      // Read the current row binding because virtual slots are recycled.
+      if (open) setTooltipLabel(buttonRef.current?.getAttribute('aria-label') ?? label);
+    }}>
       <TooltipTrigger asChild>
-        <Button type="button" variant="ghost" size="icon-xs" data-change-action={action} aria-label={label}>
+        <Button ref={buttonRef} type="button" variant="ghost" size="icon-xs" data-change-action={action} aria-label={label}>
           <HugeiconsIcon icon={icon} data-icon="inline-start" strokeWidth={1.75} aria-hidden="true" />
         </Button>
       </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={6}>{label}</TooltipContent>
+      <TooltipContent side="bottom" sideOffset={6}>{tooltipLabel}</TooltipContent>
     </Tooltip>
   );
 }
@@ -251,8 +259,8 @@ export function useSourceControlRowAdapter({
     slot.status.className = `w-4 shrink-0 text-center text-xs font-medium ${change ? STATUS_CLASSES[change.status] : 'text-muted-foreground'}`;
     slot.actionOverlay.hidden = !hasDelete && !hasDiscard && !hasStage && !hasUnstage;
     bindAction(slot.actionDelete, hasDelete, busy, labels.delete);
-    bindAction(slot.actionDiscard, hasDiscard, busy, labels.discard);
-    bindAction(slot.actionStage, hasStage, busy, labels.stage);
+    bindAction(slot.actionDiscard, hasDiscard, busy, isArea && row.area === 'unstaged' ? labels.discardAll : labels.discard);
+    bindAction(slot.actionStage, hasStage, busy, isArea && row.area === 'unstaged' ? labels.stageAll : labels.stage);
     bindAction(slot.actionUnstage, hasUnstage, busy, labels.unstage);
     return true;
   }, [busy, closingAreas, formatNumber, labels, openingAreas, resolvedTheme]);

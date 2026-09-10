@@ -7,7 +7,7 @@
   "sourceControl": {
     "refreshing": "正在刷新",
     "unavailable": "当前 Workspace 无法使用源代码管理。", "detachedHead": "分离的 HEAD", "operationActive": "正在进行 {{operation}}", "continue": "继续", "abort": "中止",
-    "changes": "更改", "commits": "提交", "branches": "分支", "remotes": "远程仓库", "treeView": "以树形式查看", "listView": "以列表形式查看", "moreActions": "更多操作", "resizeSection": "调整{{section}}高度", "stageChanges": "暂存更改", "unstageChanges": "取消暂存", "discardChanges": "放弃更改", "deleteUntracked": "删除未跟踪文件", "localBranches": "本地分支", "remoteBranches": "远程分支",
+    "changes": "更改", "commits": "提交", "branches": "分支", "remotes": "远程仓库", "treeView": "以树形式查看", "listView": "以列表形式查看", "moreActions": "更多操作", "resizeSection": "调整{{section}}高度", "discardAllChanges": "放弃所有更改", "stageAllChanges": "暂存所有更改", "stageChanges": "暂存更改", "unstageChanges": "取消暂存", "discardChanges": "放弃更改", "deleteUntracked": "删除未跟踪文件", "localBranches": "本地分支", "remoteBranches": "远程分支",
     "commitPlaceholder": "提交消息", "generateCommitMessage": "生成提交消息", "cancelCommitMessageGeneration": "停止生成提交消息", "cancelCommitMessageGenerationFailed": "无法停止生成提交消息。", "generateCommitMessageDescription": "优先使用已暂存更改，否则使用全部工作区更改。", "generateCommitMessageUnavailable": "请先在“Git 和源码控制”设置中选择提交消息模型。", "generateCommitMessageFailed": "生成提交消息失败。", "commit": "提交", "commitStagedChanges": "提交已暂存的更改", "enterCommitMessageToCommit": "输入提交消息以进行提交", "stageAll": "暂存全部", "amendCommit": "修订提交", "commitAll": "提交全部", "commitPush": "提交并推送", "commitSync": "提交并同步", "amend": "修订上次提交", "signoff": "添加签署",
     "push": "推送", "forcePush": "强制推送", "createPr": "创建 PR — 暂不支持当前托管平台", "pushBeforePr": "创建 PR 前推送 — 暂不支持当前托管平台",
     "pull": "拉取", "fastForward": "仅快进拉取", "sync": "同步", "rebaseFrom": "从 {{branch}} 变基", "fetch": "抓取", "publishBranch": "发布分支",

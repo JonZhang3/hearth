@@ -1211,7 +1211,9 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     },
     delete: t('sourceControl.deleteUntracked'),
     discard: t('sourceControl.discardChanges'),
+    discardAll: t('sourceControl.discardAllChanges'),
     stage: t('sourceControl.stageChanges'),
+    stageAll: t('sourceControl.stageAllChanges'),
     unstage: t('sourceControl.unstageChanges'),
   }), [t]);
   const rowAdapter = useSourceControlRowAdapter({ busy: busy || !snapshot.validated, closingAreas, formatNumber, labels: rowLabels, openingAreas });
