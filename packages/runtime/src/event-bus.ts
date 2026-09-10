@@ -8,6 +8,11 @@ export class RuntimeEventBus {
 
   constructor(private readonly runtimeInstanceId: RuntimeInstanceId) {}
 
+  /** Captures the event watermark synchronously with a navigation snapshot. */
+  watermark(): { runtimeInstanceId: RuntimeInstanceId; sequence: number } {
+    return { runtimeInstanceId: this.runtimeInstanceId, sequence: this.sequence };
+  }
+
   publish(event: RuntimeEvent): RuntimeEventEnvelope {
     const validatedEvent = RuntimeEventSchema.parse(event);
     const envelope = {

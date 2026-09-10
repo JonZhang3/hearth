@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TerminalAgentStateSchema } from '@hearth/contracts';
-import { mergeAgentChatTitle, normalizeAgentChatTitle, readAgentSessionChatTitle, readAgentSessionLastAssistantMessage, resolveAgentHookChatTitle } from './agent-session-title.ts';
+import { mergeAgentChatTitle, normalizeAgentChatTitle, readAgentSessionChatTitle, readAgentSessionLastAssistantMessage, readAgentSessionLastAssistantResponse, resolveAgentHookChatTitle } from './agent-session-title.ts';
 
 describe('Agent Session title', () => {
   test('uses native hook titles before prompt fallbacks', () => {
@@ -63,10 +63,12 @@ describe('Agent Session title', () => {
         .toEqual({ title: 'Build the feature', source: 'prompt' });
       writeFileSync(piFile, [
         JSON.stringify({ type: 'message', message: { role: 'user', content: 'Build the feature' } }),
-        JSON.stringify({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'Implemented it.' }] } }),
+        JSON.stringify({ type: 'message', timestamp: '2026-01-01T00:02:00.000Z', message: { role: 'assistant', content: [{ type: 'text', text: 'Implemented it.' }] } }),
       ].join('\n'));
       expect(await readAgentSessionLastAssistantMessage({ kind: 'pi', providerSessionId: 'pi-1', sessionFile: piFile, config: {} }))
         .toBe('Implemented it.');
+      expect(await readAgentSessionLastAssistantResponse({ kind: 'pi', providerSessionId: 'pi-1', sessionFile: piFile, config: {} }))
+        .toEqual({ message: 'Implemented it.', respondedAt: '2026-01-01T00:02:00.000Z' });
       const turnBoundary = statSync(piFile).size;
       appendFileSync(piFile, `\n${JSON.stringify({ type: 'message', message: { role: 'user', content: 'Next turn' } })}`);
       expect(await readAgentSessionLastAssistantMessage({

@@ -1,3 +1,5 @@
+import { ArchivedChatsSettings } from './archived-chats-settings';
+import { Archive02Icon } from '@hugeicons/core-free-icons';
 import { memo, useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Add01Icon, AlertCircleIcon, ArrowDown01Icon, ArrowLeft01Icon, ArrowRight02Icon, BotIcon, CancelCircleIcon, CheckmarkCircle02Icon, Delete01Icon, GitCompareArrowsIcon, InformationCircleIcon, LayoutTwoColumnIcon, LayoutTwoRowIcon, Loading03Icon, Notification01Icon, PaintBoardIcon, Refresh01Icon, Search01Icon, Settings02Icon, UploadCircle01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -70,6 +72,7 @@ const SECTIONS: ReadonlyArray<{ id: SettingsSection; icon: SettingsIcon }> = [
   { id: 'appearance', icon: PaintBoardIcon },
   { id: 'git-source-control', icon: GitCompareArrowsIcon },
   { id: 'providers', icon: BotIcon },
+  { id: 'archived-chats', icon: Archive02Icon },
 ];
 
 const LANGUAGES: ReadonlyArray<{ value: LanguagePreference; label: string }> = [
@@ -147,6 +150,7 @@ export function SettingsPage() {
 
           <main className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-6 pb-20 sm:p-8 sm:pb-20">
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+              {section === 'archived-chats' ? <ArchivedChatsSettings /> : null}
               {section === 'general' ? <GeneralSettings /> : null}
               {section === 'notifications' ? <NotificationSettings /> : null}
               {section === 'appearance' ? <AppearanceSettings /> : null}
@@ -849,7 +853,7 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
         <span className="inline-flex h-5 w-3 shrink-0 items-center" aria-hidden="true">
           <span className={cn('size-2 rounded-full', PROVIDER_STATUS_DOT_CLASSES[statusPresentation.tone])} />
         </span>
-        <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-5" />
+        <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-3.5" />
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <button type="button" className="min-w-0 truncate text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>
@@ -1185,6 +1189,7 @@ function SettingsRow({ id, label, description, stacked = false, children }: Sett
 function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettingsEntry[], externalApplications: readonly AvailableExternalApplication[]): SettingsSearchItem[] {
   const sectionLabel = (section: SettingsSection) => t(`settings.sections.${section}`);
   const items: SettingsSearchItem[] = [
+    { id: 'archived-chats', section: 'archived-chats', sectionLabel: sectionLabel('archived-chats'), label: t('settings.archive.title'), keywords: ['archive', t('settings.archive.restore')] },
     {
       id: 'general-language',
       section: 'general',

@@ -1,0 +1,194 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { ChatThreadSchema, ProviderSessionSchema, ProviderKindSchema, type ProviderKind, type ChatThread, type ProviderSession, type AgentHistoryRead, type WorkspaceId } from '@hearth/contracts';
+
+export interface ChatNavigationRow {
+  thread: ChatThread;
+  session?: ProviderSession;
+  providerKind?: ProviderKind | null;
+  permission: boolean;
+  input: boolean;
+  planReady: boolean;
+  lastResponseAt: string | null;
+  sortAt: string;
+}
+
+const pending = "json_extract(snapshot_json, '$.status') IN ('pending', 'running')";
+const assistant = "json_extract(snapshot_json, '$.role') = 'assistant' AND COALESCE(json_extract(snapshot_json, '$.stream'), 'assistant') = 'assistant' AND length(trim(COALESCE(json_extract(snapshot_json, '$.content'), ''))) > 0";
+const active = '(n.working = 1 OR n.attention = 1 OR n.starting = 1 OR o.thread_id IS NOT NULL)';
+const attention = `EXISTS(SELECT 1 FROM chat_activities a JOIN chat_threads t USING(thread_id)
+  WHERE a.thread_id = chat_navigation.thread_id AND (
+    (${pending.replaceAll('snapshot_json', 'a.snapshot_json')} AND json_extract(a.snapshot_json, '$.kind') IN ('approval', 'user-input')
+      AND (json_extract(t.snapshot_json, '$.activeTurnId') IS NULL OR json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.activeTurnId')))
+    OR (json_extract(a.snapshot_json, '$.kind') = 'plan' AND json_extract(a.snapshot_json, '$.status') IN ('done', 'resolved')
+      AND json_extract(t.snapshot_json, '$.interactionMode') = 'plan' AND json_extract(t.snapshot_json, '$.latestTurn.state') = 'done'
+      AND json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.latestTurn.turnId'))))`;
+
+/** Keeps keyset navigation in SQLite; triggers share the source mutation's transaction. */
+export class ChatNavigationStorage {
+  private readonly db: DatabaseSync;
+  private readonly statements = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+  constructor(db: DatabaseSync) {
+    this.db = db;
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS chat_navigation (
+        thread_id TEXT PRIMARY KEY REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        archived INTEGER NOT NULL, has_messages INTEGER NOT NULL,
+        working INTEGER NOT NULL, attention INTEGER NOT NULL DEFAULT 0, starting INTEGER NOT NULL DEFAULT 0,
+        sort_at TEXT NOT NULL, response_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS chat_navigation_history ON chat_navigation(workspace_id, archived, has_messages, sort_at DESC, thread_id DESC);
+      CREATE INDEX IF NOT EXISTS chat_navigation_working ON chat_navigation(working) WHERE working = 1;
+      CREATE INDEX IF NOT EXISTS chat_navigation_attention ON chat_navigation(attention) WHERE attention = 1;
+      CREATE INDEX IF NOT EXISTS chat_navigation_starting ON chat_navigation(starting) WHERE starting = 1;
+      CREATE INDEX IF NOT EXISTS chat_navigation_assistant ON chat_messages(thread_id, created_at DESC, message_id DESC) WHERE ${assistant};
+      CREATE INDEX IF NOT EXISTS chat_navigation_pending ON chat_activities(thread_id, json_extract(snapshot_json, '$.kind'), json_extract(snapshot_json, '$.turnId')) WHERE ${pending};
+      CREATE INDEX IF NOT EXISTS chat_navigation_activity ON chat_activities(thread_id, json_extract(snapshot_json, '$.kind'), json_extract(snapshot_json, '$.turnId'));
+      CREATE TABLE IF NOT EXISTS chat_navigation_versions (workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE, version INTEGER NOT NULL);
+      CREATE TEMP TABLE IF NOT EXISTS chat_navigation_open (thread_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS temp.chat_navigation_open_workspace ON chat_navigation_open(workspace_id);
+      CREATE TRIGGER IF NOT EXISTS chat_navigation_insert AFTER INSERT ON chat_threads BEGIN
+        INSERT INTO chat_navigation(thread_id, workspace_id, archived, has_messages, working, sort_at)
+        VALUES (NEW.thread_id, NEW.workspace_id, json_extract(NEW.snapshot_json, '$.archivedAt') IS NOT NULL,
+          json_extract(NEW.snapshot_json, '$.messageCount') > 0, json_extract(NEW.snapshot_json, '$.status') = 'running', json_extract(NEW.snapshot_json, '$.createdAt'));
+      END;
+      CREATE TRIGGER IF NOT EXISTS chat_navigation_update AFTER UPDATE ON chat_threads
+      WHEN json_extract(OLD.snapshot_json, '$.archivedAt') IS NOT json_extract(NEW.snapshot_json, '$.archivedAt')
+        OR json_extract(OLD.snapshot_json, '$.messageCount') IS NOT json_extract(NEW.snapshot_json, '$.messageCount')
+        OR json_extract(OLD.snapshot_json, '$.status') IS NOT json_extract(NEW.snapshot_json, '$.status')
+        OR json_extract(OLD.snapshot_json, '$.latestTurn.state') IS NOT json_extract(NEW.snapshot_json, '$.latestTurn.state')
+        OR json_extract(OLD.snapshot_json, '$.latestTurn.turnId') IS NOT json_extract(NEW.snapshot_json, '$.latestTurn.turnId')
+        OR json_extract(OLD.snapshot_json, '$.activeTurnId') IS NOT json_extract(NEW.snapshot_json, '$.activeTurnId')
+        OR json_extract(OLD.snapshot_json, '$.interactionMode') IS NOT json_extract(NEW.snapshot_json, '$.interactionMode')
+      BEGIN
+        UPDATE chat_navigation SET archived = json_extract(NEW.snapshot_json, '$.archivedAt') IS NOT NULL,
+          has_messages = json_extract(NEW.snapshot_json, '$.messageCount') > 0,
+          working = json_extract(NEW.snapshot_json, '$.status') = 'running' WHERE thread_id = NEW.thread_id;
+        UPDATE chat_navigation SET response_at = (SELECT COALESCE(json_extract(snapshot_json, '$.lastContentAt'), created_at)
+          FROM chat_messages WHERE thread_id = NEW.thread_id AND ${assistant} ORDER BY created_at DESC, message_id DESC LIMIT 1) WHERE thread_id = NEW.thread_id;
+        UPDATE chat_navigation SET attention = ${attention},
+          sort_at = COALESCE(response_at, sort_at) WHERE thread_id = NEW.thread_id;
+      END;
+      CREATE TRIGGER IF NOT EXISTS chat_navigation_version_insert AFTER INSERT ON chat_navigation BEGIN
+        INSERT INTO chat_navigation_versions VALUES (NEW.workspace_id, 1) ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS chat_navigation_version_update AFTER UPDATE ON chat_navigation
+      WHEN OLD.archived != NEW.archived OR OLD.has_messages != NEW.has_messages OR OLD.working != NEW.working OR OLD.attention != NEW.attention OR OLD.starting != NEW.starting OR (OLD.sort_at != NEW.sort_at AND NEW.working = 0 AND NEW.attention = 0 AND NEW.starting = 0)
+      BEGIN
+        INSERT INTO chat_navigation_versions VALUES (NEW.workspace_id, 1) ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS chat_navigation_version_delete AFTER DELETE ON chat_navigation BEGIN
+        UPDATE chat_navigation_versions SET version = version + 1 WHERE workspace_id = OLD.workspace_id;
+      END;
+    `);
+    for (const operation of ['INSERT', 'UPDATE', 'DELETE']) {
+      const row = operation === 'DELETE' ? 'OLD' : 'NEW';
+      db.exec(`CREATE TRIGGER IF NOT EXISTS chat_navigation_activity_${operation} AFTER ${operation} ON chat_activities
+        WHEN json_extract(${row}.snapshot_json, '$.kind') IN ('approval', 'user-input', 'plan') BEGIN
+          UPDATE chat_navigation SET attention = ${attention} WHERE thread_id = ${row}.thread_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS chat_navigation_session_${operation} AFTER ${operation} ON provider_sessions BEGIN
+          UPDATE chat_navigation SET starting = EXISTS(SELECT 1 FROM provider_sessions s WHERE s.thread_id = chat_navigation.thread_id AND json_extract(s.snapshot_json, '$.status') = 'starting') WHERE thread_id = ${row}.thread_id;
+        END;`);
+    }
+    // Only the first content and turn completion affect ranking; intermediate deltas are coalesced.
+    for (const operation of ['INSERT', 'UPDATE']) db.exec(`CREATE TRIGGER IF NOT EXISTS chat_navigation_response_${operation} AFTER ${operation} ON chat_messages
+      WHEN ${assistant.replaceAll('snapshot_json', 'NEW.snapshot_json')} AND ${operation === 'INSERT' ? '1' : "length(trim(COALESCE(json_extract(OLD.snapshot_json, '$.content'), ''))) = 0"}
+      BEGIN UPDATE chat_navigation SET response_at = COALESCE(json_extract(NEW.snapshot_json, '$.lastContentAt'), NEW.created_at),
+        sort_at = COALESCE(json_extract(NEW.snapshot_json, '$.lastContentAt'), NEW.created_at) WHERE thread_id = NEW.thread_id; END;`);
+    // Bounded batches are also the migration checkpoint: committed rows are never rehydrated.
+    const missing = db.prepare('SELECT t.thread_id FROM chat_threads t LEFT JOIN chat_navigation n USING(thread_id) WHERE t.thread_id > ? AND n.thread_id IS NULL ORDER BY t.thread_id LIMIT 250');
+    let checkpoint = '';
+    for (;;) {
+      const batch = missing.all(checkpoint) as { thread_id: string }[];
+      if (!batch.length) break;
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const { thread_id } of batch) {
+          db.prepare(`INSERT INTO chat_navigation(thread_id, workspace_id, archived, has_messages, working, sort_at)
+            SELECT thread_id, workspace_id, json_extract(snapshot_json, '$.archivedAt') IS NOT NULL,
+              json_extract(snapshot_json, '$.messageCount') > 0, json_extract(snapshot_json, '$.status') = 'running', json_extract(snapshot_json, '$.createdAt') FROM chat_threads WHERE thread_id = ?`).run(thread_id);
+          this.refreshFacts(thread_id);
+          this.refreshResponse(thread_id, true);
+        }
+        db.exec('COMMIT');
+        checkpoint = batch.at(-1)!.thread_id;
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+    }
+  }
+
+  /** Updates status membership only on semantic events, not text deltas. */
+  refreshFacts(threadId: string): void {
+    this.statement(`UPDATE chat_navigation SET
+      attention = ${attention},
+      starting = EXISTS(SELECT 1 FROM provider_sessions WHERE thread_id = ? AND json_extract(snapshot_json, '$.status') = 'starting')
+      WHERE thread_id = ?`).run(threadId, threadId);
+  }
+
+  /** Coalesced time projection leaves ranking fixed until the turn settles. */
+  refreshResponse(threadId: string, settle: boolean): void {
+    this.statement(`UPDATE chat_navigation SET response_at = (SELECT COALESCE(json_extract(snapshot_json, '$.lastContentAt'), created_at)
+      FROM chat_messages WHERE thread_id = ? AND ${assistant} ORDER BY created_at DESC, message_id DESC LIMIT 1) WHERE thread_id = ?`).run(threadId, threadId);
+    if (settle) this.statement('UPDATE chat_navigation SET sort_at = COALESCE(response_at, sort_at) WHERE thread_id = ?').run(threadId);
+  }
+
+  /** Replaces the small set of open bindings without persisting view state in history. */
+  setOpen(workspaceId: WorkspaceId, threadIds: readonly string[]): void {
+    this.statement('DELETE FROM chat_navigation_open WHERE workspace_id = ?').run(workspaceId);
+    const insert = this.statement('INSERT OR REPLACE INTO chat_navigation_open VALUES (?, ?)');
+    for (const id of threadIds) insert.run(id, workspaceId);
+    this.statement('INSERT INTO chat_navigation_versions VALUES (?, 1) ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1').run(workspaceId);
+  }
+
+  /** Reads the generation used to reject stale history cursors. */
+  version(workspaceId: WorkspaceId): number {
+    return (this.statement('SELECT version FROM chat_navigation_versions WHERE workspace_id = ?').get(workspaceId) as { version: number } | undefined)?.version ?? 0;
+  }
+
+  /** Reuses the fixed SQL shapes to avoid compiling and collecting a statement per update. */
+  private statement(sql: string): ReturnType<DatabaseSync['prepare']> {
+    let statement = this.statements.get(sql);
+    if (!statement) {
+      statement = this.db.prepare(sql);
+      if (this.statements.size >= 16) this.statements.delete(this.statements.keys().next().value!);
+      this.statements.set(sql, statement);
+    }
+    return statement;
+  }
+
+  /** Hydrates a bounded set in one query, keeping activity checks inside indexed SQLite reads. */
+  private read(where: string, args: (string | number)[], limit?: number): ChatNavigationRow[] {
+    const rows = this.statement(`SELECT t.snapshot_json AS thread, s.snapshot_json AS session, p.kind AS provider_kind, n.sort_at, n.response_at,
+      EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id = t.thread_id AND ${pending} AND json_extract(a.snapshot_json, '$.kind') = 'approval' AND (json_extract(t.snapshot_json, '$.activeTurnId') IS NULL OR json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.activeTurnId'))) AS permission,
+      EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id = t.thread_id AND ${pending} AND json_extract(a.snapshot_json, '$.kind') = 'user-input' AND (json_extract(t.snapshot_json, '$.activeTurnId') IS NULL OR json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.activeTurnId'))) AS input,
+      EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id = t.thread_id AND json_extract(a.snapshot_json, '$.kind') = 'plan' AND json_extract(a.snapshot_json, '$.status') IN ('done', 'resolved') AND json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.latestTurn.turnId')) AS plan
+      FROM chat_navigation n JOIN chat_threads t USING(thread_id) LEFT JOIN provider_sessions s USING(thread_id) LEFT JOIN chat_navigation_open o USING(thread_id)
+      LEFT JOIN provider_instances p ON p.instance_id = json_extract(t.snapshot_json, '$.providerInstanceId')
+      WHERE n.archived = 0 AND (n.has_messages = 1 OR o.thread_id IS NOT NULL) AND ${where}
+      ORDER BY n.sort_at DESC, n.thread_id DESC ${limit === undefined ? '' : 'LIMIT ?'}`).all(...args, ...(limit === undefined ? [] : [limit])) as { thread: string; session: string | null; provider_kind: string | null; sort_at: string; response_at: string | null; permission: number; input: number; plan: number }[];
+    return rows.map((row) => ({ thread: ChatThreadSchema.parse(JSON.parse(row.thread)), session: row.session ? ProviderSessionSchema.parse(JSON.parse(row.session)) : undefined, providerKind: row.provider_kind ? ProviderKindSchema.parse(row.provider_kind) : null, permission: Boolean(row.permission), input: Boolean(row.input), planReady: Boolean(row.plan), lastResponseAt: row.response_at, sortAt: row.sort_at }));
+  }
+
+  /** Hydrates one changed Thread without enumerating its Workspace. */
+  get(threadId: string): ChatNavigationRow | undefined { return this.read('n.thread_id = ?', [threadId], 1)[0]; }
+
+  /** The indexed candidate union avoids scanning settled history to discover active sessions. */
+  listActive(): ChatNavigationRow[] {
+    return this.read(`n.thread_id IN (SELECT thread_id FROM chat_navigation WHERE working = 1 UNION SELECT thread_id FROM chat_navigation WHERE attention = 1 UNION SELECT thread_id FROM chat_navigation WHERE starting = 1 UNION SELECT thread_id FROM chat_navigation_open)`, []);
+  }
+
+  /** A stale cursor never gets appended to a different ordering generation. */
+  page(input: AgentHistoryRead): { rows: ChatNavigationRow[]; version: number; reset: boolean; startCursor: AgentHistoryRead['cursor'] | null } {
+    const version = this.version(input.workspaceId);
+    const reset = input.cursor !== undefined && input.cursor.version !== version;
+    let cursor = reset ? undefined : input.cursor;
+    if (input.anchorId && (!cursor || reset)) {
+      const anchor = this.statement('SELECT sort_at, thread_id FROM chat_navigation WHERE workspace_id = ? AND thread_id = ? AND archived = 0 AND working = 0 AND attention = 0 AND starting = 0 AND thread_id NOT IN (SELECT thread_id FROM chat_navigation_open)').get(input.workspaceId, input.anchorId) as { sort_at: string; thread_id: string } | undefined;
+      if (anchor) {
+        const previous = this.statement('SELECT sort_at, thread_id FROM chat_navigation WHERE workspace_id = ? AND archived = 0 AND has_messages = 1 AND (sort_at, thread_id) > (?, ?) ORDER BY sort_at, thread_id LIMIT 1').get(input.workspaceId, anchor.sort_at, anchor.thread_id) as { sort_at: string; thread_id: ChatThread['id'] } | undefined;
+        if (previous) cursor = { version, sortAt: previous.sort_at, threadId: previous.thread_id };
+      } else if (input.anchorCursor) cursor = { ...input.anchorCursor, version };
+    }
+    return { rows: this.read(`n.workspace_id = ? AND n.has_messages = 1 AND NOT ${active}${cursor ? ' AND (n.sort_at, n.thread_id) < (?, ?)' : ''}`, [input.workspaceId, ...(cursor ? [cursor.sortAt, cursor.threadId] : [])], input.limit + 1), version, reset, startCursor: cursor ?? null };
+  }
+}

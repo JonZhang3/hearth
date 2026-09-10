@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { ModelSelectionOptionsSchema, ModelSelectionSchema, ProviderInstanceIdSchema, RuntimeModeSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
+import { AgentActivitySchema } from './agent.ts';
+import { ModelSelectionOptionsSchema, ModelSelectionSchema, ProviderInstanceIdSchema, ProviderKindSchema, RuntimeModeSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
+import { TerminalPaneIdSchema, TerminalSessionIdSchema, TerminalTabIdSchema } from './terminal.ts';
 import { WorkspaceIdSchema, WorkspaceSessionSchema, WorkspaceTabGroupIdSchema } from './workspace.ts';
 
 /** Maximum detail retained for one projected Chat activity. */
@@ -14,7 +16,7 @@ export type ChatMessageId = z.infer<typeof ChatMessageIdSchema>;
 
 export const ChatLatestTurnSchema = z.object({
   turnId: TurnIdSchema,
-  state: z.enum(['running', 'interrupted', 'completed', 'error']),
+  state: z.enum(['running', 'interrupted', 'done', 'failed']),
   requestedAt: z.string().datetime(),
   startedAt: z.string().datetime().nullable(),
   completedAt: z.string().datetime().nullable(),
@@ -32,9 +34,10 @@ export const ChatMessageSchema = z.object({
   role: z.enum(['user', 'assistant']),
   stream: z.enum(['assistant', 'reasoning']).default('assistant'),
   content: z.string().max(4 * 1024 * 1024),
-  status: z.enum(['pending', 'streaming', 'completed', 'failed']),
+  status: z.enum(['pending', 'streaming', 'done', 'failed']),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
+  lastContentAt: z.string().datetime().optional(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 
@@ -48,7 +51,7 @@ export const ChatActivitySchema = z.object({
   ordinal: z.number().int().nonnegative().default(0),
   kind: z.enum(['tool', 'approval', 'user-input', 'plan', 'diff', 'status', 'warning', 'error']),
   eventType: z.string().min(1),
-  status: z.enum(['pending', 'running', 'completed', 'failed', 'resolved']),
+  status: z.enum(['pending', 'running', 'done', 'failed', 'resolved']),
   title: z.string().min(1).max(512),
   detail: z.string().max(CHAT_ACTIVITY_DETAIL_MAX_LENGTH).optional(),
   payload: z.record(z.string(), z.unknown()),
@@ -64,6 +67,9 @@ export const ChatThreadSchema = z.object({
   id: ThreadIdSchema,
   workspaceId: WorkspaceIdSchema,
   title: z.string().trim().min(1).max(160),
+  manualTitle: z.boolean().default(false),
+  archivedAt: z.string().datetime().nullable().default(null),
+  archiveOperation: z.object({ archived: z.boolean(), nativeDone: z.boolean() }).nullable().default(null),
   providerInstanceId: ProviderInstanceIdSchema.nullable(),
   modelId: z.string().min(1).nullable(),
   modelOptions: ModelSelectionOptionsSchema.default({}),
@@ -89,6 +95,76 @@ export type ChatThreadStatesInput = z.infer<typeof ChatThreadStatesInputSchema>;
 
 export const ChatThreadStatesResultSchema = z.array(ChatThreadSchema).max(200);
 export type ChatThreadStatesResult = z.infer<typeof ChatThreadStatesResultSchema>;
+
+export const WorkspaceAgentActivitySchema = AgentActivitySchema;
+export type WorkspaceAgentActivity = z.infer<typeof WorkspaceAgentActivitySchema>;
+
+const WorkspaceAgentSummaryBaseSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  title: z.string().min(1),
+  providerKind: ProviderKindSchema.nullable(),
+  modelId: z.string().nullable().optional(),
+  providerInstanceId: ProviderInstanceIdSchema.nullable(),
+  activity: WorkspaceAgentActivitySchema,
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+  lastResponseAt: z.string().datetime().nullable(),
+  completionId: z.string().min(1).nullable(),
+});
+
+/** Lightweight navigation and presentation metadata for one open Agent surface. */
+export const WorkspaceAgentSummarySchema = z.discriminatedUnion('kind', [
+  WorkspaceAgentSummaryBaseSchema.extend({
+    kind: z.literal('chat'),
+    canArchive: z.boolean().optional(),
+    tabId: z.string().min(1).nullable(),
+    threadId: ThreadIdSchema,
+    revision: z.number().int().nonnegative(),
+  }),
+  WorkspaceAgentSummaryBaseSchema.extend({
+    kind: z.literal('terminal'),
+    providerSessionId: z.string().optional(),
+    tabId: TerminalTabIdSchema,
+    paneId: TerminalPaneIdSchema,
+    sessionId: TerminalSessionIdSchema.nullable(),
+    statusSequence: z.number().int().nonnegative(),
+  }),
+]);
+export type WorkspaceAgentSummary = z.infer<typeof WorkspaceAgentSummarySchema>;
+export const WorkspaceAgentSummariesSchema = z.array(WorkspaceAgentSummarySchema);
+
+/** Bounded history reads use a versioned keyset instead of an offset into mutable history. */
+export const AgentHistoryCursorSchema = z.object({ version: z.number().int().nonnegative(), sortAt: z.string(), threadId: ThreadIdSchema });
+export const AgentHistoryReadSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  limit: z.number().int().min(1).max(100).default(50),
+  cursor: AgentHistoryCursorSchema.optional(),
+  anchorId: ThreadIdSchema.optional(),
+  anchorCursor: AgentHistoryCursorSchema.optional(),
+});
+export type AgentHistoryRead = z.infer<typeof AgentHistoryReadSchema>;
+export const AgentNavigationSnapshotSchema = z.object({ runtimeInstanceId: z.string(), sequence: z.number().int().nonnegative(), items: WorkspaceAgentSummariesSchema });
+export type AgentNavigationSnapshot = z.infer<typeof AgentNavigationSnapshotSchema>;
+export const AgentHistoryPageSchema = AgentNavigationSnapshotSchema.extend({
+  workspaceId: WorkspaceIdSchema,
+  version: z.number().int().nonnegative(),
+  nextCursor: AgentHistoryCursorSchema.nullable(),
+  startCursor: AgentHistoryCursorSchema.nullable(),
+  reset: z.boolean(),
+});
+export type AgentHistoryPage = z.infer<typeof AgentHistoryPageSchema>;
+export const AgentNavigationChangeSchema = z.discriminatedUnion('operation', [
+  z.object({ operation: z.literal('upsert'), summary: WorkspaceAgentSummarySchema, active: z.boolean() }),
+  z.object({ operation: z.literal('remove'), key: z.string(), workspaceId: WorkspaceIdSchema }),
+  z.object({ operation: z.literal('invalidate'), workspaceId: WorkspaceIdSchema, version: z.number().int().nonnegative() }),
+]);
+export type AgentNavigationChange = z.infer<typeof AgentNavigationChangeSchema>;
+export const AgentNavigationEventSchema = z.object({
+  type: z.literal('agent.navigation.changed'), eventId: z.string(), createdAt: z.string(),
+  changes: z.array(AgentNavigationChangeSchema),
+});
+export const AgentNavigationEnvelopeSchema = z.object({ runtimeInstanceId: z.string(), sequence: z.number().int().nonnegative(), event: AgentNavigationEventSchema });
+export type AgentNavigationEnvelope = z.infer<typeof AgentNavigationEnvelopeSchema>;
 
 export const ChatThreadReadInputSchema = z.object({
   threadId: ThreadIdSchema,
@@ -174,3 +250,27 @@ export const ChatTurnStartResultSchema = z.object({
 export type ChatTurnStartResult = z.infer<typeof ChatTurnStartResultSchema>;
 
 export const ChatModelSelectionSchema = ModelSelectionSchema;
+
+/** Opens a durable Thread without creating another conversation. */
+export const ChatTabOpenInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema, threadId: ThreadIdSchema,
+  tabId: z.string().min(1), targetGroupId: WorkspaceTabGroupIdSchema,
+});
+export type ChatTabOpenInput = z.infer<typeof ChatTabOpenInputSchema>;
+
+
+export const ChatManageInputSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('rename'), threadId: ThreadIdSchema, title: z.string().trim().min(1).max(160) }),
+  z.object({ action: z.literal('archive'), threadId: ThreadIdSchema }),
+  z.object({ action: z.literal('restore'), threadId: ThreadIdSchema }),
+]);
+export type ChatManageInput = z.infer<typeof ChatManageInputSchema>;
+export const ChatManageResultSchema = z.object({ thread: ChatThreadSchema, workspaceSession: WorkspaceSessionSchema.nullable() });
+export type ChatManageResult = z.infer<typeof ChatManageResultSchema>;
+export const ArchivedChatSchema = z.object({ thread: ChatThreadSchema, projectId: z.string(), projectName: z.string(), workspaceName: z.string(), providerName: z.string(), providerKind: ProviderKindSchema.nullable() });
+export type ArchivedChat = z.infer<typeof ArchivedChatSchema>;
+export const ArchivedChatsSchema = z.array(ArchivedChatSchema);
+export const ArchivedChatDeleteInputSchema = z.object({ threadIds: z.array(ThreadIdSchema).min(1) });
+export type ArchivedChatDeleteInput = z.infer<typeof ArchivedChatDeleteInputSchema>;
+export const ArchivedChatDeleteResultSchema = z.object({ deleted: z.array(ThreadIdSchema), failures: z.array(z.object({ threadId: ThreadIdSchema, message: z.string() })) });
+export type ArchivedChatDeleteResult = z.infer<typeof ArchivedChatDeleteResultSchema>;

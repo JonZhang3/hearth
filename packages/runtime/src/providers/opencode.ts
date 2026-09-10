@@ -86,6 +86,17 @@ export class OpenCodeAdapter implements ProviderAdapter {
     return this.openSession(input);
   }
 
+  /** Updates native archive metadata without starting a prompt or event subscription. */
+  async setSessionArchived(session: ProviderSession, archived: boolean): Promise<void> {
+    if (session.resumeCursor?.provider !== 'opencode') return;
+    const lease = await this.serverOwner.acquire();
+    try {
+      const client = this.createClient(lease.server.url, session.cwd);
+      const result = await client.session.update({ sessionID: session.resumeCursor.sessionId, time: { archived: archived ? Date.now() : 0 } });
+      if (result.error) throw new Error('The Provider could not update the archive state.');
+    } finally { await lease.release(); }
+  }
+
   async recoverSession({ session }: RecoverSessionInput): Promise<ProviderSession> {
     if (session.resumeCursor?.provider !== 'opencode') throw new HearthRuntimeError('RECOVERY_CURSOR_INVALID', 'OpenCode recovery cursor is missing.', false, 'opencode');
     return this.openSession(
@@ -536,6 +547,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
     const sessionId = readString(properties, 'sessionID') ?? readString(asRecord(properties?.info), 'sessionID');
     if (sessionId && sessionId !== context.sessionId) return;
     const type = readString(event, 'type') ?? '';
+    const info = asRecord(properties?.info);
+    if (type === 'session.updated' && info?.id === context.sessionId) this.queue.push(runtimeEvent(this.config, 'thread.metadata.updated', { title: info.title }, { threadId: context.session.threadId }));
+    if (type === 'message.updated' && sessionId === context.sessionId && info?.role === 'assistant') this.queue.push(runtimeEvent(this.config, 'thread.metadata.updated', { modelId: info.modelID }, { threadId: context.session.threadId }));
     const turnId = context.session.activeTurnId;
     const messageId = readString(properties, 'messageID') ?? readString(properties, 'messageId') ?? readString(asRecord(properties?.info), 'id');
     const providerRefs = {

@@ -11,6 +11,7 @@ import { ThemeProvider } from './theme/theme-provider';
 import { ScrollbarProvider } from './theme/scrollbar-provider';
 import { desktopI18n, initializeI18n, readPreferredLanguages } from './i18n';
 import { resolveLanguagePreference, useAppStore } from './store/app-store';
+import { agentNavigation } from './store/agent-navigation';
 import { buildAgentNotification, buildAgentNotificationId, resolveNotificationWorkspaceName } from './features/agent-notification';
 import { dispatchConfiguredSystemNotification } from './features/notification-sound';
 
@@ -108,6 +109,7 @@ window.hearth.lifecycle.onBeforeClose((request) => {
 });
 window.hearth.providers.onChanged((event) => useAppStore.getState().applyProviderChanged(event));
 window.hearth.chat.onUpdated((event) => useAppStore.getState().applyChatUpdated(event));
+window.hearth.onAgentNavigation((event) => agentNavigation.receive(event));
 window.hearth.terminal.onEvent((event) => {
   const previous = event.type === 'terminal.sessionChanged'
     ? useAppStore.getState().terminalSessions[event.session.id]
@@ -154,9 +156,11 @@ useAppStore.subscribe((state, previous) => {
   if (state.projects !== previous.projects) clearSourceControlData(new Set(state.projects.flatMap((project) => project.workspaces.map((workspace) => workspace.id))));
 });
 window.hearth.lifecycle.onRuntimeRestart(() => {
+  void agentNavigation.restart().catch(() => undefined);
   clearSourceControlData();
   useAppStore.getState().resetTerminalSessions();
   void useAppStore.getState().loadTerminalSessions().catch(() => undefined);
+  void useAppStore.getState().loadWorkspaceAgentSummaries();
 });
 /** Clears completion markers when Renderer navigation or native visibility reveals their pane. */
 const clearVisibleAgentUnread = () => useAppStore.getState().clearVisibleAgentUnread();

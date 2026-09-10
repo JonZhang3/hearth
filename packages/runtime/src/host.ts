@@ -14,6 +14,7 @@ import { CommitMessageGenerator } from './commit-message-generator.ts';
 import { ChatManager } from './chat-manager.ts';
 import { BrowserLocalServerManager } from './browser-local-server-manager.ts';
 import { InternalProcessRegistry } from './internal-process-registry.ts';
+import { AgentNavigation } from './agent-navigation.ts';
 
 /** Coordinates the first-stage product modules exposed over the runtime seam. */
 export class RuntimeHost {
@@ -29,6 +30,7 @@ export class RuntimeHost {
   readonly git: GitManager;
   readonly commitMessages: CommitMessageGenerator;
   readonly chat: ChatManager;
+  readonly navigation: AgentNavigation;
   readonly browserLocalServers: BrowserLocalServerManager;
   private readonly internalProcesses = new InternalProcessRegistry();
   private readonly startedAt = new Date().toISOString();
@@ -59,11 +61,13 @@ export class RuntimeHost {
       this.agentSessions,
       (instanceId, cwd) => this.providers.resolveTerminalLaunch(instanceId, cwd),
     );
+    this.navigation = new AgentNavigation(this.storage, this.events, this.sessions, this.chat, this.terminals);
   }
 
   async start(): Promise<void> {
     this.providers.initialize();
-    await this.chat.start();
+    await this.chat.start(this.sessions);
+    this.navigation.start();
     await this.agentSessions.start();
     // Refresh every repository without allowing one missing path to block shell recovery.
     await Promise.allSettled(this.storage.listProjects().map(({ project }) => this.worktrees.syncProject(project.id)));
@@ -94,6 +98,13 @@ export class RuntimeHost {
         return this.worktrees.syncProject(request.params.projectId);
       case 'workspaceSession.get':
         return this.sessions.getWorkspace(request.params.workspaceId);
+      case 'workspaceSession.listAgentSummaries': {
+        return this.navigation.snapshot().items;
+      }
+      case 'workspaceSession.agentSnapshot':
+        return this.navigation.snapshot();
+      case 'workspaceSession.agentHistory':
+        return this.navigation.page(request.params);
       case 'workspaceSession.listDirtyDrafts':
         return this.sessions.listDirtyDrafts();
       case 'workspaceSession.update':
@@ -130,6 +141,11 @@ export class RuntimeHost {
         return this.commitMessages.generate(request.params.workspaceId);
       case 'provider.cancelCommitMessageGeneration':
         return this.commitMessages.cancel(request.params.workspaceId);
+      case 'chat.manage': return this.chat.manage(request.params, this.sessions);
+      case 'chat.archived.list': return this.chat.listArchived();
+      case 'chat.archived.delete': return this.chat.deleteArchived(request.params);
+      case 'chat.tab.open':
+        return this.chat.openTab(request.params, this.sessions);
       case 'chat.tab.create':
         return this.chat.createTab(request.params, this.sessions);
       case 'chat.thread.states':
@@ -240,6 +256,7 @@ export class RuntimeHost {
         return this.terminals.signal(request.params);
       case 'terminal.inspectClose':
         return this.terminals.inspectClose(request.params);
+      case 'terminal.agent.manage': return this.terminals.manageAgent(request.params, this.sessions);
       case 'terminal.close':
         return this.terminals.close(request.params);
       case 'terminal.closeTab':
@@ -266,6 +283,7 @@ export class RuntimeHost {
   }
 
   async close(): Promise<void> {
+    this.navigation.close();
     await this.terminals.closeAll();
     this.chat.close();
     await this.providers.dispose();

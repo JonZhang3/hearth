@@ -7,9 +7,9 @@ export function providerDisplayName(kind: TerminalAgentKind): string {
 
 /** Resolves one shared title for Terminal tabs and Agent navigation rows. */
 export function terminalSessionDisplayTitle(
-  agent: Pick<TerminalAgentState, 'kind' | 'chatTitle'> | undefined,
+  agent: Pick<TerminalAgentState, 'kind' | 'chatTitle' | 'customTitle'> | undefined,
   terminalTitle: string | undefined,
   customTitle?: string | null,
 ): string | undefined {
-  return customTitle?.trim() || agent?.chatTitle?.trim() || (agent ? providerDisplayName(agent.kind) : terminalTitle);
+  return agent?.customTitle?.trim() || customTitle?.trim() || agent?.chatTitle?.trim() || (agent ? providerDisplayName(agent.kind) : terminalTitle);
 }

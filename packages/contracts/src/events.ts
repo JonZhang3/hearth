@@ -4,7 +4,7 @@ import { RuntimeInstanceIdSchema, TerminalRuntimeEventSchema } from './terminal.
 import { ProjectCloneProgressEventSchema, WorkspaceIdSchema } from './workspace.ts';
 import { FileChangedEventSchema } from './files.ts';
 import { GitChangedEventSchema } from './git.ts';
-import { ChatThreadStatusSchema } from './chat.ts';
+import { ChatThreadStatusSchema, AgentNavigationEventSchema } from './chat.ts';
 
 export const RuntimeEventTypeSchema = z.enum([
   'provider.changed', 'session.started', 'session.state.changed', 'session.exited',
@@ -12,7 +12,7 @@ export const RuntimeEventTypeSchema = z.enum([
   'content.delta', 'item.started', 'item.updated', 'item.completed',
   'approval.requested', 'approval.resolved', 'userInput.requested', 'userInput.resolved',
   'thread.forked', 'thread.history.changed', 'turn.steer.accepted', 'turn.steer.rejected',
-  'runtime.warning', 'runtime.error',
+  'runtime.warning', 'runtime.error', 'thread.metadata.updated',
   'codex.plan.updated', 'codex.diff.updated', 'codex.command.updated', 'codex.fileChange.updated',
   'codex.mcp.updated', 'codex.hook.updated', 'codex.usage.updated', 'codex.rateLimits.updated', 'codex.model.rerouted',
   'claude.task.updated', 'claude.subagent.updated', 'claude.hook.updated', 'claude.files.updated', 'claude.usage.updated',
@@ -76,9 +76,10 @@ export const ChatUpdatedEventSchema = z.object({
   threadId: ThreadIdSchema,
   revision: z.number().int().nonnegative(),
   status: ChatThreadStatusSchema,
+  summaryChange: z.enum(['immediate', 'response', 'none']).optional(),
 });
 export type ChatUpdatedEvent = z.infer<typeof ChatUpdatedEventSchema>;
-export const RuntimeEventSchema = z.union([ProviderRuntimeEventSchema, ChatUpdatedEventSchema, TerminalRuntimeEventSchema, ProjectCloneProgressEventSchema, FileChangedEventSchema, GitChangedEventSchema]);
+export const RuntimeEventSchema = z.union([ProviderRuntimeEventSchema, ChatUpdatedEventSchema, AgentNavigationEventSchema, TerminalRuntimeEventSchema, ProjectCloneProgressEventSchema, FileChangedEventSchema, GitChangedEventSchema]);
 export type RuntimeEvent = z.infer<typeof RuntimeEventSchema>;
 export const RuntimeEventEnvelopeSchema = z.object({
   kind: z.literal('event'), runtimeInstanceId: RuntimeInstanceIdSchema,

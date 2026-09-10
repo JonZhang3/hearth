@@ -31,6 +31,8 @@ export interface ProviderAdapter {
   recoverSession(input: RecoverSessionInput): Promise<ProviderSession>;
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
   interruptTurn(input: InterruptTurnInput): Promise<void>;
+  /** Updates native archive state without creating or resuming a conversation. */
+  setSessionArchived?(session: ProviderSession, archived: boolean): Promise<void>;
   stopSession(threadId: ThreadId): Promise<void>;
   dispose(): Promise<void>;
 }

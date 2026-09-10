@@ -1,7 +1,8 @@
-import { TerminalPaneIdSchema, TerminalTabIdSchema, type ApprovalDecision, type AvailableExternalApplication, type ApplicationSession, type BrowserPendingReference, type BrowserRecentEntry, type BrowserTab, type ChatMessage, type ChatMessageId, type ChatTab, type ChatThreadSnapshot, type ChatThreadStatus, type ChatUpdatedEvent, type ModelSelection, type PlaceholderTabKind, type FileTab, type FileDiskBaseline, type GitDiffSource, type GitDiffTab, type FileRenameOutcome, type ProjectAddInput, type ProjectAddResult, type ProjectCloneInput, type ProjectCreateInput, type ProjectId, type ProjectWithWorkspaces, type ProviderChangedEvent, type ProviderInstanceId, type ProviderApplicationSettings, type ProviderApplicationSettingsPatch, type ProviderMaintenancePrepareInput, type ProviderSettingsEntry, type ProviderSettingsPatch, type RuntimeMode, type TerminalRuntimeEvent, type TerminalSession, type ThreadId, type UserInputResponse, type Workspace, type WorkspaceDirtyDraftRef, type WorkspaceId, type WorkspaceSession, type WorkspaceSidebarTool, type WorkspaceTabGroupId, type ExternalApplicationId, type SystemScrollbarVisibility } from '@hearth/contracts';
+import { TerminalPaneIdSchema, TerminalTabIdSchema, type ApprovalDecision, type AvailableExternalApplication, type ApplicationSession, type BrowserPendingReference, type BrowserRecentEntry, type BrowserTab, type ChatMessage, type ChatMessageId, type ChatTab, type ChatThreadSnapshot, type ChatThreadStatus, type ChatUpdatedEvent, type ModelSelection, type PlaceholderTabKind, type FileTab, type FileDiskBaseline, type GitDiffSource, type GitDiffTab, type FileRenameOutcome, type ProjectAddInput, type ProjectAddResult, type ProjectCloneInput, type ProjectCreateInput, type ProjectId, type ProjectWithWorkspaces, type ProviderChangedEvent, type ProviderInstanceId, type ProviderApplicationSettings, type ProviderApplicationSettingsPatch, type ProviderMaintenancePrepareInput, type ProviderSettingsEntry, type ProviderSettingsPatch, type RuntimeMode, type TerminalRuntimeEvent, type TerminalSession, type ThreadId, type UserInputResponse, type Workspace, type WorkspaceAgentSummary, type WorkspaceDirtyDraftRef, type WorkspaceId, type WorkspaceSession, type WorkspaceSidebarTool, type WorkspaceTabGroupId, type ExternalApplicationId, type SystemScrollbarVisibility } from '@hearth/contracts';
 import { TerminalTabSchema } from '@hearth/contracts';
 import { activateWorkspaceTab, createTerminalTab, insertWorkspaceTab, moveWorkspaceTab, reorderWorkspaceGroupTabs, reorderWorkspaceSidebarTabs, setWorkspaceSplitRatio, type WorkspaceTabMoveTarget } from '@hearth/core';
 import { create } from 'zustand';
+import { agentNavigation, useAgentNavigation } from './agent-navigation';
 
 import { desktopI18n, resolveSupportedLocale, type SupportedLocale } from '../i18n';
 import { SIDEBAR_OPEN_STORAGE_KEY, SIDEBAR_WIDTH_STORAGE_KEY, clampSidebarWidth, readSidebarOpen, readSidebarWidth, writeShellPreference } from '../features/shell/shell-state';
@@ -18,7 +19,7 @@ import { AUTO_SAVE_DELAY_STORAGE_KEY, AUTO_SAVE_MODE_STORAGE_KEY, clampAutoSaveD
 import { readNotificationPreferences, writeNotificationPreference, type NotificationPreferences } from '../features/settings/notification-preferences';
 
 export type TopLevelView = 'workbench' | 'settings';
-export type SettingsSection = 'general' | 'notifications' | 'appearance' | 'git-source-control' | 'providers';
+export type SettingsSection = 'general' | 'notifications' | 'appearance' | 'git-source-control' | 'providers' | 'archived-chats';
 export type LanguagePreference = 'system' | SupportedLocale;
 export interface FileNavigationTarget { line: number; column?: number; nonce: number }
 
@@ -45,11 +46,15 @@ interface WorkspaceSlice {
   fileWorkingCopies: Record<string, FileWorkingCopy>;
   fileNavigationTargets: Record<string, FileNavigationTarget>;
   terminalSessions: Record<string, TerminalSession>;
-  unreadAgentSessions: Record<string, boolean>;
+  agentCompletionReadIds: Record<string, string>;
+  workspaceAgentSummaries: WorkspaceAgentSummary[];
+  workspaceAgentSummariesLoading: boolean;
+  workspaceAgentSummariesError?: string;
   applyTerminalEvent(event: TerminalRuntimeEvent): void;
   loadTerminalSessions(): Promise<void>;
   resetTerminalSessions(): void;
   clearVisibleAgentUnread(): void;
+  loadWorkspaceAgentSummaries(): Promise<void>;
   initializeWorkspace(): Promise<void>;
   addLocalProject(input: ProjectAddInput): Promise<ProjectAddResult>;
   cloneProject(input: ProjectCloneInput): Promise<ProjectWithWorkspaces>;
@@ -139,6 +144,9 @@ interface ChatSlice {
   flushChatDraft(threadId: ThreadId): Promise<void>;
   flushAllChatDrafts(): Promise<void>;
   sendChatMessage(threadId: ThreadId): Promise<void>;
+  manageAgent(summary: WorkspaceAgentSummary, action: 'rename' | 'archive' | 'close', title?: string): Promise<void>;
+  restoreArchivedChat(threadId: ThreadId): Promise<void>;
+  openChatThread(workspace: Workspace, threadId: ThreadId): Promise<void>;
   interruptChatThread(threadId: ThreadId): Promise<void>;
   respondChatApproval(threadId: ThreadId, requestId: string, decision: ApprovalDecision): Promise<void>;
   respondChatUserInput(input: UserInputResponse): Promise<void>;
@@ -244,6 +252,26 @@ export function isAgentPaneVisible(
   return activePane?.id === session.paneId;
 }
 
+/** Determines whether a shared Agent summary currently owns visible foreground content. */
+export function isAgentSummaryVisible(
+  state: Pick<AppStore, 'activeView' | 'application' | 'workspaceSession'>,
+  summary: WorkspaceAgentSummary,
+  visibility: RendererVisibilitySnapshot,
+): boolean {
+  if (!visibility.documentVisible || !visibility.windowFocused || state.activeView !== 'workbench') return false;
+  if (state.application?.currentView !== 'workspace' || state.application.currentWorkspaceId !== summary.workspaceId) return false;
+  const workspace = state.workspaceSession;
+  if (!workspace || workspace.workspaceId !== summary.workspaceId || !summary.tabId) return false;
+  const tabVisible = workspace.tabGroups.some((group) => group.activeTabId === summary.tabId)
+    || (workspace.sidebar.visible && workspace.sidebar.activeTabId === summary.tabId);
+  if (!tabVisible || summary.kind === 'chat') return tabVisible;
+  const tab = workspace.tabs.find((candidate) => candidate.id === summary.tabId);
+  const terminal = tab ? TerminalTabSchema.safeParse(tab) : undefined;
+  if (!terminal?.success) return false;
+  const activePane = terminal.data.panes.find((pane) => pane.id === terminal.data.activePaneId) ?? terminal.data.panes[0];
+  return activePane?.id === summary.paneId;
+}
+
 /** Reads the current Renderer visibility without coupling the pure visibility rule to browser globals. */
 function readRendererVisibility(): RendererVisibilitySnapshot {
   return {
@@ -317,6 +345,19 @@ const chatDesiredConfigurations = new Map<ThreadId, {
 let providerLoadPromise: Promise<void> | undefined;
 const providerSaveQueues = new Map<ProviderInstanceId, Promise<unknown>>();
 let externalApplicationLoadPromise: Promise<void> | undefined;
+let workspaceAgentSummaryGeneration = 0;
+const AGENT_COMPLETION_READ_STORAGE_KEY = 'hearth-sidebar-agent-completion-read-ids';
+
+/** Discards legacy durable receipts; completion acknowledgements belong to this Renderer only. */
+function readAgentCompletionReadIds(): Record<string, string> {
+  try { window.localStorage.removeItem(AGENT_COMPLETION_READ_STORAGE_KEY); } catch { /* Storage may be unavailable. */ }
+  return {};
+}
+
+/** Builds a stable key across summary refreshes for one Agent surface. */
+export function workspaceAgentSummaryKey(summary: WorkspaceAgentSummary): string {
+  return summary.kind === 'chat' ? `chat:${summary.threadId}` : `terminal:${summary.workspaceId}:${summary.paneId}`;
+}
 
 /** Returns whether the live Working Copy or its persisted fallback contains unsaved content. */
 function isFileTabDirty(state: Pick<AppStore, 'fileWorkingCopies'>, tab: FileTab): boolean {
@@ -595,6 +636,38 @@ export const useAppStore = create<AppStore>()((set, get) => {
     }
   };
 
+  /** Refreshes lightweight cross-Workspace Agent navigation without clearing cached rows. */
+  const refreshWorkspaceAgentSummaries = async (): Promise<void> => {
+    const generation = ++workspaceAgentSummaryGeneration;
+    set({ workspaceAgentSummariesLoading: get().workspaceAgentSummaries.length === 0 });
+    try {
+      await agentNavigation.refresh();
+      const summaries = Object.values(useAgentNavigation.getState().workspaces).flatMap((workspace) => [...workspace.active, ...workspace.pages.flatMap((page) => page.items ?? [])]);
+      if (generation !== workspaceAgentSummaryGeneration) return;
+      set((state) => {
+        const readIds = { ...state.agentCompletionReadIds };
+        const visibility = readRendererVisibility();
+        let readIdsChanged = false;
+        for (const summary of summaries) {
+          const key = workspaceAgentSummaryKey(summary);
+          if (summary.completionId && readIds[key] !== summary.completionId && isAgentSummaryVisible(state, summary, visibility)) {
+            readIds[key] = summary.completionId ?? '';
+            readIdsChanged = true;
+          }
+        }
+        return {
+          workspaceAgentSummaries: summaries,
+          workspaceAgentSummariesLoading: false,
+          workspaceAgentSummariesError: undefined,
+          agentCompletionReadIds: readIdsChanged ? readIds : state.agentCompletionReadIds,
+        };
+      });
+    } catch (reason) {
+      if (generation !== workspaceAgentSummaryGeneration) return;
+      set({ workspaceAgentSummariesLoading: false, workspaceAgentSummariesError: errorMessage(reason) });
+    }
+  };
+
   /** Persists the optimistic application snapshot and accepts Runtime normalization. */
   const persistApplication = async (next: ApplicationSession): Promise<void> => {
     set({ application: next });
@@ -633,6 +706,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         workspaceSession: current && workspaceSessionsEqual(current, normalized) ? current : normalized,
         workspaceError: undefined,
       });
+      void refreshWorkspaceAgentSummaries();
     } catch (reason) {
       if (workspaceMutationGeneration === rendererGeneration) set({ workspaceError: errorMessage(reason) });
       if (propagateErrors) throw reason;
@@ -850,7 +924,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
     fileWorkingCopies: {},
     fileNavigationTargets: {},
     terminalSessions: {},
-    unreadAgentSessions: {},
+    agentCompletionReadIds: readAgentCompletionReadIds(),
+    workspaceAgentSummaries: [],
+    workspaceAgentSummariesLoading: false,
+    workspaceAgentSummariesError: undefined,
     chatThreads: {},
     chatScrollByThread: {},
 
@@ -860,19 +937,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         return;
       }
       if (event.type !== 'terminal.sessionChanged') return;
-      set((state) => {
-        const previous = state.terminalSessions[event.session.id];
-        const completed = event.session.agent?.activity === 'done'
-          && event.session.agent.replayed !== true
-          && previous?.agent?.activity !== 'done';
-        const targetVisible = isAgentPaneVisible(state, event.session, readRendererVisibility());
-        return {
-          terminalSessions: { ...state.terminalSessions, [event.session.id]: event.session },
-          unreadAgentSessions: completed && !targetVisible
-            ? { ...state.unreadAgentSessions, [event.session.id]: true }
-            : state.unreadAgentSessions,
-        };
-      });
+      set((state) => ({ terminalSessions: { ...state.terminalSessions, [event.session.id]: event.session } }));
     },
 
     async loadTerminalSessions() {
@@ -883,38 +948,33 @@ export const useAppStore = create<AppStore>()((set, get) => {
       set((state) => {
         if (generation !== terminalSessionLoadGeneration) return state;
         const terminalSessions = mergeLoadedTerminalSessions(result.sessions, baseline, state.terminalSessions);
-        const unreadAgentSessions = { ...state.unreadAgentSessions };
-        let unreadChanged = false;
-        for (const sessionId of Object.keys(unreadAgentSessions)) {
-          if (terminalSessions[sessionId]) continue;
-          delete unreadAgentSessions[sessionId];
-          unreadChanged = true;
-        }
-        return {
-          terminalSessions,
-          unreadAgentSessions: unreadChanged ? unreadAgentSessions : state.unreadAgentSessions,
-        };
+        return { terminalSessions };
       });
+      void refreshWorkspaceAgentSummaries();
     },
 
     resetTerminalSessions() {
       terminalSessionLoadGeneration += 1;
-      set({ terminalSessions: {}, unreadAgentSessions: {} });
+      set({ terminalSessions: {} });
     },
 
     clearVisibleAgentUnread() {
       const visibility = readRendererVisibility();
       set((state) => {
-        let unreadAgentSessions: Record<string, boolean> | undefined;
-        for (const sessionId of Object.keys(state.unreadAgentSessions)) {
-          const session = state.terminalSessions[sessionId];
-          if (!session || !isAgentPaneVisible(state, session, visibility)) continue;
-          unreadAgentSessions ??= { ...state.unreadAgentSessions };
-          delete unreadAgentSessions[sessionId];
+        let readIds: Record<string, string> | undefined;
+        for (const summary of state.workspaceAgentSummaries) {
+          if (!summary.completionId || !isAgentSummaryVisible(state, summary, visibility)) continue;
+          const key = workspaceAgentSummaryKey(summary);
+          if (state.agentCompletionReadIds[key] === summary.completionId) continue;
+          readIds ??= { ...state.agentCompletionReadIds };
+          readIds[key] = summary.completionId;
         }
-        return unreadAgentSessions ? { unreadAgentSessions } : state;
+        if (!readIds) return state;
+        return { agentCompletionReadIds: readIds };
       });
     },
+
+    loadWorkspaceAgentSummaries: refreshWorkspaceAgentSummaries,
 
     applyChatUpdated(event) {
       const cached = get().chatThreads[event.threadId];
@@ -1211,6 +1271,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         try {
           const [projects, application] = await Promise.all([window.hearth.listProjects(), window.hearth.getApplicationSession()]);
           set({ projects, application });
+          void refreshWorkspaceAgentSummaries();
           if (application.currentWorkspaceId) {
             const generation = ++workspaceMutationGeneration;
             const persisted = await window.hearth.getWorkspaceSession(application.currentWorkspaceId);
@@ -1219,6 +1280,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             if (workspaceMutationGeneration === generation) {
               set({ workspaceSession: session });
               void hydrateChatThreadStates(session);
+              void refreshWorkspaceAgentSummaries();
             }
           }
           set({ workspaceError: undefined, workspaceLoading: false });
@@ -1298,6 +1360,66 @@ export const useAppStore = create<AppStore>()((set, get) => {
           projects: await window.hearth.listProjects(),
           workspaceError: undefined,
         });
+        void refreshWorkspaceAgentSummaries();
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+      }
+    },
+
+    /** Restores archive visibility without selecting a Workspace or opening a Tab. */
+    async restoreArchivedChat(threadId) {
+      const result = await window.hearth.chat.manage({ action: 'restore', threadId });
+      if (get().workspaceSession?.workspaceId === result.workspaceSession?.workspaceId) set({ workspaceSession: result.workspaceSession ?? undefined });
+      await refreshWorkspaceAgentSummaries();
+    },
+
+    /** Applies Agent actions through the Workspace mutation queue to preserve concurrent Tab edits. */
+    async manageAgent(summary, action, title) {
+      await enqueueWorkspaceMutation(summary.workspaceId, async () => {
+        if (summary.kind === 'chat') {
+          if (action === 'close') {
+            if (!summary.tabId) return;
+            await flushChatDraft(summary.threadId);
+            const current = get().workspaceSession?.workspaceId === summary.workspaceId ? get().workspaceSession! : await window.hearth.getWorkspaceSession(summary.workspaceId);
+            const next = removeWorkspaceTab(current, summary.tabId);
+            if (next) {
+              await window.hearth.updateWorkspaceSession(next);
+              if (get().workspaceSession?.workspaceId === summary.workspaceId) set({ workspaceSession: next });
+            }
+          } else {
+            await flushChatDraft(summary.threadId);
+            const result = await window.hearth.chat.manage(action === 'rename' ? { action, threadId: summary.threadId, title: title! } : { action, threadId: summary.threadId });
+            const cached = get().chatThreads[summary.threadId]?.snapshot;
+            if (cached) applyChatSnapshot({ ...cached, thread: result.thread });
+            if (result.workspaceSession && get().workspaceSession?.workspaceId === summary.workspaceId) set({ workspaceSession: result.workspaceSession });
+          }
+        } else {
+          if (!summary.sessionId || action === 'archive') return;
+          const nativeId = summary.providerSessionId;
+          const next = await window.hearth.terminal.manageAgent({ sessionId: summary.sessionId, providerSessionId: nativeId, action, ...(title ? { title } : {}) });
+          if (get().workspaceSession?.workspaceId === summary.workspaceId) set({ workspaceSession: next });
+        }
+      });
+      await refreshWorkspaceAgentSummaries();
+    },
+
+    /** Opens the existing conversation in its Workspace without duplicating its Thread. */
+    async openChatThread(workspace, threadId) {
+      try {
+        await get().selectWorkspace(workspace);
+        let openedTabId: string | undefined;
+        await enqueueWorkspaceMutation(workspace.id, async () => {
+          const current = get().workspaceSession;
+          if (current?.workspaceId !== workspace.id) return;
+          const result = await window.hearth.chat.openTab({ workspaceId: workspace.id, threadId, tabId: crypto.randomUUID(), targetGroupId: current.focusedGroupId });
+          applyChatSnapshot(result.snapshot);
+          if (get().workspaceSession?.workspaceId !== workspace.id) return;
+          set({ workspaceSession: result.workspaceSession });
+          const tab = result.workspaceSession.tabs.find((candidate) => candidate.kind === 'chat' && candidate.threadId === threadId);
+          openedTabId = tab?.id;
+          void refreshWorkspaceAgentSummaries();
+        });
+        if (openedTabId && get().workspaceSession?.workspaceId === workspace.id) await get().activateTab(openedTabId);
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
       }
@@ -1324,6 +1446,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             if (get().workspaceSession?.workspaceId === session.workspaceId) {
               set({ workspaceSession: result.workspaceSession, workspaceError: undefined });
             }
+            void refreshWorkspaceAgentSummaries();
           });
           return;
         }
@@ -1962,30 +2085,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
         set({ fileCloseConfirmation: { tabId } });
         return;
       }
-      if (chatTab && !confirmedRunningProcess) {
-        const cached = get().chatThreads[chatTab.threadId];
-        if (cached?.status === 'running' || cached?.snapshot?.activities.some((activity) => activity.status === 'pending')) {
-          set({ chatCloseConfirmation: { tabId, reason: 'active' } });
-          return;
-        }
-        if (!cached?.snapshot) {
-          try {
-            const snapshot = await window.hearth.chat.getThread(chatTab.threadId);
-            applyChatSnapshot(snapshot);
-            if (snapshot.thread.status === 'running' || snapshot.activities.some((activity) => activity.status === 'pending')) {
-              set({ chatCloseConfirmation: { tabId, reason: 'active' } });
-              return;
-            }
-          } catch (reason) {
-            set({ workspaceError: errorMessage(reason), chatCloseConfirmation: { tabId, reason: 'status-unavailable' } });
-            return;
-          }
-        }
-      }
       closingTabs.add(tabId);
       try {
         const workspaceId = initial.workspaceId;
-        let chatInterruptError: string | undefined;
         const terminalTab = TerminalTabSchema.safeParse(initial.tabs.find((tab) => tab.id === tabId));
         if (terminalTab.success) {
           const result = await window.hearth.terminal.closeTab({
@@ -2000,13 +2102,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             return;
           }
         }
-        if (chatTab && confirmedRunningProcess) {
-          try {
-            applyChatSnapshot(await window.hearth.chat.interrupt(chatTab.threadId));
-          } catch (reason) {
-            chatInterruptError = errorMessage(reason);
-          }
-        }
+        if (chatTab) await flushChatDraft(chatTab.threadId);
         if (browserTab) {
           try {
             // Main must release listeners and CDP ownership before React removes the Webview.
@@ -2034,7 +2130,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           }
           return { fileWorkingCopies, fileNavigationTargets, chatScrollByThread, chatThreads };
         });
-        if (chatInterruptError) set({ workspaceError: chatInterruptError });
+        void refreshWorkspaceAgentSummaries();
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
       } finally {
@@ -2514,4 +2610,15 @@ export const useAppStore = create<AppStore>()((set, get) => {
       await get().refreshProviders(input.instanceId);
     },
   };
+});
+
+// Keep action and completion consumers on the same bounded metadata as the Sidebar.
+useAgentNavigation.subscribe(({ workspaces }) => {
+  const summaries = new Map<string, WorkspaceAgentSummary>();
+  for (const workspace of Object.values(workspaces)) {
+    for (const page of workspace.pages) for (const summary of page.items ?? []) summaries.set(workspaceAgentSummaryKey(summary), summary);
+    for (const summary of workspace.active) summaries.set(workspaceAgentSummaryKey(summary), summary);
+  }
+  useAppStore.setState({ workspaceAgentSummaries: [...summaries.values()] });
+  useAppStore.getState().clearVisibleAgentUnread();
 });

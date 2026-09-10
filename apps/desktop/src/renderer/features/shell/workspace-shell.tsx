@@ -174,7 +174,7 @@ function CreateResourceControl({
                     disabled={!launchable}
                     onSelect={() => onCreateProviderTerminal(entry.config.instanceId, groupId)}
                   >
-                    <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-4" />
+                    <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-3.5" />
                     <span className="min-w-0 flex-1 truncate">{entry.config.displayName}</span>
                     {status !== 'ready' ? <span className="text-muted-foreground">{t(`settings.providers.status.${status}`)}</span> : null}
                   </ContextMenuItem>
@@ -220,6 +220,8 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   const setAddProjectOpen = useAppStore((state) => state.setAddProjectOpen);
   const initializeWorkspace = useAppStore((state) => state.initializeWorkspace);
   const providerEntries = useAppStore((state) => state.providerEntries);
+  const agentSummaries = useAppStore((state) => state.workspaceAgentSummaries);
+  const openChatThread = useAppStore((state) => state.openChatThread);
   const terminalSessions = useAppStore((state) => state.terminalSessions);
   const loadProviders = useAppStore((state) => state.loadProviders);
   const openSettings = useAppStore((state) => state.openSettings);
@@ -367,13 +369,17 @@ export function WorkspaceShell({ active }: { active: boolean }) {
     [standalone, t, workspacePath],
   );
   const getWorkspaceTabTitle = useCallback((tab: WorkspaceTab) => {
-    if (tab.kind === 'terminal' && tab.customTitle === null) {
+    if (isReadyChatTab(tab)) {
+      const summary = agentSummaries.find((agent) => agent.kind === 'chat' && agent.threadId === tab.threadId);
+      if (summary) return getTabDisplayTitle({ ...tab, title: summary.title }, t);
+    }
+    if (tab.kind === 'terminal') {
       const session = Object.values(terminalSessions).find((candidate) => candidate.tabId === tab.id && candidate.paneId === tab.activePaneId);
-      const sessionTitle = session ? terminalSessionDisplayTitle(session.agent, session.terminalTitle) : undefined;
+      const sessionTitle = session ? terminalSessionDisplayTitle(session.agent, session.terminalTitle, typeof tab.customTitle === 'string' ? tab.customTitle : null) : undefined;
       if (sessionTitle) return sessionTitle;
     }
     return getTabDisplayTitle(tab, t);
-  }, [t, terminalSessions]);
+  }, [t, terminalSessions, agentSummaries]);
   const handleActivateTab = useCallback((tabId: string) => { void model.activateTab(tabId); }, [model.activateTab]);
   const handleActivateTool = useCallback((toolId: WorkspaceSidebarTool) => { void model.setSidebarTool(toolId); }, [model.setSidebarTool]);
   const handleCloseTab = useCallback((tabId: string) => { void model.closeTab(tabId); }, [model.closeTab]);
@@ -438,8 +444,8 @@ export function WorkspaceShell({ active }: { active: boolean }) {
         projects={model.projects}
         application={model.application}
         onAddProject={() => setAddProjectOpen(true)}
-        onSyncProject={(id) => void model.syncProject(id)}
         onSelectWorkspace={(workspace) => void model.selectWorkspace(workspace)}
+        onSelectChat={(workspace, threadId) => void openChatThread(workspace, threadId)}
         onShowStandaloneChat={() => void model.showStandaloneChat()}
         onOpenSettings={() => openSettings()}
       />
@@ -722,9 +728,18 @@ function workspaceTabIcon(tab: WorkspaceTab) {
   if (isReadyFileTab(tab)) return <WorkspaceFileTabIcon tab={tab} />;
   if (isReadyGitDiffTab(tab)) return <WorkspaceGitDiffTabIcon tab={tab} />;
   if (isReadyBrowserTab(tab)) return <HugeiconsIcon icon={Globe02Icon} className="size-4" strokeWidth={1.6} />;
+  if (isReadyChatTab(tab)) return <ChatProviderTabIcon tab={tab} />;
   const terminal = TerminalTabSchema.safeParse(tab);
   if (terminal.success) return <TerminalAgentTabIcon tab={terminal.data} />;
   return undefined;
+}
+
+/** Displays the selected Provider for the conversation even before its first response. */
+function ChatProviderTabIcon({ tab }: { tab: ChatTab }) {
+  const summary = useAppStore((state) => state.workspaceAgentSummaries.find((agent) => agent.kind === 'chat' && agent.threadId === tab.threadId));
+  return summary?.providerKind
+    ? <ProviderIcon kind={summary.providerKind} displayName={providerDisplayName(summary.providerKind)} showTitle={false} className="size-3.5" />
+    : <HugeiconsIcon icon={Chat01Icon} className="size-3.5" aria-hidden="true" />;
 }
 
 /** Displays live Provider identity and activity for the active pane in a Terminal tab. */

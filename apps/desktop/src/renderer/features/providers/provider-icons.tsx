@@ -53,10 +53,10 @@ const PROVIDER_ICONS: Record<ProviderKind, (props: ProviderSvgProps) => ReactNod
 };
 
 /** Renders the shared stable brand glyph for one Provider kind. */
-export const ProviderIcon = memo(function ProviderIcon({ kind, displayName, className }: { kind: ProviderKind; displayName: string; className?: string }) {
+export const ProviderIcon = memo(function ProviderIcon({ kind, displayName, showTitle = true, className }: { kind: ProviderKind; displayName: string; showTitle?: boolean; className?: string }) {
   const Icon = PROVIDER_ICONS[kind];
   return (
-    <span className={cn('inline-flex shrink-0 items-center justify-center', className)} title={displayName}>
+    <span className={cn('inline-flex shrink-0 items-center justify-center', className)} {...(showTitle ? { title: displayName } : {})}>
       <Icon className="size-full" aria-hidden="true" />
     </span>
   );

@@ -298,9 +298,7 @@ function ContextMenuContent({
   ref,
   style,
   ...props
-}: React.ComponentProps<typeof ContextMenuPrimitive.Content> & {
-  side?: "top" | "right" | "bottom" | "left"
-}) {
+}: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
   const motionContext = React.useContext(ContextMenuRootMotionContext)
   const [contentNode, setContentNode] = React.useState<HTMLDivElement | null>(null)
   const [clipHidden, setClipHidden] = React.useState("inset(45% 45% 45% 45% round 10px)")

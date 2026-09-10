@@ -127,7 +127,7 @@ describe('agent session recovery', () => {
       expect(deleted).toHaveLength(0);
       expect((await post('session-1', token, 'SessionEnd')).status).toBe(204);
       expect(deleted).toHaveLength(1);
-      expect(updates).toContainEqual({ kind: 'codex', activity: 'done', ended: true });
+      expect(updates).toContainEqual({ kind: 'codex', activity: 'unknown', ended: true });
       expect((await fetch(`${endpoint}/hook/codex`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-hearth-agent-session-token': token },
@@ -272,11 +272,11 @@ describe('agent session recovery', () => {
       saveTerminalAgentRecovery() {},
       deleteTerminalAgentRecovery() {},
     } as unknown as RuntimeStorage, directory);
-    const completions: Array<{ kind: string; message?: string }> = [];
+    const completions: Array<{ kind: string; message?: string; respondedAt?: string }> = [];
     try {
       await bridge.start();
       bridge.onUpdate((update) => {
-        if (update.activity === 'done') completions.push({ kind: update.kind, message: update.lastAssistantMessage });
+        if (update.activity === 'done') completions.push({ kind: update.kind, message: update.lastAssistantMessage, respondedAt: update.lastAssistantMessageAt });
       });
       const registration = bridge.register({ workspaceId: 'workspace-1', tabId: 'tab-1', paneId: 'pane-1', cwd: '/workspace', config: {} });
       const endpoint = registration.env.HEARTH_AGENT_SESSION_ENDPOINT!;
@@ -285,16 +285,16 @@ describe('agent session recovery', () => {
         method: 'POST', headers, body: JSON.stringify(payload),
       });
 
-      expect((await post('codex', { hook_event_name: 'Stop', session_id: 'codex-1', last_assistant_message: 'Codex reply.' })).status).toBe(204);
+      expect((await post('codex', { hook_event_name: 'Stop', session_id: 'codex-1', timestamp: '2026-01-01T00:02:00.000Z', last_assistant_message: 'Codex reply.' })).status).toBe(204);
       expect((await post('claude', { hook_event_name: 'Stop', session_id: 'claude-1', last_assistant_message: 'Claude reply.' })).status).toBe(204);
       expect((await post('pi', { eventName: 'agent_end', session_id: 'pi-1', lastAssistantMessage: 'Pi reply.' })).status).toBe(204);
       expect((await post('opencode', { type: 'session.idle', properties: { sessionID: 'opencode-1', lastAssistantMessage: 'OpenCode reply.' } })).status).toBe(204);
 
       expect(completions).toEqual([
-        { kind: 'codex', message: 'Codex reply.' },
-        { kind: 'claude', message: 'Claude reply.' },
-        { kind: 'pi', message: 'Pi reply.' },
-        { kind: 'opencode', message: 'OpenCode reply.' },
+        { kind: 'codex', message: 'Codex reply.', respondedAt: '2026-01-01T00:02:00.000Z' },
+        { kind: 'claude', message: 'Claude reply.', respondedAt: expect.any(String) },
+        { kind: 'pi', message: 'Pi reply.', respondedAt: expect.any(String) },
+        { kind: 'opencode', message: 'OpenCode reply.', respondedAt: expect.any(String) },
       ]);
     } finally {
       await bridge.close();

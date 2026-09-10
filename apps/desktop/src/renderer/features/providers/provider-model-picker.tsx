@@ -247,7 +247,7 @@ function ProviderModelMenuContent({ activeGroup, ariaLabel, availableEntries, mo
               aria-pressed={active}
               onClick={() => onGroupChange(entry.config.instanceId)}
             >
-              <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-5" />
+              <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-3.5" />
             </Button>
           );
         })}

@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, nativeImage, powerMonitor, screen, shell, systemPreferences, utilityProcess } from 'electron';
 import { execFile, spawn } from 'node:child_process';
+import { AgentHistoryReadSchema } from '@hearth/contracts';
 import { mkdirSync } from 'node:fs';
 import { mkdtemp, open as openFile, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -68,7 +69,8 @@ import {
   ChatSendInputSchema,
   ChatThreadConfigurationInputSchema,
   ChatThreadReadInputSchema,
-  ChatTabCreateInputSchema,
+  TerminalAgentManageInputSchema, ChatManageInputSchema, ArchivedChatDeleteInputSchema,
+  ChatTabOpenInputSchema, ChatTabCreateInputSchema,
   ChatThreadStatesInputSchema,
   BrowserGuestCommandSchema,
   BrowserGuestRegistrationSchema,
@@ -449,6 +451,7 @@ function startRuntime(): void {
         if (event.event.type === 'git.changed') mainWindow?.webContents.send('hearth:git:changed', event.event);
         if (event.event.type === 'provider.changed') mainWindow?.webContents.send('hearth:provider:changed', event.event);
         if (event.event.type === 'chat.updated') mainWindow?.webContents.send('hearth:chat:updated', event.event);
+        if (event.event.type === 'agent.navigation.changed') mainWindow?.webContents.send('hearth:agent-navigation:changed', event);
       });
       void Promise.all([restoreRuntimeFileWatches(runtimeClient, recovering), restoreRuntimeGitWatches(runtimeClient, recovering)]);
       if (runtimeStabilityTimer) clearTimeout(runtimeStabilityTimer);
@@ -760,7 +763,12 @@ function registerDesktopHandlers(): void {
       workspaceId: WorkspaceIdSchema.parse(workspaceId),
     }),
   );
+  ipcMain.handle('hearth:workspace-session:list-agent-summaries', async () =>
+    (await requireRuntimeClient()).request('workspaceSession.listAgentSummaries', {}),
+  );
   ipcMain.handle('hearth:workspace-session:list-dirty-drafts', async () => (await requireRuntimeClient()).request('workspaceSession.listDirtyDrafts', {}));
+  ipcMain.handle('hearth:agent-navigation:snapshot', async () => (await requireRuntimeClient()).request('workspaceSession.agentSnapshot', {}));
+  ipcMain.handle('hearth:agent-navigation:history', async (_event, input: unknown) => (await requireRuntimeClient()).request('workspaceSession.agentHistory', AgentHistoryReadSchema.parse(input)));
   ipcMain.handle('hearth:workspace-session:update', async (_event, session: unknown) =>
     (await requireRuntimeClient()).request('workspaceSession.update', {
       session: WorkspaceSessionSchema.parse(session),
@@ -846,6 +854,26 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:provider:generate-commit-message', async (_event, workspaceId: unknown) => (await requireRuntimeClient()).request('provider.generateCommitMessage', { workspaceId: WorkspaceIdSchema.parse(workspaceId) }, 70_000));
   ipcMain.handle('hearth:provider:cancel-commit-message-generation', async (_event, workspaceId: unknown) => (await requireRuntimeClient()).request('provider.cancelCommitMessageGeneration', { workspaceId: WorkspaceIdSchema.parse(workspaceId) }));
+  ipcMain.handle('hearth:terminal:agent-manage', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('terminal.agent.manage', TerminalAgentManageInputSchema.parse(input));
+  });
+  ipcMain.handle('hearth:chat:manage', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.manage', ChatManageInputSchema.parse(input));
+  });
+  ipcMain.handle('hearth:chat:archived-list', async (event) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.archived.list', {});
+  });
+  ipcMain.handle('hearth:chat:archived-delete', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.archived.delete', ArchivedChatDeleteInputSchema.parse(input));
+  });
+  ipcMain.handle('hearth:chat:tab-open', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.tab.open', ChatTabOpenInputSchema.parse(input));
+  });
   ipcMain.handle('hearth:chat:tab-create', async (event, input: unknown) => {
     assertTrustedSender(event);
     return (await requireRuntimeClient()).request('chat.tab.create', ChatTabCreateInputSchema.parse(input));

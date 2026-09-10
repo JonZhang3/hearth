@@ -200,8 +200,13 @@ function extractMessageText(content: unknown): string | undefined {
   }).join(' '));
 }
 
-/** Reads the newest assistant-authored text from a bounded Provider transcript tail. */
-export async function readAgentSessionLastAssistantMessage(input: AgentSessionTitleInput): Promise<string | undefined> {
+export interface AgentAssistantResponse {
+  message: string;
+  respondedAt?: string;
+}
+
+/** Reads the newest assistant-authored text and timestamp from a bounded Provider transcript tail. */
+export async function readAgentSessionLastAssistantResponse(input: AgentSessionTitleInput): Promise<AgentAssistantResponse | undefined> {
   if (!input.sessionFile || !existsSync(input.sessionFile)) return undefined;
   let contents: string;
   try {
@@ -209,7 +214,7 @@ export async function readAgentSessionLastAssistantMessage(input: AgentSessionTi
   } catch {
     return undefined;
   }
-  let latest: string | undefined;
+  let latest: AgentAssistantResponse | undefined;
   for (const line of contents.split('\n')) {
     const record = parseRecord(line);
     if (!record) continue;
@@ -218,10 +223,32 @@ export async function readAgentSessionLastAssistantMessage(input: AgentSessionTi
     const payloadMessage = asRecord(payload?.message);
     for (const candidate of [message, payloadMessage, payload]) {
       if (candidate?.role !== 'assistant') continue;
-      latest = extractNotificationContent(candidate.content ?? candidate.text ?? candidate.message) ?? latest;
+      const assistantMessage = extractNotificationContent(candidate.content ?? candidate.text ?? candidate.message);
+      if (!assistantMessage) continue;
+      const respondedAt = normalizeEventTimestamp(
+        candidate.createdAt ?? candidate.created_at ?? candidate.timestamp
+          ?? payload?.createdAt ?? payload?.created_at ?? payload?.timestamp
+          ?? record.createdAt ?? record.created_at ?? record.timestamp,
+      );
+      latest = { message: assistantMessage, ...(respondedAt ? { respondedAt } : {}) };
     }
   }
   return latest;
+}
+
+/** Preserves the text-only transcript reader used by title and notification callers. */
+export async function readAgentSessionLastAssistantMessage(input: AgentSessionTitleInput): Promise<string | undefined> {
+  return (await readAgentSessionLastAssistantResponse(input))?.message;
+}
+
+/** Normalizes common transcript timestamp shapes without inventing a current time. */
+function normalizeEventTimestamp(value: unknown): string | undefined {
+  const milliseconds = typeof value === 'number'
+    ? value < 10_000_000_000 ? value * 1_000 : value
+    : typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(milliseconds)) return undefined;
+  const date = new Date(milliseconds);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
 /** Extracts text only from known message content shapes and ignores tool payload objects. */
@@ -263,4 +290,32 @@ async function readBoundedTail(path: string, maxBytes: number, afterByteOffset?:
   } finally {
     await file.close();
   }
+}
+
+export interface AgentSessionMetadata {
+  title?: AgentChatTitle;
+  modelId?: string;
+  lastResponseAt?: string;
+}
+
+/** Reads only bounded Provider metadata and assistant response timestamps. */
+export async function readAgentSessionMetadata(input: AgentSessionTitleInput): Promise<AgentSessionMetadata> {
+  const title = await readAgentSessionChatTitle(input);
+  const response = await readAgentSessionLastAssistantResponse(input);
+  const result: AgentSessionMetadata = { title, lastResponseAt: response?.respondedAt };
+  if (!input.sessionFile) return result;
+  try {
+    const tail = await readBoundedTail(input.sessionFile, MAX_SESSION_FILE_BYTES);
+    for (const line of tail.split('\n')) {
+      const record = parseRecord(line);
+      if (!record) continue;
+      const payload = asRecord(record.payload);
+      const message = asRecord(record.message);
+      const model = message?.model ?? payload?.model ?? record.model ?? record.modelId;
+      if (typeof model === 'string' && model.trim()) result.modelId = model.slice(0, 512);
+    }
+  } catch {
+    // A temporarily missing transcript does not erase known metadata.
+  }
+  return result;
 }

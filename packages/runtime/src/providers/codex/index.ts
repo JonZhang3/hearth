@@ -103,6 +103,16 @@ export class CodexAdapter implements ProviderAdapter {
     return this.openSession(input, undefined);
   }
 
+  /** Archives an existing native Thread using a short-lived management connection. */
+  async setSessionArchived(session: ProviderSession, archived: boolean): Promise<void> {
+    if (session.resumeCursor?.provider !== 'codex') return;
+    const client = this.createClient(session.cwd);
+    try {
+      await this.initialize(client);
+      await client.request(archived ? 'thread/archive' : 'thread/unarchive', { threadId: session.resumeCursor.threadId });
+    } finally { await client.close(); }
+  }
+
   async recoverSession({ session }: RecoverSessionInput): Promise<ProviderSession> {
     if (session.resumeCursor?.provider !== 'codex') throw new HearthRuntimeError('RECOVERY_CURSOR_INVALID', 'Codex recovery cursor is missing.', false, 'codex');
     return this.openSession({ threadId: session.threadId, providerInstanceId: session.providerInstanceId, cwd: session.cwd, runtimeMode: session.runtimeMode, modelSelection: session.modelSelection }, session.resumeCursor.threadId);
@@ -132,6 +142,7 @@ export class CodexAdapter implements ProviderAdapter {
       client.onNotification((method, params) => this.handleNotification(context, method, params));
       client.onServerRequest((rpcId, method, params) => this.handleServerRequest(context, rpcId, method, params));
       client.onExit((error) => this.handleProcessExit(context, error));
+      this.queue.push(runtimeEvent(this.config, 'thread.metadata.updated', { title: (openResult.thread as Record<string, unknown>).name, modelId: (openResult as Record<string, unknown>).model }, { threadId: input.threadId }));
       this.queue.push(runtimeEvent(this.config, 'session.started', { resume: session.resumeCursor }, { threadId: input.threadId }));
       return session;
     } catch (error) {
@@ -423,7 +434,10 @@ export class CodexAdapter implements ProviderAdapter {
     const turnId = context.session.activeTurnId;
     const refs = { threadId: context.session.threadId, ...(turnId ? { turnId } : {}), ...(itemId ? { itemId } : {}),
       ...(providerTurnId ? { providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } } : {}) };
-    if (method === 'turn/completed') {
+    if (method === 'thread/name/updated') {
+      if (record.threadId !== context.providerThreadId) return;
+      this.queue.push(runtimeEvent(this.config, 'thread.metadata.updated', { title: record.threadName }, refs));
+    } else if (method === 'turn/completed') {
       const providerStatus = readString(record, 'status') ?? readString(asRecord(record?.turn), 'status');
       const eventType = providerStatus === 'interrupted' ? 'turn.interrupted' : providerStatus === 'failed' ? 'turn.failed' : 'turn.completed';
       context.session = { ...context.session, status: eventType === 'turn.failed' ? 'error' : eventType === 'turn.interrupted' ? 'interrupted' : 'ready',

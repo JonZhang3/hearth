@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { ApplicationSessionSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, PersistedWorkspaceSessionSchema, ProjectIdSchema, ProjectSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderModelCatalogSchema, ProviderSessionSchema, ProviderSnapshotCacheSchema, SshConnectionProfileIdSchema, SshTargetSchema, WorkspaceIdSchema, WorkspaceSchema, WorkspaceSessionSchema, type ApplicationSession, type ChatActivity, type ChatMessage, type ChatThread, type ChatThreadSnapshot, type Project, type ProjectId, type ProjectWithWorkspaces, type ProviderInstanceConfig, type ProviderApplicationSettings, type ProviderModelCatalog, type ProviderSession, type ProviderSnapshotCache, type PersistedWorkspaceSession, type SshConnectionProfileId, type SshTarget, type ThreadId, type TurnId, type Workspace, type WorkspaceId, type WorkspaceSession, type TerminalAgentKind } from '@hearth/contracts';
 import { HearthRuntimeError } from './errors.ts';
+import { ChatNavigationStorage } from './chat-navigation-storage.ts';
 
 /** Identifies the former built-in prompt so it can be upgraded without replacing user-authored prompts. */
 const LEGACY_DEFAULT_COMMIT_MESSAGE_PROMPT = [
@@ -16,6 +17,7 @@ export interface TerminalAgentRecoveryRecord {
   tabId: string;
   paneId: string;
   agentKind: TerminalAgentKind;
+  metadata?: { customTitle?: string; title?: string; titleSource?: 'native' | 'prompt'; modelId?: string; lastResponseAt?: string };
   providerSessionId: string;
   sessionFile?: string;
   cwd: string;
@@ -47,12 +49,15 @@ interface WorkspaceRow {
 /** Owns the SQLite implementation for durable Hearth product and recovery state. */
 export class RuntimeStorage {
   private readonly database: DatabaseSync;
+  readonly navigation: ChatNavigationStorage;
 
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.database = new DatabaseSync(path);
     this.database.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
     this.migrate();
+    this.pruneClosedEmptyChatThreads();
+    this.navigation = new ChatNavigationStorage(this.database);
   }
 
   /** Applies ordered schema migrations without replacing valid persisted product data. */
@@ -67,13 +72,15 @@ export class RuntimeStorage {
       `);
 
       const appliedVersions = this.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>;
-      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5);
+      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7);
       const hasVersionOne = appliedVersions.some(({ version }) => version === 1);
       const hasVersionTwo = appliedVersions.some(({ version }) => version === 2);
       const hasVersionThree = appliedVersions.some(({ version }) => version === 3);
       const hasVersionFour = appliedVersions.some(({ version }) => version === 4);
       const hasVersionFive = appliedVersions.some(({ version }) => version === 5);
-      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour)) {
+      const hasVersionSix = appliedVersions.some(({ version }) => version === 6);
+      const hasVersionSeven = appliedVersions.some(({ version }) => version === 7);
+      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix)) {
         throw new Error(`Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`);
       }
 
@@ -243,6 +250,22 @@ export class RuntimeStorage {
         );
         INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (5, datetime('now'));
       `);
+      if (!appliedVersions.some(({ version }) => version === 6)) {
+        this.database.exec("ALTER TABLE terminal_agent_recovery ADD COLUMN metadata_json TEXT; INSERT INTO schema_migrations(version, applied_at) VALUES (6, datetime('now'));");
+      }
+      if (!hasVersionSeven) {
+        // Change only product status fields; Provider payloads retain their native vocabulary.
+        this.database.exec(`
+          UPDATE chat_threads SET snapshot_json = json_set(snapshot_json, '$.latestTurn.state',
+            CASE json_extract(snapshot_json, '$.latestTurn.state') WHEN 'completed' THEN 'done' ELSE 'failed' END)
+            WHERE json_extract(snapshot_json, '$.latestTurn.state') IN ('completed', 'error');
+          UPDATE chat_messages SET snapshot_json = json_set(snapshot_json, '$.status', 'done')
+            WHERE json_extract(snapshot_json, '$.status') = 'completed';
+          UPDATE chat_activities SET snapshot_json = json_set(snapshot_json, '$.status', 'done')
+            WHERE json_extract(snapshot_json, '$.status') = 'completed';
+          INSERT INTO schema_migrations(version, applied_at) VALUES (7, datetime('now'));
+        `);
+      }
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
@@ -490,11 +513,30 @@ export class RuntimeStorage {
         const value = WorkspaceSessionSchema.parse(session);
         statement.run(value.workspaceId, value.schemaVersion, JSON.stringify(value), value.updatedAt);
       }
+      this.pruneClosedEmptyChatThreads();
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  /** Removes unused Chat placeholders while preserving open views and every durable message. */
+  private pruneClosedEmptyChatThreads(): void {
+    this.database.exec(`
+      DELETE FROM chat_threads
+      WHERE json_extract(snapshot_json, '$.messageCount') = 0
+        AND json_extract(snapshot_json, '$.archivedAt') IS NULL
+        AND json_extract(snapshot_json, '$.archiveOperation') IS NULL
+        AND json_extract(snapshot_json, '$.activeTurnId') IS NULL
+        AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE chat_messages.thread_id = chat_threads.thread_id)
+        AND NOT EXISTS (
+          SELECT 1 FROM workspace_sessions, json_each(workspace_sessions.snapshot_json, '$.tabs') AS tab
+          WHERE workspace_sessions.workspace_id = chat_threads.workspace_id
+            AND json_extract(tab.value, '$.kind') = 'chat'
+            AND json_extract(tab.value, '$.threadId') = chat_threads.thread_id
+        );
+    `);
   }
 
   getApplicationSession(): ApplicationSession | undefined {
@@ -637,10 +679,43 @@ export class RuntimeStorage {
     };
   }
 
+  /** Lists durable conversations independently from their open views. */
+  listChatThreads(workspaceId: WorkspaceId): ChatThread[] {
+    const rows = this.database.prepare("SELECT snapshot_json FROM chat_threads WHERE workspace_id = ? ORDER BY json_extract(snapshot_json, '$.createdAt'), thread_id").all(workspaceId) as Array<{ snapshot_json: string }>;
+    return rows.map((row) => ChatThreadSchema.parse(JSON.parse(row.snapshot_json)));
+  }
+
   /** Reads one Message independently from the bounded Timeline window. */
   getChatMessage(messageId: ChatMessage['id']): ChatMessage | undefined {
     const row = this.database.prepare('SELECT snapshot_json FROM chat_messages WHERE message_id = ?').get(messageId) as { snapshot_json: string } | undefined;
     return row ? ChatMessageSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
+  }
+
+  /** Reads the newest assistant body response timestamp without hydrating the Chat timeline. */
+  getLatestChatAssistantResponseAt(threadId: ThreadId): string | undefined {
+    const row = this.database.prepare(`
+      SELECT COALESCE(json_extract(snapshot_json, '$.lastContentAt'), created_at) AS response_at
+      FROM chat_messages
+      WHERE thread_id = ?
+        AND json_extract(snapshot_json, '$.role') = 'assistant'
+        AND COALESCE(json_extract(snapshot_json, '$.stream'), 'assistant') = 'assistant'
+        AND length(trim(COALESCE(json_extract(snapshot_json, '$.content'), ''))) > 0
+      ORDER BY created_at DESC, message_id DESC
+      LIMIT 1
+    `).get(threadId) as { response_at: string } | undefined;
+    return row?.response_at;
+  }
+
+  /** Returns whether the specified Turn produced a settled structured plan. */
+  hasCompletedChatPlan(threadId: ThreadId, turnId: TurnId): boolean {
+    return Boolean(this.database.prepare(`
+      SELECT 1 FROM chat_activities
+      WHERE thread_id = ?
+        AND json_extract(snapshot_json, '$.turnId') = ?
+        AND json_extract(snapshot_json, '$.kind') = 'plan'
+        AND json_extract(snapshot_json, '$.status') IN ('done', 'resolved')
+      LIMIT 1
+    `).get(threadId, turnId));
   }
 
   /** Reads one Activity independently from the bounded Timeline window. */
@@ -714,6 +789,7 @@ export class RuntimeStorage {
       this.writeChatMessage(value);
       const next = ChatThreadSchema.parse({
         ...current,
+        title: !current.manualTitle && current.messageCount === 0 && current.title === 'New Chat' ? Array.from(value.content.replace(/\s+/gu, ' ').trim()).slice(0, 80).join('') || current.title : current.title,
         messageCount: current.messageCount + 1,
         nextOrdinal: Math.max(current.nextOrdinal, value.ordinal + 1),
         configurationLocked: true,
@@ -770,6 +846,28 @@ export class RuntimeStorage {
     }
   }
 
+  /** Lists durable archive entries and interrupted archive operations without loading messages. */
+  listArchivedChatThreads(includeOperations = false): ChatThread[] {
+    const rows = this.database.prepare(`SELECT snapshot_json FROM chat_threads WHERE json_extract(snapshot_json, '$.archivedAt') IS NOT NULL ${includeOperations ? "OR json_extract(snapshot_json, '$.archiveOperation') IS NOT NULL" : ''} ORDER BY json_extract(snapshot_json, '$.archivedAt') DESC`).all() as Array<{ snapshot_json: string }>;
+    return rows.map((row) => ChatThreadSchema.parse(JSON.parse(row.snapshot_json)));
+  }
+
+  /** Commits the archive projection and Tab removal together. */
+  commitChatArchive(thread: ChatThread, session?: WorkspaceSession): void {
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      this.saveChatThread(thread);
+      if (session) this.database.prepare('INSERT INTO workspace_sessions(workspace_id, schema_version, snapshot_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at, schema_version=excluded.schema_version').run(session.workspaceId, session.schemaVersion, JSON.stringify(WorkspaceSessionSchema.parse(session)), session.updatedAt);
+      this.database.exec('COMMIT');
+    } catch (error) { this.database.exec('ROLLBACK'); throw error; }
+  }
+
+  /** Permanently deletes only an archived local conversation and its cascading child records. */
+  deleteArchivedChat(threadId: ThreadId): void {
+    const result = this.database.prepare("DELETE FROM chat_threads WHERE thread_id = ? AND json_extract(snapshot_json, '$.archivedAt') IS NOT NULL AND json_extract(snapshot_json, '$.archiveOperation') IS NULL").run(threadId);
+    if (!result.changes) throw new HearthRuntimeError('CHAT_DELETE_NOT_ARCHIVED', 'Only settled archived conversations can be deleted.');
+  }
+
   /** Persists an updated Thread state without mutating its fixed identity. */
   saveChatThread(thread: ChatThread): ChatThread {
     const value = ChatThreadSchema.parse(thread);
@@ -808,7 +906,7 @@ export class RuntimeStorage {
   }
 
   listRecoverableSessions(): ProviderSession[] {
-    return this.listSessions().filter(({ status }) => status !== 'stopped');
+    return this.listSessions().filter(({ status, threadId }) => { const thread = this.getChatThread(threadId); return status !== 'stopped' && !thread?.archivedAt && !thread?.archiveOperation; });
   }
 
   listSessions(): ProviderSession[] {
@@ -861,15 +959,16 @@ export class RuntimeStorage {
         `
       INSERT INTO terminal_agent_recovery(
         workspace_id, tab_id, pane_id, agent_kind, provider_session_id, session_file,
-        cwd, config_json, status, captured_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        cwd, config_json, status, captured_at, updated_at, metadata_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(workspace_id, tab_id, pane_id) DO UPDATE SET
         agent_kind=excluded.agent_kind, provider_session_id=excluded.provider_session_id,
         session_file=excluded.session_file, cwd=excluded.cwd, config_json=excluded.config_json,
-        status=excluded.status, captured_at=excluded.captured_at, updated_at=excluded.updated_at
+        status=excluded.status, captured_at=excluded.captured_at, updated_at=excluded.updated_at,
+        metadata_json=CASE WHEN provider_session_id=excluded.provider_session_id AND agent_kind=excluded.agent_kind THEN COALESCE(excluded.metadata_json, metadata_json) ELSE excluded.metadata_json END
     `,
       )
-      .run(record.workspaceId, record.tabId, record.paneId, record.agentKind, record.providerSessionId, record.sessionFile ?? null, record.cwd, JSON.stringify(record.config), record.status, record.capturedAt, record.updatedAt);
+      .run(record.workspaceId, record.tabId, record.paneId, record.agentKind, record.providerSessionId, record.sessionFile ?? null, record.cwd, JSON.stringify(record.config), record.status, record.capturedAt, record.updatedAt, record.metadata ? JSON.stringify(record.metadata) : null);
   }
 
   deleteTerminalAgentRecovery(workspaceId: string, tabId: string, paneId?: string): void {
@@ -926,6 +1025,7 @@ export class RuntimeStorage {
       agentKind: row.agent_kind as TerminalAgentKind,
       providerSessionId: String(row.provider_session_id),
       ...(row.session_file ? { sessionFile: String(row.session_file) } : {}),
+      ...(row.metadata_json ? { metadata: JSON.parse(String(row.metadata_json)) } : {}),
       cwd: String(row.cwd),
       config: JSON.parse(String(row.config_json)) as Record<string, string>,
       status: row.status as TerminalAgentRecoveryRecord['status'],

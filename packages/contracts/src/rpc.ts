@@ -1,13 +1,14 @@
 import { z } from 'zod';
+import { AgentNavigationSnapshotSchema, AgentHistoryReadSchema, AgentHistoryPageSchema } from './chat.ts';
 import { RuntimeEventEnvelopeSchema } from './events.ts';
 import { SshConfigHostListResultSchema, SshConnectionProfileIdSchema, SshResolvedConfigSchema, SshTargetCreateSchema, SshTargetSchema, SshTargetUpdateSchema } from './ssh.ts';
-import { RuntimeInstanceIdSchema, TerminalAckDataParamsSchema, TerminalCloseGuardParamsSchema, TerminalCloseGuardResultSchema, TerminalCloseParamsSchema, TerminalCloseResultSchema, TerminalCloseTabParamsSchema, TerminalCloseTabResultSchema, TerminalClearParamsSchema, TerminalClearResultSchema, TerminalCreateParamsSchema, TerminalCreateResultSchema, TerminalGetSnapshotParamsSchema, TerminalListParamsSchema, TerminalListResultSchema, TerminalReadyParamsSchema, TerminalResizeParamsSchema, TerminalLinkClassificationSchema, TerminalSetVisibilityParamsSchema, TerminalShutdownAllResultSchema, TerminalSignalParamsSchema, TerminalClassifyLinkTargetParamsSchema, TerminalLinkTargetSchema, TerminalResolveLinkTargetParamsSchema, TerminalSnapshotSchema, TerminalWriteParamsSchema, TerminalWriteResultSchema } from './terminal.ts';
+import { TerminalAgentManageInputSchema, RuntimeInstanceIdSchema, TerminalAckDataParamsSchema, TerminalCloseGuardParamsSchema, TerminalCloseGuardResultSchema, TerminalCloseParamsSchema, TerminalCloseResultSchema, TerminalCloseTabParamsSchema, TerminalCloseTabResultSchema, TerminalClearParamsSchema, TerminalClearResultSchema, TerminalCreateParamsSchema, TerminalCreateResultSchema, TerminalGetSnapshotParamsSchema, TerminalListParamsSchema, TerminalListResultSchema, TerminalReadyParamsSchema, TerminalResizeParamsSchema, TerminalLinkClassificationSchema, TerminalSetVisibilityParamsSchema, TerminalShutdownAllResultSchema, TerminalSignalParamsSchema, TerminalClassifyLinkTargetParamsSchema, TerminalLinkTargetSchema, TerminalResolveLinkTargetParamsSchema, TerminalSnapshotSchema, TerminalWriteParamsSchema, TerminalWriteResultSchema } from './terminal.ts';
 import { ApplicationSessionSchema, ProjectAddInputSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectIdSchema, ProjectWithWorkspacesSchema, TerminalProviderTabCreateInputSchema, TerminalProviderTabCreateResultSchema, WorkspaceDirtyDraftRefSchema, WorkspaceIdSchema, WorkspaceSessionSchema } from './workspace.ts';
 import { ApprovalResponseInputSchema, CancelCommitMessageGenerationResultSchema, GenerateCommitMessageInputSchema, GenerateCommitMessageResultSchema, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderBackgroundActivitySchema, ProviderHostPowerStateSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderMaintenancePreviewSchema, ProviderMaintenanceResolutionIdSchema, ProviderMaintenanceResultSchema, ProviderSettingsEntrySchema, ProviderSettingsPatchSchema, ThreadIdSchema, UserInputResponseSchema } from './provider.ts';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileReferenceResolutionSchema, FileRelativePathSchema, FileRenameResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
 import { GitBranchesInputSchema, GitBranchDivergenceInputSchema, GitBranchDivergenceSchema, GitBranchActionInputSchema, GitBranchSchema, GitChangeInputSchema, GitCommitInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffResultSchema, GitDiffSourceSchema, GitFileStatusSchema, GitHistoryAuthorsResultSchema, GitHistoryContextInputSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitMutationResultSchema, GitRecoveryInputSchema, GitRefSchema, GitRemoteActionInputSchema, GitTagCreateInputSchema, GitRemoteSchema, GitStatusResultSchema } from './git.ts';
-import { ChatDraftUpdateInputSchema, ChatSendInputSchema, ChatTabCreateInputSchema, ChatTabCreateResultSchema, ChatThreadConfigurationInputSchema, ChatThreadReadInputSchema, ChatThreadSnapshotSchema, ChatThreadStatesInputSchema, ChatThreadStatesResultSchema, ChatTurnStartResultSchema } from './chat.ts';
+import { ChatManageInputSchema, ChatManageResultSchema, ArchivedChatsSchema, ArchivedChatDeleteInputSchema, ArchivedChatDeleteResultSchema, ChatDraftUpdateInputSchema, ChatSendInputSchema, ChatTabOpenInputSchema, ChatTabCreateInputSchema, ChatTabCreateResultSchema, ChatThreadConfigurationInputSchema, ChatThreadReadInputSchema, ChatThreadSnapshotSchema, ChatThreadStatesInputSchema, ChatThreadStatesResultSchema, ChatTurnStartResultSchema, WorkspaceAgentSummariesSchema } from './chat.ts';
 import { BrowserLocalServerSchema } from './browser.ts';
 
 export const RUNTIME_PROTOCOL_VERSION = 1 as const;
@@ -36,6 +37,9 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('project.create', ProjectCreateInputSchema),
   request('project.sync', z.object({ projectId: ProjectIdSchema })),
   request('workspaceSession.get', z.object({ workspaceId: WorkspaceIdSchema })),
+  request('workspaceSession.listAgentSummaries', EmptyParamsSchema),
+  request('workspaceSession.agentSnapshot', EmptyParamsSchema),
+  request('workspaceSession.agentHistory', AgentHistoryReadSchema),
   request('workspaceSession.listDirtyDrafts', EmptyParamsSchema),
   request('workspaceSession.update', z.object({ session: WorkspaceSessionSchema })),
   request('applicationSession.get', EmptyParamsSchema),
@@ -54,6 +58,10 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('provider.generateCommitMessage', GenerateCommitMessageInputSchema),
   request('provider.cancelCommitMessageGeneration', GenerateCommitMessageInputSchema),
   request('chat.tab.create', ChatTabCreateInputSchema),
+  request('chat.manage', ChatManageInputSchema),
+  request('chat.archived.list', z.object({})),
+  request('chat.archived.delete', ArchivedChatDeleteInputSchema),
+  request('chat.tab.open', ChatTabOpenInputSchema),
   request('chat.thread.states', ChatThreadStatesInputSchema),
   request('chat.thread.get', ChatThreadReadInputSchema),
   request('chat.thread.updateConfiguration', ChatThreadConfigurationInputSchema),
@@ -182,6 +190,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('terminal.resize', TerminalResizeParamsSchema),
   request('terminal.signal', TerminalSignalParamsSchema),
   request('terminal.inspectClose', TerminalCloseGuardParamsSchema),
+  request('terminal.agent.manage', TerminalAgentManageInputSchema),
   request('terminal.close', TerminalCloseParamsSchema),
   request('terminal.closeTab', TerminalCloseTabParamsSchema),
   request('terminal.list', TerminalListParamsSchema),
@@ -211,6 +220,9 @@ export const RuntimeResultSchemas = {
   'project.create': ProjectWithWorkspacesSchema,
   'project.sync': ProjectWithWorkspacesSchema,
   'workspaceSession.get': WorkspaceSessionSchema,
+  'workspaceSession.listAgentSummaries': WorkspaceAgentSummariesSchema,
+  'workspaceSession.agentSnapshot': AgentNavigationSnapshotSchema,
+  'workspaceSession.agentHistory': AgentHistoryPageSchema,
   'workspaceSession.listDirtyDrafts': z.array(WorkspaceDirtyDraftRefSchema),
   'workspaceSession.update': WorkspaceSessionSchema,
   'applicationSession.get': ApplicationSessionSchema,
@@ -233,6 +245,10 @@ export const RuntimeResultSchemas = {
   'provider.generateCommitMessage': GenerateCommitMessageResultSchema,
   'provider.cancelCommitMessageGeneration': CancelCommitMessageGenerationResultSchema,
   'chat.tab.create': ChatTabCreateResultSchema,
+  'chat.manage': ChatManageResultSchema,
+  'chat.archived.list': ArchivedChatsSchema,
+  'chat.archived.delete': ArchivedChatDeleteResultSchema,
+  'chat.tab.open': ChatTabCreateResultSchema,
   'chat.thread.states': ChatThreadStatesResultSchema,
   'chat.thread.get': ChatThreadSnapshotSchema,
   'chat.thread.updateConfiguration': ChatThreadSnapshotSchema,
@@ -291,6 +307,7 @@ export const RuntimeResultSchemas = {
   'terminal.resize': z.null(),
   'terminal.signal': z.null(),
   'terminal.inspectClose': TerminalCloseGuardResultSchema,
+  'terminal.agent.manage': WorkspaceSessionSchema,
   'terminal.close': TerminalCloseResultSchema,
   'terminal.closeTab': TerminalCloseTabResultSchema,
   'terminal.list': TerminalListResultSchema,

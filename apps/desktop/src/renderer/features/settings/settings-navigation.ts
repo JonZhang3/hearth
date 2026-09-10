@@ -1,7 +1,7 @@
 import type { SettingsSection } from '../../store/app-store';
 
 export interface SettingsNavigationGroup {
-  readonly labelKey: 'settings.groups.general' | 'settings.groups.workflow' | 'settings.groups.aiCapabilities';
+  readonly labelKey: 'settings.groups.general' | 'settings.groups.workflow' | 'settings.groups.aiCapabilities' | 'settings.archive.group';
   readonly sections: readonly SettingsSection[];
 }
 
@@ -19,4 +19,5 @@ export const SETTINGS_NAVIGATION_GROUPS: readonly SettingsNavigationGroup[] = [
     labelKey: 'settings.groups.aiCapabilities',
     sections: ['providers'],
   },
+  { labelKey: 'settings.archive.group', sections: ['archived-chats'] },
 ];

@@ -25,8 +25,9 @@ import {
 } from '@hearth/contracts';
 import type { RuntimeStorage, TerminalAgentRecoveryRecord } from './storage.ts';
 import {
-  readAgentSessionLastAssistantMessage,
-  readAgentSessionChatTitle,
+  readAgentSessionLastAssistantResponse,
+  readAgentSessionMetadata,
+  type AgentSessionMetadata,
   resolveAgentHookChatTitle,
   type AgentChatTitle,
 } from './agent-session-title.ts';
@@ -47,10 +48,14 @@ export interface AgentHookUpdate {
   chatTitle?: string;
   chatTitleSource?: TerminalAgentChatTitleSource;
   lastAssistantMessage?: string;
+  lastAssistantMessageAt?: string;
+  modelId?: string;
+  metadataOnly?: boolean;
   interactionMessage?: string;
   toolName?: string;
   toolInput?: string;
   resetTurn?: boolean;
+  userSubmitted?: boolean;
   ended: boolean;
   replayed?: boolean;
 }
@@ -69,6 +74,7 @@ interface BridgeBinding {
   config: Record<string, string>;
   preserveRecoveryOnEnd: boolean;
   turnSequence: number;
+  providerSessionId?: string;
   turnTranscriptOffset?: number;
   sessionFile?: string;
 }
@@ -147,6 +153,11 @@ export class AgentSessionBridge {
           ...(normalized.session ? { providerSessionId: normalized.session.id } : {}),
           ...(normalized.chatTitle ? { chatTitle: normalized.chatTitle.title, chatTitleSource: normalized.chatTitle.source } : {}),
           ...normalized.notification,
+        ...(normalized.modelId ? { modelId: normalized.modelId } : {}),
+        ...(normalized.metadataOnly ? { metadataOnly: true } : {}),
+          ...(normalized.notification.lastAssistantMessage
+            ? { lastAssistantMessageAt: normalized.eventAt ?? normalizeEventTimestamp(record.receivedAt) }
+            : {}),
           ...(normalized.resetTurn ? { resetTurn: true } : {}),
           ended: normalized.ended,
           replayed: true,
@@ -189,10 +200,10 @@ export class AgentSessionBridge {
   }
 
   /** Resolves the current Provider-owned title for one authenticated Terminal binding. */
-  async resolveSessionTitle(token: string, kind: TerminalAgentKind, providerSessionId: string): Promise<AgentChatTitle | undefined> {
+  async resolveSessionTitle(token: string, kind: TerminalAgentKind, providerSessionId: string): Promise<AgentSessionMetadata | undefined> {
     const binding = this.bindings.get(token);
     if (!binding) return undefined;
-    return readAgentSessionChatTitle({
+    return readAgentSessionMetadata({
       kind,
       providerSessionId,
       sessionFile: binding.sessionFile,
@@ -219,27 +230,23 @@ export class AgentSessionBridge {
     }
     try {
       const payload = await readJsonBody(request);
+      const receivedAt = new Date().toISOString();
       const normalized = normalizeHookPayload(source, payload);
       if (!normalized) {
         response.writeHead(202).end();
         return;
+      }
+      if (normalized.session && binding.providerSessionId !== normalized.session.id) {
+        binding.providerSessionId = normalized.session.id;
+        binding.sessionFile = undefined;
+        binding.turnTranscriptOffset = undefined;
+        binding.turnSequence += 1;
       }
       if (normalized.sessionFileCandidate) binding.sessionFile = normalized.sessionFileCandidate;
       if (normalized.resetTurn) {
         binding.turnSequence += 1;
         binding.turnTranscriptOffset = binding.sessionFile ? (readFileSize(binding.sessionFile) ?? 0) : undefined;
       }
-      const turnSequence = binding.turnSequence;
-      this.updateListener?.({
-        token: token as string,
-        kind: source,
-        activity: normalized.activity,
-        ...(normalized.session ? { providerSessionId: normalized.session.id } : {}),
-        ...(normalized.chatTitle ? { chatTitle: normalized.chatTitle.title, chatTitleSource: normalized.chatTitle.source } : {}),
-        ...normalized.notification,
-        ...(normalized.resetTurn ? { resetTurn: true } : {}),
-        ended: normalized.ended,
-      });
       if (normalized.ended && !binding.preserveRecoveryOnEnd) {
         this.storage.deleteTerminalAgentRecovery(binding.workspaceId, binding.tabId, binding.paneId);
       } else if (!normalized.ended && normalized.session && (source !== 'pi' || normalized.session.sessionFile)) {
@@ -258,9 +265,24 @@ export class AgentSessionBridge {
           updatedAt: now,
         });
       }
+      const turnSequence = binding.turnSequence;
+      this.updateListener?.({
+        token: token as string,
+        kind: source,
+        activity: normalized.activity,
+        ...(normalized.session ? { providerSessionId: normalized.session.id } : {}),
+        ...(normalized.chatTitle ? { chatTitle: normalized.chatTitle.title, chatTitleSource: normalized.chatTitle.source } : {}),
+        ...normalized.notification,
+        ...(normalized.modelId ? { modelId: normalized.modelId } : {}),
+        ...(normalized.metadataOnly ? { metadataOnly: true } : {}),
+        ...(normalized.notification.lastAssistantMessage ? { lastAssistantMessageAt: normalized.eventAt ?? receivedAt } : {}),
+        ...(normalized.resetTurn ? { resetTurn: true } : {}),
+        ...(normalized.userSubmitted ? { userSubmitted: true } : {}),
+        ended: normalized.ended,
+      });
       response.writeHead(204).end();
       if (normalized.activity === 'done' && !normalized.notification.lastAssistantMessage && binding.sessionFile && binding.turnTranscriptOffset !== undefined) {
-        void this.enrichCompletion(token as string, source, normalized, binding.sessionFile, binding.turnTranscriptOffset, turnSequence);
+        void this.enrichCompletion(token as string, source, normalized, binding.sessionFile, binding.turnTranscriptOffset, turnSequence, receivedAt);
       }
     } catch {
       response.writeHead(400).end();
@@ -275,6 +297,7 @@ export class AgentSessionBridge {
     sessionFile: string,
     afterByteOffset: number,
     turnSequence: number,
+    receivedAt: string,
   ): Promise<void> {
     for (const delay of [0, 200, 800]) {
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -282,7 +305,7 @@ export class AgentSessionBridge {
       if (!binding || binding.turnSequence !== turnSequence) return;
       const providerSessionId = normalized.session?.id;
       if (!providerSessionId) return;
-      const lastAssistantMessage = await readAgentSessionLastAssistantMessage({
+      const lastAssistantResponse = await readAgentSessionLastAssistantResponse({
         kind,
         providerSessionId,
         sessionFile,
@@ -292,13 +315,14 @@ export class AgentSessionBridge {
       const currentBinding = this.bindings.get(token);
       // Transcript I/O may overlap the next prompt or pane teardown.
       if (currentBinding !== binding || currentBinding.turnSequence !== turnSequence) return;
-      if (!lastAssistantMessage) continue;
+      if (!lastAssistantResponse) continue;
       this.updateListener?.({
         token,
         kind,
         activity: 'done',
         providerSessionId,
-        lastAssistantMessage,
+        lastAssistantMessage: lastAssistantResponse.message,
+        lastAssistantMessageAt: lastAssistantResponse.respondedAt ?? normalized.eventAt ?? receivedAt,
         ended: normalized.ended,
       });
       return;
@@ -352,7 +376,11 @@ interface NormalizedHookPayload {
   activity: TerminalAgentActivity;
   chatTitle?: AgentChatTitle;
   notification: HookNotificationDetails;
+  eventAt?: string;
+  modelId?: string;
+  metadataOnly?: boolean;
   resetTurn: boolean;
+  userSubmitted: boolean;
   ended: boolean;
 }
 
@@ -391,16 +419,38 @@ function normalizeHookPayload(
   const activity = resolveHookActivity(source, eventName, payload);
   const chatTitle = resolveAgentHookChatTitle(source, eventName, payload);
   const notification = resolveHookNotificationDetails(activity, payload, properties);
-  if (!session && !activity && !chatTitle) return undefined;
+  const info = properties.info && typeof properties.info === 'object' ? properties.info as Record<string, unknown> : {};
+  const model = properties.model ?? payload.model;
+  const modelId = firstNotificationText([properties.modelId, properties.modelID, info.modelID, typeof model === 'string' ? model : (model && typeof model === 'object' ? (model as Record<string, unknown>).id : undefined)], 512);
+  const metadataOnly = !activity && Boolean(chatTitle || modelId);
+  const eventAt = normalizeEventTimestamp(
+    properties.createdAt ?? properties.created_at ?? properties.timestamp
+      ?? payload.createdAt ?? payload.created_at ?? payload.timestamp,
+  );
+  if (!session && !activity && !chatTitle && !modelId) return undefined;
   return {
     ...(session ? { session } : {}),
     ...(sessionFileCandidate ? { sessionFileCandidate } : {}),
     activity: activity ?? 'unknown',
     ...(chatTitle ? { chatTitle } : {}),
     notification,
+    ...(modelId ? { modelId } : {}),
+    ...(metadataOnly ? { metadataOnly: true } : {}),
+    ...(eventAt ? { eventAt } : {}),
     resetTurn: ['sessionstart', 'sessioncreated', 'userpromptsubmit', 'beforeagentstart'].includes(eventName),
+    userSubmitted: ['userpromptsubmit', 'beforeagentstart'].includes(eventName),
     ended: ['sessionend', 'sessionshutdown', 'sessiondeleted'].includes(eventName),
   };
+}
+
+/** Normalizes Provider timestamps while leaving missing timestamps absent. */
+function normalizeEventTimestamp(value: unknown): string | undefined {
+  const milliseconds = typeof value === 'number'
+    ? value < 10_000_000_000 ? value * 1_000 : value
+    : typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(milliseconds)) return undefined;
+  const date = new Date(milliseconds);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
 /** Extracts bounded, user-visible notification details from known Provider hook fields. */
@@ -501,7 +551,7 @@ function resolveToolInputPreview(value: unknown): string | undefined {
 /** Maps only provider events with stable lifecycle meaning. */
 function resolveHookActivity(source: TerminalAgentKind, eventName: string, payload: Record<string, unknown>): TerminalAgentActivity | undefined {
   if (['sessionstart', 'sessioncreated'].includes(eventName)) return 'idle';
-  if (['sessionend', 'sessionshutdown', 'sessiondeleted'].includes(eventName)) return 'done';
+  if (['sessionend', 'sessionshutdown', 'sessiondeleted'].includes(eventName)) return 'unknown';
   const properties = isRecord(payload.properties) ? payload.properties : payload;
   const toolName = String(properties.tool_name ?? properties.toolName ?? payload.tool_name ?? payload.toolName ?? '')
     .toLowerCase()
@@ -522,7 +572,8 @@ function resolveHookActivity(source: TerminalAgentKind, eventName: string, paylo
   if (['userpromptsubmit', 'beforeagentstart'].includes(eventName)) return 'working';
   if (['permissionrequest', 'permissionrequested'].includes(eventName)) return 'waiting-permission';
   if (['askuserquestion', 'question'].includes(eventName)) return 'waiting-input';
-  if (['stop', 'stopfailure', 'agentend'].includes(eventName)) return 'done';
+  if (eventName === 'stopfailure') return 'failed';
+  if (['stop', 'agentend'].includes(eventName)) return 'done';
   if (toolName.includes('askuserquestion') || toolName.includes('requestuserinput')) return 'waiting-input';
   return undefined;
 }
@@ -824,7 +875,7 @@ const post = async (event) => {
   if (!endpoint || !token) return;
   const properties = event?.properties || {};
   const part = properties.part;
-  const sessionID = properties.sessionID || properties.sessionId || part?.sessionID || properties.info?.sessionID || (event?.type === "session.created" ? properties.info?.id : undefined);
+  const sessionID = properties.sessionID || properties.sessionId || part?.sessionID || properties.info?.sessionID || (["session.created", "session.updated"].includes(event?.type) ? properties.info?.id : undefined);
   if (event?.type === "session.created" && properties.info?.parentID) { rememberChild(sessionID); return; }
   if (sessionID && childSessions.has(sessionID)) return;
   if (event?.type === "message.updated" && properties.info?.id) remember(messageRoles, properties.info.id, properties.info.role);
@@ -867,8 +918,10 @@ export default function (pi) {
   const extractAssistantText = (message) => message?.role === "assistant" ? (typeof message.content === "string" ? message.content : Array.isArray(message.content) ? message.content.filter((part) => part?.type === "text" && typeof part.text === "string").map((part) => part.text).join(" ") : "") : "";
   const send = async (payload) => { let endpoint = process.env.HEARTH_AGENT_SESSION_ENDPOINT; const token = process.env.HEARTH_AGENT_SESSION_TOKEN; try { const file = process.env.HEARTH_AGENT_SESSION_ENDPOINT_FILE; const match = file ? require("fs").readFileSync(file, "utf8").match(/^HEARTH_AGENT_SESSION_ENDPOINT=(.+)$/m) : null; if (match?.[1]) endpoint = match[1].trim(); } catch {} if (!endpoint || !token || !payload.session_id) return; await fetch(endpoint + "/hook/pi", { method: "POST", headers: { "content-type": "application/json", "x-hearth-agent-session-token": token }, body: JSON.stringify(payload), signal: AbortSignal.timeout(1000) }).catch(() => { const path = process.env.HEARTH_AGENT_SESSION_SPOOL_FILE; if (!path) return; try { const fs = require("fs"); if (!fs.existsSync(path) || fs.statSync(path).size < 5242880) fs.appendFileSync(path, JSON.stringify({ source: "pi", receivedAt: Date.now(), payload }) + "\\n"); } catch {} }); };
   const drain = () => { if (deliveryActive || !pendingPayload) return; const payload = pendingPayload; pendingPayload = undefined; deliveryActive = true; void send(payload).finally(() => { deliveryActive = false; drain(); }); };
-  const post = (eventName, ctx, event, extra = {}) => { update(ctx); pendingPayload = { eventName, ...session, ...(typeof event?.prompt === "string" ? { prompt: event.prompt.slice(0, 4096) } : {}), ...(typeof event?.toolName === "string" ? { tool_name: event.toolName.slice(0, 128) } : {}), ...(event?.args ?? event?.input ? { tool_input: event?.args ?? event?.input } : {}), ...extra }; drain(); };
+  const post = (eventName, ctx, event, extra = {}) => { update(ctx); pendingPayload = { eventName, ...session, ...(ctx?.model?.id ? { modelId: ctx.model.id } : {}), ...(typeof event?.prompt === "string" ? { prompt: event.prompt.slice(0, 4096) } : {}), ...(typeof event?.toolName === "string" ? { tool_name: event.toolName.slice(0, 128) } : {}), ...(event?.args ?? event?.input ? { tool_input: event?.args ?? event?.input } : {}), ...extra }; drain(); };
   pi.on("session_start", (_event, ctx) => post("session_start", ctx));
+  pi.on("session_switch", (_event, ctx) => { lastAssistantMessage = undefined; post("session_start", ctx); });
+  pi.on("model_select", (_event, ctx) => post("model_select", ctx));
   pi.on("before_agent_start", (event, ctx) => { lastAssistantMessage = undefined; post("before_agent_start", ctx, event); });
   pi.on("message_end", (event, ctx) => { const text = extractAssistantText(event?.message); if (!text) return; lastAssistantMessage = text.slice(0, 4096); post("message_end", ctx, event, { role: "assistant", text: lastAssistantMessage }); });
   pi.on("tool_call", (event, ctx) => post("tool_call", ctx, event));

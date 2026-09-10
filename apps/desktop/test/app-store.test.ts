@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import type { ApplicationSession, BrowserTab, ChatTab, ChatThreadSnapshot, FileDiskBaseline, FileTab, GitDiffTab, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderSettingsEntry, RuntimeMode, TerminalSession, ThreadId, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
+import type { ApplicationSession, BrowserTab, ChatTab, ChatThreadSnapshot, FileDiskBaseline, FileTab, GitDiffTab, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderSettingsEntry, RuntimeMode, TerminalSession, ThreadId, WorkspaceAgentSummary, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
 import { createTerminalTab, createWorkspaceSession, insertWorkspaceTab, moveWorkspaceTab } from '@hearth/core';
 
 import {
@@ -215,6 +215,17 @@ function terminalRuntimeSession(input: {
   };
 }
 
+/** Projects a Terminal fixture into the lightweight Agent summary used by Sidebar receipts. */
+function terminalAgentSummary(session: TerminalSession, completionId: string | null): WorkspaceAgentSummary {
+  return {
+    kind: 'terminal', workspaceId: WORKSPACE_ID, tabId: session.tabId, paneId: session.paneId,
+    sessionId: session.id, title: 'Codex', providerKind: 'codex', providerInstanceId: null,
+    activity: session.agent?.activity ?? 'idle', createdAt: session.createdAt,
+    updatedAt: session.agent?.updatedAt ?? session.createdAt, lastResponseAt: null,
+    completionId, statusSequence: session.agent?.statusSequence ?? 0,
+  };
+}
+
 /** Creates the application snapshot needed by Terminal pane visibility tests. */
 function terminalApplication(currentView: ApplicationSession['currentView'] = 'workspace'): ApplicationSession {
   return {
@@ -282,7 +293,8 @@ afterEach(() => {
     application: undefined,
     workspaceSession: undefined,
     terminalSessions: {},
-    unreadAgentSessions: {},
+    workspaceAgentSummaries: [],
+    agentCompletionReadIds: {},
     fileWorkingCopies: {},
     chatThreads: {},
     chatScrollByThread: {},
@@ -311,7 +323,7 @@ describe('Renderer application store', () => {
     });
 
     expect(useAppStore.getState().terminalSessions[replayed.id]).toBe(replayed);
-    expect(useAppStore.getState().unreadAgentSessions[replayed.id]).toBeUndefined();
+    expect(useAppStore.getState().agentCompletionReadIds[replayed.id]).toBeUndefined();
   });
 
   test('matches Terminal visibility to the rendered workbench, split Groups, Sidebar, and active pane', () => {
@@ -345,6 +357,8 @@ describe('Renderer application store', () => {
     const workspaceSession = insertWorkspaceTab(createWorkspaceSession(WORKSPACE_ID), tab);
     const visibleSession = terminalRuntimeSession({ id: 'terminal-visible', activity: 'done' });
     const hiddenSession = terminalRuntimeSession({ id: 'terminal-hidden', activity: 'done', tabId: 'terminal-hidden-tab', paneId: 'terminal-hidden-pane' });
+    const visibleSummary = terminalAgentSummary(visibleSession, 'visible-completion');
+    const hiddenSummary = terminalAgentSummary(hiddenSession, 'hidden-completion');
     Object.defineProperty(globalThis, 'document', {
       configurable: true,
       value: { hasFocus: () => true, visibilityState: 'visible' },
@@ -355,12 +369,13 @@ describe('Renderer application store', () => {
         application: terminalApplication(),
         workspaceSession,
         terminalSessions: { [visibleSession.id]: visibleSession, [hiddenSession.id]: hiddenSession },
-        unreadAgentSessions: { [visibleSession.id]: true, [hiddenSession.id]: true },
+        workspaceAgentSummaries: [visibleSummary, hiddenSummary],
+        agentCompletionReadIds: {},
       });
 
       useAppStore.getState().clearVisibleAgentUnread();
 
-      expect(useAppStore.getState().unreadAgentSessions).toEqual({ [hiddenSession.id]: true });
+      expect(useAppStore.getState().agentCompletionReadIds).toEqual({ [`terminal:${visibleSession.workspaceId}:${visibleSession.paneId}`]: 'visible-completion' });
     } finally {
       if (previousDocument === undefined) delete (globalThis as { document?: Document }).document;
       else Object.defineProperty(globalThis, 'document', { configurable: true, value: previousDocument });
@@ -373,12 +388,14 @@ describe('Renderer application store', () => {
     const tab = createTerminalTab({ id: 'terminal-tab', paneId: 'terminal-pane', createdAt: new Date(0).toISOString() });
     const workspaceSession = insertWorkspaceTab(createWorkspaceSession(WORKSPACE_ID), tab);
     const terminalSession = terminalRuntimeSession({ id: 'terminal-notification', activity: 'done' });
+    const summary = terminalAgentSummary(terminalSession, 'notification-completion');
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: {
         hearth: {
           updateApplicationSession: async (application: ApplicationSession) => application,
           updateWorkspaceSession: async (session: WorkspaceSession) => session,
+          listWorkspaceAgentSummaries: async () => [summary],
         },
       },
     });
@@ -393,7 +410,8 @@ describe('Renderer application store', () => {
         projects: [terminalProject()],
         workspaceSession,
         terminalSessions: { [terminalSession.id]: terminalSession },
-        unreadAgentSessions: { [terminalSession.id]: true },
+        workspaceAgentSummaries: [summary],
+        agentCompletionReadIds: {},
       });
 
       await useAppStore.getState().activateTerminalPane(WORKSPACE_ID, tab.id, tab.activePaneId);
@@ -402,7 +420,7 @@ describe('Renderer application store', () => {
         activeView: 'workbench',
         application: { currentView: 'workspace', currentWorkspaceId: WORKSPACE_ID },
         workspaceSession: { activeTabId: tab.id },
-        unreadAgentSessions: {},
+        agentCompletionReadIds: { [`terminal:${terminalSession.workspaceId}:${terminalSession.paneId}`]: 'notification-completion' },
       });
     } finally {
       if (previousWindow === undefined) delete (globalThis as { window?: Window }).window;
@@ -426,7 +444,7 @@ describe('Renderer application store', () => {
     try {
       useAppStore.setState({
         terminalSessions: { [baseline.id]: baseline, [removed.id]: removed },
-        unreadAgentSessions: { [removed.id]: true },
+        agentCompletionReadIds: { [removed.id]: 'removed-completion' },
       });
       const loading = useAppStore.getState().loadTerminalSessions();
       useAppStore.getState().applyTerminalEvent({
@@ -441,7 +459,7 @@ describe('Renderer application store', () => {
       expect(useAppStore.getState().terminalSessions[baseline.id]).toBe(realtime);
       expect(useAppStore.getState().terminalSessions[untouched.id]).toBe(untouched);
       expect(useAppStore.getState().terminalSessions[removed.id]).toBeUndefined();
-      expect(useAppStore.getState().unreadAgentSessions[removed.id]).toBeUndefined();
+      expect(useAppStore.getState().agentCompletionReadIds[removed.id]).toBe('removed-completion');
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -695,7 +713,7 @@ describe('Renderer application store', () => {
     });
   });
 
-  test('offers a recoverable close when Chat status cannot be loaded', async () => {
+  test('closes only the Chat view without querying or interrupting its background Thread', async () => {
     const previous = globalThis.window;
     const { session, tab } = chatSession();
     let persisted = session;
@@ -715,11 +733,9 @@ describe('Renderer application store', () => {
     try {
       useAppStore.setState({ workspaceSession: session });
       await useAppStore.getState().closeTab(tab.id);
-      expect(useAppStore.getState().chatCloseConfirmation).toEqual({ tabId: tab.id, reason: 'status-unavailable' });
-
-      await useAppStore.getState().confirmChatClose();
+      expect(useAppStore.getState().chatCloseConfirmation).toBeUndefined();
       expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(0);
-      expect(useAppStore.getState().workspaceError).toBe('Runtime unavailable');
+      expect(persisted.tabs).toHaveLength(0);
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });

@@ -244,6 +244,7 @@ export class PiAdapter implements ProviderAdapter {
       },
       updatedAt: now(),
     };
+    this.queue.push(runtimeEvent(this.config, 'thread.metadata.updated', { modelId: input.model }, { threadId: input.threadId }));
     this.queue.push(runtimeEvent(this.config, 'pi.model.updated', { model: input.model }, { threadId: input.threadId }));
     this.queue.push(runtimeEvent(this.config, 'session.state.changed', { modelSelection: context.session.modelSelection }, { threadId: input.threadId }));
   }

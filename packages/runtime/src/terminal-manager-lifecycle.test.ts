@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RuntimeInstanceIdSchema, TerminalPaneIdSchema, TerminalTabIdSchema, WorkspaceIdSchema, type ProviderInstanceId, type WorkspaceSession } from '@hearth/contracts';
+import { RuntimeInstanceIdSchema, TerminalPaneIdSchema, TerminalSessionIdSchema, TerminalSessionSchema, TerminalTabIdSchema, WorkspaceIdSchema, type ProviderInstanceId, type WorkspaceSession } from '@hearth/contracts';
+import type { AgentHookUpdate } from './agent-session-bridge.ts';
 import { createWorkspaceSession } from '@hearth/core';
 import { shouldReplayPriorTerminalHistory, shouldRetainInactiveAgentRecovery, terminalTitleAfterAgentExit, TerminalManager, waitForExitOrTimeout } from './terminal-manager.ts';
 import type { TerminalAgentRecoveryRecord } from './storage.ts';
@@ -100,6 +101,110 @@ describe('Terminal close lifecycle', () => {
       await manager.closeAll();
       await rm(historyDirectory, { recursive: true, force: true });
     }
+  });
+
+  test('projects Provider CLI panes into the shared Sidebar summary shape', async () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-provider-summary');
+    let workspaceSession = createWorkspaceSession(workspaceId);
+    const historyDirectory = await mkdtemp(join(tmpdir(), 'hearth-provider-summary-'));
+    const manager = new TerminalManager(
+      RuntimeInstanceIdSchema.parse('runtime-test'),
+      { getWorkspace: () => ({ id: workspaceId, availability: 'available' }), listWorkspaceSessions: () => [] } as never,
+      { publish: () => undefined } as never, {} as never, historyDirectory,
+      {} as never,
+      () => { throw new Error('No launch is expected.'); },
+    );
+    const tabId = TerminalTabIdSchema.parse('terminal-summary');
+    const paneId = TerminalPaneIdSchema.parse('pane-summary');
+    const sessionId = TerminalSessionIdSchema.parse('session-summary');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const completedAt = '2026-01-01T00:02:00.000Z';
+    workspaceSession = manager.createProviderTab({
+      workspaceId, tabId, paneId, targetGroupId: workspaceSession.focusedGroupId,
+      providerInstanceId: 'codex-work' as ProviderInstanceId,
+    }, {
+      getWorkspace: () => workspaceSession,
+      updateWorkspace: (next: WorkspaceSession) => (workspaceSession = next),
+    } as never, 'Codex Work').workspaceSession;
+    const session = TerminalSessionSchema.parse({
+      id: sessionId, runtimeInstanceId: 'runtime-test', workspaceId, tabId, paneId,
+      target: { kind: 'local' }, state: 'running', cols: 80, rows: 24, cwd: '/workspace',
+      providerInstanceId: 'codex-work', createdAt,
+      agent: { kind: 'codex', activity: 'done', generation: 2, statusSequence: 7, updatedAt: completedAt, completedAt, chatTitle: 'Review changes' },
+    });
+    (manager as unknown as { sessions: Map<string, { session: typeof session }> }).sessions.set(sessionId, { session });
+
+    expect(manager.listAgentSummaries([workspaceSession])).toEqual([expect.objectContaining({
+      kind: 'terminal', sessionId, title: 'Review changes', providerKind: 'codex',
+      providerInstanceId: 'codex-work', activity: 'done', completionId: `2:${completedAt}`, statusSequence: 7,
+    })]);
+    (manager as unknown as { sessions: Map<string, unknown> }).sessions.clear();
+    await manager.closeAll();
+    await rm(historyDirectory, { recursive: true, force: true });
+  });
+
+  test('keeps completion and response timestamps stable during transcript enrichment', async () => {
+    const historyDirectory = await mkdtemp(join(tmpdir(), 'hearth-provider-completion-'));
+    let onAgentUpdate: ((update: AgentHookUpdate) => void) | undefined;
+    const manager = new TerminalManager(
+      RuntimeInstanceIdSchema.parse('runtime-test'),
+      { listWorkspaceSessions: () => [] } as never,
+      { publish: () => undefined } as never,
+      {} as never,
+      historyDirectory,
+      { onUpdate: (listener: (update: AgentHookUpdate) => void) => { onAgentUpdate = listener; } } as never,
+      () => { throw new Error('No launch is expected.'); },
+    );
+    const session = TerminalSessionSchema.parse({
+      id: 'session-completion', runtimeInstanceId: 'runtime-test', workspaceId: 'workspace-completion', tabId: 'terminal-completion', paneId: 'pane-completion',
+      target: { kind: 'local' }, state: 'running', cols: 80, rows: 24, cwd: '/workspace', createdAt: '2026-01-01T00:00:00.000Z',
+      agent: { kind: 'codex', activity: 'working', generation: 1, statusSequence: 1, updatedAt: '2026-01-01T00:01:00.000Z' },
+    });
+    const sessions = (manager as unknown as { sessions: Map<string, { session: typeof session; bridgeToken: string; shellName: string; process: { commandMarkers: boolean } }> }).sessions;
+    sessions.set(session.id, { session, bridgeToken: 'bridge-token', shellName: 'zsh', process: { commandMarkers: true } });
+    const responseAt = '2026-01-01T00:02:00.000Z';
+
+    onAgentUpdate?.({ token: 'bridge-token', kind: 'codex', activity: 'done', lastAssistantMessage: 'Done.', lastAssistantMessageAt: responseAt, ended: false });
+    const first = manager.listAgentSummaries([createWorkspaceSession(WorkspaceIdSchema.parse('workspace-completion'))])[0];
+    onAgentUpdate?.({ token: 'bridge-token', kind: 'codex', activity: 'done', lastAssistantMessage: 'Done.', lastAssistantMessageAt: '2026-01-01T00:03:00.000Z', ended: false });
+    const enriched = manager.listAgentSummaries([createWorkspaceSession(WorkspaceIdSchema.parse('workspace-completion'))])[0];
+
+    expect(first?.completionId).toBeTruthy();
+    expect(enriched?.completionId).toBe(first?.completionId);
+    expect(first?.lastResponseAt).toBe(responseAt);
+    expect(enriched?.lastResponseAt).toBe(responseAt);
+    onAgentUpdate?.({ token: 'bridge-token', kind: 'codex', activity: 'idle', metadataOnly: true, modelId: 'updated-model', ended: false });
+    const metadataOnly = manager.listAgentSummaries([createWorkspaceSession(WorkspaceIdSchema.parse('workspace-completion'))])[0];
+    expect(metadataOnly?.activity).toBe('done');
+    expect(metadataOnly?.modelId).toBe('updated-model');
+    expect(metadataOnly?.lastResponseAt).toBe(responseAt);
+
+    sessions.clear();
+    await manager.closeAll();
+    await rm(historyDirectory, { recursive: true, force: true });
+  });
+
+  test('preserves an early rename through initial identity and clears it on conversation or Provider changes', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'hearth-agent-identity-'));
+    let update!: (input: AgentHookUpdate) => void;
+    const manager = new TerminalManager(RuntimeInstanceIdSchema.parse('runtime-test'), { listWorkspaceSessions: () => [] } as never,
+      { publish: () => undefined } as never, {} as never, directory,
+      { onUpdate: (listener: typeof update) => { update = listener; }, resolveSessionTitle: async () => undefined } as never, () => { throw new Error('Unexpected launch'); });
+    const session = TerminalSessionSchema.parse({ id: 'identity-session', runtimeInstanceId: 'runtime-test', workspaceId: 'identity-workspace', tabId: 'identity-tab', paneId: 'identity-pane', target: { kind: 'local' }, state: 'running', cols: 80, rows: 24, cwd: directory, createdAt: new Date(0).toISOString(),
+      agent: { kind: 'codex', activity: 'working', generation: 1, statusSequence: 1, updatedAt: new Date(0).toISOString() } });
+    const sessions = (manager as unknown as { sessions: Map<string, { session: typeof session; bridgeToken: string; shellName: string; process: { commandMarkers: boolean } }> }).sessions;
+    sessions.set(session.id, { session, bridgeToken: 'identity-token', shellName: 'zsh', process: { commandMarkers: true } });
+    const workspace = createWorkspaceSession(session.workspaceId);
+    try {
+      await manager.manageAgent({ sessionId: session.id, action: 'rename', title: 'User title' }, { getWorkspace: () => workspace } as never);
+      update({ token: 'identity-token', kind: 'codex', activity: 'working', providerSessionId: 'first', ended: false });
+      expect(manager.listAgentSummaries([workspace])[0]?.title).toBe('User title');
+      update({ token: 'identity-token', kind: 'codex', activity: 'working', providerSessionId: 'second', ended: false });
+      expect(sessions.get(session.id)?.session.agent?.customTitle).toBeUndefined();
+      await manager.manageAgent({ sessionId: session.id, providerSessionId: 'second', action: 'rename', title: 'Second title' }, { getWorkspace: () => workspace } as never);
+      update({ token: 'identity-token', kind: 'claude', activity: 'working', providerSessionId: 'second', ended: false });
+      expect(sessions.get(session.id)?.session.agent?.customTitle).toBeUndefined();
+    } finally { sessions.clear(); await manager.closeAll(); await rm(directory, { recursive: true, force: true }); }
   });
 
   test('returns immediately when the process has already exited', async () => {

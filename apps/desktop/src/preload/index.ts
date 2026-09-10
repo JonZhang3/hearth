@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { AgentNavigationEnvelopeSchema, type AgentNavigationEnvelope, type AgentNavigationSnapshot, type AgentHistoryRead, type AgentHistoryPage } from '@hearth/contracts';
 import type { ClipboardReadResult } from '../clipboard-text';
 import {
   TerminalRuntimeEventSchema,
@@ -68,6 +69,7 @@ import {
   type TerminalWriteResult,
   type WorkspaceId,
   type WorkspaceDirtyDraftRef,
+  type WorkspaceAgentSummary,
   type WorkspaceSession,
   type DirectoryEntry,
   type DesktopLocale,
@@ -116,7 +118,8 @@ import {
   type ChatDraftUpdateInput,
   type ChatSendInput,
   type ChatThreadConfigurationInput,
-  type ChatTabCreateInput,
+  type TerminalAgentManageInput, type ChatManageInput, type ChatManageResult, type ArchivedChat, type ArchivedChatDeleteInput, type ArchivedChatDeleteResult,
+  type ChatTabOpenInput, type ChatTabCreateInput,
   type ChatTabCreateResult,
   type ChatThread,
   type ChatThreadStatesInput,
@@ -192,6 +195,7 @@ export interface HearthNotebookApi {
 }
 
 export interface HearthTerminalApi {
+  manageAgent(input: TerminalAgentManageInput): Promise<WorkspaceSession>;
   create(params: TerminalCreateParams): Promise<TerminalCreateResult>;
   createProviderTab(input: TerminalProviderTabCreateInput): Promise<TerminalProviderTabCreateResult>;
   write(params: TerminalWriteParams): Promise<TerminalWriteResult>;
@@ -244,6 +248,10 @@ export interface HearthProviderApi {
 }
 
 export interface HearthChatApi {
+  manage(input: ChatManageInput): Promise<ChatManageResult>;
+  listArchived(): Promise<ArchivedChat[]>;
+  deleteArchived(input: ArchivedChatDeleteInput): Promise<ArchivedChatDeleteResult>;
+  openTab(input: ChatTabOpenInput): Promise<ChatTabCreateResult>;
   createTab(input: ChatTabCreateInput): Promise<ChatTabCreateResult>;
   getStates(input: ChatThreadStatesInput): Promise<ChatThread[]>;
   getThread(threadId: ThreadId, beforeCursor?: string): Promise<ChatThreadSnapshot>;
@@ -286,6 +294,10 @@ export interface HearthDesktopApi {
   onProjectCloneProgress(listener: (event: ProjectCloneProgressEvent) => void): () => void;
   syncProject(projectId: ProjectId): Promise<ProjectWithWorkspaces>;
   getWorkspaceSession(workspaceId: WorkspaceId): Promise<WorkspaceSession>;
+  listWorkspaceAgentSummaries(): Promise<WorkspaceAgentSummary[]>;
+  getAgentNavigationSnapshot(): Promise<AgentNavigationSnapshot>;
+  getAgentHistory(input: AgentHistoryRead): Promise<AgentHistoryPage>;
+  onAgentNavigation(listener: (event: AgentNavigationEnvelope) => void): () => void;
   listDirtyWorkspaceDrafts(): Promise<WorkspaceDirtyDraftRef[]>;
   updateWorkspaceSession(session: WorkspaceSession): Promise<WorkspaceSession>;
   getApplicationSession(): Promise<ApplicationSession>;
@@ -316,6 +328,7 @@ export interface HearthDesktopApi {
 }
 
 const terminal: HearthTerminalApi = {
+  manageAgent: (input) => ipcRenderer.invoke('hearth:terminal:agent-manage', input),
   create: (params) => ipcRenderer.invoke('hearth:terminal:create', params),
   createProviderTab: (input) => ipcRenderer.invoke('hearth:terminal:create-provider-tab', input),
   write: (params) => ipcRenderer.invoke('hearth:terminal:write', params),
@@ -387,6 +400,10 @@ const notifications: HearthNotificationApi = {
 
 const chat: HearthChatApi = {
   createTab: (input) => ipcRenderer.invoke('hearth:chat:tab-create', input),
+  manage: (input) => ipcRenderer.invoke('hearth:chat:manage', input),
+  listArchived: () => ipcRenderer.invoke('hearth:chat:archived-list'),
+  deleteArchived: (input) => ipcRenderer.invoke('hearth:chat:archived-delete', input),
+  openTab: (input) => ipcRenderer.invoke('hearth:chat:tab-open', input),
   getStates: (input) => ipcRenderer.invoke('hearth:chat:thread-states', input),
   getThread: (threadId, beforeCursor) => ipcRenderer.invoke('hearth:chat:thread-get', { threadId, turnLimit: 25, ...(beforeCursor ? { beforeCursor } : {}) }),
   updateConfiguration: (input) => ipcRenderer.invoke('hearth:chat:thread-update-configuration', input),
@@ -565,6 +582,17 @@ const desktopApi: HearthDesktopApi = {
   },
   syncProject: (projectId) => ipcRenderer.invoke('hearth:project:sync', projectId),
   getWorkspaceSession: (workspaceId) => ipcRenderer.invoke('hearth:workspace-session:get', workspaceId),
+  listWorkspaceAgentSummaries: () => ipcRenderer.invoke('hearth:workspace-session:list-agent-summaries'),
+  getAgentNavigationSnapshot: () => ipcRenderer.invoke('hearth:agent-navigation:snapshot'),
+  getAgentHistory: (input) => ipcRenderer.invoke('hearth:agent-navigation:history', input),
+  onAgentNavigation: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = AgentNavigationEnvelopeSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on('hearth:agent-navigation:changed', handler);
+    return () => ipcRenderer.removeListener('hearth:agent-navigation:changed', handler);
+  },
   listDirtyWorkspaceDrafts: () => ipcRenderer.invoke('hearth:workspace-session:list-dirty-drafts'),
   updateWorkspaceSession: (session) => ipcRenderer.invoke('hearth:workspace-session:update', session),
   getApplicationSession: () => ipcRenderer.invoke('hearth:application-session:get'),

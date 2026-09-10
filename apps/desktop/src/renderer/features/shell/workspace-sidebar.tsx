@@ -1,173 +1,628 @@
-import { Chat01Icon, Folder01Icon, FolderAddIcon, Settings02Icon } from '@hugeicons/core-free-icons';
+import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuGroup, ContextMenuSeparator } from '@hearth/ui/components/context-menu';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@hearth/ui/components/dialog';
+import { Input } from '@hearth/ui/components/input';
+import { Archive02Icon, Edit02Icon, Cancel01Icon, ArrowRight01Icon, Activity01Icon, AiBrain03Icon, AlertCircleIcon, Chat01Icon, CheckmarkCircle02Icon, Folder01Icon, Folder02Icon, FolderAddIcon, GitBranchIcon, PauseIcon, Settings02Icon, ShieldQuestionMarkIcon, TaskDone01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { TerminalTabSchema, type ApplicationSession, type ProjectId, type ProjectWithWorkspaces, type TerminalAgentActivity, type Workspace, type WorkspaceSession } from '@hearth/contracts';
+import { TerminalTabSchema, type ThreadId, type AgentActivity, type ApplicationSession, type ProjectWithWorkspaces, type Workspace, type WorkspaceAgentSummary, type WorkspaceSession } from '@hearth/contracts';
+import { Popover, PopoverContent, PopoverTrigger } from '@hearth/ui/components/popover';
 import { Button } from '@hearth/ui/components/button';
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarHeader,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarMenuSub,
-  SidebarMenuSubButton,
-  SidebarMenuSubItem,
-} from '@hearth/ui/components/sidebar';
+import { Spinner } from '@hearth/ui/components/spinner';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@hearth/ui/components/hover-card';
+import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '@hearth/ui/components/sidebar';
+import { ActivityIcon as AnimatedActivityIcon, CheckIcon as AnimatedCheckIcon, Loading02Icon as AnimatedLoadingIcon } from '@animateicons/react/huge';
+import type { IconHandle } from '@animateicons/react';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { cn } from '@hearth/ui/lib/utils';
-import { useTranslation } from 'react-i18next';
+import { motion, useReducedMotion } from 'motion/react';
 import type { TFunction } from 'i18next';
-import { Fragment } from 'react';
-import { useAppStore } from '../../store/app-store';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, createContext, useContext, type RefObject, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useAppStore, workspaceAgentSummaryKey } from '../../store/app-store';
+import { agentNavigation, useAgentNavigation, EMPTY_AGENT_NAVIGATION, type WorkspaceAgentNavigation } from '../../store/agent-navigation';
+import { SidebarVirtualList } from './sidebar-virtual-list';
 import { ProviderIcon } from '../providers/provider-icons';
-import { providerDisplayName, terminalSessionDisplayTitle } from '../providers/provider-presentation';
+import { providerDisplayName } from '../providers/provider-presentation';
+
+const COLLAPSED_WORKSPACES_STORAGE_KEY = 'hearth-sidebar-collapsed-workspaces';
+const COLLAPSED_PROJECTS_STORAGE_KEY = 'hearth-sidebar-collapsed-projects';
 
 interface WorkspaceSidebarProps {
   isMac: boolean;
   projects: ProjectWithWorkspaces[];
   application?: ApplicationSession;
   onAddProject(): void;
-  onSyncProject(projectId: ProjectId): void;
   onSelectWorkspace(workspace: Workspace): void;
+  onSelectChat(workspace: Workspace, threadId: ThreadId): void;
   onShowStandaloneChat(): void;
   onOpenSettings(): void;
 }
 
-/** Resolves a manual Terminal title only from the currently hydrated matching Workspace. */
-function terminalCustomTitle(session: WorkspaceSession | undefined, workspaceId: Workspace['id'], tabId: string): string | null | undefined {
-  if (session?.workspaceId !== workspaceId) return undefined;
-  const tab = session.tabs.find((candidate) => candidate.id === tabId);
-  const terminal = tab ? TerminalTabSchema.safeParse(tab) : undefined;
-  return terminal?.success ? terminal.data.customTitle : undefined;
+/** Reads remembered disclosure identifiers and rejects malformed storage. */
+function readDisclosure(key: string): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const value = JSON.parse(window.localStorage.getItem(key) ?? '[]');
+    return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+  } catch {
+    return new Set();
+  }
 }
 
-/** Renders Project and Workspace navigation without exposing runtime details. */
-export function WorkspaceSidebar({ isMac, projects, application, onAddProject, onSyncProject, onSelectWorkspace, onShowStandaloneChat, onOpenSettings }: WorkspaceSidebarProps) {
+/** Persists disclosure state without making navigation depend on storage access. */
+function writeDisclosure(key: string, identifiers: ReadonlySet<string>): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify([...identifiers]));
+  } catch {
+    // The in-memory disclosure state remains usable when persistence is unavailable.
+  }
+}
+
+/** Animates measured content height so nested disclosures and wrapping remain interruptible. */
+function SidebarDisclosure({ id, expanded = true, children }: { id: string; expanded?: boolean; children: ReactNode }) {
+  const content = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number>();
+  const reducedMotion = useReducedMotion();
+  useLayoutEffect(() => {
+    const element = content.current;
+    if (!element) return;
+    setHeight(element.getBoundingClientRect().height);
+    const observer = new ResizeObserver(([entry]) => { if (entry) setHeight(entry.contentRect.height); });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return <motion.div id={id} initial={false} animate={{ height: expanded ? height ?? 'auto' : 0, opacity: expanded ? 1 : 0 }} transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden" inert={!expanded} aria-hidden={!expanded}>
+    <div ref={content} className="flow-root">{children}</div>
+  </motion.div>;
+}
+
+/** Returns whether one Provider CLI owns the currently selected Terminal pane. */
+function isTerminalAgentActive(session: WorkspaceSession | undefined, workspaceId: Workspace['id'], tabId: string, paneId: string): boolean {
+  if (session?.workspaceId !== workspaceId || session.activeTabId !== tabId) return false;
+  const tab = session.tabs.find((candidate) => candidate.id === tabId);
+  const terminal = tab ? TerminalTabSchema.safeParse(tab) : undefined;
+  return terminal?.success === true && terminal.data.activePaneId === paneId;
+}
+
+/** Selects the highest-priority activity for a Workspace summary indicator. */
+function aggregateActivity(activities: readonly AgentActivity[]): AgentActivity | undefined {
+  const priorities: AgentActivity[] = ['waiting-permission', 'waiting-input', 'working', 'connecting', 'plan-ready', 'failed', 'interrupted', 'done', 'unknown'];
+  return priorities.find((activity) => activities.includes(activity));
+}
+
+/** Hides idle and acknowledged completions without altering durable Thread results. */
+function visibleAgentActivity(summary: WorkspaceAgentSummary, receipts: Readonly<Record<string, string>>): AgentActivity {
+  return summary.activity === 'done' && (!summary.completionId || receipts[workspaceAgentSummaryKey(summary)] === summary.completionId) ? 'idle' : summary.activity;
+}
+
+/** Starts native icon motion unless the user requests reduced motion. */
+function RoutineStatusIcon({ activity }: { activity: 'working' | 'connecting' | 'done' }) {
+  const ref = useRef<IconHandle>(null);
+  useEffect(() => {
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => { if (preference.matches) ref.current?.stopAnimation(); else ref.current?.startAnimation(); };
+    update();
+    preference.addEventListener('change', update);
+    return () => preference.removeEventListener('change', update);
+  }, [activity]);
+  const Icon = activity === 'working' ? AnimatedActivityIcon : activity === 'connecting' ? AnimatedLoadingIcon : AnimatedCheckIcon;
+  return <Icon ref={ref} size={14} isAnimated={false} aria-hidden />;
+}
+
+/** Renders one accessible activity indicator with shared semantic color and motion. */
+function AgentActivityIndicator({ activity, compact, showLabel: showLabelOverride, tooltip = true, t }: { activity: AgentActivity; compact?: boolean; showLabel?: boolean; tooltip?: boolean; t: TFunction }) {
+  if (activity === 'idle') return null;
+  const label = agentActivityLabel(activity, t);
+  const color = activity === 'waiting-permission'
+    ? 'text-amber-600 dark:text-amber-300/90'
+    : activity === 'waiting-input'
+      ? 'text-indigo-600 dark:text-indigo-300/90'
+      : activity === 'plan-ready'
+        ? 'text-violet-600 dark:text-violet-300/90'
+        : activity === 'done'
+          ? 'text-emerald-600 dark:text-emerald-300/90'
+          : activity === 'failed'
+            ? 'text-destructive'
+            : activity === 'interrupted'
+              ? 'text-orange-600 dark:text-orange-300/90'
+              : ['idle', 'unknown'].includes(activity)
+                ? 'text-muted-foreground'
+                : 'text-sky-600 dark:text-sky-300/80';
+  const icon = activity === 'waiting-permission' ? ShieldQuestionMarkIcon
+    : activity === 'waiting-input' ? Chat01Icon
+      : activity === 'plan-ready' ? TaskDone01Icon
+        : activity === 'done' ? CheckmarkCircle02Icon
+          : activity === 'failed' ? AlertCircleIcon
+            : activity === 'interrupted' ? PauseIcon
+              : Activity01Icon;
+  const showLabel = showLabelOverride ?? (!compact && ['waiting-permission', 'waiting-input', 'plan-ready'].includes(activity));
+
+  const content = (
+    <span role="img" aria-label={label} className={cn('inline-flex shrink-0 items-center justify-center gap-1 text-[calc(var(--ui-font-size)-2px)]', color)}>
+      {(compact || showLabel || ['waiting-permission', 'waiting-input', 'plan-ready'].includes(activity)) && !['failed', 'interrupted', 'unknown'].includes(activity)
+        ? <span className={cn(compact ? 'size-2.25' : 'size-1.5', 'rounded-full', activity === 'waiting-permission' ? 'bg-amber-500 dark:bg-amber-300/90' : activity === 'waiting-input' ? 'bg-indigo-500 dark:bg-indigo-300/90' : activity === 'plan-ready' ? 'bg-violet-500 dark:bg-violet-300/90' : activity === 'done' ? 'bg-emerald-500 dark:bg-emerald-300/90' : 'bg-sky-500 dark:bg-sky-300/80', ['working', 'connecting'].includes(activity) && 'motion-safe:animate-pulse')} />
+        : activity === 'working' || activity === 'connecting' || activity === 'done'
+          ? <RoutineStatusIcon activity={activity} />
+          : <HugeiconsIcon icon={icon} className="size-3.5" strokeWidth={1.75} aria-hidden />}
+      {showLabel ? <span className="whitespace-nowrap">{label}</span> : null}
+    </span>
+  );
+  if (!tooltip) return content;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{content}</TooltipTrigger>
+      <TooltipContent side="right" sideOffset={6}>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Renders the Provider identity without adding nested hover targets. */
+function AgentIdentityIcon({ summary, providerName }: { summary: WorkspaceAgentSummary; providerName: string }) {
+  return (
+    <span className="inline-flex size-4 shrink-0 items-center justify-center" aria-label={providerName}>
+      {summary.providerKind
+        ? <ProviderIcon kind={summary.providerKind} displayName={providerName} showTitle={false} className="size-3.5" />
+        : <HugeiconsIcon icon={AiBrain03Icon} className="size-3.5" aria-hidden="true" />}
+    </span>
+  );
+}
+
+/** Keeps compact relative timestamps current without creating one timer per Agent row. */
+function useSidebarNow(): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const refresh = () => setNow(Date.now());
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
+  return now;
+}
+
+/** Formats compact relative time and its full localized timestamp. */
+function agentRelativeTime(summary: WorkspaceAgentSummary, now: number, locale: string, t: TFunction): { compact: string; full: string } | undefined {
+  const timestamp = summary.lastResponseAt;
+  if (!timestamp) return undefined;
+  const time = new Date(timestamp).getTime();
+  if (!Number.isFinite(time)) return undefined;
+  const minutes = Math.max(0, Math.floor((now - time) / 60_000));
+  const compact = minutes < 1
+    ? t('navigation.agentTime.justNow')
+    : minutes < 60
+      ? t('navigation.agentTime.minutes', { count: minutes })
+      : minutes < 1_440
+        ? t('navigation.agentTime.hours', { count: Math.floor(minutes / 60) })
+        : t('navigation.agentTime.days', { count: Math.floor(minutes / 1_440) });
+  return {
+    compact,
+    full: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(time),
+  };
+}
+
+/** Groups compact Agent entries while holding their positions during pointer and keyboard interaction. */
+function CollapsedAgentGroups({ summaries, receipts, renderAgent, activeKey, t }: {
+  summaries: WorkspaceAgentSummary[];
+  receipts: Readonly<Record<string, string>>;
+  activeKey?: string;
+  renderAgent: (summary: WorkspaceAgentSummary, compact: boolean) => ReactNode;
+  t: TFunction;
+}) {
+  const [pointerInside, setPointerInside] = useState(false);
+  const [focusInside, setFocusInside] = useState(false);
+  const [openGroup, setOpenGroup] = useState<AgentActivity>();
+  const [heldGroups, setHeldGroups] = useState<Array<{ activity: AgentActivity; keys: string[] }>>();
+  const priorities: AgentActivity[] = ['waiting-permission', 'waiting-input', 'working', 'connecting', 'plan-ready', 'failed', 'interrupted', 'done', 'unknown', 'idle'];
+  const currentGroups = priorities.map((activity) => ({ activity, keys: summaries.filter((summary) => visibleAgentActivity(summary, receipts) === activity).map(workspaceAgentSummaryKey).sort((left, right) => Number(right === activeKey) - Number(left === activeKey)) })).filter((group) => group.keys.length > 0);
+  const groups = heldGroups ?? currentGroups;
+  const byKey = new Map(summaries.map((summary) => [workspaceAgentSummaryKey(summary), summary]));
+  useEffect(() => { if (!pointerInside && !focusInside && !openGroup) setHeldGroups(undefined); }, [pointerInside, focusInside, openGroup]);
+  // An exiting Agent can remove the overflow trigger while its list is open.
+  const overflowAvailable = openGroup !== undefined && groups.some((group) => group.activity === openGroup && group.keys.filter((key) => byKey.has(key)).length > 3);
+  useEffect(() => {
+    if (openGroup && !overflowAvailable) {
+      setOpenGroup(undefined);
+      setFocusInside(false);
+      setHeldGroups(undefined);
+    }
+  }, [openGroup, overflowAvailable]);
+  return <ul className="mt-0.5 flex flex-wrap items-center gap-1.5 pr-1.5 pb-1.5 pl-4"
+    onPointerEnter={() => { setPointerInside(true); setHeldGroups((current) => current ?? currentGroups); }}
+    onPointerLeave={() => setPointerInside(false)}
+    onFocusCapture={() => { setFocusInside(true); setHeldGroups((current) => current ?? currentGroups); }}
+    onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusInside(false); }}>
+    {groups.map(({ activity, keys }) => {
+      const entries = keys.flatMap((key) => { const summary = byKey.get(key); return summary ? [summary] : []; });
+      if (!entries.length) return null;
+      return <li key={activity} className="flex items-center gap-1.5 rounded-md bg-sidebar-accent/40 px-1 py-0.5">
+        <AgentActivityIndicator activity={aggregateActivity(entries.map((summary) => visibleAgentActivity(summary, receipts))) ?? 'idle'} showLabel={false} tooltip={false} t={t} />
+        <ul className="isolate flex items-center [&>li+li]:-ml-1">{entries.slice(0, 3).map((summary) => renderAgent(summary, true))}</ul>
+        {entries.length > 3 ? <Popover open={openGroup === activity} onOpenChange={(open) => { setOpenGroup(open ? activity : undefined); if (open) setHeldGroups((current) => current ?? currentGroups); }}>
+          <PopoverTrigger asChild><Button variant="ghost" size="sm" className="h-7 px-1.5 font-normal tabular-nums" aria-label={t('navigation.showAgentGroup', { count: entries.length })}>+{entries.length - 3}</Button></PopoverTrigger>
+          <PopoverContent side="right" align="start" className="w-72 max-h-80 overflow-y-auto" onClick={(event) => { if ((event.target as HTMLElement).closest('button')) setOpenGroup(undefined); }}>
+            <ul className="flex flex-col">{entries.map((summary) => renderAgent(summary, false))}</ul>
+          </PopoverContent>
+        </Popover> : null}
+      </li>;
+    })}
+  </ul>;
+}
+
+
+
+interface AgentSidebarContextValue {
+  application?: ApplicationSession;
+  onSelectWorkspace: WorkspaceSidebarProps['onSelectWorkspace'];
+  onSelectChat: WorkspaceSidebarProps['onSelectChat'];
+  toggleWorkspace(workspaceId: string): void;
+  setOpenAgentCardKey(key: string | undefined): void;
+  openAgentCardKey?: string;
+  contextAgent?: string;
+  setContextAgent(key: string | undefined): void;
+  busyAgent?: string;
+  runAgentAction(summary: WorkspaceAgentSummary, action: 'rename' | 'archive' | 'close', title?: string): Promise<void>;
+  setRenameTitle(title: string): void;
+  setRenameAgent(summary: WorkspaceAgentSummary | undefined): void;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  now: number;
+}
+const AgentSidebarContext = createContext<AgentSidebarContextValue | null>(null);
+
+type AgentVirtualRow = { key: string; summary?: WorkspaceAgentSummary; slotId?: number; footer?: boolean; latest?: boolean };
+
+/** Restores evicted metadata when its placeholder enters the visible range. */
+function VirtualAgentRows({ workspace, navigation, scrollRef, renderAgent, protectedKey }: {
+  workspace: Workspace; navigation: WorkspaceAgentNavigation; scrollRef: RefObject<HTMLDivElement | null>;
+  renderAgent(summary: WorkspaceAgentSummary, compact: boolean): ReactNode; protectedKey?: string;
+}) {
   const { t } = useTranslation();
-  const terminalSessions = useAppStore((state) => state.terminalSessions);
-  const workspaceSession = useAppStore((state) => state.workspaceSession);
-  const unreadAgentSessions = useAppStore((state) => state.unreadAgentSessions);
+  const protectedPages = useRef(new Set<number>());
+  const rows = useMemo(() => {
+    const activeKeys = new Set(navigation.active.map(workspaceAgentSummaryKey));
+    const result: AgentVirtualRow[] = navigation.active.map((summary) => ({ key: workspaceAgentSummaryKey(summary), summary }));
+    if (navigation.pages[0]?.cursor) result.push({ key: 'history-latest', latest: true });
+    for (const page of navigation.pages) {
+      if (page.items) for (const summary of page.items) {
+        const key = workspaceAgentSummaryKey(summary);
+        if (!activeKeys.has(key)) result.push({ key, summary, slotId: page.id });
+      } else for (let index = 0; index < page.count; index++) result.push({ key: `page:${page.id}:${index}`, slotId: page.id });
+    }
+    if (!navigation.pages.length || navigation.pages.at(-1)?.nextCursor || navigation.error) result.push({ key: 'history-footer', footer: true });
+    return result;
+  }, [navigation.active, navigation.pages, navigation.error]);
+  useEffect(() => {
+    if (!navigation.pages.length && !navigation.loading && !navigation.error) void agentNavigation.load(workspace.id);
+  }, [workspace.id, navigation.pages.length, navigation.loading, navigation.error]);
+  const onRangeChange = useCallback((visible: readonly AgentVirtualRow[]) => {
+    const next = new Set(visible.flatMap((row) => row.slotId ? [row.slotId] : []));
+    for (const id of next) {
+      if (!protectedPages.current.has(id)) agentNavigation.protect(id, true);
+      const page = navigation.pages.find((candidate) => candidate.id === id);
+      if (page && (!page.items || page.version !== navigation.version) && !navigation.loading && !navigation.error) void agentNavigation.load(workspace.id, id);
+    }
+    for (const id of protectedPages.current) if (!next.has(id)) agentNavigation.protect(id, false);
+    protectedPages.current = next;
+  }, [navigation.pages, navigation.version, navigation.loading, navigation.error, workspace.id]);
+  useEffect(() => () => { for (const id of protectedPages.current) agentNavigation.protect(id, false); }, []);
+  return <div className="mt-0.5 min-w-0 pb-1.5">
+    {rows.length === 0 && <div role="status" className="mx-4 flex min-h-8 items-center justify-center gap-2 px-3 py-2 text-center text-[calc(var(--ui-font-size)-2px)] font-normal text-muted-foreground">
+      {navigation.loading && <Spinner className="size-3.5 shrink-0" />}
+      {navigation.loading ? t('navigation.loadingAgents') : t('navigation.noAgents')}
+    </div>}
+    <SidebarVirtualList rows={rows} scrollRef={scrollRef} getKey={(row) => row.key} estimateSize={() => 28} protectedKeys={protectedKey ? [protectedKey] : []} onRangeChange={onRangeChange}
+      renderRow={(row) => row.summary ? <ul>{renderAgent(row.summary, false)}</ul> : row.footer || row.latest
+        ? <Button variant="ghost" size="sm" className="ml-4 font-normal" disabled={navigation.loading} onClick={() => void agentNavigation.load(workspace.id, undefined, !navigation.error && !row.latest, Boolean(navigation.error || row.latest))}>
+            {navigation.loading ? <Spinner className="size-3.5" /> : navigation.error ? t('common.refresh') : row.latest ? t('navigation.latestAgents') : t('navigation.loadMoreAgents')}
+          </Button>
+        : <div aria-hidden className="mx-4 flex h-7 items-center"><span className="h-2 w-20 rounded bg-muted" /></div>} />
+  </div>;
+}
+
+/** Subscribes to one Workspace so streamed updates do not rebuild unrelated navigation. */
+function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { workspace: Workspace; project: ProjectWithWorkspaces['project']; workspaceExpanded: boolean }) {
+  const { t, i18n } = useTranslation();
+  const { application, onSelectWorkspace, onSelectChat, toggleWorkspace, setOpenAgentCardKey, openAgentCardKey, contextAgent, setContextAgent, busyAgent, runAgentAction, setRenameTitle, setRenameAgent, scrollRef, now } = useContext(AgentSidebarContext)!;
+  const workspaceSession = useAppStore((state) => state.workspaceSession?.workspaceId === workspace.id ? state.workspaceSession : undefined);
+  const agentCompletionReadIds = useAppStore((state) => state.agentCompletionReadIds);
   const activateTerminalPane = useAppStore((state) => state.activateTerminalPane);
+  const providerEntries = useAppStore((state) => state.providerEntries);
+  const providerNames = useMemo(() => new Map(providerEntries.map((entry) => [entry.config.instanceId, entry.config.displayName])), [providerEntries]);
+  const reducedMotion = useReducedMotion();
+  const navigation = useAgentNavigation((state) => state.workspaces[workspace.id] ?? EMPTY_AGENT_NAVIGATION);
+  const summaries = useMemo(() => [...navigation.active, ...navigation.pages.flatMap((page) => page.items ?? [])], [navigation.active, navigation.pages]);
+
+  // Runtime keeps running and actionable Threads active even after their Tabs close.
+  const visibleSummaries = workspaceExpanded ? summaries : navigation.active;
+  const workspaceActive = application?.currentView === 'workspace' && application.currentWorkspaceId === workspace.id;
+  const activeSummary = workspaceActive ? visibleSummaries.find((summary) => summary.kind === 'chat'
+    ? summary.tabId !== null && workspaceSession?.workspaceId === workspace.id && workspaceSession.activeTabId === summary.tabId
+    : isTerminalAgentActive(workspaceSession, workspace.id, summary.tabId, summary.paneId)) : undefined;
+  /** Shares activation, selection and hover details across compact and full Agent entries. */
+  const renderAgent = (summary: WorkspaceAgentSummary, compact: boolean): ReactNode => {
+            const active = workspaceActive && (summary.kind === 'chat'
+              ? summary.tabId !== null
+                && workspaceSession?.workspaceId === workspace.id
+                && workspaceSession.activeTabId === summary.tabId
+                && workspaceSession.tabs.some((tab) => tab.id === summary.tabId && tab.kind === 'chat' && tab.threadId === summary.threadId)
+              : isTerminalAgentActive(workspaceSession, workspace.id, summary.tabId, summary.paneId));
+            const visibleActivity = visibleAgentActivity(summary, agentCompletionReadIds);
+            const relativeTime = agentRelativeTime(summary, now, i18n.resolvedLanguage ?? i18n.language, t);
+            const agentKey = workspaceAgentSummaryKey(summary);
+            const providerName = summary.providerInstanceId
+              ? providerNames.get(summary.providerInstanceId)
+              : undefined;
+            const resolvedProviderName = providerName
+              ?? (summary.providerKind ? providerDisplayName(summary.providerKind) : t('navigation.agentProviderUnknown'));
+            const sourceName = t(summary.kind === 'chat' ? 'navigation.agentSource.chat' : 'navigation.agentSource.terminal');
+            const canArchive = summary.kind === 'chat' && summary.canArchive === true;
+            const disabled = busyAgent !== undefined;
+            return (
+              <ContextMenu key={agentKey} onOpenChange={(open) => { setContextAgent(open ? agentKey : undefined); if (open) setOpenAgentCardKey(undefined); }}>
+              <ContextMenuTrigger asChild>
+              <li key={agentKey} className={cn('group/agent relative', !compact ? 'mr-1.5 ml-4' : 'shrink-0')} style={compact ? { zIndex: active ? 2 : 1 } : undefined}>
+                <HoverCard open={!contextAgent && openAgentCardKey === agentKey} onOpenChange={(open) => setOpenAgentCardKey(open ? agentKey : undefined)} openDelay={250} closeDelay={100}>
+                  <HoverCardTrigger asChild>
+                    <SidebarMenuSubButton asChild isActive={active} className={cn('translate-x-0 text-muted-foreground transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sidebar-hover hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent', !compact ? 'w-full pl-3 pr-1.5 group-hover/agent:bg-sidebar-hover group-hover/agent:text-sidebar-accent-foreground group-hover/agent:data-active:bg-sidebar-accent' : 'size-6 justify-center rounded-sm bg-sidebar px-0 ring-1 ring-sidebar-border')}>
+                      <button
+                        type="button"
+                        aria-label={!compact ? undefined : summary.title}
+                        aria-current={active ? 'page' : undefined}
+                        onClick={() => {
+                          setOpenAgentCardKey(undefined);
+                          if (summary.kind === 'chat') onSelectChat(workspace, summary.threadId);
+                          else void activateTerminalPane(workspace.id, summary.tabId, summary.paneId);
+                        }}
+                      >
+                        <AgentIdentityIcon summary={summary} providerName={resolvedProviderName} />
+                        {!compact ? <>
+                          <span className="min-w-0 flex-1 truncate text-left font-normal">{summary.title}</span>
+                          <span className={cn('flex min-w-12 shrink-0 items-center justify-end gap-2 transition-opacity duration-150 motion-reduce:transition-none', canArchive && 'group-hover/agent:pointer-events-none group-hover/agent:opacity-0 group-focus-within/agent:pointer-events-none group-focus-within/agent:opacity-0')}>
+                            {relativeTime ? <span className="text-[calc(var(--ui-font-size)-2px)] font-normal tabular-nums text-muted-foreground">{relativeTime.compact}</span> : null}
+                            {visibleActivity !== 'idle' ? <span className="flex size-3.5 shrink-0 items-center justify-center"><AgentActivityIndicator activity={visibleActivity} showLabel={false} tooltip={false} t={t} /></span> : null}
+                          </span>
+                        </> : null}
+                      </button>
+                    </SidebarMenuSubButton>
+                  </HoverCardTrigger>
+                  <HoverCardContent
+                    side="right"
+                    align="center"
+                    sideOffset={8}
+                    collisionPadding={8}
+                    className="w-[min(20rem,var(--radix-hover-card-content-available-width))] select-text flex flex-col gap-2.5"
+                  >
+                    <div className="flex items-start gap-3">
+                      <span className="min-w-0 flex-1 break-words font-medium leading-snug">{summary.title}</span>
+                      <span className="max-w-[60%] text-right text-[calc(var(--ui-font-size)-2px)] font-normal tabular-nums text-muted-foreground">
+                        {relativeTime?.full ?? t('navigation.agentTime.noResponse')}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-muted-foreground">
+                      <AgentIdentityIcon summary={summary} providerName={resolvedProviderName} />
+                      <span className="min-w-0 break-words">{resolvedProviderName}{summary.modelId ? ` · ${summary.modelId}` : ` · ${t('navigation.agentModelUnknown')}`}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <AgentActivityIndicator activity={visibleActivity} tooltip={false} showLabel t={t} />
+                      <span className="ml-auto text-[calc(var(--ui-font-size)-2px)] text-muted-foreground">{sourceName}</span>
+                    </div>
+                  </HoverCardContent>
+                </HoverCard>
+                {!compact && canArchive ? (
+                  // Center outside the Button so its pressed translation cannot replace row alignment.
+                  <span className="pointer-events-none absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/agent:opacity-100 group-focus-within/agent:opacity-100">
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-6 group-hover/agent:pointer-events-auto group-focus-within/agent:pointer-events-auto"
+                          aria-label={t('navigation.archiveChat')}
+                          disabled={disabled}
+                          onPointerEnter={() => setOpenAgentCardKey(undefined)}
+                          onFocus={() => setOpenAgentCardKey(undefined)}
+                          onClick={(event) => { event.stopPropagation(); void runAgentAction(summary, 'archive'); }}
+                        >
+                          <HugeiconsIcon icon={Archive02Icon} className="size-3.5" aria-hidden />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="right" sideOffset={6}>{t('navigation.archiveChat')}</TooltipContent>
+                    </Tooltip>
+                  </span>
+                ) : null}
+              </li>
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                <ContextMenuGroup>
+                  <ContextMenuItem disabled={disabled || (summary.kind === 'terminal' && !summary.sessionId)} onSelect={() => { setRenameTitle(summary.title); setRenameAgent(summary); }}><HugeiconsIcon icon={Edit02Icon} className="size-3.5" />{t('navigation.renameAgent')}</ContextMenuItem>
+                  {summary.kind === 'chat' ? <ContextMenuItem disabled={disabled || !canArchive} onSelect={() => void runAgentAction(summary, 'archive')}><HugeiconsIcon icon={Archive02Icon} className="size-3.5" />{t('navigation.archiveChat')}</ContextMenuItem> : null}
+                </ContextMenuGroup>
+                <ContextMenuSeparator />
+                <ContextMenuItem disabled={disabled || (summary.kind === 'chat' ? !summary.tabId : !summary.sessionId)} onSelect={() => void runAgentAction(summary, 'close')}><HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />{t('common.close')}</ContextMenuItem>
+              </ContextMenuContent>
+              </ContextMenu>
+            );
+
+  };
+  return (
+    <SidebarMenuSubItem
+      key={workspace.id}
+      className={cn(
+        'rounded-lg transition-colors duration-150 ease-out motion-reduce:transition-none',
+        workspaceActive && 'bg-sidebar-accent/40',
+      )}
+    >
+      <div className="flex min-w-0 items-center rounded-lg pr-1.5 transition-colors duration-150 ease-out hover:bg-sidebar-hover motion-reduce:transition-none">
+      <SidebarMenuSubButton
+        asChild
+        isActive={workspaceActive}
+        className={cn(
+          'min-w-0 flex-1 translate-x-0 bg-transparent pl-3 pr-1.5 transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-transparent data-active:bg-transparent data-active:font-medium data-active:hover:bg-transparent',
+          workspace.availability === 'unavailable' && 'text-muted-foreground',
+        )}
+      >
+        <button type="button" aria-current={workspaceActive ? 'location' : undefined} onClick={() => { setOpenAgentCardKey(undefined); onSelectWorkspace(workspace); }}>
+          <HugeiconsIcon icon={GitBranchIcon} className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate text-left">{project.vcs === 'none' ? t('navigation.folder') : (workspace.branch ?? t('navigation.detachedHead'))}</span>
+        </button>
+      </SidebarMenuSubButton>
+      <Button variant="ghost" size="icon" className="size-6 shrink-0 aria-expanded:bg-transparent" aria-label={t(workspaceExpanded ? 'navigation.collapseWorkspace' : 'navigation.expandWorkspace')} aria-expanded={workspaceExpanded} aria-controls={`workspace-content-${workspace.id}`} onClick={() => toggleWorkspace(workspace.id)}>
+        <motion.span initial={false} animate={{ rotate: workspaceExpanded ? 90 : 0 }} transition={{ duration: reducedMotion ? 0 : 0.2 }} className="inline-flex"><HugeiconsIcon icon={ArrowRight01Icon} className="size-3.5" aria-hidden /></motion.span>
+      </Button>
+      </div>
+      <SidebarDisclosure id={`workspace-content-${workspace.id}`} expanded={workspaceExpanded || visibleSummaries.length > 0}>
+        {workspaceExpanded ? <VirtualAgentRows workspace={workspace} navigation={navigation} scrollRef={scrollRef} renderAgent={renderAgent} protectedKey={contextAgent ?? openAgentCardKey} /> : <CollapsedAgentGroups summaries={visibleSummaries} receipts={agentCompletionReadIds} activeKey={activeSummary ? workspaceAgentSummaryKey(activeSummary) : undefined} renderAgent={renderAgent} t={t} />}
+
+      </SidebarDisclosure>
+    </SidebarMenuSubItem>
+  );
+}
+
+/** Renders Project, Workspace, and Agent navigation without exposing runtime details. */
+export function WorkspaceSidebar({ isMac, projects, application, onAddProject, onSelectWorkspace, onSelectChat, onShowStandaloneChat, onOpenSettings }: WorkspaceSidebarProps) {
+  const { t, i18n } = useTranslation();
+  const agentSummariesLoading = useAppStore((state) => state.workspaceAgentSummariesLoading);
+  const agentSummariesError = useAppStore((state) => state.workspaceAgentSummariesError);
+  const loadChatSummaries = useAppStore((state) => state.loadWorkspaceAgentSummaries);
+  const [collapsedProjects, setCollapsedProjects] = useState(() => readDisclosure(COLLAPSED_PROJECTS_STORAGE_KEY));
+  const [closingProjects, setClosingProjects] = useState<Map<string, Set<string>>>(() => new Map());
+  const visibleWorkspaceIds = useRef(new Set<string>());
+  const projectTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const [collapsedWorkspaces, setCollapsedWorkspaces] = useState(() => readDisclosure(COLLAPSED_WORKSPACES_STORAGE_KEY));
+  const reducedMotion = useReducedMotion();
+  const manageAgent = useAppStore((state) => state.manageAgent);
+  const [renameAgent, setRenameAgent] = useState<WorkspaceAgentSummary>();
+  const [renameTitle, setRenameTitle] = useState('');
+  const [agentActionError, setAgentActionError] = useState<string>();
+  const [busyAgent, setBusyAgent] = useState<string>();
+  const [contextAgent, setContextAgent] = useState<string>();
+  /** Keeps action errors visible and prevents repeated destructive requests. */
+  const runAgentAction = async (summary: WorkspaceAgentSummary, action: 'rename' | 'archive' | 'close', title?: string): Promise<void> => {
+    setOpenAgentCardKey(undefined);
+    setAgentActionError(undefined);
+    setBusyAgent(workspaceAgentSummaryKey(summary));
+    try { await manageAgent(summary, action, title); if (action === 'rename') setRenameAgent(undefined); }
+    catch (error) { setAgentActionError(error instanceof Error ? error.message : String(error)); }
+    finally { setBusyAgent(undefined); }
+  };
+  const [openAgentCardKey, setOpenAgentCardKey] = useState<string>();
+  const now = useSidebarNow();
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
+  const scrollRef = useMemo(() => ({ current: scrollElement }), [scrollElement]);
+
+  /** Updates one Project disclosure state and keeps it across Renderer restarts. */
+  const toggleProject = (projectId: string): void => {
+    setOpenAgentCardKey(undefined);
+    const timer = projectTimers.current.get(projectId);
+    if (timer) clearTimeout(timer);
+    if (!collapsedProjects.has(projectId)) {
+      const visible = new Set(visibleWorkspaceIds.current);
+      setClosingProjects((current) => new Map(current).set(projectId, visible));
+      projectTimers.current.set(projectId, setTimeout(() => {
+        setClosingProjects((current) => { const next = new Map(current); next.delete(projectId); return next; });
+        projectTimers.current.delete(projectId);
+      }, 220));
+    } else setClosingProjects((current) => { const next = new Map(current); next.delete(projectId); return next; });
+    setCollapsedProjects((current) => {
+      const next = new Set(current);
+      if (next.has(projectId)) next.delete(projectId);
+      else next.add(projectId);
+      writeDisclosure(COLLAPSED_PROJECTS_STORAGE_KEY, next);
+      return next;
+    });
+  };
+
+  /** Keeps Workspace selection independent from its persisted disclosure preference. */
+  const toggleWorkspace = (workspaceId: string): void => {
+    setOpenAgentCardKey(undefined);
+    setCollapsedWorkspaces((current) => {
+      const next = new Set(current);
+      if (next.has(workspaceId)) next.delete(workspaceId);
+      else next.add(workspaceId);
+      writeDisclosure(COLLAPSED_WORKSPACES_STORAGE_KEY, next);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    setOpenAgentCardKey(undefined);
+  }, [application?.currentView, application?.currentWorkspaceId]);
+  useEffect(() => () => { for (const timer of projectTimers.current.values()) clearTimeout(timer); }, []);
+
+  const projectRows = useMemo(() => projects.flatMap(({ project, workspaces }) => {
+    const expanded = !collapsedProjects.has(project.id);
+    return [{ key: project.id, project, expanded, workspace: undefined as Workspace | undefined },
+      ...workspaces.filter((workspace) => expanded || closingProjects.get(project.id)?.has(workspace.id)).map((workspace) => ({ key: workspace.id, project, expanded, workspace }))];
+  }), [projects, collapsedProjects, closingProjects]);
 
   return (
-    <Sidebar className="workspace-sidebar-container select-none" collapsible="offcanvas">
+    <AgentSidebarContext.Provider value={{ application, onSelectWorkspace, onSelectChat, toggleWorkspace, setOpenAgentCardKey, openAgentCardKey, contextAgent, setContextAgent, busyAgent, runAgentAction, setRenameTitle, setRenameAgent, scrollRef, now }}><Sidebar className="workspace-sidebar-container select-none" collapsible="offcanvas">
       <SidebarHeader className={cn('window-drag-region h-13 shrink-0 justify-center px-3', isMac && 'pl-21')} />
-      <SidebarContent>
+      <SidebarContent ref={setScrollElement} onScrollCapture={() => setOpenAgentCardKey(undefined)}>
         <SidebarGroup>
           <SidebarGroupLabel>{t('navigation.projects')}</SidebarGroupLabel>
-          <Button
-            className="absolute top-3 right-3"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t('navigation.addProject')}
-            title={t('navigation.addProject')}
-            onClick={onAddProject}
-          >
-            <HugeiconsIcon icon={FolderAddIcon} data-icon="inline-start" aria-hidden="true" />
+          <Button className="absolute top-3 right-3 size-7 p-0" variant="ghost" size="sm" aria-label={t('navigation.addProject')} title={t('navigation.addProject')} onClick={() => { setOpenAgentCardKey(undefined); onAddProject(); }}>
+            <HugeiconsIcon icon={FolderAddIcon} aria-hidden="true" />
           </Button>
           <SidebarGroupContent>
-            {projects.length === 0 ? (
-              <p className="px-2 py-1 text-xs text-muted-foreground">{t('navigation.noProjects')}</p>
-            ) : (
-              <SidebarMenu>
-                {projects.map(({ project, workspaces }) => (
-                  <SidebarMenuItem key={project.id}>
-                    <div className="flex items-center gap-1">
-                      <SidebarMenuButton
-                        className="min-w-0 flex-1"
-                        onClick={() => workspaces[0] && onSelectWorkspace(workspaces[0])}
-                      >
-                        <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
-                        <span>{project.name}</span>
-                      </SidebarMenuButton>
-                    </div>
-                    <SidebarMenuSub>
-                      {workspaces.map((workspace) => {
-                        const agents = Object.values(terminalSessions).filter((session) => session.workspaceId === workspace.id && session.state === 'running' && session.agent);
-                        const hasWaiting = agents.some((session) => session.agent?.activity === 'waiting-input' || session.agent?.activity === 'waiting-permission');
-                        const hasWorking = agents.some((session) => session.agent?.activity === 'working');
-                        const hasUnread = agents.some((session) => unreadAgentSessions[session.id]);
-                        return <Fragment key={workspace.id}>
-                        <SidebarMenuSubItem>
-                          <SidebarMenuSubButton
-                            asChild
-                            isActive={application?.currentView === 'workspace' && application.currentWorkspaceId === workspace.id}
-                            className={cn('w-full', workspace.availability === 'unavailable' && 'text-muted-foreground')}
-                          >
-                            <button type="button" onClick={() => onSelectWorkspace(workspace)}>
-                              <span className="min-w-0 flex-1 truncate text-left">
-                                {project.vcs === 'none' ? t('navigation.folder') : (workspace.branch ?? t('navigation.detachedHead'))}
-                              </span>
-                              {agents.length > 0 ? <span className="flex shrink-0 items-center gap-1 text-muted-foreground" aria-label={t('navigation.agentCount', { count: agents.length })}>
-                                <span className={cn('size-1.5 rounded-full', hasWaiting ? 'bg-amber-500' : hasWorking ? 'bg-primary animate-pulse' : hasUnread ? 'bg-blue-500' : 'bg-muted-foreground/50')} />
-                                <span className="tabular-nums">{agents.length}</span>
-                              </span> : null}
-                            </button>
-                          </SidebarMenuSubButton>
-                        </SidebarMenuSubItem>
-                        {agents.map((session) => session.agent ? (
-                          <SidebarMenuSubItem key={session.id} className="ml-4">
-                            <SidebarMenuSubButton asChild className="w-full text-muted-foreground">
-                              <button type="button" onClick={() => void activateTerminalPane(workspace.id, session.tabId, session.paneId)}>
-                                <ProviderIcon kind={session.agent.kind} displayName={providerDisplayName(session.agent.kind)} className="size-3.5" />
-                                <span className="min-w-0 flex-1 truncate text-left">{terminalSessionDisplayTitle(
-                                  session.agent,
-                                  session.terminalTitle,
-                                  terminalCustomTitle(workspaceSession, workspace.id, session.tabId),
-                                )}</span>
-                                <span className="shrink-0 text-[0.9em]">{agentActivityLabel(session.agent.activity, t)}</span>
-                                {unreadAgentSessions[session.id] ? <span className="size-1.5 rounded-full bg-blue-500" aria-label={t('navigation.unreadAgent')} /> : null}
-                              </button>
-                            </SidebarMenuSubButton>
-                          </SidebarMenuSubItem>
-                        ) : null)}
-                        </Fragment>;
-                      })}
-                    </SidebarMenuSub>
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
+            {projects.length === 0 ? <p className="px-2 py-1 text-xs text-muted-foreground">{t('navigation.noProjects')}</p> : (
+<SidebarVirtualList scrollRef={scrollRef} rows={projectRows} getKey={(row) => row.key} overscan={1}
+                onRangeChange={(rows) => { visibleWorkspaceIds.current = new Set(rows.flatMap((row) => row.workspace ? [row.workspace.id] : [])); }}
+                protectedKeys={[renameAgent?.workspaceId, ...(contextAgent ? useAppStore.getState().workspaceAgentSummaries.filter((summary) => workspaceAgentSummaryKey(summary) === contextAgent).map((summary) => summary.workspaceId) : [])].filter((id): id is Workspace['id'] => Boolean(id))}
+                estimateSize={(row) => {
+                  if (!row.workspace) return 32;
+                  if (!row.expanded) return 0;
+                  const navigation = useAgentNavigation.getState().workspaces[row.workspace.id];
+                  if (collapsedWorkspaces.has(row.workspace.id)) return navigation?.active.length ? 68 : 36;
+                  const historyCount = navigation?.pages.length ? navigation.pages.reduce((count, page) => count + page.count, 0) : 50;
+                  return 36 + ((navigation?.active.length ?? 0) + historyCount) * 28;
+                }}
+                renderRow={(row) => row.workspace ? <SidebarDisclosure id={`project-workspace-${row.workspace.id}`} expanded={row.expanded}>
+                    <ul className="ml-4 w-[calc(100%-1rem)] pb-2"><WorkspaceAgentSection workspace={row.workspace} project={row.project} workspaceExpanded={!collapsedWorkspaces.has(row.workspace.id)} /></ul>
+                  </SidebarDisclosure>
+                  : <SidebarMenuButton className="w-full transition-colors duration-150 ease-out hover:bg-sidebar-hover motion-reduce:transition-none" aria-expanded={row.expanded} onClick={() => toggleProject(row.project.id)}>
+                      <HugeiconsIcon icon={row.expanded ? Folder02Icon : Folder01Icon} aria-hidden="true" /><span>{row.project.name}</span>
+                    </SidebarMenuButton>} />
             )}
+            {agentSummariesError ? (
+              <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground"><span className="min-w-0 flex-1 truncate">{t('navigation.agentListUnavailable')}</span><Button variant="ghost" size="xs" onClick={() => void loadChatSummaries()}>{t('common.refresh')}</Button></div>
+            ) : agentSummariesLoading ? (
+              <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground"><Spinner className="size-3 motion-reduce:animate-none" /><span>{t('navigation.loadingAgents')}</span></div>
+            ) : null}
           </SidebarGroupContent>
         </SidebarGroup>
         <SidebarGroup>
           <SidebarGroupLabel>{t('navigation.chats')}</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton isActive={application?.currentView === 'standalone-chat'} onClick={onShowStandaloneChat}>
-                  <HugeiconsIcon icon={Chat01Icon} aria-hidden="true" />
-                  <span>{t('navigation.standaloneChat')}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
+          <SidebarGroupContent><SidebarMenu><SidebarMenuItem><SidebarMenuButton isActive={application?.currentView === 'standalone-chat'} onClick={() => { setOpenAgentCardKey(undefined); onShowStandaloneChat(); }}><HugeiconsIcon icon={Chat01Icon} aria-hidden="true" /><span>{t('navigation.standaloneChat')}</span></SidebarMenuButton></SidebarMenuItem></SidebarMenu></SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <Button className="w-full justify-start font-normal" variant="ghost" size="default" onClick={onOpenSettings}>
-              <HugeiconsIcon icon={Settings02Icon} data-icon="inline-start" aria-hidden="true" />
-              <span>{t('navigation.settings')}</span>
-            </Button>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
-    </Sidebar>
+      {agentActionError && !renameAgent ? <p role="alert" className="px-3 text-[length:var(--ui-font-size)] text-destructive">{agentActionError}</p> : null}
+      <Dialog open={Boolean(renameAgent)} onOpenChange={(open) => { if (!open && !busyAgent) { setRenameAgent(undefined); setAgentActionError(undefined); } }}>
+        <DialogContent closeLabel={t('common.close')}><DialogHeader><DialogTitle>{t('navigation.renameAgent')}</DialogTitle></DialogHeader>
+          <form onSubmit={(event) => { event.preventDefault(); if (renameAgent && renameTitle.trim() && !busyAgent) void runAgentAction(renameAgent, 'rename', renameTitle.trim()); }}>
+            <Input autoFocus aria-label={t('navigation.agentTitle')} value={renameTitle} maxLength={renameAgent?.kind === 'terminal' ? 80 : 160} onChange={(event) => setRenameTitle(event.target.value)} />
+            {agentActionError ? <p role="alert" className="mt-2 text-destructive">{agentActionError}</p> : null}
+            <DialogFooter className="mt-4"><Button type="submit" disabled={!renameTitle.trim() || Boolean(busyAgent)}>{t('navigation.renameAgent')}</Button></DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <SidebarFooter><SidebarMenu><SidebarMenuItem><Button className="w-full justify-start font-normal" variant="ghost" size="default" onClick={() => { setOpenAgentCardKey(undefined); onOpenSettings(); }}><HugeiconsIcon icon={Settings02Icon} data-icon="inline-start" aria-hidden="true" /><span>{t('navigation.settings')}</span></Button></SidebarMenuItem></SidebarMenu></SidebarFooter>
+    </Sidebar></AgentSidebarContext.Provider>
   );
 }
 
-function agentActivityLabel(activity: TerminalAgentActivity, t: TFunction): string {
+/** Resolves the localized label shared by activity icons and assistive text. */
+function agentActivityLabel(activity: AgentActivity, t: TFunction): string {
   const keys = {
     idle: 'navigation.agentActivity.idle',
+    connecting: 'navigation.agentActivity.connecting',
     working: 'navigation.agentActivity.working',
     'waiting-permission': 'navigation.agentActivity.waiting-permission',
     'waiting-input': 'navigation.agentActivity.waiting-input',
+    'plan-ready': 'navigation.agentActivity.plan-ready',
     done: 'navigation.agentActivity.done',
+    interrupted: 'navigation.agentActivity.interrupted',
+    failed: 'navigation.agentActivity.failed',
     unknown: 'navigation.agentActivity.unknown',
   } as const;
   return t(keys[activity]);

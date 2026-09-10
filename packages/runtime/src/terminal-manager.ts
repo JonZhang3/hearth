@@ -1,8 +1,10 @@
+import { removeWorkspaceTabFromSession } from '@hearth/core';
 import { randomUUID } from 'node:crypto';
 import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import {
+  type TerminalAgentManageInput, type TerminalLayoutNode,
   TerminalSessionIdSchema,
   TerminalLinkResolutionIdSchema,
   TerminalSessionSchema,
@@ -38,6 +40,7 @@ import {
   type TerminalWriteResult,
   type RuntimeInstanceId,
   type WorkspaceSession,
+  type WorkspaceAgentSummary,
   type ProviderInstanceId,
 } from '@hearth/contracts';
 import { createTerminalTab, insertWorkspaceTab, normalizeWorkspaceSession } from '@hearth/core';
@@ -211,19 +214,43 @@ export class TerminalManager {
       const lastAssistantMessage = update.lastAssistantMessage ?? (resetTurn ? undefined : previous?.lastAssistantMessage);
       const toolName = update.toolName ?? (resetTurn ? undefined : previous?.toolName);
       const toolInput = update.toolInput ?? (resetTurn ? undefined : previous?.toolInput);
+      const updatedAt = new Date().toISOString();
+      const repeatedAssistantMessage = Boolean(
+        update.lastAssistantMessage
+        && previous?.lastAssistantMessage === update.lastAssistantMessage
+        && !resetTurn,
+      );
+      const lastResponseAt = update.lastAssistantMessage
+        ? repeatedAssistantMessage
+          ? previous?.lastResponseAt
+          : update.lastAssistantMessageAt ?? (update.replayed ? previous?.lastResponseAt : updatedAt)
+        : agentIdentityChanged
+          ? undefined
+          : previous?.lastResponseAt;
+      const completedAt = update.activity === 'done' && update.replayed !== true
+        ? previous?.activity === 'done' && !resetTurn
+          ? previous.completedAt ?? updatedAt
+          : updatedAt
+        : resetTurn
+          ? undefined
+          : previous?.completedAt;
       managed.session = TerminalSessionSchema.parse({
         ...managed.session,
         ...(isShellFallbackTitle(managed.session.terminalTitle, managed.shellName, managed.session.cwd) ? { terminalTitle: undefined } : {}),
         agent: {
           kind: update.kind,
-          activity: update.activity,
+          activity: update.metadataOnly && !agentIdentityChanged ? previous?.activity ?? 'idle' : update.activity,
           generation,
           statusSequence: (previous?.statusSequence ?? 0) + 1,
-          updatedAt: new Date().toISOString(),
+          updatedAt,
+          ...(lastResponseAt ? { lastResponseAt } : {}),
+          ...(completedAt ? { completedAt } : {}),
+          ...(update.modelId ? { modelId: update.modelId } : !agentIdentityChanged && previous?.modelId ? { modelId: previous.modelId } : {}),
           ...(providerSessionId ? { providerSessionId } : {}),
+          ...((!agentIdentityChanged || (previous?.kind === update.kind && !previous.providerSessionId)) && previous?.customTitle ? { customTitle: previous.customTitle } : {}),
           ...(title ? { chatTitle: title.title, chatTitleSource: title.source } : {}),
           ...(lastAssistantMessage ? { lastAssistantMessage } : {}),
-          ...(update.interactionMessage ? { interactionMessage: update.interactionMessage } : {}),
+          ...(update.interactionMessage ? { interactionMessage: update.interactionMessage } : update.metadataOnly && !agentIdentityChanged && previous?.interactionMessage ? { interactionMessage: previous.interactionMessage } : {}),
           ...(toolName ? { toolName } : {}),
           ...(toolInput ? { toolInput } : {}),
           ...(update.replayed ? { replayed: true } : {}),
@@ -236,6 +263,33 @@ export class TerminalManager {
       }
       this.syncFallbackInspection(managed);
     });
+  }
+
+  /** Renames one native Agent or closes its Pane without affecting sibling processes. */
+  async manageAgent(input: TerminalAgentManageInput, snapshots: SessionSnapshotStore): Promise<WorkspaceSession> {
+    const managed = this.require(input.sessionId);
+    const agent = managed.session.agent;
+    if (!agent || agent.providerSessionId !== input.providerSessionId) throw new HearthRuntimeError('AGENT_SESSION_CHANGED', 'The Agent conversation has changed.');
+    const { workspaceId, tabId, paneId } = managed.session;
+    if (input.action === 'rename') {
+      if (!input.title) throw new HearthRuntimeError('AGENT_TITLE_REQUIRED', 'Enter a title.');
+      managed.session = TerminalSessionSchema.parse({ ...managed.session, agent: { ...agent, customTitle: input.title } });
+      this.publishSession(managed.session);
+      return snapshots.getWorkspace(workspaceId);
+    }
+    await this.close({ sessionId: input.sessionId, deleteHistory: true, confirmedRunningProcess: true });
+    const current = snapshots.getWorkspace(workspaceId);
+    const tab = current.tabs.find((item) => item.id === tabId);
+    const parsed = TerminalTabSchema.safeParse(tab);
+    if (!parsed.success) return current;
+    const remaining = parsed.data.panes.filter((pane) => pane.id !== paneId);
+    if (!remaining.length) return snapshots.updateWorkspace(removeWorkspaceTabFromSession(current, tabId) ?? current);
+    const remove = (node: TerminalLayoutNode): TerminalLayoutNode | null => {
+      if (node.kind === 'leaf') return node.paneId === paneId ? null : node;
+      const first = remove(node.first), second = remove(node.second);
+      return first && second ? { ...node, first, second } : first ?? second;
+    };
+    return snapshots.updateWorkspace({ ...current, tabs: current.tabs.map((item) => item.id === tabId ? { ...parsed.data, panes: remaining, layout: remove(parsed.data.layout)!, activePaneId: parsed.data.activePaneId === paneId ? remaining[0]!.id : parsed.data.activePaneId } : item) });
   }
 
   /** Creates a persisted Terminal tab and registers its one-shot Provider launch inside Runtime memory. */
@@ -251,7 +305,7 @@ export class TerminalManager {
     if (!current.tabGroups.some(({ id }) => id === input.targetGroupId)) {
       throw new HearthRuntimeError('WORKSPACE_TAB_GROUP_NOT_FOUND', 'The selected Tab Group is unavailable.');
     }
-    const tab = createTerminalTab({ id: input.tabId, paneId: input.paneId, title });
+    const tab = createTerminalTab({ id: input.tabId, paneId: input.paneId, title, providerInstanceId: input.providerInstanceId });
     const workspaceSession = sessions.updateWorkspace(insertWorkspaceTab(current, tab, input.targetGroupId));
     this.pendingProviderLaunches.set(this.paneKey({
       workspaceId: input.workspaceId,
@@ -368,6 +422,60 @@ export class TerminalManager {
         (!input.workspaceId || session.workspaceId === input.workspaceId) && (!input.tabId || session.tabId === input.tabId),
       ),
     };
+  }
+
+  /** Projects live Provider CLI panes into the shared Sidebar Agent summary shape. */
+  listAgentSummaries(workspaces: readonly WorkspaceSession[], sessionId?: TerminalSession['id']): WorkspaceAgentSummary[] {
+    const workspaceById = new Map(workspaces.map((workspace) => [workspace.workspaceId, workspace]));
+    const summaries: WorkspaceAgentSummary[] = [...this.sessions.values()].flatMap(({ session }) => {
+      if (sessionId && session.id !== sessionId) return [];
+      if (!workspaceById.has(session.workspaceId)) return [];
+      if (!session.agent || !['creating', 'running'].includes(session.state)) return [];
+      const workspace = workspaceById.get(session.workspaceId);
+      const tab = workspace?.tabs.find((candidate) => candidate.id === session.tabId);
+      const terminal = tab ? TerminalTabSchema.safeParse(tab) : undefined;
+      const pane = terminal?.success ? terminal.data.panes.find((candidate) => candidate.id === session.paneId) : undefined;
+      const activity = session.state === 'creating' ? 'connecting' : session.agent.activity;
+      const completedAt = activity === 'done' && session.agent.replayed !== true ? session.agent.completedAt : undefined;
+      return [{
+        kind: 'terminal' as const,
+        providerSessionId: session.agent.providerSessionId,
+        workspaceId: session.workspaceId,
+        tabId: session.tabId,
+        paneId: session.paneId,
+        sessionId: session.id,
+        title: terminal?.success
+          ? session.agent.customTitle?.trim() || terminal.data.customTitle?.trim() || session.agent.chatTitle?.trim() || providerAgentDisplayName(session.agent.kind)
+          : session.agent.customTitle?.trim() || session.agent.chatTitle?.trim() || providerAgentDisplayName(session.agent.kind),
+        providerKind: session.agent.kind,
+        modelId: session.agent.modelId ?? null,
+        providerInstanceId: session.providerInstanceId ?? pane?.providerInstanceId ?? null,
+        activity,
+        createdAt: session.createdAt,
+        updatedAt: session.agent.updatedAt,
+        lastResponseAt: session.agent.lastResponseAt ?? null,
+        completionId: completedAt ? `${session.agent.generation}:${completedAt}` : null,
+        statusSequence: session.agent.statusSequence,
+      }];
+    });
+    if (sessionId) return summaries;
+    for (const workspace of workspaces) {
+      for (const tab of workspace.tabs) {
+        const terminal = TerminalTabSchema.safeParse(tab);
+        if (!terminal.success) continue;
+        for (const pane of terminal.data.panes) {
+          if ([...this.sessions.values()].some(({ session }) => session.workspaceId === workspace.workspaceId && session.paneId === pane.id)) continue;
+          const record = this.storage.getTerminalAgentRecovery(workspace.workspaceId, terminal.data.id, pane.id);
+          if (!record) continue;
+          summaries.push({ kind: 'terminal', providerSessionId: record.providerSessionId, workspaceId: workspace.workspaceId, tabId: terminal.data.id, paneId: pane.id, sessionId: null,
+            title: record.metadata?.customTitle || terminal.data.customTitle || record.metadata?.title || providerAgentDisplayName(record.agentKind),
+            providerKind: record.agentKind, providerInstanceId: pane.providerInstanceId ?? null, modelId: record.metadata?.modelId ?? null,
+            activity: record.status === 'failed' ? 'failed' : 'unknown', createdAt: record.capturedAt, updatedAt: record.updatedAt,
+            lastResponseAt: record.metadata?.lastResponseAt ?? null, completionId: null, statusSequence: 0 });
+        }
+      }
+    }
+    return summaries;
   }
 
   /** Captures model and sequence state inside the same output queue used by clear and PTY data. */
@@ -558,6 +666,8 @@ export class TerminalManager {
         providerLaunchFailureMessage = `The Provider CLI could not be started: ${error instanceof Error ? error.message : String(error)}`;
       }
     }
+    const launchKind = recovery?.record.agentKind ?? providerLaunch?.agent;
+    const createdAt = new Date().toISOString();
     const creating = TerminalSessionSchema.parse({
       id: sessionId,
       runtimeInstanceId: this.runtimeInstanceId,
@@ -569,7 +679,18 @@ export class TerminalManager {
       cols: input.cols,
       rows: input.rows,
       cwd,
-      createdAt: new Date().toISOString(),
+      createdAt,
+      ...(pendingProviderInstanceId ? { providerInstanceId: pendingProviderInstanceId } : {}),
+      ...(launchKind ? {
+        agent: {
+          kind: launchKind,
+          activity: 'connecting',
+          ...(recovery?.record.metadata ? { customTitle: recovery.record.metadata.customTitle, chatTitle: recovery.record.metadata.title, chatTitleSource: recovery.record.metadata.titleSource, modelId: recovery.record.metadata.modelId, lastResponseAt: recovery.record.metadata.lastResponseAt } : {}),
+          generation: 1,
+          statusSequence: 0,
+          updatedAt: createdAt,
+        },
+      } : {}),
       ...(input.target.kind === 'ssh' ? { exit: undefined } : {}),
     });
     this.publishSession(creating);
@@ -650,10 +771,13 @@ export class TerminalManager {
         process: processHandle.identity,
         ...(agentLaunch ? {
           agent: {
+            ...creating.agent,
             kind: agentLaunch.agent,
             activity: 'idle',
             generation: 1,
             statusSequence: 0,
+            ...(creating.agent?.customTitle ? { customTitle: creating.agent.customTitle } : {}),
+            ...(creating.agent?.lastResponseAt ? { lastResponseAt: creating.agent.lastResponseAt } : {}),
             // Native resume already has an exact identity; a new hook may not
             // arrive until the user submits another prompt.
             ...(recovery && !recoveryLaunchFailed ? { providerSessionId: recovery.record.providerSessionId } : {}),
@@ -865,6 +989,14 @@ export class TerminalManager {
   }
 
   private publishSession(session: TerminalSession): void {
+    const agent = session.agent;
+    if (agent?.providerSessionId) {
+      const record = this.storage.getTerminalAgentRecovery?.(session.workspaceId, session.tabId, session.paneId);
+      if (record?.providerSessionId === agent.providerSessionId && record.agentKind === agent.kind) {
+        const metadata = { title: agent.chatTitle, titleSource: agent.chatTitleSource, customTitle: agent.customTitle, modelId: agent.modelId, lastResponseAt: agent.lastResponseAt };
+        if (JSON.stringify(record.metadata) !== JSON.stringify(metadata)) this.storage.saveTerminalAgentRecovery({ ...record, metadata });
+      }
+    }
     this.events.publish({ eventId: randomUUID(), createdAt: new Date().toISOString(), type: 'terminal.sessionChanged', session });
   }
 
@@ -1080,16 +1212,21 @@ export class TerminalManager {
         || requestGeneration !== managed.agentTitleRefreshGeneration
         || current?.generation !== expectedAgentGeneration
         || current.providerSessionId !== expectedProviderSessionId
-        || (resolved.source === 'prompt' && current.chatTitleSource === 'native')
-        || (current.chatTitle === resolved.title && current.chatTitleSource === resolved.source)
+        || managed.session.state !== 'running'
       ) return;
+      const title = mergeAgentChatTitle(current.chatTitle && current.chatTitleSource ? { title: current.chatTitle, source: current.chatTitleSource } : undefined, resolved.title, false);
+      const metadata = { ...current, ...(title ? { chatTitle: title.title, chatTitleSource: title.source } : {}), ...(resolved.modelId ? { modelId: resolved.modelId } : {}), ...(resolved.lastResponseAt && (!current.lastResponseAt || resolved.lastResponseAt > current.lastResponseAt) ? { lastResponseAt: resolved.lastResponseAt } : {}) };
+      if (JSON.stringify(metadata) === JSON.stringify(current)) return;
       managed.session = TerminalSessionSchema.parse({
         ...managed.session,
-        agent: { ...current, chatTitle: resolved.title, chatTitleSource: resolved.source },
+        agent: metadata,
       });
       this.publishSession(managed.session);
     } finally {
-      if (requestGeneration === managed.agentTitleRefreshGeneration) managed.agentTitleRefreshPending = false;
+      if (requestGeneration === managed.agentTitleRefreshGeneration) {
+        managed.agentTitleRefreshPending = false;
+        if (managed.session.state === 'running' && managed.session.agent?.providerSessionId !== expectedProviderSessionId) void this.refreshAgentChatTitle(managed, true);
+      }
     }
   }
 
@@ -1110,6 +1247,14 @@ const PROVIDER_TERMINAL_TITLES: Record<NonNullable<TerminalSession['agent']>['ki
   opencode: ['opencode'],
   pi: ['pi', 'π'],
 };
+
+/** Returns the stable product name shared by Runtime summaries and Renderer rows. */
+function providerAgentDisplayName(kind: NonNullable<TerminalSession['agent']>['kind']): string {
+  if (kind === 'claude') return 'Claude Code';
+  if (kind === 'opencode') return 'OpenCode';
+  if (kind === 'pi') return 'Pi';
+  return 'Codex';
+}
 
 /** Preserves a shell-owned title and replaces only an absent or Provider-owned title after Agent exit. */
 export function terminalTitleAfterAgentExit(

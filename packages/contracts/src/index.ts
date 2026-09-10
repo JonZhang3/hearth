@@ -1,4 +1,5 @@
 export * from './events.ts';
+export * from './agent.ts';
 export * from './browser.ts';
 export * from './external-applications.ts';
 export * from './file-baseline.ts';

@@ -167,6 +167,12 @@
   },
   "editor": { "closeFind": "Close", "copy": "Copy", "cut": "Cut", "find": "Find", "findInSelection": "Find in selection", "findOptions": "Find options", "hideReplace": "Hide replace", "keepDraft": "Keep draft", "matchCase": "Match case", "matches": "{{current}} of {{total}}", "nextMatch": "Next match", "noResults": "No results", "paste": "Paste", "pasteReadFailed": "Unable to read the clipboard.", "pasteTooLarge": "Paste content is too large.", "preserveCase": "Preserve case", "previousMatch": "Previous match", "regex": "Use regular expression", "reloadFromDisk": "Reload", "replace": "Replace", "replaceAll": "Replace all", "replaceOne": "Replace", "saveConflict": "The file changed on disk. Review the conflict before saving again.", "showReplace": "Show replace", "wholeWord": "Match whole word" },
   "navigation": {
+    "latestAgents": "Show latest chats",
+    "noAgents": "No conversations",
+    "loadMoreAgents": "Load more chats",
+    "archiveChat": "Archive chat", "renameAgent": "Rename", "agentTitle": "Title",
+    "showAgentGroup": "Show all {{count}} agents",
+    "collapseWorkspace": "Collapse Workspace", "expandWorkspace": "Expand Workspace",
     "addProject": "Add project",
     "chats": "Chats",
     "detachedHead": "Detached HEAD",
@@ -179,8 +185,10 @@
     "standaloneChat": "Standalone Chat",
     "toggleSidebar": "Toggle sidebar",
     "agentCount": "{{count}} agents",
-    "unreadAgent": "Agent completed",
-    "agentActivity": { "idle": "Idle", "working": "Working", "waiting-permission": "Permission", "waiting-input": "Input", "done": "Done", "unknown": "Unknown" }
+    "loadingAgents": "Loading agents…",
+    "agentListUnavailable": "Agents unavailable",
+    "unreadAgent": "Agent done",
+    "agentModelUnknown": "Unknown model", "agentProviderUnknown": "Agent Provider", "agentSource": { "chat": "Chat", "terminal": "Terminal" }, "agentTime": { "justNow": "now", "minutes": "{{count}}m", "hours": "{{count}}h", "days": "{{count}}d", "noResponse": "No response" }, "agentActivity": { "idle": "Idle", "connecting": "Connecting", "working": "Working", "waiting-permission": "Pending approval", "waiting-input": "Awaiting input", "plan-ready": "Plan ready", "done": "Done", "interrupted": "Interrupted", "failed": "Failed", "unknown": "Unknown" }
   },
   "workspace": { "unsavedTitle": "Save changes?", "unsavedTabDescription": "This tab has unsaved changes. Save them before closing?", "unsavedApplicationDescription": "Some files have unsaved changes. Save them before closing Hearth?", "save": "Save", "discard": "Discard",
     "browser": "Browser",
@@ -307,10 +315,11 @@
     "updating-files": "Updating files"
   },
   "settings": {
+    "archive": {"group": "Archived", "title": "Archived chats", "actions": "Actions", "deleteGroup": "Delete all chats in this group", "allChats": "All archived chats", "deleteAll": "Delete all", "search": "Search archived chats", "allProjects": "All projects", "allProviders": "All Providers", "unknownProject": "Unknown project", "loading": "Loading archived chats…", "noResults": "No matching chats", "empty": "No archived chats", "deleteOne": "Delete", "restore": "Unarchive", "deleteTitle": "Delete archived chats?", "deleteDescription": "Permanently delete {{count}} local chats from {{label}}? Provider history will be retained.", "partialFailure": "{{count}} chats could not be deleted."},
     "title": "Settings",
     "search": { "placeholder": "Search settings", "noResults": "No settings found" },
     "groups": { "general": "General", "workflow": "Workflow", "aiCapabilities": "AI capabilities" },
-    "sections": { "general": "General", "notifications": "Notifications", "appearance": "Appearance", "git-source-control": "Git & Source Control", "providers": "Agents" },
+    "sections": {"archived-chats": "Archived chats",  "general": "General", "notifications": "Notifications", "appearance": "Appearance", "git-source-control": "Git & Source Control", "providers": "Agents" },
     "notifications": { "timing": "Notification timing", "timingDescription": "Choose when Hearth may show native notifications.", "never": "Never", "when-unfocused": "Only when unfocused", "always": "Always", "sound": "Notification sound", "soundDescription": "Choose the sound Hearth plays when a system notification is delivered.", "systemSound": "System default", "soundVolume": "Notification volume", "soundVolumeDescription": "Set the playback volume for built-in notification sounds.", "soundPlaybackFailed": "Notification sound could not be played.", "permission": "Enable permission notifications", "permissionDescription": "Notify when notification permission is required.", "question": "Enable question notifications", "questionDescription": "Notify when input is required to continue." },
     "language": { "title": "Language", "description": "Choose the language used throughout the application.", "label": "Application language" },
     "autoSave": { "title": "Auto Save", "description": "Save file and editable Git diff changes automatically.", "off": "Off", "after-delay": "After delay", "on-focus-change": "On editor focus change", "on-window-change": "On window focus change", "delayTitle": "Auto Save delay", "delayDescription": "Milliseconds to wait after the last edit before saving." },

@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { AgentActivitySchema } from './agent.ts';
+import { ProviderInstanceIdSchema } from './provider.ts';
 
 const utf8Encoder = new TextEncoder();
 import { SshConnectionProfileIdSchema } from './ssh.ts';
@@ -24,7 +26,7 @@ export type ShellProfileId = z.infer<typeof ShellProfileIdSchema>;
 export const TerminalAgentKindSchema = z.enum(['codex', 'claude', 'pi', 'opencode']);
 export type TerminalAgentKind = z.infer<typeof TerminalAgentKindSchema>;
 
-export const TerminalAgentActivitySchema = z.enum(['idle', 'working', 'waiting-permission', 'waiting-input', 'done', 'unknown']);
+export const TerminalAgentActivitySchema = AgentActivitySchema;
 export type TerminalAgentActivity = z.infer<typeof TerminalAgentActivitySchema>;
 export const TerminalAgentChatTitleSourceSchema = z.enum(['native', 'prompt']);
 export type TerminalAgentChatTitleSource = z.infer<typeof TerminalAgentChatTitleSourceSchema>;
@@ -36,9 +38,13 @@ export const TerminalAgentStateSchema = z.object({
   generation: z.number().int().nonnegative(),
   statusSequence: z.number().int().nonnegative(),
   updatedAt: z.string().datetime(),
+  lastResponseAt: z.string().datetime().optional(),
+  completedAt: z.string().datetime().optional(),
   providerSessionId: z.string().min(1).max(512).optional(),
+  modelId: z.string().min(1).max(512).optional(),
   chatTitle: unicodeTextSchema(80, 'Agent chat title').optional(),
   chatTitleSource: TerminalAgentChatTitleSourceSchema.optional(),
+  customTitle: unicodeTextSchema(80, 'Agent title').optional(),
   lastAssistantMessage: unicodeTextSchema(4_096, 'Assistant message').optional(),
   interactionMessage: unicodeTextSchema(4_096, 'Interaction message').optional(),
   toolName: unicodeTextSchema(128, 'Tool name').optional(),
@@ -88,6 +94,7 @@ export type TerminalCwd = z.infer<typeof TerminalCwdSchema>;
 
 export const TerminalPaneConfigSchema = z.object({
   id: TerminalPaneIdSchema,
+  providerInstanceId: ProviderInstanceIdSchema.optional(),
   target: TerminalExecutionTargetSchema,
   shellProfileId: ShellProfileIdSchema.optional(),
   cwd: TerminalCwdSchema,
@@ -149,6 +156,7 @@ export const TerminalSessionSchema = z.object({
   rows: z.number().int().positive(),
   cwd: z.string(),
   process: ProcessIdentitySchema.optional(),
+  providerInstanceId: ProviderInstanceIdSchema.optional(),
   agent: TerminalAgentStateSchema.optional(),
   terminalTitle: z.string().min(1).max(128).optional(),
   createdAt: z.string().datetime(),
@@ -329,3 +337,7 @@ export const ResourceOwnershipRecordSchema = z.object({
   createdAt: z.string().datetime(),
 });
 export type ResourceOwnershipRecord = z.infer<typeof ResourceOwnershipRecordSchema>;
+
+
+export const TerminalAgentManageInputSchema = z.object({ sessionId: TerminalSessionIdSchema, providerSessionId: z.string().optional(), action: z.enum(['rename', 'close']), title: z.string().trim().min(1).max(80).optional() });
+export type TerminalAgentManageInput = z.infer<typeof TerminalAgentManageInputSchema>;

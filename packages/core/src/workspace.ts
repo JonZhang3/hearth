@@ -7,6 +7,7 @@ import {
   WorkspaceSessionSchema,
   type ApplicationSession,
   type PersistedWorkspaceSession,
+  type ProviderInstanceId,
   type TerminalLayoutNode,
   type TerminalTab,
   type WorkspaceTabGroup,
@@ -63,6 +64,7 @@ export function createWorkspaceSession(workspaceId: WorkspaceId): WorkspaceSessi
 interface CreateTerminalTabInput {
   id: string;
   paneId: string;
+  providerInstanceId?: ProviderInstanceId;
   title?: string;
   createdAt?: string;
 }
@@ -79,7 +81,7 @@ export function createTerminalTab(input: CreateTerminalTabInput): TerminalTab {
     createdAt,
     activePaneId: paneId,
     layout: { kind: 'leaf', paneId },
-    panes: [{ id: paneId, target: { kind: 'local' }, cwd: { kind: 'workspace' }, createdAt }],
+    panes: [{ id: paneId, target: { kind: 'local' }, cwd: { kind: 'workspace' }, createdAt, ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}) }],
   };
 }
 

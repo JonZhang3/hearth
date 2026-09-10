@@ -17,6 +17,13 @@ export class SessionSnapshotStore {
   private applicationDirty = false;
   private trailingTimer?: ReturnType<typeof setTimeout>;
   private maximumTimer?: ReturnType<typeof setTimeout>;
+  private readonly listeners = new Set<(session: WorkspaceSession) => void>();
+
+  /** Observes accepted Workspace state and already-committed archive transactions. */
+  onWorkspaceChanged(listener: (session: WorkspaceSession) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
 
   constructor(private readonly storage: RuntimeStorage) {}
 
@@ -34,6 +41,17 @@ export class SessionSnapshotStore {
     return session;
   }
 
+  /** Lists current Workspace snapshots while preserving unsaved in-memory Tab changes. */
+  listWorkspaces(): WorkspaceSession[] {
+    const sessions = new Map<WorkspaceId, WorkspaceSession>();
+    for (const persisted of this.storage.listWorkspaceSessions()) {
+      const session = normalizeWorkspaceSession(persisted);
+      sessions.set(session.workspaceId, session);
+    }
+    for (const [workspaceId, session] of this.workspaceSessions) sessions.set(workspaceId, session);
+    return [...sessions.values()];
+  }
+
   updateWorkspace(input: WorkspaceSession): WorkspaceSession {
     const session = normalizeWorkspaceSession(input);
     const previous = this.getWorkspace(session.workspaceId);
@@ -47,6 +65,7 @@ export class SessionSnapshotStore {
     this.workspaceSessions.set(session.workspaceId, session);
     this.dirtyWorkspaceIds.add(session.workspaceId);
     this.scheduleFlush();
+    for (const listener of this.listeners) listener(session);
     return session;
   }
 
@@ -55,6 +74,7 @@ export class SessionSnapshotStore {
     const session = normalizeWorkspaceSession(input);
     this.workspaceSessions.set(session.workspaceId, session);
     this.dirtyWorkspaceIds.delete(session.workspaceId);
+    for (const listener of this.listeners) listener(session);
     return session;
   }
 
@@ -123,6 +143,7 @@ export class SessionSnapshotStore {
 
   close(): void {
     this.flush();
+    this.listeners.clear();
   }
 
   private scheduleFlush(): void {

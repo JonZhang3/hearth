@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
 import { RuntimeStorage } from './storage.ts';
+import { AgentHistoryReadSchema, ChatActivitySchema } from '@hearth/contracts';
+import { ChatNavigationStorage } from './chat-navigation-storage.ts';
 
 /** Creates the smallest current Workspace snapshot required by storage tests. */
 function emptyWorkspaceSession(workspaceId: ReturnType<typeof WorkspaceIdSchema.parse>) {
@@ -23,6 +25,100 @@ function emptyWorkspaceSession(workspaceId: ReturnType<typeof WorkspaceIdSchema.
     updatedAt: new Date(0).toISOString(),
   });
 }
+
+test('navigation pages 10,000 conversations with indexed, constant-query keysets', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('navigation-project');
+  const now = new Date(0).toISOString();
+  storage.saveProject({ id: projectId, name: 'Navigation', rootPath: '/tmp/navigation', vcs: 'git', createdAt: now, updatedAt: now });
+  const workspaces = Array.from({ length: 100 }, (_, index) => ({ id: WorkspaceIdSchema.parse(`navigation-workspace-${index}`), projectId, path: `/tmp/navigation/${index}`, branch: 'main', head: 'abc', isMainWorktree: index === 0, availability: 'available' as const }));
+  storage.syncWorkspaces(projectId, workspaces);
+  for (const workspace of workspaces) for (let index = 0; index < 100; index++) storage.createChatThread(ChatThreadSchema.parse({
+    id: `${workspace.id}:thread-${String(index).padStart(3, '0')}`, workspaceId: workspace.id, title: `Conversation ${index}`, providerInstanceId: null, modelId: null,
+    runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt: now, updatedAt: now,
+  }));
+  const database = (storage as unknown as { database: DatabaseSync }).database;
+  const prepare = database.prepare.bind(database);
+  const queries: string[] = [];
+  database.prepare = ((sql: string) => { queries.push(sql); return prepare(sql); }) as typeof database.prepare;
+  try {
+    const workspaceId = workspaces[0]!.id;
+    const page = storage.navigation.page(AgentHistoryReadSchema.parse({ workspaceId }));
+    assert.equal(queries.length, 2);
+    assert.equal(page.rows.length, 51);
+    assert.equal(page.rows[0]!.thread.id, `${workspaceId}:thread-099`);
+    const plan = prepare(`EXPLAIN QUERY PLAN ${queries[1]}`).all(workspaceId, 51) as { detail: string }[];
+    assert.ok(plan.some((row) => row.detail.includes('chat_navigation_history')));
+    assert.ok(!plan.some((row) => row.detail.includes('USE TEMP B-TREE FOR ORDER BY')));
+    const last = page.rows[49]!;
+    const cursor = { version: page.version, sortAt: last.sortAt, threadId: last.thread.id };
+    const second = storage.navigation.page({ workspaceId, limit: 50, cursor });
+    assert.equal(second.rows.length, 50);
+    assert.equal(new Set([...page.rows.slice(0, 50), ...second.rows].map((row) => row.thread.id)).size, 100);
+    storage.navigation.setOpen(workspaceId, [last.thread.id]);
+    const stale = storage.navigation.page({ workspaceId, limit: 50, cursor });
+    assert.equal(stale.reset, true);
+    assert.ok(!stale.rows.some((row) => row.thread.id === last.thread.id));
+    assert.equal(storage.navigation.listActive().length, 1);
+    const removed = second.rows[10]!;
+    storage.commitChatArchive({ ...removed.thread, archivedAt: now });
+    storage.deleteArchivedChat(removed.thread.id);
+    const anchored = storage.navigation.page({ workspaceId, limit: 50, cursor, anchorId: removed.thread.id, anchorCursor: { version: page.version, sortAt: removed.sortAt, threadId: removed.thread.id } });
+    assert.equal(anchored.rows[0]?.thread.id, second.rows[11]?.thread.id);
+    assert.throws(() => AgentHistoryReadSchema.parse({ workspaceId, limit: 101 }));
+  } finally { database.prepare = prepare; storage.close(); }
+});
+
+test('navigation membership and final response time commit atomically with conversation state', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('navigation-state-project');
+  const workspaceId = WorkspaceIdSchema.parse('navigation-state-workspace');
+  const now = new Date(0).toISOString();
+  storage.saveProject({ id: projectId, name: 'State', rootPath: '/tmp/navigation-state', vcs: 'none', createdAt: now, updatedAt: now });
+  storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/navigation-state', branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
+  let thread = storage.createChatThread(ChatThreadSchema.parse({ id: 'navigation-state-thread', workspaceId, title: 'State', providerInstanceId: null, modelId: null, runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true, status: 'running', activeTurnId: 'navigation-turn', revision: 0, draft: '', createdAt: now, updatedAt: now }));
+  const message = ChatMessageSchema.parse({ id: 'navigation-response', threadId: thread.id, turnId: 'navigation-turn', role: 'assistant', stream: 'assistant', content: 'First', status: 'streaming', createdAt: now, updatedAt: now, lastContentAt: now });
+  storage.saveChatMessageProjection(thread, message, 'navigation-first', 'content.delta');
+  const initialVersion = storage.navigation.version(workspaceId);
+  const finalTime = '2026-09-10T12:00:00.000Z';
+  thread = storage.getChatThread(thread.id)!;
+  storage.saveChatMessageProjection(thread, { ...message, content: 'First and final', lastContentAt: finalTime, updatedAt: finalTime }, 'navigation-last', 'content.delta');
+  assert.equal(storage.navigation.version(workspaceId), initialVersion);
+  thread = storage.saveChatThread({ ...storage.getChatThread(thread.id)!, status: 'idle', activeTurnId: null });
+  assert.equal(storage.navigation.get(thread.id)?.lastResponseAt, finalTime);
+  assert.equal(storage.navigation.get(thread.id)?.sortAt, finalTime);
+  assert.equal(storage.navigation.listActive().length, 0);
+  const activity = ChatActivitySchema.parse({ id: 'navigation-approval', threadId: thread.id, turnId: 'navigation-turn', kind: 'approval', eventType: 'approval.requested', title: 'Permission', status: 'pending', payload: {}, createdAt: now, updatedAt: now });
+  storage.saveChatActivityProjection(thread, activity, 'navigation-approval-request');
+  assert.equal(storage.navigation.listActive()[0]?.permission, true);
+  storage.saveChatActivityProjection(thread, { ...activity, status: 'resolved' }, 'navigation-approval-resolved');
+  assert.equal(storage.navigation.listActive().length, 0);
+  storage.commitChatArchive({ ...thread, archivedAt: finalTime });
+  assert.equal(storage.navigation.page({ workspaceId, limit: 50 }).rows.length, 0);
+  storage.close();
+});
+
+test('navigation backfill resumes missing batches and rebuilds durable pending membership', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('backfill-project');
+  const workspaceId = WorkspaceIdSchema.parse('backfill-workspace');
+  const now = new Date(0).toISOString();
+  storage.saveProject({ id: projectId, name: 'Backfill', rootPath: '/tmp/backfill', vcs: 'none', createdAt: now, updatedAt: now });
+  storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/backfill', branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
+  for (let index = 0; index < 600; index++) storage.createChatThread(ChatThreadSchema.parse({ id: `backfill-${index}`, workspaceId, title: 'Backfill', providerInstanceId: null, modelId: null, runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt: now, updatedAt: now }));
+  const thread = storage.getChatThread(ThreadIdSchema.parse('backfill-599'))!;
+  storage.saveChatActivityProjection(thread, ChatActivitySchema.parse({ id: 'backfill-question', threadId: thread.id, kind: 'user-input', eventType: 'userInput.requested', title: 'Question', status: 'pending', payload: {}, createdAt: now, updatedAt: now }), 'backfill-event');
+  const database = (storage as unknown as { database: DatabaseSync }).database;
+  database.prepare('DELETE FROM chat_navigation WHERE thread_id != ?').run('backfill-0');
+  const rebuilt = new ChatNavigationStorage(database);
+  assert.equal((database.prepare('SELECT count(*) AS count FROM chat_navigation').get() as { count: number }).count, 600);
+  assert.equal(rebuilt.listActive()[0]?.thread.id, thread.id);
+  assert.equal(rebuilt.listActive()[0]?.input, true);
+  const version = rebuilt.version(workspaceId);
+  new ChatNavigationStorage(database);
+  assert.equal(rebuilt.version(workspaceId), version);
+  storage.close();
+});
 
 test('runtime storage migrates to product snapshots and removes experimental chat tables', () => {
   const directory = mkdtempSync(join(tmpdir(), 'hearth-storage-'));
@@ -58,7 +154,7 @@ test('runtime storage migrates to product snapshots and removes experimental cha
     assert.ok(!names.includes('runtime_events'));
     assert.deepEqual(
       (inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map(({ version }) => version),
-      [1, 2, 3, 4, 5],
+      [1, 2, 3, 4, 5, 6, 7],
     );
     inspected.close();
   } finally {
@@ -200,12 +296,14 @@ test('runtime storage locks Provider and model with the first durable Message', 
   const drafted = storage.updateChatDraft(threadId, 'draft');
   assert.equal(drafted.configurationLocked, false);
   const message = ChatMessageSchema.parse({
-    id: 'message-1', threadId, role: 'user', content: 'hello', status: 'completed',
+    id: 'message-1', threadId, role: 'user', content: 'hello', status: 'done',
     createdAt: new Date(1).toISOString(), updatedAt: new Date(1).toISOString(),
   });
   const locked = storage.appendUserChatMessage(threadId, drafted.revision, message);
   assert.equal(locked.configurationLocked, true);
   assert.equal(locked.messageCount, 1);
+  assert.equal(locked.title, 'hello');
+  assert.equal(storage.listChatThreads(workspaceId)[0]?.title, 'hello');
   const modesUpdated = storage.updateChatThreadConfiguration(threadId, locked.revision, {
     providerInstanceId: configured.providerInstanceId,
     modelId: configured.modelId,
@@ -221,6 +319,17 @@ test('runtime storage locks Provider and model with the first durable Message', 
     }),
     /cannot change after the first message/,
   );
+  const responseAt = new Date(4).toISOString();
+  storage.saveChatMessageProjection(
+    ChatThreadSchema.parse({ ...modesUpdated, revision: modesUpdated.revision + 1, updatedAt: responseAt }),
+    ChatMessageSchema.parse({
+      id: 'assistant-1', threadId, role: 'assistant', stream: 'assistant', content: 'response', status: 'done',
+      createdAt: new Date(2).toISOString(), updatedAt: new Date(5).toISOString(), lastContentAt: responseAt,
+    }),
+    'assistant-event',
+    'content.delta',
+  );
+  assert.equal(storage.getLatestChatAssistantResponseAt(threadId), responseAt);
   storage.close();
 });
 
@@ -296,11 +405,11 @@ test('runtime storage returns deterministic bounded Chat timeline windows', () =
     database.exec('BEGIN');
     for (let index = 0; index <= CHAT_SNAPSHOT_MESSAGE_LIMIT; index += 1) {
       const id = `message-${String(index).padStart(5, '0')}`;
-      insertMessage.run(id, threadId, JSON.stringify({ id, threadId, role: 'assistant', stream: 'assistant', content: id, status: 'completed', createdAt, updatedAt: createdAt }), createdAt, createdAt);
+      insertMessage.run(id, threadId, JSON.stringify({ id, threadId, role: 'assistant', stream: 'assistant', content: id, status: 'done', createdAt, updatedAt: createdAt }), createdAt, createdAt);
     }
     for (let index = 0; index <= CHAT_SNAPSHOT_ACTIVITY_LIMIT; index += 1) {
       const id = `activity-${String(index).padStart(5, '0')}`;
-      insertActivity.run(id, threadId, JSON.stringify({ id, threadId, kind: 'status', eventType: 'item.updated', status: 'completed', title: id, payload: {}, createdAt, updatedAt: createdAt }), createdAt, createdAt);
+      insertActivity.run(id, threadId, JSON.stringify({ id, threadId, kind: 'status', eventType: 'item.updated', status: 'done', title: id, payload: {}, createdAt, updatedAt: createdAt }), createdAt, createdAt);
     }
     database.exec('COMMIT');
     database.close();
@@ -344,7 +453,7 @@ test('runtime storage pages Chat history by complete user turns', () => {
       const id = `page-message-${ordinal}`;
       const role = ordinal % 2 === 0 ? 'user' : 'assistant';
       const timestamp = new Date(Date.parse(createdAt) + ordinal).toISOString();
-      insert.run(id, threadId, JSON.stringify({ id, threadId, ordinal, role, stream: 'assistant', content: id, status: 'completed', createdAt: timestamp, updatedAt: timestamp }), timestamp, timestamp);
+      insert.run(id, threadId, JSON.stringify({ id, threadId, ordinal, role, stream: 'assistant', content: id, status: 'done', createdAt: timestamp, updatedAt: timestamp }), timestamp, timestamp);
     }
     database.close();
 
@@ -522,6 +631,7 @@ test('runtime storage persists Project, Workspace, and recovery snapshots', () =
       paneId: 'pane-1',
       agentKind: 'codex',
       providerSessionId: 'session-1',
+      metadata: { title: 'Restored conversation', titleSource: 'native', modelId: 'test-model', lastResponseAt: now },
       cwd: '/repo',
       config: { CODEX_HOME: '/tmp/codex-home' },
       status: 'quit',
@@ -539,10 +649,105 @@ test('runtime storage persists Project, Workspace, and recovery snapshots', () =
     assert.equal(reopened.listWorkspaceSessions().length, 1);
     assert.equal(reopened.getApplicationSession()?.currentWorkspaceId, workspaceId);
     assert.equal(reopened.getTerminalAgentRecovery(workspaceId, 'terminal-1', 'pane-1')?.providerSessionId, 'session-1');
+    const recovery = reopened.getTerminalAgentRecovery(workspaceId, 'terminal-1', 'pane-1')!;
+    assert.deepEqual(recovery.metadata, { title: 'Restored conversation', titleSource: 'native', modelId: 'test-model', lastResponseAt: now });
+    reopened.saveTerminalAgentRecovery({ ...recovery, metadata: undefined });
+    assert.equal(reopened.getTerminalAgentRecovery(workspaceId, 'terminal-1', 'pane-1')?.metadata?.title, 'Restored conversation');
+    reopened.saveTerminalAgentRecovery({ ...recovery, providerSessionId: 'session-2', metadata: undefined });
+    assert.equal(reopened.getTerminalAgentRecovery(workspaceId, 'terminal-1', 'pane-1')?.metadata, undefined);
     reopened.deleteTerminalAgentRecovery(workspaceId, 'terminal-1');
     assert.equal(reopened.getTerminalAgentRecovery(workspaceId, 'terminal-1', 'pane-1'), undefined);
     reopened.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+
+test('removes closed empty Chat placeholders and preserves conversations with messages', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-empty-chat');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-empty-chat');
+  const now = new Date(0).toISOString();
+  storage.saveProject({ id: projectId, name: 'Chat', rootPath: '/tmp/empty-chat', vcs: 'git', createdAt: now, updatedAt: now });
+  storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/empty-chat', branch: 'main', head: 'abc', isMainWorktree: true, availability: 'available' }]);
+  const thread = storage.createChatThread(ChatThreadSchema.parse({
+    id: 'empty-chat', workspaceId, title: 'New Chat', providerInstanceId: null, modelId: null,
+    runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0,
+    configurationLocked: false, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt: now, updatedAt: now,
+  }));
+  const session = emptyWorkspaceSession(workspaceId);
+  session.tabs = [{ id: 'empty-view', kind: 'chat', status: 'ready', workspaceId, threadId: thread.id, title: thread.title, createdAt: now }];
+  session.tabGroups[0]!.tabIds = ['empty-view'];
+  session.tabGroups[0]!.activeTabId = 'empty-view';
+  session.activeTabId = 'empty-view';
+  storage.saveWorkspaceSessions([session]);
+  assert.ok(storage.getChatThread(thread.id));
+  const populated = storage.createChatThread(ChatThreadSchema.parse({ ...thread, id: 'populated-chat', providerInstanceId: 'codex', modelId: 'test-model' }));
+  storage.appendUserChatMessage(populated.id, populated.revision, ChatMessageSchema.parse({
+    id: 'first-message', threadId: populated.id, role: 'user', content: 'Keep this conversation', status: 'done', createdAt: now, updatedAt: now,
+  }));
+  storage.saveWorkspaceSessions([emptyWorkspaceSession(workspaceId)]);
+  assert.equal(storage.getChatThread(thread.id), undefined);
+  assert.equal(storage.getChatThread(populated.id)?.messageCount, 1);
+  storage.close();
+});
+
+test('migrates legacy Chat status fields without rewriting native payloads', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-status-migration-'));
+  const path = join(directory, 'runtime.sqlite3');
+  try {
+    const storage = new RuntimeStorage(path);
+    const projectId = ProjectIdSchema.parse('status-project');
+    const workspaceId = WorkspaceIdSchema.parse('status-workspace');
+    const now = new Date(0).toISOString();
+    storage.saveProject({ id: projectId, name: 'Status', rootPath: directory, vcs: 'none', createdAt: now, updatedAt: now });
+    storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: directory, branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
+    const thread = storage.createChatThread(ChatThreadSchema.parse({ id: 'status-thread', workspaceId, title: 'History', providerInstanceId: null, modelId: null, runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true, status: 'idle', activeTurnId: null, revision: 1, draft: '', createdAt: now, updatedAt: now, latestTurn: { turnId: 'status-turn', state: 'done', requestedAt: now, startedAt: now, completedAt: now, assistantMessageId: null } }));
+    storage.close();
+    const legacy = new DatabaseSync(path);
+    legacy.exec("DELETE FROM schema_migrations WHERE version = 7; UPDATE chat_threads SET snapshot_json = json_set(snapshot_json, '$.latestTurn.state', 'completed');");
+    legacy.prepare('INSERT INTO chat_messages(message_id, thread_id, snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('legacy-message', thread.id, JSON.stringify({ id: 'legacy-message', threadId: thread.id, role: 'assistant', content: 'completed error', status: 'completed', createdAt: now, updatedAt: now }), now, now);
+    legacy.prepare('INSERT INTO chat_activities(activity_id, thread_id, snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('legacy-activity', thread.id, JSON.stringify({ id: 'legacy-activity', threadId: thread.id, kind: 'tool', eventType: 'item.completed', status: 'completed', title: 'Tool', payload: { status: 'completed', error: 'original' }, createdAt: now, updatedAt: now }), now, now);
+    legacy.close();
+    const reopened = new RuntimeStorage(path);
+    const snapshot = reopened.getChatSnapshot(thread.id)!;
+    assert.equal(snapshot.thread.latestTurn?.state, 'done');
+    assert.equal(snapshot.messages[0]?.status, 'done');
+    assert.equal(snapshot.messages[0]?.content, 'completed error');
+    assert.equal(snapshot.activities[0]?.status, 'done');
+    assert.deepEqual(snapshot.activities[0]?.payload, { status: 'completed', error: 'original' });
+    reopened.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('persists archive state and deletes only local archived records with their messages', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-archive-storage-'));
+  const path = join(directory, 'runtime.sqlite3');
+  try {
+    const storage = new RuntimeStorage(path);
+    const projectId = ProjectIdSchema.parse('archive-project');
+    const workspaceId = WorkspaceIdSchema.parse('archive-workspace');
+    const now = new Date(0).toISOString();
+    storage.saveProject({ id: projectId, name: 'Archive', rootPath: directory, vcs: 'none', createdAt: now, updatedAt: now });
+    storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: directory, branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
+    const thread = storage.createChatThread(ChatThreadSchema.parse({ id: 'archive-storage', workspaceId, title: 'History', providerInstanceId: 'codex', modelId: 'model', runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: false, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt: now, updatedAt: now }));
+    const populated = storage.appendUserChatMessage(thread.id, thread.revision, ChatMessageSchema.parse({ id: 'archive-message', threadId: thread.id, role: 'user', content: 'Keep history', status: 'done', createdAt: now, updatedAt: now }));
+    assert.throws(() => storage.deleteArchivedChat(thread.id), /Only settled archived/);
+    storage.commitChatArchive({ ...populated, manualTitle: true, archivedAt: now }, emptyWorkspaceSession(workspaceId));
+    storage.close();
+    const reopened = new RuntimeStorage(path);
+    assert.equal(reopened.listArchivedChatThreads()[0]?.id, thread.id);
+    assert.equal(reopened.getChatThread(thread.id)?.manualTitle, true);
+    assert.equal(reopened.getChatSnapshot(thread.id)?.messages.length, 1);
+    reopened.deleteArchivedChat(thread.id);
+    assert.equal(reopened.getChatThread(thread.id), undefined);
+    assert.equal(reopened.listArchivedChatThreads().length, 0);
+    reopened.close();
+    const database = new DatabaseSync(path);
+    assert.equal((database.prepare('SELECT count(*) AS total FROM chat_messages').get() as { total: number }).total, 0);
+    database.close();
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });

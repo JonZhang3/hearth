@@ -512,7 +512,7 @@ function ChatMessageRow({ message, terminal, workspaceId, workspacePath, onOpenF
   const user = message.role === 'user';
   const collapsible = user && (message.content.length > 420 || message.content.split('\n').length > 6);
   const body = <ChatMarkdown content={message.content} streaming={message.status === 'streaming'} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />;
-  const showFooter = user || terminal && message.status === 'completed' && message.content.trim().length > 0;
+  const showFooter = user || terminal && message.status === 'done' && message.content.trim().length > 0;
   return (
     <Message from={message.role} animateIn={message.status === 'pending'} className="group/message">
       <MessageContent>
@@ -564,7 +564,7 @@ function ToolActivityRow({ activity }: { activity: ChatActivity }) {
   const target = typeof activity.payload.target === 'string' ? activity.payload.target : activity.detail;
   const icon = action === 'read' ? File01Icon : action === 'edit' ? PencilLineIcon : action === 'run' ? ComputerTerminal01Icon : action === 'search' ? Search01Icon : Wrench01Icon;
   const expandable = Boolean(activity.detail && activity.detail !== target);
-  const stateIcon = activity.status === 'completed'
+  const stateIcon = activity.status === 'done'
     ? CheckmarkCircle02Icon
     : activity.status === 'failed'
       ? CancelCircleIcon
@@ -620,7 +620,7 @@ function ChatActivityRow({
     />;
   }
   if (activity.kind === 'plan') {
-    return <TodoList items={[{ id: activity.id, title: activity.title, detail: activity.detail, status: activity.status === 'completed' ? 'completed' : 'in-progress' }]} defaultOpen />;
+    return <TodoList items={[{ id: activity.id, title: activity.title, detail: activity.detail, status: activity.status === 'done' ? 'completed' : 'in-progress' }]} defaultOpen />;
   }
   return <AgentActivity
     items={[{ id: activity.id, type: 'trace', kind: activity.kind === 'tool' ? 'run' : 'message', label: activity.title, detail: activity.detail }]}

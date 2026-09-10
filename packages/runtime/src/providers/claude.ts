@@ -567,6 +567,9 @@ export class ClaudeAdapter implements ProviderAdapter {
     const subtype = readString(record, 'subtype');
     const kind = subtype ?? type;
     const turnId = context.session.activeTurnId;
+    if (type === 'system' && subtype === 'init') {
+      this.queue.push(runtimeEvent(this.config, 'thread.metadata.updated', { modelId: record?.model }, { threadId: context.session.threadId }));
+    }
     if (type === 'stream_event') {
       const event = asRecord(record?.event);
       const delta = asRecord(event?.delta);
