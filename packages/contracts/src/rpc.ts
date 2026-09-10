@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ChatActionSchema, ChatActionResultSchema } from './chat-content.ts';
 import { AgentNavigationSnapshotSchema, AgentHistoryReadSchema, AgentHistoryPageSchema } from './chat.ts';
 import { RuntimeEventEnvelopeSchema } from './events.ts';
 import { SshConfigHostListResultSchema, SshConnectionProfileIdSchema, SshResolvedConfigSchema, SshTargetCreateSchema, SshTargetSchema, SshTargetUpdateSchema } from './ssh.ts';
@@ -58,6 +59,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('provider.generateCommitMessage', GenerateCommitMessageInputSchema),
   request('provider.cancelCommitMessageGeneration', GenerateCommitMessageInputSchema),
   request('chat.tab.create', ChatTabCreateInputSchema),
+  request('chat.action', z.object({ threadId: ThreadIdSchema, input: ChatActionSchema })),
   request('chat.manage', ChatManageInputSchema),
   request('chat.archived.list', z.object({})),
   request('chat.archived.delete', ArchivedChatDeleteInputSchema),
@@ -207,6 +209,7 @@ export type RuntimeRequest = z.infer<typeof RuntimeRequestSchema>;
 export type RuntimeMethod = RuntimeRequest['method'];
 
 export const RuntimeResultSchemas = {
+  'chat.action': ChatActionResultSchema,
   'runtime.getStatus': z.object({
     protocolVersion: z.literal(RUNTIME_PROTOCOL_VERSION),
     runtimeInstanceId: RuntimeInstanceIdSchema,

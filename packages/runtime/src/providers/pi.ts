@@ -106,7 +106,7 @@ export class PiAdapter implements ProviderAdapter {
   async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
     const context = this.requireSession(input.threadId);
     const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
-    if (runtimeMode === 'approval-required') {
+    if (runtimeMode === 'approval-required' || input.interactionMode === 'plan') {
       context.sdkSession.setActiveToolsByName(['read', 'grep', 'find', 'ls']);
     } else {
       const toolNames = context.sdkSession.getAllTools().map((tool: { name: string }) => tool.name);
@@ -141,7 +141,8 @@ export class PiAdapter implements ProviderAdapter {
       updatedAt: now(),
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     };
-    void context.sdkSession.prompt(input.input).catch((error: unknown) => this.failTurn(context, error));
+    const prompt = input.interactionMode === 'plan' ? `Plan the requested work without making changes. Return a concrete implementation plan for user approval.\n\n${input.input}` : input.input;
+    void context.sdkSession.prompt(prompt, { images: input.images?.map((image) => ({ type: 'image', data: image.data, mimeType: image.mimeType })) }).catch((error: unknown) => this.failTurn(context, error));
     return {
       threadId: input.threadId,
       turnId,
@@ -218,6 +219,24 @@ export class PiAdapter implements ProviderAdapter {
     });
     if (!result.cancelled) this.queue.push(runtimeEvent(this.config, 'thread.history.changed', { operation: 'navigateTree', entryId: input.entryId }, { threadId: input.threadId }));
     return result;
+  }
+
+  /** Captures the leaf before a new branch of messages is appended. */
+  async captureHistory(threadId: ThreadId): Promise<Record<string, unknown>> {
+    return { leaf: this.requireSession(threadId).sdkSession.sessionManager.getLeafId() };
+  }
+
+  /** Rebuilds the Agent context from the saved tree boundary without summarizing discarded work. */
+  async restoreHistory(threadId: ThreadId, point: Record<string, unknown>): Promise<ProviderSession> {
+    const context = this.requireSession(threadId);
+    const manager = context.sdkSession.sessionManager;
+    const session = context.session;
+    await this.stopSession(threadId);
+    if (typeof point.leaf === 'string') manager.branch(point.leaf);
+    else manager.resetLeaf();
+    const sdk = await import('@earendil-works/pi-coding-agent');
+    const input = { threadId, providerInstanceId: session.providerInstanceId, cwd: session.cwd, runtimeMode: session.runtimeMode, modelSelection: session.modelSelection };
+    return this.attachRuntime(input, await this.createSessionRuntime(sdk, input, manager));
   }
 
   async compact(input: { threadId: ThreadId; instructions?: string }): Promise<unknown> {
@@ -648,6 +667,7 @@ export class PiAdapter implements ProviderAdapter {
         ),
       );
     } else if (type === 'agent_end' && turnId) {
+      this.queue.push(runtimeEvent(this.config, 'pi.usage.updated', { usage: context.sdkSession.getContextUsage() }, { threadId: context.session.threadId, turnId }));
       this.queue.push(runtimeEvent(this.config, 'turn.completed', {}, { threadId: context.session.threadId, turnId, providerRefs }));
       context.session = {
         ...context.session,

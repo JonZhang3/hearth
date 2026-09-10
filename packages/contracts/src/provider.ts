@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ProviderImageInputSchema } from './chat-content.ts';
 
 export const ProviderKindSchema = z.enum(['codex', 'claude', 'opencode', 'pi']);
 export type ProviderKind = z.infer<typeof ProviderKindSchema>;
@@ -188,7 +189,9 @@ export const StartSessionInputSchema = z.object({
 export type StartSessionInput = z.infer<typeof StartSessionInputSchema>;
 export const SendTurnInputSchema = z.object({
   threadId: ThreadIdSchema,
-  input: z.string().min(1),
+  input: z.string(),
+  images: z.array(ProviderImageInputSchema).max(8).optional(),
+  command: z.string().min(1).max(256).optional(),
   modelSelection: ModelSelectionSchema.optional(),
   runtimeMode: RuntimeModeSchema.optional(),
   interactionMode: z.enum(['default', 'plan']).optional(),

@@ -154,7 +154,7 @@ test('runtime storage migrates to product snapshots and removes experimental cha
     assert.ok(!names.includes('runtime_events'));
     assert.deepEqual(
       (inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7],
+      [1, 2, 3, 4, 5, 6, 7, 8],
     );
     inspected.close();
   } finally {
@@ -277,7 +277,7 @@ test('runtime storage inserts Provider defaults without replacing user settings'
   storage.close();
 });
 
-test('runtime storage locks Provider and model with the first durable Message', () => {
+test('runtime storage locks Provider identity with the first durable Message', () => {
   const storage = new RuntimeStorage(':memory:');
   const projectId = ProjectIdSchema.parse('project-chat');
   const workspaceId = WorkspaceIdSchema.parse('workspace-chat');
@@ -304,20 +304,25 @@ test('runtime storage locks Provider and model with the first durable Message', 
   assert.equal(locked.messageCount, 1);
   assert.equal(locked.title, 'hello');
   assert.equal(storage.listChatThreads(workspaceId)[0]?.title, 'hello');
+  assert.throws(() => storage.updateChatThreadConfiguration(threadId, locked.revision, {
+    providerInstanceId: configured.providerInstanceId, modelId: configured.modelId, modelOptions: {}, runtimeMode: 'full-access', interactionMode: 'plan',
+  }), /Stop the current turn/);
+  storage.saveChatThread({ ...locked, status: 'idle' });
   const modesUpdated = storage.updateChatThreadConfiguration(threadId, locked.revision, {
     providerInstanceId: configured.providerInstanceId,
-    modelId: configured.modelId,
+    modelId: 'gpt-5.1',
     modelOptions: configured.modelOptions,
     runtimeMode: 'full-access',
     interactionMode: 'plan',
   });
   assert.equal(modesUpdated.runtimeMode, 'full-access');
+  assert.equal(modesUpdated.modelId, 'gpt-5.1');
   assert.equal(modesUpdated.interactionMode, 'plan');
   assert.throws(
     () => storage.updateChatThreadConfiguration(threadId, modesUpdated.revision, {
-      providerInstanceId: configured.providerInstanceId, modelId: 'gpt-5.1', modelOptions: {}, runtimeMode: 'approval-required', interactionMode: 'default',
+      providerInstanceId: 'another-provider' as never, modelId: 'gpt-5.1', modelOptions: {}, runtimeMode: 'approval-required', interactionMode: 'default',
     }),
-    /cannot change after the first message/,
+    /Start a new conversation/,
   );
   const responseAt = new Date(4).toISOString();
   storage.saveChatMessageProjection(
@@ -706,7 +711,7 @@ test('migrates legacy Chat status fields without rewriting native payloads', () 
     const thread = storage.createChatThread(ChatThreadSchema.parse({ id: 'status-thread', workspaceId, title: 'History', providerInstanceId: null, modelId: null, runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true, status: 'idle', activeTurnId: null, revision: 1, draft: '', createdAt: now, updatedAt: now, latestTurn: { turnId: 'status-turn', state: 'done', requestedAt: now, startedAt: now, completedAt: now, assistantMessageId: null } }));
     storage.close();
     const legacy = new DatabaseSync(path);
-    legacy.exec("DELETE FROM schema_migrations WHERE version = 7; UPDATE chat_threads SET snapshot_json = json_set(snapshot_json, '$.latestTurn.state', 'completed');");
+    legacy.exec("DROP TABLE chat_checkpoints; DELETE FROM schema_migrations WHERE version >= 7; UPDATE chat_threads SET snapshot_json = json_set(snapshot_json, '$.latestTurn.state', 'completed');");
     legacy.prepare('INSERT INTO chat_messages(message_id, thread_id, snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('legacy-message', thread.id, JSON.stringify({ id: 'legacy-message', threadId: thread.id, role: 'assistant', content: 'completed error', status: 'completed', createdAt: now, updatedAt: now }), now, now);
     legacy.prepare('INSERT INTO chat_activities(activity_id, thread_id, snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('legacy-activity', thread.id, JSON.stringify({ id: 'legacy-activity', threadId: thread.id, kind: 'tool', eventType: 'item.completed', status: 'completed', title: 'Tool', payload: { status: 'completed', error: 'original' }, createdAt: now, updatedAt: now }), now, now);
     legacy.close();

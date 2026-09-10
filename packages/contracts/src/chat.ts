@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ChatDraftDocumentSchema } from './chat-content.ts';
 import { AgentActivitySchema } from './agent.ts';
 import { ModelSelectionOptionsSchema, ModelSelectionSchema, ProviderInstanceIdSchema, ProviderKindSchema, RuntimeModeSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
 import { TerminalPaneIdSchema, TerminalSessionIdSchema, TerminalTabIdSchema } from './terminal.ts';
@@ -34,6 +35,9 @@ export const ChatMessageSchema = z.object({
   role: z.enum(['user', 'assistant']),
   stream: z.enum(['assistant', 'reasoning']).default('assistant'),
   content: z.string().max(4 * 1024 * 1024),
+  document: ChatDraftDocumentSchema.optional(),
+  canRevert: z.boolean().optional(),
+  interactionMode: z.enum(['default', 'plan']).optional(),
   status: z.enum(['pending', 'streaming', 'done', 'failed']),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
@@ -55,6 +59,7 @@ export const ChatActivitySchema = z.object({
   title: z.string().min(1).max(512),
   detail: z.string().max(CHAT_ACTIVITY_DETAIL_MAX_LENGTH).optional(),
   payload: z.record(z.string(), z.unknown()),
+  steps: z.array(z.object({ id: z.string(), title: z.string(), status: z.enum(['pending', 'in-progress', 'completed', 'cancelled']) })).optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -81,8 +86,11 @@ export const ChatThreadSchema = z.object({
   status: ChatThreadStatusSchema,
   activeTurnId: TurnIdSchema.nullable(),
   latestTurn: ChatLatestTurnSchema.nullable().default(null),
+  retiredTurnIds: z.array(TurnIdSchema).optional(),
+  usage: z.object({ usedTokens: z.number().nonnegative(), maxTokens: z.number().positive().optional() }).optional(),
   revision: z.number().int().nonnegative(),
   draft: z.string().max(256 * 1024),
+  draftDocument: ChatDraftDocumentSchema.optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -175,6 +183,7 @@ export type ChatThreadReadInput = z.infer<typeof ChatThreadReadInputSchema>;
 
 export const ChatThreadSnapshotSchema = z.object({
   thread: ChatThreadSchema,
+  capabilities: z.object({ images: z.boolean(), plan: z.boolean(), skills: z.boolean(), commands: z.boolean(), revert: z.boolean() }).optional(),
   messages: z.array(ChatMessageSchema).max(CHAT_SNAPSHOT_MESSAGE_LIMIT),
   activities: z.array(ChatActivitySchema).max(CHAT_SNAPSHOT_ACTIVITY_LIMIT),
   page: z.object({
@@ -232,7 +241,8 @@ export type ChatThreadConfigurationInput = z.infer<typeof ChatThreadConfiguratio
 export const ChatSendInputSchema = z.object({
   threadId: ThreadIdSchema,
   messageId: ChatMessageIdSchema,
-  content: z.string().trim().min(1).max(256 * 1024),
+  content: z.string().trim().max(256 * 1024),
+  document: ChatDraftDocumentSchema.optional(),
   expectedRevision: z.number().int().nonnegative(),
 });
 export type ChatSendInput = z.infer<typeof ChatSendInputSchema>;
@@ -240,6 +250,7 @@ export type ChatSendInput = z.infer<typeof ChatSendInputSchema>;
 export const ChatDraftUpdateInputSchema = z.object({
   threadId: ThreadIdSchema,
   draft: z.string().max(256 * 1024),
+  document: ChatDraftDocumentSchema.optional(),
 });
 export type ChatDraftUpdateInput = z.infer<typeof ChatDraftUpdateInputSchema>;
 

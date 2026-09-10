@@ -1,0 +1,37 @@
+import type { ChatContext, ChatDraftDocument } from '@hearth/contracts';
+
+export type InlineRange = NonNullable<ChatDraftDocument['inlineReferences']>['ranges'][number];
+export interface ComposerTrigger { marker: string; query: string; start: number; end: number }
+
+/** Finds a trigger at a collapsed cursor without treating existing references as editable text. */
+export function detectComposerTrigger(text: string, cursor: number, ranges: InlineRange[]): ComposerTrigger | null {
+  if (ranges.some(({ start, end }) => cursor > start && cursor <= end)) return null;
+  const prefix = text.slice(0, cursor);
+  const match = /(?:^|\s)([@$/])([^\s]*)$/.exec(prefix);
+  if (!match) return null;
+  return { marker: match[1]!, query: match[2]!, start: cursor - match[2]!.length - 1, end: cursor };
+}
+
+/** Rejects stale or ambiguous positions rather than converting ordinary text into references. */
+export function resolveInlineRanges(text: string, document?: ChatDraftDocument): InlineRange[] {
+  if (!document) return [];
+  const contexts = new Map(document.contexts.map((context) => [context.id, context]));
+  const candidates = document.inlineReferences?.ranges ?? document.contexts.flatMap((context) => {
+    const token = `@${context.label}`;
+    const start = text.indexOf(token);
+    if (start < 0 || text.indexOf(token, start + 1) >= 0 || document.contexts.filter(({ label }) => label === context.label).length !== 1) return [];
+    const end = start + token.length;
+    if (start && !/\s/.test(text[start - 1]!) || end < text.length && !/\s/.test(text[end]!)) return [];
+    return [{ contextId: context.id, start, end }];
+  });
+  let previousEnd = 0;
+  return [...candidates].sort((a, b) => a.start - b.start).filter((range) => {
+    const context = contexts.get(range.contextId);
+    if (!context || range.start < previousEnd || range.end > text.length || range.end <= range.start || text.slice(range.start, range.end) !== referenceText(context)) return false;
+    previousEnd = range.end;
+    return true;
+  });
+}
+
+/** Keeps the transport text independent from the shorter visual reference label. */
+export function referenceText(context: ChatContext): string { return `@${context.label}`; }

@@ -11,7 +11,7 @@ function session(provider: 'codex' | 'opencode') {
 test('Codex archive and restore use management RPCs and always close their client', async () => {
   const requests: unknown[] = [];
   let closed = 0;
-  const adapter = { createClient: () => ({ request: async (method: string, params: unknown) => { requests.push([method, params]); }, close: async () => { closed += 1; } }), initialize: async () => undefined };
+  const adapter = { sessions: new Map(), createClient: () => ({ request: async (method: string, params: unknown) => { requests.push([method, params]); }, close: async () => { closed += 1; } }), initialize: async () => undefined };
   await CodexAdapter.prototype.setSessionArchived.call(adapter as never, session('codex'), true);
   await CodexAdapter.prototype.setSessionArchived.call(adapter as never, session('codex'), false);
   expect(requests).toEqual([['thread/archive', { threadId: 'native-thread' }], ['thread/unarchive', { threadId: 'native-thread' }]]);
@@ -20,7 +20,7 @@ test('Codex archive and restore use management RPCs and always close their clien
 
 test('Codex propagates native failure while releasing its management process', async () => {
   let closed = false;
-  const adapter = { createClient: () => ({ request: async () => { throw new Error('archive refused'); }, close: async () => { closed = true; } }), initialize: async () => undefined };
+  const adapter = { sessions: new Map(), createClient: () => ({ request: async () => { throw new Error('archive refused'); }, close: async () => { closed = true; } }), initialize: async () => undefined };
   await expect(CodexAdapter.prototype.setSessionArchived.call(adapter as never, session('codex'), true)).rejects.toThrow('archive refused');
   expect(closed).toBeTrue();
 });

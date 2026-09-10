@@ -1,5 +1,6 @@
+import { requestChatContext } from '../chat/chat-context-target';
 import {
-  ArrowLeft02Icon, ArrowRight02Icon, ArrowUpRight01Icon, Camera01Icon, Globe02Icon,
+  ArrowLeft02Icon, ArrowRight02Icon, ArrowUpRight01Icon, Attachment01Icon, Camera01Icon, Globe02Icon,
   Cancel01Icon, CursorPointer01Icon, Delete02Icon, MinusSignIcon, MoreVerticalIcon, PictureInPictureIcon,
   PlusSignIcon, Radio01Icon, Refresh01Icon, Search01Icon,
 } from '@hugeicons/core-free-icons';
@@ -104,7 +105,6 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   const floatingImageRef = useRef<string | undefined>(undefined);
   const updateBrowserTab = useAppStore((state) => state.updateBrowserTab);
   const removeBrowserRecentEntry = useAppStore((state) => state.removeBrowserRecentEntry);
-  const addBrowserReference = useAppStore((state) => state.addBrowserReference);
   const [displayUrl, setDisplayUrl] = useState(tab.url);
   const [address, setAddress] = useState(tab.url === 'about:blank' ? '' : tab.url);
   const [inputFocused, setInputFocused] = useState(false);
@@ -386,7 +386,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
     setPicking(true);
     void window.hearth.browser.pickElement(tab.id).then((reference) => {
       if (!reference) return;
-      void addBrowserReference({ ...reference, id: crypto.randomUUID(), createdAt: new Date().toISOString() });
+      requestChatContext(tab.workspaceId, { kind: 'browser', label: reference.selector, text: `Browser element:\nURL: ${reference.url}\nSelector: ${reference.selector}\nText: ${reference.text ?? ''}` });
       toast.success(t('browser.elementReady'), { description: reference.selector });
     }).catch((error) => toast.error(t('browser.elementPickerFailed'), { description: error instanceof Error ? error.message : undefined })).finally(() => setPicking(false));
   };
@@ -415,6 +415,9 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
       </InputGroup>
       <BrowserAction label={picking ? t('browser.cancelPicker') : t('browser.pickElement')} disabled={!guestReady || picking} pressed={picking} onClick={pickElement} icon={CursorPointer01Icon} />
       <BrowserAction label={t('browser.captureScreenshot')} disabled={!guestReady} onClick={capture} icon={Camera01Icon} />
+      <BrowserAction label={t('chatComposer.addContext')} disabled={!guestReady} icon={Attachment01Icon} onClick={() => {
+        void window.hearth.browser.capture(tab.id, false).then((artifact) => requestChatContext(tab.workspaceId, { kind: 'browser', label: tab.title, text: `Browser screenshot:\nURL: ${tab.url}` }, { name: 'browser.png', data: artifact.dataUrl.split(',')[1] ?? '' })).catch((error) => toast.error(t('browser.screenshotFailed'), { description: String(error) }));
+      }} />
       <BrowserAction label={floating ? t('browser.closeFloatingPreview') : t('browser.floatPreview')} disabled={!guestReady} pressed={floating} onClick={() => setFloating((value) => !value)} icon={PictureInPictureIcon} />
       <BrowserMoreMenu tab={tab} disabled={!guestReady} nativePreview={nativePreview} onCommand={runCommand} onNativePreview={() => void window.hearth.browser.togglePreview(tab.id).then(setNativePreview).catch(() => undefined)} onZoom={changeZoom} onUpdate={(patch) => void updateBrowserTab(tab.id, patch)} />
     </form>

@@ -16,3 +16,4 @@ export * from './system.ts';
 export * from './terminal.ts';
 export * from './unicode-text.ts';
 export * from './workspace.ts';
+export * from './chat-content.ts';

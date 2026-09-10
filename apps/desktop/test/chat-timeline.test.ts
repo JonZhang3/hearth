@@ -107,6 +107,12 @@ describe('Chat Timeline', () => {
     expect(rows.map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message']);
     expect(rows[1]?.type === 'turn-fold' ? rows[1].durationMs : null).toBe(2_000);
     expect(rows[1]?.type === 'turn-fold' ? rows[1].hidden : []).toEqual([]);
+    value.thread = { ...value.thread, status: 'running', activeTurnId: null, latestTurn: { turnId, state: 'done', requestedAt: value.messages[0]!.createdAt, startedAt: value.messages[0]!.createdAt, completedAt: value.messages[1]!.updatedAt, assistantMessageId: value.messages[1]!.id } };
+    const nextUser = ChatMessageSchema.parse({ id: 'user-2', threadId, role: 'user', content: 'Next', ordinal: 2, status: 'pending', createdAt: '2026-09-04T00:01:00.000Z', updatedAt: '2026-09-04T00:01:00.000Z' });
+    const starting = buildChatTimeline(value, { optimisticMessage: nextUser, sendStartedAt: nextUser.createdAt });
+    expect(starting.slice(0, 3).map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message']);
+    const working = starting.find((row) => row.type === 'working');
+    expect(working?.type === 'working' ? working.startedAt : null).toBe(nextUser.createdAt);
   });
 
   test('keeps failed tool activity visible outside a completed Turn fold', () => {

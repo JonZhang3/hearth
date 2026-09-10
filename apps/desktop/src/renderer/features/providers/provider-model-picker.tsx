@@ -94,6 +94,7 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
   const trigger = (
     <Button
       ref={triggerRef}
+      data-provider-model-trigger
       variant={presentation === 'composer' ? 'ghost' : 'outline'}
       className={cn(
         'justify-between',

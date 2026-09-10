@@ -1,3 +1,5 @@
+import { ChatAttachments } from './chat-attachments.ts';
+import { ChatCheckpoints } from './chat-checkpoints.ts';
 import { RUNTIME_PROTOCOL_VERSION, type RuntimeInstanceId, type RuntimeRequest } from '@hearth/contracts';
 import { RuntimeEventBus } from './event-bus';
 import { SessionSnapshotStore } from './session-store';
@@ -50,7 +52,7 @@ export class RuntimeHost {
     this.files = new FileManager(this.storage, this.events);
     this.git = new GitManager(this.storage, this.events);
     this.commitMessages = new CommitMessageGenerator(this.providers, this.git);
-    this.chat = new ChatManager(this.storage, this.providers, this.events);
+    this.chat = new ChatManager(this.storage, this.providers, this.events, new ChatAttachments(join(dirname(databasePath), 'chat-attachments')), new ChatCheckpoints(join(dirname(databasePath), 'chat-checkpoints'), this.storage));
     this.browserLocalServers = new BrowserLocalServerManager(this.storage, this.internalProcesses);
     this.terminals = new TerminalManager(
       runtimeInstanceId,
@@ -142,6 +144,7 @@ export class RuntimeHost {
       case 'provider.cancelCommitMessageGeneration':
         return this.commitMessages.cancel(request.params.workspaceId);
       case 'chat.manage': return this.chat.manage(request.params, this.sessions);
+      case 'chat.action': return this.chat.action(request.params.threadId, request.params.input);
       case 'chat.archived.list': return this.chat.listArchived();
       case 'chat.archived.delete': return this.chat.deleteArchived(request.params);
       case 'chat.tab.open':

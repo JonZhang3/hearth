@@ -33,6 +33,61 @@ function session(provider: ProviderSession['provider']): ProviderSession {
 }
 
 describe('provider regression coverage', () => {
+  test('Codex archives a loaded conversation through its owning client', async () => {
+    const adapter = new CodexAdapter(config('codex')) as any;
+    const requests: unknown[] = [];
+    const current = { ...session('codex'), resumeCursor: { provider: 'codex', threadId: 'native-thread' } };
+    adapter.sessions.set(threadId, { session: current, client: { request: async (...args: unknown[]) => { requests.push(args); } } });
+    adapter.createClient = () => { throw new Error('A second writer must not be created.'); };
+    await adapter.setSessionArchived(current, true);
+    expect(requests).toEqual([['thread/archive', { threadId: 'native-thread' }]]);
+  });
+
+  test('all Chat adapters send images and apply planning semantics', async () => {
+    const images = [{ mimeType: 'image/png' as const, data: 'aGVhcnRo' }];
+    const codex = new CodexAdapter(config('codex')) as any;
+    let codexRequest: any;
+    codex.sessions.set(threadId, { session: session('codex'), providerThreadId: 'native', client: { request: async (_method: string, input: unknown) => { codexRequest = input; return { turn: { id: 'native-turn' } }; } } });
+    await codex.sendTurn({ threadId, input: 'plan', images, interactionMode: 'plan', modelSelection: { instanceId: 'codex', model: 'test-model' } });
+    expect(codexRequest.input[1]).toEqual({ type: 'image', url: 'data:image/png;base64,aGVhcnRo' });
+    expect(codexRequest.collaborationMode.mode).toBe('plan');
+
+    const claude = new ClaudeAdapter(config('claude')) as any;
+    let claudeRequest: any;
+    let permission: string | undefined;
+    claude.sessions.set(threadId, { session: { ...session('claude'), resumeCursor: { provider: 'claude', sessionId: 'native' } }, queryRuntime: { setPermissionMode: async (mode: string) => { permission = mode; } }, promptQueue: { push: (input: unknown) => { claudeRequest = input; } } });
+    await claude.sendTurn({ threadId, input: 'plan', images, interactionMode: 'plan' });
+    expect(permission).toBe('plan');
+    expect(claudeRequest.message.content[1].source).toEqual({ type: 'base64', media_type: 'image/png', data: 'aGVhcnRo' });
+
+    const opencode = new OpenCodeAdapter(config('opencode')) as any;
+    let openCodeRequest: any;
+    opencode.sessions.set(threadId, { session: session('opencode'), sessionId: 'native', client: { session: { promptAsync: async (input: unknown) => { openCodeRequest = input; } } } });
+    await opencode.sendTurn({ threadId, input: 'plan', images, interactionMode: 'plan' });
+    expect(openCodeRequest.agent).toBe('plan');
+    expect(openCodeRequest.parts[1].mime).toBe('image/png');
+
+    const pi = new PiAdapter(config('pi')) as any;
+    let piPrompt = '';
+    let piImages: unknown;
+    let activeTools: string[] = [];
+    pi.sessions.set(threadId, { session: session('pi'), sdkSession: { sessionId: 'native', setActiveToolsByName: (tools: string[]) => { activeTools = tools; }, prompt: async (prompt: string, options: { images: unknown }) => { piPrompt = prompt; piImages = options.images; } } });
+    await pi.sendTurn({ threadId, input: 'plan', images, interactionMode: 'plan', runtimeMode: 'full-access' });
+    expect(activeTools).toEqual(['read', 'grep', 'find', 'ls']);
+    expect(piPrompt).toContain('without making changes');
+    expect(piImages).toEqual([{ ...images[0], type: 'image' }]);
+  });
+
+  test('OpenCode does not convert a failed request into success when idle follows', () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    const emitted: any[] = [];
+    adapter.queue.push = (event: unknown) => emitted.push(event);
+    const context = { session: { ...session('opencode'), activeTurnId: 'failed-turn' }, sessionId: 'native', pendingPermissions: new Set(), pendingQuestions: new Set() };
+    adapter.handleEvent(context, { type: 'session.error', properties: { sessionID: 'native', error: { message: 'upstream unavailable' } } });
+    adapter.handleEvent(context, { type: 'session.idle', properties: { sessionID: 'native' } });
+    expect(emitted.filter((event) => event.type.startsWith('turn.')).map((event) => event.type)).toEqual(['turn.failed']);
+  });
+
   test('Provider adapters never project tool argument deltas as assistant content', () => {
     const cases: Array<{ adapter: any; context: any; invoke: () => void }> = [];
 

@@ -53,7 +53,7 @@ function canFold(row: OrderedTimelineRow): boolean {
 
 /** Derives completed-turn disclosures directly from messages and activities instead of persisted summaries. */
 function foldSettledTurns(rows: OrderedTimelineRow[], snapshot: ChatThreadSnapshot, expandedTurnIds: ReadonlySet<TurnId>): ChatTimelineRow[] {
-  const activeTurnId = snapshot.thread?.status === 'running' ? snapshot.thread.activeTurnId ?? snapshot.thread.latestTurn?.turnId : undefined;
+  const activeTurnId = snapshot.thread?.status === 'running' ? snapshot.thread.activeTurnId ?? (snapshot.thread.latestTurn?.state === 'running' ? snapshot.thread.latestTurn.turnId : undefined) : undefined;
   const hiddenIds = new Set<string>();
   const foldAt = new Map<string, Extract<ChatTimelineRow, { type: 'turn-fold' }>>();
   for (const [terminalIndex, terminal] of rows.entries()) {
@@ -104,7 +104,7 @@ export function buildChatTimeline(snapshot: ChatThreadSnapshot, options: ChatTim
   const running = snapshot.thread?.status === 'running' || options.optimisticMessage !== undefined;
   if (running) {
     const lastUserIndex = rows.findLastIndex((row) => row.type === 'message' && row.value.role === 'user');
-    const startedAt = snapshot.thread?.latestTurn?.startedAt ?? options.sendStartedAt ?? rows[lastUserIndex]?.createdAt ?? new Date().toISOString();
+    const startedAt = (snapshot.thread?.latestTurn?.state === 'running' ? snapshot.thread.latestTurn.startedAt : undefined) ?? options.sendStartedAt ?? rows[lastUserIndex]?.createdAt ?? new Date().toISOString();
     const ordinal = (rows[lastUserIndex]?.ordinal ?? -1) + 0.1;
     rows.splice(lastUserIndex + 1, 0, { id: 'working:active-turn', type: 'working', createdAt: startedAt, ordinal, startedAt });
     const hasVisibleActivity = rows.slice(lastUserIndex + 2).some((row) =>

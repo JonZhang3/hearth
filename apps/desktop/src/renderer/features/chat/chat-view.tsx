@@ -15,10 +15,10 @@ import { ToolApproval } from '@hearth/ui/components/agents/tool-approval';
 import { ApprovalCard } from '@hearth/ui/components/agents/approval-card/index';
 import type { ApprovalCardQuestion } from '@hearth/ui/components/agents/approval-card/types';
 import { TodoList } from '@hearth/ui/components/agents/todo-list';
-import { PromptInput } from '@hearth/ui/components/agents/prompt-input';
+import { ChatComposer as PromptInput, ChatImagePreview } from './chat-composer';
 import { cn } from '@hearth/ui/lib/utils';
 import 'katex/dist/katex.min.css';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ProviderModelPicker } from '../providers/provider-model-picker';
@@ -28,6 +28,9 @@ import { chatComposerLayout } from './chat-composer-layout';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
 import { buildChatTimeline } from './chat-timeline';
 import { ChatMarkdown } from './chat-markdown';
+import { CHAT_ANCHOR_OFFSET, chatAnchorScrollTop, chatEndPadding } from './chat-scroll';
+import { ChatRevertButton } from './chat-revert-button';
+import { ChatPlanActions } from './chat-plan-actions';
 
 /** Renders one durable Thread while keeping Workspace resources outside the Chat lifecycle. */
 export function ChatView({ tab }: { tab: ChatTab }) {
@@ -64,6 +67,11 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(() => new Set());
   const [expandedTurns, setExpandedTurns] = useState<Set<TurnId>>(() => new Set());
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [endPadding, setEndPadding] = useState(CHAT_ANCHOR_OFFSET);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const scrollButtonTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const positioningCleanup = useRef<(() => void) | undefined>(undefined);
+  const retainedSendAnchor = useRef<ChatMessageId | null>(null);
   const chatViewRef = useRef<HTMLElement | null>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -71,6 +79,15 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const restoredScrollRef = useRef(false);
   const historyAnchorRef = useRef<{ id: string; offset: number } | null>(null);
   const positionedSendAnchorRef = useRef<ChatMessageId | null>(null);
+  const restoreFrames = useRef(new Set<number>());
+  /** Tracks deferred restoration work so closing a view cannot scroll a detached conversation. */
+  const queueRestoreFrame = useCallback((callback: () => void) => {
+    const frame = requestAnimationFrame(() => { restoreFrames.current.delete(frame); callback(); });
+    restoreFrames.current.add(frame);
+  }, []);
+  const onOpenChatFile = useCallback((relativePath: string, line?: number, column?: number) => {
+    void openFile(relativePath, relativePath.split('/').at(-1) ?? relativePath, line ? { line, ...(column ? { column } : {}) } : undefined);
+  }, [openFile]);
 
   useEffect(() => {
     void loadProviders();
@@ -96,20 +113,56 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   }) : [], [chatState?.optimisticMessage, chatState?.sendStartedAt, expandedTurns, snapshot]);
   const workspacePath = useMemo(() => projects.flatMap(({ workspaces }) => workspaces).find(({ id }) => id === tab.workspaceId)?.path, [projects, tab.workspaceId]);
   const virtualizer = useVirtualizer({
+    useFlushSync: false,
     count: rows.length,
     getScrollElement: () => viewportRef.current,
     estimateSize: (index) => rows[index]?.type === 'message' ? 92 : 76,
     getItemKey: (index) => rows[index]?.id ?? index,
     overscan: 8,
+    paddingStart: CHAT_ANCHOR_OFFSET,
+    scrollPaddingStart: CHAT_ANCHOR_OFFSET,
+    paddingEnd: endPadding,
+    scrollMargin: snapshot?.page?.hasMore ? 40 : 0,
   });
+  // Preserve the reading position when already-passed rows resize, including during backward scrolling.
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => item.end <= (viewportRef.current?.scrollTop ?? 0);
+
+  /** Measures the actual viewport after panel resizing and Composer height changes. */
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const observer = new ResizeObserver(() => setViewportHeight(viewport.clientHeight));
+    setViewportHeight(viewport.clientHeight);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [Boolean(snapshot)]);
+
+  /** Retains the send anchor after completion and lets output consume its remaining end space. */
+  useLayoutEffect(() => {
+    if (chatState?.sendAnchorMessageId) retainedSendAnchor.current = chatState.sendAnchorMessageId;
+    const measurements = virtualizer.measurementsCache;
+    const index = rows.findIndex(({ id }) => id === `message:${retainedSendAnchor.current}`);
+    const anchor = measurements[index];
+    const end = measurements.at(-1)?.end ?? 0;
+    const padding = anchor ? chatEndPadding(viewportHeight, anchor.start, end) : CHAT_ANCHOR_OFFSET;
+    if (padding !== endPadding) setEndPadding(padding);
+  });
+
+  /** Cancels delayed scrolling when the user changes conversations or closes this view. */
+  useEffect(() => () => {
+    positioningCleanup.current?.();
+    clearTimeout(scrollButtonTimer.current);
+    for (const frame of restoreFrames.current) cancelAnimationFrame(frame);
+    restoreFrames.current.clear();
+  }, [tab.threadId]);
 
   /** Restores a semantic Timeline anchor after the virtual list has measured its rows. */
   useLayoutEffect(() => {
-    if (restoredScrollRef.current || rows.length === 0) return;
+    if (restoredScrollRef.current || rows.length === 0 || chatState?.sendAnchorMessageId) return;
     restoredScrollRef.current = true;
     const saved = useAppStore.getState().chatScrollByThread[tab.threadId] ?? { followOutput: true };
     followOutputRef.current = saved.followOutput;
-    requestAnimationFrame(() => {
+    queueRestoreFrame(() => {
       if (saved.followOutput) {
         virtualizer.scrollToIndex(rows.length - 1, { align: 'end' });
         return;
@@ -122,18 +175,13 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         return;
       }
       virtualizer.scrollToIndex(anchorIndex, { align: 'start' });
-      requestAnimationFrame(() => {
+      queueRestoreFrame(() => {
         const viewport = viewportRef.current;
         const anchor = virtualizer.getVirtualItems().find(({ index }) => index === anchorIndex);
         if (viewport && anchor) viewport.scrollTop = anchor.start + (saved.anchorOffset ?? 0);
       });
     });
-  }, [rows, setChatScroll, tab.threadId, virtualizer]);
-
-  useEffect(() => {
-    if (!restoredScrollRef.current || !followOutputRef.current || rows.length === 0) return;
-    requestAnimationFrame(() => virtualizer.scrollToIndex(rows.length - 1, { align: 'end' }));
-  }, [rows.length, snapshot?.thread.revision, virtualizer]);
+  }, [queueRestoreFrame, rows, setChatScroll, tab.threadId, virtualizer]);
 
   /** Restores the first visible row after older Turn rows are prepended. */
   useLayoutEffect(() => {
@@ -143,12 +191,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     historyAnchorRef.current = null;
     if (index < 0) return;
     virtualizer.scrollToIndex(index, { align: 'start' });
-    requestAnimationFrame(() => {
+    queueRestoreFrame(() => {
       const viewport = viewportRef.current;
       const item = virtualizer.getVirtualItems().find((candidate) => candidate.index === index);
       if (viewport && item) viewport.scrollTop = item.start + anchor.offset;
     });
-  }, [chatState?.loading, rows, virtualizer]);
+  }, [chatState?.loading, queueRestoreFrame, rows, virtualizer]);
 
   /** Positions each submitted user message once and then leaves scrolling under user control. */
   useLayoutEffect(() => {
@@ -156,11 +204,55 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     if (!messageId || positionedSendAnchorRef.current === messageId) return;
     const index = rows.findIndex(({ id }) => id === `message:${messageId}`);
     if (index < 0) return;
+    const item = virtualizer.measurementsCache[index];
+    if (!item || endPadding !== chatEndPadding(viewportHeight, item.start, virtualizer.measurementsCache.at(-1)?.end ?? 0)) return;
     positionedSendAnchorRef.current = messageId;
+    restoredScrollRef.current = true;
     followOutputRef.current = false;
-    setChatScroll(tab.threadId, { followOutput: false, anchorId: `message:${messageId}`, anchorOffset: -24 });
-    requestAnimationFrame(() => virtualizer.scrollToIndex(index, { align: 'start' }));
-  }, [chatState?.sendAnchorMessageId, rows, setChatScroll, tab.threadId, virtualizer]);
+    setChatScroll(tab.threadId, { followOutput: false, anchorId: `message:${messageId}`, anchorOffset: -CHAT_ANCHOR_OFFSET });
+    positioningCleanup.current?.();
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    let frame = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (align = false) => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      viewport.removeEventListener('scrollend', complete);
+      virtualizer.scrollToOffset(viewport.scrollTop, { behavior: 'auto' });
+      if (align) {
+        const measured = virtualizer.measurementsCache[index];
+        if (measured) virtualizer.scrollToOffset(chatAnchorScrollTop(measured.start), { behavior: 'auto' });
+        setChatScroll(tab.threadId, { followOutput: false, anchorId: `message:${messageId}`, anchorOffset: -CHAT_ANCHOR_OFFSET });
+      }
+      positioningCleanup.current = undefined;
+    };
+    const complete = () => finish(true);
+    positioningCleanup.current = () => finish(false);
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const measured = virtualizer.measurementsCache[index];
+        if (!measured) return;
+        viewport.addEventListener('scrollend', complete, { once: true });
+        timer = setTimeout(complete, 750);
+        virtualizer.scrollToIndex(index, { align: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      });
+    });
+  }, [chatState?.sendAnchorMessageId, endPadding, rows, setChatScroll, tab.threadId, viewportHeight, virtualizer]);
+
+  /** Updates the affordance when streamed output grows without a physical scroll event. */
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const atBottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96;
+    if (atBottom) {
+      clearTimeout(scrollButtonTimer.current);
+      scrollButtonTimer.current = undefined;
+      setShowScrollToBottom(false);
+    } else if (!scrollButtonTimer.current && !showScrollToBottom) {
+      scrollButtonTimer.current = setTimeout(() => { setShowScrollToBottom(true); scrollButtonTimer.current = undefined; }, 150);
+    }
+  });
 
   const selected: ModelSelection | null = snapshot?.thread.providerInstanceId && snapshot.thread.modelId
     ? {
@@ -185,7 +277,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
 
   /** Saves a new selection against the latest Thread revision before the first Message exists. */
   const selectModel = (selection: ModelSelection) => {
-    if (!snapshot || locked || running || modelPending) return;
+    if (!snapshot || running || modelPending || (locked && selection.instanceId !== selected?.instanceId)) return;
     const nextEntry = providerEntries.find((entry) => entry.config.instanceId === selection.instanceId);
     const nextRuntimeMode = nextEntry
       ? normalizeChatRuntimeMode(nextEntry.config.kind, snapshot.thread.runtimeMode)
@@ -199,7 +291,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
 
   /** Saves one supported effort as part of the unlocked model selection. */
   const selectEffort = (selection: ModelSelection) => {
-    if (!snapshot || locked || running || effortPending) return;
+    if (!snapshot || running || effortPending) return;
     void configureChatThread(tab.threadId, { field: 'effort', selection });
   };
 
@@ -223,7 +315,10 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const attachBrowserReference = (reference: BrowserPendingReference) => {
     const text = reference.text ? `\nText: ${reference.text}` : '';
     const block = `Browser element:\nURL: ${reference.url}\nSelector: ${reference.selector}${text}`;
-    changeDraft(draft ? `${draft}\n\n${block}` : block);
+    const context = { id: crypto.randomUUID(), kind: 'browser' as const, label: reference.selector, text: block };
+    setChatDraft(tab.threadId, draft ? `${draft}\n@${context.label}` : `@${context.label}`, {
+      ...chatState?.draftDocument, version: 1, images: chatState?.draftDocument?.images ?? [], contexts: [...(chatState?.draftDocument?.contexts ?? []), context],
+    });
     void removeBrowserReference(reference.id);
   };
 
@@ -237,20 +332,28 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   }
 
   return (
-    <section ref={chatViewRef} className="flex min-h-0 flex-1 flex-col bg-background">
+    <section ref={chatViewRef} data-chat-thread={tab.threadId} className="flex min-h-0 flex-1 flex-col bg-background">
       <div className="relative min-h-0 flex-1">
         <div
         ref={viewportRef}
         className="app-scrollbar h-full overflow-auto"
+        style={{ overflowAnchor: 'none' }}
+        onWheel={() => positioningCleanup.current?.()}
+        onTouchStart={() => positioningCleanup.current?.()}
+        onPointerDown={() => positioningCleanup.current?.()}
+        onKeyDown={(event) => { if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) positioningCleanup.current?.(); }}
         onScroll={(event) => {
           const viewport = event.currentTarget;
           const followOutput = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96;
           followOutputRef.current = followOutput;
-          setShowScrollToBottom(!followOutput);
           if (followOutput) {
-            setChatScroll(tab.threadId, { followOutput: true });
-            return;
+            clearTimeout(scrollButtonTimer.current);
+            scrollButtonTimer.current = undefined;
+            setShowScrollToBottom(false);
+          } else if (!scrollButtonTimer.current) {
+            scrollButtonTimer.current = setTimeout(() => { setShowScrollToBottom(true); scrollButtonTimer.current = undefined; }, 150);
           }
+          if (positioningCleanup.current) return;
           const anchor = virtualizer.getVirtualItems().find(({ end }) => end >= viewport.scrollTop);
           setChatScroll(tab.threadId, {
             followOutput: false,
@@ -273,7 +376,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             <p className="mt-2 max-w-md text-sm text-muted-foreground">{t('chat.emptyDescription')}</p>
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-3xl px-5 py-6" style={{ height: Math.max(virtualizer.getTotalSize(), chatState?.sendAnchorMessageId ? (viewportRef.current?.clientHeight ?? 0) + virtualizer.getTotalSize() : 0), position: 'relative' }}>
+          <div className="mx-auto w-full max-w-3xl px-5" style={{
+            height: virtualizer.getTotalSize(),
+            // Keep the anchor's scroll range valid during the commit that removes transient rows.
+            minHeight: retainedSendAnchor.current ? `calc(100% + ${(virtualizer.measurementsCache.find((item) => item.key === `message:${retainedSendAnchor.current}`)?.start ?? 0) - CHAT_ANCHOR_OFFSET - (snapshot.page?.hasMore ? 40 : 0)}px)` : undefined,
+            position: 'relative',
+          }}>
             {virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index];
               if (!row) return null;
@@ -282,11 +390,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                   key={row.id}
                   ref={virtualizer.measureElement}
                   data-index={item.index}
+                  data-chat-row={row.id}
                   className="absolute left-5 right-5 pb-5"
-                  style={{ transform: `translateY(${item.start}px)` }}
+                  style={{ transform: `translateY(${item.start - (snapshot.page?.hasMore ? 40 : 0)}px)` }}
                 >
                   {row.type === 'message'
-                    ? <ChatMessageRow message={row.value} terminal={row.terminal} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={(relativePath, line, column) => void openFile(relativePath, relativePath.split('/').at(-1) ?? relativePath, line ? { line, ...(column ? { column } : {}) } : undefined)} />
+                    ? <ChatMessageRow message={row.value} terminal={row.terminal} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} />
                     : row.type === 'working'
                       ? <WorkingRow startedAt={row.startedAt} />
                       : row.type === 'thinking'
@@ -315,6 +424,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         )}
         </div>
         {showScrollToBottom ? <Button type="button" variant="secondary" size="icon-sm" className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-sm" aria-label={t('chat.scrollToBottom')} onClick={() => {
+          positioningCleanup.current?.();
+          clearTimeout(scrollButtonTimer.current);
+          scrollButtonTimer.current = undefined;
           followOutputRef.current = true;
           setShowScrollToBottom(false);
           setChatScroll(tab.threadId, { followOutput: true });
@@ -324,6 +436,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
 
       <div className="shrink-0 px-4 pb-4">
         <div ref={composerRef} className="mx-auto max-w-3xl">
+          {snapshot.activities.filter((activity) => (activity.kind === 'approval' || activity.kind === 'user-input') && activity.status === 'pending').map((activity) => <fieldset key={activity.id} disabled={Boolean(chatState?.mutation)} className="app-scrollbar mb-2 max-h-72 overflow-auto"><legend className="sr-only">{t('chatComposer.pending')}</legend><ChatActivityRow activity={activity} onApproval={(requestId, decision) => void respondChatApproval(tab.threadId, requestId, decision)} onUserInput={(input) => void respondChatUserInput({ threadId: tab.threadId, ...input })} /></fieldset>)}
+          {snapshot.thread.usage ? <div className="mb-1 text-right text-xs text-muted-foreground" title={t('chatComposer.context')}>{snapshot.thread.usage.usedTokens.toLocaleString()} {snapshot.thread.usage.maxTokens ? `/ ${snapshot.thread.usage.maxTokens.toLocaleString()} · ${Math.round(snapshot.thread.usage.usedTokens / snapshot.thread.usage.maxTokens * 100)}%` : 'tokens'}</div> : null}
           {error ? (
             <div className="flex items-start gap-2 rounded-t-2xl border border-b-0 bg-card px-3 py-2 text-xs text-destructive">
               <HugeiconsIcon icon={AlertCircleIcon} className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
@@ -331,13 +445,15 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             </div>
           ) : null}
           <PromptInput
+            threadId={tab.threadId}
+            workspaceId={tab.workspaceId}
             value={draft}
             onValueChange={changeDraft}
             onSubmit={() => send()}
             loading={running}
             onStop={() => void interruptChatThread(tab.threadId)}
             submitDisabled={!selected || submitting || configurationPending}
-            readOnly={running || submitting}
+            readOnly={submitting}
             placeholder={t('chat.placeholder')}
             aria-label={t('chat.placeholder')}
             submitLabel={t('chat.send')}
@@ -346,12 +462,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             maxRows={9}
             className={cn('bg-card shadow-sm', error && 'rounded-t-none')}
             leadingAction={<div className="flex min-w-0 flex-1 items-center gap-1">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" disabled={pendingBrowserReferences.length === 0 || running || submitting} title={pendingBrowserReferences.length === 0 ? t('chat.attachmentsDeferred') : 'Attach browser reference'} aria-label={pendingBrowserReferences.length === 0 ? t('chat.attachmentsDeferred') : 'Attach browser reference'}><HugeiconsIcon icon={Attachment01Icon} className="size-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-80"><DropdownMenuLabel>Browser references</DropdownMenuLabel><DropdownMenuGroup>{pendingBrowserReferences.map((reference) => <DropdownMenuItem key={reference.id} onSelect={() => attachBrowserReference(reference)} className="items-start"><span className="flex min-w-0 flex-col"><span className="truncate font-mono text-xs">{reference.selector}</span><span className="truncate text-xs text-muted-foreground">{reference.url}</span></span></DropdownMenuItem>)}</DropdownMenuGroup></DropdownMenuContent>
-              </DropdownMenu>
-              <ProviderModelPicker entries={providerEntries} value={selected} ariaLabel={t('chat.model')} disabled={locked || running || modelPending} presentation="composer" compact={compactModelPicker} collisionBoundaryRef={chatViewRef} onChange={(value) => void selectModel(value)} />
-              {!compactComposer ? <ProviderReasoningEffortSelect entries={providerEntries} value={effectiveSelection} ariaLabel={t('settings.reasoningEffort')} disabled={locked || running || effortPending} presentation="composer" onChange={selectEffort} /> : null}
+              {pendingBrowserReferences.length ? <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" disabled={submitting} title={t('chatComposer.addContext')} aria-label={t('chatComposer.addContext')}><HugeiconsIcon icon={Attachment01Icon} className="size-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-80"><DropdownMenuLabel>{t('chatComposer.addContext')}</DropdownMenuLabel><DropdownMenuGroup>{pendingBrowserReferences.map((reference) => <DropdownMenuItem key={reference.id} onSelect={() => attachBrowserReference(reference)} className="items-start"><span className="flex min-w-0 flex-col"><span className="truncate font-mono text-xs">{reference.selector}</span><span className="truncate text-xs text-muted-foreground">{reference.url}</span></span></DropdownMenuItem>)}</DropdownMenuGroup></DropdownMenuContent>
+              </DropdownMenu> : null}
+              <ProviderModelPicker entries={locked ? providerEntries.filter((entry) => entry.config.instanceId === selected?.instanceId) : providerEntries} value={selected} ariaLabel={t('chat.model')} disabled={running || modelPending} presentation="composer" compact={compactModelPicker} collisionBoundaryRef={chatViewRef} onChange={(value) => void selectModel(value)} />
+              {!compactComposer ? <ProviderReasoningEffortSelect entries={providerEntries} value={effectiveSelection} ariaLabel={t('settings.reasoningEffort')} disabled={running || effortPending} presentation="composer" onChange={selectEffort} /> : null}
               {!compactComposer ? <Select
                 value={snapshot.thread.interactionMode}
                 disabled={running || interactionModePending}
@@ -504,14 +620,18 @@ function formatDuration(milliseconds: number): string {
   return `${minutes}m ${seconds % 60}s`;
 }
 
-function ChatMessageRow({ message, terminal, workspaceId, workspacePath, onOpenFile }: { message: ChatMessage; terminal: boolean; workspaceId: WorkspaceId; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void }) {
+const ChatMessageRow = memo(function ChatMessageRow({ message, terminal, workspaceId, workspacePath, onOpenFile }: { message: ChatMessage; terminal: boolean; workspaceId: WorkspaceId; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void }) {
   const { t, i18n } = useTranslation();
   if (message.stream === 'reasoning') {
     return <AgentActivity items={[{ id: message.id, type: 'text', content: message.content }]} status={message.status === 'streaming' ? 'working' : 'complete'} defaultOpen={message.status === 'streaming'} />;
   }
   const user = message.role === 'user';
   const collapsible = user && (message.content.length > 420 || message.content.split('\n').length > 6);
-  const body = <ChatMarkdown content={message.content} streaming={message.status === 'streaming'} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />;
+  const body = <><ChatMarkdown content={message.content} streaming={message.status === 'streaming'} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />
+    {message.document?.images.length ? <div className="my-2 flex flex-wrap gap-2">{message.document.images.map((image) => <ChatImagePreview key={image.id} threadId={message.threadId} image={image} />)}</div> : null}
+    {message.document?.contexts.map((context) => <details key={context.id} className="my-1 text-xs"><summary className="cursor-pointer">{context.label}</summary><pre className="whitespace-pre-wrap">{context.text}</pre></details>)}
+    {!user && terminal && message.status === 'done' && (message.interactionMode === 'plan' || message.content.includes('<proposed_plan>')) ? <ChatPlanActions threadId={message.threadId} messageId={message.id} content={message.content} /> : null}
+  </>;
   const showFooter = user || terminal && message.status === 'done' && message.content.trim().length > 0;
   return (
     <Message from={message.role} animateIn={message.status === 'pending'} className="group/message">
@@ -524,11 +644,12 @@ function ChatMessageRow({ message, terminal, workspaceId, workspacePath, onOpenF
         {showFooter ? <MessageFooter className="opacity-100 transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/message:opacity-100 [@media(hover:hover)]:group-focus-within/message:opacity-100">
           <MessageTimestamp value={user ? message.createdAt : message.updatedAt} locale={i18n.resolvedLanguage} />
           <CopyMessageButton content={message.content} label={t('chat.copyMessage')} />
+          {user && message.canRevert ? <ChatRevertButton message={message} /> : null}
         </MessageFooter> : null}
       </MessageContent>
     </Message>
   );
-}
+});
 
 /** Shows a compact timestamp with the full local date available on hover or focus. */
 function MessageTimestamp({ value, locale }: { value: string; locale?: string }) {
@@ -593,6 +714,13 @@ function ChatActivityRow({
   onApproval: (requestId: string, decision: ApprovalDecision) => void;
   onUserInput: (input: { requestId: string; answers: Record<string, string[]> }) => void;
 }) {
+  const draftState = useAppStore((state) => state.chatThreads[activity.threadId]);
+  const interaction = draftState?.draftDocument?.interactions?.[activity.id];
+  const saveInteraction = (patch: Partial<{ answers: Record<string, { selected: string[]; custom?: string }>; step: number }>) => {
+    const current = useAppStore.getState().chatThreads[activity.threadId];
+    const document = current?.draftDocument ?? { version: 1 as const, contexts: [], images: [] };
+    useAppStore.getState().setChatDraft(activity.threadId, current?.draft ?? '', { ...document, interactions: { ...document.interactions, [activity.id]: { answers: {}, step: 0, ...document.interactions?.[activity.id], ...patch } } });
+  };
   if (activity.kind === 'approval') {
     return <ToolApproval
       tool={activity.title}
@@ -609,6 +737,10 @@ function ChatActivityRow({
       title={activity.title}
       description={questions.length === 1 && questions[0]?.title === 'Response' ? activity.detail : undefined}
       questions={questions}
+      answers={interaction?.answers}
+      onAnswersChange={(answers) => saveInteraction({ answers })}
+      step={interaction?.step}
+      onStepChange={(step) => saveInteraction({ step })}
       status={activity.status === 'pending' ? 'pending' : activity.status === 'failed' ? 'rejected' : 'answered'}
       onSubmit={activity.requestId ? (answers) => {
         const values = Object.fromEntries(Object.entries(answers).map(([id, answer]) => [
@@ -620,7 +752,7 @@ function ChatActivityRow({
     />;
   }
   if (activity.kind === 'plan') {
-    return <TodoList items={[{ id: activity.id, title: activity.title, detail: activity.detail, status: activity.status === 'done' ? 'completed' : 'in-progress' }]} defaultOpen />;
+    return <TodoList title={activity.title} items={activity.steps ?? [{ id: activity.id, title: activity.title, detail: activity.detail, status: activity.status === 'done' ? 'completed' : 'in-progress' }]} defaultOpen />;
   }
   return <AgentActivity
     items={[{ id: activity.id, type: 'trace', kind: activity.kind === 'tool' ? 'run' : 'message', label: activity.title, detail: activity.detail }]}

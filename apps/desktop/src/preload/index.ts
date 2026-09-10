@@ -1,3 +1,4 @@
+import type { ChatAction, ChatActionResult } from '@hearth/contracts';
 import { contextBridge, ipcRenderer } from 'electron';
 import { AgentNavigationEnvelopeSchema, type AgentNavigationEnvelope, type AgentNavigationSnapshot, type AgentHistoryRead, type AgentHistoryPage } from '@hearth/contracts';
 import type { ClipboardReadResult } from '../clipboard-text';
@@ -248,6 +249,7 @@ export interface HearthProviderApi {
 }
 
 export interface HearthChatApi {
+  action(threadId: ThreadId, input: ChatAction): Promise<ChatActionResult>;
   manage(input: ChatManageInput): Promise<ChatManageResult>;
   listArchived(): Promise<ArchivedChat[]>;
   deleteArchived(input: ArchivedChatDeleteInput): Promise<ArchivedChatDeleteResult>;
@@ -399,6 +401,7 @@ const notifications: HearthNotificationApi = {
 };
 
 const chat: HearthChatApi = {
+  action: (threadId, input) => ipcRenderer.invoke('hearth:chat:action', threadId, input),
   createTab: (input) => ipcRenderer.invoke('hearth:chat:tab-create', input),
   manage: (input) => ipcRenderer.invoke('hearth:chat:manage', input),
   listArchived: () => ipcRenderer.invoke('hearth:chat:archived-list'),

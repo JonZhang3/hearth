@@ -103,9 +103,15 @@ export class CodexAdapter implements ProviderAdapter {
     return this.openSession(input, undefined);
   }
 
-  /** Archives an existing native Thread using a short-lived management connection. */
+  /** Archives an existing native Thread through its active writer or a temporary management connection. */
   async setSessionArchived(session: ProviderSession, archived: boolean): Promise<void> {
     if (session.resumeCursor?.provider !== 'codex') return;
+    // A loaded thread must be archived through the client that owns its native writer.
+    const active = this.sessions.get(session.threadId);
+    if (active) {
+      await active.client.request(archived ? 'thread/archive' : 'thread/unarchive', { threadId: session.resumeCursor.threadId });
+      return;
+    }
     const client = this.createClient(session.cwd);
     try {
       await this.initialize(client);
@@ -158,7 +164,8 @@ export class CodexAdapter implements ProviderAdapter {
     const effort = getReasoningEffort(input.modelSelection);
     const response = CodexTurnResultSchema.parse(await context.client.request('turn/start', {
       threadId: context.providerThreadId,
-      input: [{ type: 'text', text: input.input }],
+      input: [...(input.input ? [{ type: 'text', text: input.input }] : []), ...(input.images ?? []).map((image) => ({ type: 'image', url: `data:${image.mimeType};base64,${image.data}` }))],
+      ...(input.interactionMode ? { collaborationMode: { mode: input.interactionMode, settings: { model: input.modelSelection?.model ?? context.session.modelSelection?.model, reasoning_effort: effort ?? null, developer_instructions: null } } } : {}),
       ...permissionOverrides,
       ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
       ...(effort ? { effort } : {}),
@@ -253,6 +260,19 @@ export class CodexAdapter implements ProviderAdapter {
     }
     this.queue.push(runtimeEvent(this.config, 'thread.history.changed', { operation: 'revert', beforeTurnId: input.beforeTurnId }, { threadId: input.threadId }));
     return result;
+  }
+
+  /** Reserves a checkpoint whose exact boundary is filled by the turn.started event. */
+  async captureHistory(threadId: ThreadId): Promise<Record<string, unknown>> {
+    this.requireSession(threadId);
+    return { beforeTurnId: null };
+  }
+
+  /** Uses the persisted native boundary without depending on optional history-listing support. */
+  async restoreHistory(threadId: ThreadId, point: Record<string, unknown>): Promise<ProviderSession> {
+    if (typeof point.beforeTurnId !== 'string') throw new HearthRuntimeError('CHAT_CHECKPOINT_UNAVAILABLE', 'The native Turn boundary is missing.');
+    await this.revertThread({ threadId, beforeTurnId: point.beforeTurnId });
+    return this.requireSession(threadId).session;
   }
 
   /** Uses the deprecated rollback RPC only when an older app-server has no revert method. */

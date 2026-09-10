@@ -100,6 +100,10 @@ export class SessionManager {
   async ensureReady(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
     const existing = this.storage.getSession(input.threadId);
     if (!existing) return this.start(input);
+    if (existing.providerInstanceId !== input.providerInstanceId) {
+      await this.stop(input.threadId);
+      return this.start(input);
+    }
     if (existing.status === 'ready' || existing.status === 'running' || existing.status === 'starting') return existing;
 
     const candidate: ProviderSession = {

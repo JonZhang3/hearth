@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ApplicationSessionSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, PersistedWorkspaceSessionSchema, ProjectIdSchema, ProjectSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderModelCatalogSchema, ProviderSessionSchema, ProviderSnapshotCacheSchema, SshConnectionProfileIdSchema, SshTargetSchema, WorkspaceIdSchema, WorkspaceSchema, WorkspaceSessionSchema, type ApplicationSession, type ChatActivity, type ChatMessage, type ChatThread, type ChatThreadSnapshot, type Project, type ProjectId, type ProjectWithWorkspaces, type ProviderInstanceConfig, type ProviderApplicationSettings, type ProviderModelCatalog, type ProviderSession, type ProviderSnapshotCache, type PersistedWorkspaceSession, type SshConnectionProfileId, type SshTarget, type ThreadId, type TurnId, type Workspace, type WorkspaceId, type WorkspaceSession, type TerminalAgentKind } from '@hearth/contracts';
 import { HearthRuntimeError } from './errors.ts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
+import type { ChatCheckpoint } from './chat-checkpoints.ts';
 
 /** Identifies the former built-in prompt so it can be upgraded without replacing user-authored prompts. */
 const LEGACY_DEFAULT_COMMIT_MESSAGE_PROMPT = [
@@ -72,7 +73,7 @@ export class RuntimeStorage {
       `);
 
       const appliedVersions = this.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>;
-      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7);
+      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version < 1 || version > 8);
       const hasVersionOne = appliedVersions.some(({ version }) => version === 1);
       const hasVersionTwo = appliedVersions.some(({ version }) => version === 2);
       const hasVersionThree = appliedVersions.some(({ version }) => version === 3);
@@ -80,7 +81,8 @@ export class RuntimeStorage {
       const hasVersionFive = appliedVersions.some(({ version }) => version === 5);
       const hasVersionSix = appliedVersions.some(({ version }) => version === 6);
       const hasVersionSeven = appliedVersions.some(({ version }) => version === 7);
-      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix)) {
+      const hasVersionEight = appliedVersions.some(({ version }) => version === 8);
+      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix) || (hasVersionEight && !hasVersionSeven)) {
         throw new Error(`Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`);
       }
 
@@ -266,6 +268,10 @@ export class RuntimeStorage {
           INSERT INTO schema_migrations(version, applied_at) VALUES (7, datetime('now'));
         `);
       }
+      if (!hasVersionEight) this.database.exec(`
+        CREATE TABLE chat_checkpoints (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE, snapshot_json TEXT NOT NULL);
+        INSERT INTO schema_migrations(version, applied_at) VALUES (8, datetime('now'));
+      `);
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
@@ -601,6 +607,57 @@ export class RuntimeStorage {
     return row ? ChatThreadSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
   }
 
+  /** Enumerates image ownership across complete histories and drafts, including archived threads. */
+  listChatImageReferences(): Array<{ threadId: ThreadId; imageIds: string[] }> {
+    const rows = this.database.prepare('SELECT thread_id, snapshot_json FROM chat_threads UNION ALL SELECT thread_id, snapshot_json FROM chat_messages').all() as Array<{ thread_id: ThreadId; snapshot_json: string }>;
+    return rows.map((row) => {
+      const snapshot = JSON.parse(row.snapshot_json);
+      return { threadId: row.thread_id, imageIds: (snapshot.document?.images ?? snapshot.draftDocument?.images ?? []).map((image: { id: string }) => image.id) };
+    });
+  }
+
+  /** Persists a checkpoint or recovery phase before any externally visible destructive operation. */
+  saveChatCheckpoint(checkpoint: ChatCheckpoint): void {
+    this.database.prepare('INSERT INTO chat_checkpoints VALUES (?, ?, ?) ON CONFLICT(message_id) DO UPDATE SET snapshot_json = excluded.snapshot_json').run(checkpoint.messageId, checkpoint.threadId, JSON.stringify(checkpoint));
+  }
+
+  /** Reads an application-owned checkpoint by its stable user message identity. */
+  getChatCheckpoint(messageId: string): ChatCheckpoint | undefined {
+    const row = this.database.prepare('SELECT snapshot_json FROM chat_checkpoints WHERE message_id = ?').get(messageId) as { snapshot_json: string } | undefined;
+    return row ? JSON.parse(row.snapshot_json) as ChatCheckpoint : undefined;
+  }
+
+  /** Finds the newest user turn that cannot safely participate in an aggregate rollback. */
+  latestIncompleteChatCheckpointOrdinal(threadId: ThreadId): number {
+    const row = this.database.prepare(`SELECT max(CAST(json_extract(m.snapshot_json, '$.ordinal') AS INTEGER)) AS ordinal
+      FROM chat_messages m LEFT JOIN chat_checkpoints c ON c.message_id = m.message_id
+      WHERE m.thread_id = ? AND json_extract(m.snapshot_json, '$.role') = 'user'
+      AND (c.message_id IS NULL OR json_extract(c.snapshot_json, '$.after') IS NULL OR json_extract(c.snapshot_json, '$.overlapped') = 1)`).get(threadId) as { ordinal: number | null };
+    return row.ordinal ?? -1;
+  }
+
+  /** Lists checkpoints in message order for aggregate rollback and startup recovery. */
+  listChatCheckpoints(threadId?: ThreadId): ChatCheckpoint[] {
+    const rows = this.database.prepare('SELECT snapshot_json FROM chat_checkpoints WHERE (? IS NULL OR thread_id = ?) ORDER BY CAST(json_extract(snapshot_json, \'$.ordinal\') AS INTEGER)').all(threadId ?? null, threadId ?? null) as Array<{ snapshot_json: string }>;
+    return rows.map((row) => JSON.parse(row.snapshot_json) as ChatCheckpoint);
+  }
+
+  /** Commits the visible history only after native and filesystem restoration have completed. */
+  completeChatRevert(checkpoint: ChatCheckpoint): ChatThread {
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      const current = this.requireChatThread(checkpoint.threadId);
+      const retiredTurnIds = [...new Set([...(current.retiredTurnIds ?? []), ...(this.getChatSnapshot(checkpoint.threadId)?.messages.filter((message) => message.ordinal >= checkpoint.ordinal).flatMap((message) => message.turnId ? [message.turnId] : []) ?? [])])];
+      for (const table of ['chat_messages', 'chat_activities']) this.database.prepare(`DELETE FROM ${table} WHERE thread_id = ? AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?`).run(checkpoint.threadId, checkpoint.ordinal);
+      this.database.prepare("DELETE FROM chat_checkpoints WHERE thread_id = ? AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?").run(checkpoint.threadId, checkpoint.ordinal);
+      const count = this.database.prepare("SELECT count(*) AS count FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'").get(checkpoint.threadId) as { count: number };
+      const next = ChatThreadSchema.parse({ ...current, retiredTurnIds, messageCount: count.count, latestTurn: null, activeTurnId: null, status: 'idle', revision: current.revision + 1, updatedAt: new Date().toISOString() });
+      this.writeChatThread(next);
+      this.database.exec('COMMIT');
+      return next;
+    } catch (error) { this.database.exec('ROLLBACK'); throw error; }
+  }
+
   /** Loads the newest bounded Timeline window and restores chronological order. */
   getChatSnapshot(threadId: ThreadId, page?: { turnLimit?: number; beforeCursor?: string }): ChatThreadSnapshot | undefined {
     const thread = this.getChatThread(threadId);
@@ -741,7 +798,7 @@ export class RuntimeStorage {
     return (rows as Array<{ snapshot_json: string }>).map(({ snapshot_json }) => ChatActivitySchema.parse(JSON.parse(snapshot_json)));
   }
 
-  /** Updates Thread modes while keeping Provider and model immutable after the first Message. */
+  /** Updates turn settings while preserving the Provider instance bound to an existing session. */
   updateChatThreadConfiguration(
     threadId: ThreadId,
     expectedRevision: number,
@@ -751,11 +808,9 @@ export class RuntimeStorage {
     try {
       const current = this.requireChatThread(threadId);
       if (current.revision !== expectedRevision) throw new HearthRuntimeError('CHAT_THREAD_REVISION_CONFLICT', 'The Thread changed before its configuration could be saved.', true);
-      const modelSelectionChanged = current.providerInstanceId !== patch.providerInstanceId
-        || current.modelId !== patch.modelId
-        || JSON.stringify(current.modelOptions) !== JSON.stringify(patch.modelOptions);
-      if ((current.configurationLocked || current.messageCount > 0) && modelSelectionChanged) {
-        throw new HearthRuntimeError('CHAT_THREAD_CONFIGURATION_LOCKED', 'Provider and model cannot change after the first message.');
+      if (current.status === 'running') throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Stop the current turn before changing its settings.');
+      if ((current.configurationLocked || current.messageCount > 0) && current.providerInstanceId !== patch.providerInstanceId) {
+        throw new HearthRuntimeError('CHAT_THREAD_CONFIGURATION_LOCKED', 'Start a new conversation to change Provider instances.');
       }
       const updatedAt = new Date().toISOString();
       const next = ChatThreadSchema.parse({ ...current, ...patch, revision: current.revision + 1, updatedAt });
@@ -769,9 +824,9 @@ export class RuntimeStorage {
   }
 
   /** Persists a draft without locking Provider or model selection. */
-  updateChatDraft(threadId: ThreadId, draft: string): ChatThread {
+  updateChatDraft(threadId: ThreadId, draft: string, draftDocument?: ChatThread['draftDocument']): ChatThread {
     const current = this.requireChatThread(threadId);
-    const next = ChatThreadSchema.parse({ ...current, draft, revision: current.revision + 1, updatedAt: new Date().toISOString() });
+    const next = ChatThreadSchema.parse({ ...current, draft, draftDocument, revision: current.revision + 1, updatedAt: new Date().toISOString() });
     this.writeChatThread(next);
     return next;
   }
@@ -795,6 +850,7 @@ export class RuntimeStorage {
         configurationLocked: true,
         status: 'running',
         draft: '',
+        draftDocument: undefined,
         revision: current.revision + 1,
         updatedAt: value.updatedAt,
       });

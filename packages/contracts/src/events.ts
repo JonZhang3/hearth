@@ -19,7 +19,7 @@ export const RuntimeEventTypeSchema = z.enum([
   'claude.permission.denied', 'claude.commands.changed',
   'opencode.message.updated', 'opencode.todo.updated', 'opencode.diff.updated', 'opencode.permission.updated',
   'opencode.question.updated', 'opencode.session.status', 'opencode.usage.updated',
-  'pi.queue.updated', 'pi.compaction.updated', 'pi.retry.updated', 'pi.model.updated', 'pi.thinking.updated',
+  'pi.queue.updated', 'pi.compaction.updated', 'pi.retry.updated', 'pi.model.updated', 'pi.thinking.updated', 'pi.usage.updated',
   'pi.resources.updated', 'pi.extensionUi.requested', 'pi.extensionUi.updated',
 ]);
 export type RuntimeEventType = z.infer<typeof RuntimeEventTypeSchema>;

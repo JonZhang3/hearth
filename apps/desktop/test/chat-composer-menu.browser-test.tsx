@@ -1,0 +1,72 @@
+import { useRef, useState } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { ComposerMenu, composerMenuItemId, type ComposerMenuItem } from '../src/renderer/features/chat/chat-composer-menu';
+
+let root: Root | undefined;
+let host: HTMLDivElement | undefined;
+const items: ComposerMenuItem[] = Array.from({ length: 30 }, (_, index) => ({ kind: 'file', label: `src/module-${String(index).padStart(2, '0')}.ts`, description: 'src', pathKind: 'file' }));
+
+/** Mounts an isolated command surface with no Chat store writes or Provider calls. */
+export function mountComposerMenuFixture(): void {
+  disposeComposerMenuFixture();
+  host = document.createElement('div');
+  host.dataset.composerMenuFixture = 'true';
+  document.body.appendChild(host);
+  root = createRoot(host);
+  function Fixture() {
+    const anchor = useRef<HTMLDivElement>(null);
+    const [query, setQuery] = useState('');
+    const [activeId, setActiveId] = useState(composerMenuItemId(items[0]!));
+    const [open, setOpen] = useState(false);
+    const [selected, setSelected] = useState('');
+    const results = items.filter((item) => item.label.includes(query));
+    const select = (item: ComposerMenuItem) => { setSelected(item.label); setOpen(false); };
+    return <div data-fixture-surface className="fixed inset-0 z-30 bg-background" style={{ padding: 40 }}>
+      <output data-fixture-selection>{selected}</output>
+      <div data-fixture-resize style={{ position: 'absolute', bottom: 40, left: 80, width: 'min(760px,calc(100vw - 160px))' }}>
+        <div ref={anchor} data-fixture-composer className="relative rounded-2xl border bg-card p-4" style={{ height: 140 }}>
+          <div contentEditable suppressContentEditableWarning role="combobox" aria-label="Completion validation" aria-expanded={open} onFocus={() => setOpen(true)} onInput={(event) => {
+            const value = event.currentTarget.textContent ?? '';
+            setQuery(value); setOpen(true); const first = items.find((item) => item.label.includes(value)); setActiveId(first ? composerMenuItemId(first) : '');
+          }} onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || !open) return;
+            if (event.key === 'Escape') { event.preventDefault(); setOpen(false); }
+            else if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
+              event.preventDefault();
+              if (results.length) setActiveId((id) => composerMenuItemId(results[(Math.max(0, results.findIndex((item) => composerMenuItemId(item) === id)) + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length]!));
+            } else if (['Enter', 'Tab'].includes(event.key)) {
+              event.preventDefault(); const item = results.find((item) => composerMenuItemId(item) === activeId); if (item) select(item);
+            }
+          }} className="min-h-10 outline-none" />
+          {open ? <ComposerMenu anchor={anchor} items={results} activeId={activeId} status="ready" onActive={setActiveId} onSelect={select} /> : null}
+        </div>
+      </div>
+    </div>;
+  }
+  flushSync(() => root!.render(<Fixture />));
+}
+
+/** Checks the actual opaque viewport, Composer edge, and generated accessibility associations. */
+export function assertComposerMenuSelectionVisible(): void {
+  const menu = document.querySelector<HTMLElement>('[data-chat-composer-menu]')!;
+  const list = menu.querySelector<HTMLElement>('[cmdk-list]')!;
+  const selected = menu.querySelector<HTMLElement>('[cmdk-item][aria-selected="true"]')!;
+  if (!selected) throw new Error('No active Command option.');
+  const bounds = list.getBoundingClientRect();
+  const row = selected.getBoundingClientRect();
+  const style = getComputedStyle(list);
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const fadeTop = style.getPropertyValue('--composer-fade-top').includes('rem') ? 1.5 * rem : 0;
+  const fadeBottom = style.getPropertyValue('--composer-fade-bottom').includes('rem') ? 1.5 * rem : 0;
+  const composerTop = document.querySelector('[data-fixture-composer]')!.getBoundingClientRect().top;
+  if (row.top < bounds.top + fadeTop - 1 || row.bottom > Math.min(bounds.bottom - fadeBottom, composerTop) + 1) throw new Error(`Selected row is obscured: ${JSON.stringify({ row: { top: row.top, bottom: row.bottom }, top: bounds.top + fadeTop, bottom: bounds.bottom - fadeBottom, composerTop })}`);
+  const input = host!.querySelector('[contenteditable]')!;
+  if (input.getAttribute('aria-controls') !== list.id || input.getAttribute('aria-activedescendant') !== selected.id) throw new Error('Editor accessibility IDs do not match the Command elements.');
+}
+
+/** Releases only the isolated fixture and its Portal. */
+export function disposeComposerMenuFixture(): void {
+  if (root) flushSync(() => root!.unmount());
+  host?.remove(); root = undefined; host = undefined;
+}

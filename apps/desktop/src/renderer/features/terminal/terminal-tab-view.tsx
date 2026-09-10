@@ -1,3 +1,4 @@
+import { requestChatContext } from '../chat/chat-context-target';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -983,6 +984,10 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
                 <ContextMenuItem disabled={!terminalRef.current?.hasSelection()} onSelect={() => void copySelection()}>
                   <HugeiconsIcon icon={CopyIcon} />{t('terminal.copy', { defaultValue: 'Copy' })}<ShortcutKbd className="ml-auto" commandId="terminal.copy" />
                 </ContextMenuItem>
+                <ContextMenuItem disabled={!terminalRef.current?.hasSelection()} onSelect={() => {
+                  const text = terminalRef.current?.getSelection();
+                  if (text) requestChatContext(workspaceId, { kind: 'terminal', label: tab.title, text: `Terminal: ${tab.title}\nWorking directory: ${cwdRef.current}\n\n${text}` });
+                }}>{t('chatComposer.addContext')}</ContextMenuItem>
                 <ContextMenuItem onSelect={() => { pendingSelectAllRef.current = true; }}>
                   <HugeiconsIcon icon={TextSelectionIcon} />{t('terminal.selectAll', { defaultValue: 'Select All' })}<ShortcutKbd className="ml-auto" commandId="terminal.selectAll" />
                 </ContextMenuItem>

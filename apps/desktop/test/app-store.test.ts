@@ -542,6 +542,36 @@ describe('Renderer application store', () => {
     }
   });
 
+  test('preserves a newer structured document while an identical text draft is saving', async () => {
+    const previous = globalThis.window;
+    const first = deferredValue<ChatThreadSnapshot>();
+    const documents: unknown[] = [];
+    const initial = { version: 1 as const, contexts: [], images: [] };
+    const latest = { ...initial, contexts: [{ id: '165e3d2f-6237-44b8-a8a0-a9d3e96b9dc6', kind: 'file' as const, label: 'file.ts', text: 'File: file.ts' }] };
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { hearth: { chat: {
+      updateDraft: async ({ document }: { document: typeof initial }) => {
+        documents.push(document);
+        const snapshot = chatSnapshot(documents.length, 'same');
+        return documents.length === 1 ? first.promise : { ...snapshot, thread: { ...snapshot.thread, draftDocument: document } };
+      },
+    } } } });
+    try {
+      useAppStore.setState({ chatThreads: { [CHAT_THREAD_ID]: { snapshot: chatSnapshot(), draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 } } });
+      useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'same', initial);
+      const saving = useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+      while (!documents.length) await Promise.resolve();
+      useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'same', latest);
+      const snapshot = chatSnapshot(1, 'same');
+      first.resolve({ ...snapshot, thread: { ...snapshot.thread, draftDocument: initial } });
+      await saving;
+      expect(documents).toEqual([initial, latest]);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draftDocument).toEqual(latest);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
   test('retains a dirty Chat draft while global events refresh its Snapshot', async () => {
     const previous = globalThis.window;
     Object.defineProperty(globalThis, 'window', {

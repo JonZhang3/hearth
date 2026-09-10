@@ -195,11 +195,17 @@ export class OpenCodeAdapter implements ProviderAdapter {
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     };
     const model = input.modelSelection ? this.parseModel(input.modelSelection.model) : undefined;
-    await context.client.session.promptAsync({
+    if (input.command) {
+      void this.runCommand({ threadId: input.threadId, command: input.command, arguments: input.input.slice(input.command.length + 2), agent: input.interactionMode === 'plan' ? 'plan' : 'build', model: input.modelSelection?.model, images: input.images }).catch((error: unknown) => {
+        context.session = { ...context.session, status: 'ready', activeTurnId: undefined, updatedAt: now() };
+        this.queue.push(runtimeEvent(this.config, 'turn.failed', { message: String(error) }, { threadId: input.threadId, turnId }));
+      });
+    } else await context.client.session.promptAsync({
       sessionID: context.sessionId,
       directory: context.session.cwd,
       ...(model ? { model } : {}),
-      parts: [{ type: 'text', text: input.input }],
+      ...(input.interactionMode ? { agent: input.interactionMode === 'plan' ? 'plan' : 'build' } : {}),
+      parts: [...(input.input ? [{ type: 'text' as const, text: input.input }] : []), ...(input.images ?? []).map((image) => ({ type: 'file' as const, mime: image.mimeType, url: `data:${image.mimeType};base64,${image.data}` }))],
     });
     return {
       threadId: input.threadId,
@@ -251,6 +257,21 @@ export class OpenCodeAdapter implements ProviderAdapter {
         directory: context.session.cwd,
       }),
     );
+  }
+
+  /** Captures native message identifiers before the next asynchronous prompt is submitted. */
+  async captureHistory(threadId: ThreadId): Promise<Record<string, unknown>> {
+    const messages = await this.messages(threadId) as Array<{ info: { id: string } }>;
+    return { messages: messages.map(({ info }) => info.id) };
+  }
+
+  /** Restores the native conversation at the first message outside the saved prefix. */
+  async restoreHistory(threadId: ThreadId, point: Record<string, unknown>): Promise<ProviderSession> {
+    const before = new Set(point.messages as string[]);
+    const messages = await this.messages(threadId) as Array<{ info: { id: string; role: string } }>;
+    const first = messages.find(({ info }) => info.role === 'user' && !before.has(info.id));
+    if (first) await this.revert({ threadId, messageId: first.info.id });
+    return this.requireSession(threadId).session;
   }
 
   async forkThread(input: { threadId: ThreadId; messageId?: string }): Promise<ProviderSession> {
@@ -332,14 +353,15 @@ export class OpenCodeAdapter implements ProviderAdapter {
     return this.data(await context.client.command.list({ directory: context.session.cwd }));
   }
 
-  async runCommand(input: { threadId: ThreadId; command: string; arguments?: string; agent?: string; model?: string }): Promise<unknown> {
+  async runCommand(input: { threadId: ThreadId; command: string; arguments?: string; agent?: string; model?: string; images?: SendTurnInput['images'] }): Promise<unknown> {
     const context = this.requireSession(input.threadId);
     return this.data(
       await context.client.session.command({
         sessionID: context.sessionId,
         directory: context.session.cwd,
         command: input.command,
-        ...(input.arguments ? { arguments: input.arguments } : {}),
+        arguments: input.arguments ?? '',
+        ...(input.images?.length ? { parts: input.images.map((image) => ({ type: 'file', mime: image.mimeType, url: `data:${image.mimeType};base64,${image.data}` })) } : {}),
         ...(input.agent ? { agent: input.agent } : {}),
         ...(input.model ? { model: input.model } : {}),
       }),
@@ -718,6 +740,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       this.queue.push(runtimeEvent(this.config, 'opencode.session.status', { properties }, { threadId: context.session.threadId, turnId }));
     } else if (type === 'session.error') {
       this.queue.push(runtimeEvent(this.config, 'turn.failed', { message: JSON.stringify(properties?.error ?? properties) }, { threadId: context.session.threadId, turnId }));
+      context.session = { ...context.session, status: 'ready', activeTurnId: undefined, updatedAt: now() };
     }
   }
 

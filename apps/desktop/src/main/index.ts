@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, nativeImage, powerMonitor, screen, shell, systemPreferences, utilityProcess } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import { AgentHistoryReadSchema } from '@hearth/contracts';
+import { ChatActionSchema } from '@hearth/contracts';
 import { mkdirSync } from 'node:fs';
 import { mkdtemp, open as openFile, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -897,6 +898,10 @@ function registerDesktopHandlers(): void {
   ipcMain.handle('hearth:chat:turn-start', async (event, input: unknown) => {
     assertTrustedSender(event);
     return (await requireRuntimeClient()).request('chat.turn.start', ChatSendInputSchema.parse(input), 70_000);
+  });
+  ipcMain.handle('hearth:chat:action', async (event, threadId: unknown, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.action', { threadId: ThreadIdSchema.parse(threadId), input: ChatActionSchema.parse(input) }, 70_000);
   });
   ipcMain.handle('hearth:chat:turn-interrupt', async (event, threadId: unknown) => {
     assertTrustedSender(event);

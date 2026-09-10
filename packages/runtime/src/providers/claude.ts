@@ -368,7 +368,13 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
-    const context = this.requireSession(input.threadId);
+    let context = this.requireSession(input.threadId);
+    if (input.modelSelection && getReasoningEffort(input.modelSelection) !== getReasoningEffort(context.session.modelSelection)) {
+      const session = context.session;
+      await this.stopSession(input.threadId, false);
+      await this.recoverSession({ session: { ...session, modelSelection: input.modelSelection } });
+      context = this.requireSession(input.threadId);
+    }
     const turnId = context.session.activeTurnId ?? TurnIdSchema.parse(id());
     const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
     if (input.modelSelection?.model && context.queryRuntime.setModel) await context.queryRuntime.setModel(input.modelSelection.model);
@@ -388,13 +394,14 @@ export class ClaudeAdapter implements ProviderAdapter {
       status: 'running',
       activeTurnId: turnId,
       runtimeMode,
+      modelSelection: input.modelSelection ?? context.session.modelSelection,
       updatedAt: now(),
     };
     context.promptQueue.push({
       type: 'user',
       session_id: (context.session.resumeCursor as { sessionId: string }).sessionId,
       parent_tool_use_id: null,
-      message: { role: 'user', content: [{ type: 'text', text: input.input }] },
+      message: { role: 'user', content: [...(input.input ? [{ type: 'text', text: input.input }] : []), ...(input.images ?? []).map((image) => ({ type: 'image', source: { type: 'base64', media_type: image.mimeType, data: image.data } }))] },
     });
     return {
       threadId: input.threadId,
@@ -442,6 +449,21 @@ export class ClaudeAdapter implements ProviderAdapter {
     );
     this.queue.push(runtimeEvent(this.config, 'thread.forked', { sourceThreadId: input.threadId, forkPoint: input.upToMessageId }, { threadId: childThreadId }));
     return child;
+  }
+
+  /** Captures the last persisted assistant boundary, including an empty first-turn session. */
+  async captureHistory(threadId: ThreadId): Promise<Record<string, unknown>> {
+    return { cursor: this.requireSession(threadId).session.resumeCursor };
+  }
+
+  /** Forks at the saved message before rebinding the same product Thread to the restored session. */
+  async restoreHistory(threadId: ThreadId, point: Record<string, unknown>): Promise<ProviderSession> {
+    const session = this.requireSession(threadId).session;
+    const cursor = point.cursor as { provider: string; sessionId: string; resumeSessionAt?: string };
+    if (cursor.provider !== 'claude') throw new HearthRuntimeError('RECOVERY_CURSOR_INVALID', 'Invalid conversation checkpoint.');
+    const fork = cursor.resumeSessionAt ? await forkSession(cursor.sessionId, { dir: session.cwd, upToMessageId: cursor.resumeSessionAt }) : undefined;
+    await this.stopSession(threadId, false);
+    return this.openSession({ threadId, providerInstanceId: session.providerInstanceId, cwd: session.cwd, runtimeMode: session.runtimeMode, modelSelection: session.modelSelection }, fork?.sessionId);
   }
 
   async rewindFiles(input: { threadId: ThreadId; userMessageId: string; dryRun: boolean }): Promise<unknown> {
@@ -508,13 +530,13 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { answers: input.answers }, { threadId: input.threadId, requestId: input.requestId }));
   }
 
-  async stopSession(threadId: ThreadId): Promise<void> {
+  async stopSession(threadId: ThreadId, emitExit = true): Promise<void> {
     const context = this.sessions.get(threadId);
     if (!context) return;
     context.promptQueue.close();
     context.queryRuntime.close();
     this.sessions.delete(threadId);
-    this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }));
+    if (emitExit) this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }));
   }
 
   async dispose(): Promise<void> {

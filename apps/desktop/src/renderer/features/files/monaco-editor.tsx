@@ -14,6 +14,8 @@ import { InMemoryClipboardMetadataManager } from 'monaco-editor/editor/browser/c
 
 import { classifyClipboardText } from '../../../clipboard-text';
 import { useAppStore } from '../../store/app-store';
+import { requestChatContext } from '../chat/chat-context-target';
+import { WorkspaceIdSchema } from '@hearth/contracts';
 import { SCROLLBAR_THUMB_SIZE, SCROLLBAR_TRACK_SIZE } from '../../theme/scrollbar-state';
 import { useTheme } from '../../theme/theme-provider';
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
@@ -381,6 +383,15 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
             {t('editor.copy')}
             <ShortcutKbd className="ml-auto" commandId="editor.copy" />
           </ContextMenuItem>
+          <ContextMenuItem onSelect={() => {
+            const editor = editorRef.current;
+            const selection = editor?.getSelection();
+            const parts = new URL(modelPath).pathname.split('/').filter(Boolean).map(decodeURIComponent);
+            if (!editor || !selection || parts[0] !== 'hearth' || !parts[1]) return;
+            const path = parts.slice(2).join('/');
+            const text = editor.getModel()?.getValueInRange(selection) ?? '';
+            requestChatContext(WorkspaceIdSchema.parse(parts[1]), { kind: 'file', label: `${path}:${selection.startLineNumber}`, text: `File: ${path}:${selection.startLineNumber}-${selection.endLineNumber}\n\n${text}` });
+          }}>{t('chatComposer.addContext')}</ContextMenuItem>
           <ContextMenuItem disabled={readOnly} onSelect={() => { void pasteFromContextMenu(); }}>
             {t('editor.paste')}
             <ShortcutKbd className="ml-auto" commandId="editor.paste" />

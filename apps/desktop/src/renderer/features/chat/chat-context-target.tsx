@@ -1,0 +1,54 @@
+import { create } from 'zustand';
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { ChatContext, ThreadId, WorkspaceId } from '@hearth/contracts';
+import { Dialog, DialogContent, DialogTitle } from '@hearth/ui/components/dialog';
+import { Button } from '@hearth/ui/components/button';
+import { Textarea } from '@hearth/ui/components/textarea';
+import { useAppStore } from '../../store/app-store';
+
+const useContextRequest = create<{ request?: { workspaceId: WorkspaceId; context: ChatContext; image?: { data: string; name: string } } }>(() => ({}));
+
+/** Captures selected resource text before opening the destination picker. */
+export function requestChatContext(workspaceId: WorkspaceId, context: Omit<ChatContext, 'id'>, image?: { data: string; name: string }): void {
+  useContextRequest.setState({ request: { workspaceId, context: { ...context, id: crypto.randomUUID() }, image } });
+}
+
+/** Selects a conversation explicitly when a Workspace contains multiple Chat tabs. */
+export function ChatContextTargetDialog() {
+  const request = useContextRequest((state) => state.request);
+  const workspace = useAppStore((state) => state.workspaceSession);
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [comment, setComment] = useState('');
+  const tabs = workspace?.workspaceId === request?.workspaceId ? workspace?.tabs.filter((tab) => tab.kind === 'chat') ?? [] : [];
+  const attach = async (threadId?: ThreadId, tabId?: string) => {
+    if (!request || busy) return;
+    setBusy(true); setError('');
+    try {
+      let target = threadId;
+      if (!target) target = await useAppStore.getState().createContextChat(request.workspaceId);
+      await useAppStore.getState().loadChatThread(target);
+      const image = request.image ? await window.hearth.chat.action(target, { action: 'image.import', ...request.image }) : undefined;
+      const state = useAppStore.getState().chatThreads[target];
+      const document = state?.draftDocument ?? { version: 1 as const, contexts: [], images: [] };
+      const context = comment.trim() ? { ...request.context, text: `${request.context.text}\n\nComment: ${comment.trim()}` } : request.context;
+      useAppStore.getState().setChatDraft(target, `${state?.draft ? `${state.draft}\n` : ''}@${context.label}`, { ...document, contexts: [...document.contexts, context], images: [...document.images, ...(image?.action === 'image.import' ? [image.image] : [])] });
+      await useAppStore.getState().flushChatDraft(target);
+      if (tabId && useAppStore.getState().workspaceSession?.workspaceId === request.workspaceId) await useAppStore.getState().activateTab(tabId);
+      useContextRequest.setState({ request: undefined });
+      setComment('');
+    } catch (reason) { setError(String(reason)); }
+    finally { setBusy(false); }
+  };
+  return <Dialog open={Boolean(request)} onOpenChange={(open) => { if (!open && !busy) { useContextRequest.setState({ request: undefined }); setError(''); setComment(''); } }}>
+    <DialogContent closeLabel={t('chatComposer.close')} aria-describedby={undefined}>
+      <DialogTitle>{t('chatComposer.addContext')}</DialogTitle>
+      {request?.image ? <img src={`data:image/png;base64,${request.image.data}`} alt={request.image.name} className="max-h-64 w-full object-contain" /> : null}
+      <Textarea value={comment} onChange={(event) => setComment(event.target.value)} aria-label={t('chatComposer.contextComment')} placeholder={t('chatComposer.contextComment')} />
+      <div className="flex flex-col gap-2">{tabs.map((tab) => tab.kind === 'chat' && tab.status === 'ready' ? <Button key={tab.id} variant="outline" disabled={busy} onClick={() => void attach(tab.threadId, tab.id)}>{tab.title}</Button> : null)}<Button disabled={busy} onClick={() => void attach()}>{t('chatComposer.newChat')}</Button></div>
+      {error ? <p role="alert" className="text-destructive">{error}</p> : null}
+    </DialogContent>
+  </Dialog>;
+}

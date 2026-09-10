@@ -1,0 +1,65 @@
+import { z } from 'zod';
+
+/** Limits image uploads before they cross the desktop transport boundary. */
+export const CHAT_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+export const ChatImageSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().min(1).max(255),
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']),
+  sizeBytes: z.number().int().positive().max(CHAT_IMAGE_MAX_BYTES),
+});
+export type ChatImage = z.infer<typeof ChatImageSchema>;
+
+/** Immutable context selected by the user, scoped to the owning conversation. */
+export const ChatContextSchema = z.object({
+  id: z.string().uuid(),
+  kind: z.enum(['file', 'skill', 'terminal', 'browser', 'review']),
+  label: z.string().min(1).max(512),
+  text: z.string().max(256 * 1024),
+  pathKind: z.enum(['file', 'directory']).optional(),
+});
+export type ChatContext = z.infer<typeof ChatContextSchema>;
+
+/** Versioned product document; editor-private node state is deliberately excluded. */
+export const ChatDraftDocumentSchema = z.object({
+  version: z.literal(1),
+  contexts: z.array(ChatContextSchema).max(100),
+  images: z.array(ChatImageSchema).max(8),
+  inlineReferences: z.object({ version: z.literal(1), ranges: z.array(z.object({ contextId: z.string().uuid(), start: z.number().int().nonnegative(), end: z.number().int().positive() })).max(100) }).optional(),
+  sourcePlan: z.object({ threadId: z.string().min(1), messageId: z.string().min(1) }).optional(),
+  nativeCommand: z.string().min(1).max(256).optional(),
+  interactions: z.record(z.string(), z.object({ answers: z.record(z.string(), z.object({ selected: z.array(z.string()), custom: z.string().optional() })), step: z.number().int().nonnegative() })).optional(),
+});
+export type ChatDraftDocument = z.infer<typeof ChatDraftDocumentSchema>;
+
+/** Images supplied to a Provider only after Runtime has resolved owned attachments. */
+export const ProviderImageInputSchema = z.object({
+  mimeType: ChatImageSchema.shape.mimeType,
+  data: z.string().max(Math.ceil(CHAT_IMAGE_MAX_BYTES / 3) * 4),
+});
+export type ProviderImageInput = z.infer<typeof ProviderImageInputSchema>;
+
+/** Normalized discoverable resources used by the Composer command menu. */
+export const ChatResourceSchema = z.object({
+  kind: z.enum(['skill', 'command']), name: z.string(), description: z.string(),
+});
+export type ChatResource = z.infer<typeof ChatResourceSchema>;
+
+export const ChatActionSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('image.import'), name: z.string().min(1).max(255), data: ProviderImageInputSchema.shape.data }),
+  z.object({ action: z.literal('image.read'), id: z.string().uuid() }),
+  z.object({ action: z.literal('resources') }),
+  z.object({ action: z.literal('files.search'), query: z.string().max(512) }),
+  z.object({ action: z.literal('revert.preview'), messageId: z.string().min(1) }),
+  z.object({ action: z.literal('revert.execute'), messageId: z.string().min(1), expectedRevision: z.number().int().nonnegative() }),
+]);
+export type ChatAction = z.infer<typeof ChatActionSchema>;
+export const ChatActionResultSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('image.import'), image: ChatImageSchema }),
+  z.object({ action: z.literal('image.read'), image: ProviderImageInputSchema }),
+  z.object({ action: z.literal('resources'), resources: z.array(ChatResourceSchema) }),
+  z.object({ action: z.literal('files.search'), paths: z.array(z.string()), entries: z.array(z.object({ path: z.string(), kind: z.enum(['file', 'directory']) })).optional() }),
+  z.object({ action: z.literal('revert.preview'), paths: z.array(z.string()), conflicts: z.array(z.string()), revision: z.number().int().nonnegative() }),
+  z.object({ action: z.literal('revert.execute') }),
+]);
+export type ChatActionResult = z.infer<typeof ChatActionResultSchema>;

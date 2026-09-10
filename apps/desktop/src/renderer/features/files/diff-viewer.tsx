@@ -1,3 +1,5 @@
+import { requestChatContext } from '../chat/chat-context-target';
+import { WorkspaceIdSchema } from '@hearth/contracts';
 import { DiffEditor, type DiffOnMount } from '@monaco-editor/react';
 import {
   ArrowDown01Icon,
@@ -82,6 +84,7 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
   ));
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<editor.IStandaloneDiffEditor | null>(null);
+  const focusedSideRef = useRef<'original' | 'modified'>('modified');
   const onContentChangeRef = useRef(onContentChange);
   const onBlurRef = useRef(onBlur);
   const scrollbarCleanupRef = useRef<(() => void) | undefined>(undefined);
@@ -116,6 +119,8 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
     setEditorReady(true);
     const syncChanges = (): void => setHasChanges(Boolean(instance.getLineChanges()?.length));
     const modifiedEditor = instance.getModifiedEditor();
+    const originalFocus = instance.getOriginalEditor().onDidFocusEditorText(() => { focusedSideRef.current = 'original'; });
+    const modifiedFocus = modifiedEditor.onDidFocusEditorText(() => { focusedSideRef.current = 'modified'; });
     const disposeScrollbarActivity = installMonacoScrollbarActivity([instance.getOriginalEditor(), modifiedEditor], host);
     const disposeDiffUpdate = instance.onDidUpdateDiff(syncChanges);
     const disposeContentChange = editable
@@ -125,6 +130,8 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
     syncChanges();
     scrollbarCleanupRef.current = () => {
       disposeScrollbarActivity();
+      originalFocus.dispose();
+      modifiedFocus.dispose();
       disposeDiffUpdate.dispose();
       disposeContentChange?.dispose();
       disposeBlur?.dispose();
@@ -200,6 +207,17 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
             {toolbar.sourceLabel}
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
+            <Button type="button" variant="ghost" size="sm" disabled={!editorReady} onClick={() => {
+              const instance = editorRef.current;
+              if (!instance) return;
+              const selectedEditor = focusedSideRef.current === 'original' ? instance.getOriginalEditor() : instance.getModifiedEditor();
+              const selection = selectedEditor.getSelection();
+              const url = new URL(modelPath);
+              if (!selection || url.protocol !== 'hearth-git-diff:') return;
+              const path = decodeURIComponent(url.pathname.split('/')[1] ?? '');
+              const text = selectedEditor.getModel()?.getValueInRange(selection) ?? '';
+              requestChatContext(WorkspaceIdSchema.parse(url.hostname), { kind: 'review', label: `${path}:${selection.startLineNumber}`, text: `Diff: ${toolbar.sourceLabel}\nFile: ${path}:${selection.startLineNumber}-${selection.endLineNumber}\n\n${text}` });
+            }}>{t('chatComposer.addContext')}</Button>
             <DiffToolbarButton label={t('sourceControl.diffToolbar.openFile')} onClick={toolbar.onOpenFile}>
               <HugeiconsIcon icon={File01Icon} strokeWidth={1.7} />
             </DiffToolbarButton>

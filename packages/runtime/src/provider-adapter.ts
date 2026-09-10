@@ -22,6 +22,10 @@ export interface InterruptTurnInput {
 }
 
 export interface ProviderAdapter {
+  /** Captures an opaque, durable conversation boundary before a Chat turn starts. */
+  captureHistory?(threadId: ThreadId): Promise<Record<string, unknown>>;
+  /** Restores a captured conversation boundary and returns its current resume cursor. */
+  restoreHistory?(threadId: ThreadId, point: Record<string, unknown>): Promise<ProviderSession>;
   readonly kind: ProviderKind;
   readonly config: ProviderInstanceConfig;
   readonly capabilities: ProviderCapabilities;
