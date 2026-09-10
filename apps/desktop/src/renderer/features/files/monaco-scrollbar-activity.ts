@@ -1,41 +1,44 @@
 import type { editor } from 'monaco-editor';
 
-import { SCROLLBAR_IDLE_DELAY_MS } from '../../theme/scrollbar-state';
+import { createScrollbarActivity } from '../../theme/scrollbar-activity';
 
-/** Binds Monaco model scrolling and thumb dragging to the shared visibility attributes. */
+/** Shares one activity deadline across all editors in a host, including both sides of a Diff. */
 export function installMonacoScrollbarActivity(
-  instance: editor.ICodeEditor,
+  instances: readonly editor.ICodeEditor[],
   host: HTMLElement,
 ): () => void {
-  const container = instance.getContainerDomNode();
-  let idleTimer: number | undefined;
-  const markActive = (): void => {
-    host.dataset.scrollbarActive = 'true';
-    if (idleTimer !== undefined) window.clearTimeout(idleTimer);
-    idleTimer = window.setTimeout(() => {
-      delete host.dataset.scrollbarActive;
-      idleTimer = undefined;
-    }, SCROLLBAR_IDLE_DELAY_MS);
+  const activity = createScrollbarActivity();
+  // The modified editor is last in a Diff; its cached geometry also drives the overview ruler.
+  const overviewEditor = instances.at(-1);
+  const syncOverviewOverflow = (): void => {
+    if (!overviewEditor) return;
+    const overflow = String(overviewEditor.getScrollHeight() > overviewEditor.getLayoutInfo().height);
+    if (host.dataset.scrollbarOverflow !== overflow) host.dataset.scrollbarOverflow = overflow;
   };
+  const markActive = (): void => { activity.mark(host); };
   const finishDrag = (): void => { delete host.dataset.scrollbarDragging; };
   const onPointerDown = (event: PointerEvent): void => {
-    if (!(event.target instanceof Element) || !event.target.closest('.scrollbar')) return;
+    if (!(event.target instanceof Element) || !event.target.closest('.scrollbar, .diffOverview')) return;
     host.dataset.scrollbarDragging = 'true';
     markActive();
   };
-  const scrollListener = instance.onDidScrollChange((event) => {
+  const scrollListeners = instances.map((instance) => instance.onDidScrollChange((event) => {
+    if (instance === overviewEditor && event.scrollHeightChanged) syncOverviewOverflow();
     if (event.scrollTopChanged || event.scrollLeftChanged) markActive();
-  });
-  container.addEventListener('pointerdown', onPointerDown, true);
+  }));
+  const layoutListener = overviewEditor?.onDidLayoutChange(syncOverviewOverflow);
+  syncOverviewOverflow();
+  host.addEventListener('pointerdown', onPointerDown, true);
   window.addEventListener('pointerup', finishDrag, true);
   window.addEventListener('pointercancel', finishDrag, true);
   return () => {
-    scrollListener.dispose();
-    container.removeEventListener('pointerdown', onPointerDown, true);
+    for (const listener of scrollListeners) listener.dispose();
+    layoutListener?.dispose();
+    host.removeEventListener('pointerdown', onPointerDown, true);
     window.removeEventListener('pointerup', finishDrag, true);
     window.removeEventListener('pointercancel', finishDrag, true);
-    if (idleTimer !== undefined) window.clearTimeout(idleTimer);
-    delete host.dataset.scrollbarActive;
+    activity.dispose();
     delete host.dataset.scrollbarDragging;
+    delete host.dataset.scrollbarOverflow;
   };
 }

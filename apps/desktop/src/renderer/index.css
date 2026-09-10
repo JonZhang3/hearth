@@ -292,33 +292,27 @@ html[data-scrollbar-visibility="always"]
   .terminal-host[data-scrollbar-overflow="true"]
   .xterm
   .xterm-scrollable-element
-  > :is(.xterm-invisible, .invisible),
-html[data-scrollbar-visibility="transient"]
-  .terminal-host[data-scrollbar-overflow="true"]:hover
-  .xterm
-  .xterm-scrollable-element
   > :is(.xterm-invisible, .invisible) {
   z-index: 11;
   opacity: 1;
   pointer-events: auto;
 }
 
-html[data-scrollbar-visibility="transient"]
-  .terminal-host[data-scrollbar-overflow="true"]:is([data-scrollbar-active], [data-scrollbar-dragging])
-  .xterm
-  .xterm-scrollable-element
-  > :is(.xterm-invisible, .invisible) {
-  z-index: 11;
-  opacity: 1;
-  pointer-events: auto;
-}
-
-html[data-scrollbar-visibility="transient"]
-  .terminal-host
-  .xterm
-  .xterm-scrollable-element
-  > :is(.xterm-invisible.xterm-fade, .invisible.fade) {
+/* Ignore xterm's internal fade clock; the shared activity deadline owns visibility. */
+html[data-scrollbar-visibility="transient"] .terminal-host .xterm .xterm-scrollable-element
+  > :is(.xterm-visible, .visible, .xterm-invisible, .invisible) {
+  opacity: 0;
+  pointer-events: none;
   transition: opacity 150ms ease-out;
+}
+
+html[data-scrollbar-visibility="transient"]
+  .terminal-host[data-scrollbar-overflow="true"]:is(:hover, [data-scrollbar-active], [data-scrollbar-dragging])
+  .xterm .xterm-scrollable-element
+  > :is(.xterm-visible, .visible, .xterm-invisible, .invisible) {
+  z-index: 11;
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .terminal-host
@@ -329,7 +323,7 @@ html[data-scrollbar-visibility="transient"]
   box-sizing: border-box;
   width: var(--scrollbar-track-size) !important;
   border: var(--scrollbar-thumb-inset) solid transparent;
-  border-radius: var(--scrollbar-thumb-radius);
+  border-radius: calc(var(--scrollbar-thumb-radius) + var(--scrollbar-thumb-inset));
   background: var(--scrollbar-thumb) !important;
   background-clip: padding-box !important;
 }
@@ -338,7 +332,10 @@ html[data-scrollbar-visibility="transient"]
   .xterm
   .xterm-scrollable-element
   > :is(.xterm-scrollbar.xterm-vertical, .scrollbar.vertical)
-  > :is(.xterm-slider, .slider):hover {
+  > :is(.xterm-slider, .slider):hover,
+.terminal-host:hover .xterm .xterm-scrollable-element
+  > :is(.xterm-scrollbar.xterm-vertical, .scrollbar.vertical)
+  > :is(.xterm-slider, .slider) {
   background-color: var(--scrollbar-thumb-hover) !important;
 }
 
@@ -350,74 +347,29 @@ html[data-scrollbar-visibility="transient"]
   background-color: var(--scrollbar-thumb-active) !important;
 }
 
-/* Applies the shared visual treatment without replacing native scrolling. */
-.app-scrollbar {
+/* Standard properties keep native scrolling compositor-owned, including unmarked and portaled surfaces.
+   Give every element its own color so an ancestor's activity cannot recolor its descendants. */
+:where(*) {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-.app-scrollbar::-webkit-scrollbar {
-  width: var(--scrollbar-track-size);
-  height: var(--scrollbar-track-size);
-}
-
-.app-scrollbar::-webkit-scrollbar-track {
-  background: var(--scrollbar-track);
-}
-
-.app-scrollbar::-webkit-scrollbar-thumb {
-  min-height: var(--scrollbar-thumb-min-size);
-  border: var(--scrollbar-thumb-inset) solid transparent;
-  border-radius: var(--scrollbar-thumb-radius);
-  background: var(--scrollbar-thumb);
-  background-clip: padding-box;
-}
-
-html[data-scrollbar-visibility="transient"] .app-scrollbar {
+html[data-scrollbar-visibility="transient"] :where(*) {
   scrollbar-color: transparent var(--scrollbar-track);
 }
 
-html[data-scrollbar-visibility="transient"] .app-scrollbar::-webkit-scrollbar-thumb {
-  background-color: transparent;
-}
-
-html[data-scrollbar-visibility="transient"]
-  :is(.app-scrollbar[data-scrollbar-active], [data-scrolling] .app-scrollbar) {
+html[data-scrollbar-visibility="transient"] :where([data-scrollbar-active]) {
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-html[data-scrollbar-visibility="transient"]
-  :is(.app-scrollbar[data-scrollbar-active], [data-scrolling] .app-scrollbar)::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar-thumb);
-}
-
-.app-scrollbar:hover {
+:where(*):hover,
+html[data-scrollbar-visibility="transient"] :where(*):hover {
   scrollbar-color: var(--scrollbar-thumb-hover) var(--scrollbar-track);
 }
 
-.app-scrollbar::-webkit-scrollbar-thumb:hover {
-  background-color: var(--scrollbar-thumb-hover);
-}
-
-html[data-scrollbar-visibility="transient"] .app-scrollbar:hover {
-  scrollbar-color: var(--scrollbar-thumb-hover) var(--scrollbar-track);
-}
-
-html[data-scrollbar-visibility="transient"] .app-scrollbar:hover::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar-thumb-hover);
-}
-
-.app-scrollbar::-webkit-scrollbar-thumb:active {
-  background-color: var(--scrollbar-thumb-active);
-}
-
-html[data-scrollbar-visibility="transient"] .app-scrollbar::-webkit-scrollbar-thumb:active {
-  background-color: var(--scrollbar-thumb-active);
-}
-
-.no-scrollbar::-webkit-scrollbar,
-.no-scrollbar :where(*)::-webkit-scrollbar {
-  display: none;
+/* Explicit hiding wins over the global default, including third-party utility classes. */
+:where(.no-scrollbar, .no-scrollbar *, .scrollbar-hide, .scrollbar-hide *) {
+  scrollbar-width: none;
 }
 
 .file-monaco-editor-host .monaco-scrollable-element > .scrollbar,
@@ -434,7 +386,7 @@ html[data-scrollbar-visibility="transient"] .app-scrollbar::-webkit-scrollbar-th
   background: var(--scrollbar-thumb);
 }
 
-:is(.file-monaco-editor-host, .file-monaco-diff-host) .monaco-scrollable-element > .scrollbar > .slider:hover {
+:is(.file-monaco-editor-host, .file-monaco-diff-host):hover .monaco-scrollable-element > .scrollbar > .slider {
   background: var(--scrollbar-thumb-hover);
 }
 
@@ -445,6 +397,7 @@ html[data-scrollbar-visibility="transient"] .app-scrollbar::-webkit-scrollbar-th
 html[data-scrollbar-visibility="transient"] .file-monaco-editor-host .monaco-scrollable-element > .scrollbar,
 html[data-scrollbar-visibility="transient"] .file-monaco-diff-host .monaco-scrollable-element > .scrollbar {
   opacity: 0;
+  pointer-events: none;
 }
 
 html[data-scrollbar-visibility="always"] :is(.file-monaco-editor-host, .file-monaco-diff-host) .monaco-scrollable-element > .scrollbar.visible,
@@ -454,9 +407,50 @@ html[data-scrollbar-visibility="transient"] :is(.file-monaco-editor-host, .file-
   pointer-events: auto;
 }
 
+/* Keep Diff's overview markers and pointer geometry, but paint its viewport as a native-sized thumb. */
+.file-monaco-diff-host .monaco-diff-editor .diffOverview,
+.file-monaco-diff-host .monaco-diff-editor .diffOverview .diffViewport {
+  background: transparent;
+}
+
+.file-monaco-diff-host .diffViewport::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  right: var(--scrollbar-thumb-inset);
+  width: var(--scrollbar-thumb-size);
+  border-radius: var(--scrollbar-thumb-radius);
+  background: var(--scrollbar-thumb);
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+
+.file-monaco-diff-host:hover .diffViewport::before {
+  background: var(--scrollbar-thumb-hover);
+}
+
+.file-monaco-diff-host[data-scrollbar-dragging] .diffViewport::before {
+  background: var(--scrollbar-thumb-active);
+}
+
+html[data-scrollbar-visibility="transient"] .file-monaco-diff-host .diffViewport::before {
+  opacity: 0;
+}
+
+html[data-scrollbar-visibility="transient"]
+  .file-monaco-diff-host:is(:hover, [data-scrollbar-active], [data-scrollbar-dragging]) .diffViewport::before {
+  opacity: 1;
+}
+
+/* A fully visible document has no scroll thumb even though Monaco retains its overview element. */
+.file-monaco-diff-host:not([data-scrollbar-overflow="true"]) .diffViewport::before {
+  content: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .file-monaco-editor-host .monaco-scrollable-element > .scrollbar,
   .file-monaco-diff-host .monaco-scrollable-element > .scrollbar,
+  .file-monaco-diff-host .diffViewport::before,
   .terminal-host .xterm .xterm-scrollable-element > :is(.xterm-visible, .visible, .xterm-invisible, .invisible) {
     transition: none;
   }

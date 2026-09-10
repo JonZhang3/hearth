@@ -115,9 +115,8 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
     editorRef.current = instance;
     setEditorReady(true);
     const syncChanges = (): void => setHasChanges(Boolean(instance.getLineChanges()?.length));
-    const disposeOriginal = installMonacoScrollbarActivity(instance.getOriginalEditor(), host);
     const modifiedEditor = instance.getModifiedEditor();
-    const disposeModified = installMonacoScrollbarActivity(modifiedEditor, host);
+    const disposeScrollbarActivity = installMonacoScrollbarActivity([instance.getOriginalEditor(), modifiedEditor], host);
     const disposeDiffUpdate = instance.onDidUpdateDiff(syncChanges);
     const disposeContentChange = editable
       ? modifiedEditor.onDidChangeModelContent(() => onContentChangeRef.current?.(modifiedEditor.getValue()))
@@ -125,8 +124,7 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
     const disposeBlur = editable ? modifiedEditor.onDidBlurEditorWidget(() => onBlurRef.current?.()) : undefined;
     syncChanges();
     scrollbarCleanupRef.current = () => {
-      disposeOriginal();
-      disposeModified();
+      disposeScrollbarActivity();
       disposeDiffUpdate.dispose();
       disposeContentChange?.dispose();
       disposeBlur?.dispose();
@@ -180,6 +178,9 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
           minimap: { enabled: false },
           scrollBeyondLastLine: false,
           scrollbar: {
+            // Keep both sides on the host's shared visibility clock without a second auto-hide timer.
+            vertical: 'visible',
+            horizontal: 'visible',
             verticalScrollbarSize: SCROLLBAR_TRACK_SIZE,
             verticalSliderSize: SCROLLBAR_THUMB_SIZE,
             horizontalScrollbarSize: SCROLLBAR_TRACK_SIZE,

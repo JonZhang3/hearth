@@ -24,7 +24,8 @@ import { ClipboardPasteIcon, CopyIcon, Delete01Icon, PencilEdit01Icon, TextSelec
 import { notifySyncTerminalFit, onSyncTerminalFit } from "../../terminal-fit-events";
 import { useAppStore } from "../../store/app-store";
 import { useTheme } from "../../theme/theme-provider";
-import { SCROLLBAR_IDLE_DELAY_MS, SCROLLBAR_TRACK_SIZE } from "../../theme/scrollbar-state";
+import { SCROLLBAR_TRACK_SIZE } from "../../theme/scrollbar-state";
+import { createScrollbarActivity } from "../../theme/scrollbar-activity";
 import { useTranslation } from "react-i18next";
 import { ShortcutKbd } from "../shortcuts/shortcut-kbd";
 import { matchesPointerShortcut } from "../shortcuts/shortcut-registry";
@@ -309,21 +310,14 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     terminal.loadAddon(fit);
     terminal.loadAddon(links);
     terminal.open(host);
-    let scrollbarIdleTimer: number | undefined;
+    const scrollbarActivity = createScrollbarActivity();
     const syncScrollbarOverflow = (): boolean => {
       const overflow = hasTerminalScrollbarOverflow(terminal.buffer.active.baseY);
       const nextValue = String(overflow);
       if (host.dataset.scrollbarOverflow !== nextValue) host.dataset.scrollbarOverflow = nextValue;
       return overflow;
     };
-    const markScrollbarActive = (): void => {
-      host.dataset.scrollbarActive = "true";
-      if (scrollbarIdleTimer !== undefined) window.clearTimeout(scrollbarIdleTimer);
-      scrollbarIdleTimer = window.setTimeout(() => {
-        delete host.dataset.scrollbarActive;
-        scrollbarIdleTimer = undefined;
-      }, SCROLLBAR_IDLE_DELAY_MS);
-    };
+    const markScrollbarActive = (): void => { scrollbarActivity.mark(host); };
     const finishScrollbarDrag = (): void => { delete host.dataset.scrollbarDragging; };
     const onScrollbarPointerDown = (event: PointerEvent): void => {
       if (!(event.target instanceof Element) || !event.target.closest('.xterm-scrollbar, .scrollbar')) return;
@@ -887,8 +881,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       if (fitFrame !== undefined) cancelAnimationFrame(fitFrame);
       if (webglRefreshFrame !== undefined) cancelAnimationFrame(webglRefreshFrame);
       if (geometrySettleTimer) clearTimeout(geometrySettleTimer);
-      if (scrollbarIdleTimer !== undefined) clearTimeout(scrollbarIdleTimer);
-      delete host.dataset.scrollbarActive;
+      scrollbarActivity.dispose();
       delete host.dataset.scrollbarDragging;
       delete host.dataset.scrollbarOverflow;
       host.removeEventListener('pointerdown', onScrollbarPointerDown, true);

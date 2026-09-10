@@ -26,7 +26,7 @@ describe('Renderer scrollbar preferences', () => {
     expect(SCROLLBAR_THUMB_SIZE).toBe(6);
   });
 
-  test('keeps native scrollbar styling scoped and wheel behavior unmodified', () => {
+  test('styles unmarked native surfaces without custom global scrollbars or wheel interception', () => {
     const rendererCss = fs.readFileSync(new URL('../src/renderer/index.css', import.meta.url), 'utf8');
     const themeCss = fs.readFileSync(new URL('../../../packages/ui/src/styles/globals.css', import.meta.url), 'utf8');
     const markdownSource = fs.readFileSync(new URL('../src/renderer/features/files/markdown-preview.tsx', import.meta.url), 'utf8');
@@ -35,16 +35,16 @@ describe('Renderer scrollbar preferences', () => {
     expect(themeCss).toContain('--scrollbar-track-size: 12px;');
     expect(themeCss).toContain('--scrollbar-thumb-size: 6px;');
     expect(themeCss).toContain('--scrollbar-thumb-min-size: 28px;');
-    expect(themeCss).toContain('--scrollbar-thumb-radius: 0px;');
-    expect(rendererCss).toContain('.app-scrollbar::-webkit-scrollbar');
-    expect(rendererCss).toContain('html[data-scrollbar-visibility="transient"] .app-scrollbar');
-    expect(rendererCss).toContain('.app-scrollbar[data-scrollbar-active]');
-    expect(rendererCss).toContain('[data-scrolling] .app-scrollbar');
+    expect(themeCss).toContain('--scrollbar-thumb-radius: 3px;');
+    expect(rendererCss).toContain(':where(*) {');
+    expect(rendererCss).toContain('html[data-scrollbar-visibility="transient"] :where(*)');
+    expect(rendererCss).toContain(':where([data-scrollbar-active])');
+    expect(rendererCss).toContain(':where(.no-scrollbar, .no-scrollbar *, .scrollbar-hide, .scrollbar-hide *)');
     expect(rendererCss).toContain('scrollbar-color: transparent var(--scrollbar-track);');
     expect(rendererCss).toContain('border-radius: var(--scrollbar-thumb-radius);');
     expect(rendererCss).toContain(':is(:active, .xterm-active, .active)');
     expect(rendererCss).not.toContain('.virtual-tree-scrollbar');
-    expect(rendererCss).not.toMatch(/^\s*:where\(\*\)::-webkit-scrollbar/m);
+    expect(rendererCss).not.toContain('::-webkit-scrollbar');
     expect(rendererCss).not.toContain('scrollbar-gutter');
     expect(markdownSource).toContain('className="app-scrollbar markdown-preview');
     expect(virtualTreeSource).toContain('className="app-scrollbar relative h-full w-full overflow-auto [overflow-anchor:none]"');

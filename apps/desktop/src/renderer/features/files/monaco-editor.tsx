@@ -155,7 +155,6 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
   onBlur?: () => void;
 }) {
   const codeFontSize = useAppStore((state) => state.codeFontSize);
-  const resolvedScrollbarVisibility = useAppStore((state) => state.resolvedScrollbarVisibility);
   const { t } = useTranslation();
   const { resolvedTheme } = useTheme();
   const [syntaxReady, setSyntaxReady] = useState(false);
@@ -251,7 +250,7 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
     };
     container.addEventListener('paste', onPasteEvent, { capture: true });
     const disposeSelectionClickCollapse = installSelectionClickCollapse(instance);
-    const disposeScrollbarActivity = host ? installMonacoScrollbarActivity(instance, host) : () => undefined;
+    const disposeScrollbarActivity = host ? installMonacoScrollbarActivity([instance], host) : () => undefined;
     const disposeContextMenuCursor = instance.onContextMenu((event) => {
       const position = event.target.position;
       if (!position) return;
@@ -353,10 +352,11 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
               cursorSmoothCaretAnimation: 'off',
               wordWrap: 'off',
               scrollbar: {
-                horizontal: resolvedScrollbarVisibility === 'always' ? 'visible' : 'auto',
+                // Monaco owns overflow geometry; the host owns hover and idle visibility.
+                horizontal: 'visible',
                 verticalScrollbarSize: SCROLLBAR_TRACK_SIZE,
                 verticalSliderSize: SCROLLBAR_THUMB_SIZE,
-                vertical: resolvedScrollbarVisibility === 'always' ? 'visible' : 'auto',
+                vertical: 'visible',
                 horizontalScrollbarSize: SCROLLBAR_TRACK_SIZE,
                 horizontalSliderSize: SCROLLBAR_THUMB_SIZE,
               },
