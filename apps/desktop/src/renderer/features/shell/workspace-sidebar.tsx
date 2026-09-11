@@ -1,7 +1,7 @@
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuGroup, ContextMenuSeparator } from '@hearth/ui/components/context-menu';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@hearth/ui/components/dialog';
 import { Input } from '@hearth/ui/components/input';
-import { Archive02Icon, Edit02Icon, Cancel01Icon, ArrowRight01Icon, Activity01Icon, AiBrain03Icon, AlertCircleIcon, Chat01Icon, CheckmarkCircle02Icon, Folder01Icon, Folder02Icon, FolderAddIcon, GitBranchIcon, PauseIcon, Settings02Icon, ShieldQuestionMarkIcon, TaskDone01Icon } from '@hugeicons/core-free-icons';
+import { Archive02Icon, Edit02Icon, Cancel01Icon, ArrowRight01Icon, Activity01Icon, AiBrain03Icon, AlertCircleIcon, Chat01Icon, ComputerTerminal01Icon, CheckmarkCircle02Icon, Folder01Icon, Folder02Icon, FolderAddIcon, GitBranchIcon, PauseIcon, Settings02Icon, ShieldQuestionMarkIcon, TaskDone01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { TerminalTabSchema, type ThreadId, type AgentActivity, type ApplicationSession, type ProjectWithWorkspaces, type Workspace, type WorkspaceAgentSummary, type WorkspaceSession } from '@hearth/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@hearth/ui/components/popover';
@@ -181,8 +181,8 @@ function useSidebarNow(): number {
   return now;
 }
 
-/** Formats compact relative time and its full localized timestamp. */
-function agentRelativeTime(summary: WorkspaceAgentSummary, now: number, locale: string, t: TFunction): { compact: string; full: string } | undefined {
+/** Formats list-relative time, a local calendar label, and the full timestamp. */
+function agentRelativeTime(summary: WorkspaceAgentSummary, now: number, locale: string, t: TFunction): { compact: string; calendar: string; full: string } | undefined {
   const timestamp = summary.lastResponseAt;
   if (!timestamp) return undefined;
   const time = new Date(timestamp).getTime();
@@ -195,8 +195,24 @@ function agentRelativeTime(summary: WorkspaceAgentSummary, now: number, locale: 
       : minutes < 1_440
         ? t('navigation.agentTime.hours', { count: Math.floor(minutes / 60) })
         : t('navigation.agentTime.days', { count: Math.floor(minutes / 1_440) });
+  const date = new Date(time);
+  const today = new Date(now);
+  const yesterday = new Date(now);
+  // Compare local calendar dates so midnight and daylight-saving changes stay correct.
+  yesterday.setDate(yesterday.getDate() - 1);
+  const dayOffset = date.toDateString() === today.toDateString() ? 0
+    : date.toDateString() === yesterday.toDateString() ? -1 : undefined;
+  const day = dayOffset !== undefined
+    ? new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(dayOffset, 'day')
+    : new Intl.DateTimeFormat(locale, {
+      year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(date);
+  const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date);
   return {
     compact,
+    calendar: `${day} ${clock}`,
     full: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(time),
   };
 }
@@ -393,19 +409,20 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
                     className="w-[min(20rem,var(--radix-hover-card-content-available-width))] select-text flex flex-col gap-2.5"
                   >
                     <div className="flex items-start gap-3">
-                      <span className="min-w-0 flex-1 break-words font-medium leading-snug">{summary.title}</span>
-                      <span className="max-w-[60%] text-right text-[calc(var(--ui-font-size)-2px)] font-normal tabular-nums text-muted-foreground">
-                        {relativeTime?.full ?? t('navigation.agentTime.noResponse')}
+                      <span className="min-w-0 flex-1 break-words font-normal leading-snug">{summary.title}</span>
+                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[calc(var(--ui-font-size)-2px)] font-normal text-muted-foreground">
+                        <HugeiconsIcon icon={summary.kind === 'chat' ? Chat01Icon : ComputerTerminal01Icon} className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        {sourceName}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 text-muted-foreground">
                       <AgentIdentityIcon summary={summary} providerName={resolvedProviderName} />
                       <span className="min-w-0 break-words">{resolvedProviderName}{summary.modelId ? ` · ${summary.modelId}` : ` · ${t('navigation.agentModelUnknown')}`}</span>
                     </div>
-                    <div className="flex items-center justify-between gap-3">
+                    {visibleActivity !== 'idle' || relativeTime ? <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                       <AgentActivityIndicator activity={visibleActivity} tooltip={false} showLabel t={t} />
-                      <span className="ml-auto text-[calc(var(--ui-font-size)-2px)] text-muted-foreground">{sourceName}</span>
-                    </div>
+                      {relativeTime ? <time dateTime={summary.lastResponseAt!} title={relativeTime.full} className="ml-auto text-right text-[calc(var(--ui-font-size)-2px)] font-normal tabular-nums text-muted-foreground">{relativeTime.calendar}</time> : null}
+                    </div> : null}
                   </HoverCardContent>
                 </HoverCard>
                 {!compact && canArchive ? (
