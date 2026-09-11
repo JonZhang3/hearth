@@ -748,6 +748,12 @@ export class RuntimeStorage {
     return row ? ChatMessageSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
   }
 
+  /** Reads the user-send timestamp shared by conversation navigation projections. */
+  getLatestChatUserMessageAt(threadId: ThreadId): string | undefined {
+    const row = this.database.prepare("SELECT MAX(created_at) AS sent_at FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'").get(threadId) as { sent_at: string | null };
+    return row.sent_at ?? undefined;
+  }
+
   /** Reads the newest assistant body response timestamp without hydrating the Chat timeline. */
   getLatestChatAssistantResponseAt(threadId: ThreadId): string | undefined {
     const row = this.database.prepare(`

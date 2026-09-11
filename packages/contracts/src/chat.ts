@@ -125,6 +125,8 @@ export const WorkspaceAgentSummarySchema = z.discriminatedUnion('kind', [
   WorkspaceAgentSummaryBaseSchema.extend({
     kind: z.literal('chat'),
     canArchive: z.boolean().optional(),
+    // Shared ordering key for Chat history and live summaries.
+    sortAt: z.string().datetime(),
     tabId: z.string().min(1).nullable(),
     threadId: ThreadIdSchema,
     revision: z.number().int().nonnegative(),
@@ -141,26 +143,15 @@ export const WorkspaceAgentSummarySchema = z.discriminatedUnion('kind', [
 export type WorkspaceAgentSummary = z.infer<typeof WorkspaceAgentSummarySchema>;
 export const WorkspaceAgentSummariesSchema = z.array(WorkspaceAgentSummarySchema);
 
-/** Bounded history reads use a versioned keyset instead of an offset into mutable history. */
-export const AgentHistoryCursorSchema = z.object({ version: z.number().int().nonnegative(), sortAt: z.string(), threadId: ThreadIdSchema });
-export const AgentHistoryReadSchema = z.object({
-  workspaceId: WorkspaceIdSchema,
-  limit: z.number().int().min(1).max(100).default(50),
-  cursor: AgentHistoryCursorSchema.optional(),
-  anchorId: ThreadIdSchema.optional(),
-  anchorCursor: AgentHistoryCursorSchema.optional(),
-});
+/** Reads all non-archived Chat summaries for one Workspace in Sidebar order. */
+export const AgentHistoryReadSchema = z.object({ workspaceId: WorkspaceIdSchema });
 export type AgentHistoryRead = z.infer<typeof AgentHistoryReadSchema>;
 export const AgentNavigationSnapshotSchema = z.object({ runtimeInstanceId: z.string(), sequence: z.number().int().nonnegative(), items: WorkspaceAgentSummariesSchema });
 export type AgentNavigationSnapshot = z.infer<typeof AgentNavigationSnapshotSchema>;
-export const AgentHistoryPageSchema = AgentNavigationSnapshotSchema.extend({
+export const AgentHistoryResultSchema = AgentNavigationSnapshotSchema.extend({
   workspaceId: WorkspaceIdSchema,
-  version: z.number().int().nonnegative(),
-  nextCursor: AgentHistoryCursorSchema.nullable(),
-  startCursor: AgentHistoryCursorSchema.nullable(),
-  reset: z.boolean(),
 });
-export type AgentHistoryPage = z.infer<typeof AgentHistoryPageSchema>;
+export type AgentHistoryResult = z.infer<typeof AgentHistoryResultSchema>;
 export const AgentNavigationChangeSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('upsert'), summary: WorkspaceAgentSummarySchema, active: z.boolean() }),
   z.object({ operation: z.literal('remove'), key: z.string(), workspaceId: WorkspaceIdSchema }),

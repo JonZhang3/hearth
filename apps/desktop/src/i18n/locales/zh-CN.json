@@ -38,9 +38,8 @@
   },
   "editor": { "closeFind": "关闭", "copy": "复制", "cut": "剪切", "find": "查找", "findInSelection": "在选区中查找", "findOptions": "查找选项", "hideReplace": "隐藏替换", "keepDraft": "保留草稿", "matchCase": "区分大小写", "matches": "第 {{current}} 项，共 {{total}} 项", "nextMatch": "下一个匹配项", "noResults": "无结果", "paste": "粘贴", "pasteReadFailed": "无法读取剪贴板。", "pasteTooLarge": "粘贴内容过大。", "preserveCase": "保留大小写", "previousMatch": "上一个匹配项", "regex": "使用正则表达式", "reloadFromDisk": "重新加载", "replace": "替换", "replaceAll": "全部替换", "replaceOne": "替换", "saveConflict": "文件已在磁盘上更改，请处理冲突后再保存。", "showReplace": "显示替换", "wholeWord": "全字匹配" },
   "navigation": {
-    "latestAgents": "显示最近的聊天",
+    "expandAllAgents": "展开所有聊天",
     "noAgents": "没有对话",
-    "loadMoreAgents": "加载更多聊天",
     "archiveChat": "归档聊天", "renameAgent": "重命名", "agentTitle": "标题",
     "showAgentGroup": "显示此组全部 {{count}} 个 Agent",
     "collapseWorkspace": "折叠工作区", "expandWorkspace": "展开工作区", "addProject": "添加项目", "chats": "聊天", "detachedHead": "分离的 HEAD", "folder": "文件夹", "noProjects": "暂无项目", "projects": "项目", "resizeSidebar": "调整侧边栏宽度", "settings": "设置", "settingsUnavailable": "设置功能暂不可用", "standaloneChat": "独立聊天", "toggleSidebar": "切换侧边栏", "agentCount": "{{count}} 个 Agent", "loadingAgents": "正在加载 Agent…", "agentListUnavailable": "无法加载 Agent", "unreadAgent": "Agent 已完成", "agentModelUnknown": "模型未知", "agentProviderUnknown": "Agent Provider", "agentSource": { "chat": "Chat", "terminal": "终端" }, "agentTime": { "justNow": "刚刚", "minutes": "{{count}}m", "hours": "{{count}}h", "days": "{{count}}d", "noResponse": "暂无响应" }, "agentActivity": { "idle": "空闲", "connecting": "连接中", "working": "工作中", "waiting-permission": "等待授权", "waiting-input": "等待输入", "plan-ready": "计划就绪", "done": "已完成", "interrupted": "已中断", "failed": "失败", "unknown": "状态未知" } },

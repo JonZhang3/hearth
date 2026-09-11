@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test';
+import { strict as assert } from 'node:assert';
+import test from 'node:test';
 import { ChatThreadSchema, RuntimeInstanceIdSchema, WorkspaceIdSchema, type WorkspaceAgentSummary } from '@hearth/contracts';
 import { createWorkspaceSession } from '@hearth/core';
 import { AgentNavigation } from './agent-navigation';
@@ -18,6 +19,7 @@ test('10,000 streamed deltas across 20 active threads never trigger global summa
   const row = (thread: typeof threads[number]) => ({ thread, permission: false, input: false, planReady: false, lastResponseAt: createdAt, sortAt: createdAt });
   const storage = { navigation: {
     listActive: () => { globalReads++; return threads.map(row); },
+    list: () => threads.map(row),
     get: (id: string) => { reads++; return row(threads.find((thread) => thread.id === id)!); },
     setOpen: () => undefined, version: () => 1, refreshFacts: () => undefined,
     refreshResponse: () => { responseWrites++; },
@@ -30,43 +32,45 @@ test('10,000 streamed deltas across 20 active threads never trigger global summa
   const unsubscribe = events.on(({ event }) => { if (event.type === 'agent.navigation.changed') batches++; });
   try {
     navigation.start();
-    expect(navigation.snapshot().items.length).toBe(20);
+    assert.equal(navigation.snapshot().items.length, 20);
+    const listed = navigation.list({ workspaceId });
+    assert.equal(listed.items.length, 20);
     reads = 0; responseWrites = 0; globalReads = 0; workspaceReads = 0;
     for (let index = 0; index < 10_000; index++) {
       const thread = threads[index % threads.length]!;
       thread.revision++;
       events.publish({ type: 'chat.updated', eventId: `delta-${index}`, createdAt, workspaceId, threadId: thread.id, revision: thread.revision, status: 'running', summaryChange: 'response' });
     }
-    expect(reads).toBe(0);
-    expect(navigation.diagnostics().dirty).toBe(20);
-    await Bun.sleep(320);
-    expect(reads).toBe(20);
-    expect(responseWrites).toBe(20);
-    expect(globalReads).toBe(0);
-    expect(workspaceReads).toBe(0);
-    expect(batches).toBe(1);
+    assert.equal(reads, 0);
+    assert.equal(navigation.diagnostics().dirty, 20);
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    assert.equal(reads, 20);
+    assert.equal(responseWrites, 20);
+    assert.equal(globalReads, 0);
+    assert.equal(workspaceReads, 0);
+    assert.equal(batches, 1);
     const completed = threads[0]!;
     completed.status = 'idle';
     events.publish({ type: 'chat.updated', eventId: 'settled', createdAt, workspaceId, threadId: completed.id, revision: ++completed.revision, status: 'idle', summaryChange: 'immediate' });
-    expect(navigation.diagnostics().active).toBe(19);
-    expect(batches).toBe(2);
+    assert.equal(navigation.diagnostics().active, 19);
+    assert.equal(batches, 2);
   } finally { unsubscribe(); navigation.close(); chat.close(); events.close(); }
 });
 
-test('Runtime history cache keeps 500 recent projections independently from active entries', () => {
-  const workspaceId = WorkspaceIdSchema.parse('cache-workspace');
-  const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('cache-runtime'));
+test('lists all eligible Chat summaries in one ordered result and retains bounded runtime projections', () => {
+  const workspaceId = WorkspaceIdSchema.parse('list-workspace');
+  const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('list-runtime'));
   const createdAt = new Date(0).toISOString();
   const workspace = createWorkspaceSession(workspaceId);
-  let offset = 0;
+  const rows = Array.from({ length: 700 }, (_, index) => ({ thread: { id: `list-${index}`, workspaceId }, permission: false, input: false, planReady: false, lastResponseAt: createdAt, sortAt: createdAt }));
   const navigation = new AgentNavigation({ navigation: {
-    listActive: () => [], setOpen: () => undefined, version: () => 1,
-    page: () => ({ rows: Array.from({ length: 50 }, () => ({ thread: { id: `cache-${offset++}`, workspaceId }, sortAt: createdAt })), version: 1, reset: false, startCursor: null }),
+    listActive: () => [], list: () => rows, setOpen: () => undefined, version: () => 1,
   } } as never, events, { listWorkspaces: () => [workspace], getWorkspace: () => workspace, onWorkspaceChanged: () => () => undefined } as never,
-  { projectAgentSummary: ({ thread }: { thread: { id: string } }) => ({ kind: 'chat', threadId: thread.id, workspaceId, tabId: null } as WorkspaceAgentSummary) } as never,
+  { projectAgentSummary: ({ thread }: { thread: { id: string } }) => ({ kind: 'chat', threadId: thread.id, workspaceId, tabId: null, title: thread.id, providerKind: null, providerInstanceId: null, modelId: null, activity: 'idle', createdAt, updatedAt: createdAt, sortAt: createdAt, lastResponseAt: createdAt, completionId: null, revision: 1 } as WorkspaceAgentSummary) } as never,
   { listAgentSummaries: () => [] } as never);
   try {
-    for (let index = 0; index < 40; index++) navigation.page({ workspaceId, limit: 50 });
-    expect(navigation.diagnostics()).toEqual({ active: 0, recent: 500, dirty: 0 });
+    const result = navigation.list({ workspaceId });
+    assert.equal(result.items.length, 700);
+    assert.equal(navigation.diagnostics().recent, 500);
   } finally { navigation.close(); events.close(); }
 });

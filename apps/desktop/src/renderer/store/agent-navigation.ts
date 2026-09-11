@@ -1,25 +1,29 @@
 import { create } from 'zustand';
-import type { AgentHistoryPage, AgentHistoryRead, AgentNavigationEnvelope, AgentNavigationSnapshot, WorkspaceAgentSummary, WorkspaceId } from '@hearth/contracts';
+import type { AgentHistoryRead, AgentHistoryResult, AgentNavigationEnvelope, AgentNavigationSnapshot, WorkspaceAgentSummary, WorkspaceId } from '@hearth/contracts';
 
-type Cursor = AgentHistoryPage['nextCursor'];
-export interface AgentHistorySlot {
-  id: number;
-  cursor: Cursor;
-  nextCursor: Cursor;
-  count: number;
-  items?: WorkspaceAgentSummary[];
-  version: number;
-  touched: number;
-  anchorCursor?: NonNullable<Cursor>;
-}
+/** Keeps the default Workspace view compact while leaving the complete list virtualized. */
+export const INITIAL_AGENT_HISTORY_LIMIT = 8;
+
 export interface WorkspaceAgentNavigation {
+  /** Runtime-owned entries, including active Chats and Terminal panes. */
   active: WorkspaceAgentSummary[];
-  pages: AgentHistorySlot[];
+  /** Complete non-archived Chat summaries loaded for this Workspace. */
+  items: WorkspaceAgentSummary[];
+  /** Whether the complete Chat list has been read for this Workspace. */
+  loaded: boolean;
+  /** Whether the Workspace currently shows the complete Chat list. */
+  showAll: boolean;
   loading: boolean;
   error?: string;
-  version?: number;
 }
-export const EMPTY_AGENT_NAVIGATION: WorkspaceAgentNavigation = { active: [], pages: [], loading: false };
+
+export const EMPTY_AGENT_NAVIGATION: WorkspaceAgentNavigation = {
+  active: [],
+  items: [],
+  loaded: false,
+  showAll: false,
+  loading: false,
+};
 export const useAgentNavigation = create<{ workspaces: Record<string, WorkspaceAgentNavigation> }>(() => ({ workspaces: {} }));
 
 /** Matches Runtime identities without depending on the application store lifecycle. */
@@ -27,12 +31,125 @@ export function agentKey(summary: WorkspaceAgentSummary): string {
   return summary.kind === 'chat' ? `chat:${summary.threadId}` : `terminal:${summary.workspaceId}:${summary.paneId}`;
 }
 
-interface NavigationApi {
-  getAgentNavigationSnapshot(): Promise<AgentNavigationSnapshot>;
-  getAgentHistory(input: AgentHistoryRead): Promise<AgentHistoryPage>;
+/** Uses the same descending timestamp and identity order as the Runtime navigation query. */
+export function compareAgentChats(left: WorkspaceAgentSummary, right: WorkspaceAgentSummary): number {
+  const leftTime = left.kind === 'chat' ? left.sortAt : left.updatedAt;
+  const rightTime = right.kind === 'chat' ? right.sortAt : right.updatedAt;
+  if (leftTime !== rightTime) return leftTime < rightTime ? 1 : -1;
+  const leftKey = agentKey(left);
+  const rightKey = agentKey(right);
+  return leftKey === rightKey ? 0 : leftKey < rightKey ? 1 : -1;
 }
 
-/** Owns snapshot races, a bounded page cache and the only history request queue. */
+export interface AgentNavigationRow {
+  key: string;
+  summary?: WorkspaceAgentSummary;
+  footer?: boolean;
+}
+
+interface RankedSummary {
+  summary: WorkspaceAgentSummary;
+  source: number;
+}
+
+/** Chooses the newest metadata and lets live Runtime state win equal revisions. */
+function preferSummary(existing: RankedSummary | undefined, candidate: WorkspaceAgentSummary, source: number): RankedSummary {
+  if (!existing) return { summary: candidate, source };
+  if (candidate.kind === 'chat' && existing.summary.kind === 'chat') {
+    if (candidate.revision > existing.summary.revision || (candidate.revision === existing.summary.revision && source >= existing.source)) return { summary: candidate, source };
+    return existing;
+  }
+  return source >= existing.source ? { summary: candidate, source } : existing;
+}
+
+/** Inserts one summary into a keyed list without retaining stale metadata. */
+function upsertSummary(items: readonly WorkspaceAgentSummary[], candidate: WorkspaceAgentSummary): WorkspaceAgentSummary[] {
+  const key = agentKey(candidate);
+  let found = false;
+  const next = items.map((item) => {
+    if (agentKey(item) !== key) return item;
+    found = true;
+    if (item.kind === 'chat' && candidate.kind === 'chat' && candidate.revision < item.revision) return item;
+    return candidate;
+  });
+  if (!found) next.push(candidate);
+  return next;
+}
+
+/** Removes one navigation identity from a summary list. */
+function removeSummary(items: readonly WorkspaceAgentSummary[], key: string): WorkspaceAgentSummary[] {
+  return items.filter((item) => agentKey(item) !== key);
+}
+
+/** Builds the canonical Chat and Terminal projections from one Workspace state. */
+function canonicalSummaries(navigation: WorkspaceAgentNavigation): { terminals: WorkspaceAgentSummary[]; chats: WorkspaceAgentSummary[] } {
+  const terminals = new Map<string, RankedSummary>();
+  const chats = new Map<string, RankedSummary>();
+  for (const summary of navigation.items) {
+    const target = summary.kind === 'chat' ? chats : terminals;
+    target.set(agentKey(summary), preferSummary(target.get(agentKey(summary)), summary, 1));
+  }
+  for (const summary of navigation.active) {
+    const target = summary.kind === 'chat' ? chats : terminals;
+    target.set(agentKey(summary), preferSummary(target.get(agentKey(summary)), summary, 2));
+  }
+  return {
+    terminals: [...terminals.values()].map(({ summary }) => summary),
+    chats: [...chats.values()].map(({ summary }) => summary).sort(compareAgentChats),
+  };
+}
+
+/** Returns the default Chat projection with active Chats outside the recent window included. */
+export function agentNavigationVisibleSummaries(navigation: WorkspaceAgentNavigation): WorkspaceAgentSummary[] {
+  const { terminals, chats } = canonicalSummaries(navigation);
+  if (navigation.showAll) return [...terminals, ...chats];
+  const recent = chats.slice(0, INITIAL_AGENT_HISTORY_LIMIT);
+  const recentKeys = new Set(recent.map(agentKey));
+  const activeKeys = new Set(navigation.active.filter((summary) => summary.kind === 'chat').map(agentKey));
+  const activeOutsideRecent = chats.filter((summary) => activeKeys.has(agentKey(summary)) && !recentKeys.has(agentKey(summary)));
+  return [...terminals, ...[...recent, ...activeOutsideRecent].sort(compareAgentChats)];
+}
+
+/** Merges complete history with live Terminal and Chat metadata without duplicates. */
+export function agentNavigationSummaries(navigation: WorkspaceAgentNavigation): WorkspaceAgentSummary[] {
+  const { terminals, chats } = canonicalSummaries(navigation);
+  return [...terminals, ...chats];
+}
+
+/** Projects all Workspace summaries from the same canonical navigation data. */
+export function workspaceAgentNavigationSummaries(workspaces: Record<string, WorkspaceAgentNavigation>): WorkspaceAgentSummary[] {
+  return Object.values(workspaces).flatMap(agentNavigationSummaries);
+}
+
+/** Converts the current default or expanded projection into virtual-list rows. */
+export function agentNavigationRows(navigation: WorkspaceAgentNavigation): AgentNavigationRow[] {
+  const rows: AgentNavigationRow[] = agentNavigationVisibleSummaries(navigation).map((summary) => ({ key: agentKey(summary), summary }));
+  const visibleKeys = new Set(rows.map((row) => row.key));
+  const hasHiddenChats = !navigation.showAll && navigation.loaded
+    && agentNavigationSummaries(navigation).some((summary) => summary.kind === 'chat' && !visibleKeys.has(agentKey(summary)));
+  if (navigation.error || hasHiddenChats) rows.push({ key: 'history-footer', footer: true });
+  return rows;
+}
+
+/** Counts the same rows that the Sidebar virtual list renders. */
+export function agentNavigationRowCount(navigation: WorkspaceAgentNavigation): number {
+  return agentNavigationRows(navigation).length;
+}
+
+/** Estimates an unloaded Workspace height while reserving the default Chat window and active rows. */
+export function agentNavigationEstimatedRowCount(navigation: WorkspaceAgentNavigation): number {
+  if (navigation.loaded) return agentNavigationRowCount(navigation);
+  const terminals = navigation.active.filter((summary) => summary.kind === 'terminal').length;
+  const activeChats = navigation.active.filter((summary) => summary.kind === 'chat').length;
+  return terminals + INITIAL_AGENT_HISTORY_LIMIT + activeChats + 1;
+}
+
+interface NavigationApi {
+  getAgentNavigationSnapshot(): Promise<AgentNavigationSnapshot>;
+  getAgentHistory(input: AgentHistoryRead): Promise<AgentHistoryResult>;
+}
+
+/** Owns Runtime races and one complete Chat projection per Workspace. */
 export class AgentNavigationClient {
   private instance?: string;
   private sequence = 0;
@@ -41,16 +158,13 @@ export class AgentNavigationClient {
   private journal: AgentNavigationEnvelope[] = [];
   private journalSize = 0;
   private overflow = false;
-  private nextSlot = 0;
-  private tick = 0;
-  private readonly pinned = new Set<number>();
+  private refreshQueued = false;
+  private readonly invalidated = new Set<string>();
   private readonly requests = new Map<string, Promise<void>>();
-  private running = 0;
-  private readonly queue: (() => void)[] = [];
 
   constructor(private readonly api: () => NavigationApi, private readonly publish: (workspaces: Record<string, WorkspaceAgentNavigation>) => void, private workspaces: Record<string, WorkspaceAgentNavigation> = {}) {}
 
-  /** Coalesces callers into one active snapshot and replays only newer subscribed events. */
+  /** Coalesces callers into one active snapshot and replays newer subscribed events. */
   refresh(): Promise<void> {
     if (this.snapshot) return this.snapshot;
     const epoch = this.epoch;
@@ -59,50 +173,67 @@ export class AgentNavigationClient {
       const restarted = this.instance !== undefined && this.instance !== snapshot.runtimeInstanceId;
       this.instance = snapshot.runtimeInstanceId;
       this.sequence = snapshot.sequence;
-      const next: Record<string, WorkspaceAgentNavigation> = {};
       const activeByWorkspace = new Map<string, WorkspaceAgentSummary[]>();
-      for (const item of snapshot.items) {
-        const active = activeByWorkspace.get(item.workspaceId) ?? [];
-        active.push(item);
-        activeByWorkspace.set(item.workspaceId, active);
-      }
+      for (const item of snapshot.items) activeByWorkspace.set(item.workspaceId, [...(activeByWorkspace.get(item.workspaceId) ?? []), item]);
+      const next: Record<string, WorkspaceAgentNavigation> = {};
       for (const id of new Set([...Object.keys(this.workspaces), ...activeByWorkspace.keys()])) {
-        const workspace = this.workspaces[id] ?? EMPTY_AGENT_NAVIGATION;
-        const previous = new Map(workspace.active.map((item) => [agentKey(item), item]));
+        const previous = this.workspaces[id] ?? EMPTY_AGENT_NAVIGATION;
+        const previousActive = new Map(previous.active.map((item) => [agentKey(item), item]));
         const active = (activeByWorkspace.get(id) ?? []).map((item) => {
-          const old = previous.get(agentKey(item));
+          const old = previousActive.get(agentKey(item));
           return old && JSON.stringify(old) === JSON.stringify(item) ? old : item;
         });
-        const unchanged = !restarted && active.length === workspace.active.length && active.every((item, index) => item === workspace.active[index]);
-        next[id] = unchanged ? workspace : { ...workspace, active, pages: restarted ? [] : workspace.pages };
+        const unchanged = !restarted
+          && active.length === previous.active.length
+          && active.every((item, index) => item === previous.active[index]);
+        next[id] = unchanged ? previous : {
+          ...previous,
+          active,
+          items: restarted ? [] : previous.items,
+          loaded: restarted ? false : previous.loaded,
+          loading: false,
+          error: undefined,
+        };
+        if (restarted && (previous.loaded || previous.items.length > 0)) this.invalidated.add(id);
       }
       this.workspaces = next;
-      for (const envelope of this.journal) if (envelope.runtimeInstanceId === this.instance && envelope.sequence > this.sequence) this.apply(envelope);
+      for (const envelope of this.journal) {
+        if (envelope.runtimeInstanceId === this.instance && envelope.sequence > this.sequence) this.apply(envelope);
+      }
       this.commit();
     }).finally(() => {
       this.snapshot = undefined;
-      if (this.running === 0) { this.journal = []; this.journalSize = 0; }
+      if (this.requests.size === 0) { this.journal = []; this.journalSize = 0; }
       if (this.overflow) { this.overflow = false; void this.refresh().catch(() => undefined); }
     });
     return this.snapshot;
   }
 
-  /** Keeps the visible list during restart; in-flight pages cannot cross Runtime epochs. */
+  /** Clears history projections across a Runtime epoch so archived rows cannot remain clickable. */
   restart(): Promise<void> {
     this.epoch += 1;
     this.instance = undefined;
     this.sequence = 0;
-    this.workspaces = Object.fromEntries(Object.entries(this.workspaces).map(([id, workspace]) => [id, { ...workspace, version: -1, pages: workspace.pages.map((page) => ({ ...page, version: -1 })) }]));
+    this.workspaces = Object.fromEntries(Object.entries(this.workspaces).map(([id, workspace]) => [id, {
+      ...workspace,
+      items: [],
+      loaded: false,
+      loading: false,
+      error: undefined,
+    }]));
+    for (const [id, workspace] of Object.entries(this.workspaces)) if (workspace.loaded || workspace.items.length > 0) this.invalidated.add(id);
     return this.snapshot ? this.snapshot.then(() => this.refresh()) : this.refresh();
   }
 
-  /** Buffers only during snapshots, with explicit entry and byte ceilings. */
+  /** Buffers events during snapshots or history reads with explicit size ceilings. */
   receive(envelope: AgentNavigationEnvelope): void {
-    if (this.snapshot || !this.instance || this.running > 0) {
+    if (this.snapshot || this.requests.size > 0 || !this.instance) {
       this.journal.push(envelope);
       this.journalSize += JSON.stringify(envelope).length * 2;
-      if (this.journal.reduce((count, item) => count + item.event.changes.length, 0) > 512 || this.journalSize > 1_048_576) {
-        this.journal = []; this.journalSize = 0; this.overflow = true;
+      if (this.journal.length > 512 || this.journalSize > 1_048_576) {
+        this.journal = [];
+        this.journalSize = 0;
+        this.overflow = true;
         if (!this.snapshot) { this.overflow = false; void this.restart().catch(() => undefined); }
       }
     }
@@ -113,92 +244,108 @@ export class AgentNavigationClient {
     this.commit();
   }
 
-  /** Loads a first page, the next page, or an evicted slot with at most two concurrent RPCs. */
-  load(workspaceId: WorkspaceId, slotId?: number, more = false, force = false): Promise<void> {
-    const requestKey = `${workspaceId}:${slotId ?? (more ? 'more' : 'first')}:${force}`;
-    const existing = this.requests.get(requestKey);
+  /** Loads complete Chat history and retries an invalidated response after its request slot is released. */
+  load(workspaceId: WorkspaceId, force = false): Promise<void> {
+    const key = `${workspaceId}:history`;
+    const existing = this.requests.get(key);
     if (existing) return existing;
-    const request = new Promise<void>((resolve, reject) => {
-      const run = () => {
-        this.running += 1;
-        const finish = (error?: unknown) => {
-          this.running -= 1;
-          this.requests.delete(requestKey);
-          this.queue.shift()?.();
-          if (this.running === 0 && !this.snapshot) { this.journal = []; this.journalSize = 0; }
-          const workspace = this.workspaces[workspaceId];
-          if (workspace) { this.workspaces = { ...this.workspaces, [workspaceId]: { ...workspace, loading: false } }; this.commit(); }
-          if (error) reject(error); else resolve();
-        };
-        void this.readPage(workspaceId, slotId, more, force).then(() => finish(), finish);
-      };
-      if (this.running < 2) run(); else this.queue.push(run);
+    const request = this.readHistory(workspaceId, force).finally(() => {
+      this.requests.delete(key);
+      if (this.requests.size === 0 && !this.snapshot) { this.journal = []; this.journalSize = 0; }
+      if (this.invalidated.has(workspaceId)) {
+        this.invalidated.delete(workspaceId);
+        void this.load(workspaceId, true).catch(() => undefined);
+      }
     });
-    this.requests.set(requestKey, request);
+    this.requests.set(key, request);
     return request;
   }
 
-  /** Visible, focused and menu-owned pages stay resident until their component releases them. */
-  protect(slotId: number, protect: boolean): void {
-    if (protect) this.pinned.add(slotId); else this.pinned.delete(slotId);
-    if (!protect) { this.evict(); this.commit(); }
+  /** Shows all loaded Chats after the initial complete read. */
+  expandAll(workspaceId: WorkspaceId, force = false): Promise<void> {
+    this.setShowAll(workspaceId, true);
+    return this.load(workspaceId, force);
   }
 
-  /** Reports navigation-owned cardinalities without retaining message or measurement payloads. */
-  diagnostics(): { pages: number; rows: number; requests: number; buffered: number } {
-    const pages = Object.values(this.workspaces).flatMap((workspace) => workspace.pages).filter((page) => page.items);
-    return { pages: pages.length, rows: pages.reduce((count, page) => count + page.items!.length, 0), requests: this.running, buffered: this.journal.length };
+  /** Resets or changes the display mode without touching the loaded data. */
+  setShowAll(workspaceId: WorkspaceId, showAll: boolean): void {
+    const workspace = this.workspaces[workspaceId] ?? EMPTY_AGENT_NAVIGATION;
+    if (workspace.showAll === showAll) return;
+    this.workspaces = { ...this.workspaces, [workspaceId]: { ...workspace, showAll } };
+    this.commit();
   }
 
-  /** Rejects stale generations and replays changes delivered after the page watermark. */
-  private async readPage(workspaceId: WorkspaceId, slotId?: number, more = false, force = false): Promise<void> {
+  /** Reports navigation-owned cardinalities for diagnostics and tests. */
+  diagnostics(): { rows: number; requests: number; buffered: number } {
+    return { rows: Object.values(this.workspaces).reduce((count, workspace) => count + agentNavigationSummaries(workspace).length, 0), requests: this.requests.size, buffered: this.journal.length };
+  }
+
+  /** Reads and replaces one Workspace's complete history atomically. */
+  private async readHistory(workspaceId: WorkspaceId, force: boolean): Promise<void> {
     try { await this.refreshIfNeeded(); }
-    catch (reason) {
-      this.workspaces = { ...this.workspaces, [workspaceId]: { ...(this.workspaces[workspaceId] ?? EMPTY_AGENT_NAVIGATION), loading: false, error: reason instanceof Error ? reason.message : String(reason) } };
-      this.commit();
-      return;
-    }
+    catch (reason) { this.setError(workspaceId, reason); return; }
     let workspace = this.workspaces[workspaceId] ?? EMPTY_AGENT_NAVIGATION;
-    let slot = workspace.pages.find((page) => page.id === slotId);
-    if (!force && slot?.items && slot.version === workspace.version) return;
-    if (!force && !slotId && !more && workspace.pages[0]?.items && workspace.pages[0].version === workspace.version) return;
-    const cursor = slot?.cursor ?? (more ? workspace.pages.at(-1)?.nextCursor : undefined);
-    if (more && workspace.pages.length && !cursor) return;
-    const anchor = slot?.items?.find((item) => item.kind === 'chat');
+    if (!force && workspace.loaded) return;
     const epoch = this.epoch;
-    const observedVersion = workspace.version;
     this.workspaces = { ...this.workspaces, [workspaceId]: { ...workspace, loading: true, error: undefined } };
     this.commit();
     try {
-      const result = await this.api().getAgentHistory({ workspaceId, limit: 50, ...(cursor ? { cursor } : {}), ...(slot?.anchorCursor ? { anchorCursor: slot.anchorCursor, anchorId: slot.anchorCursor.threadId } : anchor?.kind === 'chat' ? { anchorId: anchor.threadId } : {}) });
-      if (epoch !== this.epoch || result.runtimeInstanceId !== this.instance) return;
-      workspace = this.workspaces[workspaceId] ?? EMPTY_AGENT_NAVIGATION;
-      // An invalidation delivered after this request makes its page unusable, even if it arrived last.
-      if (workspace.version !== observedVersion && workspace.version !== result.version) {
-        this.workspaces = { ...this.workspaces, [workspaceId]: { ...workspace, loading: false } };
+      const result = await this.api().getAgentHistory({ workspaceId });
+      if (epoch !== this.epoch || result.runtimeInstanceId !== this.instance) {
+        const current = this.workspaces[workspaceId] ?? EMPTY_AGENT_NAVIGATION;
+        this.workspaces = { ...this.workspaces, [workspaceId]: { ...current, loading: false, error: undefined } };
+        if (epoch === this.epoch) this.invalidated.add(workspaceId);
         return;
       }
-      const first = result.items.find((item) => item.kind === 'chat');
-      slot = { id: slot?.id ?? ++this.nextSlot, cursor: result.startCursor, nextCursor: result.nextCursor, count: result.items.length, items: result.items, version: result.version, touched: ++this.tick,
-        ...(first?.kind === 'chat' ? { anchorCursor: { version: result.version, threadId: first.threadId, sortAt: first.lastResponseAt ?? first.createdAt } } : {}) };
-      const sameVersion = workspace.pages.every((page) => page.version === result.version);
-      const pages = result.reset || !sameVersion ? [slot] : slotId ? workspace.pages.map((page) => page.id === slotId ? slot! : page) : more ? [...workspace.pages, slot] : [slot];
-      this.workspaces = { ...this.workspaces, [workspaceId]: { ...workspace, pages, version: result.version, loading: false, error: undefined } };
-      for (const envelope of this.journal) if (envelope.runtimeInstanceId === this.instance && envelope.sequence > result.sequence) {
-        const changes = envelope.event.changes.filter((change) => (change.operation === 'upsert' ? change.summary.workspaceId : change.workspaceId) === workspaceId);
-        if (changes.length) this.apply({ ...envelope, event: { ...envelope.event, changes } });
-      }
-      this.evict();
-    } catch (reason) {
       workspace = this.workspaces[workspaceId] ?? EMPTY_AGENT_NAVIGATION;
-      this.workspaces = { ...this.workspaces, [workspaceId]: { ...workspace, loading: false, error: reason instanceof Error ? reason.message : String(reason) } };
-    } finally { this.commit(); }
+      this.invalidated.delete(workspaceId);
+      this.workspaces = { ...this.workspaces, [workspaceId]: {
+        ...workspace,
+        items: this.uniqueSummaries(result.items),
+        loaded: true,
+        loading: false,
+        error: undefined,
+      } };
+      this.replayJournal(workspaceId, result.sequence);
+    } catch (reason) {
+      this.setError(workspaceId, reason);
+    } finally {
+      this.commit();
+    }
   }
 
-  /** Establishes a Runtime identity before issuing history reads. */
-  private async refreshIfNeeded(): Promise<void> { if (!this.instance) await this.refresh(); }
+  /** Establishes a Runtime identity before issuing a history read. */
+  private async refreshIfNeeded(): Promise<void> {
+    if (!this.instance) await this.refresh();
+  }
 
-  /** Copies only affected Workspace arrays and preserves every unrelated subscriber reference. */
+  /** Replays events newer than a history response watermark for one Workspace. */
+  private replayJournal(workspaceId: WorkspaceId, sequence: number): void {
+    for (const envelope of this.journal) {
+      if (envelope.runtimeInstanceId !== this.instance || envelope.sequence <= sequence) continue;
+      const changes = envelope.event.changes.filter((change) => (change.operation === 'upsert' ? change.summary.workspaceId : change.workspaceId) === workspaceId);
+      if (changes.length) this.apply({ ...envelope, event: { ...envelope.event, changes } });
+    }
+  }
+
+  /** Stores a readable failure while leaving already loaded rows available for retry. */
+  private setError(workspaceId: WorkspaceId, reason: unknown): void {
+    const workspace = this.workspaces[workspaceId] ?? EMPTY_AGENT_NAVIGATION;
+    this.workspaces = { ...this.workspaces, [workspaceId]: { ...workspace, loading: false, error: reason instanceof Error ? reason.message : String(reason) } };
+    this.commit();
+  }
+
+  /** De-duplicates a complete history response while preserving descending order. */
+  private uniqueSummaries(items: readonly WorkspaceAgentSummary[]): WorkspaceAgentSummary[] {
+    const map = new Map<string, WorkspaceAgentSummary>();
+    for (const item of items) {
+      const previous = map.get(agentKey(item));
+      if (!previous || (item.kind === 'chat' && previous.kind === 'chat' && item.revision >= previous.revision)) map.set(agentKey(item), item);
+    }
+    return [...map.values()].sort(compareAgentChats);
+  }
+
+  /** Applies lifecycle changes without coupling history visibility to Tab bindings. */
   private apply(envelope: AgentNavigationEnvelope): void {
     this.sequence = Math.max(this.sequence, envelope.sequence);
     const next = { ...this.workspaces };
@@ -206,38 +353,37 @@ export class AgentNavigationClient {
       const workspaceId = change.operation === 'upsert' ? change.summary.workspaceId : change.workspaceId;
       const workspace = next[workspaceId] ?? EMPTY_AGENT_NAVIGATION;
       if (change.operation === 'invalidate') {
-        if (workspace.version !== change.version) next[workspaceId] = { ...workspace, version: change.version };
+        next[workspaceId] = { ...workspace };
+        if (workspace.loaded || workspace.items.length > 0 || workspace.loading) this.invalidated.add(workspaceId);
         continue;
       }
-      const key = change.operation === 'upsert' ? agentKey(change.summary) : change.key;
-      const existing = workspace.active.findIndex((item) => agentKey(item) === key);
-      const active = existing < 0 ? [...workspace.active] : workspace.active.flatMap((item) => agentKey(item) !== key ? [item] : change.operation === 'upsert' && change.active ? [change.summary] : []);
-      if (change.operation === 'upsert' && change.active && existing < 0) active.push(change.summary);
-      const pages = workspace.pages.map((page) => {
-        if (!page.items?.some((item) => agentKey(item) === key)) return page;
-        const items = page.items.flatMap((item) => agentKey(item) !== key ? [item] : change.operation === 'upsert' && !change.active ? [change.summary] : []);
-        return { ...page, items, count: items.length };
-      });
-      next[workspaceId] = { ...workspace, active, pages };
+      if (change.operation === 'remove') {
+        next[workspaceId] = { ...workspace, active: removeSummary(workspace.active, change.key), items: removeSummary(workspace.items, change.key) };
+        continue;
+      }
+      const key = agentKey(change.summary);
+      const active = change.active ? upsertSummary(workspace.active, change.summary) : removeSummary(workspace.active, key);
+      const items = change.summary.kind === 'chat' ? upsertSummary(workspace.items, change.summary) : workspace.items;
+      next[workspaceId] = { ...workspace, active, items };
     }
     this.workspaces = next;
   }
 
-  /** Replaces least-recent pages with cursors and row counts while retaining protected pages. */
-  private evict(): void {
-    const resident = Object.entries(this.workspaces).flatMap(([workspaceId, workspace]) => workspace.pages.filter((page) => page.items).map((page) => ({ workspaceId, page }))).sort((a, b) => a.page.touched - b.page.touched);
-    let excess = resident.length - 20;
-    for (const { workspaceId, page } of resident) {
-      if (excess <= 0) break;
-      if (this.pinned.has(page.id)) continue;
-      const workspace = this.workspaces[workspaceId]!;
-      this.workspaces = { ...this.workspaces, [workspaceId]: { ...workspace, pages: workspace.pages.map((item) => item.id === page.id ? { ...item, items: undefined } : item) } };
-      excess -= 1;
-    }
+  /** Publishes state immediately and schedules one reload for each invalidated Workspace not already loading. */
+  private commit(): void {
+    this.publish(this.workspaces);
+    if (this.refreshQueued) return;
+    this.refreshQueued = true;
+    queueMicrotask(() => {
+      this.refreshQueued = false;
+      for (const workspaceId of this.invalidated) {
+        const workspace = this.workspaces[workspaceId];
+        if (!workspace || workspace.loading || this.requests.has(`${workspaceId}:history`)) continue;
+        this.invalidated.delete(workspaceId);
+        void this.load(workspaceId as WorkspaceId, true).catch(() => undefined);
+      }
+    });
   }
-
-  /** Publishes metadata after a coherent snapshot, event batch or page mutation. */
-  private commit(): void { this.publish(this.workspaces); }
 }
 
 export const agentNavigation = new AgentNavigationClient(() => window.hearth, (workspaces) => useAgentNavigation.setState({ workspaces }));

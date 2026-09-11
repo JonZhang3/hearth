@@ -1,6 +1,6 @@
 import type { ChatAction, ChatActionResult } from '@hearth/contracts';
 import { contextBridge, ipcRenderer } from 'electron';
-import { AgentNavigationEnvelopeSchema, type AgentNavigationEnvelope, type AgentNavigationSnapshot, type AgentHistoryRead, type AgentHistoryPage } from '@hearth/contracts';
+import { AgentNavigationEnvelopeSchema, type AgentNavigationEnvelope, type AgentNavigationSnapshot, type AgentHistoryRead, type AgentHistoryResult } from '@hearth/contracts';
 import type { ClipboardReadResult } from '../clipboard-text';
 import {
   TerminalRuntimeEventSchema,
@@ -298,7 +298,7 @@ export interface HearthDesktopApi {
   getWorkspaceSession(workspaceId: WorkspaceId): Promise<WorkspaceSession>;
   listWorkspaceAgentSummaries(): Promise<WorkspaceAgentSummary[]>;
   getAgentNavigationSnapshot(): Promise<AgentNavigationSnapshot>;
-  getAgentHistory(input: AgentHistoryRead): Promise<AgentHistoryPage>;
+  getAgentHistory(input: AgentHistoryRead): Promise<AgentHistoryResult>;
   onAgentNavigation(listener: (event: AgentNavigationEnvelope) => void): () => void;
   listDirtyWorkspaceDrafts(): Promise<WorkspaceDirtyDraftRef[]>;
   updateWorkspaceSession(session: WorkspaceSession): Promise<WorkspaceSession>;

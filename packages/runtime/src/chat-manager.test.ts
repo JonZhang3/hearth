@@ -124,6 +124,7 @@ describe('Chat Sidebar summaries', () => {
       getChatThread: () => thread,
       listChatThreads: () => [thread],
       getSession: () => undefined,
+      getLatestChatUserMessageAt: () => undefined,
       getLatestChatAssistantResponseAt: () => createdAt,
       hasCompletedChatPlan: () => false,
       listPendingChatActivities: () => [ChatActivitySchema.parse({
@@ -135,7 +136,7 @@ describe('Chat Sidebar summaries', () => {
     const manager = new ChatManager(storage as never, { listSettings: () => [] } as never, eventBus);
 
     expect(manager.listAgentSummaries([workspace])).toEqual([{
-      kind: 'chat', canArchive: false, workspaceId, tabId: 'chat-tab', threadId, title: 'Thread title', modelId: null,
+      kind: 'chat', sortAt: createdAt, canArchive: false, workspaceId, tabId: 'chat-tab', threadId, title: 'Thread title', modelId: null,
       providerKind: null, providerInstanceId: null, activity: 'waiting-permission', revision: 3,
       createdAt, updatedAt: createdAt, lastResponseAt: createdAt, completionId: null,
     }]);
@@ -167,6 +168,7 @@ describe('Chat Sidebar summaries', () => {
       getChatThread: () => thread,
       listChatThreads: () => [thread],
       getSession: () => undefined,
+      getLatestChatUserMessageAt: () => undefined,
       getLatestChatAssistantResponseAt: () => createdAt,
       hasCompletedChatPlan: () => true,
       listPendingChatActivities: () => [],
@@ -427,6 +429,7 @@ test('exposes only completions observed by the current Runtime', () => {
     getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
     saveChatThread: (next: ChatThread) => { thread = next; return next; },
     listPendingChatActivities: () => [], getSession: () => undefined,
+    getLatestChatUserMessageAt: () => undefined,
     getLatestChatAssistantResponseAt: () => now,
   };
   const bus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-completion-memory'));

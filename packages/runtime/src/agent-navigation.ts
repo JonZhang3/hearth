@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { TerminalTabSchema, type AgentHistoryPage, type AgentHistoryRead, type AgentNavigationChange, type AgentNavigationSnapshot, type ThreadId, type WorkspaceAgentSummary, type WorkspaceId, type WorkspaceSession } from '@hearth/contracts';
+import { TerminalTabSchema, type AgentHistoryRead, type AgentHistoryResult, type AgentNavigationChange, type AgentNavigationSnapshot, type ThreadId, type WorkspaceAgentSummary, type WorkspaceId, type WorkspaceSession } from '@hearth/contracts';
 import type { ChatManager } from './chat-manager';
 import type { RuntimeStorage } from './storage';
 import type { RuntimeEventBus } from './event-bus';
@@ -80,17 +80,14 @@ export class AgentNavigation {
     return { ...this.events.watermark(), items: [...this.active.values()] };
   }
 
-  /** Hydrates one keyset page and retains at most 500 nonactive projections. */
-  page(input: AgentHistoryRead): AgentHistoryPage {
+  /** Hydrates every eligible Chat in one Workspace and keeps active metadata authoritative. */
+  list(input: AgentHistoryRead): AgentHistoryResult {
     this.start();
-    const page = this.storage.navigation.page(input);
-    const rows = page.rows.slice(0, input.limit);
+    const rows = this.storage.navigation.list(input.workspaceId);
     const workspace = this.sessions.getWorkspace(input.workspaceId);
-    const items = rows.map((row) => this.retain(this.chat.projectAgentSummary(row, workspace), false));
-    const last = rows.at(-1);
-    this.versions.set(input.workspaceId, page.version);
-    return { ...this.events.watermark(), workspaceId: input.workspaceId, items, version: page.version, reset: page.reset, startCursor: page.startCursor ?? null,
-      nextCursor: page.rows.length > input.limit && last ? { version: page.version, sortAt: last.sortAt, threadId: last.thread.id } : null };
+    const items = rows.map((row) => this.retain(this.chat.projectAgentSummary(row, workspace), this.active.has(`chat:${row.thread.id}`)));
+    this.versions.set(input.workspaceId, this.storage.navigation.version(input.workspaceId));
+    return { ...this.events.watermark(), workspaceId: input.workspaceId, items };
   }
 
   /** Stops owned timers and subscriptions before SQLite shutdown. */

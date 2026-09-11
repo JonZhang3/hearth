@@ -3,7 +3,7 @@ import { TerminalPaneIdSchema, TerminalTabIdSchema, type ApprovalDecision, type 
 import { TerminalTabSchema } from '@hearth/contracts';
 import { activateWorkspaceTab, createTerminalTab, insertWorkspaceTab, moveWorkspaceTab, reorderWorkspaceGroupTabs, reorderWorkspaceSidebarTabs, setWorkspaceSplitRatio, type WorkspaceTabMoveTarget } from '@hearth/core';
 import { create } from 'zustand';
-import { agentNavigation, useAgentNavigation } from './agent-navigation';
+import { agentNavigation, useAgentNavigation, workspaceAgentNavigationSummaries } from './agent-navigation';
 
 import { desktopI18n, resolveSupportedLocale, type SupportedLocale } from '../i18n';
 import { SIDEBAR_OPEN_STORAGE_KEY, SIDEBAR_WIDTH_STORAGE_KEY, clampSidebarWidth, readSidebarOpen, readSidebarWidth, writeShellPreference } from '../features/shell/shell-state';
@@ -649,7 +649,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     set({ workspaceAgentSummariesLoading: get().workspaceAgentSummaries.length === 0 });
     try {
       await agentNavigation.refresh();
-      const summaries = Object.values(useAgentNavigation.getState().workspaces).flatMap((workspace) => [...workspace.active, ...workspace.pages.flatMap((page) => page.items ?? [])]);
+      const summaries = workspaceAgentNavigationSummaries(useAgentNavigation.getState().workspaces);
       if (generation !== workspaceAgentSummaryGeneration) return;
       set((state) => {
         const readIds = { ...state.agentCompletionReadIds };
@@ -2655,13 +2655,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
   };
 });
 
-// Keep action and completion consumers on the same bounded metadata as the Sidebar.
+// Keep action and completion consumers on the same metadata as the Sidebar.
 useAgentNavigation.subscribe(({ workspaces }) => {
-  const summaries = new Map<string, WorkspaceAgentSummary>();
-  for (const workspace of Object.values(workspaces)) {
-    for (const page of workspace.pages) for (const summary of page.items ?? []) summaries.set(workspaceAgentSummaryKey(summary), summary);
-    for (const summary of workspace.active) summaries.set(workspaceAgentSummaryKey(summary), summary);
-  }
-  useAppStore.setState({ workspaceAgentSummaries: [...summaries.values()] });
+  useAppStore.setState({ workspaceAgentSummaries: workspaceAgentNavigationSummaries(workspaces) });
   useAppStore.getState().clearVisibleAgentUnread();
 });

@@ -168,9 +168,8 @@
   },
   "editor": { "closeFind": "Close", "copy": "Copy", "cut": "Cut", "find": "Find", "findInSelection": "Find in selection", "findOptions": "Find options", "hideReplace": "Hide replace", "keepDraft": "Keep draft", "matchCase": "Match case", "matches": "{{current}} of {{total}}", "nextMatch": "Next match", "noResults": "No results", "paste": "Paste", "pasteReadFailed": "Unable to read the clipboard.", "pasteTooLarge": "Paste content is too large.", "preserveCase": "Preserve case", "previousMatch": "Previous match", "regex": "Use regular expression", "reloadFromDisk": "Reload", "replace": "Replace", "replaceAll": "Replace all", "replaceOne": "Replace", "saveConflict": "The file changed on disk. Review the conflict before saving again.", "showReplace": "Show replace", "wholeWord": "Match whole word" },
   "navigation": {
-    "latestAgents": "Show latest chats",
     "noAgents": "No conversations",
-    "loadMoreAgents": "Load more chats",
+    "expandAllAgents": "Show all chats",
     "archiveChat": "Archive chat", "renameAgent": "Rename", "agentTitle": "Title",
     "showAgentGroup": "Show all {{count}} agents",
     "collapseWorkspace": "Collapse Workspace", "expandWorkspace": "Expand Workspace",

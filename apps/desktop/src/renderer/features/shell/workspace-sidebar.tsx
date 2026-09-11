@@ -19,7 +19,7 @@ import type { TFunction } from 'i18next';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, createContext, useContext, type RefObject, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore, workspaceAgentSummaryKey } from '../../store/app-store';
-import { agentNavigation, useAgentNavigation, EMPTY_AGENT_NAVIGATION, type WorkspaceAgentNavigation } from '../../store/agent-navigation';
+import { agentNavigation, agentNavigationEstimatedRowCount, agentNavigationRows, agentNavigationVisibleSummaries, compareAgentChats, useAgentNavigation, EMPTY_AGENT_NAVIGATION, type WorkspaceAgentNavigation } from '../../store/agent-navigation';
 import { SidebarVirtualList } from './sidebar-virtual-list';
 import { ProviderIcon } from '../providers/provider-icons';
 import { providerDisplayName } from '../providers/provider-presentation';
@@ -286,51 +286,25 @@ interface AgentSidebarContextValue {
 }
 const AgentSidebarContext = createContext<AgentSidebarContextValue | null>(null);
 
-type AgentVirtualRow = { key: string; summary?: WorkspaceAgentSummary; slotId?: number; footer?: boolean; latest?: boolean };
-
-/** Restores evicted metadata when its placeholder enters the visible range. */
+/** Renders the virtualized Chat list after loading one complete Workspace projection. */
 function VirtualAgentRows({ workspace, navigation, scrollRef, renderAgent, protectedKey }: {
   workspace: Workspace; navigation: WorkspaceAgentNavigation; scrollRef: RefObject<HTMLDivElement | null>;
   renderAgent(summary: WorkspaceAgentSummary, compact: boolean): ReactNode; protectedKey?: string;
 }) {
   const { t } = useTranslation();
-  const protectedPages = useRef(new Set<number>());
-  const rows = useMemo(() => {
-    const activeKeys = new Set(navigation.active.map(workspaceAgentSummaryKey));
-    const result: AgentVirtualRow[] = navigation.active.map((summary) => ({ key: workspaceAgentSummaryKey(summary), summary }));
-    if (navigation.pages[0]?.cursor) result.push({ key: 'history-latest', latest: true });
-    for (const page of navigation.pages) {
-      if (page.items) for (const summary of page.items) {
-        const key = workspaceAgentSummaryKey(summary);
-        if (!activeKeys.has(key)) result.push({ key, summary, slotId: page.id });
-      } else for (let index = 0; index < page.count; index++) result.push({ key: `page:${page.id}:${index}`, slotId: page.id });
-    }
-    if (!navigation.pages.length || navigation.pages.at(-1)?.nextCursor || navigation.error) result.push({ key: 'history-footer', footer: true });
-    return result;
-  }, [navigation.active, navigation.pages, navigation.error]);
+  const rows = useMemo(() => agentNavigationRows(navigation), [navigation.active, navigation.items, navigation.loaded, navigation.showAll, navigation.error]);
   useEffect(() => {
-    if (!navigation.pages.length && !navigation.loading && !navigation.error) void agentNavigation.load(workspace.id);
-  }, [workspace.id, navigation.pages.length, navigation.loading, navigation.error]);
-  const onRangeChange = useCallback((visible: readonly AgentVirtualRow[]) => {
-    const next = new Set(visible.flatMap((row) => row.slotId ? [row.slotId] : []));
-    for (const id of next) {
-      if (!protectedPages.current.has(id)) agentNavigation.protect(id, true);
-      const page = navigation.pages.find((candidate) => candidate.id === id);
-      if (page && (!page.items || page.version !== navigation.version) && !navigation.loading && !navigation.error) void agentNavigation.load(workspace.id, id);
-    }
-    for (const id of protectedPages.current) if (!next.has(id)) agentNavigation.protect(id, false);
-    protectedPages.current = next;
-  }, [navigation.pages, navigation.version, navigation.loading, navigation.error, workspace.id]);
-  useEffect(() => () => { for (const id of protectedPages.current) agentNavigation.protect(id, false); }, []);
+    if (!navigation.loaded && !navigation.loading && !navigation.error) void agentNavigation.load(workspace.id);
+  }, [workspace.id, navigation.loaded, navigation.loading, navigation.error]);
   return <div className="mt-0.5 min-w-0 pb-1.5">
     {rows.length === 0 && <div role="status" className="mx-4 flex min-h-8 items-center justify-center gap-2 px-3 py-2 text-center text-[calc(var(--ui-font-size)-2px)] font-normal text-muted-foreground">
       {navigation.loading && <Spinner className="size-3.5 shrink-0" />}
       {navigation.loading ? t('navigation.loadingAgents') : t('navigation.noAgents')}
     </div>}
-    <SidebarVirtualList rows={rows} scrollRef={scrollRef} getKey={(row) => row.key} estimateSize={() => 28} protectedKeys={protectedKey ? [protectedKey] : []} onRangeChange={onRangeChange}
-      renderRow={(row) => row.summary ? <ul>{renderAgent(row.summary, false)}</ul> : row.footer || row.latest
-        ? <Button variant="ghost" size="sm" className="ml-4 font-normal" disabled={navigation.loading} onClick={() => void agentNavigation.load(workspace.id, undefined, !navigation.error && !row.latest, Boolean(navigation.error || row.latest))}>
-            {navigation.loading ? <Spinner className="size-3.5" /> : navigation.error ? t('common.refresh') : row.latest ? t('navigation.latestAgents') : t('navigation.loadMoreAgents')}
+    <SidebarVirtualList rows={rows} scrollRef={scrollRef} getKey={(row) => row.key} estimateSize={() => 28} protectedKeys={protectedKey ? [protectedKey] : []}
+      renderRow={(row) => row.summary ? <ul>{renderAgent(row.summary, false)}</ul> : row.footer
+        ? <Button variant="ghost" size="sm" className="ml-4 font-normal" disabled={navigation.loading} onClick={() => void (navigation.error ? agentNavigation.load(workspace.id, true) : agentNavigation.expandAll(workspace.id))}>
+            {navigation.loading ? <Spinner className="size-3.5" /> : navigation.error ? t('common.refresh') : t('navigation.expandAllAgents')}
           </Button>
         : <div aria-hidden className="mx-4 flex h-7 items-center"><span className="h-2 w-20 rounded bg-muted" /></div>} />
   </div>;
@@ -347,10 +321,8 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
   const providerNames = useMemo(() => new Map(providerEntries.map((entry) => [entry.config.instanceId, entry.config.displayName])), [providerEntries]);
   const reducedMotion = useReducedMotion();
   const navigation = useAgentNavigation((state) => state.workspaces[workspace.id] ?? EMPTY_AGENT_NAVIGATION);
-  const summaries = useMemo(() => [...navigation.active, ...navigation.pages.flatMap((page) => page.items ?? [])], [navigation.active, navigation.pages]);
-
   // Runtime keeps running and actionable Threads active even after their Tabs close.
-  const visibleSummaries = workspaceExpanded ? summaries : navigation.active;
+  const visibleSummaries = workspaceExpanded ? agentNavigationVisibleSummaries(navigation) : [...navigation.active].sort(compareAgentChats);
   const workspaceActive = application?.currentView === 'workspace' && application.currentWorkspaceId === workspace.id;
   const activeSummary = workspaceActive ? visibleSummaries.find((summary) => summary.kind === 'chat'
     ? summary.tabId !== null && workspaceSession?.workspaceId === workspace.id && workspaceSession.activeTabId === summary.tabId
@@ -557,6 +529,7 @@ export function WorkspaceSidebar({ isMac, projects, application, onAddProject, o
   /** Keeps Workspace selection independent from its persisted disclosure preference. */
   const toggleWorkspace = (workspaceId: string): void => {
     setOpenAgentCardKey(undefined);
+    if (!collapsedWorkspaces.has(workspaceId)) agentNavigation.setShowAll(workspaceId as Workspace['id'], false);
     setCollapsedWorkspaces((current) => {
       const next = new Set(current);
       if (next.has(workspaceId)) next.delete(workspaceId);
@@ -596,8 +569,8 @@ export function WorkspaceSidebar({ isMac, projects, application, onAddProject, o
                   if (!row.expanded) return 0;
                   const navigation = useAgentNavigation.getState().workspaces[row.workspace.id];
                   if (collapsedWorkspaces.has(row.workspace.id)) return navigation?.active.length ? 68 : 36;
-                  const historyCount = navigation?.pages.length ? navigation.pages.reduce((count, page) => count + page.count, 0) : 50;
-                  return 36 + ((navigation?.active.length ?? 0) + historyCount) * 28;
+                  const estimatedRows = agentNavigationEstimatedRowCount(navigation ?? EMPTY_AGENT_NAVIGATION);
+                  return 36 + estimatedRows * 28;
                 }}
                 renderRow={(row) => row.workspace ? <SidebarDisclosure id={`project-workspace-${row.workspace.id}`} expanded={row.expanded}>
                     <ul className="ml-4 w-[calc(100%-1rem)] pb-2"><WorkspaceAgentSection workspace={row.workspace} project={row.project} workspaceExpanded={!collapsedWorkspaces.has(row.workspace.id)} /></ul>

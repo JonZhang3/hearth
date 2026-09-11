@@ -106,7 +106,7 @@ export class RuntimeHost {
       case 'workspaceSession.agentSnapshot':
         return this.navigation.snapshot();
       case 'workspaceSession.agentHistory':
-        return this.navigation.page(request.params);
+        return this.navigation.list(request.params);
       case 'workspaceSession.listDirtyDrafts':
         return this.sessions.listDirtyDrafts();
       case 'workspaceSession.update':

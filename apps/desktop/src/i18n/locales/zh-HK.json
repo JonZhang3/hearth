@@ -38,9 +38,8 @@
   },
   "editor": { "closeFind": "關閉", "copy": "複製", "cut": "剪下", "find": "尋找", "findInSelection": "在選取範圍中尋找", "findOptions": "尋找選項", "hideReplace": "隱藏取代", "keepDraft": "保留草稿", "matchCase": "區分大小寫", "matches": "第 {{current}} 項，共 {{total}} 項", "nextMatch": "下一個相符項目", "noResults": "沒有結果", "paste": "貼上", "pasteReadFailed": "無法讀取剪貼簿。", "pasteTooLarge": "貼上的內容過大。", "preserveCase": "保留大小寫", "previousMatch": "上一個相符項目", "regex": "使用規則運算式", "reloadFromDisk": "重新載入", "replace": "取代", "replaceAll": "全部取代", "replaceOne": "取代", "saveConflict": "檔案已在磁碟上變更，請先處理衝突再儲存。", "showReplace": "顯示取代", "wholeWord": "全字拼寫須相符" },
   "navigation": {
-    "latestAgents": "顯示最近的聊天",
+    "expandAllAgents": "展開所有聊天",
     "noAgents": "沒有對話",
-    "loadMoreAgents": "載入更多聊天",
     "archiveChat": "封存聊天", "renameAgent": "重新命名", "agentTitle": "標題",
     "showAgentGroup": "顯示此組全部 {{count}} 個 Agent",
     "collapseWorkspace": "摺疊工作區", "expandWorkspace": "展開工作區", "addProject": "加入項目", "chats": "聊天", "detachedHead": "分離的 HEAD", "folder": "資料夾", "noProjects": "暫無項目", "projects": "項目", "resizeSidebar": "調整側邊欄寬度", "settings": "設定", "settingsUnavailable": "設定功能暫時未能使用", "standaloneChat": "獨立聊天", "toggleSidebar": "切換側邊欄", "agentCount": "{{count}} 個 Agent", "loadingAgents": "正在載入 Agent…", "agentListUnavailable": "無法載入 Agent", "unreadAgent": "Agent 已完成", "agentModelUnknown": "模型未知", "agentProviderUnknown": "Agent Provider", "agentSource": { "chat": "Chat", "terminal": "終端" }, "agentTime": { "justNow": "剛剛", "minutes": "{{count}}m", "hours": "{{count}}h", "days": "{{count}}d", "noResponse": "暫無回應" }, "agentActivity": { "idle": "閒置", "connecting": "連線中", "working": "工作中", "waiting-permission": "等待授權", "waiting-input": "等待輸入", "plan-ready": "計劃就緒", "done": "已完成", "interrupted": "已中斷", "failed": "失敗", "unknown": "狀態未知" } },

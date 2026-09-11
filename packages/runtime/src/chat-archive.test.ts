@@ -16,6 +16,7 @@ function fixture(native = true) {
   const storage = {
     getChatThread: () => thread, getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
     listChatThreads: () => [thread], getSession: () => session, listPendingChatActivities: () => [],
+    getLatestChatUserMessageAt: () => undefined,
     getLatestChatAssistantResponseAt: () => now,
     saveSession: (value: typeof session) => { session = value; },
     saveChatThread: (value: ChatThread) => { thread = value; return value; },

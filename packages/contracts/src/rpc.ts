@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ChatActionSchema, ChatActionResultSchema } from './chat-content.ts';
-import { AgentNavigationSnapshotSchema, AgentHistoryReadSchema, AgentHistoryPageSchema } from './chat.ts';
+import { AgentNavigationSnapshotSchema, AgentHistoryReadSchema, AgentHistoryResultSchema } from './chat.ts';
 import { RuntimeEventEnvelopeSchema } from './events.ts';
 import { SshConfigHostListResultSchema, SshConnectionProfileIdSchema, SshResolvedConfigSchema, SshTargetCreateSchema, SshTargetSchema, SshTargetUpdateSchema } from './ssh.ts';
 import { TerminalAgentManageInputSchema, RuntimeInstanceIdSchema, TerminalAckDataParamsSchema, TerminalCloseGuardParamsSchema, TerminalCloseGuardResultSchema, TerminalCloseParamsSchema, TerminalCloseResultSchema, TerminalCloseTabParamsSchema, TerminalCloseTabResultSchema, TerminalClearParamsSchema, TerminalClearResultSchema, TerminalCreateParamsSchema, TerminalCreateResultSchema, TerminalGetSnapshotParamsSchema, TerminalListParamsSchema, TerminalListResultSchema, TerminalReadyParamsSchema, TerminalResizeParamsSchema, TerminalLinkClassificationSchema, TerminalSetVisibilityParamsSchema, TerminalShutdownAllResultSchema, TerminalSignalParamsSchema, TerminalClassifyLinkTargetParamsSchema, TerminalLinkTargetSchema, TerminalResolveLinkTargetParamsSchema, TerminalSnapshotSchema, TerminalWriteParamsSchema, TerminalWriteResultSchema } from './terminal.ts';
@@ -225,7 +225,7 @@ export const RuntimeResultSchemas = {
   'workspaceSession.get': WorkspaceSessionSchema,
   'workspaceSession.listAgentSummaries': WorkspaceAgentSummariesSchema,
   'workspaceSession.agentSnapshot': AgentNavigationSnapshotSchema,
-  'workspaceSession.agentHistory': AgentHistoryPageSchema,
+  'workspaceSession.agentHistory': AgentHistoryResultSchema,
   'workspaceSession.listDirtyDrafts': z.array(WorkspaceDirtyDraftRefSchema),
   'workspaceSession.update': WorkspaceSessionSchema,
   'applicationSession.get': ApplicationSessionSchema,

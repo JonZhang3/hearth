@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
+import { ChatMessageIdSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
 import { RuntimeStorage } from './storage.ts';
-import { AgentHistoryReadSchema, ChatActivitySchema } from '@hearth/contracts';
+import { ChatActivitySchema } from '@hearth/contracts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
 
 /** Creates the smallest current Workspace snapshot required by storage tests. */
@@ -26,7 +26,7 @@ function emptyWorkspaceSession(workspaceId: ReturnType<typeof WorkspaceIdSchema.
   });
 }
 
-test('navigation pages 10,000 conversations with indexed, constant-query keysets', () => {
+test('navigation lists all conversations in one indexed ordered query', () => {
   const storage = new RuntimeStorage(':memory:');
   const projectId = ProjectIdSchema.parse('navigation-project');
   const now = new Date(0).toISOString();
@@ -38,35 +38,20 @@ test('navigation pages 10,000 conversations with indexed, constant-query keysets
     runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt: now, updatedAt: now,
   }));
   const database = (storage as unknown as { database: DatabaseSync }).database;
-  const prepare = database.prepare.bind(database);
-  const queries: string[] = [];
-  database.prepare = ((sql: string) => { queries.push(sql); return prepare(sql); }) as typeof database.prepare;
-  try {
-    const workspaceId = workspaces[0]!.id;
-    const page = storage.navigation.page(AgentHistoryReadSchema.parse({ workspaceId }));
-    assert.equal(queries.length, 2);
-    assert.equal(page.rows.length, 51);
-    assert.equal(page.rows[0]!.thread.id, `${workspaceId}:thread-099`);
-    const plan = prepare(`EXPLAIN QUERY PLAN ${queries[1]}`).all(workspaceId, 51) as { detail: string }[];
-    assert.ok(plan.some((row) => row.detail.includes('chat_navigation_history')));
-    assert.ok(!plan.some((row) => row.detail.includes('USE TEMP B-TREE FOR ORDER BY')));
-    const last = page.rows[49]!;
-    const cursor = { version: page.version, sortAt: last.sortAt, threadId: last.thread.id };
-    const second = storage.navigation.page({ workspaceId, limit: 50, cursor });
-    assert.equal(second.rows.length, 50);
-    assert.equal(new Set([...page.rows.slice(0, 50), ...second.rows].map((row) => row.thread.id)).size, 100);
-    storage.navigation.setOpen(workspaceId, [last.thread.id]);
-    const stale = storage.navigation.page({ workspaceId, limit: 50, cursor });
-    assert.equal(stale.reset, true);
-    assert.ok(!stale.rows.some((row) => row.thread.id === last.thread.id));
-    assert.equal(storage.navigation.listActive().length, 1);
-    const removed = second.rows[10]!;
-    storage.commitChatArchive({ ...removed.thread, archivedAt: now });
-    storage.deleteArchivedChat(removed.thread.id);
-    const anchored = storage.navigation.page({ workspaceId, limit: 50, cursor, anchorId: removed.thread.id, anchorCursor: { version: page.version, sortAt: removed.sortAt, threadId: removed.thread.id } });
-    assert.equal(anchored.rows[0]?.thread.id, second.rows[11]?.thread.id);
-    assert.throws(() => AgentHistoryReadSchema.parse({ workspaceId, limit: 101 }));
-  } finally { database.prepare = prepare; storage.close(); }
+  const workspaceId = workspaces[0]!.id;
+  const rows = storage.navigation.list(workspaceId);
+  assert.equal(rows.length, 100);
+  assert.equal(rows[0]!.thread.id, `${workspaceId}:thread-099`);
+  const plan = database.prepare('EXPLAIN QUERY PLAN SELECT n.thread_id FROM chat_navigation n WHERE n.workspace_id = ? AND n.archived = 0 ORDER BY n.sort_at DESC, n.thread_id DESC').all(workspaceId) as { detail: string }[];
+  assert.ok(plan.some((row) => row.detail.includes('chat_navigation_order')));
+  assert.ok(!plan.some((row) => row.detail.includes('USE TEMP B-TREE FOR ORDER BY')));
+  storage.navigation.setOpen(workspaceId, [rows.at(-1)!.thread.id]);
+  assert.equal(storage.navigation.listActive().length, 1);
+  const removed = rows[10]!;
+  storage.commitChatArchive({ ...removed.thread, archivedAt: now });
+  storage.deleteArchivedChat(removed.thread.id);
+  assert.equal(storage.navigation.list(workspaceId).length, 99);
+  storage.close();
 });
 
 test('navigation membership and final response time commit atomically with conversation state', () => {
@@ -86,7 +71,7 @@ test('navigation membership and final response time commit atomically with conve
   assert.equal(storage.navigation.version(workspaceId), initialVersion);
   thread = storage.saveChatThread({ ...storage.getChatThread(thread.id)!, status: 'idle', activeTurnId: null });
   assert.equal(storage.navigation.get(thread.id)?.lastResponseAt, finalTime);
-  assert.equal(storage.navigation.get(thread.id)?.sortAt, finalTime);
+  assert.equal(storage.navigation.get(thread.id)?.sortAt, thread.updatedAt);
   assert.equal(storage.navigation.listActive().length, 0);
   const activity = ChatActivitySchema.parse({ id: 'navigation-approval', threadId: thread.id, turnId: 'navigation-turn', kind: 'approval', eventType: 'approval.requested', title: 'Permission', status: 'pending', payload: {}, createdAt: now, updatedAt: now });
   storage.saveChatActivityProjection(thread, activity, 'navigation-approval-request');
@@ -94,7 +79,40 @@ test('navigation membership and final response time commit atomically with conve
   storage.saveChatActivityProjection(thread, { ...activity, status: 'resolved' }, 'navigation-approval-resolved');
   assert.equal(storage.navigation.listActive().length, 0);
   storage.commitChatArchive({ ...thread, archivedAt: finalTime });
-  assert.equal(storage.navigation.page({ workspaceId, limit: 50 }).rows.length, 0);
+  assert.equal(storage.navigation.list(workspaceId).length, 0);
+  storage.close();
+});
+
+test('navigation ignores streamed timestamps for populated Chats and keeps empty Chats ordered', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('navigation-sort-project');
+  const workspaceId = WorkspaceIdSchema.parse('navigation-sort-workspace');
+  const initialTime = '2026-09-10T00:00:00.000Z';
+  const laterTime = '2026-09-10T12:00:00.000Z';
+  storage.saveProject({ id: projectId, name: 'Sort', rootPath: '/tmp/navigation-sort', vcs: 'none', createdAt: initialTime, updatedAt: initialTime });
+  storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/navigation-sort', branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
+
+  const populated = storage.createChatThread(ChatThreadSchema.parse({
+    id: 'navigation-populated', workspaceId, title: 'Populated', providerInstanceId: null, modelId: null,
+    runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true,
+    status: 'running', activeTurnId: 'navigation-turn', revision: 0, draft: '', createdAt: initialTime, updatedAt: initialTime,
+  }));
+  const populatedBefore = storage.navigation.get(populated.id)!;
+  const versionBeforeDelta = storage.navigation.version(workspaceId);
+  storage.saveChatThread({ ...populated, revision: populated.revision + 1, updatedAt: laterTime });
+  assert.equal(storage.navigation.version(workspaceId), versionBeforeDelta);
+  assert.equal(storage.navigation.get(populated.id)?.sortAt, populatedBefore.sortAt);
+
+  const empty = storage.createChatThread(ChatThreadSchema.parse({
+    id: 'navigation-empty', workspaceId, title: 'Empty', providerInstanceId: null, modelId: null,
+    runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: false,
+    status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt: initialTime, updatedAt: initialTime,
+  }));
+  storage.navigation.setOpen(workspaceId, [empty.id]);
+  const versionBeforeEmptyUpdate = storage.navigation.version(workspaceId);
+  storage.saveChatThread({ ...empty, revision: empty.revision + 1, updatedAt: laterTime });
+  assert.equal(storage.navigation.get(empty.id)?.sortAt, laterTime);
+  assert.equal(storage.navigation.version(workspaceId), versionBeforeEmptyUpdate + 1);
   storage.close();
 });
 
@@ -755,4 +773,60 @@ test('persists archive state and deletes only local archived records with their 
     assert.equal((database.prepare('SELECT count(*) AS total FROM chat_messages').get() as { total: number }).total, 0);
     database.close();
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('navigation ranks user sends and retains closed conversations across archive and restart', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-navigation-'));
+  const databasePath = join(directory, 'runtime.sqlite3');
+  let storage = new RuntimeStorage(databasePath);
+  const projectId = ProjectIdSchema.parse('send-order-project');
+  const workspaceId = WorkspaceIdSchema.parse('send-order-workspace');
+  const createdAt = '2026-09-01T00:00:00.000Z';
+  const sendAt = '2026-09-02T00:00:00.000Z';
+  const replyAt = '2026-09-03T00:00:00.000Z';
+  try {
+    storage.saveProject({ id: projectId, name: 'Send order', rootPath: directory, vcs: 'none', createdAt, updatedAt: createdAt });
+    storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: directory, branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
+    const older = storage.createChatThread(ChatThreadSchema.parse({ id: 'older', workspaceId, title: 'Older', providerInstanceId: null, modelId: null, messageCount: 1, runtimeMode: 'approval-required', interactionMode: 'default', configurationLocked: true, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: createdAt }));
+    const newer = storage.createChatThread({ ...older, id: ThreadIdSchema.parse('newer') });
+    const empty = storage.createChatThread({ ...older, id: ThreadIdSchema.parse('empty'), messageCount: 0, updatedAt: replyAt });
+    const user = ChatMessageSchema.parse({ id: 'older-user', threadId: older.id, role: 'user', content: 'Question', status: 'done', createdAt, updatedAt: createdAt });
+    storage.saveChatMessageProjection(older, user, 'older-send', 'message.created');
+    storage.saveChatMessageProjection(newer, { ...user, id: ChatMessageIdSchema.parse('newer-user'), threadId: newer.id, createdAt: sendAt, updatedAt: sendAt }, 'newer-send', 'message.created');
+    storage.navigation.setOpen(workspaceId, [older.id, empty.id]);
+    assert.deepEqual(storage.navigation.list(workspaceId).map((row) => row.thread.id), [empty.id, newer.id, older.id]);
+    storage.saveChatMessageProjection(older, { ...user, id: ChatMessageIdSchema.parse('older-response'), role: 'assistant', content: 'Reply', createdAt: replyAt, updatedAt: replyAt, lastContentAt: replyAt }, 'older-reply', 'content.delta');
+    storage.saveChatThread({ ...storage.getChatThread(older.id)!, title: 'Renamed', updatedAt: replyAt });
+    assert.equal(storage.navigation.get(older.id)?.sortAt, createdAt);
+    assert.equal(storage.navigation.get(older.id)?.lastResponseAt, replyAt);
+    storage.navigation.setOpen(workspaceId, []);
+    assert.deepEqual(storage.navigation.list(workspaceId).map((row) => row.thread.id), [newer.id, older.id]);
+    assert.equal(storage.navigation.get(empty.id), undefined);
+    storage.commitChatArchive({ ...storage.getChatThread(newer.id)!, archivedAt: replyAt });
+    assert.deepEqual(storage.navigation.list(workspaceId).map((row) => row.thread.id), [older.id]);
+    storage.commitChatArchive({ ...storage.getChatThread(newer.id)!, archivedAt: null });
+    storage.close();
+    storage = new RuntimeStorage(databasePath);
+    assert.deepEqual(storage.navigation.list(workspaceId).map((row) => row.thread.id), [newer.id, older.id]);
+    storage.saveChatMessageProjection(storage.getChatThread(older.id)!, { ...user, id: ChatMessageIdSchema.parse('follow-up'), createdAt: replyAt, updatedAt: replyAt }, 'follow-up', 'message.created');
+    assert.deepEqual(storage.navigation.list(workspaceId).map((row) => row.thread.id), [older.id, newer.id]);
+
+    // A previous response-based index is corrected once without modifying source snapshots.
+    const database = (storage as unknown as { database: DatabaseSync }).database;
+    database.exec("DELETE FROM chat_navigation_schema; UPDATE chat_navigation SET sort_at = '2030-01-01T00:00:00.000Z'");
+    const before = storage.getChatThread(newer.id);
+    const upgraded = new ChatNavigationStorage(database);
+    assert.equal(upgraded.get(newer.id)?.sortAt, sendAt);
+    assert.deepEqual(storage.getChatThread(newer.id), before);
+    const version = upgraded.version(workspaceId);
+    new ChatNavigationStorage(database);
+    assert.equal(upgraded.version(workspaceId), version);
+    const emptyAfterMigration = storage.createChatThread(ChatThreadSchema.parse({
+      id: 'empty-after-migration', workspaceId, title: 'Empty after migration', providerInstanceId: null, modelId: null,
+      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: false,
+      status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: replyAt,
+    }));
+    storage.navigation.setOpen(workspaceId, [emptyAfterMigration.id]);
+    assert.equal(storage.navigation.get(emptyAfterMigration.id)?.sortAt, replyAt);
+  } finally { storage.close(); rmSync(directory, { recursive: true, force: true }); }
 });

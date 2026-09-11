@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { WorkspaceAgentSummarySchema } from '@hearth/contracts';
 import type { ApplicationSession, BrowserTab, ChatTab, ChatThreadSnapshot, FileDiskBaseline, FileTab, GitDiffTab, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderSettingsEntry, RuntimeMode, TerminalSession, ThreadId, WorkspaceAgentSummary, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
 import { createTerminalTab, createWorkspaceSession, insertWorkspaceTab, moveWorkspaceTab } from '@hearth/core';
 
@@ -10,6 +11,7 @@ import {
   selectWorkspaceBrowserReferences,
   useAppStore,
 } from '../src/renderer/store/app-store';
+import { useAgentNavigation, type WorkspaceAgentNavigation } from '../src/renderer/store/agent-navigation';
 
 const WORKSPACE_ID = 'workspace-files' as WorkspaceId;
 const BASELINE: FileDiskBaseline = { kind: 'existing', mtime: 1, size: 4, etag: '1-4' };
@@ -309,9 +311,27 @@ afterEach(() => {
     externalApplicationsError: undefined,
     defaultExternalApplicationId: null,
   });
+  useAgentNavigation.setState({ workspaces: {} });
 });
 
 describe('Renderer application store', () => {
+  test('uses one canonical navigation summary for active and loaded Chat metadata', () => {
+    const history = WorkspaceAgentSummarySchema.parse({
+      kind: 'chat', threadId: 'summary-dedup-thread', workspaceId: WORKSPACE_ID, tabId: null,
+      title: 'History title', providerKind: 'codex', providerInstanceId: 'codex', modelId: 'model',
+      activity: 'idle', createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(),
+      sortAt: new Date(0).toISOString(), lastResponseAt: null, completionId: null, revision: 1,
+    });
+    const live = { ...history, title: 'Live title', activity: 'waiting-input' as const, tabId: 'chat-tab', revision: 2 };
+    const navigation: WorkspaceAgentNavigation = {
+      active: [live], items: [history], loaded: true, showAll: false, loading: false,
+    };
+
+    useAgentNavigation.setState({ workspaces: { [WORKSPACE_ID]: navigation } });
+
+    expect(useAppStore.getState().workspaceAgentSummaries).toEqual([live]);
+  });
+
   test('updates replayed Agent state without marking a historical completion unread', () => {
     const replayed = terminalRuntimeSession({ id: 'terminal-replayed', activity: 'done', replayed: true });
 

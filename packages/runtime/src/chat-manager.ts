@@ -291,7 +291,7 @@ export class ChatManager {
       const planReady = thread.interactionMode === 'plan'
         && thread.latestTurn?.state === 'done'
         && this.storage.hasCompletedChatPlan(thread.id, thread.latestTurn.turnId);
-      return [this.projectAgentSummary({ thread, session, providerKind: thread.providerInstanceId ? providerKindById.get(thread.providerInstanceId) ?? null : null, permission: pending.some((item) => item.kind === 'approval'), input: pending.some((item) => item.kind === 'user-input'), planReady, lastResponseAt: this.storage.getLatestChatAssistantResponseAt(thread.id) ?? null, sortAt: thread.createdAt }, workspace)];
+      return [this.projectAgentSummary({ thread, session, providerKind: thread.providerInstanceId ? providerKindById.get(thread.providerInstanceId) ?? null : null, permission: pending.some((item) => item.kind === 'approval'), input: pending.some((item) => item.kind === 'user-input'), planReady, lastResponseAt: this.storage.getLatestChatAssistantResponseAt(thread.id) ?? null, sortAt: this.storage.getLatestChatUserMessageAt(thread.id) ?? thread.updatedAt ?? thread.createdAt }, workspace)];
     }));
   }
 
@@ -321,6 +321,7 @@ export class ChatManager {
       const completionId = this.completions.get(thread.id) ?? null;
       return {
         kind: 'chat' as const,
+        sortAt: row.sortAt,
         canArchive: thread.messageCount > 0 && !thread.activeTurnId && thread.status !== 'running' && session?.status !== 'starting' && !(session?.status === 'running' && session.activeTurnId) && !row.permission && !row.input,
         workspaceId: workspace.workspaceId,
         tabId: tab?.id ?? null,
