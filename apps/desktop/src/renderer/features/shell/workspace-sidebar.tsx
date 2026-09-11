@@ -7,6 +7,7 @@ import { TerminalTabSchema, type ThreadId, type AgentActivity, type ApplicationS
 import { Popover, PopoverContent, PopoverTrigger } from '@hearth/ui/components/popover';
 import { Button } from '@hearth/ui/components/button';
 import { Spinner } from '@hearth/ui/components/spinner';
+import { toast } from '@hearth/ui/components/sonner';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@hearth/ui/components/hover-card';
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '@hearth/ui/components/sidebar';
 import { ActivityIcon as AnimatedActivityIcon, CheckIcon as AnimatedCheckIcon, Loading02Icon as AnimatedLoadingIcon } from '@animateicons/react/huge';
@@ -513,13 +514,17 @@ export function WorkspaceSidebar({ isMac, projects, application, onAddProject, o
   const [agentActionError, setAgentActionError] = useState<string>();
   const [busyAgent, setBusyAgent] = useState<string>();
   const [contextAgent, setContextAgent] = useState<string>();
-  /** Keeps action errors visible and prevents repeated destructive requests. */
+  /** Keeps rename errors in the dialog and reports other action failures through Sonner. */
   const runAgentAction = async (summary: WorkspaceAgentSummary, action: 'rename' | 'archive' | 'close', title?: string): Promise<void> => {
     setOpenAgentCardKey(undefined);
     setAgentActionError(undefined);
     setBusyAgent(workspaceAgentSummaryKey(summary));
     try { await manageAgent(summary, action, title); if (action === 'rename') setRenameAgent(undefined); }
-    catch (error) { setAgentActionError(error instanceof Error ? error.message : String(error)); }
+    catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (action === 'rename') setAgentActionError(message);
+      else toast.error(message);
+    }
     finally { setBusyAgent(undefined); }
   };
   const [openAgentCardKey, setOpenAgentCardKey] = useState<string>();
@@ -613,7 +618,6 @@ export function WorkspaceSidebar({ isMac, projects, application, onAddProject, o
           <SidebarGroupContent><SidebarMenu><SidebarMenuItem><SidebarMenuButton isActive={application?.currentView === 'standalone-chat'} onClick={() => { setOpenAgentCardKey(undefined); onShowStandaloneChat(); }}><HugeiconsIcon icon={Chat01Icon} aria-hidden="true" /><span>{t('navigation.standaloneChat')}</span></SidebarMenuButton></SidebarMenuItem></SidebarMenu></SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      {agentActionError && !renameAgent ? <p role="alert" className="px-3 text-[length:var(--ui-font-size)] text-destructive">{agentActionError}</p> : null}
       <Dialog open={Boolean(renameAgent)} onOpenChange={(open) => { if (!open && !busyAgent) { setRenameAgent(undefined); setAgentActionError(undefined); } }}>
         <DialogContent closeLabel={t('common.close')}><DialogHeader><DialogTitle>{t('navigation.renameAgent')}</DialogTitle></DialogHeader>
           <form onSubmit={(event) => { event.preventDefault(); if (renameAgent && renameTitle.trim() && !busyAgent) void runAgentAction(renameAgent, 'rename', renameTitle.trim()); }}>
