@@ -72,7 +72,7 @@ describe('Chat Timeline', () => {
     value.messages.push(ChatMessageSchema.parse({ id: 'user-1', threadId, turnId, role: 'user', content: 'Continue', ordinal: 0, status: 'done', createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z' }));
     value.activities.push(ChatActivitySchema.parse({ id: `${kind}-1`, threadId, turnId, ordinal: 1, kind, eventType: `${kind}.requested`, status, title: 'Input required', payload: {}, createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z' }));
 
-    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(['message', 'working', 'activity']);
+    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(kind === 'approval' ? ['message', 'working'] : ['message', 'working', 'activity']);
   });
 
   test('resolved user interaction does not suppress thinking while the Turn continues', () => {
@@ -80,10 +80,10 @@ describe('Chat Timeline', () => {
     value.messages.push(ChatMessageSchema.parse({ id: 'user-1', threadId, turnId, role: 'user', content: 'Continue', ordinal: 0, status: 'done', createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z' }));
     value.activities.push(ChatActivitySchema.parse({ id: 'approval-1', threadId, turnId, ordinal: 1, kind: 'approval', eventType: 'approval.resolved', status: 'resolved', title: 'Approved', payload: {}, createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z' }));
 
-    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(['message', 'working', 'thinking', 'activity']);
+    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(['message', 'working', 'thinking']);
   });
 
-  test('folds intermediate output before the terminal assistant response', () => {
+  test('keeps the completed Turn header above collapsed and expanded response content', () => {
     const value = snapshot();
     value.messages.push(
       ChatMessageSchema.parse({ id: 'user-1', threadId, turnId, role: 'user', content: 'Work', ordinal: 0, status: 'done', createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z' }),
@@ -93,6 +93,7 @@ describe('Chat Timeline', () => {
     value.activities.push(ChatActivitySchema.parse({ id: 'tool-1', threadId, turnId, ordinal: 2, kind: 'tool', eventType: 'item.completed', status: 'done', title: 'Read file', payload: {}, createdAt: '2026-09-04T00:00:02.000Z', updatedAt: '2026-09-04T00:00:02.000Z' }));
 
     expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message']);
+    expect(buildChatTimeline(value, { expandedTurnIds: new Set([turnId]) }).map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message', 'tool-group', 'message']);
     expect(terminalAssistantMessageIds(value.messages)).toEqual(new Set(['assistant-1']));
   });
 
@@ -115,7 +116,7 @@ describe('Chat Timeline', () => {
     expect(working?.type === 'working' ? working.startedAt : null).toBe(nextUser.createdAt);
   });
 
-  test('keeps failed tool activity visible outside a completed Turn fold', () => {
+  test('keeps the completed Turn header above visible failed tool activity', () => {
     const value = snapshot();
     value.messages.push(
       ChatMessageSchema.parse({ id: 'user-1', threadId, turnId, role: 'user', content: 'Work', ordinal: 0, status: 'done', createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z' }),
@@ -123,6 +124,22 @@ describe('Chat Timeline', () => {
     );
     value.activities.push(ChatActivitySchema.parse({ id: 'tool-1', threadId, turnId, ordinal: 1, kind: 'tool', eventType: 'item.completed', status: 'failed', title: 'Ran command', payload: {}, createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z' }));
 
-    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(['message', 'tool-group', 'turn-fold', 'message']);
+    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(['message', 'turn-fold', 'tool-group', 'message']);
   });
+
+  test('keeps the completed Turn header above tool activity when no terminal response exists', () => {
+    const value = snapshot();
+    value.messages.push(ChatMessageSchema.parse({ id: 'user-1', threadId, turnId, role: 'user', content: 'Work', ordinal: 0, status: 'done', createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z' }));
+    value.activities.push(ChatActivitySchema.parse({ id: 'tool-1', threadId, turnId, ordinal: 1, kind: 'tool', eventType: 'item.completed', status: 'failed', title: 'Ran command', payload: {}, createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z' }));
+    value.thread = { ...value.thread, latestTurn: { turnId, state: 'failed', requestedAt: value.messages[0]!.createdAt, startedAt: value.messages[0]!.createdAt, completedAt: value.activities[0]!.updatedAt, assistantMessageId: null } };
+
+    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(['message', 'turn-fold', 'tool-group']);
+  });
+});
+
+
+test('writer conflicts are hidden without suppressing unrelated errors', () => {
+  const value = snapshot();
+  for (const [id, detail] of [['writer', 'thread native already has an active writer'], ['network', 'Connection failed']]) value.activities.push(ChatActivitySchema.parse({ id, threadId, turnId, kind: 'error', eventType: 'turn.failed', status: 'failed', title: 'Error', detail, payload: {}, createdAt: '2026-09-12T00:00:00.000Z', updatedAt: '2026-09-12T00:00:00.000Z' }));
+  expect(buildChatTimeline(value).map(row => row.id)).toEqual(['activity:network']);
 });

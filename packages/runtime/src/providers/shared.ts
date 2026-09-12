@@ -59,7 +59,7 @@ export function toolActivityEvent(
   payload: ProviderToolActivityPayload,
   refs?: RuntimeEventRefs,
 ): ProviderRuntimeEvent {
-  return runtimeEvent(config, type, ProviderToolActivityPayloadSchema.parse(payload), refs);
+  return runtimeEvent(config, type, ProviderToolActivityPayloadSchema.parse({ ...toolResultPresentation(payload), ...payload }), refs);
 }
 
 /** Derives the compact action and target shared by Provider-specific tool payloads. */
@@ -87,11 +87,11 @@ export function toolItemType(toolName: string): ProviderToolActivityPayload['ite
   if (/(?:bash|shell|exec|command|run)/.test(name)) return 'command';
   if (/(?:edit|write|patch|apply|filechange)/.test(name)) return 'file-change';
   if (/(?:read|view)/.test(name)) return 'file-read';
+  if (/(?:web[_-]?search)/.test(name)) return 'web-search';
+  if (/(?:image)/.test(name)) return 'image-view';
   if (/(?:grep|find|search|glob)/.test(name)) return 'search';
   if (/(?:mcp)/.test(name)) return 'mcp';
   if (/(?:subagent|agent|task)/.test(name)) return 'subagent';
-  if (/(?:web[_-]?search)/.test(name)) return 'web-search';
-  if (/(?:image)/.test(name)) return 'image-view';
   if (/(?:plan|todo)/.test(name)) return 'plan';
   if (/(?:compact)/.test(name)) return 'compaction';
   return 'tool';
@@ -239,4 +239,34 @@ export function asRecord(value: unknown): Record<string, unknown> | undefined {
 export function readString(value: unknown, key: string): string | undefined {
   const record = asRecord(value);
   return typeof record?.[key] === 'string' ? record[key] : undefined;
+}
+
+/** Extracts displayable result blocks while retaining only known-safe raster image formats. */
+function toolResultPresentation(payload: ProviderToolActivityPayload): Partial<ProviderToolActivityPayload> {
+  const data = payload.data;
+  const item = asRecord(data?.item) ?? asRecord(asRecord(data?.params)?.item);
+  const event = asRecord(data?.event);
+  const part = asRecord(data?.part);
+  const native = item?.result ?? event?.result ?? event?.partialResult ?? asRecord(part?.state)?.output ?? item;
+  const result = asRecord(native);
+  const blocks = Array.isArray(result?.content) ? result.content : [];
+  const images: NonNullable<NonNullable<ProviderToolActivityPayload['result']>['images']> = [];
+  const links: Array<{ url: string; label: string }> = [];
+  const text: string[] = [];
+  for (const value of blocks) {
+    const block = asRecord(value);
+    if (typeof block?.text === 'string') text.push(block.text);
+    const source = asRecord(block?.source) ?? block;
+    const mimeType = source?.mimeType ?? source?.media_type;
+    if (block?.type === 'image' && ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(String(mimeType)) && typeof source?.data === 'string' && source.data.length <= 14 * 1024 * 1024 && /^[A-Za-z0-9+/=\s]+$/.test(source.data)) images.push({ mimeType: mimeType as 'image/png', data: source.data });
+    const url = block?.uri ?? block?.url;
+    if (typeof url === 'string' && /^https?:\/\//i.test(url)) links.push({ url, label: typeof block?.name === 'string' ? block.name : url });
+  }
+  const input = item?.arguments ?? item?.input ?? event?.args ?? asRecord(part?.state)?.input;
+  const structured = result?.structuredContent;
+  return {
+    ...(input !== undefined ? { input } : {}),
+    ...(text.length ? { detail: text.join('\n') } : {}),
+    ...(structured !== undefined || images.length || links.length ? { result: { ...(structured !== undefined ? { structured } : {}), ...(images.length ? { images: images.slice(0, 8) } : {}), ...(links.length ? { links } : {}) } } : {}),
+  };
 }

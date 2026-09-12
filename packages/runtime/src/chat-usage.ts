@@ -8,7 +8,7 @@ export function projectChatUsage(event: ProviderRuntimeEvent): ChatThread['usage
     const usage = record(record(event.payload.params).tokenUsage);
     const usedTokens = number(record(usage.last).totalTokens);
     const maxTokens = number(usage.modelContextWindow);
-    return usedTokens === undefined ? undefined : { usedTokens, ...(maxTokens ? { maxTokens } : {}) };
+    return usedTokens === undefined ? undefined : { usedTokens, compactsAutomatically: true, ...(number(record(usage.total).totalTokens) !== undefined ? { totalProcessedTokens: number(record(usage.total).totalTokens) } : {}), ...(maxTokens ? { maxTokens } : {}) };
   }
   if (event.type === 'claude.usage.updated') {
     const usage = record(record(event.payload.message).usage);

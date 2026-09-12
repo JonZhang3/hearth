@@ -1,3 +1,4 @@
+import { isChatWriterConflict } from '@hearth/core';
 import type { ChatActivity, ChatMessage, ChatThreadSnapshot, TurnId } from '@hearth/contracts';
 
 type OrderedTimelineRow =
@@ -26,7 +27,7 @@ export function terminalAssistantMessageIds(messages: readonly ChatMessage[]): S
       unkeyedResponse += 1;
       continue;
     }
-    if (message.stream && message.stream !== 'assistant') continue;
+    if (message.stream && message.stream !== 'assistant' || message.phase === 'commentary') continue;
     result.set(message.turnId ? `turn:${message.turnId}` : `unkeyed:${unkeyedResponse}`, message.id);
   }
   return new Set(result.values());
@@ -40,15 +41,16 @@ function orderedRows(snapshot: ChatThreadSnapshot, optimisticMessage?: ChatMessa
   const terminalIds = terminalAssistantMessageIds(messages);
   return [
     ...messages.map((value) => ({ id: `message:${value.id}`, type: 'message' as const, createdAt: value.createdAt, ordinal: value.ordinal ?? 0, value, terminal: terminalIds.has(value.id) })),
-    ...snapshot.activities.map((value) => ({ id: `activity:${value.id}`, type: 'activity' as const, createdAt: value.createdAt, ordinal: value.ordinal ?? 0, value })),
+    ...snapshot.activities.filter((activity) => activity.kind !== 'approval' && !(activity.kind === 'error' && isChatWriterConflict(activity.detail))).map((value) => ({ id: `activity:${value.id}`, type: 'activity' as const, createdAt: value.createdAt, ordinal: value.ordinal ?? 0, value })),
   ].sort((left, right) => left.ordinal - right.ordinal || left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
 }
 
 /** Keeps failures and unresolved interactions outside completed-turn disclosure. */
 function canFold(row: OrderedTimelineRow): boolean {
   if (row.type === 'message') return row.value.role === 'assistant' && !row.terminal;
+  if (row.value.kind === 'user-input') return false;
   if (row.value.kind === 'error' || row.value.kind === 'warning' || row.value.status === 'failed') return false;
-  return !((row.value.kind === 'approval' || row.value.kind === 'user-input') && (row.value.status === 'pending' || row.value.status === 'running'));
+  return !(row.value.kind === 'approval' && (row.value.status === 'pending' || row.value.status === 'running'));
 }
 
 /** Derives completed-turn disclosures directly from messages and activities instead of persisted summaries. */
@@ -72,7 +74,8 @@ function foldSettledTurns(rows: OrderedTimelineRow[], snapshot: ChatThreadSnapsh
     const start = latestTurn?.startedAt ?? latestTurn?.requestedAt ?? rows[boundary]?.createdAt ?? terminal.createdAt;
     const end = latestTurn?.completedAt ?? terminal.value.updatedAt;
     const duration = Date.parse(end) - Date.parse(start);
-    foldAt.set(terminal.id, { id: `turn-fold:${turnId}`, type: 'turn-fold', createdAt: terminal.createdAt, ordinal: terminal.ordinal, turnId, durationMs: Number.isFinite(duration) && duration >= 0 ? duration : null, hidden });
+    const firstResponse = rows[boundary + 1] ?? terminal;
+    foldAt.set(firstResponse.id, { id: `turn-fold:${turnId}`, type: 'turn-fold', createdAt: start, ordinal: firstResponse.ordinal, turnId, durationMs: Number.isFinite(duration) && duration >= 0 ? duration : null, hidden });
     if (!expandedTurnIds.has(turnId)) for (const row of hidden) hiddenIds.add(row.id);
   }
   const result: ChatTimelineRow[] = [];
@@ -107,7 +110,8 @@ export function buildChatTimeline(snapshot: ChatThreadSnapshot, options: ChatTim
     const startedAt = (snapshot.thread?.latestTurn?.state === 'running' ? snapshot.thread.latestTurn.startedAt : undefined) ?? options.sendStartedAt ?? rows[lastUserIndex]?.createdAt ?? new Date().toISOString();
     const ordinal = (rows[lastUserIndex]?.ordinal ?? -1) + 0.1;
     rows.splice(lastUserIndex + 1, 0, { id: 'working:active-turn', type: 'working', createdAt: startedAt, ordinal, startedAt });
-    const hasVisibleActivity = rows.slice(lastUserIndex + 2).some((row) =>
+    const hasPendingInteraction = (snapshot.pendingInteractions ?? snapshot.activities).some((activity) => (activity.kind === 'approval' || activity.kind === 'user-input') && (activity.status === 'pending' || activity.status === 'running'));
+    const hasVisibleActivity = hasPendingInteraction || rows.slice(lastUserIndex + 2).some((row) =>
       row.type === 'activity' && (row.value.kind === 'tool' || row.value.kind === 'error')
       || row.type === 'activity'
         && (row.value.kind === 'approval' || row.value.kind === 'user-input')
@@ -115,6 +119,19 @@ export function buildChatTimeline(snapshot: ChatThreadSnapshot, options: ChatTim
       || row.type === 'message' && row.value.role === 'assistant' && row.value.content.length > 0,
     );
     if (!hasVisibleActivity) rows.splice(lastUserIndex + 2, 0, { id: 'thinking:active-turn', type: 'thinking', createdAt: startedAt, ordinal: ordinal + 0.01 });
+  }
+  const settled = snapshot.thread?.latestTurn;
+  if (!running && settled && settled.state !== 'running' && !rows.some((row) => row.type === 'turn-fold' && row.turnId === settled.turnId)) {
+    const start = settled.startedAt ?? settled.requestedAt;
+    const end = settled.completedAt ?? start;
+    const firstResponseIndex = rows.findIndex((row) => row.type === 'message'
+      ? row.value.role === 'assistant' && row.value.turnId === settled.turnId
+      : row.type === 'activity' && row.value.turnId === settled.turnId);
+    const exactUserIndex = rows.findLastIndex((row) => row.type === 'message' && row.value.role === 'user' && row.value.turnId === settled.turnId);
+    const lastUserIndex = exactUserIndex >= 0 ? exactUserIndex : rows.findLastIndex((row) => row.type === 'message' && row.value.role === 'user');
+    const insertionIndex = firstResponseIndex >= 0 ? firstResponseIndex : lastUserIndex + 1;
+    const adjacentRow = rows[insertionIndex] ?? rows[lastUserIndex];
+    rows.splice(insertionIndex, 0, { id: `turn-fold:${settled.turnId}`, type: 'turn-fold', createdAt: start, ordinal: adjacentRow?.ordinal ?? 0, turnId: settled.turnId, durationMs: Math.max(0, Date.parse(end) - Date.parse(start)), hidden: [] });
   }
   return groupTools(rows);
 }

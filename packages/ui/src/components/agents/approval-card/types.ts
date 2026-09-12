@@ -52,5 +52,9 @@ export interface ApprovalCardProps {
   approveLabel?: ReactNode;
   submitLabel?: ReactNode;
   result?: ReactNode;
+  /** Replaces default approval buttons with provider-specific actions. */
+  actions?: ReactNode;
+  /** Localized status text; defaults remain available to existing consumers. */
+  statusLabel?: ReactNode;
   className?: string;
 }

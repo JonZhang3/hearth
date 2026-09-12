@@ -256,7 +256,7 @@ export interface HearthChatApi {
   openTab(input: ChatTabOpenInput): Promise<ChatTabCreateResult>;
   createTab(input: ChatTabCreateInput): Promise<ChatTabCreateResult>;
   getStates(input: ChatThreadStatesInput): Promise<ChatThread[]>;
-  getThread(threadId: ThreadId, beforeCursor?: string): Promise<ChatThreadSnapshot>;
+  getThread(threadId: ThreadId, beforeCursor?: string, beforeActivityCursor?: string): Promise<ChatThreadSnapshot>;
   updateConfiguration(input: ChatThreadConfigurationInput): Promise<ChatThreadSnapshot>;
   updateDraft(input: ChatDraftUpdateInput): Promise<ChatThreadSnapshot>;
   send(input: ChatSendInput): Promise<ChatTurnStartResult>;
@@ -408,7 +408,7 @@ const chat: HearthChatApi = {
   deleteArchived: (input) => ipcRenderer.invoke('hearth:chat:archived-delete', input),
   openTab: (input) => ipcRenderer.invoke('hearth:chat:tab-open', input),
   getStates: (input) => ipcRenderer.invoke('hearth:chat:thread-states', input),
-  getThread: (threadId, beforeCursor) => ipcRenderer.invoke('hearth:chat:thread-get', { threadId, turnLimit: 25, ...(beforeCursor ? { beforeCursor } : {}) }),
+  getThread: (threadId, beforeCursor, beforeActivityCursor) => ipcRenderer.invoke('hearth:chat:thread-get', { threadId, turnLimit: 25, ...(beforeCursor ? { beforeCursor } : {}), ...(beforeActivityCursor ? { beforeActivityCursor } : {}) }),
   updateConfiguration: (input) => ipcRenderer.invoke('hearth:chat:thread-update-configuration', input),
   updateDraft: (input) => ipcRenderer.invoke('hearth:chat:draft-update', input),
   send: (input) => ipcRenderer.invoke('hearth:chat:turn-start', input),

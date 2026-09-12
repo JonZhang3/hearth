@@ -1,0 +1,30 @@
+import { useEffect, useRef, type ReactNode } from 'react';
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
+import { EASE_OUT } from '@hearth/ui/lib/ease';
+
+/** Removes outgoing controls from interaction before the next surface enters. */
+function ComposerSurface({ children }: { children: ReactNode }) {
+  const present = useIsPresent();
+  const reduce = useReducedMotion();
+  const root = useRef<HTMLDivElement>(null);
+  const focus = () => {
+    if (!present) return;
+    root.current?.querySelector<HTMLElement>('[contenteditable="true"], input:not(:disabled), textarea:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    if (!present && root.current?.contains(document.activeElement)) (document.activeElement as HTMLElement)?.blur();
+    if (reduce && present) focus();
+  }, [present, reduce]);
+  return <motion.div ref={root} inert={!present} aria-hidden={!present || undefined}
+    initial={reduce ? false : { opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}
+    exit={{ opacity: 0, transition: { duration: reduce ? 0 : 0.12 } }}
+    transition={{ duration: reduce ? 0 : 0.18, ease: EASE_OUT }} onAnimationComplete={focus}
+    className="min-w-0" data-composer-surface>
+    {children}
+  </motion.div>;
+}
+
+/** Sequences request and draft surfaces so they never overlap visually or accept input together. */
+export function ChatComposerTransition({ surfaceKey, children }: { surfaceKey: string; children: ReactNode }) {
+  return <AnimatePresence mode="wait" initial={false}><ComposerSurface key={surfaceKey}>{children}</ComposerSurface></AnimatePresence>;
+}

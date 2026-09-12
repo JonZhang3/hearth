@@ -1,3 +1,5 @@
+import { isChatWriterConflict } from '@hearth/core';
+import { projectChatInteraction, chatNotificationDetail } from './chat-interaction.ts';
 import { randomUUID } from 'node:crypto';
 import type { ChatAction, ChatActionResult, ChatResource } from '@hearth/contracts';
 import type { ChatAttachments } from './chat-attachments.ts';
@@ -40,7 +42,7 @@ import {
   type WorkspaceAgentSummary,
   type WorkspaceSession,
 } from '@hearth/contracts';
-import { removeWorkspaceTabFromSession, getReasoningEffort, insertWorkspaceTab, normalizeModelSelection } from '@hearth/core';
+import { extractProposedPlan, removeWorkspaceTabFromSession, getReasoningEffort, insertWorkspaceTab, normalizeModelSelection } from '@hearth/core';
 import type { RuntimeEventBus } from './event-bus.ts';
 import { HearthRuntimeError } from './errors.ts';
 import type { ProviderRegistry } from './provider-registry.ts';
@@ -55,6 +57,7 @@ const ACTIVITY_TYPES = new Set([
   'codex.plan.updated', 'codex.diff.updated',
   'claude.files.updated',
   'opencode.todo.updated', 'opencode.diff.updated', 'opencode.permission.updated', 'opencode.question.updated',
+  'claude.task.updated', 'claude.subagent.updated', 'claude.hook.updated',
   'pi.queue.updated', 'pi.compaction.updated', 'pi.retry.updated', 'pi.extensionUi.requested', 'pi.extensionUi.updated',
   'runtime.warning', 'runtime.error',
 ]);
@@ -73,6 +76,7 @@ export class ChatManager {
   /** Completion receipts exist only for turns observed by this Runtime. */
   private readonly completions = new Map<ThreadId, string>();
 
+  private readonly planExecutions = new Set<string>();
   private readonly operations = new Map<ThreadId, Promise<unknown>>();
   private readonly checkpointFinishes = new Map<ThreadId, Promise<void>>();
   private readonly revertingWorkspaces = new Set<string>();
@@ -253,10 +257,11 @@ export class ChatManager {
     return thread;
   }
 
-  get(threadId: ThreadId, page?: Pick<ChatThreadReadInput, 'turnLimit' | 'beforeCursor'>): ChatThreadSnapshot {
+  get(threadId: ThreadId, page?: Pick<ChatThreadReadInput, 'turnLimit' | 'beforeCursor' | 'beforeActivityCursor'>): ChatThreadSnapshot {
     const snapshot = this.storage.getChatSnapshot(threadId, {
       turnLimit: page?.turnLimit ?? DEFAULT_CHAT_TURN_LIMIT,
       ...(page?.beforeCursor ? { beforeCursor: page.beforeCursor } : {}),
+      ...(page?.beforeActivityCursor ? { beforeActivityCursor: page.beforeActivityCursor } : {}),
     });
     if (!snapshot) throw new HearthRuntimeError('CHAT_THREAD_NOT_FOUND', `Thread ${threadId} does not exist.`);
     if (this.checkpoints) {
@@ -268,6 +273,12 @@ export class ChatManager {
       const provider = this.providers.list().find((item) => item.instanceId === snapshot.thread.providerInstanceId);
       snapshot.capabilities = { images: Boolean(provider && this.attachments), plan: Boolean(provider), skills: provider?.kind === 'codex' || provider?.kind === 'pi', commands: Boolean(provider && provider.kind !== 'codex'), revert: Boolean(provider && this.checkpoints) };
     }
+    if (!snapshot.thread.composerBlock && ['failed', 'recovery-failed'].includes(snapshot.thread.status)) {
+      const lastError = snapshot.activities.findLast((activity) => activity.kind === 'error');
+      if (isChatWriterConflict(this.storage.getSession(threadId)?.lastError) || isChatWriterConflict(lastError?.detail)) snapshot.thread = { ...snapshot.thread, composerBlock: 'active-writer' };
+    }
+    snapshot.activePlan = this.storage.getChatPlan?.(threadId);
+    snapshot.pendingInteractions = this.storage.listPendingChatActivities(threadId).filter((activity) => activity.kind === 'approval' || activity.kind === 'user-input').map((activity) => ({ ...activity, interaction: activity.interaction ?? projectChatInteraction({ eventId: activity.id, type: activity.kind === 'approval' ? 'approval.requested' : 'userInput.requested', createdAt: activity.createdAt, payload: activity.payload }) }));
     return snapshot;
   }
 
@@ -366,13 +377,33 @@ export class ChatManager {
   }
 
   send(input: ChatSendInput): Promise<ChatTurnStartResult> {
-    return this.enqueue(input.threadId, () => this.sendActive(input));
+    const planId = input.document?.sourcePlan?.messageId;
+    if (planId && this.planExecutions.has(planId)) return Promise.reject(new HearthRuntimeError('CHAT_PLAN_BUSY', 'This plan is already being submitted.'));
+    if (planId) this.planExecutions.add(planId);
+    return this.enqueue(input.threadId, () => this.sendActive(input)).finally(() => { if (planId) this.planExecutions.delete(planId); });
   }
 
   /** Resolves trusted Composer resources and conversation-owned images through Runtime. */
   async action(threadId: ThreadId, input: ChatAction): Promise<ChatActionResult> {
     const thread = this.requireActiveThread(threadId);
-    if (input.action === 'revert.preview' || input.action === 'revert.execute') return this.enqueue(threadId, async () => {
+    if (input.action === 'session.retry') return this.enqueue(threadId, async () => {
+      const current = this.get(threadId).thread;
+      if (current.composerBlock !== 'active-writer' || current.status === 'running') throw new HearthRuntimeError('CHAT_RETRY_UNAVAILABLE', 'This conversation is not waiting for writer access.');
+      const session = this.requireSession(threadId);
+      try {
+        const recovered = await this.providers.get(session.providerInstanceId).recoverSession({ session });
+        this.storage.saveSession({ ...recovered, createdAt: session.createdAt, lastError: undefined });
+        const latest = this.storage.getChatThread(threadId)!;
+        this.publish(this.storage.saveChatThread({ ...latest, composerBlock: undefined, status: 'idle', activeTurnId: null, revision: latest.revision + 1 }));
+      } catch (error) {
+        const latest = this.storage.getChatThread(threadId)!;
+        this.publish(this.storage.saveChatThread({ ...latest, composerBlock: 'active-writer', revision: latest.revision + 1 }));
+        if (isChatWriterConflict(error)) return { action: 'session.retry', status: 'blocked' };
+        throw error;
+      }
+      return { action: 'session.retry', status: 'ready' };
+    });
+    if (input.action === 'revert.preview'  || input.action === 'revert.execute') return this.enqueue(threadId, async () => {
       if (this.revertingWorkspaces.has(thread.workspaceId)) throw new HearthRuntimeError('CHAT_REVERT_BUSY', 'Another rollback is in progress.');
       this.revertingWorkspaces.add(thread.workspaceId);
       try { return await this.revert(threadId, input); }
@@ -460,8 +491,17 @@ export class ChatManager {
     this.requireActiveThread(input.threadId);
     await this.checkpointFinishes.get(input.threadId);
     const before = this.get(input.threadId).thread;
+    if (before.composerBlock) throw new HearthRuntimeError('CHAT_WRITER_CONFLICT', 'This conversation already has an active writer.', true);
     if (this.revertingWorkspaces.has(before.workspaceId) || this.storage.listChatCheckpoints?.().some((point) => point.workspaceId === before.workspaceId && point.operation)) throw new HearthRuntimeError('CHAT_REVERT_PENDING', 'Complete the pending Workspace rollback before sending.');
+    if (this.storage.listPendingChatActivities(before.id).some((activity) => activity.kind === 'approval' || activity.kind === 'user-input')) throw new HearthRuntimeError('CHAT_REQUEST_PENDING', 'Answer the pending request or stop the turn.');
     if (before.status === 'running') throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Wait for the current turn or stop it before sending another message.');
+    if (input.document?.sourcePlan) {
+      const source = this.storage.getChatMessage(ChatMessageIdSchema.parse(input.document.sourcePlan.messageId));
+      const owner = this.storage.getChatThread(ThreadIdSchema.parse(input.document.sourcePlan.threadId));
+      const markdown = source?.proposedPlan ? source.content.trim() : extractProposedPlan(source?.content ?? '');
+      if (!source || !owner || source.threadId !== owner.id || owner.workspaceId !== before.workspaceId || (this.storage.getChatPlan?.(owner.id)?.id ?? source.id) !== source.id || source.status !== 'done' || source.interrupted || !markdown || owner.status === 'running' || owner.implementedPlans?.some((plan) => plan.messageId === source.id)) throw new HearthRuntimeError('CHAT_PLAN_UNAVAILABLE', 'This plan is no longer available for execution.');
+      input = { ...input, content: `Implement the following plan:\n\n${markdown}` };
+    }
     const content = [input.content, ...(input.document?.contexts.map((context) => context.text) ?? [])].filter(Boolean).join('\n\n');
     if (!content.trim() && !input.document?.images.length) throw new HearthRuntimeError('CHAT_MESSAGE_EMPTY', 'Add text, context, or an image before sending.');
     const images = await Promise.all((input.document?.images ?? []).map(async (image) => {
@@ -533,12 +573,17 @@ export class ChatManager {
         this.storage.saveChatMessageProjection(thread, { ...message, turnId: result.turnId }, `${result.turnId}:user-message`, 'message.turn-assigned');
         this.publish(thread);
       }
+      if (input.document?.sourcePlan) {
+        const source = this.storage.getChatThread(ThreadIdSchema.parse(input.document.sourcePlan.threadId))!;
+        this.publish(this.storage.saveChatThread({ ...source, implementedPlans: [...(source.implementedPlans ?? []), { messageId: input.document.sourcePlan.messageId, targetThreadId: thread.id, targetMessageId: input.messageId }], revision: source.revision + 1 }));
+      }
       return { snapshot: this.get(thread.id), turnId: result.turnId };
     } catch (error) {
       const current = this.get(thread.id).thread;
       const completedAt = new Date().toISOString();
       const failed = ChatThreadSchema.parse({
         ...current,
+        ...(isChatWriterConflict(error) ? { composerBlock: 'active-writer' } : {}),
         status: current.status === 'recovery-failed' ? 'recovery-failed' : 'failed',
         activeTurnId: null,
         latestTurn: current.latestTurn ? { ...current.latestTurn, state: 'failed', completedAt } : null,
@@ -555,22 +600,14 @@ export class ChatManager {
   async interrupt(threadId: ThreadId): Promise<ChatThreadSnapshot> {
     const current = this.get(threadId).thread;
     if (current.status === 'running') await this.sessions.interrupt(threadId, current.activeTurnId ?? undefined);
-    const latest = this.get(threadId).thread;
-    const completedAt = new Date().toISOString();
-    const thread = ChatThreadSchema.parse({
-      ...latest,
-      status: 'interrupted',
-      activeTurnId: null,
-      latestTurn: latest.latestTurn ? { ...latest.latestTurn, state: 'interrupted', completedAt } : null,
-      revision: latest.revision + 1,
-      updatedAt: completedAt,
-    });
-    this.storage.saveChatThread(thread);
-    this.publish(thread);
+    this.settleInterruptedThread(threadId, current.activeTurnId ?? undefined, new Date().toISOString(), randomUUID());
     return this.get(threadId);
   }
 
   async respondApproval(input: ApprovalResponseInput): Promise<ChatThreadSnapshot> {
+    const pending = this.storage.listPendingChatActivities(input.threadId).find((activity) => activity.requestId === input.requestId && activity.kind === 'approval');
+    if (!pending) throw new HearthRuntimeError('APPROVAL_NOT_FOUND', 'This request is no longer active.');
+    if (pending.interaction?.options && !pending.interaction.options.some((option) => option.id === input.decision)) throw new HearthRuntimeError('APPROVAL_DECISION_INVALID', 'This option is unavailable.');
     const session = this.requireSession(input.threadId);
     if (session.provider === 'codex') await this.providers.getCodex(session.providerInstanceId).respondApproval(input);
     else if (session.provider === 'claude') await this.providers.getClaude(session.providerInstanceId).respondPermission(input);
@@ -580,11 +617,37 @@ export class ChatManager {
   }
 
   async respondUserInput(input: UserInputResponse): Promise<ChatThreadSnapshot> {
+    const pending = this.storage.listPendingChatActivities(input.threadId).find((activity) => activity.requestId === input.requestId && activity.kind === 'user-input');
+    if (!pending) throw new HearthRuntimeError('USER_INPUT_NOT_FOUND', 'This request is no longer active.');
+    for (const question of pending.interaction?.questions ?? []) {
+      const answer = input.answers[question.id];
+      if (!answer?.length && question.required === false) continue;
+      if (!answer?.length || answer.some((value) => !value.trim()) || (!question.multiple && answer.length > 1) || (question.allowCustom === false && answer.some((value) => !question.options?.some((option) => option.value === value)))) throw new HearthRuntimeError('CHAT_ANSWER_INVALID', 'Answer every question using the available choices.');
+    }
+    // Validate display metadata against the exact response sent to the provider.
+    for (const [id, detail] of Object.entries(input.answerDetails ?? {})) {
+      const question = pending.interaction?.questions?.find((question) => question.id === id);
+      const values = detail.custom?.trim() ? [detail.custom.trim()] : detail.selected;
+      if (!question || JSON.stringify(values) !== JSON.stringify(input.answers[id] ?? [])
+        || detail.selected.some((value) => !question.options?.some((option) => option.value === value))
+        || Boolean(detail.custom?.trim()) && (question.allowCustom === false || detail.selected.length > 0)) {
+        throw new HearthRuntimeError('CHAT_ANSWER_INVALID', 'Answer display details do not match the submitted response.');
+      }
+    }
+    const providerInput = { threadId: input.threadId, requestId: input.requestId, answers: input.answers };
     const session = this.requireSession(input.threadId);
-    if (session.provider === 'codex') await this.providers.getCodex(session.providerInstanceId).respondUserInput(input);
-    else if (session.provider === 'claude') await this.providers.getClaude(session.providerInstanceId).respondUserInput(input);
-    else if (session.provider === 'opencode') await this.providers.getOpenCode(session.providerInstanceId).respondQuestion(input);
-    else throw new HearthRuntimeError('CHAT_INTERACTION_UNSUPPORTED', 'This Provider cannot respond to structured questions.');
+    if (session.provider === 'codex') await this.providers.getCodex(session.providerInstanceId).respondUserInput(providerInput);
+    else if (session.provider === 'claude') await this.providers.getClaude(session.providerInstanceId).respondUserInput(providerInput);
+    else if (session.provider === 'opencode') await this.providers.getOpenCode(session.providerInstanceId).respondQuestion(providerInput);
+    else if (session.provider === 'pi') {
+      const activity = this.storage.listPendingChatActivities(input.threadId).find((activity) => activity.requestId === input.requestId);
+      if (!activity) throw new HearthRuntimeError('USER_INPUT_NOT_FOUND', 'This request is no longer active.');
+      const answer = Object.values(input.answers)[0]?.[0];
+      this.providers.getPi(session.providerInstanceId).respondExtensionUi({ threadId: input.threadId, requestId: input.requestId, value: activity.payload.operation === 'confirm' ? answer === 'true' : answer });
+      this.applyProviderEvent({ eventId: randomUUID(), type: 'userInput.resolved', threadId: input.threadId, requestId: input.requestId, createdAt: new Date().toISOString(), payload: { answers: input.answers } });
+    } else throw new HearthRuntimeError('CHAT_INTERACTION_UNSUPPORTED', 'This Provider cannot respond to structured questions.');
+    // Only successful submissions acquire answer metadata; later native echoes retain it.
+    this.applyProviderEvent({ eventId: randomUUID(), type: 'userInput.resolved', threadId: input.threadId, requestId: input.requestId, createdAt: new Date().toISOString(), payload: { answers: input.answers, ...(input.answerDetails ? { answerDetails: input.answerDetails } : {}) } });
     return this.get(input.threadId);
   }
 
@@ -593,13 +656,25 @@ export class ChatManager {
   }
 
   private applyProviderEvent(event: ProviderRuntimeEvent): void {
+    if (!event.threadId || this.storage.hasChatEvent?.(event.eventId)) return;
+    if (event.type === 'claude.task.updated' || event.type === 'claude.subagent.updated') {
+      const native = event.payload.message && typeof event.payload.message === 'object' ? event.payload.message as Record<string, unknown> : event.payload;
+      const toolCallId = native.task_id ?? native.taskId ?? native.tool_use_id ?? native.agentId;
+      if (typeof toolCallId === 'string') event = { ...event, type: 'item.updated', itemId: toolCallId, payload: { toolName: 'agent', toolCallId, itemType: 'subagent', action: 'tool', title: typeof native.description === 'string' ? native.description : 'Agent', detail: typeof native.summary === 'string' ? native.summary : undefined, status: native.status === 'failed' ? 'failed' : native.status === 'completed' || native.subtype === 'task_notification' ? 'completed' : 'inProgress' } };
+    }
     if (!event.threadId) return;
     const current = this.storage.getChatThread(event.threadId);
     if (!current) return;
     if (event.turnId && current.retiredTurnIds?.includes(event.turnId)) return;
+    // Late events from a previous turn must not replace the active turn or its requests.
+    if (event.turnId && current.activeTurnId && event.turnId !== current.activeTurnId && event.type !== 'turn.started') return;
+    if (event.type === 'runtime.error' && isChatWriterConflict(chatNotificationDetail(event.payload))) {
+      this.applyTurnState(current, { ...event, type: 'turn.failed' });
+      return;
+    }
     const usage = projectChatUsage(event);
     if (usage) {
-      this.publish(this.storage.saveChatThread({ ...current, usage, revision: current.revision + 1 }));
+      this.publish(this.storage.saveChatThread({ ...current, usage: { ...usage, modelId: current.modelId ?? undefined }, revision: current.revision + 1 }));
       return;
     }
     if (event.type === 'thread.metadata.updated') {
@@ -618,7 +693,7 @@ export class ChatManager {
       this.applyTurnStarted(current, event as ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> });
       return;
     }
-    if (event.type === 'content.delta' && event.turnId && typeof event.payload.delta === 'string') {
+    if (['content.delta', 'content.completed', 'plan.delta', 'plan.completed'].includes(event.type) && event.turnId && typeof event.payload.delta === 'string') {
       this.applyContentDelta(current, event as ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> });
       return;
     }
@@ -672,20 +747,24 @@ export class ChatManager {
       : event.itemId ?? stream;
     const id = ChatMessageIdSchema.parse(`${event.turnId}:${stream}:${blockId}`);
     const existing = this.storage.getChatMessage(id);
+    const complete = event.type.endsWith('.completed');
+    const plan = event.type.startsWith('plan.');
     const delta = typeof event.payload.delta === 'string' ? event.payload.delta : '';
     const lastContentAt = delta.length > 0 ? event.createdAt : existing?.lastContentAt;
     const message = ChatMessageSchema.parse(existing
-      ? { ...existing, content: `${existing.content}${delta}`, status: 'streaming', updatedAt: event.createdAt, ...(lastContentAt ? { lastContentAt } : {}) }
+      ? { ...existing, content: complete ? delta : `${existing.content}${delta}`, proposedPlan: plan || existing.proposedPlan, phase: event.payload.phase ?? existing.phase, status: complete ? 'done' : 'streaming', updatedAt: event.createdAt, ...(lastContentAt ? { lastContentAt } : {}) }
       : {
           id, threadId: thread.id, turnId: event.turnId, role: 'assistant', stream,
           ...(event.itemId ? { itemId: event.itemId } : {}), blockId,
-          ordinal: thread.nextOrdinal, content: delta, status: 'streaming', interactionMode: thread.interactionMode,
+          ordinal: thread.nextOrdinal, content: delta, proposedPlan: plan, phase: event.payload.phase, status: complete ? 'done' : 'streaming', interactionMode: thread.interactionMode,
           createdAt: event.createdAt, updatedAt: event.createdAt, ...(lastContentAt ? { lastContentAt } : {}),
         });
+    const settled = thread.latestTurn?.turnId === event.turnId && thread.latestTurn.state !== 'running';
+    if (settled) { message.status = thread.latestTurn?.state === 'failed' ? 'failed' : 'done'; message.interrupted = thread.latestTurn?.state === 'interrupted'; }
     const next = ChatThreadSchema.parse({
       ...thread,
       nextOrdinal: existing ? thread.nextOrdinal : thread.nextOrdinal + 1,
-      status: 'running', activeTurnId: event.turnId,
+      status: settled ? thread.status : 'running', activeTurnId: settled ? thread.activeTurnId : event.turnId,
       latestTurn: thread.latestTurn?.turnId === event.turnId
         ? thread.latestTurn
         : {
@@ -712,6 +791,7 @@ export class ChatManager {
       : null;
     let next = ChatThreadSchema.parse({
       ...thread,
+      ...(isChatWriterConflict(chatNotificationDetail(event.payload)) ? { composerBlock: 'active-writer' } : {}),
       status,
       activeTurnId: null,
       latestTurn: eventTurnId
@@ -728,16 +808,22 @@ export class ChatManager {
       updatedAt: event.createdAt,
     });
     const snapshot = this.storage.getChatSnapshot(thread.id)!;
-    for (const message of snapshot.messages) {
-      if (message.status !== 'streaming' || (event.turnId && message.turnId !== event.turnId)) continue;
-      const completed = ChatMessageSchema.parse({ ...message, status: status === 'failed' ? 'failed' : 'done', updatedAt: event.createdAt });
-      this.storage.saveChatMessageProjection(next, completed, `${event.eventId}:${message.id}`, event.type);
-      next = this.storage.getChatThread(thread.id)!;
+    if (eventTurnId) {
+      for (const message of snapshot.messages) {
+        if (message.role === 'user' || message.turnId !== eventTurnId || (message.status !== 'streaming' && !message.proposedPlan && !extractProposedPlan(message.content))) continue;
+        const failed = status === 'failed' || status === 'recovery-failed';
+        const completed = ChatMessageSchema.parse({ ...message, status: failed ? 'failed' : 'done', interrupted: status === 'interrupted', updatedAt: event.createdAt });
+        this.storage.saveChatMessageProjection(next, completed, `${event.eventId}:${message.id}`, event.type);
+        next = this.storage.getChatThread(thread.id)!;
+      }
+      for (const activity of this.storage.listPendingChatActivities(thread.id, eventTurnId)) {
+        this.storage.saveChatActivityProjection(next, { ...activity, status: 'resolved', payload: { ...activity.payload, status: 'stopped' }, updatedAt: event.createdAt }, `${event.eventId}:settled:${activity.id}`);
+      }
     }
     this.storage.saveChatThread(next);
     if (status === 'failed' || status === 'recovery-failed') this.applyActivity(next, event);
     if (this.checkpoints) {
-      const message = snapshot.messages.findLast((item) => item.role === 'user' && (!event.turnId || item.turnId === event.turnId));
+      const message = eventTurnId ? snapshot.messages.findLast((item) => item.role === 'user' && item.turnId === eventTurnId) : undefined;
       const workspace = this.storage.getWorkspace(thread.workspaceId);
       if (message && workspace) {
         const completion = this.checkpoints.finish(message.id, workspace.path).then(() => {
@@ -757,8 +843,10 @@ export class ChatManager {
 
   private applyActivity(thread: ChatThread, event: ProviderRuntimeEvent): void {
     const normalizedTool = ProviderToolActivityPayloadSchema.safeParse(event.payload);
-    const identity = event.type === 'codex.plan.updated' || event.type === 'opencode.todo.updated' ? `${event.turnId ?? thread.id}:plan` : event.requestId ?? normalizedTool.data?.toolCallId ?? event.itemId ?? event.eventId;
-    const existing = this.storage.getChatActivity(identity);
+    const rawIdentity = event.type === 'codex.plan.updated' || event.type === 'opencode.todo.updated' ? `${event.turnId ?? thread.id}:plan` : event.requestId ?? normalizedTool.data?.toolCallId ?? event.itemId ?? event.eventId;
+    const identity = `${thread.id}:${event.requestId ? 'request' : event.turnId ?? 'session'}:${rawIdentity}`;
+    const legacy = this.storage.getChatActivity(rawIdentity);
+    const existing = this.storage.getChatActivity(identity) ?? (legacy?.threadId === thread.id ? legacy : undefined) ?? (event.requestId ? this.storage.listPendingChatActivities(thread.id).find((activity) => activity.requestId === event.requestId) : undefined);
     const kind = activityKind(event.type);
     const status = normalizedTool.success
       ? normalizedActivityStatus(normalizedTool.data.status)
@@ -766,23 +854,35 @@ export class ChatManager {
         ? 'done'
         : event.type.includes('failed') || kind === 'error'
           ? 'failed'
+          : kind === 'warning' || kind === 'status' || kind === 'diff'
+            ? 'done'
           : event.type.endsWith('.requested')
             ? 'pending'
             : 'running';
     const payload = { ...(existing?.payload ?? {}), ...event.payload };
+    const interaction = projectChatInteraction(event) ?? existing?.interaction;
+    if (payload.answers && typeof payload.answers === 'object' && interaction?.questions?.some((question) => question.secret)) {
+      const privateIds = new Set(interaction.questions.filter((question) => question.secret).map((question) => question.id));
+      payload.answers = Object.fromEntries(Object.entries(payload.answers).map(([id, answer]) => [id, privateIds.has(id) ? [] : answer]));
+    }
+    const answerDetails = payload.answerDetails && typeof payload.answerDetails === 'object'
+      ? Object.fromEntries(Object.entries(payload.answerDetails).filter(([id]) => !interaction?.questions?.some((question) => question.id === id && question.secret)))
+      : existing?.answerDetails;
+    if (answerDetails) payload.answerDetails = answerDetails;
     const detail = normalizedTool.success
-      ? normalizedTool.data.detail ?? normalizedTool.data.target ?? existing?.detail
-      : formatBoundedActivityDetail(payload);
+      ? normalizedTool.data.outputDelta !== undefined ? `${existing?.detail ?? ''}${normalizedTool.data.outputDelta}` : normalizedTool.data.detail ?? existing?.detail
+      : interaction?.description ?? chatNotificationDetail(payload);
+    if (detail && detail.length > CHAT_ACTIVITY_DETAIL_MAX_LENGTH) payload.detailTruncated = true;
     const activity = ChatActivitySchema.parse({
-      id: identity, threadId: thread.id, ...(event.turnId ? { turnId: event.turnId } : {}),
-      ...(event.itemId ? { itemId: event.itemId } : {}), ...(event.requestId ? { requestId: event.requestId } : {}),
+      id: existing?.id ?? identity, threadId: thread.id, ...(event.turnId ?? existing?.turnId ? { turnId: event.turnId ?? existing?.turnId } : {}),
+      ...(event.itemId ?? existing?.itemId ? { itemId: event.itemId ?? existing?.itemId } : {}), ...(event.requestId ? { requestId: event.requestId } : {}),
       ...(normalizedTool.success && normalizedTool.data.toolCallId ? { toolCallId: normalizedTool.data.toolCallId } : {}),
       ordinal: existing?.ordinal ?? thread.nextOrdinal,
       kind, eventType: event.type, status,
       title: normalizedTool.success
         ? normalizedTool.data.title ?? activityTitleForItem(normalizedTool.data.itemType)
-        : activityTitle(event.type, payload),
-      ...(detail ? { detail } : {}), payload,
+        : existing?.title ?? activityTitle(event.type, payload),
+      ...(detail ? { detail: detail.slice(-CHAT_ACTIVITY_DETAIL_MAX_LENGTH) } : {}), payload, interaction, answerDetails,
       steps: projectChatPlan(event) ?? existing?.steps,
       createdAt: existing?.createdAt ?? event.createdAt, updatedAt: event.createdAt,
     });
@@ -818,14 +918,16 @@ export class ChatManager {
       updatedAt: createdAt,
     });
     const snapshot = this.storage.getChatSnapshot(threadId)!;
-    for (const message of snapshot.messages) {
-      if (message.status !== 'streaming' || (turnId && message.turnId !== turnId)) continue;
-      this.storage.saveChatMessageProjection(next, { ...message, status: 'done', updatedAt: createdAt }, `${eventId}:message:${message.id}`, 'turn.interrupted');
-      next = this.storage.getChatThread(threadId)!;
-    }
-    for (const activity of this.storage.listPendingChatActivities(threadId, turnId)) {
-      this.storage.saveChatActivityProjection(next, { ...activity, status: 'failed', updatedAt: createdAt }, `${eventId}:activity:${activity.id}`);
-      next = this.storage.getChatThread(threadId)!;
+    if (turnId) {
+      for (const message of snapshot.messages) {
+        if (message.role === 'user' || message.turnId !== turnId || (message.status !== 'streaming' && !message.proposedPlan && !extractProposedPlan(message.content))) continue;
+        this.storage.saveChatMessageProjection(next, { ...message, status: 'done', interrupted: true, updatedAt: createdAt }, `${eventId}:message:${message.id}`, 'turn.interrupted');
+        next = this.storage.getChatThread(threadId)!;
+      }
+      for (const activity of this.storage.listPendingChatActivities(threadId, turnId)) {
+        this.storage.saveChatActivityProjection(next, { ...activity, status: 'failed', updatedAt: createdAt }, `${eventId}:activity:${activity.id}`);
+        next = this.storage.getChatThread(threadId)!;
+      }
     }
     this.storage.saveChatThread(next);
     this.publish(next);
@@ -863,6 +965,7 @@ export class ChatManager {
 
 function activityKind(type: string): ChatActivity['kind'] {
   if (type.startsWith('approval.')) return 'approval';
+  if (type === 'pi.extensionUi.requested') return 'user-input';
   if (type.startsWith('userInput.') || type.includes('question')) return 'user-input';
   if (type.includes('plan') || type.includes('todo')) return 'plan';
   if (type.includes('diff') || type.includes('fileChange') || type.includes('files.')) return 'diff';

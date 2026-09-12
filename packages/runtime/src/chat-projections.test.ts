@@ -15,7 +15,7 @@ test('normalizes native task states and excludes arbitrary tool output', () => {
 });
 
 test('projects all four context counters without treating quotas or totals as context', () => {
-  expect(projectChatUsage(event('codex.usage.updated', { params: { tokenUsage: { last: { totalTokens: 12 }, total: { totalTokens: 500 }, modelContextWindow: 100 } } }))).toEqual({ usedTokens: 12, maxTokens: 100 });
+  expect(projectChatUsage(event('codex.usage.updated', { params: { tokenUsage: { last: { totalTokens: 12 }, total: { totalTokens: 500 }, modelContextWindow: 100 } } }))).toEqual({ usedTokens: 12, maxTokens: 100, totalProcessedTokens: 500, compactsAutomatically: true });
   expect(projectChatUsage(event('claude.usage.updated', { message: { usage: { input_tokens: 10, cache_read_input_tokens: 20, cache_creation_input_tokens: 3 } } }))).toEqual({ usedTokens: 33 });
   expect(projectChatUsage(event('opencode.usage.updated', { info: { tokens: { input: 10, cache: { read: 5, write: 2 } } } }))).toEqual({ usedTokens: 17 });
   expect(projectChatUsage(event('pi.usage.updated', { usage: { tokens: 50, contextWindow: 200 } }))).toEqual({ usedTokens: 50, maxTokens: 200 });

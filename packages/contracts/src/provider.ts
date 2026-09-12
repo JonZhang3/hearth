@@ -177,7 +177,7 @@ export const ProviderSessionSchema = z.object({
 });
 export type ProviderSession = z.infer<typeof ProviderSessionSchema>;
 
-export const ApprovalDecisionSchema = z.enum(['accept', 'acceptForSession', 'decline', 'cancel']);
+export const ApprovalDecisionSchema = z.union([z.enum(['accept', 'acceptForSession', 'decline', 'cancel']), z.string().regex(/^option:\d+$/)]);
 export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
 export const StartSessionInputSchema = z.object({
   threadId: ThreadIdSchema.optional(),
@@ -209,10 +209,14 @@ export const ApprovalResponseInputSchema = z.object({
   decision: ApprovalDecisionSchema,
 });
 export type ApprovalResponseInput = z.infer<typeof ApprovalResponseInputSchema>;
+/** Preserves whether each submitted answer came from choices or custom text. */
+export const UserInputAnswerDetailsSchema = z.record(z.string(), z.object({ selected: z.array(z.string()), custom: z.string().optional() }));
+export type UserInputAnswerDetails = z.infer<typeof UserInputAnswerDetailsSchema>;
 export const UserInputResponseSchema = z.object({
   threadId: ThreadIdSchema,
   requestId: z.string().min(1),
   answers: z.record(z.string(), z.array(z.string())),
+  answerDetails: UserInputAnswerDetailsSchema.optional(),
 });
 export type UserInputResponse = z.infer<typeof UserInputResponseSchema>;
 

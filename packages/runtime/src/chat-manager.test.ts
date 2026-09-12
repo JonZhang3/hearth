@@ -24,6 +24,7 @@ describe('Chat manager recovery', () => {
       resumeCursor: { provider: 'codex', threadId: 'native-thread' }, activeTurnId: turnId, createdAt, updatedAt: createdAt,
     });
     const storage = {
+      listPendingChatActivities: () => [],
       listRecoverableSessions: () => [session],
       saveTurn: () => undefined,
       saveSession: (next: ProviderSession) => { session = next; },
@@ -33,7 +34,6 @@ describe('Chat manager recovery', () => {
         thread = nextThread;
         message = ChatMessageSchema.parse(nextMessage);
       },
-      listPendingChatActivities: () => [],
       saveChatThread: (next: ChatThread) => { thread = next; return next; },
     };
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-test'));
@@ -70,6 +70,7 @@ describe('Chat defaults', () => {
     const currentSession = WorkspaceSessionSchema.parse({ ...createWorkspaceSession(workspaceId), updatedAt: createdAt });
     let savedThread: ChatThread | undefined;
     const storage = {
+      listPendingChatActivities: () => [],
       getWorkspace: () => ({ availability: 'available' }),
       createChatThreadWithWorkspaceSession: (thread: ChatThread) => { savedThread = thread; },
     };
@@ -214,6 +215,7 @@ describe('Chat configuration', () => {
     });
     let providerListCalls = 0;
     const storage = {
+      listPendingChatActivities: () => [],
       getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
       updateChatThreadConfiguration: (_threadId: ThreadId, _expectedRevision: number, patch: Partial<ChatThread>) => {
         thread = ChatThreadSchema.parse({ ...thread, ...patch, revision: thread.revision + 1 });
@@ -291,6 +293,7 @@ describe('Chat snapshot pagination', () => {
     });
     const pages: Array<{ turnLimit?: number; beforeCursor?: string } | undefined> = [];
     const storage = {
+      listPendingChatActivities: () => [],
       getChatSnapshot: (_threadId: ThreadId, page?: { turnLimit?: number; beforeCursor?: string }) => {
         pages.push(page);
         return { thread, messages: [], activities: [], page: { beforeCursor: null, hasMore: false } };
@@ -315,6 +318,7 @@ describe('Chat snapshot pagination', () => {
     const threadId = ThreadIdSchema.parse('thread-history-page');
     const pages: Array<{ turnLimit?: number; beforeCursor?: string } | undefined> = [];
     const storage = {
+      listPendingChatActivities: () => [],
       getChatSnapshot: (_threadId: ThreadId, page?: { turnLimit?: number; beforeCursor?: string }) => {
         pages.push(page);
         return { thread: {} };
@@ -346,6 +350,7 @@ describe('Chat provider projections', () => {
     const messages = new Map<string, ChatMessage>();
     const activities = new Map<string, ReturnType<typeof ChatActivitySchema.parse>>();
     const storage = {
+      listPendingChatActivities: () => [],
       getChatThread: () => thread,
       getChatMessage: (id: string) => messages.get(id),
       getChatActivity: (id: string) => activities.get(id),
@@ -372,7 +377,7 @@ describe('Chat provider projections', () => {
     expect([...messages.values()].map(({ content, ordinal }) => [content, ordinal])).toEqual([['before', 0], ['after', 2]]);
     expect([...messages.values()].at(-1)?.lastContentAt).toBe(lastResponseAt);
     expect([...activities.values()]).toHaveLength(1);
-    expect(activities.get('call-1')).toMatchObject({ status: 'done', ordinal: 1, title: 'Read file' });
+    expect(activities.get(`${threadId}:${turnId}:call-1`)).toMatchObject({ status: 'done', ordinal: 1, title: 'Read file' });
     expect(thread.nextOrdinal).toBe(3);
     expect(summaryChanges).toEqual(['response', 'none', 'none', 'response', 'none']);
     manager.close();
@@ -393,6 +398,7 @@ describe('durable Chat views and metadata', () => {
     let workspaceSession = WorkspaceSessionSchema.parse(createWorkspaceSession(workspaceId));
     let writes = 0;
     const storage = {
+      listPendingChatActivities: () => [],
       getChatThread: () => thread,
       getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
       saveChatThread: (next: ChatThread) => { thread = next; return next; },

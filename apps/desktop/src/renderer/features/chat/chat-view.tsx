@@ -1,19 +1,22 @@
+import { ChatWriterNotice } from './chat-writer-notice';
+import { isChatWriterConflict } from '@hearth/core';
+import { ChatComposerTransition } from './chat-composer-transition';
+import { ChatQuestionHistory } from './chat-question-history';
+import { toolAwaitsApproval } from './chat-interaction-state';
+import { TEXT_SHIMMER_CLASS_NAME, TEXT_SHIMMER_KEYFRAMES, textShimmerStyle } from '@hearth/ui/lib/text-shimmer';
+import { useChatDisclosureIds } from './chat-disclosure';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { AlertCircleIcon, ArrowDown01Icon, ArrowRight01Icon, Attachment01Icon, CancelCircleIcon, CheckmarkCircle02Icon, ComputerTerminal01Icon, Copy01Icon, Edit02Icon, EllipsisIcon, File01Icon, MinusSignIcon, PencilLineIcon, Search01Icon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
-import type { ApprovalDecision, BrowserPendingReference, ChatActivity, ChatMessage, ChatMessageId, ChatTab, ModelSelection, TurnId, WorkspaceId } from '@hearth/contracts';
+import type { BrowserPendingReference, ChatActivity, ChatMessage, ChatMessageId, ChatTab, ModelSelection, TurnId, WorkspaceId } from '@hearth/contracts';
 import type { RuntimeMode } from '@hearth/contracts';
-import { getReasoningEffort, normalizeModelSelection, REASONING_EFFORT_OPTION_ID } from '@hearth/core';
+import { splitProposedPlan, extractProposedPlan, getReasoningEffort, normalizeModelSelection, REASONING_EFFORT_OPTION_ID } from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@hearth/ui/components/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/motion/select';
 import { Message, MessageBubble, MessageBubbleCollapsible, MessageBubbleContent, MessageContent, MessageFooter } from '@hearth/ui/components/agents/message';
 import { ThinkingShimmer } from '@hearth/ui/components/agents/loading-states/thinking-shimmer';
-import { AgentActivity } from '@hearth/ui/components/agents/agent-activity/index';
-import { ToolApproval } from '@hearth/ui/components/agents/tool-approval';
-import { ApprovalCard } from '@hearth/ui/components/agents/approval-card/index';
-import type { ApprovalCardQuestion } from '@hearth/ui/components/agents/approval-card/types';
 import { TodoList } from '@hearth/ui/components/agents/todo-list';
 import { ChatComposer as PromptInput, ChatImagePreview } from './chat-composer';
 import { cn } from '@hearth/ui/lib/utils';
@@ -30,7 +33,14 @@ import { buildChatTimeline } from './chat-timeline';
 import { ChatMarkdown } from './chat-markdown';
 import { CHAT_ANCHOR_OFFSET, chatAnchorScrollTop, chatEndPadding } from './chat-scroll';
 import { ChatRevertButton } from './chat-revert-button';
+import { ChatToolDetails } from './chat-tool-details';
+import { ChatInteractionPanel } from './chat-interaction-panel';
+import { ChatContextMeter } from './chat-context-meter';
+import { ChatPlanCard } from './chat-plan-card';
 import { ChatPlanActions } from './chat-plan-actions';
+
+/** Matches the fixed height reserved by the load-earlier Timeline header. */
+const CHAT_LOAD_EARLIER_HEIGHT = 40;
 
 /** Renders one durable Thread while keeping Workspace resources outside the Chat lifecycle. */
 export function ChatView({ tab }: { tab: ChatTab }) {
@@ -53,8 +63,15 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     selectWorkspaceBrowserReferences(state, tab.workspaceId));
   const removeBrowserReference = useAppStore((state) => state.removeBrowserReference);
   const snapshot = chatState?.snapshot;
+  const showLoadEarlier = Boolean(snapshot?.page?.hasMore || snapshot?.page?.beforeActivityCursor);
+  const loadEarlierOffset = showLoadEarlier ? CHAT_LOAD_EARLIER_HEIGHT : 0;
+  const pendingRequests = (snapshot?.pendingInteractions ?? snapshot?.activities ?? []).filter((activity) => (activity.kind === 'approval' || activity.kind === 'user-input') && activity.status === 'pending').sort((a, b) => Number(b.kind === 'approval') - Number(a.kind === 'approval') || a.ordinal - b.ordinal);
+  const pendingRequest = pendingRequests[0];
+  const activePlan = snapshot?.activePlan ?? snapshot?.messages.findLast((message) => message.role === 'assistant' && message.status === 'done' && !message.interrupted && (message.proposedPlan ? message.content.trim() : extractProposedPlan(message.content)));
+  const actionablePlan = activePlan && !snapshot?.thread.implementedPlans?.some((plan) => plan.messageId === activePlan.id) ? activePlan : undefined;
   const draft = chatState?.draft ?? '';
   const error = chatState?.error;
+  const writerBlocked = snapshot?.thread.composerBlock === 'active-writer' || isChatWriterConflict(error);
   const submitting = chatState?.mutation === 'send';
   const configurationPending = chatState?.mutation === 'configuration';
   const pendingConfigurationFields = chatState?.configurationPendingFields;
@@ -64,8 +81,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const interactionModePending = providerPending || (pendingConfigurationFields?.includes('interactionMode') ?? false);
   const runtimeModePending = providerPending || (pendingConfigurationFields?.includes('runtimeMode') ?? false);
   const [composerWidth, setComposerWidth] = useState<number | null>(null);
-  const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(() => new Set());
-  const [expandedTurns, setExpandedTurns] = useState<Set<TurnId>>(() => new Set());
+  const [expandedItems, setExpandedItems] = useChatDisclosureIds(tab.threadId);
+  const expandedToolGroups = expandedItems;
+  const expandedTurns = expandedItems as Set<TurnId>;
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [endPadding, setEndPadding] = useState(CHAT_ANCHOR_OFFSET);
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -106,6 +124,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     return () => observer.disconnect();
   }, []);
 
+
+
   const rows = useMemo(() => snapshot ? buildChatTimeline(snapshot, {
     ...(chatState?.optimisticMessage ? { optimisticMessage: chatState.optimisticMessage } : {}),
     ...(chatState?.sendStartedAt ? { sendStartedAt: chatState.sendStartedAt } : {}),
@@ -122,7 +142,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     paddingStart: CHAT_ANCHOR_OFFSET,
     scrollPaddingStart: CHAT_ANCHOR_OFFSET,
     paddingEnd: endPadding,
-    scrollMargin: snapshot?.page?.hasMore ? 40 : 0,
+    scrollMargin: loadEarlierOffset,
   });
   // Preserve the reading position when already-passed rows resize, including during backward scrolling.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => item.end <= (viewportRef.current?.scrollTop ?? 0);
@@ -361,7 +381,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
           });
         }}
       >
-        {snapshot.page?.hasMore ? <div className="flex h-10 items-center justify-center">
+        {showLoadEarlier ? <div className="flex h-10 items-center justify-center">
           <Button type="button" variant="ghost" size="sm" disabled={chatState?.loading} onClick={() => {
             const viewport = viewportRef.current;
             const first = virtualizer.getVirtualItems().find(({ end }) => end >= (viewport?.scrollTop ?? 0));
@@ -379,7 +399,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
           <div className="mx-auto w-full max-w-3xl px-5" style={{
             height: virtualizer.getTotalSize(),
             // Keep the anchor's scroll range valid during the commit that removes transient rows.
-            minHeight: retainedSendAnchor.current ? `calc(100% + ${(virtualizer.measurementsCache.find((item) => item.key === `message:${retainedSendAnchor.current}`)?.start ?? 0) - CHAT_ANCHOR_OFFSET - (snapshot.page?.hasMore ? 40 : 0)}px)` : undefined,
+            minHeight: retainedSendAnchor.current ? `calc(100% + ${(virtualizer.measurementsCache.find((item) => item.key === `message:${retainedSendAnchor.current}`)?.start ?? 0) - CHAT_ANCHOR_OFFSET - loadEarlierOffset}px)` : undefined,
             position: 'relative',
           }}>
             {virtualizer.getVirtualItems().map((item) => {
@@ -392,7 +412,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                   data-index={item.index}
                   data-chat-row={row.id}
                   className="absolute left-5 right-5 pb-5"
-                  style={{ transform: `translateY(${item.start - (snapshot.page?.hasMore ? 40 : 0)}px)` }}
+                  style={{ transform: `translateY(${item.start - loadEarlierOffset}px)` }}
                 >
                   {row.type === 'message'
                     ? <ChatMessageRow message={row.value} terminal={row.terminal} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} />
@@ -401,22 +421,18 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                       : row.type === 'thinking'
                         ? <div className="flex h-8 items-center px-1 text-sm text-muted-foreground"><ThinkingShimmer>{t('chat.thinking')}</ThinkingShimmer></div>
                         : row.type === 'turn-fold'
-                          ? <TurnFoldRow durationMs={row.durationMs} expandable={row.hidden.length > 0} expanded={expandedTurns.has(row.turnId)} onExpandedChange={(expanded) => setExpandedTurns((current) => {
+                          ? <TurnFoldRow durationMs={row.durationMs} expandable={row.hidden.length > 0} expanded={expandedTurns.has(row.turnId)} onExpandedChange={(expanded) => setExpandedItems((current) => {
                               const next = new Set(current);
                               if (expanded) next.add(row.turnId); else next.delete(row.turnId);
                               return next;
                             })} />
                     : row.type === 'tool-group'
-                      ? <ToolActivityGroup activities={row.values} expanded={expandedToolGroups.has(row.id)} onExpandedChange={(expanded) => setExpandedToolGroups((current) => {
+                      ? <ToolActivityGroup activities={row.values} expanded={expandedToolGroups.has(row.id)} onExpandedChange={(expanded) => setExpandedItems((current) => {
                           const next = new Set(current);
                           if (expanded) next.add(row.id); else next.delete(row.id);
                           return next;
                         })} />
-                      : <ChatActivityRow
-                        activity={row.value}
-                        onApproval={(requestId, decision) => void respondChatApproval(tab.threadId, requestId, decision)}
-                        onUserInput={(input) => void respondChatUserInput({ threadId: tab.threadId, ...input })}
-                      />}
+                      : <ChatActivityRow activity={row.value} />}
                 </div>
               );
             })}
@@ -436,14 +452,17 @@ export function ChatView({ tab }: { tab: ChatTab }) {
 
       <div className="shrink-0 px-4 pb-4">
         <div ref={composerRef} className="mx-auto max-w-3xl">
-          {snapshot.activities.filter((activity) => (activity.kind === 'approval' || activity.kind === 'user-input') && activity.status === 'pending').map((activity) => <fieldset key={activity.id} disabled={Boolean(chatState?.mutation)} className="app-scrollbar mb-2 max-h-72 overflow-auto"><legend className="sr-only">{t('chatComposer.pending')}</legend><ChatActivityRow activity={activity} onApproval={(requestId, decision) => void respondChatApproval(tab.threadId, requestId, decision)} onUserInput={(input) => void respondChatUserInput({ threadId: tab.threadId, ...input })} /></fieldset>)}
-          {snapshot.thread.usage ? <div className="mb-1 text-right text-xs text-muted-foreground" title={t('chatComposer.context')}>{snapshot.thread.usage.usedTokens.toLocaleString()} {snapshot.thread.usage.maxTokens ? `/ ${snapshot.thread.usage.maxTokens.toLocaleString()} · ${Math.round(snapshot.thread.usage.usedTokens / snapshot.thread.usage.maxTokens * 100)}%` : 'tokens'}</div> : null}
-          {error ? (
+          <ChatComposerTransition surfaceKey={`${tab.threadId}:${writerBlocked ? 'writer-blocked' : pendingRequest?.id ?? 'composer'}`}>
+          {writerBlocked ? <ChatWriterNotice threadId={tab.threadId} /> : null}
+          {!writerBlocked && pendingRequest ? <ChatInteractionPanel key={pendingRequest.id} activity={pendingRequest} count={pendingRequests.length} busy={Boolean(chatState?.mutation)} error={error} onApproval={(requestId, decision) => void respondChatApproval(tab.threadId, requestId, decision)} onAnswer={(requestId, answers, answerDetails) => void respondChatUserInput({ threadId: tab.threadId, requestId, answers, answerDetails })} onStop={() => void interruptChatThread(tab.threadId)} /> : null}
+          {error && !pendingRequest && !writerBlocked ? (
             <div className="flex items-start gap-2 rounded-t-2xl border border-b-0 bg-card px-3 py-2 text-xs text-destructive">
               <HugeiconsIcon icon={AlertCircleIcon} className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
               <span>{error}</span>
             </div>
           ) : null}
+          {!pendingRequest && !writerBlocked ? <>
+          {actionablePlan && !running ? <ChatPlanActions threadId={tab.threadId} messageId={actionablePlan.id} content={actionablePlan.proposedPlan ? actionablePlan.content : extractProposedPlan(actionablePlan.content)!} /> : null}
           <PromptInput
             threadId={tab.threadId}
             workspaceId={tab.workspaceId}
@@ -461,6 +480,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             minRows={3}
             maxRows={9}
             className={cn('bg-card shadow-sm', error && 'rounded-t-none')}
+            trailingAction={snapshot.thread.usage && (!snapshot.thread.usage.modelId || snapshot.thread.usage.modelId === snapshot.thread.modelId) ? <ChatContextMeter usage={snapshot.thread.usage} /> : undefined}
             leadingAction={<div className="flex min-w-0 flex-1 items-center gap-1">
               {pendingBrowserReferences.length ? <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" disabled={submitting} title={t('chatComposer.addContext')} aria-label={t('chatComposer.addContext')}><HugeiconsIcon icon={Attachment01Icon} className="size-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
@@ -575,6 +595,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
               ) : null}
             </div>}
           />
+          </> : null}
+          </ChatComposerTransition>
         </div>
       </div>
     </section>
@@ -623,14 +645,18 @@ function formatDuration(milliseconds: number): string {
 const ChatMessageRow = memo(function ChatMessageRow({ message, terminal, workspaceId, workspacePath, onOpenFile }: { message: ChatMessage; terminal: boolean; workspaceId: WorkspaceId; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void }) {
   const { t, i18n } = useTranslation();
   if (message.stream === 'reasoning') {
-    return <AgentActivity items={[{ id: message.id, type: 'text', content: message.content }]} status={message.status === 'streaming' ? 'working' : 'complete'} defaultOpen={message.status === 'streaming'} />;
+    return <details open={message.status === 'streaming'} className="text-muted-foreground"><summary className="cursor-pointer py-1">{t('chatResponse.thinking')}</summary><div className="app-scrollbar max-h-52 overflow-auto whitespace-pre-wrap py-2">{message.content}</div></details>;
   }
   const user = message.role === 'user';
   const collapsible = user && (message.content.length > 420 || message.content.split('\n').length > 6);
-  const body = <><ChatMarkdown content={message.content} streaming={message.status === 'streaming'} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />
+  const parts = !user && !message.proposedPlan ? splitProposedPlan(message.content) : undefined;
+  const plan = !user && message.proposedPlan ? message.content.trim() : parts?.plan;
+  const body = <>{parts?.before ? <ChatMarkdown content={parts.before} streaming={false} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}{plan ? <ChatPlanCard message={message} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : <ChatMarkdown content={message.content} streaming={message.status === 'streaming'} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />}
+    {parts?.after ? <ChatMarkdown content={parts.after} streaming={message.status === 'streaming'} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
+    {message.interrupted ? <p className="text-muted-foreground">{t('chatResponse.interrupted')}</p> : null}
     {message.document?.images.length ? <div className="my-2 flex flex-wrap gap-2">{message.document.images.map((image) => <ChatImagePreview key={image.id} threadId={message.threadId} image={image} />)}</div> : null}
     {message.document?.contexts.map((context) => <details key={context.id} className="my-1 text-xs"><summary className="cursor-pointer">{context.label}</summary><pre className="whitespace-pre-wrap">{context.text}</pre></details>)}
-    {!user && terminal && message.status === 'done' && (message.interactionMode === 'plan' || message.content.includes('<proposed_plan>')) ? <ChatPlanActions threadId={message.threadId} messageId={message.id} content={message.content} /> : null}
+
   </>;
   const showFooter = user || terminal && message.status === 'done' && message.content.trim().length > 0;
   return (
@@ -666,25 +692,34 @@ function CopyMessageButton({ content, label }: { content: string; label: string 
 
 /** Shows the newest tool call by default and reveals previous calls in chronological order. */
 function ToolActivityGroup({ activities, expanded, onExpandedChange }: { activities: ChatActivity[]; expanded: boolean; onExpandedChange: (expanded: boolean) => void }) {
+  const { t } = useTranslation();
   const previous = activities.slice(0, -1);
-  const latest = activities.at(-1);
+  const snapshot = useAppStore((state) => state.chatThreads[activities[0]!.threadId]?.snapshot);
+  const requests = snapshot?.pendingInteractions ?? snapshot?.activities ?? [];
+  const latest = activities.find((activity) => toolAwaitsApproval(activity, requests)) ?? activities.at(-1);
   return <div className="space-y-0.5 text-sm">
-    {latest ? <ToolActivityRow activity={latest} /> : null}
+    {!expanded && latest ? <ToolActivityRow activity={latest} /> : null}
     {previous.length > 0 ? <button type="button" className="flex h-7 items-center gap-1.5 rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={expanded} onClick={() => onExpandedChange(!expanded)}>
       <HugeiconsIcon icon={ArrowDown01Icon} className={cn('size-3.5 transition-transform', expanded && 'rotate-180')} aria-hidden="true" />
-      {expanded ? 'Show fewer tool calls' : `+${previous.length} previous tool ${previous.length === 1 ? 'call' : 'calls'}`}
+      {expanded ? t('chatResponse.toolsLess') : t('chatResponse.toolsMore', { count: previous.length })}
     </button> : null}
-    {expanded ? previous.map((activity) => <ToolActivityRow key={activity.id} activity={activity} />) : null}
+    {expanded ? activities.map((activity) => <ToolActivityRow key={activity.id} activity={activity} />) : null}
   </div>;
 }
 
 /** Renders normalized and legacy tool Activities with the same compact visual vocabulary. */
 function ToolActivityRow({ activity }: { activity: ChatActivity }) {
-  const [expanded, setExpanded] = useState(false);
+  const { t } = useTranslation();
+  const [expandedItems, setExpandedItems] = useChatDisclosureIds(activity.threadId);
+  const expanded = expandedItems.has(activity.id);
+  const setExpanded = (update: (value: boolean) => boolean) => setExpandedItems((items) => { const next = new Set(items); if (update(items.has(activity.id))) next.add(activity.id); else next.delete(activity.id); return next; });
+  const snapshot = useAppStore((state) => state.chatThreads[activity.threadId]?.snapshot);
+  const waiting = toolAwaitsApproval(activity, snapshot?.pendingInteractions ?? snapshot?.activities ?? []);
   const action = typeof activity.payload.action === 'string' ? activity.payload.action : 'tool';
   const target = typeof activity.payload.target === 'string' ? activity.payload.target : activity.detail;
   const icon = action === 'read' ? File01Icon : action === 'edit' ? PencilLineIcon : action === 'run' ? ComputerTerminal01Icon : action === 'search' ? Search01Icon : Wrench01Icon;
-  const expandable = Boolean(activity.detail && activity.detail !== target);
+  const detail = [activity.detail, typeof activity.payload.exitCode === 'number' ? `${t('chatResponse.exitCode')}: ${activity.payload.exitCode}` : undefined, Array.isArray(activity.payload.changedFiles) ? activity.payload.changedFiles.join('\n') : undefined].filter(Boolean).join('\n');
+  const expandable = Boolean(detail || activity.payload.result || activity.payload.input || activity.payload.itemType === 'image-view');
   const stateIcon = activity.status === 'done'
     ? CheckmarkCircle02Icon
     : activity.status === 'failed'
@@ -695,116 +730,29 @@ function ToolActivityRow({ activity }: { activity: ChatActivity }) {
   return <div className="min-w-0">
     <button type="button" disabled={!expandable} aria-expanded={expandable ? expanded : undefined} onClick={() => setExpanded((value) => !value)} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 text-left leading-5 enabled:hover:bg-muted/50">
       <HugeiconsIcon icon={icon} className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
-      <span className="shrink-0 font-medium text-foreground/90">{activity.title}</span>
-      {target ? <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={target}>{target}</span> : <span className="flex-1" />}
-      {activity.status === 'running' || activity.status === 'pending' ? <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-foreground/50" aria-label="Running" /> : null}
-      {stateIcon ? <HugeiconsIcon icon={stateIcon} className={cn('size-4 shrink-0', activity.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')} aria-label={activity.status} /> : null}
+      {waiting ? <style>{TEXT_SHIMMER_KEYFRAMES}</style> : null}
+      <span data-approval-shimmer={waiting || undefined} className={cn('flex min-w-0 flex-1 items-center gap-2', waiting && TEXT_SHIMMER_CLASS_NAME)} style={waiting ? textShimmerStyle(1.8) : undefined}>
+        <span className={cn('shrink-0 font-medium', !waiting && 'text-foreground/90')}>{t(`chatResponse.${action}`, { defaultValue: activity.title })}</span>
+        {target ? <span className={cn('min-w-0 flex-1 truncate font-mono code-font-size', !waiting && 'text-muted-foreground')} title={target}>{target}</span> : <span className="flex-1" />}
+      </span>
+      {activity.status === 'running' || activity.status === 'pending' ? <span className={cn('size-1.5 shrink-0 rounded-full bg-foreground/50', !waiting && 'animate-pulse')} aria-label={t('chatResponse.running')} /> : null}
+      {stateIcon ? <HugeiconsIcon icon={stateIcon} className={cn('size-4 shrink-0', activity.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')} aria-label={t(`chatResponse.${activity.payload.status === 'declined' ? 'decline' : activity.status}`)} /> : null}
       {expandable ? <HugeiconsIcon icon={ArrowRight01Icon} className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-90')} aria-hidden="true" /> : null}
     </button>
-    {expanded && activity.detail ? <div className="ml-5 border-l pl-3"><pre className="app-scrollbar code-font-size max-h-64 overflow-auto whitespace-pre-wrap break-words py-2 font-mono text-muted-foreground">{activity.detail}</pre></div> : null}
+    {expanded ? <ChatToolDetails activity={activity} detail={detail} /> : null}
   </div>;
 }
 
-function ChatActivityRow({
-  activity,
-  onApproval,
-  onUserInput,
-}: {
-  activity: ChatActivity;
-  onApproval: (requestId: string, decision: ApprovalDecision) => void;
-  onUserInput: (input: { requestId: string; answers: Record<string, string[]> }) => void;
-}) {
-  const draftState = useAppStore((state) => state.chatThreads[activity.threadId]);
-  const interaction = draftState?.draftDocument?.interactions?.[activity.id];
-  const saveInteraction = (patch: Partial<{ answers: Record<string, { selected: string[]; custom?: string }>; step: number }>) => {
-    const current = useAppStore.getState().chatThreads[activity.threadId];
-    const document = current?.draftDocument ?? { version: 1 as const, contexts: [], images: [] };
-    useAppStore.getState().setChatDraft(activity.threadId, current?.draft ?? '', { ...document, interactions: { ...document.interactions, [activity.id]: { answers: {}, step: 0, ...document.interactions?.[activity.id], ...patch } } });
-  };
-  if (activity.kind === 'approval') {
-    return <ToolApproval
-      tool={activity.title}
-      description={activity.detail}
-      status={activity.status === 'pending' ? 'pending' : activity.status === 'failed' ? 'error' : 'complete'}
-      onApprove={activity.requestId ? () => onApproval(activity.requestId!, 'accept') : undefined}
-      onAlwaysAllow={activity.requestId ? () => onApproval(activity.requestId!, 'acceptForSession') : undefined}
-      onDeny={activity.requestId ? () => onApproval(activity.requestId!, 'decline') : undefined}
-    />;
-  }
-  if (activity.kind === 'user-input') {
-    const questions = activityQuestions(activity.payload);
-    return <ApprovalCard
-      title={activity.title}
-      description={questions.length === 1 && questions[0]?.title === 'Response' ? activity.detail : undefined}
-      questions={questions}
-      answers={interaction?.answers}
-      onAnswersChange={(answers) => saveInteraction({ answers })}
-      step={interaction?.step}
-      onStepChange={(step) => saveInteraction({ step })}
-      status={activity.status === 'pending' ? 'pending' : activity.status === 'failed' ? 'rejected' : 'answered'}
-      onSubmit={activity.requestId ? (answers) => {
-        const values = Object.fromEntries(Object.entries(answers).map(([id, answer]) => [
-          id,
-          [...answer.selected, ...(answer.custom?.trim() ? [answer.custom.trim()] : [])],
-        ]));
-        onUserInput({ requestId: activity.requestId!, answers: values });
-      } : undefined}
-    />;
-  }
-  if (activity.kind === 'plan') {
-    return <TodoList title={activity.title} items={activity.steps ?? [{ id: activity.id, title: activity.title, detail: activity.detail, status: activity.status === 'done' ? 'completed' : 'in-progress' }]} defaultOpen />;
-  }
-  return <AgentActivity
-    items={[{ id: activity.id, type: 'trace', kind: activity.kind === 'tool' ? 'run' : 'message', label: activity.title, detail: activity.detail }]}
-    status={activity.status === 'pending' || activity.status === 'running' ? 'working' : 'complete'}
-    defaultOpen={activity.status === 'pending' || activity.status === 'running'}
-  />;
-}
-
-/** Normalizes structured questions emitted by different Providers without changing their answer identifiers. */
-function activityQuestions(payload: Record<string, unknown>): ApprovalCardQuestion[] {
-  const records = findQuestionRecords(payload);
-  if (!records) return [{ id: 'response', title: 'Response', allowCustom: true }];
-  return records.map((record, index) => {
-    const id = firstString(record, ['id', 'questionId', 'questionID']) ?? `question-${index + 1}`;
-    const title = firstString(record, ['question', 'title', 'prompt', 'header']) ?? `Question ${index + 1}`;
-    const rawOptions = Array.isArray(record.options) ? record.options : [];
-    const options = rawOptions.flatMap((option) => {
-      if (typeof option === 'string') return [{ value: option, label: option }];
-      if (!isRecord(option)) return [];
-      const label = firstString(option, ['label', 'value', 'name', 'title']);
-      if (!label) return [];
-      return [{ value: firstString(option, ['value', 'label', 'name', 'title']) ?? label, label }];
-    });
-    return {
-      id,
-      title,
-      ...(options.length > 0 ? { options } : {}),
-      multiple: record.multiSelect === true || record.multiple === true,
-      allowCustom: options.length === 0 || record.allowCustom === true,
-    };
-  });
-}
-
-/** Finds the nearest question collection inside Provider-specific event envelopes. */
-function findQuestionRecords(value: unknown): Array<Record<string, unknown>> | undefined {
-  if (!isRecord(value)) return undefined;
-  if (Array.isArray(value.questions)) {
-    const records = value.questions.filter(isRecord);
-    if (records.length > 0) return records;
-  }
-  for (const child of Object.values(value)) {
-    const found = findQuestionRecords(child);
-    if (found) return found;
-  }
-  return undefined;
-}
-
-function firstString(record: Record<string, unknown>, keys: readonly string[]): string | undefined {
-  for (const key of keys) if (typeof record[key] === 'string' && record[key]) return record[key];
-  return undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+/** Keeps interaction history read-only; only the Composer can submit responses. */
+function ChatActivityRow({ activity }: { activity: ChatActivity }) {
+  const { t } = useTranslation();
+  if (activity.kind === 'approval') return null;
+  if (activity.kind === 'user-input') return <ChatQuestionHistory activity={activity} />;
+  if (activity.kind === 'plan' && activity.steps?.length) return <TodoList title={t('chatResponse.plan')} items={activity.steps} defaultOpen />;
+  const title = activity.kind === 'warning' ? t('chatResponse.warning') : activity.kind === 'error' ? t('chatResponse.error') : activity.title;
+  const detail = activity.interaction?.description ?? (activity.detail?.trim().startsWith('{') ? undefined : activity.detail);
+  return <details className={cn('min-w-0 text-[length:var(--ui-font-size)]', activity.kind === 'error' ? 'text-destructive' : 'text-muted-foreground')} open={activity.kind === 'error' || activity.kind === 'warning'}>
+    <summary className="cursor-pointer py-1">{title}</summary>
+    {detail ? <pre className="app-scrollbar max-h-64 overflow-auto whitespace-pre-wrap break-words py-1 font-[inherit]">{detail}</pre> : null}
+  </details>;
 }

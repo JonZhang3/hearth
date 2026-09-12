@@ -1,3 +1,4 @@
+import { extractProposedPlan } from '@hearth/core/chat-plan';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -659,7 +660,7 @@ export class RuntimeStorage {
   }
 
   /** Loads the newest bounded Timeline window and restores chronological order. */
-  getChatSnapshot(threadId: ThreadId, page?: { turnLimit?: number; beforeCursor?: string }): ChatThreadSnapshot | undefined {
+  getChatSnapshot(threadId: ThreadId, page?: { turnLimit?: number; beforeCursor?: string; beforeActivityCursor?: string }): ChatThreadSnapshot | undefined {
     const thread = this.getChatThread(threadId);
     if (!thread) return undefined;
     if (page) {
@@ -693,14 +694,17 @@ export class RuntimeStorage {
         WHERE thread_id = ?
           AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?
           AND (? IS NULL OR CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?)
-        ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, activity_id
+          AND (? IS NULL OR CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?)
+        ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) DESC, created_at DESC, activity_id DESC
         LIMIT ?
-      `).all(threadId, lowerOrdinal, beforeOrdinal, beforeOrdinal, CHAT_SNAPSHOT_ACTIVITY_LIMIT) as Array<{ snapshot_json: string }>;
+      `).all(threadId, lowerOrdinal, beforeOrdinal, beforeOrdinal, page.beforeActivityCursor ?? null, page.beforeActivityCursor ?? null, CHAT_SNAPSHOT_ACTIVITY_LIMIT + 1) as Array<{ snapshot_json: string }>;
+      const moreActivities = activities.length > CHAT_SNAPSHOT_ACTIVITY_LIMIT;
+      const visibleActivities = activities.slice(0, CHAT_SNAPSHOT_ACTIVITY_LIMIT).reverse().map(({ snapshot_json }) => ChatActivitySchema.parse(JSON.parse(snapshot_json)));
       return {
         thread,
         messages: messages.map(({ snapshot_json }) => ChatMessageSchema.parse(JSON.parse(snapshot_json))),
-        activities: activities.map(({ snapshot_json }) => ChatActivitySchema.parse(JSON.parse(snapshot_json))),
-        page: { beforeCursor: hasMore ? String(lowerOrdinal) : null, hasMore },
+        activities: visibleActivities,
+        page: { beforeCursor: hasMore ? String(lowerOrdinal) : null, hasMore, beforeActivityCursor: moreActivities ? String(visibleActivities[0]!.ordinal) : null, activityPageBeforeCursor: page.beforeCursor ?? null },
       };
     }
     const messages = this.database
@@ -1071,6 +1075,21 @@ export class RuntimeStorage {
       VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(message_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
     `).run(message.id, message.threadId, JSON.stringify(message), message.createdAt, message.updatedAt);
+  }
+
+  /** Finds the latest valid plan independently of the loaded Timeline page. */
+  getChatPlan(threadId: ThreadId): ChatMessage | undefined {
+    const rows = this.database.prepare(`SELECT snapshot_json FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'assistant' AND (json_extract(snapshot_json, '$.proposedPlan') = 1 OR instr(json_extract(snapshot_json, '$.content'), '<proposed_plan>') > 0) ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) DESC`).all(threadId);
+    for (const row of rows) {
+      const message = ChatMessageSchema.parse(JSON.parse(String(row.snapshot_json)));
+      if (message.status === 'done' && !message.interrupted && (message.proposedPlan ? message.content.trim() : extractProposedPlan(message.content))) return message;
+    }
+    return undefined;
+  }
+
+  /** Rejects replayed projection events before applying their text or output deltas. */
+  hasChatEvent(eventId: string): boolean {
+    return Boolean(this.database.prepare('SELECT 1 FROM chat_events WHERE event_id = ?').get(eventId));
   }
 
   private writeChatEvent(eventId: string, threadId: ThreadId, eventType: string, payload: Record<string, unknown>, createdAt: string): void {

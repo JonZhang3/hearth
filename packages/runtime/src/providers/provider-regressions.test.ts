@@ -594,3 +594,62 @@ describe('provider regression coverage', () => {
     });
   });
 });
+
+test('Codex preserves structured approval decisions and retires answered requests', async () => {
+  const adapter = new CodexAdapter(config('codex')) as any;
+  const emitted: any[] = [];
+  const replies: unknown[] = [];
+  adapter.queue.push = (event: unknown) => emitted.push(event);
+  const amendment = { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['rg', '--files'] } };
+  const context = { session: session('codex'), pending: new Map(), client: { respond: (...args: unknown[]) => replies.push(args) } };
+  adapter.sessions.set(threadId, context);
+  adapter.handleServerRequest(context, 10, 'item/commandExecution/requestApproval', { command: 'rg --files', availableDecisions: ['accept', amendment, 'cancel'] });
+  await adapter.respondApproval({ threadId, requestId: emitted[0].requestId, decision: 'option:1' });
+  expect(replies).toEqual([[10, { decision: amendment }]]);
+  expect(context.pending.size).toBe(0);
+  expect(emitted.at(-1).type).toBe('approval.resolved');
+});
+
+test('Codex elicitation preserves scalar types and cancels unsupported nested forms', async () => {
+  const adapter = new CodexAdapter(config('codex')) as any;
+  const emitted: any[] = [];
+  const replies: unknown[] = [];
+  adapter.queue.push = (event: unknown) => emitted.push(event);
+  const context = { session: session('codex'), pending: new Map(), client: { respond: (...args: unknown[]) => replies.push(args) } };
+  adapter.sessions.set(threadId, context);
+  adapter.handleServerRequest(context, 11, 'mcpServer/elicitation/request', { mode: 'form', requestedSchema: { type: 'object', required: ['count'], properties: { count: { type: 'integer' }, enabled: { type: 'boolean' } } } });
+  await adapter.respondUserInput({ threadId, requestId: emitted[0].requestId, answers: { count: ['3'], enabled: ['false'] } });
+  expect(replies[0]).toEqual([11, { action: 'accept', content: { count: 3, enabled: false } }]);
+  adapter.handleServerRequest(context, 12, 'mcpServer/elicitation/request', { requestedSchema: { properties: { nested: { type: 'object' } } } });
+  expect(replies[1]).toEqual([12, { action: 'cancel' }]);
+  expect(context.pending.size).toBe(0);
+  expect(emitted.at(-1).type).toBe('runtime.warning');
+});
+
+test('Codex final text and native plans remain separate from tool calls', () => {
+  const adapter = new CodexAdapter(config('codex')) as any;
+  const emitted: any[] = [];
+  adapter.queue.push = (event: unknown) => emitted.push(event);
+  const context = { session: session('codex'), pending: new Map() };
+  adapter.handleNotification(context, 'item/completed', { item: { id: 'answer', type: 'agentMessage', text: 'Complete answer', phase: 'final_answer' } });
+  adapter.handleNotification(context, 'item/completed', { item: { id: 'plan', type: 'plan', text: '# Proposed work' } });
+  expect(emitted.map(event => event.type)).toEqual(['content.completed', 'plan.completed']);
+  expect(emitted[0].payload).toMatchObject({ delta: 'Complete answer', blockId: 'answer', phase: 'final_answer' });
+});
+
+test('OpenCode retains failed interaction submissions for retry', async () => {
+  const adapter = new OpenCodeAdapter(config('opencode')) as any;
+  let fail = true;
+  const reply = async () => { if (fail) throw new Error('Connection unavailable'); };
+  const context = { session: session('opencode'), pendingPermissions: new Set(['permission']), pendingQuestions: new Set(['question']), client: { permission: { reply }, question: { reply } } };
+  adapter.sessions.set(threadId, context);
+  await expect(adapter.respondPermission({ threadId, requestId: 'permission', decision: 'accept' })).rejects.toThrow('Connection unavailable');
+  await expect(adapter.respondQuestion({ threadId, requestId: 'question', answers: { q: ['Answer'] } })).rejects.toThrow('Connection unavailable');
+  expect(context.pendingPermissions.has('permission')).toBe(true);
+  expect(context.pendingQuestions.has('question')).toBe(true);
+  fail = false;
+  await adapter.respondPermission({ threadId, requestId: 'permission', decision: 'accept' });
+  await adapter.respondQuestion({ threadId, requestId: 'question', answers: { q: ['Answer'] } });
+  expect(context.pendingPermissions.size).toBe(0);
+  expect(context.pendingQuestions.size).toBe(0);
+});

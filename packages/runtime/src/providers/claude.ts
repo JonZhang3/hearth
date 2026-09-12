@@ -12,6 +12,8 @@ import type { CommandResult } from './shared';
 
 type DecisionResolver = (value: unknown) => void;
 interface ClaudeContext {
+  planToolIds?: Set<string>;
+  streamingMessageId?: string;
   session: ProviderSession;
   promptQueue: AsyncQueue<unknown>;
   queryRuntime: any;
@@ -586,6 +588,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   private handleMessage(context: ClaudeContext, message: unknown): void {
     const record = asRecord(message);
     const type = readString(record, 'type');
+    if (typeof record?.parent_tool_use_id === 'string' && ['assistant', 'user', 'stream_event'].includes(type ?? '')) return;
     const subtype = readString(record, 'subtype');
     const kind = subtype ?? type;
     const turnId = context.session.activeTurnId;
@@ -594,10 +597,11 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
     if (type === 'stream_event') {
       const event = asRecord(record?.event);
+      if (event?.type === 'message_start') context.streamingMessageId = readString(asRecord(event.message), 'id') ?? readString(record, 'uuid');
       const delta = asRecord(event?.delta);
       const deltaType = readString(delta, 'type');
       const blockIndex = typeof event?.index === 'number' ? String(event.index) : undefined;
-      const messageId = readString(record, 'uuid');
+      const messageId = context.streamingMessageId ?? readString(record, 'uuid');
       const blockId = [messageId, blockIndex].filter(Boolean).join(':') || undefined;
       const text = deltaType === 'text_delta'
         ? readString(delta, 'text')
@@ -621,12 +625,24 @@ export class ClaudeAdapter implements ProviderAdapter {
     } else if (type === 'assistant') {
       const messageBody = asRecord(record?.message);
       const content = Array.isArray(messageBody?.content) ? messageBody.content : [];
-      for (const block of content) {
+      if (messageBody?.usage) this.queue.push(runtimeEvent(this.config, 'claude.usage.updated', { message: messageBody }, { threadId: context.session.threadId, turnId }));
+      for (const [index, block] of content.entries()) {
         const item = asRecord(block);
+        const text = item?.type === 'text' ? readString(item, 'text') : item?.type === 'thinking' ? readString(item, 'thinking') : undefined;
+        if (text !== undefined) {
+          const messageId = readString(messageBody, 'id') ?? context.streamingMessageId ?? readString(record, 'uuid');
+          this.queue.push(runtimeEvent(this.config, 'content.completed', { delta: text, stream: item?.type === 'thinking' ? 'reasoning' : 'assistant', blockId: [messageId, String(index)].filter(Boolean).join(':') }, { threadId: context.session.threadId, turnId }));
+        }
         if (item?.type === 'tool_use') {
           const itemId = readString(item, 'id');
           const toolName = readString(item, 'name') ?? 'Tool';
           const input = item?.input;
+          if (toolName === 'ExitPlanMode') {
+            if (itemId) (context.planToolIds ??= new Set()).add(itemId);
+            const plan = readString(asRecord(input), 'plan');
+            if (plan?.trim()) this.queue.push(runtimeEvent(this.config, 'plan.completed', { delta: plan.trim(), blockId: itemId ?? 'proposed-plan' }, { threadId: context.session.threadId, turnId, itemId }));
+            continue;
+          }
           if (itemId) context.activeTools.set(itemId, { toolName, input });
           this.queue.push(
             toolActivityEvent(
@@ -672,6 +688,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         const item = asRecord(block);
         if (item?.type === 'tool_result') {
           const itemId = readString(item, 'tool_use_id');
+          if (itemId && context.planToolIds?.has(itemId)) continue;
           const activeTool = itemId ? context.activeTools.get(itemId) : undefined;
           const toolName = activeTool?.toolName ?? 'Tool';
           this.queue.push(
@@ -779,6 +796,13 @@ export class ClaudeAdapter implements ProviderAdapter {
     userInputs: Map<string, DecisionResolver>,
   ): Promise<unknown> {
     const requestId = id();
+    if (toolName === 'ExitPlanMode') {
+      const context = this.requireSession(threadId);
+      if (options.toolUseID) (context.planToolIds ??= new Set()).add(options.toolUseID);
+      const plan = readString(asRecord(toolInput), 'plan');
+      if (plan?.trim()) this.queue.push(runtimeEvent(this.config, 'plan.completed', { delta: plan.trim(), blockId: options.toolUseID ?? 'proposed-plan' }, { threadId, turnId: context.session.activeTurnId, itemId: options.toolUseID }));
+      return Promise.resolve({ behavior: 'deny', message: 'The proposed plan was captured. Stop and wait for user feedback or a later explicit implementation request.' });
+    }
     if (toolName === 'AskUserQuestion') {
       this.queue.push(runtimeEvent(this.config, 'userInput.requested', { toolName, input: toolInput }, { threadId, requestId, itemId: options.toolUseID }));
       return new Promise((resolve) => {
@@ -788,12 +812,16 @@ export class ClaudeAdapter implements ProviderAdapter {
             updatedInput: { ...toolInput, answers },
           }),
         );
-        options.signal.addEventListener('abort', () => resolve({ behavior: 'deny', message: 'Cancelled.' }), { once: true });
+        options.signal.addEventListener('abort', () => {
+          userInputs.delete(requestId);
+          this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { cancelled: true }, { threadId, requestId }));
+          resolve({ behavior: 'deny', message: 'Cancelled.' });
+        }, { once: true });
       });
     }
     const context = this.requireSession(threadId);
     if (context.session.runtimeMode === 'full-access') return Promise.resolve({ behavior: 'allow', updatedInput: toolInput });
-    this.queue.push(runtimeEvent(this.config, 'approval.requested', { toolName, input: toolInput }, { threadId, requestId, itemId: options.toolUseID }));
+    this.queue.push(runtimeEvent(this.config, 'approval.requested', { toolName, input: toolInput, options: options.suggestions?.length ? ['accept', 'acceptForSession', 'decline'] : ['accept', 'decline'] }, { threadId, turnId: context.session.activeTurnId, requestId, itemId: options.toolUseID }));
     return new Promise((resolve) => {
       approvals.set(requestId, (decision) => {
         if (decision === 'acceptForSession') {
@@ -823,7 +851,11 @@ export class ClaudeAdapter implements ProviderAdapter {
         }
         resolve(decision === 'accept' ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: 'User denied tool execution.' });
       });
-      options.signal.addEventListener('abort', () => resolve({ behavior: 'deny', message: 'Cancelled.' }), { once: true });
+      options.signal.addEventListener('abort', () => {
+        approvals.delete(requestId);
+        this.queue.push(runtimeEvent(this.config, 'approval.resolved', { decision: 'cancel' }, { threadId, requestId }));
+        resolve({ behavior: 'deny', message: 'Cancelled.' });
+      }, { once: true });
     });
   }
 

@@ -14,7 +14,7 @@ interface CodexContext {
   client: CodexAppServerClient;
   providerThreadId: string;
   providerTurnId?: string;
-  pending: Map<string, { rpcId: string | number; kind: 'approval' | 'userInput' }>;
+  pending: Map<string, { rpcId: string | number; kind: 'approval' | 'userInput'; decisions?: unknown[]; method?: string; schema?: Record<string, unknown>; itemId?: string }>;
 }
 
 const MAX_MODEL_LIST_PAGES = 32;
@@ -332,8 +332,10 @@ export class CodexAdapter implements ProviderAdapter {
     const context = this.requireSession(input.threadId);
     const pending = context.pending.get(input.requestId);
     if (!pending || pending.kind !== 'approval') throw new HearthRuntimeError('APPROVAL_NOT_FOUND', `Unknown Codex approval ${input.requestId}.`, false, 'codex');
+    const decision = input.decision.startsWith('option:') ? pending.decisions?.[Number(input.decision.slice(7))] : input.decision;
+    if (decision === undefined || (pending.decisions && !pending.decisions.some((value) => JSON.stringify(value) === JSON.stringify(decision)))) throw new HearthRuntimeError('APPROVAL_DECISION_INVALID', 'This approval option is unavailable.');
+    context.client.respond(pending.rpcId, pending.method === 'mcpServer/elicitation/request' ? { action: decision === 'accept' ? 'accept' : decision === 'decline' ? 'decline' : 'cancel', ...(decision === 'accept' ? { content: {} } : {}) } : { decision });
     context.pending.delete(input.requestId);
-    context.client.respond(pending.rpcId, { decision: input.decision });
     this.queue.push(runtimeEvent(this.config, 'approval.resolved', { decision: input.decision }, { threadId: input.threadId, requestId: input.requestId }));
   }
 
@@ -341,8 +343,25 @@ export class CodexAdapter implements ProviderAdapter {
     const context = this.requireSession(input.threadId);
     const pending = context.pending.get(input.requestId);
     if (!pending || pending.kind !== 'userInput') throw new HearthRuntimeError('USER_INPUT_NOT_FOUND', `Unknown Codex user input ${input.requestId}.`, false, 'codex');
-    context.pending.delete(input.requestId);
+    if (pending.method === 'mcpServer/elicitation/request') {
+      const properties = asRecord(pending.schema?.properties) ?? {};
+      const content: Record<string, unknown> = {};
+      for (const [key, values] of Object.entries(input.answers)) {
+        const field = asRecord(properties[key]);
+        const value = values[0];
+        if (value === undefined || !field) continue;
+        const parsed = field.type === 'boolean' ? value === 'true' : field.type === 'number' || field.type === 'integer' ? Number(value) : value;
+        if ((typeof parsed === 'number' && (!Number.isFinite(parsed) || field.type === 'integer' && !Number.isInteger(parsed))) || (field.type === 'boolean' && value !== 'true' && value !== 'false') || (Array.isArray(field.enum) && !field.enum.includes(parsed))) throw new HearthRuntimeError('CHAT_ANSWER_INVALID', 'The response does not match the requested value type.');
+        content[key] = parsed;
+      }
+      if (Array.isArray(pending.schema?.required) && pending.schema.required.some((key) => typeof key !== 'string' || !(key in content))) throw new HearthRuntimeError('CHAT_ANSWER_INVALID', 'Answer every required field.');
+      context.client.respond(pending.rpcId, { action: 'accept', content });
+      context.pending.delete(input.requestId);
+      this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { answers: input.answers }, { threadId: input.threadId, requestId: input.requestId }));
+      return;
+    }
     context.client.respond(pending.rpcId, { answers: Object.fromEntries(Object.entries(input.answers).map(([key, answers]) => [key, { answers }])) });
+    context.pending.delete(input.requestId);
     this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { answers: input.answers }, { threadId: input.threadId, requestId: input.requestId }));
   }
 
@@ -429,17 +448,36 @@ export class CodexAdapter implements ProviderAdapter {
 
   private handleServerRequest(context: CodexContext, rpcId: string | number, method: string, params: unknown): void {
     const requestId = id();
-    const kind = method === 'item/tool/requestUserInput' ? 'userInput' : method.includes('requestApproval') ? 'approval' : undefined;
+    const request = asRecord(params);
+    const schema = asRecord(request?.requestedSchema);
+    const fields = asRecord(schema?.properties);
+    const elicitationForm = method === 'mcpServer/elicitation/request' && request?.mode !== 'url' && fields && Object.keys(fields).length > 0;
+    // Reject unsupported form shapes immediately instead of presenting an unanswerable request.
+    if (elicitationForm && Object.values(fields).some((value) => {
+      const field = asRecord(value);
+      return !field || !['string', 'number', 'integer', 'boolean'].includes(String(field.type)) || Array.isArray(field.enum) && field.enum.some((entry) => !['string', 'number', 'boolean'].includes(typeof entry));
+    })) {
+      context.client.respond(rpcId, { action: 'cancel' });
+      this.queue.push(runtimeEvent(this.config, 'runtime.warning', { message: 'This input form contains unsupported field types and was cancelled.' }, { threadId: context.session.threadId, turnId: context.session.activeTurnId }));
+      return;
+    }
+    const kind = method === 'item/tool/requestUserInput' || elicitationForm ? 'userInput' : (method.includes('requestApproval') || method === 'mcpServer/elicitation/request') ? 'approval' : undefined;
     if (!kind) { context.client.respondError(rpcId, -32601, `Unsupported method ${method}`); return; }
-    context.pending.set(requestId, { rpcId, kind });
     const parsed = CodexObjectResultSchema.safeParse(params);
     if (!parsed.success) { context.client.respondError(rpcId, -32602, `Invalid params for ${method}`); return; }
     const record = parsed.data;
+    context.pending.set(requestId, { rpcId, kind, method, itemId: readString(record, 'itemId'), ...(schema ? { schema } : {}), ...(Array.isArray(record.availableDecisions) ? { decisions: record.availableDecisions } : method === 'mcpServer/elicitation/request' ? { decisions: request?.mode === 'url' ? ['decline', 'cancel'] : ['accept', 'decline', 'cancel'] } : {}) });
     const providerTurnId = readString(record, 'turnId') ?? context.providerTurnId;
     const refs = { threadId: context.session.threadId, turnId: context.session.activeTurnId,
       itemId: readString(record, 'itemId'), requestId,
       ...(providerTurnId ? { providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } } : {}) };
-    this.queue.push(runtimeEvent(this.config, kind === 'approval' ? 'approval.requested' : 'userInput.requested', { method, params }, refs));
+    const required = Array.isArray(schema?.required) ? schema.required : [];
+    const questions = elicitationForm ? Object.entries(fields).map(([key, value]) => {
+      const field = asRecord(value);
+      const values = Array.isArray(field?.enum) ? field.enum : field?.type === 'boolean' ? [true, false] : undefined;
+      return { id: key, title: readString(field, 'title') ?? key, header: readString(field, 'description'), required: required.includes(key), allowCustom: !values, options: values?.map((value) => ({ value: String(value), label: String(value) })) };
+    }) : undefined;
+    this.queue.push(runtimeEvent(this.config, kind === 'approval' ? 'approval.requested' : 'userInput.requested', { method, params: questions ? { questions } : params, ...(method === 'mcpServer/elicitation/request' && !questions ? { options: request?.mode === 'url' ? ['decline', 'cancel'] : ['accept', 'decline', 'cancel'] } : {}) }, refs));
   }
 
   private handleNotification(context: CodexContext, method: string, params: unknown): void {
@@ -457,12 +495,20 @@ export class CodexAdapter implements ProviderAdapter {
     if (method === 'thread/name/updated') {
       if (record.threadId !== context.providerThreadId) return;
       this.queue.push(runtimeEvent(this.config, 'thread.metadata.updated', { title: record.threadName }, refs));
+    } else if (method === 'item/tool/requestUserInput/answered') {
+      for (const [requestId, pending] of context.pending ?? []) {
+        if (pending.kind === 'userInput' && (pending.rpcId === record.requestId || pending.itemId && pending.itemId === record.itemId)) {
+          context.pending.delete(requestId);
+          this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { answers: record.answers }, { ...refs, requestId }));
+        }
+      }
     } else if (method === 'turn/completed') {
+      context.pending?.clear();
       const providerStatus = readString(record, 'status') ?? readString(asRecord(record?.turn), 'status');
       const eventType = providerStatus === 'interrupted' ? 'turn.interrupted' : providerStatus === 'failed' ? 'turn.failed' : 'turn.completed';
       context.session = { ...context.session, status: eventType === 'turn.failed' ? 'error' : eventType === 'turn.interrupted' ? 'interrupted' : 'ready',
         activeTurnId: undefined, updatedAt: now() };
-      this.queue.push(runtimeEvent(this.config, eventType, eventType === 'turn.failed' ? { message: 'Codex turn failed.', params } : { params }, refs));
+      this.queue.push(runtimeEvent(this.config, eventType, eventType === 'turn.failed' ? { message: readString(asRecord(asRecord(record.turn)?.error), 'message') ?? 'Codex turn failed.', params } : { params }, refs));
       context.providerTurnId = undefined;
     } else if (method === 'item/agentMessage/delta' || method === 'item/reasoning/textDelta' || method === 'item/reasoning/summaryTextDelta') {
       const delta = readString(record, 'delta');
@@ -471,10 +517,16 @@ export class CodexAdapter implements ProviderAdapter {
         stream: method.includes('reasoning') ? 'reasoning' : 'assistant',
         ...(itemId ? { blockId: itemId } : {}),
       }, refs));
-    } else if (method === 'turn/plan/updated' || method === 'item/plan/delta') {
+    } else if (method === 'item/plan/delta') {
+      const delta = readString(record, 'delta');
+      if (delta) this.queue.push(runtimeEvent(this.config, 'plan.delta', { delta, blockId: itemId ?? 'proposed-plan' }, refs));
+    } else if (method === 'turn/plan/updated') {
       this.queue.push(runtimeEvent(this.config, 'codex.plan.updated', { params }, refs));
     } else if (method === 'turn/diff/updated') {
       this.queue.push(runtimeEvent(this.config, 'codex.diff.updated', { params }, refs));
+    } else if (method === 'item/commandExecution/outputDelta') {
+      const delta = readString(record, 'delta');
+      if (delta) this.queue.push(toolActivityEvent(this.config, 'item.updated', { toolName: 'commandExecution', toolCallId: itemId, itemType: 'command', action: 'run', status: 'inProgress', outputDelta: delta }, refs));
     } else if (method.includes('commandExecution') || method.startsWith('command/') || method.startsWith('process/')) {
       this.queue.push(runtimeEvent(this.config, 'codex.command.updated', { method, params }, refs));
     } else if (method.includes('fileChange')) {
@@ -494,6 +546,14 @@ export class CodexAdapter implements ProviderAdapter {
     } else if (method === 'item/started' || method === 'item/completed') {
       const item = asRecord(record.item);
       const itemId = readString(item, 'id') ?? readString(record, 'itemId');
+      if (method === 'item/completed' && item?.type === 'agentMessage' && typeof item.text === 'string') {
+        this.queue.push(runtimeEvent(this.config, 'content.completed', { delta: item.text, blockId: itemId, phase: item.phase }, refs));
+        return;
+      }
+      if (method === 'item/completed' && item?.type === 'plan' && typeof item.text === 'string') {
+        this.queue.push(runtimeEvent(this.config, 'plan.completed', { delta: item.text, blockId: itemId ?? 'proposed-plan' }, refs));
+        return;
+      }
       const presentation = codexToolPresentation(item);
       if (presentation) {
         this.queue.push(toolActivityEvent(
@@ -502,8 +562,8 @@ export class CodexAdapter implements ProviderAdapter {
           {
             ...presentation,
             ...(itemId ? { toolCallId: itemId } : {}),
-            itemType: toolItemType(presentation.toolName),
-            status: method === 'item/started' ? 'inProgress' : codexItemFailed(item) ? 'failed' : 'completed',
+            itemType: presentation.itemType,
+            status: method === 'item/started' ? 'inProgress' : item?.status === 'declined' ? 'declined' : item?.status === 'interrupted' ? 'stopped' : codexItemFailed(item) ? 'failed' : 'completed',
             data: { params },
           },
           { ...refs, ...(itemId ? { itemId } : {}) },
@@ -570,12 +630,14 @@ function codexToolPresentation(item: Record<string, unknown> | undefined) {
     ?? readString(item, 'command')
     ?? readString(item, 'path')
     ?? readString(item, 'server');
-  const detail = readString(item, 'output') ?? readString(item, 'error') ?? readString(item, 'status');
-  return { toolName, ...base, ...(target ? { target } : {}), ...(detail ? { detail } : {}) };
+  const detail = readString(item, 'aggregatedOutput') ?? readString(item, 'output') ?? readString(item, 'error') ?? (Array.isArray(item.changes) ? item.changes.flatMap((value) => { const diff = readString(asRecord(value), 'diff'); return diff ? [diff] : []; }).join('\n') || undefined : undefined);
+  const canonicalType = itemType === 'webSearch' ? 'web-search' : itemType === 'imageView' ? 'image-view' : itemType === 'mcpToolCall' ? 'mcp' : itemType === 'fileChange' ? 'file-change' : toolItemType(toolName);
+  const changedFiles = Array.isArray(item.changes) ? item.changes.flatMap((value) => { const path = readString(asRecord(value), 'path'); return path ? [path] : []; }) : undefined;
+  return { toolName, itemType: canonicalType as ReturnType<typeof toolItemType>, ...base, ...(typeof item.exitCode === 'number' ? { exitCode: item.exitCode } : {}), ...(changedFiles ? { changedFiles } : {}), ...(target ? { target } : {}), ...(detail ? { detail } : {}) };
 }
 
 /** Detects failure markers shared by Codex item completion variants. */
 function codexItemFailed(item: Record<string, unknown> | undefined): boolean {
   const status = readString(item, 'status');
-  return status === 'failed' || status === 'error' || item?.isError === true;
+  return status === 'failed' || status === 'error' || item?.isError === true || (typeof item?.exitCode === 'number' && item.exitCode !== 0);
 }

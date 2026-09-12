@@ -483,10 +483,10 @@ test('runtime storage pages Chat history by complete user turns', () => {
     const reopened = new RuntimeStorage(path);
     const newest = reopened.getChatSnapshot(threadId, { turnLimit: 2 });
     assert.deepEqual(newest?.messages.map(({ ordinal }) => ordinal), [4, 5, 6, 7]);
-    assert.deepEqual(newest?.page, { beforeCursor: '4', hasMore: true });
+    assert.deepEqual(newest?.page, { beforeCursor: '4', hasMore: true, beforeActivityCursor: null, activityPageBeforeCursor: null });
     const older = reopened.getChatSnapshot(threadId, { turnLimit: 2, beforeCursor: newest?.page?.beforeCursor ?? undefined });
     assert.deepEqual(older?.messages.map(({ ordinal }) => ordinal), [0, 1, 2, 3]);
-    assert.deepEqual(older?.page, { beforeCursor: null, hasMore: false });
+    assert.deepEqual(older?.page, { beforeCursor: null, hasMore: false, beforeActivityCursor: null, activityPageBeforeCursor: '4' });
     reopened.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });

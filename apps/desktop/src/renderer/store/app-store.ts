@@ -113,13 +113,14 @@ interface WorkspaceSlice {
 }
 
 export interface ChatThreadState {
+  expandedItems?: string[];
   snapshot?: ChatThreadSnapshot;
   draft: string;
   draftDocument?: ChatDraftDocument;
   draftDirty: boolean;
   draftSaving: boolean;
   loading: boolean;
-  mutation?: 'configuration' | 'send' | 'interrupt' | 'approval' | 'user-input';
+  mutation?: 'retry' | 'configuration' | 'send' | 'interrupt' | 'approval' | 'user-input';
   configurationPendingFields?: ChatConfigurationField[];
   status?: ChatThreadStatus;
   observedRevision: number;
@@ -140,6 +141,7 @@ interface ChatSlice {
   chatScrollByThread: Record<string, ChatScrollState>;
   applyChatUpdated(event: ChatUpdatedEvent): void;
   loadChatThread(threadId: ThreadId): Promise<void>;
+  retryChatSession(threadId: ThreadId): Promise<void>;
   loadEarlierChatTurns(threadId: ThreadId): Promise<void>;
   configureChatThread(threadId: ThreadId, update: ChatConfigurationUpdate): Promise<void>;
   setChatDraft(threadId: ThreadId, draft: string, document?: ChatDraftDocument): void;
@@ -492,6 +494,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         chatThreads: {
           ...state.chatThreads,
           [threadId]: {
+            expandedItems: current?.expandedItems,
             snapshot: mergedSnapshot,
             draft: current?.draftDirty ? current.draft : snapshot.thread.draft,
             draftDocument: current?.draftDirty ? current.draftDocument : snapshot.thread.draftDocument,
@@ -1006,6 +1009,22 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (cached?.snapshot) void refreshChatThread(event.threadId, event.revision).catch(() => undefined);
     },
 
+    /** Reopens the existing native conversation without sending another user message. */
+    async retryChatSession(threadId) {
+      const current = get().chatThreads[threadId];
+      if (!current || current.mutation) return;
+      set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'retry', error: undefined } } }));
+      try {
+        const result = await window.hearth.chat.action(threadId, { action: 'session.retry' });
+        applyChatSnapshot(await window.hearth.chat.getThread(threadId));
+        if (result.action === 'session.retry' && result.status === 'blocked') return;
+      } catch (reason) {
+        set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } } }));
+      } finally {
+        set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } } }));
+      }
+    },
+
     async loadChatThread(threadId) {
       const current = get().chatThreads[threadId];
       if (current?.snapshot && !current.error && current.snapshot.thread.revision >= current.observedRevision) return;
@@ -1014,11 +1033,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     async loadEarlierChatTurns(threadId) {
       const current = get().chatThreads[threadId];
+      const activityCursor = current?.snapshot?.page?.beforeActivityCursor;
       const cursor = current?.snapshot?.page?.beforeCursor;
-      if (!current?.snapshot || !cursor || current.loading) return;
+      if (!current?.snapshot || (!cursor && !activityCursor) || current.loading) return;
       set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, loading: true } } }));
       try {
-        const page = await window.hearth.chat.getThread(threadId, cursor);
+        const page = await window.hearth.chat.getThread(threadId, activityCursor ? current.snapshot.page?.activityPageBeforeCursor ?? undefined : cursor ?? undefined, activityCursor ?? undefined);
         set((state) => {
           const latest = state.chatThreads[threadId];
           if (!latest?.snapshot) return state;
@@ -1028,6 +1048,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             ...latest,
             loading: false,
             snapshot: {
+              ...latest.snapshot,
               thread: latest.snapshot.thread.revision >= page.thread.revision ? latest.snapshot.thread : page.thread,
               messages: [...page.messages.filter(({ id }) => !messageIds.has(id)), ...latest.snapshot.messages],
               activities: [...page.activities.filter(({ id }) => !activityIds.has(id)), ...latest.snapshot.activities],
@@ -1174,7 +1195,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     /** Starts a plan turn with its own durable draft and preserves the source when opening another Chat. */
     async implementChatPlan(threadId, messageId, markdown, newChat) {
       const source = get().chatThreads[threadId]?.snapshot?.thread;
-      if (!source?.providerInstanceId || !source.modelId || source.status === 'running') return;
+      if (!source?.providerInstanceId || !source.modelId || source.status === 'running' || !markdown.trim()) return;
       let targetId = threadId;
       if (newChat) {
         await enqueueWorkspaceMutation(source.workspaceId, async () => {

@@ -205,6 +205,8 @@ export function ApprovalCard({
   approveLabel = "Approve",
   submitLabel = "Submit response",
   result,
+  actions,
+  statusLabel: customStatusLabel,
   className,
 }: ApprovalCardProps) {
   const reduce = useReducedMotion() ?? false;
@@ -227,7 +229,7 @@ export function ApprovalCard({
     : EMPTY_ANSWER;
   const displayTitle = question?.title ?? title;
   const titleKey = question?.id ?? String(status);
-  const statusLabel = getStatusLabel(status);
+  const statusLabel = customStatusLabel ?? getStatusLabel(status);
 
   const clearAutoAdvance = useCallback(() => {
     if (autoAdvanceTimer.current === undefined) return;
@@ -286,7 +288,7 @@ export function ApprovalCard({
       data-state={status}
       aria-busy={busy}
       className={cn(
-        "w-full overflow-hidden rounded-2xl bg-muted p-4 text-sm",
+        "w-full overflow-hidden rounded-2xl bg-muted p-4 text-[length:var(--ui-font-size)]",
         className,
       )}
     >
@@ -315,7 +317,7 @@ export function ApprovalCard({
 
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-start gap-3">
-            <h3 className="min-w-0 flex-1 text-base font-medium leading-5 text-foreground">
+            <h3 className="min-w-0 flex-1 text-[length:var(--ui-font-size)] font-medium leading-5 text-foreground">
               <ActionSwapRollText value={titleKey}>
                 {displayTitle}
               </ActionSwapRollText>
@@ -327,7 +329,7 @@ export function ApprovalCard({
             ) : (
               <span
                 className={cn(
-                  "shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                  "shrink-0 rounded-full border px-2 py-0.5 text-[length:var(--ui-font-size)] font-medium transition-colors",
                   getStatusBadgeClass(status),
                 )}
               >
@@ -420,6 +422,8 @@ export function ApprovalCard({
                   )}
                 </Button>
               </div>
+            ) : actions !== undefined ? (
+              <div className="mt-4">{actions}</div>
             ) : (
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <Button

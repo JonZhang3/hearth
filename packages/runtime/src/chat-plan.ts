@@ -12,7 +12,10 @@ export function projectChatPlan(event: ProviderRuntimeEvent): ChatActivity['step
     const item = record(value);
     const title = typeof item.step === 'string' ? item.step : typeof item.content === 'string' ? item.content : '';
     if (!title.trim()) return [];
-    const status = item.status === 'completed' ? 'completed' : item.status === 'in_progress' ? 'in-progress' : item.status === 'cancelled' ? 'cancelled' : 'pending';
+    const status = item.status === 'completed' ? 'completed' : (item.status === 'in_progress' || item.status === 'inProgress') ? 'in-progress' : item.status === 'cancelled' ? 'cancelled' : 'pending';
     return [{ id: typeof item.id === 'string' ? item.id : String(index), title, status }] as NonNullable<ChatActivity['steps']>;
   });
 }
+
+/** Defines the explicit document boundary for Providers without native proposed-plan events. */
+export const CHAT_PLAN_RESPONSE_INSTRUCTIONS = 'Discuss and refine the task without making changes. Only when a concrete plan is complete, wrap its Markdown in <proposed_plan> and </proposed_plan> on separate lines. Do not wrap ordinary discussion or questions. Wait for a later explicit implementation request.';

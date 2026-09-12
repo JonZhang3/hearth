@@ -9,7 +9,7 @@ import { ChatThreadStatusSchema, AgentNavigationEventSchema } from './chat.ts';
 export const RuntimeEventTypeSchema = z.enum([
   'provider.changed', 'session.started', 'session.state.changed', 'session.exited',
   'thread.recovery.failed', 'turn.started', 'turn.completed', 'turn.interrupted', 'turn.failed',
-  'content.delta', 'item.started', 'item.updated', 'item.completed',
+  'content.delta', 'content.completed', 'plan.delta', 'plan.completed', 'item.started', 'item.updated', 'item.completed',
   'approval.requested', 'approval.resolved', 'userInput.requested', 'userInput.resolved',
   'thread.forked', 'thread.history.changed', 'turn.steer.accepted', 'turn.steer.rejected',
   'runtime.warning', 'runtime.error', 'thread.metadata.updated',
@@ -44,6 +44,15 @@ export const ProviderToolActivityPayloadSchema = z.object({
   title: z.string().trim().min(1).max(512).optional(),
   target: z.string().optional(),
   detail: z.string().optional(),
+  input: z.unknown().optional(),
+  result: z.object({
+    structured: z.unknown().optional(),
+    images: z.array(z.object({ mimeType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), data: z.string().max(14 * 1024 * 1024) })).max(8).optional(),
+    links: z.array(z.object({ url: z.string(), label: z.string() })).optional(),
+  }).optional(),
+  outputDelta: z.string().optional(),
+  exitCode: z.number().int().optional(),
+  changedFiles: z.array(z.string()).optional(),
   status: z.enum(['inProgress', 'completed', 'failed', 'declined', 'stopped']),
   data: z.record(z.string(), z.unknown()).optional(),
 });

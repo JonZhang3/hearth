@@ -39,6 +39,7 @@ interface ChatComposerProps {
   stopLabel?: string;
   className?: string;
   leadingAction?: ReactNode;
+  trailingAction?: ReactNode;
   minRows?: number;
   maxRows?: number;
   'aria-label'?: string;
@@ -247,7 +248,8 @@ function ComposerEditor(props: ChatComposerProps) {
       <input ref={inputRef} type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp" className="hidden" onChange={(event) => { void addImages(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
       <Button type="button" variant="ghost" size="icon-sm" aria-label={t('chatComposer.attachImage')} disabled={uploading || props.readOnly || state?.snapshot?.capabilities?.images === false} onClick={() => inputRef.current?.click()}><HugeiconsIcon icon={Attachment01Icon} /></Button>
       {props.leadingAction}
-      <MotionButton type="button" size="icon" className="ml-auto size-8 shrink-0 rounded-full" disabled={props.loading ? false : !canSend} aria-label={props.loading ? props.stopLabel : props.submitLabel} onClick={() => { if (props.loading) props.onStop(); else props.onSubmit(); editor.focus(); }}>
+      {props.trailingAction}
+      <MotionButton type="button" size="icon" className=" size-8 shrink-0 rounded-full" disabled={props.loading ? false : !canSend} aria-label={props.loading ? props.stopLabel : props.submitLabel} onClick={() => { if (props.loading) props.onStop(); else props.onSubmit(); editor.focus(); }}>
         {/* Keep the action swap within its fixed slot and honor reduced motion. */}
         <AnimatePresence initial={false} mode="popLayout">
           <motion.span

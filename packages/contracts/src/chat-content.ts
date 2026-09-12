@@ -46,6 +46,7 @@ export const ChatResourceSchema = z.object({
 export type ChatResource = z.infer<typeof ChatResourceSchema>;
 
 export const ChatActionSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('session.retry') }),
   z.object({ action: z.literal('image.import'), name: z.string().min(1).max(255), data: ProviderImageInputSchema.shape.data }),
   z.object({ action: z.literal('image.read'), id: z.string().uuid() }),
   z.object({ action: z.literal('resources') }),
@@ -55,6 +56,7 @@ export const ChatActionSchema = z.discriminatedUnion('action', [
 ]);
 export type ChatAction = z.infer<typeof ChatActionSchema>;
 export const ChatActionResultSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('session.retry'), status: z.enum(['ready', 'blocked']) }),
   z.object({ action: z.literal('image.import'), image: ChatImageSchema }),
   z.object({ action: z.literal('image.read'), image: ProviderImageInputSchema }),
   z.object({ action: z.literal('resources'), resources: z.array(ChatResourceSchema) }),

@@ -1,3 +1,4 @@
+import { CHAT_PLAN_RESPONSE_INSTRUCTIONS } from '../chat-plan';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
 import type { ApprovalResponseInput, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, RuntimeMode, SendTurnInput, StartSessionInput, ThreadId, TurnId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
 import { TurnIdSchema } from '@hearth/contracts';
@@ -205,6 +206,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       directory: context.session.cwd,
       ...(model ? { model } : {}),
       ...(input.interactionMode ? { agent: input.interactionMode === 'plan' ? 'plan' : 'build' } : {}),
+      ...(input.interactionMode === 'plan' ? { system: CHAT_PLAN_RESPONSE_INSTRUCTIONS } : {}),
       parts: [...(input.input ? [{ type: 'text' as const, text: input.input }] : []), ...(input.images ?? []).map((image) => ({ type: 'file' as const, mime: image.mimeType, url: `data:${image.mimeType};base64,${image.data}` }))],
     });
     return {
@@ -422,24 +424,24 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async respondPermission(input: ApprovalResponseInput): Promise<void> {
     const context = this.requireSession(input.threadId);
     if (!context.pendingPermissions.has(input.requestId)) throw new HearthRuntimeError('APPROVAL_NOT_FOUND', `Unknown OpenCode approval ${input.requestId}.`, false, 'opencode');
-    context.pendingPermissions.delete(input.requestId);
     await context.client.permission.reply({
       requestID: input.requestId,
       directory: context.session.cwd,
       reply: input.decision === 'acceptForSession' ? 'always' : input.decision === 'accept' ? 'once' : 'reject',
     });
+    context.pendingPermissions.delete(input.requestId);
     this.queue.push(runtimeEvent(this.config, 'approval.resolved', { decision: input.decision }, { threadId: input.threadId, requestId: input.requestId }));
   }
 
   async respondQuestion(input: UserInputResponse): Promise<void> {
     const context = this.requireSession(input.threadId);
     if (!context.pendingQuestions.has(input.requestId)) throw new HearthRuntimeError('USER_INPUT_NOT_FOUND', `Unknown OpenCode question ${input.requestId}.`, false, 'opencode');
-    context.pendingQuestions.delete(input.requestId);
     await context.client.question.reply({
       requestID: input.requestId,
       directory: context.session.cwd,
       answers: Object.values(input.answers),
     });
+    context.pendingQuestions.delete(input.requestId);
     this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { answers: input.answers }, { threadId: input.threadId, requestId: input.requestId }));
   }
 
@@ -550,7 +552,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       this.queue.push(runtimeEvent(this.config, 'approval.requested', {
         properties,
         automaticApprovalError: error instanceof Error ? error.message : String(error),
-      }, { threadId: context.session.threadId, turnId, requestId }));
+      }, { threadId: context.session.threadId, turnId, requestId, itemId: readString(asRecord(properties?.tool), 'callID') }));
     }
   }
 
@@ -599,6 +601,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
             },
           ),
         );
+      if (!delta && (partType === 'text' || partType === 'reasoning') && typeof part?.text === 'string') {
+        this.queue.push(runtimeEvent(this.config, 'content.completed', { delta: part.text, stream: partType === 'reasoning' ? 'reasoning' : 'assistant', blockId: readString(part, 'id') }, { threadId: context.session.threadId, turnId, itemId: readString(part, 'id'), providerRefs }));
+      }
       this.queue.push(
         runtimeEvent(
           this.config,
@@ -676,12 +681,15 @@ export class OpenCodeAdapter implements ProviderAdapter {
           void this.autoApprovePermission(context, requestId, turnId, properties);
         } else {
           context.pendingPermissions.add(requestId);
-          this.queue.push(runtimeEvent(this.config, 'approval.requested', { properties }, { threadId: context.session.threadId, turnId, requestId }));
+          this.queue.push(runtimeEvent(this.config, 'approval.requested', { properties, options: ['accept', 'acceptForSession', 'decline'] }, { threadId: context.session.threadId, turnId, requestId, itemId: readString(asRecord(properties?.tool), 'callID') }));
         }
       }
     } else if (type === 'permission.replied') {
       const requestId = readString(properties, 'requestID');
-      if (requestId) context.pendingPermissions.delete(requestId);
+      if (requestId) {
+        context.pendingPermissions.delete(requestId);
+        this.queue.push(runtimeEvent(this.config, 'approval.resolved', { decision: properties?.reply === 'reject' ? 'decline' : properties?.reply === 'always' ? 'acceptForSession' : 'accept' }, { threadId: context.session.threadId, turnId, requestId }));
+      }
       this.queue.push(
         runtimeEvent(
           this.config,
@@ -716,7 +724,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
       }
     } else if (type === 'question.replied' || type === 'question.rejected') {
       const requestId = readString(properties, 'requestID');
-      if (requestId) context.pendingQuestions.delete(requestId);
+      if (requestId) {
+        context.pendingQuestions.delete(requestId);
+        this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { answers: properties?.answers, cancelled: type === 'question.rejected' }, { threadId: context.session.threadId, turnId, requestId }));
+      }
       this.queue.push(
         runtimeEvent(
           this.config,

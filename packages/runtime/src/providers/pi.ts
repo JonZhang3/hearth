@@ -1,3 +1,4 @@
+import { CHAT_PLAN_RESPONSE_INSTRUCTIONS } from '../chat-plan';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -12,6 +13,7 @@ import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from './shared';
 
 interface PiContext {
+  currentMessageId?: string;
   session: ProviderSession;
   sdkSession: any;
   sessionRuntime: any;
@@ -141,7 +143,7 @@ export class PiAdapter implements ProviderAdapter {
       updatedAt: now(),
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     };
-    const prompt = input.interactionMode === 'plan' ? `Plan the requested work without making changes. Return a concrete implementation plan for user approval.\n\n${input.input}` : input.input;
+    const prompt = input.interactionMode === 'plan' ? `${CHAT_PLAN_RESPONSE_INSTRUCTIONS}\n\n${input.input}` : input.input;
     void context.sdkSession.prompt(prompt, { images: input.images?.map((image) => ({ type: 'image', data: image.data, mimeType: image.mimeType })) }).catch((error: unknown) => this.failTurn(context, error));
     return {
       threadId: input.threadId,
@@ -151,7 +153,10 @@ export class PiAdapter implements ProviderAdapter {
   }
 
   async interruptTurn(input: InterruptTurnInput): Promise<void> {
-    await this.requireSession(input.threadId).sdkSession.abort();
+    const context = this.requireSession(input.threadId);
+    for (const resolve of context.extensionUi.values()) resolve(undefined);
+    context.extensionUi.clear();
+    await context.sdkSession.abort();
   }
 
   async steerTurn(input: { threadId: ThreadId; input: string }): Promise<void> {
@@ -315,6 +320,8 @@ export class PiAdapter implements ProviderAdapter {
   async stopSession(threadId: ThreadId): Promise<void> {
     const context = this.sessions.get(threadId);
     if (!context) return;
+    for (const resolve of context.extensionUi.values()) resolve(undefined);
+    context.extensionUi.clear();
     context.unsubscribe();
     await context.sessionRuntime.dispose().catch(() => undefined);
     this.sessions.delete(threadId);
@@ -571,7 +578,7 @@ export class PiAdapter implements ProviderAdapter {
       confirm: (title: string, message: string, config?: unknown) => request('confirm', { title, message, config }, Boolean),
       input: (title: string, placeholder?: string, config?: unknown) => request('input', { title, placeholder, config }, (value) => (typeof value === 'string' ? value : undefined)),
       editor: (title: string, prefill?: string) => request('editor', { title, prefill }, (value) => (typeof value === 'string' ? value : undefined)),
-      custom: () => request('custom', {}),
+      custom: async () => { update('notify', { message: 'Custom extension UI is unavailable.', type: 'warning' }); return undefined; },
       notify: (message: string, type?: string) => update('notify', { message, type }),
       setStatus: (key: string, value?: string) => update('setStatus', { key, value }),
       setWorkingMessage: (message?: string) => update('setWorkingMessage', { message }),
@@ -620,12 +627,15 @@ export class PiAdapter implements ProviderAdapter {
       sessionId: context.sdkSession.sessionId,
       ...(entryId ? { entryId } : {}),
     };
-    if (type === 'message_update') {
+    if (type === 'message_start') {
+      const message = asRecord(event?.message);
+      if (message?.role === 'assistant') context.currentMessageId = entryId ?? (typeof message.timestamp === 'number' ? String(message.timestamp) : id());
+    } else if (type === 'message_update') {
       const assistantEvent = asRecord(event?.assistantMessageEvent);
       const assistantEventType = readString(assistantEvent, 'type');
       const delta = readString(assistantEvent, 'delta');
       const contentIndex = typeof assistantEvent?.contentIndex === 'number' ? String(assistantEvent.contentIndex) : undefined;
-      const blockId = [entryId, contentIndex].filter(Boolean).join(':') || undefined;
+      const blockId = [entryId ?? context.currentMessageId, contentIndex].filter(Boolean).join(':') || undefined;
       if (delta && (assistantEventType === 'text_delta' || assistantEventType === 'thinking_delta'))
         this.queue.push(
           contentDeltaEvent(
@@ -638,6 +648,15 @@ export class PiAdapter implements ProviderAdapter {
             { threadId: context.session.threadId, turnId, ...(entryId ? { itemId: entryId } : {}), providerRefs },
           ),
         );
+    } else if (type === 'message_end') {
+      const message = asRecord(event?.message);
+      if (message?.role === 'assistant' && Array.isArray(message.content)) {
+        for (const [index, block] of message.content.entries()) {
+          const item = asRecord(block);
+          const text = item?.type === 'text' ? readString(item, 'text') : item?.type === 'thinking' ? readString(item, 'thinking') : undefined;
+          if (text !== undefined) this.queue.push(runtimeEvent(this.config, 'content.completed', { delta: text, stream: item?.type === 'thinking' ? 'reasoning' : 'assistant', blockId: [entryId ?? context.currentMessageId, String(index)].filter(Boolean).join(':') }, { threadId: context.session.threadId, turnId, providerRefs }));
+        }
+      }
     } else if (type === 'tool_execution_start' || type === 'tool_execution_update' || type === 'tool_execution_end') {
       const eventType = type === 'tool_execution_start' ? 'item.started' : type === 'tool_execution_end' ? 'item.completed' : 'item.updated';
       const toolName = readString(event, 'toolName') ?? 'Tool';
