@@ -352,27 +352,50 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
               <li key={agentKey} className={cn('group/agent relative', !compact ? 'mr-1.5 ml-4' : 'shrink-0')} style={compact ? { zIndex: active ? 2 : 1 } : undefined}>
                 <HoverCard open={!contextAgent && openAgentCardKey === agentKey} onOpenChange={(open) => setOpenAgentCardKey(open ? agentKey : undefined)} openDelay={250} closeDelay={100}>
                   <HoverCardTrigger asChild>
-                    <SidebarMenuSubButton asChild isActive={active} className={cn('translate-x-0 text-muted-foreground transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sidebar-hover hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent', !compact ? 'w-full pl-3 pr-1.5 group-hover/agent:bg-sidebar-hover group-hover/agent:text-sidebar-accent-foreground group-hover/agent:data-active:bg-sidebar-accent' : 'size-6 justify-center rounded-sm bg-sidebar px-0 ring-1 ring-sidebar-border')}>
-                      <button
-                        type="button"
-                        aria-label={!compact ? undefined : summary.title}
-                        aria-current={active ? 'page' : undefined}
-                        onClick={() => {
-                          setOpenAgentCardKey(undefined);
-                          if (summary.kind === 'chat') onSelectChat(workspace, summary.threadId);
-                          else void activateTerminalPane(workspace.id, summary.tabId, summary.paneId);
-                        }}
-                      >
-                        <AgentIdentityIcon summary={summary} providerName={resolvedProviderName} />
-                        {!compact ? <>
-                          <span className="min-w-0 flex-1 truncate text-left font-normal">{summary.title}</span>
-                          <span className={cn('flex min-w-12 shrink-0 items-center justify-end gap-2 transition-opacity duration-150 motion-reduce:transition-none', canArchive && 'group-hover/agent:pointer-events-none group-hover/agent:opacity-0 group-focus-within/agent:pointer-events-none group-focus-within/agent:opacity-0')}>
-                            {relativeTime ? <span className="text-[calc(var(--ui-font-size)-2px)] font-normal tabular-nums text-muted-foreground">{relativeTime.compact}</span> : null}
-                            {visibleActivity !== 'idle' ? <span className="flex size-3.5 shrink-0 items-center justify-center"><AgentActivityIndicator activity={visibleActivity} showLabel={false} tooltip={false} t={t} /></span> : null}
-                          </span>
-                        </> : null}
-                      </button>
-                    </SidebarMenuSubButton>
+                    {/* Keep both row actions inside one non-button trigger so moving to Archive preserves the HoverCard. */}
+                    <div className="relative">
+                      <SidebarMenuSubButton asChild isActive={active} className={cn('translate-x-0 text-muted-foreground transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sidebar-hover hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent', !compact ? 'w-full pl-3 pr-1.5 group-hover/agent:bg-sidebar-hover group-hover/agent:text-sidebar-accent-foreground group-hover/agent:data-active:bg-sidebar-accent' : 'size-6 justify-center rounded-sm bg-sidebar px-0 ring-1 ring-sidebar-border')}>
+                        <button
+                          type="button"
+                          aria-label={!compact ? undefined : summary.title}
+                          aria-current={active ? 'page' : undefined}
+                          onClick={() => {
+                            setOpenAgentCardKey(undefined);
+                            if (summary.kind === 'chat') onSelectChat(workspace, summary.threadId);
+                            else void activateTerminalPane(workspace.id, summary.tabId, summary.paneId);
+                          }}
+                        >
+                          <AgentIdentityIcon summary={summary} providerName={resolvedProviderName} />
+                          {!compact ? <>
+                            <span className="min-w-0 flex-1 truncate text-left font-normal">{summary.title}</span>
+                            <span className={cn('flex min-w-12 shrink-0 items-center justify-end gap-2 transition-opacity duration-150 motion-reduce:transition-none', canArchive && 'group-hover/agent:pointer-events-none group-hover/agent:opacity-0 group-focus-within/agent:pointer-events-none group-focus-within/agent:opacity-0')}>
+                              {relativeTime ? <span className="text-[calc(var(--ui-font-size)-2px)] font-normal tabular-nums text-muted-foreground">{relativeTime.compact}</span> : null}
+                              {visibleActivity !== 'idle' ? <span className="flex size-3.5 shrink-0 items-center justify-center"><AgentActivityIndicator activity={visibleActivity} showLabel={false} tooltip={false} t={t} /></span> : null}
+                            </span>
+                          </> : null}
+                        </button>
+                      </SidebarMenuSubButton>
+                      {!compact && canArchive ? (
+                        // Center outside the Button so its pressed translation cannot replace row alignment.
+                        <span className="pointer-events-none absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/agent:opacity-100 group-focus-within/agent:opacity-100">
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="size-6 group-hover/agent:pointer-events-auto group-focus-within/agent:pointer-events-auto"
+                                aria-label={t('navigation.archiveChat')}
+                                disabled={disabled}
+                                onClick={(event) => { event.stopPropagation(); void runAgentAction(summary, 'archive'); }}
+                              >
+                                <HugeiconsIcon icon={Archive02Icon} className="size-3.5" aria-hidden />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent side="top" sideOffset={6}>{t('navigation.archiveChat')}</TooltipContent>
+                          </Tooltip>
+                        </span>
+                      ) : null}
+                    </div>
                   </HoverCardTrigger>
                   <HoverCardContent
                     side="right"
@@ -398,28 +421,6 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
                     </div> : null}
                   </HoverCardContent>
                 </HoverCard>
-                {!compact && canArchive ? (
-                  // Center outside the Button so its pressed translation cannot replace row alignment.
-                  <span className="pointer-events-none absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/agent:opacity-100 group-focus-within/agent:opacity-100">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-6 group-hover/agent:pointer-events-auto group-focus-within/agent:pointer-events-auto"
-                          aria-label={t('navigation.archiveChat')}
-                          disabled={disabled}
-                          onPointerEnter={() => setOpenAgentCardKey(undefined)}
-                          onFocus={() => setOpenAgentCardKey(undefined)}
-                          onClick={(event) => { event.stopPropagation(); void runAgentAction(summary, 'archive'); }}
-                        >
-                          <HugeiconsIcon icon={Archive02Icon} className="size-3.5" aria-hidden />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side="right" sideOffset={6}>{t('navigation.archiveChat')}</TooltipContent>
-                    </Tooltip>
-                  </span>
-                ) : null}
               </li>
               </ContextMenuTrigger>
               <ContextMenuContent>
