@@ -7,13 +7,14 @@ interface SidebarVirtualListProps<T> {
   getKey(row: T): string;
   estimateSize(row: T): number;
   renderRow(row: T): ReactNode;
+  gap?: number;
   protectedKeys?: readonly string[];
   overscan?: number;
   onRangeChange?(rows: readonly T[]): void;
 }
 
 /** Virtualizes measured rows against the Sidebar's single native scroll container. */
-export function SidebarVirtualList<T>({ rows, scrollRef, getKey, estimateSize, renderRow, protectedKeys = [], overscan = 10, onRangeChange }: SidebarVirtualListProps<T>) {
+export function SidebarVirtualList<T>({ rows, scrollRef, getKey, estimateSize, renderRow, gap = 0, protectedKeys = [], overscan = 10, onRangeChange }: SidebarVirtualListProps<T>) {
   const root = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   const [focusKey, setFocusKey] = useState<string>();
@@ -29,6 +30,7 @@ export function SidebarVirtualList<T>({ rows, scrollRef, getKey, estimateSize, r
     useAnimationFrameWithResizeObserver: true,
     getItemKey: (index) => keys[index]!,
     estimateSize: (index) => estimateSize(rows[index]!),
+    gap,
     scrollMargin: margin,
     overscan,
     rangeExtractor: (range) => {

@@ -26,6 +26,8 @@ import { providerDisplayName } from '../providers/provider-presentation';
 
 const COLLAPSED_WORKSPACES_STORAGE_KEY = 'hearth-sidebar-collapsed-workspaces';
 const COLLAPSED_PROJECTS_STORAGE_KEY = 'hearth-sidebar-collapsed-projects';
+/** Separates adjacent Project, Workspace, and Agent navigation items. */
+const NAVIGATION_ITEM_GAP = 2;
 
 interface WorkspaceSidebarProps {
   isMac: boolean;
@@ -301,7 +303,7 @@ function VirtualAgentRows({ workspace, navigation, scrollRef, renderAgent, prote
       {navigation.loading && <Spinner className="size-3.5 shrink-0" />}
       {navigation.loading ? t('navigation.loadingAgents') : t('navigation.noAgents')}
     </div>}
-    <SidebarVirtualList rows={rows} scrollRef={scrollRef} getKey={(row) => row.key} estimateSize={() => 28} protectedKeys={protectedKey ? [protectedKey] : []}
+    <SidebarVirtualList rows={rows} scrollRef={scrollRef} getKey={(row) => row.key} estimateSize={() => 28} gap={NAVIGATION_ITEM_GAP} protectedKeys={protectedKey ? [protectedKey] : []}
       renderRow={(row) => row.summary ? <ul>{renderAgent(row.summary, false)}</ul> : row.footer
         ? <Button variant="ghost" size="sm" className="ml-4 font-normal" disabled={navigation.loading} onClick={() => void (navigation.error ? agentNavigation.load(workspace.id, true) : agentNavigation.expandAll(workspace.id))}>
             {navigation.loading ? <Spinner className="size-3.5" /> : navigation.error ? t('common.refresh') : t('navigation.expandAllAgents')}
@@ -562,7 +564,7 @@ export function WorkspaceSidebar({ isMac, projects, application, onAddProject, o
           </Button>
           <SidebarGroupContent>
             {projects.length === 0 ? <p className="px-2 py-1 text-xs text-muted-foreground">{t('navigation.noProjects')}</p> : (
-<SidebarVirtualList scrollRef={scrollRef} rows={projectRows} getKey={(row) => row.key} overscan={1}
+<SidebarVirtualList scrollRef={scrollRef} rows={projectRows} getKey={(row) => row.key} gap={NAVIGATION_ITEM_GAP} overscan={1}
                 onRangeChange={(rows) => { visibleWorkspaceIds.current = new Set(rows.flatMap((row) => row.workspace ? [row.workspace.id] : [])); }}
                 protectedKeys={[renameAgent?.workspaceId, ...(contextAgent ? useAppStore.getState().workspaceAgentSummaries.filter((summary) => workspaceAgentSummaryKey(summary) === contextAgent).map((summary) => summary.workspaceId) : [])].filter((id): id is Workspace['id'] => Boolean(id))}
                 estimateSize={(row) => {
