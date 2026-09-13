@@ -61,6 +61,7 @@ import {
   getBuiltinTerminalTheme,
   terminalPaneExecutionKey,
   terminalRgbaToHex,
+  terminalThemeWithBackground,
   TERMINAL_FONT_FAMILY,
 } from "./terminal-theme";
 import "@xterm/xterm/css/xterm.css";
@@ -116,11 +117,15 @@ function terminalSelectionColors(host: HTMLElement): { active: string; inactive:
   }
 }
 
-/** Applies application selection tokens without allowing App surface colors into the terminal palette. */
-function terminalThemeWithSelection(host: HTMLElement, theme: ITheme): ITheme {
+/** Applies App surface tokens while preserving the Terminal-specific foreground and ANSI palette. */
+function terminalThemeWithApplicationColors(host: HTMLElement, theme: ITheme): ITheme {
+  const backgroundTheme = terminalThemeWithBackground(
+    theme,
+    host.ownerDocument.defaultView?.getComputedStyle(host).getPropertyValue('--background') ?? '',
+  );
   const selection = terminalSelectionColors(host);
   return {
-    ...theme,
+    ...backgroundTheme,
     selectionBackground: selection.active || theme.selectionBackground,
     selectionInactiveBackground: selection.inactive || theme.selectionInactiveBackground,
   };
@@ -211,7 +216,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     const terminal = terminalRef.current;
     const host = hostRef.current;
     if (!terminal || !host) return;
-    terminal.options.theme = terminalThemeWithSelection(host, terminalTheme);
+    terminal.options.theme = terminalThemeWithApplicationColors(host, terminalTheme);
     terminal.options.minimumContrastRatio = resolvedTheme === "light" ? 4.5 : 1;
     terminal.refresh(0, Math.max(0, terminal.rows - 1));
   }, [resolvedTheme, terminalTheme]);
@@ -271,7 +276,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       scrollback: 5_000,
       scrollbar: { width: SCROLLBAR_TRACK_SIZE },
       minimumContrastRatio: resolvedTheme === "light" ? 4.5 : 1,
-      theme: terminalThemeWithSelection(host, terminalTheme),
+      theme: terminalThemeWithApplicationColors(host, terminalTheme),
     });
     terminalRef.current = terminal;
     const fit = new FitAddon();
@@ -926,7 +931,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
           <section
             ref={menuTriggerRef}
             className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
-            style={{ backgroundColor: terminalTheme.background, color: terminalTheme.foreground }}
+            style={{ backgroundColor: 'var(--background)', color: terminalTheme.foreground }}
             onContextMenu={() => {
               if (!linkMenuInvocationRef.current) setMenuMode({ kind: 'terminal' });
             }}
@@ -934,7 +939,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
             <div
               ref={hostRef}
               className="terminal-host min-h-0 min-w-0 flex-1 p-1"
-              style={{ backgroundColor: terminalTheme.background, color: terminalTheme.foreground }}
+              style={{ backgroundColor: 'var(--background)', color: terminalTheme.foreground }}
             />
             {error ? <div className="absolute inset-x-3 bottom-3 rounded-md bg-destructive px-3 py-2 text-xs text-destructive-foreground">{error}</div> : null}
           </section>

@@ -11,6 +11,13 @@ export function terminalRgbaToHex(red: number, green: number, blue: number, alph
   return `#${toHex(red)}${toHex(green)}${toHex(blue)}${toHex(alpha)}`;
 }
 
+/** Applies the App background token when it is already in xterm-compatible Hex syntax. */
+export function terminalThemeWithBackground(theme: ITheme, backgroundToken: string): ITheme {
+  const background = backgroundToken.trim();
+  if (!/^#[\da-f]{6}$/i.test(background)) return { ...theme };
+  return { ...theme, background, cursorAccent: background };
+}
+
 /** Returns a stable identity for changes that require a new PTY attachment. */
 export function terminalPaneExecutionKey(pane: TerminalPaneConfig): string {
   return JSON.stringify({

@@ -8,6 +8,7 @@ import {
   TERMINAL_FONT_FAMILY,
   terminalPaneExecutionKey,
   terminalRgbaToHex,
+  terminalThemeWithBackground,
 } from "../src/renderer/features/terminal/terminal-theme";
 import { SCROLLBAR_TRACK_SIZE } from "../src/renderer/theme/scrollbar-state";
 
@@ -42,6 +43,24 @@ describe("Terminal appearance", () => {
   test("serializes application selection colors to xterm-compatible alpha hex", () => {
     expect(terminalRgbaToHex(234, 88, 12, 102)).toBe("#ea580c66");
     expect(terminalRgbaToHex(173, 63, 22, 143)).toBe("#ad3f168f");
+  });
+
+  test("applies the Hex application background to xterm and its cursor contrast color", () => {
+    const theme = getBuiltinTerminalTheme("hearth-dark");
+    expect(terminalThemeWithBackground(theme, " #0a0a0a ")).toMatchObject({
+      background: "#0a0a0a",
+      cursorAccent: "#0a0a0a",
+    });
+    expect(terminalThemeWithBackground(theme, "oklch(0.145 0 0)")).toMatchObject({
+      background: "#282c34",
+      cursorAccent: "#282c34",
+    });
+  });
+
+  test("defines xterm-compatible Hex background tokens for both color modes", () => {
+    const css = fs.readFileSync(new URL("../../../packages/ui/src/styles/globals.css", import.meta.url), "utf8");
+    expect(css).toMatch(/:root\s*\{[\s\S]*?--background:\s*#ffffff;/);
+    expect(css).toMatch(/\.dark\s*\{[\s\S]*?--background:\s*#0a0a0a;/);
   });
 
   test("defines readable selection tokens for both color modes", () => {
