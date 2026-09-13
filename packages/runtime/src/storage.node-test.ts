@@ -172,7 +172,7 @@ test('runtime storage migrates to product snapshots and removes experimental cha
     assert.ok(!names.includes('runtime_events'));
     assert.deepEqual(
       (inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9],
     );
     inspected.close();
   } finally {

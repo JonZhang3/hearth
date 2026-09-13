@@ -4,7 +4,7 @@ import { AgentNavigationSnapshotSchema, AgentHistoryReadSchema, AgentHistoryResu
 import { RuntimeEventEnvelopeSchema } from './events.ts';
 import { SshConfigHostListResultSchema, SshConnectionProfileIdSchema, SshResolvedConfigSchema, SshTargetCreateSchema, SshTargetSchema, SshTargetUpdateSchema } from './ssh.ts';
 import { TerminalAgentManageInputSchema, RuntimeInstanceIdSchema, TerminalAckDataParamsSchema, TerminalCloseGuardParamsSchema, TerminalCloseGuardResultSchema, TerminalCloseParamsSchema, TerminalCloseResultSchema, TerminalCloseTabParamsSchema, TerminalCloseTabResultSchema, TerminalClearParamsSchema, TerminalClearResultSchema, TerminalCreateParamsSchema, TerminalCreateResultSchema, TerminalGetSnapshotParamsSchema, TerminalListParamsSchema, TerminalListResultSchema, TerminalReadyParamsSchema, TerminalResizeParamsSchema, TerminalLinkClassificationSchema, TerminalSetVisibilityParamsSchema, TerminalShutdownAllResultSchema, TerminalSignalParamsSchema, TerminalClassifyLinkTargetParamsSchema, TerminalLinkTargetSchema, TerminalResolveLinkTargetParamsSchema, TerminalSnapshotSchema, TerminalWriteParamsSchema, TerminalWriteResultSchema } from './terminal.ts';
-import { ApplicationSessionSchema, ProjectAddInputSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectIdSchema, ProjectWithWorkspacesSchema, TerminalProviderTabCreateInputSchema, TerminalProviderTabCreateResultSchema, WorkspaceDirtyDraftRefSchema, WorkspaceIdSchema, WorkspaceSessionSchema } from './workspace.ts';
+import { ApplicationSessionSchema, ProjectAddInputSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectIdSchema, ProjectRemoveInspectionSchema, ProjectUpdateInputSchema, ProjectWithWorkspacesSchema, TerminalProviderTabCreateInputSchema, TerminalProviderTabCreateResultSchema, WorkspaceCreateInputSchema, WorkspaceCreateOptionsSchema, WorkspaceCreateResultSchema, WorkspaceDirtyDraftRefSchema, WorkspaceIdSchema, WorkspaceReferenceSearchInputSchema, WorkspaceReferenceSearchResultSchema, WorkspaceRemoveInputSchema, WorkspaceRemoveInspectionSchema, WorkspaceRemoveResultSchema, WorkspaceSchema, WorkspaceSessionSchema, WorkspaceUpdateInputSchema } from './workspace.ts';
 import { ApprovalResponseInputSchema, CancelCommitMessageGenerationResultSchema, GenerateCommitMessageInputSchema, GenerateCommitMessageResultSchema, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderBackgroundActivitySchema, ProviderHostPowerStateSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderMaintenancePreviewSchema, ProviderMaintenanceResolutionIdSchema, ProviderMaintenanceResultSchema, ProviderSettingsEntrySchema, ProviderSettingsPatchSchema, ThreadIdSchema, UserInputResponseSchema } from './provider.ts';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileReferenceResolutionSchema, FileRelativePathSchema, FileRenameResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
@@ -37,6 +37,15 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('project.clone', ProjectCloneInputSchema),
   request('project.create', ProjectCreateInputSchema),
   request('project.sync', z.object({ projectId: ProjectIdSchema })),
+  request('project.update', ProjectUpdateInputSchema),
+  request('project.remove.inspect', z.object({ projectId: ProjectIdSchema })),
+  request('project.remove', z.object({ projectId: ProjectIdSchema })),
+  request('workspace.createOptions', z.object({ projectId: ProjectIdSchema })),
+  request('workspace.references.search', WorkspaceReferenceSearchInputSchema),
+  request('workspace.create', WorkspaceCreateInputSchema),
+  request('workspace.update', WorkspaceUpdateInputSchema),
+  request('workspace.remove.inspect', z.object({ workspaceId: WorkspaceIdSchema })),
+  request('workspace.remove', WorkspaceRemoveInputSchema),
   request('workspaceSession.get', z.object({ workspaceId: WorkspaceIdSchema })),
   request('workspaceSession.listAgentSummaries', EmptyParamsSchema),
   request('workspaceSession.agentSnapshot', EmptyParamsSchema),
@@ -222,6 +231,15 @@ export const RuntimeResultSchemas = {
   'project.clone': ProjectWithWorkspacesSchema,
   'project.create': ProjectWithWorkspacesSchema,
   'project.sync': ProjectWithWorkspacesSchema,
+  'project.update': ProjectWithWorkspacesSchema,
+  'project.remove.inspect': ProjectRemoveInspectionSchema,
+  'project.remove': z.array(ProjectWithWorkspacesSchema),
+  'workspace.createOptions': WorkspaceCreateOptionsSchema,
+  'workspace.references.search': WorkspaceReferenceSearchResultSchema,
+  'workspace.create': WorkspaceCreateResultSchema,
+  'workspace.update': WorkspaceSchema,
+  'workspace.remove.inspect': WorkspaceRemoveInspectionSchema,
+  'workspace.remove': WorkspaceRemoveResultSchema,
   'workspaceSession.get': WorkspaceSessionSchema,
   'workspaceSession.listAgentSummaries': WorkspaceAgentSummariesSchema,
   'workspaceSession.agentSnapshot': AgentNavigationSnapshotSchema,

@@ -1,6 +1,6 @@
 import { ChatAttachments } from './chat-attachments.ts';
 import { ChatCheckpoints } from './chat-checkpoints.ts';
-import { RUNTIME_PROTOCOL_VERSION, type RuntimeInstanceId, type RuntimeRequest } from '@hearth/contracts';
+import { RUNTIME_PROTOCOL_VERSION, type RuntimeInstanceId, type RuntimeRequest, type WorkspaceId, type WorkspaceRemovalBlocker } from '@hearth/contracts';
 import { RuntimeEventBus } from './event-bus';
 import { SessionSnapshotStore } from './session-store';
 import { SshTargetManager } from './ssh-target-manager.ts';
@@ -17,6 +17,7 @@ import { ChatManager } from './chat-manager.ts';
 import { BrowserLocalServerManager } from './browser-local-server-manager.ts';
 import { InternalProcessRegistry } from './internal-process-registry.ts';
 import { AgentNavigation } from './agent-navigation.ts';
+import { HearthRuntimeError } from './errors.ts';
 
 /** Coordinates the first-stage product modules exposed over the runtime seam. */
 export class RuntimeHost {
@@ -41,10 +42,11 @@ export class RuntimeHost {
     databasePath: string,
     historyPath: string,
     private readonly runtimeInstanceId: RuntimeInstanceId,
+    workRoot?: string,
   ) {
     this.storage = new RuntimeStorage(databasePath);
     this.events = new RuntimeEventBus(runtimeInstanceId);
-    this.worktrees = new WorktreeManager(this.storage, this.events);
+    this.worktrees = new WorktreeManager(this.storage, this.events, workRoot);
     this.sessions = new SessionSnapshotStore(this.storage);
     this.sshTargets = new SshTargetManager(this.storage);
     this.agentSessions = new AgentSessionBridge(this.storage, join(dirname(historyPath), 'agent-hooks'));
@@ -98,6 +100,42 @@ export class RuntimeHost {
         return this.worktrees.createProject(request.params);
       case 'project.sync':
         return this.worktrees.syncProject(request.params.projectId);
+      case 'project.update':
+        return this.worktrees.updateProject(request.params);
+      case 'project.remove.inspect':
+        this.worktrees.requireExistingProject(request.params.projectId);
+        return { projectId: request.params.projectId, blockers: this.removalBlockers(this.storage.listWorkspaces(request.params.projectId).map(({ id }) => id)) };
+      case 'project.remove': {
+        this.worktrees.requireExistingProject(request.params.projectId);
+        const workspaceIds = this.storage.listWorkspaces(request.params.projectId).map(({ id }) => id);
+        const blockers = this.removalBlockers(workspaceIds);
+        if (blockers.length > 0) throw new HearthRuntimeError('PROJECT_REMOVE_BLOCKED', 'The Project cannot be removed until its blocking state is resolved.', false, undefined, { blockers });
+        const projects = this.worktrees.removeProject(request.params.projectId);
+        this.sessions.forgetWorkspaces(workspaceIds);
+        this.navigation.forgetWorkspaces(workspaceIds);
+        return projects;
+      }
+      case 'workspace.createOptions':
+        return this.worktrees.getWorkspaceCreateOptions(request.params.projectId);
+      case 'workspace.references.search':
+        return this.worktrees.searchWorkspaceReferences(request.params);
+      case 'workspace.create':
+        return this.worktrees.createWorkspace(request.params);
+      case 'workspace.update':
+        return this.worktrees.updateWorkspace(request.params);
+      case 'workspace.remove.inspect': {
+        const inspection = await this.worktrees.inspectWorkspaceRemoval(request.params.workspaceId);
+        return { ...inspection, blockers: [...new Set([...inspection.blockers, ...this.removalBlockers([request.params.workspaceId])])] };
+      }
+      case 'workspace.remove': {
+        const inspection = await this.worktrees.inspectWorkspaceRemoval(request.params.workspaceId);
+        const blockers = [...new Set([...inspection.blockers, ...this.removalBlockers([request.params.workspaceId])])];
+        if (blockers.length > 0) throw new HearthRuntimeError('WORKSPACE_REMOVE_BLOCKED', 'The Workspace cannot be removed until its blocking state is resolved.', false, undefined, { blockers });
+        const branchResult = await this.worktrees.removeWorkspace(request.params.workspaceId, request.params.deleteBranch);
+        this.sessions.forgetWorkspaces([request.params.workspaceId]);
+        this.navigation.forgetWorkspaces([request.params.workspaceId]);
+        return { projects: this.storage.listProjects(), ...branchResult };
+      }
       case 'workspaceSession.get':
         return this.sessions.getWorkspace(request.params.workspaceId);
       case 'workspaceSession.listAgentSummaries': {
@@ -283,6 +321,16 @@ export class RuntimeHost {
       case 'terminal.shutdownAll':
         return this.terminals.shutdownAll();
     }
+  }
+
+  /** Collects volatile Runtime blockers that Git and SQLite cannot observe alone. */
+  private removalBlockers(workspaceIds: readonly WorkspaceId[]): WorkspaceRemovalBlocker[] {
+    const ids = new Set(workspaceIds);
+    const blockers = new Set<WorkspaceRemovalBlocker>();
+    if (this.sessions.listDirtyDrafts().some(({ workspaceId }) => ids.has(workspaceId))) blockers.add('dirty-draft');
+    if (this.terminals.list({}).sessions.some(({ workspaceId }) => ids.has(workspaceId))) blockers.add('running-terminal');
+    if (this.navigation.snapshot().items.some((summary) => ids.has(summary.workspaceId) && ['working', 'connecting', 'waiting-permission', 'waiting-input', 'plan-ready'].includes(summary.activity))) blockers.add('running-agent');
+    return [...blockers];
   }
 
   async close(): Promise<void> {

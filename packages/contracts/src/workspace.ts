@@ -12,6 +12,9 @@ export type WorkspaceId = z.infer<typeof WorkspaceIdSchema>;
 export const ProjectVcsSchema = z.enum(['git', 'none']);
 export type ProjectVcs = z.infer<typeof ProjectVcsSchema>;
 
+export const ProjectDisplayNameSchema = z.string().trim().min(1).max(160);
+export const WorkspaceDisplayNameSchema = z.string().trim().min(1).max(160);
+
 export const ProjectSchema = z.object({
   id: ProjectIdSchema,
   name: z.string().min(1),
@@ -33,6 +36,7 @@ export const WorkspaceSchema = z.object({
   head: z.string().min(1).nullable(),
   isMainWorktree: z.boolean(),
   availability: WorkspaceAvailabilitySchema,
+  displayName: WorkspaceDisplayNameSchema.nullable().optional(),
 });
 export type Workspace = z.infer<typeof WorkspaceSchema>;
 
@@ -147,6 +151,104 @@ export const ProjectCreateInputSchema = z.object({
   parentPath: ProjectParentPathSchema,
 });
 export type ProjectCreateInput = z.infer<typeof ProjectCreateInputSchema>;
+
+export const ProjectUpdateInputSchema = z.object({
+  projectId: ProjectIdSchema,
+  name: ProjectDisplayNameSchema,
+});
+export type ProjectUpdateInput = z.infer<typeof ProjectUpdateInputSchema>;
+
+export const WorkspaceCreateInputSchema = z.object({
+  projectId: ProjectIdSchema,
+  name: WorkspaceDisplayNameSchema.optional(),
+  baseRef: z.string().trim().min(1).max(1_100).optional(),
+  branchName: z.string().trim().min(1).max(1_024).optional(),
+  reuseExistingBranch: z.boolean().default(false),
+});
+export type WorkspaceCreateInput = z.infer<typeof WorkspaceCreateInputSchema>;
+
+export const WorkspaceCreateReferenceSchema = z.object({
+  name: z.string().min(1).max(1_024),
+  fullName: z.string().min(1).max(1_100),
+  kind: z.enum(['local', 'remote']),
+  checkedOut: z.boolean(),
+});
+export type WorkspaceCreateReference = z.infer<typeof WorkspaceCreateReferenceSchema>;
+
+export const WorkspaceCreateOptionsSchema = z.object({
+  suggestedName: WorkspaceDisplayNameSchema,
+  defaultBaseRef: z.string().min(1).max(1_100).nullable(),
+  fetchWarning: z.string().max(2_000).nullable(),
+});
+export type WorkspaceCreateOptions = z.infer<typeof WorkspaceCreateOptionsSchema>;
+
+export const WorkspaceReferenceSearchInputSchema = z.object({
+  projectId: ProjectIdSchema,
+  query: z.string().trim().max(256).default(''),
+  cursor: z.string().min(1).max(1_100).nullable().default(null),
+  limit: z.number().int().min(1).max(100).default(50),
+});
+export type WorkspaceReferenceSearchInput = z.infer<typeof WorkspaceReferenceSearchInputSchema>;
+
+export const WorkspaceReferenceSearchResultSchema = z.object({
+  references: z.array(WorkspaceCreateReferenceSchema).max(100),
+  nextCursor: z.string().min(1).max(1_100).nullable(),
+});
+export type WorkspaceReferenceSearchResult = z.infer<typeof WorkspaceReferenceSearchResultSchema>;
+
+export const WorkspaceCreateResultSchema = z.object({
+  project: ProjectWithWorkspacesSchema,
+  workspace: WorkspaceSchema,
+  warning: z.string().max(2_000).nullable(),
+});
+export type WorkspaceCreateResult = z.infer<typeof WorkspaceCreateResultSchema>;
+
+export const WorkspaceUpdateInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  displayName: WorkspaceDisplayNameSchema,
+});
+export type WorkspaceUpdateInput = z.infer<typeof WorkspaceUpdateInputSchema>;
+
+export const WorkspaceRemovalBlockerSchema = z.enum([
+  'main-worktree',
+  'dirty-files',
+  'dirty-draft',
+  'running-terminal',
+  'running-agent',
+]);
+export type WorkspaceRemovalBlocker = z.infer<typeof WorkspaceRemovalBlockerSchema>;
+
+export const WorkspaceRemoveInspectionSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  path: z.string().min(1),
+  branch: z.string().min(1).nullable(),
+  defaultBaseRef: z.string().min(1).max(1_100).nullable(),
+  mergeStatus: z.enum(['merged', 'unmerged', 'unknown']),
+  blockers: z.array(WorkspaceRemovalBlockerSchema),
+});
+export type WorkspaceRemoveInspection = z.infer<typeof WorkspaceRemoveInspectionSchema>;
+
+export const WorkspaceRemoveInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  deleteBranch: z.boolean().default(false),
+});
+export type WorkspaceRemoveInput = z.infer<typeof WorkspaceRemoveInputSchema>;
+
+export const WorkspaceRemoveResultSchema = z.object({
+  projects: z.array(ProjectWithWorkspacesSchema),
+  deletedBranch: z.string().nullable(),
+  preservedBranch: z.object({
+    branchName: z.string().min(1).max(1_024),
+    head: z.string().min(1).nullable(),
+  }).nullable(),
+});
+export type WorkspaceRemoveResult = z.infer<typeof WorkspaceRemoveResultSchema>;
+
+export const ProjectRemoveInspectionSchema = z.object({
+  projectId: ProjectIdSchema,
+  blockers: z.array(WorkspaceRemovalBlockerSchema),
+});
+export type ProjectRemoveInspection = z.infer<typeof ProjectRemoveInspectionSchema>;
 
 export const ProjectCloneProgressPhaseSchema = z.enum([
   'preparing',

@@ -76,6 +76,187 @@ test('worktree manager deduplicates repositories and retains removed worktrees a
   }
 });
 
+test('worktree manager creates, labels, inspects, and removes a managed Workspace', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-managed-workspace-'));
+  const repository = join(directory, 'repo');
+  const workRoot = join(directory, 'managed', 'work');
+  mkdirSync(repository);
+  git(repository, 'init');
+  git(repository, 'config', 'user.email', 'test@example.com');
+  git(repository, 'config', 'user.name', 'Hearth Test');
+  git(repository, 'commit', '--allow-empty', '-m', 'initial');
+  const storage = new RuntimeStorage(':memory:');
+  const manager = new WorktreeManager(storage, undefined, workRoot);
+  try {
+    const project = await addDetectedProject(manager, repository);
+    const options = await manager.getWorkspaceCreateOptions(project.project.id);
+    assert.equal(options.fetchWarning, null);
+    assert.ok(options.defaultBaseRef);
+
+    const created = await manager.createWorkspace({ projectId: project.project.id, name: 'Feature One', baseRef: options.defaultBaseRef!, reuseExistingBranch: false });
+    assert.equal(created.workspace.displayName, 'Feature One');
+    assert.equal(created.workspace.branch, 'Feature-One');
+    assert.equal(created.workspace.path.startsWith(realpathSync(join(directory, 'managed'))), true);
+    assert.equal(existsSync(created.workspace.path), true);
+
+    const renamed = manager.updateWorkspace({ workspaceId: created.workspace.id, displayName: 'Readable name' });
+    assert.equal(renamed.displayName, 'Readable name');
+    assert.equal(renamed.branch, 'Feature-One');
+    assert.equal((await manager.syncProject(project.project.id)).workspaces.find(({ id }) => id === renamed.id)?.displayName, 'Readable name');
+    const inspection = await manager.inspectWorkspaceRemoval(created.workspace.id);
+    assert.equal(inspection.mergeStatus, 'merged');
+    assert.deepEqual(inspection.blockers, []);
+
+    assert.deepEqual(await manager.removeWorkspace(created.workspace.id, true), { deletedBranch: 'Feature-One', preservedBranch: null });
+    assert.equal(existsSync(created.workspace.path), false);
+    assert.equal(storage.getWorkspace(created.workspace.id), undefined);
+    assert.equal(execFileSync('git', ['-C', repository, 'branch', '--list', 'Feature-One'], { encoding: 'utf8' }).trim(), '');
+
+    manager.removeProject(project.project.id);
+    assert.equal(storage.listProjects().length, 0);
+    assert.equal(existsSync(repository), true);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager creates a tracking branch from a remote reference', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-remote-workspace-'));
+  const origin = join(directory, 'origin.git');
+  const seed = join(directory, 'seed');
+  const repository = join(directory, 'repo');
+  const workRoot = join(directory, 'managed', 'work');
+  mkdirSync(seed);
+  git(seed, 'init', '-b', 'main');
+  git(seed, 'config', 'user.email', 'test@example.com');
+  git(seed, 'config', 'user.name', 'Hearth Test');
+  git(seed, 'commit', '--allow-empty', '-m', 'initial');
+  execFileSync('git', ['init', '--bare', origin], { stdio: 'ignore' });
+  git(seed, 'remote', 'add', 'origin', origin);
+  git(seed, 'push', '-u', 'origin', 'main');
+  execFileSync('git', ['--git-dir', origin, 'symbolic-ref', 'HEAD', 'refs/heads/main'], { stdio: 'ignore' });
+  execFileSync('git', ['clone', origin, repository], { stdio: 'ignore' });
+  const storage = new RuntimeStorage(':memory:');
+  const manager = new WorktreeManager(storage, undefined, workRoot);
+  try {
+    const project = await addDetectedProject(manager, repository);
+    const options = await manager.getWorkspaceCreateOptions(project.project.id);
+    const referencePage = await manager.searchWorkspaceReferences({ projectId: project.project.id, query: 'origin/main', cursor: null, limit: 50 });
+    const remoteMain = referencePage.references.find(({ fullName }) => fullName === 'refs/remotes/origin/main');
+    assert.ok(remoteMain);
+    const created = await manager.createWorkspace({ projectId: project.project.id, name: 'Remote Work', baseRef: remoteMain.fullName, reuseExistingBranch: false });
+    assert.equal(execFileSync('git', ['-C', created.workspace.path, 'rev-parse', '--abbrev-ref', '@{upstream}'], { encoding: 'utf8' }).trim(), 'origin/main');
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager rejects Project paths that overlap the managed work root', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-project-overlap-'));
+  const workRoot = join(directory, 'managed', 'work');
+  const nested = join(workRoot, 'nested');
+  mkdirSync(nested, { recursive: true });
+  const storage = new RuntimeStorage(':memory:');
+  const manager = new WorktreeManager(storage, undefined, workRoot);
+  try {
+    for (const path of [join(directory, 'managed'), workRoot, nested]) {
+      await assert.rejects(
+        manager.addProject({ path, mode: 'folder' }),
+        (error: unknown) => error instanceof Error
+          && 'code' in error
+          && error.code === 'PROJECT_PATH_OVERLAPS_WORK_ROOT'
+          && error.message.includes(workRoot),
+      );
+    }
+    assert.equal(storage.listProjects().length, 0);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager searches Git references in bounded cursor pages', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-reference-search-'));
+  const repository = join(directory, 'repo');
+  mkdirSync(repository);
+  git(repository, 'init', '-b', 'main');
+  git(repository, 'config', 'user.email', 'test@example.com');
+  git(repository, 'config', 'user.name', 'Hearth Test');
+  git(repository, 'commit', '--allow-empty', '-m', 'initial');
+  for (const branch of ['feature-alpha', 'feature-beta', 'feature-gamma']) git(repository, 'branch', branch);
+  const storage = new RuntimeStorage(':memory:');
+  const manager = new WorktreeManager(storage, undefined, join(directory, 'managed', 'work'));
+  try {
+    const project = await addDetectedProject(manager, repository);
+    const first = await manager.searchWorkspaceReferences({ projectId: project.project.id, query: 'feature-', cursor: null, limit: 2 });
+    assert.equal(first.references.length, 2);
+    assert.ok(first.nextCursor);
+    const second = await manager.searchWorkspaceReferences({ projectId: project.project.id, query: 'feature-', cursor: first.nextCursor, limit: 2 });
+    assert.equal(second.references.length, 1);
+    assert.equal(second.nextCursor, null);
+    assert.equal(new Set([...first.references, ...second.references].map(({ fullName }) => fullName)).size, 3);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager completes Workspace removal when branch cleanup fails', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-preserved-branch-'));
+  const repository = join(directory, 'repo');
+  mkdirSync(repository);
+  git(repository, 'init', '-b', 'main');
+  git(repository, 'config', 'user.email', 'test@example.com');
+  git(repository, 'config', 'user.name', 'Hearth Test');
+  git(repository, 'commit', '--allow-empty', '-m', 'initial');
+  const storage = new RuntimeStorage(':memory:');
+  const manager = new WorktreeManager(storage, undefined, join(directory, 'managed', 'work'));
+  try {
+    const project = await addDetectedProject(manager, repository);
+    const options = await manager.getWorkspaceCreateOptions(project.project.id);
+    const created = await manager.createWorkspace({ projectId: project.project.id, name: 'Locked Branch', baseRef: options.defaultBaseRef!, reuseExistingBranch: false });
+    writeFileSync(join(repository, '.git', 'refs', 'heads', 'Locked-Branch.lock'), 'locked');
+
+    assert.deepEqual(await manager.removeWorkspace(created.workspace.id, true), {
+      deletedBranch: null,
+      preservedBranch: { branchName: 'Locked-Branch', head: created.workspace.head },
+    });
+    assert.equal(storage.getWorkspace(created.workspace.id), undefined);
+    assert.equal(existsSync(created.workspace.path), false);
+    assert.equal(execFileSync('git', ['-C', repository, 'branch', '--list', 'Locked-Branch'], { encoding: 'utf8' }).trim(), 'Locked-Branch');
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('worktree manager reconciles a Workspace removed outside the application', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-external-worktree-removal-'));
+  const repository = join(directory, 'repo');
+  mkdirSync(repository);
+  git(repository, 'init', '-b', 'main');
+  git(repository, 'config', 'user.email', 'test@example.com');
+  git(repository, 'config', 'user.name', 'Hearth Test');
+  git(repository, 'commit', '--allow-empty', '-m', 'initial');
+  const storage = new RuntimeStorage(':memory:');
+  const manager = new WorktreeManager(storage, undefined, join(directory, 'managed', 'work'));
+  try {
+    const project = await addDetectedProject(manager, repository);
+    const options = await manager.getWorkspaceCreateOptions(project.project.id);
+    const created = await manager.createWorkspace({ projectId: project.project.id, name: 'Removed Elsewhere', baseRef: options.defaultBaseRef!, reuseExistingBranch: false });
+    git(repository, 'worktree', 'remove', created.workspace.path);
+
+    assert.deepEqual((await manager.inspectWorkspaceRemoval(created.workspace.id)).blockers, []);
+    assert.deepEqual(await manager.removeWorkspace(created.workspace.id, false), { deletedBranch: null, preservedBranch: null });
+    assert.equal(storage.getWorkspace(created.workspace.id), undefined);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('worktree manager initializes an empty Git repository without creating a commit', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'hearth-git-init-'));
   const storage = new RuntimeStorage(':memory:');

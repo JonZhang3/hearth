@@ -19,6 +19,7 @@ import {
   ProjectCloneInputSchema,
   ProjectCreateInputSchema,
   ProjectIdSchema,
+  ProjectUpdateInputSchema,
   ProviderApplicationSettingsPatchSchema,
   ProviderBackgroundActivitySchema,
   ProviderInstanceIdSchema,
@@ -44,6 +45,10 @@ import {
   TerminalSignalParamsSchema,
   TerminalWriteParamsSchema,
   WorkspaceIdSchema,
+  WorkspaceCreateInputSchema,
+  WorkspaceReferenceSearchInputSchema,
+  WorkspaceRemoveInputSchema,
+  WorkspaceUpdateInputSchema,
   WorkspaceSessionSchema,
   FileDiskBaselineSchema,
   FileRelativePathSchema,
@@ -83,7 +88,7 @@ import {
 import { RuntimeClient, RuntimeRequestError } from './runtime-client';
 import { changeMainLocale, initializeMainI18n, mainI18n } from '../i18n/main';
 import { NotificationService } from './notification-service';
-import { resolveDefaultProjectParentDirectory, resolveHearthDataRoot } from './data-root';
+import { resolveDefaultProjectParentDirectory, resolveHearthDataRoot, resolveHearthWorkRoot } from './data-root';
 import { WorkspaceWatchRegistry } from './file-watch-registry';
 import { writeNativeFileClipboard } from './native-file-clipboard';
 import { installPrivilegedNavigationPolicy } from './privileged-navigation';
@@ -404,6 +409,7 @@ if (!app.isPackaged) app.setName('Hearth Dev');
 
 // Hearth-owned Runtime data remains independent from Electron's platform-managed profile.
 const hearthDataRoot = resolveHearthDataRoot(homedir(), app.isPackaged);
+const hearthWorkRoot = resolveHearthWorkRoot(homedir(), app.isPackaged);
 const browserGuests = new BrowserGuestManager(path.join(hearthDataRoot, 'browser-artifacts'));
 mkdirSync(hearthDataRoot, { recursive: true });
 app.setAppLogsPath();
@@ -422,6 +428,7 @@ function startRuntime(): void {
     env: {
       ...process.env,
       HEARTH_DATA_ROOT: hearthDataRoot,
+      HEARTH_WORK_ROOT: hearthWorkRoot,
       HEARTH_AGENT_HOOKS_ENABLED: '1',
     },
   });
@@ -758,6 +765,33 @@ function registerDesktopHandlers(): void {
     (await requireRuntimeClient()).request('project.sync', {
       projectId: ProjectIdSchema.parse(projectId),
     }),
+  );
+  ipcMain.handle('hearth:project:update', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('project.update', ProjectUpdateInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:project:remove-inspect', async (_event, projectId: string) =>
+    (await requireRuntimeClient()).request('project.remove.inspect', { projectId: ProjectIdSchema.parse(projectId) }),
+  );
+  ipcMain.handle('hearth:project:remove', async (_event, projectId: string) =>
+    (await requireRuntimeClient()).request('project.remove', { projectId: ProjectIdSchema.parse(projectId) }),
+  );
+  ipcMain.handle('hearth:workspace:create-options', async (_event, projectId: string) =>
+    (await requireRuntimeClient()).request('workspace.createOptions', { projectId: ProjectIdSchema.parse(projectId) }, 70_000),
+  );
+  ipcMain.handle('hearth:workspace:references-search', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('workspace.references.search', WorkspaceReferenceSearchInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:workspace:create', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('workspace.create', WorkspaceCreateInputSchema.parse(input), 70_000),
+  );
+  ipcMain.handle('hearth:workspace:update', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('workspace.update', WorkspaceUpdateInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:workspace:remove-inspect', async (_event, workspaceId: string) =>
+    (await requireRuntimeClient()).request('workspace.remove.inspect', { workspaceId: WorkspaceIdSchema.parse(workspaceId) }),
+  );
+  ipcMain.handle('hearth:workspace:remove', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('workspace.remove', WorkspaceRemoveInputSchema.parse(input), 70_000),
   );
   ipcMain.handle('hearth:workspace-session:get', async (_event, workspaceId: string) =>
     (await requireRuntimeClient()).request('workspaceSession.get', {

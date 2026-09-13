@@ -104,6 +104,26 @@ export class AgentNavigation {
     return { active: this.active.size, recent: this.recent.size, dirty: this.dirty.size };
   }
 
+  /** Evicts every cached projection owned by removed Workspaces. */
+  forgetWorkspaces(workspaceIds: readonly WorkspaceId[]): void {
+    const removed = new Set(workspaceIds);
+    const changes: AgentNavigationChange[] = [];
+    for (const collection of [this.active, this.recent]) {
+      for (const [key, summary] of collection) {
+        if (!removed.has(summary.workspaceId)) continue;
+        collection.delete(key);
+        changes.push({ operation: 'remove', key, workspaceId: summary.workspaceId });
+      }
+    }
+    for (const workspaceId of removed) {
+      this.bindings.delete(workspaceId);
+      this.chatBindings.delete(workspaceId);
+      this.versions.delete(workspaceId);
+    }
+    for (const [threadId, workspaceId] of this.dirty) if (removed.has(workspaceId)) this.dirty.delete(threadId);
+    this.emit(changes);
+  }
+
   /** Preserves unchanged references and evicts only nonactive projections. */
   private retain(summary: WorkspaceAgentSummary, active: boolean): WorkspaceAgentSummary {
     const key = agentNavigationKey(summary);

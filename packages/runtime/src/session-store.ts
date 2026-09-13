@@ -78,6 +78,14 @@ export class SessionSnapshotStore {
     return session;
   }
 
+  /** Drops removed Workspace snapshots so a later debounced flush cannot recreate stale state. */
+  forgetWorkspaces(workspaceIds: readonly WorkspaceId[]): void {
+    for (const workspaceId of workspaceIds) {
+      this.workspaceSessions.delete(workspaceId);
+      this.dirtyWorkspaceIds.delete(workspaceId);
+    }
+  }
+
   /** Lists persisted dirty editor owners without transferring their potentially large draft content. */
   listDirtyDrafts(): WorkspaceDirtyDraftRef[] {
     const sessions = new Map<WorkspaceId, WorkspaceSession>();

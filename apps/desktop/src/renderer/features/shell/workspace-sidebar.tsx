@@ -1,9 +1,12 @@
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuGroup, ContextMenuSeparator } from '@hearth/ui/components/context-menu';
+import { Badge } from '@hearth/ui/components/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@hearth/ui/components/dialog';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@hearth/ui/components/alert-dialog';
+import { Checkbox } from '@hearth/ui/components/checkbox';
 import { Input } from '@hearth/ui/components/input';
-import { Archive02Icon, Edit02Icon, Cancel01Icon, ArrowRight01Icon, Activity01Icon, AiBrain03Icon, AlertCircleIcon, Chat01Icon, ComputerTerminal01Icon, CheckmarkCircle02Icon, Folder01Icon, Folder02Icon, FolderAddIcon, GitBranchIcon, PauseIcon, Settings02Icon, ShieldQuestionMarkIcon, TaskDone01Icon } from '@hugeicons/core-free-icons';
+import { Add01Icon, Archive02Icon, Delete02Icon, Edit02Icon, Cancel01Icon, ArrowRight01Icon, Activity01Icon, AiBrain03Icon, AlertCircleIcon, Chat01Icon, ComputerTerminal01Icon, CheckmarkCircle02Icon, Folder01Icon, Folder02Icon, FolderAddIcon, GitBranchIcon, MoreHorizontalIcon, PauseIcon, Settings02Icon, ShieldQuestionMarkIcon, TaskDone01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { TerminalTabSchema, type ThreadId, type AgentActivity, type ApplicationSession, type ProjectWithWorkspaces, type Workspace, type WorkspaceAgentSummary, type WorkspaceSession } from '@hearth/contracts';
+import { TerminalTabSchema, type ThreadId, type AgentActivity, type ApplicationSession, type ProjectRemoveInspection, type ProjectWithWorkspaces, type Workspace, type WorkspaceAgentSummary, type WorkspaceCreateOptions, type WorkspaceCreateReference, type WorkspaceRemoveInspection, type WorkspaceSession } from '@hearth/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@hearth/ui/components/popover';
 import { Button } from '@hearth/ui/components/button';
 import { Spinner } from '@hearth/ui/components/spinner';
@@ -16,7 +19,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/t
 import { cn } from '@hearth/ui/lib/utils';
 import { motion, useReducedMotion } from 'motion/react';
 import type { TFunction } from 'i18next';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, createContext, useContext, type RefObject, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, createContext, useContext, type MouseEvent as ReactMouseEvent, type RefObject, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore, workspaceAgentSummaryKey } from '../../store/app-store';
 import { agentNavigation, agentNavigationEstimatedRowCount, agentNavigationRows, agentNavigationVisibleSummaries, compareAgentChats, useAgentNavigation, EMPTY_AGENT_NAVIGATION, type WorkspaceAgentNavigation } from '../../store/agent-navigation';
@@ -283,10 +286,52 @@ interface AgentSidebarContextValue {
   runAgentAction(summary: WorkspaceAgentSummary, action: 'rename' | 'archive' | 'close', title?: string): Promise<void>;
   setRenameTitle(title: string): void;
   setRenameAgent(summary: WorkspaceAgentSummary | undefined): void;
+  openWorkspaceRename(workspace: Workspace): void;
+  openWorkspaceRemove(workspace: Workspace): void;
   scrollRef: RefObject<HTMLDivElement | null>;
   now: number;
 }
 const AgentSidebarContext = createContext<AgentSidebarContextValue | null>(null);
+
+/** Keeps Project navigation and independent row actions keyboard-accessible without nesting buttons. */
+function ProjectNavigationRow({ project, expanded, onToggle, onEdit, onRemove, onCreateWorkspace }: {
+  project: ProjectWithWorkspaces;
+  expanded: boolean;
+  onToggle(): void;
+  onEdit(): void;
+  onRemove(): void;
+  onCreateWorkspace(): void;
+}) {
+  const { t } = useTranslation();
+  const [projectActionsOpen, setProjectActionsOpen] = useState(false);
+  /** Opens the shared animated Context Menu at the icon button's lower-right edge. */
+  const openProjectActions = (event: ReactMouseEvent<HTMLButtonElement>): void => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: bounds.right,
+      clientY: bounds.bottom,
+    }));
+  };
+  return <div className="group/project flex h-8 min-w-0 items-center rounded-md transition-colors duration-150 ease-out hover:bg-sidebar-hover has-[:focus-visible]:bg-sidebar-hover motion-reduce:transition-none">
+    <SidebarMenuButton className="min-w-0 flex-1 bg-transparent pr-1 hover:bg-transparent" aria-expanded={expanded} onClick={onToggle}>
+      <HugeiconsIcon icon={expanded ? Folder02Icon : Folder01Icon} aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate text-left">{project.project.name}</span>
+    </SidebarMenuButton>
+    <span className={cn("pointer-events-none flex w-16 shrink-0 translate-x-1 items-center justify-end gap-0.5 pr-1 opacity-0 transition-[opacity,transform] duration-150 ease-in-out group-hover/project:pointer-events-auto group-hover/project:translate-x-0 group-hover/project:opacity-100 group-hover/project:duration-200 group-hover/project:ease-[cubic-bezier(0.22,1,0.36,1)] group-has-[:focus-visible]/project:pointer-events-auto group-has-[:focus-visible]/project:translate-x-0 group-has-[:focus-visible]/project:opacity-100 group-has-[:focus-visible]/project:duration-200 group-has-[:focus-visible]/project:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none", projectActionsOpen && "pointer-events-auto translate-x-0 opacity-100 duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]")}>
+      <ContextMenu onOpenChange={setProjectActionsOpen}>
+        <Tooltip delayDuration={300}><TooltipTrigger asChild><ContextMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t('navigation.projectActions')} aria-expanded={projectActionsOpen} onClick={openProjectActions}><HugeiconsIcon icon={MoreHorizontalIcon} className="size-3.5" /></Button></ContextMenuTrigger></TooltipTrigger><TooltipContent side="top" sideOffset={6}>{t('navigation.projectActions')}</TooltipContent></Tooltip>
+        <ContextMenuContent className="w-40">
+          <ContextMenuItem onSelect={onEdit}><HugeiconsIcon icon={Edit02Icon} />{t('navigation.editProject')}</ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem variant="destructive" onSelect={onRemove}><HugeiconsIcon icon={Delete02Icon} />{t('navigation.removeProject')}</ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+      <Tooltip delayDuration={300}><TooltipTrigger asChild><Button variant="ghost" size="icon-sm" className={cn("aria-disabled:opacity-50", projectActionsOpen && "pointer-events-none translate-x-1 opacity-0")} aria-label={t('navigation.createWorkspace')} aria-disabled={project.project.vcs !== 'git'} onClick={() => { if (project.project.vcs === 'git') onCreateWorkspace(); }}><HugeiconsIcon icon={Add01Icon} className="size-3.5" /></Button></TooltipTrigger><TooltipContent side="top" sideOffset={6}>{project.project.vcs === 'git' ? t('navigation.createWorkspace') : t('navigation.workspaceRequiresGit')}</TooltipContent></Tooltip>
+    </span>
+  </div>;
+}
 
 /** Renders the virtualized Chat list after loading one complete Workspace projection. */
 function VirtualAgentRows({ workspace, navigation, scrollRef, renderAgent, protectedKey }: {
@@ -312,20 +357,30 @@ function VirtualAgentRows({ workspace, navigation, scrollRef, renderAgent, prote
   </div>;
 }
 
+/** Resolves the stable source name shown alongside an optional Workspace display name. */
+function resolveWorkspaceSourceName(workspace: Workspace, folderFallback: string): string {
+  if (workspace.branch) return workspace.branch;
+  return workspace.path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || folderFallback;
+}
+
 /** Subscribes to one Workspace so streamed updates do not rebuild unrelated navigation. */
 function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { workspace: Workspace; project: ProjectWithWorkspaces['project']; workspaceExpanded: boolean }) {
   const { t, i18n } = useTranslation();
-  const { application, onSelectWorkspace, onSelectChat, toggleWorkspace, setOpenAgentCardKey, openAgentCardKey, contextAgent, setContextAgent, busyAgent, runAgentAction, setRenameTitle, setRenameAgent, scrollRef, now } = useContext(AgentSidebarContext)!;
+  const { application, onSelectWorkspace, onSelectChat, toggleWorkspace, setOpenAgentCardKey, openAgentCardKey, contextAgent, setContextAgent, busyAgent, runAgentAction, setRenameTitle, setRenameAgent, openWorkspaceRename, openWorkspaceRemove, scrollRef, now } = useContext(AgentSidebarContext)!;
   const workspaceSession = useAppStore((state) => state.workspaceSession?.workspaceId === workspace.id ? state.workspaceSession : undefined);
   const agentCompletionReadIds = useAppStore((state) => state.agentCompletionReadIds);
   const activateTerminalPane = useAppStore((state) => state.activateTerminalPane);
   const providerEntries = useAppStore((state) => state.providerEntries);
   const providerNames = useMemo(() => new Map(providerEntries.map((entry) => [entry.config.instanceId, entry.config.displayName])), [providerEntries]);
+  const [workspaceCardOpen, setWorkspaceCardOpen] = useState(false);
   const reducedMotion = useReducedMotion();
   const navigation = useAgentNavigation((state) => state.workspaces[workspace.id] ?? EMPTY_AGENT_NAVIGATION);
   // Runtime keeps running and actionable Threads active even after their Tabs close.
   const visibleSummaries = workspaceExpanded ? agentNavigationVisibleSummaries(navigation) : [...navigation.active].sort(compareAgentChats);
   const workspaceActive = application?.currentView === 'workspace' && application.currentWorkspaceId === workspace.id;
+  const workspaceSourceName = resolveWorkspaceSourceName(workspace, t('navigation.folder'));
+  const workspaceDisplayName = workspace.displayName ?? workspaceSourceName;
+  const showWorkspaceSourceName = Boolean(workspace.displayName && workspace.displayName !== workspaceSourceName);
   const activeSummary = workspaceActive ? visibleSummaries.find((summary) => summary.kind === 'chat'
     ? summary.tabId !== null && workspaceSession?.workspaceId === workspace.id && workspaceSession.activeTabId === summary.tabId
     : isTerminalAgentActive(workspaceSession, workspace.id, summary.tabId, summary.paneId)) : undefined;
@@ -445,24 +500,48 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
         workspaceActive && 'bg-sidebar-accent/40',
       )}
     >
-      <div className="flex min-w-0 items-center rounded-lg pr-1.5 transition-colors duration-150 ease-out hover:bg-sidebar-hover motion-reduce:transition-none">
-      <SidebarMenuSubButton
-        asChild
-        isActive={workspaceActive}
-        className={cn(
-          'min-w-0 flex-1 translate-x-0 bg-transparent pl-3 pr-1.5 transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-transparent data-active:bg-transparent data-active:font-medium data-active:hover:bg-transparent',
-          workspace.availability === 'unavailable' && 'text-muted-foreground',
-        )}
-      >
-        <button type="button" aria-current={workspaceActive ? 'location' : undefined} onClick={() => { setOpenAgentCardKey(undefined); onSelectWorkspace(workspace); }}>
-          <HugeiconsIcon icon={GitBranchIcon} className="size-3.5 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate text-left">{project.vcs === 'none' ? t('navigation.folder') : (workspace.branch ?? t('navigation.detachedHead'))}</span>
-        </button>
-      </SidebarMenuSubButton>
+      <ContextMenu onOpenChange={(open) => { if (open) setWorkspaceCardOpen(false); }}><ContextMenuTrigger asChild><div className="flex min-w-0 items-center rounded-lg pr-1.5 transition-colors duration-150 ease-out hover:bg-sidebar-hover motion-reduce:transition-none">
+      <HoverCard open={!contextAgent && workspaceCardOpen} onOpenChange={(open) => { setWorkspaceCardOpen(open); if (open) setOpenAgentCardKey(undefined); }} openDelay={250} closeDelay={100}>
+        <HoverCardTrigger asChild>
+          <SidebarMenuSubButton
+            asChild
+            isActive={workspaceActive}
+            className={cn(
+              'min-w-0 flex-1 translate-x-0 bg-transparent pl-3 pr-1.5 font-normal transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-transparent data-active:bg-transparent data-active:font-normal data-active:hover:bg-transparent',
+              workspace.availability === 'unavailable' && 'text-muted-foreground',
+            )}
+          >
+            <button type="button" aria-current={workspaceActive ? 'location' : undefined} onClick={() => { setWorkspaceCardOpen(false); setOpenAgentCardKey(undefined); onSelectWorkspace(workspace); }}>
+              <HugeiconsIcon icon={GitBranchIcon} className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="flex min-w-0 flex-1 items-center gap-1 text-left">
+                <span className="min-w-0 truncate">{workspaceDisplayName}</span>
+                {showWorkspaceSourceName ? <><span aria-hidden="true" className="shrink-0 text-muted-foreground">·</span><span className="max-w-[45%] truncate text-muted-foreground">{workspaceSourceName}</span></> : null}
+                {workspace.isMainWorktree ? <Badge variant="outline" className="h-4 px-1.5 py-0 text-[calc(var(--ui-font-size)-3px)] font-normal">{t('navigation.mainWorkspace')}</Badge> : null}
+              </span>
+            </button>
+          </SidebarMenuSubButton>
+        </HoverCardTrigger>
+        <HoverCardContent side="right" align="start" sideOffset={8} collisionPadding={8} className="flex w-[min(20rem,var(--radix-hover-card-content-available-width))] select-text flex-col gap-2.5">
+          <div className="flex items-start gap-2">
+            <span className="min-w-0 flex-1 break-words font-normal leading-snug">{workspaceDisplayName}</span>
+            {workspace.isMainWorktree ? <Badge variant="outline" className="font-normal">{t('navigation.mainWorkspace')}</Badge> : null}
+          </div>
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
+            <dt className="flex items-start text-muted-foreground" title={t('navigation.branchName')}><HugeiconsIcon icon={GitBranchIcon} className="mt-0.5 size-3.5" aria-hidden="true" /><span className="sr-only">{t('navigation.branchName')}</span></dt>
+            <dd className="min-w-0 break-all">{workspace.branch ?? (project.vcs === 'git' ? t('navigation.detachedHead') : '—')}</dd>
+            <dt className="flex items-start text-muted-foreground" title={t('navigation.workspacePath')}><HugeiconsIcon icon={Folder01Icon} className="mt-0.5 size-3.5" aria-hidden="true" /><span className="sr-only">{t('navigation.workspacePath')}</span></dt>
+            <dd className="min-w-0 break-all">{workspace.path}</dd>
+          </dl>
+        </HoverCardContent>
+      </HoverCard>
       <Button variant="ghost" size="icon" className="size-6 shrink-0 aria-expanded:bg-transparent" aria-label={t(workspaceExpanded ? 'navigation.collapseWorkspace' : 'navigation.expandWorkspace')} aria-expanded={workspaceExpanded} aria-controls={`workspace-content-${workspace.id}`} onClick={() => toggleWorkspace(workspace.id)}>
         <motion.span initial={false} animate={{ rotate: workspaceExpanded ? 90 : 0 }} transition={{ duration: reducedMotion ? 0 : 0.2 }} className="inline-flex"><HugeiconsIcon icon={ArrowRight01Icon} className="size-3.5" aria-hidden /></motion.span>
       </Button>
-      </div>
+      </div></ContextMenuTrigger><ContextMenuContent>
+        <ContextMenuItem onSelect={() => openWorkspaceRename(workspace)}><HugeiconsIcon icon={Edit02Icon} className="size-3.5" />{t('navigation.renameWorkspace')}</ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem variant="destructive" disabled={workspace.isMainWorktree} onSelect={() => openWorkspaceRemove(workspace)}><HugeiconsIcon icon={Delete02Icon} className="size-3.5" />{t('navigation.removeWorkspace')}</ContextMenuItem>
+      </ContextMenuContent></ContextMenu>
       <SidebarDisclosure id={`workspace-content-${workspace.id}`} expanded={workspaceExpanded || visibleSummaries.length > 0}>
         {workspaceExpanded ? <VirtualAgentRows workspace={workspace} navigation={navigation} scrollRef={scrollRef} renderAgent={renderAgent} protectedKey={contextAgent ?? openAgentCardKey} /> : <CollapsedAgentGroups summaries={visibleSummaries} receipts={agentCompletionReadIds} activeKey={activeSummary ? workspaceAgentSummaryKey(activeSummary) : undefined} renderAgent={renderAgent} t={t} />}
 
@@ -489,6 +568,30 @@ export function WorkspaceSidebar({ isMac, projects, application, onAddProject, o
   const [agentActionError, setAgentActionError] = useState<string>();
   const [busyAgent, setBusyAgent] = useState<string>();
   const [contextAgent, setContextAgent] = useState<string>();
+  const [editProject, setEditProject] = useState<ProjectWithWorkspaces>();
+  const [projectName, setProjectName] = useState('');
+  const [createForProject, setCreateForProject] = useState<ProjectWithWorkspaces>();
+  const [createOptions, setCreateOptions] = useState<WorkspaceCreateOptions>();
+  const [references, setReferences] = useState<WorkspaceCreateReference[]>([]);
+  const [referenceCursor, setReferenceCursor] = useState<string | null>(null);
+  const [referencesLoading, setReferencesLoading] = useState(false);
+  const [selectedReference, setSelectedReference] = useState<WorkspaceCreateReference>();
+  const [workspaceName, setWorkspaceName] = useState('');
+  const [baseRef, setBaseRef] = useState('');
+  const [branchName, setBranchName] = useState('');
+  const [referenceSearch, setReferenceSearch] = useState('');
+  const [reuseExistingBranch, setReuseExistingBranch] = useState(false);
+  const [renameWorkspace, setRenameWorkspace] = useState<Workspace>();
+  const [renameWorkspaceName, setRenameWorkspaceName] = useState('');
+  const [removeProjectState, setRemoveProjectState] = useState<{ project: ProjectWithWorkspaces; inspection?: ProjectRemoveInspection }>();
+  const [removeWorkspaceState, setRemoveWorkspaceState] = useState<{ workspace: Workspace; inspection?: WorkspaceRemoveInspection }>();
+  const [deleteBranch, setDeleteBranch] = useState(false);
+  const [managementBusy, setManagementBusy] = useState(false);
+  const [managementError, setManagementError] = useState<string>();
+  const workspaceCreateRequest = useRef(0);
+  const referenceSearchRequest = useRef(0);
+  const projectRemovalRequest = useRef(0);
+  const workspaceRemovalRequest = useRef(0);
   /** Keeps rename errors in the dialog and reports other action failures through Sonner. */
   const runAgentAction = async (summary: WorkspaceAgentSummary, action: 'rename' | 'archive' | 'close', title?: string): Promise<void> => {
     setOpenAgentCardKey(undefined);
@@ -506,6 +609,92 @@ export function WorkspaceSidebar({ isMac, projects, application, onAddProject, o
   const now = useSidebarNow();
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
   const scrollRef = useMemo(() => ({ current: scrollElement }), [scrollElement]);
+
+  /** Replaces one Project projection after a Runtime mutation. */
+  const replaceProject = (project: ProjectWithWorkspaces): void => {
+    useAppStore.setState((state) => ({ projects: state.projects.map((entry) => entry.project.id === project.project.id ? project : entry) }));
+  };
+
+  /** Chooses a stable navigation target after a Project or Workspace disappears from application state. */
+  const activateRemovalFallback = async (nextProjects: ProjectWithWorkspaces[], removedWorkspaceId?: Workspace['id'], force = false): Promise<void> => {
+    useAppStore.setState({ projects: nextProjects });
+    if (!force && (!removedWorkspaceId || application?.currentWorkspaceId !== removedWorkspaceId)) return;
+    const preferredProject = nextProjects.find(({ project }) => project.id === application?.currentProjectId);
+    const fallback = preferredProject?.workspaces.find(({ isMainWorktree, availability }) => isMainWorktree && availability === 'available')
+      ?? preferredProject?.workspaces.find(({ availability }) => availability === 'available')
+      ?? nextProjects.flatMap(({ workspaces }) => workspaces).find(({ availability }) => availability === 'available');
+    if (fallback) onSelectWorkspace(fallback);
+    else onShowStandaloneChat();
+  };
+
+  /** Opens Workspace creation with freshly fetched Git references. */
+  const openWorkspaceCreate = async (project: ProjectWithWorkspaces): Promise<void> => {
+    const request = ++workspaceCreateRequest.current;
+    setCreateForProject(project);
+    setCreateOptions(undefined);
+    setReferences([]);
+    setReferenceCursor(null);
+    setSelectedReference(undefined);
+    setWorkspaceName('');
+    setBranchName('');
+    setReferenceSearch('');
+    setReuseExistingBranch(false);
+    setManagementError(undefined);
+    try {
+      const options = await window.hearth.getWorkspaceCreateOptions(project.project.id);
+      if (request !== workspaceCreateRequest.current) return;
+      setCreateOptions(options);
+      setBaseRef(options.defaultBaseRef ?? '');
+    } catch (error) {
+      if (request !== workspaceCreateRequest.current) return;
+      setManagementError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  /** Loads non-destructive Project removal blockers before confirmation. */
+  const openProjectRemove = async (project: ProjectWithWorkspaces): Promise<void> => {
+    const request = ++projectRemovalRequest.current;
+    setRemoveProjectState({ project });
+    setManagementError(undefined);
+    try {
+      const inspection = await window.hearth.inspectProjectRemoval(project.project.id);
+      if (request === projectRemovalRequest.current) setRemoveProjectState({ project, inspection });
+    } catch (error) {
+      if (request === projectRemovalRequest.current) setManagementError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  /** Loads Git and live Runtime blockers before Workspace removal confirmation. */
+  const openWorkspaceRemove = async (workspace: Workspace): Promise<void> => {
+    const request = ++workspaceRemovalRequest.current;
+    setRemoveWorkspaceState({ workspace });
+    setManagementError(undefined);
+    try {
+      const inspection = await window.hearth.inspectWorkspaceRemoval(workspace.id);
+      if (request !== workspaceRemovalRequest.current) return;
+      setRemoveWorkspaceState({ workspace, inspection });
+      setDeleteBranch(inspection.mergeStatus === 'merged');
+    } catch (error) {
+      if (request === workspaceRemovalRequest.current) setManagementError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  /** Appends the next reference page only while the same Project and query remain active. */
+  const loadMoreReferences = async (): Promise<void> => {
+    if (!createForProject || !referenceCursor || referencesLoading) return;
+    const request = ++referenceSearchRequest.current;
+    setReferencesLoading(true);
+    try {
+      const result = await window.hearth.searchWorkspaceReferences({ projectId: createForProject.project.id, query: referenceSearch, cursor: referenceCursor, limit: 50 });
+      if (request !== referenceSearchRequest.current) return;
+      setReferences((current) => [...current, ...result.references]);
+      setReferenceCursor(result.nextCursor);
+    } catch (error) {
+      if (request === referenceSearchRequest.current) setManagementError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (request === referenceSearchRequest.current) setReferencesLoading(false);
+    }
+  };
 
   /** Updates one Project disclosure state and keeps it across Renderer restarts. */
   const toggleProject = (projectId: string): void => {
@@ -545,16 +734,44 @@ export function WorkspaceSidebar({ isMac, projects, application, onAddProject, o
   useEffect(() => {
     setOpenAgentCardKey(undefined);
   }, [application?.currentView, application?.currentWorkspaceId]);
-  useEffect(() => () => { for (const timer of projectTimers.current.values()) clearTimeout(timer); }, []);
+  useEffect(() => {
+    if (!createForProject || !createOptions) return;
+    const request = ++referenceSearchRequest.current;
+    const projectId = createForProject.project.id;
+    setReferencesLoading(true);
+    setReferences([]);
+    setReferenceCursor(null);
+    const timer = window.setTimeout(() => {
+      void window.hearth.searchWorkspaceReferences({ projectId, query: referenceSearch, cursor: null, limit: 50 }).then((result) => {
+        if (request !== referenceSearchRequest.current) return;
+        setReferences(result.references);
+        setReferenceCursor(result.nextCursor);
+      }).catch((error) => {
+        if (request === referenceSearchRequest.current) setManagementError(error instanceof Error ? error.message : String(error));
+      }).finally(() => {
+        if (request === referenceSearchRequest.current) setReferencesLoading(false);
+      });
+    }, 180);
+    return () => { window.clearTimeout(timer); referenceSearchRequest.current += 1; };
+  }, [createForProject, createOptions, referenceSearch]);
+  useEffect(() => () => {
+    workspaceCreateRequest.current += 1;
+    referenceSearchRequest.current += 1;
+    projectRemovalRequest.current += 1;
+    workspaceRemovalRequest.current += 1;
+    for (const timer of projectTimers.current.values()) clearTimeout(timer);
+  }, []);
 
   const projectRows = useMemo(() => projects.flatMap(({ project, workspaces }) => {
     const expanded = !collapsedProjects.has(project.id);
     return [{ key: project.id, project, expanded, workspace: undefined as Workspace | undefined },
       ...workspaces.filter((workspace) => expanded || closingProjects.get(project.id)?.has(workspace.id)).map((workspace) => ({ key: workspace.id, project, expanded, workspace }))];
   }), [projects, collapsedProjects, closingProjects]);
+  const workspaceRemovalBlockers = removeWorkspaceState?.inspection?.blockers ?? [];
+  const projectRemovalBlockers = removeProjectState?.inspection?.blockers ?? [];
 
   return (
-    <AgentSidebarContext.Provider value={{ application, onSelectWorkspace, onSelectChat, toggleWorkspace, setOpenAgentCardKey, openAgentCardKey, contextAgent, setContextAgent, busyAgent, runAgentAction, setRenameTitle, setRenameAgent, scrollRef, now }}><Sidebar className="workspace-sidebar-container select-none" collapsible="offcanvas">
+    <AgentSidebarContext.Provider value={{ application, onSelectWorkspace, onSelectChat, toggleWorkspace, setOpenAgentCardKey, openAgentCardKey, contextAgent, setContextAgent, busyAgent, runAgentAction, setRenameTitle, setRenameAgent, openWorkspaceRename: (workspace) => { setRenameWorkspace(workspace); setRenameWorkspaceName(workspace.displayName ?? workspace.branch ?? ''); setManagementError(undefined); }, openWorkspaceRemove, scrollRef, now }}><Sidebar className="workspace-sidebar-container select-none" collapsible="offcanvas">
       <SidebarHeader className={cn('window-drag-region h-13 shrink-0 justify-center px-3', isMac && 'pl-21')} />
       <SidebarContent ref={setScrollElement} onScrollCapture={() => setOpenAgentCardKey(undefined)}>
         <SidebarGroup>
@@ -578,9 +795,10 @@ export function WorkspaceSidebar({ isMac, projects, application, onAddProject, o
                 renderRow={(row) => row.workspace ? <SidebarDisclosure id={`project-workspace-${row.workspace.id}`} expanded={row.expanded}>
                     <ul className="ml-4 w-[calc(100%-1rem)] pb-2"><WorkspaceAgentSection workspace={row.workspace} project={row.project} workspaceExpanded={!collapsedWorkspaces.has(row.workspace.id)} /></ul>
                   </SidebarDisclosure>
-                  : <SidebarMenuButton className="w-full transition-colors duration-150 ease-out hover:bg-sidebar-hover motion-reduce:transition-none" aria-expanded={row.expanded} onClick={() => toggleProject(row.project.id)}>
-                      <HugeiconsIcon icon={row.expanded ? Folder02Icon : Folder01Icon} aria-hidden="true" /><span>{row.project.name}</span>
-                    </SidebarMenuButton>} />
+                  : <ProjectNavigationRow project={projects.find(({ project }) => project.id === row.project.id)!} expanded={row.expanded} onToggle={() => toggleProject(row.project.id)}
+                      onEdit={() => { const entry = projects.find(({ project }) => project.id === row.project.id)!; setEditProject(entry); setProjectName(entry.project.name); setManagementError(undefined); }}
+                      onRemove={() => void openProjectRemove(projects.find(({ project }) => project.id === row.project.id)!)}
+                      onCreateWorkspace={() => void openWorkspaceCreate(projects.find(({ project }) => project.id === row.project.id)!)} />} />
             )}
             {agentSummariesError ? (
               <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground"><span className="min-w-0 flex-1 truncate">{t('navigation.agentListUnavailable')}</span><Button variant="ghost" size="xs" onClick={() => void loadChatSummaries()}>{t('common.refresh')}</Button></div>
@@ -603,6 +821,56 @@ export function WorkspaceSidebar({ isMac, projects, application, onAddProject, o
           </form>
         </DialogContent>
       </Dialog>
+      <Dialog open={Boolean(editProject)} onOpenChange={(open) => { if (!open && !managementBusy) { setEditProject(undefined); setManagementError(undefined); } }}>
+        <DialogContent closeLabel={t('common.close')}><DialogHeader><DialogTitle>{t('navigation.editProject')}</DialogTitle></DialogHeader>
+          <form onSubmit={(event) => { event.preventDefault(); if (!editProject || !projectName.trim() || managementBusy) return; setManagementBusy(true); setManagementError(undefined); void window.hearth.updateProject({ projectId: editProject.project.id, name: projectName.trim() }).then((result) => { replaceProject(result); setEditProject(undefined); }).catch((error) => setManagementError(error instanceof Error ? error.message : String(error))).finally(() => setManagementBusy(false)); }}>
+            <Input autoFocus value={projectName} maxLength={160} aria-label={t('navigation.projectName')} onChange={(event) => setProjectName(event.target.value)} />
+            {managementError ? <p role="alert" className="mt-2 text-destructive">{managementError}</p> : null}
+            <DialogFooter className="mt-4"><Button type="submit" disabled={!projectName.trim() || managementBusy}>{t('workspace.save')}</Button></DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(renameWorkspace)} onOpenChange={(open) => { if (!open && !managementBusy) { setRenameWorkspace(undefined); setManagementError(undefined); } }}>
+        <DialogContent closeLabel={t('common.close')}><DialogHeader><DialogTitle>{t('navigation.renameWorkspace')}</DialogTitle></DialogHeader>
+          <form onSubmit={(event) => { event.preventDefault(); if (!renameWorkspace || !renameWorkspaceName.trim() || managementBusy) return; setManagementBusy(true); setManagementError(undefined); void window.hearth.updateWorkspace({ workspaceId: renameWorkspace.id, displayName: renameWorkspaceName.trim() }).then((updated) => { const project = projects.find(({ project }) => project.id === updated.projectId); if (project) replaceProject({ ...project, workspaces: project.workspaces.map((workspace) => workspace.id === updated.id ? updated : workspace) }); setRenameWorkspace(undefined); }).catch((error) => setManagementError(error instanceof Error ? error.message : String(error))).finally(() => setManagementBusy(false)); }}>
+            <Input autoFocus value={renameWorkspaceName} maxLength={160} aria-label={t('navigation.workspaceName')} onChange={(event) => setRenameWorkspaceName(event.target.value)} />
+            {managementError ? <p role="alert" className="mt-2 text-destructive">{managementError}</p> : null}
+            <DialogFooter className="mt-4"><Button type="submit" disabled={!renameWorkspaceName.trim() || managementBusy}>{t('workspace.save')}</Button></DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(createForProject)} onOpenChange={(open) => { if (!open && !managementBusy) { workspaceCreateRequest.current += 1; referenceSearchRequest.current += 1; setCreateForProject(undefined); setCreateOptions(undefined); setReferences([]); setReferenceCursor(null); setSelectedReference(undefined); setManagementError(undefined); } }}>
+        <DialogContent className="max-w-lg" closeLabel={t('common.close')}><DialogHeader><DialogTitle>{t('navigation.createWorkspace')}</DialogTitle></DialogHeader>
+          {!createOptions && !managementError ? <div className="flex min-h-32 items-center justify-center"><Spinner /></div> : <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); if (!createForProject || !createOptions || !baseRef || managementBusy) return; setManagementBusy(true); setManagementError(undefined); void window.hearth.createWorkspace({ projectId: createForProject.project.id, name: workspaceName.trim() || undefined, baseRef, branchName: branchName.trim() || undefined, reuseExistingBranch }).then((result) => { replaceProject(result.project); setCreateForProject(undefined); if (result.warning) toast.warning(result.warning); onSelectWorkspace(result.workspace); }).catch((error) => setManagementError(error instanceof Error ? error.message : String(error))).finally(() => setManagementBusy(false)); }}>
+            <label className="grid gap-1.5"><span>{t('navigation.workspaceName')}</span><Input value={workspaceName} maxLength={160} placeholder={createOptions?.suggestedName} onChange={(event) => setWorkspaceName(event.target.value)} /></label>
+            <label className="grid gap-1.5"><span>{t('navigation.branchName')}</span><Input value={branchName} maxLength={1024} placeholder={workspaceName.trim() || createOptions?.suggestedName} disabled={reuseExistingBranch} onChange={(event) => setBranchName(event.target.value)} /></label>
+            <label className="grid gap-1.5"><span>{t('navigation.createFrom')}</span><Input value={referenceSearch} placeholder={t('navigation.searchReferences')} onChange={(event) => setReferenceSearch(event.target.value)} /></label>
+            <div className="max-h-40 overflow-y-auto rounded-md border p-1">
+              {references.map((reference) => <button key={reference.fullName} type="button" disabled={reference.checkedOut} className={cn('flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left hover:bg-accent disabled:opacity-50', baseRef === reference.fullName && 'bg-accent')} onClick={() => { setSelectedReference(reference); setBaseRef(reference.fullName); setReuseExistingBranch(reference.kind === 'local'); }}><span className="truncate">{reference.name}</span><span className="text-xs text-muted-foreground">{reference.kind}</span></button>)}
+              {referenceCursor ? <Button className="w-full" type="button" variant="ghost" size="sm" disabled={referencesLoading} onClick={() => void loadMoreReferences()}>{referencesLoading ? t('navigation.loadingReferences') : t('navigation.loadMoreReferences')}</Button> : referencesLoading ? <div className="flex justify-center py-2"><Spinner className="size-4" /></div> : references.length === 0 ? <p className="px-2 py-2 text-center text-xs text-muted-foreground">{t('navigation.noReferences')}</p> : null}
+            </div>
+            <label className="flex items-center gap-2"><Checkbox checked={reuseExistingBranch} disabled={!selectedReference || selectedReference.fullName !== baseRef || selectedReference.kind !== 'local' || selectedReference.checkedOut} onCheckedChange={(checked) => setReuseExistingBranch(checked === true)} /><span>{t('navigation.reuseExistingBranch')}</span></label>
+            {createOptions?.fetchWarning ? <p className="text-muted-foreground">{createOptions.fetchWarning}</p> : null}
+            {managementError ? <p role="alert" className="text-destructive">{managementError}</p> : null}
+            <DialogFooter><Button type="submit" disabled={!createOptions || !baseRef || managementBusy}>{t('navigation.createWorkspace')}</Button></DialogFooter>
+          </form>}
+        </DialogContent>
+      </Dialog>
+      <AlertDialog open={Boolean(removeProjectState)} onOpenChange={(open) => { if (!open && !managementBusy) { projectRemovalRequest.current += 1; setRemoveProjectState(undefined); setManagementError(undefined); } }}>
+        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{t('navigation.removeProject')}</AlertDialogTitle><AlertDialogDescription>{t('navigation.removeProjectDescription', { name: removeProjectState?.project.project.name })}</AlertDialogDescription></AlertDialogHeader>
+          {projectRemovalBlockers.length ? <p role="alert" className="text-destructive">{t('navigation.removalBlocked', { blockers: projectRemovalBlockers.join(', ') })}</p> : null}{managementError ? <p role="alert" className="text-destructive">{managementError}</p> : null}
+          <AlertDialogFooter><AlertDialogCancel disabled={managementBusy}>{t('common.cancel')}</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={!removeProjectState?.inspection || projectRemovalBlockers.length > 0 || managementBusy} onClick={(event) => { event.preventDefault(); if (!removeProjectState) return; const removingCurrent = application?.currentProjectId === removeProjectState.project.project.id; setManagementBusy(true); void window.hearth.removeProject(removeProjectState.project.project.id).then((next) => activateRemovalFallback(next, removingCurrent ? application?.currentWorkspaceId ?? undefined : undefined, removingCurrent)).then(() => setRemoveProjectState(undefined)).catch((error) => setManagementError(error instanceof Error ? error.message : String(error))).finally(() => setManagementBusy(false)); }}>{t('navigation.removeProject')}</AlertDialogAction></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={Boolean(removeWorkspaceState)} onOpenChange={(open) => { if (!open && !managementBusy) { workspaceRemovalRequest.current += 1; setRemoveWorkspaceState(undefined); setManagementError(undefined); } }}>
+        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{t('navigation.removeWorkspace')}</AlertDialogTitle><AlertDialogDescription>{removeWorkspaceState?.inspection ? t('navigation.removeWorkspace') : t('navigation.inspectingRemoval')}</AlertDialogDescription></AlertDialogHeader>
+          {removeWorkspaceState?.inspection ? <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm"><dt className="text-muted-foreground">{t('navigation.workspacePath')}</dt><dd className="truncate" title={removeWorkspaceState.inspection.path}>{removeWorkspaceState.inspection.path}</dd><dt className="text-muted-foreground">{t('navigation.branchName')}</dt><dd className="truncate">{removeWorkspaceState.inspection.branch ?? '—'}</dd><dt className="text-muted-foreground">{t('navigation.defaultBase')}</dt><dd className="truncate">{removeWorkspaceState.inspection.defaultBaseRef ?? '—'}</dd><dt className="text-muted-foreground">{t('navigation.mergeStatus')}</dt><dd>{removeWorkspaceState.inspection.mergeStatus}</dd></dl> : null}
+          {removeWorkspaceState?.inspection?.branch ? <label className="flex items-center gap-2"><Checkbox checked={deleteBranch} onCheckedChange={(checked) => setDeleteBranch(checked === true)} /><span>{t('navigation.deleteLocalBranch')}</span></label> : null}
+          {deleteBranch && removeWorkspaceState?.inspection?.mergeStatus === 'unmerged' ? <p className="text-destructive">{t('navigation.unmergedBranchWarning')}</p> : null}
+          {workspaceRemovalBlockers.length ? <p role="alert" className="text-destructive">{t('navigation.removalBlocked', { blockers: workspaceRemovalBlockers.join(', ') })}</p> : null}{managementError ? <p role="alert" className="text-destructive">{managementError}</p> : null}
+          <AlertDialogFooter><AlertDialogCancel disabled={managementBusy}>{t('common.cancel')}</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={!removeWorkspaceState?.inspection || workspaceRemovalBlockers.length > 0 || managementBusy} onClick={(event) => { event.preventDefault(); if (!removeWorkspaceState) return; setManagementBusy(true); void window.hearth.removeWorkspace({ workspaceId: removeWorkspaceState.workspace.id, deleteBranch }).then(async (result) => { await activateRemovalFallback(result.projects, removeWorkspaceState.workspace.id); if (result.preservedBranch) toast.warning(t('navigation.branchPreservedWarning', { branch: result.preservedBranch.branchName })); }).then(() => { workspaceRemovalRequest.current += 1; setRemoveWorkspaceState(undefined); }).catch((error) => setManagementError(error instanceof Error ? error.message : String(error))).finally(() => setManagementBusy(false)); }}>{t('navigation.removeWorkspace')}</AlertDialogAction></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <SidebarFooter><SidebarMenu><SidebarMenuItem><Button className="w-full justify-start font-normal" variant="ghost" size="default" onClick={() => { setOpenAgentCardKey(undefined); onOpenSettings(); }}><HugeiconsIcon icon={Settings02Icon} data-icon="inline-start" aria-hidden="true" /><span>{t('navigation.settings')}</span></Button></SidebarMenuItem></SidebarMenu></SidebarFooter>
     </Sidebar></AgentSidebarContext.Provider>
   );

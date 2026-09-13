@@ -16,7 +16,19 @@ import {
   type ProjectCloneProgressEvent,
   type ProjectCreateInput,
   type ProjectId,
+  type ProjectRemoveInspection,
+  type ProjectUpdateInput,
   type ProjectWithWorkspaces,
+  type WorkspaceCreateInput,
+  type WorkspaceCreateOptions,
+  type WorkspaceCreateResult,
+  type WorkspaceReferenceSearchInput,
+  type WorkspaceReferenceSearchResult,
+  type WorkspaceRemoveInput,
+  type WorkspaceRemoveInspection,
+  type WorkspaceRemoveResult,
+  type WorkspaceUpdateInput,
+  type Workspace,
   type ProviderInstanceId,
   type ProviderChangedEvent,
   type ProviderApplicationSettings,
@@ -295,6 +307,15 @@ export interface HearthDesktopApi {
   createProject(input: ProjectCreateInput): Promise<ProjectWithWorkspaces>;
   onProjectCloneProgress(listener: (event: ProjectCloneProgressEvent) => void): () => void;
   syncProject(projectId: ProjectId): Promise<ProjectWithWorkspaces>;
+  updateProject(input: ProjectUpdateInput): Promise<ProjectWithWorkspaces>;
+  inspectProjectRemoval(projectId: ProjectId): Promise<ProjectRemoveInspection>;
+  removeProject(projectId: ProjectId): Promise<ProjectWithWorkspaces[]>;
+  getWorkspaceCreateOptions(projectId: ProjectId): Promise<WorkspaceCreateOptions>;
+  searchWorkspaceReferences(input: WorkspaceReferenceSearchInput): Promise<WorkspaceReferenceSearchResult>;
+  createWorkspace(input: WorkspaceCreateInput): Promise<WorkspaceCreateResult>;
+  updateWorkspace(input: WorkspaceUpdateInput): Promise<Workspace>;
+  inspectWorkspaceRemoval(workspaceId: WorkspaceId): Promise<WorkspaceRemoveInspection>;
+  removeWorkspace(input: WorkspaceRemoveInput): Promise<WorkspaceRemoveResult>;
   getWorkspaceSession(workspaceId: WorkspaceId): Promise<WorkspaceSession>;
   listWorkspaceAgentSummaries(): Promise<WorkspaceAgentSummary[]>;
   getAgentNavigationSnapshot(): Promise<AgentNavigationSnapshot>;
@@ -584,6 +605,15 @@ const desktopApi: HearthDesktopApi = {
     return () => ipcRenderer.removeListener('hearth:project:clone-progress', handler);
   },
   syncProject: (projectId) => ipcRenderer.invoke('hearth:project:sync', projectId),
+  updateProject: (input) => ipcRenderer.invoke('hearth:project:update', input),
+  inspectProjectRemoval: (projectId) => ipcRenderer.invoke('hearth:project:remove-inspect', projectId),
+  removeProject: (projectId) => ipcRenderer.invoke('hearth:project:remove', projectId),
+  getWorkspaceCreateOptions: (projectId) => ipcRenderer.invoke('hearth:workspace:create-options', projectId),
+  searchWorkspaceReferences: (input) => ipcRenderer.invoke('hearth:workspace:references-search', input),
+  createWorkspace: (input) => ipcRenderer.invoke('hearth:workspace:create', input),
+  updateWorkspace: (input) => ipcRenderer.invoke('hearth:workspace:update', input),
+  inspectWorkspaceRemoval: (workspaceId) => ipcRenderer.invoke('hearth:workspace:remove-inspect', workspaceId),
+  removeWorkspace: (input) => ipcRenderer.invoke('hearth:workspace:remove', input),
   getWorkspaceSession: (workspaceId) => ipcRenderer.invoke('hearth:workspace-session:get', workspaceId),
   listWorkspaceAgentSummaries: () => ipcRenderer.invoke('hearth:workspace-session:list-agent-summaries'),
   getAgentNavigationSnapshot: () => ipcRenderer.invoke('hearth:agent-navigation:snapshot'),

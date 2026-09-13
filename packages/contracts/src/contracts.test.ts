@@ -1,8 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import { ApplicationSessionSchema, AvailableExternalApplicationSchema, BrowserGuestRegistrationSchema, BrowserPreviewFrameSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, OpenWithApplicationInputSchema, DirectoryEntrySchema, FileCreateOutcomeSchema, FileRenameOutcomeSchema, GenerateCommitMessageResultSchema, GitChangedEventSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffSourceSchema, GitDiffTabSchema, GitHistoryAuthorsResultSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryItemSchema, GitTagCreateInputSchema, PlaceholderTabSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCloneProgressEventSchema, ProjectCreateInputSchema, parseProjectCloneRemoteUrl, parseRuntimeResult, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderAuthSchema, ProviderCapabilitiesSchema, ProviderModelSchema, ProviderResumeCursorSchema, RUNTIME_PROTOCOL_VERSION, RuntimeReadyEventSchema, RuntimeRequestSchema, RuntimeResponseSchema, RuntimeWireMessageSchema, TerminalAgentProviderSessionSchema, TerminalLinkClassificationSchema, TerminalLinkTargetSchema, TerminalTabSchema, WorkspaceSessionSchema } from './index';
+import { ProjectUpdateInputSchema, WorkspaceCreateInputSchema, WorkspaceReferenceSearchResultSchema, WorkspaceRemoveInputSchema, WorkspaceRemoveResultSchema, WorkspaceUpdateInputSchema } from './workspace';
 
 describe('runtime contracts', () => {
   const operationId = '00000000-0000-4000-8000-000000000001';
+
+  test('validates Project and Workspace management inputs', () => {
+    expect(ProjectUpdateInputSchema.parse({ projectId: 'project-1', name: 'Renamed' }).name).toBe('Renamed');
+    expect(WorkspaceCreateInputSchema.parse({ projectId: 'project-1' }).reuseExistingBranch).toBeFalse();
+    expect(WorkspaceUpdateInputSchema.safeParse({ workspaceId: 'workspace-1', displayName: 'x'.repeat(161) }).success).toBeFalse();
+    expect(WorkspaceRemoveInputSchema.parse({ workspaceId: 'workspace-1' }).deleteBranch).toBeFalse();
+    expect(WorkspaceReferenceSearchResultSchema.safeParse({ references: Array.from({ length: 101 }, (_, index) => ({ name: `branch-${index}`, fullName: `refs/heads/branch-${index}`, kind: 'local', checkedOut: false })), nextCursor: null }).success).toBeFalse();
+    expect(WorkspaceRemoveResultSchema.safeParse({ projects: [], deletedBranch: null, preservedBranch: { branchName: 'feature', head: 'abc' } }).success).toBeTrue();
+  });
 
   test('validates Browser guest presentation defaults and preview frames', () => {
     expect(BrowserGuestRegistrationSchema.parse({
@@ -159,6 +169,12 @@ describe('runtime contracts', () => {
       },
       {
         kind: 'request',
+        id: 'workspace-reference-search',
+        method: 'workspace.references.search',
+        params: { projectId: 'project-1', query: 'main', cursor: null, limit: 50 },
+      },
+      {
+        kind: 'request',
         id: '6',
         method: 'applicationSession.get',
         params: {},
@@ -283,6 +299,12 @@ describe('runtime contracts', () => {
       },
     ];
     for (const request of requests) expect(RuntimeRequestSchema.safeParse(request).success).toBeTrue();
+    expect(RuntimeRequestSchema.safeParse({
+      kind: 'request',
+      id: 'oversized-reference-page',
+      method: 'workspace.references.search',
+      params: { projectId: 'project-1', query: '', cursor: null, limit: 101 },
+    }).success).toBeFalse();
     expect(RuntimeRequestSchema.safeParse({
       kind: 'request',
       id: 'too-many-file-references',

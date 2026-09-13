@@ -36,6 +36,7 @@ interface ProjectRow {
   vcs: string;
   created_at: string;
   updated_at: string;
+  work_root_name: string | null;
 }
 
 interface WorkspaceRow {
@@ -46,6 +47,7 @@ interface WorkspaceRow {
   head: string | null;
   is_main_worktree: number;
   availability: string;
+  display_name: string | null;
 }
 
 /** Owns the SQLite implementation for durable Hearth product and recovery state. */
@@ -74,7 +76,7 @@ export class RuntimeStorage {
       `);
 
       const appliedVersions = this.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>;
-      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version < 1 || version > 8);
+      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version < 1 || version > 9);
       const hasVersionOne = appliedVersions.some(({ version }) => version === 1);
       const hasVersionTwo = appliedVersions.some(({ version }) => version === 2);
       const hasVersionThree = appliedVersions.some(({ version }) => version === 3);
@@ -83,7 +85,8 @@ export class RuntimeStorage {
       const hasVersionSix = appliedVersions.some(({ version }) => version === 6);
       const hasVersionSeven = appliedVersions.some(({ version }) => version === 7);
       const hasVersionEight = appliedVersions.some(({ version }) => version === 8);
-      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix) || (hasVersionEight && !hasVersionSeven)) {
+      const hasVersionNine = appliedVersions.some(({ version }) => version === 9);
+      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix) || (hasVersionEight && !hasVersionSeven) || (hasVersionNine && !hasVersionEight)) {
         throw new Error(`Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`);
       }
 
@@ -121,7 +124,8 @@ export class RuntimeStorage {
             root_path TEXT NOT NULL UNIQUE,
             vcs TEXT NOT NULL CHECK (vcs IN ('git', 'none')),
             created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            work_root_name TEXT
           );
           CREATE TABLE IF NOT EXISTS workspaces (
             id TEXT PRIMARY KEY,
@@ -130,7 +134,8 @@ export class RuntimeStorage {
             branch TEXT,
             head TEXT,
             is_main_worktree INTEGER NOT NULL,
-            availability TEXT NOT NULL CHECK (availability IN ('available', 'unavailable'))
+            availability TEXT NOT NULL CHECK (availability IN ('available', 'unavailable')),
+            display_name TEXT
           );
           CREATE TABLE IF NOT EXISTS workspace_sessions (
             workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -273,6 +278,13 @@ export class RuntimeStorage {
         CREATE TABLE chat_checkpoints (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE, snapshot_json TEXT NOT NULL);
         INSERT INTO schema_migrations(version, applied_at) VALUES (8, datetime('now'));
       `);
+      if (!hasVersionNine) {
+        const projectColumns = this.database.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
+        const workspaceColumns = this.database.prepare("PRAGMA table_info(workspaces)").all() as Array<{ name: string }>;
+        if (!projectColumns.some(({ name }) => name === 'work_root_name')) this.database.exec('ALTER TABLE projects ADD COLUMN work_root_name TEXT;');
+        if (!workspaceColumns.some(({ name }) => name === 'display_name')) this.database.exec('ALTER TABLE workspaces ADD COLUMN display_name TEXT;');
+        this.database.exec("INSERT INTO schema_migrations(version, applied_at) VALUES (9, datetime('now'));");
+      }
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
@@ -432,6 +444,37 @@ export class RuntimeStorage {
       .run(value.id, value.name, value.rootPath, value.vcs, value.createdAt, value.updatedAt);
   }
 
+  /** Updates only the user-facing Project name without changing its filesystem identity. */
+  updateProjectName(projectId: ProjectId, name: string): Project {
+    const now = new Date().toISOString();
+    const result = this.database.prepare('UPDATE projects SET name = ?, updated_at = ? WHERE id = ?').run(name, now, projectId);
+    if (result.changes === 0) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    return this.getProject(projectId)!;
+  }
+
+  /** Reserves one stable directory segment for all managed worktrees in a Project. */
+  setProjectWorkRootName(projectId: ProjectId, name: string): void {
+    const result = this.database.prepare('UPDATE projects SET work_root_name = ? WHERE id = ?').run(name, projectId);
+    if (result.changes === 0) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+  }
+
+  getProjectWorkRootName(projectId: ProjectId): string | undefined {
+    const row = this.database.prepare('SELECT work_root_name FROM projects WHERE id = ?').get(projectId) as { work_root_name: string | null } | undefined;
+    return row?.work_root_name ?? undefined;
+  }
+
+  projectWorkRootNameExists(name: string, exceptProjectId?: ProjectId): boolean {
+    const row = exceptProjectId
+      ? this.database.prepare('SELECT 1 FROM projects WHERE work_root_name = ? AND id <> ?').get(name, exceptProjectId)
+      : this.database.prepare('SELECT 1 FROM projects WHERE work_root_name = ?').get(name);
+    return Boolean(row);
+  }
+
+  /** Deletes only Hearth-owned Project state; filesystem content remains untouched. */
+  deleteProject(projectId: ProjectId): boolean {
+    return this.database.prepare('DELETE FROM projects WHERE id = ?').run(projectId).changes > 0;
+  }
+
   getProject(projectId: ProjectId): Project | undefined {
     const row = this.database.prepare('SELECT * FROM projects WHERE id = ?').get(projectId) as ProjectRow | undefined;
     return row ? this.decodeProject(row) : undefined;
@@ -466,20 +509,31 @@ export class RuntimeStorage {
     try {
       this.database.prepare("UPDATE workspaces SET availability = 'unavailable' WHERE project_id = ?").run(projectId);
       const statement = this.database.prepare(`
-        INSERT INTO workspaces(id, project_id, path, branch, head, is_main_worktree, availability)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO workspaces(id, project_id, path, branch, head, is_main_worktree, availability, display_name)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(path) DO UPDATE SET project_id=excluded.project_id, branch=excluded.branch,
           head=excluded.head, is_main_worktree=excluded.is_main_worktree, availability=excluded.availability
       `);
       for (const workspace of workspaces) {
         const value = WorkspaceSchema.parse(workspace);
-        statement.run(value.id, value.projectId, value.path, value.branch, value.head, value.isMainWorktree ? 1 : 0, value.availability);
+        statement.run(value.id, value.projectId, value.path, value.branch, value.head, value.isMainWorktree ? 1 : 0, value.availability, value.displayName ?? null);
       }
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  /** Changes only the user-facing Workspace label retained across Git synchronization. */
+  updateWorkspaceDisplayName(workspaceId: WorkspaceId, displayName: string): Workspace {
+    const result = this.database.prepare('UPDATE workspaces SET display_name = ? WHERE id = ?').run(displayName, workspaceId);
+    if (result.changes === 0) throw new HearthRuntimeError('WORKSPACE_NOT_FOUND', `Workspace ${workspaceId} does not exist.`);
+    return this.getWorkspace(workspaceId)!;
+  }
+
+  deleteWorkspace(workspaceId: WorkspaceId): boolean {
+    return this.database.prepare('DELETE FROM workspaces WHERE id = ?').run(workspaceId).changes > 0;
   }
 
   getWorkspaceSession(workspaceId: WorkspaceId): PersistedWorkspaceSession | undefined {
@@ -1139,6 +1193,7 @@ export class RuntimeStorage {
       head: row.head,
       isMainWorktree: row.is_main_worktree === 1,
       availability: row.availability,
+      displayName: row.display_name,
     });
   }
 }

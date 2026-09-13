@@ -10,6 +10,8 @@ if (!process.parentPort) {
 
 const dataRoot = process.env.HEARTH_DATA_ROOT;
 if (!dataRoot || !isAbsolute(dataRoot)) throw new Error('HEARTH_DATA_ROOT must be an absolute path.');
+const workRoot = process.env.HEARTH_WORK_ROOT;
+if (!workRoot || !isAbsolute(workRoot)) throw new Error('HEARTH_WORK_ROOT must be an absolute path.');
 const databasePath = join(dataRoot, 'hearth.sqlite3');
 const historyPath = join(dataRoot, 'terminal-history');
 const runtimeInstanceId = RuntimeInstanceIdSchema.parse(randomUUID());
@@ -19,7 +21,7 @@ let rpcServer: RuntimeRpcServer | undefined;
 
 /** Initializes storage and accepts the dedicated RPC MessagePort from Main. */
 async function start(): Promise<void> {
-  host = new RuntimeHost(databasePath, historyPath, runtimeInstanceId);
+  host = new RuntimeHost(databasePath, historyPath, runtimeInstanceId, workRoot);
   await host.start();
   process.parentPort?.postMessage(createRuntimeReadyEvent(runtimeInstanceId));
 
