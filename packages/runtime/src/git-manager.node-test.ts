@@ -17,6 +17,89 @@ function git(root: string, ...args: string[]): string {
   }).trim();
 }
 
+test('GitManager fences status reads across a concurrent mutation', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hearth-git-status-mutation-'));
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-git-status-mutation');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-git-status-mutation');
+  try {
+    git(root, 'init', '-b', 'main');
+    git(root, 'config', 'user.name', 'Hearth Test');
+    git(root, 'config', 'user.email', 'hearth@example.invalid');
+    writeFileSync(join(root, 'tracked.txt'), 'base\n');
+    git(root, 'add', 'tracked.txt');
+    git(root, 'commit', '-m', 'Initial commit');
+    writeFileSync(join(root, 'tracked.txt'), 'changed\n');
+
+    const now = new Date().toISOString();
+    storage.saveProject({
+      id: projectId,
+      name: 'Git status mutation',
+      rootPath: root,
+      vcs: 'git',
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.syncWorkspaces(projectId, [{
+      id: workspaceId,
+      projectId,
+      path: root,
+      branch: 'main',
+      head: git(root, 'rev-parse', 'HEAD'),
+      isMainWorktree: true,
+      availability: 'available',
+    }]);
+
+    const manager = new GitManager(storage);
+    type GitRunner = (
+      commandRoot: string,
+      args: string[],
+      timeout?: number,
+      allowedExitCodes?: readonly number[],
+      options?: unknown,
+    ) => Promise<{ stdout: string; stderr: string; didHitOutputLimit?: boolean }>;
+    const mutableManager = manager as unknown as { git: GitRunner };
+    const originalGit = mutableManager.git.bind(manager);
+    let statusCalls = 0;
+    let markOldStatusCaptured!: () => void;
+    let releaseOldStatus!: () => void;
+    const oldStatusCaptured = new Promise<void>((resolve) => { markOldStatusCaptured = resolve; });
+    const oldStatusGate = new Promise<void>((resolve) => { releaseOldStatus = resolve; });
+    mutableManager.git = async (...args) => {
+      if (!args[1].includes('status')) return originalGit(...args);
+      statusCalls += 1;
+      const result = await originalGit(...args);
+      if (statusCalls === 1) {
+        markOldStatusCaptured();
+        await oldStatusGate;
+      }
+      return result;
+    };
+
+    const oldDecorations = manager.decorations(workspaceId);
+    await oldStatusCaptured;
+    const mutation = manager.change({ workspaceId, action: 'stage', paths: ['tracked.txt'] });
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+      const mutationResult = await Promise.race([
+        mutation,
+        new Promise<never>((_resolve, reject) => {
+          timeout = setTimeout(() => reject(new Error('Mutation reused a pre-mutation status scan.')), 2_000);
+        }),
+      ]);
+      assert.equal(statusCalls, 2);
+      assert.equal(mutationResult.status.entries[0]?.area, 'staged');
+    } finally {
+      if (timeout) clearTimeout(timeout);
+      releaseOldStatus();
+    }
+    assert.equal((await oldDecorations).entries[0]?.area, 'unstaged');
+  } finally {
+    storage.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('GitManager groups changes and supports commit, comparison, history, and branches', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hearth-git-manager-'));
   const storage = new RuntimeStorage(':memory:');
@@ -57,6 +140,9 @@ test('GitManager groups changes and supports commit, comparison, history, and br
 
     writeFileSync(join(root, 'tracked.txt'), 'changed\n');
     writeFileSync(join(root, 'new.txt'), 'new\n');
+    const decorations = await manager.decorations(workspaceId);
+    assert.deepEqual(decorations.entries.map(({ area, path }) => `${area}:${path}`).sort(), ['unstaged:tracked.txt', 'untracked:new.txt']);
+    assert.ok(decorations.entries.every((entry) => !('additions' in entry) && !('deletions' in entry)));
     const dirty = await manager.status(workspaceId);
     assert.deepEqual(dirty.entries.map(({ area, path }) => `${area}:${path}`).sort(), ['unstaged:tracked.txt', 'untracked:new.txt']);
     assert.deepEqual(

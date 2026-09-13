@@ -960,6 +960,12 @@ function registerDesktopHandlers(): void {
       workspaceId: WorkspaceIdSchema.parse(value.workspaceId),
     });
   });
+  ipcMain.handle('hearth:git:decorations', async (_event, input: unknown) => {
+    const value = input as { workspaceId?: unknown };
+    return (await requireRuntimeClient()).request('git.decorations', {
+      workspaceId: WorkspaceIdSchema.parse(value.workspaceId),
+    });
+  });
   ipcMain.handle('hearth:git:compare', async (_event, input: unknown) => {
     const value = GitCompareInputSchema.parse(input);
     return (await requireRuntimeClient()).request('git.compare', value);

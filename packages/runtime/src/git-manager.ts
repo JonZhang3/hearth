@@ -5,7 +5,7 @@ import { lstat, open, readFile, readlink, realpath, stat } from 'node:fs/promise
 import { promisify } from 'node:util';
 import { resolve } from 'node:path';
 
-import { GitBranchDivergenceInputSchema, type GitBranchDivergenceInput, type GitBranchDivergence, FileRelativePathSchema, GitBranchSchema, GitCompareResultSchema, GitDiffResultSchema, GitHistoryAuthorsResultSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryFilterSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitHistorySelectionSchema, GitMutationResultSchema, GitRemoteSchema, GitStatusResultSchema, type GitBranchActionInput, type GitChangeInput, type GitCommitInput, type GitDiffSource, type GitChangedOrigin, type GitFileArea, type GitFileChange, type GitFileStatus, type GitRecoveryInput, type GitHistoryFilter, type GitHistoryItem, type GitHistoryReference, type GitHistoryScope, type GitHistorySelection, type GitRemoteActionInput, type GitTagCreateInput, type WorkspaceId } from '@hearth/contracts';
+import { GitBranchDivergenceInputSchema, type GitBranchDivergenceInput, type GitBranchDivergence, FileRelativePathSchema, GitBranchSchema, GitCompareResultSchema, GitDecorationResultSchema, GitDiffResultSchema, GitHistoryAuthorsResultSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryFilterSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitHistorySelectionSchema, GitMutationResultSchema, GitRemoteSchema, GitStatusResultSchema, type GitBranchActionInput, type GitChangeInput, type GitCommitInput, type GitDiffSource, type GitChangedOrigin, type GitFileArea, type GitFileChange, type GitFileStatus, type GitRecoveryInput, type GitHistoryFilter, type GitHistoryItem, type GitHistoryReference, type GitHistoryScope, type GitHistorySelection, type GitRemoteActionInput, type GitTagCreateInput, type WorkspaceId } from '@hearth/contracts';
 
 import { HearthRuntimeError } from './errors.ts';
 import type { RuntimeEventBus } from './event-bus.ts';
@@ -55,6 +55,8 @@ interface GitLineStats {
   deletions: number;
 }
 
+type ParsedGitStatus = Omit<ReturnType<typeof GitStatusResultSchema.parse>, 'operation'>;
+
 /** Builds the lightweight working-tree identity used by editable diff saves. */
 function fileEtag(mtime: number, size: number): string {
   return `${mtime.toString(29)}-${size.toString(31)}`;
@@ -87,6 +89,7 @@ export class GitManager {
   private readonly mutationTails = new Map<WorkspaceId, Promise<void>>();
   private readonly changeTimers = new Map<WorkspaceId, NodeJS.Timeout>();
   private readonly changeOrigins = new Map<WorkspaceId, GitChangedOrigin>();
+  private readonly statusReads = new Map<WorkspaceId, Promise<ParsedGitStatus>>();
   private readonly events?: Pick<RuntimeEventBus, 'publish'>;
   private readonly watches = new Map<WorkspaceId, GitWatchState>();
   private readonly storage: RuntimeStorage;
@@ -107,8 +110,7 @@ export class GitManager {
   /** Reads the current branch, upstream, operation and working tree groups. */
   async status(workspaceId: WorkspaceId) {
     const root = this.requireRoot(workspaceId);
-    const output = await this.git(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']);
-    const parsed = this.parseStatus(output.stdout);
+    const parsed = await this.readStatus(workspaceId, root);
     this.updateWatchRefs(workspaceId, parsed.branch, parsed.upstream);
     const [operation, entries] = await Promise.all([this.readOperation(root), this.attachStatusLineStats(root, parsed.entries, parsed.didHitLimit)]);
     return GitStatusResultSchema.parse({
@@ -116,6 +118,35 @@ export class GitManager {
       entries,
       operation,
     });
+  }
+
+  /** Reads bounded path decorations without calculating line statistics. */
+  async decorations(workspaceId: WorkspaceId) {
+    const root = this.requireRoot(workspaceId);
+    const parsed = await this.readStatus(workspaceId, root);
+    this.updateWatchRefs(workspaceId, parsed.branch, parsed.upstream);
+    return GitDecorationResultSchema.parse({
+      entries: parsed.entries.map(({ path, previousPath, area, status }) => ({
+        path,
+        ...(previousPath ? { previousPath } : {}),
+        area,
+        status,
+      })),
+      didHitLimit: parsed.didHitLimit,
+    });
+  }
+
+  /** Deduplicates concurrent porcelain scans without retaining settled results. */
+  private readStatus(workspaceId: WorkspaceId, root: string): Promise<ParsedGitStatus> {
+    const active = this.statusReads.get(workspaceId);
+    if (active) return active;
+    const request = this.git(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'])
+      .then((output) => this.parseStatus(output.stdout))
+      .finally(() => {
+        if (this.statusReads.get(workspaceId) === request) this.statusReads.delete(workspaceId);
+      });
+    this.statusReads.set(workspaceId, request);
+    return request;
   }
 
   /** Builds a bounded text-only change context for commit-message generation. */
@@ -491,9 +522,6 @@ export class GitManager {
       } else if (input.area === 'untracked') {
         await this.deleteUntrackedPaths(root, paths);
       } else await this.git(root, ['restore', '--worktree', '--', ...paths]);
-      return GitMutationResultSchema.parse({
-        status: await this.status(input.workspaceId),
-      });
     });
   }
 
@@ -505,9 +533,6 @@ export class GitManager {
       if (input.amend) args.push('--amend');
       if (input.signoff) args.push('--signoff');
       await this.git(root, args);
-      return GitMutationResultSchema.parse({
-        status: await this.status(input.workspaceId),
-      });
     });
   }
 
@@ -523,9 +548,6 @@ export class GitManager {
       const annotation = input.message?.trim();
       const args = annotation ? ['tag', '-a', '-m', annotation, '--', input.name, commit] : ['tag', '--', input.name, commit];
       await this.git(root, args);
-      return GitMutationResultSchema.parse({
-        status: await this.status(input.workspaceId),
-      });
     });
   }
 
@@ -538,9 +560,6 @@ export class GitManager {
       else if (input.action === 'delete') await this.git(root, ['branch', '-d', '--', input.branch]);
       else if (input.action === 'merge') await this.git(root, ['merge', '--no-edit', '--', input.branch]);
       else await this.git(root, ['rebase', '--', input.branch]);
-      return GitMutationResultSchema.parse({
-        status: await this.status(input.workspaceId),
-      });
     });
   }
 
@@ -552,9 +571,6 @@ export class GitManager {
       const action = input.action === 'continue' ? '--continue' : '--abort';
       if (input.operation === 'merge' && input.action === 'continue') await this.git(root, ['commit', '--no-edit']);
       else await this.git(root, [input.operation, action]);
-      return GitMutationResultSchema.parse({
-        status: await this.status(input.workspaceId),
-      });
     });
   }
 
@@ -570,9 +586,6 @@ export class GitManager {
         await this.push(root, input, false);
       } else if (input.action === 'force-push') await this.push(root, input, true);
       else await this.push(root, input, false);
-      return GitMutationResultSchema.parse({
-        status: await this.status(input.workspaceId),
-      });
     });
   }
 
@@ -745,8 +758,13 @@ export class GitManager {
     this.changeTimers.set(workspaceId, timer);
   }
 
-  /** Serializes mutations per Workspace while allowing independent worktrees to proceed. */
-  private async mutate<T>(workspaceId: WorkspaceId, operation: (root: string) => Promise<T>): Promise<T> {
+  /** Detaches status scans that may have observed an earlier repository state. */
+  private invalidateStatusRead(workspaceId: WorkspaceId): void {
+    this.statusReads.delete(workspaceId);
+  }
+
+  /** Serializes mutations and reads their result behind pre- and post-mutation status barriers. */
+  private async mutate(workspaceId: WorkspaceId, operation: (root: string) => Promise<void>) {
     const previous = this.mutationTails.get(workspaceId) ?? Promise.resolve();
     let release!: () => void;
     const tail = new Promise<void>((resolveTail) => {
@@ -755,9 +773,16 @@ export class GitManager {
     const queued = previous.then(() => tail);
     this.mutationTails.set(workspaceId, queued);
     await previous;
+    this.invalidateStatusRead(workspaceId);
     try {
-      return await operation(this.requireRoot(workspaceId));
+      await operation(this.requireRoot(workspaceId));
+      // Reads started during the write may be stale; the next scan is definitively post-mutation.
+      this.invalidateStatusRead(workspaceId);
+      return GitMutationResultSchema.parse({
+        status: await this.status(workspaceId),
+      });
     } finally {
+      this.invalidateStatusRead(workspaceId);
       this.scheduleChanged(workspaceId, 'mutation');
       release();
       if (this.mutationTails.get(workspaceId) === queued) this.mutationTails.delete(workspaceId);
@@ -828,7 +853,7 @@ export class GitManager {
     return value.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/i, '$1').replace(/[?#].*$/, '');
   }
 
-  private parseStatus(value: string): Omit<ReturnType<typeof GitStatusResultSchema.parse>, 'operation'> {
+  private parseStatus(value: string): ParsedGitStatus {
     const records = value.split('\0');
     const entries: GitFileChange[] = [];
     let branch: string | null = null;

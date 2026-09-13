@@ -31,6 +31,18 @@ export const GitFileChangeSchema = z.object({
 });
 export type GitFileChange = z.infer<typeof GitFileChangeSchema>;
 
+export const GitDecorationEntrySchema = GitFileChangeSchema.omit({
+  additions: true,
+  deletions: true,
+});
+export type GitDecorationEntry = z.infer<typeof GitDecorationEntrySchema>;
+
+export const GitDecorationResultSchema = z.object({
+  entries: z.array(GitDecorationEntrySchema).max(1_000),
+  didHitLimit: z.boolean(),
+});
+export type GitDecorationResult = z.infer<typeof GitDecorationResultSchema>;
+
 export const GitOperationStateSchema = z.enum(['none', 'merge', 'rebase', 'cherry-pick', 'revert', 'unknown']);
 export type GitOperationState = z.infer<typeof GitOperationStateSchema>;
 

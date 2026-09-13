@@ -18,6 +18,7 @@ export function workspaceNeedsGitWatch(session: WorkspaceSession | undefined): b
   const hasOpenMutableGitDiff = session.tabs.some((tab) => (
     tab.kind === 'git-diff' && tab.status === 'ready' && tab.source.kind !== 'commit'
   ));
+  const hasVisibleExplorer = session.sidebar.visible && session.sidebar.activeTool === 'file-explorer';
   const hasVisibleSourceControl = session.sidebar.visible && session.sidebar.activeTool === 'source-control';
-  return hasOpenMutableGitDiff || hasVisibleSourceControl;
+  return hasOpenMutableGitDiff || hasVisibleExplorer || hasVisibleSourceControl;
 }

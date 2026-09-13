@@ -50,6 +50,8 @@ describe('Workspace file watch policy', () => {
     expect(workspaceNeedsFileWatch(session({ sidebar: { visible: true, width: 320, activeTool: 'source-control', sourceControl } }))).toBeTrue();
     expect(workspaceNeedsFileWatch(session())).toBeFalse();
     expect(workspaceNeedsFileWatch(undefined)).toBeFalse();
+    expect(workspaceNeedsGitWatch(session({ sidebar: { visible: true, width: 320, activeTool: 'file-explorer', sourceControl } }))).toBeTrue();
+    expect(workspaceNeedsGitWatch(session())).toBeFalse();
   });
 
   test('keeps mutable Git diff tabs synchronized while Source Control is hidden', () => {

@@ -232,9 +232,10 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   const isMac = window.hearth.getPlatform() === "darwin";
   const fileWatchNeeded = workspaceNeedsFileWatch(model.workspaceSession);
   const gitWatchNeeded = workspaceNeedsGitWatch(model.workspaceSession);
+  const gitEnabled = model.currentProject?.vcs === 'git';
 
   useWorkspaceFileWatch(model.workspaceSession?.workspaceId, fileWatchNeeded);
-  useWorkspaceGitWatch(model.workspaceSession?.workspaceId, gitWatchNeeded);
+  useWorkspaceGitWatch(model.workspaceSession?.workspaceId, gitWatchNeeded && gitEnabled);
 
   useEffect(() => {
     void initializeWorkspace();
@@ -319,6 +320,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
         content: tool.id === 'file-explorer' ? (
           <FileExplorer
             key={workspaceId}
+            gitEnabled={gitEnabled}
             rootName={terminalLocationName(workspacePath)}
             workspacePath={workspacePath}
             workspaceId={workspaceId}
@@ -334,7 +336,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
         ),
       };
     });
-  }, [active, projectId, sourceControlUnavailable, t, workspaceId, workspacePath]);
+  }, [active, gitEnabled, projectId, sourceControlUnavailable, t, workspaceId, workspacePath]);
 
   const startContent = useMemo(() => isMac ? (
     !sidebarOpen ? <div className="w-28" aria-hidden="true" /> : null

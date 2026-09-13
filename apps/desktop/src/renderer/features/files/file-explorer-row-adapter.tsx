@@ -5,11 +5,13 @@ import { useCallback, useInsertionEffect, useMemo } from 'react';
 import type { VirtualTreeRowAdapter } from '../../components/virtual-tree/virtual-tree';
 import { bindFileTypeIcon, ensureFileTypeIconSprite } from '../../components/file-type-icon';
 import type { FileExplorerRow } from './file-explorer-tree-model';
+import type { FileExplorerGitDecoration } from './file-explorer-git-decoration';
 
 const FILE_NAME_FONT = '14px ui-sans-serif, system-ui, sans-serif';
 const TREE_RENAME_INPUT_WIDTH = 128;
 /** Accounts for row padding, icons, gaps, and trailing scrollbar clearance. */
 const TREE_ROW_FIXED_CONTENT_WIDTH = 68;
+const TREE_STATUS_COLUMN_WIDTH = 24;
 
 let textMeasureContext: CanvasRenderingContext2D | null | undefined;
 const measuredTextWidths = new Map<string, number>();
@@ -22,6 +24,7 @@ interface FileExplorerRowSlot {
   label: HTMLElement;
   name: HTMLElement;
   root: HTMLDivElement;
+  status: HTMLElement;
 }
 
 interface FileExplorerRowAdapterOptions {
@@ -29,6 +32,7 @@ interface FileExplorerRowAdapterOptions {
   contextMenuOpen: boolean;
   expandedPaths: ReadonlySet<string>;
   focusedPath?: string;
+  gitDecorations: ReadonlyMap<string, FileExplorerGitDecoration>;
   indent: number;
   interactiveRowKey?: string;
   renamingItem?: string;
@@ -68,7 +72,8 @@ export function calculateFileExplorerRowWidth(
   const usesInputWidth = row.type === 'create'
     || (row.type === 'entry' && row.entry.relativePath === renamingItem);
   const nameWidth = usesInputWidth ? TREE_RENAME_INPUT_WIDTH : measureName(row.entry.name);
-  return Math.ceil(nameWidth) + row.level * indent + TREE_ROW_FIXED_CONTENT_WIDTH;
+  return Math.ceil(nameWidth) + row.level * indent + TREE_ROW_FIXED_CONTENT_WIDTH
+    + (row.type === 'entry' ? TREE_STATUS_COLUMN_WIDTH : 0);
 }
 
 /** Renders the static display template reused by every physical File Explorer row. */
@@ -83,6 +88,7 @@ function renderFileExplorerRowSlot() {
       <span data-pool-folder-open><HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.6} className="size-4 text-muted-foreground" /></span>
       <span data-pool-file className="size-4 shrink-0" />
       <span data-pool-name className="shrink-0" />
+      <span data-pool-status className="ms-auto w-4 shrink-0 text-center text-xs font-medium" />
     </div>
   );
 }
@@ -102,6 +108,7 @@ function connectFileExplorerRowSlot(root: HTMLDivElement): FileExplorerRowSlot {
     folderOpenIcon: select('[data-pool-folder-open]'),
     fileIcon: select('[data-pool-file]'),
     name: select('[data-pool-name]'),
+    status: select('[data-pool-status]'),
   };
 }
 
@@ -110,7 +117,7 @@ export function useFileExplorerRowAdapter(
   options: FileExplorerRowAdapterOptions,
 ): VirtualTreeRowAdapter<FileExplorerRow, FileExplorerRowSlot> {
   const {
-    contextItemId, contextMenuOpen, expandedPaths, focusedPath, indent,
+    contextItemId, contextMenuOpen, expandedPaths, focusedPath, gitDecorations, indent,
     interactiveRowKey, renamingItem, theme,
   } = options;
   useInsertionEffect(ensureFileTypeIconSprite, []);
@@ -146,9 +153,13 @@ export function useFileExplorerRowAdapter(
     slot.folderOpenIcon.hidden = !isDirectory || !expanded;
     slot.fileIcon.hidden = isDirectory;
     if (!isDirectory) bindFileTypeIcon(slot.fileIcon, row.entry.relativePath, theme);
+    const decoration = gitDecorations.get(itemId);
     slot.name.textContent = row.entry.name;
+    slot.name.className = `shrink-0 ${decoration?.className ?? ''}`;
+    slot.status.textContent = decoration?.label ?? '';
+    slot.status.className = `ms-auto w-4 shrink-0 text-center text-xs font-medium ${decoration?.className ?? ''}`;
     return true;
-  }, [contextItemId, contextMenuOpen, expandedPaths, focusedPath, indent, interactiveRowKey, theme]);
+  }, [contextItemId, contextMenuOpen, expandedPaths, focusedPath, gitDecorations, indent, interactiveRowKey, theme]);
 
   /** Calculates the horizontal extent, including the active inline editor. */
   const getRowWidth = useCallback(

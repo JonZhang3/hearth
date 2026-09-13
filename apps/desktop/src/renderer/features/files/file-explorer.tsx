@@ -20,7 +20,7 @@ import { toast } from '@hearth/ui/components/sonner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { cn } from '@hearth/ui/lib/utils';
 import {
-  useCallback, useEffect, useMemo, useRef, useState,
+  useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -34,6 +34,8 @@ import { isFilePathWithin, replaceFilePathPrefix, useAppStore } from '../../stor
 import { useTheme } from '../../theme/theme-provider';
 import { ExternalApplicationIcon } from '../external-applications/external-application-icon';
 import { absoluteFilePath } from './file-path';
+import { getFileExplorerGitData, type FileExplorerGitSnapshot } from './file-explorer-git-data';
+import { buildFileExplorerGitDecorations, type FileExplorerGitDecoration } from './file-explorer-git-decoration';
 import {
   collapseFileExplorerSubtree,
   createFileExplorerExpansionPolicy,
@@ -64,6 +66,9 @@ const TREE_OVERSCAN = 20;
 /** Biases the row cache toward the active scroll direction before rows become visible. */
 const TREE_LOOK_AHEAD = 520;
 const DIRECTORY_REFRESH_CONCURRENCY = 6;
+const EMPTY_GIT_SNAPSHOT: FileExplorerGitSnapshot = { didHitLimit: false, entries: [], stale: false };
+const getEmptyGitSnapshot = (): FileExplorerGitSnapshot => EMPTY_GIT_SNAPSHOT;
+const subscribeEmptyGitSnapshot = (): (() => void) => () => undefined;
 
 interface CopiedEntry {
   workspaceId: WorkspaceId;
@@ -82,6 +87,7 @@ interface FileExplorerEntryRowProps {
   entry: DirectoryEntry;
   expanded: boolean;
   focused: boolean;
+  gitDecoration?: FileExplorerGitDecoration;
   invalidRename: boolean;
   level: number;
   pendingRename: boolean;
@@ -102,6 +108,7 @@ function FileExplorerEntryRow(props: FileExplorerEntryRowProps) {
     entry,
     expanded,
     focused,
+    gitDecoration,
     invalidRename,
     level,
     onCancelRename,
@@ -180,7 +187,10 @@ function FileExplorerEntryRow(props: FileExplorerEntryRowProps) {
               }
             }}
           />
-        ) : <span className="shrink-0">{entry.name}</span>}
+        ) : <span className={cn('shrink-0', gitDecoration?.className)}>{entry.name}</span>}
+        <span className={cn('ms-auto w-4 shrink-0 text-center text-xs font-medium', gitDecoration?.className)}>
+          {gitDecoration?.label}
+        </span>
       </span>
     </div>
   );
@@ -205,7 +215,17 @@ function isValidEntryName(name: string): boolean {
 }
 
 /** Renders Workspace files with native context actions, inline editing, and virtualized directory loading. */
-export function FileExplorer({ workspaceId, workspacePath, rootName }: { workspaceId: WorkspaceId; workspacePath: string; rootName: string }) {
+export function FileExplorer({
+  gitEnabled,
+  workspaceId,
+  workspacePath,
+  rootName,
+}: {
+  gitEnabled: boolean;
+  workspaceId: WorkspaceId;
+  workspacePath: string;
+  rootName: string;
+}) {
   const { resolvedTheme } = useTheme();
   const { t } = useTranslation();
   const openFile = useAppStore((state) => state.openFile);
@@ -246,6 +266,14 @@ export function FileExplorer({ workspaceId, workspacePath, rootName }: { workspa
   const [visibility, setVisibility] = useState<FileExplorerVisibility>(
     () => readFileExplorerVisibility(workspaceId),
   );
+  const gitData = useMemo(
+    () => gitEnabled ? getFileExplorerGitData(workspaceId, window.hearth.git) : undefined,
+    [gitEnabled, workspaceId],
+  );
+  const gitSnapshot = useSyncExternalStore(
+    gitData?.subscribe ?? subscribeEmptyGitSnapshot,
+    gitData?.getSnapshot ?? getEmptyGitSnapshot,
+  );
   const rows = useMemo(
     () => projectFileExplorerRows(loadedDirectoriesRef.current, expandedPaths, createRequest, visibility),
     [createRequest, expandedPaths, treeVersion, visibility],
@@ -257,7 +285,24 @@ export function FileExplorer({ workspaceId, workspacePath, rootName }: { workspa
   const entryByPath = useMemo(() => new Map(
     rows.flatMap((row) => row.type === 'entry' ? [[row.entry.relativePath, row.entry] as const] : []),
   ), [rows]);
+  const visibleDirectories = useMemo(() => new Set(rows.flatMap((row) => (
+    row.type === 'entry' && row.entry.kind === 'directory' ? [row.entry.relativePath] : []
+  ))), [rows]);
+  const gitDecorations = useMemo(
+    () => buildFileExplorerGitDecorations(gitSnapshot.entries, visibleDirectories, visibility.showDotfiles),
+    [gitSnapshot.entries, visibility.showDotfiles, visibleDirectories],
+  );
   const contextEntry = contextItemId ? entryByPath.get(contextItemId) : undefined;
+
+  useEffect(() => {
+    if (!gitData) return undefined;
+    gitData.refreshIfNeeded(true);
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState !== 'hidden') gitData.refreshIfNeeded(true);
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [gitData]);
 
   useEffect(() => {
     if (focusedPath && !entryByPath.has(focusedPath)) setFocusedPath(undefined);
@@ -780,6 +825,7 @@ export function FileExplorer({ workspaceId, workspacePath, rootName }: { workspa
     contextMenuOpen,
     expandedPaths,
     focusedPath,
+    gitDecorations,
     indent: TREE_LEVEL_INDENT,
     interactiveRowKey,
     renamingItem,
@@ -864,6 +910,7 @@ export function FileExplorer({ workspaceId, workspacePath, rootName }: { workspa
           level={interactiveRow.level}
           expanded={expandedPaths.has(interactiveRow.entry.relativePath)}
           focused={focusedPath === interactiveRow.entry.relativePath}
+          gitDecoration={gitDecorations.get(interactiveRow.entry.relativePath)}
           renaming
           renameValue={renamingValue}
           pendingRename={pendingRenameItem === interactiveRow.entry.relativePath}

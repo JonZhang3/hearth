@@ -16,10 +16,10 @@ const entryRow: FileExplorerRow = {
 
 describe('File Explorer row adapter', () => {
   test('uses measured text width for a display row', () => {
-    expect(calculateFileExplorerRowWidth(entryRow, 20, undefined, () => 24.2)).toBe(173);
+    expect(calculateFileExplorerRowWidth(entryRow, 20, undefined, () => 24.2)).toBe(197);
   });
 
   test('reserves the complete input width for the active rename row', () => {
-    expect(calculateFileExplorerRowWidth(entryRow, 20, 'src/a.ts', () => 1)).toBe(276);
+    expect(calculateFileExplorerRowWidth(entryRow, 20, 'src/a.ts', () => 1)).toBe(300);
   });
 });

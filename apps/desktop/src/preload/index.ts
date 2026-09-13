@@ -103,6 +103,7 @@ import {
   type GitChangedEvent,
   type GitCommitInput,
   type GitCompareResult,
+  type GitDecorationResult,
   type GitDiffResult,
   type GitDiffSource,
   type GitFileStatus,
@@ -175,6 +176,7 @@ export interface HearthGitApi {
   unwatch(workspaceId: WorkspaceId): Promise<null>;
   onChanged(listener: (event: GitChangedEvent) => void): () => void;
   status(workspaceId: WorkspaceId): Promise<GitStatusResult>;
+  decorations(workspaceId: WorkspaceId): Promise<GitDecorationResult>;
   compare(workspaceId: WorkspaceId, target: string, untrackedPaths?: readonly string[]): Promise<GitCompareResult | null>;
   historyContext(workspaceId: WorkspaceId, selection: GitHistorySelection): Promise<GitHistoryContext>;
   historyCount(workspaceId: WorkspaceId, scope: GitHistoryScope): Promise<GitHistoryCountResult>;
@@ -551,6 +553,7 @@ const git: HearthGitApi = {
     return () => ipcRenderer.removeListener('hearth:git:changed', handler);
   },
   status: (workspaceId) => ipcRenderer.invoke('hearth:git:status', { workspaceId }),
+  decorations: (workspaceId) => ipcRenderer.invoke('hearth:git:decorations', { workspaceId }),
   compare: (workspaceId, target, untrackedPaths) =>
     ipcRenderer.invoke('hearth:git:compare', {
       workspaceId,

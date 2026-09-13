@@ -229,6 +229,8 @@ export class RuntimeHost {
         return this.files.unwatch(request.params.workspaceId);
       case 'git.status':
         return this.git.status(request.params.workspaceId);
+      case 'git.decorations':
+        return this.git.decorations(request.params.workspaceId);
       case 'git.watch':
         return this.git.watch(request.params.workspaceId);
       case 'git.unwatch':

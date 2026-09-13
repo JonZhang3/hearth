@@ -6,6 +6,7 @@ import { WorkspaceIdSchema } from '@hearth/contracts';
 
 import { App } from './App';
 import { clearSourceControlData, invalidateInactiveSourceControlData, invalidateSourceControlData } from './features/source-control/source-control-data';
+import { clearFileExplorerGitData, invalidateFileExplorerGitData } from './features/files/file-explorer-git-data';
 import './index.css';
 import { ThemeProvider } from './theme/theme-provider';
 import { ScrollbarProvider } from './theme/scrollbar-provider';
@@ -146,18 +147,27 @@ window.hearth.notifications.onActivated((target) => {
   if (target.kind === 'terminal-pane') void useAppStore.getState().activateTerminalPane(WorkspaceIdSchema.parse(target.workspaceId), target.tabId, target.paneId);
 });
 void useAppStore.getState().loadTerminalSessions().catch(() => undefined);
-window.hearth.files.onChanged((event) => invalidateSourceControlData(event.workspaceId, event.overflow ? 'full' : 'files'));
+window.hearth.files.onChanged((event) => {
+  invalidateSourceControlData(event.workspaceId, event.overflow ? 'full' : 'files');
+  invalidateFileExplorerGitData(event.workspaceId);
+});
 window.hearth.git.onChanged((event) => {
+  invalidateFileExplorerGitData(event.workspaceId);
   if (event.origin === 'mutation') invalidateInactiveSourceControlData(event.workspaceId, 'full');
   else invalidateSourceControlData(event.workspaceId, 'full');
 });
 // Prune removed workspaces even when their Source Control panel is unmounted.
 useAppStore.subscribe((state, previous) => {
-  if (state.projects !== previous.projects) clearSourceControlData(new Set(state.projects.flatMap((project) => project.workspaces.map((workspace) => workspace.id))));
+  if (state.projects !== previous.projects) {
+    const liveWorkspaces = new Set(state.projects.flatMap((project) => project.workspaces.map((workspace) => workspace.id)));
+    clearSourceControlData(liveWorkspaces);
+    clearFileExplorerGitData(liveWorkspaces);
+  }
 });
 window.hearth.lifecycle.onRuntimeRestart(() => {
   void useAppStore.getState().restartWorkspaceAgentSummaries();
   clearSourceControlData();
+  clearFileExplorerGitData();
   useAppStore.getState().resetTerminalSessions();
   void useAppStore.getState().loadTerminalSessions().catch(() => undefined);
   void useAppStore.getState().loadProviders();
