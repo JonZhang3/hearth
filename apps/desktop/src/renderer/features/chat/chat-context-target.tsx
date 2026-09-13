@@ -7,11 +7,11 @@ import { Button } from '@hearth/ui/components/button';
 import { Textarea } from '@hearth/ui/components/textarea';
 import { useAppStore } from '../../store/app-store';
 
-const useContextRequest = create<{ request?: { workspaceId: WorkspaceId; context: ChatContext; image?: { data: string; name: string } } }>(() => ({}));
+const useContextRequest = create<{ request?: { workspaceId: WorkspaceId; context: ChatContext; image?: { data: string; name: string }; onAttached?: () => void } }>(() => ({}));
 
 /** Captures selected resource text before opening the destination picker. */
-export function requestChatContext(workspaceId: WorkspaceId, context: Omit<ChatContext, 'id'>, image?: { data: string; name: string }): void {
-  useContextRequest.setState({ request: { workspaceId, context: { ...context, id: crypto.randomUUID() }, image } });
+export function requestChatContext(workspaceId: WorkspaceId, context: Omit<ChatContext, 'id'>, image?: { data: string; name: string }, onAttached?: () => void): void {
+  useContextRequest.setState({ request: { workspaceId, context: { ...context, id: crypto.randomUUID() }, image, onAttached } });
 }
 
 /** Selects a conversation explicitly when a Workspace contains multiple Chat tabs. */
@@ -41,6 +41,7 @@ export function ChatContextTargetDialog() {
       useAppStore.getState().setChatDraft(target, `${state?.draft ? `${state.draft}\n` : ''}@${context.label}`, { ...document, contexts: [...document.contexts, context], images: [...document.images, ...(image?.action === 'image.import' ? [image.image] : [])] });
       await useAppStore.getState().flushChatDraft(target);
       if (tabId && useAppStore.getState().workspaceSession?.workspaceId === request.workspaceId) await useAppStore.getState().activateTab(tabId);
+      request.onAttached?.();
       useContextRequest.setState({ request: undefined });
       setComment('');
     } catch (reason) { setError(String(reason)); }

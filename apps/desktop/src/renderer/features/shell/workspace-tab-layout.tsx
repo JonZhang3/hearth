@@ -119,6 +119,8 @@ interface WorkspaceTabLayoutProps {
   endContent?: ReactNode;
   emptyContent: ReactNode;
   retainedContent?: ReactNode;
+  overlayContent?: ReactNode;
+  surfaceAnchorRevision?: string;
   surfaceTabIds: readonly string[];
   createControl: (groupId: WorkspaceTabGroupId) => ReactNode;
   renderTabContent: (tab: WorkspaceTab) => ReactNode;
@@ -738,7 +740,8 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
     layout: props.session.mainLayout,
     groups: props.session.tabGroups.map((group) => [group.id, group.activeTabId]),
     sidebar: [props.session.sidebar.visible, props.session.sidebar.activeTabId],
-  }), [props.session.mainLayout, props.session.sidebar.activeTabId, props.session.sidebar.visible, props.session.tabGroups]);
+    overlay: props.surfaceAnchorRevision,
+  }), [props.session.mainLayout, props.session.sidebar.activeTabId, props.session.sidebar.visible, props.session.tabGroups, props.surfaceAnchorRevision]);
 
   /** Positions the global preview without publishing high-frequency pointer state to React. */
   const updateFloatingPreview = useCallback((event: MorphingTabDragEvent, slot?: MorphingTabsExternalInsertionRect | null): void => {
@@ -1036,6 +1039,7 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
         <WorkspaceSurfacePlane layoutRootRef={layoutRootRef} anchorRevision={surfaceAnchorRevision} tabIds={props.surfaceTabIds}>
           {props.retainedContent}
         </WorkspaceSurfacePlane>
+        {props.overlayContent}
       </div>
       <WorkspaceGlobalDropOverlay preview={dropPreview} />
       {activeTab ? createPortal(<div ref={floatingRef} className="pointer-events-none fixed left-0 top-0 flex items-center gap-2 rounded-lg border bg-background px-3 shadow-lg"
@@ -1070,7 +1074,9 @@ export const WorkspaceTabLayout = memo(WorkspaceTabLayoutComponent, (previous, n
     && previous.endContent === next.endContent
     && previous.emptyContent === next.emptyContent
     && previous.retainedContent === next.retainedContent
+    && previous.overlayContent === next.overlayContent
     && previous.surfaceTabIds === next.surfaceTabIds
+    && previous.surfaceAnchorRevision === next.surfaceAnchorRevision
     && previous.createControl === next.createControl
     && previous.renderTabContent === next.renderTabContent
     && previous.renderTabIcon === next.renderTabIcon

@@ -80,6 +80,8 @@ import {
   ChatThreadStatesInputSchema,
   BrowserGuestCommandSchema,
   BrowserGuestRegistrationSchema,
+  BrowserCaptureOptionsSchema,
+  BrowserPickInputSchema,
   BrowserTabIdSchema,
   ThreadIdSchema,
   UserInputResponseSchema,
@@ -832,18 +834,21 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:browser:capture', async (event, input: unknown) => {
     assertTrustedSender(event);
-    const value = input as { tabId?: unknown; persist?: unknown };
-    if (typeof value.tabId !== 'string' || !value.tabId || typeof value.persist !== 'boolean') throw new Error('Browser capture input is invalid.');
-    return browserGuests.capture(event.sender, value.tabId, value.persist);
+    const value = input as { tabId?: unknown; options?: unknown };
+    return browserGuests.capture(event.sender, BrowserTabIdSchema.parse(value.tabId), BrowserCaptureOptionsSchema.parse(value.options));
   });
   ipcMain.handle('hearth:browser:capture-frame', async (event, tabId: unknown) => {
     assertTrustedSender(event);
     return browserGuests.captureFrame(event.sender, BrowserTabIdSchema.parse(tabId));
   });
-  ipcMain.handle('hearth:browser:pick-element', async (event, tabId: unknown) => {
+  ipcMain.handle('hearth:browser:pick-element', async (event, input: unknown) => {
     assertTrustedSender(event);
-    if (typeof tabId !== 'string' || !tabId) throw new Error('Browser tab id is invalid.');
-    return browserGuests.pickElement(event.sender, tabId);
+    return browserGuests.pickElement(event.sender, BrowserPickInputSchema.parse(input));
+  });
+  ipcMain.handle('hearth:browser:cancel-pick-element', async (event, tabId: unknown) => {
+    assertTrustedSender(event);
+    await browserGuests.cancelPick(event.sender, BrowserTabIdSchema.parse(tabId));
+    return null;
   });
   ipcMain.handle('hearth:browser:toggle-preview', async (event, tabId: unknown) => {
     assertTrustedSender(event);
@@ -1360,9 +1365,11 @@ function createWindow(): void {
       event.preventDefault();
       return;
     }
-    delete webPreferences.preload;
+    webPreferences.preload = path.join(__dirname, 'browser-annotation.js');
     webPreferences.nodeIntegration = false;
-    webPreferences.contextIsolation = true;
+    webPreferences.nodeIntegrationInSubFrames = false;
+    // The sandboxed annotation preload shares the page world only to inspect React ownership metadata.
+    webPreferences.contextIsolation = false;
     webPreferences.sandbox = true;
     webPreferences.webSecurity = true;
     webPreferences.allowRunningInsecureContent = false;

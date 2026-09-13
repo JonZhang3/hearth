@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { BrowserTab, WorkspaceId } from '@hearth/contracts';
 
-import { browserLocalServersEqual, browserPartition, readBrowserGuestId, resolveBrowserAddress, selectBrowserFaviconUrl } from '../src/renderer/features/browser/browser-tab-view';
+import { browserLocalServersEqual, browserPartition, readBrowserAnnotationTheme, readBrowserGuestId, resolveBrowserAddress, selectBrowserFaviconUrl } from '../src/renderer/features/browser/browser-tab-view';
 
 const tab = {
   id: 'browser-tab', kind: 'browser', title: 'Browser', status: 'ready',
@@ -41,5 +41,13 @@ describe('Browser tab state', () => {
     expect(readBrowserGuestId({ getWebContentsId: () => { throw new Error('guest is not attached'); } })).toBeUndefined();
     expect(readBrowserGuestId({ getWebContentsId: () => 0 })).toBeUndefined();
     expect(readBrowserGuestId({ getWebContentsId: () => 42 })).toBe(42);
+  });
+
+  test('passes the current semantic theme into the isolated annotation surface', () => {
+    const values: Record<string, string> = { '--primary': 'oklch(0.553 0.195 38.402)', '--primary-foreground': 'oklch(0.98 0.016 73.684)', '--ui-font-size': '16px', '--unrelated': 'ignored' };
+    expect(readBrowserAnnotationTheme({ getPropertyValue: (name) => values[name] ?? '' })).toEqual({
+      '--primary': 'oklch(0.553 0.195 38.402)',
+      '--primary-foreground': 'oklch(0.98 0.016 73.684)',
+    });
   });
 });

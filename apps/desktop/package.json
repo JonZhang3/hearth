@@ -83,6 +83,7 @@
     "pdfjs-dist": "^6.2.108",
     "react": "19.1.9",
     "react-dom": "19.1.9",
+    "react-grab": "0.1.44",
     "react-i18next": "^17.0.12",
     "react-markdown": "^10.1.0",
     "rehype-katex": "^7.0.1",

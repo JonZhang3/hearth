@@ -7,14 +7,16 @@ const EMPTY_RECENT_ENTRIES: readonly BrowserRecentEntry[] = Object.freeze([]);
 
 interface RetainedBrowserLayerProps {
   currentSession?: WorkspaceSession;
+  floatingTabId?: string;
   workbenchVisible: boolean;
 }
 
 /** Keeps browser guests mounted while switching tabs so page state and history remain intact. */
-function RetainedBrowserLayerComponent({ currentSession, workbenchVisible }: RetainedBrowserLayerProps) {
+function RetainedBrowserLayerComponent({ currentSession, floatingTabId, workbenchVisible }: RetainedBrowserLayerProps) {
   const browsers = currentSession?.tabs.filter((tab): tab is BrowserTab => tab.kind === 'browser' && tab.status === 'ready') ?? [];
   const visibleTabIds = visibleWorkspaceTabIds(currentSession, workbenchVisible);
   const visibleTabIdSet = new Set(visibleTabIds);
+  if (floatingTabId) visibleTabIdSet.add(floatingTabId);
   return <>{browsers.map((tab) => {
     const visible = visibleTabIdSet.has(tab.id);
     return <div key={tab.id} className="absolute top-0 left-0 min-h-0 min-w-0" style={{ display: visible ? 'flex' : 'none', pointerEvents: visible ? 'auto' : 'none' }} aria-hidden={!visible} inert={!visible} data-browser-view-key={tab.id} data-workspace-retained-surface={tab.id}>
@@ -35,6 +37,7 @@ export const RetainedBrowserLayer = memo(RetainedBrowserLayerComponent, (previou
   const nextSession = next.currentSession;
   return previous.workbenchVisible === next.workbenchVisible
     && previousSession?.workspaceId === nextSession?.workspaceId
+    && previous.floatingTabId === next.floatingTabId
     && previousSession?.tabs === nextSession?.tabs
     && previousSession?.tabGroups === nextSession?.tabGroups
     && previousSession?.sidebar.visible === nextSession?.sidebar.visible

@@ -68,6 +68,9 @@ import { FileEditor } from "../files/file-editor";
 import { GitDiffView } from "../files/git-diff-view";
 import { ChatView } from "../chat/chat-view";
 import { RetainedBrowserLayer } from "../browser/retained-browser-layer";
+import { BrowserAnnotationTray } from '../browser/browser-annotation-tray';
+import { BrowserFloatingPreview } from '../browser/browser-floating-preview';
+import { useBrowserWorkspaceState } from '../browser/browser-workspace-state';
 import { SourceControlPanel } from "../source-control/source-control-panel";
 import { workspaceNeedsFileWatch, workspaceNeedsGitWatch } from "../files/file-watch-policy";
 import { useWorkspaceFileWatch } from "../files/use-workspace-file-watch";
@@ -297,6 +300,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   const standalone = model.application?.currentView === "standalone-chat";
   const terminalWorkbenchVisible = Boolean(active && !standalone && model.workspaceSession);
   const workspaceId = model.workspaceSession?.workspaceId;
+  const floatingPreview = useBrowserWorkspaceState((state) => workspaceId ? state.floatingByWorkspace[workspaceId] : undefined);
   const workspacePath = model.currentWorkspace?.path;
   const projectId = model.currentProject?.id;
   const sourceControlUnavailable = model.currentProject?.vcs === 'none';
@@ -382,7 +386,10 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   }, [t, terminalSessions, agentSummaries]);
   const handleActivateTab = useCallback((tabId: string) => { void model.activateTab(tabId); }, [model.activateTab]);
   const handleActivateTool = useCallback((toolId: WorkspaceSidebarTool) => { void model.setSidebarTool(toolId); }, [model.setSidebarTool]);
-  const handleCloseTab = useCallback((tabId: string) => { void model.closeTab(tabId); }, [model.closeTab]);
+  const handleCloseTab = useCallback((tabId: string) => {
+    if (workspaceId) useBrowserWorkspaceState.getState().removeTab(workspaceId, tabId);
+    void model.closeTab(tabId);
+  }, [model.closeTab, workspaceId]);
   const handleMoveTab = useCallback((tabId: string, target: Parameters<typeof model.moveTab>[1]) => { void model.moveTab(tabId, target); }, [model.moveTab]);
   const handleReorderTabs = useCallback((groupId: WorkspaceTabGroupId, orderedIds: string[]) => { void model.reorderTabs(groupId, orderedIds); }, [model.reorderTabs]);
   const handleReorderSidebarTabs = useCallback((orderedIds: string[]) => { void model.reorderSidebarTabs(orderedIds); }, [model.reorderSidebarTabs]);
@@ -390,11 +397,19 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   const surfaceTabIds = useMemo(() => {
     if (!model.workspaceSession) return [];
     const tabsById = new Map(model.workspaceSession.tabs.map((tab) => [tab.id, tab]));
-    return visibleWorkspaceTabIds(model.workspaceSession, !standalone).filter((tabId) => {
+    const visible = visibleWorkspaceTabIds(model.workspaceSession, !standalone).filter((tabId) => {
       const tab = tabsById.get(tabId);
       return tab?.kind === 'browser' || (tab?.kind === 'terminal' && terminalWorkbenchVisible);
     });
-  }, [model.workspaceSession?.sidebar.activeTabId, model.workspaceSession?.sidebar.visible, model.workspaceSession?.tabGroups, model.workspaceSession?.tabs, standalone, terminalWorkbenchVisible]);
+    const floatingTab = floatingPreview ? tabsById.get(floatingPreview.tabId) : undefined;
+    if (floatingTab && isReadyBrowserTab(floatingTab)) visible.push(floatingTab.id);
+    return [...new Set(visible)];
+  }, [floatingPreview, model.workspaceSession?.sidebar.activeTabId, model.workspaceSession?.sidebar.visible, model.workspaceSession?.tabGroups, model.workspaceSession?.tabs, standalone, terminalWorkbenchVisible]);
+  const floatingBrowserTab = useMemo(() => {
+    if (!floatingPreview) return undefined;
+    const tab = model.workspaceSession?.tabs.find((candidate) => candidate.id === floatingPreview.tabId);
+    return tab && isReadyBrowserTab(tab) ? tab : undefined;
+  }, [floatingPreview, model.workspaceSession?.tabs]);
   const retainedContent = useMemo(() => (
     <>
       <RetainedTerminalLayer
@@ -404,7 +419,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
         onDefaultTitleResolved={model.resolveDefaultTerminalTitle}
         onTitleChange={model.setTerminalTitle}
       />
-      <RetainedBrowserLayer currentSession={model.workspaceSession} workbenchVisible={!standalone} />
+      <RetainedBrowserLayer currentSession={model.workspaceSession} workbenchVisible={!standalone} floatingTabId={floatingBrowserTab?.id} />
     </>
   ), [
     model.projects,
@@ -419,7 +434,18 @@ export function WorkspaceShell({ active }: { active: boolean }) {
     model.workspaceSession?.workspaceId,
     standalone,
     terminalWorkbenchVisible,
+    floatingBrowserTab?.id,
   ]);
+  const browserFloatingOverlay = useMemo(() => workspaceId && floatingBrowserTab ? (
+    <BrowserFloatingPreview
+      workspaceId={workspaceId}
+      tab={floatingBrowserTab}
+      onRestore={() => {
+        useBrowserWorkspaceState.getState().closeFloating(workspaceId);
+        void model.activateTab(floatingBrowserTab.id);
+      }}
+    />
+  ) : undefined, [floatingBrowserTab, model.activateTab, workspaceId]);
   const workspaceSidebarResizeHandle = useMemo(() => workspaceSidebarVisible ? (
     <WorkspaceToolsResizeHandle
       maxWidth={layoutWidths.maxWorkspaceSidebarWidth}
@@ -518,6 +544,8 @@ export function WorkspaceShell({ active }: { active: boolean }) {
                   getTabTitle={getWorkspaceTabTitle}
                   surfaceTabIds={surfaceTabIds}
                   retainedContent={retainedContent}
+                  overlayContent={browserFloatingOverlay}
+                  surfaceAnchorRevision={floatingBrowserTab?.id}
                   onActivateTab={handleActivateTab}
                   onActivateTool={handleActivateTool}
                   onCloseTab={handleCloseTab}
@@ -526,6 +554,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
                   onReorderSidebarTabs={handleReorderSidebarTabs}
                   onResizeSplit={handleResizeSplit}
                 />
+                {workspaceId ? <BrowserAnnotationTray workspaceId={workspaceId} /> : null}
               </div>
               {standalone ? (
                 <PlaceholderContent

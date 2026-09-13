@@ -142,7 +142,9 @@ import {
   type ThreadId,
   type UserInputResponse,
   type BrowserCaptureArtifact,
-  type BrowserElementReference,
+  type BrowserCaptureOptions,
+  type BrowserAnnotationResult,
+  type BrowserPickInput,
   type BrowserGuestCommand,
   type BrowserGuestRegistration,
   type BrowserLocalServer,
@@ -284,9 +286,10 @@ export interface HearthBrowserApi {
   /** Releases Main-owned resources before the Renderer removes a Browser tab. */
   closeTab(tabId: string): Promise<null>;
   command(input: BrowserGuestCommand): Promise<null>;
-  capture(tabId: string, persist?: boolean): Promise<BrowserCaptureArtifact>;
+  capture(tabId: string, options?: BrowserCaptureOptions): Promise<BrowserCaptureArtifact>;
   captureFrame(tabId: string): Promise<BrowserPreviewFrame>;
-  pickElement(tabId: string): Promise<BrowserElementReference | null>;
+  pickElement(input: BrowserPickInput): Promise<BrowserAnnotationResult | null>;
+  cancelPickElement(tabId: string): Promise<null>;
   togglePreview(tabId: string): Promise<boolean>;
   listLocalServers(workspaceId: WorkspaceId): Promise<BrowserLocalServer[]>;
 }
@@ -450,9 +453,10 @@ const browser: HearthBrowserApi = {
   register: (input) => ipcRenderer.invoke('hearth:browser:register', input),
   closeTab: (tabId) => ipcRenderer.invoke('hearth:browser:close-tab', tabId),
   command: (input) => ipcRenderer.invoke('hearth:browser:command', input),
-  capture: (tabId, persist = true) => ipcRenderer.invoke('hearth:browser:capture', { tabId, persist }),
+  capture: (tabId, options = { persist: true, copyToClipboard: false }) => ipcRenderer.invoke('hearth:browser:capture', { tabId, options }),
   captureFrame: (tabId) => ipcRenderer.invoke('hearth:browser:capture-frame', tabId),
-  pickElement: (tabId) => ipcRenderer.invoke('hearth:browser:pick-element', tabId),
+  pickElement: (input) => ipcRenderer.invoke('hearth:browser:pick-element', input),
+  cancelPickElement: (tabId) => ipcRenderer.invoke('hearth:browser:cancel-pick-element', tabId),
   togglePreview: (tabId) => ipcRenderer.invoke('hearth:browser:toggle-preview', tabId),
   listLocalServers: (workspaceId) => ipcRenderer.invoke('hearth:browser:local-servers', workspaceId),
 };

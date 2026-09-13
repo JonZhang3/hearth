@@ -1,8 +1,9 @@
-import { BrowserWindow, nativeImage, session, webContents, type WebContents } from 'electron';
+import { BrowserWindow, clipboard, nativeImage, session, webContents, type WebContents } from 'electron';
 import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { BrowserCaptureArtifact, BrowserElementReference, BrowserGuestCommand, BrowserGuestRegistration, BrowserPreviewFrame } from '@hearth/contracts';
+import { BrowserAnnotationSchema, type BrowserAnnotationResult, type BrowserCaptureArtifact, type BrowserCaptureOptions, type BrowserGuestCommand, type BrowserGuestRegistration, type BrowserPickInput, type BrowserPreviewFrame } from '@hearth/contracts';
 import { isAllowedBrowserGuestUrl, isAllowedBrowserPartition } from './browser-guest-policy';
+import { BROWSER_ANNOTATION_CHANNELS, BROWSER_ANNOTATION_PROTOCOL_VERSION, isBrowserAnnotationSessionMessage, stopBrowserAnnotationSession } from '../preload/browser-annotation-protocol';
 
 const MAX_SCREENSHOTS = 200;
 const MAX_SCREENSHOT_BYTES = 200 * 1024 * 1024;
@@ -17,10 +18,18 @@ interface RegisteredGuest {
   debuggerDetached: () => void;
 }
 
+interface PickSession {
+  owner: WebContents;
+  registered: RegisteredGuest;
+  sessionId: string;
+  cancel(): void;
+}
+
 /** Owns privileged guest operations and rejects stale or cross-window webContents identifiers. */
 export class BrowserGuestManager {
   private readonly guests = new Map<string, RegisteredGuest>();
   private readonly previewWindows = new Map<string, BrowserWindow>();
+  private readonly pickSessions = new Map<string, PickSession>();
   private readonly lifecycleOperations = new Map<string, Promise<void>>();
   private readonly closedTabIds = new Set<string>();
   private shuttingDown = false;
@@ -55,6 +64,7 @@ export class BrowserGuestManager {
         if (this.guests.get(input.tabId) !== registered) return;
         registered.debuggerOwned = false;
         this.guests.delete(input.tabId);
+        this.pickSessions.get(input.tabId)?.cancel();
         this.closePreview(input.tabId);
       });
       try {
@@ -71,6 +81,7 @@ export class BrowserGuestManager {
   /** Releases one tab-owned guest before the Renderer removes its Webview. */
   async closeTab(owner: WebContents, tabId: string): Promise<void> {
     this.closedTabIds.add(tabId);
+    await this.cancelPick(owner, tabId);
     await this.enqueueLifecycle(tabId, () => {
       const registered = this.guests.get(tabId);
       if (!registered) {
@@ -128,18 +139,26 @@ export class BrowserGuestManager {
     }
   }
 
-  async capture(owner: WebContents, tabId: string, persist = true): Promise<BrowserCaptureArtifact> {
+  async capture(owner: WebContents, tabId: string, options: BrowserCaptureOptions): Promise<BrowserCaptureArtifact> {
     const { guest } = this.requireGuest(owner, tabId);
     const image = await guest.capturePage();
     const png = image.toPNG();
     const createdAt = new Date().toISOString();
     await mkdir(this.artifactDirectory, { recursive: true });
     const path = join(this.artifactDirectory, `${createdAt.replaceAll(/[:.]/gu, '-')}-${tabId.replaceAll(/[^A-Za-z0-9_-]/gu, '_')}.png`);
-    if (persist) {
+    if (options.persist) {
       await writeFile(path, png);
       await pruneArtifacts(this.artifactDirectory);
     }
-    return { path, dataUrl: nativeImage.createFromBuffer(png).toDataURL(), createdAt };
+    let clipboardCopied = false;
+    if (options.copyToClipboard) {
+      const clipboardImage = nativeImage.createFromBuffer(png);
+      if (!clipboardImage.isEmpty()) {
+        clipboard.writeImage(clipboardImage);
+        clipboardCopied = true;
+      }
+    }
+    return { path, dataUrl: nativeImage.createFromBuffer(png).toDataURL(), createdAt, clipboardCopied };
   }
 
   /** Captures a lightweight in-memory frame for the visible floating preview. */
@@ -154,9 +173,93 @@ export class BrowserGuestManager {
     };
   }
 
-  async pickElement(owner: WebContents, tabId: string): Promise<BrowserElementReference | null> {
-    const { guest } = this.requireGuest(owner, tabId);
-    return guest.executeJavaScript(ELEMENT_PICKER_SCRIPT, true) as Promise<BrowserElementReference | null>;
+  async pickElement(owner: WebContents, input: BrowserPickInput): Promise<BrowserAnnotationResult | null> {
+    const registered = this.requireGuest(owner, input.tabId);
+    await this.cancelPick(owner, input.tabId);
+    const { guest } = registered;
+    const sessionId = crypto.randomUUID();
+    return new Promise<BrowserAnnotationResult | null>((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (result: BrowserAnnotationResult | null, error?: Error): void => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        guest.ipc.off(BROWSER_ANNOTATION_CHANNELS.bootstrapReady, onBootstrapReady);
+        guest.ipc.off(BROWSER_ANNOTATION_CHANNELS.ready, onReady);
+        guest.ipc.off(BROWSER_ANNOTATION_CHANNELS.failed, onFailed);
+        guest.ipc.off(BROWSER_ANNOTATION_CHANNELS.submit, onSubmit);
+        guest.ipc.off(BROWSER_ANNOTATION_CHANNELS.cancelled, onCancelled);
+        guest.off('destroyed', onUnavailable);
+        guest.off('did-start-navigation', onNavigation);
+        if (this.pickSessions.get(input.tabId) === pickSession) this.pickSessions.delete(input.tabId);
+        if (error) reject(error); else resolve(result);
+      };
+      const failAfter = (milliseconds: number, message: string): void => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => finish(null, new Error(message)), milliseconds);
+      };
+      const onBootstrapReady = (_event: Electron.IpcMainEvent, message: unknown): void => {
+        if (!isBrowserAnnotationSessionMessage(message) || message.sessionId !== sessionId) return;
+        if ((message as { version?: unknown }).version !== BROWSER_ANNOTATION_PROTOCOL_VERSION) return finish(null, new Error('Browser annotation preload is incompatible.'));
+        guest.send(BROWSER_ANNOTATION_CHANNELS.start, { ...input, sessionId });
+        failAfter(5_000, 'Browser annotation editor did not start.');
+      };
+      const onReady = (_event: Electron.IpcMainEvent, message: unknown): void => {
+        if (!isBrowserAnnotationSessionMessage(message) || message.sessionId !== sessionId) return;
+        if (timer) clearTimeout(timer);
+      };
+      const onFailed = (_event: Electron.IpcMainEvent, message: unknown): void => {
+        if (!isBrowserAnnotationSessionMessage(message) || message.sessionId !== sessionId) return;
+        const failureMessage = 'message' in message && typeof message.message === 'string' ? message.message : 'Browser annotation editor failed.';
+        finish(null, new Error(failureMessage));
+      };
+      const onCancelled = (_event: Electron.IpcMainEvent, message: unknown): void => {
+        if (isBrowserAnnotationSessionMessage(message) && message.sessionId === sessionId) finish(null);
+      };
+      const onUnavailable = (): void => finish(null);
+      const onNavigation = (_event: Electron.Event, _url: string, _inPlace: boolean, isMainFrame: boolean): void => { if (isMainFrame) finish(null); };
+      const onSubmit = (_event: Electron.IpcMainEvent, message: unknown): void => {
+        if (!isBrowserAnnotationSessionMessage(message) || message.sessionId !== sessionId || this.pickSessions.get(input.tabId) !== pickSession) return;
+        const parsed = BrowserAnnotationSchema.safeParse((message as { annotation?: unknown }).annotation);
+        if (!parsed.success) return finish(null, new Error('Browser annotation payload is invalid.'));
+        const cropRect = normalizeCaptureRect((message as { cropRect?: unknown }).cropRect);
+        void captureAnnotationScreenshot(guest, cropRect).then((screenshot) => {
+          if (this.pickSessions.get(input.tabId) !== pickSession || guest.isDestroyed()) return;
+          try { guest.send(BROWSER_ANNOTATION_CHANNELS.captured, { sessionId }); } catch { /* Guest teardown won the race. */ }
+          finish({ annotation: { ...parsed.data, screenshot }, ...(screenshot ? {} : { screenshotFailed: true }) });
+        }).catch(() => {
+          if (this.pickSessions.get(input.tabId) !== pickSession) return;
+          stopBrowserAnnotationSession(guest, sessionId);
+          finish({ annotation: parsed.data, screenshotFailed: true });
+        });
+      };
+      const pickSession: PickSession = {
+        owner, registered, sessionId,
+        cancel: () => {
+          stopBrowserAnnotationSession(guest, sessionId);
+          finish(null);
+        },
+      };
+      this.pickSessions.set(input.tabId, pickSession);
+      guest.ipc.on(BROWSER_ANNOTATION_CHANNELS.bootstrapReady, onBootstrapReady);
+      guest.ipc.on(BROWSER_ANNOTATION_CHANNELS.ready, onReady);
+      guest.ipc.on(BROWSER_ANNOTATION_CHANNELS.failed, onFailed);
+      guest.ipc.on(BROWSER_ANNOTATION_CHANNELS.submit, onSubmit);
+      guest.ipc.on(BROWSER_ANNOTATION_CHANNELS.cancelled, onCancelled);
+      guest.once('destroyed', onUnavailable);
+      guest.on('did-start-navigation', onNavigation);
+      failAfter(2_000, 'Browser annotation preload is unavailable.');
+      guest.send(BROWSER_ANNOTATION_CHANNELS.bootstrap, { sessionId });
+    });
+  }
+
+  /** Cancels only the current owner session and treats an absent session as settled. */
+  async cancelPick(owner: WebContents, tabId: string): Promise<void> {
+    const current = this.pickSessions.get(tabId);
+    if (!current) return;
+    if (current.owner !== owner) throw new Error('Browser annotation session is not owned by this window.');
+    current.cancel();
   }
 
   async togglePreview(owner: WebContents, tabId: string): Promise<boolean> {
@@ -186,6 +289,8 @@ export class BrowserGuestManager {
     this.shuttingDown = true;
     const registrations = [...this.guests.entries()];
     this.guests.clear();
+    for (const activePick of [...this.pickSessions.values()]) activePick.cancel();
+    this.pickSessions.clear();
     for (const tabId of [...this.previewWindows.keys()]) this.closePreview(tabId);
     for (const [tabId, registered] of registrations) this.disposeRegistration(tabId, registered);
   }
@@ -254,6 +359,8 @@ export class BrowserGuestManager {
   /** Removes registration-owned listeners and releases its CDP session. */
   private disposeRegistration(tabId: string, registered: RegisteredGuest): void {
     if (this.guests.get(tabId) === registered) this.guests.delete(tabId);
+    const pick = this.pickSessions.get(tabId);
+    if (pick?.registered === registered) pick.cancel();
     this.closePreview(tabId);
     if (registered.guest.isDestroyed()) {
       registered.debuggerOwned = false;
@@ -323,38 +430,31 @@ async function pruneArtifacts(directory: string): Promise<void> {
   }));
 }
 
-const ELEMENT_PICKER_SCRIPT = `new Promise((resolve) => {
-  const previousCursor = document.documentElement.style.cursor;
-  document.documentElement.style.cursor = 'crosshair';
-  const finish = (value) => {
-    document.documentElement.style.cursor = previousCursor;
-    document.removeEventListener('click', click, true);
-    document.removeEventListener('keydown', keydown, true);
-    resolve(value);
+/** Rejects unbounded or off-viewport crop rectangles from an inspected page. */
+function normalizeCaptureRect(value: unknown): Electron.Rectangle | null {
+  if (!value || typeof value !== 'object') return null;
+  const rect = value as Record<string, unknown>;
+  if (![rect.x, rect.y, rect.width, rect.height].every((entry) => typeof entry === 'number' && Number.isFinite(entry))) return null;
+  const x = Math.max(0, Math.floor(rect.x as number));
+  const y = Math.max(0, Math.floor(rect.y as number));
+  const width = Math.min(16_384, Math.max(1, Math.ceil(rect.width as number)));
+  const height = Math.min(16_384, Math.max(1, Math.ceil(rect.height as number)));
+  return { x, y, width, height };
+}
+
+/** Captures an annotation crop without allowing a wedged compositor to strand the picker. */
+async function captureAnnotationScreenshot(guest: WebContents, cropRect: Electron.Rectangle | null) {
+  if (!cropRect) return null;
+  const image = await Promise.race([
+    guest.capturePage(cropRect),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 5_000)),
+  ]);
+  if (!image || image.isEmpty()) return null;
+  const size = image.getSize();
+  return {
+    dataUrl: image.toDataURL(),
+    width: size.width,
+    height: size.height,
+    cropRect,
   };
-  const selector = (element) => {
-    if (element.id) return '#' + CSS.escape(element.id);
-    const parts = [];
-    let current = element;
-    while (current && current.nodeType === 1 && parts.length < 8) {
-      let part = current.tagName.toLowerCase();
-      const parent = current.parentElement;
-      if (parent) {
-        const siblings = [...parent.children].filter((child) => child.tagName === current.tagName);
-        if (siblings.length > 1) part += ':nth-of-type(' + (siblings.indexOf(current) + 1) + ')';
-      }
-      parts.unshift(part);
-      current = parent;
-    }
-    return parts.join(' > ');
-  };
-  const click = (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const element = event.target;
-    finish({ url: location.href, selector: selector(element), tagName: element.tagName.toLowerCase(), text: (element.innerText || element.textContent || '').trim().slice(0, 2000) });
-  };
-  const keydown = (event) => { if (event.key === 'Escape') finish(null); };
-  document.addEventListener('click', click, true);
-  document.addEventListener('keydown', keydown, true);
-})`;
+}

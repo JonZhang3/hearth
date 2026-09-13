@@ -102,12 +102,14 @@ function WorkspaceSurfacePlaneComponent({
     const cached = new Map<string, WorkspaceSurfaceGeometry>();
     const cachedSurfaces = new Map<string, HTMLElement>();
     const observedAnchors = new Set<HTMLElement>();
+    const anchorMutationObservers = new Map<HTMLElement, MutationObserver>();
     let frame: number | undefined;
 
     /** Resolves the current DOM nodes because retained surfaces may mount after the plane effect. */
     const collectEntries = () => tabIds.flatMap((tabId) => {
       const escapedId = CSS.escape(tabId);
-      const anchor = root.querySelector<HTMLElement>(`[data-workspace-tab-anchor="${escapedId}"]`);
+      const anchor = root.querySelector<HTMLElement>(`[data-workspace-browser-floating-anchor="${escapedId}"]`)
+        ?? root.querySelector<HTMLElement>(`[data-workspace-tab-anchor="${escapedId}"]`);
       const surface = plane.querySelector<HTMLElement>(`[data-workspace-retained-surface="${escapedId}"]`);
       return anchor && surface ? [{ anchor, surface, tabId }] : [];
     });
@@ -121,6 +123,9 @@ function WorkspaceSurfacePlaneComponent({
         if (!observedAnchors.has(anchor)) {
           observedAnchors.add(anchor);
           resizeObserver.observe(anchor);
+          const observer = new MutationObserver(scheduleUpdate);
+          observer.observe(anchor.parentElement ?? anchor, { attributes: true, attributeFilter: ['style'] });
+          anchorMutationObservers.set(anchor, observer);
         }
         if (cachedSurfaces.get(tabId) !== surface) {
           cachedSurfaces.set(tabId, surface);
@@ -157,6 +162,7 @@ function WorkspaceSurfacePlaneComponent({
     update();
     return () => {
       resizeObserver.disconnect();
+      for (const observer of anchorMutationObservers.values()) observer.disconnect();
       mutationObserver.disconnect();
       window.removeEventListener('resize', scheduleUpdate);
       if (frame !== undefined) window.cancelAnimationFrame(frame);
