@@ -85,7 +85,7 @@ describe('Workspace Sidebar updates', () => {
     }
   });
 
-  test('creates and activates main or Sidebar Tabs without refreshing Agent navigation', async () => {
+  test('creates and activates main or Sidebar Tabs and tools without refreshing Agent navigation', async () => {
     const previous = globalThis.window;
     const createdAt = new Date(0).toISOString();
     const mainTab: BrowserTab = {
@@ -122,9 +122,10 @@ describe('Workspace Sidebar updates', () => {
 
       await useAppStore.getState().activateTab(mainTab.id);
       await useAppStore.getState().activateTab(sidebarTab.id);
+      await useAppStore.getState().setWorkspaceSidebarTool('source-control');
       await useAppStore.getState().createTab('browser');
 
-      expect(writes).toBe(3);
+      expect(writes).toBe(4);
       expect(agentSnapshotReads).toBe(0);
       expect(useAppStore.getState().workspaceAgentSummariesLoading).toBe(false);
     } finally {
@@ -1142,23 +1143,33 @@ describe('Renderer application store', () => {
 
   test('loads installed applications and stores an explicit default', async () => {
     const previous = globalThis.window;
+    let listCalls = 0;
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: {
         localStorage: { setItem: () => undefined },
         hearth: {
           externalApplications: {
-            list: async () => [
-              { id: 'vscode', label: 'VS Code', category: 'editor', iconDataUrl: null },
-              { id: 'zed', label: 'Zed', category: 'editor', iconDataUrl: null },
-            ],
+            list: async () => {
+              listCalls += 1;
+              return [
+                { id: 'vscode', label: 'VS Code', category: 'editor', iconDataUrl: null },
+                { id: 'zed', label: 'Zed', category: 'editor', iconDataUrl: null },
+              ];
+            },
           },
         },
       },
     });
     try {
+      await Promise.all([
+        useAppStore.getState().loadExternalApplications(),
+        useAppStore.getState().loadExternalApplications(),
+      ]);
+      expect(listCalls).toBe(1);
       await useAppStore.getState().loadExternalApplications();
       useAppStore.getState().setDefaultExternalApplication('zed');
+      expect(listCalls).toBe(2);
       expect(useAppStore.getState()).toMatchObject({
         externalApplicationsLoading: false,
         externalApplicationsError: undefined,

@@ -602,13 +602,15 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     (value: number) => formatSourceControlCompactNumber(value, locale),
     [locale],
   );
-  const session = useAppStore((state) => state.workspaceSession);
+  const preferences = useAppStore((state) => (
+    state.workspaceSession?.workspaceId === workspaceId
+      ? state.workspaceSession.sidebar.sourceControl
+      : undefined
+  ));
   const openGitDiff = useAppStore((state) => state.openGitDiff);
   const setPreferences = useAppStore((state) => state.setSourceControlPreferences);
   const syncProject = useAppStore((state) => state.syncProject);
-  const loadProviders = useAppStore((state) => state.loadProviders);
   const commitMessageModelAvailable = useAppStore(hasOperationalCommitMessageModel);
-  const preferences = session?.sidebar.sourceControl;
   const data = useMemo(() => getSourceControlData(workspaceId, window.hearth.git), [workspaceId]);
   const snapshot = useSyncExternalStore(data.subscribe, data.getSnapshot);
   const { compare, historyContext, count: historyTotalCount } = snapshot;
@@ -1594,12 +1596,11 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   }, [amend, commitMessage, mutate, signoff, workspaceId]);
 
   useEffect(() => {
-    void loadProviders();
     return () => {
       void window.hearth.providers.cancelCommitMessageGeneration(workspaceId);
       commitMessageGenerationRef.current += 1;
     };
-  }, [loadProviders, workspaceId]);
+  }, [workspaceId]);
 
   /** Generates a commit message without replacing the current draft on failure or stale completion. */
   const generateCommitMessage = useCallback(async (): Promise<void> => {

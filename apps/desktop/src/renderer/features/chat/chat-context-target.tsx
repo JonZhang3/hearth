@@ -17,12 +17,16 @@ export function requestChatContext(workspaceId: WorkspaceId, context: Omit<ChatC
 /** Selects a conversation explicitly when a Workspace contains multiple Chat tabs. */
 export function ChatContextTargetDialog() {
   const request = useContextRequest((state) => state.request);
-  const workspace = useAppStore((state) => state.workspaceSession);
+  const workspaceTabs = useAppStore((state) => {
+    const session = state.workspaceSession;
+    if (!session || session.workspaceId !== request?.workspaceId) return undefined;
+    return session.tabs;
+  });
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [comment, setComment] = useState('');
-  const tabs = workspace?.workspaceId === request?.workspaceId ? workspace?.tabs.filter((tab) => tab.kind === 'chat') ?? [] : [];
+  const tabs = workspaceTabs?.filter((tab) => tab.kind === 'chat') ?? [];
   const attach = async (threadId?: ThreadId, tabId?: string) => {
     if (!request || busy) return;
     setBusy(true); setError('');

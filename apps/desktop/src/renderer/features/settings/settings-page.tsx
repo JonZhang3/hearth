@@ -97,20 +97,15 @@ const DIFF_LAYOUT_ICONS = {
 export function SettingsPage() {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
-  const { section, entries, externalApplications, setSection, closeSettings, loadProviders } = useAppStore(
+  const { section, entries, externalApplications, setSection, closeSettings } = useAppStore(
     useShallow((state) => ({
       section: state.settingsSection,
       entries: state.providerEntries,
       externalApplications: state.availableExternalApplications,
       setSection: state.setSettingsSection,
       closeSettings: state.closeSettings,
-      loadProviders: state.loadProviders,
     })),
   );
-
-  useEffect(() => {
-    void loadProviders();
-  }, [loadProviders]);
 
   const searchItems = useMemo(() => buildSettingsSearchItems(t, entries, externalApplications), [entries, externalApplications, t]);
   const searchResults = useMemo(() => filterSettingsSearchItems(searchItems, query), [query, searchItems]);

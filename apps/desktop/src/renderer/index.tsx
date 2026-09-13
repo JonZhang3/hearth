@@ -160,6 +160,7 @@ window.hearth.lifecycle.onRuntimeRestart(() => {
   clearSourceControlData();
   useAppStore.getState().resetTerminalSessions();
   void useAppStore.getState().loadTerminalSessions().catch(() => undefined);
+  void useAppStore.getState().loadProviders();
 });
 /** Clears completion markers when Renderer navigation or native visibility reveals their pane. */
 const clearVisibleAgentUnread = () => useAppStore.getState().clearVisibleAgentUnread();

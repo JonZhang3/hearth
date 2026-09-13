@@ -46,7 +46,6 @@ const CHAT_LOAD_EARLIER_HEIGHT = 40;
 export function ChatView({ tab }: { tab: ChatTab }) {
   const { t } = useTranslation();
   const providerEntries = useAppStore((state) => state.providerEntries);
-  const loadProviders = useAppStore((state) => state.loadProviders);
   const chatState = useAppStore((state) => state.chatThreads[tab.threadId]);
   const loadChatThread = useAppStore((state) => state.loadChatThread);
   const loadEarlierChatTurns = useAppStore((state) => state.loadEarlierChatTurns);
@@ -108,9 +107,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   }, [openFile]);
 
   useEffect(() => {
-    void loadProviders();
     void loadChatThread(tab.threadId);
-  }, [loadChatThread, loadProviders, tab.threadId]);
+  }, [loadChatThread, tab.threadId]);
 
   /** Tracks the Composer's actual width so Sidebar changes use the correct compact layout. */
   useLayoutEffect(() => {

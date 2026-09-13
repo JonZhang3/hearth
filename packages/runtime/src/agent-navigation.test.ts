@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
-import { ChatThreadSchema, RuntimeInstanceIdSchema, WorkspaceIdSchema, type WorkspaceAgentSummary } from '@hearth/contracts';
-import { createWorkspaceSession } from '@hearth/core';
+import { ChatThreadSchema, RuntimeInstanceIdSchema, WorkspaceIdSchema, type BrowserTab, type WorkspaceAgentSummary, type WorkspaceSession } from '@hearth/contracts';
+import { activateWorkspaceTab, createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';
 import { AgentNavigation } from './agent-navigation';
 import { RuntimeEventBus } from './event-bus';
 import { ChatManager } from './chat-manager';
@@ -55,6 +55,36 @@ test('10,000 streamed deltas across 20 active threads never trigger global summa
     assert.equal(navigation.diagnostics().active, 19);
     assert.equal(batches, 2);
   } finally { unsubscribe(); navigation.close(); chat.close(); events.close(); }
+});
+
+test('unrelated Workspace layout and Tab activation changes skip Agent reconciliation', () => {
+  const workspaceId = WorkspaceIdSchema.parse('unrelated-workspace-update');
+  const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('unrelated-runtime'));
+  const createdAt = new Date(0).toISOString();
+  const first: BrowserTab = { id: 'browser-first', kind: 'browser', title: 'First', status: 'ready', workspaceId, url: 'about:blank', profileId: 'default', viewport: { mode: 'fill' }, zoom: 1, colorScheme: 'system', createdAt };
+  const second: BrowserTab = { ...first, id: 'browser-second', title: 'Second' };
+  const workspace = insertWorkspaceTab(insertWorkspaceTab(createWorkspaceSession(workspaceId), first), second);
+  let onWorkspaceChanged: ((session: WorkspaceSession) => void) | undefined;
+  let terminalReconciliations = 0;
+  let navigationEvents = 0;
+  const navigation = new AgentNavigation({ navigation: {
+    listActive: () => [], list: () => [], setOpen: () => undefined, version: () => 1,
+  } } as never, events, {
+    listWorkspaces: () => [workspace],
+    getWorkspace: () => workspace,
+    onWorkspaceChanged: (listener: (session: WorkspaceSession) => void) => { onWorkspaceChanged = listener; return () => undefined; },
+  } as never, { projectAgentSummary: () => undefined } as never, {
+    listAgentSummaries: () => { terminalReconciliations += 1; return []; },
+  } as never);
+  const unsubscribe = events.on(({ event }) => { if (event.type === 'agent.navigation.changed') navigationEvents += 1; });
+  try {
+    navigation.start();
+    onWorkspaceChanged?.(activateWorkspaceTab(workspace, first.id));
+    onWorkspaceChanged?.({ ...workspace, sidebar: { ...workspace.sidebar, width: workspace.sidebar.width + 20 } });
+
+    assert.equal(terminalReconciliations, 1);
+    assert.equal(navigationEvents, 0);
+  } finally { unsubscribe(); navigation.close(); events.close(); }
 });
 
 test('lists all eligible Chat summaries in one ordered result and retains bounded runtime projections', () => {

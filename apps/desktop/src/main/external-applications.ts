@@ -162,7 +162,8 @@ export class ExternalApplicationHost {
         : this.dependencies.platform === 'win32'
           ? firstMappedPath(item.windowsExecutables, windowsApplications)
           : firstMappedPath(item.commands, linuxApplications);
-      return commandPath || applicationPath ? { definition: item, commandPath, applicationPath } : undefined;
+      // A CLI alone does not prove that a desktop application is installed.
+      return applicationPath ? { definition: item, commandPath, applicationPath } : undefined;
     }));
 
     return resolved.filter((item): item is ResolvedExternalApplication => item !== undefined);

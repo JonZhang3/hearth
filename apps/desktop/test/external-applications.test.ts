@@ -23,15 +23,18 @@ describe('external applications', () => {
     expect(new Set(EXTERNAL_APPLICATION_DEFINITIONS.map(({ id }) => id)).size).toBe(25);
   });
 
-  test('discovers PATH commands and macOS application bundles in allowlist order', async () => {
+  test('requires a macOS application bundle instead of treating a CLI as an installed desktop application', async () => {
     const root = await createTemporaryDirectory();
     const applications = join(root, 'Applications');
     const binaries = join(root, 'bin');
     await mkdir(join(applications, 'Zed.app'), { recursive: true });
     await mkdir(binaries, { recursive: true });
     const code = join(binaries, 'code');
+    const cursor = join(binaries, 'cursor');
     await writeFile(code, '#!/bin/sh\n');
+    await writeFile(cursor, '#!/bin/sh\n');
     await chmod(code, 0o755);
+    await chmod(cursor, 0o755);
     const iconPaths: string[] = [];
     const canonicalRoot = await realpath(root);
     const host = new ExternalApplicationHost(createDependencies({
@@ -45,8 +48,9 @@ describe('external applications', () => {
     }));
 
     const available = await host.listAvailable();
-    expect(available.filter(({ id }) => id === 'vscode' || id === 'zed').map(({ id }) => id)).toEqual(['vscode', 'zed']);
-    expect(iconPaths).toContain(join(canonicalRoot, 'bin', 'code'));
+    expect(available.filter(({ id }) => id === 'cursor' || id === 'vscode' || id === 'zed').map(({ id }) => id)).toEqual(['zed']);
+    expect(iconPaths).not.toContain(join(canonicalRoot, 'bin', 'cursor'));
+    expect(iconPaths).not.toContain(join(canonicalRoot, 'bin', 'code'));
     expect(iconPaths).toContain(join(canonicalRoot, 'Applications', 'Zed.app'));
   });
 
@@ -54,6 +58,7 @@ describe('external applications', () => {
     const root = await createTemporaryDirectory();
     const applications = join(root, 'Applications');
     const binaries = join(root, 'bin');
+    await mkdir(join(applications, 'Visual Studio Code.app'), { recursive: true });
     await mkdir(join(applications, 'Zed.app'), { recursive: true });
     await mkdir(binaries, { recursive: true });
     const code = join(binaries, 'code');

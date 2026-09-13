@@ -21,6 +21,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import type { TFunction } from 'i18next';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, createContext, useContext, type MouseEvent as ReactMouseEvent, type RefObject, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore, workspaceAgentSummaryKey } from '../../store/app-store';
 import { agentNavigation, agentNavigationEstimatedRowCount, agentNavigationRows, agentNavigationVisibleSummaries, compareAgentChats, useAgentNavigation, EMPTY_AGENT_NAVIGATION, type WorkspaceAgentNavigation } from '../../store/agent-navigation';
 import { SidebarVirtualList } from './sidebar-virtual-list';
@@ -82,7 +83,7 @@ function SidebarDisclosure({ id, expanded = true, children }: { id: string; expa
 }
 
 /** Returns whether one Provider CLI owns the currently selected Terminal pane. */
-function isTerminalAgentActive(session: WorkspaceSession | undefined, workspaceId: Workspace['id'], tabId: string, paneId: string): boolean {
+function isTerminalAgentActive(session: Pick<WorkspaceSession, 'workspaceId' | 'activeTabId' | 'tabs'> | undefined, workspaceId: Workspace['id'], tabId: string, paneId: string): boolean {
   if (session?.workspaceId !== workspaceId || session.activeTabId !== tabId) return false;
   const tab = session.tabs.find((candidate) => candidate.id === tabId);
   const terminal = tab ? TerminalTabSchema.safeParse(tab) : undefined;
@@ -367,7 +368,12 @@ function resolveWorkspaceSourceName(workspace: Workspace, folderFallback: string
 function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { workspace: Workspace; project: ProjectWithWorkspaces['project']; workspaceExpanded: boolean }) {
   const { t, i18n } = useTranslation();
   const { application, onSelectWorkspace, onSelectChat, toggleWorkspace, setOpenAgentCardKey, openAgentCardKey, contextAgent, setContextAgent, busyAgent, runAgentAction, setRenameTitle, setRenameAgent, openWorkspaceRename, openWorkspaceRemove, scrollRef, now } = useContext(AgentSidebarContext)!;
-  const workspaceSession = useAppStore((state) => state.workspaceSession?.workspaceId === workspace.id ? state.workspaceSession : undefined);
+  const workspaceSession = useAppStore(useShallow((state) => {
+    const session = state.workspaceSession;
+    return session?.workspaceId === workspace.id
+      ? { workspaceId: session.workspaceId, activeTabId: session.activeTabId, tabs: session.tabs }
+      : undefined;
+  }));
   const agentCompletionReadIds = useAppStore((state) => state.agentCompletionReadIds);
   const activateTerminalPane = useAppStore((state) => state.activateTerminalPane);
   const providerEntries = useAppStore((state) => state.providerEntries);
