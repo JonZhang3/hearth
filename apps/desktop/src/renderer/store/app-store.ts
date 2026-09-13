@@ -56,6 +56,7 @@ interface WorkspaceSlice {
   resetTerminalSessions(): void;
   clearVisibleAgentUnread(): void;
   loadWorkspaceAgentSummaries(): Promise<void>;
+  restartWorkspaceAgentSummaries(): Promise<void>;
   initializeWorkspace(): Promise<void>;
   addLocalProject(input: ProjectAddInput): Promise<ProjectAddResult>;
   cloneProject(input: ProjectCloneInput): Promise<ProjectWithWorkspaces>;
@@ -646,12 +647,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
     }
   };
 
-  /** Refreshes lightweight cross-Workspace Agent navigation without clearing cached rows. */
-  const refreshWorkspaceAgentSummaries = async (): Promise<void> => {
+  /** Synchronizes Agent navigation for initial loading, explicit retry, or Runtime replacement. */
+  const refreshWorkspaceAgentSummaries = async (restart = false): Promise<void> => {
     const generation = ++workspaceAgentSummaryGeneration;
     set({ workspaceAgentSummariesLoading: get().workspaceAgentSummaries.length === 0 });
     try {
-      await agentNavigation.refresh();
+      await (restart ? agentNavigation.restart() : agentNavigation.refresh());
       const summaries = workspaceAgentNavigationSummaries(useAgentNavigation.getState().workspaces);
       if (generation !== workspaceAgentSummaryGeneration) return;
       set((state) => {
@@ -716,7 +717,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
         workspaceSession: current && workspaceSessionsEqual(current, normalized) ? current : normalized,
         workspaceError: undefined,
       });
-      void refreshWorkspaceAgentSummaries();
     } catch (reason) {
       if (workspaceMutationGeneration === rendererGeneration) set({ workspaceError: errorMessage(reason) });
       if (propagateErrors) throw reason;
@@ -960,7 +960,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
         const terminalSessions = mergeLoadedTerminalSessions(result.sessions, baseline, state.terminalSessions);
         return { terminalSessions };
       });
-      void refreshWorkspaceAgentSummaries();
     },
 
     resetTerminalSessions() {
@@ -985,6 +984,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     },
 
     loadWorkspaceAgentSummaries: refreshWorkspaceAgentSummaries,
+    restartWorkspaceAgentSummaries: () => refreshWorkspaceAgentSummaries(true),
 
     applyChatUpdated(event) {
       const cached = get().chatThreads[event.threadId];
@@ -1344,7 +1344,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
             if (workspaceMutationGeneration === generation) {
               set({ workspaceSession: session });
               void hydrateChatThreadStates(session);
-              void refreshWorkspaceAgentSummaries();
             }
           }
           set({ workspaceError: undefined, workspaceLoading: false });
@@ -1424,7 +1423,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
           projects: await window.hearth.listProjects(),
           workspaceError: undefined,
         });
-        void refreshWorkspaceAgentSummaries();
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
       }
@@ -1434,7 +1432,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async restoreArchivedChat(threadId) {
       const result = await window.hearth.chat.manage({ action: 'restore', threadId });
       if (get().workspaceSession?.workspaceId === result.workspaceSession?.workspaceId) set({ workspaceSession: result.workspaceSession ?? undefined });
-      await refreshWorkspaceAgentSummaries();
     },
 
     /** Applies Agent actions through the Workspace mutation queue to preserve concurrent Tab edits. */
@@ -1464,7 +1461,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
           if (get().workspaceSession?.workspaceId === summary.workspaceId) set({ workspaceSession: next });
         }
       });
-      await refreshWorkspaceAgentSummaries();
     },
 
     /** Opens the existing conversation in its Workspace without duplicating its Thread. */
@@ -1481,7 +1477,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
           set({ workspaceSession: result.workspaceSession });
           const tab = result.workspaceSession.tabs.find((candidate) => candidate.kind === 'chat' && candidate.threadId === threadId);
           openedTabId = tab?.id;
-          void refreshWorkspaceAgentSummaries();
         });
         if (openedTabId && get().workspaceSession?.workspaceId === workspace.id) await get().activateTab(openedTabId);
       } catch (reason) {
@@ -1510,7 +1505,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
             if (get().workspaceSession?.workspaceId === session.workspaceId) {
               set({ workspaceSession: result.workspaceSession, workspaceError: undefined });
             }
-            void refreshWorkspaceAgentSummaries();
           });
           return;
         }
@@ -2194,7 +2188,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
           }
           return { fileWorkingCopies, fileNavigationTargets, chatScrollByThread, chatThreads };
         });
-        void refreshWorkspaceAgentSummaries();
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
       } finally {

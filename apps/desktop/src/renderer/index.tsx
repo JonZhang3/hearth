@@ -156,11 +156,10 @@ useAppStore.subscribe((state, previous) => {
   if (state.projects !== previous.projects) clearSourceControlData(new Set(state.projects.flatMap((project) => project.workspaces.map((workspace) => workspace.id))));
 });
 window.hearth.lifecycle.onRuntimeRestart(() => {
-  void agentNavigation.restart().catch(() => undefined);
+  void useAppStore.getState().restartWorkspaceAgentSummaries();
   clearSourceControlData();
   useAppStore.getState().resetTerminalSessions();
   void useAppStore.getState().loadTerminalSessions().catch(() => undefined);
-  void useAppStore.getState().loadWorkspaceAgentSummaries();
 });
 /** Clears completion markers when Renderer navigation or native visibility reveals their pane. */
 const clearVisibleAgentUnread = () => useAppStore.getState().clearVisibleAgentUnread();

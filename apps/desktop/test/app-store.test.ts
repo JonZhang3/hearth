@@ -84,6 +84,54 @@ describe('Workspace Sidebar updates', () => {
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
     }
   });
+
+  test('creates and activates main or Sidebar Tabs without refreshing Agent navigation', async () => {
+    const previous = globalThis.window;
+    const createdAt = new Date(0).toISOString();
+    const mainTab: BrowserTab = {
+      id: 'browser-main', kind: 'browser', title: 'Main', status: 'ready',
+      workspaceId: WORKSPACE_ID, url: 'about:blank', profileId: 'default',
+      viewport: { mode: 'fill' }, zoom: 1, colorScheme: 'system', createdAt,
+    };
+    const sidebarTab: BrowserTab = { ...mainTab, id: 'browser-sidebar', title: 'Sidebar' };
+    const base = withTabs(createWorkspaceSession(WORKSPACE_ID), [mainTab, sidebarTab], mainTab.id);
+    const session = moveWorkspaceTab(base, sidebarTab.id, { kind: 'sidebar' });
+    let writes = 0;
+    let agentSnapshotReads = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            writes += 1;
+            return next;
+          },
+          getAgentNavigationSnapshot: async () => {
+            agentSnapshotReads += 1;
+            return { runtimeInstanceId: 'runtime-test', sequence: 0, items: [] };
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        workspaceSession: session,
+        workspaceAgentSummaries: [],
+        workspaceAgentSummariesLoading: false,
+      });
+
+      await useAppStore.getState().activateTab(mainTab.id);
+      await useAppStore.getState().activateTab(sidebarTab.id);
+      await useAppStore.getState().createTab('browser');
+
+      expect(writes).toBe(3);
+      expect(agentSnapshotReads).toBe(0);
+      expect(useAppStore.getState().workspaceAgentSummariesLoading).toBe(false);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
 });
 
 function chatSnapshot(revision = 0, draft = '', status: ChatThreadSnapshot['thread']['status'] = 'idle'): ChatThreadSnapshot {
