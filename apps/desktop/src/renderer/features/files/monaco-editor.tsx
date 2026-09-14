@@ -339,7 +339,6 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
               minimap: { enabled: false },
               scrollBeyondLastLine: false,
               fontSize: codeFontSize,
-              lineNumbersMinChars: 3,
               largeFileOptimizations: true,
               quickSuggestions: false,
               parameterHints: { enabled: false },
