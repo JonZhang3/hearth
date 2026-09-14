@@ -3,6 +3,11 @@ export interface VirtualTreePoolRange {
   start: number;
 }
 
+export type VirtualTreeScrollAlignment = 'auto' | 'adaptive-center';
+
+const ADAPTIVE_CENTER_START_RATIO = 0.4;
+const ADAPTIVE_CENTER_END_RATIO = 0.6;
+
 /** Calculates the physical row count required for one viewport and its overscan. */
 export function calculateVirtualTreePoolSize(
   rowCount: number,
@@ -49,17 +54,30 @@ export function clampVirtualTreeScrollTop(
   );
 }
 
-/** Keeps an indexed row visible using the browser viewport as the authoritative position. */
+/** Keeps an indexed row visible or moves it toward the viewport's center comfort zone. */
 export function calculateVirtualTreeScrollTopForIndex(
   index: number,
   rowCount: number,
   rowHeight: number,
   viewportHeight: number,
   currentScrollTop: number,
+  alignment: VirtualTreeScrollAlignment = 'auto',
 ): number {
   if (index < 0 || index >= rowCount) return currentScrollTop;
   const rowTop = index * rowHeight;
   const rowBottom = rowTop + rowHeight;
+  if (alignment === 'adaptive-center') {
+    const rowCenter = rowTop + rowHeight / 2;
+    const comfortStart = currentScrollTop + viewportHeight * ADAPTIVE_CENTER_START_RATIO;
+    const comfortEnd = currentScrollTop + viewportHeight * ADAPTIVE_CENTER_END_RATIO;
+    if (rowCenter >= comfortStart && rowCenter <= comfortEnd) return currentScrollTop;
+    return clampVirtualTreeScrollTop(
+      rowCenter - viewportHeight / 2,
+      rowCount,
+      rowHeight,
+      viewportHeight,
+    );
+  }
   if (rowTop < currentScrollTop) return rowTop;
   if (rowBottom > currentScrollTop + viewportHeight) {
     return clampVirtualTreeScrollTop(rowBottom - viewportHeight, rowCount, rowHeight, viewportHeight);

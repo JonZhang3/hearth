@@ -21,12 +21,60 @@ export interface FileExplorerExpansionResult {
   failed: boolean;
 }
 
+export interface FileExplorerRevealResult {
+  cancelled: boolean;
+  directories: ReadonlyMap<string, readonly DirectoryEntry[]>;
+  found: boolean;
+}
+
 interface LoadFileExplorerSubtreeOptions {
   rootRelativePath: string;
-  listDirectory: (relativePath: string) => Promise<DirectoryEntry[]>;
+  listDirectory: (relativePath: string) => Promise<DirectoryEntry[] | undefined>;
   shouldRecurseInto: (entry: DirectoryEntry) => boolean;
   isCancelled: () => boolean;
   onBatch: (batch: FileExplorerExpansionBatch) => void;
+}
+
+interface LoadFileExplorerRevealPathOptions {
+  relativePath: string;
+  directories: ReadonlyMap<string, readonly DirectoryEntry[]>;
+  listDirectory: (relativePath: string) => Promise<DirectoryEntry[] | undefined>;
+  isEntryVisible: (entry: DirectoryEntry) => boolean;
+  isCancelled: () => boolean;
+}
+
+/** Loads and validates the visible parent chain required to reveal one file. */
+export async function loadFileExplorerRevealPath(
+  options: LoadFileExplorerRevealPathOptions,
+): Promise<FileExplorerRevealResult> {
+  const segments = options.relativePath.replace(/\\/g, '/').split('/').filter(Boolean);
+  const loadedDirectories = new Map<string, readonly DirectoryEntry[]>();
+  if (segments.length === 0) return { cancelled: false, directories: loadedDirectories, found: false };
+
+  for (let depth = 0; depth < segments.length; depth += 1) {
+    if (options.isCancelled()) return { cancelled: true, directories: loadedDirectories, found: false };
+    const parentPath = segments.slice(0, depth).join('/');
+    let entries = options.directories.get(parentPath);
+    if (!entries) {
+      try {
+        entries = await options.listDirectory(parentPath);
+      } catch {
+        return { cancelled: options.isCancelled(), directories: loadedDirectories, found: false };
+      }
+      if (options.isCancelled()) return { cancelled: true, directories: loadedDirectories, found: false };
+      if (!entries) return { cancelled: false, directories: loadedDirectories, found: false };
+      loadedDirectories.set(parentPath, entries);
+    }
+
+    const expectedPath = segments.slice(0, depth + 1).join('/');
+    const entry = entries.find((candidate) => candidate.relativePath === expectedPath);
+    const isTarget = depth === segments.length - 1;
+    if (!entry || !options.isEntryVisible(entry) || (isTarget ? entry.kind === 'directory' : entry.kind !== 'directory')) {
+      return { cancelled: false, directories: loadedDirectories, found: false };
+    }
+  }
+
+  return { cancelled: false, directories: loadedDirectories, found: true };
 }
 
 /** Builds the current visibility and high-cost-directory boundary for one Expand All operation. */
@@ -91,6 +139,7 @@ export async function loadFileExplorerSubtree(
         try {
           const entries = await listDirectory(relativePath);
           if (isCancelled()) return;
+          if (!entries) continue;
           directories.set(relativePath, entries);
           if (relativePath) expandedPaths.add(relativePath);
           for (const entry of entries) {

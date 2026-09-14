@@ -4,6 +4,7 @@ import type { DirectoryEntry } from '@hearth/contracts';
 import {
   collapseFileExplorerSubtree,
   createFileExplorerExpansionPolicy,
+  loadFileExplorerRevealPath,
   loadFileExplorerSubtree,
   mergeFileExplorerExpansionPaths,
 } from '../src/renderer/features/files/file-explorer-expansion';
@@ -14,6 +15,102 @@ const entry = (
   kind: DirectoryEntry['kind'],
   ignored = false,
 ): DirectoryEntry => ({ name, relativePath, kind, ignored });
+
+describe('file explorer active-file reveal', () => {
+  test('loads uncached parents and finds a visible nested file', async () => {
+    const source = new Map<string, DirectoryEntry[]>([
+      ['', [entry('src', 'src', 'directory')]],
+      ['src', [entry('features', 'src/features', 'directory')]],
+      ['src/features', [entry('index.ts', 'src/features/index.ts', 'file')]],
+    ]);
+    const readPaths: string[] = [];
+
+    const result = await loadFileExplorerRevealPath({
+      relativePath: 'src/features/index.ts',
+      directories: new Map(),
+      listDirectory: async (relativePath) => {
+        readPaths.push(relativePath);
+        return source.get(relativePath) ?? [];
+      },
+      isEntryVisible: () => true,
+      isCancelled: () => false,
+    });
+
+    expect(result.found).toBeTrue();
+    expect(result.cancelled).toBeFalse();
+    expect(readPaths).toEqual(['', 'src', 'src/features']);
+    expect([...result.directories.keys()]).toEqual(['', 'src', 'src/features']);
+  });
+
+  test('reuses cached directories without reading them again', async () => {
+    const directories = new Map<string, DirectoryEntry[]>([
+      ['', [entry('src', 'src', 'directory')]],
+      ['src', [entry('index.ts', 'src/index.ts', 'file')]],
+    ]);
+
+    const result = await loadFileExplorerRevealPath({
+      relativePath: 'src/index.ts',
+      directories,
+      listDirectory: async () => {
+        throw new Error('cached directories must not be read');
+      },
+      isEntryVisible: () => true,
+      isCancelled: () => false,
+    });
+
+    expect(result).toEqual({ cancelled: false, directories: new Map(), found: true });
+  });
+
+  test('stops when the target is hidden or the request is cancelled', async () => {
+    const directories = new Map<string, DirectoryEntry[]>([
+      ['', [entry('.config', '.config', 'directory')]],
+      ['.config', [entry('settings.json', '.config/settings.json', 'file')]],
+    ]);
+    const hidden = await loadFileExplorerRevealPath({
+      relativePath: '.config/settings.json',
+      directories,
+      listDirectory: async () => [],
+      isEntryVisible: (candidate) => !candidate.name.startsWith('.'),
+      isCancelled: () => false,
+    });
+    const cancelled = await loadFileExplorerRevealPath({
+      relativePath: 'src/index.ts',
+      directories: new Map(),
+      listDirectory: async () => [],
+      isEntryVisible: () => true,
+      isCancelled: () => true,
+    });
+
+    expect(hidden.found).toBeFalse();
+    expect(cancelled.cancelled).toBeTrue();
+  });
+
+  test('does not publish an unreadable or superseded path', async () => {
+    const unreadable = await loadFileExplorerRevealPath({
+      relativePath: 'src/index.ts',
+      directories: new Map(),
+      listDirectory: async () => {
+        throw new Error('unreadable');
+      },
+      isEntryVisible: () => true,
+      isCancelled: () => false,
+    });
+    let cancelled = false;
+    const superseded = await loadFileExplorerRevealPath({
+      relativePath: 'src/index.ts',
+      directories: new Map(),
+      listDirectory: async () => {
+        cancelled = true;
+        return [entry('src', 'src', 'directory')];
+      },
+      isEntryVisible: () => true,
+      isCancelled: () => cancelled,
+    });
+
+    expect(unreadable).toEqual({ cancelled: false, directories: new Map(), found: false });
+    expect(superseded).toEqual({ cancelled: true, directories: new Map(), found: false });
+  });
+});
 
 describe('file explorer recursive expansion', () => {
   test('filters hidden and high-cost directories before recursion while retaining their parent entries', async () => {

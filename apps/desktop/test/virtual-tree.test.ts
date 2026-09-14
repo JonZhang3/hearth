@@ -66,6 +66,20 @@ describe('virtual tree native scroll geometry', () => {
     expect(calculateVirtualTreeScrollTopForIndex(-1, 100, 32, 320, 320)).toBe(320);
   });
 
+  test('keeps rows inside the center comfort zone and centers rows outside it', () => {
+    expect(calculateVirtualTreeScrollTopForIndex(14, 100, 32, 320, 320, 'adaptive-center')).toBe(320);
+    expect(calculateVirtualTreeScrollTopForIndex(15, 100, 32, 320, 320, 'adaptive-center')).toBe(320);
+    expect(calculateVirtualTreeScrollTopForIndex(13, 100, 32, 320, 320, 'adaptive-center')).toBe(272);
+    expect(calculateVirtualTreeScrollTopForIndex(16, 100, 32, 320, 320, 'adaptive-center')).toBe(368);
+    expect(calculateVirtualTreeScrollTopForIndex(30, 100, 32, 320, 320, 'adaptive-center')).toBe(816);
+  });
+
+  test('clamps adaptive centering at collection boundaries', () => {
+    expect(calculateVirtualTreeScrollTopForIndex(0, 100, 32, 320, 320, 'adaptive-center')).toBe(0);
+    expect(calculateVirtualTreeScrollTopForIndex(99, 100, 32, 320, 320, 'adaptive-center')).toBe(2_880);
+    expect(calculateVirtualTreeScrollTopForIndex(-1, 100, 32, 320, 320, 'adaptive-center')).toBe(320);
+  });
+
   test('restores the previous top-row offset and clamps it after data changes', () => {
     expect(calculateVirtualTreeAnchoredScrollTop(50, 12, 100, 32, 640)).toBe(1_612);
     expect(calculateVirtualTreeAnchoredScrollTop(99, 12, 100, 32, 640)).toBe(2_560);

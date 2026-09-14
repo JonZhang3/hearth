@@ -305,6 +305,15 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   const workspacePath = model.currentWorkspace?.path;
   const projectId = model.currentProject?.id;
   const sourceControlUnavailable = model.currentProject?.vcs === 'none';
+  /** Reveals the active File tab only while File Explorer is the visible Sidebar surface. */
+  const activeFileTab = model.workspaceSession?.tabs.find((tab): tab is FileTab => (
+    tab.id === model.workspaceSession?.activeTabId && tab.kind === 'file' && tab.status === 'ready'
+  ));
+  const fileExplorerRevealPath = active && workspaceSidebarVisible
+    && model.workspaceSession?.sidebar.activeTool === 'file-explorer'
+    && !model.workspaceSession.sidebar.activeTabId
+    ? activeFileTab?.relativePath
+    : undefined;
 
   const sidebarTools = useMemo(() => {
     if (!workspaceId || !workspacePath || !projectId) return [];
@@ -324,6 +333,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
             rootName={terminalLocationName(workspacePath)}
             workspacePath={workspacePath}
             workspaceId={workspaceId}
+            revealRelativePath={fileExplorerRevealPath}
           />
         ) : unavailable ? (
           <PlaceholderContent
@@ -336,7 +346,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
         ),
       };
     });
-  }, [active, gitEnabled, projectId, sourceControlUnavailable, t, workspaceId, workspacePath]);
+  }, [active, fileExplorerRevealPath, gitEnabled, projectId, sourceControlUnavailable, t, workspaceId, workspacePath]);
 
   const startContent = useMemo(() => isMac ? (
     !sidebarOpen ? <div className="w-28" aria-hidden="true" /> : null

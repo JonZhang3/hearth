@@ -8,11 +8,12 @@ import {
   calculateVirtualTreePoolRange,
   calculateVirtualTreePoolSize,
   calculateVirtualTreeScrollTopForIndex,
+  type VirtualTreeScrollAlignment,
 } from './virtual-tree-model';
 import { SCROLLBAR_IDLE_DELAY_MS } from '../../theme/scrollbar-state';
 
 export interface VirtualTreeViewportHandle {
-  scrollToIndex: (index: number) => void;
+  scrollToIndex: (index: number, options?: { align?: VirtualTreeScrollAlignment }) => void;
 }
 
 /** Defines the static row template and its imperative data binding contract. */
@@ -178,7 +179,7 @@ function VirtualTreeViewportInner<Row, Slot>(
   }, []);
 
   useImperativeHandle(viewportHandleRef, () => ({
-    scrollToIndex: (index: number): void => {
+    scrollToIndex: (index: number, options?: { align?: VirtualTreeScrollAlignment }): void => {
       const viewport = viewportRef.current;
       if (!viewport) return;
       const current = propsRef.current;
@@ -188,6 +189,7 @@ function VirtualTreeViewportInner<Row, Slot>(
         current.rowHeight,
         viewport.clientHeight,
         viewport.scrollTop,
+        options?.align,
       );
       if (nextTop === viewport.scrollTop) return;
       viewport.scrollTop = nextTop;

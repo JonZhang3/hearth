@@ -20,7 +20,7 @@ import { toast } from '@hearth/ui/components/sonner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { cn } from '@hearth/ui/lib/utils';
 import {
-  useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore,
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
   type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -34,11 +34,13 @@ import { isFilePathWithin, replaceFilePathPrefix, useAppStore } from '../../stor
 import { useTheme } from '../../theme/theme-provider';
 import { ExternalApplicationIcon } from '../external-applications/external-application-icon';
 import { absoluteFilePath } from './file-path';
+import { FileExplorerDirectoryLoader } from './file-explorer-directory-loader';
 import { getFileExplorerGitData, type FileExplorerGitSnapshot } from './file-explorer-git-data';
 import { buildFileExplorerGitDecorations, type FileExplorerGitDecoration } from './file-explorer-git-decoration';
 import {
   collapseFileExplorerSubtree,
   createFileExplorerExpansionPolicy,
+  loadFileExplorerRevealPath,
   loadFileExplorerSubtree,
   mergeFileExplorerExpansionPaths,
 } from './file-explorer-expansion';
@@ -51,6 +53,7 @@ import {
   type FileExplorerRow,
 } from './file-explorer-tree-model';
 import {
+  isFileExplorerEntryVisible,
   readFileExplorerVisibility,
   writeFileExplorerVisibility,
   type FileExplorerVisibility,
@@ -220,11 +223,13 @@ export function FileExplorer({
   workspaceId,
   workspacePath,
   rootName,
+  revealRelativePath,
 }: {
   gitEnabled: boolean;
   workspaceId: WorkspaceId;
   workspacePath: string;
   rootName: string;
+  revealRelativePath?: string;
 }) {
   const { resolvedTheme } = useTheme();
   const { t } = useTranslation();
@@ -239,10 +244,15 @@ export function FileExplorer({
   const platform = window.hearth.getPlatform();
   const rowPoolRef = useRef<VirtualTreeViewportHandle>(null);
   const loadedDirectoriesRef = useRef(new Map<string, DirectoryEntry[]>());
+  const directoryLoaderRef = useRef<FileExplorerDirectoryLoader<DirectoryEntry[]> | null>(null);
+  if (!directoryLoaderRef.current) directoryLoaderRef.current = new FileExplorerDirectoryLoader();
   const refreshQueueRef = useRef(Promise.resolve());
+  const treePublishFrameRef = useRef<number | undefined>(undefined);
   const prefetchTimerRef = useRef<number | undefined>(undefined);
   const pendingRenameRef = useRef<string | undefined>(undefined);
   const expansionOperationRef = useRef(0);
+  /** Identifies the latest active-file reveal so stale directory reads cannot publish. */
+  const revealOperationRef = useRef(0);
   const inlineInputFocusFrameRef = useRef<number | undefined>(undefined);
   const inlineInputNodeRef = useRef<HTMLInputElement | null>(null);
   const initialLoadStartedRef = useRef(false);
@@ -256,6 +266,7 @@ export function FileExplorer({
   const [creating, setCreating] = useState(false);
   const [expandedPaths, setExpandedPaths] = useState<ReadonlySet<string>>(() => new Set());
   const [focusedPath, setFocusedPath] = useState<string>();
+  const [pendingRevealPath, setPendingRevealPath] = useState<string>();
   const [treeVersion, setTreeVersion] = useState(0);
   const [renamingItem, setRenamingItem] = useState<string>();
   const [renamingValue, setRenamingValue] = useState('');
@@ -360,20 +371,51 @@ export function FileExplorer({
     if (createRowIndex >= 0) rowPoolRef.current?.scrollToIndex(createRowIndex);
   }, [createRowIndex]);
 
+  useLayoutEffect(() => {
+    if (!pendingRevealPath) return;
+    const index = rows.findIndex(
+      (row) => row.type === 'entry' && row.entry.relativePath === pendingRevealPath,
+    );
+    if (index < 0) return;
+    setFocusedPath(pendingRevealPath);
+    rowPoolRef.current?.scrollToIndex(index, { align: 'adaptive-center' });
+    setPendingRevealPath(undefined);
+  }, [pendingRevealPath, rows]);
+
   useEffect(() => {
     if (!renamingItem) setInvalidRenameItem(undefined);
   }, [renamingItem]);
 
+  /** Coalesces cache publications so directory bursts trigger at most one tree projection per frame. */
+  const publishTreeChange = useCallback(() => {
+    if (treePublishFrameRef.current !== undefined) return;
+    treePublishFrameRef.current = window.requestAnimationFrame(() => {
+      treePublishFrameRef.current = undefined;
+      setTreeVersion((version) => version + 1);
+    });
+  }, []);
+
+  /** Loads one directory through the shared per-path revision boundary. */
+  const loadDirectory = useCallback((relativePath: string, force = false) => (
+    directoryLoaderRef.current!.load(relativePath, {
+      force,
+      read: () => window.hearth.files.listDirectory(workspaceId, relativePath),
+      getCached: () => loadedDirectoriesRef.current.get(relativePath),
+      commit: (entries) => {
+        loadedDirectoriesRef.current.set(relativePath, entries);
+        publishTreeChange();
+      },
+    })
+  ), [publishTreeChange, workspaceId]);
+
   /** Invalidates one known directory without ever passing a file path to listDirectory. */
   const invalidateDirectory = useCallback(async (relativePath: string) => {
     try {
-      const entries = await window.hearth.files.listDirectory(workspaceId, relativePath);
-      loadedDirectoriesRef.current.set(relativePath, entries);
-      setTreeVersion((version) => version + 1);
+      await loadDirectory(relativePath, true);
     } catch {
       toast.error(t('fileExplorer.operationFailed'));
     }
-  }, [t, workspaceId]);
+  }, [loadDirectory, t]);
 
   /** Verifies that every segment still exists in its loaded parent listing. */
   const isPresentDirectory = useCallback((relativePath: string): boolean => {
@@ -389,11 +431,14 @@ export function FileExplorer({
   }, []);
 
   /** Refreshes the root and directories that were expanded before reconciliation. */
-  const refreshVisibleDirectories = useCallback(async () => {
-    const refreshPaths = [...expandedPaths]
-      .filter((relativePath) => loadedDirectoriesRef.current.has(relativePath));
+  const refreshVisibleDirectories = useCallback(async (additionalPaths: readonly string[] = []) => {
+    const refreshPaths = [...new Set([...expandedPaths, ...additionalPaths])]
+      .filter((relativePath) => relativePath && (
+        loadedDirectoriesRef.current.has(relativePath)
+        || directoryLoaderRef.current!.isLoading(relativePath)
+      ));
     await invalidateDirectory('');
-    const pathsByDepth = Map.groupBy([...new Set(refreshPaths)], (relativePath) => relativePath.split('/').length);
+    const pathsByDepth = Map.groupBy(refreshPaths, (relativePath) => relativePath.split('/').length);
     for (const depth of [...pathsByDepth.keys()].sort((left, right) => left - right)) {
       await runWithConcurrency(pathsByDepth.get(depth) ?? [], DIRECTORY_REFRESH_CONCURRENCY, async (relativePath) => {
         if (isPresentDirectory(relativePath)) await invalidateDirectory(relativePath);
@@ -404,18 +449,16 @@ export function FileExplorer({
   /** Clears deleted directory data and expansion state from local tree caches. */
   const purgeDirectorySubtree = useCallback((relativePath: string) => {
     const prefix = `${relativePath}/`;
+    directoryLoaderRef.current!.invalidateSubtree(relativePath);
     for (const cachedPath of [...loadedDirectoriesRef.current.keys()]) {
-      if (cachedPath !== relativePath && !cachedPath.startsWith(prefix)) continue;
+      if (relativePath && cachedPath !== relativePath && !cachedPath.startsWith(prefix)) continue;
       loadedDirectoriesRef.current.delete(cachedPath);
     }
-    setExpandedPaths((current) => {
-      const next = new Set([...current].filter((path) => path !== relativePath && !path.startsWith(prefix)));
-      return next.size === current.size ? current : next;
-    });
-    setTreeVersion((version) => version + 1);
-  }, []);
+    setExpandedPaths((current) => collapseFileExplorerSubtree(current, relativePath));
+    publishTreeChange();
+  }, [publishTreeChange]);
 
-  /** Serializes refreshes so an older read cannot overwrite a newer mutation or watcher batch. */
+  /** Orders explicit refresh batches while per-directory revisions protect their cache writes. */
   const enqueueRefresh = useCallback((refresh: () => Promise<void>) => {
     refreshQueueRef.current = refreshQueueRef.current.then(refresh, refresh).catch(() => {
       toast.error(t('fileExplorer.operationFailed'));
@@ -430,25 +473,22 @@ export function FileExplorer({
       const shouldRecurseInto = createFileExplorerExpansionPolicy(rootRelativePath, visibility);
       const result = await loadFileExplorerSubtree({
         rootRelativePath,
-        listDirectory: (relativePath) => window.hearth.files.listDirectory(workspaceId, relativePath),
+        listDirectory: (relativePath) => loadDirectory(relativePath, true),
         shouldRecurseInto,
         isCancelled: () => expansionOperationRef.current !== operation,
         onBatch: (batch) => {
-          const { directories } = batch;
-          for (const [relativePath, entries] of directories) {
-            loadedDirectoriesRef.current.set(relativePath, [...entries]);
-          }
           setExpandedPaths((current) => mergeFileExplorerExpansionPaths(current, batch, shouldRecurseInto));
-          setTreeVersion((version) => version + 1);
         },
       });
       if (result.failed && !result.cancelled) toast.error(t('fileExplorer.operationFailed'));
     });
-  }, [enqueueRefresh, t, visibility, workspaceId]);
+  }, [enqueueRefresh, loadDirectory, t, visibility]);
 
   /** Collapses one directory subtree and cancels any recursive expansion still in flight. */
   const collapseAll = useCallback((rootRelativePath: string): void => {
     expansionOperationRef.current += 1;
+    revealOperationRef.current += 1;
+    setPendingRevealPath(undefined);
     setExpandedPaths((current) => collapseFileExplorerSubtree(current, rootRelativePath));
     setFocusedPath(rootRelativePath || undefined);
   }, []);
@@ -513,9 +553,46 @@ export function FileExplorer({
 
   useEffect(() => {
     if (initialLoadStartedRef.current) return;
+    if (revealRelativePath) return;
+    if (loadedDirectoriesRef.current.has('')) {
+      initialLoadStartedRef.current = true;
+      return;
+    }
     initialLoadStartedRef.current = true;
     void invalidateDirectory('');
-  }, [invalidateDirectory]);
+  }, [invalidateDirectory, revealRelativePath]);
+
+  useEffect(() => {
+    if (!revealRelativePath) return undefined;
+    const operation = revealOperationRef.current + 1;
+    revealOperationRef.current = operation;
+    void (async () => {
+      const result = await loadFileExplorerRevealPath({
+        relativePath: revealRelativePath,
+        directories: loadedDirectoriesRef.current,
+        listDirectory: (relativePath) => loadDirectory(relativePath),
+        isEntryVisible: (entry) => isFileExplorerEntryVisible(entry, visibility),
+        isCancelled: () => revealOperationRef.current !== operation,
+      });
+      if (result.cancelled || revealOperationRef.current !== operation) return;
+      if (!result.found) return;
+      const segments = revealRelativePath.replace(/\\/g, '/').split('/').filter(Boolean);
+      setExpandedPaths((current) => {
+        const next = new Set(current);
+        let changed = false;
+        for (let depth = 1; depth < segments.length; depth += 1) {
+          const parentPath = segments.slice(0, depth).join('/');
+          if (!next.has(parentPath)) changed = true;
+          next.add(parentPath);
+        }
+        return changed ? next : current;
+      });
+      setPendingRevealPath(revealRelativePath);
+    })();
+    return () => {
+      if (revealOperationRef.current === operation) revealOperationRef.current += 1;
+    };
+  }, [loadDirectory, revealRelativePath, visibility]);
 
   useEffect(() => {
     void loadExternalApplications();
@@ -524,14 +601,27 @@ export function FileExplorer({
   useEffect(() => {
     const unsubscribe = window.hearth.files.onChanged((event) => {
       if (event.workspaceId !== workspaceId) return;
-      const action = reconcileFileExplorerChanges(event, loadedDirectoriesRef.current);
       enqueueRefresh(async () => {
+        const action = reconcileFileExplorerChanges(event, loadedDirectoriesRef.current);
+        const inFlightRefreshDirectories = new Set<string>();
+        for (const change of event.changes) {
+          const parentPath = parentRelativePath(change.relativePath);
+          if (directoryLoaderRef.current!.isLoading(parentPath)) inFlightRefreshDirectories.add(parentPath);
+          if (change.change !== 'deleted' && change.isDirectory === true
+            && directoryLoaderRef.current!.isLoading(change.relativePath)) {
+            inFlightRefreshDirectories.add(change.relativePath);
+          }
+        }
         for (const relativePath of action.purgeSubtrees) purgeDirectorySubtree(relativePath);
         if (action.fullRefresh) {
-          await refreshVisibleDirectories();
+          await refreshVisibleDirectories(directoryLoaderRef.current!.loadingPaths());
           return;
         }
-        await runWithConcurrency(action.refreshDirectories, DIRECTORY_REFRESH_CONCURRENCY, invalidateDirectory);
+        const refreshDirectories = [...new Set([
+          ...action.refreshDirectories,
+          ...inFlightRefreshDirectories,
+        ])];
+        await runWithConcurrency(refreshDirectories, DIRECTORY_REFRESH_CONCURRENCY, invalidateDirectory);
       });
     });
     return unsubscribe;
@@ -539,7 +629,10 @@ export function FileExplorer({
 
   useEffect(() => () => {
     expansionOperationRef.current += 1;
+    revealOperationRef.current += 1;
+    directoryLoaderRef.current?.dispose();
     if (prefetchTimerRef.current) window.clearTimeout(prefetchTimerRef.current);
+    if (treePublishFrameRef.current !== undefined) cancelAnimationFrame(treePublishFrameRef.current);
     if (inlineInputFocusFrameRef.current !== undefined) cancelAnimationFrame(inlineInputFocusFrameRef.current);
   }, []);
 
@@ -666,7 +759,11 @@ export function FileExplorer({
   const toggleDirectory = useCallback((entry: DirectoryEntry): void => {
     if (entry.kind !== 'directory') return;
     const expanding = !expandedPaths.has(entry.relativePath);
-    if (!expanding) expansionOperationRef.current += 1;
+    if (!expanding) {
+      expansionOperationRef.current += 1;
+      revealOperationRef.current += 1;
+      setPendingRevealPath(undefined);
+    }
     setExpandedPaths((current) => {
       const next = new Set(current);
       if (next.has(entry.relativePath)) next.delete(entry.relativePath);
