@@ -67,6 +67,7 @@ import { FileExplorer } from "../files/file-explorer";
 import { FileEditor } from "../files/file-editor";
 import { GitDiffView } from "../files/git-diff-view";
 import { ChatView } from "../chat/chat-view";
+import { ProviderHistoryDialog } from '../chat/provider-history-dialog';
 import { RetainedBrowserLayer } from "../browser/retained-browser-layer";
 import { BrowserAnnotationTray } from '../browser/browser-annotation-tray';
 import { BrowserFloatingPreview } from '../browser/browser-floating-preview';
@@ -128,11 +129,13 @@ function CreateResourceControl({
   groupId,
   onCreate,
   onCreateProviderTerminal,
+  onOpenProviderHistory,
   providers,
 }: {
   groupId: WorkspaceTabGroupId;
   onCreate: (kind: Exclude<PlaceholderTabKind, 'file'>, groupId: WorkspaceTabGroupId) => void;
   onCreateProviderTerminal: (providerInstanceId: ProviderInstanceId, groupId: WorkspaceTabGroupId) => void;
+  onOpenProviderHistory: (groupId: WorkspaceTabGroupId) => void;
   providers: readonly ProviderSettingsEntry[];
 }) {
   const { t } = useTranslation();
@@ -186,6 +189,11 @@ function CreateResourceControl({
             </ContextMenuGroup>
           </>
         ) : null}
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => onOpenProviderHistory(groupId)}>
+          <HugeiconsIcon icon={Chat01Icon} aria-hidden="true" strokeWidth={1.75} />
+          {t('providerHistory.openMenu')}
+        </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -225,10 +233,12 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   const providerEntries = useAppStore((state) => state.providerEntries);
   const agentSummaries = useAppStore((state) => state.workspaceAgentSummaries);
   const openChatThread = useAppStore((state) => state.openChatThread);
+  const importProviderHistory = useAppStore((state) => state.importProviderHistory);
   const terminalSessions = useAppStore((state) => state.terminalSessions);
   const loadProviders = useAppStore((state) => state.loadProviders);
   const openSettings = useAppStore((state) => state.openSettings);
   const model = useWorkspaceModel();
+  const [providerHistoryGroupId, setProviderHistoryGroupId] = useState<WorkspaceTabGroupId>();
   const isMac = window.hearth.getPlatform() === "darwin";
   const fileWatchNeeded = workspaceNeedsFileWatch(model.workspaceSession);
   const gitWatchNeeded = workspaceNeedsGitWatch(model.workspaceSession);
@@ -377,6 +387,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
       groupId={groupId}
       onCreate={model.createTab}
       onCreateProviderTerminal={model.createProviderTerminal}
+      onOpenProviderHistory={setProviderHistoryGroupId}
       providers={providerEntries.filter(({ config }) => config.enabled)}
     />
   ), [model.createProviderTerminal, model.createTab, providerEntries]);
@@ -593,6 +604,15 @@ export function WorkspaceShell({ active }: { active: boolean }) {
         </SidebarInset>
       </div>
       <footer className="h-6 w-full shrink-0" data-workbench-status-bar />
+      <ProviderHistoryDialog
+        open={Boolean(providerHistoryGroupId)}
+        workspaceId={model.currentWorkspace?.id}
+        targetGroupId={providerHistoryGroupId}
+        onOpenChange={(open) => { if (!open) setProviderHistoryGroupId(undefined); }}
+        onImport={(providerInstanceId, sessionKey, targetGroupId) => model.currentWorkspace
+          ? importProviderHistory(model.currentWorkspace.id, providerInstanceId, sessionKey, targetGroupId)
+          : Promise.resolve()}
+      />
       {isMac && (
         <div className="window-no-drag pointer-events-auto fixed top-2 left-21 z-30 flex h-10 items-center">
           <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />

@@ -4,7 +4,8 @@ import type { ApprovalResponseInput, ProviderCapabilities, ProviderInstanceConfi
 import { TurnIdSchema } from '@hearth/contracts';
 import { ThreadIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
-import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
+import type { InterruptTurnInput, NativeHistorySession, NativeHistoryTranscript, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
+import { historyDetail, historyText, historyTimestamp, normalizeHistoryMessage } from '../provider-history-normalizer.ts';
 import { HearthRuntimeError } from '../errors';
 import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import { OpenCodeServerOwner } from './opencode-server-owner.ts';
@@ -41,6 +42,61 @@ export class OpenCodeAdapter implements ProviderAdapter {
     serverIdleTimeoutMs = OPENCODE_SERVER_IDLE_TIMEOUT_MS,
   ) {
     this.serverOwner = new OpenCodeServerOwner(config, processRegistry, serverIdleTimeoutMs, (code) => this.handleServerExit(code));
+  }
+
+  /** Lists top-level, non-archived sessions from the selected OpenCode directory. */
+  async listHistory(cwd: string): Promise<NativeHistorySession[]> {
+    const lease = await this.serverOwner.acquire();
+    try {
+      const response = await this.createClient(lease.server.url, cwd).session.list({ directory: cwd });
+      if (response.error) throw new Error('The Agent could not list sessions.');
+      return (Array.isArray(response.data) ? response.data : []).flatMap((value: unknown): NativeHistorySession[] => {
+        const row = asRecord(value);
+        const nativeSessionId = readString(row, 'id');
+        const time = asRecord(row?.time);
+        if (!nativeSessionId || row?.parentID || typeof time?.archived === 'number' && time.archived > 0) return [];
+        const updatedAt = historyTimestamp(time?.updated ?? time?.created);
+        return [{ nativeSessionId, title: readString(row, 'title') ?? 'OpenCode session', createdAt: historyTimestamp(time?.created, updatedAt), updatedAt }];
+      });
+    } finally { await lease.release(); }
+  }
+
+  /** Loads structured message parts and projects text, reasoning, tools, diffs, and status records. */
+  async readHistory(session: NativeHistorySession, cwd: string): Promise<NativeHistoryTranscript> {
+    const lease = await this.serverOwner.acquire();
+    try {
+      const client = this.createClient(lease.server.url, cwd);
+      const [messageResult, diffResult, todoResult] = await Promise.allSettled([
+        client.session.messages({ sessionID: session.nativeSessionId, directory: cwd, limit: 10_000 }),
+        client.session.diff({ sessionID: session.nativeSessionId, directory: cwd }),
+        client.session.todo({ sessionID: session.nativeSessionId, directory: cwd }),
+      ]);
+      if (messageResult.status === 'rejected') throw messageResult.reason;
+      const response = messageResult.value;
+      if (response.error) throw new Error('The Agent could not read the session transcript.');
+      const messages: NativeHistoryTranscript['messages'] = [];
+      const activities: NativeHistoryTranscript['activities'] = [];
+      let sourceOrdinal = 0;
+      // Native sessions can switch models; the latest assistant selection is the resume choice.
+      let modelId: string | undefined;
+      (Array.isArray(response.data) ? response.data : []).forEach((value: unknown, index: number) => {
+        const row = asRecord(value); const info = asRecord(row?.info); const parts = Array.isArray(row?.parts) ? row.parts : [];
+        const messageId = readString(info, 'id') ?? `${session.nativeSessionId}:${index}`;
+        const time = asRecord(info?.time);
+        const timestamp = historyTimestamp(time?.created, new Date(new Date(session.createdAt).getTime() + index).toISOString());
+        if (readString(info, 'role') === 'assistant') {
+          const providerId = readString(info, 'providerID');
+          const nativeModelId = readString(info, 'modelID');
+          if (providerId && nativeModelId) modelId = `${providerId}/${nativeModelId}`;
+        }
+        const normalized = normalizeHistoryMessage(messageId, readString(info, 'role'), parts, timestamp, sourceOrdinal);
+        messages.push(...normalized.messages); activities.push(...normalized.activities);
+        sourceOrdinal = normalized.nextSourceOrdinal;
+      });
+      if (diffResult.status === 'fulfilled' && !diffResult.value.error && Array.isArray(diffResult.value.data) && diffResult.value.data.length > 0) activities.push({ key: `${session.nativeSessionId}:diff`, sourceOrdinal: sourceOrdinal++, kind: 'diff', title: 'Session changes', detail: historyDetail(diffResult.value.data), status: 'done', createdAt: session.updatedAt });
+      if (todoResult.status === 'fulfilled' && !todoResult.value.error && Array.isArray(todoResult.value.data) && todoResult.value.data.length > 0) activities.push({ key: `${session.nativeSessionId}:plan`, sourceOrdinal: sourceOrdinal++, kind: 'plan', title: 'Task plan', detail: historyDetail(todoResult.value.data), status: 'done', createdAt: session.updatedAt });
+      return { session: { ...session, messageCount: messages.length, ...(modelId ? { modelId } : {}) }, resumeCursor: { provider: 'opencode', sessionId: session.nativeSessionId }, messages, activities };
+    } finally { await lease.release(); }
   }
 
   async probe(signal: AbortSignal): Promise<ProviderSnapshot> {

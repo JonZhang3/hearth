@@ -10,7 +10,49 @@ import type {
   ThreadId,
   TurnId,
   TurnStartResult,
+  ProviderResumeCursor,
 } from '@hearth/contracts';
+
+export interface NativeHistorySession {
+  nativeSessionId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messageCount?: number;
+  modelId?: string;
+  locator?: string;
+}
+
+export interface NativeHistoryMessage {
+  key: string;
+  /** Shared position in the Provider transcript across messages and activities. */
+  sourceOrdinal: number;
+  role: 'user' | 'assistant';
+  stream?: 'assistant' | 'reasoning';
+  content: string;
+  createdAt: string;
+  images?: Array<{ name: string; data: string }>;
+}
+
+export interface NativeHistoryActivity {
+  key: string;
+  /** Shared position in the Provider transcript across messages and activities. */
+  sourceOrdinal: number;
+  kind: 'tool' | 'plan' | 'diff' | 'status' | 'warning' | 'error';
+  title: string;
+  detail?: string;
+  status: 'done' | 'failed' | 'resolved';
+  toolCallId?: string;
+  createdAt: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface NativeHistoryTranscript {
+  session: NativeHistorySession;
+  resumeCursor: ProviderResumeCursor;
+  messages: NativeHistoryMessage[];
+  activities: NativeHistoryActivity[];
+}
 
 export interface RecoverSessionInput {
   readonly session: ProviderSession;
@@ -22,6 +64,10 @@ export interface InterruptTurnInput {
 }
 
 export interface ProviderAdapter {
+  /** Lists lightweight, current-directory native sessions without loading transcript bodies. */
+  listHistory?(cwd: string): Promise<NativeHistorySession[]>;
+  /** Reads and normalizes one selected native transcript for durable import. */
+  readHistory?(session: NativeHistorySession, cwd: string): Promise<NativeHistoryTranscript>;
   /** Captures an opaque, durable conversation boundary before a Chat turn starts. */
   captureHistory?(threadId: ThreadId): Promise<Record<string, unknown>>;
   /** Restores a captured conversation boundary and returns its current resume cursor. */

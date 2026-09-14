@@ -76,7 +76,7 @@ export class RuntimeStorage {
       `);
 
       const appliedVersions = this.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>;
-      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version < 1 || version > 9);
+      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version < 1 || version > 11);
       const hasVersionOne = appliedVersions.some(({ version }) => version === 1);
       const hasVersionTwo = appliedVersions.some(({ version }) => version === 2);
       const hasVersionThree = appliedVersions.some(({ version }) => version === 3);
@@ -86,7 +86,9 @@ export class RuntimeStorage {
       const hasVersionSeven = appliedVersions.some(({ version }) => version === 7);
       const hasVersionEight = appliedVersions.some(({ version }) => version === 8);
       const hasVersionNine = appliedVersions.some(({ version }) => version === 9);
-      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix) || (hasVersionEight && !hasVersionSeven) || (hasVersionNine && !hasVersionEight)) {
+      const hasVersionTen = appliedVersions.some(({ version }) => version === 10);
+      const hasVersionEleven = appliedVersions.some(({ version }) => version === 11);
+      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix) || (hasVersionEight && !hasVersionSeven) || (hasVersionNine && !hasVersionEight) || (hasVersionTen && !hasVersionNine) || (hasVersionEleven && !hasVersionTen)) {
         throw new Error(`Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`);
       }
 
@@ -284,6 +286,43 @@ export class RuntimeStorage {
         if (!projectColumns.some(({ name }) => name === 'work_root_name')) this.database.exec('ALTER TABLE projects ADD COLUMN work_root_name TEXT;');
         if (!workspaceColumns.some(({ name }) => name === 'display_name')) this.database.exec('ALTER TABLE workspaces ADD COLUMN display_name TEXT;');
         this.database.exec("INSERT INTO schema_migrations(version, applied_at) VALUES (9, datetime('now'));");
+      }
+      if (!hasVersionTen) {
+        this.database.exec(`
+          CREATE TABLE IF NOT EXISTS provider_history_imports (
+            provider_instance_id TEXT NOT NULL,
+            native_session_id TEXT NOT NULL,
+            thread_id TEXT NOT NULL UNIQUE REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            synchronized_at TEXT NOT NULL,
+            activated_at TEXT,
+            PRIMARY KEY(provider_instance_id, native_session_id)
+          );
+          CREATE TABLE IF NOT EXISTS provider_history_items (
+            provider_instance_id TEXT NOT NULL,
+            native_session_id TEXT NOT NULL,
+            native_item_key TEXT NOT NULL,
+            projection_kind TEXT NOT NULL,
+            projection_id TEXT NOT NULL,
+            PRIMARY KEY(provider_instance_id, native_session_id, native_item_key),
+            FOREIGN KEY(provider_instance_id, native_session_id) REFERENCES provider_history_imports(provider_instance_id, native_session_id) ON DELETE CASCADE
+          );
+          INSERT INTO schema_migrations(version, applied_at) VALUES (10, datetime('now'));
+        `);
+      }
+      if (!hasVersionEleven) {
+        // Imported history without a Hearth turn is settled, while its native Session remains lazily recoverable.
+        this.database.exec(`
+          UPDATE chat_threads
+          SET snapshot_json = json_set(snapshot_json, '$.status', 'idle')
+          WHERE json_extract(snapshot_json, '$.status') = 'interrupted'
+            AND json_extract(snapshot_json, '$.activeTurnId') IS NULL
+            AND json_extract(snapshot_json, '$.latestTurn') IS NULL
+            AND EXISTS (
+              SELECT 1 FROM provider_history_imports
+              WHERE provider_history_imports.thread_id = chat_threads.thread_id
+            );
+          INSERT INTO schema_migrations(version, applied_at) VALUES (11, datetime('now'));
+        `);
       }
       this.database.exec('COMMIT');
     } catch (error) {
@@ -656,6 +695,63 @@ export class RuntimeStorage {
     }
   }
 
+  /** Returns the Hearth Thread already bound to one native Provider session. */
+  getProviderHistoryThread(providerInstanceId: string, nativeSessionId: string): ThreadId | undefined {
+    const row = this.database.prepare('SELECT thread_id FROM provider_history_imports WHERE provider_instance_id = ? AND native_session_id = ?').get(providerInstanceId, nativeSessionId) as { thread_id: ThreadId } | undefined;
+    return row?.thread_id;
+  }
+
+  /** Atomically upserts a normalized native transcript and its continuation cursor. */
+  importProviderHistory(
+    providerInstanceId: string,
+    nativeSessionId: string,
+    thread: ChatThread,
+    providerSession: ProviderSession,
+    messages: Array<{ nativeKey: string; value: ChatMessage }>,
+    activities: Array<{ nativeKey: string; value: ChatActivity }>,
+  ): ChatThread {
+    const threadValue = ChatThreadSchema.parse(thread);
+    const sessionValue = ProviderSessionSchema.parse(providerSession);
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      const existingThreadId = this.getProviderHistoryThread(providerInstanceId, nativeSessionId);
+      if (existingThreadId && existingThreadId !== threadValue.id) throw new HearthRuntimeError('PROVIDER_HISTORY_ALREADY_IMPORTED', 'The native session is already bound to another Thread.');
+      const existing = this.getChatThread(threadValue.id);
+      if (existing) this.writeChatThread(threadValue);
+      else this.database.prepare('INSERT INTO chat_threads(thread_id, workspace_id, snapshot_json, updated_at) VALUES (?, ?, ?, ?)').run(threadValue.id, threadValue.workspaceId, JSON.stringify(threadValue), threadValue.updatedAt);
+      this.database.prepare(`INSERT INTO provider_history_imports(provider_instance_id, native_session_id, thread_id, synchronized_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(provider_instance_id, native_session_id) DO UPDATE SET synchronized_at=excluded.synchronized_at`).run(providerInstanceId, nativeSessionId, threadValue.id, threadValue.updatedAt);
+      for (const entry of messages) {
+        const value = ChatMessageSchema.parse(entry.value);
+        this.writeChatMessage(value);
+        this.database.prepare(`INSERT INTO provider_history_items VALUES (?, ?, ?, 'message', ?)
+          ON CONFLICT(provider_instance_id, native_session_id, native_item_key) DO UPDATE SET projection_kind='message', projection_id=excluded.projection_id`).run(providerInstanceId, nativeSessionId, entry.nativeKey, value.id);
+      }
+      for (const entry of activities) {
+        const value = ChatActivitySchema.parse(entry.value);
+        this.database.prepare(`INSERT INTO chat_activities(activity_id, thread_id, snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(activity_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at`).run(value.id, value.threadId, JSON.stringify(value), value.createdAt, value.updatedAt);
+        this.database.prepare(`INSERT INTO provider_history_items VALUES (?, ?, ?, 'activity', ?)
+          ON CONFLICT(provider_instance_id, native_session_id, native_item_key) DO UPDATE SET projection_kind='activity', projection_id=excluded.projection_id`).run(providerInstanceId, nativeSessionId, entry.nativeKey, value.id);
+      }
+      this.database.prepare(`INSERT INTO provider_sessions(thread_id, snapshot_json, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(thread_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at`).run(sessionValue.threadId, JSON.stringify(sessionValue), sessionValue.updatedAt);
+      const count = this.database.prepare('SELECT count(*) AS count FROM chat_messages WHERE thread_id = ?').get(threadValue.id) as { count: number };
+      const projection = this.database.prepare(`SELECT COALESCE(max(ordinal), -1) AS ordinal FROM (
+        SELECT CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) AS ordinal FROM chat_messages WHERE thread_id = ?
+        UNION ALL
+        SELECT CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) AS ordinal FROM chat_activities WHERE thread_id = ?
+      )`).get(threadValue.id, threadValue.id) as { ordinal: number };
+      const next = ChatThreadSchema.parse({ ...threadValue, messageCount: count.count, nextOrdinal: projection.ordinal + 1 });
+      this.writeChatThread(next);
+      this.database.exec('COMMIT');
+      return next;
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   /** Returns a validated Thread projection and ignores no persisted fields. */
   getChatThread(threadId: ThreadId): ChatThread | undefined {
     const row = this.database.prepare('SELECT snapshot_json FROM chat_threads WHERE thread_id = ?').get(threadId) as { snapshot_json: string } | undefined;
@@ -1008,6 +1104,7 @@ export class RuntimeStorage {
       INSERT INTO provider_sessions(thread_id, snapshot_json, updated_at) VALUES (?, ?, ?)
       ON CONFLICT(thread_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
     `).run(value.threadId, JSON.stringify(value), value.updatedAt);
+    if (value.status === 'ready' || value.status === 'running') this.database.prepare('UPDATE provider_history_imports SET activated_at = COALESCE(activated_at, ?) WHERE thread_id = ?').run(value.updatedAt, value.threadId);
   }
 
   saveTurn(threadId: ThreadId, turnId: TurnId, status: string, createdAt: string, nativeRefs?: Record<string, string>): void {
@@ -1026,7 +1123,11 @@ export class RuntimeStorage {
   }
 
   listRecoverableSessions(): ProviderSession[] {
-    return this.listSessions().filter(({ status, threadId }) => { const thread = this.getChatThread(threadId); return status !== 'stopped' && !thread?.archivedAt && !thread?.archiveOperation; });
+    return this.listSessions().filter(({ status, threadId }) => {
+      const thread = this.getChatThread(threadId);
+      const dormantImport = this.database.prepare('SELECT 1 FROM provider_history_imports WHERE thread_id = ? AND activated_at IS NULL').get(threadId);
+      return status !== 'stopped' && !dormantImport && !thread?.archivedAt && !thread?.archiveOperation;
+    });
   }
 
   listSessions(): ProviderSession[] {

@@ -7,7 +7,8 @@ import { getReasoningEffort } from '@hearth/core';
 import { TurnIdSchema } from '@hearth/contracts';
 import { ThreadIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
-import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
+import type { InterruptTurnInput, NativeHistorySession, NativeHistoryTranscript, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
+import { historyTimestamp, normalizeHistoryMessage } from '../provider-history-normalizer.ts';
 import { HearthRuntimeError } from '../errors';
 import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from './shared';
@@ -33,6 +34,48 @@ export class PiAdapter implements ProviderAdapter {
   private readonly sessions = new Map<ThreadId, PiContext>();
 
   constructor(readonly config: ProviderInstanceConfig, private readonly processRegistry?: InternalProcessRegistry) {}
+
+  /** Lists sessions from the configured Pi data directory for the selected Workspace. */
+  async listHistory(cwd: string): Promise<NativeHistorySession[]> {
+    const sdk: any = await import('@earendil-works/pi-coding-agent');
+    const sessionDir = resolvePiSessionDirectory(cwd, this.agentDir());
+    const sessions = await sdk.SessionManager.list(cwd, sessionDir);
+    return sessions.filter((session: any) => !session.parentSessionPath).map((session: any) => ({
+      nativeSessionId: session.id,
+      locator: session.path,
+      title: session.name || session.firstMessage || 'Pi session',
+      createdAt: historyTimestamp(session.created),
+      updatedAt: historyTimestamp(session.modified),
+      ...(typeof session.messageCount === 'number' ? { messageCount: session.messageCount } : {}),
+    }));
+  }
+
+  /** Reads the active branch and retains context compaction as status activity. */
+  async readHistory(session: NativeHistorySession, cwd: string): Promise<NativeHistoryTranscript> {
+    const sessionFile = session.locator;
+    if (!sessionFile) throw new HearthRuntimeError('PI_SESSION_NOT_PERSISTED', 'Pi session path is unavailable.', false, 'pi');
+    const sdk: any = await import('@earendil-works/pi-coding-agent');
+    const manager = sdk.SessionManager.open(sessionFile, undefined, cwd);
+    const messages: NativeHistoryTranscript['messages'] = [];
+    const activities: NativeHistoryTranscript['activities'] = [];
+    let sourceOrdinal = 0;
+    for (const entryValue of manager.getBranch()) {
+      const entry = asRecord(entryValue); if (!entry) continue;
+      const key = readString(entry, 'id') ?? randomUUID();
+      const timestamp = historyTimestamp(entry.timestamp, session.createdAt);
+      if (entry.type === 'message') {
+        const message = asRecord(entry.message);
+        const normalized = normalizeHistoryMessage(key, message?.role, message, timestamp, sourceOrdinal);
+        messages.push(...normalized.messages); activities.push(...normalized.activities);
+        sourceOrdinal = normalized.nextSourceOrdinal;
+      } else if (entry.type === 'compaction' || entry.type === 'branch_summary') {
+        const normalized = normalizeHistoryMessage(key, 'system', entry, timestamp, sourceOrdinal);
+        activities.push(...normalized.activities);
+        sourceOrdinal = normalized.nextSourceOrdinal;
+      } else if (entry.type === 'model_change' && typeof entry.provider === 'string' && typeof entry.modelId === 'string') session = { ...session, modelId: `${entry.provider}/${entry.modelId}` };
+    }
+    return { session: { ...session, messageCount: messages.length }, resumeCursor: { provider: 'pi', sessionId: session.nativeSessionId, sessionFile }, messages, activities };
+  }
 
   async probe(signal: AbortSignal): Promise<ProviderSnapshot> {
     const checkedAt = now();
@@ -727,6 +770,12 @@ export class PiAdapter implements ProviderAdapter {
     if (!context) throw new HearthRuntimeError('SESSION_NOT_FOUND', `No Pi session for ${threadId}.`, false, 'pi');
     return context;
   }
+}
+
+/** Resolves the SDK-compatible session directory without depending on an unexported runtime helper. */
+export function resolvePiSessionDirectory(cwd: string, agentDir: string): string {
+  const safePath = `--${cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`;
+  return join(agentDir, 'sessions', safePath);
 }
 
 /** Extracts bounded plain text from Pi's text-block or scalar tool results. */

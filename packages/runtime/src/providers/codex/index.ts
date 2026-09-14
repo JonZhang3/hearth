@@ -2,7 +2,8 @@ import type { ApprovalResponseInput, ProviderAuth, ProviderCapabilities, Provide
 import { getReasoningEffort } from '@hearth/core';
 import { ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
-import type { ProviderAdapter, RecoverSessionInput, InterruptTurnInput } from '../../provider-adapter';
+import type { ProviderAdapter, RecoverSessionInput, InterruptTurnInput, NativeHistorySession, NativeHistoryTranscript } from '../../provider-adapter';
+import { historyText, historyTimestamp, normalizeHistoryMessage } from '../../provider-history-normalizer.ts';
 import { HearthRuntimeError } from '../../errors';
 import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from '../shared';
 import { CodexAppServerClient } from './client';
@@ -67,6 +68,57 @@ export class CodexAdapter implements ProviderAdapter {
   private readonly sessions = new Map<ThreadId, CodexContext>();
 
   constructor(readonly config: ProviderInstanceConfig, private readonly processRegistry?: InternalProcessRegistry) {}
+
+  /** Lists non-archived native threads through a short-lived app-server connection. */
+  async listHistory(cwd: string): Promise<NativeHistorySession[]> {
+    const client = this.createClient(cwd);
+    try {
+      await this.initialize(client);
+      const response = asRecord(await client.request('thread/list', { cwd, limit: 200, archived: false, sortKey: 'updated_at' }));
+      const rows = Array.isArray(response?.data) ? response.data : [];
+      return rows.flatMap((value): NativeHistorySession[] => {
+        const thread = asRecord(value);
+        const nativeSessionId = readString(thread, 'id');
+        if (!nativeSessionId || !thread) return [];
+        const updatedAt = historyTimestamp(thread.updatedAt ?? thread.updated_at ?? thread.createdAt ?? thread.created_at);
+        return [{ nativeSessionId, title: readString(thread, 'name') ?? readString(thread, 'title') ?? 'Codex session', createdAt: historyTimestamp(thread.createdAt ?? thread.created_at, updatedAt), updatedAt, ...(typeof thread.turnCount === 'number' ? { messageCount: thread.turnCount } : {}), modelId: readString(thread, 'model') }];
+      });
+    } finally { await client.close(); }
+  }
+
+  /** Reads all available turns from the selected native thread. */
+  async readHistory(session: NativeHistorySession, cwd: string): Promise<NativeHistoryTranscript> {
+    const client = this.createClient(cwd);
+    try {
+      await this.initialize(client);
+      const response = asRecord(await client.request('thread/read', { threadId: session.nativeSessionId, includeTurns: true }));
+      const thread = asRecord(response?.thread);
+      const turns = Array.isArray(thread?.turns) ? thread.turns : [];
+      const messages: NativeHistoryTranscript['messages'] = [];
+      const activities: NativeHistoryTranscript['activities'] = [];
+      let sourceOrdinal = 0;
+      turns.forEach((turnValue, turnIndex) => {
+        const turn = asRecord(turnValue);
+        const items = Array.isArray(turn?.items) ? turn.items : [];
+        items.forEach((itemValue, itemIndex) => {
+          const item = asRecord(itemValue);
+          if (!item) return;
+          const key = readString(item, 'id') ?? `${readString(turn, 'id') ?? turnIndex}:${itemIndex}`;
+          const type = readString(item, 'type') ?? '';
+          const timestamp = historyTimestamp(item.createdAt ?? item.created_at, new Date(new Date(session.createdAt).getTime() + turnIndex * 1_000 + itemIndex).toISOString());
+          if (type === 'userMessage' || type === 'agentMessage' || type === 'reasoning') {
+            const normalized = normalizeHistoryMessage(key, type === 'userMessage' ? 'user' : 'assistant', type === 'reasoning' ? [{ type: 'reasoning', text: historyText(item) }] : item.content ?? item.text, timestamp, sourceOrdinal);
+            messages.push(...normalized.messages); activities.push(...normalized.activities);
+            sourceOrdinal = normalized.nextSourceOrdinal;
+          } else {
+            const failed = item.status === 'failed';
+            activities.push({ key, sourceOrdinal: sourceOrdinal++, kind: type.toLowerCase().includes('diff') || type === 'fileChange' ? 'diff' : type.toLowerCase().includes('plan') ? 'plan' : 'tool', title: readString(item, 'name') ?? readString(item, 'command') ?? (type || 'Activity'), detail: historyText(item) || undefined, status: failed ? 'failed' : 'done', toolCallId: key, createdAt: timestamp, payload: { type } });
+          }
+        });
+      });
+      return { session: { ...session, messageCount: messages.length, modelId: readString(thread, 'model') ?? session.modelId }, resumeCursor: { provider: 'codex', threadId: session.nativeSessionId }, messages, activities };
+    } finally { await client.close(); }
+  }
 
   async probe(signal: AbortSignal): Promise<ProviderSnapshot> {
     const checkedAt = now();

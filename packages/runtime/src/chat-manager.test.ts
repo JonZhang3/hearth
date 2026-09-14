@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CHAT_ACTIVITY_DETAIL_MAX_LENGTH, ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProviderInstanceIdSchema, ProviderSessionSchema, RuntimeInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, type ChatMessage, type ChatThread, type ProviderSession, type ThreadId } from '@hearth/contracts';
+import { CHAT_ACTIVITY_DETAIL_MAX_LENGTH, ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProjectIdSchema, ProviderInstanceIdSchema, ProviderSessionSchema, RuntimeInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, type ChatMessage, type ChatThread, type ProviderSession, type ThreadId } from '@hearth/contracts';
 import { createWorkspaceSession } from '@hearth/core';
 
 import { ChatManager, formatBoundedActivityDetail } from './chat-manager';
@@ -102,6 +102,95 @@ describe('Chat defaults', () => {
       modelOptions: { reasoningEffort: 'high' },
     });
     expect(savedThread).toEqual(result.snapshot.thread);
+    manager.close();
+    eventBus.close();
+  });
+});
+
+describe('Agent history import', () => {
+  test('settles the imported Thread while retaining a lazily recoverable native Session', async () => {
+    const projectId = ProjectIdSchema.parse('project-history-import');
+    const workspaceId = WorkspaceIdSchema.parse('workspace-history-import');
+    const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    let importedThread: ChatThread | undefined;
+    let importedSession: ProviderSession | undefined;
+    let importedMessages: ChatMessage[] = [];
+    let importedActivities: Array<{ ordinal: number }> = [];
+    let workspaceSession = WorkspaceSessionSchema.parse(createWorkspaceSession(workspaceId));
+    const storage = {
+      getWorkspace: () => ({ id: workspaceId, projectId, path: '/tmp/history-import', availability: 'available' }),
+      getProviderHistoryThread: () => undefined,
+      getChatThread: () => importedThread,
+      getSession: () => importedSession,
+      getChatSnapshot: () => importedThread ? { thread: importedThread, messages: importedMessages, activities: importedActivities } : undefined,
+      getChatPlan: () => undefined,
+      listPendingChatActivities: () => [],
+      importProviderHistory: (_instanceId: string, _nativeSessionId: string, thread: ChatThread, session: ProviderSession, messages: Array<{ value: ChatMessage }>, activities: Array<{ value: { ordinal: number } }>) => {
+        importedMessages = messages.map(({ value }) => value);
+        importedActivities = activities.map(({ value }) => value);
+        const maxOrdinal = Math.max(-1, ...importedMessages.map(({ ordinal }) => ordinal), ...importedActivities.map(({ ordinal }) => ordinal));
+        importedThread = ChatThreadSchema.parse({ ...thread, messageCount: importedMessages.length, nextOrdinal: maxOrdinal + 1 });
+        importedSession = session;
+        return importedThread;
+      },
+    };
+    const snapshots = {
+      getWorkspace: () => workspaceSession,
+      updateWorkspace: (next: typeof workspaceSession) => { workspaceSession = next; return next; },
+    };
+    const adapter = {
+      kind: 'codex' as const,
+      config: { instanceId: providerInstanceId, displayName: 'Codex' },
+      listHistory: async () => [{ nativeSessionId: 'native-history', title: '🙂'.repeat(100), createdAt, updatedAt: createdAt, messageCount: 2, modelId: 'retired-model' }],
+      readHistory: async () => ({
+        session: { nativeSessionId: 'native-history', title: '🙂'.repeat(100), createdAt, updatedAt: createdAt, messageCount: 4, modelId: 'retired-model' },
+        resumeCursor: { provider: 'codex' as const, threadId: 'native-history' },
+        messages: [
+          { key: 'message-1', sourceOrdinal: 0, role: 'user' as const, content: 'Continue this work', createdAt },
+          { key: 'reasoning-1', sourceOrdinal: 1, role: 'assistant' as const, stream: 'reasoning' as const, content: 'Private reasoning', createdAt },
+          { key: 'message-2', sourceOrdinal: 3, role: 'assistant' as const, content: `Done ${'🙂'.repeat(1_100)}`, createdAt },
+          { key: 'message-3', sourceOrdinal: 4, role: 'user' as const, content: '   ', createdAt },
+        ],
+        activities: [{ key: 'activity-1', sourceOrdinal: 2, kind: 'tool' as const, title: 'Read', status: 'done' as const, createdAt }],
+      }),
+    };
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-history-import'));
+    const manager = new ChatManager(storage as never, { get: () => adapter, listSettings: () => [{ config: adapter.config, snapshot: { models: [
+      { id: 'retired-model', isDefault: false, availability: 'unavailable' },
+      { id: 'current-model', isDefault: true, availability: 'available' },
+    ] } }] } as never, eventBus);
+
+    const preview = await manager.previewProviderHistory({
+      workspaceId,
+      providerInstanceId,
+      sessionKey: Buffer.from(JSON.stringify({ id: 'native-history' })).toString('base64url'),
+    });
+    expect(preview.firstPrompt?.content).toBe('Continue this work');
+    expect(preview.recentMessages.map(({ role }) => role)).toEqual(['user', 'assistant']);
+    expect(preview.recentMessages[1]?.content.length).toBe(1_999);
+    expect(preview.recentMessages[1]?.content.endsWith('\ud83d')).toBe(false);
+    expect(preview.messageCount).toBe(4);
+    expect(preview.modelId).toBe('retired-model');
+
+    const result = await manager.importProviderHistory({
+      workspaceId,
+      providerInstanceId,
+      sessionKey: Buffer.from(JSON.stringify({ id: 'native-history' })).toString('base64url'),
+      tabId: 'history-tab',
+      targetGroupId: workspaceSession.focusedGroupId,
+    }, snapshots as never);
+
+    expect(result.snapshot.thread.status).toBe('idle');
+    expect(result.snapshot.thread.activeTurnId).toBeNull();
+    expect(result.snapshot.thread.title.length).toBe(160);
+    expect(result.snapshot.thread.title.endsWith('\ud83d')).toBe(false);
+    expect(result.snapshot.thread.modelId).toBe('current-model');
+    expect(importedMessages.map(({ ordinal }) => ordinal)).toEqual([0, 1, 3, 4]);
+    expect(importedActivities.map(({ ordinal }) => ordinal)).toEqual([2]);
+    expect(result.snapshot.thread.nextOrdinal).toBe(5);
+    expect(importedSession?.status).toBe('interrupted');
+
     manager.close();
     eventBus.close();
   });

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { ChatMessageIdSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
+import { ChatMessageIdSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, ProviderSessionSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
 import { RuntimeStorage } from './storage.ts';
 import { ChatActivitySchema } from '@hearth/contracts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
@@ -172,7 +172,7 @@ test('runtime storage migrates to product snapshots and removes experimental cha
     assert.ok(!names.includes('runtime_events'));
     assert.deepEqual(
       (inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
     );
     inspected.close();
   } finally {
@@ -399,6 +399,87 @@ test('runtime storage creates Chat Threads and Tab bindings atomically', () => {
     assert.equal(storage.getChatThread(rejectedThread.id), undefined);
     assert.equal(storage.getWorkspaceSession(workspaceId)?.tabs.length, 1);
     storage.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('runtime storage synchronizes one native session into one durable Thread', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('provider-history-project');
+  const workspaceId = WorkspaceIdSchema.parse('provider-history-workspace');
+  const threadId = ThreadIdSchema.parse('provider-history-thread');
+  const createdAt = '2026-09-14T08:00:00.000Z';
+  storage.saveProject({ id: projectId, name: 'History', rootPath: '/tmp/provider-history', vcs: 'none', createdAt, updatedAt: createdAt });
+  storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/provider-history', branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
+  const thread = ChatThreadSchema.parse({ id: threadId, workspaceId, title: 'Imported', providerInstanceId: 'codex', modelId: 'gpt-5', runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: true, status: 'interrupted', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: createdAt });
+  const session = ProviderSessionSchema.parse({ threadId, providerInstanceId: 'codex', provider: 'codex', status: 'interrupted', cwd: '/tmp/provider-history', runtimeMode: 'approval-required', modelSelection: { instanceId: 'codex', model: 'gpt-5', options: {} }, resumeCursor: { provider: 'codex', threadId: 'native-thread' }, createdAt, updatedAt: createdAt });
+  const message = ChatMessageSchema.parse({ id: 'provider-history-message', threadId, ordinal: 0, role: 'user', content: 'Original prompt', status: 'done', createdAt, updatedAt: createdAt });
+
+  const first = storage.importProviderHistory('codex', 'native-thread', thread, session, [{ nativeKey: 'native-message', value: message }], []);
+  const second = storage.importProviderHistory('codex', 'native-thread', { ...first, revision: 1 }, session, [{ nativeKey: 'native-message', value: { ...message, content: 'Updated prompt' } }], []);
+
+  assert.equal(storage.getProviderHistoryThread('codex', 'native-thread'), threadId);
+  assert.equal(storage.getChatSnapshot(threadId)?.messages.length, 1);
+  assert.equal(storage.getChatSnapshot(threadId)?.messages[0]?.content, 'Updated prompt');
+  assert.equal(second.messageCount, 1);
+  storage.close();
+});
+
+test('migrates only dormant imported Threads from interrupted to idle', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-provider-history-status-'));
+  const path = join(directory, 'runtime.sqlite3');
+  try {
+    const storage = new RuntimeStorage(path);
+    const projectId = ProjectIdSchema.parse('provider-history-status-project');
+    const workspaceId = WorkspaceIdSchema.parse('provider-history-status-workspace');
+    const createdAt = '2026-09-14T08:00:00.000Z';
+    storage.saveProject({ id: projectId, name: 'History', rootPath: directory, vcs: 'none', createdAt, updatedAt: createdAt });
+    storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: directory, branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
+
+    /** Creates one imported fixture while preserving whether Hearth observed a real interrupted Turn. */
+    const importFixture = (threadIdValue: string, nativeSessionId: string, withInterruptedTurn: boolean) => {
+      const threadId = ThreadIdSchema.parse(threadIdValue);
+      const thread = ChatThreadSchema.parse({
+        id: threadId, workspaceId, title: 'Imported', providerInstanceId: 'codex', modelId: 'gpt-5',
+        runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: true,
+        status: 'interrupted', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: createdAt,
+        ...(withInterruptedTurn ? { latestTurn: { turnId: `${threadIdValue}-turn`, state: 'interrupted' as const, requestedAt: createdAt, startedAt: createdAt, completedAt: createdAt, assistantMessageId: null } } : {}),
+      });
+      const session = ProviderSessionSchema.parse({
+        threadId, providerInstanceId: 'codex', provider: 'codex', status: 'interrupted', cwd: directory,
+        runtimeMode: 'approval-required', modelSelection: { instanceId: 'codex', model: 'gpt-5', options: {} },
+        resumeCursor: { provider: 'codex', threadId: nativeSessionId }, createdAt, updatedAt: createdAt,
+      });
+      const message = ChatMessageSchema.parse({ id: `${threadIdValue}-message`, threadId, ordinal: 0, role: 'user', content: 'Prompt', status: 'done', createdAt, updatedAt: createdAt });
+      storage.importProviderHistory('codex', nativeSessionId, thread, session, [{ nativeKey: 'message', value: message }], []);
+      return threadId;
+    };
+
+    const dormantId = importFixture('provider-history-dormant', 'native-dormant', false);
+    const interruptedId = importFixture('provider-history-interrupted', 'native-interrupted', true);
+    const ordinaryId = ThreadIdSchema.parse('ordinary-interrupted');
+    const ordinary = storage.createChatThread(ChatThreadSchema.parse({
+      id: ordinaryId, workspaceId, title: 'Ordinary', providerInstanceId: 'codex', modelId: 'gpt-5',
+      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: true,
+      status: 'interrupted', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: createdAt,
+    }));
+    storage.appendUserChatMessage(ordinary.id, ordinary.revision, ChatMessageSchema.parse({
+      id: 'ordinary-interrupted-message', threadId: ordinary.id, ordinal: 0, role: 'user', content: 'Prompt', status: 'done', createdAt, updatedAt: createdAt,
+    }));
+    storage.saveChatThread({ ...storage.getChatThread(ordinary.id)!, status: 'interrupted', activeTurnId: null });
+    storage.close();
+
+    const legacy = new DatabaseSync(path);
+    legacy.exec('DELETE FROM schema_migrations WHERE version = 11;');
+    legacy.close();
+
+    const migrated = new RuntimeStorage(path);
+    assert.equal(migrated.getChatThread(dormantId)?.status, 'idle');
+    assert.equal(migrated.getSession(dormantId)?.status, 'interrupted');
+    assert.equal(migrated.getChatThread(interruptedId)?.status, 'interrupted');
+    assert.equal(migrated.getChatThread(ordinaryId)?.status, 'interrupted');
+    migrated.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

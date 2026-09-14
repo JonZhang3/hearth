@@ -14,7 +14,7 @@ describe('Main-process i18next', () => {
       ['zh-CN', '确认更新此智能体？', '更新'],
       ['zh-TW', '確認更新此智能體？', '更新'],
       ['zh-HK', '確認更新此智能體？', '更新'],
-      ['ja', 'この Provider を更新しますか？', '更新'],
+      ['ja', 'このエージェントを更新しますか？', '更新'],
     ];
 
     await initializeMainI18n('en');

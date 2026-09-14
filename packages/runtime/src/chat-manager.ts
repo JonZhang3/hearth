@@ -1,6 +1,6 @@
 import { isChatWriterConflict } from '@hearth/core';
 import { projectChatInteraction, chatNotificationDetail } from './chat-interaction.ts';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ChatAction, ChatActionResult, ChatResource } from '@hearth/contracts';
 import type { ChatAttachments } from './chat-attachments.ts';
 import type { ChatCheckpoints } from './chat-checkpoints.ts';
@@ -34,6 +34,12 @@ import {
   type ChatThreadReadInput,
   type ChatThreadStatesResult,
   type ChatTurnStartResult,
+  type ProviderHistoryImportInput,
+  type ProviderHistoryListResult,
+  type ProviderHistoryPreviewInput,
+  type ProviderHistoryPreviewResult,
+  type ProviderHistorySession,
+  type ProviderSession,
   type ProviderRuntimeEvent,
   type ProviderToolActivityPayload,
   type ThreadId,
@@ -50,6 +56,7 @@ import { SessionManager } from './session-manager.ts';
 import type { ChatNavigationRow } from './chat-navigation-storage.ts';
 import type { RuntimeStorage } from './storage.ts';
 import type { SessionSnapshotStore } from './session-store.ts';
+import type { NativeHistoryActivity, NativeHistorySession } from './provider-adapter.ts';
 
 const ACTIVITY_TYPES = new Set([
   'item.started', 'item.updated', 'item.completed',
@@ -61,6 +68,11 @@ const ACTIVITY_TYPES = new Set([
   'pi.queue.updated', 'pi.compaction.updated', 'pi.retry.updated', 'pi.extensionUi.requested', 'pi.extensionUi.updated',
   'runtime.warning', 'runtime.error',
 ]);
+
+/** Identifies a UTF-16 leading surrogate so bounded text never ends with half an astral character. */
+function isHighSurrogate(value: number): boolean {
+  return value >= 0xd800 && value <= 0xdbff;
+}
 
 /** Bounds every default snapshot response to the newest conversation window. */
 const DEFAULT_CHAT_TURN_LIMIT = 25;
@@ -194,6 +206,186 @@ export class ChatManager {
       const thread = this.storage.getChatThread(checkpoint.threadId);
       if (thread) await this.action(thread.id, { action: 'revert.execute', messageId: checkpoint.messageId, expectedRevision: thread.revision }).catch(() => undefined);
     }
+  }
+
+  /** Lists native Provider sessions for one available Workspace with per-Provider failure isolation. */
+  async listProviderHistory(workspaceId: ChatThread['workspaceId']): Promise<ProviderHistoryListResult> {
+    const workspace = this.storage.getWorkspace(workspaceId);
+    if (!workspace || workspace.availability !== 'available') throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
+    const adapters = this.providers.listAdapters().filter((adapter) => adapter.listHistory && adapter.readHistory);
+    const results = await Promise.allSettled(adapters.map(async (adapter) => ({ adapter, sessions: await adapter.listHistory!(workspace.path) })));
+    const sessions: ProviderHistorySession[] = [];
+    const failures: ProviderHistoryListResult['failures'] = [];
+    results.forEach((result, index) => {
+      const adapter = adapters[index]!;
+      if (result.status === 'rejected') {
+        failures.push({ providerInstanceId: adapter.config.instanceId, providerName: adapter.config.displayName, message: result.reason instanceof Error ? result.reason.message : String(result.reason) });
+        return;
+      }
+      for (const session of result.value.sessions) sessions.push({
+        sessionKey: this.encodeHistoryKey(session),
+        providerInstanceId: adapter.config.instanceId,
+        providerKind: adapter.kind,
+        providerName: adapter.config.displayName,
+        title: this.historyTitle(session.title),
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
+        messageCount: session.messageCount,
+        ...(session.modelId ? { modelId: session.modelId } : {}),
+        ...(this.storage.getProviderHistoryThread(adapter.config.instanceId, session.nativeSessionId) ? { importedThreadId: this.storage.getProviderHistoryThread(adapter.config.instanceId, session.nativeSessionId) } : {}),
+      });
+    });
+    sessions.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    return { sessions, failures };
+  }
+
+  /** Reads a bounded preview for one selected native session without exposing native locators. */
+  async previewProviderHistory(input: ProviderHistoryPreviewInput): Promise<ProviderHistoryPreviewResult> {
+    const workspace = this.storage.getWorkspace(input.workspaceId);
+    if (!workspace || workspace.availability !== 'available') throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
+    const adapter = this.providers.get(input.providerInstanceId);
+    if (!adapter.listHistory || !adapter.readHistory) throw new HearthRuntimeError('PROVIDER_HISTORY_UNAVAILABLE', 'This Agent does not expose resumable history.');
+    const selected = this.decodeHistoryKey(input.sessionKey);
+    const native = (await adapter.listHistory(workspace.path)).find(({ nativeSessionId }) => nativeSessionId === selected.nativeSessionId);
+    if (!native) throw new HearthRuntimeError('PROVIDER_HISTORY_NOT_FOUND', 'The selected Agent session is no longer available.');
+    const transcript = await adapter.readHistory(native, workspace.path);
+    const visibleMessages = transcript.messages.flatMap((message) => {
+      if (message.stream === 'reasoning') return [];
+      const content = this.historyPreviewText(message.content);
+      return content ? [{ role: message.role, content, createdAt: message.createdAt }] : [];
+    });
+    const firstPrompt = visibleMessages.find(({ role }) => role === 'user');
+    return {
+      ...(firstPrompt ? { firstPrompt } : {}),
+      recentMessages: visibleMessages.slice(-3),
+      messageCount: transcript.messages.length,
+      ...(transcript.session.modelId ? { modelId: transcript.session.modelId } : {}),
+    };
+  }
+
+  /** Synchronizes one native transcript, binds its resume cursor, and opens its single Hearth Thread. */
+  async importProviderHistory(input: ProviderHistoryImportInput, snapshots: SessionSnapshotStore): Promise<ChatTabCreateResult> {
+    const workspace = this.storage.getWorkspace(input.workspaceId);
+    if (!workspace || workspace.availability !== 'available') throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
+    const adapter = this.providers.get(input.providerInstanceId);
+    if (!adapter.listHistory || !adapter.readHistory) throw new HearthRuntimeError('PROVIDER_HISTORY_UNAVAILABLE', 'This Agent does not expose resumable history.');
+    const selected = this.decodeHistoryKey(input.sessionKey);
+    const native = (await adapter.listHistory(workspace.path)).find(({ nativeSessionId }) => nativeSessionId === selected.nativeSessionId);
+    if (!native) throw new HearthRuntimeError('PROVIDER_HISTORY_NOT_FOUND', 'The selected Agent session is no longer available.');
+    const transcript = await adapter.readHistory(native, workspace.path);
+    const existingId = this.storage.getProviderHistoryThread(input.providerInstanceId, native.nativeSessionId);
+    const existing = existingId ? this.storage.getChatThread(existingId) : undefined;
+    if (existing && existing.workspaceId !== input.workspaceId) throw new HearthRuntimeError('CHAT_WORKSPACE_MISMATCH', 'The imported conversation belongs to another Workspace.');
+    if (existing?.activeTurnId || existing?.status === 'running') throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Finish the active task before synchronizing Agent history.');
+    const selection = this.historyModelSelection(input.providerInstanceId, transcript.session.modelId);
+    const now = new Date().toISOString();
+    const threadId = existing?.id ?? ThreadIdSchema.parse(randomUUID());
+    const thread = ChatThreadSchema.parse({
+      ...(existing ?? {}), id: threadId, workspaceId: input.workspaceId, title: existing?.manualTitle ? existing.title : this.historyTitle(transcript.session.title),
+      manualTitle: existing?.manualTitle ?? false, providerInstanceId: input.providerInstanceId, modelId: selection.model,
+      modelOptions: existing?.modelOptions ?? selection.options, runtimeMode: existing?.runtimeMode ?? 'approval-required', interactionMode: existing?.interactionMode ?? 'default',
+      configurationLocked: true, status: existing?.status ?? 'idle', activeTurnId: null, latestTurn: existing?.latestTurn ?? null,
+      messageCount: existing?.messageCount ?? 0, nextOrdinal: existing?.nextOrdinal ?? 0, revision: (existing?.revision ?? -1) + 1,
+      draft: existing?.draft ?? '', createdAt: existing?.createdAt ?? transcript.session.createdAt, updatedAt: now,
+    });
+    const messages = await Promise.all(transcript.messages.map(async (message) => {
+      const imageResults = this.attachments ? await Promise.allSettled((message.images ?? []).map((image) => this.attachments!.import(threadId, image.name, image.data))) : [];
+      const images = imageResults.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
+      return { nativeKey: message.key, value: ChatMessageSchema.parse({
+        id: ChatMessageIdSchema.parse(this.historyProjectionId(input.providerInstanceId, native.nativeSessionId, 'message', message.key)),
+        threadId, ordinal: message.sourceOrdinal, role: message.role, stream: message.stream ?? 'assistant', content: message.content.slice(0, 4 * 1024 * 1024),
+        ...(images.length > 0 ? { document: { version: 1, contexts: [], images } } : {}),
+        status: 'done', createdAt: message.createdAt, updatedAt: message.createdAt,
+      }) };
+    }));
+    const activities = this.coalesceHistoryActivities(transcript.activities).flatMap(({ keys, activity }) => {
+      const value = ChatActivitySchema.parse({
+        id: this.historyProjectionId(input.providerInstanceId, native.nativeSessionId, 'activity', activity.key), threadId,
+        ordinal: activity.sourceOrdinal, kind: activity.kind, eventType: `history.${activity.kind}`,
+        status: activity.status, title: activity.title.slice(0, 512), detail: activity.detail?.slice(0, CHAT_ACTIVITY_DETAIL_MAX_LENGTH),
+        payload: activity.payload ?? {}, ...(activity.toolCallId ? { toolCallId: activity.toolCallId } : {}), createdAt: activity.createdAt, updatedAt: activity.createdAt,
+      });
+      return keys.map((nativeKey) => ({ nativeKey, value }));
+    });
+    const providerSession: ProviderSession = {
+      threadId, providerInstanceId: input.providerInstanceId, provider: adapter.kind, status: 'interrupted', cwd: workspace.path,
+      runtimeMode: thread.runtimeMode, modelSelection: selection, resumeCursor: transcript.resumeCursor,
+      createdAt: transcript.session.createdAt, updatedAt: now,
+    };
+    const imported = this.storage.importProviderHistory(input.providerInstanceId, native.nativeSessionId, thread, providerSession, messages, activities);
+    this.publish(imported);
+    return this.openTab({ workspaceId: input.workspaceId, threadId, tabId: input.tabId, targetGroupId: input.targetGroupId }, snapshots);
+  }
+
+  /** Encodes only the native identifier; file locators never cross the Runtime boundary. */
+  private encodeHistoryKey(session: NativeHistorySession): string {
+    return Buffer.from(JSON.stringify({ id: session.nativeSessionId }), 'utf8').toString('base64url');
+  }
+
+  /** Validates a Renderer-returned session key before any Provider access. */
+  private decodeHistoryKey(sessionKey: string): NativeHistorySession {
+    try {
+      const value = JSON.parse(Buffer.from(sessionKey, 'base64url').toString('utf8')) as { id?: unknown };
+      if (typeof value.id !== 'string' || !value.id) throw new Error('missing id');
+      const epoch = new Date(0).toISOString();
+      return { nativeSessionId: value.id, title: '', createdAt: epoch, updatedAt: epoch, messageCount: 0 };
+    } catch {
+      throw new HearthRuntimeError('PROVIDER_HISTORY_KEY_INVALID', 'The selected Agent session is no longer valid.');
+    }
+  }
+
+  /** Resolves the native model when available and otherwise selects this Provider's default model. */
+  private historyModelSelection(instanceId: string, nativeModel?: string): NonNullable<ProviderSession['modelSelection']> {
+    const entry = this.providers.listSettings().find(({ config }) => config.instanceId === instanceId);
+    const availableModels = entry?.snapshot?.models.filter(({ availability }) => availability === 'available') ?? [];
+    const model = availableModels.find(({ id }) => id === nativeModel)?.id
+      ?? availableModels.find(({ isDefault }) => isDefault)?.id
+      ?? availableModels[0]?.id;
+    if (!model) throw new HearthRuntimeError('PROVIDER_MODEL_NOT_FOUND', 'The Agent has no model available for this conversation.');
+    return ModelSelectionSchema.parse({ instanceId, model, options: {} });
+  }
+
+  /** Produces deterministic projection identifiers for idempotent transcript synchronization. */
+  private historyProjectionId(instanceId: string, nativeSessionId: string, kind: string, key: string): string {
+    return `history:${createHash('sha256').update(`${instanceId}\0${nativeSessionId}\0${kind}\0${key}`).digest('hex')}`;
+  }
+
+  /** Correlates tool calls and results while retaining every native item mapping. */
+  private coalesceHistoryActivities(activities: NativeHistoryActivity[]): Array<{ keys: string[]; activity: NativeHistoryActivity }> {
+    const result: Array<{ keys: string[]; activity: NativeHistoryActivity }> = [];
+    const tools = new Map<string, { keys: string[]; activity: NativeHistoryActivity }>();
+    for (const activity of activities) {
+      if (activity.kind !== 'tool' || !activity.toolCallId) { result.push({ keys: [activity.key], activity }); continue; }
+      const existing = tools.get(activity.toolCallId);
+      if (!existing) {
+        const entry = { keys: [activity.key], activity };
+        tools.set(activity.toolCallId, entry); result.push(entry); continue;
+      }
+      existing.keys.push(activity.key);
+      existing.activity = {
+        ...existing.activity,
+        title: existing.activity.title === 'Tool activity' ? activity.title : existing.activity.title,
+        detail: [existing.activity.detail, activity.detail].filter(Boolean).join('\n') || undefined,
+        status: existing.activity.status === 'failed' || activity.status === 'failed' ? 'failed' : 'done',
+      };
+    }
+    return result;
+  }
+
+  /** Normalizes native titles to the Thread display contract. */
+  private historyTitle(title: string): string {
+    const normalized = title.replace(/\s+/gu, ' ').trim() || 'Imported Chat';
+    if (normalized.length <= 160) return normalized;
+    const end = isHighSurrogate(normalized.charCodeAt(159)) ? 159 : 160;
+    return normalized.slice(0, end);
+  }
+
+  /** Produces compact preview text bounded by the transport contract's UTF-16 limit. */
+  private historyPreviewText(content: string): string {
+    const normalized = content.replace(/\s+/gu, ' ').trim();
+    if (normalized.length <= 2_000) return normalized;
+    const end = isHighSurrogate(normalized.charCodeAt(1_999)) ? 1_999 : 2_000;
+    return normalized.slice(0, end);
   }
 
   /** Atomically creates one durable Thread and the only Tab initially bound to it. */

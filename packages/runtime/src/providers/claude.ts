@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { forkSession, query } from '@anthropic-ai/claude-agent-sdk';
+import { forkSession, getSessionMessages, listSessions, query } from '@anthropic-ai/claude-agent-sdk';
 import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import type { ApprovalResponseInput, ProviderAuth, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, SendTurnInput, StartSessionInput, ThreadId, TurnId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
 import { ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
 import { getReasoningEffort } from '@hearth/core';
-import type { InterruptTurnInput, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
+import type { InterruptTurnInput, NativeHistorySession, NativeHistoryTranscript, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
+import { historyText, historyTimestamp, normalizeHistoryMessage } from '../provider-history-normalizer.ts';
 import { AsyncQueue } from '../async-queue';
 import { HearthRuntimeError } from '../errors';
 import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runCommandResult, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from './shared';
 import type { CommandResult } from './shared';
 
 type DecisionResolver = (value: unknown) => void;
+type ClaudeHistoryReader = typeof getSessionMessages;
 interface ClaudeContext {
   planToolIds?: Set<string>;
   streamingMessageId?: string;
@@ -158,7 +160,46 @@ export class ClaudeAdapter implements ProviderAdapter {
   readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
   private readonly sessions = new Map<ThreadId, ClaudeContext>();
 
-  constructor(readonly config: ProviderInstanceConfig) {}
+  /** Creates a Claude adapter with an overridable native history reader for isolated transcript parsing. */
+  constructor(readonly config: ProviderInstanceConfig, private readonly historyReader: ClaudeHistoryReader = getSessionMessages) {}
+
+  /** Lists top-level sessions scoped by the SDK to the selected Workspace directory. */
+  async listHistory(cwd: string): Promise<NativeHistorySession[]> {
+    const sessions = await listSessions({ dir: cwd, limit: 200, includeWorktrees: false });
+    return sessions.map((session) => ({
+      nativeSessionId: session.sessionId,
+      title: session.customTitle || session.summary || session.firstPrompt || 'Claude session',
+      createdAt: historyTimestamp(session.createdAt, historyTimestamp(session.lastModified)),
+      updatedAt: historyTimestamp(session.lastModified),
+    }));
+  }
+
+  /** Loads the selected transcript and keeps subagent messages attached to tool history. */
+  async readHistory(session: NativeHistorySession, cwd: string): Promise<NativeHistoryTranscript> {
+    const rows = await this.historyReader(session.nativeSessionId, { dir: cwd, limit: 10_000, offset: 0 });
+    const messages: NativeHistoryTranscript['messages'] = [];
+    const activities: NativeHistoryTranscript['activities'] = [];
+    let sourceOrdinal = 0;
+    // Native sessions can switch models; the latest assistant selection is the resume choice.
+    let modelId: string | undefined;
+    rows.forEach((row, index) => {
+      const record = asRecord(row.message);
+      const timestamp = historyTimestamp(record?.timestamp, new Date(new Date(session.createdAt).getTime() + index).toISOString());
+      const normalized = normalizeHistoryMessage(row.uuid, row.type, record?.content ?? row.message, timestamp, sourceOrdinal);
+      if (row.type === 'assistant') modelId = readString(record, 'model') ?? modelId;
+      if (row.type === 'system') {
+        activities.push({ key: row.uuid, sourceOrdinal: sourceOrdinal++, kind: 'status', title: 'System event', detail: historyText(record?.content ?? row.message) || undefined, status: 'resolved', createdAt: timestamp });
+      } else if (row.parent_tool_use_id) {
+        const detail = normalized.messages.map(({ content }) => content).join('\n');
+        activities.push({ key: row.uuid, sourceOrdinal: sourceOrdinal++, kind: 'tool', title: 'Subagent activity', detail: detail || undefined, status: 'done', toolCallId: row.parent_tool_use_id, createdAt: timestamp });
+      } else {
+        messages.push(...normalized.messages);
+        activities.push(...normalized.activities);
+        sourceOrdinal = normalized.nextSourceOrdinal;
+      }
+    });
+    return { session: { ...session, messageCount: messages.length, ...(modelId ? { modelId } : {}) }, resumeCursor: { provider: 'claude', sessionId: session.nativeSessionId }, messages, activities };
+  }
 
   async probe(signal: AbortSignal): Promise<ProviderSnapshot> {
     const checkedAt = now();

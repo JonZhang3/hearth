@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ProviderInstanceIdSchema, ProviderInstanceConfigSchema, ProviderToolActivityPayloadSchema, ThreadIdSchema, type ProviderInstanceConfig, type ProviderSession } from '@hearth/contracts';
 import { HearthRuntimeError } from '../errors';
 import { ClaudeAdapter, mapClaudeAuth, parseClaudeAuthStatus } from './claude';
 import { CodexAdapter, mapCodexAuth } from './codex';
 import { CodexAppServerClient } from './codex/client';
 import { OpenCodeAdapter } from './opencode';
-import { PiAdapter } from './pi';
+import { PiAdapter, resolvePiSessionDirectory } from './pi';
 
 const threadId = ThreadIdSchema.parse('thread-1');
 
@@ -33,6 +36,77 @@ function session(provider: ProviderSession['provider']): ProviderSession {
 }
 
 describe('provider regression coverage', () => {
+  test('Pi resolves the Workspace session directory without relying on a package-root export', () => {
+    expect(resolvePiSessionDirectory('/Users/jon/Project:One', '/tmp/pi-agent')).toBe(
+      '/tmp/pi-agent/sessions/--Users-jon-Project-One--',
+    );
+  });
+
+  test('Pi history retains native tool metadata and direct image blocks', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-pi-history-'));
+    const file = join(directory, 'session.jsonl');
+    const timestamp = '2026-09-14T08:00:00.000Z';
+    try {
+      writeFileSync(file, [
+        { type: 'session', version: 3, id: 'pi-history', timestamp, cwd: directory },
+        { type: 'message', id: 'user-1', parentId: null, timestamp, message: { role: 'user', content: [{ type: 'text', text: 'Inspect this image' }, { type: 'image', data: 'cG5n', mimeType: 'image/png' }], timestamp: Date.parse(timestamp) } },
+        { type: 'message', id: 'assistant-1', parentId: 'user-1', timestamp, message: { role: 'assistant', content: [{ type: 'toolCall', id: 'call-1', name: 'read', arguments: { path: 'src/index.ts' } }], provider: 'openai', model: 'gpt-5', timestamp: Date.parse(timestamp) } },
+        { type: 'message', id: 'result-1', parentId: 'assistant-1', timestamp, message: { role: 'toolResult', toolCallId: 'call-1', toolName: 'read', content: [{ type: 'text', text: 'file content' }], isError: false, timestamp: Date.parse(timestamp) } },
+      ].map((row) => JSON.stringify(row)).join('\n') + '\n');
+
+      const transcript = await new PiAdapter(config('pi')).readHistory({
+        nativeSessionId: 'pi-history', locator: file, title: 'Pi history', createdAt: timestamp, updatedAt: timestamp, messageCount: 3,
+      }, directory);
+
+      expect(transcript.messages[0]?.images).toEqual([{ name: 'Imported image', data: 'cG5n' }]);
+      expect(transcript.activities).toEqual([
+        expect.objectContaining({ sourceOrdinal: 1, title: 'read', toolCallId: 'call-1', status: 'done' }),
+        expect.objectContaining({ sourceOrdinal: 2, title: 'read', toolCallId: 'call-1', detail: 'file content', status: 'done' }),
+      ]);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('OpenCode history retains the latest native assistant model', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    adapter.serverOwner.acquire = async () => ({ server: { url: 'http://127.0.0.1' }, release: async () => undefined });
+    adapter.createClient = () => ({
+      session: {
+        messages: async () => ({
+          data: [
+            { info: { id: 'assistant-1', role: 'assistant', providerID: 'anthropic', modelID: 'sonnet', time: { created: 1 } }, parts: [{ type: 'text', text: 'First' }] },
+            { info: { id: 'user-1', role: 'user', time: { created: 2 } }, parts: [{ type: 'text', text: 'Continue' }] },
+            { info: { id: 'assistant-2', role: 'assistant', providerID: 'openai', modelID: 'gpt-5', time: { created: 3 } }, parts: [{ type: 'text', text: 'Done' }] },
+          ],
+        }),
+        diff: async () => ({ data: [] }),
+        todo: async () => ({ data: [] }),
+      },
+    });
+
+    const transcript = await adapter.readHistory({
+      nativeSessionId: 'open-history', title: 'OpenCode history', createdAt: '2026-09-14T00:00:00.000Z', updatedAt: '2026-09-14T00:00:03.000Z',
+    }, '/tmp/hearth-provider-test');
+
+    expect(transcript.session.modelId).toBe('openai/gpt-5');
+  });
+
+  test('Claude history retains the latest native assistant model', async () => {
+    const rows = [
+      { uuid: 'assistant-1', type: 'assistant', message: { model: 'claude-haiku-4-5', content: [{ type: 'text', text: 'First' }] } },
+      { uuid: 'user-1', type: 'user', message: { content: [{ type: 'text', text: 'Continue' }] } },
+      { uuid: 'assistant-2', type: 'assistant', message: { model: 'claude-sonnet-5', content: [{ type: 'text', text: 'Done' }] } },
+    ];
+    const adapter = new ClaudeAdapter(config('claude'), (async () => rows) as any);
+
+    const transcript = await adapter.readHistory({
+      nativeSessionId: 'claude-history', title: 'Claude history', createdAt: '2026-09-14T00:00:00.000Z', updatedAt: '2026-09-14T00:00:03.000Z',
+    }, '/tmp/hearth-provider-test');
+
+    expect(transcript.session.modelId).toBe('claude-sonnet-5');
+  });
+
   test('Codex archives a loaded conversation through its owning client', async () => {
     const adapter = new CodexAdapter(config('codex')) as any;
     const requests: unknown[] = [];

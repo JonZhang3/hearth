@@ -1,0 +1,50 @@
+import { describe, expect, test } from 'bun:test';
+import { historyTimestamp, normalizeHistoryMessage } from './provider-history-normalizer.ts';
+
+describe('Provider history normalization', () => {
+  test('accepts SDK Date timestamps without falling back to the Unix epoch', () => {
+    expect(historyTimestamp(new Date('2026-09-14T12:00:00.000Z'))).toBe('2026-09-14T12:00:00.000Z');
+  });
+
+  test('keeps text, reasoning, tools, and images in separate timeline projections', () => {
+    const timestamp = '2026-09-14T08:00:00.000Z';
+    const result = normalizeHistoryMessage('message-1', 'assistant', [
+      { type: 'thinking', text: 'Inspecting the workspace' },
+      { type: 'text', text: 'The change is complete.' },
+      { type: 'tool_use', id: 'tool-1', name: 'Read', input: { path: 'src/index.ts' } },
+      { type: 'image', source: { type: 'base64', data: 'aW1hZ2U=' } },
+    ], timestamp);
+
+    expect(result.messages).toEqual([
+      { key: 'message-1:0', sourceOrdinal: 0, role: 'assistant', stream: 'reasoning', content: 'Inspecting the workspace', createdAt: timestamp },
+      { key: 'message-1:1', sourceOrdinal: 1, role: 'assistant', content: 'The change is complete.', createdAt: timestamp, images: [{ name: 'Imported image', data: 'aW1hZ2U=' }] },
+    ]);
+    expect(result.activities).toEqual([expect.objectContaining({ key: 'tool-1', sourceOrdinal: 2, kind: 'tool', title: 'Read', status: 'done', toolCallId: 'tool-1' })]);
+    expect(result.nextSourceOrdinal).toBe(3);
+  });
+
+  test('preserves Pi tool metadata and direct base64 images from complete messages', () => {
+    const timestamp = '2026-09-14T08:00:00.000Z';
+    const assistant = normalizeHistoryMessage('assistant-1', 'assistant', {
+      role: 'assistant',
+      content: [
+        { type: 'toolCall', id: 'call-block', toolCallId: 'call-1', name: 'read', arguments: { path: 'src/index.ts' } },
+        { type: 'image', data: 'cG5n', mimeType: 'image/png' },
+      ],
+    }, timestamp, 4);
+    const result = normalizeHistoryMessage('result-1', 'toolResult', {
+      role: 'toolResult', toolCallId: 'call-1', toolName: 'read', isError: true, content: [{ type: 'text', text: 'Permission denied' }],
+    }, timestamp, assistant.nextSourceOrdinal);
+
+    expect(assistant.activities).toEqual([expect.objectContaining({ sourceOrdinal: 4, title: 'read', toolCallId: 'call-1', detail: expect.stringContaining('src/index.ts') })]);
+    expect(assistant.messages).toEqual([expect.objectContaining({ sourceOrdinal: 5, images: [{ name: 'Imported image', data: 'cG5n' }] })]);
+    expect(result.activities).toEqual([expect.objectContaining({ sourceOrdinal: 6, title: 'read', toolCallId: 'call-1', detail: 'Permission denied', status: 'failed' })]);
+  });
+
+  test('projects context replacement as read-only status and tolerates invalid timestamps', () => {
+    const result = normalizeHistoryMessage('compact-1', 'system', { type: 'compaction', summary: 'Earlier context' }, '2026-09-14T08:00:00.000Z');
+    expect(result.messages).toEqual([]);
+    expect(result.activities).toEqual([expect.objectContaining({ sourceOrdinal: 0, kind: 'status', status: 'resolved', detail: 'Earlier context' })]);
+    expect(historyTimestamp('not-a-date', '2026-09-14T08:00:00.000Z')).toBe('2026-09-14T08:00:00.000Z');
+  });
+});

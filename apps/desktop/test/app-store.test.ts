@@ -890,6 +890,53 @@ describe('Renderer application store', () => {
     }
   });
 
+  test('imports Agent history before activating its Chat Tab outside the Workspace mutation queue', async () => {
+    const previous = globalThis.window;
+    const { session, tab } = chatSession();
+    const emptySession = withTabs(session, []);
+    let writes = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat: {
+            importProviderHistory: async (input: { tabId: string }) => ({
+              workspaceSession: withTabs(emptySession, [{ ...tab, id: input.tabId }], input.tabId),
+              snapshot: chatSnapshot(),
+            }),
+          },
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            writes += 1;
+            return next;
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: emptySession });
+
+      await Promise.race([
+        useAppStore.getState().importProviderHistory(
+          WORKSPACE_ID,
+          'codex' as ProviderInstanceId,
+          'native-session',
+          emptySession.focusedGroupId,
+        ),
+        new Promise<never>((_, reject) => {
+          globalThis.setTimeout(() => reject(new Error('Agent history import timed out.')), 250);
+        }),
+      ]);
+
+      expect(useAppStore.getState().workspaceSession?.activeTabId).toBe(
+        useAppStore.getState().workspaceSession?.tabs[0]?.id,
+      );
+      expect(writes).toBe(1);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
   test('creates a Provider Terminal in the requested Tab Group through the Runtime transaction', async () => {
     const previous = globalThis.window;
     const { session } = chatSession();

@@ -154,6 +154,7 @@ interface ChatSlice {
   manageAgent(summary: WorkspaceAgentSummary, action: 'rename' | 'archive' | 'close', title?: string): Promise<void>;
   restoreArchivedChat(threadId: ThreadId): Promise<void>;
   openChatThread(workspace: Workspace, threadId: ThreadId): Promise<void>;
+  importProviderHistory(workspaceId: WorkspaceId, providerInstanceId: ProviderInstanceId, sessionKey: string, targetGroupId: WorkspaceTabGroupId): Promise<void>;
   interruptChatThread(threadId: ThreadId): Promise<void>;
   respondChatApproval(threadId: ThreadId, requestId: string, decision: ApprovalDecision): Promise<void>;
   respondChatUserInput(input: UserInputResponse): Promise<void>;
@@ -1482,6 +1483,22 @@ export const useAppStore = create<AppStore>()((set, get) => {
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
       }
+    },
+
+    /** Synchronizes a native Provider transcript and adopts its opened Chat tab. */
+    async importProviderHistory(workspaceId, providerInstanceId, sessionKey, targetGroupId) {
+      let openedTabId: string | undefined;
+      await enqueueWorkspaceMutation(workspaceId, async () => {
+        const current = get().workspaceSession;
+        if (current?.workspaceId !== workspaceId) return;
+        const result = await window.hearth.chat.importProviderHistory({ workspaceId, providerInstanceId, sessionKey, tabId: crypto.randomUUID(), targetGroupId });
+        applyChatSnapshot(result.snapshot);
+        if (get().workspaceSession?.workspaceId !== workspaceId) return;
+        set({ workspaceSession: result.workspaceSession });
+        const tab = result.workspaceSession.tabs.find((candidate) => candidate.kind === 'chat' && candidate.threadId === result.snapshot.thread.id);
+        openedTabId = tab?.id;
+      });
+      if (openedTabId && get().workspaceSession?.workspaceId === workspaceId) await get().activateTab(openedTabId);
     },
 
     async createTab(kind, requestedGroupId) {

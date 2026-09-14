@@ -244,6 +244,64 @@ export const ChatTabCreateResultSchema = z.object({
 });
 export type ChatTabCreateResult = z.infer<typeof ChatTabCreateResultSchema>;
 
+/** Lightweight Renderer-safe metadata for one resumable native Provider session. */
+export const ProviderHistorySessionSchema = z.object({
+  sessionKey: z.string().min(1).max(4_096),
+  providerInstanceId: ProviderInstanceIdSchema,
+  providerKind: ProviderKindSchema,
+  providerName: z.string().min(1),
+  title: z.string().trim().min(1).max(160),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+  messageCount: z.number().int().nonnegative().optional(),
+  modelId: z.string().min(1).optional(),
+  importedThreadId: ThreadIdSchema.optional(),
+});
+export type ProviderHistorySession = z.infer<typeof ProviderHistorySessionSchema>;
+
+export const ProviderHistoryListInputSchema = z.object({ workspaceId: WorkspaceIdSchema });
+export type ProviderHistoryListInput = z.infer<typeof ProviderHistoryListInputSchema>;
+export const ProviderHistoryListResultSchema = z.object({
+  sessions: z.array(ProviderHistorySessionSchema).max(1_000),
+  failures: z.array(z.object({
+    providerInstanceId: ProviderInstanceIdSchema,
+    providerName: z.string().min(1),
+    message: z.string().min(1),
+  })),
+});
+export type ProviderHistoryListResult = z.infer<typeof ProviderHistoryListResultSchema>;
+
+export const ProviderHistoryPreviewMessageSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().trim().min(1).max(2_000),
+  createdAt: z.string().datetime(),
+});
+export type ProviderHistoryPreviewMessage = z.infer<typeof ProviderHistoryPreviewMessageSchema>;
+
+export const ProviderHistoryPreviewInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  providerInstanceId: ProviderInstanceIdSchema,
+  sessionKey: z.string().min(1).max(4_096),
+});
+export type ProviderHistoryPreviewInput = z.infer<typeof ProviderHistoryPreviewInputSchema>;
+
+export const ProviderHistoryPreviewResultSchema = z.object({
+  firstPrompt: ProviderHistoryPreviewMessageSchema.optional(),
+  recentMessages: z.array(ProviderHistoryPreviewMessageSchema).max(3),
+  messageCount: z.number().int().nonnegative(),
+  modelId: z.string().min(1).optional(),
+});
+export type ProviderHistoryPreviewResult = z.infer<typeof ProviderHistoryPreviewResultSchema>;
+
+export const ProviderHistoryImportInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  providerInstanceId: ProviderInstanceIdSchema,
+  sessionKey: z.string().min(1).max(4_096),
+  tabId: z.string().min(1),
+  targetGroupId: WorkspaceTabGroupIdSchema,
+});
+export type ProviderHistoryImportInput = z.infer<typeof ProviderHistoryImportInputSchema>;
+
 export const ChatThreadConfigurationInputSchema = z.object({
   threadId: ThreadIdSchema,
   expectedRevision: z.number().int().nonnegative(),

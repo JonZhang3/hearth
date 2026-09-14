@@ -76,7 +76,7 @@ import {
   ChatThreadConfigurationInputSchema,
   ChatThreadReadInputSchema,
   TerminalAgentManageInputSchema, ChatManageInputSchema, ArchivedChatDeleteInputSchema,
-  ChatTabOpenInputSchema, ChatTabCreateInputSchema,
+  ChatTabOpenInputSchema, ChatTabCreateInputSchema, ProviderHistoryImportInputSchema, ProviderHistoryListInputSchema, ProviderHistoryPreviewInputSchema,
   ChatThreadStatesInputSchema,
   BrowserGuestCommandSchema,
   BrowserGuestRegistrationSchema,
@@ -917,6 +917,18 @@ function registerDesktopHandlers(): void {
   ipcMain.handle('hearth:chat:tab-create', async (event, input: unknown) => {
     assertTrustedSender(event);
     return (await requireRuntimeClient()).request('chat.tab.create', ChatTabCreateInputSchema.parse(input));
+  });
+  ipcMain.handle('hearth:chat:provider-history-list', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.providerHistory.list', ProviderHistoryListInputSchema.parse(input));
+  });
+  ipcMain.handle('hearth:chat:provider-history-preview', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.providerHistory.preview', ProviderHistoryPreviewInputSchema.parse(input), 70_000);
+  });
+  ipcMain.handle('hearth:chat:provider-history-import', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.providerHistory.import', ProviderHistoryImportInputSchema.parse(input), 70_000);
   });
   ipcMain.handle('hearth:chat:thread-states', async (event, input: unknown) => {
     assertTrustedSender(event);

@@ -47,6 +47,11 @@ import {
   type GenerateCommitMessageResult,
   type ProviderSettingsEntry,
   type ProviderSettingsPatch,
+  type ProviderHistoryImportInput,
+  type ProviderHistoryListInput,
+  type ProviderHistoryListResult,
+  type ProviderHistoryPreviewInput,
+  type ProviderHistoryPreviewResult,
   type SshConfigHostListResult,
   type SshConnectionProfileId,
   type SshResolvedConfig,
@@ -271,6 +276,9 @@ export interface HearthChatApi {
   deleteArchived(input: ArchivedChatDeleteInput): Promise<ArchivedChatDeleteResult>;
   openTab(input: ChatTabOpenInput): Promise<ChatTabCreateResult>;
   createTab(input: ChatTabCreateInput): Promise<ChatTabCreateResult>;
+  listProviderHistory(input: ProviderHistoryListInput): Promise<ProviderHistoryListResult>;
+  previewProviderHistory(input: ProviderHistoryPreviewInput): Promise<ProviderHistoryPreviewResult>;
+  importProviderHistory(input: ProviderHistoryImportInput): Promise<ChatTabCreateResult>;
   getStates(input: ChatThreadStatesInput): Promise<ChatThread[]>;
   getThread(threadId: ThreadId, beforeCursor?: string, beforeActivityCursor?: string): Promise<ChatThreadSnapshot>;
   updateConfiguration(input: ChatThreadConfigurationInput): Promise<ChatThreadSnapshot>;
@@ -429,6 +437,9 @@ const notifications: HearthNotificationApi = {
 const chat: HearthChatApi = {
   action: (threadId, input) => ipcRenderer.invoke('hearth:chat:action', threadId, input),
   createTab: (input) => ipcRenderer.invoke('hearth:chat:tab-create', input),
+  listProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-list', input),
+  previewProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-preview', input),
+  importProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-import', input),
   manage: (input) => ipcRenderer.invoke('hearth:chat:manage', input),
   listArchived: () => ipcRenderer.invoke('hearth:chat:archived-list'),
   deleteArchived: (input) => ipcRenderer.invoke('hearth:chat:archived-delete', input),

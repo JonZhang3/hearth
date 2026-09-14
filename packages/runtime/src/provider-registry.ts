@@ -431,6 +431,11 @@ export class ProviderRegistry {
     return adapter;
   }
 
+  /** Returns enabled adapter instances for bounded Runtime-owned aggregate operations. */
+  listAdapters(): ProviderAdapter[] {
+    return [...this.adapters.values()];
+  }
+
   /** Returns a Codex adapter and rejects cross-provider RPC dispatch. */
   getCodex(instanceId: ProviderInstanceId): CodexAdapter {
     return this.requireKind(instanceId, 'codex', CodexAdapter);
