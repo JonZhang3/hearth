@@ -582,7 +582,29 @@ export class CodexAdapter implements ProviderAdapter {
     } else if (method.includes('commandExecution') || method.startsWith('command/') || method.startsWith('process/')) {
       this.queue.push(runtimeEvent(this.config, 'codex.command.updated', { method, params }, refs));
     } else if (method.includes('fileChange')) {
-      this.queue.push(runtimeEvent(this.config, 'codex.fileChange.updated', { method, params }, refs));
+      const changes = Array.isArray(record.changes) ? record.changes.flatMap((value) => {
+        const change = asRecord(value);
+        return change ? [change] : [];
+      }) : [];
+      const changedFiles = changes.flatMap((change) => {
+        const path = readString(change, 'path');
+        return path ? [path] : [];
+      });
+      const patches = changes.flatMap((change) => {
+        const diff = readString(change, 'diff');
+        return diff ? [diff] : [];
+      });
+      const delta = readString(record, 'delta');
+      this.queue.push(toolActivityEvent(this.config, 'item.updated', {
+        toolName: 'fileChange',
+        ...(itemId ? { toolCallId: itemId } : {}),
+        itemType: 'file-change',
+        action: 'edit',
+        status: 'inProgress',
+        ...(changedFiles.length > 0 ? { changedFiles: [...new Set(changedFiles)] } : {}),
+        ...(delta ? { outputDelta: delta } : patches.length > 0 ? { detail: patches.join('\n') } : {}),
+        data: { method, params },
+      }, refs));
     } else if (method.includes('mcp')) {
       this.queue.push(runtimeEvent(this.config, 'codex.mcp.updated', { method, params }, refs));
     } else if (method.startsWith('hook/')) {

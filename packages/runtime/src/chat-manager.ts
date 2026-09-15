@@ -1038,13 +1038,21 @@ export class ChatManager {
   }
 
   private applyActivity(thread: ChatThread, event: ProviderRuntimeEvent): void {
-    const normalizedTool = ProviderToolActivityPayloadSchema.safeParse(event.payload);
-    const rawIdentity = event.type === 'codex.plan.updated' || event.type === 'opencode.todo.updated' ? `${event.turnId ?? thread.id}:plan` : event.requestId ?? normalizedTool.data?.toolCallId ?? event.itemId ?? event.eventId;
+    const currentTool = ProviderToolActivityPayloadSchema.safeParse(event.payload);
+    const rawIdentity = event.type === 'codex.plan.updated' || event.type === 'opencode.todo.updated' ? `${event.turnId ?? thread.id}:plan` : event.requestId ?? currentTool.data?.toolCallId ?? event.itemId ?? event.eventId;
     const identity = `${thread.id}:${event.requestId ? 'request' : event.turnId ?? 'session'}:${rawIdentity}`;
     const legacy = this.storage.getChatActivity(rawIdentity);
     const existing = this.storage.getChatActivity(identity) ?? (legacy?.threadId === thread.id ? legacy : undefined) ?? (event.requestId ? this.storage.listPendingChatActivities(thread.id).find((activity) => activity.requestId === event.requestId) : undefined);
-    const kind = activityKind(event.type);
-    const status = normalizedTool.success
+    const payload = { ...(existing?.payload ?? {}), ...event.payload };
+    const existingTool = existing ? ProviderToolActivityPayloadSchema.safeParse(existing.payload) : undefined;
+    const changedFiles = [...new Set([
+      ...(existingTool?.success ? existingTool.data.changedFiles ?? [] : []),
+      ...(currentTool.success ? currentTool.data.changedFiles ?? [] : []),
+    ])];
+    if (changedFiles.length > 0) payload.changedFiles = changedFiles;
+    const normalizedTool = ProviderToolActivityPayloadSchema.safeParse(payload);
+    const kind = normalizedTool.success ? 'tool' : activityKind(event.type);
+    const nextStatus = normalizedTool.success
       ? normalizedActivityStatus(normalizedTool.data.status)
       : event.type.endsWith('.resolved') || event.type === 'item.completed'
         ? 'done'
@@ -1055,7 +1063,9 @@ export class ChatManager {
           : event.type.endsWith('.requested')
             ? 'pending'
             : 'running';
-    const payload = { ...(existing?.payload ?? {}), ...event.payload };
+    // Later progress notifications cannot overwrite a stronger terminal outcome.
+    const terminalRank = { pending: 0, running: 0, resolved: 1, done: 2, failed: 3 } as const;
+    const status = existing && terminalRank[existing.status] > terminalRank[nextStatus] ? existing.status : nextStatus;
     const interaction = projectChatInteraction(event) ?? existing?.interaction;
     if (payload.answers && typeof payload.answers === 'object' && interaction?.questions?.some((question) => question.secret)) {
       const privateIds = new Set(interaction.questions.filter((question) => question.secret).map((question) => question.id));
@@ -1065,8 +1075,8 @@ export class ChatManager {
       ? Object.fromEntries(Object.entries(payload.answerDetails).filter(([id]) => !interaction?.questions?.some((question) => question.id === id && question.secret)))
       : existing?.answerDetails;
     if (answerDetails) payload.answerDetails = answerDetails;
-    const detail = normalizedTool.success
-      ? normalizedTool.data.outputDelta !== undefined ? `${existing?.detail ?? ''}${normalizedTool.data.outputDelta}` : normalizedTool.data.detail ?? existing?.detail
+    const detail = currentTool.success
+      ? currentTool.data.outputDelta !== undefined ? `${existing?.detail ?? ''}${currentTool.data.outputDelta}` : currentTool.data.detail ?? existing?.detail
       : interaction?.description ?? chatNotificationDetail(payload);
     if (detail && detail.length > CHAT_ACTIVITY_DETAIL_MAX_LENGTH) payload.detailTruncated = true;
     const activity = ChatActivitySchema.parse({

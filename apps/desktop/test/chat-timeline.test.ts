@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProviderInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, type ChatThreadSnapshot } from '@hearth/contracts';
-import { buildChatTimeline, terminalAssistantMessageIds } from '../src/renderer/features/chat/chat-timeline';
+import { buildChatTimeline, summarizeChatToolGroup, terminalAssistantMessageIds } from '../src/renderer/features/chat/chat-timeline';
 
 const threadId = ThreadIdSchema.parse('thread-1');
 const turnId = TurnIdSchema.parse('turn-1');
@@ -36,6 +36,48 @@ describe('Chat Timeline', () => {
 
     expect(rows.map(({ type }) => type)).toEqual(['tool-group', 'message']);
     expect(rows[0]?.type === 'tool-group' ? rows[0].values.map(({ id }) => id) : []).toEqual(['a1', 'a2']);
+  });
+
+  test('summarizes file changes by distinct path and exposes historical file-change events as tools', () => {
+    const value = snapshot('running');
+    value.activities.push(
+      ChatActivitySchema.parse({ id: 'legacy', threadId, turnId, ordinal: 1, kind: 'diff', eventType: 'codex.fileChange.updated', status: 'done', title: 'fileChange', payload: { method: 'item/fileChange/patchUpdated', params: { changes: [{ path: 'src/app.ts', diff: 'patch' }] } }, createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z' }),
+      ChatActivitySchema.parse({ id: 'current', threadId, turnId, ordinal: 2, kind: 'tool', eventType: 'item.completed', status: 'done', title: 'Changed files', payload: { toolName: 'fileChange', toolCallId: 'current', itemType: 'file-change', action: 'edit', changedFiles: ['src/app.ts', 'src/view.ts'], status: 'completed' }, createdAt: '2026-09-04T00:00:02.000Z', updatedAt: '2026-09-04T00:00:02.000Z' }),
+    );
+
+    const rows = buildChatTimeline(value);
+    const group = rows.find((row) => row.type === 'tool-group');
+    expect(group?.type === 'tool-group' ? group.summary : null).toEqual({ action: 'edit', count: 2, failed: false });
+    expect(summarizeChatToolGroup(value.activities)).toEqual({ action: 'edit', count: 2, failed: false });
+  });
+
+  test('keeps the active Task Plan in the Composer instead of duplicating it in the Timeline', () => {
+    const value = snapshot('running');
+    value.messages.push(ChatMessageSchema.parse({ id: 'user-1', threadId, turnId, role: 'user', content: 'Work', ordinal: 0, status: 'done', createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z' }));
+    value.activities.push(ChatActivitySchema.parse({ id: 'plan-1', threadId, turnId, ordinal: 1, kind: 'plan', eventType: 'codex.plan.updated', status: 'running', title: 'Plan updated', payload: {}, steps: [{ id: '1', title: 'Inspect', status: 'in-progress' }], createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z' }));
+
+    expect(buildChatTimeline(value, { activePlanActivityId: 'plan-1' }).map(({ type }) => type)).toEqual(['message', 'working']);
+  });
+
+  test('collapses imported lifecycle rows that share one tool call identity', () => {
+    const value = snapshot('running');
+    value.activities.push(
+      ChatActivitySchema.parse({ id: 'start', threadId, turnId, toolCallId: 'call-1', ordinal: 1, kind: 'tool', eventType: 'item.started', status: 'running', title: 'Change files', payload: { toolName: 'edit', toolCallId: 'call-1', itemType: 'file-change', action: 'edit', changedFiles: ['src/app.ts'], status: 'inProgress' }, createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z' }),
+      ChatActivitySchema.parse({ id: 'complete', threadId, turnId, toolCallId: 'call-1', ordinal: 2, kind: 'tool', eventType: 'item.completed', status: 'done', title: 'Changed files', detail: 'done', payload: { toolName: 'edit', toolCallId: 'call-1', itemType: 'file-change', action: 'edit', changedFiles: ['src/view.ts'], status: 'completed' }, createdAt: '2026-09-04T00:00:02.000Z', updatedAt: '2026-09-04T00:00:02.000Z' }),
+    );
+
+    const group = buildChatTimeline(value).find((row) => row.type === 'tool-group');
+    expect(group?.type === 'tool-group' ? group.values : []).toHaveLength(1);
+    expect(group?.type === 'tool-group' ? group.summary : null).toEqual({ action: 'edit', count: 2, failed: false });
+  });
+
+  test('uses a generic failed summary for mixed tool actions', () => {
+    const activities = [
+      ChatActivitySchema.parse({ id: 'read', threadId, turnId, ordinal: 1, kind: 'tool', eventType: 'item.completed', status: 'done', title: 'Read file', payload: { toolName: 'read', itemType: 'file-read', action: 'read', status: 'completed' }, createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z' }),
+      ChatActivitySchema.parse({ id: 'run', threadId, turnId, ordinal: 2, kind: 'tool', eventType: 'item.completed', status: 'failed', title: 'Ran command', payload: { toolName: 'run', itemType: 'command', action: 'run', status: 'failed' }, createdAt: '2026-09-04T00:00:02.000Z', updatedAt: '2026-09-04T00:00:02.000Z' }),
+    ];
+
+    expect(summarizeChatToolGroup(activities)).toEqual({ action: 'tool', count: 2, failed: true });
   });
 
   test('uses provider-neutral ordinals when timestamps arrive out of order', () => {

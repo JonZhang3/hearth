@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ProviderToolActivityPayloadSchema, type ChatActivity } from '@hearth/contracts';
+import type { ChatActivity } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import { resolveChatFileLink } from './chat-file-links';
 import { ChatMarkdown } from './chat-markdown';
 import { useAppStore } from '../../store/app-store';
+import { resolveChatToolPresentation } from './chat-tool-presentation';
 
 /** Renders result blocks without treating tool output as assistant Markdown or executable HTML. */
 export function ChatToolDetails({ activity, detail }: { activity: ChatActivity; detail: string }) {
   const { t } = useTranslation();
-  const parsed = ProviderToolActivityPayloadSchema.safeParse(activity.payload);
-  const tool = parsed.success ? parsed.data : undefined;
+  const tool = resolveChatToolPresentation(activity);
   const thread = useAppStore((state) => state.chatThreads[activity.threadId]?.snapshot?.thread);
   const projects = useAppStore((state) => state.projects);
   const openFile = useAppStore((state) => state.openFile);

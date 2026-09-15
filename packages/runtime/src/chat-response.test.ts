@@ -60,6 +60,19 @@ test('tool output accumulates once and completion retains target and exact exit 
   h.close();
 });
 
+test('file-change lifecycle keeps one tool Activity and never regresses its terminal status', () => {
+  const h = harness();
+  const tool = { toolName: 'fileChange', toolCallId: 'change', itemType: 'file-change', action: 'edit', status: 'inProgress' };
+  h.publish('item.started', { ...tool, changedFiles: ['src/app.ts'] }, { itemId: 'change' });
+  h.publish('item.updated', { ...tool, changedFiles: ['src/app.ts', 'src/view.ts'], detail: 'patch' }, { itemId: 'change' });
+  h.publish('item.completed', { ...tool, status: 'completed', changedFiles: ['src/view.ts'] }, { itemId: 'change' });
+  h.publish('codex.fileChange.updated', { method: 'item/fileChange/patchUpdated', params: { changes: [{ path: 'src/app.ts', diff: 'late patch' }] } }, { itemId: 'change' });
+
+  expect([...h.activities.values()]).toHaveLength(1);
+  expect([...h.activities.values()][0]).toMatchObject({ kind: 'tool', status: 'done', toolCallId: 'change', payload: { itemType: 'file-change', changedFiles: ['src/app.ts', 'src/view.ts'] } });
+  h.close();
+});
+
 test('warnings are settled notifications and request resolution retains its original turn', () => {
   const h = harness();
   h.publish('runtime.warning', { method: 'warning', params: { message: 'Configuration needs attention.' } });

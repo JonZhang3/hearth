@@ -243,6 +243,27 @@ describe('provider regression coverage', () => {
     expect(emitted.filter(({ type }) => type.startsWith('item.'))).toEqual([]);
   });
 
+  test('Codex normalizes file-change patch updates as tool lifecycle events', () => {
+    const adapter = new CodexAdapter(config('codex')) as any;
+    const emitted: any[] = [];
+    adapter.queue.push = (event: any) => emitted.push(event);
+    adapter.handleNotification({ session: session('codex'), providerThreadId: 'native-thread' }, 'item/fileChange/patchUpdated', {
+      itemId: 'change-1',
+      changes: [
+        { path: 'src/app.ts', diff: 'first patch' },
+        { path: 'src/app.ts', diff: 'second patch' },
+        { path: 'src/view.ts', diff: 'third patch' },
+      ],
+    });
+
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]?.type).toBe('item.updated');
+    expect(ProviderToolActivityPayloadSchema.parse(emitted[0]?.payload)).toMatchObject({
+      toolCallId: 'change-1', itemType: 'file-change', action: 'edit', status: 'inProgress',
+      changedFiles: ['src/app.ts', 'src/view.ts'], detail: 'first patch\nsecond patch\nthird patch',
+    });
+  });
+
   test('Codex preserves sleep item lifecycle events', () => {
     const adapter = new CodexAdapter(config('codex')) as any;
     const emitted: any[] = [];

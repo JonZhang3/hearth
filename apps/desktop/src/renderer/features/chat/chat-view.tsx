@@ -29,7 +29,7 @@ import { ProviderReasoningEffortSelect } from '../providers/provider-reasoning-e
 import { selectWorkspaceBrowserReferences, useAppStore } from '../../store/app-store';
 import { chatComposerLayout } from './chat-composer-layout';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
-import { buildChatTimeline } from './chat-timeline';
+import { buildChatTimeline, type ChatToolGroupSummary } from './chat-timeline';
 import { ChatMarkdown } from './chat-markdown';
 import { CHAT_ANCHOR_OFFSET, chatAnchorScrollTop, chatEndPadding, chatFollowOutputAfterScroll, chatShouldFollowOutput, chatShouldPinToBottom } from './chat-scroll';
 import { ChatRevertButton } from './chat-revert-button';
@@ -38,6 +38,8 @@ import { ChatInteractionPanel } from './chat-interaction-panel';
 import { ChatContextMeter } from './chat-context-meter';
 import { ChatPlanCard } from './chat-plan-card';
 import { ChatPlanActions } from './chat-plan-actions';
+import { ChatTaskPlan } from './chat-task-plan';
+import { resolveChatToolPresentation } from './chat-tool-presentation';
 
 /** Matches the fixed height reserved by the load-earlier Timeline header. */
 const CHAT_LOAD_EARLIER_HEIGHT = 40;
@@ -68,6 +70,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const pendingRequest = pendingRequests[0];
   const activePlan = snapshot?.activePlan ?? snapshot?.messages.findLast((message) => message.role === 'assistant' && message.status === 'done' && !message.interrupted && (message.proposedPlan ? message.content.trim() : extractProposedPlan(message.content)));
   const actionablePlan = activePlan && !snapshot?.thread.implementedPlans?.some((plan) => plan.messageId === activePlan.id) ? activePlan : undefined;
+  const activeTurnId = snapshot?.thread.activeTurnId ?? (snapshot?.thread.latestTurn?.state === 'running' ? snapshot.thread.latestTurn.turnId : undefined);
+  const activeTaskPlan = snapshot?.thread.status === 'running' ? snapshot.activities.findLast((activity) => activity.kind === 'plan' && activity.turnId === activeTurnId && Boolean(activity.steps?.length)) : undefined;
   const draft = chatState?.draft ?? '';
   const error = chatState?.error;
   const writerBlocked = snapshot?.thread.composerBlock === 'active-writer' || isChatWriterConflict(error);
@@ -129,7 +133,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     ...(chatState?.optimisticMessage ? { optimisticMessage: chatState.optimisticMessage } : {}),
     ...(chatState?.sendStartedAt ? { sendStartedAt: chatState.sendStartedAt } : {}),
     expandedTurnIds: expandedTurns,
-  }) : [], [chatState?.optimisticMessage, chatState?.sendStartedAt, expandedTurns, snapshot]);
+    ...(activeTaskPlan ? { activePlanActivityId: activeTaskPlan.id } : {}),
+  }) : [], [activeTaskPlan, chatState?.optimisticMessage, chatState?.sendStartedAt, expandedTurns, snapshot]);
   const workspacePath = useMemo(() => projects.flatMap(({ workspaces }) => workspaces).find(({ id }) => id === tab.workspaceId)?.path, [projects, tab.workspaceId]);
   const virtualizer = useVirtualizer({
     useFlushSync: false,
@@ -444,7 +449,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                               return next;
                             })} />
                     : row.type === 'tool-group'
-                      ? <ToolActivityGroup activities={row.values} expanded={expandedToolGroups.has(row.id)} onExpandedChange={(expanded) => setExpandedItems((current) => {
+                      ? <ToolActivityGroup activities={row.values} summary={row.summary} expanded={expandedToolGroups.has(row.id)} onExpandedChange={(expanded) => setExpandedItems((current) => {
                           const next = new Set(current);
                           if (expanded) next.add(row.id); else next.delete(row.id);
                           return next;
@@ -479,6 +484,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             </div>
           ) : null}
           {!pendingRequest && !writerBlocked ? <>
+          {activeTaskPlan ? <ChatTaskPlan activity={activeTaskPlan} /> : null}
           {actionablePlan && !running ? <ChatPlanActions threadId={tab.threadId} messageId={actionablePlan.id} content={actionablePlan.proposedPlan ? actionablePlan.content : extractProposedPlan(actionablePlan.content)!} /> : null}
           <PromptInput
             threadId={tab.threadId}
@@ -668,14 +674,26 @@ const ChatMessageRow = memo(function ChatMessageRow({ message, terminal, workspa
   const collapsible = user && (message.content.length > 420 || message.content.split('\n').length > 6);
   const parts = !user && !message.proposedPlan ? splitProposedPlan(message.content) : undefined;
   const plan = !user && message.proposedPlan ? message.content.trim() : parts?.plan;
-  const body = <>{parts?.before ? <ChatMarkdown content={parts.before} streaming={false} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}{plan ? <ChatPlanCard message={message} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : <ChatMarkdown content={message.content} streaming={message.status === 'streaming'} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />}
-    {parts?.after ? <ChatMarkdown content={parts.after} streaming={message.status === 'streaming'} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
+  const showFooter = user || terminal && message.status === 'done' && message.content.trim().length > 0;
+  const supplemental = <>
     {message.interrupted ? <p className="text-muted-foreground">{t('chatResponse.interrupted')}</p> : null}
     {message.document?.images.length ? <div className="my-2 flex flex-wrap gap-2">{message.document.images.map((image) => <ChatImagePreview key={image.id} threadId={message.threadId} image={image} />)}</div> : null}
     {message.document?.contexts.map((context) => <details key={context.id} className="my-1 text-xs"><summary className="cursor-pointer">{context.label}</summary><pre className="whitespace-pre-wrap">{context.text}</pre></details>)}
-
   </>;
-  const showFooter = user || terminal && message.status === 'done' && message.content.trim().length > 0;
+  if (plan) return <div className="group/message min-w-0 space-y-3 px-1">
+    {parts?.before ? <ChatMarkdown content={parts.before} streaming={false} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
+    <ChatPlanCard message={message} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />
+    {parts?.after ? <ChatMarkdown content={parts.after} streaming={message.status === 'streaming'} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
+    {supplemental}
+    {showFooter ? <MessageFooter className="opacity-100 transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/message:opacity-100 [@media(hover:hover)]:group-focus-within/message:opacity-100">
+      <MessageTimestamp value={message.updatedAt} locale={i18n.resolvedLanguage} />
+      <CopyMessageButton content={message.content} label={t('chat.copyMessage')} />
+    </MessageFooter> : null}
+  </div>;
+  const body = <>{parts?.before ? <ChatMarkdown content={parts.before} streaming={false} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}{plan ? <ChatPlanCard message={message} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : <ChatMarkdown content={message.content} streaming={message.status === 'streaming'} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />}
+    {parts?.after ? <ChatMarkdown content={parts.after} streaming={message.status === 'streaming'} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
+    {supplemental}
+  </>;
   return (
     <Message from={message.role} animateIn={message.status === 'pending'} className="group/message">
       <MessageContent>
@@ -708,20 +726,38 @@ function CopyMessageButton({ content, label }: { content: string; label: string 
 }
 
 /** Shows the newest tool call by default and reveals previous calls in chronological order. */
-function ToolActivityGroup({ activities, expanded, onExpandedChange }: { activities: ChatActivity[]; expanded: boolean; onExpandedChange: (expanded: boolean) => void }) {
+function ToolActivityGroup({ activities, summary, expanded, onExpandedChange }: { activities: ChatActivity[]; summary: ChatToolGroupSummary; expanded: boolean; onExpandedChange: (expanded: boolean) => void }) {
   const { t } = useTranslation();
-  const previous = activities.slice(0, -1);
-  const snapshot = useAppStore((state) => state.chatThreads[activities[0]!.threadId]?.snapshot);
-  const requests = snapshot?.pendingInteractions ?? snapshot?.activities ?? [];
-  const latest = activities.find((activity) => toolAwaitsApproval(activity, requests)) ?? activities.at(-1);
-  return <div className="space-y-0.5 text-sm">
-    {!expanded && latest ? <ToolActivityRow activity={latest} /> : null}
-    {previous.length > 0 ? <button type="button" className="flex h-7 items-center gap-1.5 rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={expanded} onClick={() => onExpandedChange(!expanded)}>
-      <HugeiconsIcon icon={ArrowDown01Icon} className={cn('size-3.5 transition-transform', expanded && 'rotate-180')} aria-hidden="true" />
-      {expanded ? t('chatResponse.toolsLess') : t('chatResponse.toolsMore', { count: previous.length })}
-    </button> : null}
-    {expanded ? activities.map((activity) => <ToolActivityRow key={activity.id} activity={activity} />) : null}
+  if (activities.length === 1) return <ToolActivityRow activity={activities[0]!} />;
+  const active = activities.findLast((activity) => activity.status === 'pending' || activity.status === 'running');
+  if (active && !expanded) return <LiveToolGroupRow activity={active} onExpand={() => onExpandedChange(true)} />;
+  const icon = summary.action === 'read' ? File01Icon : summary.action === 'edit' ? PencilLineIcon : summary.action === 'run' ? ComputerTerminal01Icon : summary.action === 'search' ? Search01Icon : Wrench01Icon;
+  const label = t(`chatResponse.toolSummary.${summary.action}`, { count: summary.count });
+  return <div className="space-y-1 text-sm">
+    <button type="button" className="flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 py-0.5 text-left text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={expanded} aria-label={summary.failed ? `${label}, ${t('chatResponse.failed')}` : label} onClick={() => onExpandedChange(!expanded)}>
+      <HugeiconsIcon icon={icon} className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
+      {summary.failed ? <HugeiconsIcon icon={CancelCircleIcon} className="size-4 shrink-0 text-destructive" aria-hidden="true" /> : null}
+      <HugeiconsIcon icon={ArrowRight01Icon} className={cn('size-3.5 shrink-0 transition-transform', expanded && 'rotate-90')} aria-hidden="true" />
+    </button>
+    {expanded ? <div className="app-scrollbar max-h-[min(18rem,50vh)] overflow-y-auto rounded-md pl-1 pr-0.5">{activities.map((activity) => <ToolActivityRow key={activity.id} activity={activity} />)}</div> : null}
   </div>;
+}
+
+/** Keeps the currently running tool visible while using the row itself to reveal its group. */
+function LiveToolGroupRow({ activity, onExpand }: { activity: ChatActivity; onExpand: () => void }) {
+  const { t } = useTranslation();
+  const tool = resolveChatToolPresentation(activity);
+  const action = tool?.action ?? 'tool';
+  const target = tool?.target ?? activity.detail;
+  const icon = action === 'read' ? File01Icon : action === 'edit' ? PencilLineIcon : action === 'run' ? ComputerTerminal01Icon : action === 'search' ? Search01Icon : Wrench01Icon;
+  return <button type="button" className="flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 py-0.5 text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded="false" onClick={onExpand}>
+    <HugeiconsIcon icon={icon} className="size-4 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+    <span className="shrink-0 font-medium text-foreground/90">{t(`chatResponse.${action}`, { defaultValue: activity.title })}</span>
+    {target ? <span className="min-w-0 flex-1 truncate font-mono code-font-size text-muted-foreground" title={target}>{target}</span> : <span className="flex-1" />}
+    <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-foreground/50" aria-label={t('chatResponse.running')} />
+    <HugeiconsIcon icon={ArrowRight01Icon} className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+  </button>;
 }
 
 /** Renders normalized and legacy tool Activities with the same compact visual vocabulary. */
@@ -732,11 +768,12 @@ function ToolActivityRow({ activity }: { activity: ChatActivity }) {
   const setExpanded = (update: (value: boolean) => boolean) => setExpandedItems((items) => { const next = new Set(items); if (update(items.has(activity.id))) next.add(activity.id); else next.delete(activity.id); return next; });
   const snapshot = useAppStore((state) => state.chatThreads[activity.threadId]?.snapshot);
   const waiting = toolAwaitsApproval(activity, snapshot?.pendingInteractions ?? snapshot?.activities ?? []);
-  const action = typeof activity.payload.action === 'string' ? activity.payload.action : 'tool';
-  const target = typeof activity.payload.target === 'string' ? activity.payload.target : activity.detail;
+  const tool = resolveChatToolPresentation(activity);
+  const action = tool?.action ?? 'tool';
+  const target = tool?.target ?? activity.detail;
   const icon = action === 'read' ? File01Icon : action === 'edit' ? PencilLineIcon : action === 'run' ? ComputerTerminal01Icon : action === 'search' ? Search01Icon : Wrench01Icon;
-  const detail = [activity.detail, typeof activity.payload.exitCode === 'number' ? `${t('chatResponse.exitCode')}: ${activity.payload.exitCode}` : undefined, Array.isArray(activity.payload.changedFiles) ? activity.payload.changedFiles.join('\n') : undefined].filter(Boolean).join('\n');
-  const expandable = Boolean(detail || activity.payload.result || activity.payload.input || activity.payload.itemType === 'image-view');
+  const detail = [activity.detail || tool?.detail, typeof tool?.exitCode === 'number' ? `${t('chatResponse.exitCode')}: ${tool.exitCode}` : undefined, tool?.changedFiles?.join('\n')].filter(Boolean).join('\n');
+  const expandable = Boolean(detail || tool?.result || tool?.input || tool?.itemType === 'image-view');
   const stateIcon = activity.status === 'done'
     ? CheckmarkCircle02Icon
     : activity.status === 'failed'
