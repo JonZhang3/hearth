@@ -15,6 +15,10 @@ test('streamed content consumes trailing space and long responses retain only th
   expect(chatAnchorScrollTop(0)).toBe(0);
 });
 
+test('completed Turns release temporary send-anchor space', () => {
+  expect(chatEndPadding(600, 16, 116, false)).toBe(16);
+});
+
 test('bottom-follow remains active within the trailing threshold', () => {
   expect(chatShouldFollowOutput(1_000, 400, 600)).toBe(true);
   expect(chatShouldFollowOutput(1_000, 305, 600)).toBe(true);

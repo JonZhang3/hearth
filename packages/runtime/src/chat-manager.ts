@@ -1,6 +1,7 @@
 import { isChatWriterConflict } from '@hearth/core';
 import { projectChatInteraction, chatNotificationDetail } from './chat-interaction.ts';
 import { createHash, randomUUID } from 'node:crypto';
+import { posix, win32 } from 'node:path';
 import type { ChatAction, ChatActionResult, ChatResource } from '@hearth/contracts';
 import type { ChatAttachments } from './chat-attachments.ts';
 import type { ChatCheckpoints } from './chat-checkpoints.ts';
@@ -12,16 +13,22 @@ import {
   ChatActivitySchema,
   ChatMessageIdSchema,
   ChatMessageSchema,
+  GitDiffResultSchema,
   ModelSelectionSchema,
+  ProviderSessionSchema,
   ProviderToolActivityPayloadSchema,
   ChatTabSchema,
   ChatThreadSchema,
+  ChatTurnFileSummarySchema,
+  FileRelativePathSchema,
   ThreadIdSchema,
+  TurnIdSchema,
   WorkspaceSessionSchema,
   type ApprovalResponseInput,
   type ChatManageInput, type ChatManageResult, type ArchivedChat, type ArchivedChatDeleteInput, type ArchivedChatDeleteResult,
   type ChatActivity,
   type ChatMessageId,
+  type ChatMessage,
   type ChatDraftUpdateInput,
   type ChatSendInput,
   type ChatTabOpenInput,
@@ -34,6 +41,8 @@ import {
   type ChatThreadReadInput,
   type ChatThreadStatesResult,
   type ChatTurnStartResult,
+  type GitDiffResult,
+  type GitDiffSource,
   type ProviderHistoryImportInput,
   type ProviderHistoryListResult,
   type ProviderHistoryPreviewInput,
@@ -43,9 +52,11 @@ import {
   type ProviderRuntimeEvent,
   type ProviderToolActivityPayload,
   type ThreadId,
+  type TurnId,
   type UserInputResponse,
   type WorkspaceAgentActivity,
   type WorkspaceAgentSummary,
+  type WorkspaceId,
   type WorkspaceSession,
 } from '@hearth/contracts';
 import { extractProposedPlan, removeWorkspaceTabFromSession, getReasoningEffort, insertWorkspacePreviewTab, insertWorkspaceTab, normalizeModelSelection } from '@hearth/core';
@@ -56,7 +67,7 @@ import { SessionManager } from './session-manager.ts';
 import type { ChatNavigationRow } from './chat-navigation-storage.ts';
 import type { RuntimeStorage } from './storage.ts';
 import type { SessionSnapshotStore } from './session-store.ts';
-import type { NativeHistoryActivity, NativeHistorySession } from './provider-adapter.ts';
+import type { NativeHistoryActivity, NativeHistorySession, NativeHistoryTranscript } from './provider-adapter.ts';
 
 const ACTIVITY_TYPES = new Set([
   'item.started', 'item.updated', 'item.completed',
@@ -76,6 +87,68 @@ function isHighSurrogate(value: number): boolean {
 
 /** Bounds every default snapshot response to the newest conversation window. */
 const DEFAULT_CHAT_TURN_LIMIT = 25;
+
+/** Converts a Provider-reported file path into a non-empty Workspace-relative path. */
+export function normalizeProviderChangedFilePath(workspacePath: string | undefined, filePath: string): string | null {
+  const pathApi = win32.isAbsolute(filePath) ? win32 : posix;
+  let relativePath = filePath;
+  if (pathApi.isAbsolute(filePath)) {
+    if (!workspacePath || !pathApi.isAbsolute(workspacePath)) return null;
+    relativePath = pathApi.relative(workspacePath, filePath);
+  }
+  const normalizedPath = relativePath.replaceAll('\\', '/').replace(/^\.\/+/, '');
+  if (!normalizedPath) return null;
+  const parsed = FileRelativePathSchema.safeParse(normalizedPath);
+  return parsed.success ? parsed.data : null;
+}
+
+type ProviderFilePatch = { path: string; diff: string };
+
+/** Reads an object-shaped Provider value without trusting its native payload. */
+function providerRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+/** Extracts path-scoped patches from current and historical Provider payload shapes. */
+export function providerFilePatches(tool: ProviderToolActivityPayload, workspacePath?: string): ProviderFilePatch[] {
+  const data = providerRecord(tool.data);
+  const params = providerRecord(data?.params);
+  const item = providerRecord(data?.item) ?? providerRecord(params?.item) ?? params;
+  const changes = Array.isArray(item?.changes) ? item.changes : [];
+  const patches = new Map<string, string>();
+  for (const value of changes) {
+    const change = providerRecord(value);
+    if (typeof change?.path !== 'string' || typeof change.diff !== 'string' || !change.diff) continue;
+    const path = normalizeProviderChangedFilePath(workspacePath, change.path);
+    if (!path) continue;
+    const existing = patches.get(path);
+    patches.set(path, existing ? `${existing}\n${change.diff}` : change.diff);
+  }
+  if (patches.size === 0 && tool.changedFiles?.length === 1) {
+    const path = normalizeProviderChangedFilePath(workspacePath, tool.changedFiles[0]!);
+    const diff = tool.detail ?? tool.outputDelta;
+    if (path && diff) patches.set(path, diff);
+  }
+  return [...patches].map(([path, diff]) => ({ path, diff }));
+}
+
+/** Counts source additions and deletions while excluding unified-diff headers. */
+function summarizeProviderPatch(diff: string): { additions: number; deletions: number } {
+  let additions = 0;
+  let deletions = 0;
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('+') && !line.startsWith('+++')) additions += 1;
+    if (line.startsWith('-') && !line.startsWith('---')) deletions += 1;
+  }
+  return { additions, deletions };
+}
+
+/** Derives the file state represented by a unified patch. */
+function providerPatchKind(diff: string): 'added' | 'modified' | 'deleted' {
+  if (/^--- \/dev\/null$/m.test(diff)) return 'added';
+  if (/^\+\+\+ \/dev\/null$/m.test(diff)) return 'deleted';
+  return 'modified';
+}
 
 /** Compares primitive model options without depending on object key insertion order. */
 function modelOptionsEqual(left: ChatThread['modelOptions'], right: ChatThread['modelOptions']): boolean {
@@ -192,15 +265,22 @@ export class ChatManager {
 
   async start(snapshots?: SessionSnapshotStore): Promise<void> {
     await this.attachments?.collect(this.storage.listChatImageReferences());
+    await this.checkpoints?.backfill();
     await this.checkpoints?.collect();
     if (snapshots) for (const thread of this.storage.listArchivedChatThreads(true)) {
       if (thread.archiveOperation?.nativeDone) await this.manage({ threadId: thread.id, action: thread.archiveOperation.archived ? 'archive' : 'restore' }, snapshots).catch(() => undefined);
     }
-    const results = await this.sessions.recoverAll();
-    for (const result of results) {
-      if (result.status !== 'recovered' || !result.interruptedTurnId) continue;
-      this.settleInterruptedThread(result.threadId, result.interruptedTurnId, new Date().toISOString(), `recovery:${result.interruptedTurnId}:${randomUUID()}`);
-    }
+    await this.sessions.recoverAll(async ({ session, interruptedTurnId, recoveryStartedAt }) => {
+      if (interruptedTurnId) {
+        this.settleInterruptedThread(
+          session.threadId,
+          interruptedTurnId,
+          recoveryStartedAt,
+          `recovery:${interruptedTurnId}:${randomUUID()}`,
+        );
+      }
+      await this.synchronizeImportedProviderHistory(session.threadId, true);
+    });
     if (this.checkpoints) for (const checkpoint of this.storage.listChatCheckpoints()) {
       if (!checkpoint.operation) continue;
       const thread = this.storage.getChatThread(checkpoint.threadId);
@@ -288,33 +368,158 @@ export class ChatManager {
       messageCount: existing?.messageCount ?? 0, nextOrdinal: existing?.nextOrdinal ?? 0, revision: (existing?.revision ?? -1) + 1,
       draft: existing?.draft ?? '', createdAt: existing?.createdAt ?? transcript.session.createdAt, updatedAt: now,
     });
-    const messages = await Promise.all(transcript.messages.map(async (message) => {
-      const imageResults = this.attachments ? await Promise.allSettled((message.images ?? []).map((image) => this.attachments!.import(threadId, image.name, image.data))) : [];
-      const images = imageResults.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
-      return { nativeKey: message.key, value: ChatMessageSchema.parse({
-        id: ChatMessageIdSchema.parse(this.historyProjectionId(input.providerInstanceId, native.nativeSessionId, 'message', message.key)),
-        threadId, ordinal: message.sourceOrdinal, role: message.role, stream: message.stream ?? 'assistant', content: message.content.slice(0, 4 * 1024 * 1024),
-        ...(images.length > 0 ? { document: { version: 1, contexts: [], images } } : {}),
-        status: 'done', createdAt: message.createdAt, updatedAt: message.createdAt,
-      }) };
-    }));
-    const activities = this.coalesceHistoryActivities(transcript.activities).flatMap(({ keys, activity }) => {
-      const value = ChatActivitySchema.parse({
-        id: this.historyProjectionId(input.providerInstanceId, native.nativeSessionId, 'activity', activity.key), threadId,
-        ordinal: activity.sourceOrdinal, kind: activity.kind, eventType: `history.${activity.kind}`,
-        status: activity.status, title: activity.title.slice(0, 512), detail: activity.detail?.slice(0, CHAT_ACTIVITY_DETAIL_MAX_LENGTH),
-        payload: activity.payload ?? {}, ...(activity.toolCallId ? { toolCallId: activity.toolCallId } : {}), createdAt: activity.createdAt, updatedAt: activity.createdAt,
-      });
-      return keys.map((nativeKey) => ({ nativeKey, value }));
-    });
+    const projections = await this.projectProviderHistory(input.providerInstanceId, native.nativeSessionId, threadId, transcript);
     const providerSession: ProviderSession = {
       threadId, providerInstanceId: input.providerInstanceId, provider: adapter.kind, status: 'interrupted', cwd: workspace.path,
       runtimeMode: thread.runtimeMode, modelSelection: selection, resumeCursor: transcript.resumeCursor,
       createdAt: transcript.session.createdAt, updatedAt: now,
     };
-    const imported = this.storage.importProviderHistory(input.providerInstanceId, native.nativeSessionId, thread, providerSession, messages, activities);
+    const imported = this.storage.importProviderHistory(input.providerInstanceId, native.nativeSessionId, thread, providerSession, projections.messages, projections.activities, transcript.session.updatedAt);
     this.publish(imported);
     return this.openTab({ workspaceId: input.workspaceId, threadId, tabId: input.tabId, targetGroupId: input.targetGroupId, openMode: 'pinned' }, snapshots);
+  }
+
+  /** Refreshes one imported transcript and rejects when a required synchronization cannot complete. */
+  async syncProviderHistory(threadId: ThreadId): Promise<ChatThreadSnapshot> {
+    return this.enqueue(threadId, () => this.synchronizeImportedProviderHistory(threadId, true));
+  }
+
+  /** Reconciles the complete native transcript with durable projections while preserving local identities. */
+  private async synchronizeImportedProviderHistory(threadId: ThreadId, required: boolean): Promise<ChatThreadSnapshot> {
+    const binding = this.storage.getProviderHistoryBinding?.(threadId);
+    if (!binding) return this.get(threadId);
+    if (!required && !binding.lastSyncError && Date.now() - Date.parse(binding.synchronizedAt) < 2_000) return this.get(threadId);
+    const existing = this.requireActiveThread(threadId);
+    if (existing.activeTurnId || existing.status === 'running') {
+      const error = new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Finish the active task before synchronizing Agent history.');
+      if (required) throw error;
+      return this.get(threadId);
+    }
+    try {
+      if (!existing.providerInstanceId || existing.providerInstanceId !== binding.providerInstanceId) throw new HearthRuntimeError('PROVIDER_MISMATCH', 'The imported conversation Provider binding is invalid.');
+      const providerInstanceId = existing.providerInstanceId;
+      const workspace = this.storage.getWorkspace(existing.workspaceId);
+      if (!workspace || workspace.availability !== 'available') throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
+      const adapter = this.providers.get(providerInstanceId);
+      if (!adapter.listHistory || !adapter.readHistory) throw new HearthRuntimeError('PROVIDER_HISTORY_UNAVAILABLE', 'This Agent does not expose resumable history.');
+      const native = (await adapter.listHistory(workspace.path)).find(({ nativeSessionId }) => nativeSessionId === binding.nativeSessionId);
+      if (!native) throw new HearthRuntimeError('PROVIDER_HISTORY_NOT_FOUND', 'The selected Agent session is no longer available.');
+      const transcript = await adapter.readHistory(native, workspace.path);
+      const selection = this.historyModelSelection(providerInstanceId, transcript.session.modelId);
+      const now = new Date().toISOString();
+      const thread = ChatThreadSchema.parse({
+        ...existing,
+        title: existing.manualTitle ? existing.title : this.historyTitle(transcript.session.title),
+        modelId: selection.model,
+        modelOptions: existing.modelId === selection.model ? existing.modelOptions : selection.options,
+        revision: existing.revision + 1,
+        updatedAt: now,
+      });
+      const projections = await this.projectProviderHistory(providerInstanceId, binding.nativeSessionId, threadId, transcript);
+      const storedSession = this.storage.getSession(threadId);
+      const providerSession = ProviderSessionSchema.parse({
+        ...(storedSession ?? {
+          threadId,
+          providerInstanceId,
+          provider: adapter.kind,
+          status: 'interrupted' as const,
+          cwd: workspace.path,
+          runtimeMode: thread.runtimeMode,
+          createdAt: transcript.session.createdAt,
+        }),
+        modelSelection: selection,
+        resumeCursor: transcript.resumeCursor,
+        updatedAt: now,
+      });
+      const imported = this.storage.importProviderHistory(
+        providerInstanceId,
+        binding.nativeSessionId,
+        thread,
+        providerSession,
+        projections.messages,
+        projections.activities,
+        transcript.session.updatedAt,
+      );
+      this.publish(imported);
+      return this.get(threadId);
+    } catch (error) {
+      this.storage.recordProviderHistorySyncFailure?.(threadId, error instanceof Error ? error.message : String(error));
+      if (required) throw error;
+      return this.get(threadId);
+    }
+  }
+
+  /** Converts one native transcript into deterministic Message and Activity projections. */
+  private async projectProviderHistory(instanceId: string, nativeSessionId: string, threadId: ThreadId, transcript: NativeHistoryTranscript): Promise<{
+    messages: Array<{ nativeKey: string; value: ChatMessage }>;
+    activities: Array<{ nativeKey: string; value: ChatActivity }>;
+  }> {
+    const turnIds = new Map<string, TurnId>();
+    const turnByItemKey = new Map<string, TurnId>();
+    let inferredTurnKey: string | undefined;
+    const orderedItems = [
+      ...transcript.messages.map((value) => ({ key: value.key, nativeTurnId: value.nativeTurnId, sourceOrdinal: value.sourceOrdinal, startsTurn: value.role === 'user' })),
+      ...transcript.activities.map((value) => ({ key: value.key, nativeTurnId: value.nativeTurnId, sourceOrdinal: value.sourceOrdinal, startsTurn: false })),
+    ].sort((left, right) => left.sourceOrdinal - right.sourceOrdinal || left.key.localeCompare(right.key));
+    for (const item of orderedItems) {
+      if (item.startsTurn) inferredTurnKey = `message:${item.key}`;
+      const nativeTurnKey = item.nativeTurnId || inferredTurnKey;
+      if (!nativeTurnKey) continue;
+      let turnId = turnIds.get(nativeTurnKey);
+      if (!turnId) {
+        const observedTurnId = item.nativeTurnId
+          ? this.storage.getProviderTurnIdByNativeTurn(threadId, item.nativeTurnId)
+          : undefined;
+        turnId = observedTurnId
+          ?? TurnIdSchema.parse(this.historyProjectionId(instanceId, nativeSessionId, 'turn', nativeTurnKey));
+        turnIds.set(nativeTurnKey, turnId);
+      }
+      turnByItemKey.set(item.key, turnId);
+    }
+    const messages = await Promise.all(transcript.messages.map(async (message) => {
+      const mappedId = this.storage.getProviderHistoryProjection?.(instanceId, nativeSessionId, message.key, 'message');
+      const existing = mappedId ? this.storage.getChatMessage(ChatMessageIdSchema.parse(mappedId)) : undefined;
+      const existingImages = existing?.document?.images ?? [];
+      const imageResults = existingImages.length > 0 || !this.attachments
+        ? []
+        : await Promise.allSettled((message.images ?? []).map((image) => this.attachments!.import(threadId, image.name, image.data)));
+      const images = existingImages.length > 0 ? existingImages : imageResults.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
+      return { nativeKey: message.key, value: ChatMessageSchema.parse({
+        id: ChatMessageIdSchema.parse(this.historyProjectionId(instanceId, nativeSessionId, 'message', message.key)),
+        threadId,
+        ...(turnByItemKey.get(message.key) ? { turnId: turnByItemKey.get(message.key) } : {}),
+        ordinal: message.sourceOrdinal,
+        role: message.role,
+        stream: message.stream ?? 'assistant',
+        content: message.content.slice(0, 4 * 1024 * 1024),
+        ...(message.providerRefs?.itemId ? { itemId: message.providerRefs.itemId } : {}),
+        ...(message.providerRefs?.blockId ? { blockId: message.providerRefs.blockId } : {}),
+        ...(images.length > 0 ? { document: { version: 1, contexts: [], images } } : {}),
+        status: 'done',
+        createdAt: message.createdAt,
+        updatedAt: message.updatedAt ?? message.createdAt,
+      }) };
+    }));
+    const activities = this.coalesceHistoryActivities(transcript.activities).flatMap(({ keys, activity }) => {
+      const value = ChatActivitySchema.parse({
+        id: this.historyProjectionId(instanceId, nativeSessionId, 'activity', activity.key),
+        threadId,
+        ...(turnByItemKey.get(activity.key) ? { turnId: turnByItemKey.get(activity.key) } : {}),
+        ordinal: activity.sourceOrdinal,
+        kind: activity.kind,
+        eventType: `history.${activity.kind}`,
+        status: activity.status,
+        title: activity.title.slice(0, 512),
+        detail: activity.detail?.slice(0, CHAT_ACTIVITY_DETAIL_MAX_LENGTH),
+        payload: activity.payload ?? {},
+        ...(activity.providerRefs?.itemId ? { itemId: activity.providerRefs.itemId } : {}),
+        ...(activity.toolCallId ? { toolCallId: activity.toolCallId } : {}),
+        createdAt: activity.createdAt,
+        updatedAt: activity.createdAt,
+      });
+      return keys.map((nativeKey) => ({ nativeKey, value }));
+    });
+    return { messages, activities };
   }
 
   /** Encodes only the native identifier; file locators never cross the Runtime boundary. */
@@ -362,11 +567,29 @@ export class ChatManager {
         tools.set(activity.toolCallId, entry); result.push(entry); continue;
       }
       existing.keys.push(activity.key);
+      const earlierTool = ProviderToolActivityPayloadSchema.safeParse(existing.activity.payload);
+      const laterTool = ProviderToolActivityPayloadSchema.safeParse(activity.payload);
+      const mergedPayload = earlierTool.success && laterTool.success
+        ? ProviderToolActivityPayloadSchema.parse({
+            ...earlierTool.data,
+            ...laterTool.data,
+            toolName: earlierTool.data.toolName,
+            itemType: earlierTool.data.itemType,
+            action: earlierTool.data.action,
+            title: earlierTool.data.title ?? laterTool.data.title,
+            input: earlierTool.data.input ?? laterTool.data.input,
+            result: laterTool.data.result ?? earlierTool.data.result,
+            outputDelta: [earlierTool.data.outputDelta, laterTool.data.outputDelta].filter(Boolean).join('\n') || undefined,
+            changedFiles: [...new Set([...(earlierTool.data.changedFiles ?? []), ...(laterTool.data.changedFiles ?? [])])],
+            status: earlierTool.data.status === 'failed' || laterTool.data.status === 'failed' ? 'failed' : 'completed',
+          })
+        : { ...existing.activity.payload, ...activity.payload };
       existing.activity = {
         ...existing.activity,
         title: existing.activity.title === 'Tool activity' ? activity.title : existing.activity.title,
         detail: [existing.activity.detail, activity.detail].filter(Boolean).join('\n') || undefined,
         status: existing.activity.status === 'failed' || activity.status === 'failed' ? 'failed' : 'done',
+        payload: mergedPayload,
       };
     }
     return result;
@@ -417,9 +640,9 @@ export class ChatManager {
   }
 
   /** Restores a view of a durable Thread, reusing an existing binding when available. */
-  openTab(input: ChatTabOpenInput, sessions: SessionSnapshotStore): ChatTabCreateResult {
+  async openTab(input: ChatTabOpenInput, sessions: SessionSnapshotStore): Promise<ChatTabCreateResult> {
     this.requireActiveThread(input.threadId);
-    const snapshot = this.get(input.threadId);
+    const snapshot = await this.enqueue(input.threadId, () => this.synchronizeImportedProviderHistory(input.threadId, false));
     if (snapshot.thread.workspaceId !== input.workspaceId) throw new HearthRuntimeError('CHAT_WORKSPACE_MISMATCH', 'The conversation belongs to another Workspace.');
     const current = sessions.getWorkspace(input.workspaceId);
     const existing = current.tabs.find((tab) => tab.kind === 'chat' && tab.threadId === input.threadId);
@@ -464,6 +687,13 @@ export class ChatManager {
       const checkpoints = this.storage.listChatCheckpoints(threadId);
       const available = new Set(checkpoints.filter((point) => point.after && !point.overlapped).map((point) => point.messageId));
       snapshot.messages = snapshot.messages.map((message) => ({ ...message, canRevert: available.has(message.id) }));
+      const messages = new Map(snapshot.messages.map((message) => [message.id, message]));
+      snapshot.turnFileChanges = checkpoints.flatMap((checkpoint) => {
+        const user = messages.get(checkpoint.messageId) ?? this.storage.getChatMessage(checkpoint.messageId);
+        if (!user?.turnId || !checkpoint.files?.length) return [];
+        const assistant = snapshot.messages.findLast((message) => message.turnId === user.turnId && message.role === 'assistant' && message.stream === 'assistant');
+        return [ChatTurnFileSummarySchema.parse({ turnId: user.turnId, messageId: user.id, ...(assistant ? { assistantMessageId: assistant.id } : {}), source: 'checkpoint', files: checkpoint.files })];
+      }).slice(-100);
     }
     if ((this.attachments || this.checkpoints) && snapshot.thread.providerInstanceId) {
       const provider = this.providers.list().find((item) => item.instanceId === snapshot.thread.providerInstanceId);
@@ -475,7 +705,73 @@ export class ChatManager {
     }
     snapshot.activePlan = this.storage.getChatPlan?.(threadId);
     snapshot.pendingInteractions = this.storage.listPendingChatActivities(threadId).filter((activity) => activity.kind === 'approval' || activity.kind === 'user-input').map((activity) => ({ ...activity, interaction: activity.interaction ?? projectChatInteraction({ eventId: activity.id, type: activity.kind === 'approval' ? 'approval.requested' : 'userInput.requested', createdAt: activity.createdAt, payload: activity.payload }) }));
+    const history = this.storage.getProviderHistoryBinding?.(threadId);
+    if (history) snapshot.providerHistorySync = {
+      status: history.lastSyncError ? 'stale' : 'current',
+      synchronizedAt: history.synchronizedAt,
+      nativeUpdatedAt: history.nativeUpdatedAt,
+      ...(history.lastSyncError ? { error: history.lastSyncError } : {}),
+    };
+    const checkpointTurns = new Set(snapshot.turnFileChanges?.map(({ turnId }) => turnId) ?? []);
+    const providerFiles = new Map<TurnId, Map<string, { activityId?: string; diff?: string }>>();
+    const workspacePath = this.storage.getWorkspace?.(snapshot.thread.workspaceId)?.path;
+    for (const activity of snapshot.activities ?? []) {
+      if (!activity.turnId || checkpointTurns.has(activity.turnId)) continue;
+      const tool = ProviderToolActivityPayloadSchema.safeParse(activity.payload);
+      if (!tool.success || !tool.data.changedFiles?.length) continue;
+      const patches = new Map(providerFilePatches(tool.data, workspacePath).map((patch) => [patch.path, patch.diff]));
+      for (const filePath of tool.data.changedFiles) {
+        const relativePath = normalizeProviderChangedFilePath(workspacePath, filePath);
+        if (!relativePath) continue;
+        const files = providerFiles.get(activity.turnId) ?? new Map<string, { activityId?: string; diff?: string }>();
+        const diff = patches.get(relativePath);
+        const existing = files.get(relativePath);
+        if (diff) {
+          files.set(relativePath, {
+            activityId: existing?.activityId ?? activity.id,
+            diff: [existing?.diff, diff].filter(Boolean).join('\n'),
+          });
+        } else if (!existing) {
+          files.set(relativePath, {});
+        }
+        providerFiles.set(activity.turnId, files);
+      }
+    }
+    for (const [turnId, files] of providerFiles) {
+      const assistant = snapshot.messages.findLast((message) => message.turnId === turnId && message.role === 'assistant' && message.stream === 'assistant');
+      snapshot.turnFileChanges = [...(snapshot.turnFileChanges ?? []), ChatTurnFileSummarySchema.parse({
+        turnId,
+        ...(assistant ? { assistantMessageId: assistant.id } : {}),
+        source: 'provider',
+        files: [...files].sort(([left], [right]) => left.localeCompare(right)).map(([path, file]) => {
+          const stats = file.diff ? summarizeProviderPatch(file.diff) : undefined;
+          return { path, kind: file.diff ? providerPatchKind(file.diff) : 'modified', additions: stats?.additions ?? null, deletions: stats?.deletions ?? null, ...(file.activityId ? { activityId: file.activityId } : {}) };
+        }),
+      })].slice(-100);
+    }
     return snapshot;
+  }
+
+  /** Reads a durable Turn checkpoint through the existing read-only Diff surface. */
+  checkpointDiff(workspaceId: WorkspaceId, source: Extract<GitDiffSource, { kind: 'chat-checkpoint' }>): Promise<GitDiffResult> {
+    if (!this.checkpoints) throw new HearthRuntimeError('CHAT_CHECKPOINT_UNAVAILABLE', 'File checkpoints are unavailable.');
+    return this.checkpoints.diff(workspaceId, source.threadId, source.messageId, source.path, source.previousPath);
+  }
+
+  /** Reads one immutable Provider patch through the shared Diff Editor surface. */
+  activityDiff(workspaceId: WorkspaceId, source: Extract<GitDiffSource, { kind: 'chat-activity' }>): GitDiffResult {
+    const thread = this.storage.getChatThread(source.threadId);
+    const workspace = this.storage.getWorkspace(workspaceId);
+    const activity = this.storage.getChatActivity(source.activityId);
+    if (!thread || thread.workspaceId !== workspaceId || !workspace || activity?.threadId !== source.threadId) throw new HearthRuntimeError('CHAT_ACTIVITY_DIFF_UNAVAILABLE', 'The selected Agent file change is unavailable.');
+    const activities = activity.turnId
+      ? this.storage.listChatTurnActivities(source.threadId, activity.turnId)
+      : [activity];
+    const patch = activities.flatMap((candidate) => {
+      const tool = ProviderToolActivityPayloadSchema.safeParse(candidate.payload);
+      return tool.success ? providerFilePatches(tool.data, workspace.path) : [];
+    }).filter(({ path }) => path === source.path).map(({ diff }) => diff).join('\n');
+    return GitDiffResultSchema.parse({ path: source.path, state: patch ? 'patch' : 'missing', ...(patch ? { patch } : {}) });
   }
 
   /** Returns lightweight durable Thread state without loading Timeline projections. */
@@ -585,6 +881,7 @@ export class ChatManager {
     if (input.action === 'session.retry') return this.enqueue(threadId, async () => {
       const current = this.get(threadId).thread;
       if (current.composerBlock !== 'active-writer' || current.status === 'running') throw new HearthRuntimeError('CHAT_RETRY_UNAVAILABLE', 'This conversation is not waiting for writer access.');
+      await this.synchronizeImportedProviderHistory(threadId, true);
       const session = this.requireSession(threadId);
       try {
         const recovered = await this.providers.get(session.providerInstanceId).recoverSession({ session });
@@ -598,6 +895,24 @@ export class ChatManager {
         throw error;
       }
       return { action: 'session.retry', status: 'ready' };
+    });
+    if (input.action === 'plan.dismiss') return this.enqueue(threadId, async () => {
+      const current = this.requireActiveThread(threadId);
+      const messageId = ChatMessageIdSchema.parse(input.messageId);
+      if (current.status === 'running') throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Stop the current turn before dismissing its plan.');
+      if (current.dismissedPlanMessageIds?.includes(messageId)) {
+        return { action: 'plan.dismiss', revision: current.revision };
+      }
+      const plan = this.storage.getChatPlan(threadId);
+      if (plan?.id !== messageId) throw new HearthRuntimeError('CHAT_PLAN_UNAVAILABLE', 'This plan is no longer available.');
+      const next = this.storage.saveChatThread(ChatThreadSchema.parse({
+        ...current,
+        dismissedPlanMessageIds: [...(current.dismissedPlanMessageIds ?? []), plan.id].slice(-100),
+        revision: current.revision + 1,
+        updatedAt: new Date().toISOString(),
+      }));
+      this.publish(next);
+      return { action: 'plan.dismiss', revision: next.revision };
     });
     if (input.action === 'revert.preview'  || input.action === 'revert.execute') return this.enqueue(threadId, async () => {
       if (this.revertingWorkspaces.has(thread.workspaceId)) throw new HearthRuntimeError('CHAT_REVERT_BUSY', 'Another rollback is in progress.');
@@ -618,7 +933,9 @@ export class ChatManager {
       return { action: 'files.search', paths: entries.map(({ path }) => path), entries };
     }
     if (!workspace || !thread.providerInstanceId || !thread.modelId) return { action: 'resources', resources: [] };
-    const session = await this.sessions.ensureReady({ threadId, providerInstanceId: thread.providerInstanceId, cwd: workspace.path, runtimeMode: thread.runtimeMode, modelSelection: { instanceId: thread.providerInstanceId, model: thread.modelId, options: thread.modelOptions } });
+    await this.syncProviderHistory(threadId);
+    const synchronized = this.requireActiveThread(threadId);
+    const session = await this.sessions.ensureReady({ threadId, providerInstanceId: synchronized.providerInstanceId!, cwd: workspace.path, runtimeMode: synchronized.runtimeMode, modelSelection: { instanceId: synchronized.providerInstanceId!, model: synchronized.modelId!, options: synchronized.modelOptions } });
     let value: unknown;
     if (session.provider === 'codex') value = await this.providers.getCodex(session.providerInstanceId).listSkills({ threadId });
     else if (session.provider === 'claude') value = await this.providers.getClaude(session.providerInstanceId).commands(threadId);
@@ -655,10 +972,8 @@ export class ChatManager {
     if (conflicts.length) throw new HearthRuntimeError('CHAT_REVERT_CONFLICT', `Resolve modified files before reverting: ${conflicts.join(', ')}`);
     const checkpoint = preview.checkpoint;
     try {
-      if (!checkpoint.operation) {
-        checkpoint.operation = { phase: 'prepared', paths: preview.paths, backup: preview.current, restore: preview.restore };
-        this.storage.saveChatCheckpoint(checkpoint);
-      }
+      if (!checkpoint.operation) throw new HearthRuntimeError('CHAT_REVERT_NOT_PREPARED', 'The rollback preview is unavailable.');
+      this.storage.saveChatCheckpoint(checkpoint);
       const session = this.storage.getSession(threadId);
       if (!session) throw new HearthRuntimeError('SESSION_NOT_READY', 'Restore the Provider session before reverting.');
       const adapter = this.providers.get(session.providerInstanceId);
@@ -670,7 +985,9 @@ export class ChatManager {
         this.storage.saveChatCheckpoint(checkpoint);
       }
       await this.checkpoints.restoreFiles(workspace.path, checkpoint);
+      const retiredCheckpoints = this.storage.listChatCheckpoints(threadId).filter((item) => item.ordinal >= checkpoint.ordinal);
       const next = this.storage.completeChatRevert(checkpoint);
+      await this.checkpoints.release(retiredCheckpoints, workspace.path).catch(() => undefined);
       this.completions.delete(threadId);
       this.publish(next);
       this.events.publish({ type: 'files.changed', eventId: randomUUID(), createdAt: new Date().toISOString(), workspaceId: thread.workspaceId, overflow: true, changes: [] });
@@ -684,7 +1001,10 @@ export class ChatManager {
 
   /** Sends only after archive and rename mutations ahead of this request have settled. */
   private async sendActive(input: ChatSendInput): Promise<ChatTurnStartResult> {
-    this.requireActiveThread(input.threadId);
+    const requested = this.requireActiveThread(input.threadId);
+    if (requested.revision !== input.expectedRevision) throw new HearthRuntimeError('CHAT_THREAD_REVISION_CONFLICT', 'The conversation changed before the message could be sent.', true);
+    const synchronized = await this.synchronizeImportedProviderHistory(input.threadId, true);
+    input = { ...input, expectedRevision: synchronized.thread.revision };
     await this.checkpointFinishes.get(input.threadId);
     const before = this.get(input.threadId).thread;
     if (before.composerBlock) throw new HearthRuntimeError('CHAT_WRITER_CONFLICT', 'This conversation already has an active writer.', true);
@@ -695,7 +1015,7 @@ export class ChatManager {
       const source = this.storage.getChatMessage(ChatMessageIdSchema.parse(input.document.sourcePlan.messageId));
       const owner = this.storage.getChatThread(ThreadIdSchema.parse(input.document.sourcePlan.threadId));
       const markdown = source?.proposedPlan ? source.content.trim() : extractProposedPlan(source?.content ?? '');
-      if (!source || !owner || source.threadId !== owner.id || owner.workspaceId !== before.workspaceId || (this.storage.getChatPlan?.(owner.id)?.id ?? source.id) !== source.id || source.status !== 'done' || source.interrupted || !markdown || owner.status === 'running' || owner.implementedPlans?.some((plan) => plan.messageId === source.id)) throw new HearthRuntimeError('CHAT_PLAN_UNAVAILABLE', 'This plan is no longer available for execution.');
+      if (!source || !owner || source.threadId !== owner.id || owner.workspaceId !== before.workspaceId || owner.dismissedPlanMessageIds?.includes(source.id) || (this.storage.getChatPlan?.(owner.id)?.id ?? source.id) !== source.id || source.status !== 'done' || source.interrupted || !markdown || owner.status === 'running' || owner.implementedPlans?.some((plan) => plan.messageId === source.id)) throw new HearthRuntimeError('CHAT_PLAN_UNAVAILABLE', 'This plan is no longer available for execution.');
       input = { ...input, content: `Implement the following plan:\n\n${markdown}` };
     }
     const content = [input.content, ...(input.document?.contexts.map((context) => context.text) ?? [])].filter(Boolean).join('\n\n');

@@ -1,5 +1,12 @@
-/** Extracts a complete explicit plan while ignoring tags inside fenced code examples. */
-export function splitProposedPlan(content: string): { plan: string; before: string; after: string } | undefined {
+export interface ProposedPlanFragment {
+  plan: string;
+  before: string;
+  after: string;
+  complete: boolean;
+}
+
+/** Extracts an explicit plan fragment while ignoring protocol tags inside fenced code examples. */
+export function splitStreamingProposedPlan(content: string): ProposedPlanFragment | undefined {
   const lines = content.split('\n');
   let fence: string | undefined;
   let start = -1;
@@ -18,8 +25,22 @@ export function splitProposedPlan(content: string): { plan: string; before: stri
     }
     offset += line.length + 1;
   }
-  const plan = start >= 0 && end >= start ? content.slice(start, end).trim() : '';
-  return plan ? { plan, before: content.slice(0, start - '<proposed_plan>'.length).trim(), after: content.slice(end + '</proposed_plan>'.length).trim() } : undefined;
+  if (start < 0) return undefined;
+  const complete = end >= start;
+  return {
+    plan: content.slice(start, complete ? end : content.length).trim(),
+    before: content.slice(0, start - '<proposed_plan>'.length).trim(),
+    after: complete ? content.slice(end + '</proposed_plan>'.length).trim() : '',
+    complete,
+  };
+}
+
+/** Extracts a complete explicit plan while rejecting unfinished or empty protocol blocks. */
+export function splitProposedPlan(content: string): { plan: string; before: string; after: string } | undefined {
+  const fragment = splitStreamingProposedPlan(content);
+  return fragment?.complete && fragment.plan
+    ? { plan: fragment.plan, before: fragment.before, after: fragment.after }
+    : undefined;
 }
 
 /** Returns only the executable document from a complete explicit plan block. */

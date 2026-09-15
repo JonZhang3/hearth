@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
@@ -6,21 +6,27 @@ import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
-import { LinkSquare01Icon } from '@hugeicons/core-free-icons';
+import { LinkSquare01Icon, TextWrapIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
+import { useTranslation } from 'react-i18next';
 
 import { CodeBlock } from '@hearth/ui/components/agents/code-block';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@hearth/ui/components/context-menu';
 import { Popover, PopoverAnchor, PopoverContent } from '@hearth/ui/components/popover';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
+import { Toggle } from '@hearth/ui/components/toggle';
 import { cn } from '@hearth/ui/lib/utils';
-import type { WorkspaceId } from '@hearth/contracts';
+import type { ThreadId, WorkspaceId } from '@hearth/contracts';
 
-import { FileTypeIcon, fileNameForLanguage } from '../../components/file-type-icon';
+import { FileTypeIcon } from '../../components/file-type-icon';
+import { useChatCodeScrollLeft, useChatCodeWrapIds } from './chat-disclosure';
 import { buildChatFileParentSuffixes, confirmChatFileLink, extractChatFileLinks, resolveChatFileLink, type ChatFileLink } from './chat-file-links';
 
 interface ChatMarkdownProps {
   content: string;
   streaming: boolean;
+  threadId?: ThreadId;
+  codeBlockStateKey?: string;
   workspaceId?: WorkspaceId;
   workspacePath?: string;
   onOpenFile: (relativePath: string, line?: number, column?: number) => void;
@@ -35,7 +41,7 @@ const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
 };
 
 /** Renders safe Chat Markdown with Workspace-aware file navigation. */
-export function ChatMarkdown({ content, streaming, workspaceId, workspacePath, onOpenFile }: ChatMarkdownProps) {
+export function ChatMarkdown({ content, streaming, threadId, codeBlockStateKey, workspaceId, workspacePath, onOpenFile }: ChatMarkdownProps) {
   const parsedFileLinks = useMemo(
     () => workspacePath && !streaming ? extractChatFileLinks(content, workspacePath) : [],
     [content, streaming, workspacePath],
@@ -88,10 +94,11 @@ export function ChatMarkdown({ content, streaming, workspaceId, workspacePath, o
             : <ExternalMarkdownLink href={href}>{children}</ExternalMarkdownLink>;
         },
         pre: ({ children }) => <>{children}</>,
-        code: ({ className, children }) => {
+        code: ({ className, children, node }) => {
           const language = /language-([\w-]+)/.exec(className ?? '')?.[1];
           const value = plainText(children).replace(/\n$/, '');
-          if (language) return <MarkdownCodeBlock code={value} language={language} streaming={streaming} />;
+          const sourceOffset = node?.position?.start.offset ?? node?.position?.start.line ?? 0;
+          if (language) return <MarkdownCodeBlock code={value} language={language} streaming={streaming} threadId={threadId} stateId={codeBlockStateKey ? `${codeBlockStateKey}:${sourceOffset}` : undefined} />;
           const target = workspacePath ? resolveChatFileLink(value, workspacePath) : undefined;
           return target
             ? fileTag(target, children)
@@ -185,22 +192,38 @@ function ExternalMarkdownLink({ href, children }: { href?: string; children: Rea
   </ContextMenu>;
 }
 
-function MarkdownCodeBlock({ code, language, streaming }: { code: string; language: string; streaming: boolean }) {
-  const [wrap, setWrap] = useState(false);
-  const fileName = fileNameForLanguage(language);
-  return <div className="not-prose relative">
+function MarkdownCodeBlock({ code, language, streaming, threadId, stateId }: { code: string; language: string; streaming: boolean; threadId?: ThreadId; stateId?: string }) {
+  const { t } = useTranslation();
+  const [localWrap, setLocalWrap] = useState(false);
+  const [wrappedIds, setWrapped] = useChatCodeWrapIds(threadId);
+  const [scrollLeftById, setScrollLeft] = useChatCodeScrollLeft(threadId);
+  const retainedId = threadId && stateId ? stateId : undefined;
+  const wrap = retainedId ? wrappedIds.has(retainedId) : localWrap;
+  const setWrap = (value: boolean) => {
+    if (retainedId) setWrapped(retainedId, value); else setLocalWrap(value);
+  };
+  const handleScrollLeftChange = useCallback((scrollLeft: number) => {
+    if (retainedId) setScrollLeft(retainedId, scrollLeft);
+  }, [retainedId, setScrollLeft]);
+  const wrapLabel = t(wrap ? 'sourceControl.diffToolbar.disableWordWrap' : 'sourceControl.diffToolbar.enableWordWrap');
+  return <div className="not-prose">
     <CodeBlock
       code={code}
       language={agentCodeLanguage(language)}
-      filename={<FileTypeIcon path={fileName} className="size-3.5" />}
       status={streaming ? 'streaming' : 'complete'}
-      showLineNumbers={code.includes('\n')}
       wrap={wrap}
-      className="rounded-lg"
+      initialScrollLeft={retainedId ? scrollLeftById?.get(retainedId) ?? 0 : undefined}
+      onScrollLeftChange={retainedId ? handleScrollLeftChange : undefined}
+      className="rounded-2xl"
+      headerActions={<Tooltip>
+        <TooltipTrigger asChild>
+          <Toggle size="icon-sm" pressed={wrap} aria-label={wrapLabel} onPressedChange={setWrap}>
+            <HugeiconsIcon icon={TextWrapIcon} aria-hidden="true" />
+          </Toggle>
+        </TooltipTrigger>
+        <TooltipContent side="top">{wrapLabel}</TooltipContent>
+      </Tooltip>}
     />
-    <button type="button" aria-pressed={wrap} onClick={() => setWrap((value) => !value)} className="absolute right-11 top-1.5 z-10 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-background/70 hover:text-foreground">
-      {wrap ? 'No wrap' : 'Wrap'}
-    </button>
   </div>;
 }
 

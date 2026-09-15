@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { FileRelativePathSchema } from './files.ts';
 import { WorkspaceIdSchema } from './workspace.ts';
+import { ChatMessageIdSchema } from './chat.ts';
+import { ThreadIdSchema } from './provider.ts';
 
 export const GitRefSchema = z.string().min(1).max(1024).refine(
   (value) => value === value.trim() && !value.startsWith('-') && !value.includes('\0'),
@@ -255,6 +257,8 @@ export const GitDiffSourceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('status'), area: z.enum(['conflict', 'staged', 'unstaged', 'untracked']), path: FileRelativePathSchema, previousPath: FileRelativePathSchema.optional() }),
   z.object({ kind: z.literal('committed'), target: GitRefSchema, path: FileRelativePathSchema, previousPath: FileRelativePathSchema.optional() }),
   z.object({ kind: z.literal('commit'), commit: GitRefSchema, path: FileRelativePathSchema, previousPath: FileRelativePathSchema.optional() }),
+  z.object({ kind: z.literal('chat-checkpoint'), threadId: ThreadIdSchema, messageId: ChatMessageIdSchema, path: FileRelativePathSchema, previousPath: FileRelativePathSchema.optional() }),
+  z.object({ kind: z.literal('chat-activity'), threadId: ThreadIdSchema, activityId: z.string().min(1), path: FileRelativePathSchema, previousPath: FileRelativePathSchema.optional() }),
 ]);
 export type GitDiffSource = z.infer<typeof GitDiffSourceSchema>;
 
@@ -262,8 +266,9 @@ export const GitDiffResultSchema = z.object({
   path: FileRelativePathSchema,
   original: z.string().optional(),
   modified: z.string().optional(),
+  patch: z.string().optional(),
   modifiedBaseline: FileDiskBaselineSchema.optional(),
-  state: z.enum(['text', 'binary', 'too-large', 'missing']),
+  state: z.enum(['text', 'patch', 'binary', 'too-large', 'missing']),
 });
 export type GitDiffResult = z.infer<typeof GitDiffResultSchema>;
 

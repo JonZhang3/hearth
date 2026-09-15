@@ -1,9 +1,9 @@
 import type { ApprovalResponseInput, ProviderAuth, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, SendTurnInput, StartSessionInput, ThreadId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
 import { getReasoningEffort } from '@hearth/core';
-import { ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
+import { ProviderToolActivityPayloadSchema, ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
 import type { ProviderAdapter, RecoverSessionInput, InterruptTurnInput, NativeHistorySession, NativeHistoryTranscript } from '../../provider-adapter';
-import { historyText, historyTimestamp, normalizeHistoryMessage } from '../../provider-history-normalizer.ts';
+import { historyText, historyTimestamp, historyToolActivity, normalizeHistoryMessage } from '../../provider-history-normalizer.ts';
 import { HearthRuntimeError } from '../../errors';
 import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from '../shared';
 import { CodexAppServerClient } from './client';
@@ -99,20 +99,62 @@ export class CodexAdapter implements ProviderAdapter {
       let sourceOrdinal = 0;
       turns.forEach((turnValue, turnIndex) => {
         const turn = asRecord(turnValue);
+        const nativeTurnId = readString(turn, 'id');
         const items = Array.isArray(turn?.items) ? turn.items : [];
+        const fallbackStartedAt = new Date(new Date(session.createdAt).getTime() + turnIndex * 1_000).toISOString();
+        const durationValue = turn?.durationMs ?? turn?.duration_ms;
+        const durationMs = typeof durationValue === 'number' && Number.isFinite(durationValue) && durationValue >= 0 ? durationValue : undefined;
+        const completedValue = turn?.completedAt ?? turn?.completed_at;
+        const completedAt = completedValue === undefined || completedValue === null ? undefined : historyTimestamp(completedValue);
+        const startedValue = turn?.startedAt ?? turn?.started_at;
+        const startedAt = startedValue === undefined || startedValue === null
+          ? completedAt && durationMs !== undefined
+            ? new Date(Date.parse(completedAt) - durationMs).toISOString()
+            : fallbackStartedAt
+          : historyTimestamp(startedValue, fallbackStartedAt);
+        const turnCompletedAt = completedAt ?? (durationMs === undefined ? undefined : new Date(Date.parse(startedAt) + durationMs).toISOString());
+        const lastAgentMessageIndex = items.findLastIndex((value) => readString(asRecord(value), 'type') === 'agentMessage');
         items.forEach((itemValue, itemIndex) => {
           const item = asRecord(itemValue);
           if (!item) return;
           const key = readString(item, 'id') ?? `${readString(turn, 'id') ?? turnIndex}:${itemIndex}`;
           const type = readString(item, 'type') ?? '';
-          const timestamp = historyTimestamp(item.createdAt ?? item.created_at, new Date(new Date(session.createdAt).getTime() + turnIndex * 1_000 + itemIndex).toISOString());
+          const timestamp = historyTimestamp(item.createdAt ?? item.created_at, new Date(Date.parse(startedAt) + itemIndex).toISOString());
+          if (type === 'enteredReviewMode' || type === 'exitedReviewMode') return;
           if (type === 'userMessage' || type === 'agentMessage' || type === 'reasoning') {
             const normalized = normalizeHistoryMessage(key, type === 'userMessage' ? 'user' : 'assistant', type === 'reasoning' ? [{ type: 'reasoning', text: historyText(item) }] : item.content ?? item.text, timestamp, sourceOrdinal);
+            for (const message of normalized.messages) {
+              message.nativeTurnId = nativeTurnId;
+              if (type === 'agentMessage' && itemIndex === lastAgentMessageIndex && turnCompletedAt) message.updatedAt = turnCompletedAt;
+              message.providerRefs = { threadId: session.nativeSessionId, ...(nativeTurnId ? { turnId: nativeTurnId } : {}), itemId: key, ...(message.key !== key ? { blockId: message.key } : {}) };
+            }
+            for (const activity of normalized.activities) { activity.nativeTurnId = nativeTurnId; activity.providerRefs = { threadId: session.nativeSessionId, ...(nativeTurnId ? { turnId: nativeTurnId } : {}), itemId: key }; }
             messages.push(...normalized.messages); activities.push(...normalized.activities);
             sourceOrdinal = normalized.nextSourceOrdinal;
           } else {
-            const failed = item.status === 'failed';
-            activities.push({ key, sourceOrdinal: sourceOrdinal++, kind: type.toLowerCase().includes('diff') || type === 'fileChange' ? 'diff' : type.toLowerCase().includes('plan') ? 'plan' : 'tool', title: readString(item, 'name') ?? readString(item, 'command') ?? (type || 'Activity'), detail: historyText(item) || undefined, status: failed ? 'failed' : 'done', toolCallId: key, createdAt: timestamp, payload: { type } });
+            const presentation = codexToolPresentation(item);
+            const failed = codexItemFailed(item);
+            const payload = presentation ? ProviderToolActivityPayloadSchema.parse({
+              ...presentation,
+              toolCallId: key,
+              status: failed ? 'failed' : item.status === 'declined' ? 'declined' : item.status === 'interrupted' ? 'stopped' : 'completed',
+              data: { item },
+            }) : undefined;
+            const activity: NativeHistoryTranscript['activities'][number] = payload ? {
+              key,
+              providerRefs: { itemId: key },
+              sourceOrdinal: sourceOrdinal++,
+              kind: payload.itemType === 'file-change' ? 'diff' as const : payload.itemType === 'plan' ? 'plan' as const : 'tool' as const,
+              title: payload.title ?? payload.toolName,
+              detail: payload.detail,
+              status: failed ? 'failed' as const : 'done' as const,
+              toolCallId: key,
+              createdAt: timestamp,
+              payload,
+            } : historyToolActivity(key, type, item, timestamp, sourceOrdinal++);
+            activity.nativeTurnId = nativeTurnId;
+            activity.providerRefs = { threadId: session.nativeSessionId, ...(nativeTurnId ? { turnId: nativeTurnId } : {}), itemId: key };
+            activities.push(activity);
           }
         });
       });
@@ -698,7 +740,7 @@ function codexToolPresentation(item: Record<string, unknown> | undefined) {
   const itemType = readString(item, 'type') ?? '';
   if (!CODEX_TOOL_ITEM_TYPES.has(itemType)) return undefined;
   const toolName = readString(item, 'name') ?? readString(item, 'tool') ?? (itemType || 'Tool');
-  const input = item.input ?? item.arguments ?? item;
+  const input = item.input ?? item.arguments;
   const base = toolPresentation(toolName, input);
   const target = base.target
     ?? readString(item, 'command')

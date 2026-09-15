@@ -186,12 +186,14 @@ export class ClaudeAdapter implements ProviderAdapter {
       const record = asRecord(row.message);
       const timestamp = historyTimestamp(record?.timestamp, new Date(new Date(session.createdAt).getTime() + index).toISOString());
       const normalized = normalizeHistoryMessage(row.uuid, row.type, record?.content ?? row.message, timestamp, sourceOrdinal);
+      for (const message of normalized.messages) message.providerRefs = { sessionId: session.nativeSessionId, messageId: row.uuid, itemId: message.key };
+      for (const activity of normalized.activities) activity.providerRefs = { sessionId: session.nativeSessionId, messageId: row.uuid, itemId: activity.key };
       if (row.type === 'assistant') modelId = readString(record, 'model') ?? modelId;
       if (row.type === 'system') {
-        activities.push({ key: row.uuid, sourceOrdinal: sourceOrdinal++, kind: 'status', title: 'System event', detail: historyText(record?.content ?? row.message) || undefined, status: 'resolved', createdAt: timestamp });
+        activities.push({ key: row.uuid, providerRefs: { sessionId: session.nativeSessionId, messageId: row.uuid, itemId: row.uuid }, sourceOrdinal: sourceOrdinal++, kind: 'status', title: 'System event', detail: historyText(record?.content ?? row.message) || undefined, status: 'resolved', createdAt: timestamp });
       } else if (row.parent_tool_use_id) {
         const detail = normalized.messages.map(({ content }) => content).join('\n');
-        activities.push({ key: row.uuid, sourceOrdinal: sourceOrdinal++, kind: 'tool', title: 'Subagent activity', detail: detail || undefined, status: 'done', toolCallId: row.parent_tool_use_id, createdAt: timestamp });
+        activities.push({ key: row.uuid, providerRefs: { sessionId: session.nativeSessionId, messageId: row.uuid, itemId: row.parent_tool_use_id }, sourceOrdinal: sourceOrdinal++, kind: 'tool', title: 'Subagent activity', detail: detail || undefined, status: 'done', toolCallId: row.parent_tool_use_id, createdAt: timestamp, payload: { toolName: 'agent', toolCallId: row.parent_tool_use_id, itemType: 'subagent', action: 'tool', title: 'Subagent activity', ...(detail ? { detail, outputDelta: detail } : {}), status: 'completed' } });
       } else {
         messages.push(...normalized.messages);
         activities.push(...normalized.activities);

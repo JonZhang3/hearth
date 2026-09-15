@@ -1,4 +1,6 @@
+import { ProviderToolActivityPayloadSchema, type ProviderToolActivityPayload } from '@hearth/contracts';
 import type { NativeHistoryActivity, NativeHistoryMessage } from './provider-adapter.ts';
+import { toolItemType, toolPresentation } from './providers/shared.ts';
 
 /** Converts provider timestamps to stable ISO values while tolerating missing historical metadata. */
 export function historyTimestamp(value: unknown, fallback = new Date(0).toISOString()): string {
@@ -33,6 +35,64 @@ export function historyDetail(value: unknown): string {
   catch { return String(value ?? ''); }
 }
 
+/** Builds the same structured tool payload used by live Provider events. */
+export function historyToolActivity(
+  key: string,
+  type: string,
+  value: Record<string, unknown>,
+  createdAt: string,
+  sourceOrdinal: number,
+): NativeHistoryActivity {
+  const state = value.state && typeof value.state === 'object' ? value.state as Record<string, unknown> : undefined;
+  const toolName = typeof value.name === 'string' ? value.name : typeof value.toolName === 'string' ? value.toolName : typeof value.tool === 'string' ? value.tool : typeof value.command === 'string' ? 'shell' : type || 'Tool';
+  const input = state?.input ?? value.input ?? value.arguments ?? value.args ?? (typeof value.command === 'string' ? { command: value.command } : undefined);
+  const output = state?.output ?? state?.error ?? value.output ?? value.result ?? value.content;
+  const statusValue = state?.status ?? value.status;
+  const failed = statusValue === 'error' || statusValue === 'failed' || value.is_error === true || value.isError === true;
+  const detail = historyDetail(output ?? input) || undefined;
+  const presentation = toolPresentation(toolName, input);
+  const changedFiles = readChangedFiles(value.files ?? state?.files ?? value.changedFiles);
+  const payload: ProviderToolActivityPayload = ProviderToolActivityPayloadSchema.parse({
+    toolName,
+    toolCallId: typeof value.toolCallId === 'string' ? value.toolCallId : typeof value.tool_use_id === 'string' ? value.tool_use_id : typeof value.callID === 'string' ? value.callID : key,
+    itemType: type === 'fileChange' || type === 'patch' ? 'file-change' : toolItemType(toolName),
+    action: type === 'fileChange' || type === 'patch' ? 'edit' : presentation.action,
+    title: typeof value.title === 'string' ? value.title : typeof value.command === 'string' ? value.command : toolName,
+    ...(presentation.target ? { target: presentation.target } : {}),
+    ...(detail ? { detail, outputDelta: detail } : {}),
+    ...(input !== undefined ? { input } : {}),
+    ...(output !== undefined ? { result: { structured: output } } : {}),
+    ...(typeof value.exitCode === 'number' ? { exitCode: value.exitCode } : {}),
+    ...(changedFiles.length > 0 ? { changedFiles } : {}),
+    status: failed ? 'failed' : 'completed',
+    data: { type },
+  });
+  return {
+    key,
+    providerRefs: { itemId: key },
+    sourceOrdinal,
+    kind: payload.itemType === 'file-change' ? 'diff' : payload.itemType === 'plan' ? 'plan' : 'tool',
+    title: payload.title ?? toolName,
+    detail,
+    status: failed ? 'failed' : 'done',
+    toolCallId: payload.toolCallId,
+    createdAt,
+    payload,
+  };
+}
+
+/** Extracts stable file paths from common Provider change payloads. */
+function readChangedFiles(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.flatMap((entry) => {
+    if (typeof entry === 'string') return entry.trim() ? [entry.trim()] : [];
+    if (!entry || typeof entry !== 'object') return [];
+    const record = entry as Record<string, unknown>;
+    const path = record.path ?? record.filePath ?? record.file_path;
+    return typeof path === 'string' && path.trim() ? [path.trim()] : [];
+  }))];
+}
+
 /** Normalizes block-based user and assistant messages plus their tool and metadata activities. */
 export function normalizeHistoryMessage(
   key: string,
@@ -53,19 +113,7 @@ export function normalizeHistoryMessage(
   let nextSourceOrdinal = sourceOrdinal;
 
   if (effectiveRole === 'toolResult') {
-    const failed = envelope?.isError === true || envelope?.is_error === true;
-    const toolCallId = typeof envelope?.toolCallId === 'string' ? envelope.toolCallId : typeof envelope?.tool_use_id === 'string' ? envelope.tool_use_id : key;
-    activities.push({
-      key,
-      sourceOrdinal: nextSourceOrdinal++,
-      kind: 'tool',
-      title: typeof envelope?.toolName === 'string' ? envelope.toolName : 'Tool activity',
-      detail: historyText(envelope?.content) || undefined,
-      status: failed ? 'failed' : 'done',
-      toolCallId,
-      createdAt,
-      payload: { type: 'toolResult' },
-    });
+    activities.push(historyToolActivity(key, 'toolResult', envelope ?? {}, createdAt, nextSourceOrdinal++));
     return { messages, activities, nextSourceOrdinal };
   }
 
@@ -86,24 +134,11 @@ export function normalizeHistoryMessage(
       continue;
     }
     if (type === 'tool_use' || type === 'tool' || type === 'tool_result' || type === 'toolCall') {
-      const state = record?.state && typeof record.state === 'object' ? record.state as Record<string, unknown> : undefined;
-      const failed = state?.status === 'error' || record?.is_error === true || record?.isError === true;
-      const title = typeof record!.name === 'string' ? record!.name : typeof record!.toolName === 'string' ? record!.toolName : typeof record!.tool === 'string' ? record!.tool : 'Tool activity';
-      activities.push({
-        key: blockKey,
-        sourceOrdinal: nextSourceOrdinal++,
-        kind: 'tool',
-        title,
-        detail: historyDetail(state?.output ?? state?.error ?? record!.content ?? record!.input ?? record!.arguments) || undefined,
-        status: failed ? 'failed' : 'done',
-        toolCallId: typeof record!.toolCallId === 'string' ? record!.toolCallId : typeof record!.tool_use_id === 'string' ? record!.tool_use_id : typeof record!.callID === 'string' ? record!.callID : blockKey,
-        createdAt,
-        payload: { type },
-      });
+      activities.push(historyToolActivity(blockKey, type, record!, createdAt, nextSourceOrdinal++));
       continue;
     }
     if (type === 'patch') {
-      activities.push({ key: blockKey, sourceOrdinal: nextSourceOrdinal++, kind: 'diff', title: 'Files changed', detail: historyText(record?.files) || undefined, status: 'done', createdAt, payload: { type } });
+      activities.push(historyToolActivity(blockKey, type, record!, createdAt, nextSourceOrdinal++));
       continue;
     }
     if (type === 'retry') {

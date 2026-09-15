@@ -19,6 +19,12 @@ export interface SessionRecoveryResult {
   interruptedTurnId?: TurnId;
 }
 
+export interface SessionRecoveryContext {
+  session: ProviderSession;
+  interruptedTurnId?: TurnId;
+  recoveryStartedAt: string;
+}
+
 export class SessionManager {
   constructor(
     private readonly providers: ProviderRegistry,
@@ -75,7 +81,7 @@ export class SessionManager {
   }
 
   /** Recovers every persisted native Session and reports Turns interrupted by the prior process exit. */
-  async recoverAll(): Promise<SessionRecoveryResult[]> {
+  async recoverAll(beforeRecover?: (context: SessionRecoveryContext) => Promise<void>): Promise<SessionRecoveryResult[]> {
     const results: SessionRecoveryResult[] = [];
     for (const persisted of this.storage.listRecoverableSessions()) {
       const recoveryStartedAt = new Date().toISOString();
@@ -86,6 +92,11 @@ export class SessionManager {
         : persisted;
       this.storage.saveSession(interrupted);
       try {
+        await beforeRecover?.({
+          session: interrupted,
+          ...(interruptedTurnId ? { interruptedTurnId } : {}),
+          recoveryStartedAt,
+        });
         await this.recoverStoredSession(interrupted);
         results.push({ threadId: interrupted.threadId, status: 'recovered', ...(interruptedTurnId ? { interruptedTurnId } : {}) });
       } catch (error) {

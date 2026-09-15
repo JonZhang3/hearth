@@ -73,5 +73,8 @@ describe('Git diff preferences', () => {
       key: 'sourceControl.diffToolbar.commitSource',
       values: { commit: '1234567' },
     });
+    expect(gitDiffSourceSummary({ kind: 'chat-activity', threadId: 'thread-1', activityId: 'activity-1', path: 'src/file.ts' })).toEqual({
+      key: 'chatResponse.changedFiles',
+    });
   });
 });

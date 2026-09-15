@@ -5,7 +5,7 @@ import { TurnIdSchema } from '@hearth/contracts';
 import { ThreadIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
 import type { InterruptTurnInput, NativeHistorySession, NativeHistoryTranscript, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
-import { historyDetail, historyText, historyTimestamp, normalizeHistoryMessage } from '../provider-history-normalizer.ts';
+import { historyDetail, historyText, historyTimestamp, historyToolActivity, normalizeHistoryMessage } from '../provider-history-normalizer.ts';
 import { HearthRuntimeError } from '../errors';
 import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import { OpenCodeServerOwner } from './opencode-server-owner.ts';
@@ -90,11 +90,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
           if (providerId && nativeModelId) modelId = `${providerId}/${nativeModelId}`;
         }
         const normalized = normalizeHistoryMessage(messageId, readString(info, 'role'), parts, timestamp, sourceOrdinal);
+        for (const message of normalized.messages) message.providerRefs = { sessionId: session.nativeSessionId, messageId, itemId: message.key };
+        for (const activity of normalized.activities) activity.providerRefs = { sessionId: session.nativeSessionId, messageId, itemId: activity.key };
         messages.push(...normalized.messages); activities.push(...normalized.activities);
         sourceOrdinal = normalized.nextSourceOrdinal;
       });
-      if (diffResult.status === 'fulfilled' && !diffResult.value.error && Array.isArray(diffResult.value.data) && diffResult.value.data.length > 0) activities.push({ key: `${session.nativeSessionId}:diff`, sourceOrdinal: sourceOrdinal++, kind: 'diff', title: 'Session changes', detail: historyDetail(diffResult.value.data), status: 'done', createdAt: session.updatedAt });
-      if (todoResult.status === 'fulfilled' && !todoResult.value.error && Array.isArray(todoResult.value.data) && todoResult.value.data.length > 0) activities.push({ key: `${session.nativeSessionId}:plan`, sourceOrdinal: sourceOrdinal++, kind: 'plan', title: 'Task plan', detail: historyDetail(todoResult.value.data), status: 'done', createdAt: session.updatedAt });
+      if (diffResult.status === 'fulfilled' && !diffResult.value.error && Array.isArray(diffResult.value.data) && diffResult.value.data.length > 0) activities.push(historyToolActivity(`${session.nativeSessionId}:diff`, 'fileChange', { name: 'fileChange', title: 'Session changes', files: diffResult.value.data, output: diffResult.value.data }, session.updatedAt, sourceOrdinal++));
+      if (todoResult.status === 'fulfilled' && !todoResult.value.error && Array.isArray(todoResult.value.data) && todoResult.value.data.length > 0) activities.push(historyToolActivity(`${session.nativeSessionId}:plan`, 'plan', { name: 'plan', title: 'Task plan', output: todoResult.value.data }, session.updatedAt, sourceOrdinal++));
       return { session: { ...session, messageCount: messages.length, ...(modelId ? { modelId } : {}) }, resumeCursor: { provider: 'opencode', sessionId: session.nativeSessionId }, messages, activities };
     } finally { await lease.release(); }
   }

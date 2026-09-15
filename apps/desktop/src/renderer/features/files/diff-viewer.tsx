@@ -11,6 +11,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Button } from '@hearth/ui/components/button';
+import { cn } from '@hearth/ui/lib/utils';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -28,9 +29,26 @@ import {
 import { ensureMonacoLanguage, MONACO_DARK_THEME, MONACO_LIGHT_THEME } from './monaco-setup';
 import type { SyntaxLanguageId } from './language';
 import { installMonacoScrollbarActivity } from './monaco-scrollbar-activity';
+import { parseUnifiedDiffLines } from './unified-diff';
 
 const MAX_DIFF_LINES_PER_SIDE = 120_000;
 const MAX_DIFF_CODE_UNITS = 6_000_000;
+
+/** Renders an immutable historical patch without inventing missing file contents. */
+export function UnifiedPatchViewer({ patch }: { patch: string }) {
+  return <div className="app-scrollbar code-font-size h-full min-h-0 overflow-auto overscroll-contain font-mono [scrollbar-gutter:stable]">
+    {parseUnifiedDiffLines(patch).map((line, index) => <div key={index} className={cn(
+      'grid w-max min-w-full grid-cols-[3.5rem_3.5rem_minmax(max-content,1fr)] leading-5',
+      line.kind === 'addition' && 'bg-emerald-500/12',
+      line.kind === 'deletion' && 'bg-destructive/15',
+      line.kind === 'meta' && 'text-muted-foreground',
+    )}>
+      <span className="select-none border-r border-border/40 px-2 text-right text-muted-foreground/55">{line.oldLine ?? ''}</span>
+      <span className="select-none border-r border-border/40 px-2 text-right text-muted-foreground/55">{line.newLine ?? ''}</span>
+      <code className={cn('whitespace-pre px-3', line.kind === 'addition' && 'text-emerald-400', line.kind === 'deletion' && 'text-red-400')}>{line.content || ' '}</code>
+    </div>)}
+  </div>;
+}
 
 function lineCount(value: string): number {
   let lines = 1;

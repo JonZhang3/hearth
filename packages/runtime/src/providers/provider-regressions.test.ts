@@ -117,6 +117,45 @@ describe('provider regression coverage', () => {
     expect(requests).toEqual([['thread/archive', { threadId: 'native-thread' }]]);
   });
 
+  test('Codex history preserves native Turn timing on the final assistant message', async () => {
+    const adapter = new CodexAdapter(config('codex')) as any;
+    const client = {
+      request: async (method: string) => method === 'initialize' ? {} : {
+        thread: {
+          id: 'native-thread',
+          turns: [{
+            id: 'native-turn',
+            startedAt: 1_788_771_600,
+            durationMs: 128_000,
+            items: [
+              { id: 'user-1', type: 'userMessage', content: [{ type: 'text', text: 'Fix it' }] },
+              { id: 'review-start', type: 'enteredReviewMode' },
+              { id: 'tool-1', type: 'commandExecution', command: 'bun test', commandActions: [{ type: 'read', command: 'sed src/app.ts', name: 'app.ts', path: '/tmp/hearth-provider-test/src/app.ts' }], aggregatedOutput: '1 test failed', exitCode: 1, status: 'failed' },
+              { id: 'review-end', type: 'exitedReviewMode' },
+              { id: 'change-1', type: 'fileChange', changes: [{ path: 'src/app.ts', diff: '@@ -1 +1 @@\n-old\n+new' }], status: 'completed' },
+              { id: 'assistant-1', type: 'agentMessage', text: 'Done' },
+            ],
+          }],
+        },
+      },
+      notify: () => undefined,
+      close: async () => undefined,
+    };
+    adapter.createClient = () => client;
+
+    const transcript = await adapter.readHistory({
+      nativeSessionId: 'native-thread', title: 'History',
+      createdAt: '2026-09-06T00:00:00.000Z', updatedAt: '2026-09-06T00:02:08.000Z',
+    }, '/tmp/hearth-provider-test');
+
+    expect(transcript.messages[0]?.createdAt).toBe('2026-09-07T09:00:00.000Z');
+    expect(transcript.messages.at(-1)?.updatedAt).toBe('2026-09-07T09:02:08.000Z');
+    expect(transcript.activities).toHaveLength(2);
+    expect(transcript.activities[0]).toEqual(expect.objectContaining({ status: 'failed', nativeTurnId: 'native-turn' }));
+    expect(ProviderToolActivityPayloadSchema.parse(transcript.activities[0]?.payload)).toMatchObject({ itemType: 'command', target: 'bun test', detail: '1 test failed', exitCode: 1, data: { item: { commandActions: [{ type: 'read', name: 'app.ts' }] } } });
+    expect(ProviderToolActivityPayloadSchema.parse(transcript.activities[1]?.payload)).toMatchObject({ itemType: 'file-change', changedFiles: ['src/app.ts'], detail: '@@ -1 +1 @@\n-old\n+new' });
+  });
+
   test('all Chat adapters send images and apply planning semantics', async () => {
     const images = [{ mimeType: 'image/png' as const, data: 'aGVhcnRo' }];
     const codex = new CodexAdapter(config('codex')) as any;

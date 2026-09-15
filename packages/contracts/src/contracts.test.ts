@@ -417,6 +417,12 @@ describe('runtime contracts', () => {
         previousPath: 'src/old.ts',
       }).previousPath,
     ).toBe('src/old.ts');
+    expect(GitDiffSourceSchema.safeParse({
+      kind: 'chat-checkpoint', threadId: 'thread-1', messageId: 'message-1', path: 'src/file.ts',
+    }).success).toBeTrue();
+    expect(GitDiffSourceSchema.safeParse({
+      kind: 'chat-activity', threadId: 'thread-1', activityId: 'activity-1', path: 'src/file.ts',
+    }).success).toBeTrue();
   });
 
   test('recovers drafts only for writable unstaged Git diffs', () => {

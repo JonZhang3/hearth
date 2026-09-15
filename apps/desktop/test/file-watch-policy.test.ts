@@ -72,9 +72,15 @@ describe('Workspace file watch policy', () => {
       id: 'commit-diff', kind: 'git-diff', title: 'tracked.ts', status: 'ready', workspaceId,
       source: { kind: 'commit', commit: 'abc1234', path: 'tracked.ts' }, createdAt: new Date(0).toISOString(),
     };
+    const activity: GitDiffTab = {
+      id: 'activity-diff', kind: 'git-diff', title: 'tracked.ts', status: 'ready', workspaceId,
+      source: { kind: 'chat-activity', threadId: 'thread-1', activityId: 'activity-1', path: 'tracked.ts' }, createdAt: new Date(0).toISOString(),
+    };
     expect(workspaceNeedsFileWatch(session({ tabs: [committed] }))).toBeFalse();
     expect(workspaceNeedsGitWatch(session({ tabs: [committed] }))).toBeTrue();
     expect(workspaceNeedsFileWatch(session({ tabs: [commit] }))).toBeFalse();
     expect(workspaceNeedsGitWatch(session({ tabs: [commit] }))).toBeFalse();
+    expect(workspaceNeedsFileWatch(session({ tabs: [activity] }))).toBeFalse();
+    expect(workspaceNeedsGitWatch(session({ tabs: [activity] }))).toBeFalse();
   });
 });

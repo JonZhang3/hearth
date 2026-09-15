@@ -11,7 +11,8 @@ export interface GitDiffToolbarState {
 export type GitDiffSourceSummary =
   | { key: `sourceControl.area.${Extract<GitDiffSource, { kind: 'status' }>['area']}` }
   | { key: 'sourceControl.comparisonAgainst'; values: { target: string } }
-  | { key: 'sourceControl.diffToolbar.commitSource'; values: { commit: string } };
+  | { key: 'sourceControl.diffToolbar.commitSource'; values: { commit: string } }
+  | { key: 'chatResponse.changedFiles' };
 
 export const DEFAULT_DIFF_LAYOUT_STORAGE_KEY = 'hearth-default-diff-layout';
 
@@ -89,6 +90,7 @@ export function gitDiffSourceSummary(source: GitDiffSource): GitDiffSourceSummar
   if (source.kind === 'committed') {
     return { key: 'sourceControl.comparisonAgainst', values: { target: source.target } };
   }
+  if (source.kind === 'chat-checkpoint' || source.kind === 'chat-activity') return { key: 'chatResponse.changedFiles' };
   return {
     key: 'sourceControl.diffToolbar.commitSource',
     values: { commit: source.commit.slice(0, 7) },

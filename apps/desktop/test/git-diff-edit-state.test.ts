@@ -16,6 +16,7 @@ describe('Git diff edit state', () => {
     expect(isEditableGitDiffSource({ kind: 'status', area: 'untracked', path: 'file.ts' })).toBe(false);
     expect(isEditableGitDiffSource({ kind: 'committed', target: 'main', path: 'file.ts' })).toBe(false);
     expect(isEditableGitDiffSource({ kind: 'commit', commit: 'abc1234', path: 'file.ts' })).toBe(false);
+    expect(isEditableGitDiffSource({ kind: 'chat-activity', threadId: 'thread-1', activityId: 'activity-1', path: 'file.ts' })).toBe(false);
   });
 
   test('refreshes clean content without replacing an unsaved draft', () => {

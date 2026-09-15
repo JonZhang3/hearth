@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@hearth/u
 import { useAppStore } from '../../store/app-store';
 
 /** Shows a fresh impact preview and requires an explicit confirmation before restoring files. */
-export function ChatRevertButton({ message }: { message: ChatMessage }) {
+export function ChatRevertButton({ message, compact = false }: { message: ChatMessage; compact?: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -36,7 +36,7 @@ export function ChatRevertButton({ message }: { message: ChatMessage }) {
     } catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
   };
-  return <><Button type="button" variant="ghost" size="sm" onClick={() => void read()}>{t('chatComposer.revert')}</Button><Dialog open={open} onOpenChange={(value) => { if (!busy) setOpen(value); }}><DialogContent closeLabel={t('chatComposer.close')}><DialogTitle>{t('chatComposer.revert')}</DialogTitle><DialogDescription>{t('chatComposer.revertDescription')}</DialogDescription>
+  return <><Button type="button" variant="ghost" size="sm" onClick={() => void read()}>{compact ? t('chatResponse.undo') : t('chatComposer.revert')}</Button><Dialog open={open} onOpenChange={(value) => { if (!busy) setOpen(value); }}><DialogContent closeLabel={t('chatComposer.close')}><DialogTitle>{t('chatComposer.revert')}</DialogTitle><DialogDescription>{t('chatComposer.revertDescription')}</DialogDescription>
     {preview ? <div className="app-scrollbar max-h-64 overflow-auto"><ul>{preview.paths.map((path) => <li key={path}>{path}</li>)}</ul>{preview.conflicts.length ? <p role="alert" className="text-destructive">{preview.conflicts.join(', ')}</p> : null}</div> : null}
     {error ? <p role="alert" className="text-destructive">{error}</p> : null}
     <Button type="button" variant="destructive" disabled={busy || !preview || preview.conflicts.length > 0} onClick={() => void execute()}>{t('chatComposer.revert')}</Button>

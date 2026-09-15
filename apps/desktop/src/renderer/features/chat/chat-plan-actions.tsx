@@ -1,22 +1,26 @@
-import { extractProposedPlan } from '@hearth/core';
-import { useState } from 'react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { Edit02Icon } from '@hugeicons/core-free-icons';
 import type { ChatMessageId, ThreadId } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
+import { Textarea } from '@hearth/ui/components/textarea';
 import { useAppStore } from '../../store/app-store';
-import { chatPlanTitle } from './chat-plan-card';
+import { ChatComposerBanner } from './chat-composer-banner';
 
-/** Extracts only an explicit completed plan from ordinary assistant content. */
-export function proposedChatPlan(content: string): string {
-  return extractProposedPlan(content) ?? '';
-}
-
-/** Offers explicit refinement and execution actions for a completed plan response. */
-export function ChatPlanActions({ threadId, messageId, content }: { threadId: ThreadId; messageId: ChatMessageId; content: string }) {
+/** Presents the mutually exclusive follow-up choices for one completed Plan. */
+export function ChatPlanActions({ threadId, messageId, content, modelControls, onDismiss }: {
+  threadId: ThreadId;
+  messageId: ChatMessageId;
+  content: string;
+  modelControls?: ReactNode;
+  onDismiss(): void;
+}) {
   const { t } = useTranslation();
   const state = useAppStore((store) => store.chatThreads[threadId]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  /** Starts implementation in the selected destination while keeping failures inside the decision panel. */
   const run = async (newChat: boolean) => {
     if (busy) return;
     setBusy(true); setError('');
@@ -25,15 +29,53 @@ export function ChatPlanActions({ threadId, messageId, content }: { threadId: Th
     finally { setBusy(false); }
   };
   const disabled = busy || Boolean(state?.mutation) || state?.status === 'running';
-  return <section aria-label={t('chatResponse.planFollowUp')} className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl border border-border/70 bg-card px-3 py-2 shadow-sm">
-    <div className="mr-auto min-w-0"><p className="text-xs text-muted-foreground">{t('chatResponse.planReady')}</p><p className="truncate text-sm font-medium">{chatPlanTitle(content) ?? t('chatResponse.plan')}</p></div>
-    {state?.draft.trim() ? <Button type="button" size="sm" disabled={disabled} onClick={() => {
-      void (async () => {
-        await useAppStore.getState().configureChatThread(threadId, { field: 'interactionMode', value: 'plan' });
-        if (useAppStore.getState().chatThreads[threadId]?.snapshot?.thread.interactionMode === 'plan') await useAppStore.getState().sendChatMessage(threadId);
-      })();
-    }}>{t('chatComposer.refine')}</Button> : <Button type="button" size="sm" disabled={disabled} onClick={() => void run(false)}>{t('chatComposer.implement')}</Button>}
-    {!state?.draft.trim() ? <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => void run(true)}>{t('chatComposer.implementNew')}</Button> : null}
-    {error ? <p role="alert" className="basis-full text-sm text-destructive">{error}</p> : null}
-  </section>;
+  const feedback = state?.draft ?? '';
+  /** Sends feedback as the next Plan turn without exposing the full Composer tool strip. */
+  const sendFeedback = () => {
+    if (disabled || !feedback.trim()) return;
+    void useAppStore.getState().sendChatMessage(threadId);
+  };
+  const handleFeedbackKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    sendFeedback();
+  };
+  return <div className="text-[length:var(--ui-font-size)]">
+    <div aria-label={t('chatResponse.planFollowUp')} className="rounded-[22px] border border-border/80 bg-card px-3 pb-2 pt-3 shadow-sm dark:shadow-none">
+      <div className="flex items-center justify-between gap-3 px-1">
+      <h3 className="font-medium text-foreground">{t('planUi.implementQuestion')}</h3>
+      <ChatComposerBanner.Dismiss disabled={disabled} aria-label={t('planUi.skip')} onClick={onDismiss} />
+      </div>
+      <div className="mt-3 grid gap-1.5">
+        <Button type="button" variant="ghost" disabled={disabled} className="h-auto min-h-11 justify-start gap-3 rounded-xl px-2.5 py-2 text-left" onClick={() => void run(false)}>
+          <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border text-xs text-muted-foreground">1</span>
+          <span>{t('planUi.implementCurrent')}</span>
+        </Button>
+        <Button type="button" variant="ghost" disabled={disabled} className="h-auto min-h-11 justify-start gap-3 rounded-xl px-2.5 py-2 text-left" onClick={() => void run(true)}>
+          <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border text-xs text-muted-foreground">2</span>
+          <span>{t('planUi.implementNew')}</span>
+        </Button>
+      </div>
+      <div className="mt-2 flex items-end gap-2 rounded-xl bg-muted/45 px-2 py-1.5">
+        <span className="mb-1 grid size-8 shrink-0 place-items-center rounded-full border border-border text-muted-foreground" aria-hidden="true">
+          <HugeiconsIcon icon={Edit02Icon} className="size-4" />
+        </span>
+        <Textarea
+          value={feedback}
+          rows={1}
+          disabled={disabled}
+          aria-label={t('planUi.feedbackPlaceholder')}
+          placeholder={t('planUi.feedbackPlaceholder')}
+          className="max-h-28 min-h-9 flex-1 resize-none border-0 bg-transparent px-1 py-2 shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
+          onChange={(event) => useAppStore.getState().setChatDraft(threadId, event.target.value)}
+          onKeyDown={handleFeedbackKeyDown}
+        />
+        <Button type="button" variant="ghost" size="sm" className="mb-0.5 shrink-0" disabled={feedback.trim() ? disabled : false} onClick={feedback.trim() ? sendFeedback : onDismiss}>
+          {t(feedback.trim() ? 'chat.send' : 'planUi.skip')}
+        </Button>
+      </div>
+      {error ? <p role="alert" className="px-1 pt-2 text-xs text-destructive">{error}</p> : null}
+    </div>
+    {modelControls ? <div className="mt-1.5 flex min-w-0 items-center px-1">{modelControls}</div> : null}
+  </div>;
 }

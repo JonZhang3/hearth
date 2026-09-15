@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { WorkspaceAgentSummarySchema } from '@hearth/contracts';
-import type { ApplicationSession, BrowserTab, ChatTab, ChatThreadSnapshot, FileDiskBaseline, FileTab, GitDiffTab, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderSettingsEntry, RuntimeMode, TerminalSession, ThreadId, WorkspaceAgentSummary, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
+import type { ApplicationSession, BrowserTab, ChatMessageId, ChatTab, ChatThreadSnapshot, FileDiskBaseline, FileTab, GitDiffTab, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderSettingsEntry, RuntimeMode, TerminalSession, ThreadId, WorkspaceAgentSummary, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
 import { createTerminalTab, createWorkspaceSession, insertWorkspacePreviewTab, insertWorkspaceTab, moveWorkspaceTab } from '@hearth/core';
 
 import {
@@ -426,6 +426,44 @@ describe('Renderer application store', () => {
       while (persisted.tabGroups[0]?.previewTabId !== null) await Promise.resolve();
       await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
       expect(persisted.tabGroups[0]?.previewTabId).toBeNull();
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('shows the optimistic user message while a preview Chat is still being pinned', async () => {
+    const previous = globalThis.window;
+    const { tab } = chatSession();
+    const session = insertWorkspacePreviewTab(createWorkspaceSession(WORKSPACE_ID), tab);
+    const pin = deferredValue<WorkspaceSession>();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: {
+        updateWorkspaceSession: async () => pin.promise,
+        chat: {
+          updateDraft: async () => chatSnapshot(1, 'Hello'),
+          send: async () => ({ snapshot: { ...chatSnapshot(2), messages: [useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.optimisticMessage!] } }),
+        },
+      } },
+    });
+    try {
+      useAppStore.setState({
+        workspaceSession: session,
+        chatThreads: {
+          [CHAT_THREAD_ID]: { snapshot: chatSnapshot(), draft: 'Hello', draftDirty: true, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 },
+        },
+      });
+
+      const sending = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+        mutation: 'send',
+        optimisticMessage: { role: 'user', content: 'Hello' },
+      });
+      pin.resolve({ ...session, tabGroups: session.tabGroups.map((group) => ({ ...group, previewTabId: null })) });
+      await sending;
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.optimisticMessage).toBeUndefined();
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -878,6 +916,79 @@ describe('Renderer application store', () => {
       anchorId: 'message:assistant-1',
       anchorOffset: 24,
     });
+  });
+
+  test('retains code block view state while a Runtime refresh replaces the Thread snapshot', async () => {
+    const previous = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: { chat: { getThread: async () => chatSnapshot(1) } } },
+    });
+    try {
+      const scrollPositions = new Map([['assistant-1:body:24', 184]]);
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: {
+            snapshot: chatSnapshot(), draft: '', draftDirty: false, draftSaving: false,
+            loading: false, status: 'idle', observedRevision: 0,
+            wrappedCodeBlocks: ['assistant-1:body:24'],
+            codeBlockScrollLeft: scrollPositions,
+          },
+        },
+      });
+      useAppStore.getState().applyChatUpdated({
+        eventId: 'code-wrap-refresh', type: 'chat.updated', createdAt: new Date(1).toISOString(),
+        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, revision: 1, status: 'idle',
+      });
+      while (useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.thread.revision !== 1) await Promise.resolve();
+
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.wrappedCodeBlocks).toEqual(['assistant-1:body:24']);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.codeBlockScrollLeft).toBe(scrollPositions);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.codeBlockScrollLeft?.get('assistant-1:body:24')).toBe(184);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('persists a dismissed Plan and clears the optimistic marker after refresh', async () => {
+    const previous = globalThis.window;
+    const messageId = 'plan-message' as ChatMessageId;
+    const initial = chatSnapshot();
+    const dismissed: ChatThreadSnapshot = {
+      ...initial,
+      thread: { ...initial.thread, dismissedPlanMessageIds: [messageId], revision: 1 },
+      activePlan: undefined,
+    };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat: {
+            action: async () => ({ action: 'plan.dismiss', revision: 1 }),
+            getThread: async () => dismissed,
+          },
+        },
+      },
+    });
+    useAppStore.setState({
+      chatThreads: {
+        [CHAT_THREAD_ID]: {
+          snapshot: initial, draft: '', draftDirty: false, draftSaving: false,
+          loading: false, status: 'idle', observedRevision: 0,
+        },
+      },
+    });
+    try {
+      const operation = useAppStore.getState().dismissChatPlan(CHAT_THREAD_ID, messageId);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.dismissedPlanMessageId).toBe(messageId);
+      await operation;
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.thread.dismissedPlanMessageIds).toEqual([messageId]);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.dismissedPlanMessageId).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
   });
 
   test('closes only the Chat view without querying or interrupting its background Thread', async () => {

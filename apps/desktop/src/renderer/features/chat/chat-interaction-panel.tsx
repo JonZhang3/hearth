@@ -45,7 +45,7 @@ export function ChatInteractionPanel({ activity, count, busy, error, onApproval,
     title={t('chatResponse.approval')}
     status={busy ? 'submitting' : 'pending'}
     statusLabel={<>{t(busy ? 'chatResponse.submitting' : 'chatResponse.pending')}{count > 1 ? ` · 1 / ${count}` : ''}</>}
-    className="border bg-card shadow-sm"
+    className="rounded-[22px] border border-border/80 bg-card shadow-sm dark:shadow-none"
     actions={<div className="flex flex-wrap gap-2">{activity.interaction?.options?.map((option) => <Button key={option.id} type="button" size="sm" disabled={busy} variant={option.id === 'accept' ? 'default' : 'outline'} className="rounded-full" onClick={() => activity.requestId && onApproval(activity.requestId, option.id)}>{t(`chatResponse.${option.label}`, { defaultValue: option.label })}</Button>)}</div>}
   >
     <pre className="app-scrollbar code-font-size max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono">{activity.interaction?.description ?? activity.detail ?? activity.title}</pre>
@@ -55,7 +55,7 @@ export function ChatInteractionPanel({ activity, count, busy, error, onApproval,
   return <fieldset ref={root} aria-busy={busy} onKeyDown={(event) => {
     if (event.nativeEvent.isComposing || event.key !== 'Enter' || busy) return;
     if (event.target instanceof HTMLInputElement && event.target.type === 'text' || event.target instanceof HTMLTextAreaElement && (event.metaKey || event.ctrlKey)) { event.preventDefault(); root.current?.querySelector<HTMLButtonElement>('[data-next-question]')?.click(); }
-  }} data-chat-interaction className="min-w-0 rounded-2xl border bg-card p-3 text-[length:var(--ui-font-size)] shadow-sm">
+  }} data-chat-interaction className="min-w-0 rounded-[22px] border border-border/80 bg-card p-3 text-[length:var(--ui-font-size)] shadow-sm dark:shadow-none">
     <legend className="sr-only">{t('chatComposer.pending')}</legend>
     <div className="mb-2 flex items-center justify-between gap-3 text-muted-foreground"><span>{t('chatResponse.question')}</span><span className="tabular-nums">{count > 1 ? `1 / ${count}` : null}</span></div>
     {question ? <div className="space-y-2">

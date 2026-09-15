@@ -25,7 +25,10 @@ function legacyFileChangeDetails(payload: Record<string, unknown>): Pick<Provide
 export function resolveChatToolPresentation(activity: ChatActivity): ProviderToolActivityPayload | undefined {
   const normalized = ProviderToolActivityPayloadSchema.safeParse(activity.payload);
   if (normalized.success) return normalized.data;
-  if (activity.eventType !== 'codex.fileChange.updated') return undefined;
+  const payload = asRecord(activity.payload);
+  const fileChange = activity.eventType === 'codex.fileChange.updated'
+    || activity.kind === 'diff' && (activity.title === 'fileChange' || payload?.type === 'fileChange');
+  if (!fileChange) return undefined;
   const details = legacyFileChangeDetails(activity.payload);
   return ProviderToolActivityPayloadSchema.parse({
     toolName: 'fileChange',

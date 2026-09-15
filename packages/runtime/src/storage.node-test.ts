@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { ChatMessageIdSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, ProviderSessionSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
+import { ChatMessageIdSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, ProviderSessionSchema, SshTargetSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
 import { RuntimeStorage } from './storage.ts';
 import { ChatActivitySchema } from '@hearth/contracts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
@@ -172,7 +172,7 @@ test('runtime storage migrates to product snapshots and removes experimental cha
     assert.ok(!names.includes('runtime_events'));
     assert.deepEqual(
       (inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     );
     inspected.close();
   } finally {
@@ -452,14 +452,96 @@ test('runtime storage synchronizes one native session into one durable Thread', 
   const thread = ChatThreadSchema.parse({ id: threadId, workspaceId, title: 'Imported', providerInstanceId: 'codex', modelId: 'gpt-5', runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: true, status: 'interrupted', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: createdAt });
   const session = ProviderSessionSchema.parse({ threadId, providerInstanceId: 'codex', provider: 'codex', status: 'interrupted', cwd: '/tmp/provider-history', runtimeMode: 'approval-required', modelSelection: { instanceId: 'codex', model: 'gpt-5', options: {} }, resumeCursor: { provider: 'codex', threadId: 'native-thread' }, createdAt, updatedAt: createdAt });
   const message = ChatMessageSchema.parse({ id: 'provider-history-message', threadId, ordinal: 0, role: 'user', content: 'Original prompt', status: 'done', createdAt, updatedAt: createdAt });
+  const obsoleteActivity = ChatActivitySchema.parse({ id: 'provider-history-obsolete', threadId, ordinal: 1, kind: 'tool', eventType: 'history.tool', status: 'done', title: 'Obsolete', payload: {}, createdAt, updatedAt: createdAt });
 
-  const first = storage.importProviderHistory('codex', 'native-thread', thread, session, [{ nativeKey: 'native-message', value: message }], []);
+  const first = storage.importProviderHistory('codex', 'native-thread', thread, session, [{ nativeKey: 'native-message', value: message }], [{ nativeKey: 'obsolete-activity', value: obsoleteActivity }]);
   const second = storage.importProviderHistory('codex', 'native-thread', { ...first, revision: 1 }, session, [{ nativeKey: 'native-message', value: { ...message, content: 'Updated prompt' } }], []);
+  assert.equal(storage.getChatSnapshot(threadId)?.activities.some(({ id }) => id === obsoleteActivity.id), false);
+
+  const liveAssistant = ChatMessageSchema.parse({
+    id: 'live-assistant-message', threadId, ordinal: 1, role: 'assistant', content: 'Observed live response',
+    status: 'done', createdAt, updatedAt: createdAt,
+  });
+  storage.saveChatMessageProjection({ ...second, nextOrdinal: 2, revision: 2 }, liveAssistant, 'live-assistant-event', 'content.completed');
+  const synchronized = storage.importProviderHistory(
+    'codex',
+    'native-thread',
+    { ...storage.getChatThread(threadId)!, revision: 3 },
+    session,
+    [
+      { nativeKey: 'native-message', value: { ...message, content: 'Updated prompt' } },
+      { nativeKey: 'native-assistant', value: { ...liveAssistant, id: ChatMessageIdSchema.parse('deterministic-native-assistant') } },
+    ],
+    [],
+    '2026-09-14T09:00:00.000Z',
+  );
 
   assert.equal(storage.getProviderHistoryThread('codex', 'native-thread'), threadId);
-  assert.equal(storage.getChatSnapshot(threadId)?.messages.length, 1);
-  assert.equal(storage.getChatSnapshot(threadId)?.messages[0]?.content, 'Updated prompt');
-  assert.equal(second.messageCount, 1);
+  assert.equal(storage.getChatSnapshot(threadId)?.messages.length, 2);
+  assert.ok(storage.getChatSnapshot(threadId)?.messages.some(({ content }) => content === 'Updated prompt'));
+  assert.equal(storage.getChatSnapshot(threadId)?.messages.find(({ content }) => content === 'Observed live response')?.id, liveAssistant.id);
+  assert.equal(synchronized.messageCount, 2);
+  const binding = storage.getProviderHistoryBinding(threadId);
+  assert.equal(binding?.providerInstanceId, 'codex');
+  assert.equal(binding?.nativeSessionId, 'native-thread');
+  assert.equal(binding?.threadId, threadId);
+  assert.equal(binding?.synchronizedAt, synchronized.updatedAt);
+  assert.equal(binding?.nativeUpdatedAt, '2026-09-14T09:00:00.000Z');
+  assert.equal(binding?.lastSyncError, null);
+  storage.close();
+});
+
+test('provider history reuses the local contextual user message through native Turn identity', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('provider-context-project');
+  const workspaceId = WorkspaceIdSchema.parse('provider-context-workspace');
+  const threadId = ThreadIdSchema.parse('provider-context-thread');
+  const localTurnId = TurnIdSchema.parse('local-turn');
+  const createdAt = '2026-09-14T08:00:00.000Z';
+  storage.saveProject({ id: projectId, name: 'History', rootPath: '/tmp/provider-context', vcs: 'none', createdAt, updatedAt: createdAt });
+  storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/provider-context', branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
+  const thread = ChatThreadSchema.parse({ id: threadId, workspaceId, title: 'Imported', providerInstanceId: 'codex', modelId: 'gpt-5', runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: true, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: createdAt });
+  const session = ProviderSessionSchema.parse({ threadId, providerInstanceId: 'codex', provider: 'codex', status: 'ready', cwd: '/tmp/provider-context', runtimeMode: 'approval-required', modelSelection: { instanceId: 'codex', model: 'gpt-5', options: {} }, resumeCursor: { provider: 'codex', threadId: 'native-thread' }, createdAt, updatedAt: createdAt });
+  storage.importProviderHistory('codex', 'native-thread', thread, session, [], []);
+
+  const document = {
+    version: 1 as const,
+    contexts: [{ id: '4f4269d0-1150-43d3-b8ce-289881933367', kind: 'file' as const, label: 'src/file.ts', text: 'Selected file contents' }],
+    images: [],
+  };
+  const localMessage = ChatMessageSchema.parse({
+    id: 'local-context-message', threadId, turnId: localTurnId, ordinal: 0, role: 'user',
+    content: 'Review this file', document, status: 'done', createdAt, updatedAt: createdAt,
+  });
+  storage.saveChatMessageProjection(
+    { ...storage.getChatThread(threadId)!, nextOrdinal: 1, revision: 1 },
+    localMessage,
+    'local-context-event',
+    'message.turn-assigned',
+  );
+  storage.saveTurn(threadId, localTurnId, 'completed', createdAt, { turnId: 'native-turn' });
+  assert.equal(storage.getProviderTurnIdByNativeTurn(threadId, 'native-turn'), localTurnId);
+
+  const expandedNativeMessage = ChatMessageSchema.parse({
+    id: 'native-context-message', threadId, turnId: TurnIdSchema.parse('old-projected-turn'), ordinal: 0,
+    role: 'user', content: 'Review this file\n\nSelected file contents', status: 'done', createdAt, updatedAt: createdAt,
+  });
+  storage.importProviderHistory(
+    'codex', 'native-thread', { ...storage.getChatThread(threadId)!, revision: 2 }, session,
+    [{ nativeKey: 'native-user', value: expandedNativeMessage }], [],
+  );
+  assert.equal(storage.getChatSnapshot(threadId)?.messages.length, 2);
+
+  storage.importProviderHistory(
+    'codex', 'native-thread', { ...storage.getChatThread(threadId)!, revision: 3 }, session,
+    [{ nativeKey: 'native-user', value: { ...expandedNativeMessage, turnId: localTurnId } }], [],
+  );
+  const messages = storage.getChatSnapshot(threadId)?.messages ?? [];
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0]?.id, localMessage.id);
+  assert.equal(messages[0]?.content, localMessage.content);
+  assert.deepEqual(messages[0]?.document, document);
+  assert.equal(storage.getProviderHistoryProjection('codex', 'native-thread', 'native-user', 'message'), localMessage.id);
   storage.close();
 });
 
@@ -508,7 +590,7 @@ test('migrates only dormant imported Threads from interrupted to idle', () => {
     storage.close();
 
     const legacy = new DatabaseSync(path);
-    legacy.exec('DELETE FROM schema_migrations WHERE version = 11;');
+    legacy.exec('DELETE FROM schema_migrations WHERE version >= 11;');
     legacy.close();
 
     const migrated = new RuntimeStorage(path);
@@ -799,6 +881,52 @@ test('runtime storage persists Project, Workspace, and recovery snapshots', () =
     reopened.deleteTerminalAgentRecovery(workspaceId, 'terminal-1');
     assert.equal(reopened.getTerminalAgentRecovery(workspaceId, 'terminal-1', 'pane-1'), undefined);
     reopened.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('runtime storage does not revive a dismissed or superseded Plan after reopening', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-dismissed-plan-'));
+  const path = join(directory, 'runtime.sqlite3');
+  try {
+    const storage = new RuntimeStorage(path);
+    const projectId = ProjectIdSchema.parse('project-dismissed-plan');
+    const workspaceId = WorkspaceIdSchema.parse('workspace-dismissed-plan');
+    const threadId = ThreadIdSchema.parse('thread-dismissed-plan');
+    const now = new Date(0).toISOString();
+    storage.saveProject({ id: projectId, name: 'Plan', rootPath: directory, vcs: 'git', createdAt: now, updatedAt: now });
+    storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: directory, branch: 'main', head: 'abc', isMainWorktree: true, availability: 'available' }]);
+    const thread = storage.createChatThread(ChatThreadSchema.parse({
+      id: threadId, workspaceId, title: 'Plan', providerInstanceId: 'codex', modelId: 'gpt-5',
+      runtimeMode: 'approval-required', interactionMode: 'plan', messageCount: 0,
+      configurationLocked: true, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt: now, updatedAt: now,
+    }));
+    const plan = ChatMessageSchema.parse({
+      id: 'dismissed-plan', threadId, role: 'assistant', stream: 'assistant', content: '# Plan', proposedPlan: true,
+      status: 'done', ordinal: 1, createdAt: now, updatedAt: now,
+    });
+    storage.saveChatMessageProjection({ ...thread, revision: 1 }, plan, 'dismissed-plan-event', 'plan.completed');
+    assert.equal(storage.getChatPlan(threadId)?.id, plan.id);
+    const current = storage.getChatThread(threadId)!;
+    storage.saveChatThread({ ...current, dismissedPlanMessageIds: [plan.id], revision: current.revision + 1 });
+    storage.close();
+
+    const reopened = new RuntimeStorage(path);
+    assert.deepEqual(reopened.getChatThread(threadId)?.dismissedPlanMessageIds, [plan.id]);
+    assert.equal(reopened.getChatPlan(threadId), undefined);
+    const dismissedThread = reopened.getChatThread(threadId)!;
+    const { dismissedPlanMessageIds: _dismissedPlanMessageIds, ...activeThread } = dismissedThread;
+    const followUp = ChatMessageSchema.parse({
+      id: 'follow-up-message', threadId, role: 'user', stream: 'assistant', content: 'Use a different approach',
+      status: 'done', ordinal: 2, createdAt: now, updatedAt: now,
+    });
+    reopened.saveChatMessageProjection({ ...activeThread, revision: activeThread.revision + 1 }, followUp, 'follow-up-event', 'message.completed');
+    reopened.close();
+
+    const reopenedAfterFollowUp = new RuntimeStorage(path);
+    assert.equal(reopenedAfterFollowUp.getChatPlan(threadId), undefined);
+    reopenedAfterFollowUp.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

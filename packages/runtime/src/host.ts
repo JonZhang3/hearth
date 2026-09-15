@@ -195,6 +195,8 @@ export class RuntimeHost {
         return this.chat.previewProviderHistory(request.params);
       case 'chat.providerHistory.import':
         return this.chat.importProviderHistory(request.params, this.sessions);
+      case 'chat.providerHistory.sync':
+        return this.chat.syncProviderHistory(request.params.threadId);
       case 'chat.thread.states':
         return this.chat.getStates(request.params.threadIds);
       case 'chat.thread.get':
@@ -260,7 +262,11 @@ export class RuntimeHost {
       case 'git.remotes':
         return this.git.remotes(request.params.workspaceId);
       case 'git.diff':
-        return this.git.diff(request.params.workspaceId, request.params.source);
+        return request.params.source.kind === 'chat-checkpoint'
+          ? this.chat.checkpointDiff(request.params.workspaceId, request.params.source)
+          : request.params.source.kind === 'chat-activity'
+            ? this.chat.activityDiff(request.params.workspaceId, request.params.source)
+          : this.git.diff(request.params.workspaceId, request.params.source);
       case 'git.change':
         return this.git.change(request.params);
       case 'git.commit':

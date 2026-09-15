@@ -28,8 +28,9 @@ export function chatFollowOutputAfterScroll(
   return !movedUp && (wasFollowing ? distanceToEnd < CHAT_FOLLOW_OUTPUT_THRESHOLD : atEnd);
 }
 
-/** Provides only the trailing space required to place the submitted row at the top. */
-export function chatEndPadding(viewportHeight: number, anchorStart: number, contentEnd: number): number {
+/** Provides temporary trailing space only while the submitted Turn still owns its send anchor. */
+export function chatEndPadding(viewportHeight: number, anchorStart: number, contentEnd: number, anchorActive = true): number {
+  if (!anchorActive) return CHAT_ANCHOR_OFFSET;
   return Math.max(CHAT_ANCHOR_OFFSET, viewportHeight - CHAT_ANCHOR_OFFSET - (contentEnd - anchorStart));
 }
 

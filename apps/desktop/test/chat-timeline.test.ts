@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProviderInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, type ChatThreadSnapshot } from '@hearth/contracts';
-import { buildChatTimeline, summarizeChatToolGroup, terminalAssistantMessageIds } from '../src/renderer/features/chat/chat-timeline';
+import { buildChatTimeline, formatChatDuration, summarizeChatToolGroup, terminalAssistantMessageIds } from '../src/renderer/features/chat/chat-timeline';
 
 const threadId = ThreadIdSchema.parse('thread-1');
 const turnId = TurnIdSchema.parse('turn-1');
@@ -47,8 +47,21 @@ describe('Chat Timeline', () => {
 
     const rows = buildChatTimeline(value);
     const group = rows.find((row) => row.type === 'tool-group');
-    expect(group?.type === 'tool-group' ? group.summary : null).toEqual({ action: 'edit', count: 2, failed: false });
-    expect(summarizeChatToolGroup(value.activities)).toEqual({ action: 'edit', count: 2, failed: false });
+    expect(group?.type === 'tool-group' ? group.summary : null).toEqual({ actions: [{ action: 'edit', count: 2 }], failed: false });
+    expect(summarizeChatToolGroup(value.activities)).toEqual({ actions: [{ action: 'edit', count: 2 }], failed: false });
+  });
+
+  test('presents imported file-change history as tool activity without native patch details', () => {
+    const value = snapshot();
+    value.activities.push(ChatActivitySchema.parse({
+      id: 'history-change', threadId, turnId, toolCallId: 'change-1', ordinal: 1,
+      kind: 'diff', eventType: 'history.diff', status: 'done', title: 'fileChange',
+      payload: { type: 'fileChange' }, createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z',
+    }));
+
+    const row = buildChatTimeline(value)[0];
+    expect(row?.type).toBe('tool-group');
+    expect(row?.type === 'tool-group' ? row.summary : null).toEqual({ actions: [{ action: 'edit', count: 1 }], failed: false });
   });
 
   test('keeps the active Task Plan in the Composer instead of duplicating it in the Timeline', () => {
@@ -68,16 +81,36 @@ describe('Chat Timeline', () => {
 
     const group = buildChatTimeline(value).find((row) => row.type === 'tool-group');
     expect(group?.type === 'tool-group' ? group.values : []).toHaveLength(1);
-    expect(group?.type === 'tool-group' ? group.summary : null).toEqual({ action: 'edit', count: 2, failed: false });
+    expect(group?.type === 'tool-group' ? group.summary : null).toEqual({ actions: [{ action: 'edit', count: 2 }], failed: false });
   });
 
-  test('uses a generic failed summary for mixed tool actions', () => {
+  test('retains each action category in a mixed failed tool summary', () => {
     const activities = [
       ChatActivitySchema.parse({ id: 'read', threadId, turnId, ordinal: 1, kind: 'tool', eventType: 'item.completed', status: 'done', title: 'Read file', payload: { toolName: 'read', itemType: 'file-read', action: 'read', status: 'completed' }, createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z' }),
       ChatActivitySchema.parse({ id: 'run', threadId, turnId, ordinal: 2, kind: 'tool', eventType: 'item.completed', status: 'failed', title: 'Ran command', payload: { toolName: 'run', itemType: 'command', action: 'run', status: 'failed' }, createdAt: '2026-09-04T00:00:02.000Z', updatedAt: '2026-09-04T00:00:02.000Z' }),
     ];
 
-    expect(summarizeChatToolGroup(activities)).toEqual({ action: 'tool', count: 2, failed: true });
+    expect(summarizeChatToolGroup(activities)).toEqual({ actions: [{ action: 'read', count: 1 }, { action: 'run', count: 1 }], failed: true });
+  });
+
+  test('summarizes one command activity by its structured action rows', () => {
+    const activity = ChatActivitySchema.parse({
+      id: 'command', threadId, turnId, ordinal: 1, kind: 'tool', eventType: 'history.tool', status: 'done', title: 'Command',
+      payload: {
+        toolName: 'commandExecution', itemType: 'command', action: 'run', status: 'completed',
+        data: { item: { commandActions: [
+          { type: 'read', command: 'sed src/app.ts', path: 'src/app.ts' },
+          { type: 'search', command: 'rg needle src', path: 'src', query: 'needle' },
+          { type: 'unknown', command: 'bun test' },
+        ] } },
+      },
+      createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z',
+    });
+
+    expect(summarizeChatToolGroup([activity])).toEqual({
+      actions: [{ action: 'read', count: 1 }, { action: 'search', count: 1 }, { action: 'run', count: 1 }],
+      failed: false,
+    });
   });
 
   test('uses provider-neutral ordinals when timestamps arrive out of order', () => {
@@ -135,8 +168,22 @@ describe('Chat Timeline', () => {
     value.activities.push(ChatActivitySchema.parse({ id: 'tool-1', threadId, turnId, ordinal: 2, kind: 'tool', eventType: 'item.completed', status: 'done', title: 'Read file', payload: {}, createdAt: '2026-09-04T00:00:02.000Z', updatedAt: '2026-09-04T00:00:02.000Z' }));
 
     expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message']);
-    expect(buildChatTimeline(value, { expandedTurnIds: new Set([turnId]) }).map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message', 'tool-group', 'message']);
+    const fold = buildChatTimeline(value).find((row) => row.type === 'turn-fold');
+    expect(fold?.type === 'turn-fold' ? fold.hidden.map(({ type }) => type) : []).toEqual(['message', 'tool-group']);
     expect(terminalAssistantMessageIds(value.messages)).toEqual(new Set(['assistant-1']));
+  });
+
+  test('anchors a completed Turn header after the user even when imported activity lacks a Turn id', () => {
+    const value = snapshot();
+    value.messages.push(
+      ChatMessageSchema.parse({ id: 'user-1', threadId, turnId, role: 'user', content: 'Work', ordinal: 0, status: 'done', createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z' }),
+      ChatMessageSchema.parse({ id: 'assistant-1', threadId, turnId, role: 'assistant', content: 'Done', ordinal: 2, status: 'done', createdAt: '2026-09-04T00:00:03.000Z', updatedAt: '2026-09-04T00:00:03.000Z' }),
+    );
+    value.activities.push(ChatActivitySchema.parse({ id: 'tool-1', threadId, ordinal: 1, kind: 'tool', eventType: 'item.completed', status: 'done', title: 'Run', payload: {}, createdAt: '2026-09-04T00:00:02.000Z', updatedAt: '2026-09-04T00:00:02.000Z' }));
+
+    const rows = buildChatTimeline(value);
+    expect(rows.map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message']);
+    expect(rows[1]?.type === 'turn-fold' ? rows[1].hidden.map(({ type }) => type) : []).toEqual(['tool-group']);
   });
 
   test('keeps completed Turn duration visible without intermediate output', () => {
@@ -158,7 +205,7 @@ describe('Chat Timeline', () => {
     expect(working?.type === 'working' ? working.startedAt : null).toBe(nextUser.createdAt);
   });
 
-  test('keeps the completed Turn header above visible failed tool activity', () => {
+  test('keeps failed tool activity inside the completed Turn disclosure', () => {
     const value = snapshot();
     value.messages.push(
       ChatMessageSchema.parse({ id: 'user-1', threadId, turnId, role: 'user', content: 'Work', ordinal: 0, status: 'done', createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z' }),
@@ -166,7 +213,15 @@ describe('Chat Timeline', () => {
     );
     value.activities.push(ChatActivitySchema.parse({ id: 'tool-1', threadId, turnId, ordinal: 1, kind: 'tool', eventType: 'item.completed', status: 'failed', title: 'Ran command', payload: {}, createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z' }));
 
-    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(['message', 'turn-fold', 'tool-group', 'message']);
+    const rows = buildChatTimeline(value);
+    expect(rows.map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message']);
+    expect(rows[1]?.type === 'turn-fold' ? rows[1].hidden.map(({ type }) => type) : []).toEqual(['tool-group']);
+  });
+
+  test('formats short and minute-long Turn durations without displaying zero seconds', () => {
+    expect(formatChatDuration(2)).toBe('2ms');
+    expect(formatChatDuration(2_400)).toBe('2.4s');
+    expect(formatChatDuration(128_000)).toBe('2m 8s');
   });
 
   test('keeps the completed Turn header above tool activity when no terminal response exists', () => {

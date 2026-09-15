@@ -116,13 +116,16 @@ interface WorkspaceSlice {
 
 export interface ChatThreadState {
   expandedItems?: string[];
+  wrappedCodeBlocks?: string[];
+  codeBlockScrollLeft?: Map<string, number>;
+  dismissedPlanMessageId?: ChatMessageId;
   snapshot?: ChatThreadSnapshot;
   draft: string;
   draftDocument?: ChatDraftDocument;
   draftDirty: boolean;
   draftSaving: boolean;
   loading: boolean;
-  mutation?: 'retry' | 'configuration' | 'send' | 'interrupt' | 'approval' | 'user-input';
+  mutation?: 'retry' | 'history-sync' | 'configuration' | 'send' | 'interrupt' | 'approval' | 'user-input';
   configurationPendingFields?: ChatConfigurationField[];
   status?: ChatThreadStatus;
   observedRevision: number;
@@ -143,6 +146,7 @@ interface ChatSlice {
   chatScrollByThread: Record<string, ChatScrollState>;
   applyChatUpdated(event: ChatUpdatedEvent): void;
   loadChatThread(threadId: ThreadId): Promise<void>;
+  syncProviderHistory(threadId: ThreadId): Promise<void>;
   retryChatSession(threadId: ThreadId): Promise<void>;
   loadEarlierChatTurns(threadId: ThreadId): Promise<void>;
   configureChatThread(threadId: ThreadId, update: ChatConfigurationUpdate): Promise<void>;
@@ -151,6 +155,7 @@ interface ChatSlice {
   flushAllChatDrafts(): Promise<void>;
   sendChatMessage(threadId: ThreadId): Promise<void>;
   implementChatPlan(threadId: ThreadId, messageId: ChatMessageId, markdown: string, newChat: boolean): Promise<void>;
+  dismissChatPlan(threadId: ThreadId, messageId: ChatMessageId): Promise<void>;
   createContextChat(workspaceId: WorkspaceId): Promise<ThreadId>;
   manageAgent(summary: WorkspaceAgentSummary, action: 'rename' | 'archive' | 'close', title?: string): Promise<void>;
   restoreArchivedChat(threadId: ThreadId): Promise<void>;
@@ -499,6 +504,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
           ...state.chatThreads,
           [threadId]: {
             expandedItems: current?.expandedItems,
+            wrappedCodeBlocks: current?.wrappedCodeBlocks,
+            codeBlockScrollLeft: current?.codeBlockScrollLeft ?? new Map(),
+            dismissedPlanMessageId: current?.dismissedPlanMessageId && !snapshot.thread.dismissedPlanMessageIds?.includes(current.dismissedPlanMessageId)
+              ? current.dismissedPlanMessageId
+              : undefined,
             snapshot: mergedSnapshot,
             draft: current?.draftDirty ? current.draft : snapshot.thread.draft,
             draftDocument: current?.draftDirty ? current.draftDocument : snapshot.thread.draftDocument,
@@ -1064,6 +1074,23 @@ export const useAppStore = create<AppStore>()((set, get) => {
       await refreshChatThread(threadId, current?.observedRevision ?? 0, true).catch(() => undefined);
     },
 
+    /** Refreshes a linked native transcript while retaining the last readable snapshot on failure. */
+    async syncProviderHistory(threadId) {
+      const current = get().chatThreads[threadId];
+      if (!current?.snapshot?.providerHistorySync || current.mutation) return;
+      const synchronizedAt = Date.parse(current.snapshot.providerHistorySync.synchronizedAt ?? '');
+      if (current.snapshot.providerHistorySync.status === 'current' && Number.isFinite(synchronizedAt) && Date.now() - synchronizedAt < 5_000) return;
+      set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'history-sync' } } }));
+      try {
+        applyChatSnapshot(await window.hearth.chat.syncProviderHistory({ threadId }));
+      } catch {
+        const cached = await window.hearth.chat.getThread(threadId).catch(() => undefined);
+        if (cached) applyChatSnapshot(cached);
+      } finally {
+        set((state) => state.chatThreads[threadId] ? ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } } }) : state);
+      }
+    },
+
     async loadEarlierChatTurns(threadId) {
       const current = get().chatThreads[threadId];
       const activityCursor = current?.snapshot?.page?.beforeActivityCursor;
@@ -1254,6 +1281,26 @@ export const useAppStore = create<AppStore>()((set, get) => {
       await get().sendChatMessage(targetId);
     },
 
+    /** Persists one dismissed Plan while hiding it immediately in the active Renderer. */
+    async dismissChatPlan(threadId, messageId) {
+      const current = get().chatThreads[threadId];
+      if (!current?.snapshot || current.dismissedPlanMessageId) return;
+      set((state) => {
+        const latest = state.chatThreads[threadId];
+        return latest ? { chatThreads: { ...state.chatThreads, [threadId]: { ...latest, dismissedPlanMessageId: messageId } } } : state;
+      });
+      try {
+        await window.hearth.chat.action(threadId, { action: 'plan.dismiss', messageId });
+        applyChatSnapshot(await window.hearth.chat.getThread(threadId));
+      } catch (reason) {
+        set((state) => {
+          const latest = state.chatThreads[threadId];
+          if (!latest || latest.dismissedPlanMessageId !== messageId) return state;
+          return { chatThreads: { ...state.chatThreads, [threadId]: { ...latest, dismissedPlanMessageId: undefined, error: errorMessage(reason) } } };
+        });
+      }
+    },
+
     async sendChatMessage(threadId) {
       const current = get().chatThreads[threadId];
       const content = current?.draft.trim();
@@ -1274,7 +1321,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
         updatedAt: sendStartedAt,
       };
       const tabId = get().workspaceSession?.tabs.find((tab) => tab.kind === 'chat' && tab.threadId === threadId)?.id;
-      if (tabId) await get().pinTab(tabId);
       set((state) => ({
         chatThreads: {
           ...state.chatThreads,
@@ -1290,6 +1336,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         chatScrollByThread: { ...state.chatScrollByThread, [threadId]: { followOutput: false, anchorId: `message:${messageId}`, anchorOffset: -16 } },
       }));
       try {
+        if (tabId) await get().pinTab(tabId);
         await flushChatDraft(threadId);
         const latest = get().chatThreads[threadId]?.snapshot;
         if (!latest) return;
@@ -2193,6 +2240,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
       await persistWorkspace(activateWorkspaceTab(session, tabId));
       get().clearVisibleAgentUnread();
+      const chat = session.tabs.find((tab): tab is ChatTab => tab.id === tabId && tab.kind === 'chat' && tab.status === 'ready');
+      if (chat) await get().syncProviderHistory(chat.threadId);
     },
 
     /** Pins one main-area preview Tab while preserving its resource and exact placement. */

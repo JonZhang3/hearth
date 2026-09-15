@@ -4,6 +4,7 @@ import { AgentActivitySchema } from './agent.ts';
 import { UserInputAnswerDetailsSchema, ModelSelectionOptionsSchema, ModelSelectionSchema, ProviderInstanceIdSchema, ProviderKindSchema, RuntimeModeSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
 import { TerminalPaneIdSchema, TerminalSessionIdSchema, TerminalTabIdSchema } from './terminal.ts';
 import { WorkspaceIdSchema, WorkspaceSessionSchema, WorkspaceTabGroupIdSchema } from './workspace.ts';
+import { FileRelativePathSchema } from './files.ts';
 
 /** Maximum detail retained for one projected Chat activity. */
 export const CHAT_ACTIVITY_DETAIL_MAX_LENGTH = 256 * 1024;
@@ -84,6 +85,25 @@ export const ChatActivitySchema = z.object({
 });
 export type ChatActivity = z.infer<typeof ChatActivitySchema>;
 
+export const ChatTurnFileChangeSchema = z.object({
+  path: FileRelativePathSchema,
+  previousPath: FileRelativePathSchema.optional(),
+  kind: z.enum(['added', 'modified', 'deleted']),
+  additions: z.number().int().nonnegative().nullable(),
+  deletions: z.number().int().nonnegative().nullable(),
+  activityId: z.string().min(1).optional(),
+});
+export type ChatTurnFileChange = z.infer<typeof ChatTurnFileChangeSchema>;
+
+export const ChatTurnFileSummarySchema = z.object({
+  turnId: TurnIdSchema,
+  messageId: ChatMessageIdSchema.optional(),
+  assistantMessageId: ChatMessageIdSchema.optional(),
+  source: z.enum(['checkpoint', 'provider']),
+  files: z.array(ChatTurnFileChangeSchema).max(1_000),
+});
+export type ChatTurnFileSummary = z.infer<typeof ChatTurnFileSummarySchema>;
+
 export const ChatThreadStatusSchema = z.enum(['idle', 'running', 'interrupted', 'failed', 'recovery-failed']);
 export type ChatThreadStatus = z.infer<typeof ChatThreadStatusSchema>;
 
@@ -107,6 +127,7 @@ export const ChatThreadSchema = z.object({
   activeTurnId: TurnIdSchema.nullable(),
   latestTurn: ChatLatestTurnSchema.nullable().default(null),
   implementedPlans: z.array(z.object({ messageId: z.string(), targetThreadId: z.string(), targetMessageId: z.string() })).optional(),
+  dismissedPlanMessageIds: z.array(ChatMessageIdSchema).max(100).optional(),
   retiredTurnIds: z.array(TurnIdSchema).optional(),
   usage: z.object({ usedTokens: z.number().nonnegative(), maxTokens: z.number().positive().optional(), totalProcessedTokens: z.number().nonnegative().optional(), modelId: z.string().optional(), compactsAutomatically: z.boolean().optional() }).optional(),
   revision: z.number().int().nonnegative(),
@@ -196,9 +217,16 @@ export type ChatThreadReadInput = z.infer<typeof ChatThreadReadInputSchema>;
 
 export const ChatThreadSnapshotSchema = z.object({
   thread: ChatThreadSchema,
+  providerHistorySync: z.object({
+    status: z.enum(['current', 'stale']),
+    synchronizedAt: z.string().datetime().nullable(),
+    nativeUpdatedAt: z.string().datetime().nullable(),
+    error: z.string().optional(),
+  }).optional(),
   activePlan: ChatMessageSchema.optional(),
   pendingInteractions: z.array(ChatActivitySchema).optional(),
   capabilities: z.object({ images: z.boolean(), plan: z.boolean(), skills: z.boolean(), commands: z.boolean(), revert: z.boolean() }).optional(),
+  turnFileChanges: z.array(ChatTurnFileSummarySchema).max(100).optional(),
   messages: z.array(ChatMessageSchema).max(CHAT_SNAPSHOT_MESSAGE_LIMIT),
   activities: z.array(ChatActivitySchema).max(CHAT_SNAPSHOT_ACTIVITY_LIMIT),
   page: z.object({
@@ -307,6 +335,9 @@ export const ProviderHistoryImportInputSchema = z.object({
   targetGroupId: WorkspaceTabGroupIdSchema,
 });
 export type ProviderHistoryImportInput = z.infer<typeof ProviderHistoryImportInputSchema>;
+
+export const ProviderHistorySyncInputSchema = z.object({ threadId: ThreadIdSchema });
+export type ProviderHistorySyncInput = z.infer<typeof ProviderHistorySyncInputSchema>;
 
 export const ChatThreadConfigurationInputSchema = z.object({
   threadId: ThreadIdSchema,

@@ -66,10 +66,13 @@ export class PiAdapter implements ProviderAdapter {
       if (entry.type === 'message') {
         const message = asRecord(entry.message);
         const normalized = normalizeHistoryMessage(key, message?.role, message, timestamp, sourceOrdinal);
+        for (const projected of normalized.messages) projected.providerRefs = { sessionId: session.nativeSessionId, entryId: key, itemId: projected.key };
+        for (const activity of normalized.activities) activity.providerRefs = { sessionId: session.nativeSessionId, entryId: key, itemId: activity.key };
         messages.push(...normalized.messages); activities.push(...normalized.activities);
         sourceOrdinal = normalized.nextSourceOrdinal;
       } else if (entry.type === 'compaction' || entry.type === 'branch_summary') {
         const normalized = normalizeHistoryMessage(key, 'system', entry, timestamp, sourceOrdinal);
+        for (const activity of normalized.activities) activity.providerRefs = { sessionId: session.nativeSessionId, entryId: key, itemId: activity.key };
         activities.push(...normalized.activities);
         sourceOrdinal = normalized.nextSourceOrdinal;
       } else if (entry.type === 'model_change' && typeof entry.provider === 'string' && typeof entry.modelId === 'string') session = { ...session, modelId: `${entry.provider}/${entry.modelId}` };

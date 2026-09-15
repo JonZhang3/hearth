@@ -26,6 +26,7 @@ import {
   RefreshIcon,
   Search01Icon,
   Shield01Icon,
+  SourceCodeIcon,
   SparklesIcon,
   StopIcon,
   Tick02Icon,
@@ -69,6 +70,7 @@ export const Plus = iconComponent(Add01Icon);
 export const RotateCcw = iconComponent(RefreshIcon);
 export const Search = iconComponent(Search01Icon);
 export const ShieldCheck = iconComponent(Shield01Icon);
+export const SourceCode = iconComponent(SourceCodeIcon);
 export const Sparkles = iconComponent(SparklesIcon ?? AiMagicIcon);
 export const Square = iconComponent(StopIcon);
 export const SquareTerminal = iconComponent(ComputerTerminal01Icon);

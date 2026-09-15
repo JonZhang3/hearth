@@ -44,6 +44,13 @@ describe('Git diff refresh state', () => {
     });
   });
 
+  test('preserves an immutable historical patch without fabricating file snapshots', () => {
+    const patch = '@@ -10,1 +10,1 @@\n-before\n+after';
+    const state = mergeGitDiffResult({ status: 'loading' }, { path: 'src/file.ts', state: 'patch', patch });
+    expect(state).toEqual({ status: 'patch', patch });
+    expect(mergeGitDiffResult(state, { path: 'src/file.ts', state: 'patch', patch })).toBe(state);
+  });
+
   test('retains settled content after a background failure but exposes an initial failure', () => {
     const current: GitDiffViewState = { status: 'ready', original: 'before', modified: 'after' };
     expect(mergeGitDiffRefreshError(current)).toBe(current);

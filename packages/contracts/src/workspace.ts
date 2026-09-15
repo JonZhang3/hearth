@@ -370,6 +370,8 @@ const GitDiffTabBodySchema = z.object({
     z.object({ kind: z.literal('status'), area: z.enum(['conflict', 'staged', 'unstaged', 'untracked']), path: z.string().min(1).max(4096), previousPath: z.string().min(1).max(4096).optional() }),
     z.object({ kind: z.literal('committed'), target: z.string().min(1).max(1024), path: z.string().min(1).max(4096), previousPath: z.string().min(1).max(4096).optional() }),
     z.object({ kind: z.literal('commit'), commit: z.string().min(1).max(1024), path: z.string().min(1).max(4096), previousPath: z.string().min(1).max(4096).optional() }),
+    z.object({ kind: z.literal('chat-checkpoint'), threadId: ThreadIdSchema, messageId: z.string().min(1).brand<'ChatMessageId'>(), path: z.string().min(1).max(4096), previousPath: z.string().min(1).max(4096).optional() }),
+    z.object({ kind: z.literal('chat-activity'), threadId: ThreadIdSchema, activityId: z.string().min(1), path: z.string().min(1).max(4096), previousPath: z.string().min(1).max(4096).optional() }),
   ]),
   dirtyDraftContent: z.string().optional(),
   diskBaseline: FileDiskBaselineSchema.optional(),

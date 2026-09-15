@@ -2,13 +2,15 @@ import type { GitDiffTab } from '@hearth/contracts';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@hearth/ui/components/empty';
 import { Skeleton } from '@hearth/ui/components/skeleton';
 import { Button } from '@hearth/ui/components/button';
+import { Copy01Icon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useAppStore } from '../../store/app-store';
 import { matchesKeyboardShortcut } from '../shortcuts/shortcut-registry';
 import { detectLanguage } from './language';
-import { FileDiffViewer } from './diff-viewer';
+import { FileDiffViewer, UnifiedPatchViewer } from './diff-viewer';
 import { isEditableGitDiffSource } from './git-diff-edit-state';
 import { gitDiffSourceSummary } from './git-diff-preferences';
 import {
@@ -60,7 +62,7 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
   useEffect(() => load(true), [load]);
 
   useEffect(() => {
-    if (tab.source.kind === 'commit') return;
+    if (tab.source.kind === 'commit' || tab.source.kind === 'chat-checkpoint' || tab.source.kind === 'chat-activity') return;
     let cancelLoad: (() => void) | undefined;
     let timer: number | undefined;
     const refresh = (): void => {
@@ -121,7 +123,25 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
     return () => window.removeEventListener('keydown', handleSaveShortcut, true);
   }, [editable, save]);
 
+  const sourceSummary = gitDiffSourceSummary(tab.source);
+  const sourceLabel = sourceSummary.key === 'sourceControl.comparisonAgainst'
+    ? t(sourceSummary.key, sourceSummary.values)
+    : sourceSummary.key === 'sourceControl.diffToolbar.commitSource'
+      ? t(sourceSummary.key, sourceSummary.values)
+      : t(sourceSummary.key);
+
   if (state.status === 'loading') return <Skeleton className="m-4 min-h-0 flex-1" />;
+  if (state.status === 'patch') {
+    return <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-2">
+        <span className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground" title={sourceLabel}>{sourceLabel}</span>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={t('chatResponse.copy')} onClick={() => void window.hearth.clipboard.writeText(state.patch)}>
+          <HugeiconsIcon icon={Copy01Icon} className="size-4" aria-hidden="true" />
+        </Button>
+      </header>
+      <div className="min-h-0 flex-1 overflow-hidden"><UnifiedPatchViewer patch={state.patch} /></div>
+    </div>;
+  }
   if (state.status !== 'ready') {
     const key = state.status === 'error' ? 'loadFailed' : state.kind;
     return (
@@ -133,12 +153,6 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
       </Empty>
     );
   }
-  const sourceSummary = gitDiffSourceSummary(tab.source);
-  const sourceLabel = sourceSummary.key === 'sourceControl.comparisonAgainst'
-    ? t(sourceSummary.key, sourceSummary.values)
-    : sourceSummary.key === 'sourceControl.diffToolbar.commitSource'
-      ? t(sourceSummary.key, sourceSummary.values)
-      : t(sourceSummary.key);
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {workingCopy?.conflict && conflictContent !== undefined ? (

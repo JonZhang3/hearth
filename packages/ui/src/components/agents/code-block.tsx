@@ -1,8 +1,10 @@
 "use client";
 // beui.dev/components/agents/code-block
 
-import { Check, Copy, FileCode2, LoaderCircle } from "@hearth/ui/components/agents/hugeicons";
-import { motion, useReducedMotion } from "motion/react";
+import { Check, Copy, LoaderCircle, SourceCode } from "@hearth/ui/components/agents/hugeicons";
+import { Button } from "@hearth/ui/components/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@hearth/ui/components/tooltip";
+import { useReducedMotion } from "motion/react";
 import {
   type ReactNode,
   useCallback,
@@ -17,7 +19,6 @@ import {
   AgentCodeLine,
   useAgentCodeTokens,
 } from "@hearth/ui/components/agents/agent-code";
-import { SPRING_PRESS } from "@hearth/ui/lib/ease";
 import { cn } from "@hearth/ui/lib/utils";
 
 export type CodeBlockStatus = "streaming" | "complete";
@@ -27,12 +28,13 @@ export interface CodeBlockProps {
   language?: AgentCodeLanguage;
   filename?: ReactNode;
   status?: CodeBlockStatus;
-  showLineNumbers?: boolean;
   highlightLines?: number[];
-  maxHeight?: number;
   wrap?: boolean;
+  initialScrollLeft?: number;
+  onScrollLeftChange?: (scrollLeft: number) => void;
   copyable?: boolean;
   onCopy?: () => void | Promise<void>;
+  headerActions?: ReactNode;
   className?: string;
 }
 
@@ -41,12 +43,13 @@ export function CodeBlock({
   language = "typescript",
   filename,
   status = "complete",
-  showLineNumbers = true,
   highlightLines = [],
-  maxHeight = 280,
   wrap = false,
+  initialScrollLeft,
+  onScrollLeftChange,
   copyable = true,
   onCopy,
+  headerActions,
   className,
 }: CodeBlockProps) {
   const reduce = useReducedMotion() ?? false;
@@ -75,21 +78,19 @@ export function CodeBlock({
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
-    if (!viewport || !streaming) return;
-
+    if (!viewport || initialScrollLeft === undefined) return;
+    const target = wrap ? 0 : initialScrollLeft;
+    viewport.scrollLeft = target;
     const frame = requestAnimationFrame(() => {
-      if (viewport.scrollHeight <= viewport.clientHeight) return;
-      if (typeof viewport.scrollTo === "function") {
-        viewport.scrollTo({
-          top: viewport.scrollHeight,
-          behavior: reduce ? "auto" : "smooth",
-        });
-      } else {
-        viewport.scrollTop = viewport.scrollHeight;
-      }
+      viewport.scrollLeft = target;
     });
     return () => cancelAnimationFrame(frame);
-  });
+  }, [initialScrollLeft, wrap]);
+
+  useLayoutEffect(() => {
+    if (!wrap) return;
+    onScrollLeftChange?.(0);
+  }, [onScrollLeftChange, wrap]);
 
   const handleCopy = useCallback(async () => {
     if (onCopy) await onCopy();
@@ -105,54 +106,40 @@ export function CodeBlock({
       data-state={status}
       aria-busy={streaming}
       className={cn(
-        "w-full overflow-hidden rounded-2xl bg-muted/80 text-[length:var(--ui-font-size)]",
+        "w-full overflow-hidden rounded-2xl bg-muted/65 text-[length:var(--ui-font-size)]",
         className,
       )}
     >
-      <div className="flex h-10 items-center gap-2.5 px-3">
-        <FileCode2
+      <div className="flex h-12 items-center gap-2.5 px-5">
+        <SourceCode
           aria-hidden="true"
-          className="size-3.5 shrink-0 text-muted-foreground/70"
+          className="size-4 shrink-0 text-foreground/85"
         />
         {filename ? (
           <span className="min-w-0 truncate font-mono text-[length:var(--ui-font-size)] text-foreground/80">
             {filename}
           </span>
         ) : null}
-        <span className="text-[length:var(--ui-font-size)] font-medium uppercase tracking-wide text-muted-foreground/55">
-          {language}
+        <span className="text-[length:var(--ui-font-size)] font-medium text-foreground/85">
+          {languageLabel(language)}
         </span>
-        <span
-          className={cn(
-            "ml-auto inline-flex shrink-0 items-center gap-1 text-[length:var(--ui-font-size)] font-medium",
-            streaming
-              ? "text-blue-600 dark:text-blue-400"
-              : "text-emerald-600 dark:text-emerald-400",
-          )}
-        >
-          {streaming ? (
+        <span className="ml-auto" />
+        {streaming ? (
+          <span className="inline-flex shrink-0 items-center gap-1 text-[length:var(--ui-font-size)] font-medium text-blue-600 dark:text-blue-400">
             <LoaderCircle className={cn("size-3", !reduce && "animate-spin")} />
-          ) : (
-            <Check className="size-3" />
-          )}
-          {streaming ? "Writing" : "Ready"}
-        </span>
+            Writing
+          </span>
+        ) : null}
+        {headerActions}
         {copyable || onCopy ? (
-          <motion.button
-            type="button"
-            aria-label={copied ? "Copied" : "Copy code"}
-            title={copied ? "Copied" : "Copy code"}
-            onClick={handleCopy}
-            whileTap={reduce ? undefined : { scale: 0.9 }}
-            transition={SPRING_PRESS}
-            className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-background/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {copied ? (
-              <Check className="size-3.5" />
-            ) : (
-              <Copy className="size-3.5" />
-            )}
-          </motion.button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label={copied ? "Copied" : "Copy code"} onClick={handleCopy} className="hover:bg-background/70 hover:text-foreground">
+                {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">{copied ? "Copied" : "Copy code"}</TooltipContent>
+          </Tooltip>
         ) : null}
       </div>
 
@@ -160,10 +147,13 @@ export function CodeBlock({
         ref={viewportRef}
         role={streaming ? "log" : undefined}
         aria-live={streaming ? "polite" : undefined}
-        className="scrollbar-hide overflow-auto border-t border-foreground/[0.06] py-2"
-        style={{ maxHeight }}
+        className="scrollbar-hide overflow-x-auto overflow-y-visible pb-5 pt-2"
+        onScroll={(event) => onScrollLeftChange?.(event.currentTarget.scrollLeft)}
       >
-        <pre className="code-font-size m-0 min-w-max font-mono text-foreground/85">
+        <pre className={cn(
+          "code-font-size m-0 font-mono text-foreground/85",
+          wrap ? "w-full min-w-0" : "min-w-max",
+        )}>
           <code>
             {lines.map((line, index) => {
               const lineNumber = index + 1;
@@ -171,24 +161,14 @@ export function CodeBlock({
                 <span
                   key={line.offset}
                   className={cn(
-                    "grid min-h-5",
-                    showLineNumbers
-                      ? "grid-cols-[2.75rem_minmax(0,1fr)]"
-                      : "grid-cols-1",
+                    "block min-h-5 px-5",
                     highlighted.has(lineNumber) && "bg-blue-500/[0.07]",
                   )}
                 >
-                  {showLineNumbers ? (
-                    <span className="select-none pr-3 text-right tabular-nums text-muted-foreground/35">
-                      {lineNumber}
-                    </span>
-                  ) : null}
                   <AgentCodeLine
                     code={line.content}
                     tokens={tokens?.[index]}
                     className={cn(
-                      "pr-4",
-                      showLineNumbers ? "pl-1" : "pl-4",
                       wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
                     )}
                   />
@@ -200,4 +180,14 @@ export function CodeBlock({
       </div>
     </div>
   );
+}
+
+/** Returns the product-facing label for a syntax language identifier. */
+function languageLabel(language: AgentCodeLanguage): string {
+  if (language === "typescript") return "TypeScript";
+  if (language === "tsx") return "TSX";
+  if (language === "json") return "JSON";
+  if (language === "bash") return "Shell";
+  if (language === "diff") return "Diff";
+  return "Plain Text";
 }

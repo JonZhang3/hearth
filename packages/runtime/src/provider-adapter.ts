@@ -25,17 +25,27 @@ export interface NativeHistorySession {
 
 export interface NativeHistoryMessage {
   key: string;
+  /** Native Turn identity used to keep imported transcript boundaries stable. */
+  nativeTurnId?: string;
+  /** Stable native references shared with live Provider events when available. */
+  providerRefs?: Record<string, string>;
   /** Shared position in the Provider transcript across messages and activities. */
   sourceOrdinal: number;
   role: 'user' | 'assistant';
   stream?: 'assistant' | 'reasoning';
   content: string;
   createdAt: string;
+  /** Preserves the native completion boundary when it differs from creation. */
+  updatedAt?: string;
   images?: Array<{ name: string; data: string }>;
 }
 
 export interface NativeHistoryActivity {
   key: string;
+  /** Native Turn identity used to keep imported transcript boundaries stable. */
+  nativeTurnId?: string;
+  /** Stable native references shared with live Provider events when available. */
+  providerRefs?: Record<string, string>;
   /** Shared position in the Provider transcript across messages and activities. */
   sourceOrdinal: number;
   kind: 'tool' | 'plan' | 'diff' | 'status' | 'warning' | 'error';

@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { EllipsisIcon } from '@hugeicons/core-free-icons';
-import type { ChatMessage, WorkspaceId } from '@hearth/contracts';
+import type { ChatActivity, ChatMessage, WorkspaceId } from '@hearth/contracts';
 import { Badge } from '@hearth/ui/components/badge';
 import { Button } from '@hearth/ui/components/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@hearth/ui/components/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@hearth/ui/components/dropdown-menu';
 import { Input } from '@hearth/ui/components/input';
 import { cn } from '@hearth/ui/lib/utils';
@@ -32,23 +33,28 @@ export function chatPlanFilename(content: string): string {
 }
 
 /** Presents a Plan as a dedicated document with progressive disclosure and safe export actions. */
-export function ChatPlanCard({ message, content, workspaceId, workspacePath, onOpenFile }: {
-  message: ChatMessage; content: string; workspaceId: WorkspaceId; workspacePath?: string;
+export function ChatPlanCard({ message, content, workspaceId, workspacePath, onOpenFile, onExpandedChange }: {
+  message: ChatMessage | ChatActivity; content: string; workspaceId: WorkspaceId; workspacePath?: string;
   onOpenFile(relativePath: string, line?: number, column?: number): void;
+  onExpandedChange?(expanded: boolean, anchor: HTMLElement): void;
 }) {
   const { t } = useTranslation();
   const [expandedIds, updateExpanded] = useChatDisclosureIds(message.threadId);
   const expanded = expandedIds.has(message.id);
-  const setExpanded = (open: boolean) => updateExpanded((ids) => { const next = new Set(ids); if (open) next.add(message.id); else next.delete(message.id); return next; });
+  const rootRef = useRef<HTMLElement>(null);
+  /** Delegates disclosure changes to the Timeline so the Plan header remains visually anchored. */
+  const setExpanded = (open: boolean) => {
+    if (onExpandedChange && rootRef.current) onExpandedChange(open, rootRef.current);
+    else updateExpanded((ids) => { const next = new Set(ids); if (open) next.add(message.id); else next.delete(message.id); return next; });
+  };
   const filename = chatPlanFilename(content);
   const [saving, setSaving] = useState(false);
   const [path, setPath] = useState(filename);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
-  const complete = message.status === 'done' && !message.interrupted;
+  const complete = message.status === 'done' && !('interrupted' in message && message.interrupted);
   const body = chatPlanBody(content);
   const long = body.length > 900 || body.split('\n').length > 20;
-  const preview = long && !expanded ? body.split('\n').slice(0, 10).join('\n') : body;
 
   /** Reports export failures locally without changing conversation state. */
   const perform = async (action: () => Promise<unknown>) => {
@@ -67,11 +73,11 @@ export function ChatPlanCard({ message, content, workspaceId, workspacePath, onO
     setTimeout(() => URL.revokeObjectURL(url), 1_000);
   };
 
-  return <section data-chat-plan className="rounded-2xl border border-border/80 bg-card/70 p-4">
+  return <section ref={rootRef} data-chat-plan className="rounded-[24px] border border-border/80 bg-card/70 p-4 sm:p-5">
     <div className="flex items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-2">
-        <Badge variant="secondary">{t('chatResponse.plan')}</Badge>
-        <h3 className="truncate text-sm font-medium text-foreground">{chatPlanTitle(content) ?? t('chatResponse.plan')}</h3>
+        <Badge variant="secondary">{t('planUi.label')}</Badge>
+        <h3 className="truncate text-sm font-medium text-foreground">{chatPlanTitle(content) ?? t('planUi.label')}</h3>
         {message.status === 'streaming' ? <span className="shrink-0 text-xs text-muted-foreground">{t('chatResponse.running')}</span> : null}
       </div>
       <DropdownMenu>
@@ -83,15 +89,27 @@ export function ChatPlanCard({ message, content, workspaceId, workspacePath, onO
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
-    <div className={cn('mt-4 overflow-hidden', long && !expanded && 'max-h-104')}>
-      <ChatMarkdown content={preview} streaming={message.status === 'streaming'} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />
-    </div>
-    {long ? <div className="mt-3 flex justify-center"><Button type="button" variant="outline" size="sm" onClick={() => setExpanded(!expanded)}>{t(expanded ? 'chatResponse.collapsePlan' : 'chatResponse.expandPlan')}</Button></div> : null}
-    {saving ? <div className="mt-3 flex gap-2"><Input aria-label={t('chatResponse.savePath')} value={path} onChange={(event) => setPath(event.target.value)} disabled={busy} /><Button type="button" size="sm" disabled={busy || !path.trim()} onClick={() => void perform(async () => {
-      const result = await window.hearth.files.writeTextConditional(workspaceId, path.trim(), `${content.trimEnd()}\n`, { kind: 'missing' });
-      if (result.status !== 'saved') throw new Error(t('chatResponse.fileExists'));
-      setFeedback(t('chatResponse.saved')); setSaving(false);
-    })}>{t('chatResponse.save')}</Button><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setSaving(false)}>{t('chatResponse.cancel')}</Button></div> : null}
+    {body || message.status !== 'streaming' ? <div className="mt-4">
+      <div className={cn('relative transition-[max-height] duration-[250ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none', long && 'overflow-hidden', long && (expanded ? 'max-h-[5000px]' : 'max-h-104'))}>
+        <ChatMarkdown content={body} streaming={message.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:plan`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />
+        {long && !expanded ? <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-card/95 via-card/80 to-transparent" /> : null}
+      </div>
+    </div> : null}
+    {long ? <div className="mt-4 flex justify-center"><Button type="button" variant="outline" size="sm" onClick={() => setExpanded(!expanded)}>{t(expanded ? 'chatResponse.collapsePlan' : 'chatResponse.expandPlan')}</Button></div> : null}
     {feedback ? <p role="status" className="mt-2 text-sm text-muted-foreground">{feedback}</p> : null}
+    <Dialog open={saving} onOpenChange={(open) => { if (!busy) setSaving(open); }}>
+      <DialogContent closeLabel={t('chatComposer.close')} className="sm:max-w-xl">
+        <DialogHeader><DialogTitle>{t('chatResponse.save')}</DialogTitle><DialogDescription>{workspacePath ?? t('chatResponse.savePath')}</DialogDescription></DialogHeader>
+        <label className="grid gap-1.5"><span className="text-xs font-medium text-foreground">{t('chatResponse.savePath')}</span><Input value={path} onChange={(event) => setPath(event.target.value)} placeholder={filename} spellCheck={false} disabled={busy} /></label>
+        <DialogFooter>
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setSaving(false)}>{t('chatResponse.cancel')}</Button>
+          <Button type="button" size="sm" disabled={busy || !path.trim()} onClick={() => void perform(async () => {
+            const result = await window.hearth.files.writeTextConditional(workspaceId, path.trim(), `${content.trimEnd()}\n`, { kind: 'missing' });
+            if (result.status !== 'saved') throw new Error(t('chatResponse.fileExists'));
+            setFeedback(t('chatResponse.saved')); setSaving(false);
+          })}>{busy ? t('chatResponse.running') : t('chatResponse.save')}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </section>;
 }

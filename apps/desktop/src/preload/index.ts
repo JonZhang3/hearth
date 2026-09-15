@@ -52,6 +52,7 @@ import {
   type ProviderHistoryListResult,
   type ProviderHistoryPreviewInput,
   type ProviderHistoryPreviewResult,
+  type ProviderHistorySyncInput,
   type SshConfigHostListResult,
   type SshConnectionProfileId,
   type SshResolvedConfig,
@@ -279,6 +280,7 @@ export interface HearthChatApi {
   listProviderHistory(input: ProviderHistoryListInput): Promise<ProviderHistoryListResult>;
   previewProviderHistory(input: ProviderHistoryPreviewInput): Promise<ProviderHistoryPreviewResult>;
   importProviderHistory(input: ProviderHistoryImportInput): Promise<ChatTabCreateResult>;
+  syncProviderHistory(input: ProviderHistorySyncInput): Promise<ChatThreadSnapshot>;
   getStates(input: ChatThreadStatesInput): Promise<ChatThread[]>;
   getThread(threadId: ThreadId, beforeCursor?: string, beforeActivityCursor?: string): Promise<ChatThreadSnapshot>;
   updateConfiguration(input: ChatThreadConfigurationInput): Promise<ChatThreadSnapshot>;
@@ -440,6 +442,7 @@ const chat: HearthChatApi = {
   listProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-list', input),
   previewProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-preview', input),
   importProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-import', input),
+  syncProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-sync', input),
   manage: (input) => ipcRenderer.invoke('hearth:chat:manage', input),
   listArchived: () => ipcRenderer.invoke('hearth:chat:archived-list'),
   deleteArchived: (input) => ipcRenderer.invoke('hearth:chat:archived-delete', input),
