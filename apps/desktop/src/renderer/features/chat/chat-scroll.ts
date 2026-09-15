@@ -1,6 +1,33 @@
 /** Insets a newly submitted message from the top of the conversation viewport. */
 export const CHAT_ANCHOR_OFFSET = 16;
 
+/** Treats a small trailing gap as the bottom so fractional layout changes do not disable following. */
+export const CHAT_FOLLOW_OUTPUT_THRESHOLD = 96;
+
+/** Reports whether the viewport is close enough to the end to keep following output. */
+export function chatShouldFollowOutput(scrollHeight: number, scrollTop: number, clientHeight: number): boolean {
+  return scrollHeight - scrollTop - clientHeight < CHAT_FOLLOW_OUTPUT_THRESHOLD;
+}
+
+/** Gives an in-flight history restoration priority over automatic bottom following. */
+export function chatShouldPinToBottom(followOutput: boolean, restoringHistory: boolean): boolean {
+  return followOutput && !restoringHistory;
+}
+
+/** Stops following on any upward movement and resumes only after the viewport reaches the exact end. */
+export function chatFollowOutputAfterScroll(
+  wasFollowing: boolean,
+  previousScrollTop: number,
+  scrollHeight: number,
+  scrollTop: number,
+  clientHeight: number,
+): boolean {
+  const distanceToEnd = scrollHeight - scrollTop - clientHeight;
+  const atEnd = distanceToEnd <= 0.5;
+  const movedUp = scrollTop < previousScrollTop && !atEnd;
+  return !movedUp && (wasFollowing ? distanceToEnd < CHAT_FOLLOW_OUTPUT_THRESHOLD : atEnd);
+}
+
 /** Provides only the trailing space required to place the submitted row at the top. */
 export function chatEndPadding(viewportHeight: number, anchorStart: number, contentEnd: number): number {
   return Math.max(CHAT_ANCHOR_OFFSET, viewportHeight - CHAT_ANCHOR_OFFSET - (contentEnd - anchorStart));

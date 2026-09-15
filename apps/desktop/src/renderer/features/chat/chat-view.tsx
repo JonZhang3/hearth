@@ -31,7 +31,7 @@ import { chatComposerLayout } from './chat-composer-layout';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
 import { buildChatTimeline } from './chat-timeline';
 import { ChatMarkdown } from './chat-markdown';
-import { CHAT_ANCHOR_OFFSET, chatAnchorScrollTop, chatEndPadding } from './chat-scroll';
+import { CHAT_ANCHOR_OFFSET, chatAnchorScrollTop, chatEndPadding, chatFollowOutputAfterScroll, chatShouldFollowOutput, chatShouldPinToBottom } from './chat-scroll';
 import { ChatRevertButton } from './chat-revert-button';
 import { ChatToolDetails } from './chat-tool-details';
 import { ChatInteractionPanel } from './chat-interaction-panel';
@@ -93,6 +93,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const composerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const followOutputRef = useRef(useAppStore.getState().chatScrollByThread[tab.threadId]?.followOutput ?? true);
+  const previousScrollTopRef = useRef(0);
   const restoredScrollRef = useRef(false);
   const historyAnchorRef = useRef<{ id: string; offset: number } | null>(null);
   const positionedSendAnchorRef = useRef<ChatMessageId | null>(null);
@@ -206,6 +207,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     const anchor = historyAnchorRef.current;
     if (!anchor || chatState?.loading) return;
     const index = rows.findIndex(({ id }) => id === anchor.id);
+    // Loading earlier history is an explicit reading action and must win over bottom following.
+    followOutputRef.current = false;
     historyAnchorRef.current = null;
     if (index < 0) return;
     virtualizer.scrollToIndex(index, { align: 'start' });
@@ -262,7 +265,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
-    const atBottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96;
+    if (chatShouldPinToBottom(followOutputRef.current, historyAnchorRef.current !== null)) {
+      // Dynamic Timeline measurements can change the total height after the first restoration frame.
+      viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      previousScrollTopRef.current = viewport.scrollTop;
+    }
+    const atBottom = chatShouldFollowOutput(viewport.scrollHeight, viewport.scrollTop, viewport.clientHeight);
     if (atBottom) {
       clearTimeout(scrollButtonTimer.current);
       scrollButtonTimer.current = undefined;
@@ -362,7 +370,14 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         onKeyDown={(event) => { if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) positioningCleanup.current?.(); }}
         onScroll={(event) => {
           const viewport = event.currentTarget;
-          const followOutput = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 96;
+          const followOutput = chatFollowOutputAfterScroll(
+            followOutputRef.current,
+            previousScrollTopRef.current,
+            viewport.scrollHeight,
+            viewport.scrollTop,
+            viewport.clientHeight,
+          );
+          previousScrollTopRef.current = viewport.scrollTop;
           followOutputRef.current = followOutput;
           if (followOutput) {
             clearTimeout(scrollButtonTimer.current);
@@ -372,6 +387,10 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             scrollButtonTimer.current = setTimeout(() => { setShowScrollToBottom(true); scrollButtonTimer.current = undefined; }, 150);
           }
           if (positioningCleanup.current) return;
+          if (followOutput) {
+            setChatScroll(tab.threadId, { followOutput: true });
+            return;
+          }
           const anchor = virtualizer.getVirtualItems().find(({ end }) => end >= viewport.scrollTop);
           setChatScroll(tab.threadId, {
             followOutput: false,
