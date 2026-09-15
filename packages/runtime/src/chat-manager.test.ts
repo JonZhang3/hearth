@@ -92,6 +92,7 @@ describe('Chat defaults', () => {
       workspaceId,
       tabId: 'tab-default-chat',
       targetGroupId: currentSession.focusedGroupId,
+      openMode: 'preview',
       runtimeMode: 'approval-required',
       interactionMode: 'default',
     }, sessions as never);
@@ -102,6 +103,7 @@ describe('Chat defaults', () => {
       modelOptions: { reasoningEffort: 'high' },
     });
     expect(savedThread).toEqual(result.snapshot.thread);
+    expect(result.workspaceSession.tabGroups[0]?.previewTabId).toBe('tab-default-chat');
     manager.close();
     eventBus.close();
   });

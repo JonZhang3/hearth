@@ -688,6 +688,7 @@ export class RuntimeStorage {
         ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,
           snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
       `).run(sessionValue.workspaceId, sessionValue.schemaVersion, JSON.stringify(sessionValue), sessionValue.updatedAt);
+      this.pruneClosedEmptyChatThreads();
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');

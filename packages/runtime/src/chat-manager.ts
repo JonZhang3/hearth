@@ -48,7 +48,7 @@ import {
   type WorkspaceAgentSummary,
   type WorkspaceSession,
 } from '@hearth/contracts';
-import { extractProposedPlan, removeWorkspaceTabFromSession, getReasoningEffort, insertWorkspaceTab, normalizeModelSelection } from '@hearth/core';
+import { extractProposedPlan, removeWorkspaceTabFromSession, getReasoningEffort, insertWorkspacePreviewTab, insertWorkspaceTab, normalizeModelSelection } from '@hearth/core';
 import type { RuntimeEventBus } from './event-bus.ts';
 import { HearthRuntimeError } from './errors.ts';
 import type { ProviderRegistry } from './provider-registry.ts';
@@ -314,7 +314,7 @@ export class ChatManager {
     };
     const imported = this.storage.importProviderHistory(input.providerInstanceId, native.nativeSessionId, thread, providerSession, messages, activities);
     this.publish(imported);
-    return this.openTab({ workspaceId: input.workspaceId, threadId, tabId: input.tabId, targetGroupId: input.targetGroupId }, snapshots);
+    return this.openTab({ workspaceId: input.workspaceId, threadId, tabId: input.tabId, targetGroupId: input.targetGroupId, openMode: 'pinned' }, snapshots);
   }
 
   /** Encodes only the native identifier; file locators never cross the Runtime boundary. */
@@ -407,7 +407,9 @@ export class ChatManager {
     if (!current.tabGroups.some((group) => group.id === input.targetGroupId)) {
       throw new HearthRuntimeError('WORKSPACE_TAB_GROUP_NOT_FOUND', 'The selected Tab Group is unavailable.');
     }
-    const workspaceSession = WorkspaceSessionSchema.parse(insertWorkspaceTab(current, tab, input.targetGroupId));
+    const workspaceSession = WorkspaceSessionSchema.parse(input.openMode === 'preview'
+      ? insertWorkspacePreviewTab(current, tab, input.targetGroupId)
+      : insertWorkspaceTab(current, tab, input.targetGroupId));
     this.storage.createChatThreadWithWorkspaceSession(thread, workspaceSession);
     sessions.adoptPersistedWorkspace(workspaceSession);
     this.publish(thread);
@@ -425,7 +427,9 @@ export class ChatManager {
     if (!current.tabGroups.some((group) => group.id === input.targetGroupId)) throw new HearthRuntimeError('WORKSPACE_TAB_GROUP_NOT_FOUND', 'The selected Tab Group is unavailable.');
     if (current.tabs.some((tab) => tab.id === input.tabId)) throw new HearthRuntimeError('WORKSPACE_TAB_ALREADY_EXISTS', 'The Tab identifier is already used.');
     const tab = ChatTabSchema.parse({ id: input.tabId, kind: 'chat', status: 'ready', title: snapshot.thread.title, workspaceId: input.workspaceId, threadId: input.threadId, createdAt: new Date().toISOString() });
-    const workspaceSession = WorkspaceSessionSchema.parse(insertWorkspaceTab(current, tab, input.targetGroupId));
+    const workspaceSession = WorkspaceSessionSchema.parse(input.openMode === 'preview'
+      ? insertWorkspacePreviewTab(current, tab, input.targetGroupId)
+      : insertWorkspaceTab(current, tab, input.targetGroupId));
     sessions.updateWorkspace(workspaceSession);
     return { workspaceSession, snapshot };
   }

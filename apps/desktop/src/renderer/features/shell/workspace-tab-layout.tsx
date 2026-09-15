@@ -127,10 +127,11 @@ interface WorkspaceTabLayoutProps {
   renderTabIcon: (tab: WorkspaceTab) => ReactNode;
   getTabTitle: (tab: WorkspaceTab) => string;
   onActivateTab: (tabId: string) => void;
+  onPinTab: (tabId: string) => void;
   onActivateTool: (tool: WorkspaceSidebarTool) => void;
   onCloseTab: (tabId: string) => void;
   onMoveTab: (tabId: string, target: WorkspaceTabMoveTarget) => void;
-  onReorderTabs: (groupId: WorkspaceTabGroupId, orderedIds: string[]) => void;
+  onReorderTabs: (groupId: WorkspaceTabGroupId, orderedIds: string[], movedTabId: string) => void;
   onResizeSplit: (path: readonly ('first' | 'second')[], ratio: number) => void;
 }
 
@@ -255,6 +256,8 @@ function DraggableTabFrame({
   index,
   onMove,
   onClose,
+  onPin,
+  preview,
   canSplit,
   children,
 }: {
@@ -264,6 +267,8 @@ function DraggableTabFrame({
   index: number;
   onMove: (target: WorkspaceTabMoveTarget) => void;
   onClose: () => void;
+  onPin: () => void;
+  preview: boolean;
   canSplit: boolean;
   children: ReactNode;
 }) {
@@ -289,6 +294,12 @@ function DraggableTabFrame({
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        {preview ? (
+          <ContextMenuGroup>
+            <ContextMenuItem onSelect={onPin}>{t('workspace.pinTab')}</ContextMenuItem>
+          </ContextMenuGroup>
+        ) : null}
+        {preview && hasMoveActions ? <ContextMenuSeparator /> : null}
         {hasMoveActions ? (
           <ContextMenuGroup>
             {source === 'group' ? (
@@ -438,7 +449,8 @@ function TabGroupPanel({
     icon: props.renderTabIcon(tab),
     content: props.renderTabContent(tab),
     contentTransition: tab.kind === 'terminal' || tab.kind === 'browser' ? 'lightweight' : 'standard',
-  })), [props.getTabTitle, props.renderTabContent, props.renderTabIcon, tabs]);
+    labelClassName: group.previewTabId === tab.id ? 'italic [font-synthesis:style]' : undefined,
+  })), [group.previewTabId, props.getTabTitle, props.renderTabContent, props.renderTabIcon, tabs]);
   return (
     <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background" data-workspace-tab-group={group.id}>
       <MorphingTabs
@@ -447,7 +459,8 @@ function TabGroupPanel({
         classNames={{ rail: 'select-none', tab: 'window-no-drag', close: 'window-no-drag', content: 'window-no-drag' }}
         items={items}
         value={activeTab?.id ?? null}
-        onOrderChange={(ids) => props.onReorderTabs(group.id, ids)}
+        onOrderChange={(ids, movedId) => props.onReorderTabs(group.id, ids, movedId)}
+        onTabDoubleClick={(tabId) => { if (group.previewTabId === tabId) props.onPinTab(tabId); }}
         onTabDrag={props.onTabDrag}
         externalInsertion={externalInsertion}
         onExternalInsertionRectChange={handleExternalInsertionRectChange}
@@ -470,6 +483,8 @@ function TabGroupPanel({
               index={index}
               onMove={(target) => props.onMoveTab(tab.id, target)}
               onClose={() => props.onCloseTab(tab.id)}
+              onPin={() => props.onPinTab(tab.id)}
+              preview={group.previewTabId === tab.id}
               canSplit={canSplit}
             >
               {renderedTab}
@@ -601,6 +616,8 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
               index={index}
               onMove={(target) => props.onMoveTab(tab.id, target)}
               onClose={() => props.onCloseTab(tab.id)}
+              onPin={() => props.onPinTab(tab.id)}
+              preview={false}
               canSplit={false}
             >
               {renderedTab}
@@ -632,6 +649,7 @@ const WorkspaceTabSidebar = memo(WorkspaceTabSidebarComponent, (previous, next) 
     && previous.props.sidebarTools === next.props.sidebarTools
     && previous.props.getTabTitle === next.props.getTabTitle
     && previous.props.onActivateTab === next.props.onActivateTab
+    && previous.props.onPinTab === next.props.onPinTab
     && previous.props.onActivateTool === next.props.onActivateTool
     && previous.props.onCloseTab === next.props.onCloseTab
     && previous.props.externalInsertionStore === next.props.externalInsertionStore
@@ -680,6 +698,7 @@ const WorkspaceMainArea = memo(function WorkspaceMainArea({
     && previous.props.createControl === next.props.createControl
     && previous.props.getTabTitle === next.props.getTabTitle
     && previous.props.onActivateTab === next.props.onActivateTab
+    && previous.props.onPinTab === next.props.onPinTab
     && previous.props.onCloseTab === next.props.onCloseTab
     && previous.props.externalInsertionStore === next.props.externalInsertionStore
     && previous.props.onExternalInsertionRectChange === next.props.onExternalInsertionRectChange
@@ -1082,6 +1101,7 @@ export const WorkspaceTabLayout = memo(WorkspaceTabLayoutComponent, (previous, n
     && previous.renderTabIcon === next.renderTabIcon
     && previous.getTabTitle === next.getTabTitle
     && previous.onActivateTab === next.onActivateTab
+    && previous.onPinTab === next.onPinTab
     && previous.onActivateTool === next.onActivateTool
     && previous.onCloseTab === next.onCloseTab
     && previous.onReorderSidebarTabs === next.onReorderSidebarTabs

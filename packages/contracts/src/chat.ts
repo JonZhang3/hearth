@@ -232,11 +232,17 @@ function validateModelSelection(value: { providerInstanceId?: string; modelId?: 
 export const ChatThreadCreateInputSchema = ChatThreadCreateFieldsSchema.superRefine(validateModelSelection);
 export type ChatThreadCreateInput = z.infer<typeof ChatThreadCreateInputSchema>;
 
+export const ChatTabOpenModeSchema = z.enum(['preview', 'pinned']);
+export type ChatTabOpenMode = z.infer<typeof ChatTabOpenModeSchema>;
+
 export const ChatTabCreateInputSchema = ChatThreadCreateFieldsSchema.extend({
   tabId: z.string().min(1),
   targetGroupId: WorkspaceTabGroupIdSchema,
+  openMode: ChatTabOpenModeSchema.default('pinned'),
 }).superRefine(validateModelSelection);
-export type ChatTabCreateInput = z.infer<typeof ChatTabCreateInputSchema>;
+export type ChatTabCreateInput = Omit<z.infer<typeof ChatTabCreateInputSchema>, 'openMode'> & {
+  openMode?: ChatTabOpenMode;
+};
 
 export const ChatTabCreateResultSchema = z.object({
   workspaceSession: WorkspaceSessionSchema,
@@ -341,8 +347,11 @@ export const ChatModelSelectionSchema = ModelSelectionSchema;
 export const ChatTabOpenInputSchema = z.object({
   workspaceId: WorkspaceIdSchema, threadId: ThreadIdSchema,
   tabId: z.string().min(1), targetGroupId: WorkspaceTabGroupIdSchema,
+  openMode: ChatTabOpenModeSchema.default('pinned'),
 });
-export type ChatTabOpenInput = z.infer<typeof ChatTabOpenInputSchema>;
+export type ChatTabOpenInput = Omit<z.infer<typeof ChatTabOpenInputSchema>, 'openMode'> & {
+  openMode?: ChatTabOpenMode;
+};
 
 
 export const ChatManageInputSchema = z.discriminatedUnion('action', [

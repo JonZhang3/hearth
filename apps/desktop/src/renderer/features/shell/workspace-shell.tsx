@@ -408,13 +408,14 @@ export function WorkspaceShell({ active }: { active: boolean }) {
     return getTabDisplayTitle(tab, t);
   }, [t, terminalSessions, agentSummaries]);
   const handleActivateTab = useCallback((tabId: string) => { void model.activateTab(tabId); }, [model.activateTab]);
+  const handlePinTab = useCallback((tabId: string) => { void model.pinTab(tabId); }, [model.pinTab]);
   const handleActivateTool = useCallback((toolId: WorkspaceSidebarTool) => { void model.setSidebarTool(toolId); }, [model.setSidebarTool]);
   const handleCloseTab = useCallback((tabId: string) => {
     if (workspaceId) useBrowserWorkspaceState.getState().removeTab(workspaceId, tabId);
     void model.closeTab(tabId);
   }, [model.closeTab, workspaceId]);
   const handleMoveTab = useCallback((tabId: string, target: Parameters<typeof model.moveTab>[1]) => { void model.moveTab(tabId, target); }, [model.moveTab]);
-  const handleReorderTabs = useCallback((groupId: WorkspaceTabGroupId, orderedIds: string[]) => { void model.reorderTabs(groupId, orderedIds); }, [model.reorderTabs]);
+  const handleReorderTabs = useCallback((groupId: WorkspaceTabGroupId, orderedIds: string[], movedTabId: string) => { void model.reorderTabs(groupId, orderedIds, movedTabId); }, [model.reorderTabs]);
   const handleReorderSidebarTabs = useCallback((orderedIds: string[]) => { void model.reorderSidebarTabs(orderedIds); }, [model.reorderSidebarTabs]);
   const handleResizeSplit = useCallback((path: readonly ('first' | 'second')[], ratio: number) => { void model.setWorkspaceSplitRatio(path, ratio); }, [model.setWorkspaceSplitRatio]);
   const surfaceTabIds = useMemo(() => {
@@ -570,6 +571,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
                   overlayContent={browserFloatingOverlay}
                   surfaceAnchorRevision={floatingBrowserTab?.id}
                   onActivateTab={handleActivateTab}
+                  onPinTab={handlePinTab}
                   onActivateTool={handleActivateTool}
                   onCloseTab={handleCloseTab}
                   onMoveTab={handleMoveTab}

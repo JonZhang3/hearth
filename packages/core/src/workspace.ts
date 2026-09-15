@@ -35,7 +35,7 @@ export function createWorkspaceSession(workspaceId: WorkspaceId): WorkspaceSessi
     workspaceId,
     tabs: [],
     activeTabId: null,
-    tabGroups: [{ id: rootGroupId, tabIds: [], activeTabId: null }],
+    tabGroups: [{ id: rootGroupId, tabIds: [], activeTabId: null, previewTabId: null }],
     mainLayout: { kind: 'leaf', groupId: rootGroupId },
     focusedGroupId: rootGroupId,
     browser: { pendingReferences: [], recentEntries: [] },
@@ -193,6 +193,49 @@ export function insertWorkspaceTab(
   });
 }
 
+/** Identifies the resource kinds that may occupy one replaceable main-Group preview slot. */
+export function canPreviewWorkspaceTab(tab: WorkspaceTab): boolean {
+  return (tab.kind === 'file' || tab.kind === 'chat' || tab.kind === 'git-diff')
+    && 'status' in tab
+    && tab.status === 'ready';
+}
+
+/** Inserts an eligible Tab into a Group's preview slot, replacing the previous preview in place. */
+export function insertWorkspacePreviewTab(
+  session: WorkspaceSession,
+  tab: WorkspaceTab,
+  groupId: WorkspaceTabGroupId = session.focusedGroupId,
+): WorkspaceSession {
+  if (!canPreviewWorkspaceTab(tab) || session.tabs.some((candidate) => candidate.id === tab.id)) return session;
+  const group = session.tabGroups.find((candidate) => candidate.id === groupId);
+  if (!group) return session;
+  const replacedId = group.previewTabId;
+  const replacedIndex = replacedId ? group.tabIds.indexOf(replacedId) : -1;
+  const nextTabIds = [...group.tabIds];
+  if (replacedIndex >= 0) nextTabIds.splice(replacedIndex, 1, tab.id);
+  else nextTabIds.push(tab.id);
+  return WorkspaceSessionSchema.parse({
+    ...session,
+    tabs: [...session.tabs.filter((candidate) => candidate.id !== replacedId), tab],
+    activeTabId: tab.id,
+    focusedGroupId: groupId,
+    tabGroups: session.tabGroups.map((candidate) => candidate.id === groupId
+      ? { ...candidate, tabIds: nextTabIds, activeTabId: tab.id, previewTabId: tab.id }
+      : candidate),
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+/** Converts one preview Tab into an ordinary persistent Tab without changing its placement. */
+export function pinWorkspaceTab(session: WorkspaceSession, tabId: string): WorkspaceSession {
+  if (!session.tabGroups.some((group) => group.previewTabId === tabId)) return session;
+  return WorkspaceSessionSchema.parse({
+    ...session,
+    tabGroups: session.tabGroups.map((group) => group.previewTabId === tabId ? { ...group, previewTabId: null } : group),
+    updatedAt: new Date().toISOString(),
+  });
+}
+
 /** Removes a Tab placement and collapses any empty non-root Group created by the removal. */
 export function removeWorkspaceTabFromSession(
   session: WorkspaceSession,
@@ -207,6 +250,7 @@ export function removeWorkspaceTabFromSession(
       activeTabId: group.activeTabId === tabId || !tabIds.includes(group.activeTabId ?? '')
         ? tabIds[0] ?? null
         : group.activeTabId,
+      previewTabId: group.previewTabId === tabId ? null : group.previewTabId,
     };
   });
   let layout = session.mainLayout;
@@ -249,7 +293,11 @@ export function moveWorkspaceTab(
   const sourceIsSidebar = session.sidebar.tabIds.includes(tabId);
   if (!sourceGroup && !sourceIsSidebar) return session;
 
-  let groups = session.tabGroups.map((group) => ({ ...group, tabIds: group.tabIds.filter((id) => id !== tabId) }));
+  let groups = session.tabGroups.map((group) => ({
+    ...group,
+    tabIds: group.tabIds.filter((id) => id !== tabId),
+    previewTabId: group.previewTabId === tabId ? null : group.previewTabId,
+  }));
   let layout = session.mainLayout;
   let sidebarTabIds = session.sidebar.tabIds.filter((id) => id !== tabId);
   let focusedGroupId = session.focusedGroupId;
@@ -268,7 +316,7 @@ export function moveWorkspaceTab(
     const targetGroup = groups.find((group) => group.id === target.groupId);
     if (!targetGroup || groups.some((group) => group.id === target.groupIdHint) || groups.length >= MAX_WORKSPACE_TAB_GROUPS) return session;
     if (sourceGroup?.id === target.groupId && sourceGroup.tabIds.length === 1) return session;
-    const newGroup: WorkspaceTabGroup = { id: target.groupIdHint, tabIds: [tabId], activeTabId: tabId };
+    const newGroup: WorkspaceTabGroup = { id: target.groupIdHint, tabIds: [tabId], activeTabId: tabId, previewTabId: null };
     const direction = target.direction === 'left' || target.direction === 'right' ? 'horizontal' : 'vertical';
     const newFirst = target.direction === 'left' || target.direction === 'up';
     const replacement: WorkspaceTabGroupLayoutNode = {
@@ -326,12 +374,17 @@ export function reorderWorkspaceGroupTabs(
   session: WorkspaceSession,
   groupId: WorkspaceTabGroupId,
   orderedIds: readonly string[],
+  movedTabId?: string,
 ): WorkspaceSession {
   const group = session.tabGroups.find((candidate) => candidate.id === groupId);
   if (!group || orderedIds.length !== group.tabIds.length || new Set(orderedIds).size !== orderedIds.length || orderedIds.some((id) => !group.tabIds.includes(id))) return session;
   return WorkspaceSessionSchema.parse({
     ...session,
-    tabGroups: session.tabGroups.map((candidate) => candidate.id === groupId ? { ...candidate, tabIds: [...orderedIds] } : candidate),
+    tabGroups: session.tabGroups.map((candidate) => candidate.id === groupId ? {
+      ...candidate,
+      tabIds: [...orderedIds],
+      previewTabId: candidate.previewTabId === movedTabId ? null : candidate.previewTabId,
+    } : candidate),
     updatedAt: new Date().toISOString(),
   });
 }

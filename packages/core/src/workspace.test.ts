@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { WorkspaceIdSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
-import { createTerminalTab, createWorkspaceSession, moveWorkspaceTab, normalizeWorkspaceSession, removeWorkspaceTabFromSession, reorderWorkspaceSidebarTabs, workspaceLayoutDepth } from './workspace';
+import { ThreadIdSchema, WorkspaceIdSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
+import { createTerminalTab, createWorkspaceSession, insertWorkspacePreviewTab, insertWorkspaceTab, moveWorkspaceTab, normalizeWorkspaceSession, pinWorkspaceTab, removeWorkspaceTabFromSession, reorderWorkspaceGroupTabs, reorderWorkspaceSidebarTabs, workspaceLayoutDepth } from './workspace';
 
 describe('workspace session rules', () => {
   test('persists a Sidebar permutation without changing content or fixed tool state', () => {
@@ -40,6 +40,51 @@ describe('workspace session rules', () => {
         collapsedBranchPaths: [],
       },
     });
+  });
+
+  test('replaces one preview Tab in place and preserves pinned Tabs', () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-1');
+    const groupId = WorkspaceTabGroupIdSchema.parse('workspace-1:root');
+    const now = '2026-01-01T00:00:00.000Z';
+    let session = insertWorkspaceTab(
+      createWorkspaceSession(workspaceId),
+      createTerminalTab({ id: 'terminal-1', paneId: 'pane-1', createdAt: now }),
+    );
+    session = insertWorkspacePreviewTab(session, {
+      id: 'file-1', kind: 'file', title: 'one.ts', status: 'ready', workspaceId,
+      relativePath: 'one.ts', viewMode: 'preview', createdAt: now,
+    });
+    session = insertWorkspaceTab(session, createTerminalTab({ id: 'terminal-2', paneId: 'pane-2', createdAt: now }));
+    const replaced = insertWorkspacePreviewTab(session, {
+      id: 'chat-1', kind: 'chat', title: 'Chat', status: 'ready', workspaceId,
+      threadId: ThreadIdSchema.parse('thread-1'), createdAt: now,
+    }, groupId);
+    expect(replaced.tabGroups[0]).toMatchObject({
+      tabIds: ['terminal-1', 'chat-1', 'terminal-2'],
+      activeTabId: 'chat-1',
+      previewTabId: 'chat-1',
+    });
+    expect(replaced.tabs.some((tab) => tab.id === 'file-1')).toBeFalse();
+  });
+
+  test('pins previews explicitly and after completed preview layout changes', () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-1');
+    const groupId = WorkspaceTabGroupIdSchema.parse('workspace-1:root');
+    const now = '2026-01-01T00:00:00.000Z';
+    const preview = insertWorkspacePreviewTab(createWorkspaceSession(workspaceId), {
+      id: 'file-1', kind: 'file', title: 'one.ts', status: 'ready', workspaceId,
+      relativePath: 'one.ts', viewMode: 'preview', createdAt: now,
+    });
+    expect(pinWorkspaceTab(preview, 'file-1').tabGroups[0]?.previewTabId).toBeNull();
+
+    const withTerminal = insertWorkspaceTab(preview, createTerminalTab({ id: 'terminal-1', paneId: 'pane-1', createdAt: now }));
+    const reordered = reorderWorkspaceGroupTabs(withTerminal, groupId, ['terminal-1', 'file-1'], 'file-1');
+    expect(reordered.tabGroups[0]?.previewTabId).toBeNull();
+
+    const split = moveWorkspaceTab(withTerminal, 'file-1', {
+      kind: 'split', groupId, groupIdHint: WorkspaceTabGroupIdSchema.parse('group-2'), direction: 'right',
+    });
+    expect(split.tabGroups.every((group) => group.previewTabId === null)).toBeTrue();
   });
 
   test('repairs a missing active tab without dropping future tab kinds', () => {

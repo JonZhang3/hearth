@@ -29,6 +29,7 @@ export function useWorkspaceModel() {
       createProviderTerminal: state.createProviderTerminal,
       updateBrowserTab: state.updateBrowserTab,
       activateTab: state.activateTab,
+      pinTab: state.pinTab,
       closeTab: state.closeTab,
       terminalCloseConfirmation: state.terminalCloseConfirmation,
       confirmTerminalClose: state.confirmTerminalClose,

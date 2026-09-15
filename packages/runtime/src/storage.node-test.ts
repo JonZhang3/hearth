@@ -404,6 +404,43 @@ test('runtime storage creates Chat Threads and Tab bindings atomically', () => {
   }
 });
 
+test('atomic Chat creation prunes an empty Thread displaced from the preview slot', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-preview-chat');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-preview-chat');
+  const createdAt = new Date(0).toISOString();
+  storage.saveProject({ id: projectId, name: 'Preview Chat', rootPath: '/tmp/preview-chat', vcs: 'git', createdAt, updatedAt: createdAt });
+  storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/preview-chat', branch: 'main', head: 'abc', isMainWorktree: true, availability: 'available' }]);
+
+  const firstThread = ChatThreadSchema.parse({
+    id: ThreadIdSchema.parse('preview-thread-first'), workspaceId, title: 'New Chat', providerInstanceId: null, modelId: null,
+    runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: false,
+    status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: createdAt,
+  });
+  const baseSession = emptyWorkspaceSession(workspaceId);
+  const firstSession = WorkspaceSessionSchema.parse({
+    ...baseSession,
+    tabs: [{ id: 'preview-tab-first', kind: 'chat', title: 'New Chat', status: 'ready', workspaceId, threadId: firstThread.id, createdAt }],
+    activeTabId: 'preview-tab-first',
+    tabGroups: [{ ...baseSession.tabGroups[0]!, tabIds: ['preview-tab-first'], activeTabId: 'preview-tab-first', previewTabId: 'preview-tab-first' }],
+  });
+  storage.createChatThreadWithWorkspaceSession(firstThread, firstSession);
+
+  const secondThread = ChatThreadSchema.parse({ ...firstThread, id: ThreadIdSchema.parse('preview-thread-second') });
+  const secondSession = WorkspaceSessionSchema.parse({
+    ...firstSession,
+    tabs: [{ id: 'preview-tab-second', kind: 'chat', title: 'New Chat', status: 'ready', workspaceId, threadId: secondThread.id, createdAt }],
+    activeTabId: 'preview-tab-second',
+    tabGroups: [{ ...firstSession.tabGroups[0]!, tabIds: ['preview-tab-second'], activeTabId: 'preview-tab-second', previewTabId: 'preview-tab-second' }],
+  });
+  storage.createChatThreadWithWorkspaceSession(secondThread, secondSession);
+
+  assert.equal(storage.getChatThread(firstThread.id), undefined);
+  assert.equal(storage.getChatThread(secondThread.id)?.id, secondThread.id);
+  assert.deepEqual(storage.listChatThreads(workspaceId).map(({ id }) => id), [secondThread.id]);
+  storage.close();
+});
+
 test('runtime storage synchronizes one native session into one durable Thread', () => {
   const storage = new RuntimeStorage(':memory:');
   const projectId = ProjectIdSchema.parse('provider-history-project');

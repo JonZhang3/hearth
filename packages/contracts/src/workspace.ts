@@ -403,6 +403,8 @@ export const WorkspaceTabGroupSchema = z.object({
   id: WorkspaceTabGroupIdSchema,
   tabIds: z.array(z.string().min(1)),
   activeTabId: z.string().min(1).nullable(),
+  /** Identifies the single replaceable File, Chat, or Git Diff tab in this main Group. */
+  previewTabId: z.string().min(1).nullable().default(null),
 });
 export type WorkspaceTabGroup = z.infer<typeof WorkspaceTabGroupSchema>;
 
@@ -544,6 +546,12 @@ function validateWorkspaceLayout(
   for (const group of session.tabGroups) {
     if ((group.tabIds.length === 0) !== (group.activeTabId === null) || (group.activeTabId !== null && !group.tabIds.includes(group.activeTabId))) {
       context.addIssue({ code: 'custom', message: 'Active Group Tab must belong to its Tab Group.' });
+    }
+    if (group.previewTabId !== null) {
+      const previewTab = tabsById.get(group.previewTabId);
+      if (!group.tabIds.includes(group.previewTabId) || !previewTab || !['file', 'chat', 'git-diff'].includes(previewTab.kind) || !('status' in previewTab) || previewTab.status !== 'ready') {
+        context.addIssue({ code: 'custom', message: 'Preview Tab must be an eligible Tab in its Tab Group.' });
+      }
     }
   }
   if (session.tabGroups.length > 1 && session.tabGroups.some((group) => group.tabIds.length === 0)) {

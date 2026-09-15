@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ApplicationSessionSchema, AvailableExternalApplicationSchema, BrowserGuestRegistrationSchema, BrowserPreviewFrameSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, OpenWithApplicationInputSchema, DirectoryEntrySchema, FileCreateOutcomeSchema, FileRenameOutcomeSchema, GenerateCommitMessageResultSchema, GitChangedEventSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffSourceSchema, GitDiffTabSchema, GitHistoryAuthorsResultSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryItemSchema, GitTagCreateInputSchema, PlaceholderTabSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCloneProgressEventSchema, ProjectCreateInputSchema, parseProjectCloneRemoteUrl, parseRuntimeResult, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderAuthSchema, ProviderCapabilitiesSchema, ProviderModelSchema, ProviderResumeCursorSchema, RUNTIME_PROTOCOL_VERSION, RuntimeReadyEventSchema, RuntimeRequestSchema, RuntimeResponseSchema, RuntimeWireMessageSchema, TerminalAgentProviderSessionSchema, TerminalLinkClassificationSchema, TerminalLinkTargetSchema, TerminalTabSchema, WorkspaceSessionSchema } from './index';
 import { ProjectUpdateInputSchema, WorkspaceCreateInputSchema, WorkspaceReferenceSearchResultSchema, WorkspaceRemoveInputSchema, WorkspaceRemoveResultSchema, WorkspaceUpdateInputSchema } from './workspace';
+import { ChatTabCreateInputSchema, ChatTabOpenInputSchema } from './chat';
 
 describe('runtime contracts', () => {
   const operationId = '00000000-0000-4000-8000-000000000001';
@@ -12,6 +13,17 @@ describe('runtime contracts', () => {
     expect(WorkspaceRemoveInputSchema.parse({ workspaceId: 'workspace-1' }).deleteBranch).toBeFalse();
     expect(WorkspaceReferenceSearchResultSchema.safeParse({ references: Array.from({ length: 101 }, (_, index) => ({ name: `branch-${index}`, fullName: `refs/heads/branch-${index}`, kind: 'local', checkedOut: false })), nextCursor: null }).success).toBeFalse();
     expect(WorkspaceRemoveResultSchema.safeParse({ projects: [], deletedBranch: null, preservedBranch: { branchName: 'feature', head: 'abc' } }).success).toBeTrue();
+  });
+
+  test('defaults Chat tab placement to pinned and accepts explicit previews', () => {
+    const create = ChatTabCreateInputSchema.parse({
+      workspaceId: 'workspace-1', tabId: 'chat-1', targetGroupId: 'group-1',
+      runtimeMode: 'approval-required', interactionMode: 'default',
+    });
+    expect(create.openMode).toBe('pinned');
+    expect(ChatTabOpenInputSchema.parse({
+      workspaceId: 'workspace-1', threadId: 'thread-1', tabId: 'chat-2', targetGroupId: 'group-1', openMode: 'preview',
+    }).openMode).toBe('preview');
   });
 
   test('validates Browser guest presentation defaults and preview frames', () => {
@@ -841,6 +853,18 @@ describe('runtime contracts', () => {
       updatedAt: '2026-01-01T00:00:00.000Z',
     };
     expect(WorkspaceSessionSchema.safeParse(workspaceSession).success).toBeTrue();
+    expect(WorkspaceSessionSchema.parse(workspaceSession).tabGroups[0]?.previewTabId).toBeNull();
+    expect(WorkspaceSessionSchema.safeParse({
+      ...workspaceSession,
+      tabs: [{
+        id: 'terminal-1', kind: 'terminal', title: 'Terminal', customTitle: null,
+        createdAt: '2026-01-01T00:00:00.000Z', activePaneId: 'pane-1',
+        layout: { kind: 'leaf', paneId: 'pane-1' },
+        panes: [{ id: 'pane-1', target: { kind: 'local' }, cwd: { kind: 'workspace' }, createdAt: '2026-01-01T00:00:00.000Z' }],
+      }],
+      activeTabId: 'terminal-1',
+      tabGroups: [{ id: 'workspace-1:root', tabIds: ['terminal-1'], activeTabId: 'terminal-1', previewTabId: 'terminal-1' }],
+    }).success).toBeFalse();
     const legacyBrowserHistory = WorkspaceSessionSchema.parse({
       ...workspaceSession,
       browser: { pendingReferences: [], recentUrls: ['https://example.com/'] },

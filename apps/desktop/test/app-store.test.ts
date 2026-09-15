@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { WorkspaceAgentSummarySchema } from '@hearth/contracts';
 import type { ApplicationSession, BrowserTab, ChatTab, ChatThreadSnapshot, FileDiskBaseline, FileTab, GitDiffTab, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderSettingsEntry, RuntimeMode, TerminalSession, ThreadId, WorkspaceAgentSummary, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
-import { createTerminalTab, createWorkspaceSession, insertWorkspaceTab, moveWorkspaceTab } from '@hearth/core';
+import { createTerminalTab, createWorkspaceSession, insertWorkspacePreviewTab, insertWorkspaceTab, moveWorkspaceTab } from '@hearth/core';
 
 import {
   hasOperationalCommitMessageModel,
@@ -364,6 +364,74 @@ afterEach(() => {
 });
 
 describe('Renderer application store', () => {
+  test('reuses the focused preview slot and releases the replaced File state', async () => {
+    const previous = globalThis.window;
+    const { tab } = fileSession();
+    let persisted = insertWorkspacePreviewTab(createWorkspaceSession(WORKSPACE_ID), tab);
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: {
+        files: { read: async () => ({ kind: 'text', content: '', size: 0, modifiedAt: new Date(0).toISOString(), etag: '0-0' }) },
+        updateWorkspaceSession: async (next: WorkspaceSession) => { persisted = next; return next; },
+      } },
+    });
+    try {
+      useAppStore.setState({
+        workspaceSession: persisted,
+        fileWorkingCopies: {
+          [tab.id]: { owner: 'file', workspaceId: WORKSPACE_ID, relativePath: tab.relativePath, content: '', savedContent: '', revision: 0, savedRevision: 0, diskBaseline: BASELINE },
+        },
+      });
+      await useAppStore.getState().openFile('second.ts', 'second.ts');
+      const next = useAppStore.getState().workspaceSession!;
+      expect(next.tabs.map((candidate) => candidate.id)).toHaveLength(1);
+      expect(next.tabs[0]).toMatchObject({ kind: 'file', relativePath: 'second.ts' });
+      expect(next.tabGroups[0]?.previewTabId).toBe(next.tabs[0]?.id);
+      expect(useAppStore.getState().fileWorkingCopies[tab.id]).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('pins preview File edits and non-empty Chat drafts', async () => {
+    const previous = globalThis.window;
+    const file = fileSession().tab;
+    const chat = chatSession().tab;
+    let persisted = insertWorkspacePreviewTab(createWorkspaceSession(WORKSPACE_ID), file);
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: {
+        updateWorkspaceSession: async (next: WorkspaceSession) => { persisted = next; return next; },
+        chat: { updateDraft: async () => chatSnapshot(1, 'draft') },
+      } },
+    });
+    try {
+      useAppStore.setState({
+        workspaceSession: persisted,
+        fileWorkingCopies: {
+          [file.id]: { owner: 'file', workspaceId: WORKSPACE_ID, relativePath: file.relativePath, content: '', savedContent: '', revision: 0, savedRevision: 0, diskBaseline: BASELINE },
+        },
+      });
+      useAppStore.getState().updateFileWorkingCopy(file.id, 'changed');
+      while (persisted.tabGroups[0]?.previewTabId !== null) await Promise.resolve();
+      expect(persisted.tabGroups[0]?.previewTabId).toBeNull();
+
+      persisted = insertWorkspacePreviewTab(persisted, chat);
+      useAppStore.setState({
+        workspaceSession: persisted,
+        chatThreads: { [CHAT_THREAD_ID]: { snapshot: chatSnapshot(), draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 } },
+      });
+      useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'draft');
+      while (persisted.tabGroups[0]?.previewTabId !== null) await Promise.resolve();
+      await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+      expect(persisted.tabGroups[0]?.previewTabId).toBeNull();
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
   test('uses one canonical navigation summary for active and loaded Chat metadata', () => {
     const history = WorkspaceAgentSummarySchema.parse({
       kind: 'chat', threadId: 'summary-dedup-thread', workspaceId: WORKSPACE_ID, tabId: null,

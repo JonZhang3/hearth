@@ -197,6 +197,7 @@
   "workspace": { "unsavedTitle": "Save changes?", "unsavedTabDescription": "This tab has unsaved changes. Save them before closing?", "unsavedApplicationDescription": "Some files have unsaved changes. Save them before closing Hearth?", "save": "Save", "discard": "Discard",
     "browser": "Browser",
     "closeTab": "Close tab",
+    "pinTab": "Keep tab open",
     "chat": "Chat",
     "createResource": "Create resource",
     "emptyDescription": "Open a placeholder resource to verify tab navigation and restart recovery.",

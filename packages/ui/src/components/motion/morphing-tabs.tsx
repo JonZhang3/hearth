@@ -74,7 +74,9 @@ export interface MorphingTabsProps {
   defaultValue?: string | null;
   onValueChange?: (id: string | null) => void;
   /** Called once after a pointer drag or keyboard reorder completes. */
-  onOrderChange?: (ids: string[]) => void;
+  onOrderChange?: (ids: string[], movedId: string) => void;
+  /** Reports an explicit keep-open gesture without assigning product-specific semantics. */
+  onTabDoubleClick?: (id: string) => void;
   /** Enables the close affordance on every tab when provided. */
   onClose?: (id: string) => void;
   /** Renders controls or platform spacing before the measured tab rail. */
@@ -350,6 +352,7 @@ export function MorphingTabs({
   defaultValue,
   onValueChange,
   onOrderChange,
+  onTabDoubleClick,
   onTabDrag,
   externalInsertion,
   onExternalInsertionRectChange,
@@ -603,10 +606,10 @@ export function MorphingTabs({
   }, [activeId, activeVisualIndex, draggingId, reduce, slotLefts, surfaceLeft]);
 
   const commitOrder = useCallback(
-    (next: string[], notify: boolean) => {
+    (next: string[], notify: boolean, movedId: string) => {
       orderRef.current = next;
       setOrder((current) => (sameOrder(current, next) ? current : next));
-      if (notify) onOrderChange?.(next);
+      if (notify) onOrderChange?.(next, movedId);
     },
     [onOrderChange],
   );
@@ -821,7 +824,7 @@ export function MorphingTabs({
         tabPositionRefs.current[drag.id]?.jump(targetLeft);
         dragAnimationRef.current = null;
         dragRef.current = null;
-        commitOrder(next, !sameOrder(drag.startOrder, next));
+        commitOrder(next, !sameOrder(drag.startOrder, next), drag.id);
         setDraggingId(null);
         setDragTargetIndex(-1);
       });
@@ -878,7 +881,7 @@ export function MorphingTabs({
       ) {
         return;
       }
-      commitOrder(moveItem(current, index, nextIndex), true);
+      commitOrder(moveItem(current, index, nextIndex), true, id);
     },
     [commitOrder, itemMap],
   );
@@ -982,6 +985,7 @@ export function MorphingTabs({
                       if (drag?.id === item.id && drag.moved) return;
                       setActive(item.id);
                     }}
+                    onDoubleClick={() => onTabDoubleClick?.(item.id)}
                     onKeyDown={(event) => handleTabKeyDown(item.id, event)}
                     className={cn(
                       "group relative z-10 flex h-full w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-t-lg px-3 pr-8 text-left outline-none transition-colors",
@@ -1015,7 +1019,7 @@ export function MorphingTabs({
                     ) : null}
                     <span
                       className={cn(
-                        "min-w-0 truncate text-xs font-medium leading-none",
+                        "min-w-0 truncate text-xs font-medium leading-tight",
                         classNames?.label,
                         item.labelClassName,
                       )}
