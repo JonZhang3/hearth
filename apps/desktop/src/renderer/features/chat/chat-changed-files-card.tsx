@@ -7,6 +7,7 @@ import { Button } from '@hearth/ui/components/button';
 import { cn } from '@hearth/ui/lib/utils';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { useAppStore } from '../../store/app-store';
+import { ChatDisclosureMotion } from './chat-disclosure-motion';
 import { ChatRevertButton } from './chat-revert-button';
 
 /** Presents the immutable file delta associated with one completed Turn. */
@@ -48,8 +49,8 @@ export function ChatChangedFilesCard({ summary, threadId, revertMessage, default
       {summary.source === 'checkpoint' && revertMessage?.canRevert ? <ChatRevertButton message={revertMessage} compact /> : null}
       {canReview ? <Button type="button" variant="outline" size="sm" onClick={review}>{t('chatComposer.review')}</Button> : null}
     </div>
-    {expanded ? (
-      <div className="border-t border-border/70 py-0.5">
+    <ChatDisclosureMotion open={expanded} className="border-t border-border/70">
+      <div className="py-0.5">
         {summary.files.map((file) => {
           const canOpenDiff = canReview || summary.source === 'provider' && Boolean(file.activityId);
           return <button key={file.path} type="button" disabled={!canOpenDiff} className="group/file flex min-h-8 w-full items-center gap-2 px-2 py-1 text-left enabled:hover:bg-muted/30 enabled:focus-visible:outline-none enabled:focus-visible:ring-2 enabled:focus-visible:ring-inset enabled:focus-visible:ring-ring/70" onClick={() => openFileDiff(file)}>
@@ -60,6 +61,6 @@ export function ChatChangedFilesCard({ summary, threadId, revertMessage, default
           </button>;
         })}
       </div>
-    ) : null}
+    </ChatDisclosureMotion>
   </section>;
 }

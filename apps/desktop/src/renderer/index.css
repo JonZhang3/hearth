@@ -4,6 +4,9 @@
 :root {
   --acc-chevron: 250ms;
   --acc-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --chat-row-shift: 250ms;
+  --chat-content-enter: 180ms;
+  --chat-content-exit: 140ms;
 }
 
 .t-acc-chevron {
@@ -12,9 +15,45 @@
   transition: transform var(--acc-chevron) var(--acc-ease);
 }
 
+/** Moves measured Timeline rows on the compositor while a disclosure changes geometry. */
+.chat-timeline-row-motion {
+  transition: transform var(--chat-row-shift) var(--acc-ease);
+  will-change: transform;
+}
+
+/** Reveals independently virtualized Turn content without animating its measured height. */
+.chat-turn-disclosure-content {
+  animation: chat-turn-content-enter var(--chat-content-enter) var(--acc-ease);
+}
+
+.chat-turn-disclosure-content.is-collapsing {
+  opacity: 0;
+  transform: translateY(-2px);
+  animation: none;
+  transition:
+    opacity 100ms ease-out,
+    transform var(--chat-content-exit) var(--acc-ease);
+}
+
+@keyframes chat-turn-content-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .t-acc-chevron {
+  .t-acc-chevron,
+  .chat-timeline-row-motion,
+  .chat-turn-disclosure-content,
+  .chat-turn-disclosure-content.is-collapsing {
     transition: none !important;
+    animation: none !important;
   }
 }
 

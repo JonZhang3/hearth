@@ -43,6 +43,7 @@ import { resolveChatToolPresentation } from './chat-tool-presentation';
 import { ChatComposerBanner } from './chat-composer-banner';
 import { ChatComposerSurface } from './chat-composer-surface';
 import { ChatChangedFilesCard } from './chat-changed-files-card';
+import { ChatDisclosureMotion } from './chat-disclosure-motion';
 import { resolveChatToolFileChanges, summarizeChatDiff } from './chat-tool-diff';
 import { chatCommandActionKind, resolveChatCommandActions, type ChatCommandAction } from './chat-tool-command';
 import { resolveChatFileLink } from './chat-file-links';
@@ -51,6 +52,10 @@ import { resolveChatFileLink } from './chat-file-links';
 const CHAT_LOAD_EARLIER_HEIGHT = 40;
 /** Covers the disclosure transition and the following virtual-row measurement frame. */
 const CHAT_ANCHOR_RESTORE_WINDOW_MS = 320;
+  /** Keeps virtual row position transitions active only while a completed Turn changes projection. */
+const CHAT_TIMELINE_DISCLOSURE_MOTION_MS = 360;
+/** Lets expanded Turn rows finish their exit before removing them from the virtual projection. */
+const CHAT_TIMELINE_DISCLOSURE_EXIT_MS = 140;
 
 type PlanExpandedChange = (disclosureId: string, expanded: boolean, anchor: HTMLElement) => void;
 
@@ -109,9 +114,13 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const expandedTurns = expandedItems as Set<TurnId>;
   const turnFileChanges = useMemo(() => new Map(snapshot?.turnFileChanges?.map((summary) => [summary.turnId, summary]) ?? []), [snapshot?.turnFileChanges]);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [timelineDisclosureMotion, setTimelineDisclosureMotion] = useState(false);
+  const [collapsingTurns, setCollapsingTurns] = useState<Set<TurnId>>(() => new Set());
   const [endPadding, setEndPadding] = useState(CHAT_ANCHOR_OFFSET);
   const [viewportHeight, setViewportHeight] = useState(0);
   const scrollButtonTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const timelineDisclosureMotionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const turnCollapseTimers = useRef(new Map<TurnId, ReturnType<typeof setTimeout>>());
   const positioningCleanup = useRef<(() => void) | undefined>(undefined);
   const requestedHistorySyncRef = useRef<string | null>(null);
   const retainedSendAnchor = useRef<ChatMessageId | null>(null);
@@ -167,6 +176,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     expandedTurnIds: expandedTurns,
     ...(activeTaskPlan ? { activePlanActivityId: activeTaskPlan.id } : {}),
   }) : [], [activeTaskPlan, chatState?.optimisticMessage, chatState?.sendStartedAt, expandedTurns, snapshot]);
+  const revealedTurnRowIds = useMemo(() => new Set(rows.flatMap((row) => row.type === 'turn-fold' && expandedTurns.has(row.turnId)
+    ? row.hidden.map(({ id }) => id)
+    : [])), [expandedTurns, rows]);
+  const collapsingTurnRowIds = useMemo(() => new Set(rows.flatMap((row) => row.type === 'turn-fold' && collapsingTurns.has(row.turnId)
+    ? row.hidden.map(({ id }) => id)
+    : [])), [collapsingTurns, rows]);
   const workspacePath = useMemo(() => projects.flatMap(({ workspaces }) => workspaces).find(({ id }) => id === tab.workspaceId)?.path, [projects, tab.workspaceId]);
   const virtualizer = useVirtualizer({
     useFlushSync: false,
@@ -183,10 +198,22 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   // Preserve the reading position when already-passed rows resize, including during backward scrolling.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => item.end <= (viewportRef.current?.scrollTop ?? 0);
 
+  /** Activates bounded position transitions while virtual rows enter, leave, or move. */
+  const beginTimelineDisclosureMotion = useCallback(() => {
+    clearTimeout(timelineDisclosureMotionTimer.current);
+    setTimelineDisclosureMotion(true);
+    timelineDisclosureMotionTimer.current = setTimeout(() => {
+      timelineDisclosureMotionTimer.current = undefined;
+      setTimelineDisclosureMotion(false);
+    }, CHAT_TIMELINE_DISCLOSURE_MOTION_MS);
+  }, []);
+
   /** Saves the selected Timeline anchor before one discrete disclosure projection change. */
   const setTimelineDisclosureExpanded = useCallback<PlanExpandedChange>((disclosureId, expanded, anchor) => {
     positioningCleanup.current?.();
     followOutputRef.current = false;
+    const disclosureRow = rows.find((row) => row.type === 'turn-fold' && row.turnId === disclosureId);
+    const turnFold = disclosureRow?.type === 'turn-fold' ? disclosureRow : undefined;
     const viewport = viewportRef.current;
     const rowId = anchor.closest<HTMLElement>('[data-chat-row]')?.dataset.chatRow;
     const index = rows.findIndex(({ id }) => id === rowId);
@@ -195,12 +222,47 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       followOutput: false,
       ...(viewport && item ? { anchorId: rowId, anchorOffset: viewport.scrollTop - item.start } : {}),
     });
-    setExpandedItems((current) => {
-      const next = new Set(current);
-      if (expanded) next.add(disclosureId); else next.delete(disclosureId);
-      return next;
-    });
-  }, [rows, setChatScroll, setExpandedItems, tab.threadId, virtualizer.measurementsCache]);
+    if (!turnFold) {
+      setExpandedItems((current) => {
+        const next = new Set(current);
+        if (expanded) next.add(disclosureId); else next.delete(disclosureId);
+        return next;
+      });
+      return;
+    }
+    const turnId = turnFold.turnId;
+    const pendingCollapse = turnCollapseTimers.current.get(turnId);
+    if (pendingCollapse) {
+      clearTimeout(pendingCollapse);
+      turnCollapseTimers.current.delete(turnId);
+    }
+    beginTimelineDisclosureMotion();
+    if (expanded) {
+      setCollapsingTurns((current) => {
+        const next = new Set(current);
+        next.delete(turnId);
+        return next;
+      });
+      setExpandedItems((current) => new Set(current).add(turnId));
+      return;
+    }
+    setCollapsingTurns((current) => new Set(current).add(turnId));
+    const timer = setTimeout(() => {
+      turnCollapseTimers.current.delete(turnId);
+      setExpandedItems((current) => {
+        const next = new Set(current);
+        next.delete(turnId);
+        return next;
+      });
+      setCollapsingTurns((current) => {
+        const next = new Set(current);
+        next.delete(turnId);
+        return next;
+      });
+      beginTimelineDisclosureMotion();
+    }, CHAT_TIMELINE_DISCLOSURE_EXIT_MS);
+    turnCollapseTimers.current.set(turnId, timer);
+  }, [beginTimelineDisclosureMotion, rows, setChatScroll, setExpandedItems, tab.threadId, virtualizer.measurementsCache]);
 
   /** Measures the actual viewport after panel resizing and Composer height changes. */
   useLayoutEffect(() => {
@@ -228,6 +290,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   useLayoutEffect(() => () => {
     positioningCleanup.current?.();
     clearTimeout(scrollButtonTimer.current);
+    clearTimeout(timelineDisclosureMotionTimer.current);
+    for (const timer of turnCollapseTimers.current.values()) clearTimeout(timer);
+    turnCollapseTimers.current.clear();
     for (const frame of restoreFrames.current) cancelAnimationFrame(frame);
     restoreFrames.current.clear();
     restoredScrollRef.current = false;
@@ -497,30 +562,40 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             {virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index];
               if (!row) return null;
+              const revealedTurnRow = revealedTurnRowIds.has(row.id);
+              const collapsingTurnRow = collapsingTurnRowIds.has(row.id);
+              const targetY = item.start - loadEarlierOffset;
+              const content = row.type === 'message'
+                ? <ChatMessageRow message={row.value} terminal={row.terminal} turnFileSummary={row.terminal && row.value.turnId ? turnFileChanges.get(row.value.turnId) : undefined} latestFileTurnId={snapshot?.turnFileChanges?.at(-1)?.turnId} revertMessage={row.value.turnId ? snapshot?.messages.find((message) => message.role === 'user' && message.turnId === row.value.turnId) : undefined} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} />
+                : row.type === 'working'
+                  ? <WorkingRow startedAt={row.startedAt} />
+                  : row.type === 'thinking'
+                    ? <div className="flex h-8 items-center px-1 text-sm text-muted-foreground"><ThinkingShimmer>{t('chat.thinking')}</ThinkingShimmer></div>
+                    : row.type === 'turn-fold'
+                      ? <TurnFoldRow durationMs={row.durationMs} expandable={row.hidden.length > 0} expanded={expandedTurns.has(row.turnId) && !collapsingTurns.has(row.turnId)} onExpandedChange={(expanded, trigger) => setTimelineDisclosureExpanded(row.turnId, expanded, trigger)} />
+                      : row.type === 'tool-group'
+                        ? <ToolActivityGroup activities={row.values} summary={row.summary} expanded={expandedToolGroups.has(row.id)} onExpandedChange={(expanded) => setExpandedItems((current) => {
+                            const next = new Set(current);
+                            if (expanded) next.add(row.id); else next.delete(row.id);
+                            return next;
+                          })} />
+                        : <ChatActivityRow activity={row.value} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} />;
               return (
                 <div
                   key={row.id}
                   ref={virtualizer.measureElement}
                   data-index={item.index}
                   data-chat-row={row.id}
-                  className={cn('absolute left-5 right-5', row.type === 'working' || row.type === 'thinking' || row.type === 'turn-fold' || row.type === 'tool-group' ? 'pb-2' : 'pb-4')}
-                  style={{ transform: `translateY(${item.start - loadEarlierOffset}px)` }}
+                  className={cn(
+                    'absolute left-5 right-5',
+                    row.type === 'working' || row.type === 'thinking' || row.type === 'turn-fold' || row.type === 'tool-group' ? 'pb-2' : 'pb-4',
+                    timelineDisclosureMotion && 'chat-timeline-row-motion',
+                  )}
+                  style={{ transform: `translateY(${targetY}px)` }}
                 >
-                  {row.type === 'message'
-                    ? <ChatMessageRow message={row.value} terminal={row.terminal} turnFileSummary={row.terminal && row.value.turnId ? turnFileChanges.get(row.value.turnId) : undefined} latestFileTurnId={snapshot?.turnFileChanges?.at(-1)?.turnId} revertMessage={row.value.turnId ? snapshot?.messages.find((message) => message.role === 'user' && message.turnId === row.value.turnId) : undefined} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} />
-                    : row.type === 'working'
-                      ? <WorkingRow startedAt={row.startedAt} />
-                      : row.type === 'thinking'
-                        ? <div className="flex h-8 items-center px-1 text-sm text-muted-foreground"><ThinkingShimmer>{t('chat.thinking')}</ThinkingShimmer></div>
-                        : row.type === 'turn-fold'
-                          ? <TurnFoldRow durationMs={row.durationMs} expandable={row.hidden.length > 0} expanded={expandedTurns.has(row.turnId)} onExpandedChange={(expanded, trigger) => setTimelineDisclosureExpanded(row.turnId, expanded, trigger)} />
-                    : row.type === 'tool-group'
-                      ? <ToolActivityGroup activities={row.values} summary={row.summary} expanded={expandedToolGroups.has(row.id)} onExpandedChange={(expanded) => setExpandedItems((current) => {
-                          const next = new Set(current);
-                          if (expanded) next.add(row.id); else next.delete(row.id);
-                          return next;
-                        })} />
-                      : <ChatActivityRow activity={row.value} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} />}
+                  {revealedTurnRow
+                    ? <div className={cn('chat-turn-disclosure-content', collapsingTurnRow && 'is-collapsing')}>{content}</div>
+                    : content}
                 </div>
               );
             })}
@@ -838,7 +913,9 @@ function ReasoningMessage({ message }: { message: ChatMessage }) {
       <span>{t('chatResponse.thinking')}</span>
       <HugeiconsIcon icon={ArrowRight01Icon} className={cn('t-acc-chevron size-3.5', expanded && 'rotate-90')} aria-hidden="true" />
     </button>
-    {expanded ? <div className="app-scrollbar max-h-52 overflow-auto whitespace-pre-wrap py-2">{message.content}</div> : null}
+    <ChatDisclosureMotion open={expanded}>
+      <div className="app-scrollbar max-h-52 overflow-auto whitespace-pre-wrap py-2">{message.content}</div>
+    </ChatDisclosureMotion>
   </div>;
 }
 
@@ -871,7 +948,9 @@ function ToolActivityGroup({ activities, summary, expanded, onExpandedChange }: 
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {summary.failed ? <HugeiconsIcon icon={CancelCircleIcon} className="mr-1 size-3.5 shrink-0 text-destructive" aria-hidden="true" /> : null}
     </button>
-    {expanded ? <div className="rounded-md pl-1 pr-0.5">{activities.map((activity) => <ToolActivityRow key={activity.id} activity={activity} />)}</div> : null}
+    <ChatDisclosureMotion open={expanded} className="rounded-md pl-1 pr-0.5">
+      {activities.map((activity) => <ToolActivityRow key={activity.id} activity={activity} />)}
+    </ChatDisclosureMotion>
   </div>;
 }
 
@@ -944,7 +1023,7 @@ function ToolActivityRow({ activity }: { activity: ChatActivity }) {
       {stateIcon ? <HugeiconsIcon icon={stateIcon} className={cn('size-4 shrink-0', activity.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')} aria-label={t(`chatResponse.${activity.payload.status === 'declined' ? 'decline' : activity.status}`)} /> : null}
       {expandable ? <HugeiconsIcon icon={ArrowRight01Icon} className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-90')} aria-hidden="true" /> : null}
     </button>
-    {expanded ? <ChatToolDetails activity={activity} detail={detail} /> : null}
+    <ChatDisclosureMotion open={expanded}><ChatToolDetails activity={activity} detail={detail} /></ChatDisclosureMotion>
   </div>;
 }
 
@@ -979,7 +1058,7 @@ function CommandActivityRows({ activity, actions, detail, expanded, onExpandedCh
         ? <button key={`${commandAction.kind}:${index}`} type="button" className="flex min-h-6 w-full min-w-0 items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left leading-5 hover:bg-muted/30" aria-expanded={expanded} onClick={onExpandedChange}>{row}</button>
         : <div key={`${commandAction.kind}:${index}`} className="flex min-h-6 w-full min-w-0 items-center gap-1.5 px-0.5 py-0.5 leading-5">{row}</div>;
     })}
-    {hasShellAction && expanded ? <ChatToolDetails activity={activity} detail={detail} /> : null}
+    {hasShellAction ? <ChatDisclosureMotion open={expanded}><ChatToolDetails activity={activity} detail={detail} /></ChatDisclosureMotion> : null}
   </div>;
 }
 
@@ -1010,6 +1089,8 @@ function ChatActivityRow({ activity, workspaceId, workspacePath, onOpenFile, onP
       <span>{title}</span>
       {detail ? <HugeiconsIcon icon={ArrowRight01Icon} className={cn('t-acc-chevron size-3.5', expanded && 'rotate-90')} aria-hidden="true" /> : null}
     </button>
-    {detail && expanded ? <pre className="app-scrollbar max-h-64 overflow-auto whitespace-pre-wrap break-words py-1 font-[inherit]">{detail}</pre> : null}
+    <ChatDisclosureMotion open={Boolean(detail && expanded)}>
+      <pre className="app-scrollbar max-h-64 overflow-auto whitespace-pre-wrap break-words py-1 font-[inherit]">{detail}</pre>
+    </ChatDisclosureMotion>
   </div>;
 }
