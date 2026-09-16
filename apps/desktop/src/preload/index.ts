@@ -354,6 +354,8 @@ export interface HearthDesktopApi {
   readonly notebook: HearthNotebookApi;
   readonly system: {
     getScrollbarVisibility(): Promise<SystemScrollbarVisibility>;
+    /** Applies the resolved Renderer appearance to native application icons. */
+    setApplicationIconTheme(theme: 'light' | 'dark'): Promise<null>;
     onResume(listener: () => void): () => void;
   };
   readonly lifecycle: {
@@ -669,6 +671,7 @@ const desktopApi: HearthDesktopApi = {
   },
   system: {
     getScrollbarVisibility: async () => SystemScrollbarVisibilitySchema.parse(await ipcRenderer.invoke('hearth:system:scrollbar-visibility')),
+    setApplicationIconTheme: (theme) => ipcRenderer.invoke('hearth:system:set-application-icon-theme', theme),
     onResume: (listener) => {
       const handler = () => listener();
       ipcRenderer.on('hearth:system:resume', handler);

@@ -8,10 +8,15 @@ export type { ResolvedTheme, Theme } from './theme-state';
 
 /** Synchronizes system theme changes while shared theme state remains in Zustand. */
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const { theme, syncSystemTheme } = useAppStore(useShallow((state) => ({
+  const { theme, resolvedTheme, syncSystemTheme } = useAppStore(useShallow((state) => ({
     theme: state.theme,
+    resolvedTheme: state.resolvedTheme,
     syncSystemTheme: state.syncSystemTheme,
   })));
+
+  useEffect(() => {
+    void window.hearth.system.setApplicationIconTheme(resolvedTheme).catch(() => null);
+  }, [resolvedTheme]);
 
   useEffect(() => {
     if (theme !== 'system') return;

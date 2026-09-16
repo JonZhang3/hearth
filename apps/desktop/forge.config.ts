@@ -14,6 +14,9 @@ import { readdirSync } from 'node:fs';
 const nodePtyResource = join(__dirname, '.native', 'node-pty');
 const appIconBase = join(__dirname, 'assets', 'Hearth');
 const appIconPng = `${appIconBase}.png`;
+const appIconDarkPng = join(__dirname, 'assets', 'Hearth-dark.png');
+const appIconIco = `${appIconBase}.ico`;
+const appIconDarkIco = join(__dirname, 'assets', 'Hearth-dark.ico');
 const linuxAppIcons = Object.fromEntries(
   [16, 24, 32, 48, 64, 128, 256, 512].map((size) => [
     `${size}x${size}`,
@@ -59,7 +62,7 @@ const config: ForgeConfig = {
     } : undefined,
     // The extensionless base lets Electron Packager select .icon/.icns on macOS and .ico on Windows.
     icon: appIconBase,
-    extraResource: [nodePtyResource, appIconPng],
+    extraResource: [nodePtyResource, appIconPng, appIconDarkPng, appIconIco, appIconDarkIco],
     afterCopyExtraResources: [installMacNotificationHelper],
   },
   rebuildConfig: {},
