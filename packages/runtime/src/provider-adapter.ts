@@ -1,4 +1,5 @@
 import type {
+  ChatActivity,
   ProviderCapabilities,
   ProviderInstanceConfig,
   ProviderKind,
@@ -33,6 +34,8 @@ export interface NativeHistoryMessage {
   sourceOrdinal: number;
   role: 'user' | 'assistant';
   stream?: 'assistant' | 'reasoning';
+  /** Identifies a Provider-native final plan so history uses the same Message semantics as live events. */
+  proposedPlan?: boolean;
   content: string;
   createdAt: string;
   /** Preserves the native completion boundary when it differs from creation. */
@@ -52,6 +55,8 @@ export interface NativeHistoryActivity {
   title: string;
   detail?: string;
   status: 'done' | 'failed' | 'resolved';
+  /** Structured Provider task progress, distinct from a final proposed Plan document. */
+  steps?: ChatActivity['steps'];
   toolCallId?: string;
   createdAt: string;
   payload?: Record<string, unknown>;

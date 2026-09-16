@@ -1,4 +1,4 @@
-import { CHAT_PLAN_RESPONSE_INSTRUCTIONS } from '../chat-plan';
+import { CHAT_PLAN_RESPONSE_INSTRUCTIONS, normalizeChatPlanSteps } from '../chat-plan';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
 import type { ApprovalResponseInput, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, RuntimeMode, SendTurnInput, StartSessionInput, ThreadId, TurnId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
 import { TurnIdSchema } from '@hearth/contracts';
@@ -96,7 +96,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
         sourceOrdinal = normalized.nextSourceOrdinal;
       });
       if (diffResult.status === 'fulfilled' && !diffResult.value.error && Array.isArray(diffResult.value.data) && diffResult.value.data.length > 0) activities.push(historyToolActivity(`${session.nativeSessionId}:diff`, 'fileChange', { name: 'fileChange', title: 'Session changes', files: diffResult.value.data, output: diffResult.value.data }, session.updatedAt, sourceOrdinal++));
-      if (todoResult.status === 'fulfilled' && !todoResult.value.error && Array.isArray(todoResult.value.data) && todoResult.value.data.length > 0) activities.push(historyToolActivity(`${session.nativeSessionId}:plan`, 'plan', { name: 'plan', title: 'Task plan', output: todoResult.value.data }, session.updatedAt, sourceOrdinal++));
+      if (todoResult.status === 'fulfilled' && !todoResult.value.error) {
+        const steps = normalizeChatPlanSteps(todoResult.value.data);
+        if (steps?.length) activities.push({
+          key: `${session.nativeSessionId}:task-plan`, sourceOrdinal: sourceOrdinal++, kind: 'plan', title: 'Task plan', status: 'done',
+          steps, createdAt: session.updatedAt, payload: { source: 'opencode.todo' },
+        });
+      }
       return { session: { ...session, messageCount: messages.length, ...(modelId ? { modelId } : {}) }, resumeCursor: { provider: 'opencode', sessionId: session.nativeSessionId }, messages, activities };
     } finally { await lease.release(); }
   }

@@ -52,6 +52,7 @@ describe('provider regression coverage', () => {
         { type: 'message', id: 'user-1', parentId: null, timestamp, message: { role: 'user', content: [{ type: 'text', text: 'Inspect this image' }, { type: 'image', data: 'cG5n', mimeType: 'image/png' }], timestamp: Date.parse(timestamp) } },
         { type: 'message', id: 'assistant-1', parentId: 'user-1', timestamp, message: { role: 'assistant', content: [{ type: 'toolCall', id: 'call-1', name: 'read', arguments: { path: 'src/index.ts' } }], provider: 'openai', model: 'gpt-5', timestamp: Date.parse(timestamp) } },
         { type: 'message', id: 'result-1', parentId: 'assistant-1', timestamp, message: { role: 'toolResult', toolCallId: 'call-1', toolName: 'read', content: [{ type: 'text', text: 'file content' }], isError: false, timestamp: Date.parse(timestamp) } },
+        { type: 'message', id: 'assistant-2', parentId: 'result-1', timestamp, message: { role: 'assistant', content: [{ type: 'text', text: '<proposed_plan>\n# Final plan\n</proposed_plan>' }], provider: 'openai', model: 'gpt-5', timestamp: Date.parse(timestamp) } },
       ].map((row) => JSON.stringify(row)).join('\n') + '\n');
 
       const transcript = await new PiAdapter(config('pi')).readHistory({
@@ -59,6 +60,7 @@ describe('provider regression coverage', () => {
       }, directory);
 
       expect(transcript.messages[0]?.images).toEqual([{ name: 'Imported image', data: 'cG5n' }]);
+      expect(transcript.messages.at(-1)?.content).toContain('<proposed_plan>');
       expect(transcript.activities).toEqual([
         expect.objectContaining({ sourceOrdinal: 1, title: 'read', toolCallId: 'call-1', status: 'done' }),
         expect.objectContaining({ sourceOrdinal: 2, title: 'read', toolCallId: 'call-1', detail: 'file content', status: 'done' }),
@@ -77,11 +79,11 @@ describe('provider regression coverage', () => {
           data: [
             { info: { id: 'assistant-1', role: 'assistant', providerID: 'anthropic', modelID: 'sonnet', time: { created: 1 } }, parts: [{ type: 'text', text: 'First' }] },
             { info: { id: 'user-1', role: 'user', time: { created: 2 } }, parts: [{ type: 'text', text: 'Continue' }] },
-            { info: { id: 'assistant-2', role: 'assistant', providerID: 'openai', modelID: 'gpt-5', time: { created: 3 } }, parts: [{ type: 'text', text: 'Done' }] },
+            { info: { id: 'assistant-2', role: 'assistant', providerID: 'openai', modelID: 'gpt-5', time: { created: 3 } }, parts: [{ type: 'text', text: '<proposed_plan>\n# Final plan\n</proposed_plan>' }] },
           ],
         }),
         diff: async () => ({ data: [] }),
-        todo: async () => ({ data: [] }),
+        todo: async () => ({ data: [{ id: 'inspect', content: 'Inspect', status: 'in_progress' }, { id: 'verify', content: 'Verify', status: 'pending' }] }),
       },
     });
 
@@ -90,13 +92,23 @@ describe('provider regression coverage', () => {
     }, '/tmp/hearth-provider-test');
 
     expect(transcript.session.modelId).toBe('openai/gpt-5');
+    expect(transcript.messages.at(-1)?.content).toContain('<proposed_plan>');
+    expect(transcript.activities).toEqual([expect.objectContaining({
+      kind: 'plan', title: 'Task plan',
+      steps: [{ id: 'inspect', title: 'Inspect', status: 'in-progress' }, { id: 'verify', title: 'Verify', status: 'pending' }],
+    })]);
+    expect(transcript.activities[0]).not.toHaveProperty('detail');
   });
 
   test('Claude history retains the latest native assistant model', async () => {
     const rows = [
       { uuid: 'assistant-1', type: 'assistant', message: { model: 'claude-haiku-4-5', content: [{ type: 'text', text: 'First' }] } },
       { uuid: 'user-1', type: 'user', message: { content: [{ type: 'text', text: 'Continue' }] } },
-      { uuid: 'assistant-2', type: 'assistant', message: { model: 'claude-sonnet-5', content: [{ type: 'text', text: 'Done' }] } },
+      { uuid: 'assistant-2', type: 'assistant', message: { model: 'claude-sonnet-5', content: [
+        { type: 'text', text: 'Plan ready.' },
+        { type: 'tool_use', id: 'plan-tool', name: 'ExitPlanMode', input: { plan: '# Final plan' } },
+      ] } },
+      { uuid: 'plan-result', type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'plan-tool', content: 'Plan mode exited' }] } },
     ];
     const adapter = new ClaudeAdapter(config('claude'), (async () => rows) as any);
 
@@ -105,6 +117,8 @@ describe('provider regression coverage', () => {
     }, '/tmp/hearth-provider-test');
 
     expect(transcript.session.modelId).toBe('claude-sonnet-5');
+    expect(transcript.messages.at(-1)).toEqual(expect.objectContaining({ content: '# Final plan', proposedPlan: true }));
+    expect(transcript.activities).toEqual([]);
   });
 
   test('Codex archives a loaded conversation through its owning client', async () => {
@@ -134,6 +148,7 @@ describe('provider regression coverage', () => {
               { id: 'review-end', type: 'exitedReviewMode' },
               { id: 'change-1', type: 'fileChange', changes: [{ path: 'src/app.ts', diff: '@@ -1 +1 @@\n-old\n+new' }], status: 'completed' },
               { id: 'assistant-1', type: 'agentMessage', text: 'Done' },
+              { id: 'plan-1', type: 'plan', text: '# Proposed work' },
             ],
           }],
         },
@@ -149,7 +164,9 @@ describe('provider regression coverage', () => {
     }, '/tmp/hearth-provider-test');
 
     expect(transcript.messages[0]?.createdAt).toBe('2026-09-07T09:00:00.000Z');
-    expect(transcript.messages.at(-1)?.updatedAt).toBe('2026-09-07T09:02:08.000Z');
+    expect(transcript.messages.at(-1)).toEqual(expect.objectContaining({
+      content: '# Proposed work', proposedPlan: true, updatedAt: '2026-09-07T09:02:08.000Z', nativeTurnId: 'native-turn',
+    }));
     expect(transcript.activities).toHaveLength(2);
     expect(transcript.activities[0]).toEqual(expect.objectContaining({ status: 'failed', nativeTurnId: 'native-turn' }));
     expect(ProviderToolActivityPayloadSchema.parse(transcript.activities[0]?.payload)).toMatchObject({ itemType: 'command', target: 'bun test', detail: '1 test failed', exitCode: 1, data: { item: { commandActions: [{ type: 'read', name: 'app.ts' }] } } });

@@ -72,6 +72,17 @@ describe('Chat Timeline', () => {
     expect(buildChatTimeline(value, { activePlanActivityId: 'plan-1' }).map(({ type }) => type)).toEqual(['message', 'working']);
   });
 
+  test('keeps historical Plan activities out of tool groups', () => {
+    const value = snapshot();
+    value.activities.push(ChatActivitySchema.parse({
+      id: 'plan-1', threadId, turnId, ordinal: 1, kind: 'plan', eventType: 'history.plan', status: 'done', title: 'Plan', detail: '# Proposed work',
+      payload: { toolName: 'plan', toolCallId: 'plan-1', itemType: 'plan', action: 'tool', status: 'completed' },
+      createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z',
+    }));
+
+    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(['activity']);
+  });
+
   test('collapses imported lifecycle rows that share one tool call identity', () => {
     const value = snapshot('running');
     value.activities.push(
@@ -212,6 +223,31 @@ describe('Chat Timeline', () => {
     expect(starting.slice(0, 3).map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message']);
     const working = starting.find((row) => row.type === 'working');
     expect(working?.type === 'working' ? working.startedAt : null).toBe(nextUser.createdAt);
+  });
+
+  test('folds trailing task progress without absorbing session-level changes', () => {
+    const value = snapshot();
+    value.messages.push(
+      ChatMessageSchema.parse({ id: 'user-1', threadId, turnId, role: 'user', content: 'Plan', ordinal: 0, status: 'done', createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z' }),
+      ChatMessageSchema.parse({ id: 'assistant-1', threadId, turnId, role: 'assistant', content: 'Done', ordinal: 1, status: 'done', createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z' }),
+    );
+    value.activities.push(
+      ChatActivitySchema.parse({
+        id: 'task-plan', threadId, ordinal: 2, kind: 'plan', eventType: 'history.plan', status: 'done', title: 'Task plan', payload: { source: 'opencode.todo' },
+        steps: [{ id: 'inspect', title: 'Inspect', status: 'completed' }], createdAt: '2026-09-04T00:00:02.000Z', updatedAt: '2026-09-04T00:00:02.000Z',
+      }),
+      ChatActivitySchema.parse({
+        id: 'session-changes', threadId, ordinal: 3, kind: 'diff', eventType: 'history.diff', status: 'done', title: 'Session changes', payload: { type: 'fileChange' },
+        createdAt: '2026-09-04T00:00:03.000Z', updatedAt: '2026-09-04T00:00:03.000Z',
+      }),
+    );
+
+    const rows = buildChatTimeline(value);
+    expect(rows.map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message', 'tool-group']);
+    expect(rows[1]?.type === 'turn-fold' ? rows[1].hidden.map(({ id }) => id) : []).toEqual(['activity:task-plan']);
+    expect(buildChatTimeline(value, { expandedTurnIds: new Set([turnId]) }).map(({ id }) => id)).toEqual([
+      'message:user-1', `turn-fold:${turnId}`, 'activity:task-plan', 'message:assistant-1', 'tool-group:session-changes',
+    ]);
   });
 
   test('keeps failed tool activity inside the completed Turn disclosure', () => {

@@ -250,14 +250,15 @@ describe('Agent history import', () => {
       config: { instanceId: providerInstanceId, displayName: 'Codex' },
       listHistory: async () => [{ nativeSessionId: 'native-history', title: '🙂'.repeat(100), createdAt, updatedAt: createdAt, messageCount: 2, modelId: 'retired-model' }],
       readHistory: async () => ({
-        session: { nativeSessionId: 'native-history', title: '🙂'.repeat(100), createdAt, updatedAt: createdAt, messageCount: 4, modelId: 'retired-model' },
+        session: { nativeSessionId: 'native-history', title: '🙂'.repeat(100), createdAt, updatedAt: createdAt, messageCount: 5, modelId: 'retired-model' },
         resumeCursor: { provider: 'codex' as const, threadId: 'native-history' },
         messages: [
           { key: 'message-1', nativeTurnId: 'native-turn-1', sourceOrdinal: 0, role: 'user' as const, content: 'Continue this work', createdAt },
           { key: 'reasoning-1', nativeTurnId: 'native-turn-1', sourceOrdinal: 1, role: 'assistant' as const, stream: 'reasoning' as const, content: 'Private reasoning', createdAt },
           { key: 'message-2', nativeTurnId: 'native-turn-1', sourceOrdinal: 3, role: 'assistant' as const, content: `Done ${'🙂'.repeat(1_100)}`, createdAt },
-          { key: 'message-3', nativeTurnId: 'native-turn-2', sourceOrdinal: 4, role: 'user' as const, content: '   ', createdAt },
-          ...(transcriptVersion > 0 ? [{ key: 'message-4', nativeTurnId: 'native-turn-2', sourceOrdinal: 5, role: 'assistant' as const, content: 'External Provider response', createdAt }] : []),
+          { key: 'plan-1', nativeTurnId: 'native-turn-1', sourceOrdinal: 4, role: 'assistant' as const, proposedPlan: true, content: '# Proposed work', createdAt },
+          { key: 'message-3', nativeTurnId: 'native-turn-2', sourceOrdinal: 5, role: 'user' as const, content: '   ', createdAt },
+          ...(transcriptVersion > 0 ? [{ key: 'message-4', nativeTurnId: 'native-turn-2', sourceOrdinal: 6, role: 'assistant' as const, content: 'External Provider response', createdAt }] : []),
         ],
         activities: [{ key: 'activity-1', nativeTurnId: 'native-turn-1', sourceOrdinal: 2, kind: 'tool' as const, title: 'Read', status: 'done' as const, createdAt }],
       }),
@@ -274,10 +275,10 @@ describe('Agent history import', () => {
       sessionKey: Buffer.from(JSON.stringify({ id: 'native-history' })).toString('base64url'),
     });
     expect(preview.firstPrompt?.content).toBe('Continue this work');
-    expect(preview.recentMessages.map(({ role }) => role)).toEqual(['user', 'assistant']);
+    expect(preview.recentMessages.map(({ role }) => role)).toEqual(['user', 'assistant', 'assistant']);
     expect(preview.recentMessages[1]?.content.length).toBe(1_999);
     expect(preview.recentMessages[1]?.content.endsWith('\ud83d')).toBe(false);
-    expect(preview.messageCount).toBe(4);
+    expect(preview.messageCount).toBe(5);
     expect(preview.modelId).toBe('retired-model');
 
     const result = await manager.importProviderHistory({
@@ -293,11 +294,12 @@ describe('Agent history import', () => {
     expect(result.snapshot.thread.title.length).toBe(160);
     expect(result.snapshot.thread.title.endsWith('\ud83d')).toBe(false);
     expect(result.snapshot.thread.modelId).toBe('current-model');
-    expect(importedMessages.map(({ ordinal }) => ordinal)).toEqual([0, 1, 3, 4]);
+    expect(importedMessages.map(({ ordinal }) => ordinal)).toEqual([0, 1, 3, 4, 5]);
+    expect(importedMessages[3]).toEqual(expect.objectContaining({ proposedPlan: true, interactionMode: 'plan', content: '# Proposed work' }));
     expect(importedActivities.map(({ ordinal }) => ordinal)).toEqual([2]);
     expect(importedMessages.slice(0, 3).map(({ turnId }) => turnId)).toEqual([importedMessages[0]!.turnId, importedMessages[0]!.turnId, importedMessages[0]!.turnId]);
     expect(importedActivities[0]?.turnId).toBe(importedMessages[0]?.turnId);
-    expect(result.snapshot.thread.nextOrdinal).toBe(5);
+    expect(result.snapshot.thread.nextOrdinal).toBe(6);
     expect(importedSession?.status).toBe('interrupted');
 
     transcriptVersion = 1;

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ProviderRuntimeEvent } from '@hearth/contracts';
-import { projectChatPlan } from './chat-plan';
+import { normalizeChatPlanSteps, projectChatPlan } from './chat-plan';
 import { projectChatUsage } from './chat-usage';
 
 /** Keeps fixtures focused on native payload projection rather than transport identifiers. */
@@ -12,6 +12,10 @@ test('normalizes native task states and excludes arbitrary tool output', () => {
   expect(projectChatPlan(event('codex.plan.updated', { params: { plan: [{ step: 'Inspect', status: 'completed' }, { step: 'Implement', status: 'in_progress' }] } }))).toEqual([{ id: '0', title: 'Inspect', status: 'completed' }, { id: '1', title: 'Implement', status: 'in-progress' }]);
   expect(projectChatPlan(event('opencode.todo.updated', { properties: { todos: [{ id: 'task', content: 'Test', status: 'pending' }] } }))).toEqual([{ id: 'task', title: 'Test', status: 'pending' }]);
   expect(projectChatPlan(event('item.completed', { output: [{ step: 'Not a plan' }] }))).toBeUndefined();
+  expect(normalizeChatPlanSteps([{ id: 'one', content: 'Inspect', status: 'inProgress' }, { step: 'Verify', status: 'cancelled' }])).toEqual([
+    { id: 'one', title: 'Inspect', status: 'in-progress' },
+    { id: '1', title: 'Verify', status: 'cancelled' },
+  ]);
 });
 
 test('projects all four context counters without treating quotas or totals as context', () => {

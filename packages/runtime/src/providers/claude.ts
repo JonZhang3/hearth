@@ -179,15 +179,41 @@ export class ClaudeAdapter implements ProviderAdapter {
     const rows = await this.historyReader(session.nativeSessionId, { dir: cwd, limit: 10_000, offset: 0 });
     const messages: NativeHistoryTranscript['messages'] = [];
     const activities: NativeHistoryTranscript['activities'] = [];
+    // Claude persists a final Plan as an ExitPlanMode tool block even though live events expose it as assistant content.
+    const plansByToolId = new Map<string, string>();
+    for (const row of rows) {
+      if (row.parent_tool_use_id) continue;
+      const content = asRecord(row.message)?.content;
+      if (!Array.isArray(content)) continue;
+      for (const blockValue of content) {
+        const block = asRecord(blockValue);
+        if (block?.type !== 'tool_use' || readString(block, 'name') !== 'ExitPlanMode') continue;
+        const toolId = readString(block, 'id');
+        const plan = readString(asRecord(block.input), 'plan');
+        if (toolId && plan?.trim()) plansByToolId.set(toolId, plan.trim());
+      }
+    }
     let sourceOrdinal = 0;
     // Native sessions can switch models; the latest assistant selection is the resume choice.
     let modelId: string | undefined;
     rows.forEach((row, index) => {
       const record = asRecord(row.message);
       const timestamp = historyTimestamp(record?.timestamp, new Date(new Date(session.createdAt).getTime() + index).toISOString());
-      const normalized = normalizeHistoryMessage(row.uuid, row.type, record?.content ?? row.message, timestamp, sourceOrdinal);
+      const content = record?.content ?? row.message;
+      const visibleContent = Array.isArray(content) ? content.filter((blockValue) => {
+        const block = asRecord(blockValue);
+        return !(block?.type === 'tool_result' && plansByToolId.has(readString(block, 'tool_use_id') ?? ''));
+      }) : content;
+      const normalized = normalizeHistoryMessage(row.uuid, row.type, visibleContent, timestamp, sourceOrdinal);
+      const retainedActivities = normalized.activities.filter((activity) => {
+        const plan = plansByToolId.get(activity.key);
+        if (!plan) return true;
+        normalized.messages.push({ key: activity.key, sourceOrdinal: activity.sourceOrdinal, role: 'assistant', proposedPlan: true, content: plan, createdAt: timestamp });
+        return false;
+      });
+      normalized.messages.sort((left, right) => left.sourceOrdinal - right.sourceOrdinal || left.key.localeCompare(right.key));
       for (const message of normalized.messages) message.providerRefs = { sessionId: session.nativeSessionId, messageId: row.uuid, itemId: message.key };
-      for (const activity of normalized.activities) activity.providerRefs = { sessionId: session.nativeSessionId, messageId: row.uuid, itemId: activity.key };
+      for (const activity of retainedActivities) activity.providerRefs = { sessionId: session.nativeSessionId, messageId: row.uuid, itemId: activity.key };
       if (row.type === 'assistant') modelId = readString(record, 'model') ?? modelId;
       if (row.type === 'system') {
         activities.push({ key: row.uuid, providerRefs: { sessionId: session.nativeSessionId, messageId: row.uuid, itemId: row.uuid }, sourceOrdinal: sourceOrdinal++, kind: 'status', title: 'System event', detail: historyText(record?.content ?? row.message) || undefined, status: 'resolved', createdAt: timestamp });
@@ -196,7 +222,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         activities.push({ key: row.uuid, providerRefs: { sessionId: session.nativeSessionId, messageId: row.uuid, itemId: row.parent_tool_use_id }, sourceOrdinal: sourceOrdinal++, kind: 'tool', title: 'Subagent activity', detail: detail || undefined, status: 'done', toolCallId: row.parent_tool_use_id, createdAt: timestamp, payload: { toolName: 'agent', toolCallId: row.parent_tool_use_id, itemType: 'subagent', action: 'tool', title: 'Subagent activity', ...(detail ? { detail, outputDelta: detail } : {}), status: 'completed' } });
       } else {
         messages.push(...normalized.messages);
-        activities.push(...normalized.activities);
+        activities.push(...retainedActivities);
         sourceOrdinal = normalized.nextSourceOrdinal;
       }
     });

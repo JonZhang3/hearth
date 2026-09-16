@@ -94,6 +94,13 @@ function canFold(row: OrderedTimelineRow): boolean {
   return !((row.value.kind === 'approval' || row.value.kind === 'user-input') && (row.value.status === 'pending' || row.value.status === 'running'));
 }
 
+/** Restricts rows after a terminal response to explicit Turn members and structured task progress. */
+function canFoldAfterTerminal(row: OrderedTimelineRow, turnId: TurnId): boolean {
+  if (!canFold(row)) return false;
+  if (row.value.turnId === turnId) return true;
+  return row.type === 'activity' && row.value.kind === 'plan' && Boolean(row.value.steps?.length);
+}
+
 /** Merges duplicate lifecycle rows from imported transcripts by their stable Provider call identity. */
 function collapseToolLifecycles(rows: OrderedTimelineRow[]): OrderedTimelineRow[] {
   const result: OrderedTimelineRow[] = [];
@@ -150,7 +157,12 @@ function foldSettledTurns(rows: OrderedTimelineRow[], snapshot: ChatThreadSnapsh
       if (candidate.type === 'message' && candidate.value.role === 'user') break;
       boundary -= 1;
     }
-    const hidden = rows.slice(boundary + 1, terminalIndex).filter(canFold);
+    const nextUserOffset = rows.slice(terminalIndex + 1).findIndex((row) => row.type === 'message' && row.value.role === 'user');
+    const responseEnd = nextUserOffset < 0 ? rows.length : terminalIndex + 1 + nextUserOffset;
+    const beforeTerminal = rows.slice(boundary + 1, terminalIndex).filter(canFold);
+    // Provider snapshots can publish settled task progress after their final assistant Message.
+    const afterTerminal = rows.slice(terminalIndex + 1, responseEnd).filter((row) => canFoldAfterTerminal(row, turnId));
+    const hidden = [...beforeTerminal, ...afterTerminal];
     const latestTurn = snapshot.thread?.latestTurn?.turnId === turnId ? snapshot.thread.latestTurn : undefined;
     const start = latestTurn?.startedAt ?? latestTurn?.requestedAt ?? rows[boundary]?.createdAt ?? terminal.createdAt;
     const end = latestTurn?.completedAt ?? terminal.value.updatedAt;

@@ -41,7 +41,8 @@ export function resolveChatToolPresentation(activity: ChatActivity): ProviderToo
   });
 }
 
-/** Treats compatible historical file changes as tool rows without rewriting stored data. */
+/** Treats only tool and compatible file-change Activities as tool rows. */
 export function isChatToolActivity(activity: ChatActivity): boolean {
-  return activity.kind === 'tool' || resolveChatToolPresentation(activity) !== undefined;
+  if (activity.kind === 'tool') return true;
+  return activity.kind === 'diff' && resolveChatToolPresentation(activity) !== undefined;
 }

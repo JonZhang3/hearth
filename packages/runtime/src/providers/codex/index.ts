@@ -113,7 +113,11 @@ export class CodexAdapter implements ProviderAdapter {
             : fallbackStartedAt
           : historyTimestamp(startedValue, fallbackStartedAt);
         const turnCompletedAt = completedAt ?? (durationMs === undefined ? undefined : new Date(Date.parse(startedAt) + durationMs).toISOString());
-        const lastAgentMessageIndex = items.findLastIndex((value) => readString(asRecord(value), 'type') === 'agentMessage');
+        // A native Plan is the Turn's final assistant response, not tool progress.
+        const lastAssistantResponseIndex = items.findLastIndex((value) => {
+          const type = readString(asRecord(value), 'type');
+          return type === 'agentMessage' || type === 'plan';
+        });
         items.forEach((itemValue, itemIndex) => {
           const item = asRecord(itemValue);
           if (!item) return;
@@ -121,11 +125,25 @@ export class CodexAdapter implements ProviderAdapter {
           const type = readString(item, 'type') ?? '';
           const timestamp = historyTimestamp(item.createdAt ?? item.created_at, new Date(Date.parse(startedAt) + itemIndex).toISOString());
           if (type === 'enteredReviewMode' || type === 'exitedReviewMode') return;
-          if (type === 'userMessage' || type === 'agentMessage' || type === 'reasoning') {
+          if (type === 'plan') {
+            const content = historyText(item);
+            if (!content.trim()) return;
+            messages.push({
+              key,
+              ...(nativeTurnId ? { nativeTurnId } : {}),
+              providerRefs: { threadId: session.nativeSessionId, ...(nativeTurnId ? { turnId: nativeTurnId } : {}), itemId: key },
+              sourceOrdinal: sourceOrdinal++,
+              role: 'assistant',
+              proposedPlan: true,
+              content,
+              createdAt: timestamp,
+              ...(itemIndex === lastAssistantResponseIndex && turnCompletedAt ? { updatedAt: turnCompletedAt } : {}),
+            });
+          } else if (type === 'userMessage' || type === 'agentMessage' || type === 'reasoning') {
             const normalized = normalizeHistoryMessage(key, type === 'userMessage' ? 'user' : 'assistant', type === 'reasoning' ? [{ type: 'reasoning', text: historyText(item) }] : item.content ?? item.text, timestamp, sourceOrdinal);
             for (const message of normalized.messages) {
               message.nativeTurnId = nativeTurnId;
-              if (type === 'agentMessage' && itemIndex === lastAgentMessageIndex && turnCompletedAt) message.updatedAt = turnCompletedAt;
+              if (type === 'agentMessage' && itemIndex === lastAssistantResponseIndex && turnCompletedAt) message.updatedAt = turnCompletedAt;
               message.providerRefs = { threadId: session.nativeSessionId, ...(nativeTurnId ? { turnId: nativeTurnId } : {}), itemId: key, ...(message.key !== key ? { blockId: message.key } : {}) };
             }
             for (const activity of normalized.activities) { activity.nativeTurnId = nativeTurnId; activity.providerRefs = { threadId: session.nativeSessionId, ...(nativeTurnId ? { turnId: nativeTurnId } : {}), itemId: key }; }
