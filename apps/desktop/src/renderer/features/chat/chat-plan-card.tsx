@@ -1,12 +1,12 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { EllipsisIcon } from '@hugeicons/core-free-icons';
+import { Copy01Icon, Download01Icon, EllipsisIcon, FolderDownloadIcon } from '@hugeicons/core-free-icons';
 import type { ChatActivity, ChatMessage, WorkspaceId } from '@hearth/contracts';
 import { Badge } from '@hearth/ui/components/badge';
 import { Button } from '@hearth/ui/components/button';
+import { ContextMenu, ContextMenuContent, ContextMenuGroup, ContextMenuItem, ContextMenuTrigger } from '@hearth/ui/components/context-menu';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@hearth/ui/components/dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@hearth/ui/components/dropdown-menu';
 import { Input } from '@hearth/ui/components/input';
 import { cn } from '@hearth/ui/lib/utils';
 import { useChatDisclosureIds } from './chat-disclosure';
@@ -49,6 +49,7 @@ export function ChatPlanCard({ message, content, workspaceId, workspacePath, onO
   };
   const filename = chatPlanFilename(content);
   const [saving, setSaving] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [path, setPath] = useState(filename);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -73,6 +74,21 @@ export function ChatPlanCard({ message, content, workspaceId, workspacePath, onO
     setTimeout(() => URL.revokeObjectURL(url), 1_000);
   };
 
+  /** Opens the shared Context Menu below the actions button on ordinary click. */
+  const toggleActions = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (actionsOpen) {
+      setActionsOpen(false);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.right - 4,
+      clientY: rect.bottom + 4,
+    }));
+  };
+
   return <section ref={rootRef} data-chat-plan className="rounded-[24px] border border-border/80 bg-card/70 p-4 sm:p-5">
     <div className="flex items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-2">
@@ -80,14 +96,29 @@ export function ChatPlanCard({ message, content, workspaceId, workspacePath, onO
         <h3 className="truncate text-sm font-medium text-foreground">{chatPlanTitle(content) ?? t('planUi.label')}</h3>
         {message.status === 'streaming' ? <span className="shrink-0 text-xs text-muted-foreground">{t('chatResponse.running')}</span> : null}
       </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild><Button type="button" size="icon-xs" variant="outline" aria-label={t('chatResponse.planActions')}><HugeiconsIcon icon={EllipsisIcon} className="size-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem disabled={!complete || busy} onSelect={() => void perform(() => window.hearth.clipboard.writeText(`${content.trimEnd()}\n`))}>{t('chatResponse.copy')}</DropdownMenuItem>
-          <DropdownMenuItem disabled={!complete} onSelect={download}>{t('chatResponse.download')}</DropdownMenuItem>
-          <DropdownMenuItem disabled={!complete || busy} onSelect={() => setSaving(true)}>{t('chatResponse.save')}</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <ContextMenu open={actionsOpen} onOpenChange={setActionsOpen}>
+        <ContextMenuTrigger asChild>
+          <Button type="button" size="icon-xs" variant="outline" aria-label={t('chatResponse.planActions')} aria-haspopup="menu" aria-expanded={actionsOpen} onClick={toggleActions}>
+            <HugeiconsIcon icon={EllipsisIcon} className="size-4" aria-hidden="true" />
+          </Button>
+        </ContextMenuTrigger>
+        <ContextMenuContent style={{ translate: 'calc(-100% + 4px) 0' }}>
+          <ContextMenuGroup>
+            <ContextMenuItem disabled={!complete || busy} onSelect={() => void perform(() => window.hearth.clipboard.writeText(`${content.trimEnd()}\n`))}>
+              <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} aria-hidden="true" />
+              {t('chatResponse.copy')}
+            </ContextMenuItem>
+            <ContextMenuItem disabled={!complete} onSelect={download}>
+              <HugeiconsIcon icon={Download01Icon} strokeWidth={1.75} aria-hidden="true" />
+              {t('chatResponse.download')}
+            </ContextMenuItem>
+            <ContextMenuItem disabled={!complete || busy} onSelect={() => setSaving(true)}>
+              <HugeiconsIcon icon={FolderDownloadIcon} strokeWidth={1.75} aria-hidden="true" />
+              {t('chatResponse.save')}
+            </ContextMenuItem>
+          </ContextMenuGroup>
+        </ContextMenuContent>
+      </ContextMenu>
     </div>
     {body || message.status !== 'streaming' ? <div className="mt-4">
       <div className={cn('relative', long && !expanded && 'max-h-104 overflow-hidden')}>
