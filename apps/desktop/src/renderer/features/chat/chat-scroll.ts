@@ -38,3 +38,38 @@ export function chatEndPadding(viewportHeight: number, anchorStart: number, cont
 export function chatAnchorScrollTop(start: number): number {
   return Math.max(0, start - CHAT_ANCHOR_OFFSET);
 }
+
+/** Maps a captured minimap pointer to the Timeline scroll range. */
+export function chatMinimapScrollTop(
+  pointerOffset: number,
+  trackHeight: number,
+  thumbHeight: number,
+  grabOffset: number,
+  scrollHeight: number,
+  clientHeight: number,
+): number {
+  const trackRange = Math.max(0, trackHeight - thumbHeight);
+  const scrollRange = Math.max(0, scrollHeight - clientHeight);
+  if (trackRange === 0 || scrollRange === 0) return 0;
+  const thumbTop = Math.max(0, Math.min(trackRange, pointerOffset - grabOffset));
+  return thumbTop / trackRange * scrollRange;
+}
+
+/** Resolves standard scrollbar keys without coupling keyboard handling to React. */
+export function chatMinimapKeyboardScrollTop(
+  key: string,
+  scrollTop: number,
+  scrollHeight: number,
+  clientHeight: number,
+): number | undefined {
+  const maximum = Math.max(0, scrollHeight - clientHeight);
+  const page = clientHeight * 0.9;
+  const target = key === 'ArrowUp' ? scrollTop - 40
+    : key === 'ArrowDown' ? scrollTop + 40
+      : key === 'PageUp' ? scrollTop - page
+        : key === 'PageDown' ? scrollTop + page
+          : key === 'Home' ? 0
+            : key === 'End' ? maximum
+              : undefined;
+  return target === undefined ? undefined : Math.max(0, Math.min(maximum, target));
+}

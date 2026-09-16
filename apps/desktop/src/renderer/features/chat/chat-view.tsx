@@ -21,7 +21,7 @@ import { TodoList } from '@hearth/ui/components/agents/todo-list';
 import { ChatComposer as PromptInput, ChatImagePreview } from './chat-composer';
 import { cn } from '@hearth/ui/lib/utils';
 import 'katex/dist/katex.min.css';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ProviderModelPicker } from '../providers/provider-model-picker';
@@ -47,6 +47,7 @@ import { ChatDisclosureMotion } from './chat-disclosure-motion';
 import { resolveChatToolFileChanges, summarizeChatDiff } from './chat-tool-diff';
 import { chatCommandActionKind, resolveChatCommandActions, type ChatCommandAction } from './chat-tool-command';
 import { resolveChatFileLink } from './chat-file-links';
+import { TimelineMinimap, updateTimelineMinimap } from './chat-timeline-minimap';
 
 /** Matches the fixed height reserved by the load-earlier Timeline header. */
 const CHAT_LOAD_EARLIER_HEIGHT = 40;
@@ -62,6 +63,7 @@ type PlanExpandedChange = (disclosureId: string, expanded: boolean, anchor: HTML
 /** Renders one durable Thread while keeping Workspace resources outside the Chat lifecycle. */
 export function ChatView({ tab }: { tab: ChatTab }) {
   const { t } = useTranslation();
+  const timelineViewportId = useId();
   const providerEntries = useAppStore((state) => state.providerEntries);
   const chatState = useAppStore((state) => state.chatThreads[tab.threadId]);
   const loadChatThread = useAppStore((state) => state.loadChatThread);
@@ -128,6 +130,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const composerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const minimapThumbRef = useRef<HTMLDivElement>(null);
+  const minimapTrackRef = useRef<HTMLDivElement>(null);
   const followOutputRef = useRef(useAppStore.getState().chatScrollByThread[tab.threadId]?.followOutput ?? true);
   const previousScrollTopRef = useRef(0);
   const restoredScrollRef = useRef(false);
@@ -412,7 +415,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       previousScrollTopRef.current = viewport.scrollTop;
     }
     const atBottom = chatShouldFollowOutput(viewport.scrollHeight, viewport.scrollTop, viewport.clientHeight);
-    updateTimelineMinimap(viewport, minimapThumbRef.current);
+    updateTimelineMinimap(viewport, minimapThumbRef.current, minimapTrackRef.current);
     if (atBottom) {
       clearTimeout(scrollButtonTimer.current);
       scrollButtonTimer.current = undefined;
@@ -506,6 +509,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       <div className="relative min-h-0 flex-1">
         <div
         ref={viewportRef}
+        id={timelineViewportId}
         className="app-scrollbar h-full overflow-auto"
         style={{ overflowAnchor: 'none' }}
         onWheel={() => positioningCleanup.current?.()}
@@ -514,7 +518,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         onKeyDown={(event) => { if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) positioningCleanup.current?.(); }}
         onScroll={(event) => {
           const viewport = event.currentTarget;
-          updateTimelineMinimap(viewport, minimapThumbRef.current);
+          updateTimelineMinimap(viewport, minimapThumbRef.current, minimapTrackRef.current);
           const followOutput = chatFollowOutputAfterScroll(
             followOutputRef.current,
             previousScrollTopRef.current,
@@ -614,22 +618,16 @@ export function ChatView({ tab }: { tab: ChatTab }) {
           setChatScroll(tab.threadId, { followOutput: true });
           virtualizer.scrollToIndex(rows.length - 1, { align: 'end' });
         }}><HugeiconsIcon icon={ArrowDown01Icon} className="size-4" aria-hidden="true" /></Button> : null}
-        {rows.length >= 24 ? <button
-          type="button"
-          className="absolute right-1.5 top-4 z-10 hidden w-3 rounded-full opacity-35 transition-opacity hover:opacity-80 focus-visible:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:block"
-          style={{ bottom: Math.max(96, composerHeight + 16) }}
-          aria-label={t('chat.scrollToBottom')}
-          onPointerDown={(event) => {
-            const viewport = viewportRef.current;
-            if (!viewport) return;
-            const rect = event.currentTarget.getBoundingClientRect();
-            const ratio = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
-            viewport.scrollTo({ top: ratio * Math.max(0, viewport.scrollHeight - viewport.clientHeight), behavior: 'auto' });
-          }}
-        >
-          <span className="absolute inset-0 flex flex-col justify-center gap-px overflow-hidden rounded-full bg-muted/60 px-[3px] py-1" aria-hidden="true">{rows.slice(-64).map((row) => <span key={row.id} className={cn('min-h-px flex-1 rounded-full', row.type === 'message' && row.value.role === 'user' ? 'bg-primary/70' : row.type === 'tool-group' ? 'bg-muted-foreground/55' : row.type === 'activity' && row.value.kind === 'error' ? 'bg-destructive/70' : 'bg-muted-foreground/25')} />)}</span>
-          <span ref={minimapThumbRef} className="absolute left-0 top-0 w-full rounded-full border border-foreground/30 will-change-transform" aria-hidden="true" />
-        </button> : null}
+        {rows.length >= 24 ? <TimelineMinimap
+          rows={rows}
+          viewportRef={viewportRef}
+          thumbRef={minimapThumbRef}
+          trackRef={minimapTrackRef}
+          viewportId={timelineViewportId}
+          bottomInset={Math.max(96, composerHeight + 16)}
+          onInteractionStart={() => positioningCleanup.current?.()}
+          onSelectRow={(index) => virtualizer.scrollToIndex(index, { align: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}
+        /> : null}
       </div>
 
       <div className="pointer-events-none absolute bottom-0 left-0 right-[var(--scrollbar-track-size)] z-20 bg-gradient-to-t from-background via-background/95 to-transparent px-3 pb-4 pt-10 sm:px-5">
@@ -811,15 +809,6 @@ function permissionIcon(mode: RuntimeMode) {
   if (mode === 'full-access') return ShieldCheckIcon;
   if (mode === 'auto-accept-edits') return Edit02Icon;
   return ShieldQuestionMarkIcon;
-}
-
-/** Updates the Timeline minimap viewport marker without scheduling a React render during scrolling. */
-function updateTimelineMinimap(viewport: HTMLDivElement, thumb: HTMLDivElement | null) {
-  if (!thumb) return;
-  const visibleRatio = Math.max(0.08, Math.min(1, viewport.clientHeight / Math.max(1, viewport.scrollHeight)));
-  const scrollRatio = Math.max(0, Math.min(1, viewport.scrollTop / Math.max(1, viewport.scrollHeight - viewport.clientHeight)));
-  thumb.style.height = `${visibleRatio * 100}%`;
-  thumb.style.transform = `translateY(${scrollRatio * ((1 - visibleRatio) / visibleRatio) * 100}%)`;
 }
 
 /** Displays active Turn elapsed time without causing the virtual Timeline to re-render each second. */

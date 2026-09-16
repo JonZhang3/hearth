@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { chatAnchorScrollTop, chatEndPadding, chatFollowOutputAfterScroll, chatShouldFollowOutput, chatShouldPinToBottom } from '../src/renderer/features/chat/chat-scroll';
+import { chatAnchorScrollTop, chatEndPadding, chatFollowOutputAfterScroll, chatMinimapKeyboardScrollTop, chatMinimapScrollTop, chatShouldFollowOutput, chatShouldPinToBottom } from '../src/renderer/features/chat/chat-scroll';
 
 test('short and first messages can reach the inset without an extra empty viewport', () => {
   const padding = chatEndPadding(600, 16, 116);
@@ -35,4 +35,21 @@ test('history restoration takes priority over bottom-follow', () => {
   expect(chatShouldPinToBottom(true, false)).toBe(true);
   expect(chatShouldPinToBottom(true, true)).toBe(false);
   expect(chatShouldPinToBottom(false, false)).toBe(false);
+});
+
+test('minimap dragging preserves the pointer grab offset and clamps to the scroll range', () => {
+  expect(chatMinimapScrollTop(40, 400, 80, 40, 2_600, 600)).toBe(0);
+  expect(chatMinimapScrollTop(200, 400, 80, 40, 2_600, 600)).toBe(1_000);
+  expect(chatMinimapScrollTop(500, 400, 80, 40, 2_600, 600)).toBe(2_000);
+  expect(chatMinimapScrollTop(200, 400, 400, 200, 600, 600)).toBe(0);
+});
+
+test('minimap keyboard navigation uses line, page, and boundary steps', () => {
+  expect(chatMinimapKeyboardScrollTop('ArrowUp', 20, 2_600, 600)).toBe(0);
+  expect(chatMinimapKeyboardScrollTop('ArrowDown', 20, 2_600, 600)).toBe(60);
+  expect(chatMinimapKeyboardScrollTop('PageUp', 1_000, 2_600, 600)).toBe(460);
+  expect(chatMinimapKeyboardScrollTop('PageDown', 1_800, 2_600, 600)).toBe(2_000);
+  expect(chatMinimapKeyboardScrollTop('Home', 1_000, 2_600, 600)).toBe(0);
+  expect(chatMinimapKeyboardScrollTop('End', 1_000, 2_600, 600)).toBe(2_000);
+  expect(chatMinimapKeyboardScrollTop('Enter', 1_000, 2_600, 600)).toBeUndefined();
 });
