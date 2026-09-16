@@ -343,6 +343,7 @@ afterEach(() => {
     projects: [],
     application: undefined,
     workspaceSession: undefined,
+    pendingTabClosures: {},
     terminalSessions: {},
     workspaceAgentSummaries: [],
     agentCompletionReadIds: {},
@@ -364,6 +365,103 @@ afterEach(() => {
 });
 
 describe('Renderer application store', () => {
+  test('activates an already-open Sidebar Chat without Workspace or Chat IPC', async () => {
+    const previous = globalThis.window;
+    const { session, tab } = chatSession();
+    const workspace = {
+      id: WORKSPACE_ID,
+      projectId: 'project-chat-fast-path',
+      path: '/workspace',
+      branch: 'main',
+      head: '0000000',
+      isMainWorktree: true,
+      availability: 'available',
+    } as ProjectWithWorkspaces['workspaces'][number];
+    let workspaceReads = 0;
+    let chatOpens = 0;
+    let workspaceWrites = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          getWorkspaceSession: async () => { workspaceReads += 1; return session; },
+          updateWorkspaceSession: async (next: WorkspaceSession) => { workspaceWrites += 1; return next; },
+          chat: { openTab: async () => { chatOpens += 1; throw new Error('Unexpected Chat open'); } },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        application: {
+          schemaVersion: 1,
+          currentProjectId: workspace.projectId,
+          currentWorkspaceId: workspace.id,
+          currentView: 'workspace',
+          standaloneChatStatus: 'placeholder',
+          updatedAt: new Date(0).toISOString(),
+        },
+        workspaceSession: session,
+      });
+
+      await useAppStore.getState().openChatThread(workspace, tab.threadId);
+
+      expect({ workspaceReads, chatOpens, workspaceWrites }).toEqual({ workspaceReads: 0, chatOpens: 0, workspaceWrites: 0 });
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('returns from Standalone Chat before activating an already-open Workspace Chat', async () => {
+    const previous = globalThis.window;
+    const { session, tab } = chatSession();
+    const workspace = {
+      id: WORKSPACE_ID,
+      projectId: 'project-chat-standalone',
+      path: '/workspace',
+      branch: 'main',
+      head: '0000000',
+      isMainWorktree: true,
+      availability: 'available',
+    } as ProjectWithWorkspaces['workspaces'][number];
+    const applicationWrite = deferredValue<ApplicationSession>();
+    let workspaceReads = 0;
+    let chatOpens = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          getWorkspaceSession: async () => { workspaceReads += 1; return session; },
+          updateApplicationSession: async () => applicationWrite.promise,
+          updateWorkspaceSession: async (next: WorkspaceSession) => next,
+          chat: { openTab: async () => { chatOpens += 1; throw new Error('Unexpected Chat open'); } },
+        },
+      },
+    });
+    try {
+      const application: ApplicationSession = {
+        schemaVersion: 1,
+        currentProjectId: workspace.projectId,
+        currentWorkspaceId: workspace.id,
+        currentView: 'standalone-chat',
+        standaloneChatStatus: 'ready',
+        updatedAt: new Date(0).toISOString(),
+      };
+      useAppStore.setState({ application, workspaceSession: session });
+
+      const opening = useAppStore.getState().openChatThread(workspace, tab.threadId);
+
+      expect(useAppStore.getState().application?.currentView).toBe('workspace');
+      expect({ workspaceReads, chatOpens }).toEqual({ workspaceReads: 0, chatOpens: 0 });
+      applicationWrite.resolve({ ...application, currentView: 'workspace' });
+      await opening;
+      expect(useAppStore.getState().workspaceSession?.activeTabId).toBe(tab.id);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
   test('reuses the focused preview slot and releases the replaced File state', async () => {
     const previous = globalThis.window;
     const { tab } = fileSession();
@@ -1069,7 +1167,7 @@ describe('Renderer application store', () => {
     }
   });
 
-  test('imports Agent history before activating its Chat Tab outside the Workspace mutation queue', async () => {
+  test('does not persist a redundant activation after importing an already-active Chat Tab', async () => {
     const previous = globalThis.window;
     const { session, tab } = chatSession();
     const emptySession = withTabs(session, []);
@@ -1109,7 +1207,7 @@ describe('Renderer application store', () => {
       expect(useAppStore.getState().workspaceSession?.activeTabId).toBe(
         useAppStore.getState().workspaceSession?.tabs[0]?.id,
       );
-      expect(writes).toBe(1);
+      expect(writes).toBe(0);
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -1201,7 +1299,7 @@ describe('Renderer application store', () => {
     }
   });
 
-  test('releases a Browser guest before removing its Workspace tab', async () => {
+  test('removes a Browser tab immediately while its guest closes in the background', async () => {
     const previous = globalThis.window;
     const { session } = chatSession();
     const tab: BrowserTab = {
@@ -1218,6 +1316,7 @@ describe('Renderer application store', () => {
       createdAt: new Date(0).toISOString(),
     };
     const events: string[] = [];
+    const guestClose = deferred();
     const browserSession = withTabs(session, [tab], tab.id);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
@@ -1226,6 +1325,7 @@ describe('Renderer application store', () => {
           browser: {
             closeTab: async () => {
               events.push('guest-closed');
+              await guestClose.promise;
               return null;
             },
           },
@@ -1238,10 +1338,16 @@ describe('Renderer application store', () => {
     });
     try {
       useAppStore.setState({ workspaceSession: browserSession });
-      await useAppStore.getState().closeTab(tab.id);
+      const closing = useAppStore.getState().closeTab(tab.id);
+
+      expect(useAppStore.getState().pendingTabClosures).toEqual({ [tab.id]: true });
+      expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(0);
+      guestClose.resolve();
+      await closing;
 
       expect(events).toEqual(['guest-closed', 'workspace-updated']);
       expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(0);
+      expect(useAppStore.getState().pendingTabClosures).toEqual({});
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -1279,6 +1385,165 @@ describe('Renderer application store', () => {
 
       expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(0);
       expect(useAppStore.getState().workspaceError).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('restores a visually hidden Terminal when foreground-process confirmation is required', async () => {
+    const previous = globalThis.window;
+    const tab = createTerminalTab({ id: 'terminal-confirm', paneId: 'pane-confirm', createdAt: new Date(0).toISOString() });
+    const session = withTabs(createWorkspaceSession(WORKSPACE_ID), [tab], tab.id);
+    const closeResult = deferredValue<{
+      status: 'confirmation-required';
+      processes: Array<{ sessionId: string; requiresConfirmation: true; processName: string; cwd: string }>;
+    }>();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          terminal: {
+            closeTab: async () => closeResult.promise,
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: session });
+
+      const closing = useAppStore.getState().closeTab(tab.id);
+
+      expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(0);
+      expect(useAppStore.getState().pendingTabClosures).toEqual({ [tab.id]: true });
+      closeResult.resolve({
+        status: 'confirmation-required',
+        processes: [{ sessionId: 'session-confirm', requiresConfirmation: true, processName: 'vim', cwd: '/workspace' }],
+      });
+      await closing;
+
+      expect(useAppStore.getState().pendingTabClosures).toEqual({});
+      expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(1);
+      expect(useAppStore.getState().terminalCloseConfirmation?.tabId).toBe(tab.id);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('merges a confirmed-running Terminal back without reverting concurrent Workspace changes', async () => {
+    const previous = globalThis.window;
+    const terminal = createTerminalTab({ id: 'terminal-confirm-concurrent', paneId: 'pane-confirm-concurrent', createdAt: new Date(0).toISOString() });
+    const initial = withTabs(createWorkspaceSession(WORKSPACE_ID), [terminal], terminal.id);
+    const closeResult = deferredValue<{
+      status: 'confirmation-required';
+      processes: Array<{ sessionId: string; requiresConfirmation: true; processName: string; cwd: string }>;
+    }>();
+    let persisted = initial;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          terminal: { closeTab: async () => closeResult.promise },
+          updateWorkspaceSession: async (next: WorkspaceSession) => { persisted = next; return next; },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: initial });
+      const closing = useAppStore.getState().closeTab(terminal.id);
+      const file: FileTab = { ...fileSession().tab, id: 'file-created-during-close' };
+      const concurrent = insertWorkspaceTab(useAppStore.getState().workspaceSession!, file);
+      useAppStore.setState({
+        workspaceSession: { ...concurrent, sidebar: { ...concurrent.sidebar, width: 444 } },
+      });
+
+      closeResult.resolve({
+        status: 'confirmation-required',
+        processes: [{ sessionId: 'session-confirm', requiresConfirmation: true, processName: 'vim', cwd: '/workspace' }],
+      });
+      await closing;
+
+      expect(useAppStore.getState().workspaceSession?.tabs.map(({ id }) => id)).toEqual([terminal.id, file.id]);
+      expect(useAppStore.getState().workspaceSession).toMatchObject({ activeTabId: file.id, sidebar: { width: 444 } });
+      expect(persisted.tabs.map(({ id }) => id)).toEqual([terminal.id, file.id]);
+      expect(useAppStore.getState().terminalCloseConfirmation?.tabId).toBe(terminal.id);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('persists a Terminal deletion after another Workspace becomes active', async () => {
+    const previous = globalThis.window;
+    const terminal = createTerminalTab({ id: 'terminal-close-inactive', paneId: 'pane-close-inactive', createdAt: new Date(0).toISOString() });
+    const initial = withTabs(createWorkspaceSession(WORKSPACE_ID), [terminal], terminal.id);
+    const otherWorkspaceId = 'workspace-after-terminal-close' as WorkspaceId;
+    const otherSession = createWorkspaceSession(otherWorkspaceId);
+    const closeResult = deferredValue<{ status: 'closed'; sessionIds: string[]; forced: false }>();
+    let persisted = initial;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          terminal: { closeTab: async () => closeResult.promise },
+          getWorkspaceSession: async (workspaceId: WorkspaceId) => workspaceId === WORKSPACE_ID ? persisted : otherSession,
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            if (next.workspaceId === WORKSPACE_ID) persisted = next;
+            return next;
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: initial });
+      const closing = useAppStore.getState().closeTab(terminal.id);
+
+      expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(0);
+      useAppStore.setState({ workspaceSession: otherSession });
+      closeResult.resolve({ status: 'closed', sessionIds: [], forced: false });
+      await closing;
+
+      expect(persisted.tabs).toHaveLength(0);
+      expect(useAppStore.getState().workspaceSession).toBe(otherSession);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('waits for background Tab cleanup before allowing application shutdown', async () => {
+    const previous = globalThis.window;
+    const { session } = chatSession();
+    const tab: BrowserTab = {
+      id: 'browser-close-during-shutdown', kind: 'browser', title: 'Example', status: 'ready', workspaceId: WORKSPACE_ID,
+      url: 'https://example.com/', profileId: 'default', viewport: { mode: 'fill' }, zoom: 1,
+      colorScheme: 'system', createdAt: new Date(0).toISOString(),
+    };
+    const guestClose = deferred();
+    const responses: Array<{ requestId: number; proceed: boolean }> = [];
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          browser: { closeTab: async () => { await guestClose.promise; return null; } },
+          updateWorkspaceSession: async (next: WorkspaceSession) => next,
+          listDirtyWorkspaceDrafts: async () => [],
+          lifecycle: { respondToClose: (requestId: number, proceed: boolean) => responses.push({ requestId, proceed }) },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: withTabs(session, [tab], tab.id) });
+      const closingTab = useAppStore.getState().closeTab(tab.id);
+      const closingApplication = useAppStore.getState().requestApplicationClose({ requestId: 19, isQuitting: true });
+      await Promise.resolve();
+      expect(responses).toHaveLength(0);
+
+      guestClose.resolve();
+      await Promise.all([closingTab, closingApplication]);
+
+      expect(responses).toEqual([{ requestId: 19, proceed: true }]);
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });

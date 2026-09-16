@@ -1,6 +1,6 @@
 import type { ChatDraftDocument } from '@hearth/contracts';
 import { TerminalPaneIdSchema, TerminalTabIdSchema, type ApprovalDecision, type AvailableExternalApplication, type ApplicationSession, type BrowserPendingReference, type BrowserRecentEntry, type BrowserTab, type ChatMessage, type ChatMessageId, type ChatTab, type ChatThreadSnapshot, type ChatThreadStatus, type ChatUpdatedEvent, type ModelSelection, type PlaceholderTabKind, type FileTab, type FileDiskBaseline, type GitDiffSource, type GitDiffTab, type FileRenameOutcome, type ProjectAddInput, type ProjectAddResult, type ProjectCloneInput, type ProjectCreateInput, type ProjectId, type ProjectWithWorkspaces, type ProviderChangedEvent, type ProviderInstanceId, type ProviderApplicationSettings, type ProviderApplicationSettingsPatch, type ProviderMaintenancePrepareInput, type ProviderSettingsEntry, type ProviderSettingsPatch, type RuntimeMode, type TerminalRuntimeEvent, type TerminalSession, type ThreadId, type UserInputResponse, type Workspace, type WorkspaceAgentSummary, type WorkspaceDirtyDraftRef, type WorkspaceId, type WorkspaceSession, type WorkspaceSidebarTool, type WorkspaceTabGroupId, type ExternalApplicationId, type SystemScrollbarVisibility } from '@hearth/contracts';
-import { TerminalTabSchema, ThreadIdSchema } from '@hearth/contracts';
+import { TerminalTabSchema, ThreadIdSchema, WorkspaceSessionSchema } from '@hearth/contracts';
 import { activateWorkspaceTab, createTerminalTab, insertWorkspacePreviewTab, insertWorkspaceTab, moveWorkspaceTab, pinWorkspaceTab, reorderWorkspaceGroupTabs, reorderWorkspaceSidebarTabs, setWorkspaceSplitRatio, type WorkspaceTabMoveTarget } from '@hearth/core';
 import { create } from 'zustand';
 import { agentNavigation, useAgentNavigation, workspaceAgentNavigationSummaries } from './agent-navigation';
@@ -40,6 +40,8 @@ interface WorkspaceSlice {
   projects: ProjectWithWorkspaces[];
   application?: ApplicationSession;
   workspaceSession?: WorkspaceSession;
+  /** Tabs hidden from the workbench while their owned resources finish closing. */
+  pendingTabClosures: Record<string, true>;
   workspaceLoading: boolean;
   workspaceError?: string;
   terminalCloseConfirmation?: TerminalCloseConfirmation;
@@ -342,6 +344,13 @@ const workspaceWriteGenerations = new Map<WorkspaceId, number>();
 const workspaceMutationQueues = new Map<WorkspaceId, Promise<void>>();
 const workspaceTabPinPromises = new Map<string, Promise<void>>();
 const closingTabs = new Set<string>();
+const tabCloseTasks = new Set<Promise<void>>();
+
+async function waitForTabCloseTasks(): Promise<void> {
+  while (tabCloseTasks.size > 0) {
+    await Promise.allSettled([...tabCloseTasks]);
+  }
+}
 const fileSaveQueues = new Map<string, Promise<boolean>>();
 const fileSaveGenerations = new Map<string, number>();
 const fileMutationLocks = new Set<string>();
@@ -408,6 +417,54 @@ async function quiesceFileSave(tabId: string): Promise<void> {
 /** Converts any transport or runtime failure into displayable text. */
 function errorMessage(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
+}
+
+/** Restores one optimistically hidden Tab without replacing concurrent Workspace changes. */
+function restoreRemovedWorkspaceTab(
+  current: WorkspaceSession,
+  original: WorkspaceSession,
+  optimisticRemoval: WorkspaceSession,
+  tabId: string,
+): WorkspaceSession {
+  if (current.workspaceId !== original.workspaceId || current.tabs.some((tab) => tab.id === tabId)) return current;
+  const tab = original.tabs.find((candidate) => candidate.id === tabId);
+  if (!tab) return current;
+  if (workspaceSessionsEqual(current, optimisticRemoval)) return original;
+
+  const originalTabIndex = original.tabs.findIndex((candidate) => candidate.id === tabId);
+  const tabs = [...current.tabs];
+  tabs.splice(Math.min(originalTabIndex, tabs.length), 0, tab);
+  const originalGroup = original.tabGroups.find((group) => group.tabIds.includes(tabId));
+  const targetGroupId = originalGroup && current.tabGroups.some((group) => group.id === originalGroup.id)
+    ? originalGroup.id
+    : current.focusedGroupId;
+  const originalGroupIndex = originalGroup?.tabIds.indexOf(tabId) ?? Number.MAX_SAFE_INTEGER;
+  const restoreToSidebar = original.sidebar.tabIds.includes(tabId);
+  return WorkspaceSessionSchema.parse({
+    ...current,
+    tabs,
+    activeTabId: current.activeTabId ?? tabId,
+    tabGroups: restoreToSidebar
+      ? current.tabGroups
+      : current.tabGroups.map((group) => {
+          if (group.id !== targetGroupId) return group;
+          const tabIds = [...group.tabIds];
+          tabIds.splice(Math.min(originalGroupIndex, tabIds.length), 0, tabId);
+          return { ...group, tabIds, activeTabId: group.activeTabId ?? tabId };
+        }),
+    sidebar: restoreToSidebar
+      ? {
+          ...current.sidebar,
+          tabIds: (() => {
+            const tabIds = [...current.sidebar.tabIds];
+            tabIds.splice(Math.min(original.sidebar.tabIds.indexOf(tabId), tabIds.length), 0, tabId);
+            return tabIds;
+          })(),
+          activeTabId: current.sidebar.activeTabId ?? tabId,
+        }
+      : current.sidebar,
+    updatedAt: new Date().toISOString(),
+  });
 }
 
 /** Derives whether the persisted preference currently has a ready model or ready fallback. */
@@ -971,6 +1028,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     projects: [],
     application: undefined,
     workspaceSession: undefined,
+    pendingTabClosures: {},
     workspaceLoading: true,
     workspaceError: undefined,
     terminalCloseConfirmation: undefined,
@@ -1463,6 +1521,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const application = get().application;
       if (!application) return;
       const previousSession = get().workspaceSession;
+      if (
+        previousSession?.workspaceId === workspace.id
+        && application.currentWorkspaceId === workspace.id
+        && application.currentView === 'workspace'
+      ) return;
       if (previousSession && previousSession.workspaceId !== workspace.id) {
         if (get().autoSaveMode === 'on-focus-change') await get().saveDirtyWorkingCopies();
         await Promise.all(previousSession.tabs.map((tab) => fileSaveQueues.get(tab.id)?.catch(() => false)));
@@ -1561,7 +1624,27 @@ export const useAppStore = create<AppStore>()((set, get) => {
     /** Opens the existing conversation in its Workspace without duplicating its Thread. */
     async openChatThread(workspace, threadId) {
       try {
+        const activeSession = get().workspaceSession;
+        const application = get().application;
+        if (activeSession?.workspaceId === workspace.id && application?.currentWorkspaceId === workspace.id) {
+          const existing = activeSession.tabs.find((tab): tab is ChatTab => tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === threadId);
+          if (existing) {
+            const viewUpdate = application.currentView === 'workspace'
+              ? Promise.resolve()
+              : persistApplication({ ...application, currentView: 'workspace', updatedAt: new Date().toISOString() });
+            await Promise.all([viewUpdate, get().activateTab(existing.id)]);
+            return;
+          }
+        }
         await get().selectWorkspace(workspace);
+        const selectedSession = get().workspaceSession;
+        const selectedExisting = selectedSession?.workspaceId === workspace.id
+          ? selectedSession.tabs.find((tab): tab is ChatTab => tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === threadId)
+          : undefined;
+        if (selectedExisting) {
+          await get().activateTab(selectedExisting.id);
+          return;
+        }
         let openedTabId: string | undefined;
         await enqueueWorkspaceMutation(workspace.id, async () => {
           const current = get().workspaceSession;
@@ -2239,13 +2322,18 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async activateTab(tabId) {
       const session = get().workspaceSession;
       if (!session) return;
-      if (session.activeTabId !== tabId && get().autoSaveMode === 'on-focus-change' && session.activeTabId) {
-        await get().saveFileTab(session.activeTabId);
-      }
-      await persistWorkspace(activateWorkspaceTab(session, tabId));
-      get().clearVisibleAgentUnread();
       const chat = session.tabs.find((tab): tab is ChatTab => tab.id === tabId && tab.kind === 'chat' && tab.status === 'ready');
-      if (chat) await get().syncProviderHistory(chat.threadId);
+      if (session.activeTabId === tabId) {
+        get().clearVisibleAgentUnread();
+        if (chat) void get().syncProviderHistory(chat.threadId);
+        return;
+      }
+      const previousTabId = session.activeTabId;
+      const activation = persistWorkspace(activateWorkspaceTab(session, tabId));
+      if (get().autoSaveMode === 'on-focus-change' && previousTabId) void get().saveFileTab(previousTabId);
+      await activation;
+      get().clearVisibleAgentUnread();
+      if (chat) void get().syncProviderHistory(chat.threadId);
     },
 
     /** Pins one main-area preview Tab while preserving its resource and exact placement. */
@@ -2276,57 +2364,104 @@ export const useAppStore = create<AppStore>()((set, get) => {
         set({ fileCloseConfirmation: { tabId } });
         return;
       }
+      const workspaceId = initial.workspaceId;
+      const terminalTab = TerminalTabSchema.safeParse(initial.tabs.find((tab) => tab.id === tabId));
+      const next = removeWorkspaceTab(initial, tabId);
+      if (!next) return;
       closingTabs.add(tabId);
-      try {
-        const workspaceId = initial.workspaceId;
-        const terminalTab = TerminalTabSchema.safeParse(initial.tabs.find((tab) => tab.id === tabId));
-        if (terminalTab.success) {
-          const result = await window.hearth.terminal.closeTab({
-            workspaceId,
-            tabId: terminalTab.data.id,
-            confirmedRunningProcess,
-          });
-          if (result.status === 'confirmation-required') {
-            set({
-              terminalCloseConfirmation: { tabId, processes: result.processes },
+      const retainsSurface = terminalTab.success || Boolean(browserTab);
+      if (retainsSurface) {
+        set((state) => ({ pendingTabClosures: { ...state.pendingTabClosures, [tabId]: true } }));
+      }
+      let removal: Promise<void> | undefined;
+      if (terminalTab.success) beginWorkspaceWrite(next);
+      else removal = persistWorkspace(next);
+      const operation = (async () => {
+        try {
+          if (terminalTab.success) {
+            const result = await window.hearth.terminal.closeTab({
+              workspaceId,
+              tabId: terminalTab.data.id,
+              confirmedRunningProcess,
             });
-            return;
+            if (result.status === 'confirmation-required') {
+              const current = get().workspaceSession;
+              const restored = current?.workspaceId === workspaceId
+                ? restoreRemovedWorkspaceTab(current, initial, next, tabId)
+                : undefined;
+              closingTabs.delete(tabId);
+              const restoration = restored
+                ? persistWorkspace(restored)
+                : mutateWorkspace(
+                    workspaceId,
+                    (latest) => restoreRemovedWorkspaceTab(latest, initial, next, tabId),
+                    { propagateErrors: true },
+                  );
+              set((state) => {
+                const pendingTabClosures = { ...state.pendingTabClosures };
+                delete pendingTabClosures[tabId];
+                return {
+                  workspaceSession: restored ?? state.workspaceSession,
+                  pendingTabClosures,
+                  terminalCloseConfirmation: { tabId, processes: result.processes },
+                };
+              });
+              await restoration;
+              return;
+            }
+            removal = mutateWorkspace(workspaceId, (latest) => removeWorkspaceTab(latest, tabId) ?? latest, { propagateErrors: true });
           }
+          const cleanup = chatTab
+            ? flushChatDraft(chatTab.threadId)
+            : browserTab
+              ? window.hearth.browser.closeTab(browserTab.id).catch(() => null)
+              : Promise.resolve();
+          await Promise.all([removal, cleanup]);
+          const autoSaveTimer = autoSaveTimers.get(tabId);
+          if (autoSaveTimer !== undefined) globalThis.clearTimeout(autoSaveTimer);
+          autoSaveTimers.delete(tabId);
+          deleteGitDiffToolbarState(tabId);
+          clearDiffViewState(tabId);
+          clearFileViewerSessionState(`${workspaceId}:${tabId}:`);
+          set((state) => {
+            const fileWorkingCopies = { ...state.fileWorkingCopies };
+            delete fileWorkingCopies[tabId];
+            const fileNavigationTargets = { ...state.fileNavigationTargets };
+            delete fileNavigationTargets[tabId];
+            const chatScrollByThread = { ...state.chatScrollByThread };
+            const chatThreads = { ...state.chatThreads };
+            if (chatTab) {
+              delete chatScrollByThread[chatTab.threadId];
+              const cached = chatThreads[chatTab.threadId];
+              if (cached && !cached.draftDirty && !cached.draftSaving && !cached.mutation) delete chatThreads[chatTab.threadId];
+            }
+            const pendingTabClosures = { ...state.pendingTabClosures };
+            delete pendingTabClosures[tabId];
+            return { fileWorkingCopies, fileNavigationTargets, chatScrollByThread, chatThreads, pendingTabClosures };
+          });
+        } catch (reason) {
+          const current = get().workspaceSession;
+          const restored = terminalTab.success && current?.workspaceId === workspaceId
+            ? restoreRemovedWorkspaceTab(current, initial, next, tabId)
+            : undefined;
+          set((state) => {
+            const pendingTabClosures = { ...state.pendingTabClosures };
+            delete pendingTabClosures[tabId];
+            return {
+              workspaceSession: restored ?? state.workspaceSession,
+              pendingTabClosures,
+              workspaceError: errorMessage(reason),
+            };
+          });
+        } finally {
+          closingTabs.delete(tabId);
         }
-        if (chatTab) await flushChatDraft(chatTab.threadId);
-        if (browserTab) {
-          try {
-            // Main must release listeners and CDP ownership before React removes the Webview.
-            await window.hearth.browser.closeTab(browserTab.id);
-          } catch {
-            // A guest that Chromium already destroyed must not make the Workspace tab undeletable.
-          }
-        }
-        await mutateWorkspace(workspaceId, (latest) => removeWorkspaceTab(latest, tabId));
-        const autoSaveTimer = autoSaveTimers.get(tabId);
-        if (autoSaveTimer !== undefined) globalThis.clearTimeout(autoSaveTimer);
-        autoSaveTimers.delete(tabId);
-        deleteGitDiffToolbarState(tabId);
-        clearDiffViewState(tabId);
-        clearFileViewerSessionState(`${workspaceId}:${tabId}:`);
-        set((state) => {
-          const fileWorkingCopies = { ...state.fileWorkingCopies };
-          delete fileWorkingCopies[tabId];
-          const fileNavigationTargets = { ...state.fileNavigationTargets };
-          delete fileNavigationTargets[tabId];
-          const chatScrollByThread = { ...state.chatScrollByThread };
-          const chatThreads = { ...state.chatThreads };
-          if (chatTab) {
-            delete chatScrollByThread[chatTab.threadId];
-            const cached = chatThreads[chatTab.threadId];
-            if (cached && !cached.draftDirty && !cached.draftSaving && !cached.mutation) delete chatThreads[chatTab.threadId];
-          }
-          return { fileWorkingCopies, fileNavigationTargets, chatScrollByThread, chatThreads };
-        });
-      } catch (reason) {
-        set({ workspaceError: errorMessage(reason) });
+      })();
+      tabCloseTasks.add(operation);
+      try {
+        await operation;
       } finally {
-        closingTabs.delete(tabId);
+        tabCloseTasks.delete(operation);
       }
     },
 
@@ -2384,6 +2519,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         applicationCloseRequest: request,
       });
       try {
+        await waitForTabCloseTasks();
         await get().flushAllChatDrafts();
         for (const [workspaceId, timer] of workingCopyDraftTimers) {
           globalThis.clearTimeout(timer);
@@ -2410,6 +2546,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (!request) return;
       set({ applicationCloseConfirmation: false });
       try {
+        await waitForTabCloseTasks();
         await get().flushAllChatDrafts();
         const refs = await collectDirtyWorkingCopies();
         const workspaceIds = new Set([...Object.values(get().fileWorkingCopies).map((copy) => copy.workspaceId), ...refs.map((ref) => ref.workspaceId)]);
@@ -2512,10 +2649,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async setWorkspaceSidebarTool(activeTool) {
       const activeTabId = get().workspaceSession?.sidebar.activeTabId;
       if (get().workspaceSession?.sidebar.activeTool === activeTool && !activeTabId) return;
-      if (activeTabId && get().autoSaveMode === 'on-focus-change') {
-        await get().saveFileTab(activeTabId);
-      }
-      await updateWorkspaceSidebar({ activeTool, activeTabId: null });
+      const update = updateWorkspaceSidebar({ activeTool, activeTabId: null });
+      if (activeTabId && get().autoSaveMode === 'on-focus-change') void get().saveFileTab(activeTabId);
+      await update;
     },
     setWorkspaceSidebarVisible: (visible) => updateWorkspaceSidebar({ visible }),
     setWorkspaceSidebarWidth: (width) => updateWorkspaceSidebar({ width }),

@@ -24,6 +24,7 @@ interface RetainedBrowserLayerProps {
   projects: readonly ProjectWithWorkspaces[];
   currentSession?: WorkspaceSession;
   floatingTabId?: string;
+  hiddenTabIds?: ReadonlySet<string>;
   workbenchVisible: boolean;
 }
 
@@ -35,6 +36,42 @@ export function browserRetentionTabIds(visibleTabIds: readonly string[], floatin
   return floatingTabId && !visibleTabIds.includes(floatingTabId)
     ? [...visibleTabIds, floatingTabId]
     : visibleTabIds;
+}
+
+/** Projects the current visible Browser tabs into the retained set during render. */
+export function projectRetainedBrowserViews(
+  retained: ReadonlyMap<string, RetainedBrowserView>,
+  validWorkspaceIds: ReadonlySet<WorkspaceId>,
+  currentSession: WorkspaceSession | undefined,
+  retainedTabIds: readonly string[],
+  closingTabIds: ReadonlySet<string> = new Set(),
+  closedTabIds: ReadonlySet<string> = new Set(),
+): Map<string, RetainedBrowserView> {
+  const next = new Map([...retained].filter(([, view]) => validWorkspaceIds.has(view.workspaceId) && !closedTabIds.has(view.tab.id)));
+  if (!currentSession) return next;
+  const browserTabs = new Map(currentSession.tabs.filter((tab): tab is BrowserTab => tab.kind === 'browser' && tab.status === 'ready').map((tab) => [tab.id, tab]));
+  for (const [key, view] of next) {
+    if (view.workspaceId !== currentSession.workspaceId) continue;
+    const tab = browserTabs.get(view.tab.id);
+    if (!tab && !closingTabIds.has(view.tab.id)) next.delete(key);
+    else next.set(key, { ...view, tab: tab ?? view.tab, recentEntries: currentSession.browser.recentEntries });
+  }
+  for (const tabId of retainedTabIds) {
+    const tab = browserTabs.get(tabId);
+    if (!tab) continue;
+    const key = browserViewKey(currentSession.workspaceId, tab.id);
+    next.set(key, { key, workspaceId: currentSession.workspaceId, tab, recentEntries: currentSession.browser.recentEntries });
+  }
+  return next;
+}
+
+function retainedBrowserViewsEqual(left: ReadonlyMap<string, RetainedBrowserView>, right: ReadonlyMap<string, RetainedBrowserView>): boolean {
+  if (left.size !== right.size) return false;
+  for (const [key, leftView] of left) {
+    const rightView = right.get(key);
+    if (!rightView || leftView.tab !== rightView.tab || leftView.recentEntries !== rightView.recentEntries) return false;
+  }
+  return true;
 }
 
 /** Selects expired and least-recently-used hidden Browser guests without evicting visible views. */
@@ -69,44 +106,41 @@ export function selectBrowserEvictions(input: {
 }
 
 /** Keeps recently visible Browser guests mounted across Workspace and Tab switches. */
-function RetainedBrowserLayerComponent({ projects, currentSession, floatingTabId, workbenchVisible }: RetainedBrowserLayerProps) {
+function RetainedBrowserLayerComponent({ projects, currentSession, floatingTabId, hiddenTabIds, workbenchVisible }: RetainedBrowserLayerProps) {
   const [retained, setRetained] = useState<Map<string, RetainedBrowserView>>(() => new Map());
   const [revision, setRevision] = useState(0);
   const clocksRef = useRef(new Map<string, BrowserRetentionClock>());
   const sequenceRef = useRef(0);
+  const previousHiddenTabIdsRef = useRef<ReadonlySet<string>>(new Set());
   const validWorkspaceIds = useMemo(() => new Set(projects.flatMap(({ workspaces }) => workspaces.map(({ id }) => id))), [projects]);
-  const visibleTabIds = visibleWorkspaceTabIds(currentSession, workbenchVisible);
+  const visibleTabIds = visibleWorkspaceTabIds(currentSession, workbenchVisible, hiddenTabIds);
   const retainedTabIds = browserRetentionTabIds(visibleTabIds, floatingTabId);
   const visibleKeys = new Set(currentSession ? retainedTabIds.map((tabId) => browserViewKey(currentSession.workspaceId, tabId)) : []);
   const visibleIdentity = [...visibleKeys].sort().join('\0');
   const retainedTabIdentity = retainedTabIds.join('\0');
+  const closedTabIds = useMemo(
+    () => new Set([...previousHiddenTabIdsRef.current].filter((tabId) => !hiddenTabIds?.has(tabId))),
+    [hiddenTabIds],
+  );
+
+  const views = useMemo(
+    () => projectRetainedBrowserViews(retained, validWorkspaceIds, currentSession, retainedTabIds, hiddenTabIds, closedTabIds),
+    [closedTabIds, currentSession, hiddenTabIds, retained, retainedTabIdentity, validWorkspaceIds],
+  );
 
   useEffect(() => {
-    setRetained((current) => {
-      const next = new Map([...current].filter(([, view]) => validWorkspaceIds.has(view.workspaceId)));
-      if (!currentSession) return next;
-      const browserTabs = new Map(currentSession.tabs.filter((tab): tab is BrowserTab => tab.kind === 'browser' && tab.status === 'ready').map((tab) => [tab.id, tab]));
-      for (const [key, view] of next) {
-        if (view.workspaceId !== currentSession.workspaceId) continue;
-        const tab = browserTabs.get(view.tab.id);
-        if (!tab) next.delete(key);
-        else next.set(key, { ...view, tab, recentEntries: currentSession.browser.recentEntries });
-      }
-      for (const tabId of retainedTabIds) {
-        const tab = browserTabs.get(tabId);
-        if (!tab) continue;
-        const key = browserViewKey(currentSession.workspaceId, tab.id);
-        next.set(key, { key, workspaceId: currentSession.workspaceId, tab, recentEntries: currentSession.browser.recentEntries });
-      }
-      return next;
-    });
-  }, [currentSession, retainedTabIdentity, validWorkspaceIds]);
+    if (!retainedBrowserViewsEqual(retained, views)) setRetained(views);
+  }, [retained, views]);
 
-  const retainedIdentity = [...retained.keys()].join('\0');
+  useEffect(() => {
+    previousHiddenTabIdsRef.current = hiddenTabIds ?? new Set();
+  }, [hiddenTabIds]);
+
+  const retainedIdentity = [...views.keys()].join('\0');
   useEffect(() => {
     const now = Date.now();
-    for (const key of [...clocksRef.current.keys()]) if (!retained.has(key)) clocksRef.current.delete(key);
-    for (const view of retained.values()) {
+    for (const key of [...clocksRef.current.keys()]) if (!views.has(key)) clocksRef.current.delete(key);
+    for (const view of views.values()) {
       if (visibleKeys.has(view.key)) {
         clocksRef.current.delete(view.key);
         sequenceRef.current += 1;
@@ -117,7 +151,7 @@ function RetainedBrowserLayerComponent({ projects, currentSession, floatingTabId
     setRevision((value) => value + 1);
   }, [retainedIdentity, visibleIdentity]);
 
-  const selection = selectBrowserEvictions({ clocks: clocksRef.current, views: [...retained.values()], visibleKeys, activeWorkspaceId: workbenchVisible ? currentSession?.workspaceId : undefined, nowMs: Date.now() });
+  const selection = selectBrowserEvictions({ clocks: clocksRef.current, views: [...views.values()], visibleKeys, activeWorkspaceId: workbenchVisible ? currentSession?.workspaceId : undefined, nowMs: Date.now() });
   const evictionIdentity = [...selection.keys].sort().join('\0');
   useEffect(() => {
     if (!evictionIdentity) return;
@@ -130,7 +164,7 @@ function RetainedBrowserLayerComponent({ projects, currentSession, floatingTabId
     return () => window.clearTimeout(timer);
   }, [selection.nextDeadlineMs, revision]);
 
-  return <>{[...retained.values()].map((view) => {
+  return <>{[...views.values()].map((view) => {
     const visible = visibleKeys.has(view.key);
     return <div key={view.key} className="absolute top-0 left-0 min-h-0 min-w-0" style={{ display: visible ? 'flex' : 'none', pointerEvents: visible ? 'auto' : 'none' }} aria-hidden={!visible} inert={!visible} data-browser-view-key={view.tab.id} data-workspace-retained-surface={view.tab.id}>
       <BrowserTabView tab={view.tab} visible={visible} recentEntries={visible && view.tab.url === 'about:blank' ? view.recentEntries : EMPTY_RECENT_ENTRIES} />

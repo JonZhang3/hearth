@@ -29,10 +29,10 @@ interface WorkspaceSurfacePlaneProps {
 }
 
 /** Returns every content Tab whose surface is currently visible in the split layout or Sidebar. */
-export function visibleWorkspaceTabIds(session: WorkspaceSession | undefined, enabled: boolean): string[] {
+export function visibleWorkspaceTabIds(session: WorkspaceSession | undefined, enabled: boolean, hiddenTabIds?: ReadonlySet<string>): string[] {
   if (!session || !enabled) return [];
-  const visible = session.tabGroups.flatMap((group) => group.activeTabId ? [group.activeTabId] : []);
-  if (session.sidebar.visible && session.sidebar.activeTabId) visible.push(session.sidebar.activeTabId);
+  const visible = session.tabGroups.flatMap((group) => group.activeTabId && !hiddenTabIds?.has(group.activeTabId) ? [group.activeTabId] : []);
+  if (session.sidebar.visible && session.sidebar.activeTabId && !hiddenTabIds?.has(session.sidebar.activeTabId)) visible.push(session.sidebar.activeTabId);
   return visible;
 }
 

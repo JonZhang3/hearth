@@ -27,6 +27,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { EASE_OUT, SPRING_GLIDE, SPRING_PRESS } from "@hearth/ui/lib/ease";
+import { morphingTabsActiveItemWasRemoved } from "@hearth/ui/lib/morphing-tabs-state";
 import { TOUCH_GESTURE_CLASS, capturePointer } from "@hearth/ui/lib/touch";
 import { cn } from "@hearth/ui/lib/utils";
 
@@ -450,6 +451,12 @@ export function MorphingTabs({
       ? (itemMap.get(currentValue) ?? null)
       : firstEnabledItem;
   const activeId = activeItem?.id ?? null;
+  const previousActiveIdRef = useRef<string | null>(activeId);
+  const activeItemRemoved = morphingTabsActiveItemWasRemoved(previousActiveIdRef.current, itemIds);
+
+  useLayoutEffect(() => {
+    previousActiveIdRef.current = activeId;
+  }, [activeId]);
 
   // The rail cannot scroll: the liquid surface is one continuous shape spanning
   // the panel, so its notch has to stay over the tab that cut it. Slots narrow
@@ -1142,12 +1149,15 @@ export function MorphingTabs({
         )}
       >
         {panelOverlay}
-        <AnimatePresence mode="popLayout" initial={false}>
+        <AnimatePresence mode="popLayout" initial={false} custom={activeItemRemoved}>
           {activeItem ? (
             <motion.div
               key={activeItem.id}
+              custom={activeItemRemoved}
               initial={
-                reduce || activeItem.contentTransition === "lightweight"
+                activeItemRemoved
+                  ? { opacity: 1, y: 0 }
+                  : reduce || activeItem.contentTransition === "lightweight"
                   ? { opacity: 0 }
                   : { opacity: 0, y: 8 }
               }
@@ -1156,25 +1166,31 @@ export function MorphingTabs({
                   ? { opacity: 1 }
                   : { opacity: 1, y: 0 }
               }
-              exit={
-                activeItem.contentTransition === "lightweight"
-                  ? {
-                      opacity: 0,
-                      transition: { duration: 0.08, ease: EASE_OUT },
-                    }
-                  : reduce
-                  ? {
-                      opacity: 0,
-                      transition: { duration: 0.08, ease: EASE_OUT },
-                    }
-                  : {
-                      opacity: 0,
-                      y: -5,
-                      transition: { duration: 0.12, ease: EASE_OUT },
-                    }
-              }
+              variants={{
+                exit: (removed: boolean) =>
+                  removed
+                    ? { opacity: 0, transition: { duration: 0 } }
+                    : activeItem.contentTransition === "lightweight"
+                    ? {
+                        opacity: 0,
+                        transition: { duration: 0.08, ease: EASE_OUT },
+                      }
+                    : reduce
+                    ? {
+                        opacity: 0,
+                        transition: { duration: 0.08, ease: EASE_OUT },
+                      }
+                    : {
+                        opacity: 0,
+                        y: -5,
+                        transition: { duration: 0.12, ease: EASE_OUT },
+                      },
+              }}
+              exit="exit"
               transition={
-                activeItem.contentTransition === "lightweight"
+                activeItemRemoved
+                  ? { duration: 0 }
+                  : activeItem.contentTransition === "lightweight"
                   ? { duration: 0.08, ease: EASE_OUT }
                   : reduce
                     ? { duration: 0.12, ease: EASE_OUT }

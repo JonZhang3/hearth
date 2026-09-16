@@ -35,6 +35,7 @@ export interface RetainedTerminalView {
 interface RetainedTerminalLayerProps {
   projects: readonly ProjectWithWorkspaces[];
   currentSession?: WorkspaceSession;
+  hiddenTabIds?: ReadonlySet<string>;
   foregroundActive: boolean;
   workbenchVisible: boolean;
   onDefaultTitleResolved: (
@@ -82,6 +83,8 @@ export function projectRetainedTerminalViews(
   projects: readonly ProjectWithWorkspaces[],
   currentSession: WorkspaceSession | undefined,
   visibleTabIds: readonly string[],
+  closingTabIds: ReadonlySet<string> = new Set(),
+  closedTabIds: ReadonlySet<string> = new Set(),
 ): Map<string, RetainedTerminalView> {
   const workspacePaths = new Map<WorkspaceId, string>();
   for (const project of projects) {
@@ -89,7 +92,7 @@ export function projectRetainedTerminalViews(
   }
 
   const next = new Map(
-    [...retained].filter(([, view]) => workspacePaths.has(view.workspaceId)),
+    [...retained].filter(([, view]) => workspacePaths.has(view.workspaceId) && !closedTabIds.has(view.tab.id)),
   );
   if (!currentSession) return next;
 
@@ -101,11 +104,11 @@ export function projectRetainedTerminalViews(
   for (const [key, view] of next) {
     if (view.workspaceId !== currentSession.workspaceId) continue;
     const currentTab = currentTabsById.get(view.tab.id);
-    if (!currentTab || !workspacePath) {
+    if ((!currentTab && !closingTabIds.has(view.tab.id)) || !workspacePath) {
       next.delete(key);
       continue;
     }
-    next.set(key, { ...view, workspacePath, tab: currentTab });
+    next.set(key, { ...view, workspacePath, tab: currentTab ?? view.tab });
   }
 
   if (!workspacePath) return next;
@@ -211,6 +214,7 @@ function synchronizeClocks(input: {
 function RetainedTerminalLayerComponent({
   projects,
   currentSession,
+  hiddenTabIds,
   foregroundActive,
   workbenchVisible,
   onDefaultTitleResolved,
@@ -230,9 +234,14 @@ function RetainedTerminalLayerComponent({
   const workspaceClocksRef = useRef(new Map<string, TerminalRetentionClock>());
   const tabActivationSequencesRef = useRef(new Map<string, number>());
   const workspaceActivationSequencesRef = useRef(new Map<string, number>());
+  const previousHiddenTabIdsRef = useRef<ReadonlySet<string>>(new Set());
   const visibleTabIds = useMemo(
-    () => visibleWorkspaceTabIds(currentSession, workbenchVisible),
-    [currentSession, workbenchVisible],
+    () => visibleWorkspaceTabIds(currentSession, workbenchVisible, hiddenTabIds),
+    [currentSession, hiddenTabIds, workbenchVisible],
+  );
+  const closedTabIds = useMemo(
+    () => new Set([...previousHiddenTabIdsRef.current].filter((tabId) => !hiddenTabIds?.has(tabId))),
+    [hiddenTabIds],
   );
   const views = useMemo(
     () =>
@@ -241,8 +250,10 @@ function RetainedTerminalLayerComponent({
         projects,
         currentSession,
         visibleTabIds,
+        hiddenTabIds,
+        closedTabIds,
       ),
-    [currentSession, projects, retained, visibleTabIds],
+    [closedTabIds, currentSession, hiddenTabIds, projects, retained, visibleTabIds],
   );
   const viewList = useMemo(() => [...views.values()], [views]);
   const activeWorkspaceId = workbenchVisible ? currentSession?.workspaceId : undefined;
@@ -260,6 +271,10 @@ function RetainedTerminalLayerComponent({
   useEffect(() => {
     if (!retainedViewsEqual(retained, views)) setRetained(views);
   }, [retained, views]);
+
+  useEffect(() => {
+    previousHiddenTabIdsRef.current = hiddenTabIds ?? new Set();
+  }, [hiddenTabIds]);
 
   useEffect(() => {
     const validKeys = new Set(views.keys());
@@ -378,6 +393,7 @@ export const RetainedTerminalLayer = memo(RetainedTerminalLayerComponent, (previ
   const nextSession = next.currentSession;
   return previous.projects === next.projects
     && previous.foregroundActive === next.foregroundActive
+    && previous.hiddenTabIds === next.hiddenTabIds
     && previous.workbenchVisible === next.workbenchVisible
     && previous.onDefaultTitleResolved === next.onDefaultTitleResolved
     && previous.onTitleChange === next.onTitleChange

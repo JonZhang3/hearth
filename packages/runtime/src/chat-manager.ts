@@ -643,8 +643,7 @@ export class ChatManager {
 
   /** Restores a view of a durable Thread, reusing an existing binding when available. */
   async openTab(input: ChatTabOpenInput, sessions: SessionSnapshotStore): Promise<ChatTabCreateResult> {
-    this.requireActiveThread(input.threadId);
-    const snapshot = await this.enqueue(input.threadId, () => this.synchronizeImportedProviderHistory(input.threadId, false));
+    const snapshot = this.get(input.threadId);
     if (snapshot.thread.workspaceId !== input.workspaceId) throw new HearthRuntimeError('CHAT_WORKSPACE_MISMATCH', 'The conversation belongs to another Workspace.');
     const current = sessions.getWorkspace(input.workspaceId);
     const existing = current.tabs.find((tab) => tab.kind === 'chat' && tab.threadId === input.threadId);

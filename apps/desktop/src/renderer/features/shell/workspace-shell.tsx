@@ -251,6 +251,7 @@ export function WorkspaceShell() {
   const sidebarOpen = useAppStore((state) => state.shellSidebarOpen);
   const sidebarWidth = useAppStore((state) => state.shellSidebarWidth);
   const addProjectOpen = useAppStore((state) => state.addProjectOpen);
+  const pendingTabClosures = useAppStore((state) => state.pendingTabClosures);
   const setSidebarOpen = useAppStore((state) => state.setShellSidebarOpen);
   const setSidebarWidth = useAppStore((state) => state.setShellSidebarWidth);
   const setAddProjectOpen = useAppStore((state) => state.setAddProjectOpen);
@@ -336,6 +337,7 @@ export function WorkspaceShell() {
   const standalone = model.application?.currentView === "standalone-chat";
   const terminalLayoutVisible = Boolean(!standalone && model.workspaceSession);
   const workspaceId = model.workspaceSession?.workspaceId;
+  const hiddenTabIds = useMemo(() => new Set(Object.keys(pendingTabClosures)), [pendingTabClosures]);
   const floatingPreview = useBrowserWorkspaceState((state) => workspaceId ? state.floatingByWorkspace[workspaceId] : undefined);
   const workspacePath = model.currentWorkspace?.path;
   const projectId = model.currentProject?.id;
@@ -446,14 +448,14 @@ export function WorkspaceShell() {
   const surfaceTabIds = useMemo(() => {
     if (!model.workspaceSession) return [];
     const tabsById = new Map(model.workspaceSession.tabs.map((tab) => [tab.id, tab]));
-    const visible = visibleWorkspaceTabIds(model.workspaceSession, !standalone).filter((tabId) => {
+    const visible = visibleWorkspaceTabIds(model.workspaceSession, !standalone, hiddenTabIds).filter((tabId) => {
       const tab = tabsById.get(tabId);
       return tab?.kind === 'browser' || (tab?.kind === 'terminal' && terminalLayoutVisible);
     });
     const floatingTab = floatingPreview ? tabsById.get(floatingPreview.tabId) : undefined;
     if (floatingTab && isReadyBrowserTab(floatingTab)) visible.push(floatingTab.id);
     return [...new Set(visible)];
-  }, [floatingPreview, model.workspaceSession?.sidebar.activeTabId, model.workspaceSession?.sidebar.visible, model.workspaceSession?.tabGroups, model.workspaceSession?.tabs, standalone, terminalLayoutVisible]);
+  }, [floatingPreview, hiddenTabIds, model.workspaceSession?.sidebar.activeTabId, model.workspaceSession?.sidebar.visible, model.workspaceSession?.tabGroups, model.workspaceSession?.tabs, standalone, terminalLayoutVisible]);
   const floatingBrowserTab = useMemo(() => {
     if (!floatingPreview) return undefined;
     const tab = model.workspaceSession?.tabs.find((candidate) => candidate.id === floatingPreview.tabId);
@@ -464,14 +466,16 @@ export function WorkspaceShell() {
       <ActiveRetainedTerminalLayer
         projects={model.projects}
         currentSession={model.workspaceSession}
+        hiddenTabIds={hiddenTabIds}
         layoutVisible={terminalLayoutVisible}
         onDefaultTitleResolved={model.resolveDefaultTerminalTitle}
         onTitleChange={model.setTerminalTitle}
       />
-      <RetainedBrowserLayer projects={model.projects} currentSession={model.workspaceSession} workbenchVisible={!standalone} floatingTabId={floatingBrowserTab?.id} />
+      <RetainedBrowserLayer projects={model.projects} currentSession={model.workspaceSession} hiddenTabIds={hiddenTabIds} workbenchVisible={!standalone} floatingTabId={floatingBrowserTab?.id} />
     </>
   ), [
     model.projects,
+    hiddenTabIds,
     model.resolveDefaultTerminalTitle,
     model.setTerminalTitle,
     model.workspaceSession?.activeTabId,

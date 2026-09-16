@@ -1,15 +1,31 @@
 import fs from 'node:fs';
 import { describe, expect, test } from 'bun:test';
+import { morphingTabsActiveItemWasRemoved } from '@hearth/ui/lib/morphing-tabs-state';
 
 import {
   WORKSPACE_SURFACE_LAYERS,
   normalizeWorkspaceSurfaceGeometry,
   resolveWorkspaceSurfaceGeometry,
   selectWorkspaceSurfaceUpdates,
+  visibleWorkspaceTabIds,
   workspaceSurfaceGeometryEqual,
 } from '../src/renderer/features/shell/workspace-tab-surfaces';
 
 describe('Workspace retained surface geometry', () => {
+  test('distinguishes an active Tab removal from a regular Tab switch', () => {
+    expect(morphingTabsActiveItemWasRemoved('closed', ['remaining'])).toBeTrue();
+    expect(morphingTabsActiveItemWasRemoved('first', ['first', 'second'])).toBeFalse();
+  });
+
+  test('excludes tabs hidden for background resource cleanup from visible surfaces', () => {
+    const session = {
+      tabGroups: [{ activeTabId: 'terminal-closing' }, { activeTabId: 'browser-visible' }],
+      sidebar: { visible: true, activeTabId: 'browser-sidebar' },
+    } as never;
+
+    expect(visibleWorkspaceTabIds(session, true, new Set(['terminal-closing', 'browser-sidebar']))).toEqual(['browser-visible']);
+  });
+
   test('normalizes insignificant sub-pixel jitter before comparing placement', () => {
     const first = normalizeWorkspaceSurfaceGeometry({ height: 400.001, left: 12.004, top: 40, width: 799.999 });
     const second = normalizeWorkspaceSurfaceGeometry({ height: 400.002, left: 12.003, top: 40.004, width: 800.001 });

@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { WorkspaceIdSchema, type BrowserTab } from '@hearth/contracts';
+import { createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';
 
 import {
   BROWSER_RETAIN_TTL_MS,
   BROWSER_TAB_RETAIN_LIMIT,
   browserRetentionTabIds,
   browserViewKey,
+  projectRetainedBrowserViews,
   selectBrowserEvictions,
   type BrowserRetentionClock,
   type RetainedBrowserView,
@@ -22,6 +24,52 @@ const view = (workspaceId: string, tabId: string): RetainedBrowserView => ({
 const clock = (ageMs: number, sequence: number): BrowserRetentionClock => ({ hiddenSinceMs: NOW - ageMs, sequence });
 
 describe('Browser hidden view retention', () => {
+  test('projects a newly visible Browser during render before the retention effect runs', () => {
+    const workspaceId = workspace('workspace-visible');
+    const tab = {
+      id: 'browser-visible', kind: 'browser', title: 'Visible', status: 'ready', workspaceId,
+      url: 'about:blank', profileId: 'default', viewport: { mode: 'fill' }, zoom: 1,
+      colorScheme: 'system', createdAt: new Date(0).toISOString(),
+    } as BrowserTab;
+    const session = insertWorkspaceTab(createWorkspaceSession(workspaceId), tab);
+
+    const projected = projectRetainedBrowserViews(new Map(), new Set([workspaceId]), session, [tab.id]);
+
+    expect(projected.get(browserViewKey(workspaceId, tab.id))?.tab).toEqual(tab);
+  });
+
+  test('keeps a closing Browser mounted after it leaves the visible Tab set', () => {
+    const workspaceId = workspace('workspace-closing');
+    const retainedView = view(workspaceId, 'browser-closing');
+    const session = createWorkspaceSession(workspaceId);
+
+    const projected = projectRetainedBrowserViews(
+      new Map([[retainedView.key, retainedView]]),
+      new Set([workspaceId]),
+      session,
+      [],
+      new Set([retainedView.tab.id]),
+    );
+
+    expect(projected.has(retainedView.key)).toBeTrue();
+  });
+
+  test('drops a closed Browser retained in an inactive Workspace', () => {
+    const retainedView = view('workspace-closed', 'browser-closed');
+    const activeWorkspaceId = workspace('workspace-active');
+
+    const projected = projectRetainedBrowserViews(
+      new Map([[retainedView.key, retainedView]]),
+      new Set([retainedView.workspaceId, activeWorkspaceId]),
+      createWorkspaceSession(activeWorkspaceId),
+      [],
+      new Set(),
+      new Set([retainedView.tab.id]),
+    );
+
+    expect(projected.has(retainedView.key)).toBeFalse();
+  });
+
   test('retains a floating Browser guest outside the regular visible Tab set', () => {
     expect(browserRetentionTabIds(['browser-main'], 'browser-floating')).toEqual(['browser-main', 'browser-floating']);
     expect(browserRetentionTabIds(['browser-main'], 'browser-main')).toEqual(['browser-main']);
