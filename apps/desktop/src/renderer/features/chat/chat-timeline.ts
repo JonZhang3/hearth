@@ -1,4 +1,4 @@
-import { isChatWriterConflict } from '@hearth/core';
+import { extractProposedPlan, isChatWriterConflict } from '@hearth/core';
 import type { ChatActivity, ChatMessage, ChatThreadSnapshot, TurnId } from '@hearth/contracts';
 import { isChatToolActivity, resolveChatToolPresentation } from './chat-tool-presentation';
 import { chatCommandActionKind, resolveChatCommandActions } from './chat-tool-command';
@@ -88,9 +88,12 @@ export function summarizeChatToolGroup(activities: readonly ChatActivity[]): Cha
   };
 }
 
-/** Keeps only unresolved interactions outside a completed Turn disclosure. */
+/** Keeps actionable plans and unresolved interactions outside a completed Turn disclosure. */
 function canFold(row: OrderedTimelineRow): boolean {
-  if (row.type === 'message') return row.value.role === 'assistant' && !row.terminal;
+  if (row.type === 'message') {
+    const hasPlan = row.value.proposedPlan || Boolean(extractProposedPlan(row.value.content));
+    return row.value.role === 'assistant' && !row.terminal && !hasPlan;
+  }
   return !((row.value.kind === 'approval' || row.value.kind === 'user-input') && (row.value.status === 'pending' || row.value.status === 'running'));
 }
 
@@ -203,6 +206,31 @@ function groupTools(rows: ChatTimelineRow[], mergeVisibleResponse?: boolean): Ch
   return result;
 }
 
+/** Places actionable Plan documents after the rest of their user-response segment. */
+function placePlansAtTurnEnd(rows: ChatTimelineRow[]): ChatTimelineRow[] {
+  const result: ChatTimelineRow[] = [];
+  let segment: ChatTimelineRow[] = [];
+  const flush = () => {
+    const plans: Extract<ChatTimelineRow, { type: 'message' }>[] = [];
+    const preceding: ChatTimelineRow[] = [];
+    for (const row of segment) {
+      const plan = row.type === 'message'
+        && row.value.role === 'assistant'
+        && (row.value.proposedPlan || Boolean(extractProposedPlan(row.value.content)));
+      if (plan && row.type === 'message') plans.push(row);
+      else preceding.push(row);
+    }
+    result.push(...preceding, ...plans);
+    segment = [];
+  };
+  for (const row of rows) {
+    if (row.type === 'message' && row.value.role === 'user') flush();
+    segment.push(row);
+  }
+  flush();
+  return result;
+}
+
 /** Projects one Thread into the compact row set consumed by the virtual Chat Timeline. */
 export function buildChatTimeline(snapshot: ChatThreadSnapshot, options: ChatTimelineOptions = {}): ChatTimelineRow[] {
   const ordered = collapseToolLifecycles(orderedRows(snapshot, options.optimisticMessage, options.activePlanActivityId));
@@ -236,5 +264,5 @@ export function buildChatTimeline(snapshot: ChatThreadSnapshot, options: ChatTim
     const adjacentRow = rows[insertionIndex] ?? rows[lastUserIndex];
     rows.splice(insertionIndex, 0, { id: `turn-fold:${settled.turnId}`, type: 'turn-fold', createdAt: start, ordinal: adjacentRow?.ordinal ?? 0, turnId: settled.turnId, durationMs: Math.max(0, Date.parse(end) - Date.parse(start)), hidden: [] });
   }
-  return groupTools(rows);
+  return placePlansAtTurnEnd(groupTools(rows));
 }

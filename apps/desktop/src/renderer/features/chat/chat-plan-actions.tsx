@@ -43,15 +43,15 @@ export function ChatPlanActions({ threadId, messageId, content, modelControls, o
   return <div className="text-[length:var(--ui-font-size)]">
     <div aria-label={t('chatResponse.planFollowUp')} className="rounded-[22px] border border-border/80 bg-card px-3 pb-2 pt-3 shadow-sm dark:shadow-none">
       <div className="flex items-center justify-between gap-3 px-1">
-      <h3 className="font-medium text-foreground">{t('planUi.implementQuestion')}</h3>
-      <ChatComposerBanner.Dismiss disabled={disabled} aria-label={t('planUi.skip')} onClick={onDismiss} />
+        <h3 className="font-normal text-foreground">{t('planUi.implementQuestion')}</h3>
+        <ChatComposerBanner.Dismiss disabled={disabled} aria-label={t('planUi.skip')} onClick={onDismiss} />
       </div>
       <div className="mt-3 grid gap-1.5">
-        <Button type="button" variant="ghost" disabled={disabled} className="h-auto min-h-11 justify-start gap-3 rounded-xl px-2.5 py-2 text-left" onClick={() => void run(false)}>
+        <Button type="button" variant="ghost" disabled={disabled} className="h-auto min-h-11 justify-start gap-3 rounded-xl px-2.5 py-2 text-left font-normal" onClick={() => void run(false)}>
           <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border text-xs text-muted-foreground">1</span>
           <span>{t('planUi.implementCurrent')}</span>
         </Button>
-        <Button type="button" variant="ghost" disabled={disabled} className="h-auto min-h-11 justify-start gap-3 rounded-xl px-2.5 py-2 text-left" onClick={() => void run(true)}>
+        <Button type="button" variant="ghost" disabled={disabled} className="h-auto min-h-11 justify-start gap-3 rounded-xl px-2.5 py-2 text-left font-normal" onClick={() => void run(true)}>
           <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border text-xs text-muted-foreground">2</span>
           <span>{t('planUi.implementNew')}</span>
         </Button>
@@ -70,7 +70,7 @@ export function ChatPlanActions({ threadId, messageId, content, modelControls, o
           onChange={(event) => useAppStore.getState().setChatDraft(threadId, event.target.value)}
           onKeyDown={handleFeedbackKeyDown}
         />
-        <Button type="button" variant="ghost" size="sm" className="mb-0.5 shrink-0" disabled={feedback.trim() ? disabled : false} onClick={feedback.trim() ? sendFeedback : onDismiss}>
+        <Button type="button" variant="ghost" size="sm" className="mb-0.5 shrink-0 font-normal" disabled={feedback.trim() ? disabled : false} onClick={feedback.trim() ? sendFeedback : onDismiss}>
           {t(feedback.trim() ? 'chat.send' : 'planUi.skip')}
         </Button>
       </div>

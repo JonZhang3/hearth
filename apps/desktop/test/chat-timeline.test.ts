@@ -193,6 +193,26 @@ describe('Chat Timeline', () => {
     expect(terminalAssistantMessageIds(value.messages)).toEqual(new Set(['assistant-1']));
   });
 
+  test.each([
+    ['native', { proposedPlan: true, content: '# Revised plan' }],
+    ['tagged', { content: '<proposed_plan>\n# Revised plan\n</proposed_plan>' }],
+  ])('keeps a revised %s Plan outside the completed Turn disclosure', (_source, planFields) => {
+    const value = snapshot();
+    value.messages.push(
+      ChatMessageSchema.parse({ id: 'user-1', threadId, turnId, role: 'user', content: 'Revise the plan', ordinal: 0, status: 'done', createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z' }),
+      ChatMessageSchema.parse({ id: 'plan-1', threadId, turnId, role: 'assistant', ...planFields, ordinal: 1, status: 'done', createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z' }),
+      ChatMessageSchema.parse({ id: 'assistant-1', threadId, turnId, role: 'assistant', content: 'Plan revised.', ordinal: 2, status: 'done', createdAt: '2026-09-04T00:00:02.000Z', updatedAt: '2026-09-04T00:00:02.000Z' }),
+    );
+
+    const rows = buildChatTimeline(value);
+    expect(rows.map(({ id }) => id)).toEqual([
+      'message:user-1', `turn-fold:${turnId}`, 'message:assistant-1', 'message:plan-1',
+    ]);
+    expect(rows[1]?.type === 'turn-fold' ? rows[1].hidden : []).toEqual([]);
+    expect(rows[2]?.type === 'message' ? rows[2].terminal : null).toBe(true);
+    expect(rows[3]?.type === 'message' ? rows[3].terminal : null).toBe(false);
+  });
+
   test('anchors a completed Turn header after the user even when imported activity lacks a Turn id', () => {
     const value = snapshot();
     value.messages.push(
