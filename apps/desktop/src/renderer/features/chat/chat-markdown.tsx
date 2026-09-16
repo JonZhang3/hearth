@@ -93,12 +93,14 @@ export function ChatMarkdown({ content, streaming, threadId, codeBlockStateKey, 
             ? fileTag(target, children)
             : <ExternalMarkdownLink href={href}>{children}</ExternalMarkdownLink>;
         },
-        pre: ({ children }) => <>{children}</>,
-        code: ({ className, children, node }) => {
-          const language = /language-([\w-]+)/.exec(className ?? '')?.[1];
+        pre: ({ children, node }) => {
+          const block = parseChatCodeBlockNode(node);
+          return block
+            ? <MarkdownCodeBlock code={block.code} language={block.language} streaming={streaming} threadId={threadId} stateId={codeBlockStateKey ? `${codeBlockStateKey}:${block.sourceOffset}` : undefined} />
+            : <pre>{children}</pre>;
+        },
+        code: ({ className, children }) => {
           const value = plainText(children).replace(/\n$/, '');
-          const sourceOffset = node?.position?.start.offset ?? node?.position?.start.line ?? 0;
-          if (language) return <MarkdownCodeBlock code={value} language={language} streaming={streaming} threadId={threadId} stateId={codeBlockStateKey ? `${codeBlockStateKey}:${sourceOffset}` : undefined} />;
           const target = workspacePath ? resolveChatFileLink(value, workspacePath) : undefined;
           return target
             ? fileTag(target, children)
@@ -135,6 +137,35 @@ function plainText(node: ReactNode): string {
     return plainText((node as { props: { children?: ReactNode } }).props.children);
   }
   return '';
+}
+
+interface MarkdownAstNode {
+  type?: string;
+  tagName?: string;
+  value?: string;
+  properties?: { className?: unknown };
+  children?: MarkdownAstNode[];
+  position?: { start?: { offset?: number; line?: number } };
+}
+
+/** Extracts every fenced code block before inline-code rendering can alter it. */
+export function parseChatCodeBlockNode(node: unknown): { code: string; language: string; sourceOffset: number } | undefined {
+  if (!node || typeof node !== 'object') return undefined;
+  const pre = node as MarkdownAstNode;
+  const codeNode = pre.children?.find((child) => child.type === 'element' && child.tagName === 'code');
+  if (!codeNode) return undefined;
+  const className = Array.isArray(codeNode.properties?.className)
+    ? codeNode.properties.className.find((value): value is string => typeof value === 'string')
+    : typeof codeNode.properties?.className === 'string' ? codeNode.properties.className : '';
+  const language = /(?:^|\s)language-([\w-]+)/.exec(className ?? '')?.[1] ?? 'text';
+  const text = (current: MarkdownAstNode): string => current.type === 'text'
+    ? current.value ?? ''
+    : current.children?.map(text).join('') ?? '';
+  return {
+    code: text(codeNode).replace(/\n$/, ''),
+    language,
+    sourceOffset: codeNode.position?.start?.offset ?? codeNode.position?.start?.line ?? 0,
+  };
 }
 
 function MarkdownFileTag({ target, parentSuffix, onOpenFile, children }: {
@@ -206,7 +237,7 @@ function MarkdownCodeBlock({ code, language, streaming, threadId, stateId }: { c
     if (retainedId) setScrollLeft(retainedId, scrollLeft);
   }, [retainedId, setScrollLeft]);
   const wrapLabel = t(wrap ? 'sourceControl.diffToolbar.disableWordWrap' : 'sourceControl.diffToolbar.enableWordWrap');
-  return <div className="not-prose">
+  return <div className="not-prose my-4">
     <CodeBlock
       code={code}
       language={agentCodeLanguage(language)}

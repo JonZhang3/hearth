@@ -103,6 +103,7 @@ export function CodeBlock({
 
   return (
     <div
+      data-slot="code-block"
       data-state={status}
       aria-busy={streaming}
       className={cn(
@@ -151,10 +152,10 @@ export function CodeBlock({
         onScroll={(event) => onScrollLeftChange?.(event.currentTarget.scrollLeft)}
       >
         <pre className={cn(
-          "code-font-size m-0 font-mono text-foreground/85",
+          "code-font-size !m-0 !rounded-none !bg-transparent !p-0 font-mono text-foreground/85",
           wrap ? "w-full min-w-0" : "min-w-max",
         )}>
-          <code>
+          <code className="!rounded-none !bg-transparent !p-0 !text-[length:inherit]">
             {lines.map((line, index) => {
               const lineNumber = index + 1;
               return (
