@@ -35,6 +35,11 @@ import { useTheme } from '../../theme/theme-provider';
 import { ExternalApplicationIcon } from '../external-applications/external-application-icon';
 import { absoluteFilePath } from './file-path';
 import { FileExplorerDirectoryLoader } from './file-explorer-directory-loader';
+import {
+  readFileExplorerSessionState,
+  writeFileExplorerSessionState,
+  type FileExplorerCopiedEntry,
+} from './file-explorer-session-state';
 import { getFileExplorerGitData, type FileExplorerGitSnapshot } from './file-explorer-git-data';
 import { buildFileExplorerGitDecorations, type FileExplorerGitDecoration } from './file-explorer-git-decoration';
 import {
@@ -72,12 +77,6 @@ const DIRECTORY_REFRESH_CONCURRENCY = 6;
 const EMPTY_GIT_SNAPSHOT: FileExplorerGitSnapshot = { didHitLimit: false, entries: [], stale: false };
 const getEmptyGitSnapshot = (): FileExplorerGitSnapshot => EMPTY_GIT_SNAPSHOT;
 const subscribeEmptyGitSnapshot = (): (() => void) => () => undefined;
-
-interface CopiedEntry {
-  workspaceId: WorkspaceId;
-  relativePath: string;
-  kind: 'file' | 'directory';
-}
 
 interface TrashRequest {
   entry: DirectoryEntry;
@@ -242,9 +241,10 @@ export function FileExplorer({
   const defaultExternalApplicationId = useAppStore((state) => state.defaultExternalApplicationId);
   const loadExternalApplications = useAppStore((state) => state.loadExternalApplications);
   const platform = window.hearth.getPlatform();
+  const restoredSession = useMemo(() => readFileExplorerSessionState(workspaceId), [workspaceId]);
   const rowPoolRef = useRef<VirtualTreeViewportHandle>(null);
-  const loadedDirectoriesRef = useRef(new Map<string, DirectoryEntry[]>());
-  const directoryLoaderRef = useRef<FileExplorerDirectoryLoader<DirectoryEntry[]> | null>(null);
+  const loadedDirectoriesRef = useRef(restoredSession?.directories ?? new Map<string, DirectoryEntry[]>());
+  const directoryLoaderRef = useRef<FileExplorerDirectoryLoader<DirectoryEntry[]> | null>(restoredSession?.loader ?? null);
   if (!directoryLoaderRef.current) directoryLoaderRef.current = new FileExplorerDirectoryLoader();
   const refreshQueueRef = useRef(Promise.resolve());
   const treePublishFrameRef = useRef<number | undefined>(undefined);
@@ -256,20 +256,20 @@ export function FileExplorer({
   const inlineInputFocusFrameRef = useRef<number | undefined>(undefined);
   const inlineInputNodeRef = useRef<HTMLInputElement | null>(null);
   const initialLoadStartedRef = useRef(false);
-  const [copiedEntry, setCopiedEntry] = useState<CopiedEntry>();
+  const [copiedEntry, setCopiedEntry] = useState<FileExplorerCopiedEntry | undefined>(restoredSession?.copiedEntry);
   const [contextItemId, setContextItemId] = useState<string>();
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [toolbarMenuOpen, setToolbarMenuOpen] = useState(false);
-  const [createRequest, setCreateRequest] = useState<FileExplorerCreateRequest>();
-  const [createName, setCreateName] = useState('');
+  const [createRequest, setCreateRequest] = useState<FileExplorerCreateRequest | undefined>(restoredSession?.createRequest);
+  const [createName, setCreateName] = useState(restoredSession?.createName ?? '');
   const [createNameInvalid, setCreateNameInvalid] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [expandedPaths, setExpandedPaths] = useState<ReadonlySet<string>>(() => new Set());
-  const [focusedPath, setFocusedPath] = useState<string>();
+  const [expandedPaths, setExpandedPaths] = useState<ReadonlySet<string>>(() => new Set(restoredSession?.expandedPaths ?? []));
+  const [focusedPath, setFocusedPath] = useState<string | undefined>(restoredSession?.focusedPath);
   const [pendingRevealPath, setPendingRevealPath] = useState<string>();
   const [treeVersion, setTreeVersion] = useState(0);
-  const [renamingItem, setRenamingItem] = useState<string>();
-  const [renamingValue, setRenamingValue] = useState('');
+  const [renamingItem, setRenamingItem] = useState<string | undefined>(restoredSession?.renamingItem);
+  const [renamingValue, setRenamingValue] = useState(restoredSession?.renamingValue ?? '');
   const [invalidRenameItem, setInvalidRenameItem] = useState<string>();
   const [pendingRenameItem, setPendingRenameItem] = useState<string>();
   const [trashRequest, setTrashRequest] = useState<TrashRequest>();
@@ -304,6 +304,27 @@ export function FileExplorer({
     [gitSnapshot.entries, visibility.showDotfiles, visibleDirectories],
   );
   const contextEntry = contextItemId ? entryByPath.get(contextItemId) : undefined;
+  const liveSessionRef = useRef({ copiedEntry, createName, createRequest, creating, expandedPaths, focusedPath, pendingRenameItem, renamingItem, renamingValue });
+  liveSessionRef.current = { copiedEntry, createName, createRequest, creating, expandedPaths, focusedPath, pendingRenameItem, renamingItem, renamingValue };
+
+  useLayoutEffect(() => {
+    if (restoredSession?.scrollTop) rowPoolRef.current?.setScrollTop(restoredSession.scrollTop);
+    return () => {
+      const current = liveSessionRef.current;
+      writeFileExplorerSessionState(workspaceId, {
+        copiedEntry: current.copiedEntry,
+        createName: current.creating ? '' : current.createName,
+        createRequest: current.creating ? undefined : current.createRequest,
+        directories: loadedDirectoriesRef.current,
+        expandedPaths: new Set(current.expandedPaths),
+        focusedPath: current.focusedPath,
+        loader: directoryLoaderRef.current!,
+        renamingItem: current.pendingRenameItem ? undefined : current.renamingItem,
+        renamingValue: current.pendingRenameItem ? '' : current.renamingValue,
+        scrollTop: rowPoolRef.current?.getScrollTop() ?? 0,
+      });
+    };
+  }, [restoredSession, workspaceId]);
 
   useEffect(() => {
     if (!gitData) return undefined;

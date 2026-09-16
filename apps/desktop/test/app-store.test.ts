@@ -1351,12 +1351,14 @@ describe('Renderer application store', () => {
     expect(useAppStore.getState().providerEntries[0]?.terminalLaunchable).toBeTrue();
   });
 
-  test('opens a Settings section and returns without persisting navigation', () => {
+  test('opens a Settings section and preserves navigation when returning', () => {
     useAppStore.setState({ activeView: 'workbench', previousViewBeforeSettings: 'workbench', settingsSection: 'general' });
     useAppStore.getState().openSettings('providers');
     expect(useAppStore.getState()).toMatchObject({ activeView: 'settings', previousViewBeforeSettings: 'workbench', settingsSection: 'providers' });
     useAppStore.getState().closeSettings();
-    expect(useAppStore.getState()).toMatchObject({ activeView: 'workbench', settingsSection: 'general' });
+    expect(useAppStore.getState()).toMatchObject({ activeView: 'workbench', settingsSection: 'providers' });
+    useAppStore.getState().openSettings();
+    expect(useAppStore.getState()).toMatchObject({ activeView: 'settings', settingsSection: 'providers' });
   });
 
   test('validates explicit and system language preferences', () => {

@@ -329,6 +329,14 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   }, [tab.id]);
 
   useEffect(() => {
+    if (visible || !pickingRef.current) return;
+    pickerRequestRef.current += 1;
+    pickingRef.current = false;
+    setPicking(false);
+    void window.hearth.browser.cancelPickElement(tab.id).catch(() => undefined);
+  }, [tab.id, visible]);
+
+  useEffect(() => {
     if (!guestReady) return;
     const webContentsId = readBrowserGuestId(webviewRef.current);
     if (webContentsId === undefined || appliedZoomRef.current?.webContentsId === webContentsId && appliedZoomRef.current.value === tab.zoom) return;

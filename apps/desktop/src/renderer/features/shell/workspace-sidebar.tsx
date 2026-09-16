@@ -27,11 +27,32 @@ import { agentNavigation, agentNavigationEstimatedRowCount, agentNavigationRows,
 import { SidebarVirtualList } from './sidebar-virtual-list';
 import { ProviderIcon } from '../providers/provider-icons';
 import { providerDisplayName } from '../providers/provider-presentation';
+import { clearFileExplorerSessionState } from '../files/file-explorer-session-state';
+import { clearFileExplorerGitData } from '../files/file-explorer-git-data';
+import { clearFileViewerSessionState } from '../files/file-viewer-session-state';
+import { clearSourceControlData } from '../source-control/source-control-data';
+import { clearSourceControlSessionState } from '../source-control/source-control-session-state';
+import { clearSourceControlViewState } from '../source-control/source-control-view-state';
 
 const COLLAPSED_WORKSPACES_STORAGE_KEY = 'hearth-sidebar-collapsed-workspaces';
 const COLLAPSED_PROJECTS_STORAGE_KEY = 'hearth-sidebar-collapsed-projects';
 /** Separates adjacent Project, Workspace, and Agent navigation items. */
 const NAVIGATION_ITEM_GAP = 2;
+
+/** Releases bounded Renderer state after removed Workspaces have left the mounted tree. */
+function releaseRemovedWorkspaceStates(removedWorkspaceIds: readonly Workspace['id'][], projects: readonly ProjectWithWorkspaces[]): void {
+  const liveWorkspaces = new Set(projects.flatMap(({ workspaces }) => workspaces.map(({ id }) => id)));
+  requestAnimationFrame(() => {
+    for (const workspaceId of removedWorkspaceIds) {
+      clearFileExplorerSessionState(workspaceId);
+      clearFileViewerSessionState(`${workspaceId}:`);
+      clearSourceControlSessionState(workspaceId);
+      clearSourceControlViewState(workspaceId);
+    }
+    clearFileExplorerGitData(liveWorkspaces);
+    clearSourceControlData(liveWorkspaces);
+  });
+}
 
 interface WorkspaceSidebarProps {
   isMac: boolean;
@@ -865,7 +886,7 @@ export function WorkspaceSidebar({ isMac, projects, application, onAddProject, o
       <AlertDialog open={Boolean(removeProjectState)} onOpenChange={(open) => { if (!open && !managementBusy) { projectRemovalRequest.current += 1; setRemoveProjectState(undefined); setManagementError(undefined); } }}>
         <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{t('navigation.removeProject')}</AlertDialogTitle><AlertDialogDescription>{t('navigation.removeProjectDescription', { name: removeProjectState?.project.project.name })}</AlertDialogDescription></AlertDialogHeader>
           {projectRemovalBlockers.length ? <p role="alert" className="text-destructive">{t('navigation.removalBlocked', { blockers: projectRemovalBlockers.join(', ') })}</p> : null}{managementError ? <p role="alert" className="text-destructive">{managementError}</p> : null}
-          <AlertDialogFooter><AlertDialogCancel disabled={managementBusy}>{t('common.cancel')}</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={!removeProjectState?.inspection || projectRemovalBlockers.length > 0 || managementBusy} onClick={(event) => { event.preventDefault(); if (!removeProjectState) return; const removingCurrent = application?.currentProjectId === removeProjectState.project.project.id; setManagementBusy(true); void window.hearth.removeProject(removeProjectState.project.project.id).then((next) => activateRemovalFallback(next, removingCurrent ? application?.currentWorkspaceId ?? undefined : undefined, removingCurrent)).then(() => setRemoveProjectState(undefined)).catch((error) => setManagementError(error instanceof Error ? error.message : String(error))).finally(() => setManagementBusy(false)); }}>{t('navigation.removeProject')}</AlertDialogAction></AlertDialogFooter>
+          <AlertDialogFooter><AlertDialogCancel disabled={managementBusy}>{t('common.cancel')}</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={!removeProjectState?.inspection || projectRemovalBlockers.length > 0 || managementBusy} onClick={(event) => { event.preventDefault(); if (!removeProjectState) return; const removingCurrent = application?.currentProjectId === removeProjectState.project.project.id; const removedWorkspaceIds = removeProjectState.project.workspaces.map(({ id }) => id); setManagementBusy(true); void window.hearth.removeProject(removeProjectState.project.project.id).then(async (next) => { await activateRemovalFallback(next, removingCurrent ? application?.currentWorkspaceId ?? undefined : undefined, removingCurrent); releaseRemovedWorkspaceStates(removedWorkspaceIds, next); }).then(() => setRemoveProjectState(undefined)).catch((error) => setManagementError(error instanceof Error ? error.message : String(error))).finally(() => setManagementBusy(false)); }}>{t('navigation.removeProject')}</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
       <AlertDialog open={Boolean(removeWorkspaceState)} onOpenChange={(open) => { if (!open && !managementBusy) { workspaceRemovalRequest.current += 1; setRemoveWorkspaceState(undefined); setManagementError(undefined); } }}>
@@ -874,7 +895,7 @@ export function WorkspaceSidebar({ isMac, projects, application, onAddProject, o
           {removeWorkspaceState?.inspection?.branch ? <label className="flex items-center gap-2"><Checkbox checked={deleteBranch} onCheckedChange={(checked) => setDeleteBranch(checked === true)} /><span>{t('navigation.deleteLocalBranch')}</span></label> : null}
           {deleteBranch && removeWorkspaceState?.inspection?.mergeStatus === 'unmerged' ? <p className="text-destructive">{t('navigation.unmergedBranchWarning')}</p> : null}
           {workspaceRemovalBlockers.length ? <p role="alert" className="text-destructive">{t('navigation.removalBlocked', { blockers: workspaceRemovalBlockers.join(', ') })}</p> : null}{managementError ? <p role="alert" className="text-destructive">{managementError}</p> : null}
-          <AlertDialogFooter><AlertDialogCancel disabled={managementBusy}>{t('common.cancel')}</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={!removeWorkspaceState?.inspection || workspaceRemovalBlockers.length > 0 || managementBusy} onClick={(event) => { event.preventDefault(); if (!removeWorkspaceState) return; setManagementBusy(true); void window.hearth.removeWorkspace({ workspaceId: removeWorkspaceState.workspace.id, deleteBranch }).then(async (result) => { await activateRemovalFallback(result.projects, removeWorkspaceState.workspace.id); if (result.preservedBranch) toast.warning(t('navigation.branchPreservedWarning', { branch: result.preservedBranch.branchName })); }).then(() => { workspaceRemovalRequest.current += 1; setRemoveWorkspaceState(undefined); }).catch((error) => setManagementError(error instanceof Error ? error.message : String(error))).finally(() => setManagementBusy(false)); }}>{t('navigation.removeWorkspace')}</AlertDialogAction></AlertDialogFooter>
+          <AlertDialogFooter><AlertDialogCancel disabled={managementBusy}>{t('common.cancel')}</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={!removeWorkspaceState?.inspection || workspaceRemovalBlockers.length > 0 || managementBusy} onClick={(event) => { event.preventDefault(); if (!removeWorkspaceState) return; setManagementBusy(true); void window.hearth.removeWorkspace({ workspaceId: removeWorkspaceState.workspace.id, deleteBranch }).then(async (result) => { await activateRemovalFallback(result.projects, removeWorkspaceState.workspace.id); releaseRemovedWorkspaceStates([removeWorkspaceState.workspace.id], result.projects); if (result.preservedBranch) toast.warning(t('navigation.branchPreservedWarning', { branch: result.preservedBranch.branchName })); }).then(() => { workspaceRemovalRequest.current += 1; setRemoveWorkspaceState(undefined); }).catch((error) => setManagementError(error instanceof Error ? error.message : String(error))).finally(() => setManagementBusy(false)); }}>{t('navigation.removeWorkspace')}</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
       <SidebarFooter><SidebarMenu><SidebarMenuItem><Button className="w-full justify-start font-normal" variant="ghost" size="default" onClick={() => { setOpenAgentCardKey(undefined); onOpenSettings(); }}><HugeiconsIcon icon={Settings02Icon} data-icon="inline-start" aria-hidden="true" /><span>{t('navigation.settings')}</span></Button></SidebarMenuItem></SidebarMenu></SidebarFooter>

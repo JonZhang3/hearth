@@ -1,6 +1,6 @@
 import { ArchivedChatsSettings } from './archived-chats-settings';
 import { Archive02Icon } from '@hugeicons/core-free-icons';
-import { memo, useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Add01Icon, AlertCircleIcon, ArrowDown01Icon, ArrowLeft01Icon, ArrowRight02Icon, BotIcon, CancelCircleIcon, CheckmarkCircle02Icon, Delete01Icon, GitCompareArrowsIcon, InformationCircleIcon, LayoutTwoColumnIcon, LayoutTwoRowIcon, Loading03Icon, Notification01Icon, PaintBoardIcon, Refresh01Icon, Search01Icon, Settings02Icon, UploadCircle01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { MAX_COMMIT_MESSAGE_PROMPT_LENGTH, type AvailableExternalApplication, type ExternalApplicationId, type NotificationPermissionStatus, type NotificationTiming, type ProviderSettingsEntry, type ProviderSettingsPatch, type ProviderKind, type ProviderEnvironmentBinding } from '@hearth/contracts';
@@ -44,6 +44,16 @@ import { RedactedSensitiveText } from './redacted-sensitive-text';
 import { resolveNotificationPermissionPresentation, type NotificationPermissionPresentation } from './notification-permission-presentation';
 import { NOTIFICATION_SOUND_OPTIONS, playNotificationSound } from '../notification-sound';
 import type { NotificationSoundId } from './notification-preferences';
+import {
+  readEnvironmentDraft,
+  readProviderExpanded,
+  readSettingsScrollTop,
+  readSettingsSearchQuery,
+  writeEnvironmentDraft,
+  writeProviderExpanded,
+  writeSettingsScrollTop,
+  writeSettingsSearchQuery,
+} from './settings-session-state';
 
 type SettingsIcon = typeof Settings02Icon;
 
@@ -96,7 +106,12 @@ const DIFF_LAYOUT_ICONS = {
 /** Renders Settings with fixed navigation and state-driven section content. */
 export function SettingsPage() {
   const { t } = useTranslation();
-  const [query, setQuery] = useState('');
+  const [query, setQueryState] = useState(readSettingsSearchQuery);
+  const mainRef = useRef<HTMLElement>(null);
+  const setQuery = useCallback((value: string) => {
+    writeSettingsSearchQuery(value);
+    setQueryState(value);
+  }, []);
   const { section, entries, externalApplications, setSection, closeSettings } = useAppStore(
     useShallow((state) => ({
       section: state.settingsSection,
@@ -109,6 +124,10 @@ export function SettingsPage() {
 
   const searchItems = useMemo(() => buildSettingsSearchItems(t, entries, externalApplications), [entries, externalApplications, t]);
   const searchResults = useMemo(() => filterSettingsSearchItems(searchItems, query), [query, searchItems]);
+  useLayoutEffect(() => {
+    mainRef.current?.scrollTo({ top: readSettingsScrollTop(section) });
+    return () => writeSettingsScrollTop(section, mainRef.current?.scrollTop ?? 0);
+  }, [section]);
 
   /** Opens a search result after the destination section has rendered. */
   const openSearchResult = (item: SettingsSearchItem) => {
@@ -143,7 +162,7 @@ export function SettingsPage() {
         <SidebarInset className="z-10 flex h-full min-h-0 flex-col overflow-hidden md:rounded-2xl md:shadow-sm">
           <div className="window-drag-region h-13 shrink-0" />
 
-          <main className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-6 pb-20 sm:p-8 sm:pb-20">
+          <main ref={mainRef} className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-6 pb-20 sm:p-8 sm:pb-20">
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
               {section === 'archived-chats' ? <ArchivedChatsSettings /> : null}
               {section === 'general' ? <GeneralSettings /> : null}
@@ -781,7 +800,14 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
     })),
   );
   const refreshing = useAppStore((state) => state.providersRefreshingAll || state.providerRefreshingIds.includes(entry.config.instanceId));
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpandedState] = useState(() => readProviderExpanded(entry.config.instanceId));
+  const setExpanded = useCallback((value: boolean | ((current: boolean) => boolean)) => {
+    setExpandedState((current) => {
+      const next = typeof value === 'function' ? value(current) : value;
+      writeProviderExpanded(entry.config.instanceId, next);
+      return next;
+    });
+  }, [entry.config.instanceId]);
   const [saveError, setSaveError] = useState<string>();
   const [maintenanceBusy, setMaintenanceBusy] = useState(false);
   const saving = useAppStore((state) => state.providerSavingIds.includes(entry.config.instanceId));
@@ -1013,9 +1039,13 @@ function ProviderSpecificFields({ entry, commit }: { entry: ProviderSettingsEntr
 
 function EnvironmentBindingsEditor({ entry, commit }: { entry: ProviderSettingsEntry; commit(patch: Omit<ProviderSettingsPatch, 'instanceId'>): Promise<void> }) {
   const { t } = useTranslation();
+  const restoredDraft = readEnvironmentDraft(entry.config.instanceId);
   const [bindings, setBindings] = useState<ProviderEnvironmentBinding[]>(entry.config.environmentBindings);
-  const [targetName, setTargetName] = useState('');
-  const [sourceName, setSourceName] = useState('');
+  const [targetName, setTargetNameState] = useState(restoredDraft.targetName);
+  const [sourceName, setSourceNameState] = useState(restoredDraft.sourceName);
+  const updateDraft = (target: string, source: string) => writeEnvironmentDraft(entry.config.instanceId, { targetName: target, sourceName: source });
+  const setTargetName = (value: string) => { setTargetNameState(value); updateDraft(value, sourceName); };
+  const setSourceName = (value: string) => { setSourceNameState(value); updateDraft(targetName, value); };
   useEffect(() => setBindings(entry.config.environmentBindings), [entry.config.environmentBindings]);
   const add = () => {
     const target = targetName.trim();
@@ -1025,6 +1055,7 @@ function EnvironmentBindingsEditor({ entry, commit }: { entry: ProviderSettingsE
     setBindings(next);
     setTargetName('');
     setSourceName('');
+    writeEnvironmentDraft(entry.config.instanceId, { targetName: '', sourceName: '' });
     void commit({ environmentBindings: next });
   };
   return (

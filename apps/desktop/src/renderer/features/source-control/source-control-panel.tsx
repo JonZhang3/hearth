@@ -127,6 +127,16 @@ import {
   type SourceControlSectionPair,
 } from './source-control-section-layout';
 import { projectSourceControlRows } from './source-control-tree-model';
+import {
+  cancelSourceControlCommitMessage,
+  clearSourceControlCommitMessage,
+  consumeSourceControlComposerError,
+  generateSourceControlCommitMessage,
+  getSourceControlComposerState,
+  setSourceControlCommitMessage,
+  subscribeSourceControlComposer,
+} from './source-control-session-state';
+import { readSourceControlViewState, writeSourceControlViewState } from './source-control-view-state';
 
 export { resolveComparisonTarget } from './source-control-data';
 
@@ -612,35 +622,40 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   const syncProject = useAppStore((state) => state.syncProject);
   const commitMessageModelAvailable = useAppStore(hasOperationalCommitMessageModel);
   const data = useMemo(() => getSourceControlData(workspaceId, window.hearth.git), [workspaceId]);
+  const restoredViewState = useMemo(() => readSourceControlViewState(workspaceId), [workspaceId]);
   const snapshot = useSyncExternalStore(data.subscribe, data.getSnapshot);
   const { compare, historyContext, count: historyTotalCount } = snapshot;
   const status = snapshot.status ?? EMPTY_STATUS;
   const branches = snapshot.branches ?? EMPTY_BRANCHES;
   const remotes = snapshot.remotes ?? EMPTY_REMOTES;
-  const [history, setHistory] = useState<GitHistoryItem[]>([]);
-  const [historyError, setHistoryError] = useState<string>();
-  const [historyCursor, setHistoryCursor] = useState<string | null>();
+  const [history, setHistory] = useState<GitHistoryItem[]>(() => [...(restoredViewState?.history ?? [])]);
+  const [historyError, setHistoryError] = useState<string | undefined>(restoredViewState?.historyError);
+  const [historyCursor, setHistoryCursor] = useState<string | null | undefined>(restoredViewState?.historyCursor);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyQuery, setHistoryQuery] = useState('');
-  const [debouncedHistoryQuery, setDebouncedHistoryQuery] = useState('');
-  const [historyAuthors, setHistoryAuthors] = useState<GitHistoryAuthor[]>([]);
+  const [historyQuery, setHistoryQuery] = useState(restoredViewState?.historyQuery ?? '');
+  const [debouncedHistoryQuery, setDebouncedHistoryQuery] = useState(restoredViewState?.debouncedHistoryQuery ?? '');
+  const [historyAuthors, setHistoryAuthors] = useState<GitHistoryAuthor[]>(() => [...(restoredViewState?.historyAuthors ?? [])]);
   const [historyAuthorsLoading, setHistoryAuthorsLoading] = useState(false);
-  const [selectedAuthorEmails, setSelectedAuthorEmails] = useState<string[]>([]);
-  const [historyDatePreset, setHistoryDatePreset] = useState<HistoryDatePreset>('all');
-  const [historyCustomAfter, setHistoryCustomAfter] = useState('');
-  const [historyCustomBefore, setHistoryCustomBefore] = useState('');
-  const [expandedHistoryCommits, setExpandedHistoryCommits] = useState<Set<string>>(() => new Set());
-  const [historyFiles, setHistoryFiles] = useState<Record<string, Array<{ path: string; previousPath?: string; status: GitFileStatus }>>>({});
+  const [selectedAuthorEmails, setSelectedAuthorEmails] = useState<string[]>(() => [...(restoredViewState?.selectedAuthorEmails ?? [])]);
+  const [historyDatePreset, setHistoryDatePreset] = useState<HistoryDatePreset>(restoredViewState?.historyDatePreset ?? 'all');
+  const [historyCustomAfter, setHistoryCustomAfter] = useState(restoredViewState?.historyCustomAfter ?? '');
+  const [historyCustomBefore, setHistoryCustomBefore] = useState(restoredViewState?.historyCustomBefore ?? '');
+  const [expandedHistoryCommits, setExpandedHistoryCommits] = useState<Set<string>>(() => new Set(restoredViewState?.expandedHistoryCommits ?? []));
+  const [historyFiles, setHistoryFiles] = useState<Record<string, Array<{ path: string; previousPath?: string; status: GitFileStatus }>>>(() => ({ ...restoredViewState?.historyFiles }));
   const [historyFilesLoading, setHistoryFilesLoading] = useState<Set<string>>(() => new Set());
-  const [worktreeHistoryExpanded, setWorktreeHistoryExpanded] = useState(false);
-  const [collapsedHistoryPaths, setCollapsedHistoryPaths] = useState<Set<string>>(() => new Set());
+  const [worktreeHistoryExpanded, setWorktreeHistoryExpanded] = useState(restoredViewState?.worktreeHistoryExpanded ?? false);
+  const [collapsedHistoryPaths, setCollapsedHistoryPaths] = useState<Set<string>>(() => new Set(restoredViewState?.collapsedHistoryPaths ?? []));
   const [busy, setBusy] = useState(false);
   const [foregroundRefreshing, setForegroundRefreshing] = useState(false);
   const [changesMenuOpen, setChangesMenuOpen] = useState(false);
   const [commitsMenuOpen, setCommitsMenuOpen] = useState(false);
   const [commitActionsMenuOpen, setCommitActionsMenuOpen] = useState(false);
-  const [commitMessage, setCommitMessage] = useState('');
-  const [generatingCommitMessage, setGeneratingCommitMessage] = useState(false);
+  const composerState = useSyncExternalStore(
+    useCallback((listener) => subscribeSourceControlComposer(workspaceId, listener), [workspaceId]),
+    useCallback(() => getSourceControlComposerState(workspaceId), [workspaceId]),
+  );
+  const commitMessage = composerState.message;
+  const generatingCommitMessage = composerState.generating;
   const [amend, setAmend] = useState(false);
   const [signoff, setSignoff] = useState(false);
   const [branchDialog, setBranchDialog] = useState<BranchDialogState>();
@@ -660,12 +675,12 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   const mutationRefreshSuppressionTimerRef = useRef<number | undefined>(undefined);
   const historyRequestGeneration = useRef(0);
   const historyAuthorsRequestGeneration = useRef(0);
-  const commitMessageGenerationRef = useRef(0);
   const lastAutoLoadedHistoryCursorRef = useRef<string | undefined>(undefined);
   const historyAuthorsScopeKeyRef = useRef<string | undefined>(undefined);
   const historyScopeRef = useRef<GitHistoryScope | undefined>(undefined);
   const historyViewportRef = useRef<HTMLDivElement>(null);
   const changesViewportRef = useRef<HTMLDivElement>(null);
+  const restoredScrollRef = useRef(false);
   const sectionsContainerRef = useRef<HTMLDivElement>(null);
   const areaTransitionTimersRef = useRef(new Map<GitFileArea, number>());
   const areaLayoutAnimationsRef = useRef<Animation[]>([]);
@@ -690,6 +705,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   const historyScope = historyContext?.scope;
   historyScopeRef.current = historyScope;
   const historyScopeKey = getHistoryScopeKey(historyScope);
+  const retainedViewStateRef = useRef(restoredViewState);
   const historyRemoteNames = useMemo(
     () => remotes.map((remote) => remote.name).toSorted((left, right) => right.length - left.length),
     [remotes],
@@ -714,10 +730,96 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     return () => window.clearTimeout(timer);
   }, [historyQuery]);
 
+  useLayoutEffect(() => {
+    if (restoredScrollRef.current) return;
+    restoredScrollRef.current = true;
+    const restored = retainedViewStateRef.current;
+    if (!restored) return;
+    historyViewportRef.current?.scrollTo({ top: restored.historyScrollTop });
+    changesViewportRef.current?.scrollTo({ top: restored.changesScrollTop });
+  }, []);
+
+  const liveViewStateRef = useRef({
+    collapsedHistoryPaths,
+    debouncedHistoryQuery,
+    expandedHistoryCommits,
+    historyFilterKey,
+    history,
+    historyAuthors,
+    historyCursor,
+    historyCustomAfter,
+    historyCustomBefore,
+    historyDatePreset,
+    historyError,
+    historyFiles,
+    historyQuery,
+    historyRevision: snapshot.historyRevision,
+    historyScopeKey,
+    selectedAuthorEmails,
+    worktreeHistoryExpanded,
+  });
+  liveViewStateRef.current = {
+    collapsedHistoryPaths,
+    debouncedHistoryQuery,
+    expandedHistoryCommits,
+    historyFilterKey,
+    history,
+    historyAuthors,
+    historyCursor,
+    historyCustomAfter,
+    historyCustomBefore,
+    historyDatePreset,
+    historyError,
+    historyFiles,
+    historyQuery,
+    historyRevision: snapshot.historyRevision,
+    historyScopeKey,
+    selectedAuthorEmails,
+    worktreeHistoryExpanded,
+  };
+
+  useEffect(() => () => {
+    const current = liveViewStateRef.current;
+    writeSourceControlViewState(workspaceId, {
+      changesScrollTop: changesViewportRef.current?.scrollTop ?? 0,
+      collapsedHistoryPaths: new Set(current.collapsedHistoryPaths),
+      debouncedHistoryQuery: current.debouncedHistoryQuery,
+      expandedHistoryCommits: new Set(current.expandedHistoryCommits),
+      filterKey: current.historyFilterKey,
+      history: current.history,
+      historyAuthors: current.historyAuthors,
+      historyCursor: current.historyCursor,
+      historyCustomAfter: current.historyCustomAfter,
+      historyCustomBefore: current.historyCustomBefore,
+      historyDatePreset: current.historyDatePreset,
+      historyError: current.historyError,
+      historyFiles: current.historyFiles,
+      historyQuery: current.historyQuery,
+      historyRevision: current.historyRevision,
+      historyScrollTop: historyViewportRef.current?.scrollTop ?? 0,
+      scopeKey: current.historyScopeKey,
+      selectedAuthorEmails: current.selectedAuthorEmails,
+      worktreeHistoryExpanded: current.worktreeHistoryExpanded,
+    });
+  }, [workspaceId]);
+
   useEffect(() => {
     historyRequestGeneration.current += 1;
     lastAutoLoadedHistoryCursorRef.current = undefined;
     setHistoryLoading(false);
+    const restored = retainedViewStateRef.current;
+    if (restored && !historyScope) return;
+    if (
+      restored
+      && restored.scopeKey === historyScopeKey
+      && restored.filterKey === historyFilterKey
+      && restored.historyRevision === snapshot.historyRevision
+      && !snapshot.stale.has('history')
+    ) {
+      retainedViewStateRef.current = undefined;
+      return;
+    }
+    retainedViewStateRef.current = undefined;
     const cached = historyScope ? data.cachedPage(historyScope, historyFilter) : undefined;
     setHistory(cached?.items ?? []);
     setHistoryCursor(cached?.nextCursor);
@@ -760,18 +862,20 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     historyAuthorsScopeKeyRef.current = undefined;
     setHistoryLoading(false);
     setHistoryAuthorsLoading(false);
-    setHistoryQuery('');
-    setDebouncedHistoryQuery('');
-    setHistoryAuthors([]);
-    setSelectedAuthorEmails([]);
-    setHistoryDatePreset('all');
-    setHistoryCustomAfter('');
-    setHistoryCustomBefore('');
-    setExpandedHistoryCommits(new Set());
-    setCollapsedHistoryPaths(new Set());
-    setHistoryFiles({});
-    setHistoryFilesLoading(new Set());
-    setWorktreeHistoryExpanded(false);
+    if (!restoredViewState) {
+      setHistoryQuery('');
+      setDebouncedHistoryQuery('');
+      setHistoryAuthors([]);
+      setSelectedAuthorEmails([]);
+      setHistoryDatePreset('all');
+      setHistoryCustomAfter('');
+      setHistoryCustomBefore('');
+      setExpandedHistoryCommits(new Set());
+      setCollapsedHistoryPaths(new Set());
+      setHistoryFiles({});
+      setHistoryFilesLoading(new Set());
+      setWorktreeHistoryExpanded(false);
+    }
     for (const timer of areaTransitionTimersRef.current.values()) window.clearTimeout(timer);
     areaTransitionTimersRef.current.clear();
     for (const animation of areaLayoutAnimationsRef.current) animation.cancel();
@@ -786,7 +890,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     mutationRefreshSuppressionTimerRef.current = undefined;
     setOpeningAreas(new Set());
     setClosingAreas(new Set());
-  }, [workspaceId]);
+  }, [restoredViewState, workspaceId]);
 
   useEffect(() => () => {
     for (const timer of areaTransitionTimersRef.current.values()) window.clearTimeout(timer);
@@ -1588,41 +1692,27 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     if (!message) return;
     void mutate(async () => {
       await window.hearth.git.commit({ workspaceId, message, all, amend, signoff });
-      setCommitMessage('');
+      clearSourceControlCommitMessage(workspaceId);
       setHistory([]);
       setHistoryCursor(undefined);
       if (remoteAction) await window.hearth.git.remote({ workspaceId, action: remoteAction });
     });
   }, [amend, commitMessage, mutate, signoff, workspaceId]);
 
-  useEffect(() => {
-    return () => {
-      void window.hearth.providers.cancelCommitMessageGeneration(workspaceId);
-      commitMessageGenerationRef.current += 1;
-    };
-  }, [workspaceId]);
-
   /** Generates a commit message without replacing the current draft on failure or stale completion. */
   const generateCommitMessage = useCallback(async (): Promise<void> => {
-    const generation = ++commitMessageGenerationRef.current;
-    const draftAtGenerationStart = commitMessage;
-    setGeneratingCommitMessage(true);
-    try {
-      const result = await window.hearth.providers.generateCommitMessage(workspaceId);
-      if (commitMessageGenerationRef.current !== generation || result.status === 'cancelled') return;
-      setCommitMessage((currentDraft) => preserveEditedCommitMessage(currentDraft, draftAtGenerationStart, result.message));
-    } catch (reason) {
-      if (commitMessageGenerationRef.current !== generation) return;
-      toast.error(reason instanceof Error ? reason.message : t('sourceControl.generateCommitMessageFailed'));
-    } finally {
-      if (commitMessageGenerationRef.current === generation) setGeneratingCommitMessage(false);
-    }
-  }, [commitMessage, t, workspaceId]);
+    await generateSourceControlCommitMessage(workspaceId);
+  }, [workspaceId]);
+
+  useEffect(() => {
+    const error = composerState.error ? consumeSourceControlComposerError(workspaceId) : undefined;
+    if (error) toast.error(error || t('sourceControl.generateCommitMessageFailed'));
+  }, [composerState.error, t, workspaceId]);
 
   /** Stops the active Runtime-owned generation while preserving the current commit draft. */
   const cancelCommitMessageGeneration = useCallback(async (): Promise<void> => {
     try {
-      await window.hearth.providers.cancelCommitMessageGeneration(workspaceId);
+      await cancelSourceControlCommitMessage(workspaceId);
     } catch (reason) {
       toast.error(reason instanceof Error ? reason.message : t('sourceControl.cancelCommitMessageGenerationFailed'));
     }
@@ -1960,7 +2050,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           {() => (<>
           <div className="space-y-2 p-2">
             <div className="relative">
-              <Textarea disabled={actionPolicy.composer.disabled} value={commitMessage} onChange={(event) => setCommitMessage(event.target.value)} placeholder={t('sourceControl.commitPlaceholder')} rows={2} className="min-h-[calc(2lh+1rem+2px)] max-h-[calc(6lh+1rem+2px)] resize-none overflow-y-auto pr-9" />
+              <Textarea disabled={actionPolicy.composer.disabled} value={commitMessage} onChange={(event) => setSourceControlCommitMessage(workspaceId, event.target.value)} placeholder={t('sourceControl.commitPlaceholder')} rows={2} className="min-h-[calc(2lh+1rem+2px)] max-h-[calc(6lh+1rem+2px)] resize-none overflow-y-auto pr-9" />
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="ghost" size="icon-sm" className="group absolute right-1.5 top-1.5" disabled={!generatingCommitMessage && (!commitMessageModelAvailable || !status?.entries.length)} aria-label={t(generatingCommitMessage ? 'sourceControl.cancelCommitMessageGeneration' : 'sourceControl.generateCommitMessage')} onClick={() => void (generatingCommitMessage ? cancelCommitMessageGeneration() : generateCommitMessage())}>

@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type mermaidType from 'mermaid';
 
 import { useTheme } from '../../theme/theme-provider';
+import { readFileScrollSessionState, writeFileScrollSessionState } from './file-viewer-session-state';
 
 let mermaidPromise: Promise<typeof mermaidType> | undefined;
 let renderQueue = Promise.resolve();
@@ -13,7 +14,7 @@ function loadMermaid(): Promise<typeof mermaidType> {
 }
 
 /** Serializes Mermaid's global renderer and sanitizes every generated SVG. */
-export function MermaidViewer({ content }: { content: string }) {
+export function MermaidViewer({ content, stateKey }: { content: string; stateKey?: string }) {
   const { resolvedTheme } = useTheme();
   const id = useId().replaceAll(':', '_');
   const ref = useRef<HTMLDivElement>(null);
@@ -29,6 +30,8 @@ export function MermaidViewer({ content }: { content: string }) {
         const result = await mermaid.render(`hearth-mermaid-${id}`, content);
         if (!cancelled && ref.current) {
           ref.current.innerHTML = DOMPurify.sanitize(result.svg, { USE_PROFILES: { svg: true } });
+          const restored = stateKey ? readFileScrollSessionState(stateKey) : undefined;
+          if (restored) ref.current.scrollTo(restored);
           setError(undefined);
         }
       } catch (reason) {
@@ -36,8 +39,14 @@ export function MermaidViewer({ content }: { content: string }) {
       }
     };
     renderQueue = renderQueue.then(render, render).then(() => undefined);
-    return () => { cancelled = true; };
-  }, [content, id, resolvedTheme]);
+    return () => {
+      cancelled = true;
+      if (stateKey) writeFileScrollSessionState(stateKey, {
+        left: ref.current?.scrollLeft ?? 0,
+        top: ref.current?.scrollTop ?? 0,
+      });
+    };
+  }, [content, id, resolvedTheme, stateKey]);
 
   if (error) return <div className="file-scroll-surface flex h-full flex-col gap-3 overflow-auto bg-background p-4 text-foreground"><p className="text-sm text-destructive">Diagram error: {error}</p><pre className="code-font-size whitespace-pre-wrap">{content}</pre></div>;
   return <div className="file-scroll-surface h-full overflow-auto bg-background p-6 text-foreground" ref={ref} />;

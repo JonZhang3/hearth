@@ -1,7 +1,8 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../../store/app-store';
 import CsvWorker from './csv.worker?worker';
+import { readFileScrollSessionState, writeFileScrollSessionState } from './file-viewer-session-state';
 
 const ROW_HEIGHT = 28;
 const OVERSCAN = 12;
@@ -20,7 +21,7 @@ function scaleColumnWidth(width: number, uiFontSize: number): number {
 }
 
 /** Displays large delimited files without parsing or retaining the full row matrix in React. */
-export function CsvViewer({ content, filePath }: { content: string; filePath: string }) {
+export function CsvViewer({ content, filePath, stateKey }: { content: string; filePath: string; stateKey: string }) {
   const uiFontSize = useAppStore((state) => state.uiFontSize);
   const scrollRef = useRef<HTMLDivElement>(null);
   const workerRef = useRef<Worker | null>(null);
@@ -29,6 +30,12 @@ export function CsvViewer({ content, filePath }: { content: string; filePath: st
   const [meta, setMeta] = useState<CsvMeta | null>(null);
   const [rows, setRows] = useState<Map<number, string[]>>(() => new Map());
   const [error, setError] = useState<string>();
+  const restoredScrollRef = useRef(false);
+
+  useEffect(() => () => writeFileScrollSessionState(stateKey, {
+    left: scrollRef.current?.scrollLeft ?? 0,
+    top: scrollRef.current?.scrollTop ?? 0,
+  }), [stateKey]);
 
   useEffect(() => {
     const worker = new CsvWorker();
@@ -59,6 +66,12 @@ export function CsvViewer({ content, filePath }: { content: string; filePath: st
   }, [content, filePath]);
 
   const virtualizer = useVirtualizer({ count: meta?.rowCount ?? 0, getScrollElement: () => scrollRef.current, estimateSize: () => ROW_HEIGHT, overscan: OVERSCAN });
+  useLayoutEffect(() => {
+    if (!meta || restoredScrollRef.current) return;
+    restoredScrollRef.current = true;
+    const restored = readFileScrollSessionState(stateKey);
+    if (restored) scrollRef.current?.scrollTo(restored);
+  }, [meta, stateKey]);
   const virtualRows = virtualizer.getVirtualItems();
   const start = virtualRows[0]?.index ?? 0;
   const end = (virtualRows.at(-1)?.index ?? -1) + 1;

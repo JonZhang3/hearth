@@ -29,6 +29,7 @@ import {
 import { ensureMonacoLanguage, MONACO_DARK_THEME, MONACO_LIGHT_THEME } from './monaco-setup';
 import type { SyntaxLanguageId } from './language';
 import { installMonacoScrollbarActivity } from './monaco-scrollbar-activity';
+import { readDiffViewState, writeDiffViewState } from './diff-view-state';
 import { parseUnifiedDiffLines } from './unified-diff';
 
 const MAX_DIFF_LINES_PER_SIDE = 120_000;
@@ -135,6 +136,9 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
     if (!host) return;
     editorRef.current = instance;
     setEditorReady(true);
+    const viewStateKey = toolbar?.tabId;
+    const savedViewState = viewStateKey ? readDiffViewState(viewStateKey) : undefined;
+    if (savedViewState) requestAnimationFrame(() => instance.restoreViewState(savedViewState));
     const syncChanges = (): void => setHasChanges(Boolean(instance.getLineChanges()?.length));
     const modifiedEditor = instance.getModifiedEditor();
     const originalFocus = instance.getOriginalEditor().onDidFocusEditorText(() => { focusedSideRef.current = 'original'; });
@@ -147,6 +151,7 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
     const disposeBlur = editable ? modifiedEditor.onDidBlurEditorWidget(() => onBlurRef.current?.()) : undefined;
     syncChanges();
     scrollbarCleanupRef.current = () => {
+      if (viewStateKey) writeDiffViewState(viewStateKey, instance.saveViewState());
       disposeScrollbarActivity();
       originalFocus.dispose();
       modifiedFocus.dispose();
@@ -155,7 +160,7 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
       disposeBlur?.dispose();
       if (editorRef.current === instance) editorRef.current = null;
     };
-  }, [editable]);
+  }, [editable, toolbar?.tabId]);
 
   /** Applies a tab-local view override without recreating either Monaco model. */
   const applyToolbarState = useCallback((next: GitDiffToolbarState): void => {

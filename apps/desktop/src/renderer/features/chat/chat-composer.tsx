@@ -69,11 +69,9 @@ function ComposerEditor(props: ChatComposerProps) {
   const [activeId, setActiveId] = useState('');
   const lastDocument = useRef<string | undefined>(undefined);
   const inlineIds = useRef(new Set<string>());
-  const mounted = useRef(true);
   const resourceCache = useRef<{ key: string; expires: number; promise: Promise<ChatResource[]> } | undefined>(undefined);
   const keyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false);
   useEffect(() => editor.registerCommand(KEY_DOWN_COMMAND, (event) => keyHandler.current(event), COMMAND_PRIORITY_HIGH), [editor]);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   /** Applies only external draft revisions; local edits preserve selection and history. */
   useEffect(() => {
@@ -107,7 +105,7 @@ function ComposerEditor(props: ChatComposerProps) {
         if (result.action === 'image.import') added.push(result.image);
       }
       const current = useAppStore.getState().chatThreads[props.threadId];
-      if (!mounted.current || !current) return;
+      if (!current) return;
       useAppStore.getState().setChatDraft(props.threadId, current.draft, { ...current.draftDocument, version: 1, contexts: current.draftDocument?.contexts ?? [], images: [...(current.draftDocument?.images ?? []), ...added] });
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setUploading(false); }

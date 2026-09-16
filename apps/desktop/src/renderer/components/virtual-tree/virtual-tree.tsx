@@ -13,6 +13,8 @@ import {
 import { SCROLLBAR_IDLE_DELAY_MS } from '../../theme/scrollbar-state';
 
 export interface VirtualTreeViewportHandle {
+  getScrollTop: () => number;
+  setScrollTop: (scrollTop: number) => void;
   scrollToIndex: (index: number, options?: { align?: VirtualTreeScrollAlignment }) => void;
 }
 
@@ -179,6 +181,13 @@ function VirtualTreeViewportInner<Row, Slot>(
   }, []);
 
   useImperativeHandle(viewportHandleRef, () => ({
+    getScrollTop: () => viewportRef.current?.scrollTop ?? 0,
+    setScrollTop: (scrollTop: number): void => {
+      const viewport = viewportRef.current;
+      if (!viewport) return;
+      viewport.scrollTop = Math.max(0, scrollTop);
+      applyScrollPositionRef.current();
+    },
     scrollToIndex: (index: number, options?: { align?: VirtualTreeScrollAlignment }): void => {
       const viewport = viewportRef.current;
       if (!viewport) return;

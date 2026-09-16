@@ -10,6 +10,7 @@ import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, C
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@hearth/ui/components/alert-dialog';
 import { ProviderIcon } from '../providers/provider-icons';
 import { useAppStore } from '../../store/app-store';
+import { readArchivedChatViewState, writeArchivedChatViewState } from './settings-session-state';
 
 /** Opens a group's action menu from its button while retaining shared Context Menu behavior. */
 function ArchivedGroupMenu({ disabled, onDelete }: { disabled: boolean; onDelete(): void }) {
@@ -59,14 +60,18 @@ export function ArchivedChatsSettings() {
   const { t, i18n } = useTranslation();
   const restore = useAppStore((state) => state.restoreArchivedChat);
   const [rows, setRows] = useState<ArchivedChat[]>([]);
-  const [query, setQuery] = useState('');
-  const [project, setProject] = useState<string>();
-  const [provider, setProvider] = useState<string>();
+  const restoredView = readArchivedChatViewState();
+  const [query, setQuery] = useState(restoredView.query);
+  const [project, setProject] = useState<string | undefined>(restoredView.project);
+  const [provider, setProvider] = useState<string | undefined>(restoredView.provider);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [deletion, setDeletion] = useState<{ label: string; ids: ThreadId[] }>();
   const generation = useRef(0);
+  useEffect(() => {
+    writeArchivedChatViewState({ project, provider, query });
+  }, [project, provider, query]);
   const load = useCallback(async () => {
     const request = ++generation.current;
     setLoading(true);

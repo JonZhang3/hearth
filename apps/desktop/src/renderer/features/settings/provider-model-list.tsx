@@ -13,6 +13,7 @@ import { cn } from '@hearth/ui/lib/utils';
 import { useTranslation } from 'react-i18next';
 
 import { availableProviderModels, PROVIDER_MODEL_PREFERENCES_CHANGED, readProviderModelPreferences, reorderProviderModels, restoreProviderModelOrder, selectableProviderModels, writeProviderModelPreferences } from '../providers/provider-model-preferences';
+import { readShowHiddenModels, writeShowHiddenModels } from './settings-session-state';
 
 const EMPTY_MODELS: readonly ProviderModel[] = [];
 const MODEL_ROW_HEIGHT = 52;
@@ -30,7 +31,14 @@ export const ProviderModelList = memo(function ProviderModelList({ entry }: { en
   const { t } = useTranslation();
   const viewportRef = useRef<HTMLDivElement>(null);
   const [preferenceRevision, setPreferenceRevision] = useState(0);
-  const [showHidden, setShowHidden] = useState(false);
+  const [showHidden, setShowHiddenState] = useState(() => readShowHiddenModels(entry.config.instanceId));
+  const setShowHidden = useCallback((value: boolean | ((current: boolean) => boolean)) => {
+    setShowHiddenState((current) => {
+      const next = typeof value === 'function' ? value(current) : value;
+      writeShowHiddenModels(entry.config.instanceId, next);
+      return next;
+    });
+  }, [entry.config.instanceId]);
   const [activeModelId, setActiveModelId] = useState<string | null>(null);
   const models = entry.snapshot?.models ?? EMPTY_MODELS;
   const sensors = useSensors(

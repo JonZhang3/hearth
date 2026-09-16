@@ -160,10 +160,10 @@ export function FileEditor({ tab, workspacePath }: { tab: FileTab; workspacePath
     return () => window.removeEventListener('keydown', handleSaveShortcut, true);
   }, [dirty, result?.kind, save]);
 
-  const preview = result?.kind === 'text' && kind === 'markdown' && !markdownPreviewTooLarge ? <MarkdownPreview workspaceId={tab.workspaceId} relativePath={tab.relativePath} content={content} />
-    : kind === 'mermaid' ? <MermaidViewer content={content} />
-    : kind === 'csv' ? <CsvViewer content={content} filePath={tab.relativePath} />
-    : kind === 'notebook' ? <NotebookViewer workspaceId={tab.workspaceId} relativePath={tab.relativePath} modelPath={modelPath} content={content} onChange={applyContentChange} onSave={save} />
+  const preview = result?.kind === 'text' && kind === 'markdown' && !markdownPreviewTooLarge ? <MarkdownPreview workspaceId={tab.workspaceId} relativePath={tab.relativePath} content={content} stateKey={`${tab.workspaceId}:${tab.id}:markdown`} />
+    : kind === 'mermaid' ? <MermaidViewer content={content} stateKey={`${tab.workspaceId}:${tab.id}:mermaid`} />
+    : kind === 'csv' ? <CsvViewer content={content} filePath={tab.relativePath} stateKey={`${tab.workspaceId}:${tab.id}:csv`} />
+    : kind === 'notebook' ? <NotebookViewer workspaceId={tab.workspaceId} relativePath={tab.relativePath} modelPath={modelPath} stateKey={`${tab.workspaceId}:${tab.id}:notebook`} content={content} onChange={applyContentChange} onSave={save} />
     : null;
   const showingPreview = tab.viewMode === 'preview' && preview !== null;
 
@@ -172,7 +172,7 @@ export function FileEditor({ tab, workspacePath }: { tab: FileTab; workspacePath
   else if (error) body = <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-sm text-destructive"><span>{error}</span><Button variant="outline" size="sm" onClick={() => void load('reload')}>Retry</Button></div>;
   else if (!result) body = null;
   else if (result.kind === 'unsupported-binary') body = <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Binary file preview is not supported.</div>;
-  else if (result.kind === 'binary-preview') body = <Suspense fallback={<ViewerFallback />}>{result.mimeType === 'application/pdf' ? <PdfViewer contentBase64={result.contentBase64} filePath={tab.relativePath} /> : <ImageViewer contentBase64={result.contentBase64} mimeType={result.mimeType} filePath={tab.relativePath} />}</Suspense>;
+  else if (result.kind === 'binary-preview') body = <Suspense fallback={<ViewerFallback />}>{result.mimeType === 'application/pdf' ? <PdfViewer contentBase64={result.contentBase64} stateKey={`${tab.workspaceId}:${tab.id}:pdf`} /> : <ImageViewer contentBase64={result.contentBase64} mimeType={result.mimeType} filePath={tab.relativePath} stateKey={`${tab.workspaceId}:${tab.id}:image`} />}</Suspense>;
   else if (showingPreview && kind === 'markdown') body = preview;
   else body = showingPreview ? <Suspense fallback={<ViewerFallback />}>{preview}</Suspense> : <FileMonacoEditor modelPath={modelPath} language={language} content={content} navigationTarget={navigationTarget} onChange={applyContentChange} onBlur={saveOnFocusChange} />;
 

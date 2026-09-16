@@ -18,6 +18,9 @@ import { CODE_FONT_SIZE_STORAGE_KEY, MAX_CODE_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_C
 import { applyScrollbarVisibility, readStoredScrollbarPreference, resolveScrollbarVisibility, writeStoredScrollbarPreference, type ResolvedScrollbarVisibility, type ScrollbarPreference } from '../theme/scrollbar-state';
 import { AUTO_SAVE_DELAY_STORAGE_KEY, AUTO_SAVE_MODE_STORAGE_KEY, clampAutoSaveDelay, readStoredAutoSaveDelay, readStoredAutoSaveMode, writeAutoSavePreference, type AutoSaveMode } from '../features/files/auto-save-preferences';
 import { readNotificationPreferences, writeNotificationPreference, type NotificationPreferences } from '../features/settings/notification-preferences';
+import { clearFileViewerSessionState } from '../features/files/file-viewer-session-state';
+import { clearDiffViewState } from '../features/files/diff-view-state';
+import { clearProviderSettingsSessionState } from '../features/settings/settings-session-state';
 
 export type TopLevelView = 'workbench' | 'settings';
 export type SettingsSection = 'general' | 'notifications' | 'appearance' | 'git-source-control' | 'providers' | 'archived-chats';
@@ -776,6 +779,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     if (autoSaveTimer !== undefined) globalThis.clearTimeout(autoSaveTimer);
     autoSaveTimers.delete(tabId);
     deleteGitDiffToolbarState(tabId);
+    clearDiffViewState(tabId);
     set((state) => {
       const fileWorkingCopies = { ...state.fileWorkingCopies };
       delete fileWorkingCopies[tabId];
@@ -2303,6 +2307,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
         if (autoSaveTimer !== undefined) globalThis.clearTimeout(autoSaveTimer);
         autoSaveTimers.delete(tabId);
         deleteGitDiffToolbarState(tabId);
+        clearDiffViewState(tabId);
+        clearFileViewerSessionState(`${workspaceId}:${tabId}:`);
         set((state) => {
           const fileWorkingCopies = { ...state.fileWorkingCopies };
           delete fileWorkingCopies[tabId];
@@ -2520,18 +2526,17 @@ export const useAppStore = create<AppStore>()((set, get) => {
     shellSidebarOpen: readSidebarOpen(),
     shellSidebarWidth: readSidebarWidth(),
     addProjectOpen: false,
-    openSettings(section = 'general') {
+    openSettings(section) {
       const activeView = get().activeView;
       set({
         activeView: 'settings',
         previousViewBeforeSettings: activeView === 'settings' ? get().previousViewBeforeSettings : activeView,
-        settingsSection: section,
+        settingsSection: section ?? get().settingsSection,
       });
     },
     closeSettings() {
       set({
         activeView: get().previousViewBeforeSettings,
-        settingsSection: 'general',
       });
     },
     setSettingsSection: (settingsSection) => set({ settingsSection }),
@@ -2749,6 +2754,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     },
     async deleteProvider(instanceId) {
       const result = await window.hearth.providers.delete(instanceId);
+      clearProviderSettingsSessionState(instanceId);
       set({
         providerEntries: get().providerEntries.filter((entry) => entry.config.instanceId !== instanceId),
         providerApplicationSettings: result.settings,

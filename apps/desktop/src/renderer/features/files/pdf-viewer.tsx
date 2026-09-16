@@ -7,27 +7,25 @@ import { EventBus, PDFFindController, PDFLinkService, PDFViewer as PdfJsViewer }
 import 'pdfjs-dist/web/pdf_viewer.css';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { readPdfViewerSessionState, writePdfViewerSessionState } from './file-viewer-session-state';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 5;
-const positions = new Map<string, { page: number; top: number }>();
-
-function rememberPosition(key: string, value: { page: number; top: number }): void {
-  positions.delete(key);
-  positions.set(key, value);
-  while (positions.size > 20) positions.delete(positions.keys().next().value!);
-}
-
 /** Renders PDF.js with local workers and tears down document, search, and layout resources. */
-export function PdfViewer({ contentBase64, filePath }: { contentBase64: string; filePath: string }) {
+export function PdfViewer({ contentBase64, stateKey }: { contentBase64: string; stateKey: string }) {
+  const restored = useMemo(() => readPdfViewerSessionState(stateKey), [stateKey]);
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
   const pdfViewerRef = useRef<PdfJsViewer | null>(null);
   const findRef = useRef<PDFFindController | null>(null);
-  const [scale, setScale] = useState(1);
-  const [query, setQuery] = useState('');
+  const [scale, setScale] = useState(restored?.scale ?? 1);
+  const [query, setQuery] = useState(restored?.query ?? '');
   const [error, setError] = useState<string>();
+  const queryRef = useRef(query);
+  const scaleRef = useRef(scale);
+  queryRef.current = query;
+  scaleRef.current = scale;
   const bytes = useMemo(() => {
     const binary = atob(contentBase64.replace(/\s/g, ''));
     return Uint8Array.from(binary, (char) => char.charCodeAt(0));
@@ -46,7 +44,7 @@ export function PdfViewer({ contentBase64, filePath }: { contentBase64: string; 
     findRef.current = find;
     pdfViewerRef.current = viewer;
     const loadingTask = pdfjs.getDocument({ data: bytes });
-    const onScroll = (): void => rememberPosition(filePath, { page: viewer.currentPageNumber, top: container.scrollTop });
+    const onScroll = (): void => writePdfViewerSessionState(stateKey, { page: viewer.currentPageNumber, top: container.scrollTop, query: queryRef.current, scale: viewer.currentScale });
     container.addEventListener('scroll', onScroll, { passive: true });
     const observer = new ResizeObserver(() => {
       if (container.clientWidth > 0 && viewer.pdfDocument) viewer.currentScaleValue = 'page-width';
@@ -57,22 +55,22 @@ export function PdfViewer({ contentBase64, filePath }: { contentBase64: string; 
       viewer.setDocument(document);
       linkService.setDocument(document);
       find.setDocument(document);
-      viewer.currentScaleValue = 'page-width';
-      const saved = positions.get(filePath);
-      if (saved) requestAnimationFrame(() => { viewer.currentPageNumber = Math.min(saved.page, document.numPages); container.scrollTop = saved.top; });
+      if (restored) viewer.currentScale = restored.scale;
+      else viewer.currentScaleValue = 'page-width';
+      if (restored) requestAnimationFrame(() => { viewer.currentPageNumber = Math.min(restored.page, document.numPages); container.scrollTop = restored.top; });
       setScale(viewer.currentScale);
       return undefined;
     }).catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason)); });
     return () => {
       cancelled = true;
-      rememberPosition(filePath, { page: viewer.currentPageNumber, top: container.scrollTop });
+      writePdfViewerSessionState(stateKey, { page: viewer.currentPageNumber, top: container.scrollTop, query: queryRef.current, scale: viewer.currentScale || scaleRef.current });
       observer.disconnect();
       container.removeEventListener('scroll', onScroll);
       void loadingTask.destroy();
       pdfViewerRef.current = null;
       findRef.current = null;
     };
-  }, [bytes, filePath]);
+  }, [bytes, restored, stateKey]);
 
   const zoom = (factor: number): void => {
     const viewer = pdfViewerRef.current;

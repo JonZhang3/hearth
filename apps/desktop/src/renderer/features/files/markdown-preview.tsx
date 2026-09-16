@@ -9,7 +9,7 @@ import remarkMath from 'remark-math';
 import 'katex/dist/katex.min.css';
 import { LinkSquare01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { ComponentPropsWithoutRef } from 'react';
 import type { WorkspaceId } from '@hearth/contracts';
 import { cn } from '@hearth/ui/lib/utils';
@@ -19,6 +19,7 @@ import { useAppStore } from '../../store/app-store';
 import { getMarkdownImageSnapshot, loadMarkdownImage, subscribeMarkdownImage } from './markdown-image-resource';
 import { MermaidViewer } from './mermaid-viewer';
 import { StaticCodeBlock } from './static-code-block';
+import { readFileScrollSessionState, writeFileScrollSessionState } from './file-viewer-session-state';
 
 interface MarkdownContextValue { workspaceId: WorkspaceId; relativePath: string }
 const MarkdownContext = createContext<MarkdownContextValue | null>(null);
@@ -56,10 +57,20 @@ function MarkdownImage({ src, alt, ...props }: ComponentPropsWithoutRef<'img'>) 
 }
 
 /** Renders sanitized Workspace Markdown with controlled local file and external link routing. */
-export function MarkdownPreview({ workspaceId, relativePath, content }: MarkdownContextValue & { content: string }) {
+export function MarkdownPreview({ workspaceId, relativePath, content, stateKey }: MarkdownContextValue & { content: string; stateKey?: string }) {
   const openFile = useAppStore((state) => state.openFile);
   const context = useMemo(() => ({ workspaceId, relativePath }), [relativePath, workspaceId]);
-  return <MarkdownContext.Provider value={context}><article className="app-scrollbar markdown-preview file-scroll-surface prose prose-sm h-full w-full max-w-none overflow-auto bg-background p-6 text-foreground">
+  const scrollRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!stateKey) return undefined;
+    const restored = readFileScrollSessionState(stateKey);
+    if (restored) scrollRef.current?.scrollTo(restored);
+    return () => writeFileScrollSessionState(stateKey, {
+      left: scrollRef.current?.scrollLeft ?? 0,
+      top: scrollRef.current?.scrollTop ?? 0,
+    });
+  }, [stateKey]);
+  return <MarkdownContext.Provider value={context}><article ref={scrollRef} className="app-scrollbar markdown-preview file-scroll-surface prose prose-sm h-full w-full max-w-none overflow-auto bg-background p-6 text-foreground">
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkBreaks, remarkFrontmatter, remarkMath]}
       rehypePlugins={[rehypeRaw, rehypeSanitize, rehypeKatex]}

@@ -1,10 +1,11 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { readNotebookViewerSessionState, writeNotebookViewerSessionState } from './file-viewer-session-state';
 import DOMPurify from 'dompurify';
 import { Button } from '@hearth/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@hearth/ui/components/dialog';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/motion/select';
 import { Textarea } from '@hearth/ui/components/textarea';
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { WorkspaceId } from '@hearth/contracts';
 
 import { resolveLanguageId } from './language';
@@ -90,21 +91,32 @@ function NotebookOutput({ output }: { output: unknown }) {
 }
 
 /** Provides editable, virtualized Notebook cells while mounting Monaco only for the active code cell. */
-export function NotebookViewer({ workspaceId, relativePath, modelPath, content, onChange, onSave }: {
+export function NotebookViewer({ workspaceId, relativePath, modelPath, stateKey, content, onChange, onSave }: {
   workspaceId: WorkspaceId;
   relativePath: string;
   modelPath: string;
+  stateKey: string;
   content: string;
   onChange: (update: string | ((currentContent: string) => string)) => string;
   onSave: () => Promise<boolean>;
 }) {
+  const restored = useMemo(() => readNotebookViewerSessionState(stateKey), [stateKey]);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [activeCell, setActiveCell] = useState<string>();
+  const [activeCell, setActiveCell] = useState<string | undefined>(restored?.activeCell);
   const [running, setRunning] = useState<string>();
-  const [trusted, setTrusted] = useState(false);
+  const [trusted, setTrusted] = useState(restored?.trusted ?? false);
   const [pendingRun, setPendingRun] = useState<string>();
   const [error, setError] = useState<string>();
   const runningRef = useRef<string | undefined>(undefined);
+  const sessionRef = useRef({ activeCell, trusted });
+  sessionRef.current = { activeCell, trusted };
+  useLayoutEffect(() => {
+    if (restored?.scrollTop) scrollRef.current?.scrollTo({ top: restored.scrollTop });
+    return () => writeNotebookViewerSessionState(stateKey, {
+      ...sessionRef.current,
+      scrollTop: scrollRef.current?.scrollTop ?? 0,
+    });
+  }, [restored, stateKey]);
   const parsed = useMemo(() => {
     try { return { value: parseNotebook(content), error: undefined }; }
     catch (reason) { return { value: undefined, error: reason instanceof Error ? reason.message : String(reason) }; }

@@ -443,7 +443,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
         onDefaultTitleResolved={model.resolveDefaultTerminalTitle}
         onTitleChange={model.setTerminalTitle}
       />
-      <RetainedBrowserLayer currentSession={model.workspaceSession} workbenchVisible={!standalone} floatingTabId={floatingBrowserTab?.id} />
+      <RetainedBrowserLayer projects={model.projects} currentSession={model.workspaceSession} workbenchVisible={!standalone} floatingTabId={floatingBrowserTab?.id} />
     </>
   ), [
     model.projects,
