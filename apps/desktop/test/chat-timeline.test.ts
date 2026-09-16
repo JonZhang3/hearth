@@ -170,6 +170,15 @@ describe('Chat Timeline', () => {
     expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message']);
     const fold = buildChatTimeline(value).find((row) => row.type === 'turn-fold');
     expect(fold?.type === 'turn-fold' ? fold.hidden.map(({ type }) => type) : []).toEqual(['message', 'tool-group']);
+    const expanded = buildChatTimeline(value, { expandedTurnIds: new Set([turnId]) });
+    expect(expanded.map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message', 'tool-group', 'message']);
+    expect(expanded.map(({ id }) => id)).toEqual([
+      'message:user-1',
+      `turn-fold:${turnId}`,
+      'message:reasoning-1',
+      'tool-group:tool-1',
+      'message:assistant-1',
+    ]);
     expect(terminalAssistantMessageIds(value.messages)).toEqual(new Set(['assistant-1']));
   });
 

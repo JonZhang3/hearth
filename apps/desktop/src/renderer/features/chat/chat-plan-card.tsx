@@ -90,7 +90,7 @@ export function ChatPlanCard({ message, content, workspaceId, workspacePath, onO
       </DropdownMenu>
     </div>
     {body || message.status !== 'streaming' ? <div className="mt-4">
-      <div className={cn('relative transition-[max-height] duration-[250ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none', long && 'overflow-hidden', long && (expanded ? 'max-h-[5000px]' : 'max-h-104'))}>
+      <div className={cn('relative', long && !expanded && 'max-h-104 overflow-hidden')}>
         <ChatMarkdown content={body} streaming={message.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:plan`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />
         {long && !expanded ? <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-card/95 via-card/80 to-transparent" /> : null}
       </div>

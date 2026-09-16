@@ -21,7 +21,7 @@ import { TodoList } from '@hearth/ui/components/agents/todo-list';
 import { ChatComposer as PromptInput, ChatImagePreview } from './chat-composer';
 import { cn } from '@hearth/ui/lib/utils';
 import 'katex/dist/katex.min.css';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ProviderModelPicker } from '../providers/provider-model-picker';
@@ -29,7 +29,7 @@ import { ProviderReasoningEffortSelect } from '../providers/provider-reasoning-e
 import { selectWorkspaceBrowserReferences, useAppStore } from '../../store/app-store';
 import { chatComposerLayout } from './chat-composer-layout';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
-import { buildChatTimeline, formatChatDuration, type ChatFoldedTimelineRow, type ChatToolGroupSummary } from './chat-timeline';
+import { buildChatTimeline, formatChatDuration, type ChatToolGroupSummary } from './chat-timeline';
 import { ChatMarkdown } from './chat-markdown';
 import { CHAT_ANCHOR_OFFSET, chatAnchorScrollTop, chatEndPadding, chatFollowOutputAfterScroll, chatShouldFollowOutput, chatShouldPinToBottom } from './chat-scroll';
 import { ChatRevertButton } from './chat-revert-button';
@@ -42,7 +42,6 @@ import { ChatTaskPlan } from './chat-task-plan';
 import { resolveChatToolPresentation } from './chat-tool-presentation';
 import { ChatComposerBanner } from './chat-composer-banner';
 import { ChatComposerSurface } from './chat-composer-surface';
-import { ChatTimelineDisclosure } from './chat-timeline-disclosure';
 import { ChatChangedFilesCard } from './chat-changed-files-card';
 import { resolveChatToolFileChanges, summarizeChatDiff } from './chat-tool-diff';
 import { chatCommandActionKind, resolveChatCommandActions, type ChatCommandAction } from './chat-tool-command';
@@ -184,7 +183,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   // Preserve the reading position when already-passed rows resize, including during backward scrolling.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => item.end <= (viewportRef.current?.scrollTop ?? 0);
 
-  /** Keeps the selected Timeline anchor fixed while a disclosure changes its virtual row height. */
+  /** Saves the selected Timeline anchor before one discrete disclosure projection change. */
   const setTimelineDisclosureExpanded = useCallback<PlanExpandedChange>((disclosureId, expanded, anchor) => {
     positioningCleanup.current?.();
     followOutputRef.current = false;
@@ -196,32 +195,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       followOutput: false,
       ...(viewport && item ? { anchorId: rowId, anchorOffset: viewport.scrollTop - item.start } : {}),
     });
-    if (viewport) {
-      const anchorTop = anchor.getBoundingClientRect().top;
-      const expiresAt = performance.now() + CHAT_ANCHOR_RESTORE_WINDOW_MS;
-      let stopped = false;
-      const stop = () => {
-        stopped = true;
-        if (positioningCleanup.current === stop) positioningCleanup.current = undefined;
-      };
-      /** Compensates only for layout movement introduced by the disclosure transition. */
-      const settle = () => {
-        if (stopped || !anchor.isConnected) return stop();
-        const offset = anchor.getBoundingClientRect().top - anchorTop;
-        if (Math.abs(offset) > 0.25) viewport.scrollTop += offset;
-        previousScrollTopRef.current = viewport.scrollTop;
-        if (performance.now() < expiresAt) queueRestoreFrame(settle);
-        else stop();
-      };
-      positioningCleanup.current = stop;
-      queueRestoreFrame(settle);
-    }
     setExpandedItems((current) => {
       const next = new Set(current);
       if (expanded) next.add(disclosureId); else next.delete(disclosureId);
       return next;
     });
-  }, [queueRestoreFrame, rows, setChatScroll, setExpandedItems, tab.threadId, virtualizer.measurementsCache]);
+  }, [rows, setChatScroll, setExpandedItems, tab.threadId, virtualizer.measurementsCache]);
 
   /** Measures the actual viewport after panel resizing and Composer height changes. */
   useLayoutEffect(() => {
@@ -534,7 +513,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                       : row.type === 'thinking'
                         ? <div className="flex h-8 items-center px-1 text-sm text-muted-foreground"><ThinkingShimmer>{t('chat.thinking')}</ThinkingShimmer></div>
                         : row.type === 'turn-fold'
-                          ? <TurnFoldRow durationMs={row.durationMs} expandable={row.hidden.length > 0} expanded={expandedTurns.has(row.turnId)} onExpandedChange={(expanded, trigger) => setTimelineDisclosureExpanded(row.turnId, expanded, trigger)}>{row.hidden.map((hidden) => <FoldedTimelineRow key={hidden.id} row={hidden} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} />)}</TurnFoldRow>
+                          ? <TurnFoldRow durationMs={row.durationMs} expandable={row.hidden.length > 0} expanded={expandedTurns.has(row.turnId)} onExpandedChange={(expanded, trigger) => setTimelineDisclosureExpanded(row.turnId, expanded, trigger)} />
                     : row.type === 'tool-group'
                       ? <ToolActivityGroup activities={row.values} summary={row.summary} expanded={expandedToolGroups.has(row.id)} onExpandedChange={(expanded) => setExpandedItems((current) => {
                           const next = new Set(current);
@@ -783,29 +762,14 @@ function WorkingRow({ startedAt }: { startedAt: string }) {
 }
 
 /** Toggles the intermediate output of one completed Turn. */
-function TurnFoldRow({ durationMs, expandable, expanded, onExpandedChange, children }: { durationMs: number | null; expandable: boolean; expanded: boolean; onExpandedChange: (expanded: boolean, trigger: HTMLButtonElement) => void; children?: ReactNode }) {
+function TurnFoldRow({ durationMs, expandable, expanded, onExpandedChange }: { durationMs: number | null; expandable: boolean; expanded: boolean; onExpandedChange: (expanded: boolean, trigger: HTMLButtonElement) => void }) {
   const { t } = useTranslation();
   const label = durationMs === null ? t('chat.worked') : t('chat.workedFor', { duration: formatChatDuration(durationMs) });
   if (!expandable) return <div className="flex h-7 w-full items-center px-1 text-sm text-muted-foreground tabular-nums">{label}</div>;
-  return <div>
-    <button type="button" className="flex h-8 w-full items-center gap-1.5 border-b border-border/60 px-1 text-left text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={expanded} onClick={(event) => onExpandedChange(!expanded, event.currentTarget)}>
-      <span>{label}</span>
-      <HugeiconsIcon icon={ArrowRight01Icon} className={cn('t-acc-chevron size-4', expanded && 'rotate-90')} aria-hidden="true" />
-    </button>
-    <ChatTimelineDisclosure open={expanded} className="space-y-2 pb-2 pl-1 pt-2">{children}</ChatTimelineDisclosure>
-  </div>;
-}
-
-/** Renders the intermediate rows retained inside a completed Turn disclosure. */
-function FoldedTimelineRow({ row, workspaceId, workspacePath, onOpenFile, onPlanExpandedChange }: { row: ChatFoldedTimelineRow; workspaceId: WorkspaceId; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void; onPlanExpandedChange: PlanExpandedChange }) {
-  const [expandedItems, setExpandedItems] = useChatDisclosureIds(row.type === 'message' ? row.value.threadId : row.type === 'activity' ? row.value.threadId : row.values[0]!.threadId);
-  if (row.type === 'message') return <ChatMessageRow message={row.value} terminal={row.terminal} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onPlanExpandedChange={onPlanExpandedChange} />;
-  if (row.type === 'activity') return <ChatActivityRow activity={row.value} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onPlanExpandedChange={onPlanExpandedChange} />;
-  return <ToolActivityGroup activities={row.values} summary={row.summary} expanded={expandedItems.has(row.id)} onExpandedChange={(expanded) => setExpandedItems((current) => {
-    const next = new Set(current);
-    if (expanded) next.add(row.id); else next.delete(row.id);
-    return next;
-  })} />;
+  return <button type="button" className="flex h-8 w-full items-center gap-1.5 border-b border-border/60 px-1 text-left text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={expanded} onClick={(event) => onExpandedChange(!expanded, event.currentTarget)}>
+    <span>{label}</span>
+    <HugeiconsIcon icon={ArrowRight01Icon} className={cn('t-acc-chevron size-4', expanded && 'rotate-90')} aria-hidden="true" />
+  </button>;
 }
 
 const ChatMessageRow = memo(function ChatMessageRow({ message, terminal, turnFileSummary, latestFileTurnId, revertMessage, workspaceId, workspacePath, onOpenFile, onPlanExpandedChange }: { message: ChatMessage; terminal: boolean; turnFileSummary?: ChatTurnFileSummary; latestFileTurnId?: TurnId; revertMessage?: ChatMessage; workspaceId: WorkspaceId; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void; onPlanExpandedChange: PlanExpandedChange }) {
@@ -874,7 +838,7 @@ function ReasoningMessage({ message }: { message: ChatMessage }) {
       <span>{t('chatResponse.thinking')}</span>
       <HugeiconsIcon icon={ArrowRight01Icon} className={cn('t-acc-chevron size-3.5', expanded && 'rotate-90')} aria-hidden="true" />
     </button>
-    <ChatTimelineDisclosure open={expanded} className="app-scrollbar max-h-52 overflow-auto whitespace-pre-wrap py-2">{message.content}</ChatTimelineDisclosure>
+    {expanded ? <div className="app-scrollbar max-h-52 overflow-auto whitespace-pre-wrap py-2">{message.content}</div> : null}
   </div>;
 }
 
@@ -907,7 +871,7 @@ function ToolActivityGroup({ activities, summary, expanded, onExpandedChange }: 
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {summary.failed ? <HugeiconsIcon icon={CancelCircleIcon} className="mr-1 size-3.5 shrink-0 text-destructive" aria-hidden="true" /> : null}
     </button>
-    <ChatTimelineDisclosure open={expanded} className="rounded-md pl-1 pr-0.5">{activities.map((activity) => <ToolActivityRow key={activity.id} activity={activity} />)}</ChatTimelineDisclosure>
+    {expanded ? <div className="rounded-md pl-1 pr-0.5">{activities.map((activity) => <ToolActivityRow key={activity.id} activity={activity} />)}</div> : null}
   </div>;
 }
 
@@ -980,7 +944,7 @@ function ToolActivityRow({ activity }: { activity: ChatActivity }) {
       {stateIcon ? <HugeiconsIcon icon={stateIcon} className={cn('size-4 shrink-0', activity.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')} aria-label={t(`chatResponse.${activity.payload.status === 'declined' ? 'decline' : activity.status}`)} /> : null}
       {expandable ? <HugeiconsIcon icon={ArrowRight01Icon} className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-90')} aria-hidden="true" /> : null}
     </button>
-    <ChatTimelineDisclosure open={expanded}><ChatToolDetails activity={activity} detail={detail} active={expanded} /></ChatTimelineDisclosure>
+    {expanded ? <ChatToolDetails activity={activity} detail={detail} /> : null}
   </div>;
 }
 
@@ -1015,7 +979,7 @@ function CommandActivityRows({ activity, actions, detail, expanded, onExpandedCh
         ? <button key={`${commandAction.kind}:${index}`} type="button" className="flex min-h-6 w-full min-w-0 items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left leading-5 hover:bg-muted/30" aria-expanded={expanded} onClick={onExpandedChange}>{row}</button>
         : <div key={`${commandAction.kind}:${index}`} className="flex min-h-6 w-full min-w-0 items-center gap-1.5 px-0.5 py-0.5 leading-5">{row}</div>;
     })}
-    {hasShellAction ? <ChatTimelineDisclosure open={expanded}><ChatToolDetails activity={activity} detail={detail} active={expanded} /></ChatTimelineDisclosure> : null}
+    {hasShellAction && expanded ? <ChatToolDetails activity={activity} detail={detail} /> : null}
   </div>;
 }
 
@@ -1046,6 +1010,6 @@ function ChatActivityRow({ activity, workspaceId, workspacePath, onOpenFile, onP
       <span>{title}</span>
       {detail ? <HugeiconsIcon icon={ArrowRight01Icon} className={cn('t-acc-chevron size-3.5', expanded && 'rotate-90')} aria-hidden="true" /> : null}
     </button>
-    {detail ? <ChatTimelineDisclosure open={expanded}><pre className="app-scrollbar max-h-64 overflow-auto whitespace-pre-wrap break-words py-1 font-[inherit]">{detail}</pre></ChatTimelineDisclosure> : null}
+    {detail && expanded ? <pre className="app-scrollbar max-h-64 overflow-auto whitespace-pre-wrap break-words py-1 font-[inherit]">{detail}</pre> : null}
   </div>;
 }

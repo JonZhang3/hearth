@@ -8,7 +8,6 @@ import { cn } from '@hearth/ui/lib/utils';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { useAppStore } from '../../store/app-store';
 import { ChatRevertButton } from './chat-revert-button';
-import { ChatTimelineDisclosure } from './chat-timeline-disclosure';
 
 /** Presents the immutable file delta associated with one completed Turn. */
 export function ChatChangedFilesCard({ summary, threadId, revertMessage, defaultExpanded = false }: { summary: ChatTurnFileSummary; threadId: ThreadId; revertMessage?: ChatMessage; defaultExpanded?: boolean }) {
@@ -49,7 +48,7 @@ export function ChatChangedFilesCard({ summary, threadId, revertMessage, default
       {summary.source === 'checkpoint' && revertMessage?.canRevert ? <ChatRevertButton message={revertMessage} compact /> : null}
       {canReview ? <Button type="button" variant="outline" size="sm" onClick={review}>{t('chatComposer.review')}</Button> : null}
     </div>
-    <ChatTimelineDisclosure open={expanded}>
+    {expanded ? (
       <div className="border-t border-border/70 py-0.5">
         {summary.files.map((file) => {
           const canOpenDiff = canReview || summary.source === 'provider' && Boolean(file.activityId);
@@ -61,6 +60,6 @@ export function ChatChangedFilesCard({ summary, threadId, revertMessage, default
           </button>;
         })}
       </div>
-    </ChatTimelineDisclosure>
+    ) : null}
   </section>;
 }

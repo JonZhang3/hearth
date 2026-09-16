@@ -136,8 +136,8 @@ function collapseToolLifecycles(rows: OrderedTimelineRow[]): OrderedTimelineRow[
   return result;
 }
 
-/** Derives completed-turn disclosures directly from messages and activities instead of persisted summaries. */
-function foldSettledTurns(rows: OrderedTimelineRow[], snapshot: ChatThreadSnapshot): ChatTimelineRow[] {
+/** Derives completed-turn disclosures and publishes expanded content as independently virtualized rows. */
+function foldSettledTurns(rows: OrderedTimelineRow[], snapshot: ChatThreadSnapshot, expandedTurnIds?: ReadonlySet<TurnId>): ChatTimelineRow[] {
   const activeTurnId = snapshot.thread?.status === 'running' ? snapshot.thread.activeTurnId ?? (snapshot.thread.latestTurn?.state === 'running' ? snapshot.thread.latestTurn.turnId : undefined) : undefined;
   const hiddenIds = new Set<string>();
   const foldAt = new Map<string, Extract<ChatTimelineRow, { type: 'turn-fold' }>>();
@@ -162,7 +162,10 @@ function foldSettledTurns(rows: OrderedTimelineRow[], snapshot: ChatThreadSnapsh
   const result: ChatTimelineRow[] = [];
   for (const row of rows) {
     const fold = foldAt.get(row.id);
-    if (fold) result.push(fold);
+    if (fold) {
+      result.push(fold);
+      if (expandedTurnIds?.has(fold.turnId)) result.push(...fold.hidden);
+    }
     if (!hiddenIds.has(row.id)) result.push(row);
   }
   return result;
@@ -191,7 +194,7 @@ function groupTools(rows: ChatTimelineRow[], mergeVisibleResponse?: boolean): Ch
 /** Projects one Thread into the compact row set consumed by the virtual Chat Timeline. */
 export function buildChatTimeline(snapshot: ChatThreadSnapshot, options: ChatTimelineOptions = {}): ChatTimelineRow[] {
   const ordered = collapseToolLifecycles(orderedRows(snapshot, options.optimisticMessage, options.activePlanActivityId));
-  const rows = foldSettledTurns(ordered, snapshot);
+  const rows = foldSettledTurns(ordered, snapshot, options.expandedTurnIds);
   const running = snapshot.thread?.status === 'running' || options.optimisticMessage !== undefined;
   if (running) {
     const lastUserIndex = rows.findLastIndex((row) => row.type === 'message' && row.value.role === 'user');
