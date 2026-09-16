@@ -34,6 +34,26 @@ describe('terminal output flow', () => {
     expect(snapshots[0]?.latestSequence).toBe(1);
   });
 
+  test('resumes the existing flow without a snapshot when no output arrived while hidden', () => {
+    const published: TerminalDataEvent[] = [];
+    const snapshots: TerminalSnapshotRequiredEvent[] = [];
+    const flow = new TerminalOutputFlow({
+      sessionId: TerminalSessionIdSchema.parse('session-1'),
+      publishData: (event) => published.push(event),
+      requireSnapshot: (event) => snapshots.push(event),
+      pauseProducer: () => {}, resumeProducer: () => {},
+    });
+    flow.ingest('a'.repeat(5 * 64 * 1024));
+    expect(published).toHaveLength(4);
+
+    flow.setVisibility(false);
+    flow.setVisibility(true);
+
+    expect(snapshots).toHaveLength(0);
+    flow.acknowledge(4, 4 * 64 * 1024);
+    expect(published.map(({ sequence }) => sequence)).toEqual([1, 2, 3, 4, 5]);
+  });
+
   test('cumulative snapshot ACK discards queued output through the snapshot sequence', () => {
     const published: TerminalDataEvent[] = [];
     const flow = new TerminalOutputFlow({

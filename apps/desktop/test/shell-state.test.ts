@@ -12,6 +12,7 @@ import {
   WORKSPACE_SHELL_START_PADDING,
   clampSidebarWidth,
   clampWorkspaceSidebarWidth,
+  isTerminalForegroundActive,
   readSidebarOpen,
   readSidebarWidth,
   resolveWorkspaceLayoutWidths,
@@ -37,6 +38,12 @@ function createStorage(initialValues: Record<string, string> = {}) {
 }
 
 describe("desktop shell state", () => {
+  test("keeps Terminal layout retention separate from foreground visibility", () => {
+    expect(isTerminalForegroundActive(true, true)).toBeTrue();
+    expect(isTerminalForegroundActive(true, false)).toBeFalse();
+    expect(isTerminalForegroundActive(false, true)).toBeFalse();
+  });
+
   test("clamps stored and interactive widths to the supported range", () => {
     expect(clampSidebarWidth(MIN_SIDEBAR_WIDTH - 1)).toBe(MIN_SIDEBAR_WIDTH);
     expect(clampSidebarWidth(MAX_SIDEBAR_WIDTH + 1)).toBe(MAX_SIDEBAR_WIDTH);

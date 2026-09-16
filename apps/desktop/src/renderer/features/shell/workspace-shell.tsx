@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   Suspense,
+  type ComponentProps,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
 } from "react";
@@ -19,7 +20,7 @@ import {
   SidebarRightIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { TerminalTabSchema, type BrowserTab, type ChatTab, type FileTab, type GitDiffTab, type ProviderInstanceId, type ProviderSettingsEntry, type TerminalTab, type WorkspaceTab, type WorkspaceTabGroupId } from "@hearth/contracts";
+import { TerminalTabSchema, type BrowserTab, type ChatTab, type FileTab, type GitDiffTab, type ProjectId, type ProviderInstanceId, type ProviderSettingsEntry, type TerminalTab, type WorkspaceId, type WorkspaceTab, type WorkspaceTabGroupId } from "@hearth/contracts";
 import type {
   PlaceholderTabKind,
   WorkspaceSidebarTool,
@@ -81,6 +82,7 @@ import { matchesKeyboardShortcut } from "../shortcuts/shortcut-registry";
 import {
   MIN_WORKSPACE_MAIN_WIDTH,
   clampSidebarWidth,
+  isTerminalForegroundActive,
   resolveWorkspaceLayoutWidths,
 } from "./shell-state";
 import { SidebarResizeHandle } from "./sidebar-resize-handle";
@@ -200,8 +202,9 @@ function CreateResourceControl({
 }
 
 /** Registers the product-owned Sidebar shortcut against the active Sidebar adapter. */
-function WorkspaceSidebarShortcut({ active }: { active: boolean }) {
+function WorkspaceSidebarShortcut() {
   const { toggleSidebar } = useSidebar();
+  const active = useAppStore((state) => state.activeView === 'workbench');
 
   useEffect(() => {
     if (!active) return;
@@ -218,8 +221,30 @@ function WorkspaceSidebarShortcut({ active }: { active: boolean }) {
   return null;
 }
 
+/** Pauses Source Control refresh work without invalidating the retained Workspace tree. */
+function ActiveSourceControlPanel({ workspaceId, projectId }: { workspaceId: WorkspaceId; projectId: ProjectId }) {
+  const active = useAppStore((state) => state.activeView === 'workbench');
+  return <SourceControlPanel workspaceId={workspaceId} projectId={projectId} active={active} />;
+}
+
+type ActiveRetainedTerminalLayerProps = Omit<ComponentProps<typeof RetainedTerminalLayer>, 'foregroundActive' | 'workbenchVisible'> & {
+  layoutVisible: boolean;
+};
+
+/** Pauses Terminal output delivery in Settings without collapsing its retained layout anchor. */
+function ActiveRetainedTerminalLayer({ layoutVisible, ...props }: ActiveRetainedTerminalLayerProps) {
+  const workbenchActive = useAppStore((state) => state.activeView === 'workbench');
+  return (
+    <RetainedTerminalLayer
+      {...props}
+      foregroundActive={isTerminalForegroundActive(layoutVisible, workbenchActive)}
+      workbenchVisible={layoutVisible}
+    />
+  );
+}
+
 /** Composes Project navigation, recoverable placeholder tabs, and Workspace tools. */
-export function WorkspaceShell({ active }: { active: boolean }) {
+export function WorkspaceShell() {
   const { t } = useTranslation();
   const shellRootRef = useRef<HTMLDivElement>(null);
   const [shellWidth, setShellWidth] = useState(() => window.innerWidth);
@@ -309,7 +334,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
     "--sidebar-width": `${layoutWidths.shellSidebarWidth}px`,
   } as CSSProperties;
   const standalone = model.application?.currentView === "standalone-chat";
-  const terminalWorkbenchVisible = Boolean(active && !standalone && model.workspaceSession);
+  const terminalLayoutVisible = Boolean(!standalone && model.workspaceSession);
   const workspaceId = model.workspaceSession?.workspaceId;
   const floatingPreview = useBrowserWorkspaceState((state) => workspaceId ? state.floatingByWorkspace[workspaceId] : undefined);
   const workspacePath = model.currentWorkspace?.path;
@@ -319,7 +344,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   const activeFileTab = model.workspaceSession?.tabs.find((tab): tab is FileTab => (
     tab.id === model.workspaceSession?.activeTabId && tab.kind === 'file' && tab.status === 'ready'
   ));
-  const fileExplorerRevealPath = active && workspaceSidebarVisible
+  const fileExplorerRevealPath = workspaceSidebarVisible
     && model.workspaceSession?.sidebar.activeTool === 'file-explorer'
     && !model.workspaceSession.sidebar.activeTabId
     ? activeFileTab?.relativePath
@@ -352,11 +377,11 @@ export function WorkspaceShell({ active }: { active: boolean }) {
             description={t('workspace.sourceControlUnavailableDescription')}
           />
         ) : (
-          <SourceControlPanel key={workspaceId} workspaceId={workspaceId} projectId={projectId} active={active} />
+          <ActiveSourceControlPanel key={workspaceId} workspaceId={workspaceId} projectId={projectId} />
         ),
       };
     });
-  }, [active, fileExplorerRevealPath, gitEnabled, projectId, sourceControlUnavailable, t, workspaceId, workspacePath]);
+  }, [fileExplorerRevealPath, gitEnabled, projectId, sourceControlUnavailable, t, workspaceId, workspacePath]);
 
   const startContent = useMemo(() => isMac ? (
     !sidebarOpen ? <div className="w-28" aria-hidden="true" /> : null
@@ -423,12 +448,12 @@ export function WorkspaceShell({ active }: { active: boolean }) {
     const tabsById = new Map(model.workspaceSession.tabs.map((tab) => [tab.id, tab]));
     const visible = visibleWorkspaceTabIds(model.workspaceSession, !standalone).filter((tabId) => {
       const tab = tabsById.get(tabId);
-      return tab?.kind === 'browser' || (tab?.kind === 'terminal' && terminalWorkbenchVisible);
+      return tab?.kind === 'browser' || (tab?.kind === 'terminal' && terminalLayoutVisible);
     });
     const floatingTab = floatingPreview ? tabsById.get(floatingPreview.tabId) : undefined;
     if (floatingTab && isReadyBrowserTab(floatingTab)) visible.push(floatingTab.id);
     return [...new Set(visible)];
-  }, [floatingPreview, model.workspaceSession?.sidebar.activeTabId, model.workspaceSession?.sidebar.visible, model.workspaceSession?.tabGroups, model.workspaceSession?.tabs, standalone, terminalWorkbenchVisible]);
+  }, [floatingPreview, model.workspaceSession?.sidebar.activeTabId, model.workspaceSession?.sidebar.visible, model.workspaceSession?.tabGroups, model.workspaceSession?.tabs, standalone, terminalLayoutVisible]);
   const floatingBrowserTab = useMemo(() => {
     if (!floatingPreview) return undefined;
     const tab = model.workspaceSession?.tabs.find((candidate) => candidate.id === floatingPreview.tabId);
@@ -436,10 +461,10 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   }, [floatingPreview, model.workspaceSession?.tabs]);
   const retainedContent = useMemo(() => (
     <>
-      <RetainedTerminalLayer
+      <ActiveRetainedTerminalLayer
         projects={model.projects}
         currentSession={model.workspaceSession}
-        workbenchVisible={terminalWorkbenchVisible}
+        layoutVisible={terminalLayoutVisible}
         onDefaultTitleResolved={model.resolveDefaultTerminalTitle}
         onTitleChange={model.setTerminalTitle}
       />
@@ -457,7 +482,7 @@ export function WorkspaceShell({ active }: { active: boolean }) {
     model.workspaceSession?.tabs,
     model.workspaceSession?.workspaceId,
     standalone,
-    terminalWorkbenchVisible,
+    terminalLayoutVisible,
     floatingBrowserTab?.id,
   ]);
   const browserFloatingOverlay = useMemo(() => workspaceId && floatingBrowserTab ? (
@@ -481,14 +506,12 @@ export function WorkspaceShell({ active }: { active: boolean }) {
   return (
     <SidebarProvider
       ref={shellRootRef}
-      className={cn("workspace-shell-with-status-bar grid h-svh min-h-0 bg-sidebar", !active && "hidden")}
+      className="workspace-shell-with-status-bar grid h-svh min-h-0 bg-sidebar"
       style={sidebarStyle}
       open={sidebarOpen}
       onOpenChange={handleSidebarOpenChange}
-      aria-hidden={!active}
-      inert={!active}
     >
-      <WorkspaceSidebarShortcut active={active} />
+      <WorkspaceSidebarShortcut />
       <WorkspaceSidebar
         isMac={isMac}
         projects={model.projects}

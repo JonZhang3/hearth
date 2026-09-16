@@ -25,6 +25,14 @@ export interface WorkspaceLayoutWidths {
   workspaceSidebarWidth: number;
 }
 
+/** Resolves foreground Terminal activity without changing retained layout visibility. */
+export function isTerminalForegroundActive(
+  layoutVisible: boolean,
+  workbenchActive: boolean,
+): boolean {
+  return layoutVisible && workbenchActive;
+}
+
 type ShellStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 /** Restricts a persisted or interactive sidebar width to the supported range. */

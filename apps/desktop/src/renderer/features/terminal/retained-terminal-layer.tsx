@@ -35,6 +35,7 @@ export interface RetainedTerminalView {
 interface RetainedTerminalLayerProps {
   projects: readonly ProjectWithWorkspaces[];
   currentSession?: WorkspaceSession;
+  foregroundActive: boolean;
   workbenchVisible: boolean;
   onDefaultTitleResolved: (
     workspaceId: WorkspaceId,
@@ -210,6 +211,7 @@ function synchronizeClocks(input: {
 function RetainedTerminalLayerComponent({
   projects,
   currentSession,
+  foregroundActive,
   workbenchVisible,
   onDefaultTitleResolved,
   onTitleChange,
@@ -331,6 +333,7 @@ function RetainedTerminalLayerComponent({
     <>
       {viewList.map((view) => {
         const visible = visibleKeys.has(view.key);
+        const active = visible && foregroundActive;
         const workspaceParked =
           view.workspaceId !== activeWorkspaceId &&
           parking.parkedWorkspaceIds.has(view.workspaceId);
@@ -353,7 +356,7 @@ function RetainedTerminalLayerComponent({
             <TerminalTabView
               workspaceId={view.workspaceId}
               tab={view.tab}
-              active={visible}
+              active={active}
               onDefaultTitleResolved={(tabId, title) =>
                 onDefaultTitleResolved(view.workspaceId, tabId, title)
               }
@@ -374,6 +377,7 @@ export const RetainedTerminalLayer = memo(RetainedTerminalLayerComponent, (previ
   const previousSession = previous.currentSession;
   const nextSession = next.currentSession;
   return previous.projects === next.projects
+    && previous.foregroundActive === next.foregroundActive
     && previous.workbenchVisible === next.workbenchVisible
     && previous.onDefaultTitleResolved === next.onDefaultTitleResolved
     && previous.onTitleChange === next.onTitleChange

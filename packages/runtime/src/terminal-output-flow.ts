@@ -49,6 +49,7 @@ export class TerminalOutputFlow {
   private acknowledgedSequence = 0;
   private acknowledgedProcessedBytes = 0;
   private visible = true;
+  private hiddenAtSequence: number | null = null;
   private producerPaused = false;
 
   constructor(private readonly options: TerminalOutputFlowOptions) {}
@@ -122,7 +123,16 @@ export class TerminalOutputFlow {
   setVisibility(visible: boolean): void {
     if (this.visible === visible) return;
     this.visible = visible;
-    if (!visible) return;
+    if (!visible) {
+      this.hiddenAtSequence = this.latestSequence;
+      return;
+    }
+    const hiddenAtSequence = this.hiddenAtSequence;
+    this.hiddenAtSequence = null;
+    if (hiddenAtSequence === this.latestSequence) {
+      this.flush();
+      return;
+    }
     this.pending.length = 0;
     this.pendingBytes = 0;
     this.inFlight.clear();
