@@ -59,6 +59,30 @@ describe('file explorer directory loader', () => {
     expect(reads).toBe(1);
   });
 
+  test('lets an active-file reveal join the required root bootstrap read', async () => {
+    const loader = new FileExplorerDirectoryLoader<string[]>();
+    const pending = deferred<string[]>();
+    const cache = new Map<string, string[]>();
+    let reads = 0;
+    const options = (force: boolean) => ({
+      force,
+      read: () => {
+        reads += 1;
+        return pending.promise;
+      },
+      getCached: () => cache.get(''),
+      commit: (value: string[]) => { cache.set('', value); },
+    });
+
+    const rootBootstrap = loader.load('', options(true));
+    const activeFileReveal = loader.load('', options(false));
+    pending.resolve(['src']);
+
+    expect(await Promise.all([rootBootstrap, activeFileReveal])).toEqual([['src'], ['src']]);
+    expect(cache.get('')).toEqual(['src']);
+    expect(reads).toBe(1);
+  });
+
   test('allows unrelated directories to load concurrently', async () => {
     const loader = new FileExplorerDirectoryLoader<string[]>();
     const first = deferred<string[]>();
@@ -114,7 +138,7 @@ describe('file explorer directory loader', () => {
     expect(cache.get('src')).toEqual(['fresh.ts']);
   });
 
-  test('invalidates every outstanding read when disposed', async () => {
+  test('invalidates outstanding reads when disposed and accepts a fresh mount session', async () => {
     const loader = new FileExplorerDirectoryLoader<string[]>();
     const pending = deferred<string[]>();
     let committed = false;
@@ -129,5 +153,12 @@ describe('file explorer directory loader', () => {
 
     expect(await loading).toBeUndefined();
     expect(committed).toBeFalse();
+
+    expect(await loader.load('', {
+      read: async () => ['fresh'],
+      getCached: () => undefined,
+      commit: () => { committed = true; },
+    })).toEqual(['fresh']);
+    expect(committed).toBeTrue();
   });
 });

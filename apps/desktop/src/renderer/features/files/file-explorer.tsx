@@ -553,14 +553,20 @@ export function FileExplorer({
 
   useEffect(() => {
     if (initialLoadStartedRef.current) return;
-    if (revealRelativePath) return;
-    if (loadedDirectoriesRef.current.has('')) {
-      initialLoadStartedRef.current = true;
-      return;
-    }
     initialLoadStartedRef.current = true;
+    // Root rendering must not depend on the optional active-file reveal. The reveal can
+    // be cancelled or rejected while this component is remounted after a Sidebar switch.
     void invalidateDirectory('');
-  }, [invalidateDirectory, revealRelativePath]);
+    return () => {
+      initialLoadStartedRef.current = false;
+      expansionOperationRef.current += 1;
+      revealOperationRef.current += 1;
+      directoryLoaderRef.current?.dispose();
+      if (prefetchTimerRef.current) window.clearTimeout(prefetchTimerRef.current);
+      if (treePublishFrameRef.current !== undefined) cancelAnimationFrame(treePublishFrameRef.current);
+      if (inlineInputFocusFrameRef.current !== undefined) cancelAnimationFrame(inlineInputFocusFrameRef.current);
+    };
+  }, [invalidateDirectory]);
 
   useEffect(() => {
     if (!revealRelativePath) return undefined;
@@ -626,15 +632,6 @@ export function FileExplorer({
     });
     return unsubscribe;
   }, [enqueueRefresh, invalidateDirectory, purgeDirectorySubtree, refreshVisibleDirectories, workspaceId]);
-
-  useEffect(() => () => {
-    expansionOperationRef.current += 1;
-    revealOperationRef.current += 1;
-    directoryLoaderRef.current?.dispose();
-    if (prefetchTimerRef.current) window.clearTimeout(prefetchTimerRef.current);
-    if (treePublishFrameRef.current !== undefined) cancelAnimationFrame(treePublishFrameRef.current);
-    if (inlineInputFocusFrameRef.current !== undefined) cancelAnimationFrame(inlineInputFocusFrameRef.current);
-  }, []);
 
   /** Opens one inline creation row below its expanded destination directory. */
   const requestCreate = useCallback((parentPath: string, kind: 'file' | 'directory') => {
