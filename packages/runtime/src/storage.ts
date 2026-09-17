@@ -527,6 +527,19 @@ export class RuntimeStorage {
       .run(value.id, value.name, value.rootPath, value.vcs, value.createdAt, value.updatedAt);
   }
 
+  /** Updates repository facts without replacing user-owned Project metadata or creating a missing row. */
+  updateProjectRepositoryMetadata(input: Pick<Project, 'id' | 'rootPath' | 'vcs' | 'updatedAt'>): Project {
+    const projectId = ProjectIdSchema.parse(input.id);
+    const current = this.getProject(projectId);
+    if (!current) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    const value = ProjectSchema.parse({ ...current, ...input, id: projectId });
+    const result = this.database
+      .prepare('UPDATE projects SET root_path = ?, vcs = ?, updated_at = ? WHERE id = ?')
+      .run(value.rootPath, value.vcs, value.updatedAt, projectId);
+    if (result.changes === 0) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    return this.getProject(projectId)!;
+  }
+
   /** Updates only the user-facing Project name without changing its filesystem identity. */
   updateProjectName(projectId: ProjectId, name: string): Project {
     const now = new Date().toISOString();

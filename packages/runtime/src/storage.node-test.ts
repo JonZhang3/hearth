@@ -52,6 +52,46 @@ test('projects remain in addition order when timestamps match or updates change'
   storage.close();
 });
 
+test('repository metadata refresh preserves the Project name', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-metadata-refresh');
+  const createdAt = '2026-09-10T00:00:00.000Z';
+  storage.saveProject({ id: projectId, name: 'Original', rootPath: '/tmp/original', vcs: 'none', createdAt, updatedAt: createdAt });
+  storage.updateProjectName(projectId, 'Renamed');
+
+  storage.updateProjectRepositoryMetadata({
+    id: projectId,
+    rootPath: '/tmp/resolved',
+    vcs: 'git',
+    updatedAt: '2026-09-17T00:00:00.000Z',
+  });
+
+  assert.deepEqual(storage.getProject(projectId), {
+    id: projectId,
+    name: 'Renamed',
+    rootPath: '/tmp/resolved',
+    vcs: 'git',
+    createdAt,
+    updatedAt: '2026-09-17T00:00:00.000Z',
+  });
+  storage.close();
+});
+
+test('repository metadata refresh cannot recreate a deleted Project', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-metadata-deleted');
+  const createdAt = '2026-09-10T00:00:00.000Z';
+  storage.saveProject({ id: projectId, name: 'Deleted', rootPath: '/tmp/deleted', vcs: 'none', createdAt, updatedAt: createdAt });
+  assert.equal(storage.deleteProject(projectId), true);
+
+  assert.throws(
+    () => storage.updateProjectRepositoryMetadata({ id: projectId, rootPath: '/tmp/deleted', vcs: 'git', updatedAt: '2026-09-17T00:00:00.000Z' }),
+    /does not exist/,
+  );
+  assert.equal(storage.getProject(projectId), undefined);
+  storage.close();
+});
+
 test('moves an empty Chat and both Workspace sessions in one durable transaction', () => {
   const storage = new RuntimeStorage(':memory:');
   const projectId = ProjectIdSchema.parse('move-chat-project');

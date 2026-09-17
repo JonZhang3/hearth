@@ -357,7 +357,7 @@ export class WorktreeManager {
     const inspection = await this.inspectGit(rootPath);
     if (inspection.status === 'git') {
       const gitRootPath = await this.resolveDirectory(inspection.worktrees[0]?.path ?? rootPath);
-      this.storage.saveProject({ ...project, rootPath: gitRootPath, vcs: 'git', updatedAt: new Date().toISOString() });
+      this.storage.updateProjectRepositoryMetadata({ id: project.id, rootPath: gitRootPath, vcs: 'git', updatedAt: new Date().toISOString() });
       await this.sync(project.id, inspection.worktrees);
       return this.requireProject(project.id);
     }
@@ -368,7 +368,7 @@ export class WorktreeManager {
         : 'The Project directory is not a Git repository.';
       throw new HearthRuntimeError(code, message);
     }
-    this.storage.saveProject({ ...project, rootPath, updatedAt: new Date().toISOString() });
+    this.storage.updateProjectRepositoryMetadata({ id: project.id, rootPath, vcs: project.vcs, updatedAt: new Date().toISOString() });
     await this.syncFolderWorkspace(project.id, rootPath);
     return this.requireProject(project.id);
   }
@@ -550,7 +550,8 @@ export class WorktreeManager {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     });
-    this.storage.saveProject(project);
+    if (existing) this.storage.updateProjectRepositoryMetadata(project);
+    else this.storage.saveProject(project);
     await this.sync(project.id, worktrees);
     return this.requireProject(project.id);
   }
@@ -568,7 +569,8 @@ export class WorktreeManager {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     });
-    this.storage.saveProject(project);
+    if (existing) this.storage.updateProjectRepositoryMetadata(project);
+    else this.storage.saveProject(project);
     await this.syncFolderWorkspace(project.id, rootPath);
     return this.requireProject(project.id);
   }

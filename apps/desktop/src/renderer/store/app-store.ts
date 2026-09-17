@@ -72,6 +72,8 @@ interface WorkspaceSlice {
   restartWorkspaceAgentSummaries(): Promise<void>;
   initializeWorkspace(): Promise<void>;
   refreshProjects(): Promise<void>;
+  applyProjectMutation(project: ProjectWithWorkspaces): void;
+  applyProjectListMutation(projects: ProjectWithWorkspaces[], projectId: ProjectId): void;
   addLocalProject(input: ProjectAddInput): Promise<ProjectAddResult>;
   cloneProject(input: ProjectCloneInput): Promise<ProjectWithWorkspaces>;
   createProject(input: ProjectCreateInput): Promise<ProjectWithWorkspaces>;
@@ -350,6 +352,7 @@ let workspaceLoadPromise: Promise<void> | undefined;
 let projectRefreshPromise: Promise<void> | undefined;
 let workspaceRetryTimer: number | undefined;
 let workspaceMutationGeneration = 0;
+const projectMutationVersions = new Map<ProjectId, number>();
 let terminalSessionLoadGeneration = 0;
 const workspaceWriteGenerations = new Map<WorkspaceId, number>();
 const workspaceMutationQueues = new Map<WorkspaceId, Promise<void>>();
@@ -368,6 +371,34 @@ const fileMutationLocks = new Set<string>();
 const autoSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const workingCopyDraftTimers = new Map<WorkspaceId, ReturnType<typeof setTimeout>>();
 const chatDraftTimers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
+
+/** Advances the Renderer version for one Project mutation. */
+function markProjectMutation(projectId: ProjectId): void {
+  projectMutationVersions.set(projectId, (projectMutationVersions.get(projectId) ?? 0) + 1);
+}
+
+/** Applies refreshed entries while retaining Projects changed after the refresh began. */
+function mergeRefreshedProjects(
+  current: ProjectWithWorkspaces[],
+  refreshed: ProjectWithWorkspaces[],
+  baselineVersions: ReadonlyMap<ProjectId, number>,
+): ProjectWithWorkspaces[] {
+  const currentById = new Map(current.map((entry) => [entry.project.id, entry]));
+  const refreshedIds = new Set(refreshed.map((entry) => entry.project.id));
+  const merged = refreshed.flatMap((entry) => {
+    const projectId = entry.project.id;
+    const changed = (projectMutationVersions.get(projectId) ?? 0) !== (baselineVersions.get(projectId) ?? 0);
+    if (!changed) return [entry];
+    const currentEntry = currentById.get(projectId);
+    return currentEntry ? [currentEntry] : [];
+  });
+  for (const entry of current) {
+    const projectId = entry.project.id;
+    if (refreshedIds.has(projectId)) continue;
+    if ((projectMutationVersions.get(projectId) ?? 0) !== (baselineVersions.get(projectId) ?? 0)) merged.push(entry);
+  }
+  return merged;
+}
 const chatDraftFlushes = new Map<ThreadId, Promise<void>>();
 const chatRefreshes = new Map<ThreadId, Promise<void>>();
 const chatRefreshTargets = new Map<ThreadId, number>();
@@ -882,6 +913,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
   /** Activates the authoritative main Workspace returned by a Project mutation. */
   const activateAddedProject = async (result: ProjectWithWorkspaces): Promise<ProjectWithWorkspaces> => {
+    markProjectMutation(result.project.id);
     set({ projects: await window.hearth.listProjects() });
     const workspace = result.workspaces.find((item) => item.isMainWorktree) ?? result.workspaces[0];
     if (workspace) await get().selectWorkspace(workspace);
@@ -1552,15 +1584,30 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     async refreshProjects() {
       if (projectRefreshPromise) return projectRefreshPromise;
+      const baselineVersions = new Map(projectMutationVersions);
       set({ projectsRefreshing: true });
       projectRefreshPromise = window.hearth.refreshProjects()
-        .then((projects) => set({ projects }))
+        .then((projects) => {
+          set((state) => ({ projects: mergeRefreshedProjects(state.projects, projects, baselineVersions) }));
+        })
         .catch(() => undefined)
         .finally(() => {
           projectRefreshPromise = undefined;
           set({ projectsRefreshing: false });
         });
       return projectRefreshPromise;
+    },
+
+    applyProjectMutation(project) {
+      markProjectMutation(project.project.id);
+      set((state) => ({
+        projects: state.projects.map((entry) => entry.project.id === project.project.id ? project : entry),
+      }));
+    },
+
+    applyProjectListMutation(projects, projectId) {
+      markProjectMutation(projectId);
+      set({ projects });
     },
 
     async selectWorkspace(workspace) {
@@ -1621,6 +1668,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     },
 
     async syncProject(projectId) {
+      markProjectMutation(projectId);
       try {
         await window.hearth.syncProject(projectId);
         set({

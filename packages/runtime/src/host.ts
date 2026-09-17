@@ -1,6 +1,6 @@
 import { ChatAttachments } from './chat-attachments.ts';
 import { ChatCheckpoints } from './chat-checkpoints.ts';
-import { RUNTIME_PROTOCOL_VERSION, type ProjectWithWorkspaces, type RuntimeInstanceId, type RuntimeRequest, type WorkspaceId, type WorkspaceRemovalBlocker } from '@hearth/contracts';
+import { RUNTIME_PROTOCOL_VERSION, type ProjectId, type ProjectWithWorkspaces, type RuntimeInstanceId, type RuntimeRequest, type WorkspaceId, type WorkspaceRemovalBlocker } from '@hearth/contracts';
 import { RuntimeEventBus } from './event-bus';
 import { SessionSnapshotStore } from './session-store';
 import { SshTargetManager } from './ssh-target-manager.ts';
@@ -18,6 +18,7 @@ import { BrowserLocalServerManager } from './browser-local-server-manager.ts';
 import { InternalProcessRegistry } from './internal-process-registry.ts';
 import { AgentNavigation } from './agent-navigation.ts';
 import { HearthRuntimeError } from './errors.ts';
+import { KeyedOperationQueue } from './keyed-operation-queue.ts';
 
 /** Coordinates the first-stage product modules exposed over the runtime seam. */
 export class RuntimeHost {
@@ -38,6 +39,7 @@ export class RuntimeHost {
   private readonly internalProcesses = new InternalProcessRegistry();
   private readonly startedAt = new Date().toISOString();
   private projectRefreshPromise?: Promise<ProjectWithWorkspaces[]>;
+  private readonly projectOperations = new KeyedOperationQueue<ProjectId>();
 
   constructor(
     databasePath: string,
@@ -80,7 +82,7 @@ export class RuntimeHost {
   async refreshProjects(): Promise<ProjectWithWorkspaces[]> {
     if (this.projectRefreshPromise) return this.projectRefreshPromise;
     const operation = Promise.allSettled(
-      this.storage.listProjects().map(({ project }) => this.worktrees.syncProject(project.id)),
+      this.storage.listProjects().map(({ project }) => this.enqueueProjectOperation(project.id, () => this.worktrees.syncProject(project.id))),
     ).then(() => this.storage.listProjects());
     this.projectRefreshPromise = operation;
     try {
@@ -114,42 +116,49 @@ export class RuntimeHost {
       case 'project.create':
         return this.worktrees.createProject(request.params);
       case 'project.sync':
-        return this.worktrees.syncProject(request.params.projectId);
+        return this.enqueueProjectOperation(request.params.projectId, () => this.worktrees.syncProject(request.params.projectId));
       case 'project.update':
-        return this.worktrees.updateProject(request.params);
+        return this.enqueueProjectOperation(request.params.projectId, () => this.worktrees.updateProject(request.params));
       case 'project.remove.inspect':
         this.worktrees.requireExistingProject(request.params.projectId);
         return { projectId: request.params.projectId, blockers: this.removalBlockers(this.storage.listWorkspaces(request.params.projectId).map(({ id }) => id)) };
       case 'project.remove': {
-        this.worktrees.requireExistingProject(request.params.projectId);
-        const workspaceIds = this.storage.listWorkspaces(request.params.projectId).map(({ id }) => id);
-        const blockers = this.removalBlockers(workspaceIds);
-        if (blockers.length > 0) throw new HearthRuntimeError('PROJECT_REMOVE_BLOCKED', 'The Project cannot be removed until its blocking state is resolved.', false, undefined, { blockers });
-        const projects = this.worktrees.removeProject(request.params.projectId);
-        this.sessions.forgetWorkspaces(workspaceIds);
-        this.navigation.forgetWorkspaces(workspaceIds);
-        return projects;
+        return this.enqueueProjectOperation(request.params.projectId, () => {
+          this.worktrees.requireExistingProject(request.params.projectId);
+          const workspaceIds = this.storage.listWorkspaces(request.params.projectId).map(({ id }) => id);
+          const blockers = this.removalBlockers(workspaceIds);
+          if (blockers.length > 0) throw new HearthRuntimeError('PROJECT_REMOVE_BLOCKED', 'The Project cannot be removed until its blocking state is resolved.', false, undefined, { blockers });
+          const projects = this.worktrees.removeProject(request.params.projectId);
+          this.sessions.forgetWorkspaces(workspaceIds);
+          this.navigation.forgetWorkspaces(workspaceIds);
+          return projects;
+        });
       }
       case 'workspace.createOptions':
         return this.worktrees.getWorkspaceCreateOptions(request.params.projectId);
       case 'workspace.references.search':
         return this.worktrees.searchWorkspaceReferences(request.params);
       case 'workspace.create':
-        return this.worktrees.createWorkspace(request.params);
-      case 'workspace.update':
-        return this.worktrees.updateWorkspace(request.params);
+        return this.enqueueProjectOperation(request.params.projectId, () => this.worktrees.createWorkspace(request.params));
+      case 'workspace.update': {
+        const projectId = this.requireWorkspaceProjectId(request.params.workspaceId);
+        return this.enqueueProjectOperation(projectId, () => this.worktrees.updateWorkspace(request.params));
+      }
       case 'workspace.remove.inspect': {
         const inspection = await this.worktrees.inspectWorkspaceRemoval(request.params.workspaceId);
         return { ...inspection, blockers: [...new Set([...inspection.blockers, ...this.removalBlockers([request.params.workspaceId])])] };
       }
       case 'workspace.remove': {
-        const inspection = await this.worktrees.inspectWorkspaceRemoval(request.params.workspaceId);
-        const blockers = [...new Set([...inspection.blockers, ...this.removalBlockers([request.params.workspaceId])])];
-        if (blockers.length > 0) throw new HearthRuntimeError('WORKSPACE_REMOVE_BLOCKED', 'The Workspace cannot be removed until its blocking state is resolved.', false, undefined, { blockers });
-        const branchResult = await this.worktrees.removeWorkspace(request.params.workspaceId, request.params.deleteBranch);
-        this.sessions.forgetWorkspaces([request.params.workspaceId]);
-        this.navigation.forgetWorkspaces([request.params.workspaceId]);
-        return { projects: this.storage.listProjects(), ...branchResult };
+        const projectId = this.requireWorkspaceProjectId(request.params.workspaceId);
+        return this.enqueueProjectOperation(projectId, async () => {
+          const inspection = await this.worktrees.inspectWorkspaceRemoval(request.params.workspaceId);
+          const blockers = [...new Set([...inspection.blockers, ...this.removalBlockers([request.params.workspaceId])])];
+          if (blockers.length > 0) throw new HearthRuntimeError('WORKSPACE_REMOVE_BLOCKED', 'The Workspace cannot be removed until its blocking state is resolved.', false, undefined, { blockers });
+          const branchResult = await this.worktrees.removeWorkspace(request.params.workspaceId, request.params.deleteBranch);
+          this.sessions.forgetWorkspaces([request.params.workspaceId]);
+          this.navigation.forgetWorkspaces([request.params.workspaceId]);
+          return { projects: this.storage.listProjects(), ...branchResult };
+        });
       }
       case 'workspaceSession.get':
         return this.sessions.getWorkspace(request.params.workspaceId);
@@ -364,6 +373,18 @@ export class RuntimeHost {
     if (this.terminals.list({}).sessions.some(({ workspaceId }) => ids.has(workspaceId))) blockers.add('running-terminal');
     if (this.navigation.snapshot().items.some((summary) => ids.has(summary.workspaceId) && ['working', 'connecting', 'waiting-permission', 'waiting-input', 'plan-ready'].includes(summary.activity))) blockers.add('running-agent');
     return [...blockers];
+  }
+
+  /** Serializes mutations for one Project while allowing independent Projects to proceed. */
+  private enqueueProjectOperation<T>(projectId: ProjectId, operation: () => T | Promise<T>): Promise<T> {
+    return this.projectOperations.enqueue(projectId, operation);
+  }
+
+  /** Resolves the owning Project before a Workspace mutation enters its Project queue. */
+  private requireWorkspaceProjectId(workspaceId: WorkspaceId): ProjectId {
+    const workspace = this.storage.getWorkspace(workspaceId);
+    if (!workspace) throw new HearthRuntimeError('WORKSPACE_NOT_FOUND', `Workspace ${workspaceId} does not exist.`);
+    return workspace.projectId;
   }
 
   async close(): Promise<void> {

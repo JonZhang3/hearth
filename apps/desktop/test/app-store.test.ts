@@ -2516,4 +2516,79 @@ describe('Renderer application store', () => {
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
     }
   });
+
+  test('does not apply a background Project refresh after a newer mutation', async () => {
+    const previous = globalThis.window;
+    const initialProject = terminalProject();
+    const renamedProject = {
+      ...initialProject,
+      project: { ...initialProject.project, name: 'Renamed Project' },
+    };
+    const refresh = deferredValue<ProjectWithWorkspaces[]>();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: { refreshProjects: () => refresh.promise } },
+    });
+    try {
+      useAppStore.setState({ projects: [initialProject], projectsRefreshing: false });
+      const refreshTask = useAppStore.getState().refreshProjects();
+      useAppStore.getState().applyProjectMutation(renamedProject);
+
+      refresh.resolve([initialProject]);
+      await refreshTask;
+
+      expect(useAppStore.getState()).toMatchObject({
+        projects: [renamedProject],
+        projectsRefreshing: false,
+      });
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('retains a removed Project while merging another Project refresh', async () => {
+    const previous = globalThis.window;
+    const firstProject = terminalProject();
+    const secondProjectId = 'project-background-refresh' as ProjectWithWorkspaces['project']['id'];
+    const secondProject: ProjectWithWorkspaces = {
+      project: {
+        ...firstProject.project,
+        id: secondProjectId,
+        name: 'Second Project',
+        rootPath: '/second-workspace',
+      },
+      workspaces: [{
+        ...firstProject.workspaces[0]!,
+        id: 'workspace-background-refresh' as WorkspaceId,
+        projectId: secondProjectId,
+        path: '/second-workspace',
+      }],
+    };
+    const refreshedSecond = {
+      ...secondProject,
+      workspaces: secondProject.workspaces.map((workspace) => ({ ...workspace, head: 'refreshed-head' })),
+    };
+    const refresh = deferredValue<ProjectWithWorkspaces[]>();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: { refreshProjects: () => refresh.promise } },
+    });
+    try {
+      useAppStore.setState({ projects: [firstProject, secondProject], projectsRefreshing: false });
+      const refreshTask = useAppStore.getState().refreshProjects();
+      useAppStore.getState().applyProjectListMutation([secondProject], firstProject.project.id);
+
+      refresh.resolve([firstProject, refreshedSecond]);
+      await refreshTask;
+
+      expect(useAppStore.getState()).toMatchObject({
+        projects: [refreshedSecond],
+        projectsRefreshing: false,
+      });
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
 });
