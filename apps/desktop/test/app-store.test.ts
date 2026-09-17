@@ -2464,4 +2464,56 @@ describe('Renderer application store', () => {
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
     }
   });
+
+  test('finishes initial Workspace loading before the background Project refresh', async () => {
+    const previous = globalThis.window;
+    const initialProject = terminalProject();
+    const refreshedProject = {
+      ...initialProject,
+      project: { ...initialProject.project, name: 'Refreshed Project' },
+    };
+    const refresh = deferredValue<ProjectWithWorkspaces[]>();
+    let refreshCalls = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          listProjects: async () => [initialProject],
+          getApplicationSession: async () => ({
+            schemaVersion: 1,
+            currentProjectId: null,
+            currentWorkspaceId: null,
+            currentView: 'workspace',
+            standaloneChatStatus: 'placeholder',
+            updatedAt: new Date(0).toISOString(),
+          }),
+          refreshProjects: async () => {
+            refreshCalls += 1;
+            return refresh.promise;
+          },
+          getAgentNavigationSnapshot: async () => ({ runtimeInstanceId: 'runtime-startup', sequence: 0, items: [] }),
+          getAgentHistory: async () => ({ items: [], nextCursor: null }),
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ projects: [], workspaceLoading: true, projectsRefreshing: false, workspaceError: undefined });
+
+      await useAppStore.getState().initializeWorkspace();
+
+      expect(useAppStore.getState()).toMatchObject({
+        projects: [initialProject],
+        workspaceLoading: false,
+        projectsRefreshing: true,
+      });
+      expect(refreshCalls).toBe(1);
+
+      refresh.resolve([refreshedProject]);
+      await useAppStore.getState().refreshProjects();
+      expect(useAppStore.getState()).toMatchObject({ projects: [refreshedProject], projectsRefreshing: false });
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
 });

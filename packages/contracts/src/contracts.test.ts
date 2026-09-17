@@ -148,6 +148,7 @@ describe('runtime contracts', () => {
     const requests = [
       { kind: 'request', id: '1', method: 'runtime.getStatus', params: {} },
       { kind: 'request', id: 'flush', method: 'runtime.flush', params: {} },
+      { kind: 'request', id: 'refresh-projects', method: 'project.refreshAll', params: {} },
       {
         kind: 'request',
         id: '2',
@@ -314,6 +315,7 @@ describe('runtime contracts', () => {
       },
     ];
     for (const request of requests) expect(RuntimeRequestSchema.safeParse(request).success).toBeTrue();
+    expect(parseRuntimeResult('project.refreshAll', [])).toEqual([]);
     expect(RuntimeRequestSchema.safeParse({
       kind: 'request',
       id: 'oversized-reference-page',

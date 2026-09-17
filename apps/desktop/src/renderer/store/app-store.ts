@@ -50,6 +50,7 @@ interface WorkspaceSlice {
   /** Tabs hidden from the workbench while their owned resources finish closing. */
   pendingTabClosures: Record<string, true>;
   workspaceLoading: boolean;
+  projectsRefreshing: boolean;
   workspaceError?: string;
   terminalCloseConfirmation?: TerminalCloseConfirmation;
   chatCloseConfirmation?: { tabId: string; reason: 'active' | 'status-unavailable' };
@@ -70,6 +71,7 @@ interface WorkspaceSlice {
   loadWorkspaceAgentSummaries(): Promise<void>;
   restartWorkspaceAgentSummaries(): Promise<void>;
   initializeWorkspace(): Promise<void>;
+  refreshProjects(): Promise<void>;
   addLocalProject(input: ProjectAddInput): Promise<ProjectAddResult>;
   cloneProject(input: ProjectCloneInput): Promise<ProjectWithWorkspaces>;
   createProject(input: ProjectCreateInput): Promise<ProjectWithWorkspaces>;
@@ -345,6 +347,7 @@ export interface FileWorkingCopy {
 export type FileContentUpdate = string | ((currentContent: string) => string);
 
 let workspaceLoadPromise: Promise<void> | undefined;
+let projectRefreshPromise: Promise<void> | undefined;
 let workspaceRetryTimer: number | undefined;
 let workspaceMutationGeneration = 0;
 let terminalSessionLoadGeneration = 0;
@@ -1048,6 +1051,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     workspaceSession: undefined,
     pendingTabClosures: {},
     workspaceLoading: true,
+    projectsRefreshing: false,
     workspaceError: undefined,
     terminalCloseConfirmation: undefined,
     chatCloseConfirmation: undefined,
@@ -1528,6 +1532,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             }
           }
           set({ workspaceError: undefined, workspaceLoading: false });
+          void get().refreshProjects();
         } catch (reason) {
           set({
             workspaceError: errorMessage(reason),
@@ -1543,6 +1548,19 @@ export const useAppStore = create<AppStore>()((set, get) => {
         }
       })();
       return workspaceLoadPromise;
+    },
+
+    async refreshProjects() {
+      if (projectRefreshPromise) return projectRefreshPromise;
+      set({ projectsRefreshing: true });
+      projectRefreshPromise = window.hearth.refreshProjects()
+        .then((projects) => set({ projects }))
+        .catch(() => undefined)
+        .finally(() => {
+          projectRefreshPromise = undefined;
+          set({ projectsRefreshing: false });
+        });
+      return projectRefreshPromise;
     },
 
     async selectWorkspace(workspace) {

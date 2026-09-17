@@ -321,6 +321,7 @@ export interface HearthDesktopApi {
   pickProjectDirectory(): Promise<string | null>;
   getDefaultProjectParentDirectory(): Promise<string>;
   listProjects(): Promise<ProjectWithWorkspaces[]>;
+  refreshProjects(): Promise<ProjectWithWorkspaces[]>;
   addProject(input: ProjectAddInput): Promise<ProjectAddResult>;
   cloneProject(input: ProjectCloneInput): Promise<ProjectWithWorkspaces>;
   createProject(input: ProjectCreateInput): Promise<ProjectWithWorkspaces>;
@@ -622,6 +623,7 @@ const desktopApi: HearthDesktopApi = {
   pickProjectDirectory: () => ipcRenderer.invoke('hearth:project:pick-directory'),
   getDefaultProjectParentDirectory: () => ipcRenderer.invoke('hearth:project:default-parent-directory'),
   listProjects: () => ipcRenderer.invoke('hearth:project:list'),
+  refreshProjects: () => ipcRenderer.invoke('hearth:project:refresh-all'),
   addProject: (input) => ipcRenderer.invoke('hearth:project:add', input),
   cloneProject: (input) => ipcRenderer.invoke('hearth:project:clone', input),
   createProject: (input) => ipcRenderer.invoke('hearth:project:create', input),

@@ -1,6 +1,6 @@
 import { ChatAttachments } from './chat-attachments.ts';
 import { ChatCheckpoints } from './chat-checkpoints.ts';
-import { RUNTIME_PROTOCOL_VERSION, type RuntimeInstanceId, type RuntimeRequest, type WorkspaceId, type WorkspaceRemovalBlocker } from '@hearth/contracts';
+import { RUNTIME_PROTOCOL_VERSION, type ProjectWithWorkspaces, type RuntimeInstanceId, type RuntimeRequest, type WorkspaceId, type WorkspaceRemovalBlocker } from '@hearth/contracts';
 import { RuntimeEventBus } from './event-bus';
 import { SessionSnapshotStore } from './session-store';
 import { SshTargetManager } from './ssh-target-manager.ts';
@@ -37,6 +37,7 @@ export class RuntimeHost {
   readonly browserLocalServers: BrowserLocalServerManager;
   private readonly internalProcesses = new InternalProcessRegistry();
   private readonly startedAt = new Date().toISOString();
+  private projectRefreshPromise?: Promise<ProjectWithWorkspaces[]>;
 
   constructor(
     databasePath: string,
@@ -73,8 +74,20 @@ export class RuntimeHost {
     await this.chat.start(this.sessions);
     this.navigation.start();
     await this.agentSessions.start();
-    // Refresh every repository without allowing one missing path to block shell recovery.
-    await Promise.allSettled(this.storage.listProjects().map(({ project }) => this.worktrees.syncProject(project.id)));
+  }
+
+  /** Refreshes repository metadata without making it part of Runtime readiness. */
+  async refreshProjects(): Promise<ProjectWithWorkspaces[]> {
+    if (this.projectRefreshPromise) return this.projectRefreshPromise;
+    const operation = Promise.allSettled(
+      this.storage.listProjects().map(({ project }) => this.worktrees.syncProject(project.id)),
+    ).then(() => this.storage.listProjects());
+    this.projectRefreshPromise = operation;
+    try {
+      return await operation;
+    } finally {
+      if (this.projectRefreshPromise === operation) this.projectRefreshPromise = undefined;
+    }
   }
 
   async handle(request: RuntimeRequest): Promise<unknown> {
@@ -92,6 +105,8 @@ export class RuntimeHost {
         return null;
       case 'project.list':
         return this.storage.listProjects();
+      case 'project.refreshAll':
+        return this.refreshProjects();
       case 'project.add':
         return this.worktrees.addProject(request.params);
       case 'project.clone':

@@ -783,6 +783,7 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:project:default-parent-directory', () => resolveDefaultProjectParentDirectory(homedir()));
   ipcMain.handle('hearth:project:list', async () => (await requireRuntimeClient()).request('project.list', {}));
+  ipcMain.handle('hearth:project:refresh-all', async () => (await requireRuntimeClient()).request('project.refreshAll', {}, 70_000));
   ipcMain.handle('hearth:project:add', async (_event, input: unknown) => (await requireRuntimeClient()).request('project.add', ProjectAddInputSchema.parse(input)));
   ipcMain.handle('hearth:project:clone', async (_event, input: unknown) => (await requireRuntimeClient()).request('project.clone', ProjectCloneInputSchema.parse(input), 130_000));
   ipcMain.handle('hearth:project:create', async (_event, input: unknown) => (await requireRuntimeClient()).request('project.create', ProjectCreateInputSchema.parse(input), 70_000));
@@ -1393,6 +1394,8 @@ function createWindow(): void {
     height: initialState.height,
     minWidth: MINIMUM_WINDOW_SIZE.width,
     minHeight: MINIMUM_WINDOW_SIZE.height,
+    show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#ffffff',
     ...(process.platform === 'darwin'
       ? {
           titleBarStyle: 'hiddenInset' as const,
@@ -1409,6 +1412,9 @@ function createWindow(): void {
   });
   if (initialState.maximized) window.maximize();
   mainWindow = window;
+  window.once('ready-to-show', () => {
+    if (!window.isDestroyed()) window.show();
+  });
   installPrivilegedNavigationPolicy(window.webContents, (url) => shell.openExternal(url), MAIN_WINDOW_VITE_DEV_SERVER_URL);
   /** Restricts every guest before Chromium creates its renderer process. */
   window.webContents.on('will-attach-webview', (event, webPreferences, params) => {

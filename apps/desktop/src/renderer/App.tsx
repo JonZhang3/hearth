@@ -5,16 +5,33 @@ import { useAppStore } from './store/app-store';
 import { SettingsPage } from './features/settings/settings-page';
 import { ChatContextTargetDialog } from './features/chat/chat-context-target';
 import { cn } from '@hearth/ui/lib/utils';
-import { memo, useCallback, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import { GlobalSearchPalette } from './features/search/global-search-palette';
 
 const RetainedWorkspaceShell = memo(WorkspaceShell);
+const STARTUP_SPLASH_EXIT_MS = 180;
+
+/** Removes the parser-rendered startup surface after the initial Workspace snapshot settles. */
+function dismissStartupSplash(): void {
+  const splash = document.getElementById('startup-splash');
+  if (!splash || splash.hasAttribute('data-exiting')) return;
+  splash.setAttribute('data-exiting', '');
+  splash.setAttribute('aria-hidden', 'true');
+  const remove = () => splash.remove();
+  splash.addEventListener('transitionend', remove, { once: true });
+  window.setTimeout(remove, STARTUP_SPLASH_EXIT_MS);
+}
 
 export function App() {
   const { resolvedTheme } = useTheme();
   const activeView = useAppStore((state) => state.activeView);
+  const workspaceLoading = useAppStore((state) => state.workspaceLoading);
   const [searchOpen, setSearchOpen] = useState(false);
   const openSearch = useCallback(() => setSearchOpen(true), []);
+
+  useEffect(() => {
+    if (!workspaceLoading) dismissStartupSplash();
+  }, [workspaceLoading]);
 
   return (
     <>
