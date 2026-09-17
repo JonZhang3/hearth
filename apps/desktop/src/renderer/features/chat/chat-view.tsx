@@ -8,7 +8,7 @@ import { useChatDisclosureIds } from './chat-disclosure';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { AlertCircleIcon, ArrowDown01Icon, ArrowRight01Icon, Attachment01Icon, CancelCircleIcon, CheckmarkCircle02Icon, ComputerTerminal01Icon, Copy01Icon, Edit02Icon, EllipsisIcon, File01Icon, MinusSignIcon, PencilLineIcon, Search01Icon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Tick02Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
-import type { BrowserPendingReference, ChatActivity, ChatMessage, ChatMessageId, ChatTab, ChatTurnFileSummary, ModelSelection, ProjectWithWorkspaces, TurnId, Workspace, WorkspaceId } from '@hearth/contracts';
+import type { BrowserPendingReference, ChatActivity, ChatContext, ChatMessage, ChatMessageId, ChatTab, ChatTurnFileSummary, ModelSelection, ProjectWithWorkspaces, TurnId, Workspace, WorkspaceId } from '@hearth/contracts';
 import type { RuntimeMode } from '@hearth/contracts';
 import { splitProposedPlan, splitStreamingProposedPlan, extractProposedPlan, getReasoningEffort, normalizeModelSelection, REASONING_EFFORT_OPTION_ID } from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
@@ -49,6 +49,8 @@ import { resolveChatToolFileChanges, summarizeChatDiff } from './chat-tool-diff'
 import { chatCommandActionKind, resolveChatCommandActions, type ChatCommandAction } from './chat-tool-command';
 import { resolveChatFileLink } from './chat-file-links';
 import { TimelineMinimap, updateTimelineMinimap } from './chat-timeline-minimap';
+import { resolveInlineRanges } from './chat-composer-document';
+import { FileTypeIcon } from '../../components/file-type-icon';
 
 /** Matches the fixed height reserved by the load-earlier Timeline header. */
 const CHAT_LOAD_EARLIER_HEIGHT = 40;
@@ -1007,8 +1009,8 @@ const ChatMessageRow = memo(function ChatMessageRow({ message, terminal, turnFil
   const showFooter = user || terminal && message.status === 'done' && message.content.trim().length > 0;
   const supplemental = <>
     {message.interrupted ? <p className="text-muted-foreground">{t('chatResponse.interrupted')}</p> : null}
-    {message.document?.images.length ? <div className="my-2 flex flex-wrap gap-2">{message.document.images.map((image) => <ChatImagePreview key={image.id} threadId={message.threadId} image={image} />)}</div> : null}
-    {message.document?.contexts.map((context) => <details key={context.id} className="my-1 text-xs"><summary className="cursor-pointer">{context.label}</summary><pre className="whitespace-pre-wrap">{context.text}</pre></details>)}
+    {!user && message.document?.images.length ? <div className="my-2 flex flex-wrap gap-2">{message.document.images.map((image) => <ChatImagePreview key={image.id} threadId={message.threadId} image={image} variant="message" />)}</div> : null}
+    {!user ? message.document?.contexts.map((context) => <details key={context.id} className="my-1 text-xs"><summary className="cursor-pointer">{context.label}</summary><pre className="whitespace-pre-wrap">{context.text}</pre></details>) : null}
   </>;
   if (plan !== undefined) return <div className="group/message min-w-0 space-y-3 px-1">
     {parts?.before ? <ChatMarkdown content={parts.before} streaming={false} threadId={message.threadId} codeBlockStateKey={`${message.id}:before`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
@@ -1021,13 +1023,14 @@ const ChatMessageRow = memo(function ChatMessageRow({ message, terminal, turnFil
       <CopyMessageButton content={message.content} label={t('chat.copyMessage')} />
     </MessageFooter> : null}
   </div>;
-  const body = <>{parts?.before ? <ChatMarkdown content={parts.before} streaming={false} threadId={message.threadId} codeBlockStateKey={`${message.id}:before`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}{plan !== undefined ? <ChatPlanCard message={message} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(message.id, expanded, anchor)} /> : <ChatMarkdown content={message.content} streaming={message.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:body`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />}
+  const body = <>{parts?.before ? <ChatMarkdown content={parts.before} streaming={false} threadId={message.threadId} codeBlockStateKey={`${message.id}:before`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}{plan !== undefined ? <ChatPlanCard message={message} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(message.id, expanded, anchor)} /> : <ChatMarkdown content={message.content} streaming={message.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:body`} workspaceId={workspaceId} workspacePath={workspacePath} document={user ? message.document : undefined} onOpenFile={onOpenFile} />}
     {parts?.after ? <ChatMarkdown content={parts.after} streaming={message.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:after`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
     {supplemental}
   </>;
   return (
     <Message from={message.role} animateIn={message.status === 'pending'} className="group/message">
       <MessageContent>
+        {user ? <UserMessageAttachments message={message} /> : null}
         <MessageBubble variant={user ? 'soft' : 'ghost'}>
           <MessageBubbleContent className={cn(!user && 'w-full max-w-none', message.status === 'failed' && 'text-destructive')}>
             {collapsible ? <MessageBubbleCollapsible collapsedLines={6} moreLabel={t('chat.showFullMessage')} lessLabel={t('chat.showLess')}>{body}</MessageBubbleCollapsible> : body}
@@ -1043,6 +1046,28 @@ const ChatMessageRow = memo(function ChatMessageRow({ message, terminal, turnFil
     </Message>
   );
 });
+
+/** Keeps durable attachments above the user bubble while inline references remain in the message text. */
+function UserMessageAttachments({ message }: { message: ChatMessage }) {
+  const document = message.document;
+  if (!document) return null;
+  const inlineContextIds = new Set(resolveInlineRanges(message.content, document).map(({ contextId }) => contextId));
+  const attachments = document.contexts.filter(({ id }) => !inlineContextIds.has(id));
+  if (!document.images.length && !attachments.length) return null;
+  return <div data-slot="chat-message-attachments" className="app-scrollbar flex max-w-[82%] items-end gap-2 overflow-x-auto pb-0.5">
+    {document.images.map((image) => <ChatImagePreview key={image.id} threadId={message.threadId} image={image} variant="message" />)}
+    {attachments.map((context) => <UserContextAttachment key={context.id} context={context} />)}
+  </div>;
+}
+
+function UserContextAttachment({ context }: { context: ChatContext }) {
+  return <span className="flex h-9 max-w-72 shrink-0 items-center gap-2 rounded-lg border border-border/70 bg-muted/45 px-3 text-xs text-foreground" title={context.label}>
+    {context.kind === 'file'
+      ? <FileTypeIcon path={context.label} directory={context.pathKind === 'directory'} className="size-4 shrink-0" />
+      : <HugeiconsIcon icon={Attachment01Icon} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+    <span className="truncate">{context.label}</span>
+  </span>;
+}
 
 /** Keeps completed reasoning compact while retaining its full text in an animated disclosure. */
 function ReasoningMessage({ message }: { message: ChatMessage }) {

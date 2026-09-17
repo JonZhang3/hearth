@@ -208,6 +208,10 @@ function ComposerEditor(props: ChatComposerProps) {
     onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
     onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); void addImages(Array.from(event.dataTransfer.files)); } }}
     onPaste={(event) => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); void addImages(files); } }}>
+    {doc?.images.length || doc?.contexts.some((context) => !inlineIds.current.has(context.id)) ? <div data-slot="chat-composer-attachments" className="app-scrollbar flex max-w-full flex-nowrap gap-2 overflow-x-auto px-3 pt-3">
+      {doc?.images.map((image) => <div key={image.id} className="relative shrink-0"><ChatImagePreview threadId={props.threadId} image={image} variant="composer" /><Button type="button" size="icon-xs" variant="secondary" className="absolute right-1 top-1 rounded-full" aria-label={t('chatComposer.remove')} disabled={props.readOnly} onClick={() => useAppStore.getState().setChatDraft(props.threadId, props.value, { ...doc, images: doc.images.filter(({ id }) => id !== image.id) })}><HugeiconsIcon icon={Cancel01Icon} /></Button></div>)}
+      {doc?.contexts.filter((context) => !inlineIds.current.has(context.id)).map((context) => <span key={context.id} className="flex h-7 max-w-72 shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/45 pl-2.5 pr-1 text-xs"><span className="truncate">{context.label}</span><Button type="button" size="icon-xs" variant="ghost" className="rounded-full" aria-label={t('chatComposer.remove')} disabled={props.readOnly} onClick={() => useAppStore.getState().setChatDraft(props.threadId, props.value, { ...doc, contexts: doc.contexts.filter(({ id }) => id !== context.id) })}><HugeiconsIcon icon={Cancel01Icon} /></Button></span>)}
+    </div> : null}
     <div className="relative px-3 pt-3">
       <RichTextPlugin contentEditable={<ContentEditable role="combobox" aria-autocomplete="list" aria-expanded={Boolean(trigger)} aria-label={props['aria-label']} className="app-scrollbar min-h-20 max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[length:var(--ui-font-size)] outline-none" />} placeholder={<span className="pointer-events-none absolute left-3 top-3 text-muted-foreground">{props.placeholder}</span>} ErrorBoundary={LexicalErrorBoundary} />
       <HistoryPlugin />
@@ -239,10 +243,6 @@ function ComposerEditor(props: ChatComposerProps) {
       }} />
     </div>
     {trigger ? <ComposerMenu anchor={wrapperRef} items={items} activeId={activeId} status={searchStatus} onActive={setActiveId} onSelect={selectItem} /> : null}
-    {doc?.images.length || doc?.contexts.some((context) => !inlineIds.current.has(context.id)) ? <div className="app-scrollbar flex max-h-40 flex-wrap gap-2 overflow-y-auto border-t border-border/60 px-3 py-2">
-      {doc?.images.map((image) => <div key={image.id} className="relative"><ChatImagePreview threadId={props.threadId} image={image} /><Button type="button" size="icon-xs" variant="secondary" className="absolute right-1 top-1 rounded-full" aria-label={t('chatComposer.remove')} disabled={props.readOnly} onClick={() => useAppStore.getState().setChatDraft(props.threadId, props.value, { ...doc, images: doc.images.filter(({ id }) => id !== image.id) })}><HugeiconsIcon icon={Cancel01Icon} /></Button></div>)}
-      {doc?.contexts.filter((context) => !inlineIds.current.has(context.id)).map((context) => <span key={context.id} className="flex h-7 max-w-full items-center gap-1 rounded-full border border-border/70 bg-muted/45 pl-2.5 pr-1 text-xs"><span className="truncate">{context.label}</span><Button type="button" size="icon-xs" variant="ghost" className="rounded-full" aria-label={t('chatComposer.remove')} disabled={props.readOnly} onClick={() => useAppStore.getState().setChatDraft(props.threadId, props.value, { ...doc, contexts: doc.contexts.filter(({ id }) => id !== context.id) })}><HugeiconsIcon icon={Cancel01Icon} /></Button></span>)}
-    </div> : null}
     {error ? <p role="alert" className="px-3 text-xs text-destructive">{error}</p> : null}
     <div className="flex items-center gap-1 p-2">
       <input ref={inputRef} type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp" className="hidden" onChange={(event) => { void addImages(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
@@ -269,7 +269,7 @@ function ComposerEditor(props: ChatComposerProps) {
 }
 
 /** Reads owned image bytes on demand and exposes a full-size preview without external requests. */
-export function ChatImagePreview({ threadId, image }: { threadId: ThreadId; image: ChatImage }) {
+export function ChatImagePreview({ threadId, image, variant = 'composer' }: { threadId: ThreadId; image: ChatImage; variant?: 'composer' | 'message' }) {
   const [url, setUrl] = useState('');
   const [expanded, setExpanded] = useState(false);
   const { t } = useTranslation();
@@ -278,5 +278,7 @@ export function ChatImagePreview({ threadId, image }: { threadId: ThreadId; imag
     void window.hearth.chat.action(threadId, { action: 'image.read', id: image.id }).then((result) => { if (active && result.action === 'image.read') setUrl(`data:${result.image.mimeType};base64,${result.image.data}`); }).catch(() => undefined);
     return () => { active = false; };
   }, [image.id, threadId]);
-  return <><button type="button" onClick={() => setExpanded(true)} disabled={!url} className="block max-w-48 overflow-hidden rounded-lg border">{url ? <img src={url} alt={image.name} className="max-h-36 object-contain" /> : <span>{image.name}</span>}</button><Dialog open={expanded} onOpenChange={setExpanded}><DialogContent closeLabel={t('chatComposer.close')} aria-describedby={undefined} className="max-h-[90vh] max-w-[90vw]"><DialogTitle>{image.name}</DialogTitle><img src={url} alt={image.name} className="max-h-[80vh] max-w-full object-contain" /></DialogContent></Dialog></>;
+  const compact = variant === 'composer';
+  const previewSize = compact ? 'max-h-16 max-w-28' : 'max-h-48 max-w-80';
+  return <><button type="button" onClick={() => setExpanded(true)} disabled={!url} className={cn('inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted/30', previewSize)}>{url ? <img src={url} alt={image.name} className={cn('block h-auto w-auto object-contain', previewSize)} /> : <span className={cn('truncate px-3 py-2 text-xs text-muted-foreground', compact ? 'max-w-28' : 'max-w-80')}>{image.name}</span>}</button><Dialog open={expanded} onOpenChange={setExpanded}><DialogContent closeLabel={t('chatComposer.close')} aria-describedby={undefined} className="max-h-[90vh] max-w-[90vw]"><DialogTitle>{image.name}</DialogTitle><img src={url} alt={image.name} className="max-h-[80vh] max-w-full object-contain" /></DialogContent></Dialog></>;
 }

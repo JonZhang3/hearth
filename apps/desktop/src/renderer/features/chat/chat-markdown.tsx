@@ -6,7 +6,7 @@ import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
-import { LinkSquare01Icon, TextWrapIcon } from '@hugeicons/core-free-icons';
+import { Attachment01Icon, LinkSquare01Icon, TextWrapIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useTranslation } from 'react-i18next';
 
@@ -16,11 +16,12 @@ import { Popover, PopoverAnchor, PopoverContent } from '@hearth/ui/components/po
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { Toggle } from '@hearth/ui/components/toggle';
 import { cn } from '@hearth/ui/lib/utils';
-import type { ThreadId, WorkspaceId } from '@hearth/contracts';
+import type { ChatContext, ChatDraftDocument, ThreadId, WorkspaceId } from '@hearth/contracts';
 
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { useChatCodeScrollLeft, useChatCodeWrapIds } from './chat-disclosure';
 import { buildChatFileParentSuffixes, confirmChatFileLink, extractChatFileLinks, resolveChatFileLink, type ChatFileLink } from './chat-file-links';
+import { resolveInlineRanges } from './chat-composer-document';
 
 interface ChatMarkdownProps {
   content: string;
@@ -29,6 +30,7 @@ interface ChatMarkdownProps {
   codeBlockStateKey?: string;
   workspaceId?: WorkspaceId;
   workspacePath?: string;
+  document?: ChatDraftDocument;
   onOpenFile: (relativePath: string, line?: number, column?: number) => void;
 }
 
@@ -36,15 +38,24 @@ const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
   ...defaultSchema,
   protocols: {
     ...defaultSchema.protocols,
-    href: [...(defaultSchema.protocols?.href ?? []), 'file'],
+    href: [...(defaultSchema.protocols?.href ?? []), 'file', 'chat-reference'],
   },
 };
 
 /** Renders safe Chat Markdown with Workspace-aware file navigation. */
-export function ChatMarkdown({ content, streaming, threadId, codeBlockStateKey, workspaceId, workspacePath, onOpenFile }: ChatMarkdownProps) {
+export function ChatMarkdown({ content, streaming, threadId, codeBlockStateKey, workspaceId, workspacePath, document, onOpenFile }: ChatMarkdownProps) {
+  const inlineRanges = useMemo(() => resolveInlineRanges(content, document), [content, document]);
+  const referencedContexts = useMemo(() => new Map((document?.contexts ?? []).map((context) => [context.id, context])), [document?.contexts]);
+  const referencePlugin = useMemo(() => createChatReferencePlugin(content, document), [content, document]);
   const parsedFileLinks = useMemo(
-    () => workspacePath && !streaming ? extractChatFileLinks(content, workspacePath) : [],
-    [content, streaming, workspacePath],
+    () => workspacePath && !streaming ? [
+      ...extractChatFileLinks(content, workspacePath),
+      ...inlineRanges.flatMap(({ contextId }) => {
+        const context = referencedContexts.get(contextId);
+        return context?.kind === 'file' ? [chatContextFileLink(context, workspacePath)] : [];
+      }),
+    ] : [],
+    [content, inlineRanges, referencedContexts, streaming, workspacePath],
   );
   const requestedPaths = useMemo(
     () => [...new Set(parsedFileLinks.flatMap((target) => target.relativePath ? [target.relativePath] : []))].slice(0, 100),
@@ -83,11 +94,16 @@ export function ChatMarkdown({ content, streaming, threadId, codeBlockStateKey, 
 
   return <div className="markdown-preview prose prose-sm max-w-none break-words text-foreground dark:prose-invert prose-pre:bg-transparent prose-pre:p-0">
     <ReactMarkdown
-      urlTransform={(url) => url.startsWith('file:') ? url : defaultUrlTransform(url)}
-      remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
+      urlTransform={(url) => url.startsWith('file:') || url.startsWith('chat-reference:') ? url : defaultUrlTransform(url)}
+      remarkPlugins={[remarkGfm, remarkBreaks, remarkMath, referencePlugin]}
       rehypePlugins={[rehypeRaw, [rehypeSanitize, CHAT_MARKDOWN_SANITIZE_SCHEMA], rehypeKatex]}
       components={{
         a: ({ href, children }) => {
+          const context = chatReferenceContext(href, referencedContexts);
+          if (context) {
+            if (context.kind !== 'file') return <InlineChatReference context={context} />;
+            return fileTag(chatContextFileLink(context, workspacePath), children);
+          }
           const target = href && workspacePath ? resolveChatFileLink(href, workspacePath) : undefined;
           return target
             ? fileTag(target, children)
@@ -143,9 +159,72 @@ interface MarkdownAstNode {
   type?: string;
   tagName?: string;
   value?: string;
+  url?: string;
+  data?: Record<string, unknown>;
   properties?: { className?: unknown };
   children?: MarkdownAstNode[];
-  position?: { start?: { offset?: number; line?: number } };
+  position?: { start?: { offset?: number; line?: number }; end?: { offset?: number; line?: number } };
+}
+
+const CHAT_REFERENCE_SCHEME = 'chat-reference:';
+
+/** Turns persisted Composer reference ranges into semantic Markdown links without guessing from visible text. */
+export function createChatReferencePlugin(content: string, document?: ChatDraftDocument) {
+  const contexts = new Map((document?.contexts ?? []).map((context) => [context.id, context]));
+  const ranges = resolveInlineRanges(content, document).map((range) => ({ ...range, context: contexts.get(range.contextId) })).filter((range): range is typeof range & { context: ChatContext } => Boolean(range.context));
+  return () => (tree: MarkdownAstNode) => {
+    const visit = (parent: MarkdownAstNode): void => {
+      if (!parent.children) return;
+      parent.children = parent.children.flatMap((node) => {
+        if (node.type === 'text' && typeof node.value === 'string') return splitReferenceTextNode(node, ranges);
+        if (node.type !== 'link' && node.type !== 'code' && node.type !== 'inlineCode') visit(node);
+        return [node];
+      });
+    };
+    visit(tree);
+  };
+}
+
+function splitReferenceTextNode(node: MarkdownAstNode, ranges: Array<{ start: number; end: number; contextId: string; context: ChatContext }>): MarkdownAstNode[] {
+  const start = node.position?.start?.offset;
+  const end = node.position?.end?.offset;
+  if (start === undefined || end === undefined || !node.value) return [node];
+  const matches = ranges.filter((range) => range.start >= start && range.end <= end);
+  if (!matches.length) return [node];
+  const result: MarkdownAstNode[] = [];
+  let cursor = 0;
+  for (const match of matches) {
+    const relativeStart = match.start - start;
+    const relativeEnd = match.end - start;
+    if (node.value.slice(relativeStart, relativeEnd) !== contentSliceReference(match.context)) continue;
+    if (relativeStart > cursor) result.push({ type: 'text', value: node.value.slice(cursor, relativeStart) });
+    result.push({ type: 'link', url: `${CHAT_REFERENCE_SCHEME}${encodeURIComponent(match.context.id)}`, children: [{ type: 'text', value: node.value.slice(relativeStart, relativeEnd) }] });
+    cursor = relativeEnd;
+  }
+  if (!result.length) return [node];
+  if (cursor < node.value.length) result.push({ type: 'text', value: node.value.slice(cursor) });
+  return result;
+}
+
+function contentSliceReference(context: ChatContext): string {
+  return `@${context.label}`;
+}
+
+function chatReferenceContext(href: string | undefined, contexts: ReadonlyMap<string, ChatContext>): ChatContext | undefined {
+  if (!href?.startsWith(CHAT_REFERENCE_SCHEME)) return undefined;
+  try { return contexts.get(decodeURIComponent(href.slice(CHAT_REFERENCE_SCHEME.length))); }
+  catch { return undefined; }
+}
+
+/** Builds a Runtime-resolved target even for directory references that path heuristics intentionally reject. */
+function chatContextFileLink(context: ChatContext, workspacePath?: string): ChatFileLink {
+  const inferred = workspacePath ? resolveChatFileLink(context.label, workspacePath) : undefined;
+  if (inferred) return inferred;
+  return { path: context.label, sourcePath: context.label, relativePath: context.label, openable: false };
+}
+
+function InlineChatReference({ context }: { context: ChatContext }) {
+  return <span title={context.label} className="not-prose inline-flex max-w-full items-center gap-1 align-[-0.125em] font-mono text-[length:var(--ui-font-size)] leading-none text-primary"><HugeiconsIcon icon={Attachment01Icon} className="size-[1em] shrink-0" aria-hidden="true" /><span className="max-w-[30ch] truncate">{context.label}</span></span>;
 }
 
 /** Extracts every fenced code block before inline-code rendering can alter it. */

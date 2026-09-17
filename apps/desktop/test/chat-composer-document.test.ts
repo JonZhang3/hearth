@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { detectComposerTrigger, resolveInlineRanges } from '../src/renderer/features/chat/chat-composer-document';
+import { createChatReferencePlugin } from '../src/renderer/features/chat/chat-markdown';
 import type { ChatContext, ChatDraftDocument } from '@hearth/contracts';
 
 const context: ChatContext = { id: '40bd6ac2-2897-49f7-a451-31860c81c718', kind: 'file', label: 'src/main.ts', text: 'File: src/main.ts' };
@@ -31,4 +32,37 @@ test('preserves spaces and special characters in explicitly positioned paths', (
   const special = { ...context, label: 'a b/[c]#?.ts' };
   const text = `@${special.label}`;
   expect(resolveInlineRanges(text, { ...document, contexts: [special], inlineReferences: { version: 1, ranges: [{ contextId: context.id, start: 0, end: text.length }] } })).toHaveLength(1);
+});
+
+test('turns only persisted inline references into semantic markdown links', () => {
+  const content = `Review @${context.label} and leave @ordinary text unchanged`;
+  const start = content.indexOf('@');
+  const referenceDocument: ChatDraftDocument = {
+    ...document,
+    inlineReferences: { version: 1, ranges: [{ contextId: context.id, start, end: start + context.label.length + 1 }] },
+  };
+  const text = { type: 'text', value: content, position: { start: { offset: 0 }, end: { offset: content.length } } };
+  const tree = { type: 'root', children: [{ type: 'paragraph', children: [text] }] };
+
+  createChatReferencePlugin(content, referenceDocument)()(tree);
+
+  expect(tree.children[0]!.children).toEqual([
+    { type: 'text', value: 'Review ' },
+    { type: 'link', url: `chat-reference:${encodeURIComponent(context.id)}`, children: [{ type: 'text', value: `@${context.label}` }] },
+    { type: 'text', value: ' and leave @ordinary text unchanged' },
+  ]);
+});
+
+test('leaves stale reference ranges as ordinary markdown text', () => {
+  const content = 'Review ordinary text';
+  const staleDocument: ChatDraftDocument = {
+    ...document,
+    inlineReferences: { version: 1, ranges: [{ contextId: context.id, start: 7, end: 19 }] },
+  };
+  const text = { type: 'text', value: content, position: { start: { offset: 0 }, end: { offset: content.length } } };
+  const tree = { type: 'root', children: [{ type: 'paragraph', children: [text] }] };
+
+  createChatReferencePlugin(content, staleDocument)()(tree);
+
+  expect(tree.children[0]!.children).toEqual([text]);
 });
