@@ -723,7 +723,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                 : row.type === 'working'
                   ? <WorkingRow startedAt={row.startedAt} />
                   : row.type === 'thinking'
-                    ? <div className="flex h-8 items-center px-1 text-sm text-muted-foreground"><ThinkingShimmer>{t('chat.thinking')}</ThinkingShimmer></div>
+                    ? <div className="flex h-8 items-center text-sm text-muted-foreground"><ThinkingShimmer>{t('chat.thinking')}</ThinkingShimmer></div>
                     : row.type === 'turn-fold'
                       ? <TurnFoldRow durationMs={row.durationMs} expandable={row.hidden.length > 0} expanded={expandedTurns.has(row.turnId) && !collapsingTurns.has(row.turnId)} onExpandedChange={(expanded, trigger) => setTimelineDisclosureExpanded(row.turnId, expanded, trigger)} />
                       : row.type === 'tool-group'
@@ -979,15 +979,15 @@ function WorkingRow({ startedAt }: { startedAt: string }) {
     const timer = globalThis.setInterval(update, 1_000);
     return () => globalThis.clearInterval(timer);
   }, [startedAt, t]);
-  return <div className="flex h-8 items-center px-1 text-sm text-muted-foreground"><span ref={textRef} className="tabular-nums">{label()}</span></div>;
+  return <div className="flex h-8 items-center text-sm text-muted-foreground"><span ref={textRef} className="tabular-nums">{label()}</span></div>;
 }
 
 /** Toggles the intermediate output of one completed Turn. */
 function TurnFoldRow({ durationMs, expandable, expanded, onExpandedChange }: { durationMs: number | null; expandable: boolean; expanded: boolean; onExpandedChange: (expanded: boolean, trigger: HTMLButtonElement) => void }) {
   const { t } = useTranslation();
   const label = durationMs === null ? t('chat.worked') : t('chat.workedFor', { duration: formatChatDuration(durationMs) });
-  if (!expandable) return <div className="flex h-7 w-full items-center px-1 text-sm text-muted-foreground tabular-nums">{label}</div>;
-  return <button type="button" className="flex h-8 w-full items-center gap-1.5 border-b border-border/60 px-1 text-left text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={expanded} onClick={(event) => onExpandedChange(!expanded, event.currentTarget)}>
+  if (!expandable) return <div className="flex h-7 w-full items-center text-sm text-muted-foreground tabular-nums">{label}</div>;
+  return <button type="button" className="flex h-8 w-full items-center gap-1.5 border-b border-border/60 text-left text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={expanded} onClick={(event) => onExpandedChange(!expanded, event.currentTarget)}>
     <span>{label}</span>
     <HugeiconsIcon icon={ArrowRight01Icon} className={cn('t-acc-chevron size-4', expanded && 'rotate-90')} aria-hidden="true" />
   </button>;
