@@ -1,9 +1,7 @@
 import {
   Add01Icon,
-  ArtificialIntelligence08Icon,
   ArrowDown01Icon,
   ArrowRight01Icon,
-  ArrowUp01Icon,
   ArrowUpDoubleIcon,
   CloudUploadIcon,
   Delete01Icon,
@@ -19,7 +17,6 @@ import {
   GitPullRequestCreateIcon,
   ListIcon,
   MoreHorizontalIcon,
-  PauseIcon,
   PencilEdit01Icon,
   Refresh01Icon,
   SignatureIcon,
@@ -105,7 +102,7 @@ import { useTranslation } from 'react-i18next';
 
 import { VirtualTreeViewport } from '../../components/virtual-tree/virtual-tree';
 import { hasOperationalCommitMessageModel, useAppStore } from '../../store/app-store';
-import { formatSourceControlCompactNumber, formatSourceControlNumber } from './source-control-number-format';
+import { formatSourceControlNumber } from './source-control-number-format';
 import { getSourceControlData, resolveComparisonTarget, type SourceControlRefreshKind } from './source-control-data';
 import { getGitHubCommitUrl } from './source-control-history-actions';
 import { projectHistoryFileRows } from './source-control-history-file-tree';
@@ -115,7 +112,15 @@ import { CommitHistoryRow, type CommitHistoryDisplayRow } from './source-control
 import { SourceControlHistoryScope, type HistoryRefFilter } from './source-control-history-scope';
 import { SourceControlTargetPicker } from './source-control-target-picker';
 import { getSourceControlActionPolicy } from './source-control-action-policy';
+import { changeSourceControlPaths, commitSourceControlChanges } from './source-control-actions';
+import { SourceControlCommitMessageInput } from './source-control-commit-message-input';
+import {
+  getSourceControlOperationBusy,
+  runSourceControlOperation,
+  subscribeSourceControlOperation,
+} from './source-control-operation-state';
 import { useSourceControlRowAdapter } from './source-control-row-adapter';
+import { createSourceControlSelection } from './source-control-selection';
 import {
   resizePreviousSourceControlSectionFromKey,
   resizePreviousSourceControlSectionFromPointer,
@@ -129,7 +134,6 @@ import {
 import { projectSourceControlRows } from './source-control-tree-model';
 import {
   cancelSourceControlCommitMessage,
-  clearSourceControlCommitMessage,
   consumeSourceControlComposerError,
   generateSourceControlCommitMessage,
   getSourceControlComposerState,
@@ -159,7 +163,7 @@ const MUTATION_REFRESH_SUPPRESSION_TIMEOUT_MS = 5_000;
 const VIRTUAL_ROWS_END_REACHED_THRESHOLD = 5;
 // The placeholder is never treated as validated data or displayed as an empty repository.
 const EMPTY_STATUS: GitStatusResult = {
-  branch: null, head: null, upstream: null, ahead: 0, behind: 0, operation: 'none', entries: [], didHitLimit: false,
+  branch: null, head: null, upstream: null, ahead: 0, behind: 0, operation: 'none', entries: [],
 };
 const EMPTY_BRANCHES: GitBranch[] = [];
 const EMPTY_REMOTES: GitRemote[] = [];
@@ -608,10 +612,6 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     (value: number) => formatSourceControlNumber(value, locale),
     [locale],
   );
-  const formatCompactNumber = useCallback(
-    (value: number) => formatSourceControlCompactNumber(value, locale),
-    [locale],
-  );
   const preferences = useAppStore((state) => (
     state.workspaceSession?.workspaceId === workspaceId
       ? state.workspaceSession.sidebar.sourceControl
@@ -645,7 +645,10 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   const [historyFilesLoading, setHistoryFilesLoading] = useState<Set<string>>(() => new Set());
   const [worktreeHistoryExpanded, setWorktreeHistoryExpanded] = useState(restoredViewState?.worktreeHistoryExpanded ?? false);
   const [collapsedHistoryPaths, setCollapsedHistoryPaths] = useState<Set<string>>(() => new Set(restoredViewState?.collapsedHistoryPaths ?? []));
-  const [busy, setBusy] = useState(false);
+  const busy = useSyncExternalStore(
+    useCallback((listener) => subscribeSourceControlOperation(workspaceId, listener), [workspaceId]),
+    useCallback(() => getSourceControlOperationBusy(workspaceId), [workspaceId]),
+  );
   const [foregroundRefreshing, setForegroundRefreshing] = useState(false);
   const [changesMenuOpen, setChangesMenuOpen] = useState(false);
   const [commitsMenuOpen, setCommitsMenuOpen] = useState(false);
@@ -899,18 +902,10 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     window.clearTimeout(mutationRefreshSuppressionTimerRef.current);
   }, []);
 
-  const configuredHistoryRefFilter = preferences?.historyRefFilter;
-  const historyRefMode = configuredHistoryRefFilter?.mode ?? 'auto';
-  const historyRefsKey = historyRefMode === 'custom'
-    ? [...(configuredHistoryRefFilter?.mode === 'custom' ? configuredHistoryRefFilter.refs : [])].toSorted().join('\0')
-    : '';
-  const refreshSelection = useMemo(() => ({
-    targetBranch: preferences?.targetBranch ?? null,
-    historyFollowComparison: preferences?.historyFollowComparison ?? true,
-    historyRefFilter: historyRefMode === 'custom'
-      ? { mode: 'custom' as const, refs: historyRefsKey ? historyRefsKey.split('\0') : [] }
-      : { mode: historyRefMode },
-  }), [historyRefMode, historyRefsKey, preferences?.historyFollowComparison, preferences?.targetBranch]);
+  const refreshSelection = useMemo(
+    () => createSourceControlSelection(preferences),
+    [preferences],
+  );
 
   /** Reuses valid cached data and limits the global loading affordance to explicit refreshes. */
   const refresh = useCallback(async (
@@ -1239,26 +1234,26 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   /** Runs a mutation with shared busy, refresh, project sync, and error handling. */
   const mutate = useCallback(async (operation: () => Promise<unknown>, projectChanged = false) => {
     if (busy || !snapshot.validated) return;
-    mutationRefreshActiveRef.current = true;
-    setBusy(true);
-    try {
-      await operation();
-      if (projectChanged) await syncProject(projectId);
-    } catch (reason) {
-      toast.error(errorMessage(reason));
-    } finally {
-      // Runtime emits one mutation-origin invalidation after the RPC settles. Arm suppression before
-      // refreshing so that delayed transport cannot duplicate this completed-operation refresh.
-      mutationRefreshActiveRef.current = false;
-      suppressNextMutationRefreshRef.current = true;
-      window.clearTimeout(mutationRefreshSuppressionTimerRef.current);
-      mutationRefreshSuppressionTimerRef.current = window.setTimeout(() => {
-        suppressNextMutationRefreshRef.current = false;
-        mutationRefreshSuppressionTimerRef.current = undefined;
-      }, MUTATION_REFRESH_SUPPRESSION_TIMEOUT_MS);
-      await refresh();
-      setBusy(false);
-    }
+    await runSourceControlOperation(workspaceId, async () => {
+      mutationRefreshActiveRef.current = true;
+      try {
+        await operation();
+        if (projectChanged) await syncProject(projectId);
+      } catch (reason) {
+        toast.error(errorMessage(reason));
+      } finally {
+        // Runtime emits one mutation-origin invalidation after the RPC settles. Arm suppression before
+        // refreshing so that delayed transport cannot duplicate this completed-operation refresh.
+        mutationRefreshActiveRef.current = false;
+        suppressNextMutationRefreshRef.current = true;
+        window.clearTimeout(mutationRefreshSuppressionTimerRef.current);
+        mutationRefreshSuppressionTimerRef.current = window.setTimeout(() => {
+          suppressNextMutationRefreshRef.current = false;
+          mutationRefreshSuppressionTimerRef.current = undefined;
+        }, MUTATION_REFRESH_SUPPRESSION_TIMEOUT_MS);
+        await refresh();
+      }
+    });
   }, [busy, projectId, refresh, syncProject, snapshot.validated]);
 
   /** Opens a typed diff tab and lets the Runtime own snapshot resolution. */
@@ -1337,7 +1332,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
       if (busy) return;
       if (action === 'stage' || action === 'unstage') {
         const paths = row.actions[action];
-        if (paths.length) void mutate(() => window.hearth.git.change({ workspaceId, action, paths: [...paths] }));
+        if (paths.length) void mutate(() => changeSourceControlPaths(window.hearth.git, { workspaceId, action, paths }));
         return;
       }
       if (action === 'delete' || action === 'discard') {
@@ -1691,11 +1686,16 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     const message = commitMessage.trim();
     if (!message) return;
     void mutate(async () => {
-      await window.hearth.git.commit({ workspaceId, message, all, amend, signoff });
-      clearSourceControlCommitMessage(workspaceId);
+      await commitSourceControlChanges(window.hearth.git, {
+        workspaceId,
+        message,
+        all,
+        amend,
+        signoff,
+        remoteAction,
+      });
       setHistory([]);
       setHistoryCursor(undefined);
-      if (remoteAction) await window.hearth.git.remote({ workspaceId, action: remoteAction });
     });
   }, [amend, commitMessage, mutate, signoff, workspaceId]);
 
@@ -1718,16 +1718,10 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     }
   }, [t, workspaceId]);
 
-  /** Stages every unresolved, unstaged, or untracked status path exactly once. */
+  /** Stages the complete worktree without constructing one argument per status path. */
   const stageAll = useCallback((): void => {
-    const paths = [...new Set(
-      (status?.entries ?? [])
-        .filter((entry) => entry.area === 'conflict' || entry.area === 'unstaged' || entry.area === 'untracked')
-        .map((entry) => entry.path),
-    )];
-    if (!paths.length) return;
-    void mutate(() => window.hearth.git.change({ workspaceId, action: 'stage', paths }));
-  }, [mutate, status?.entries, workspaceId]);
+    void mutate(() => window.hearth.git.change({ workspaceId, action: 'stage-all' }));
+  }, [mutate, workspaceId]);
 
   /** Runs one branch action and refreshes Project worktree metadata when HEAD can change. */
   const runBranch = useCallback((input: GitBranchActionInput) => {
@@ -1886,7 +1880,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     : actionPolicy.primary.kind === 'amend'
       ? PencilEdit01Icon
       : actionPolicy.primary.kind === 'push'
-        ? ArrowUp01Icon
+        ? CloudUploadIcon
         : actionPolicy.primary.kind === 'publish'
           ? CloudUploadIcon
           : GitCommitHorizontalIcon;
@@ -1967,12 +1961,12 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                 <div tabIndex={0} aria-label={comparisonTooltipLabel} className="flex items-center gap-3 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   {hasComparisonMetrics ? <>
                     {compareAhead || compareBehind ? <div className="flex items-center gap-1.5 text-muted-foreground">
-                      {compareAhead ? <span>↑{formatCompactNumber(compareAhead)}</span> : null}
-                      {compareBehind ? <span>↓{formatCompactNumber(compareBehind)}</span> : null}
+                      {compareAhead ? <span>↑{formatNumber(compareAhead)}</span> : null}
+                      {compareBehind ? <span>↓{formatNumber(compareBehind)}</span> : null}
                     </div> : null}
                     {compareAdditions || compareDeletions ? <div className="flex items-center gap-1.5">
-                      {compareAdditions ? <span className="text-git-added">+{formatCompactNumber(compareAdditions)}</span> : null}
-                      {compareDeletions ? <span className="text-git-deleted">-{formatCompactNumber(compareDeletions)}</span> : null}
+                      {compareAdditions ? <span className="text-git-added">+{formatNumber(compareAdditions)}</span> : null}
+                      {compareDeletions ? <span className="text-git-deleted">-{formatNumber(compareDeletions)}</span> : null}
                     </div> : null}
                   </> : <span className="text-muted-foreground">{t(hasComparisonLineStats ? 'sourceControl.comparisonNoDifference' : 'sourceControl.comparisonUnavailable')}</span>}
                 </div>
@@ -2009,7 +2003,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           onRetry={() => void refresh()}
           id="changes"
           title={t('sourceControl.changes')}
-          count={snapshot.status ? `${formatNumber(allEntries.length)}${status.didHitLimit ? '+' : ''}` : '…'}
+          count={snapshot.status ? formatNumber(allEntries.length) : '…'}
           collapsed={collapsed.has('changes')}
           onCollapsedChange={setCollapsed}
           className={cn('min-h-56', hasPersistedSectionHeight ? 'flex-[2_1_0%]' : 'flex-[2_1_45%]')}
@@ -2049,17 +2043,19 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
         >
           {() => (<>
           <div className="space-y-2 p-2">
-            <div className="relative">
-              <Textarea disabled={actionPolicy.composer.disabled} value={commitMessage} onChange={(event) => setSourceControlCommitMessage(workspaceId, event.target.value)} placeholder={t('sourceControl.commitPlaceholder')} rows={2} className="min-h-[calc(2lh+1rem+2px)] max-h-[calc(6lh+1rem+2px)] resize-none overflow-y-auto pr-9" />
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" className="group absolute right-1.5 top-1.5" disabled={!generatingCommitMessage && (!commitMessageModelAvailable || !status?.entries.length)} aria-label={t(generatingCommitMessage ? 'sourceControl.cancelCommitMessageGeneration' : 'sourceControl.generateCommitMessage')} onClick={() => void (generatingCommitMessage ? cancelCommitMessageGeneration() : generateCommitMessage())}>
-                    {generatingCommitMessage ? <><Spinner className="group-hover:hidden" /><HugeiconsIcon icon={PauseIcon} strokeWidth={1.8} className="hidden text-destructive group-hover:block" /></> : <HugeiconsIcon icon={ArtificialIntelligence08Icon} strokeWidth={1.8} />}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="left">{generatingCommitMessage ? t('sourceControl.cancelCommitMessageGeneration') : commitMessageModelAvailable ? t('sourceControl.generateCommitMessage') : t('sourceControl.generateCommitMessageUnavailable')}</TooltipContent>
-              </Tooltip>
-            </div>
+            <SourceControlCommitMessageInput
+              disabled={actionPolicy.composer.disabled}
+              value={commitMessage}
+              placeholder={t('sourceControl.commitPlaceholder')}
+              generating={generatingCommitMessage}
+              canGenerate={commitMessageModelAvailable && Boolean(status?.entries.length)}
+              generateLabel={t('sourceControl.generateCommitMessage')}
+              cancelGenerationLabel={t('sourceControl.cancelCommitMessageGeneration')}
+              generationUnavailableLabel={t('sourceControl.generateCommitMessageUnavailable')}
+              onChange={(value) => setSourceControlCommitMessage(workspaceId, value)}
+              onGenerate={() => void generateCommitMessage()}
+              onCancelGeneration={() => void cancelCommitMessageGeneration()}
+            />
             <ButtonGroup className="w-full">
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -2099,7 +2095,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                 <ContextMenuContent className="w-max max-w-[calc(100vw-1rem)]">
                   <ContextMenuGroup>
                     <ContextMenuItem disabled={!actionPolicy.menu.commitAll} onSelect={() => commit(true)}><HugeiconsIcon icon={GitCommitHorizontalIcon} strokeWidth={1.8} />{t('sourceControl.commitAll')}</ContextMenuItem>
-                    <ContextMenuItem disabled={!actionPolicy.menu.commitPush} onSelect={() => commit(false, 'push')}><HugeiconsIcon icon={ArrowUp01Icon} strokeWidth={1.8} />{t('sourceControl.commitPush')}</ContextMenuItem>
+                    <ContextMenuItem disabled={!actionPolicy.menu.commitPush} onSelect={() => commit(false, 'push')}><HugeiconsIcon icon={CloudUploadIcon} strokeWidth={1.8} />{t('sourceControl.commitPush')}</ContextMenuItem>
                     <ContextMenuItem disabled={!actionPolicy.menu.commitSync} onSelect={() => commit(false, 'sync')}><HugeiconsIcon icon={GitCompareArrowsIcon} strokeWidth={1.8} />{t('sourceControl.commitSync')}</ContextMenuItem>
                   </ContextMenuGroup>
                   <ContextMenuSeparator />
@@ -2109,7 +2105,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                   </ContextMenuGroup>
                   <ContextMenuSeparator />
                   <ContextMenuGroup>
-                    <ContextMenuItem disabled={!actionPolicy.menu.push} onSelect={() => runRemote('push')}><HugeiconsIcon icon={ArrowUp01Icon} strokeWidth={1.8} />{t('sourceControl.push')}</ContextMenuItem>
+                    <ContextMenuItem disabled={!actionPolicy.menu.push} onSelect={() => runRemote('push')}><HugeiconsIcon icon={CloudUploadIcon} strokeWidth={1.8} />{t('sourceControl.push')}</ContextMenuItem>
                     <ContextMenuItem disabled={!actionPolicy.menu.forcePush} onSelect={() => runRemote('force-push')}><HugeiconsIcon icon={ArrowUpDoubleIcon} strokeWidth={1.8} />{t('sourceControl.forcePush')}</ContextMenuItem>
                     <ContextMenuItem disabled><HugeiconsIcon icon={GitPullRequestCreateIcon} strokeWidth={1.8} />{t('sourceControl.createPr')}</ContextMenuItem>
                     <ContextMenuItem disabled><HugeiconsIcon icon={GitPullRequestCreateArrowIcon} strokeWidth={1.8} />{t('sourceControl.pushBeforePr')}</ContextMenuItem>
@@ -2362,7 +2358,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
             setDestructiveRequest(undefined);
             if (request?.kind === 'discard' && request.area && request.paths?.length) {
               const { area, paths } = request;
-              void mutate(() => window.hearth.git.change({ workspaceId, action: 'discard', paths: [...paths], area }));
+              void mutate(() => changeSourceControlPaths(window.hearth.git, { workspaceId, action: 'discard', paths, area }));
             }
             else if (request?.branch) runBranch({ workspaceId, action: 'delete', branch: request.branch.name });
           }}>{t('common.confirm')}</AlertDialogAction></AlertDialogFooter>

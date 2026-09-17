@@ -55,17 +55,14 @@ export const GitStatusResultSchema = z.object({
   ahead: z.number().int().nonnegative(),
   behind: z.number().int().nonnegative(),
   operation: GitOperationStateSchema,
-  entries: z.array(GitFileChangeSchema).max(1_000),
-  didHitLimit: z.boolean(),
+  entries: z.array(GitFileChangeSchema),
 });
 export type GitStatusResult = z.infer<typeof GitStatusResultSchema>;
 
-/** Carries bounded status paths so comparison totals can include untracked files without rescanning status. */
 export const GitCompareInputSchema = z.object({
   workspaceId: WorkspaceIdSchema,
   target: GitRefSchema,
-  untrackedPaths: z.array(FileRelativePathSchema).max(1_000).optional(),
-});
+}).strict();
 export type GitCompareInput = z.infer<typeof GitCompareInputSchema>;
 
 export const GitCompareResultSchema = z.object({
@@ -79,8 +76,7 @@ export const GitCompareResultSchema = z.object({
     additions: z.number().int().nonnegative(),
     deletions: z.number().int().nonnegative(),
   }).optional(),
-  entries: z.array(GitFileChangeSchema).max(1_000),
-  didHitLimit: z.boolean(),
+  entries: z.array(GitFileChangeSchema),
 });
 export type GitCompareResult = z.infer<typeof GitCompareResultSchema>;
 
@@ -272,12 +268,18 @@ export const GitDiffResultSchema = z.object({
 });
 export type GitDiffResult = z.infer<typeof GitDiffResultSchema>;
 
-export const GitChangeInputSchema = z.object({
-  workspaceId: WorkspaceIdSchema,
-  action: z.enum(['stage', 'unstage', 'discard']),
-  paths: z.array(FileRelativePathSchema).min(1).max(1_000),
-  area: GitFileAreaSchema.optional(),
-});
+export const GitChangeInputSchema = z.discriminatedUnion('action', [
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.literal('stage-all'),
+  }).strict(),
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.enum(['stage', 'unstage', 'discard']),
+    paths: z.array(FileRelativePathSchema).min(1).max(1_000),
+    area: GitFileAreaSchema.optional(),
+  }).strict(),
+]);
 export type GitChangeInput = z.infer<typeof GitChangeInputSchema>;
 
 export const GitCommitInputSchema = z.object({

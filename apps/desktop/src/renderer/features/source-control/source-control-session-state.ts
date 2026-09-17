@@ -57,20 +57,32 @@ export function clearSourceControlCommitMessage(workspaceId: WorkspaceId): void 
   setSourceControlCommitMessage(workspaceId, '');
 }
 
-/** Owns generation independently of the mounted Source Control panel. */
-export async function generateSourceControlCommitMessage(workspaceId: WorkspaceId): Promise<void> {
+/** Owns generation independently of mounted surfaces while preserving explicit user edits by default. */
+export async function generateSourceControlCommitMessage(
+  workspaceId: WorkspaceId,
+  options: {
+    replaceDraft?: 'if-unchanged' | 'always';
+    scope?: 'auto' | 'staged' | 'working-tree';
+  } = {},
+): Promise<string | undefined> {
   const generation = (generations.get(workspaceId) ?? 0) + 1;
   generations.set(workspaceId, generation);
   const draftAtStart = getSourceControlComposerState(workspaceId).message;
   updateComposer(workspaceId, (current) => ({ ...current, error: undefined, generating: true }));
   try {
-    const result = await window.hearth.providers.generateCommitMessage(workspaceId);
-    if (generations.get(workspaceId) !== generation || result.status === 'cancelled') return;
+    const result = await window.hearth.providers.generateCommitMessage({
+      workspaceId,
+      scope: options.scope ?? 'auto',
+    });
+    if (generations.get(workspaceId) !== generation || result.status === 'cancelled') return undefined;
     updateComposer(workspaceId, (current) => ({
       ...current,
       generating: false,
-      message: current.message === draftAtStart ? result.message : current.message,
+      message: options.replaceDraft === 'always' || current.message === draftAtStart
+        ? result.message
+        : current.message,
     }));
+    return result.message;
   } catch (reason) {
     if (generations.get(workspaceId) !== generation) return;
     updateComposer(workspaceId, (current) => ({
@@ -78,6 +90,7 @@ export async function generateSourceControlCommitMessage(workspaceId: WorkspaceI
       error: reason instanceof Error ? reason.message : String(reason),
       generating: false,
     }));
+    return undefined;
   } finally {
     if (generations.get(workspaceId) === generation) {
       updateComposer(workspaceId, (current) => current.generating

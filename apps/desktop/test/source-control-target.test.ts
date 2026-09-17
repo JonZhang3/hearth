@@ -11,7 +11,6 @@ const status = {
   behind: 0,
   operation: 'none',
   entries: [],
-  didHitLimit: false,
 } satisfies GitStatusResult;
 
 const branches = [

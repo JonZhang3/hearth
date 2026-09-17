@@ -44,6 +44,7 @@ import {
   type ProviderMaintenancePrepareInput,
   type ProviderMaintenanceResult,
   type CancelCommitMessageGenerationResult,
+  type GenerateCommitMessageInput,
   type GenerateCommitMessageResult,
   type ProviderSettingsEntry,
   type ProviderSettingsPatch,
@@ -186,7 +187,7 @@ export interface HearthGitApi {
   onChanged(listener: (event: GitChangedEvent) => void): () => void;
   status(workspaceId: WorkspaceId): Promise<GitStatusResult>;
   decorations(workspaceId: WorkspaceId): Promise<GitDecorationResult>;
-  compare(workspaceId: WorkspaceId, target: string, untrackedPaths?: readonly string[]): Promise<GitCompareResult | null>;
+  compare(workspaceId: WorkspaceId, target: string): Promise<GitCompareResult | null>;
   historyContext(workspaceId: WorkspaceId, selection: GitHistorySelection): Promise<GitHistoryContext>;
   historyCount(workspaceId: WorkspaceId, scope: GitHistoryScope): Promise<GitHistoryCountResult>;
   history(workspaceId: WorkspaceId, scope: GitHistoryScope, filter: GitHistoryFilter, cursor?: string): Promise<GitHistoryPage>;
@@ -268,7 +269,7 @@ export interface HearthProviderApi {
   getApplicationSettings(): Promise<ProviderApplicationSettings>;
   updateApplicationSettings(patch: ProviderApplicationSettingsPatch): Promise<ProviderApplicationSettings>;
   maintain(input: ProviderMaintenancePrepareInput): Promise<ProviderMaintenanceResult | null>;
-  generateCommitMessage(workspaceId: WorkspaceId): Promise<GenerateCommitMessageResult>;
+  generateCommitMessage(input: GenerateCommitMessageInput): Promise<GenerateCommitMessageResult>;
   cancelCommitMessageGeneration(workspaceId: WorkspaceId): Promise<CancelCommitMessageGenerationResult>;
   onChanged(listener: (event: ProviderChangedEvent) => void): () => void;
 }
@@ -419,7 +420,7 @@ const providers: HearthProviderApi = {
   getApplicationSettings: () => ipcRenderer.invoke('hearth:provider:application-settings:get'),
   updateApplicationSettings: (patch) => ipcRenderer.invoke('hearth:provider:application-settings:update', patch),
   maintain: (input) => ipcRenderer.invoke('hearth:provider:maintain', input),
-  generateCommitMessage: (workspaceId) => ipcRenderer.invoke('hearth:provider:generate-commit-message', workspaceId),
+  generateCommitMessage: (input) => ipcRenderer.invoke('hearth:provider:generate-commit-message', input),
   cancelCommitMessageGeneration: (workspaceId) => ipcRenderer.invoke('hearth:provider:cancel-commit-message-generation', workspaceId),
   onChanged: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
@@ -577,12 +578,7 @@ const git: HearthGitApi = {
   },
   status: (workspaceId) => ipcRenderer.invoke('hearth:git:status', { workspaceId }),
   decorations: (workspaceId) => ipcRenderer.invoke('hearth:git:decorations', { workspaceId }),
-  compare: (workspaceId, target, untrackedPaths) =>
-    ipcRenderer.invoke('hearth:git:compare', {
-      workspaceId,
-      target,
-      ...(untrackedPaths ? { untrackedPaths } : {}),
-    }),
+  compare: (workspaceId, target) => ipcRenderer.invoke('hearth:git:compare', { workspaceId, target }),
   historyContext: (workspaceId, selection) =>
     ipcRenderer.invoke('hearth:git:history-context', {
       workspaceId,

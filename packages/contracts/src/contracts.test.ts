@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ApplicationSessionSchema, AvailableExternalApplicationSchema, BrowserGuestRegistrationSchema, BrowserPreviewFrameSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, OpenWithApplicationInputSchema, DirectoryEntrySchema, FileCreateOutcomeSchema, FileRenameOutcomeSchema, FileSearchInputSchema, FileSearchResultSchema, GenerateCommitMessageResultSchema, GitChangedEventSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffSourceSchema, GitDiffTabSchema, GitHistoryAuthorsResultSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryItemSchema, GitTagCreateInputSchema, PlaceholderTabSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCloneProgressEventSchema, ProjectCreateInputSchema, parseProjectCloneRemoteUrl, parseRuntimeResult, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderAuthSchema, ProviderCapabilitiesSchema, ProviderModelSchema, ProviderResumeCursorSchema, RUNTIME_PROTOCOL_VERSION, RuntimeReadyEventSchema, RuntimeRequestSchema, RuntimeResponseSchema, RuntimeWireMessageSchema, TerminalAgentProviderSessionSchema, TerminalLinkClassificationSchema, TerminalLinkTargetSchema, TerminalTabSchema, WorkspaceSessionSchema } from './index';
+import { ApplicationSessionSchema, AvailableExternalApplicationSchema, BrowserGuestRegistrationSchema, BrowserPreviewFrameSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, OpenWithApplicationInputSchema, DirectoryEntrySchema, FileCreateOutcomeSchema, FileRenameOutcomeSchema, FileSearchInputSchema, FileSearchResultSchema, GenerateCommitMessageResultSchema, GitChangedEventSchema, GitChangeInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffSourceSchema, GitDiffTabSchema, GitHistoryAuthorsResultSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryItemSchema, GitTagCreateInputSchema, PlaceholderTabSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCloneProgressEventSchema, ProjectCreateInputSchema, parseProjectCloneRemoteUrl, parseRuntimeResult, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderAuthSchema, ProviderCapabilitiesSchema, ProviderModelSchema, ProviderResumeCursorSchema, RUNTIME_PROTOCOL_VERSION, RuntimeReadyEventSchema, RuntimeRequestSchema, RuntimeResponseSchema, RuntimeWireMessageSchema, TerminalAgentProviderSessionSchema, TerminalLinkClassificationSchema, TerminalLinkTargetSchema, TerminalTabSchema, WorkspaceSessionSchema } from './index';
 import { ProjectUpdateInputSchema, WorkspaceCreateInputSchema, WorkspaceReferenceSearchResultSchema, WorkspaceRemoveInputSchema, WorkspaceRemoveResultSchema, WorkspaceUpdateInputSchema } from './workspace';
 import { ChatEmptyTabMoveInputSchema, ChatTabCreateInputSchema, ChatTabOpenInputSchema } from './chat';
 
@@ -344,20 +344,19 @@ describe('runtime contracts', () => {
     ).toBeFalse();
   });
 
-  test('bounds Git comparison paths and preserves optional aggregate line statistics', () => {
+  test('keeps Git comparison input Runtime-owned and preserves optional aggregate line statistics', () => {
     expect(parseRuntimeResult('git.compare', null)).toBeNull();
-    expect(
-      GitCompareInputSchema.parse({
-        workspaceId: 'workspace-1',
-        target: 'origin/main',
-        untrackedPaths: ['src/new.ts'],
-      }).untrackedPaths,
-    ).toEqual(['src/new.ts']);
+    const compareInput = GitCompareInputSchema.parse({
+      workspaceId: 'workspace-1',
+      target: 'origin/main',
+    });
+    expect(String(compareInput.workspaceId)).toBe('workspace-1');
+    expect(compareInput.target).toBe('origin/main');
     expect(
       GitCompareInputSchema.safeParse({
         workspaceId: 'workspace-1',
         target: 'main',
-        untrackedPaths: Array.from({ length: 1_001 }, (_, index) => `file-${index}.txt`),
+        untrackedPaths: ['src/new.ts'],
       }).success,
     ).toBeFalse();
     expect(
@@ -369,7 +368,6 @@ describe('runtime contracts', () => {
         behind: 0,
         lineStats: { additions: 4, deletions: 2 },
         entries: [],
-        didHitLimit: false,
       }).lineStats,
     ).toEqual({ additions: 4, deletions: 2 });
     expect(
@@ -380,9 +378,25 @@ describe('runtime contracts', () => {
         ahead: 0,
         behind: 0,
         entries: [],
-        didHitLimit: false,
       }).lineStats,
     ).toBeUndefined();
+  });
+
+  test('supports native stage-all while bounding path-scoped Git mutations', () => {
+    expect(GitChangeInputSchema.parse({
+      workspaceId: 'workspace-1',
+      action: 'stage-all',
+    }).action).toBe('stage-all');
+    expect(GitChangeInputSchema.safeParse({
+      workspaceId: 'workspace-1',
+      action: 'stage-all',
+      paths: ['unexpected.txt'],
+    }).success).toBeFalse();
+    expect(GitChangeInputSchema.safeParse({
+      workspaceId: 'workspace-1',
+      action: 'stage',
+      paths: Array.from({ length: 1_001 }, (_, index) => `file-${index}.txt`),
+    }).success).toBeFalse();
   });
 
   test('validates Git watch requests, invalidations, and rename-aware diff sources', () => {

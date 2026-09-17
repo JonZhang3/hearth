@@ -74,6 +74,7 @@ import { BrowserAnnotationTray } from '../browser/browser-annotation-tray';
 import { BrowserFloatingPreview } from '../browser/browser-floating-preview';
 import { useBrowserWorkspaceState } from '../browser/browser-workspace-state';
 import { SourceControlPanel } from "../source-control/source-control-panel";
+import { SourceControlStatusBar } from "../source-control/source-control-status-bar";
 import { workspaceNeedsFileWatch, workspaceNeedsGitWatch } from "../files/file-watch-policy";
 import { useWorkspaceFileWatch } from "../files/use-workspace-file-watch";
 import { useWorkspaceGitWatch } from "../files/use-workspace-git-watch";
@@ -266,12 +267,14 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   const model = useWorkspaceModel();
   const [providerHistoryGroupId, setProviderHistoryGroupId] = useState<WorkspaceTabGroupId>();
   const isMac = window.hearth.getPlatform() === "darwin";
+  const standalone = model.application?.currentView === "standalone-chat";
   const fileWatchNeeded = workspaceNeedsFileWatch(model.workspaceSession);
   const gitWatchNeeded = workspaceNeedsGitWatch(model.workspaceSession);
   const gitEnabled = model.currentProject?.vcs === 'git';
+  const statusBarGitActive = Boolean(model.workspaceSession && gitEnabled && !standalone);
 
-  useWorkspaceFileWatch(model.workspaceSession?.workspaceId, fileWatchNeeded);
-  useWorkspaceGitWatch(model.workspaceSession?.workspaceId, gitWatchNeeded && gitEnabled);
+  useWorkspaceFileWatch(model.workspaceSession?.workspaceId, fileWatchNeeded || statusBarGitActive);
+  useWorkspaceGitWatch(model.workspaceSession?.workspaceId, (gitWatchNeeded && gitEnabled) || statusBarGitActive);
 
   useEffect(() => {
     void initializeWorkspace();
@@ -335,7 +338,6 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
     // Offcanvas collapse needs the retained width to move the fixed Sidebar fully out of view.
     "--sidebar-width": `${sidebarOpen ? layoutWidths.shellSidebarWidth : sidebarWidth}px`,
   } as CSSProperties;
-  const standalone = model.application?.currentView === "standalone-chat";
   const terminalLayoutVisible = Boolean(!standalone && model.workspaceSession);
   const workspaceId = model.workspaceSession?.workspaceId;
   const hiddenTabIds = useMemo(() => new Set(Object.keys(pendingTabClosures)), [pendingTabClosures]);
@@ -438,6 +440,12 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   const handleActivateTab = useCallback((tabId: string) => { void model.activateTab(tabId); }, [model.activateTab]);
   const handlePinTab = useCallback((tabId: string) => { void model.pinTab(tabId); }, [model.pinTab]);
   const handleActivateTool = useCallback((toolId: WorkspaceSidebarTool) => { void model.setSidebarTool(toolId); }, [model.setSidebarTool]);
+  const openSourceControl = useCallback(() => {
+    void (async () => {
+      await model.setSidebarTool('source-control');
+      await model.setSidebarVisible(true);
+    })();
+  }, [model.setSidebarTool, model.setSidebarVisible]);
   const handleCloseTab = useCallback((tabId: string) => {
     if (workspaceId) useBrowserWorkspaceState.getState().removeTab(workspaceId, tabId);
     void model.closeTab(tabId);
@@ -552,7 +560,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
       >
         <div
           className={cn(
-            "relative flex min-h-0 min-w-0 flex-1 transition-[padding-left] duration-200 ease-linear md:py-2 md:pr-2",
+            "relative flex min-h-0 min-w-0 flex-1 transition-[padding-left] duration-200 ease-linear md:pt-2 md:pr-2",
             !sidebarOpen && "md:pl-2",
           )}
         >
@@ -637,7 +645,15 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
           )}
           </SidebarInset>
         </div>
-        <footer className="h-6 w-full shrink-0" data-workbench-status-bar />
+        <footer className="flex h-8 w-full shrink-0 items-center justify-end" data-workbench-status-bar>
+          {statusBarGitActive && workspaceId && model.workspaceSession ? (
+            <SourceControlStatusBar
+              workspaceId={workspaceId}
+              preferences={model.workspaceSession.sidebar.sourceControl}
+              onOpenSourceControl={openSourceControl}
+            />
+          ) : null}
+        </footer>
       </div>
       <ProviderHistoryDialog
         open={Boolean(providerHistoryGroupId)}

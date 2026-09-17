@@ -100,7 +100,7 @@ describe('commit message generation', () => {
     } as unknown as ProviderRegistry;
     const git = {
       getWorkspacePath: () => '/trusted/workspace',
-      commitMessageContext: (_workspaceId: unknown, signal: AbortSignal) => {
+      commitMessageContext: (_workspaceId: unknown, _scope: unknown, signal: AbortSignal) => {
         contextSignal = signal;
         resolveContextStarted();
         return new Promise<never>(() => undefined);

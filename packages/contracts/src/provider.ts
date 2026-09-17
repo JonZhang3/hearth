@@ -343,9 +343,14 @@ export type ProviderMaintenanceResult = z.infer<typeof ProviderMaintenanceResult
 export const GenerateCommitMessageInputSchema = z
   .object({
     workspaceId: z.string().min(1).brand<'WorkspaceId'>(),
+    scope: z.enum(['auto', 'staged', 'working-tree']).default('auto'),
   })
   .strict();
 export type GenerateCommitMessageInput = z.infer<typeof GenerateCommitMessageInputSchema>;
+export const CancelCommitMessageGenerationInputSchema = z
+  .object({ workspaceId: z.string().min(1).brand<'WorkspaceId'>() })
+  .strict();
+export type CancelCommitMessageGenerationInput = z.infer<typeof CancelCommitMessageGenerationInputSchema>;
 export const CancelCommitMessageGenerationResultSchema = z.object({
   cancelled: z.boolean(),
 });

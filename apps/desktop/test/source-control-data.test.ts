@@ -8,7 +8,7 @@ import {
 
 const workspaceId = WorkspaceIdSchema.parse('workspace-source-control-data');
 const selection = { targetBranch: null, historyFollowComparison: true, historyRefFilter: { mode: 'auto' as const } };
-const status: GitStatusResult = { branch: 'main', head: 'abc', upstream: null, ahead: 0, behind: 0, operation: 'none', entries: [], didHitLimit: false };
+const status: GitStatusResult = { branch: 'main', head: 'abc', upstream: null, ahead: 0, behind: 0, operation: 'none', entries: [] };
 const branch: GitBranch = { name: 'main', fullName: 'refs/heads/main', kind: 'local', current: true, target: 'abc', upstream: null, ahead: 0, behind: 0, subject: '', checkedOutWorkspaceId: null };
 const context = GitHistoryContextSchema.parse({
   scope: { mode: 'comparison', current: null, upstream: null, base: null, comparison: null, heads: [{ fullName: 'refs/heads/main', name: 'main', kind: 'local', revision: 'abc' }], refsDigest: null },

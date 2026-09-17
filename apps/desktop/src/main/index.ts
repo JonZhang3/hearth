@@ -71,6 +71,7 @@ import {
   GitRefSchema,
   GitRemoteActionInputSchema,
   GitTagCreateInputSchema,
+  GenerateCommitMessageInputSchema,
   ApprovalResponseInputSchema,
   ChatDraftUpdateInputSchema,
   ChatSendInputSchema,
@@ -916,7 +917,7 @@ function registerDesktopHandlers(): void {
     if (result.response !== 0) return null;
     return client.request('provider.maintenance.execute', { resolutionId: preview.resolutionId }, 610_000);
   });
-  ipcMain.handle('hearth:provider:generate-commit-message', async (_event, workspaceId: unknown) => (await requireRuntimeClient()).request('provider.generateCommitMessage', { workspaceId: WorkspaceIdSchema.parse(workspaceId) }, 70_000));
+  ipcMain.handle('hearth:provider:generate-commit-message', async (_event, input: unknown) => (await requireRuntimeClient()).request('provider.generateCommitMessage', GenerateCommitMessageInputSchema.parse(input), 70_000));
   ipcMain.handle('hearth:provider:cancel-commit-message-generation', async (_event, workspaceId: unknown) => (await requireRuntimeClient()).request('provider.cancelCommitMessageGeneration', { workspaceId: WorkspaceIdSchema.parse(workspaceId) }));
   ipcMain.handle('hearth:terminal:agent-manage', async (event, input: unknown) => {
     assertTrustedSender(event);

@@ -13,7 +13,7 @@ export class CommitMessageGenerator {
     private readonly git: GitManager,
   ) {}
 
-  async generate(workspaceId: WorkspaceId): Promise<GenerateCommitMessageResult> {
+  async generate(workspaceId: WorkspaceId, scope: 'auto' | 'staged' | 'working-tree' = 'auto'): Promise<GenerateCommitMessageResult> {
     if (this.activeWorkspaces.has(workspaceId)) {
       throw new HearthRuntimeError('TEXT_GENERATION_BUSY', 'Commit-message generation is already running for this Workspace.', true);
     }
@@ -34,7 +34,7 @@ export class CommitMessageGenerator {
       if (!selection) throw new HearthRuntimeError('MODEL_NOT_FOUND', 'Select an available commit-message model in Settings.');
       const workspace = this.git.getWorkspacePath(workspaceId);
       const context = await Promise.race([
-        this.git.commitMessageContext(workspaceId, controller.signal),
+        this.git.commitMessageContext(workspaceId, scope, controller.signal),
         contextCancellation,
       ]);
       const response = await this.providers.generateText(selection, workspace, buildPrompt(context, settings.commitMessagePrompt), controller.signal);

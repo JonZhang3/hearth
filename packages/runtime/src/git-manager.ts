@@ -16,7 +16,7 @@ const execFileAsync = promisify(execFile);
 const GIT_TIMEOUT_MS = 30_000;
 const GIT_REMOTE_TIMEOUT_MS = 120_000;
 const GIT_OUTPUT_LIMIT = 16 * 1024 * 1024;
-const GIT_STATUS_LIMIT = 1_000;
+const GIT_DECORATION_LIMIT = 1_000;
 const GIT_HISTORY_PAGE_SIZE = 50;
 const GIT_REMOTE_HEAD_DECORATION = /^refs\/remotes\/[^/]+\/HEAD(?:\s+->\s+.+)?$/;
 const GIT_DIFF_LIMIT = 6_000_000;
@@ -31,6 +31,7 @@ const COMMIT_CONTEXT_PATCH_LIMIT = 40 * 1024;
 const COMMIT_CONTEXT_FILE_LIMIT = 2 * 1024 * 1024;
 const COMMIT_CONTEXT_PATCH_TRUNCATED = '\n\n[Patch truncated to fit the commit-message generation context.]';
 const COMMIT_CONTEXT_PATCH_OMITTED = '(Patch omitted because it exceeded the commit-message generation limit.)';
+const GIT_EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 interface GitCommandResult {
   stdout: string;
@@ -112,7 +113,7 @@ export class GitManager {
     const root = this.requireRoot(workspaceId);
     const parsed = await this.readStatus(workspaceId, root);
     this.updateWatchRefs(workspaceId, parsed.branch, parsed.upstream);
-    const [operation, entries] = await Promise.all([this.readOperation(root), this.attachStatusLineStats(root, parsed.entries, parsed.didHitLimit)]);
+    const [operation, entries] = await Promise.all([this.readOperation(root), this.attachStatusLineStats(root, parsed.entries)]);
     return GitStatusResultSchema.parse({
       ...parsed,
       entries,
@@ -126,13 +127,13 @@ export class GitManager {
     const parsed = await this.readStatus(workspaceId, root);
     this.updateWatchRefs(workspaceId, parsed.branch, parsed.upstream);
     return GitDecorationResultSchema.parse({
-      entries: parsed.entries.map(({ path, previousPath, area, status }) => ({
+      entries: parsed.entries.slice(0, GIT_DECORATION_LIMIT).map(({ path, previousPath, area, status }) => ({
         path,
         ...(previousPath ? { previousPath } : {}),
         area,
         status,
       })),
-      didHitLimit: parsed.didHitLimit,
+      didHitLimit: parsed.entries.length > GIT_DECORATION_LIMIT,
     });
   }
 
@@ -150,7 +151,7 @@ export class GitManager {
   }
 
   /** Builds a bounded text-only change context for commit-message generation. */
-  async commitMessageContext(workspaceId: WorkspaceId, signal?: AbortSignal): Promise<{
+  async commitMessageContext(workspaceId: WorkspaceId, scope: 'auto' | 'staged' | 'working-tree' = 'auto', signal?: AbortSignal): Promise<{
     source: 'staged' | 'working-tree';
     branch: string | null;
     summary: string;
@@ -162,9 +163,14 @@ export class GitManager {
     const status = this.parseStatus(statusOutput.stdout);
     this.updateWatchRefs(workspaceId, status.branch, status.upstream);
     const hasStaged = status.entries.some(({ area }) => area === 'staged');
-    const source = hasStaged ? ('staged' as const) : ('working-tree' as const);
-    const diffArguments = hasStaged ? ['diff', '--cached', '--no-ext-diff', '--no-color', '--unified=3', '--'] : ['diff', '--no-ext-diff', '--no-color', '--unified=3', '--'];
-    const statArguments = hasStaged ? ['diff', '--cached', '--stat', '--no-color', '--'] : ['diff', '--stat', '--no-color', '--'];
+    const source = scope === 'auto' ? (hasStaged ? 'staged' : 'working-tree') : scope;
+    const baseline = status.head ? 'HEAD' : GIT_EMPTY_TREE;
+    const diffArguments = source === 'staged'
+      ? ['diff', '--cached', '--no-ext-diff', '--no-color', '--unified=3', '--']
+      : ['diff', baseline, '--no-ext-diff', '--no-color', '--unified=3', '--'];
+    const statArguments = source === 'staged'
+      ? ['diff', '--cached', '--stat', '--no-color', '--']
+      : ['diff', baseline, '--stat', '--no-color', '--'];
     const [diff, statResult] = await Promise.all([
       this.git(root, diffArguments, GIT_TIMEOUT_MS, [], {
         signal,
@@ -175,7 +181,7 @@ export class GitManager {
     ]);
     let patch = diff.stdout;
     let summary = statResult.stdout;
-    if (!hasStaged) {
+    if (source === 'working-tree') {
       signal?.throwIfAborted();
       const canonicalRoot = await realpath(root);
       const untracked = status.entries.filter(({ area }) => area === 'untracked');
@@ -204,12 +210,13 @@ export class GitManager {
     return { source, branch: status.branch, summary, patch };
   }
 
-  /** Compares HEAD and the working tree with one validated target using bounded untracked paths from status. */
-  async compare(workspaceId: WorkspaceId, target: string, untrackedPaths?: readonly string[]) {
+  /** Compares HEAD and the complete working tree with one validated target. */
+  async compare(workspaceId: WorkspaceId, target: string) {
     const root = this.requireRoot(workspaceId);
-    const [targetHead, head] = await Promise.all([
+    const [targetHead, head, status] = await Promise.all([
       this.optionalCommitRef(root, target),
       this.optionalCommitRef(root, 'HEAD'),
+      this.readStatus(workspaceId, root),
     ]);
     if (!targetHead || !head) return null;
     const [mergeBaseResult, counts] = await Promise.all([
@@ -218,6 +225,7 @@ export class GitManager {
     ]);
     const mergeBase = mergeBaseResult.stdout.trim() || null;
     const baseline = mergeBase ?? targetHead;
+    const untrackedPaths = status.entries.filter((entry) => entry.area === 'untracked').map((entry) => entry.path);
     const [entries, stats, lineStats] = await Promise.all([this.readNameStatus(root, baseline, head, 'committed'), this.readNumstat(root, ['diff', '--numstat', '-z', '--find-renames', `${baseline}..${head}`]), this.readComparisonLineStats(root, baseline, untrackedPaths)]);
     const [behind = 0, ahead = 0] = counts.stdout.trim().split(/\s+/).map(Number);
     return GitCompareResultSchema.parse({
@@ -227,8 +235,7 @@ export class GitManager {
       ahead,
       behind,
       ...(lineStats ? { lineStats } : {}),
-      entries: this.mergeLineStats(entries, stats).slice(0, GIT_STATUS_LIMIT),
-      didHitLimit: entries.length > GIT_STATUS_LIMIT,
+      entries: this.mergeLineStats(entries, stats),
     });
   }
 
@@ -382,7 +389,6 @@ export class GitManager {
     const parentOid = await this.resolveFirstParent(root, commitOid);
     const output = parentOid ? await this.git(root, ['diff', '--name-status', '--find-renames', '-r', '-z', parentOid, commitOid, '--']) : await this.git(root, ['diff-tree', '--root', '--no-commit-id', '--name-status', '--find-renames', '-r', '-z', commitOid, '--']);
     return this.parseNameStatus(output.stdout)
-      .slice(0, GIT_STATUS_LIMIT)
       .map((entry) => ({
         path: entry.path,
         ...(entry.previousPath ? { previousPath: entry.previousPath } : {}),
@@ -510,9 +516,13 @@ export class GitManager {
     return this.createDiffResult(source.path, original, modified, includeWorkingBaseline);
   }
 
-  /** Stages, unstages or discards a bounded set of Workspace-relative paths. */
+  /** Stages the whole worktree, or changes a bounded set of Workspace-relative paths. */
   change(input: GitChangeInput) {
     return this.mutate(input.workspaceId, async (root) => {
+      if (input.action === 'stage-all') {
+        await this.git(root, ['add', '-A']);
+        return;
+      }
       const paths = input.paths.map((path) => FileRelativePathSchema.parse(path));
       if (input.action === 'stage') await this.git(root, ['add', '--', ...paths]);
       else if (input.action === 'unstage') {
@@ -885,7 +895,6 @@ export class GitManager {
           if (xy[1] && xy[1] !== '.') this.pushEntry(entries, 'unstaged', path, this.mapStatus(xy[1]), previousPath);
         }
       }
-      if (entries.length > GIT_STATUS_LIMIT) break;
     }
     return {
       branch,
@@ -893,8 +902,7 @@ export class GitManager {
       upstream,
       ahead,
       behind,
-      entries: entries.slice(0, GIT_STATUS_LIMIT),
-      didHitLimit: entries.length > GIT_STATUS_LIMIT,
+      entries,
     };
   }
 
@@ -927,9 +935,9 @@ export class GitManager {
     return statuses[value] ?? 'unknown';
   }
 
-  /** Enriches bounded status entries without paying for clean or truncated worktrees. */
-  private async attachStatusLineStats(root: string, entries: readonly GitFileChange[], didHitLimit: boolean): Promise<GitFileChange[]> {
-    if (didHitLimit || entries.length === 0) return [...entries];
+  /** Enriches complete status entries with staged, unstaged, and untracked line statistics. */
+  private async attachStatusLineStats(root: string, entries: readonly GitFileChange[]): Promise<GitFileChange[]> {
+    if (entries.length === 0) return [];
     const hasStaged = entries.some((entry) => entry.area === 'staged');
     const hasUnstaged = entries.some((entry) => entry.area === 'unstaged');
     const untrackedPaths = entries.filter((entry) => entry.area === 'untracked').map((entry) => entry.path);

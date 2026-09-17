@@ -284,7 +284,7 @@ export class SourceControlData {
       }
       const target = resolveComparisonTarget(selection.targetBranch, status, branches, remotes);
       const compareRequest = read('compare', () => target
-        ? this.api.compare(this.workspaceId, target, status.didHitLimit ? undefined : status.entries.filter((entry) => entry.area === 'untracked').map((entry) => entry.path))
+        ? this.api.compare(this.workspaceId, target)
         : Promise.resolve(undefined), (compare) => this.publish({ compare: compare ?? undefined }));
       const historySelection: GitHistorySelection = selection.historyFollowComparison
         ? { mode: 'comparison', target }

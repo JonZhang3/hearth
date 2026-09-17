@@ -202,7 +202,7 @@ export class RuntimeHost {
       case 'provider.maintenance.execute':
         return this.providers.executeMaintenance(request.params.resolutionId);
       case 'provider.generateCommitMessage':
-        return this.commitMessages.generate(request.params.workspaceId);
+        return this.commitMessages.generate(request.params.workspaceId, request.params.scope);
       case 'provider.cancelCommitMessageGeneration':
         return this.commitMessages.cancel(request.params.workspaceId);
       case 'chat.manage': return this.chat.manage(request.params, this.sessions);
@@ -272,7 +272,7 @@ export class RuntimeHost {
       case 'git.unwatch':
         return this.git.unwatch(request.params.workspaceId);
       case 'git.compare':
-        return this.git.compare(request.params.workspaceId, request.params.target, request.params.untrackedPaths);
+        return this.git.compare(request.params.workspaceId, request.params.target);
       case 'git.historyContext':
         return this.git.historyContext(request.params.workspaceId, request.params.selection);
       case 'git.historyCount':

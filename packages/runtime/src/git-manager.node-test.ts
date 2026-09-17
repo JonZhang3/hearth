@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -100,6 +100,67 @@ test('GitManager fences status reads across a concurrent mutation', async () => 
   }
 });
 
+test('GitManager returns complete Source Control data while bounding decorations', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hearth-git-large-status-'));
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-git-large-status');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-git-large-status');
+  try {
+    git(root, 'init', '-b', 'main');
+    git(root, 'config', 'user.name', 'Hearth Test');
+    git(root, 'config', 'user.email', 'hearth@example.invalid');
+    writeFileSync(join(root, 'base.txt'), 'base\n');
+    git(root, 'add', 'base.txt');
+    git(root, 'commit', '-m', 'Initial commit');
+    git(root, 'switch', '-c', 'feature/large-status');
+    mkdirSync(join(root, 'many'));
+    for (let index = 0; index < 1_001; index += 1) {
+      writeFileSync(join(root, 'many', `file-${index}.txt`), 'base\n');
+    }
+    git(root, 'add', 'many');
+    git(root, 'commit', '-m', 'Add many files');
+
+    const now = new Date().toISOString();
+    storage.saveProject({
+      id: projectId,
+      name: 'Large status',
+      rootPath: root,
+      vcs: 'git',
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.syncWorkspaces(projectId, [{
+      id: workspaceId,
+      projectId,
+      path: root,
+      branch: 'feature/large-status',
+      head: git(root, 'rev-parse', 'HEAD'),
+      isMainWorktree: true,
+      availability: 'available',
+    }]);
+    const manager = new GitManager(storage);
+
+    const comparison = await manager.compare(workspaceId, 'main');
+    assert.equal(comparison?.entries.length, 1_001);
+    assert.equal((await manager.commitFiles(workspaceId, 'HEAD')).length, 1_001);
+
+    for (let index = 0; index < 1_001; index += 1) {
+      writeFileSync(join(root, 'many', `file-${index}.txt`), 'changed\n');
+    }
+    const status = await manager.status(workspaceId);
+    assert.equal(status.entries.length, 1_001);
+    const decorations = await manager.decorations(workspaceId);
+    assert.equal(decorations.entries.length, 1_000);
+    assert.equal(decorations.didHitLimit, true);
+    const staged = await manager.change({ workspaceId, action: 'stage-all' });
+    assert.equal(staged.status.entries.length, 1_001);
+    assert.equal(staged.status.entries.every((entry) => entry.area === 'staged'), true);
+  } finally {
+    storage.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('GitManager groups changes and supports commit, comparison, history, and branches', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hearth-git-manager-'));
   const storage = new RuntimeStorage(':memory:');
@@ -171,6 +232,13 @@ test('GitManager groups changes and supports commit, comparison, history, and br
     assert.match(workingCommitContext.patch, /tracked\.txt/);
     assert.match(workingCommitContext.patch, /new\.txt/);
 
+    await manager.change({ workspaceId, action: 'stage', paths: ['tracked.txt'] });
+    writeFileSync(join(root, 'tracked.txt'), 'changed again\n');
+    const explicitStagedContext = await manager.commitMessageContext(workspaceId, 'staged');
+    const explicitWorkingContext = await manager.commitMessageContext(workspaceId, 'working-tree');
+    assert.doesNotMatch(explicitStagedContext.patch, /changed again/);
+    assert.match(explicitWorkingContext.patch, /changed again/);
+
     await manager.change({
       workspaceId,
       action: 'stage',
@@ -224,18 +292,17 @@ test('GitManager groups changes and supports commit, comparison, history, and br
     writeFileSync(join(root, 'draft.txt'), 'draft\nsecond');
     writeFileSync(join(root, 'binary.dat'), Buffer.from([0, 1, 2]));
     writeFileSync(join(root, 'oversized.txt'), Buffer.alloc(2 * 1024 * 1024 + 1, 97));
-    const workingTreeComparison = await manager.compare(workspaceId, 'main', ['draft.txt', 'binary.dat', 'oversized.txt']);
+    const workingTreeComparison = await manager.compare(workspaceId, 'main');
     assert.ok(workingTreeComparison);
     assert.deepEqual(workingTreeComparison.lineStats, {
       additions: 4,
       deletions: 1,
     });
-    const selfComparison = await manager.compare(workspaceId, 'feature/source-control', ['draft.txt', 'binary.dat', 'oversized.txt']);
+    const selfComparison = await manager.compare(workspaceId, 'feature/source-control');
     assert.ok(selfComparison);
     assert.equal(selfComparison.ahead, 0);
     assert.equal(selfComparison.behind, 0);
     assert.deepEqual(selfComparison.lineStats, { additions: 3, deletions: 0 });
-    assert.equal((await manager.compare(workspaceId, 'main'))?.lineStats, undefined);
     assert.equal(await manager.compare(workspaceId, 'missing-comparison-target'), null);
     git(root, 'update-ref', 'refs/remotes/origin/feature/source-control', 'HEAD');
     git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/feature/source-control');
@@ -433,7 +500,7 @@ test('GitManager bounds commit-message patches and observes cancellation before 
     const controller = new AbortController();
     controller.abort();
 
-    await assert.rejects(manager.commitMessageContext(workspaceId, controller.signal), (error) => error === controller.signal.reason);
+    await assert.rejects(manager.commitMessageContext(workspaceId, 'auto', controller.signal), (error) => error === controller.signal.reason);
 
     writeFileSync(join(root, 'large.txt'), `${'after\n'.repeat(8_000)}`);
     const context = await manager.commitMessageContext(workspaceId);
@@ -875,7 +942,7 @@ test('GitManager represents unrelated histories and publishes external metadata 
     writeFileSync(join(root, 'orphan.txt'), 'orphan\n');
     git(root, 'add', 'orphan.txt');
     git(root, 'commit', '-m', 'Orphan commit');
-    const comparison = await manager.compare(workspaceId, 'main', []);
+    const comparison = await manager.compare(workspaceId, 'main');
     assert.ok(comparison);
     assert.equal(comparison.mergeBase, null);
     assert.equal(comparison.ahead, 1);
