@@ -5,13 +5,16 @@ import { useAppStore } from './store/app-store';
 import { SettingsPage } from './features/settings/settings-page';
 import { ChatContextTargetDialog } from './features/chat/chat-context-target';
 import { cn } from '@hearth/ui/lib/utils';
-import { memo } from 'react';
+import { memo, useCallback, useState } from 'react';
+import { GlobalSearchPalette } from './features/search/global-search-palette';
 
 const RetainedWorkspaceShell = memo(WorkspaceShell);
 
 export function App() {
   const { resolvedTheme } = useTheme();
   const activeView = useAppStore((state) => state.activeView);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const openSearch = useCallback(() => setSearchOpen(true), []);
 
   return (
     <>
@@ -26,7 +29,7 @@ export function App() {
           inert={activeView !== 'workbench'}
           data-app-surface="workbench"
         >
-          <RetainedWorkspaceShell />
+          <RetainedWorkspaceShell onOpenSearch={openSearch} />
         </div>
         {activeView === 'settings' ? (
           <div className="z-50 col-start-1 row-start-1 h-svh min-h-0" data-app-surface="settings">
@@ -36,6 +39,7 @@ export function App() {
       </div>
       <Toaster theme={resolvedTheme} richColors />
       <ChatContextTargetDialog />
+      <GlobalSearchPalette open={searchOpen} onOpenChange={setSearchOpen} />
     </>
   );
 }

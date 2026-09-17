@@ -7,7 +7,7 @@ import { TerminalAgentManageInputSchema, RuntimeInstanceIdSchema, TerminalAckDat
 import { ApplicationSessionSchema, ProjectAddInputSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectIdSchema, ProjectRemoveInspectionSchema, ProjectUpdateInputSchema, ProjectWithWorkspacesSchema, TerminalProviderTabCreateInputSchema, TerminalProviderTabCreateResultSchema, WorkspaceCreateInputSchema, WorkspaceCreateOptionsSchema, WorkspaceCreateResultSchema, WorkspaceDirtyDraftRefSchema, WorkspaceIdSchema, WorkspaceReferenceSearchInputSchema, WorkspaceReferenceSearchResultSchema, WorkspaceRemoveInputSchema, WorkspaceRemoveInspectionSchema, WorkspaceRemoveResultSchema, WorkspaceSchema, WorkspaceSessionSchema, WorkspaceUpdateInputSchema } from './workspace.ts';
 import { ApprovalResponseInputSchema, CancelCommitMessageGenerationResultSchema, GenerateCommitMessageInputSchema, GenerateCommitMessageResultSchema, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderBackgroundActivitySchema, ProviderHostPowerStateSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderMaintenancePreviewSchema, ProviderMaintenanceResolutionIdSchema, ProviderMaintenanceResultSchema, ProviderSettingsEntrySchema, ProviderSettingsPatchSchema, ThreadIdSchema, UserInputResponseSchema } from './provider.ts';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
-import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileReferenceResolutionSchema, FileRelativePathSchema, FileRenameResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
+import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileReferenceResolutionSchema, FileRelativePathSchema, FileRenameResultSchema, FileSearchInputSchema, FileSearchResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
 import { GitBranchesInputSchema, GitBranchDivergenceInputSchema, GitBranchDivergenceSchema, GitBranchActionInputSchema, GitBranchSchema, GitChangeInputSchema, GitCommitInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDecorationResultSchema, GitDiffResultSchema, GitDiffSourceSchema, GitFileStatusSchema, GitHistoryAuthorsResultSchema, GitHistoryContextInputSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitMutationResultSchema, GitRecoveryInputSchema, GitRefSchema, GitRemoteActionInputSchema, GitTagCreateInputSchema, GitRemoteSchema, GitStatusResultSchema } from './git.ts';
 import { ChatManageInputSchema, ChatManageResultSchema, ArchivedChatsSchema, ArchivedChatDeleteInputSchema, ArchivedChatDeleteResultSchema, ChatDraftUpdateInputSchema, ChatSendInputSchema, ChatTabOpenInputSchema, ChatTabCreateInputSchema, ChatTabCreateResultSchema, ChatThreadConfigurationInputSchema, ChatThreadReadInputSchema, ChatThreadSnapshotSchema, ChatThreadStatesInputSchema, ChatThreadStatesResultSchema, ChatTurnStartResultSchema, ProviderHistoryImportInputSchema, ProviderHistoryListInputSchema, ProviderHistoryListResultSchema, ProviderHistoryPreviewInputSchema, ProviderHistoryPreviewResultSchema, ProviderHistorySyncInputSchema, WorkspaceAgentSummariesSchema } from './chat.ts';
 import { BrowserLocalServerSchema } from './browser.ts';
@@ -92,6 +92,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
       relativePath: FileRelativePathSchema,
     }),
   ),
+  request('files.search', FileSearchInputSchema),
   request(
     'files.read',
     z.object({
@@ -288,6 +289,7 @@ export const RuntimeResultSchemas = {
   'chat.approval.respond': ChatThreadSnapshotSchema,
   'chat.userInput.respond': ChatThreadSnapshotSchema,
   'files.listDirectory': z.array(DirectoryEntrySchema),
+  'files.search': FileSearchResultSchema,
   'files.read': FileReadResultSchema,
   'files.resolveReferences': z.array(FileReferenceResolutionSchema),
   'files.writeText': FileWriteResultSchema,

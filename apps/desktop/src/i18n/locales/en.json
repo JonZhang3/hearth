@@ -169,6 +169,7 @@
     "trashDirtyDescription": "This will discard unsaved changes in {{dirty}} of {{open}} open file tab(s) and move the entry to the system Trash."
   },
   "editor": { "closeFind": "Close", "copy": "Copy", "cut": "Cut", "find": "Find", "findInSelection": "Find in selection", "findOptions": "Find options", "hideReplace": "Hide replace", "keepDraft": "Keep draft", "matchCase": "Match case", "matches": "{{current}} of {{total}}", "nextMatch": "Next match", "noResults": "No results", "paste": "Paste", "pasteReadFailed": "Unable to read the clipboard.", "pasteTooLarge": "Paste content is too large.", "preserveCase": "Preserve case", "previousMatch": "Previous match", "regex": "Use regular expression", "reloadFromDisk": "Reload", "replace": "Replace", "replaceAll": "Replace all", "replaceOne": "Replace", "saveConflict": "The file changed on disk. Review the conflict before saving again.", "showReplace": "Show replace", "wholeWord": "Match whole word" },
+  "quickSearch": { "title": "Quick Open", "description": "Search current Workspace tabs and files, or navigate to a Workspace, Project, or command.", "placeholder": "Search tabs, files, projects, and commands…", "noResults": "No matching results.", "searchingFiles": "Searching files…", "fileSearchFailed": "File search failed. Change the query to retry.", "resultsLimited": "Some files were omitted because this Workspace is very large.", "unavailable": "Workspace unavailable", "noMainWorkspace": "No available main Workspace", "groups": { "tabs": "Current Workspace Tabs", "files": "Current Workspace Files", "commands": "Commands", "workspaces": "Workspaces", "projects": "Projects" }, "commands": { "newChat": "New Chat", "newTerminal": "New Terminal", "newBrowser": "New Browser", "settings": "Open Settings", "toggleSidebar": "Toggle Sidebar", "fileExplorer": "Open File Explorer", "sourceControl": "Open Source Control" } },
   "navigation": {
     "noAgents": "No conversations",
     "expandAllAgents": "Show all chats",
@@ -185,6 +186,7 @@
     "noProjects": "No projects yet",
     "projects": "Projects",
     "resizeSidebar": "Resize sidebar",
+    "search": "Search",
     "settings": "Settings",
     "settingsUnavailable": "Settings is not available yet",
     "standaloneChat": "Standalone Chat",

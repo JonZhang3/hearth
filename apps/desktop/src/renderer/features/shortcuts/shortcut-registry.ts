@@ -1,4 +1,5 @@
 export type ShortcutCommandId =
+  | 'navigation.quickOpen'
   | 'view.toggleSidebar'
   | 'file.save'
   | 'editor.find'
@@ -34,6 +35,7 @@ type PlatformShortcutBindings = Readonly<Record<ShortcutPlatform, ShortcutBindin
 
 /** Default bindings are serializable so a future Settings adapter can override them by command ID. */
 export const DEFAULT_SHORTCUTS: Readonly<Record<ShortcutCommandId, PlatformShortcutBindings>> = {
+  'navigation.quickOpen': keyboardDefaults('p'),
   'view.toggleSidebar': keyboardDefaults('b'),
   'file.save': keyboardDefaults('s'),
   'editor.find': keyboardDefaults('f'),

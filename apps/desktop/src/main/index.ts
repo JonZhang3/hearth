@@ -52,6 +52,7 @@ import {
   WorkspaceSessionSchema,
   FileDiskBaselineSchema,
   FileRelativePathSchema,
+  FileSearchInputSchema,
   type DesktopLocale,
   type FileOperationFailureReason,
   type RuntimeInstanceId,
@@ -1065,6 +1066,8 @@ function registerDesktopHandlers(): void {
       relativePath: FileRelativePathSchema.parse(value.relativePath),
     });
   });
+  ipcMain.handle('hearth:files:search', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('files.search', FileSearchInputSchema.parse(input)));
   ipcMain.handle('hearth:files:read', async (_event, input: unknown) => {
     const value = input as { workspaceId?: unknown; relativePath?: unknown };
     return (await requireRuntimeClient()).request('files.read', {

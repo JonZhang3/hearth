@@ -6,7 +6,8 @@ import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from '
 import { subscribe, type AsyncSubscription, type Event as WatcherEvent } from '@parcel/watcher';
 import ignore, { type Ignore } from 'ignore';
 
-import type { DirectoryEntry, FileChangedEvent, FileConditionalWriteResult, FileDiskBaseline, FileMutationResult, FileReadResult, FileReferenceResolution, FileRenameResult, FileWriteResult, NativeFileTarget, NotebookRunResult, WorkspaceId } from '@hearth/contracts';
+import type { DirectoryEntry, FileChangedEvent, FileConditionalWriteResult, FileDiskBaseline, FileMutationResult, FileReadResult, FileReferenceResolution, FileRenameResult, FileSearchResult, FileWriteResult, NativeFileTarget, NotebookRunResult, WorkspaceId } from '@hearth/contracts';
+import { rankQuickSearchCandidates } from '@hearth/core';
 
 import type { RuntimeEventBus } from './event-bus';
 import { coalesceFileChanges, type FileChange } from './file-watch-batch';
@@ -25,6 +26,10 @@ const BINARY_PROBE_BYTES = 8 * 1024;
 const MAX_DIRECTORY_ENTRIES = 100_000;
 const MAX_DIRECTORY_RETAINED_BYTES = 12 * 1024 * 1024;
 const MAX_REFERENCE_SEARCH_ENTRIES = 100_000;
+const MAX_FILE_SEARCH_ENTRIES = 100_000;
+const MAX_FILE_SEARCH_RETAINED_BYTES = 8 * 1024 * 1024;
+const FILE_SEARCH_CACHE_TTL_MS = 30_000;
+const FILE_SEARCH_CHUNK_SIZE = 2_000;
 const MAX_IGNORE_FILE_BYTES = 1024 * 1024;
 const WATCH_TRAILING_MS = 150;
 const WATCH_MAX_WAIT_MS = 500;
@@ -53,6 +58,21 @@ interface IgnoreScope {
   matcher: Ignore;
 }
 
+interface FileSearchIndex {
+  workspaceId: WorkspaceId;
+  rootPath: string;
+  paths: string[];
+  incomplete: boolean;
+  expiresAt: number;
+}
+
+interface LoadingFileSearchIndex {
+  workspaceId: WorkspaceId;
+  rootPath: string;
+  revision: number;
+  promise: Promise<Omit<FileSearchIndex, 'expiresAt'>>;
+}
+
 /** Owns Workspace-scoped file access and prevents Renderer-provided paths from escaping their root. */
 export class FileManager {
   private readonly watchers = new Map<WorkspaceId, WatchState>();
@@ -60,6 +80,11 @@ export class FileManager {
   private readonly ignoreFiles = new Map<WorkspaceId, Map<string, Promise<IgnoreScope | undefined>>>();
   private readonly renameParentClaims = new Map<string, Promise<void>>();
   private readonly fileWriteClaims = new Map<string, Promise<void>>();
+  private readonly fileSearchRevisions = new Map<WorkspaceId, number>();
+  private readonly fileSearchRequests = new Map<WorkspaceId, number>();
+  private fileSearchIndex?: FileSearchIndex;
+  private loadingFileSearchIndex?: LoadingFileSearchIndex;
+  private fileSearchExpiryTimer?: ReturnType<typeof setTimeout>;
 
   constructor(private readonly storage: RuntimeStorage, private readonly events: RuntimeEventBus) {}
 
@@ -100,6 +125,28 @@ export class FileManager {
       if (left.kind !== 'directory' && right.kind === 'directory') return 1;
       return left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: 'base' });
     });
+  }
+
+  /** Searches a bounded Runtime-owned path index without transferring the full file tree to Renderer. */
+  async search(workspaceId: WorkspaceId, query: string, limit: number): Promise<FileSearchResult> {
+    if (!this.fileSearchRequests.has(workspaceId)) this.fileSearchRequests.clear();
+    const request = (this.fileSearchRequests.get(workspaceId) ?? 0) + 1;
+    this.fileSearchRequests.set(workspaceId, request);
+    const index = await this.loadFileSearchIndex(workspaceId);
+    if (this.fileSearchRequests.get(workspaceId) !== request) return { matches: [], incomplete: index.incomplete };
+
+    let matches: string[] = [];
+    for (let offset = 0; offset < index.paths.length; offset += FILE_SEARCH_CHUNK_SIZE) {
+      matches = rankQuickSearchCandidates(
+        matches.concat(index.paths.slice(offset, offset + FILE_SEARCH_CHUNK_SIZE)),
+        query,
+        limit,
+        fileSearchCandidate,
+      );
+      if (offset + FILE_SEARCH_CHUNK_SIZE < index.paths.length) await yieldToEventLoop();
+      if (this.fileSearchRequests.get(workspaceId) !== request) return { matches: [], incomplete: index.incomplete };
+    }
+    return { matches, incomplete: index.incomplete };
   }
 
   /** Resolves file references exactly first, then by one unambiguous Workspace-relative suffix. */
@@ -208,7 +255,7 @@ export class FileManager {
     const targetPath = resolve(canonicalParent, basename(lexicalTarget));
     assertContainedPath(rootPath, targetPath);
 
-    return this.withFileWriteClaim(targetPath, async () => {
+    const result = await this.withFileWriteClaim<FileConditionalWriteResult>(targetPath, async () => {
       if (baseline.kind === 'missing') {
         try {
           await this.createFileAtomically(targetPath, bytes);
@@ -249,6 +296,8 @@ export class FileManager {
         throw error;
       }
     });
+    if (baseline.kind === 'missing' && result.status === 'saved') this.invalidateFileSearch(workspaceId);
+    return result;
   }
 
   /** Reads only the baseline identity needed to explain a conditional-write conflict. */
@@ -326,6 +375,7 @@ export class FileManager {
       if (isExistingPathError(error)) throw existingEntryError();
       throw error;
     }
+    this.invalidateFileSearch(workspaceId);
     return { relativePath: joinRelativePath(parentRelativePath, name), kind };
   }
 
@@ -343,6 +393,7 @@ export class FileManager {
       if (await isCaseOnlyRename(source.absolutePath, targetPath, name)) await rename(source.absolutePath, targetPath);
       else await renameExclusive(source.absolutePath, targetPath);
     });
+    this.invalidateFileSearch(workspaceId);
     return { previousRelativePath: relativePath, relativePath: nextRelativePath, kind: source.kind };
   }
 
@@ -377,6 +428,7 @@ export class FileManager {
       const targetPath = resolve(destinationDirectory, targetName);
       try {
         await copyEntryExclusive(source.absolutePath, targetPath, source.kind);
+        this.invalidateFileSearch(workspaceId);
         return { relativePath: joinRelativePath(destinationDirectoryRelativePath, targetName), kind: source.kind };
       } catch (error) {
         if (isExistingPathError(error)) continue;
@@ -503,7 +555,59 @@ export class FileManager {
     });
     this.watchers.clear();
     this.ignoreFiles.clear();
+    this.fileSearchIndex = undefined;
+    this.loadingFileSearchIndex = undefined;
+    this.fileSearchRequests.clear();
+    if (this.fileSearchExpiryTimer) clearTimeout(this.fileSearchExpiryTimer);
+    this.fileSearchExpiryTimer = undefined;
     await Promise.allSettled(closing);
+  }
+
+  private async loadFileSearchIndex(workspaceId: WorkspaceId): Promise<FileSearchIndex> {
+    const rootPath = await this.workspaceRoot(workspaceId);
+    while (true) {
+      const cached = this.fileSearchIndex;
+      if (cached?.workspaceId === workspaceId && cached.rootPath === rootPath && cached.expiresAt > Date.now()) {
+        cached.expiresAt = Date.now() + FILE_SEARCH_CACHE_TTL_MS;
+        this.scheduleFileSearchExpiry();
+        return cached;
+      }
+
+      const revision = this.fileSearchRevisions.get(workspaceId) ?? 0;
+      let loading = this.loadingFileSearchIndex;
+      if (!loading || loading.workspaceId !== workspaceId || loading.rootPath !== rootPath || loading.revision !== revision) {
+        loading = {
+          workspaceId,
+          rootPath,
+          revision,
+          promise: buildFileSearchIndex(workspaceId, rootPath),
+        };
+        this.loadingFileSearchIndex = loading;
+      }
+      const built = await loading.promise;
+      if (this.loadingFileSearchIndex === loading) this.loadingFileSearchIndex = undefined;
+      if ((this.fileSearchRevisions.get(workspaceId) ?? 0) !== revision) continue;
+      const index = { ...built, expiresAt: Date.now() + FILE_SEARCH_CACHE_TTL_MS };
+      this.fileSearchIndex = index;
+      this.scheduleFileSearchExpiry();
+      return index;
+    }
+  }
+
+  /** Invalidates the path index while allowing an obsolete in-flight scan to finish harmlessly. */
+  private invalidateFileSearch(workspaceId: WorkspaceId): void {
+    this.fileSearchRevisions.set(workspaceId, (this.fileSearchRevisions.get(workspaceId) ?? 0) + 1);
+    if (this.fileSearchIndex?.workspaceId === workspaceId) this.fileSearchIndex = undefined;
+  }
+
+  private scheduleFileSearchExpiry(): void {
+    if (this.fileSearchExpiryTimer) clearTimeout(this.fileSearchExpiryTimer);
+    this.fileSearchExpiryTimer = setTimeout(() => {
+      this.fileSearchExpiryTimer = undefined;
+      if (this.fileSearchIndex && this.fileSearchIndex.expiresAt <= Date.now()) this.fileSearchIndex = undefined;
+      else if (this.fileSearchIndex) this.scheduleFileSearchExpiry();
+    }, FILE_SEARCH_CACHE_TTL_MS);
+    this.fileSearchExpiryTimer.unref?.();
   }
 
   /** Loads applicable nested .gitignore files once and stops below an ignored parent directory. */
@@ -558,10 +662,12 @@ export class FileManager {
 
   /** Converts native watcher events into bounded Workspace-relative changes. */
   private enqueueWatcherEvents(workspaceId: WorkspaceId, state: WatchState, watcherEvents: readonly WatcherEvent[]): void {
+    let searchPathsChanged = false;
     for (const watcherEvent of watcherEvents) {
       const relativePath = normalizeWatcherPath(state.rootPath, watcherEvent.path);
       if (relativePath === undefined || relativePath.split('/').some(shouldExcludeFromFileWatch)) continue;
       if (relativePath === '.gitignore' || relativePath.endsWith('/.gitignore')) this.ignoreFiles.delete(workspaceId);
+      if (watcherEvent.type === 'create' || watcherEvent.type === 'delete') searchPathsChanged = true;
       if (state.changes.length >= MAX_WATCH_EVENTS) {
         this.markWatchOverflow(workspaceId, state);
         return;
@@ -571,6 +677,7 @@ export class FileManager {
         change: watcherEvent.type === 'create' ? 'created' : watcherEvent.type === 'delete' ? 'deleted' : 'changed',
       });
     }
+    if (searchPathsChanged) this.invalidateFileSearch(workspaceId);
     if (watcherEvents.length > 0) this.scheduleWatchFlush(workspaceId, state);
   }
 
@@ -579,6 +686,7 @@ export class FileManager {
     state.changes = [];
     state.overflow = true;
     this.ignoreFiles.delete(workspaceId);
+    this.invalidateFileSearch(workspaceId);
     this.flushWatch(workspaceId, state);
   }
 
@@ -637,6 +745,56 @@ function normalizeReferencePath(relativePath: string): string {
   const segments = relativePath.replaceAll('\\', '/').split('/').filter((segment) => segment && segment !== '.');
   if (segments.includes('..')) throw new Error('File reference escapes its Workspace.');
   return segments.join('/');
+}
+
+/** Builds a compact path-only index and stops before large trees can dominate Runtime memory. */
+async function buildFileSearchIndex(
+  workspaceId: WorkspaceId,
+  rootPath: string,
+): Promise<Omit<FileSearchIndex, 'expiresAt'>> {
+  const directories = [''];
+  const paths: string[] = [];
+  let visitedEntries = 0;
+  let retainedBytes = 0;
+  let incomplete = false;
+
+  while (directories.length > 0 && !incomplete) {
+    const directory = directories.pop() ?? '';
+    const entries = await readdir(resolve(rootPath, directory), { withFileTypes: true });
+    for (const entry of entries) {
+      visitedEntries += 1;
+      if (visitedEntries > MAX_FILE_SEARCH_ENTRIES) {
+        incomplete = true;
+        break;
+      }
+      if (shouldExcludeFromFileSearch(entry.name)) continue;
+      const relativePath = directory ? `${directory}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        directories.push(relativePath);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      retainedBytes += relativePath.length * 2 + 40;
+      if (retainedBytes > MAX_FILE_SEARCH_RETAINED_BYTES) {
+        incomplete = true;
+        break;
+      }
+      paths.push(relativePath);
+    }
+  }
+  return { workspaceId, rootPath, paths, incomplete };
+}
+
+function fileSearchCandidate(relativePath: string): { primary: string; secondary: string } {
+  const separator = relativePath.lastIndexOf('/');
+  return {
+    primary: separator < 0 ? relativePath : relativePath.slice(separator + 1),
+    secondary: relativePath,
+  };
+}
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolveYield) => setImmediate(resolveYield));
 }
 
 /** Returns one existing regular file without following a symbolic-link endpoint. */

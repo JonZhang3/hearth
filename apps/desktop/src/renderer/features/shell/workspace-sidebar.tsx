@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@hearth/ui/components/alert-dialog';
 import { Checkbox } from '@hearth/ui/components/checkbox';
 import { Input } from '@hearth/ui/components/input';
-import { Add01Icon, Archive02Icon, Delete02Icon, Edit02Icon, Cancel01Icon, ArrowRight01Icon, Activity01Icon, AiBrain03Icon, AlertCircleIcon, Chat01Icon, ComputerTerminal01Icon, CheckmarkCircle02Icon, Folder01Icon, Folder02Icon, FolderAddIcon, GitBranchIcon, MoreHorizontalIcon, PauseIcon, Settings02Icon, ShieldQuestionMarkIcon, TaskDone01Icon } from '@hugeicons/core-free-icons';
+import { Add01Icon, Archive02Icon, Delete02Icon, Edit02Icon, Cancel01Icon, ArrowRight01Icon, Activity01Icon, AiBrain03Icon, AlertCircleIcon, Chat01Icon, ComputerTerminal01Icon, CheckmarkCircle02Icon, Folder01Icon, Folder02Icon, FolderAddIcon, GitBranchIcon, MoreHorizontalIcon, PauseIcon, Search01Icon, Settings02Icon, ShieldQuestionMarkIcon, TaskDone01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { TerminalTabSchema, type ThreadId, type AgentActivity, type ApplicationSession, type ProjectRemoveInspection, type ProjectWithWorkspaces, type Workspace, type WorkspaceAgentSummary, type WorkspaceCreateOptions, type WorkspaceCreateReference, type WorkspaceRemoveInspection, type WorkspaceSession } from '@hearth/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@hearth/ui/components/popover';
@@ -33,6 +33,7 @@ import { clearFileViewerSessionState } from '../files/file-viewer-session-state'
 import { clearSourceControlData } from '../source-control/source-control-data';
 import { clearSourceControlSessionState } from '../source-control/source-control-session-state';
 import { clearSourceControlViewState } from '../source-control/source-control-view-state';
+import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
 
 const COLLAPSED_WORKSPACES_STORAGE_KEY = 'hearth-sidebar-collapsed-workspaces';
 const COLLAPSED_PROJECTS_STORAGE_KEY = 'hearth-sidebar-collapsed-projects';
@@ -58,6 +59,7 @@ interface WorkspaceSidebarProps {
   isMac: boolean;
   projects: ProjectWithWorkspaces[];
   application?: ApplicationSession;
+  onOpenSearch(): void;
   onAddProject(): void;
   onSelectWorkspace(workspace: Workspace): void;
   onSelectChat(workspace: Workspace, threadId: ThreadId): void;
@@ -578,7 +580,7 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
 }
 
 /** Renders Project, Workspace, and Agent navigation without exposing runtime details. */
-export function WorkspaceSidebar({ isMac, projects, application, onAddProject, onSelectWorkspace, onSelectChat, onShowStandaloneChat, onOpenSettings }: WorkspaceSidebarProps) {
+export function WorkspaceSidebar({ isMac, projects, application, onOpenSearch, onAddProject, onSelectWorkspace, onSelectChat, onShowStandaloneChat, onOpenSettings }: WorkspaceSidebarProps) {
   const { t, i18n } = useTranslation();
   const agentSummariesLoading = useAppStore((state) => state.workspaceAgentSummariesLoading);
   const agentSummariesError = useAppStore((state) => state.workspaceAgentSummariesError);
@@ -799,7 +801,18 @@ export function WorkspaceSidebar({ isMac, projects, application, onAddProject, o
 
   return (
     <AgentSidebarContext.Provider value={{ application, onSelectWorkspace, onSelectChat, toggleWorkspace, setOpenAgentCardKey, openAgentCardKey, contextAgent, setContextAgent, busyAgent, runAgentAction, setRenameTitle, setRenameAgent, openWorkspaceRename: (workspace) => { setRenameWorkspace(workspace); setRenameWorkspaceName(workspace.displayName ?? workspace.branch ?? ''); setManagementError(undefined); }, openWorkspaceRemove, scrollRef, now }}><Sidebar className="workspace-sidebar-container select-none" collapsible="offcanvas">
-      <SidebarHeader className={cn('window-drag-region h-13 shrink-0 justify-center px-3', isMac && 'pl-21')} />
+      <SidebarHeader className="shrink-0 gap-0 p-0">
+        <div className={cn('window-drag-region h-13 shrink-0', isMac && 'pl-21')} />
+        <SidebarMenu className="px-2 pb-2">
+          <SidebarMenuItem>
+            <SidebarMenuButton onClick={() => { setOpenAgentCardKey(undefined); onOpenSearch(); }}>
+              <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
+              <span>{t('navigation.search')}</span>
+              <ShortcutKbd className="ml-auto shrink-0" commandId="navigation.quickOpen" />
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarHeader>
       <SidebarContent ref={setScrollElement} onScrollCapture={() => setOpenAgentCardKey(undefined)}>
         <SidebarGroup>
           <SidebarGroupLabel>{t('navigation.projects')}</SidebarGroupLabel>

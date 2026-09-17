@@ -244,7 +244,7 @@ function ActiveRetainedTerminalLayer({ layoutVisible, ...props }: ActiveRetained
 }
 
 /** Composes Project navigation, recoverable placeholder tabs, and Workspace tools. */
-export function WorkspaceShell() {
+export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   const { t } = useTranslation();
   const shellRootRef = useRef<HTMLDivElement>(null);
   const [shellWidth, setShellWidth] = useState(() => window.innerWidth);
@@ -520,6 +520,7 @@ export function WorkspaceShell() {
         isMac={isMac}
         projects={model.projects}
         application={model.application}
+        onOpenSearch={onOpenSearch}
         onAddProject={() => setAddProjectOpen(true)}
         onSelectWorkspace={(workspace) => void model.selectWorkspace(workspace)}
         onSelectChat={(workspace, threadId) => void openChatThread(workspace, threadId)}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ApplicationSessionSchema, AvailableExternalApplicationSchema, BrowserGuestRegistrationSchema, BrowserPreviewFrameSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, OpenWithApplicationInputSchema, DirectoryEntrySchema, FileCreateOutcomeSchema, FileRenameOutcomeSchema, GenerateCommitMessageResultSchema, GitChangedEventSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffSourceSchema, GitDiffTabSchema, GitHistoryAuthorsResultSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryItemSchema, GitTagCreateInputSchema, PlaceholderTabSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCloneProgressEventSchema, ProjectCreateInputSchema, parseProjectCloneRemoteUrl, parseRuntimeResult, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderAuthSchema, ProviderCapabilitiesSchema, ProviderModelSchema, ProviderResumeCursorSchema, RUNTIME_PROTOCOL_VERSION, RuntimeReadyEventSchema, RuntimeRequestSchema, RuntimeResponseSchema, RuntimeWireMessageSchema, TerminalAgentProviderSessionSchema, TerminalLinkClassificationSchema, TerminalLinkTargetSchema, TerminalTabSchema, WorkspaceSessionSchema } from './index';
+import { ApplicationSessionSchema, AvailableExternalApplicationSchema, BrowserGuestRegistrationSchema, BrowserPreviewFrameSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, OpenWithApplicationInputSchema, DirectoryEntrySchema, FileCreateOutcomeSchema, FileRenameOutcomeSchema, FileSearchInputSchema, FileSearchResultSchema, GenerateCommitMessageResultSchema, GitChangedEventSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffSourceSchema, GitDiffTabSchema, GitHistoryAuthorsResultSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryItemSchema, GitTagCreateInputSchema, PlaceholderTabSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCloneProgressEventSchema, ProjectCreateInputSchema, parseProjectCloneRemoteUrl, parseRuntimeResult, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderAuthSchema, ProviderCapabilitiesSchema, ProviderModelSchema, ProviderResumeCursorSchema, RUNTIME_PROTOCOL_VERSION, RuntimeReadyEventSchema, RuntimeRequestSchema, RuntimeResponseSchema, RuntimeWireMessageSchema, TerminalAgentProviderSessionSchema, TerminalLinkClassificationSchema, TerminalLinkTargetSchema, TerminalTabSchema, WorkspaceSessionSchema } from './index';
 import { ProjectUpdateInputSchema, WorkspaceCreateInputSchema, WorkspaceReferenceSearchResultSchema, WorkspaceRemoveInputSchema, WorkspaceRemoveResultSchema, WorkspaceUpdateInputSchema } from './workspace';
 import { ChatTabCreateInputSchema, ChatTabOpenInputSchema } from './chat';
 
@@ -844,6 +844,17 @@ describe('runtime contracts', () => {
         kind: 'directory',
       }).success,
     ).toBeFalse();
+  });
+
+  test('bounds file search requests and results', () => {
+    const input = FileSearchInputSchema.parse({ workspaceId: 'workspace-1', query: ' app ', limit: 12 });
+    expect(String(input.workspaceId)).toBe('workspace-1');
+    expect(input.query).toBe('app');
+    expect(input.limit).toBe(12);
+    expect(FileSearchInputSchema.safeParse({ workspaceId: 'workspace-1', query: '', limit: 12 }).success).toBeFalse();
+    expect(FileSearchInputSchema.safeParse({ workspaceId: 'workspace-1', query: 'app', limit: 51 }).success).toBeFalse();
+    expect(FileSearchResultSchema.parse({ matches: ['src/app.ts'], incomplete: false }))
+      .toEqual({ matches: ['src/app.ts'], incomplete: false });
   });
 
   test('validates recoverable snapshots', () => {

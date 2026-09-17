@@ -95,6 +95,8 @@ import {
   type FileChangedEvent,
   type FileReadResult,
   type FileReferenceResolution,
+  type FileSearchInput,
+  type FileSearchResult,
   type FileWriteResult,
   type FileConditionalWriteResult,
   type FileDiskBaseline,
@@ -160,6 +162,7 @@ import {
 
 export interface HearthFilesApi {
   listDirectory(workspaceId: WorkspaceId, relativePath: string): Promise<DirectoryEntry[]>;
+  search(input: FileSearchInput): Promise<FileSearchResult>;
   read(workspaceId: WorkspaceId, relativePath: string): Promise<FileReadResult>;
   resolveReferences(workspaceId: WorkspaceId, relativePaths: readonly string[]): Promise<FileReferenceResolution[]>;
   writeText(workspaceId: WorkspaceId, relativePath: string, content: string): Promise<FileWriteResult>;
@@ -480,6 +483,7 @@ const browser: HearthBrowserApi = {
 };
 
 const files: HearthFilesApi = {
+  search: (input) => ipcRenderer.invoke('hearth:files:search', input),
   listDirectory: (workspaceId, relativePath) =>
     ipcRenderer.invoke('hearth:files:list-directory', {
       workspaceId,

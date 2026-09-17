@@ -25,6 +25,8 @@ const pointerEvent = {
 
 describe('shortcut registry', () => {
   test('stores platform-specific default bindings', () => {
+    expect(getShortcutBinding('navigation.quickOpen', 'darwin')).toEqual({ type: 'keyboard', key: 'p', modifiers: ['meta'] });
+    expect(getShortcutBinding('navigation.quickOpen', 'linux')).toEqual({ type: 'keyboard', key: 'p', modifiers: ['ctrl'] });
     expect(getShortcutBinding('editor.replace', 'darwin')).toEqual({ type: 'keyboard', key: 'f', modifiers: ['alt', 'meta'] });
     expect(getShortcutBinding('editor.replace', 'win32')).toEqual({ type: 'keyboard', key: 'h', modifiers: ['ctrl'] });
     expect(getShortcutBinding('editor.replace', 'linux')).toEqual({ type: 'keyboard', key: 'h', modifiers: ['ctrl'] });

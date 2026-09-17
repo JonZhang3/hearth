@@ -33,6 +33,12 @@ async function nextFileEvent(iterator: AsyncIterator<RuntimeEventEnvelope>): Pro
   return result.value.event;
 }
 
+/** Reads the internal revision so watcher invalidation policy can be asserted without timing a large scan. */
+function fileSearchRevision(manager: FileManager): number {
+  const internal = manager as unknown as { fileSearchRevisions: Map<string, number> };
+  return internal.fileSearchRevisions.get(workspaceId) ?? 0;
+}
+
 afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
@@ -87,6 +93,61 @@ describe('Workspace file manager', () => {
     expect(srcEntries.find(({ name }) => name === 'keep.log')?.ignored).toBeFalse();
     expect(cacheEntries.find(({ name }) => name === 'artifact.bin')?.ignored).toBeTrue();
     await manager.close();
+  });
+
+  test('searches file names and paths while excluding high-cost trees and symbolic links', async () => {
+    const { root, manager } = await createFixture();
+    await mkdir(join(root, 'src'));
+    await mkdir(join(root, 'node_modules'));
+    await writeFile(join(root, 'src', 'global-search.tsx'), 'export {};');
+    await writeFile(join(root, 'src', 'research.ts'), 'export {};');
+    await writeFile(join(root, 'node_modules', 'search-package.js'), 'ignored');
+    await symlink(join(root, 'src', 'global-search.tsx'), join(root, 'search-link.ts'));
+
+    const result = await manager.search(workspaceId, 'search', 10);
+
+    expect(result).toEqual({
+      matches: ['src/global-search.tsx', 'src/research.ts'],
+      incomplete: false,
+    });
+    await manager.close();
+  });
+
+  test('invalidates the file search index after a path mutation', async () => {
+    const { manager } = await createFixture();
+    expect((await manager.search(workspaceId, 'created', 10)).matches).toEqual([]);
+
+    await manager.createEntry(workspaceId, '', 'created-file.ts', 'file');
+
+    expect((await manager.search(workspaceId, 'created', 10)).matches).toEqual(['created-file.ts']);
+    await manager.close();
+  });
+
+  test('keeps the file search index across watcher content updates and invalidates path changes', async () => {
+    const { root, manager, events } = await createFixture();
+    const iterator = events.subscribe()[Symbol.asyncIterator]();
+    await manager.watch(workspaceId);
+    try {
+      await writeFile(join(root, 'existing.txt'), 'before');
+      const initialCreate = await nextFileEvent(iterator);
+      expect(initialCreate.changes).toContainEqual({ relativePath: 'existing.txt', change: 'created', isDirectory: false });
+      await manager.search(workspaceId, 'existing', 10);
+      const initialRevision = fileSearchRevision(manager);
+
+      await writeFile(join(root, 'existing.txt'), 'after');
+      const updated = await nextFileEvent(iterator);
+      expect(updated.changes).toContainEqual({ relativePath: 'existing.txt', change: 'changed', isDirectory: false });
+      expect(fileSearchRevision(manager)).toBe(initialRevision);
+
+      await writeFile(join(root, 'created.txt'), 'created');
+      const created = await nextFileEvent(iterator);
+      expect(created.changes).toContainEqual({ relativePath: 'created.txt', change: 'created', isDirectory: false });
+      expect(fileSearchRevision(manager)).toBeGreaterThan(initialRevision);
+      expect((await manager.search(workspaceId, 'created', 10)).matches).toEqual(['created.txt']);
+    } finally {
+      await manager.unwatch(workspaceId);
+      events.close();
+    }
   });
 
   test('reads and writes text with lightweight file metadata', async () => {

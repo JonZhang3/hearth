@@ -34,6 +34,19 @@ export const DirectoryEntrySchema = z.object({
 });
 export type DirectoryEntry = z.infer<typeof DirectoryEntrySchema>;
 
+export const FileSearchInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  query: z.string().trim().min(1).max(256),
+  limit: z.number().int().min(1).max(50).default(40),
+});
+export type FileSearchInput = z.infer<typeof FileSearchInputSchema>;
+
+export const FileSearchResultSchema = z.object({
+  matches: z.array(FileRelativePathSchema).max(50),
+  incomplete: z.boolean(),
+});
+export type FileSearchResult = z.infer<typeof FileSearchResultSchema>;
+
 const FileReadBaseSchema = z.object({
   relativePath: FileRelativePathSchema,
   size: z.number().int().nonnegative(),

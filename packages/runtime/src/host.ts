@@ -215,6 +215,8 @@ export class RuntimeHost {
         return this.chat.respondUserInput(request.params);
       case 'files.listDirectory':
         return this.files.listDirectory(request.params.workspaceId, request.params.relativePath);
+      case 'files.search':
+        return this.files.search(request.params.workspaceId, request.params.query, request.params.limit);
       case 'files.read':
         return this.files.read(request.params.workspaceId, request.params.relativePath);
       case 'files.resolveReferences':
