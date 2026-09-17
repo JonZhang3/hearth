@@ -32,7 +32,7 @@ import { chatComposerLayout } from './chat-composer-layout';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
 import { buildChatTimeline, formatChatDuration, type ChatToolGroupSummary } from './chat-timeline';
 import { ChatMarkdown } from './chat-markdown';
-import { CHAT_ANCHOR_OFFSET, chatAnchorScrollTop, chatEndPadding, chatFollowOutputAfterScroll, chatShouldFollowOutput, chatShouldPinToBottom } from './chat-scroll';
+import { CHAT_ANCHOR_OFFSET, chatEndPadding, chatFollowOutputAfterScroll, chatShouldFollowOutput, chatShouldPinToBottom } from './chat-scroll';
 import { ChatRevertButton } from './chat-revert-button';
 import { ChatToolDetails, DiffStats } from './chat-tool-details';
 import { ChatInteractionPanel } from './chat-interaction-panel';
@@ -252,6 +252,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const [collapsingTurns, setCollapsingTurns] = useState<Set<TurnId>>(() => new Set());
   const [endPadding, setEndPadding] = useState(CHAT_ANCHOR_OFFSET);
   const [viewportHeight, setViewportHeight] = useState(0);
+  const availableTimelineHeight = Math.max(0, viewportHeight - composerHeight);
   const scrollButtonTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const timelineDisclosureMotionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const turnCollapseTimers = useRef(new Map<TurnId, ReturnType<typeof setTimeout>>());
@@ -418,7 +419,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     const index = rows.findIndex(({ id }) => id === `message:${retainedSendAnchor.current}`);
     const anchor = measurements[index];
     const end = measurements.at(-1)?.end ?? 0;
-    const padding = anchor ? chatEndPadding(viewportHeight, anchor.start, end, Boolean(chatState?.sendAnchorMessageId)) : CHAT_ANCHOR_OFFSET;
+    const padding = anchor ? chatEndPadding(availableTimelineHeight, anchor.start, end, Boolean(chatState?.sendAnchorMessageId)) : CHAT_ANCHOR_OFFSET;
     if (!chatState?.sendAnchorMessageId) retainedSendAnchor.current = null;
     if (padding !== endPadding) setEndPadding(padding);
   });
@@ -497,47 +498,25 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     });
   }, [chatState?.loading, queueRestoreFrame, rows, virtualizer]);
 
-  /** Positions each submitted user message once and then leaves scrolling under user control. */
+  /** Positions each submitted user message once while retaining live follow until user navigation. */
   useLayoutEffect(() => {
     const messageId = chatState?.sendAnchorMessageId;
     if (!messageId || positionedSendAnchorRef.current === messageId) return;
     const index = rows.findIndex(({ id }) => id === `message:${messageId}`);
     if (index < 0) return;
     const item = virtualizer.measurementsCache[index];
-    if (!item || endPadding !== chatEndPadding(viewportHeight, item.start, virtualizer.measurementsCache.at(-1)?.end ?? 0)) return;
+    if (!item || endPadding !== chatEndPadding(availableTimelineHeight, item.start, virtualizer.measurementsCache.at(-1)?.end ?? 0)) return;
     positionedSendAnchorRef.current = messageId;
     restoredScrollRef.current = true;
-    followOutputRef.current = false;
-    setChatScroll(tab.threadId, { followOutput: false, anchorId: `message:${messageId}`, anchorOffset: -CHAT_ANCHOR_OFFSET });
+    followOutputRef.current = true;
+    setChatScroll(tab.threadId, { followOutput: true });
     positioningCleanup.current?.();
     const viewport = viewportRef.current;
     if (!viewport) return;
-    let frame = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (align = false) => {
-      cancelAnimationFrame(frame);
-      clearTimeout(timer);
-      viewport.removeEventListener('scrollend', complete);
-      virtualizer.scrollToOffset(viewport.scrollTop, { behavior: 'auto' });
-      if (align) {
-        const measured = virtualizer.measurementsCache[index];
-        if (measured) virtualizer.scrollToOffset(chatAnchorScrollTop(measured.start), { behavior: 'auto' });
-        setChatScroll(tab.threadId, { followOutput: false, anchorId: `message:${messageId}`, anchorOffset: -CHAT_ANCHOR_OFFSET });
-      }
-      positioningCleanup.current = undefined;
-    };
-    const complete = () => finish(true);
-    positioningCleanup.current = () => finish(false);
-    frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        const measured = virtualizer.measurementsCache[index];
-        if (!measured) return;
-        viewport.addEventListener('scrollend', complete, { once: true });
-        timer = setTimeout(complete, 750);
-        virtualizer.scrollToIndex(index, { align: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      });
-    });
-  }, [chatState?.sendAnchorMessageId, endPadding, rows, setChatScroll, tab.threadId, viewportHeight, virtualizer]);
+    const scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    viewport.scrollTop = scrollTop;
+    previousScrollTopRef.current = scrollTop;
+  }, [availableTimelineHeight, chatState?.sendAnchorMessageId, endPadding, rows, setChatScroll, tab.threadId, virtualizer]);
 
   /** Updates the affordance when streamed output grows without a physical scroll event. */
   useLayoutEffect(() => {

@@ -28,10 +28,10 @@ export function chatFollowOutputAfterScroll(
   return !movedUp && (wasFollowing ? distanceToEnd < CHAT_FOLLOW_OUTPUT_THRESHOLD : atEnd);
 }
 
-/** Provides temporary trailing space only while the submitted Turn still owns its send anchor. */
-export function chatEndPadding(viewportHeight: number, anchorStart: number, contentEnd: number, anchorActive = true): number {
+/** Provides temporary trailing space within the viewport area not covered by the Composer. */
+export function chatEndPadding(availableHeight: number, anchorStart: number, contentEnd: number, anchorActive = true): number {
   if (!anchorActive) return CHAT_ANCHOR_OFFSET;
-  return Math.max(CHAT_ANCHOR_OFFSET, viewportHeight - CHAT_ANCHOR_OFFSET - (contentEnd - anchorStart));
+  return Math.max(CHAT_ANCHOR_OFFSET, availableHeight - CHAT_ANCHOR_OFFSET - (contentEnd - anchorStart));
 }
 
 /** Resolves a measured row to the same offset used when restoring its saved position. */

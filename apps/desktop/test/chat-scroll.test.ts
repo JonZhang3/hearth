@@ -1,12 +1,15 @@
 import { expect, test } from 'bun:test';
 import { chatAnchorScrollTop, chatEndPadding, chatFollowOutputAfterScroll, chatMinimapKeyboardScrollTop, chatMinimapScrollTop, chatShouldFollowOutput, chatShouldPinToBottom } from '../src/renderer/features/chat/chat-scroll';
 
-test('short and first messages can reach the inset without an extra empty viewport', () => {
-  const padding = chatEndPadding(600, 16, 116);
-  expect(padding).toBe(484);
-  expect(116 + padding - 600).toBe(chatAnchorScrollTop(16));
-  expect(chatEndPadding(600, 500, 600)).toBe(484);
-  expect(600 + padding - 600).toBe(chatAnchorScrollTop(500));
+test('short and first messages use only the viewport area above the Composer', () => {
+  const viewportHeight = 600;
+  const composerHeight = 120;
+  const availableHeight = viewportHeight - composerHeight;
+  const padding = chatEndPadding(availableHeight, 16, 116);
+  expect(padding).toBe(364);
+  expect(116 + padding + composerHeight - viewportHeight).toBe(chatAnchorScrollTop(16));
+  expect(chatEndPadding(availableHeight, 500, 600)).toBe(364);
+  expect(600 + padding + composerHeight - viewportHeight).toBe(chatAnchorScrollTop(500));
 });
 
 test('streamed content consumes trailing space and long responses retain only the normal inset', () => {
