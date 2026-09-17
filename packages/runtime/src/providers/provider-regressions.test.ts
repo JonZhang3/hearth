@@ -36,6 +36,22 @@ function session(provider: ProviderSession['provider']): ProviderSession {
 }
 
 describe('provider regression coverage', () => {
+  test('Codex history mirrors generated names and falls back to the native preview', async () => {
+    const adapter = new CodexAdapter(config('codex')) as any;
+    adapter.createClient = () => ({
+      request: async (method: string) => method === 'thread/list' ? { data: [
+        { id: 'generated', name: 'Generated title', preview: 'Original prompt', createdAt: 1, updatedAt: 2 },
+        { id: 'unnamed', name: null, preview: 'Hello from Codex', createdAt: 1, updatedAt: 2 },
+      ] } : {},
+      notify: () => undefined,
+      close: async () => undefined,
+    });
+
+    const history = await adapter.listHistory('/tmp/hearth-provider-test');
+
+    expect(history.map((entry: { title: string }) => entry.title)).toEqual(['Generated title', 'Hello from Codex']);
+  });
+
   test('Pi resolves the Workspace session directory without relying on a package-root export', () => {
     expect(resolvePiSessionDirectory('/Users/jon/Project:One', '/tmp/pi-agent')).toBe(
       '/tmp/pi-agent/sessions/--Users-jon-Project-One--',

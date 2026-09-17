@@ -1,4 +1,5 @@
 import { ChatWriterNotice } from './chat-writer-notice';
+import { ChatHistorySyncNotice } from './chat-history-sync-notice';
 import { isChatWriterConflict } from '@hearth/core';
 import { ChatComposerTransition } from './chat-composer-transition';
 import { ChatQuestionHistory } from './chat-question-history';
@@ -27,7 +28,7 @@ import { Trans, useTranslation } from 'react-i18next';
 
 import { ProviderModelPicker } from '../providers/provider-model-picker';
 import { ProviderReasoningEffortSelect } from '../providers/provider-reasoning-effort-select';
-import { selectWorkspaceBrowserReferences, useAppStore } from '../../store/app-store';
+import { hasReadableProviderHistory, selectWorkspaceBrowserReferences, useAppStore } from '../../store/app-store';
 import { chatComposerLayout } from './chat-composer-layout';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
 import { buildChatTimeline, formatChatDuration, type ChatToolGroupSummary } from './chat-timeline';
@@ -285,12 +286,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
 
   /** Refreshes a restored native transcript once its persisted binding becomes available. */
   useEffect(() => {
-    if (!historySync || historySyncing) return;
+    if (!historySync || historySyncing || snapshot?.thread.status === 'running') return;
     const requestKey = `${tab.threadId}:${historySync.status}:${historySync.synchronizedAt ?? ''}`;
     if (requestedHistorySyncRef.current === requestKey) return;
     requestedHistorySyncRef.current = requestKey;
-    void syncProviderHistory(tab.threadId);
-  }, [historySync, historySyncing, syncProviderHistory, tab.threadId]);
+    void syncProviderHistory(tab.threadId, { showProgress: !hasReadableProviderHistory(historySync) });
+  }, [historySync, historySyncing, snapshot?.thread.status, syncProviderHistory, tab.threadId]);
 
   /** Tracks Composer geometry after the asynchronous Thread snapshot mounts its surface. */
   useLayoutEffect(() => {
@@ -557,8 +558,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     : persistedRuntimeMode;
   const locked = snapshot?.thread.configurationLocked ?? false;
   const running = (chatState?.status ?? snapshot?.thread.status) === 'running';
-  const showingPlanDecision = Boolean(!error && visibleActionablePlan && !running && !pendingRequest && !writerBlocked);
-  const draftHero = rows.length === 0 && !running && !pendingRequest && !writerBlocked;
+  const showingPlanDecision = Boolean(!error && visibleActionablePlan && !running && !pendingRequest && !writerBlocked && !historySyncing);
+  const draftHero = rows.length === 0 && !running && !pendingRequest && !writerBlocked && !historySyncing;
   const draftDocument = chatState?.draftDocument ?? snapshot?.thread.draftDocument;
   const workspaceContextBound = Boolean(draftDocument && (
     draftDocument.contexts.length > 0
@@ -771,24 +772,25 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       <div className="pointer-events-none absolute bottom-0 left-0 right-[var(--scrollbar-track-size)] z-20 bg-gradient-to-t from-background via-background/95 to-transparent px-3 pb-4 pt-10 sm:px-5">
         <div ref={composerRef} className="pointer-events-auto mx-auto w-full max-w-3xl">
           <ChatComposerSurface.Shell className={showingPlanDecision ? 'before:hidden' : undefined}>
-          <ChatComposerTransition surfaceKey={`${tab.threadId}:${writerBlocked ? 'writer-blocked' : pendingRequest?.id ?? visibleActionablePlan?.id ?? 'composer'}`}>
+          <ChatComposerTransition surfaceKey={`${tab.threadId}:${writerBlocked ? 'writer-blocked' : historySyncing ? 'history-syncing' : pendingRequest?.id ?? visibleActionablePlan?.id ?? 'composer'}`}>
           {writerBlocked ? <ChatWriterNotice threadId={tab.threadId} /> : null}
-          {!writerBlocked && pendingRequest ? <ChatInteractionPanel key={pendingRequest.id} activity={pendingRequest} count={pendingRequests.length} busy={Boolean(chatState?.mutation)} error={error} onApproval={(requestId, decision) => void respondChatApproval(tab.threadId, requestId, decision)} onAnswer={(requestId, answers, answerDetails) => void respondChatUserInput({ threadId: tab.threadId, requestId, answers, answerDetails })} onStop={() => void interruptChatThread(tab.threadId)} /> : null}
-          {!pendingRequest && !writerBlocked && (historySyncing || historySync?.status === 'stale') ? (
-            <ChatComposerBanner.Root variant={historySync?.status === 'stale' ? 'error' : 'default'}>
+          {!writerBlocked && historySyncing ? <ChatHistorySyncNotice /> : null}
+          {!writerBlocked && !historySyncing && pendingRequest ? <ChatInteractionPanel key={pendingRequest.id} activity={pendingRequest} count={pendingRequests.length} busy={Boolean(chatState?.mutation)} error={error} onApproval={(requestId, decision) => void respondChatApproval(tab.threadId, requestId, decision)} onAnswer={(requestId, answers, answerDetails) => void respondChatUserInput({ threadId: tab.threadId, requestId, answers, answerDetails })} onStop={() => void interruptChatThread(tab.threadId)} /> : null}
+          {!pendingRequest && !writerBlocked && !historySyncing && historySync?.status === 'stale' ? (
+            <ChatComposerBanner.Root variant="error">
               <ChatComposerBanner.Row>
                 <ChatComposerBanner.Icon><HugeiconsIcon icon={AlertCircleIcon} /></ChatComposerBanner.Icon>
-                <ChatComposerBanner.Content className={historySync?.status === 'stale' ? 'text-destructive' : undefined}>
-                  <span>{historySyncing ? t('providerHistory.importing') : historySync?.error}</span>
+                <ChatComposerBanner.Content className="text-destructive">
+                  <span>{historySync.error}</span>
                 </ChatComposerBanner.Content>
-                {historySync?.status === 'stale' ? <button type="button" className="shrink-0 rounded-md px-2 py-1 text-xs font-medium hover:bg-muted" onClick={() => void syncProviderHistory(tab.threadId)}>{t('providerHistory.retry')}</button> : null}
+                <button type="button" className="shrink-0 rounded-md px-2 py-1 text-xs font-medium hover:bg-muted" onClick={() => void syncProviderHistory(tab.threadId)}>{t('providerHistory.retry')}</button>
               </ChatComposerBanner.Row>
             </ChatComposerBanner.Root>
           ) : null}
-          {error && !pendingRequest && !writerBlocked ? (
+          {error && !pendingRequest && !writerBlocked && !historySyncing ? (
             <ChatComposerBanner.Root variant="error"><ChatComposerBanner.Row><ChatComposerBanner.Icon><HugeiconsIcon icon={AlertCircleIcon} /></ChatComposerBanner.Icon><ChatComposerBanner.Content className="text-destructive"><span>{error}</span></ChatComposerBanner.Content></ChatComposerBanner.Row></ChatComposerBanner.Root>
           ) : null}
-          {!pendingRequest && !writerBlocked ? <>
+          {!pendingRequest && !writerBlocked && !historySyncing ? <>
           {!error && activeTaskPlan ? <ChatTaskPlan activity={activeTaskPlan} /> : null}
           {showingPlanDecision && visibleActionablePlan ? <ChatPlanActions
             threadId={tab.threadId}

@@ -34,6 +34,13 @@ export type ChatConfigurationUpdate =
   | { field: 'interactionMode'; value: 'default' | 'plan' }
   | { field: 'runtimeMode'; value: RuntimeMode };
 
+/** Returns whether Provider history can stay interactive while it is revalidated. */
+export function hasReadableProviderHistory(sync: ChatThreadSnapshot['providerHistorySync']): boolean {
+  if (!sync || sync.status !== 'current') return false;
+  const synchronizedAt = Date.parse(sync.synchronizedAt ?? '');
+  return Number.isFinite(synchronizedAt) && synchronizedAt > 0;
+}
+
 const LANGUAGE_STORAGE_KEY = 'hearth-language';
 
 interface WorkspaceSlice {
@@ -151,7 +158,7 @@ interface ChatSlice {
   chatScrollByThread: Record<string, ChatScrollState>;
   applyChatUpdated(event: ChatUpdatedEvent): void;
   loadChatThread(threadId: ThreadId): Promise<void>;
-  syncProviderHistory(threadId: ThreadId): Promise<void>;
+  syncProviderHistory(threadId: ThreadId, options?: { showProgress?: boolean }): Promise<void>;
   retryChatSession(threadId: ThreadId): Promise<void>;
   loadEarlierChatTurns(threadId: ThreadId): Promise<void>;
   configureChatThread(threadId: ThreadId, update: ChatConfigurationUpdate): Promise<void>;
@@ -361,6 +368,7 @@ const chatDraftTimers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
 const chatDraftFlushes = new Map<ThreadId, Promise<void>>();
 const chatRefreshes = new Map<ThreadId, Promise<void>>();
 const chatRefreshTargets = new Map<ThreadId, number>();
+const providerHistorySyncs = new Map<ThreadId, Promise<void>>();
 const chatConfigurationQueues = new Map<ThreadId, Promise<void>>();
 const chatConfigurationPendingCounts = new Map<ThreadId, Map<ChatConfigurationField, number>>();
 const chatDesiredConfigurations = new Map<ThreadId, {
@@ -1147,20 +1155,29 @@ export const useAppStore = create<AppStore>()((set, get) => {
     },
 
     /** Refreshes a linked native transcript while retaining the last readable snapshot on failure. */
-    async syncProviderHistory(threadId) {
+    async syncProviderHistory(threadId, options) {
+      const pending = providerHistorySyncs.get(threadId);
+      if (pending) return pending;
       const current = get().chatThreads[threadId];
       if (!current?.snapshot?.providerHistorySync || current.mutation) return;
       const synchronizedAt = Date.parse(current.snapshot.providerHistorySync.synchronizedAt ?? '');
       if (current.snapshot.providerHistorySync.status === 'current' && Number.isFinite(synchronizedAt) && Date.now() - synchronizedAt < 5_000) return;
-      set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'history-sync' } } }));
-      try {
-        applyChatSnapshot(await window.hearth.chat.syncProviderHistory({ threadId }));
-      } catch {
-        const cached = await window.hearth.chat.getThread(threadId).catch(() => undefined);
-        if (cached) applyChatSnapshot(cached);
-      } finally {
-        set((state) => state.chatThreads[threadId] ? ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } } }) : state);
-      }
+      const showProgress = options?.showProgress !== false;
+      if (showProgress) set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'history-sync' } } }));
+      let operation!: Promise<void>;
+      operation = (async () => {
+        try {
+          applyChatSnapshot(await window.hearth.chat.syncProviderHistory({ threadId }));
+        } catch {
+          const cached = await window.hearth.chat.getThread(threadId).catch(() => undefined);
+          if (cached) applyChatSnapshot(cached);
+        } finally {
+          if (showProgress) set((state) => state.chatThreads[threadId] ? ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } } }) : state);
+          if (providerHistorySyncs.get(threadId) === operation) providerHistorySyncs.delete(threadId);
+        }
+      })();
+      providerHistorySyncs.set(threadId, operation);
+      return operation;
     },
 
     async loadEarlierChatTurns(threadId) {
@@ -2375,9 +2392,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const session = get().workspaceSession;
       if (!session) return;
       const chat = session.tabs.find((tab): tab is ChatTab => tab.id === tabId && tab.kind === 'chat' && tab.status === 'ready');
+      const showChatSyncProgress = chat
+        ? !hasReadableProviderHistory(get().chatThreads[chat.threadId]?.snapshot?.providerHistorySync)
+        : false;
       if (session.activeTabId === tabId) {
         get().clearVisibleAgentUnread();
-        if (chat) void get().syncProviderHistory(chat.threadId);
+        if (chat) void get().syncProviderHistory(chat.threadId, { showProgress: showChatSyncProgress });
         return;
       }
       const previousTabId = session.activeTabId;
@@ -2385,7 +2405,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (get().autoSaveMode === 'on-focus-change' && previousTabId) void get().saveFileTab(previousTabId);
       await activation;
       get().clearVisibleAgentUnread();
-      if (chat) void get().syncProviderHistory(chat.threadId);
+      if (chat) void get().syncProviderHistory(chat.threadId, { showProgress: showChatSyncProgress });
     },
 
     /** Pins one main-area preview Tab while preserving its resource and exact placement. */

@@ -57,6 +57,11 @@ export function mapCodexAuth(accountResult: ReturnType<typeof CodexAccountReadRe
   return { status: 'authenticated' };
 }
 
+/** Mirrors Codex's display-title priority for generated names and unnamed threads. */
+function codexHistoryTitle(thread: Record<string, unknown> | undefined, fallback = 'Codex session'): string {
+  return readString(thread, 'name') ?? readString(thread, 'title') ?? readString(thread, 'preview') ?? fallback;
+}
+
 export class CodexAdapter implements ProviderAdapter {
   readonly kind = 'codex' as const;
   readonly capabilities: ProviderCapabilities = { provider: 'codex', resume: true, features: [
@@ -81,7 +86,7 @@ export class CodexAdapter implements ProviderAdapter {
         const nativeSessionId = readString(thread, 'id');
         if (!nativeSessionId || !thread) return [];
         const updatedAt = historyTimestamp(thread.updatedAt ?? thread.updated_at ?? thread.createdAt ?? thread.created_at);
-        return [{ nativeSessionId, title: readString(thread, 'name') ?? readString(thread, 'title') ?? 'Codex session', createdAt: historyTimestamp(thread.createdAt ?? thread.created_at, updatedAt), updatedAt, ...(typeof thread.turnCount === 'number' ? { messageCount: thread.turnCount } : {}), modelId: readString(thread, 'model') }];
+        return [{ nativeSessionId, title: codexHistoryTitle(thread), createdAt: historyTimestamp(thread.createdAt ?? thread.created_at, updatedAt), updatedAt, ...(typeof thread.turnCount === 'number' ? { messageCount: thread.turnCount } : {}), modelId: readString(thread, 'model') }];
       });
     } finally { await client.close(); }
   }
@@ -176,7 +181,7 @@ export class CodexAdapter implements ProviderAdapter {
           }
         });
       });
-      return { session: { ...session, messageCount: messages.length, modelId: readString(thread, 'model') ?? session.modelId }, resumeCursor: { provider: 'codex', threadId: session.nativeSessionId }, messages, activities };
+      return { session: { ...session, title: codexHistoryTitle(thread, session.title), messageCount: messages.length, modelId: readString(thread, 'model') ?? session.modelId }, resumeCursor: { provider: 'codex', threadId: session.nativeSessionId }, messages, activities };
     } finally { await client.close(); }
   }
 

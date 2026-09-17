@@ -365,6 +365,67 @@ afterEach(() => {
 });
 
 describe('Renderer application store', () => {
+  test('revalidates readable Provider history without replacing the Composer', async () => {
+    const previous = globalThis.window;
+    const response = deferredValue<ChatThreadSnapshot>();
+    let syncs = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: { chat: {
+        syncProviderHistory: async () => { syncs += 1; return response.promise; },
+      } } },
+    });
+    try {
+      const snapshot = chatSnapshot();
+      snapshot.providerHistorySync = { status: 'current', synchronizedAt: '2026-01-01T00:00:00.000Z', nativeUpdatedAt: null };
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 },
+        },
+      });
+
+      const first = useAppStore.getState().syncProviderHistory(CHAT_THREAD_ID, { showProgress: false });
+      const second = useAppStore.getState().syncProviderHistory(CHAT_THREAD_ID, { showProgress: false });
+
+      expect(syncs).toBe(1);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.mutation).toBeUndefined();
+      response.resolve({ ...chatSnapshot(1), providerHistorySync: { ...snapshot.providerHistorySync, synchronizedAt: new Date().toISOString() } });
+      await Promise.all([first, second]);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.thread.revision).toBe(1);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('shows progress while Provider history has not completed its initial synchronization', async () => {
+    const previous = globalThis.window;
+    const response = deferredValue<ChatThreadSnapshot>();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: { chat: { syncProviderHistory: async () => response.promise } } },
+    });
+    try {
+      const snapshot = chatSnapshot();
+      snapshot.providerHistorySync = { status: 'current', synchronizedAt: new Date(0).toISOString(), nativeUpdatedAt: null };
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 },
+        },
+      });
+
+      const syncing = useAppStore.getState().syncProviderHistory(CHAT_THREAD_ID);
+
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.mutation).toBe('history-sync');
+      response.resolve({ ...chatSnapshot(1), providerHistorySync: { ...snapshot.providerHistorySync, synchronizedAt: new Date().toISOString() } });
+      await syncing;
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.mutation).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
   test('activates an already-open Sidebar Chat without Workspace or Chat IPC', async () => {
     const previous = globalThis.window;
     const { session, tab } = chatSession();

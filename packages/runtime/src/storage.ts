@@ -85,7 +85,7 @@ export class RuntimeStorage {
       `);
 
       const appliedVersions = this.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>;
-      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version < 1 || version > 12);
+      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version < 1 || version > 13);
       const hasVersionOne = appliedVersions.some(({ version }) => version === 1);
       const hasVersionTwo = appliedVersions.some(({ version }) => version === 2);
       const hasVersionThree = appliedVersions.some(({ version }) => version === 3);
@@ -98,7 +98,8 @@ export class RuntimeStorage {
       const hasVersionTen = appliedVersions.some(({ version }) => version === 10);
       const hasVersionEleven = appliedVersions.some(({ version }) => version === 11);
       const hasVersionTwelve = appliedVersions.some(({ version }) => version === 12);
-      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix) || (hasVersionEight && !hasVersionSeven) || (hasVersionNine && !hasVersionEight) || (hasVersionTen && !hasVersionNine) || (hasVersionEleven && !hasVersionTen) || (hasVersionTwelve && !hasVersionEleven)) {
+      const hasVersionThirteen = appliedVersions.some(({ version }) => version === 13);
+      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix) || (hasVersionEight && !hasVersionSeven) || (hasVersionNine && !hasVersionEight) || (hasVersionTen && !hasVersionNine) || (hasVersionEleven && !hasVersionTen) || (hasVersionTwelve && !hasVersionEleven) || (hasVersionThirteen && !hasVersionTwelve)) {
         throw new Error(`Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`);
       }
 
@@ -339,6 +340,33 @@ export class RuntimeStorage {
         if (!historyColumns.some(({ name }) => name === 'native_updated_at')) this.database.exec('ALTER TABLE provider_history_imports ADD COLUMN native_updated_at TEXT;');
         if (!historyColumns.some(({ name }) => name === 'last_sync_error')) this.database.exec('ALTER TABLE provider_history_imports ADD COLUMN last_sync_error TEXT;');
         this.database.exec("INSERT INTO schema_migrations(version, applied_at) VALUES (12, datetime('now')); ");
+      }
+      if (!hasVersionThirteen) {
+        // Sessions created in Hearth also own a native transcript once a resume cursor exists.
+        this.database.exec(`
+          INSERT OR IGNORE INTO provider_history_imports(
+            provider_instance_id, native_session_id, thread_id, synchronized_at,
+            activated_at, native_updated_at, last_sync_error
+          )
+          SELECT
+            json_extract(snapshot_json, '$.providerInstanceId'),
+            CASE json_extract(snapshot_json, '$.resumeCursor.provider')
+              WHEN 'codex' THEN json_extract(snapshot_json, '$.resumeCursor.threadId')
+              ELSE json_extract(snapshot_json, '$.resumeCursor.sessionId')
+            END,
+            thread_id,
+            '1970-01-01T00:00:00.000Z',
+            updated_at,
+            NULL,
+            NULL
+          FROM provider_sessions
+          WHERE json_type(snapshot_json, '$.resumeCursor') = 'object'
+            AND CASE json_extract(snapshot_json, '$.resumeCursor.provider')
+              WHEN 'codex' THEN json_extract(snapshot_json, '$.resumeCursor.threadId')
+              ELSE json_extract(snapshot_json, '$.resumeCursor.sessionId')
+            END IS NOT NULL;
+          INSERT INTO schema_migrations(version, applied_at) VALUES (13, datetime('now'));
+        `);
       }
       this.database.exec('COMMIT');
     } catch (error) {
@@ -754,7 +782,7 @@ export class RuntimeStorage {
     return row?.thread_id;
   }
 
-  /** Returns the native conversation bound to one imported Thread. */
+  /** Returns the native conversation bound to one Hearth Thread. */
   getProviderHistoryBinding(threadId: ThreadId): ProviderHistoryBinding | undefined {
     const row = this.database.prepare(`
       SELECT provider_instance_id AS providerInstanceId, native_session_id AS nativeSessionId,
@@ -1284,11 +1312,40 @@ export class RuntimeStorage {
 
   saveSession(session: ProviderSession): void {
     const value = ProviderSessionSchema.parse(session);
-    this.database.prepare(`
-      INSERT INTO provider_sessions(thread_id, snapshot_json, updated_at) VALUES (?, ?, ?)
-      ON CONFLICT(thread_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
-    `).run(value.threadId, JSON.stringify(value), value.updatedAt);
-    if (value.status === 'ready' || value.status === 'running') this.database.prepare('UPDATE provider_history_imports SET activated_at = COALESCE(activated_at, ?) WHERE thread_id = ?').run(value.updatedAt, value.threadId);
+    const nativeSessionId = value.resumeCursor?.provider === 'codex'
+      ? value.resumeCursor.threadId
+      : value.resumeCursor?.sessionId;
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      const binding = this.getProviderHistoryBinding(value.threadId);
+      const bindingChanged = Boolean(nativeSessionId && binding && (
+        binding.providerInstanceId !== value.providerInstanceId
+        || binding.nativeSessionId !== nativeSessionId
+      ));
+      if (nativeSessionId) {
+        const owner = this.getProviderHistoryThread(value.providerInstanceId, nativeSessionId);
+        if (owner && owner !== value.threadId) throw new HearthRuntimeError('PROVIDER_HISTORY_ALREADY_IMPORTED', 'The native session is already bound to another Thread.');
+      }
+      if (bindingChanged) {
+        // Native item keys are scoped to one session identity. A restored fork must rebuild them from its own transcript.
+        this.database.prepare('DELETE FROM provider_history_imports WHERE thread_id = ?').run(value.threadId);
+      }
+      this.database.prepare(`
+        INSERT INTO provider_sessions(thread_id, snapshot_json, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(thread_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
+      `).run(value.threadId, JSON.stringify(value), value.updatedAt);
+      if (nativeSessionId && (!binding || bindingChanged)) this.database.prepare(`
+        INSERT INTO provider_history_imports(
+          provider_instance_id, native_session_id, thread_id, synchronized_at,
+          activated_at, native_updated_at, last_sync_error
+        ) VALUES (?, ?, ?, '1970-01-01T00:00:00.000Z', ?, NULL, NULL)
+      `).run(value.providerInstanceId, nativeSessionId, value.threadId, value.updatedAt);
+      if (value.status === 'ready' || value.status === 'running') this.database.prepare('UPDATE provider_history_imports SET activated_at = COALESCE(activated_at, ?) WHERE thread_id = ?').run(value.updatedAt, value.threadId);
+      this.database.exec('COMMIT');
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   saveTurn(threadId: ThreadId, turnId: TurnId, status: string, createdAt: string, nativeRefs?: Record<string, string>): void {

@@ -271,7 +271,7 @@ test('runtime storage migrates to product snapshots and removes experimental cha
     assert.ok(!names.includes('runtime_events'));
     assert.deepEqual(
       (inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
     );
     inspected.close();
   } finally {
@@ -587,7 +587,147 @@ test('runtime storage synchronizes one native session into one durable Thread', 
   assert.equal(binding?.synchronizedAt, synchronized.updatedAt);
   assert.equal(binding?.nativeUpdatedAt, '2026-09-14T09:00:00.000Z');
   assert.equal(binding?.lastSyncError, null);
+  storage.saveSession({ ...session, status: 'ready', updatedAt: '2026-09-14T10:00:00.000Z' });
+  assert.equal(storage.getProviderHistoryBinding(threadId)?.synchronizedAt, synchronized.updatedAt);
   storage.close();
+});
+
+test('runtime storage binds a Hearth-created Provider session once its native cursor is known', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('provider-session-project');
+  const workspaceId = WorkspaceIdSchema.parse('provider-session-workspace');
+  const threadId = ThreadIdSchema.parse('provider-session-thread');
+  const createdAt = '2026-09-17T08:00:00.000Z';
+  storage.saveProject({ id: projectId, name: 'Session', rootPath: '/tmp/provider-session', vcs: 'none', createdAt, updatedAt: createdAt });
+  storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/provider-session', branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
+  storage.createChatThread(ChatThreadSchema.parse({
+    id: threadId, workspaceId, title: 'Created in Hearth', providerInstanceId: 'codex', modelId: 'gpt-5',
+    runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true,
+    status: 'running', activeTurnId: TurnIdSchema.parse('provider-session-turn'), revision: 1, draft: '', createdAt, updatedAt: createdAt,
+  }));
+
+  storage.saveSession(ProviderSessionSchema.parse({
+    threadId, providerInstanceId: 'codex', provider: 'codex', status: 'running', cwd: '/tmp/provider-session',
+    runtimeMode: 'approval-required', resumeCursor: { provider: 'codex', threadId: 'native-created-in-hearth' },
+    activeTurnId: 'provider-session-turn', createdAt, updatedAt: createdAt,
+  }));
+
+  const binding = storage.getProviderHistoryBinding(threadId);
+  assert.equal(binding?.providerInstanceId, 'codex');
+  assert.equal(binding?.nativeSessionId, 'native-created-in-hearth');
+  assert.equal(binding?.threadId, threadId);
+  assert.equal(binding?.synchronizedAt, '1970-01-01T00:00:00.000Z');
+  assert.equal(binding?.nativeUpdatedAt, null);
+  assert.equal(binding?.lastSyncError, null);
+  storage.close();
+});
+
+test('runtime storage atomically rotates Provider history when a restored session changes native identity', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('provider-rotation-project');
+  const workspaceId = WorkspaceIdSchema.parse('provider-rotation-workspace');
+  const threadId = ThreadIdSchema.parse('provider-rotation-thread');
+  const createdAt = '2026-09-17T08:00:00.000Z';
+  storage.saveProject({ id: projectId, name: 'Rotation', rootPath: '/tmp/provider-rotation', vcs: 'none', createdAt, updatedAt: createdAt });
+  storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/provider-rotation', branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
+  storage.createChatThread(ChatThreadSchema.parse({
+    id: threadId, workspaceId, title: 'Restored Chat', providerInstanceId: 'claude', modelId: 'claude-sonnet',
+    runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true,
+    status: 'idle', activeTurnId: null, revision: 1, draft: '', createdAt, updatedAt: createdAt,
+  }));
+  const session = ProviderSessionSchema.parse({
+    threadId, providerInstanceId: 'claude', provider: 'claude', status: 'ready', cwd: '/tmp/provider-rotation',
+    runtimeMode: 'approval-required', resumeCursor: { provider: 'claude', sessionId: 'claude-before-restore' },
+    createdAt, updatedAt: createdAt,
+  });
+  storage.saveSession(session);
+  storage.recordProviderHistorySyncFailure(threadId, 'stale branch');
+
+  storage.saveSession(ProviderSessionSchema.parse({
+    ...session,
+    resumeCursor: { provider: 'claude', sessionId: 'claude-after-restore' },
+    updatedAt: '2026-09-17T09:00:00.000Z',
+  }));
+
+  assert.equal(storage.getProviderHistoryThread('claude', 'claude-before-restore'), undefined);
+  assert.equal(storage.getProviderHistoryThread('claude', 'claude-after-restore'), threadId);
+  const binding = storage.getProviderHistoryBinding(threadId);
+  assert.equal(binding?.providerInstanceId, 'claude');
+  assert.equal(binding?.nativeSessionId, 'claude-after-restore');
+  assert.equal(binding?.threadId, threadId);
+  assert.equal(binding?.synchronizedAt, '1970-01-01T00:00:00.000Z');
+  assert.equal(binding?.nativeUpdatedAt, null);
+  assert.equal(binding?.lastSyncError, null);
+  assert.deepEqual(storage.getSession(threadId)?.resumeCursor, { provider: 'claude', sessionId: 'claude-after-restore' });
+  storage.close();
+});
+
+test('runtime storage preserves the old cursor when a replacement native session belongs to another Thread', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('provider-conflict-project');
+  const workspaceId = WorkspaceIdSchema.parse('provider-conflict-workspace');
+  const createdAt = '2026-09-17T08:00:00.000Z';
+  storage.saveProject({ id: projectId, name: 'Conflict', rootPath: '/tmp/provider-conflict', vcs: 'none', createdAt, updatedAt: createdAt });
+  storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/provider-conflict', branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
+  const createThread = (id: string) => storage.createChatThread(ChatThreadSchema.parse({
+    id: ThreadIdSchema.parse(id), workspaceId, title: id, providerInstanceId: 'claude', modelId: 'claude-sonnet',
+    runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true,
+    status: 'idle', activeTurnId: null, revision: 1, draft: '', createdAt, updatedAt: createdAt,
+  }));
+  const first = createThread('provider-conflict-first');
+  const second = createThread('provider-conflict-second');
+  const unbound = createThread('provider-conflict-unbound');
+  const saveClaude = (threadId: ReturnType<typeof ThreadIdSchema.parse>, sessionId: string) => storage.saveSession(ProviderSessionSchema.parse({
+    threadId, providerInstanceId: 'claude', provider: 'claude', status: 'ready', cwd: '/tmp/provider-conflict',
+    runtimeMode: 'approval-required', resumeCursor: { provider: 'claude', sessionId }, createdAt, updatedAt: createdAt,
+  }));
+  saveClaude(first.id, 'claude-first');
+  saveClaude(second.id, 'claude-second');
+
+  assert.throws(() => saveClaude(first.id, 'claude-second'), /already bound to another Thread/);
+  assert.deepEqual(storage.getSession(first.id)?.resumeCursor, { provider: 'claude', sessionId: 'claude-first' });
+  assert.equal(storage.getProviderHistoryBinding(first.id)?.nativeSessionId, 'claude-first');
+  assert.equal(storage.getProviderHistoryBinding(second.id)?.nativeSessionId, 'claude-second');
+  assert.throws(() => saveClaude(unbound.id, 'claude-second'), /already bound to another Thread/);
+  assert.equal(storage.getSession(unbound.id), undefined);
+  assert.equal(storage.getProviderHistoryBinding(unbound.id), undefined);
+  storage.close();
+});
+
+test('migration binds existing Hearth-created sessions with native cursors', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-provider-session-binding-'));
+  const path = join(directory, 'runtime.sqlite3');
+  try {
+    const projectId = ProjectIdSchema.parse('provider-migration-project');
+    const workspaceId = WorkspaceIdSchema.parse('provider-migration-workspace');
+    const threadId = ThreadIdSchema.parse('provider-migration-thread');
+    const createdAt = '2026-09-17T08:00:00.000Z';
+    const storage = new RuntimeStorage(path);
+    storage.saveProject({ id: projectId, name: 'Migration', rootPath: directory, vcs: 'none', createdAt, updatedAt: createdAt });
+    storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: directory, branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
+    storage.createChatThread(ChatThreadSchema.parse({
+      id: threadId, workspaceId, title: 'Existing Chat', providerInstanceId: 'codex', modelId: 'gpt-5',
+      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true,
+      status: 'idle', activeTurnId: null, revision: 1, draft: '', createdAt, updatedAt: createdAt,
+    }));
+    storage.saveSession(ProviderSessionSchema.parse({
+      threadId, providerInstanceId: 'codex', provider: 'codex', status: 'stopped', cwd: directory,
+      runtimeMode: 'approval-required', resumeCursor: { provider: 'codex', threadId: 'native-existing-session' },
+      createdAt, updatedAt: createdAt,
+    }));
+    storage.close();
+
+    const legacy = new DatabaseSync(path);
+    legacy.exec("DELETE FROM provider_history_imports; DELETE FROM schema_migrations WHERE version = 13;");
+    legacy.close();
+
+    const migrated = new RuntimeStorage(path);
+    assert.equal(migrated.getProviderHistoryBinding(threadId)?.nativeSessionId, 'native-existing-session');
+    assert.equal(migrated.getProviderHistoryBinding(threadId)?.synchronizedAt, '1970-01-01T00:00:00.000Z');
+    migrated.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('provider history reuses the local contextual user message through native Turn identity', () => {
