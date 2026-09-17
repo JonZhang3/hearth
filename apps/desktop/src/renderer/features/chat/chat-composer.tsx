@@ -9,7 +9,7 @@ import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext
 import { $createTextNode, $getRoot, $getSelection, $isRangeSelection, COMMAND_PRIORITY_HIGH, KEY_DOWN_COMMAND, CLEAR_HISTORY_COMMAND } from 'lexical';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { ArrowUp02Icon, Attachment01Icon, Cancel01Icon, StopIcon } from '@hugeicons/core-free-icons';
+import { Attachment01Icon, Cancel01Icon } from '@hugeicons/core-free-icons';
 import { Button } from '@hearth/ui/components/button';
 import { Button as MotionButton } from '@hearth/ui/components/motion/button/index';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -43,6 +43,18 @@ interface ChatComposerProps {
   minRows?: number;
   maxRows?: number;
   'aria-label'?: string;
+}
+
+function ComposerSendIcon() {
+  return <svg className="size-4" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+    <path d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>;
+}
+
+function ComposerStopIcon() {
+  return <svg className="size-4" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+    <rect x="2" y="2" width="8" height="8" rx="1.5" />
+  </svg>;
 }
 
 /** Provides a Chat-only rich input while preserving the existing Composer controls. */
@@ -260,7 +272,7 @@ function ComposerEditor(props: ChatComposerProps) {
             transition={reduceMotion ? { duration: 0 } : SPRING_SWAP}
             className="grid place-items-center"
           >
-            <HugeiconsIcon icon={props.loading ? StopIcon : ArrowUp02Icon} className="size-4" />
+            {props.loading ? <ComposerStopIcon /> : <ComposerSendIcon />}
           </motion.span>
         </AnimatePresence>
       </MotionButton>
