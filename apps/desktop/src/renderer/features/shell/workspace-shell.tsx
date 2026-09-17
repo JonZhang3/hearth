@@ -332,7 +332,8 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   }, [model.setSidebarWidth]);
 
   const sidebarStyle = {
-    "--sidebar-width": `${layoutWidths.shellSidebarWidth}px`,
+    // Offcanvas collapse needs the retained width to move the fixed Sidebar fully out of view.
+    "--sidebar-width": `${sidebarOpen ? layoutWidths.shellSidebarWidth : sidebarWidth}px`,
   } as CSSProperties;
   const standalone = model.application?.currentView === "standalone-chat";
   const terminalLayoutVisible = Boolean(!standalone && model.workspaceSession);
@@ -510,7 +511,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   return (
     <SidebarProvider
       ref={shellRootRef}
-      className="workspace-shell-with-status-bar grid h-svh min-h-0 bg-sidebar"
+      className="workspace-shell-with-status-bar h-svh min-h-0 bg-sidebar"
       style={sidebarStyle}
       open={sidebarOpen}
       onOpenChange={handleSidebarOpenChange}
@@ -547,12 +548,15 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
       )}
       <div
         data-workbench-content
-        className={cn(
-          "relative flex h-full min-h-0 min-w-0 flex-1 bg-sidebar transition-[padding-left] duration-200 ease-linear md:py-2 md:pr-2",
-          !sidebarOpen && "md:pl-2",
-        )}
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-sidebar"
       >
-        <SidebarInset className="z-10 h-full min-h-0 overflow-hidden md:rounded-2xl md:shadow-sm">
+        <div
+          className={cn(
+            "relative flex min-h-0 min-w-0 flex-1 transition-[padding-left] duration-200 ease-linear md:py-2 md:pr-2",
+            !sidebarOpen && "md:pl-2",
+          )}
+        >
+          <SidebarInset className="z-10 h-full min-h-0 overflow-hidden md:rounded-2xl md:shadow-sm">
           {(!model.currentWorkspace || standalone) && (
             <div className="window-drag-region pointer-events-none absolute inset-x-0 top-0 z-20 flex h-10 items-center px-1">
               {!isMac && (
@@ -631,9 +635,10 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
               }
             />
           )}
-        </SidebarInset>
+          </SidebarInset>
+        </div>
+        <footer className="h-6 w-full shrink-0" data-workbench-status-bar />
       </div>
-      <footer className="h-6 w-full shrink-0" data-workbench-status-bar />
       <ProviderHistoryDialog
         open={Boolean(providerHistoryGroupId)}
         workspaceId={model.currentWorkspace?.id}

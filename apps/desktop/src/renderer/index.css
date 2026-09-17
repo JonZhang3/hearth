@@ -113,31 +113,8 @@ body,
   }
 }
 
-.workspace-shell-with-status-bar {
-  --workbench-status-bar-height: 1.5rem;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) var(--workbench-status-bar-height);
-}
-
-.workspace-shell-with-status-bar > [data-workbench-content] {
-  grid-column: 2;
-  grid-row: 1;
-}
-
-.workspace-shell-with-status-bar > [data-workbench-status-bar] {
-  grid-column: 1 / -1;
-  grid-row: 2;
-}
-
-/** Reserves the full-width status bar below fixed Sidebar surfaces. */
 .workspace-shell-with-status-bar .workspace-sidebar-container {
-  bottom: var(--workbench-status-bar-height);
-  height: auto;
   border-inline-end-width: 0 !important;
-}
-
-.workspace-shell-with-status-bar .sidebar-resize-handle {
-  bottom: var(--workbench-status-bar-height);
 }
 
 .sidebar-resize-handle {
