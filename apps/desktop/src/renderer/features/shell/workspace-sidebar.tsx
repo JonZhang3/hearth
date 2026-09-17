@@ -529,26 +529,32 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
         workspaceActive && 'bg-sidebar-accent/40',
       )}
     >
-      <ContextMenu onOpenChange={(open) => { if (open) setWorkspaceCardOpen(false); }}><ContextMenuTrigger asChild><div className="flex min-w-0 items-center rounded-lg pr-1.5 transition-colors duration-150 ease-out hover:bg-sidebar-hover motion-reduce:transition-none">
+      <ContextMenu onOpenChange={(open) => { if (open) setWorkspaceCardOpen(false); }}><ContextMenuTrigger asChild><div>
       <HoverCard open={!contextAgent && workspaceCardOpen} onOpenChange={(open) => { setWorkspaceCardOpen(open); if (open) setOpenAgentCardKey(undefined); }} openDelay={250} closeDelay={100}>
         <HoverCardTrigger asChild>
-          <SidebarMenuSubButton
-            asChild
-            isActive={workspaceActive}
-            className={cn(
-              'min-w-0 flex-1 translate-x-0 bg-transparent pl-3 pr-1.5 font-normal transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-transparent data-active:bg-transparent data-active:font-normal data-active:hover:bg-transparent',
-              workspace.availability === 'unavailable' && 'text-muted-foreground',
-            )}
-          >
-            <button type="button" aria-current={workspaceActive ? 'location' : undefined} onClick={() => { setWorkspaceCardOpen(false); setOpenAgentCardKey(undefined); onSelectWorkspace(workspace); }}>
-              <HugeiconsIcon icon={GitBranchIcon} className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="flex min-w-0 flex-1 items-center gap-1 text-left">
-                <span className="min-w-0 truncate">{workspaceDisplayName}</span>
-                {showWorkspaceSourceName ? <><span aria-hidden="true" className="shrink-0 text-muted-foreground">·</span><span className="max-w-[45%] truncate text-muted-foreground">{workspaceSourceName}</span></> : null}
-                {workspace.isMainWorktree ? <Badge variant="outline" className="h-4 px-1.5 py-0 text-[calc(var(--ui-font-size)-3px)] font-normal">{t('navigation.mainWorkspace')}</Badge> : null}
-              </span>
-            </button>
-          </SidebarMenuSubButton>
+          {/* Match Chat rows by using the complete row as both the hover target and positioning anchor. */}
+          <div className="flex min-w-0 items-center rounded-lg pr-1.5 transition-colors duration-150 ease-out hover:bg-sidebar-hover motion-reduce:transition-none">
+            <SidebarMenuSubButton
+              asChild
+              isActive={workspaceActive}
+              className={cn(
+                'min-w-0 flex-1 translate-x-0 bg-transparent pl-3 pr-1.5 font-normal transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-transparent data-active:bg-transparent data-active:font-normal data-active:hover:bg-transparent',
+                workspace.availability === 'unavailable' && 'text-muted-foreground',
+              )}
+            >
+              <button type="button" aria-current={workspaceActive ? 'location' : undefined} onClick={() => { setWorkspaceCardOpen(false); setOpenAgentCardKey(undefined); onSelectWorkspace(workspace); }}>
+                <HugeiconsIcon icon={GitBranchIcon} className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="flex min-w-0 flex-1 items-center gap-1 text-left">
+                  <span className="min-w-0 truncate">{workspaceDisplayName}</span>
+                  {showWorkspaceSourceName ? <><span aria-hidden="true" className="shrink-0 text-muted-foreground">·</span><span className="max-w-[45%] truncate text-muted-foreground">{workspaceSourceName}</span></> : null}
+                  {workspace.isMainWorktree ? <Badge variant="outline" className="h-4 px-1.5 py-0 text-[calc(var(--ui-font-size)-3px)] font-normal">{t('navigation.mainWorkspace')}</Badge> : null}
+                </span>
+              </button>
+            </SidebarMenuSubButton>
+            <Button variant="ghost" size="icon" className="size-6 shrink-0 aria-expanded:bg-transparent" aria-label={t(workspaceExpanded ? 'navigation.collapseWorkspace' : 'navigation.expandWorkspace')} aria-expanded={workspaceExpanded} aria-controls={`workspace-content-${workspace.id}`} onClick={() => toggleWorkspace(workspace.id)}>
+              <motion.span initial={false} animate={{ rotate: workspaceExpanded ? 90 : 0 }} transition={{ duration: reducedMotion ? 0 : 0.2 }} className="inline-flex"><HugeiconsIcon icon={ArrowRight01Icon} className="size-3.5" aria-hidden /></motion.span>
+            </Button>
+          </div>
         </HoverCardTrigger>
         <HoverCardContent side="right" align="start" sideOffset={8} collisionPadding={8} className="flex w-[min(20rem,var(--radix-hover-card-content-available-width))] select-text flex-col gap-2.5">
           <div className="flex items-start gap-2">
@@ -563,9 +569,6 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
           </dl>
         </HoverCardContent>
       </HoverCard>
-      <Button variant="ghost" size="icon" className="size-6 shrink-0 aria-expanded:bg-transparent" aria-label={t(workspaceExpanded ? 'navigation.collapseWorkspace' : 'navigation.expandWorkspace')} aria-expanded={workspaceExpanded} aria-controls={`workspace-content-${workspace.id}`} onClick={() => toggleWorkspace(workspace.id)}>
-        <motion.span initial={false} animate={{ rotate: workspaceExpanded ? 90 : 0 }} transition={{ duration: reducedMotion ? 0 : 0.2 }} className="inline-flex"><HugeiconsIcon icon={ArrowRight01Icon} className="size-3.5" aria-hidden /></motion.span>
-      </Button>
       </div></ContextMenuTrigger><ContextMenuContent>
         <ContextMenuItem onSelect={() => openWorkspaceRename(workspace)}><HugeiconsIcon icon={Edit02Icon} className="size-3.5" />{t('navigation.renameWorkspace')}</ContextMenuItem>
         <ContextMenuSeparator />
