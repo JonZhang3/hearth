@@ -248,11 +248,16 @@ function agentRelativeTime(summary: WorkspaceAgentSummary, now: number, locale: 
 }
 
 /** Groups compact Agent entries while holding their positions during pointer and keyboard interaction. */
+interface AgentTreeBranch {
+  first: boolean;
+  terminal: boolean;
+}
+
 function CollapsedAgentGroups({ summaries, receipts, renderAgent, activeKey, t }: {
   summaries: WorkspaceAgentSummary[];
   receipts: Readonly<Record<string, string>>;
   activeKey?: string;
-  renderAgent: (summary: WorkspaceAgentSummary, compact: boolean) => ReactNode;
+  renderAgent: (summary: WorkspaceAgentSummary, compact: boolean, treeBranch?: AgentTreeBranch) => ReactNode;
   t: TFunction;
 }) {
   const [pointerInside, setPointerInside] = useState(false);
@@ -360,10 +365,12 @@ function ProjectNavigationRow({ project, expanded, onToggle, onEdit, onRemove, o
 /** Renders the virtualized Chat list after loading one complete Workspace projection. */
 function VirtualAgentRows({ workspace, navigation, scrollRef, renderAgent, protectedKey }: {
   workspace: Workspace; navigation: WorkspaceAgentNavigation; scrollRef: RefObject<HTMLDivElement | null>;
-  renderAgent(summary: WorkspaceAgentSummary, compact: boolean): ReactNode; protectedKey?: string;
+  renderAgent(summary: WorkspaceAgentSummary, compact: boolean, treeBranch?: AgentTreeBranch): ReactNode; protectedKey?: string;
 }) {
   const { t } = useTranslation();
   const rows = useMemo(() => agentNavigationRows(navigation), [navigation.active, navigation.items, navigation.loaded, navigation.showAll, navigation.error]);
+  const firstBranchKey = rows.find((row) => row.summary)?.key;
+  const terminalBranchKey = rows.findLast((row) => row.summary)?.key;
   useEffect(() => {
     if (!navigation.loaded && !navigation.loading && !navigation.error) void agentNavigation.load(workspace.id);
   }, [workspace.id, navigation.loaded, navigation.loading, navigation.error]);
@@ -373,7 +380,7 @@ function VirtualAgentRows({ workspace, navigation, scrollRef, renderAgent, prote
       {navigation.loading ? t('navigation.loadingAgents') : t('navigation.noAgents')}
     </div>}
     <SidebarVirtualList rows={rows} scrollRef={scrollRef} getKey={(row) => row.key} estimateSize={() => 28} gap={NAVIGATION_ITEM_GAP} protectedKeys={protectedKey ? [protectedKey] : []}
-      renderRow={(row) => row.summary ? <ul>{renderAgent(row.summary, false)}</ul> : row.footer
+      renderRow={(row) => row.summary ? <ul>{renderAgent(row.summary, false, { first: row.key === firstBranchKey, terminal: row.key === terminalBranchKey })}</ul> : row.footer
         ? <Button variant="ghost" size="sm" className="ml-4 font-normal" disabled={navigation.loading} onClick={() => void (navigation.error ? agentNavigation.load(workspace.id, true) : agentNavigation.expandAll(workspace.id))}>
             {navigation.loading ? <Spinner className="size-3.5" /> : navigation.error ? t('common.refresh') : t('navigation.expandAllAgents')}
           </Button>
@@ -414,7 +421,7 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
     ? summary.tabId !== null && workspaceSession?.workspaceId === workspace.id && workspaceSession.activeTabId === summary.tabId
     : isTerminalAgentActive(workspaceSession, workspace.id, summary.tabId, summary.paneId)) : undefined;
   /** Shares activation, selection and hover details across compact and full Agent entries. */
-  const renderAgent = (summary: WorkspaceAgentSummary, compact: boolean): ReactNode => {
+  const renderAgent = (summary: WorkspaceAgentSummary, compact: boolean, treeBranch?: AgentTreeBranch): ReactNode => {
             const active = workspaceActive && (summary.kind === 'chat'
               ? summary.tabId !== null
                 && workspaceSession?.workspaceId === workspace.id
@@ -432,10 +439,17 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
             const sourceName = t(summary.kind === 'chat' ? 'navigation.agentSource.chat' : 'navigation.agentSource.terminal');
             const canArchive = summary.kind === 'chat' && summary.canArchive === true;
             const disabled = busyAgent !== undefined;
+            // Paint one path so the translucent tree guide has neither overlapping highlights nor segmented seams.
+            const treeBranchPath = treeBranch
+              ? treeBranch.terminal
+                ? `M 0.5 ${treeBranch.first ? -16 : -2} V 10.5 Q 0.5 14.5 4.5 14.5 H 10.5`
+                : `M 0.5 ${treeBranch.first ? -16 : -2} V 28 M 0.5 10.5 Q 0.5 14.5 4.5 14.5 H 10.5`
+              : undefined;
             return (
               <ContextMenu key={agentKey} onOpenChange={(open) => { setContextAgent(open ? agentKey : undefined); if (open) setOpenAgentCardKey(undefined); }}>
               <ContextMenuTrigger asChild>
               <li key={agentKey} className={cn('group/agent relative', !compact ? 'mr-1.5 ml-4' : 'shrink-0')} style={compact ? { zIndex: active ? 2 : 1 } : undefined}>
+                {treeBranchPath ? <svg aria-hidden className="pointer-events-none absolute top-0 left-0 z-10 h-7 w-3 overflow-visible text-sidebar-border"><path d={treeBranchPath} fill="none" stroke="currentColor" strokeWidth="1" /></svg> : null}
                 <HoverCard open={!contextAgent && openAgentCardKey === agentKey} onOpenChange={(open) => setOpenAgentCardKey(open ? agentKey : undefined)} openDelay={250} closeDelay={100}>
                   <HoverCardTrigger asChild>
                     {/* Keep both row actions inside one non-button trigger so moving to Archive preserves the HoverCard. */}
