@@ -19,7 +19,7 @@ function Shell({ className, ...props }: ComponentProps<'div'>) {
 function Host({ className, ...props }: ComponentProps<'div'>) {
   return <div
     data-slot="chat-composer-host"
-    className={cn('relative z-10 w-full rounded-[22px] border border-border/80 shadow-xs dark:shadow-none', className)}
+    className={cn('relative z-10 w-full rounded-[22px] border border-border/80 bg-card/96 shadow-xs dark:bg-card/92 dark:shadow-none', className)}
     {...props}
   />;
 }

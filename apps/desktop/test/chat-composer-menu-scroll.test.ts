@@ -19,3 +19,7 @@ test('keeps fully visible rows stable and avoids scrolling short lists', () => {
 test('reduces the inset when a narrow viewport cannot fit both fades', () => {
   expect(composerMenuScrollTop({ scrollTop: 0, viewportHeight: 50, scrollHeight: 1000, itemTop: 50, itemHeight: 40, fade: 24 })).toBe(45);
 });
+
+test('keeps the active row above an overlapping Composer', () => {
+  expect(composerMenuScrollTop({ scrollTop: 100, viewportHeight: 240, scrollHeight: 1000, itemTop: 285, itemHeight: 32, fade: 24, bottomOcclusion: 17 })).toBe(118);
+});

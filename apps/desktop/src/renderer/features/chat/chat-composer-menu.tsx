@@ -10,10 +10,11 @@ export interface ComposerMenuItem { label: string; description: string; kind: 'f
 /** Uses resource identity rather than result position for keyboard and pointer selection. */
 export function composerMenuItemId(item: ComposerMenuItem): string { return `${item.kind}:${item.label}`; }
 
-/** Fades only overflowing edges; the same inset is used by keyboard scrolling. */
-function updateScrollFade(viewport: HTMLElement): void {
+/** Fades overflowing edges while keeping content clear of the Composer overlap. */
+function updateScrollFade(viewport: HTMLElement, overlap: number): void {
   viewport.style.setProperty('--composer-fade-top', viewport.scrollTop > 1 ? '1.5rem' : '0px');
   viewport.style.setProperty('--composer-fade-bottom', viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop > 1 ? '1.5rem' : '0px');
+  viewport.style.setProperty('--composer-overlap', `${overlap}px`);
 }
 
 /** Positions an attached drawer without changing Composer height or the conversation viewport. */
@@ -24,6 +25,7 @@ export function ComposerMenu({ anchor, items, activeId, status, onActive, onSele
   const { t } = useTranslation();
   const [geometry, setGeometry] = useState<{ left: number; bottom: number; width: number; maxHeight: number; overlap: number }>();
   const list = useRef<HTMLDivElement>(null);
+  const pointerActiveId = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const element = anchor.current;
     if (!element) return;
@@ -45,6 +47,8 @@ export function ComposerMenu({ anchor, items, activeId, status, onActive, onSele
     const viewport = list.current;
     const input = anchor.current?.querySelector<HTMLElement>('[contenteditable]');
     if (!viewport) return;
+    const markKeyboardSelection = () => { pointerActiveId.current = undefined; };
+    input?.addEventListener('keydown', markKeyboardSelection, true);
     const sync = () => {
       const selected = Array.from(viewport.querySelectorAll<HTMLElement>('[cmdk-item]')).find((item) => item.dataset.value === activeId);
       if (input) {
@@ -52,12 +56,13 @@ export function ComposerMenu({ anchor, items, activeId, status, onActive, onSele
         if (selected) input.setAttribute('aria-activedescendant', selected.id);
         else input.removeAttribute('aria-activedescendant');
       }
-      if (selected) {
+      // Pointer hover should highlight in place; only keyboard/programmatic selection follows the safe viewport.
+      if (selected && pointerActiveId.current !== activeId) {
         const row = selected.getBoundingClientRect();
         const bounds = viewport.getBoundingClientRect();
-        viewport.scrollTop = composerMenuScrollTop({ scrollTop: viewport.scrollTop, viewportHeight: viewport.clientHeight, scrollHeight: viewport.scrollHeight, itemTop: row.top - bounds.top - viewport.clientTop + viewport.scrollTop, itemHeight: row.height, fade: parseFloat(getComputedStyle(document.documentElement).fontSize) * 1.5 });
+        viewport.scrollTop = composerMenuScrollTop({ scrollTop: viewport.scrollTop, viewportHeight: viewport.clientHeight, scrollHeight: viewport.scrollHeight, itemTop: row.top - bounds.top - viewport.clientTop + viewport.scrollTop, itemHeight: row.height, fade: parseFloat(getComputedStyle(document.documentElement).fontSize) * 1.5, bottomOcclusion: geometry?.overlap ?? 0 });
       }
-      updateScrollFade(viewport);
+      updateScrollFade(viewport, geometry?.overlap ?? 0);
     };
     sync();
     // Command registers generated option IDs during commit; synchronize again after registration.
@@ -65,22 +70,25 @@ export function ComposerMenu({ anchor, items, activeId, status, onActive, onSele
     const observer = new ResizeObserver(sync);
     observer.observe(viewport);
     if (viewport.firstElementChild) observer.observe(viewport.firstElementChild);
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); input?.removeAttribute('aria-controls'); input?.removeAttribute('aria-activedescendant'); };
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); input?.removeEventListener('keydown', markKeyboardSelection, true); input?.removeAttribute('aria-controls'); input?.removeAttribute('aria-activedescendant'); };
   }, [activeId, items, geometry, anchor]);
-  if (!geometry) return null;
-  // The attachment overlap is outside the scroll viewport, so it can never hide an option.
-  return createPortal(<div data-chat-composer-menu className="pointer-events-none fixed z-40" style={{ left: geometry.left, bottom: geometry.bottom, width: geometry.width, paddingBottom: geometry.overlap }}>
-    <Command label={t('chatComposer.suggestions')} shouldFilter={false} value={activeId} onValueChange={onActive} className="pointer-events-auto h-auto rounded-t-2xl rounded-b-none border border-b-0 shadow-sm" onMouseDown={(event) => event.preventDefault()}>
-      <CommandList ref={list} label={t('chatComposer.suggestions')} aria-busy={status === 'loading'} className="app-scrollbar overscroll-contain" onScroll={(event) => updateScrollFade(event.currentTarget)} style={{ maxHeight: Math.max(0, geometry.maxHeight - geometry.overlap - 10), scrollPaddingBlock: '1.5rem', maskImage: 'linear-gradient(to bottom,transparent,black var(--composer-fade-top,0px),black calc(100% - var(--composer-fade-bottom,0px)),transparent)' }}>
+  const portalRoot = anchor.current?.closest<HTMLElement>('[data-slot="chat-composer-shell"]');
+  if (!geometry || !portalRoot) return null;
+  return createPortal(<div data-chat-composer-menu className="pointer-events-none fixed z-0" style={{ left: geometry.left, bottom: geometry.bottom, width: geometry.width }}>
+    <Command label={t('chatComposer.suggestions')} shouldFilter={false} value={activeId} onValueChange={onActive} className="pointer-events-auto h-auto rounded-t-2xl rounded-b-none border border-b-0 border-border/70 bg-[color-mix(in_oklab,var(--popover)_66%,transparent)] shadow-lg shadow-foreground/5 backdrop-blur-xl [--composer-menu-selection:color-mix(in_oklab,var(--foreground)_6%,var(--popover))]" onMouseDown={(event) => event.preventDefault()} onPointerMoveCapture={(event) => {
+      const item = event.target instanceof Element ? event.target.closest<HTMLElement>('[cmdk-item]') : null;
+      pointerActiveId.current = item?.dataset.value;
+    }}>
+      <CommandList ref={list} label={t('chatComposer.suggestions')} aria-busy={status === 'loading'} className="app-scrollbar overscroll-contain" onScroll={(event) => updateScrollFade(event.currentTarget, geometry.overlap)} style={{ maxHeight: Math.max(0, geometry.maxHeight - 10), paddingBottom: geometry.overlap, scrollPaddingBlockStart: '1.5rem', scrollPaddingBlockEnd: `calc(1.5rem + ${geometry.overlap}px)`, maskImage: 'linear-gradient(to bottom,transparent,black var(--composer-fade-top,0px),black calc(100% - var(--composer-overlap,0px) - var(--composer-fade-bottom,0px)),transparent calc(100% - var(--composer-overlap,0px)),transparent)' }}>
         <CommandGroup>
-          {items.map((item) => <CommandItem key={composerMenuItemId(item)} value={composerMenuItemId(item)} onSelect={() => onSelect(item)} className="cursor-pointer">
+          {items.map((item) => <CommandItem key={composerMenuItemId(item)} value={composerMenuItemId(item)} onSelect={() => onSelect(item)} className="cursor-pointer gap-2 px-2.5 py-1.5" style={activeId === composerMenuItemId(item) ? { backgroundColor: 'var(--composer-menu-selection)' } : undefined}>
             {item.kind === 'file' ? <FileTypeIcon path={item.label} directory={item.pathKind === 'directory'} /> : null}
             <span className="max-w-[45%] shrink-0 truncate">{item.kind === 'file' ? item.label.split('/').at(-1) : item.label}</span>
             <span className="min-w-0 flex-1 truncate text-muted-foreground">{item.description}</span>
           </CommandItem>)}
         </CommandGroup>
-        {status === 'ready' ? <CommandEmpty>{t('chatComposer.noResults')}</CommandEmpty> : <div role="status" className="px-3 py-3 text-muted-foreground">{t(status === 'loading' ? 'chatComposer.searching' : 'chatComposer.searchFailed')}</div>}
+        {status === 'ready' ? <CommandEmpty>{t('chatComposer.noResults')}</CommandEmpty> : <div role="status" className="px-2.5 py-2 text-muted-foreground">{t(status === 'loading' ? 'chatComposer.searching' : 'chatComposer.searchFailed')}</div>}
       </CommandList>
     </Command>
-  </div>, document.body);
+  </div>, portalRoot);
 }

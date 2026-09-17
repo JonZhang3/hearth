@@ -22,24 +22,26 @@ export function mountComposerMenuFixture(): void {
     const [selected, setSelected] = useState('');
     const results = items.filter((item) => item.label.includes(query));
     const select = (item: ComposerMenuItem) => { setSelected(item.label); setOpen(false); };
-    return <div data-fixture-surface className="fixed inset-0 z-30 bg-background" style={{ padding: 40 }}>
+    return <div data-fixture-surface className="fixed inset-0 bg-background" style={{ padding: 40 }}>
       <output data-fixture-selection>{selected}</output>
       <div data-fixture-resize style={{ position: 'absolute', bottom: 40, left: 80, width: 'min(760px,calc(100vw - 160px))' }}>
-        <div ref={anchor} data-fixture-composer className="relative rounded-2xl border bg-card p-4" style={{ height: 140 }}>
-          <div contentEditable suppressContentEditableWarning role="combobox" aria-label="Completion validation" aria-expanded={open} onFocus={() => setOpen(true)} onInput={(event) => {
-            const value = event.currentTarget.textContent ?? '';
-            setQuery(value); setOpen(true); const first = items.find((item) => item.label.includes(value)); setActiveId(first ? composerMenuItemId(first) : '');
-          }} onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || !open) return;
-            if (event.key === 'Escape') { event.preventDefault(); setOpen(false); }
-            else if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
-              event.preventDefault();
-              if (results.length) setActiveId((id) => composerMenuItemId(results[(Math.max(0, results.findIndex((item) => composerMenuItemId(item) === id)) + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length]!));
-            } else if (['Enter', 'Tab'].includes(event.key)) {
-              event.preventDefault(); const item = results.find((item) => composerMenuItemId(item) === activeId); if (item) select(item);
-            }
-          }} className="min-h-10 outline-none" />
-          {open ? <ComposerMenu anchor={anchor} items={results} activeId={activeId} status="ready" onActive={setActiveId} onSelect={select} /> : null}
+        <div data-slot="chat-composer-shell" className="relative isolate">
+          <div ref={anchor} data-fixture-composer className="relative z-10 rounded-2xl border bg-card p-4" style={{ height: 140 }}>
+            <div contentEditable suppressContentEditableWarning role="combobox" aria-label="Completion validation" aria-expanded={open} onFocus={() => setOpen(true)} onInput={(event) => {
+              const value = event.currentTarget.textContent ?? '';
+              setQuery(value); setOpen(true); const first = items.find((item) => item.label.includes(value)); setActiveId(first ? composerMenuItemId(first) : '');
+            }} onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || !open) return;
+              if (event.key === 'Escape') { event.preventDefault(); setOpen(false); }
+              else if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
+                event.preventDefault();
+                if (results.length) setActiveId((id) => composerMenuItemId(results[(Math.max(0, results.findIndex((item) => composerMenuItemId(item) === id)) + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length]!));
+              } else if (['Enter', 'Tab'].includes(event.key)) {
+                event.preventDefault(); const item = results.find((item) => composerMenuItemId(item) === activeId); if (item) select(item);
+              }
+            }} className="min-h-10 outline-none" />
+            {open ? <ComposerMenu anchor={anchor} items={results} activeId={activeId} status="ready" onActive={setActiveId} onSelect={select} /> : null}
+          </div>
         </div>
       </div>
     </div>;
@@ -61,8 +63,29 @@ export function assertComposerMenuSelectionVisible(): void {
   const fadeBottom = style.getPropertyValue('--composer-fade-bottom').includes('rem') ? 1.5 * rem : 0;
   const composerTop = document.querySelector('[data-fixture-composer]')!.getBoundingClientRect().top;
   if (row.top < bounds.top + fadeTop - 1 || row.bottom > Math.min(bounds.bottom - fadeBottom, composerTop) + 1) throw new Error(`Selected row is obscured: ${JSON.stringify({ row: { top: row.top, bottom: row.bottom }, top: bounds.top + fadeTop, bottom: bounds.bottom - fadeBottom, composerTop })}`);
+  if (menu.getBoundingClientRect().bottom <= composerTop) throw new Error('Command surface does not extend beneath the Composer.');
+  const overlapTarget = document.elementFromPoint(menu.getBoundingClientRect().left + menu.clientWidth / 2, composerTop + 4);
+  if (overlapTarget && menu.contains(overlapTarget)) throw new Error('Command surface paints above the Composer overlap.');
   const input = host!.querySelector('[contenteditable]')!;
   if (input.getAttribute('aria-controls') !== list.id || input.getAttribute('aria-activedescendant') !== selected.id) throw new Error('Editor accessibility IDs do not match the Command elements.');
+}
+
+/** Ensures pointer highlighting near a faded edge does not pull the list beneath a stationary cursor. */
+export async function assertComposerMenuPointerHoverStable(): Promise<void> {
+  const menu = document.querySelector<HTMLElement>('[data-chat-composer-menu]')!;
+  const list = menu.querySelector<HTMLElement>('[cmdk-list]')!;
+  const composerTop = document.querySelector('[data-fixture-composer]')!.getBoundingClientRect().top;
+  list.scrollTop = 100;
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  const target = Array.from(menu.querySelectorAll<HTMLElement>('[cmdk-item]')).findLast((item) => {
+    const rect = item.getBoundingClientRect();
+    return rect.top >= list.getBoundingClientRect().top && rect.bottom <= composerTop;
+  });
+  if (!target) throw new Error('No visible edge option is available for pointer validation.');
+  const before = list.scrollTop;
+  target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  if (list.scrollTop !== before) throw new Error(`Pointer hover moved the list from ${before} to ${list.scrollTop}.`);
 }
 
 /** Releases only the isolated fixture and its Portal. */
