@@ -23,7 +23,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, cre
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore, workspaceAgentSummaryKey } from '../../store/app-store';
-import { agentNavigation, agentNavigationEstimatedRowCount, agentNavigationRows, agentNavigationVisibleSummaries, compareAgentChats, useAgentNavigation, EMPTY_AGENT_NAVIGATION, type WorkspaceAgentNavigation } from '../../store/agent-navigation';
+import { agentNavigation, agentNavigationEstimatedRowCount, agentNavigationRows, agentNavigationVisibleSummaries, collapsedAgentGroups, COLLAPSED_AGENT_ACTIVITY_PRIORITY, COLLAPSED_AGENT_GROUP_LIMIT, compareAgentChats, useAgentNavigation, visibleAgentActivity, EMPTY_AGENT_NAVIGATION, type CollapsedAgentGroup, type WorkspaceAgentNavigation } from '../../store/agent-navigation';
 import { SidebarVirtualList } from './sidebar-virtual-list';
 import { ProviderIcon } from '../providers/provider-icons';
 import { providerDisplayName } from '../providers/provider-presentation';
@@ -115,13 +115,7 @@ function isTerminalAgentActive(session: Pick<WorkspaceSession, 'workspaceId' | '
 
 /** Selects the highest-priority activity for a Workspace summary indicator. */
 function aggregateActivity(activities: readonly AgentActivity[]): AgentActivity | undefined {
-  const priorities: AgentActivity[] = ['waiting-permission', 'waiting-input', 'working', 'connecting', 'plan-ready', 'failed', 'interrupted', 'done', 'unknown'];
-  return priorities.find((activity) => activities.includes(activity));
-}
-
-/** Hides idle and acknowledged completions without altering durable Thread results. */
-function visibleAgentActivity(summary: WorkspaceAgentSummary, receipts: Readonly<Record<string, string>>): AgentActivity {
-  return summary.activity === 'done' && (!summary.completionId || receipts[workspaceAgentSummaryKey(summary)] === summary.completionId) ? 'idle' : summary.activity;
+  return COLLAPSED_AGENT_ACTIVITY_PRIORITY.find((activity) => activities.includes(activity));
 }
 
 /** Starts native icon motion unless the user requests reduced motion. */
@@ -263,14 +257,13 @@ function CollapsedAgentGroups({ summaries, receipts, renderAgent, activeKey, t }
   const [pointerInside, setPointerInside] = useState(false);
   const [focusInside, setFocusInside] = useState(false);
   const [openGroup, setOpenGroup] = useState<AgentActivity>();
-  const [heldGroups, setHeldGroups] = useState<Array<{ activity: AgentActivity; keys: string[] }>>();
-  const priorities: AgentActivity[] = ['waiting-permission', 'waiting-input', 'working', 'connecting', 'plan-ready', 'failed', 'interrupted', 'done', 'unknown', 'idle'];
-  const currentGroups = priorities.map((activity) => ({ activity, keys: summaries.filter((summary) => visibleAgentActivity(summary, receipts) === activity).map(workspaceAgentSummaryKey).sort((left, right) => Number(right === activeKey) - Number(left === activeKey)) })).filter((group) => group.keys.length > 0);
+  const [heldGroups, setHeldGroups] = useState<CollapsedAgentGroup[]>();
+  const currentGroups = collapsedAgentGroups(summaries, receipts, activeKey);
   const groups = heldGroups ?? currentGroups;
   const byKey = new Map(summaries.map((summary) => [workspaceAgentSummaryKey(summary), summary]));
   useEffect(() => { if (!pointerInside && !focusInside && !openGroup) setHeldGroups(undefined); }, [pointerInside, focusInside, openGroup]);
   // An exiting Agent can remove the overflow trigger while its list is open.
-  const overflowAvailable = openGroup !== undefined && groups.some((group) => group.activity === openGroup && group.keys.filter((key) => byKey.has(key)).length > 3);
+  const overflowAvailable = openGroup !== undefined && groups.some((group) => group.activity === openGroup && group.keys.filter((key) => byKey.has(key)).length > COLLAPSED_AGENT_GROUP_LIMIT);
   useEffect(() => {
     if (openGroup && !overflowAvailable) {
       setOpenGroup(undefined);
@@ -278,7 +271,7 @@ function CollapsedAgentGroups({ summaries, receipts, renderAgent, activeKey, t }
       setHeldGroups(undefined);
     }
   }, [openGroup, overflowAvailable]);
-  return <ul className="mt-0.5 flex flex-wrap items-center gap-1.5 pr-1.5 pb-1.5 pl-4"
+  return <ul className="mt-0.5 flex min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain pr-1.5 pb-1.5 pl-4"
     onPointerEnter={() => { setPointerInside(true); setHeldGroups((current) => current ?? currentGroups); }}
     onPointerLeave={() => setPointerInside(false)}
     onFocusCapture={() => { setFocusInside(true); setHeldGroups((current) => current ?? currentGroups); }}
@@ -286,11 +279,11 @@ function CollapsedAgentGroups({ summaries, receipts, renderAgent, activeKey, t }
     {groups.map(({ activity, keys }) => {
       const entries = keys.flatMap((key) => { const summary = byKey.get(key); return summary ? [summary] : []; });
       if (!entries.length) return null;
-      return <li key={activity} className="flex items-center gap-1.5 rounded-md bg-sidebar-accent/40 px-1 py-0.5">
+      return <li key={activity} className="flex shrink-0 items-center gap-1.5 rounded-md bg-sidebar-accent/40 px-1 py-0.5">
         <AgentActivityIndicator activity={aggregateActivity(entries.map((summary) => visibleAgentActivity(summary, receipts))) ?? 'idle'} showLabel={false} tooltip={false} t={t} />
-        <ul className="isolate flex items-center [&>li+li]:-ml-1">{entries.slice(0, 3).map((summary) => renderAgent(summary, true))}</ul>
-        {entries.length > 3 ? <Popover open={openGroup === activity} onOpenChange={(open) => { setOpenGroup(open ? activity : undefined); if (open) setHeldGroups((current) => current ?? currentGroups); }}>
-          <PopoverTrigger asChild><Button variant="ghost" size="sm" className="h-7 px-1.5 font-normal tabular-nums" aria-label={t('navigation.showAgentGroup', { count: entries.length })}>+{entries.length - 3}</Button></PopoverTrigger>
+        <ul className="isolate flex items-center [&>li+li]:-ml-1">{entries.slice(0, COLLAPSED_AGENT_GROUP_LIMIT).map((summary) => renderAgent(summary, true))}</ul>
+        {entries.length > COLLAPSED_AGENT_GROUP_LIMIT ? <Popover open={openGroup === activity} onOpenChange={(open) => { setOpenGroup(open ? activity : undefined); if (open) setHeldGroups((current) => current ?? currentGroups); }}>
+          <PopoverTrigger asChild><Button variant="ghost" size="sm" className="h-7 px-1.5 font-normal tabular-nums" aria-label={t('navigation.showAgentGroup', { count: entries.length })}>+{entries.length - COLLAPSED_AGENT_GROUP_LIMIT}</Button></PopoverTrigger>
           <PopoverContent side="right" align="start" className="w-72 max-h-80 overflow-y-auto" onClick={(event) => { if ((event.target as HTMLElement).closest('button')) setOpenGroup(undefined); }}>
             <ul className="flex flex-col">{entries.map((summary) => renderAgent(summary, false))}</ul>
           </PopoverContent>

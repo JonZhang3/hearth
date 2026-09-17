@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { WorkspaceAgentSummarySchema, WorkspaceIdSchema, type AgentHistoryResult, type AgentNavigationEnvelope, type AgentNavigationSnapshot, type WorkspaceAgentSummary } from '@hearth/contracts';
-import { AgentNavigationClient, agentNavigationEstimatedRowCount, agentNavigationRowCount, agentNavigationRows, agentNavigationSummaries, agentNavigationVisibleSummaries, workspaceAgentNavigationSummaries, type WorkspaceAgentNavigation } from '../src/renderer/store/agent-navigation';
+import { AgentNavigationClient, COLLAPSED_AGENT_GROUP_LIMIT, agentNavigationEstimatedRowCount, agentNavigationRowCount, agentNavigationRows, agentNavigationSummaries, agentNavigationVisibleSummaries, collapsedAgentGroups, workspaceAgentNavigationSummaries, type WorkspaceAgentNavigation } from '../src/renderer/store/agent-navigation';
 
 /** Provides explicit control over IPC response order without timer-dependent assertions. */
 function deferred<T>() {
@@ -96,6 +96,49 @@ test('row estimates include active Chat rows before the complete list loads', ()
   const active = summary('active', 'Active', { activity: 'working' });
   const navigation: WorkspaceAgentNavigation = { ...EMPTY_NAVIGATION_FIXTURE(), active: [active] };
   expect(agentNavigationEstimatedRowCount(navigation)).toBe(10);
+});
+
+test('collapsed active Agents follow status priority and recent activity', () => {
+  const prioritySummaries = [
+    summary('waiting-permission', 'Waiting permission', { activity: 'waiting-permission' }),
+    summary('waiting-input', 'Waiting input', { activity: 'waiting-input' }),
+    summary('plan-ready', 'Plan ready', { activity: 'plan-ready' }),
+    summary('failed', 'Failed', { activity: 'failed' }),
+    summary('interrupted', 'Interrupted', { activity: 'interrupted' }),
+    summary('working', 'Working', { activity: 'working' }),
+    summary('connecting', 'Connecting', { activity: 'connecting' }),
+    summary('done', 'Done', { activity: 'done', completionId: 'done-1' }),
+    summary('unknown', 'Unknown', { activity: 'unknown' }),
+  ];
+  expect(collapsedAgentGroups(prioritySummaries, {}).map(({ activity }) => activity)).toEqual([
+    'waiting-permission',
+    'waiting-input',
+    'plan-ready',
+    'failed',
+    'interrupted',
+    'working',
+    'connecting',
+    'done',
+    'unknown',
+  ]);
+
+  const idleSummaries = [
+    summary('idle-old', 'Idle old', { sortAt: '2026-09-01T00:00:00.000Z' }),
+    summary('idle-new', 'Idle new', { tabId: 'idle-new-tab', sortAt: '2026-09-09T00:00:00.000Z' }),
+  ];
+  expect(collapsedAgentGroups(idleSummaries, {}, 'chat:idle-old')[0]?.keys).toEqual(['chat:idle-old', 'chat:idle-new']);
+});
+
+test('collapsed completion receipts move acknowledged results to idle and expose a three-item limit', () => {
+  const completed = summary('completed', 'Completed', { activity: 'done', completionId: 'completion-1' });
+  const idle = Array.from({ length: 4 }, (_, index) => summary(`idle-${index}`, `Idle ${index}`, { sortAt: `2026-09-0${index + 1}T00:00:00.000Z` }));
+  const unread = collapsedAgentGroups([completed, ...idle], {});
+  expect(unread.map(({ activity }) => activity)).toEqual(['done', 'idle']);
+  const acknowledged = collapsedAgentGroups([completed, ...idle], { 'chat:completed': 'completion-1' });
+  expect(acknowledged.map(({ activity }) => activity)).toEqual(['idle']);
+  expect(acknowledged[0]!.keys).toHaveLength(5);
+  expect(acknowledged[0]!.keys.slice(0, COLLAPSED_AGENT_GROUP_LIMIT)).toHaveLength(3);
+  expect(acknowledged[0]!.keys.length - COLLAPSED_AGENT_GROUP_LIMIT).toBe(2);
 });
 
 test('history replay preserves a rename received while the complete request is in flight', async () => {

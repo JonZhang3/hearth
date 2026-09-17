@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { AgentHistoryRead, AgentHistoryResult, AgentNavigationEnvelope, AgentNavigationSnapshot, WorkspaceAgentSummary, WorkspaceId } from '@hearth/contracts';
+import type { AgentActivity, AgentHistoryRead, AgentHistoryResult, AgentNavigationEnvelope, AgentNavigationSnapshot, WorkspaceAgentSummary, WorkspaceId } from '@hearth/contracts';
 
 /** Keeps the default Workspace view compact while leaving the complete list virtualized. */
 export const INITIAL_AGENT_HISTORY_LIMIT = 8;
@@ -39,6 +39,48 @@ export function compareAgentChats(left: WorkspaceAgentSummary, right: WorkspaceA
   const leftKey = agentKey(left);
   const rightKey = agentKey(right);
   return leftKey === rightKey ? 0 : leftKey < rightKey ? 1 : -1;
+}
+
+/** Keeps actionable states ahead of routine, completed, and idle Agent surfaces. */
+export const COLLAPSED_AGENT_ACTIVITY_PRIORITY: readonly AgentActivity[] = [
+  'waiting-permission',
+  'waiting-input',
+  'plan-ready',
+  'failed',
+  'interrupted',
+  'working',
+  'connecting',
+  'done',
+  'unknown',
+  'idle',
+];
+
+export const COLLAPSED_AGENT_GROUP_LIMIT = 3;
+
+export interface CollapsedAgentGroup {
+  activity: AgentActivity;
+  keys: string[];
+}
+
+/** Hides acknowledged completions without altering durable Thread results. */
+export function visibleAgentActivity(summary: WorkspaceAgentSummary, receipts: Readonly<Record<string, string>>): AgentActivity {
+  return summary.activity === 'done' && (!summary.completionId || receipts[agentKey(summary)] === summary.completionId) ? 'idle' : summary.activity;
+}
+
+/** Groups compact active Agents by priority, selection, and recent activity. */
+export function collapsedAgentGroups(
+  summaries: readonly WorkspaceAgentSummary[],
+  receipts: Readonly<Record<string, string>>,
+  activeKey?: string,
+): CollapsedAgentGroup[] {
+  const ordered = [...summaries].sort((left, right) => {
+    const selectionOrder = Number(agentKey(right) === activeKey) - Number(agentKey(left) === activeKey);
+    return selectionOrder || compareAgentChats(left, right);
+  });
+  return COLLAPSED_AGENT_ACTIVITY_PRIORITY.map((activity) => ({
+    activity,
+    keys: ordered.filter((summary) => visibleAgentActivity(summary, receipts) === activity).map(agentKey),
+  })).filter((group) => group.keys.length > 0);
 }
 
 export interface AgentNavigationRow {
