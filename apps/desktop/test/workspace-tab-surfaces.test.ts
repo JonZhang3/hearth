@@ -101,4 +101,12 @@ describe('Workspace retained surface geometry', () => {
     expect(tabsSource).toContain('onPointerMove={moveDrag}');
     expect(tabsSource).toContain('onPointerUp={(event) => finishDrag(event.pointerId)}');
   });
+
+  test('stacks outgoing, active, and empty Tab panels without sharing horizontal layout space', () => {
+    const tabsSource = fs.readFileSync(new URL('../../../packages/ui/src/components/motion/morphing-tabs.tsx', import.meta.url), 'utf8');
+
+    expect(tabsSource.match(/className="absolute inset-0 flex min-h-0 min-w-0"/g)).toHaveLength(2);
+    expect(tabsSource).toContain('key="__empty__"');
+    expect(tabsSource).not.toContain('className="flex min-h-0 min-w-0 flex-1"');
+  });
 });

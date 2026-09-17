@@ -1196,12 +1196,25 @@ export function MorphingTabs({
                     ? { duration: 0.12, ease: EASE_OUT }
                     : SPRING_PRESS
               }
-              className="flex min-h-0 min-w-0 flex-1"
+              className="absolute inset-0 flex min-h-0 min-w-0"
             >
               {activeItem.content}
             </motion.div>
           ) : (
-            (emptyContent ?? null)
+            emptyContent ? (
+              <motion.div
+                key="__empty__"
+                initial={reduce ? { opacity: 0 } : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reduce
+                  ? { opacity: 0, transition: { duration: 0.08, ease: EASE_OUT } }
+                  : { opacity: 0, y: -5, transition: { duration: 0.12, ease: EASE_OUT } }}
+                transition={reduce ? { duration: 0.12, ease: EASE_OUT } : SPRING_PRESS}
+                className="absolute inset-0 flex min-h-0 min-w-0"
+              >
+                {emptyContent}
+              </motion.div>
+            ) : null
           )}
         </AnimatePresence>
       </div>
