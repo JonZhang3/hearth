@@ -85,6 +85,11 @@ body,
   font-size: var(--ui-font-size);
 }
 
+.settings-ui-font-size .settings-setting-description,
+.settings-ui-font-size .settings-setting-description * {
+  font-size: calc(var(--ui-font-size) - 2px);
+}
+
 /** Briefly announces an available Provider update without continuous motion. */
 .provider-update-attention {
   animation: provider-update-attention 900ms cubic-bezier(0.22, 1, 0.36, 1) 3;

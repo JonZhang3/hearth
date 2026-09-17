@@ -1203,7 +1203,7 @@ function SettingsRow({ id, label, description, stacked = false, children }: Sett
           <h3 id={`${id}-label`} className="font-normal tracking-normal text-foreground">
             {label}
           </h3>
-          {description ? <p className="leading-5 text-muted-foreground/80">{description}</p> : null}
+          {description ? <p className="settings-setting-description leading-5 text-muted-foreground/80">{description}</p> : null}
         </div>
         <div className={cn('flex w-full shrink-0 items-center', !stacked && 'sm:w-auto sm:justify-end')}>{children}</div>
       </div>
