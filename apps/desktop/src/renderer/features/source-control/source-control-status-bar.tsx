@@ -213,7 +213,7 @@ export function SourceControlStatusBar({
     || (requiresGeneratedMessage && !commitMessageModelAvailable);
   const commitPushDisabled = commitDisabled || !status.upstream || status.behind > 0;
   const primaryIsPush = policy.primary.action === 'push';
-  const primaryLabel = t(primaryIsPush ? 'sourceControl.push' : 'sourceControl.commitOrPush');
+  const primaryLabel = t('sourceControl.commitOrPush');
   const primaryTooltip = status.operation !== 'none'
     ? t('sourceControl.operationActive', { operation: status.operation })
     : primaryLabel;
