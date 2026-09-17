@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { buildChatFileParentSuffixes, confirmChatFileLink, extractChatFileLinks, resolveChatFileLink } from '../src/renderer/features/chat/chat-file-links';
+import { buildChatFileParentSuffixes, confirmChatFileLink, extractChatFileLinks, resolveChatFileLink, resolveChatInlineCodeFileLink } from '../src/renderer/features/chat/chat-file-links';
 
 describe('Chat file links', () => {
   const workspace = '/Users/jon/Developer/Hearth';
@@ -40,6 +40,22 @@ describe('Chat file links', () => {
     expect(resolveChatFileLink('https://example.com/file.ts', workspace)).toBeUndefined();
   });
 
+  test('requires strong path evidence before linking inline code', () => {
+    expect(resolveChatInlineCodeFileLink('0.04', workspace)).toBeUndefined();
+    expect(resolveChatInlineCodeFileLink('0.10–0.12', workspace)).toBeUndefined();
+    expect(resolveChatInlineCodeFileLink('node.meta', workspace)).toBeUndefined();
+    expect(resolveChatInlineCodeFileLink('origin/main', workspace)).toBeUndefined();
+    expect(resolveChatInlineCodeFileLink('127.0.0.1:3000', workspace)).toBeUndefined();
+    expect(resolveChatInlineCodeFileLink('example.com/index.html', workspace)).toBeUndefined();
+    expect(resolveChatInlineCodeFileLink('src/main.ts', workspace)).toMatchObject({
+      relativePath: 'src/main.ts',
+    });
+    expect(resolveChatInlineCodeFileLink('script.ts:10', workspace)).toMatchObject({
+      relativePath: 'script.ts',
+      line: 10,
+    });
+  });
+
   test('supports angle brackets and strips query or hash decorations', () => {
     expect(resolveChatFileLink('<packages/ui/src/index.ts?plain=1#L12>', workspace)).toMatchObject({
       relativePath: 'packages/ui/src/index.ts',
@@ -73,6 +89,14 @@ describe('Chat file links', () => {
       'apps/desktop/src/main/index.ts',
       'preload/index.ts',
     ]);
+  });
+
+  test('keeps ambiguous inline code while preserving explicit file links', () => {
+    const links = extractChatFileLinks(
+      '`0.04` and `node.meta` and [package](package.json) and `src/main.ts`',
+      workspace,
+    );
+    expect(links.map(({ sourcePath }) => sourcePath)).toEqual(['package.json', 'src/main.ts']);
   });
 
   test('extracts reference-style links and raw HTML anchors', () => {

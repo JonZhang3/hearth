@@ -20,7 +20,7 @@ import type { ChatContext, ChatDraftDocument, ThreadId, WorkspaceId } from '@hea
 
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { useChatCodeScrollLeft, useChatCodeWrapIds } from './chat-disclosure';
-import { buildChatFileParentSuffixes, confirmChatFileLink, extractChatFileLinks, resolveChatFileLink, type ChatFileLink } from './chat-file-links';
+import { buildChatFileParentSuffixes, confirmChatFileLink, extractChatFileLinks, resolveChatFileLink, resolveChatInlineCodeFileLink, type ChatFileLink } from './chat-file-links';
 import { resolveInlineRanges } from './chat-composer-document';
 
 interface ChatMarkdownProps {
@@ -117,7 +117,7 @@ export function ChatMarkdown({ content, streaming, threadId, codeBlockStateKey, 
         },
         code: ({ className, children }) => {
           const value = plainText(children).replace(/\n$/, '');
-          const target = workspacePath ? resolveChatFileLink(value, workspacePath) : undefined;
+          const target = workspacePath ? resolveChatInlineCodeFileLink(value, workspacePath) : undefined;
           return target
             ? fileTag(target, children)
             : <code className={cn('markdown-inline-code', className)}>{children}</code>;

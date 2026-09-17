@@ -27,6 +27,21 @@ const chatMarkdownSyntax = unified()
   .use(remarkRehype, { allowDangerousHtml: true })
   .use(rehypeRaw);
 
+const INLINE_CODE_POSITION_SUFFIX_PATTERN = /:\d+(?::\d+)?$/;
+const INLINE_CODE_PATH_SEPARATOR_PATTERN = /[\\/]/;
+const INLINE_CODE_FILE_EXTENSION_PATTERN = /\.[A-Za-z0-9_-]+$/;
+const NUMERIC_DOTTED_PATTERN = /^\d+(?:\.\d+)+$/;
+const GENERIC_HOSTNAME_TLDS = new Set([
+  'ai', 'app', 'biz', 'cc', 'chat', 'cloud', 'co', 'com', 'dev', 'edu', 'gg', 'gov',
+  'info', 'io', 'link', 'me', 'mil', 'net', 'online', 'org', 'site', 'store', 'tech',
+  'tv', 'xyz',
+]);
+const COUNTRY_HOSTNAME_TLDS = new Set([
+  'at', 'au', 'be', 'br', 'ca', 'ch', 'cn', 'cz', 'de', 'dk', 'es', 'eu', 'fi',
+  'fr', 'hk', 'ie', 'it', 'jp', 'kr', 'mx', 'nl', 'no', 'nz', 'pl', 'pt', 'ru',
+  'se', 'sg', 'tr', 'uk', 'us',
+]);
+
 /** Resolves Markdown destinations and inline path text against the active Workspace. */
 export function resolveChatFileLink(value: string, workspacePath: string): ChatFileLink | undefined {
   const decoded = decodeLinkValue(value);
@@ -52,6 +67,12 @@ export function resolveChatFileLink(value: string, workspacePath: string): ChatF
     ...(column ? { column } : {}),
     openable: false,
   };
+}
+
+/** Resolves only inline code with enough syntax to be an intentional file reference. */
+export function resolveChatInlineCodeFileLink(value: string, workspacePath: string): ChatFileLink | undefined {
+  const candidate = inlineCodeFilePathCandidate(value);
+  return candidate ? resolveChatFileLink(candidate, workspacePath) : undefined;
 }
 
 /** Applies one Runtime-confirmed Workspace path to a parsed file reference. */
@@ -83,7 +104,7 @@ export function extractChatFileLinks(content: string, workspacePath: string): Ch
       const target = typeof href === 'string' ? resolveChatFileLink(href, workspacePath) : undefined;
       if (target) links.push(target);
     } else if (node.type === 'element' && node.tagName === 'code' && parent?.tagName !== 'pre') {
-      const target = resolveChatFileLink(markdownNodeText(node).trim(), workspacePath);
+      const target = resolveChatInlineCodeFileLink(markdownNodeText(node), workspacePath);
       if (target) links.push(target);
     }
     for (const child of node.children ?? []) visit(child, node);
@@ -177,6 +198,40 @@ function windowsPath(value: string): boolean {
 
 function looksLikePath(value: string): boolean {
   return isAbsolutePath(value) || value.startsWith('./') || value.startsWith('../') || /(?:^|\/)[^/]+\.[A-Za-z0-9]{1,12}$/.test(value);
+}
+
+function inlineCodeFilePathCandidate(value: string): string | undefined {
+  const candidate = value.trim();
+  if (!candidate || /\s/.test(candidate) || candidate.includes('`') || /[*?[\]{}]/.test(candidate)) return undefined;
+
+  const hasPosition = INLINE_CODE_POSITION_SUFFIX_PATTERN.test(candidate);
+  if (!hasPosition && !INLINE_CODE_PATH_SEPARATOR_PATTERN.test(candidate)) return undefined;
+
+  const explicitPath = candidate.startsWith('/')
+    || candidate.startsWith('./')
+    || candidate.startsWith('../')
+    || /^[A-Za-z]:[\\/]/.test(candidate)
+    || candidate.startsWith('\\\\');
+  if (explicitPath) return candidate;
+
+  const withoutPosition = candidate.replace(INLINE_CODE_POSITION_SUFFIX_PATTERN, '');
+  const firstSegment = withoutPosition.split(/[\\/]/, 1)[0] ?? withoutPosition;
+  if (looksLikeHostname(firstSegment, hasPosition)) return undefined;
+
+  const basename = withoutPosition.split(/[\\/]/).at(-1) ?? '';
+  if (!hasPosition && !INLINE_CODE_FILE_EXTENSION_PATTERN.test(basename)) return undefined;
+  return candidate;
+}
+
+function looksLikeHostname(value: string, hasPosition: boolean): boolean {
+  if (value.startsWith('.')) return false;
+  const lowered = value.toLowerCase();
+  if (lowered === 'localhost' || NUMERIC_DOTTED_PATTERN.test(value)) return true;
+  const labels = lowered.split('.');
+  const topLevelDomain = labels.at(-1);
+  if (labels.length < 2 || !topLevelDomain) return false;
+  if (GENERIC_HOSTNAME_TLDS.has(topLevelDomain)) return true;
+  return !hasPosition && COUNTRY_HOSTNAME_TLDS.has(topLevelDomain);
 }
 
 function positiveInteger(value: string | undefined): number | undefined {
