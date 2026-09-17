@@ -130,7 +130,7 @@ export interface ChatThreadState {
   draftDirty: boolean;
   draftSaving: boolean;
   loading: boolean;
-  mutation?: 'retry' | 'history-sync' | 'configuration' | 'send' | 'interrupt' | 'approval' | 'user-input';
+  mutation?: 'retry' | 'history-sync' | 'configuration' | 'send' | 'move' | 'interrupt' | 'approval' | 'user-input';
   configurationPendingFields?: ChatConfigurationField[];
   status?: ChatThreadStatus;
   observedRevision: number;
@@ -165,6 +165,7 @@ interface ChatSlice {
   manageAgent(summary: WorkspaceAgentSummary, action: 'rename' | 'archive' | 'close', title?: string): Promise<void>;
   restoreArchivedChat(threadId: ThreadId): Promise<void>;
   openChatThread(workspace: Workspace, threadId: ThreadId): Promise<void>;
+  moveEmptyChatThread(threadId: ThreadId, targetWorkspaceId: WorkspaceId): Promise<void>;
   importProviderHistory(workspaceId: WorkspaceId, providerInstanceId: ProviderInstanceId, sessionKey: string, targetGroupId: WorkspaceTabGroupId): Promise<void>;
   interruptChatThread(threadId: ThreadId): Promise<void>;
   respondChatApproval(threadId: ThreadId, requestId: string, decision: ApprovalDecision): Promise<void>;
@@ -496,6 +497,15 @@ async function enqueueWorkspaceMutation<T>(workspaceId: WorkspaceId, mutation: (
       workspaceWriteGenerations.delete(workspaceId);
     }
   }
+}
+
+/** Locks multiple Workspace mutation queues in stable order for one cross-Workspace operation. */
+async function enqueueWorkspaceMutations<T>(workspaceIds: readonly WorkspaceId[], mutation: () => Promise<T>): Promise<T> {
+  const ordered = [...new Set(workspaceIds)].sort();
+  const run = (index: number): Promise<T> => index >= ordered.length
+    ? mutation()
+    : enqueueWorkspaceMutation(ordered[index]!, () => run(index + 1));
+  return run(0);
 }
 
 /** Reads the explicit language preference without making storage mandatory. */
@@ -1271,6 +1281,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     },
 
     setChatDraft(threadId, draft, document) {
+      if (get().chatThreads[threadId]?.mutation === 'move') return;
       set((state) => ({
         chatThreads: {
           ...state.chatThreads,
@@ -1661,6 +1672,47 @@ export const useAppStore = create<AppStore>()((set, get) => {
         if (openedTabId && get().workspaceSession?.workspaceId === workspace.id) await get().activateTab(openedTabId);
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
+      }
+    },
+
+    /** Moves one unsent Chat to another Workspace without replacing its Thread identity. */
+    async moveEmptyChatThread(threadId, targetWorkspaceId) {
+      const initial = get().chatThreads[threadId];
+      const sourceWorkspaceId = initial?.snapshot?.thread.workspaceId;
+      const targetWorkspace = get().projects.flatMap(({ workspaces }) => workspaces).find(({ id }) => id === targetWorkspaceId);
+      if (!initial?.snapshot || !sourceWorkspaceId || !targetWorkspace || sourceWorkspaceId === targetWorkspaceId || initial.mutation) return;
+      set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'move', error: undefined } } }));
+      try {
+        await flushChatDraft(threadId);
+        await enqueueWorkspaceMutations([sourceWorkspaceId, targetWorkspaceId], async () => {
+          const current = get().chatThreads[threadId];
+          const sourceSession = get().workspaceSession?.workspaceId === sourceWorkspaceId
+            ? get().workspaceSession!
+            : await window.hearth.getWorkspaceSession(sourceWorkspaceId);
+          const sourceTab = sourceSession.tabs.find((tab): tab is ChatTab => tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === threadId);
+          if (!current?.snapshot || !sourceTab) throw new Error('The empty Chat is no longer available in its source Workspace.');
+          const targetSession = await window.hearth.getWorkspaceSession(targetWorkspaceId);
+          const replacedPreviewTab = previewTabForGroup(targetSession, targetSession.focusedGroupId);
+          const result = await window.hearth.chat.moveEmptyTab({
+            threadId,
+            tabId: sourceTab.id,
+            targetWorkspaceId,
+            targetGroupId: targetSession.focusedGroupId,
+            expectedRevision: current.snapshot.thread.revision,
+          });
+          applyChatSnapshot(result.snapshot);
+          if (get().workspaceSession?.workspaceId === sourceWorkspaceId) set({ workspaceSession: result.sourceWorkspaceSession });
+          if (result.replacedTargetTabId && replacedPreviewTab?.id === result.replacedTargetTabId) releaseReplacedPreviewState(replacedPreviewTab);
+        });
+        await get().selectWorkspace(targetWorkspace);
+      } catch (reason) {
+        set((state) => ({
+          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } },
+        }));
+      } finally {
+        set((state) => state.chatThreads[threadId]
+          ? { chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } } }
+          : state);
       }
     },
 

@@ -141,7 +141,7 @@ import {
   type ChatSendInput,
   type ChatThreadConfigurationInput,
   type TerminalAgentManageInput, type ChatManageInput, type ChatManageResult, type ArchivedChat, type ArchivedChatDeleteInput, type ArchivedChatDeleteResult,
-  type ChatTabOpenInput, type ChatTabCreateInput,
+  type ChatTabOpenInput, type ChatTabCreateInput, type ChatEmptyTabMoveInput, type ChatEmptyTabMoveResult,
   type ChatTabCreateResult,
   type ChatThread,
   type ChatThreadStatesInput,
@@ -280,6 +280,7 @@ export interface HearthChatApi {
   deleteArchived(input: ArchivedChatDeleteInput): Promise<ArchivedChatDeleteResult>;
   openTab(input: ChatTabOpenInput): Promise<ChatTabCreateResult>;
   createTab(input: ChatTabCreateInput): Promise<ChatTabCreateResult>;
+  moveEmptyTab(input: ChatEmptyTabMoveInput): Promise<ChatEmptyTabMoveResult>;
   listProviderHistory(input: ProviderHistoryListInput): Promise<ProviderHistoryListResult>;
   previewProviderHistory(input: ProviderHistoryPreviewInput): Promise<ProviderHistoryPreviewResult>;
   importProviderHistory(input: ProviderHistoryImportInput): Promise<ChatTabCreateResult>;
@@ -444,6 +445,7 @@ const notifications: HearthNotificationApi = {
 const chat: HearthChatApi = {
   action: (threadId, input) => ipcRenderer.invoke('hearth:chat:action', threadId, input),
   createTab: (input) => ipcRenderer.invoke('hearth:chat:tab-create', input),
+  moveEmptyTab: (input) => ipcRenderer.invoke('hearth:chat:tab-move-empty', input),
   listProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-list', input),
   previewProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-preview', input),
   importProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-import', input),

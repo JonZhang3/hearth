@@ -189,6 +189,8 @@ export class RuntimeHost {
         return this.chat.openTab(request.params, this.sessions);
       case 'chat.tab.create':
         return this.chat.createTab(request.params, this.sessions);
+      case 'chat.tab.moveEmpty':
+        return this.chat.moveEmptyTab(request.params, this.sessions);
       case 'chat.providerHistory.list':
         return this.chat.listProviderHistory(request.params.workspaceId);
       case 'chat.providerHistory.preview':

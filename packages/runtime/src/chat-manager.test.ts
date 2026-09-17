@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { CHAT_ACTIVITY_DETAIL_MAX_LENGTH, ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProjectIdSchema, ProviderInstanceIdSchema, ProviderSessionSchema, RuntimeInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, type ChatMessage, type ChatThread, type ProviderSession, type ThreadId, type TurnId } from '@hearth/contracts';
-import { createWorkspaceSession } from '@hearth/core';
+import { createWorkspaceSession, insertWorkspacePreviewTab } from '@hearth/core';
 
 import { ChatManager, formatBoundedActivityDetail, normalizeProviderChangedFilePath } from './chat-manager';
 import { RuntimeEventBus } from './event-bus';
@@ -167,6 +167,74 @@ describe('Chat defaults', () => {
     });
     expect(savedThread).toEqual(result.snapshot.thread);
     expect(result.workspaceSession.tabGroups[0]?.previewTabId).toBe('tab-default-chat');
+    manager.close();
+    eventBus.close();
+  });
+});
+
+describe('empty Chat Workspace moves', () => {
+  test('preserves text and images while rejecting Workspace-bound draft context', async () => {
+    const sourceWorkspaceId = WorkspaceIdSchema.parse('workspace-move-source');
+    const targetWorkspaceId = WorkspaceIdSchema.parse('workspace-move-target');
+    const threadId = ThreadIdSchema.parse('thread-move-empty');
+    const now = new Date(0).toISOString();
+    let thread = ChatThreadSchema.parse({
+      id: threadId,
+      workspaceId: sourceWorkspaceId,
+      title: 'New Chat',
+      providerInstanceId: null,
+      modelId: null,
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+      messageCount: 0,
+      configurationLocked: false,
+      status: 'idle',
+      activeTurnId: null,
+      revision: 2,
+      draft: 'Change the world',
+      draftDocument: {
+        version: 1,
+        contexts: [{ id: '00000000-0000-4000-8000-000000000001', kind: 'file', label: 'old.ts', text: 'old' }],
+        images: [{ id: '00000000-0000-4000-8000-000000000002', name: 'idea.png', mimeType: 'image/png', sizeBytes: 12 }],
+      },
+      createdAt: now,
+      updatedAt: now,
+    });
+    const tab = { id: 'tab-move-empty', kind: 'chat' as const, title: thread.title, status: 'ready' as const, workspaceId: sourceWorkspaceId, threadId, createdAt: now };
+    let sourceSession = insertWorkspacePreviewTab(createWorkspaceSession(sourceWorkspaceId), tab);
+    let targetSession = createWorkspaceSession(targetWorkspaceId);
+    const storage = {
+      getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
+      listPendingChatActivities: () => [],
+      listChatCheckpoints: () => [],
+      getSession: () => undefined,
+      getWorkspace: (workspaceId: typeof sourceWorkspaceId) => ({ id: workspaceId, path: `/tmp/${workspaceId}`, availability: 'available' }),
+      moveEmptyChatThreadWithWorkspaceSessions: (nextThread: ChatThread, nextSource: typeof sourceSession, nextTarget: typeof targetSession) => {
+        thread = nextThread;
+        sourceSession = nextSource;
+        targetSession = nextTarget;
+      },
+    };
+    const sessions = {
+      getWorkspace: (workspaceId: typeof sourceWorkspaceId) => workspaceId === sourceWorkspaceId ? sourceSession : targetSession,
+      adoptPersistedWorkspace: (session: typeof sourceSession) => {
+        if (session.workspaceId === sourceWorkspaceId) sourceSession = session;
+        else targetSession = session;
+      },
+    };
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-move-empty'));
+    const manager = new ChatManager(storage as never, {} as never, eventBus);
+    const input = { threadId, tabId: tab.id, targetWorkspaceId, targetGroupId: targetSession.focusedGroupId, expectedRevision: thread.revision };
+
+    await expect(manager.moveEmptyTab(input, sessions as never)).rejects.toThrow('Remove Workspace context');
+    thread = ChatThreadSchema.parse({ ...thread, draftDocument: { ...thread.draftDocument!, contexts: [] } });
+    const result = await manager.moveEmptyTab(input, sessions as never);
+
+    expect(result.snapshot.thread).toMatchObject({ workspaceId: targetWorkspaceId, draft: 'Change the world', revision: 3 });
+    expect(result.snapshot.thread.draftDocument?.images[0]?.name).toBe('idea.png');
+    expect(result.sourceWorkspaceSession.tabs).toHaveLength(0);
+    expect(result.targetWorkspaceSession.tabs[0]).toMatchObject({ id: tab.id, workspaceId: targetWorkspaceId, threadId });
+    expect(result.targetWorkspaceSession.tabGroups[0]?.previewTabId).toBe(tab.id);
     manager.close();
     eventBus.close();
   });

@@ -713,6 +713,41 @@ export class RuntimeStorage {
     }
   }
 
+  /** Atomically rebinds one validated empty Thread and its Tab across Workspace sessions. */
+  moveEmptyChatThreadWithWorkspaceSessions(
+    thread: ChatThread,
+    sourceSession: WorkspaceSession,
+    targetSession: WorkspaceSession,
+  ): void {
+    const threadValue = ChatThreadSchema.parse(thread);
+    const sourceValue = WorkspaceSessionSchema.parse(sourceSession);
+    const targetValue = WorkspaceSessionSchema.parse(targetSession);
+    if (sourceValue.workspaceId === targetValue.workspaceId || threadValue.workspaceId !== targetValue.workspaceId) {
+      throw new HearthRuntimeError('CHAT_MOVE_WORKSPACE_MISMATCH', 'The moved Chat and target Workspace must match.');
+    }
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      const current = this.requireChatThread(threadValue.id);
+      if (current.workspaceId !== sourceValue.workspaceId) {
+        throw new HearthRuntimeError('CHAT_MOVE_SOURCE_MISMATCH', 'The Chat no longer belongs to the source Workspace.');
+      }
+      this.database.prepare('UPDATE chat_threads SET workspace_id = ?, snapshot_json = ?, updated_at = ? WHERE thread_id = ?')
+        .run(threadValue.workspaceId, JSON.stringify(threadValue), threadValue.updatedAt, threadValue.id);
+      const saveSession = this.database.prepare(`
+        INSERT INTO workspace_sessions(workspace_id, schema_version, snapshot_json, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,
+          snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
+      `);
+      saveSession.run(sourceValue.workspaceId, sourceValue.schemaVersion, JSON.stringify(sourceValue), sourceValue.updatedAt);
+      saveSession.run(targetValue.workspaceId, targetValue.schemaVersion, JSON.stringify(targetValue), targetValue.updatedAt);
+      this.pruneClosedEmptyChatThreads();
+      this.database.exec('COMMIT');
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   /** Returns the Hearth Thread already bound to one native Provider session. */
   getProviderHistoryThread(providerInstanceId: string, nativeSessionId: string): ThreadId | undefined {
     const row = this.database.prepare('SELECT thread_id FROM provider_history_imports WHERE provider_instance_id = ? AND native_session_id = ?').get(providerInstanceId, nativeSessionId) as { thread_id: ThreadId } | undefined;

@@ -26,6 +26,8 @@ import {
   WorkspaceSessionSchema,
   type ApprovalResponseInput,
   type ChatManageInput, type ChatManageResult, type ArchivedChat, type ArchivedChatDeleteInput, type ArchivedChatDeleteResult,
+  type ChatEmptyTabMoveInput,
+  type ChatEmptyTabMoveResult,
   type ChatActivity,
   type ChatMessageId,
   type ChatMessage,
@@ -639,6 +641,57 @@ export class ChatManager {
     sessions.adoptPersistedWorkspace(workspaceSession);
     this.publish(thread);
     return { workspaceSession, snapshot: { thread, messages: [], activities: [] } };
+  }
+
+  /** Moves one unsent local Chat while preserving its stable Thread and Tab identities. */
+  moveEmptyTab(input: ChatEmptyTabMoveInput, sessions: SessionSnapshotStore): Promise<ChatEmptyTabMoveResult> {
+    return this.enqueue(input.threadId, async () => {
+      const snapshot = this.get(input.threadId);
+      const thread = snapshot.thread;
+      if (thread.workspaceId === input.targetWorkspaceId) throw new HearthRuntimeError('CHAT_MOVE_TARGET_UNCHANGED', 'The Chat already belongs to the selected Workspace.');
+      if (thread.revision !== input.expectedRevision) throw new HearthRuntimeError('CHAT_THREAD_REVISION_CONFLICT', 'The Thread changed before it could be moved.', true);
+      if (thread.archivedAt || thread.archiveOperation || thread.messageCount !== 0 || thread.configurationLocked || thread.status !== 'idle' || thread.activeTurnId || thread.latestTurn || snapshot.messages.length > 0 || snapshot.activities.length > 0 || this.storage.getSession(thread.id) || this.storage.listChatCheckpoints(thread.id).length > 0) {
+        throw new HearthRuntimeError('CHAT_MOVE_NOT_EMPTY', 'Only an unsent local Chat can move to another Workspace.');
+      }
+      const document = thread.draftDocument;
+      if (document && (document.contexts.length > 0 || (document.inlineReferences?.ranges.length ?? 0) > 0 || document.sourcePlan || document.nativeCommand || Object.keys(document.interactions ?? {}).length > 0)) {
+        throw new HearthRuntimeError('CHAT_MOVE_CONTEXT_BOUND', 'Remove Workspace context before moving this Chat.');
+      }
+      const targetWorkspace = this.storage.getWorkspace(input.targetWorkspaceId);
+      if (!targetWorkspace || targetWorkspace.availability !== 'available') throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
+
+      const sourceWorkspaceSession = sessions.getWorkspace(thread.workspaceId);
+      const sourceTab = sourceWorkspaceSession.tabs.find((candidate) => candidate.id === input.tabId);
+      if (!sourceTab || sourceTab.kind !== 'chat' || sourceTab.status !== 'ready' || sourceTab.threadId !== thread.id || sourceTab.workspaceId !== thread.workspaceId) {
+        throw new HearthRuntimeError('CHAT_MOVE_SOURCE_MISMATCH', 'The Chat tab no longer belongs to its source Workspace.');
+      }
+      const targetCurrent = sessions.getWorkspace(input.targetWorkspaceId);
+      if (!targetCurrent.tabGroups.some((group) => group.id === input.targetGroupId)) throw new HearthRuntimeError('WORKSPACE_TAB_GROUP_NOT_FOUND', 'The selected Tab Group is unavailable.');
+      if (targetCurrent.tabs.some((candidate) => candidate.id === sourceTab.id)) throw new HearthRuntimeError('WORKSPACE_TAB_ALREADY_EXISTS', 'The Tab identifier is already used in the target Workspace.');
+
+      const sourceWasPreview = sourceWorkspaceSession.tabGroups.some((group) => group.previewTabId === sourceTab.id);
+      const sourceNext = removeWorkspaceTabFromSession(sourceWorkspaceSession, sourceTab.id);
+      if (!sourceNext) throw new HearthRuntimeError('CHAT_MOVE_SOURCE_MISMATCH', 'The Chat tab is unavailable in its source Workspace.');
+      const movedTab = ChatTabSchema.parse({ ...sourceTab, workspaceId: input.targetWorkspaceId });
+      const targetGroup = targetCurrent.tabGroups.find((group) => group.id === input.targetGroupId)!;
+      const replacedTargetTabId = sourceWasPreview ? targetGroup.previewTabId ?? undefined : undefined;
+      const targetNext = sourceWasPreview
+        ? insertWorkspacePreviewTab(targetCurrent, movedTab, input.targetGroupId)
+        : insertWorkspaceTab(targetCurrent, movedTab, input.targetGroupId);
+      const updatedAt = new Date().toISOString();
+      const movedThread = ChatThreadSchema.parse({ ...thread, workspaceId: input.targetWorkspaceId, revision: thread.revision + 1, updatedAt });
+
+      this.storage.moveEmptyChatThreadWithWorkspaceSessions(movedThread, sourceNext, targetNext);
+      sessions.adoptPersistedWorkspace(sourceNext);
+      sessions.adoptPersistedWorkspace(targetNext);
+      this.publish(movedThread);
+      return {
+        sourceWorkspaceSession: sourceNext,
+        targetWorkspaceSession: targetNext,
+        snapshot: this.get(movedThread.id),
+        ...(replacedTargetTabId ? { replacedTargetTabId } : {}),
+      };
+    });
   }
 
   /** Restores a view of a durable Thread, reusing an existing binding when available. */

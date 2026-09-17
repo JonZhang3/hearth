@@ -7,22 +7,23 @@ import { TEXT_SHIMMER_CLASS_NAME, TEXT_SHIMMER_KEYFRAMES, textShimmerStyle } fro
 import { useChatDisclosureIds } from './chat-disclosure';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { AlertCircleIcon, ArrowDown01Icon, ArrowRight01Icon, Attachment01Icon, CancelCircleIcon, CheckmarkCircle02Icon, ComputerTerminal01Icon, Copy01Icon, Edit02Icon, EllipsisIcon, File01Icon, MinusSignIcon, PencilLineIcon, Search01Icon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
-import type { BrowserPendingReference, ChatActivity, ChatMessage, ChatMessageId, ChatTab, ChatTurnFileSummary, ModelSelection, TurnId, WorkspaceId } from '@hearth/contracts';
+import { AlertCircleIcon, ArrowDown01Icon, ArrowRight01Icon, Attachment01Icon, CancelCircleIcon, CheckmarkCircle02Icon, ComputerTerminal01Icon, Copy01Icon, Edit02Icon, EllipsisIcon, File01Icon, MinusSignIcon, PencilLineIcon, Search01Icon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Tick02Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
+import type { BrowserPendingReference, ChatActivity, ChatMessage, ChatMessageId, ChatTab, ChatTurnFileSummary, ModelSelection, ProjectWithWorkspaces, TurnId, Workspace, WorkspaceId } from '@hearth/contracts';
 import type { RuntimeMode } from '@hearth/contracts';
 import { splitProposedPlan, splitStreamingProposedPlan, extractProposedPlan, getReasoningEffort, normalizeModelSelection, REASONING_EFFORT_OPTION_ID } from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@hearth/ui/components/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/motion/select';
+import { MorphPopover, MorphPopoverContent, MorphPopoverHighlight, MorphPopoverHighlightItem, MorphPopoverTrigger } from '@hearth/ui/components/motion/popover-morph';
 import { Message, MessageBubble, MessageBubbleCollapsible, MessageBubbleContent, MessageContent, MessageFooter } from '@hearth/ui/components/agents/message';
 import { ThinkingShimmer } from '@hearth/ui/components/agents/loading-states/thinking-shimmer';
 import { TodoList } from '@hearth/ui/components/agents/todo-list';
 import { ChatComposer as PromptInput, ChatImagePreview } from './chat-composer';
 import { cn } from '@hearth/ui/lib/utils';
 import 'katex/dist/katex.min.css';
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { memo, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 
 import { ProviderModelPicker } from '../providers/provider-model-picker';
 import { ProviderReasoningEffortSelect } from '../providers/provider-reasoning-effort-select';
@@ -60,6 +61,133 @@ const CHAT_TIMELINE_DISCLOSURE_EXIT_MS = 140;
 
 type PlanExpandedChange = (disclosureId: string, expanded: boolean, anchor: HTMLElement) => void;
 
+function workspaceDisplayName(workspace: Workspace): string {
+  return workspace.displayName
+    ?? workspace.branch
+    ?? workspace.path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1)
+    ?? workspace.path;
+}
+
+interface ChatWorkspaceTitleProps {
+  projects: ProjectWithWorkspaces[];
+  project: ProjectWithWorkspaces;
+  workspace: Workspace;
+  interactive: boolean;
+  disabled: boolean;
+  disabledReason?: string;
+  onMove(workspaceId: WorkspaceId): void;
+}
+
+/** Keeps the empty-state title typographic while reusing the shared morphing popover surface. */
+function ChatWorkspaceTitle({ projects, project, workspace, interactive, disabled, disabledReason, onMove }: ChatWorkspaceTitleProps) {
+  const { t } = useTranslation();
+  const [projectOpen, setProjectOpen] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [pendingProjectId, setPendingProjectId] = useState<string>();
+  const openingWorkspaceRef = useRef(false);
+  const openFramesRef = useRef<number[]>([]);
+  const availableProjects = projects.filter(({ workspaces }) => workspaces.some(({ availability }) => availability === 'available'));
+  const pendingProject = projects.find(({ project: candidate }) => candidate.id === pendingProjectId) ?? project;
+  const availableWorkspaces = pendingProject.workspaces.filter(({ availability }) => availability === 'available');
+  const selectedWorkspaceValue = availableWorkspaces.some(({ id }) => id === workspace.id) ? workspace.id : '';
+
+  useEffect(() => () => {
+    for (const frame of openFramesRef.current) cancelAnimationFrame(frame);
+    openFramesRef.current = [];
+  }, []);
+
+  const openWorkspaceAfterProject = (projectId: string) => {
+    openingWorkspaceRef.current = true;
+    setPendingProjectId(projectId);
+    setProjectOpen(false);
+    const first = requestAnimationFrame(() => {
+      const second = requestAnimationFrame(() => {
+        openingWorkspaceRef.current = false;
+        setWorkspaceOpen(true);
+      });
+      openFramesRef.current.push(second);
+    });
+    openFramesRef.current.push(first);
+  };
+
+  const titleTriggerClass = 'pointer-events-auto min-w-0 border-b border-dotted border-muted-foreground bg-transparent p-0 font-normal tracking-inherit hover:border-foreground focus-visible:border-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring disabled:pointer-events-none';
+  const titlePart = (children: ReactNode) => <span className="border-b border-dotted border-muted-foreground">{children}</span>;
+  const projectPart = interactive ? (
+    <MorphPopover
+      className="pointer-events-auto inline-flex max-w-[min(18rem,40vw)] align-baseline"
+      open={projectOpen}
+      onOpenChange={(open) => {
+        setProjectOpen(open);
+        if (!open && !openingWorkspaceRef.current && !workspaceOpen) setPendingProjectId(undefined);
+      }}
+    >
+      <MorphPopoverTrigger>
+        <button type="button" disabled={disabled} className={titleTriggerClass} aria-label={t('chat.chooseProject')} title={disabledReason}>
+          <span className="block truncate">{project.project.name}</span>
+        </button>
+      </MorphPopoverTrigger>
+      <MorphPopoverContent side="bottom" align="start" sideOffset={8} radius={12} className="w-56 max-w-[calc(100vw-2rem)] bg-popover p-1 text-left font-normal tracking-normal text-popover-foreground">
+        <MorphPopoverHighlight className="w-full">
+          <div role="listbox" aria-label={t('chat.chooseProject')}>
+            {availableProjects.map((entry) => {
+              const selected = entry.project.id === project.project.id;
+              return <MorphPopoverHighlightItem key={entry.project.id} highlighted={selected}>
+                <button type="button" role="option" aria-selected={selected} className="relative z-10 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--ui-font-size)] outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => openWorkspaceAfterProject(entry.project.id)}>
+                  <span className="min-w-0 flex-1 truncate">{entry.project.name}</span>
+                  <HugeiconsIcon icon={Tick02Icon} className={cn('size-4 shrink-0', !selected && 'opacity-0')} aria-hidden="true" />
+                </button>
+              </MorphPopoverHighlightItem>;
+            })}
+          </div>
+        </MorphPopoverHighlight>
+      </MorphPopoverContent>
+    </MorphPopover>
+  ) : titlePart(project.project.name);
+  const workspacePart = interactive ? (
+    <MorphPopover
+      className="pointer-events-auto inline-flex max-w-[min(18rem,40vw)] align-baseline"
+      open={workspaceOpen}
+      onOpenChange={(open) => {
+        setWorkspaceOpen(open);
+        if (open) setPendingProjectId((current) => current ?? project.project.id);
+        else setPendingProjectId(undefined);
+      }}
+    >
+      <MorphPopoverTrigger>
+        <button type="button" disabled={disabled} className={titleTriggerClass} aria-label={t('chat.chooseWorkspace')} title={disabledReason}>
+          <span className="block truncate">{workspaceDisplayName(workspace)}</span>
+        </button>
+      </MorphPopoverTrigger>
+      <MorphPopoverContent side="bottom" align="start" sideOffset={8} radius={12} className="w-56 max-w-[calc(100vw-2rem)] bg-popover p-1 text-left font-normal tracking-normal text-popover-foreground">
+        <MorphPopoverHighlight className="w-full">
+          <div role="listbox" aria-label={t('chat.chooseWorkspace')}>
+            {availableWorkspaces.map((candidate) => {
+              const selected = candidate.id === selectedWorkspaceValue;
+              return <MorphPopoverHighlightItem key={candidate.id} highlighted={selected}>
+                <button type="button" role="option" aria-selected={selected} className="relative z-10 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--ui-font-size)] outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => {
+                  setWorkspaceOpen(false);
+                  setPendingProjectId(undefined);
+                  onMove(candidate.id);
+                }}>
+                  <span className="min-w-0 flex-1 truncate">{workspaceDisplayName(candidate)}</span>
+                  <HugeiconsIcon icon={Tick02Icon} className={cn('size-4 shrink-0', !selected && 'opacity-0')} aria-hidden="true" />
+                </button>
+              </MorphPopoverHighlightItem>;
+            })}
+          </div>
+        </MorphPopoverHighlight>
+      </MorphPopoverContent>
+    </MorphPopover>
+  ) : titlePart(workspaceDisplayName(workspace));
+
+  return <div role="heading" aria-level={1} className="flex max-w-3xl flex-wrap items-baseline justify-center gap-x-2 text-center text-3xl font-normal tracking-tight text-foreground">
+    <Trans
+      i18nKey="chat.emptyTitle"
+      components={{ project: projectPart, workspace: workspacePart }}
+    />
+  </div>;
+}
+
 /** Renders one durable Thread while keeping Workspace resources outside the Chat lifecycle. */
 export function ChatView({ tab }: { tab: ChatTab }) {
   const { t } = useTranslation();
@@ -76,6 +204,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const respondChatApproval = useAppStore((state) => state.respondChatApproval);
   const respondChatUserInput = useAppStore((state) => state.respondChatUserInput);
   const setChatScroll = useAppStore((state) => state.setChatScroll);
+  const moveEmptyChatThread = useAppStore((state) => state.moveEmptyChatThread);
   const projects = useAppStore((state) => state.projects);
   const openFile = useAppStore((state) => state.openFile);
   const pendingBrowserReferences = useAppStore((state) =>
@@ -102,6 +231,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const historyBlocked = historySyncing || historySync?.status === 'stale';
   const writerBlocked = snapshot?.thread.composerBlock === 'active-writer' || isChatWriterConflict(error);
   const submitting = chatState?.mutation === 'send';
+  const moving = chatState?.mutation === 'move';
   const configurationPending = chatState?.mutation === 'configuration';
   const pendingConfigurationFields = chatState?.configurationPendingFields;
   const providerPending = pendingConfigurationFields?.includes('provider') ?? false;
@@ -185,7 +315,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const collapsingTurnRowIds = useMemo(() => new Set(rows.flatMap((row) => row.type === 'turn-fold' && collapsingTurns.has(row.turnId)
     ? row.hidden.map(({ id }) => id)
     : [])), [collapsingTurns, rows]);
-  const workspacePath = useMemo(() => projects.flatMap(({ workspaces }) => workspaces).find(({ id }) => id === tab.workspaceId)?.path, [projects, tab.workspaceId]);
+  const workspaceOwner = useMemo(() => projects.find(({ workspaces }) => workspaces.some(({ id }) => id === tab.workspaceId)), [projects, tab.workspaceId]);
+  const workspace = useMemo(() => workspaceOwner?.workspaces.find(({ id }) => id === tab.workspaceId), [tab.workspaceId, workspaceOwner]);
+  const workspacePath = workspace?.path;
   const virtualizer = useVirtualizer({
     useFlushSync: false,
     count: rows.length,
@@ -446,6 +578,23 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const running = (chatState?.status ?? snapshot?.thread.status) === 'running';
   const showingPlanDecision = Boolean(!error && visibleActionablePlan && !running && !pendingRequest && !writerBlocked);
   const draftHero = rows.length === 0 && !running && !pendingRequest && !writerBlocked;
+  const draftDocument = chatState?.draftDocument ?? snapshot?.thread.draftDocument;
+  const workspaceContextBound = Boolean(draftDocument && (
+    draftDocument.contexts.length > 0
+    || (draftDocument.inlineReferences?.ranges.length ?? 0) > 0
+    || draftDocument.sourcePlan
+    || draftDocument.nativeCommand
+    || Object.keys(draftDocument.interactions ?? {}).length > 0
+  ));
+  const workspaceSelectionAvailable = Boolean(snapshot
+    && snapshot.thread.messageCount === 0
+    && !snapshot.thread.configurationLocked
+    && snapshot.thread.status === 'idle'
+    && !snapshot.thread.activeTurnId
+    && !snapshot.thread.latestTurn
+    && !snapshot.providerHistorySync
+    && snapshot.messages.length === 0
+    && snapshot.activities.length === 0);
   const { compactControls: compactComposer, compactModelPicker } = chatComposerLayout(composerWidth);
 
   /** Saves a new selection against the latest Thread revision before the first Message exists. */
@@ -607,7 +756,15 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         )}
         </div>
         {draftHero ? <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-5">
-          <div className="max-w-3xl text-center"><div className="text-lg font-medium">{t('chat.emptyTitle')}</div><p className="mt-2 text-sm text-muted-foreground">{t('chat.emptyDescription')}</p></div>
+          {workspaceOwner && workspace ? <ChatWorkspaceTitle
+            projects={projects}
+            project={workspaceOwner}
+            workspace={workspace}
+            interactive={workspaceSelectionAvailable}
+            disabled={Boolean(chatState?.mutation || chatState?.draftSaving || workspaceContextBound)}
+            disabledReason={workspaceContextBound ? t('chat.workspaceMoveBlocked') : undefined}
+            onMove={(workspaceId) => void moveEmptyChatThread(tab.threadId, workspaceId)}
+          /> : null}
         </div> : null}
         {showScrollToBottom ? <Button type="button" variant="secondary" size="icon-sm" className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-sm" aria-label={t('chat.scrollToBottom')} onClick={() => {
           positioningCleanup.current?.();
@@ -670,8 +827,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             onSubmit={() => send()}
             loading={running}
             onStop={() => void interruptChatThread(tab.threadId)}
-            submitDisabled={!selected || submitting || configurationPending || historyBlocked}
-            readOnly={submitting}
+            submitDisabled={!selected || submitting || moving || configurationPending || historyBlocked}
+            readOnly={submitting || moving}
             placeholder={t('chat.placeholder')}
             aria-label={t('chat.placeholder')}
             submitLabel={t('chat.send')}
@@ -682,7 +839,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             trailingAction={snapshot.thread.usage && (!snapshot.thread.usage.modelId || snapshot.thread.usage.modelId === snapshot.thread.modelId) ? <ChatContextMeter usage={snapshot.thread.usage} /> : null}
             leadingAction={<div className="flex min-w-0 flex-1 items-center gap-1">
               {pendingBrowserReferences.length ? <DropdownMenu>
-                <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" disabled={submitting} title={t('chatComposer.addContext')} aria-label={t('chatComposer.addContext')}><HugeiconsIcon icon={Attachment01Icon} className="size-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
+                <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" disabled={submitting || moving} title={t('chatComposer.addContext')} aria-label={t('chatComposer.addContext')}><HugeiconsIcon icon={Attachment01Icon} className="size-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-80"><DropdownMenuLabel>{t('chatComposer.addContext')}</DropdownMenuLabel><DropdownMenuGroup>{pendingBrowserReferences.map((reference) => <DropdownMenuItem key={reference.id} onSelect={() => attachBrowserReference(reference)} className="items-start"><span className="flex min-w-0 flex-col"><span className="truncate font-mono text-xs">{reference.selector}</span><span className="truncate text-xs text-muted-foreground">{reference.url}</span></span></DropdownMenuItem>)}</DropdownMenuGroup></DropdownMenuContent>
               </DropdownMenu> : null}
               <ProviderModelPicker entries={locked ? providerEntries.filter((entry) => entry.config.instanceId === selected?.instanceId) : providerEntries} value={selected} ariaLabel={t('chat.model')} disabled={running || modelPending} presentation="composer" compact={compactModelPicker} collisionBoundaryRef={chatViewRef} onChange={(value) => void selectModel(value)} />

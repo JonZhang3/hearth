@@ -52,6 +52,79 @@ test('projects remain in addition order when timestamps match or updates change'
   storage.close();
 });
 
+test('moves an empty Chat and both Workspace sessions in one durable transaction', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('move-chat-project');
+  const sourceWorkspaceId = WorkspaceIdSchema.parse('move-chat-source');
+  const targetWorkspaceId = WorkspaceIdSchema.parse('move-chat-target');
+  const threadId = ThreadIdSchema.parse('move-chat-thread');
+  const now = new Date(0).toISOString();
+  storage.saveProject({ id: projectId, name: 'Move', rootPath: '/tmp/move-chat', vcs: 'git', createdAt: now, updatedAt: now });
+  storage.syncWorkspaces(projectId, [
+    { id: sourceWorkspaceId, projectId, path: '/tmp/move-chat', branch: 'main', head: 'abc', isMainWorktree: true, availability: 'available' },
+    { id: targetWorkspaceId, projectId, path: '/tmp/move-chat-target', branch: 'feature', head: 'abc', isMainWorktree: false, availability: 'available' },
+  ]);
+  const thread = ChatThreadSchema.parse({ id: threadId, workspaceId: sourceWorkspaceId, title: 'New Chat', providerInstanceId: null, modelId: null, runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: false, status: 'idle', activeTurnId: null, revision: 0, draft: 'idea', createdAt: now, updatedAt: now });
+  const tab = { id: 'move-chat-tab', kind: 'chat' as const, title: thread.title, status: 'ready' as const, workspaceId: sourceWorkspaceId, threadId, createdAt: now };
+  const sourceBase = emptyWorkspaceSession(sourceWorkspaceId);
+  const source = WorkspaceSessionSchema.parse({
+    ...sourceBase,
+    tabs: [tab],
+    activeTabId: tab.id,
+    tabGroups: sourceBase.tabGroups.map((group) => ({ ...group, tabIds: [tab.id], activeTabId: tab.id, previewTabId: tab.id })),
+  });
+  const target = emptyWorkspaceSession(targetWorkspaceId);
+  storage.saveWorkspaceSessions([target]);
+  storage.createChatThreadWithWorkspaceSession(thread, source);
+  assert.deepEqual(storage.navigation.list(sourceWorkspaceId), []);
+  storage.navigation.setOpen(sourceWorkspaceId, [threadId]);
+  assert.deepEqual(storage.navigation.list(sourceWorkspaceId).map((row) => row.thread.id), [threadId]);
+  const sourceVersionBeforeMove = storage.navigation.version(sourceWorkspaceId);
+  const targetVersionBeforeMove = storage.navigation.version(targetWorkspaceId);
+
+  const sourceNext = WorkspaceSessionSchema.parse({
+    ...source,
+    tabs: [],
+    activeTabId: null,
+    tabGroups: source.tabGroups.map((group) => ({ ...group, tabIds: [], activeTabId: null, previewTabId: null })),
+  });
+  const movedTab = { ...tab, workspaceId: targetWorkspaceId };
+  const targetNext = WorkspaceSessionSchema.parse({
+    ...target,
+    tabs: [movedTab],
+    activeTabId: movedTab.id,
+    tabGroups: target.tabGroups.map((group) => ({ ...group, tabIds: [movedTab.id], activeTabId: movedTab.id, previewTabId: movedTab.id })),
+  });
+  storage.moveEmptyChatThreadWithWorkspaceSessions(
+    ChatThreadSchema.parse({ ...thread, workspaceId: targetWorkspaceId, revision: 1, updatedAt: '2026-01-01T00:00:01.000Z' }),
+    sourceNext,
+    targetNext,
+  );
+
+  assert.equal(storage.getChatThread(threadId)?.workspaceId, targetWorkspaceId);
+  assert.equal(storage.getWorkspaceSession(sourceWorkspaceId)?.tabs.length, 0);
+  assert.deepEqual(storage.getWorkspaceSession(targetWorkspaceId)?.tabs[0], movedTab);
+  storage.navigation.setOpen(sourceWorkspaceId, []);
+  storage.navigation.setOpen(targetWorkspaceId, [threadId]);
+  assert.deepEqual(storage.navigation.list(sourceWorkspaceId), []);
+  assert.deepEqual(storage.navigation.list(targetWorkspaceId).map((row) => row.thread.id), [threadId]);
+  assert.ok(storage.navigation.version(sourceWorkspaceId) > sourceVersionBeforeMove);
+  assert.ok(storage.navigation.version(targetWorkspaceId) > targetVersionBeforeMove);
+
+  const database = (storage as unknown as { database: DatabaseSync }).database;
+  database.prepare('UPDATE chat_navigation SET workspace_id = ? WHERE thread_id = ?').run(sourceWorkspaceId, threadId);
+  new ChatNavigationStorage(database);
+  assert.deepEqual(storage.navigation.list(sourceWorkspaceId), []);
+  assert.deepEqual(storage.navigation.list(targetWorkspaceId).map((row) => row.thread.id), [threadId]);
+
+  storage.navigation.setOpen(targetWorkspaceId, []);
+  storage.saveWorkspaceSessions([emptyWorkspaceSession(targetWorkspaceId)]);
+  assert.equal(storage.getChatThread(threadId), undefined);
+  assert.equal(storage.navigation.get(threadId), undefined);
+  assert.deepEqual(storage.navigation.list(targetWorkspaceId), []);
+  storage.close();
+});
+
 test('navigation lists all conversations in one indexed ordered query', () => {
   const storage = new RuntimeStorage(':memory:');
   const projectId = ProjectIdSchema.parse('navigation-project');

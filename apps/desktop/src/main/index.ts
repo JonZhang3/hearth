@@ -77,7 +77,7 @@ import {
   ChatThreadConfigurationInputSchema,
   ChatThreadReadInputSchema,
   TerminalAgentManageInputSchema, ChatManageInputSchema, ArchivedChatDeleteInputSchema,
-  ChatTabOpenInputSchema, ChatTabCreateInputSchema, ProviderHistoryImportInputSchema, ProviderHistoryListInputSchema, ProviderHistoryPreviewInputSchema, ProviderHistorySyncInputSchema,
+  ChatTabOpenInputSchema, ChatTabCreateInputSchema, ChatEmptyTabMoveInputSchema, ProviderHistoryImportInputSchema, ProviderHistoryListInputSchema, ProviderHistoryPreviewInputSchema, ProviderHistorySyncInputSchema,
   ChatThreadStatesInputSchema,
   BrowserGuestCommandSchema,
   BrowserGuestRegistrationSchema,
@@ -940,6 +940,10 @@ function registerDesktopHandlers(): void {
   ipcMain.handle('hearth:chat:tab-create', async (event, input: unknown) => {
     assertTrustedSender(event);
     return (await requireRuntimeClient()).request('chat.tab.create', ChatTabCreateInputSchema.parse(input));
+  });
+  ipcMain.handle('hearth:chat:tab-move-empty', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('chat.tab.moveEmpty', ChatEmptyTabMoveInputSchema.parse(input));
   });
   ipcMain.handle('hearth:chat:provider-history-list', async (event, input: unknown) => {
     assertTrustedSender(event);

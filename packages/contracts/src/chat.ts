@@ -278,6 +278,24 @@ export const ChatTabCreateResultSchema = z.object({
 });
 export type ChatTabCreateResult = z.infer<typeof ChatTabCreateResultSchema>;
 
+/** Moves one unsent local Chat tab to another Workspace without changing its identity. */
+export const ChatEmptyTabMoveInputSchema = z.object({
+  threadId: ThreadIdSchema,
+  tabId: z.string().min(1),
+  targetWorkspaceId: WorkspaceIdSchema,
+  targetGroupId: WorkspaceTabGroupIdSchema,
+  expectedRevision: z.number().int().nonnegative(),
+});
+export type ChatEmptyTabMoveInput = z.infer<typeof ChatEmptyTabMoveInputSchema>;
+
+export const ChatEmptyTabMoveResultSchema = z.object({
+  sourceWorkspaceSession: WorkspaceSessionSchema,
+  targetWorkspaceSession: WorkspaceSessionSchema,
+  snapshot: ChatThreadSnapshotSchema,
+  replacedTargetTabId: z.string().min(1).optional(),
+});
+export type ChatEmptyTabMoveResult = z.infer<typeof ChatEmptyTabMoveResultSchema>;
+
 /** Lightweight Renderer-safe metadata for one resumable native Provider session. */
 export const ProviderHistorySessionSchema = z.object({
   sessionKey: z.string().min(1).max(4_096),

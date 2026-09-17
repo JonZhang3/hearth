@@ -63,7 +63,8 @@ export class ChatNavigationStorage {
           json_extract(NEW.snapshot_json, '$.messageCount') > 0, json_extract(NEW.snapshot_json, '$.status') = 'running', COALESCE(json_extract(NEW.snapshot_json, '$.updatedAt'), json_extract(NEW.snapshot_json, '$.createdAt')));
       END;
       CREATE TRIGGER IF NOT EXISTS chat_navigation_update AFTER UPDATE ON chat_threads
-      WHEN json_extract(OLD.snapshot_json, '$.archivedAt') IS NOT json_extract(NEW.snapshot_json, '$.archivedAt')
+      WHEN OLD.workspace_id IS NOT NEW.workspace_id
+        OR json_extract(OLD.snapshot_json, '$.archivedAt') IS NOT json_extract(NEW.snapshot_json, '$.archivedAt')
         OR json_extract(OLD.snapshot_json, '$.messageCount') IS NOT json_extract(NEW.snapshot_json, '$.messageCount')
         OR json_extract(OLD.snapshot_json, '$.status') IS NOT json_extract(NEW.snapshot_json, '$.status')
         OR json_extract(OLD.snapshot_json, '$.latestTurn.state') IS NOT json_extract(NEW.snapshot_json, '$.latestTurn.state')
@@ -71,7 +72,8 @@ export class ChatNavigationStorage {
         OR json_extract(OLD.snapshot_json, '$.activeTurnId') IS NOT json_extract(NEW.snapshot_json, '$.activeTurnId')
         OR json_extract(OLD.snapshot_json, '$.interactionMode') IS NOT json_extract(NEW.snapshot_json, '$.interactionMode')
       BEGIN
-        UPDATE chat_navigation SET archived = json_extract(NEW.snapshot_json, '$.archivedAt') IS NOT NULL,
+        UPDATE chat_navigation SET workspace_id = NEW.workspace_id,
+          archived = json_extract(NEW.snapshot_json, '$.archivedAt') IS NOT NULL,
           has_messages = json_extract(NEW.snapshot_json, '$.messageCount') > 0,
           working = json_extract(NEW.snapshot_json, '$.status') = 'running' WHERE thread_id = NEW.thread_id;
         UPDATE chat_navigation SET response_at = (SELECT COALESCE(json_extract(snapshot_json, '$.lastContentAt'), created_at)
@@ -91,9 +93,12 @@ export class ChatNavigationStorage {
         INSERT INTO chat_navigation_versions VALUES (NEW.workspace_id, 1) ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1;
       END;
       CREATE TRIGGER IF NOT EXISTS chat_navigation_version_update AFTER UPDATE ON chat_navigation
-      WHEN OLD.archived != NEW.archived OR OLD.has_messages != NEW.has_messages OR OLD.sort_at != NEW.sort_at
+      WHEN OLD.workspace_id IS NOT NEW.workspace_id OR OLD.archived != NEW.archived OR OLD.has_messages != NEW.has_messages OR OLD.sort_at != NEW.sort_at
       BEGIN
         INSERT INTO chat_navigation_versions VALUES (NEW.workspace_id, 1) ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1;
+        INSERT INTO chat_navigation_versions(workspace_id, version)
+          SELECT OLD.workspace_id, 1 WHERE OLD.workspace_id IS NOT NEW.workspace_id
+          ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1;
       END;
       CREATE TRIGGER IF NOT EXISTS chat_navigation_version_delete AFTER DELETE ON chat_navigation BEGIN
         UPDATE chat_navigation_versions SET version = version + 1 WHERE workspace_id = OLD.workspace_id;
@@ -109,6 +114,10 @@ export class ChatNavigationStorage {
           UPDATE chat_navigation SET starting = EXISTS(SELECT 1 FROM provider_sessions s WHERE s.thread_id = chat_navigation.thread_id AND json_extract(s.snapshot_json, '$.status') = 'starting') WHERE thread_id = ${row}.thread_id;
         END;`);
     }
+    // Repair projections written before cross-Workspace Chat moves synchronized navigation ownership.
+    db.exec(`UPDATE chat_navigation
+      SET workspace_id = (SELECT workspace_id FROM chat_threads WHERE chat_threads.thread_id = chat_navigation.thread_id)
+      WHERE workspace_id IS NOT (SELECT workspace_id FROM chat_threads WHERE chat_threads.thread_id = chat_navigation.thread_id);`);
     // Response projection is independent of the user-message ordering key.
     for (const operation of ['INSERT', 'UPDATE']) db.exec(`CREATE TRIGGER IF NOT EXISTS chat_navigation_response_${operation} AFTER ${operation} ON chat_messages
       WHEN ${assistant.replaceAll('snapshot_json', 'NEW.snapshot_json')} AND ${operation === 'INSERT' ? '1' : "length(trim(COALESCE(json_extract(OLD.snapshot_json, '$.content'), ''))) = 0"}
@@ -195,7 +204,8 @@ export class ChatNavigationStorage {
       EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id = t.thread_id AND ${pending} AND json_extract(a.snapshot_json, '$.kind') = 'approval' AND (json_extract(t.snapshot_json, '$.activeTurnId') IS NULL OR json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.activeTurnId'))) AS permission,
       EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id = t.thread_id AND ${pending} AND json_extract(a.snapshot_json, '$.kind') = 'user-input' AND (json_extract(t.snapshot_json, '$.activeTurnId') IS NULL OR json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.activeTurnId'))) AS input,
       EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id = t.thread_id AND json_extract(a.snapshot_json, '$.kind') = 'plan' AND json_extract(a.snapshot_json, '$.status') IN ('done', 'resolved') AND json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.latestTurn.turnId')) AS plan
-      FROM chat_navigation n JOIN chat_threads t USING(thread_id) LEFT JOIN provider_sessions s USING(thread_id) LEFT JOIN chat_navigation_open o USING(thread_id)
+      FROM chat_navigation n JOIN chat_threads t USING(thread_id) LEFT JOIN provider_sessions s USING(thread_id)
+      LEFT JOIN chat_navigation_open o ON o.thread_id = n.thread_id AND o.workspace_id = n.workspace_id
       LEFT JOIN provider_instances p ON p.instance_id = json_extract(t.snapshot_json, '$.providerInstanceId')
       WHERE n.archived = 0 AND (n.has_messages = 1 OR o.thread_id IS NOT NULL) AND ${where}
       ORDER BY n.sort_at DESC, n.thread_id DESC ${limit === undefined ? '' : 'LIMIT ?'}`).all(...args, ...(limit === undefined ? [] : [limit])) as { thread: string; session: string | null; provider_kind: string | null; sort_at: string; response_at: string | null; permission: number; input: number; plan: number }[];

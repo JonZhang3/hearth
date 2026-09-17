@@ -815,6 +815,20 @@ describe('Renderer application store', () => {
     }
   });
 
+  test('ignores Composer edits while an empty Chat is moving between Workspaces', () => {
+    const snapshot = chatSnapshot();
+    useAppStore.setState({
+      workspaceSession: chatSession().session,
+      chatThreads: {
+        [CHAT_THREAD_ID]: { snapshot, draft: 'before', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0, mutation: 'move' },
+      },
+    });
+
+    useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'after');
+
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({ draft: 'before', draftDirty: false, mutation: 'move' });
+  });
+
   test('preserves a newer structured document while an identical text draft is saving', async () => {
     const previous = globalThis.window;
     const first = deferredValue<ChatThreadSnapshot>();

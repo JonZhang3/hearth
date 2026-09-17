@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ApplicationSessionSchema, AvailableExternalApplicationSchema, BrowserGuestRegistrationSchema, BrowserPreviewFrameSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, OpenWithApplicationInputSchema, DirectoryEntrySchema, FileCreateOutcomeSchema, FileRenameOutcomeSchema, FileSearchInputSchema, FileSearchResultSchema, GenerateCommitMessageResultSchema, GitChangedEventSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffSourceSchema, GitDiffTabSchema, GitHistoryAuthorsResultSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryItemSchema, GitTagCreateInputSchema, PlaceholderTabSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCloneProgressEventSchema, ProjectCreateInputSchema, parseProjectCloneRemoteUrl, parseRuntimeResult, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderAuthSchema, ProviderCapabilitiesSchema, ProviderModelSchema, ProviderResumeCursorSchema, RUNTIME_PROTOCOL_VERSION, RuntimeReadyEventSchema, RuntimeRequestSchema, RuntimeResponseSchema, RuntimeWireMessageSchema, TerminalAgentProviderSessionSchema, TerminalLinkClassificationSchema, TerminalLinkTargetSchema, TerminalTabSchema, WorkspaceSessionSchema } from './index';
 import { ProjectUpdateInputSchema, WorkspaceCreateInputSchema, WorkspaceReferenceSearchResultSchema, WorkspaceRemoveInputSchema, WorkspaceRemoveResultSchema, WorkspaceUpdateInputSchema } from './workspace';
-import { ChatTabCreateInputSchema, ChatTabOpenInputSchema } from './chat';
+import { ChatEmptyTabMoveInputSchema, ChatTabCreateInputSchema, ChatTabOpenInputSchema } from './chat';
 
 describe('runtime contracts', () => {
   const operationId = '00000000-0000-4000-8000-000000000001';
@@ -24,6 +24,9 @@ describe('runtime contracts', () => {
     expect(ChatTabOpenInputSchema.parse({
       workspaceId: 'workspace-1', threadId: 'thread-1', tabId: 'chat-2', targetGroupId: 'group-1', openMode: 'preview',
     }).openMode).toBe('preview');
+    expect(ChatEmptyTabMoveInputSchema.parse({
+      threadId: 'thread-1', tabId: 'chat-1', targetWorkspaceId: 'workspace-2', targetGroupId: 'group-2', expectedRevision: 3,
+    }).expectedRevision).toBe(3);
   });
 
   test('validates Browser guest presentation defaults and preview frames', () => {

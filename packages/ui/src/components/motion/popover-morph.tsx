@@ -3,16 +3,19 @@
 
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
+  type FocusEvent as ReactFocusEvent,
   cloneElement,
   createContext,
   isValidElement,
   type ReactElement,
   type ReactNode,
   type Ref,
+  type PointerEvent as ReactPointerEvent,
   useCallback,
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,7 +27,7 @@ import {
   type PopoverSide as Side,
   usePopoverPortalPosition,
 } from "./popover-position";
-import { EASE_OUT, SPRING_PANEL } from "@hearth/ui/lib/ease";
+import { EASE_OUT, SPRING_LAYOUT, SPRING_PANEL } from "@hearth/ui/lib/ease";
 import { cn } from "@hearth/ui/lib/utils";
 
 type MorphContextValue = {
@@ -179,8 +182,7 @@ export function MorphPopoverTrigger({ children }: MorphPopoverTriggerProps) {
 
   const child = children as ReactElement<Record<string, unknown>>;
   const childOnClick = child.props.onClick as
-    | ((e: unknown) => void)
-    | undefined;
+    ((e: unknown) => void) | undefined;
   const childRef = (child.props as { ref?: Ref<HTMLElement> }).ref;
 
   return cloneElement(child, {
@@ -196,12 +198,125 @@ export function MorphPopoverTrigger({ children }: MorphPopoverTriggerProps) {
   });
 }
 
+interface MorphPopoverHighlightBounds {
+  height: number;
+  width: number;
+  x: number;
+  y: number;
+}
+
+interface MorphPopoverHighlightContextValue {
+  activate(element: HTMLElement): void;
+}
+
+const MorphPopoverHighlightContext =
+  createContext<MorphPopoverHighlightContextValue | null>(null);
+
+export interface MorphPopoverHighlightProps {
+  children: ReactNode;
+  className?: string;
+}
+
+/** Provides one shared background that glides between focused or pointed items. */
+export function MorphPopoverHighlight({
+  children,
+  className,
+}: MorphPopoverHighlightProps) {
+  const reduce = useReducedMotion() ?? false;
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState<MorphPopoverHighlightBounds | null>(
+    null,
+  );
+  const activate = useCallback((element: HTMLElement) => {
+    const surface = surfaceRef.current;
+    if (!surface || !surface.contains(element)) return;
+    const itemRect = element.getBoundingClientRect();
+    const surfaceRect = surface.getBoundingClientRect();
+    setActive({
+      height: itemRect.height,
+      width: itemRect.width,
+      x:
+        itemRect.left -
+        surfaceRect.left -
+        surface.clientLeft +
+        surface.scrollLeft,
+      y: itemRect.top - surfaceRect.top - surface.clientTop + surface.scrollTop,
+    });
+  }, []);
+  const value = useMemo(() => ({ activate }), [activate]);
+
+  return (
+    <MorphPopoverHighlightContext.Provider value={value}>
+      <div ref={surfaceRef} className={cn("relative isolate", className)}>
+        {active ? (
+          <motion.span
+            aria-hidden="true"
+            initial={false}
+            animate={{
+              height: active.height,
+              width: active.width,
+              x: active.x,
+              y: active.y,
+            }}
+            transition={reduce ? { duration: 0 } : SPRING_LAYOUT}
+            className="pointer-events-none absolute top-0 left-0 z-0 rounded-lg bg-foreground/[0.065]"
+          />
+        ) : null}
+        {children}
+      </div>
+    </MorphPopoverHighlightContext.Provider>
+  );
+}
+
+export interface MorphPopoverHighlightItemProps {
+  children: ReactElement;
+  /** Positions the highlight on this item when the list first opens. */
+  highlighted?: boolean;
+}
+
+/** Registers any interactive child with the nearest moving-highlight surface. */
+export function MorphPopoverHighlightItem({
+  children,
+  highlighted = false,
+}: MorphPopoverHighlightItemProps) {
+  const context = useContext(MorphPopoverHighlightContext);
+  const itemRef = useRef<HTMLElement | null>(null);
+  const child = children as ReactElement<Record<string, unknown>>;
+  const childRef = (child.props as { ref?: Ref<HTMLElement> }).ref;
+  const childOnFocus = child.props.onFocus as
+    ((event: ReactFocusEvent<HTMLElement>) => void) | undefined;
+  const childOnPointerEnter = child.props.onPointerEnter as
+    ((event: ReactPointerEvent<HTMLElement>) => void) | undefined;
+
+  useLayoutEffect(() => {
+    if (highlighted && itemRef.current) context?.activate(itemRef.current);
+  }, [context, highlighted]);
+
+  return cloneElement(child, {
+    ref: mergeRefs(childRef, itemRef),
+    onFocus: (event: ReactFocusEvent<HTMLElement>) => {
+      childOnFocus?.(event);
+      if (!event.defaultPrevented) context?.activate(event.currentTarget);
+    },
+    onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => {
+      childOnPointerEnter?.(event);
+      if (!event.defaultPrevented) context?.activate(event.currentTarget);
+    },
+  });
+}
+
 const originFor = (side: Side, anchorX: number) =>
   `${anchorX}px ${side === "bottom" ? "top" : "bottom"}`;
 
 // Keep the hidden clip tethered to the measured trigger even after the panel
 // flips alignment or shifts away from its preferred edge.
-function clipHidden(side: Side, anchorX: number, width: number, height: number, radius: number) {
+function clipHidden(
+  side: Side,
+  anchorX: number,
+  width: number,
+  height: number,
+  radius: number,
+) {
   const horizontalRadius = Math.min(radius, width / 2);
   const verticalSize = Math.min(radius * 2, height);
   const top = side === "bottom" ? 0 : Math.max(0, height - verticalSize);
@@ -253,13 +368,26 @@ export function MorphPopoverContent({
 
   useEffect(() => setPortalReady(true), []);
   const position = layout
-    ? resolvePopoverPosition(layout, { side, align, sideOffset, collisionPadding, anchorPadding: radius })
+    ? resolvePopoverPosition(layout, {
+        side,
+        align,
+        sideOffset,
+        collisionPadding,
+        anchorPadding: radius,
+      })
     : null;
   const resolvedSide = position?.side ?? side;
   const resolvedAlign = position?.align ?? align;
-  const contentWidth = Math.min(layout?.content.width ?? 0, position?.availableWidth ?? 0);
-  const contentHeight = Math.min(layout?.content.height ?? 0, position?.availableHeight ?? 0);
-  const anchorX = position?.anchorX ?? (align === "end" ? contentWidth - radius : radius);
+  const contentWidth = Math.min(
+    layout?.content.width ?? 0,
+    position?.availableWidth ?? 0,
+  );
+  const contentHeight = Math.min(
+    layout?.content.height ?? 0,
+    position?.availableHeight ?? 0,
+  );
+  const anchorX =
+    position?.anchorX ?? (align === "end" ? contentWidth - radius : radius);
 
   // Both directions travel between the exact same hidden/show states. Exit
   // targets "hidden" directly instead of introducing separate choreography.
@@ -273,7 +401,13 @@ export function MorphPopoverContent({
     ? undefined
     : {
         hidden: {
-          clipPath: clipHidden(resolvedSide, anchorX, contentWidth, contentHeight, radius),
+          clipPath: clipHidden(
+            resolvedSide,
+            anchorX,
+            contentWidth,
+            contentHeight,
+            radius,
+          ),
           transition: MORPH_CLIP_TRANSITION,
         },
         show: {
@@ -292,8 +426,8 @@ export function MorphPopoverContent({
           data-morph-popover-portal=""
           data-side={resolvedSide}
           data-align={resolvedAlign}
-          // Wrapper carries the shadow as a drop-shadow filter, which hugs the
-          // clipped shape below (box-shadow would just get clipped away).
+          // Match the Context Menu elevation on the unclipped wrapper so the
+          // shadow continues to hug the morphing surface below.
           variants={wrap}
           initial={reduce ? { opacity: 0 } : "hidden"}
           animate={reduce ? { opacity: 1 } : "show"}
@@ -305,7 +439,7 @@ export function MorphPopoverContent({
             visibility: layout ? "visible" : "hidden",
             transformOrigin: originFor(resolvedSide, anchorX),
           }}
-          className="fixed z-[9999] [filter:drop-shadow(0_10px_18px_rgba(0,0,0,0.14))]"
+          className="fixed z-[9999] drop-shadow-md"
         >
           <motion.div
             ref={ctx.contentRef}

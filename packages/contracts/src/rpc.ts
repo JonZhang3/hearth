@@ -9,7 +9,7 @@ import { ApprovalResponseInputSchema, CancelCommitMessageGenerationResultSchema,
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileReferenceResolutionSchema, FileRelativePathSchema, FileRenameResultSchema, FileSearchInputSchema, FileSearchResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
 import { GitBranchesInputSchema, GitBranchDivergenceInputSchema, GitBranchDivergenceSchema, GitBranchActionInputSchema, GitBranchSchema, GitChangeInputSchema, GitCommitInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDecorationResultSchema, GitDiffResultSchema, GitDiffSourceSchema, GitFileStatusSchema, GitHistoryAuthorsResultSchema, GitHistoryContextInputSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitMutationResultSchema, GitRecoveryInputSchema, GitRefSchema, GitRemoteActionInputSchema, GitTagCreateInputSchema, GitRemoteSchema, GitStatusResultSchema } from './git.ts';
-import { ChatManageInputSchema, ChatManageResultSchema, ArchivedChatsSchema, ArchivedChatDeleteInputSchema, ArchivedChatDeleteResultSchema, ChatDraftUpdateInputSchema, ChatSendInputSchema, ChatTabOpenInputSchema, ChatTabCreateInputSchema, ChatTabCreateResultSchema, ChatThreadConfigurationInputSchema, ChatThreadReadInputSchema, ChatThreadSnapshotSchema, ChatThreadStatesInputSchema, ChatThreadStatesResultSchema, ChatTurnStartResultSchema, ProviderHistoryImportInputSchema, ProviderHistoryListInputSchema, ProviderHistoryListResultSchema, ProviderHistoryPreviewInputSchema, ProviderHistoryPreviewResultSchema, ProviderHistorySyncInputSchema, WorkspaceAgentSummariesSchema } from './chat.ts';
+import { ChatManageInputSchema, ChatManageResultSchema, ArchivedChatsSchema, ArchivedChatDeleteInputSchema, ArchivedChatDeleteResultSchema, ChatDraftUpdateInputSchema, ChatEmptyTabMoveInputSchema, ChatEmptyTabMoveResultSchema, ChatSendInputSchema, ChatTabOpenInputSchema, ChatTabCreateInputSchema, ChatTabCreateResultSchema, ChatThreadConfigurationInputSchema, ChatThreadReadInputSchema, ChatThreadSnapshotSchema, ChatThreadStatesInputSchema, ChatThreadStatesResultSchema, ChatTurnStartResultSchema, ProviderHistoryImportInputSchema, ProviderHistoryListInputSchema, ProviderHistoryListResultSchema, ProviderHistoryPreviewInputSchema, ProviderHistoryPreviewResultSchema, ProviderHistorySyncInputSchema, WorkspaceAgentSummariesSchema } from './chat.ts';
 import { BrowserLocalServerSchema } from './browser.ts';
 
 export const RUNTIME_PROTOCOL_VERSION = 1 as const;
@@ -68,6 +68,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('provider.generateCommitMessage', GenerateCommitMessageInputSchema),
   request('provider.cancelCommitMessageGeneration', GenerateCommitMessageInputSchema),
   request('chat.tab.create', ChatTabCreateInputSchema),
+  request('chat.tab.moveEmpty', ChatEmptyTabMoveInputSchema),
   request('chat.providerHistory.list', ProviderHistoryListInputSchema),
   request('chat.providerHistory.preview', ProviderHistoryPreviewInputSchema),
   request('chat.providerHistory.import', ProviderHistoryImportInputSchema),
@@ -272,6 +273,7 @@ export const RuntimeResultSchemas = {
   'provider.generateCommitMessage': GenerateCommitMessageResultSchema,
   'provider.cancelCommitMessageGeneration': CancelCommitMessageGenerationResultSchema,
   'chat.tab.create': ChatTabCreateResultSchema,
+  'chat.tab.moveEmpty': ChatEmptyTabMoveResultSchema,
   'chat.providerHistory.list': ProviderHistoryListResultSchema,
   'chat.providerHistory.preview': ProviderHistoryPreviewResultSchema,
   'chat.providerHistory.import': ChatTabCreateResultSchema,
