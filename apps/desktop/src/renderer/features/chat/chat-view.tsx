@@ -738,15 +738,18 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         )}
         </div>
         {draftHero ? <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-5">
-          {workspaceOwner && workspace ? <ChatWorkspaceTitle
-            projects={projects}
-            project={workspaceOwner}
-            workspace={workspace}
-            interactive={workspaceSelectionAvailable}
-            disabled={Boolean(chatState?.mutation || chatState?.draftSaving || workspaceContextBound)}
-            disabledReason={workspaceContextBound ? t('chat.workspaceMoveBlocked') : undefined}
-            onMove={(workspaceId) => void moveEmptyChatThread(tab.threadId, workspaceId)}
-          /> : null}
+          {workspaceOwner && workspace ? <div className="flex -translate-y-12 flex-col items-center gap-6">
+            <img src="./assets/logo-animated.svg" alt="" className="h-auto w-[72px]" />
+            <ChatWorkspaceTitle
+              projects={projects}
+              project={workspaceOwner}
+              workspace={workspace}
+              interactive={workspaceSelectionAvailable}
+              disabled={Boolean(chatState?.mutation || chatState?.draftSaving || workspaceContextBound)}
+              disabledReason={workspaceContextBound ? t('chat.workspaceMoveBlocked') : undefined}
+              onMove={(workspaceId) => void moveEmptyChatThread(tab.threadId, workspaceId)}
+            />
+          </div> : null}
         </div> : null}
         {showScrollToBottom ? <Button type="button" variant="secondary" size="icon-sm" className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-sm" aria-label={t('chat.scrollToBottom')} onClick={() => {
           positioningCleanup.current?.();
