@@ -535,8 +535,9 @@ export class RuntimeStorage {
     return row ? this.decodeProject(row) : undefined;
   }
 
+  /** Lists Projects oldest-first, retaining insertion order for equal creation timestamps. */
   listProjects(): ProjectWithWorkspaces[] {
-    const rows = this.database.prepare('SELECT * FROM projects ORDER BY updated_at DESC, name').all() as unknown as ProjectRow[];
+    const rows = this.database.prepare('SELECT * FROM projects ORDER BY created_at ASC, rowid ASC').all() as unknown as ProjectRow[];
     return rows.map((row) => ({
       project: this.decodeProject(row),
       workspaces: this.listWorkspaces(ProjectIdSchema.parse(row.id)),

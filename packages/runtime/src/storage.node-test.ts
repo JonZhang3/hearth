@@ -26,6 +26,32 @@ function emptyWorkspaceSession(workspaceId: ReturnType<typeof WorkspaceIdSchema.
   });
 }
 
+test('projects remain in addition order when timestamps match or updates change', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const firstProjectId = ProjectIdSchema.parse('first-project');
+  const secondProjectId = ProjectIdSchema.parse('second-project');
+  const createdAt = '2026-09-10T00:00:00.000Z';
+  storage.saveProject({
+    id: firstProjectId,
+    name: 'Zeta',
+    rootPath: '/tmp/first-project',
+    vcs: 'none',
+    createdAt,
+    updatedAt: '2026-09-17T00:00:00.000Z',
+  });
+  storage.saveProject({
+    id: secondProjectId,
+    name: 'Alpha',
+    rootPath: '/tmp/second-project',
+    vcs: 'none',
+    createdAt,
+    updatedAt: '2026-09-11T00:00:00.000Z',
+  });
+
+  assert.deepEqual(storage.listProjects().map(({ project }) => project.id), [firstProjectId, secondProjectId]);
+  storage.close();
+});
+
 test('navigation lists all conversations in one indexed ordered query', () => {
   const storage = new RuntimeStorage(':memory:');
   const projectId = ProjectIdSchema.parse('navigation-project');
