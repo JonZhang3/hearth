@@ -82,6 +82,7 @@ describe('session manager invariants', () => {
   test('recovers a stopped session with the current Chat configuration', async () => {
     let stored = session('stopped');
     const adapter = {
+      hasSession: () => false,
       recoverSession: ({ session: candidate }: { session: ProviderSession }) => Promise.resolve({ ...candidate, status: 'ready' as const }),
     };
     const storage = {
@@ -101,6 +102,25 @@ describe('session manager invariants', () => {
     expect(recovered.cwd).toBe('/current-workspace');
     expect(recovered.runtimeMode).toBe('full-access');
     expect(recovered.modelSelection?.model).toBe('gpt-5.6');
+  });
+
+  test('prepares persisted sessions without acquiring their native writers', async () => {
+    let stored = { ...session('running'), activeTurnId: turnId };
+    let recoveries = 0;
+    const adapter = { recoverSession: async () => { recoveries += 1; return stored; } };
+    const savedTurns: string[] = [];
+    const storage = {
+      listRecoverableSessions: () => [stored],
+      saveTurn: (_threadId: string, _turnId: string, status: string) => { savedTurns.push(status); },
+      saveSession: (value: ProviderSession) => { stored = value as typeof stored; },
+    };
+    const manager = new SessionManager({ get: () => adapter } as never, storage as never, {} as never);
+
+    await manager.prepareForStartup();
+
+    expect(recoveries).toBe(0);
+    expect(savedTurns).toEqual(['interrupted']);
+    expect(stored).toMatchObject({ status: 'interrupted', activeTurnId: undefined });
   });
 
   test('cleans up only idle non-running sessions', async () => {

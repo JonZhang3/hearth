@@ -78,7 +78,7 @@ import {
   ChatThreadConfigurationInputSchema,
   ChatThreadReadInputSchema,
   TerminalAgentManageInputSchema, ChatManageInputSchema, ArchivedChatDeleteInputSchema,
-  ChatTabOpenInputSchema, ChatTabCreateInputSchema, ChatEmptyTabMoveInputSchema, ProviderHistoryImportInputSchema, ProviderHistoryListInputSchema, ProviderHistoryPreviewInputSchema, ProviderHistorySyncInputSchema,
+  ChatTabOpenInputSchema, ChatTabCreateInputSchema, ChatEmptyTabMoveInputSchema, ProviderHistoryImportInputSchema, ProviderHistoryListInputSchema, ProviderHistoryPreviewInputSchema,
   ChatThreadStatesInputSchema,
   BrowserGuestCommandSchema,
   BrowserGuestRegistrationSchema,
@@ -434,9 +434,18 @@ const browserGuests = new BrowserGuestManager(path.join(hearthDataRoot, 'browser
 mkdirSync(hearthDataRoot, { recursive: true });
 app.setAppLogsPath();
 
-if (started) {
+const primaryInstance = !started && app.requestSingleInstanceLock();
+
+if (!primaryInstance) {
   app.quit();
 }
+
+app.on('second-instance', () => {
+  if (!primaryInstance || !mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+});
 
 /**
  * Starts the isolated application runtime and tracks its lifecycle.
@@ -959,9 +968,9 @@ function registerDesktopHandlers(): void {
     assertTrustedSender(event);
     return (await requireRuntimeClient()).request('chat.providerHistory.import', ProviderHistoryImportInputSchema.parse(input), 70_000);
   });
-  ipcMain.handle('hearth:chat:provider-history-sync', async (event, input: unknown) => {
+  ipcMain.handle('hearth:chat:session-access-inspect', async (event, threadId: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.providerHistory.sync', ProviderHistorySyncInputSchema.parse(input), 70_000);
+    return (await requireRuntimeClient()).request('chat.sessionAccess.inspect', { threadId: ThreadIdSchema.parse(threadId) });
   });
   ipcMain.handle('hearth:chat:thread-states', async (event, input: unknown) => {
     assertTrustedSender(event);
@@ -981,7 +990,7 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:chat:turn-start', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.turn.start', ChatSendInputSchema.parse(input), 70_000);
+    return (await requireRuntimeClient()).request('chat.turn.start', ChatSendInputSchema.parse(input));
   });
   ipcMain.handle('hearth:chat:action', async (event, threadId: unknown, input: unknown) => {
     assertTrustedSender(event);
@@ -1549,6 +1558,7 @@ function createWindow(): void {
 }
 
 void app.whenReady().then(async () => {
+  if (!primaryInstance) return;
   // Use the system appearance until the Renderer sends the persisted application preference.
   applyApplicationIconTheme(nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
   desktopLocale = resolveTerminalLinkLocale(app.getPreferredSystemLanguages());

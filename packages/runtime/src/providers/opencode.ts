@@ -34,6 +34,26 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private readonly queue = makeEventQueue();
   readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
   private readonly sessions = new Map<ThreadId, OpenCodeContext>();
+
+  hasSession(threadId: ThreadId): boolean {
+    return this.sessions.has(threadId);
+  }
+
+  /** Reads authoritative activity from a configured shared OpenCode Server. */
+  async inspectSessionAccess(session: ProviderSession) {
+    const checkedAt = now();
+    if (session.resumeCursor?.provider !== 'opencode' || !this.config.serverUrl) return { status: 'unknown' as const, checkedAt };
+    try {
+      const response = await this.createClient(this.config.serverUrl, session.cwd).session.status({ directory: session.cwd });
+      if (response.error || !response.data || typeof response.data !== 'object') return { status: 'unknown' as const, checkedAt };
+      const status = asRecord((response.data as Record<string, unknown>)[session.resumeCursor.sessionId]);
+      const type = readString(status, 'type');
+      if (type === 'busy' || type === 'retry') return { status: 'occupied' as const, checkedAt };
+      return { status: 'available' as const, checkedAt };
+    } catch {
+      return { status: 'unknown' as const, checkedAt };
+    }
+  }
   private readonly serverOwner: OpenCodeServerOwner;
 
   constructor(

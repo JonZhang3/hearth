@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProviderInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, type ChatThreadSnapshot } from '@hearth/contracts';
-import { buildChatTimeline, formatChatDuration, summarizeChatToolGroup, terminalAssistantMessageIds } from '../src/renderer/features/chat/chat-timeline';
+import { buildChatTimeline, formatChatDuration, formatWorkingDuration, summarizeChatToolGroup, terminalAssistantMessageIds, workingTimerDelay } from '../src/renderer/features/chat/chat-timeline';
 
 const threadId = ThreadIdSchema.parse('thread-1');
 const turnId = TurnIdSchema.parse('turn-1');
@@ -287,6 +287,16 @@ describe('Chat Timeline', () => {
     expect(formatChatDuration(2)).toBe('2ms');
     expect(formatChatDuration(2_400)).toBe('2.4s');
     expect(formatChatDuration(128_000)).toBe('2m 8s');
+  });
+
+  test('formats and schedules the live Working clock on elapsed-second boundaries', () => {
+    expect(formatWorkingDuration(100)).toBe('0s');
+    expect(formatWorkingDuration(1_100)).toBe('1s');
+    expect(formatWorkingDuration(9_999)).toBe('9s');
+    expect(formatWorkingDuration(62_500)).toBe('1m 2s');
+    expect(formatWorkingDuration(3_720_000)).toBe('1h 2m');
+    expect(workingTimerDelay(100)).toBe(900);
+    expect(workingTimerDelay(1_100)).toBe(900);
   });
 
   test('keeps the completed Turn header above tool activity when no terminal response exists', () => {

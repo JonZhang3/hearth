@@ -135,7 +135,7 @@ function ComposerEditor(props: ChatComposerProps) {
         return result.action === 'files.search' ? (result.entries ?? result.paths.map((path) => ({ path, kind: 'file' as const }))).map(({ path, kind }) => ({ label: path, description: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '', kind: 'file' as const, pathKind: kind })) : [];
       }
       const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
-      const key = `${thread?.providerInstanceId}:${thread?.modelId}`;
+      const key = `${props.workspaceId}:${thread?.providerInstanceId}:${thread?.modelId}`;
       if (!resourceCache.current || resourceCache.current.key !== key || resourceCache.current.expires < Date.now()) {
         resourceCache.current = { key, expires: Date.now() + 30_000, promise: window.hearth.chat.action(props.threadId, { action: 'resources' }).then((result) => result.action === 'resources' ? result.resources : []) };
       }

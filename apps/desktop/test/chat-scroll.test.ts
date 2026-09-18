@@ -5,21 +5,21 @@ test('short and first messages use only the viewport area above the Composer', (
   const viewportHeight = 600;
   const composerHeight = 120;
   const availableHeight = viewportHeight - composerHeight;
-  const padding = chatEndPadding(availableHeight, 16, 116);
-  expect(padding).toBe(364);
-  expect(116 + padding + composerHeight - viewportHeight).toBe(chatAnchorScrollTop(16));
-  expect(chatEndPadding(availableHeight, 500, 600)).toBe(364);
+  const padding = chatEndPadding(availableHeight, 24, 124);
+  expect(padding).toBe(356);
+  expect(124 + padding + composerHeight - viewportHeight).toBe(chatAnchorScrollTop(24));
+  expect(chatEndPadding(availableHeight, 500, 600)).toBe(356);
   expect(600 + padding + composerHeight - viewportHeight).toBe(chatAnchorScrollTop(500));
 });
 
 test('streamed content consumes trailing space and long responses retain only the normal inset', () => {
-  expect(chatEndPadding(600, 500, 900)).toBe(184);
-  expect(chatEndPadding(600, 500, 1500)).toBe(16);
+  expect(chatEndPadding(600, 500, 900)).toBe(176);
+  expect(chatEndPadding(600, 500, 1500)).toBe(24);
   expect(chatAnchorScrollTop(0)).toBe(0);
 });
 
-test('completed Turns release temporary send-anchor space', () => {
-  expect(chatEndPadding(600, 16, 116, false)).toBe(16);
+test('released anchors retain the standard timeline inset', () => {
+  expect(chatEndPadding(600, 24, 124, false)).toBe(24);
 });
 
 test('bottom-follow remains active within the trailing threshold', () => {

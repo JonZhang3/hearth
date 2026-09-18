@@ -1,11 +1,14 @@
-import type { ApprovalResponseInput, ProviderAuth, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, SendTurnInput, StartSessionInput, ThreadId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
+import type { ApprovalResponseInput, ChatResource, ProviderAuth, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, SendTurnInput, StartSessionInput, ThreadId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
 import { getReasoningEffort } from '@hearth/core';
 import { ProviderToolActivityPayloadSchema, ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
+import { existsSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
 import type { ProviderAdapter, RecoverSessionInput, InterruptTurnInput, NativeHistorySession, NativeHistoryTranscript } from '../../provider-adapter';
 import { historyText, historyTimestamp, historyToolActivity, normalizeHistoryMessage } from '../../provider-history-normalizer.ts';
 import { HearthRuntimeError } from '../../errors';
-import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from '../shared';
+import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runCommandResult, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from '../shared';
 import { CodexAppServerClient } from './client';
 import type { InternalProcessRegistry } from '../../internal-process-registry.ts';
 import { CodexAccountReadResultSchema, CodexModelListResultSchema, CodexObjectResultSchema, CodexThreadResultSchema, CodexThreadWithTurnsResultSchema, CodexTurnResultSchema } from './protocol';
@@ -19,6 +22,53 @@ interface CodexContext {
 }
 
 const MAX_MODEL_LIST_PAGES = 32;
+
+/** Finds the persisted rollout without loading the native Thread into an app-server. */
+function findCodexRolloutPath(homePath: string, threadId: string): string | undefined {
+  const sessionsPath = join(homePath, 'sessions');
+  if (!existsSync(sessionsPath)) return undefined;
+  const matchInDirectory = (directory: string): string | undefined => {
+    try {
+      const name = readdirSync(directory).find((entry) => entry.endsWith(`-${threadId}.jsonl`));
+      return name ? join(directory, name) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const compactId = threadId.replaceAll('-', '');
+  const timestamp = /^[0-9a-f]{32}$/i.test(compactId) ? Number.parseInt(compactId.slice(0, 12), 16) : Number.NaN;
+  if (Number.isFinite(timestamp)) {
+    const date = new Date(timestamp);
+    const dateDirectories = new Set([
+      join(sessionsPath, String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')),
+      join(sessionsPath, String(date.getUTCFullYear()), String(date.getUTCMonth() + 1).padStart(2, '0'), String(date.getUTCDate()).padStart(2, '0')),
+    ]);
+    for (const directory of dateDirectories) {
+      const path = matchInDirectory(directory);
+      if (path) return path;
+    }
+  }
+  try {
+    for (const year of readdirSync(sessionsPath).sort().reverse()) {
+      const yearPath = join(sessionsPath, year);
+      for (const month of readdirSync(yearPath).sort().reverse()) {
+        const monthPath = join(yearPath, month);
+        for (const day of readdirSync(monthPath).sort().reverse()) {
+          const path = matchInDirectory(join(monthPath, day));
+          if (path) return path;
+        }
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+/** Recognizes a Codex process holding the exact rollout file open. */
+export function hasCodexRolloutOwner(output: string): boolean {
+  return output.split('\n').some((line) => line.startsWith('c') && line.slice(1).toLowerCase().includes('codex'));
+}
 
 const CODEX_PLAN_LABELS: Readonly<Record<string, string>> = {
   free: 'ChatGPT Free Subscription',
@@ -73,6 +123,36 @@ export class CodexAdapter implements ProviderAdapter {
   private readonly sessions = new Map<ThreadId, CodexContext>();
 
   constructor(readonly config: ProviderInstanceConfig, private readonly processRegistry?: InternalProcessRegistry) {}
+
+  hasSession(threadId: ThreadId): boolean {
+    return this.sessions.has(threadId);
+  }
+
+  /** Checks the rollout's native file owner without resuming or subscribing to the Thread. */
+  async inspectSessionAccess(session: ProviderSession): Promise<{ status: 'available' | 'occupied' | 'unknown'; checkedAt: string }> {
+    const checkedAt = now();
+    if (session.resumeCursor?.provider !== 'codex') return { status: 'unknown', checkedAt };
+    if (process.platform !== 'darwin' && process.platform !== 'linux') return { status: 'unknown', checkedAt };
+    const configuredHome = this.config.homePath;
+    const homePath = !configuredHome
+      ? join(homedir(), '.codex')
+      : configuredHome === '~'
+        ? homedir()
+        : configuredHome.startsWith('~/')
+          ? join(homedir(), configuredHome.slice(2))
+          : isAbsolute(configuredHome) ? configuredHome : resolve(configuredHome);
+    const rolloutPath = findCodexRolloutPath(homePath, session.resumeCursor.threadId);
+    if (!rolloutPath) return { status: 'unknown', checkedAt };
+    try {
+      const lsofPath = process.platform === 'darwin' ? '/usr/sbin/lsof' : 'lsof';
+      const result = await runCommandResult(lsofPath, ['-n', '-Fpc', '--', rolloutPath], this.config, new AbortController().signal);
+      if (result.exitCode === 0) return { status: hasCodexRolloutOwner(result.stdout) ? 'occupied' : 'available', checkedAt };
+      if (result.exitCode === 1 && !result.stdout.trim()) return { status: 'available', checkedAt };
+      return { status: 'unknown', checkedAt };
+    } catch {
+      return { status: 'unknown', checkedAt };
+    }
+  }
 
   /** Lists non-archived native threads through a short-lived app-server connection. */
   async listHistory(cwd: string): Promise<NativeHistorySession[]> {
@@ -419,6 +499,33 @@ export class CodexAdapter implements ProviderAdapter {
     return CodexObjectResultSchema.parse(await context.client.request('skills/list', { cwds: [context.session.cwd], forceReload: input.forceReload ?? false }));
   }
 
+  /** Lists skills through a temporary connection without loading a conversation writer. */
+  async discoverResources(cwd: string, signal: AbortSignal): Promise<ChatResource[]> {
+    const client = this.createClient(cwd);
+    const handleAbort = (): void => { void client.close(); };
+    signal.addEventListener('abort', handleAbort, { once: true });
+    try {
+      await this.initialize(client);
+      const value = CodexObjectResultSchema.parse(await client.request('skills/list', { cwds: [cwd], forceReload: false }));
+      const resources: ChatResource[] = [];
+      const collect = (candidate: unknown): void => {
+        if (Array.isArray(candidate)) { for (const item of candidate) collect(item); return; }
+        if (!candidate || typeof candidate !== 'object') return;
+        const record = candidate as Record<string, unknown>;
+        if (typeof record.name === 'string') {
+          resources.push({ kind: 'skill', name: record.name, description: typeof record.description === 'string' ? record.description : '' });
+          return;
+        }
+        for (const item of Object.values(record)) collect(item);
+      };
+      collect(value);
+      return resources;
+    } finally {
+      signal.removeEventListener('abort', handleAbort);
+      await client.close();
+    }
+  }
+
   async mcpStatus(threadId: ThreadId): Promise<unknown> {
     return CodexObjectResultSchema.parse(await this.requireSession(threadId).client.request('mcpServerStatus/list', {}));
   }
@@ -720,21 +827,6 @@ export class CodexAdapter implements ProviderAdapter {
     this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'crashed', message: error.message }, { threadId: context.session.threadId }));
     context.session = { ...context.session, status: 'interrupted', activeTurnId: undefined, lastError: error.message, updatedAt: now() };
     this.sessions.delete(context.session.threadId);
-    void this.recoverAfterExit(context.session);
-  }
-
-  private async recoverAfterExit(session: ProviderSession): Promise<void> {
-    const cursor = session.resumeCursor;
-    if (cursor?.provider !== 'codex') return;
-    try {
-      await this.openSession({ threadId: session.threadId, providerInstanceId: session.providerInstanceId,
-        cwd: session.cwd, runtimeMode: session.runtimeMode, modelSelection: session.modelSelection }, cursor.threadId);
-      this.queue.push(runtimeEvent(this.config, 'session.state.changed', { status: 'ready', recoveredAfterExit: true }, { threadId: session.threadId }));
-    } catch (error) {
-      this.queue.push(runtimeEvent(this.config, 'thread.recovery.failed', {
-        message: error instanceof Error ? error.message : String(error), unexpectedExit: true,
-      }, { threadId: session.threadId }));
-    }
   }
 
   private requireSession(threadId: ThreadId): CodexContext {

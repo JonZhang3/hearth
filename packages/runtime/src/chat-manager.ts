@@ -33,6 +33,7 @@ import {
   type ChatMessage,
   type ChatDraftUpdateInput,
   type ChatSendInput,
+  type ChatSessionAccessResult,
   type ChatTabOpenInput,
   type ChatTabCreateInput,
   type ChatTabCreateResult,
@@ -70,6 +71,7 @@ import type { ChatNavigationRow } from './chat-navigation-storage.ts';
 import type { RuntimeStorage } from './storage.ts';
 import type { SessionSnapshotStore } from './session-store.ts';
 import type { NativeHistoryActivity, NativeHistorySession, NativeHistoryTranscript } from './provider-adapter.ts';
+import { CHAT_CONTENT_FLUSH_INTERVAL_MS, ChatContentBuffer, type BufferedContentEvent } from './chat-content-buffer.ts';
 
 const ACTIVITY_TYPES = new Set([
   'item.started', 'item.updated', 'item.completed',
@@ -80,6 +82,10 @@ const ACTIVITY_TYPES = new Set([
   'claude.task.updated', 'claude.subagent.updated', 'claude.hook.updated',
   'pi.queue.updated', 'pi.compaction.updated', 'pi.retry.updated', 'pi.extensionUi.requested', 'pi.extensionUi.updated',
   'runtime.warning', 'runtime.error',
+]);
+
+const CONTENT_FLUSH_ACTIVITY_TYPES = new Set([
+  'item.started', 'approval.requested', 'userInput.requested', 'pi.extensionUi.requested',
 ]);
 
 /** Identifies a UTF-16 leading surrogate so bounded text never ends with half an astral character. */
@@ -162,9 +168,17 @@ function modelOptionsEqual(left: ChatThread['modelOptions'], right: ChatThread['
 export class ChatManager {
   /** Completion receipts exist only for turns observed by this Runtime. */
   private readonly completions = new Map<ThreadId, string>();
+  private readonly contentBuffer = new ChatContentBuffer();
+  private readonly contentFlushTimers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
 
   private readonly planExecutions = new Set<string>();
   private readonly operations = new Map<ThreadId, Promise<unknown>>();
+  private commandTail: Promise<unknown> = Promise.resolve();
+  private readonly providerOperations = new Map<ThreadId, Promise<void>>();
+  private readonly preparedProviderHistory = new Set<ThreadId>();
+  private readonly ownedProviderSessions = new Set<ThreadId>();
+  private readonly checkpointBegins = new Map<ChatMessageId, Promise<void>>();
+  private readonly pendingCheckpointNativeTurns = new Map<ThreadId, string>();
   private readonly checkpointFinishes = new Map<ThreadId, Promise<void>>();
   private readonly revertingWorkspaces = new Set<string>();
   private readonly checkpointOverlaps = new Set<ThreadId>();
@@ -176,6 +190,22 @@ export class ChatManager {
     this.operations.set(threadId, next);
     void next.finally(() => { if (this.operations.get(threadId) === next) this.operations.delete(threadId); }).catch(() => undefined);
     return next;
+  }
+
+  /** Serializes durable Chat decisions while keeping external work outside the queue. */
+  private enqueueCommand<T>(operation: () => T | Promise<T>): Promise<T> {
+    const next = this.commandTail.catch(() => undefined).then(operation);
+    this.commandTail = next;
+    return next;
+  }
+
+  /** Starts one Provider operation per Thread without blocking command acceptance. */
+  private enqueueProviderOperation(threadId: ThreadId, operation: () => Promise<void>): void {
+    const next = (this.providerOperations.get(threadId) ?? Promise.resolve()).catch(() => undefined).then(operation);
+    this.providerOperations.set(threadId, next);
+    void next.finally(() => {
+      if (this.providerOperations.get(threadId) === next) this.providerOperations.delete(threadId);
+    }).catch(() => undefined);
   }
 
   /** Returns a conversation only when it can still accept normal user mutations. */
@@ -272,7 +302,7 @@ export class ChatManager {
     if (snapshots) for (const thread of this.storage.listArchivedChatThreads(true)) {
       if (thread.archiveOperation?.nativeDone) await this.manage({ threadId: thread.id, action: thread.archiveOperation.archived ? 'archive' : 'restore' }, snapshots).catch(() => undefined);
     }
-    await this.sessions.recoverAll(async ({ session, interruptedTurnId, recoveryStartedAt }) => {
+    await this.sessions.prepareForStartup(async ({ session, interruptedTurnId, recoveryStartedAt }) => {
       if (interruptedTurnId) {
         this.settleInterruptedThread(
           session.threadId,
@@ -281,7 +311,6 @@ export class ChatManager {
           `recovery:${interruptedTurnId}:${randomUUID()}`,
         );
       }
-      await this.synchronizeImportedProviderHistory(session.threadId, true);
     });
     if (this.checkpoints) for (const checkpoint of this.storage.listChatCheckpoints()) {
       if (!checkpoint.operation) continue;
@@ -381,18 +410,13 @@ export class ChatManager {
     return this.openTab({ workspaceId: input.workspaceId, threadId, tabId: input.tabId, targetGroupId: input.targetGroupId, openMode: 'pinned' }, snapshots);
   }
 
-  /** Refreshes one imported transcript and rejects when a required synchronization cannot complete. */
-  async syncProviderHistory(threadId: ThreadId): Promise<ChatThreadSnapshot> {
-    return this.enqueue(threadId, () => this.synchronizeImportedProviderHistory(threadId, true));
-  }
-
   /** Reconciles the complete native transcript with durable projections while preserving local identities. */
-  private async synchronizeImportedProviderHistory(threadId: ThreadId, required: boolean): Promise<ChatThreadSnapshot> {
+  private async synchronizeImportedProviderHistory(threadId: ThreadId, required: boolean, allowPendingTurn = false): Promise<ChatThreadSnapshot> {
     const binding = this.storage.getProviderHistoryBinding?.(threadId);
     if (!binding) return this.get(threadId);
     if (!required && !binding.lastSyncError && Date.now() - Date.parse(binding.synchronizedAt) < 2_000) return this.get(threadId);
     const existing = this.requireActiveThread(threadId);
-    if (existing.activeTurnId || existing.status === 'running') {
+    if (existing.activeTurnId || (existing.status === 'running' && !allowPendingTurn)) {
       const error = new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Finish the active task before synchronizing Agent history.');
       if (required) throw error;
       return this.get(threadId);
@@ -418,6 +442,8 @@ export class ChatManager {
         updatedAt: now,
       });
       const projections = await this.projectProviderHistory(providerInstanceId, binding.nativeSessionId, threadId, transcript);
+      const latest = this.requireActiveThread(threadId);
+      if (latest.revision !== existing.revision || latest.activeTurnId || (latest.status === 'running' && !allowPendingTurn)) return this.get(threadId);
       const storedSession = this.storage.getSession(threadId);
       const providerSession = ProviderSessionSchema.parse({
         ...(storedSession ?? {
@@ -448,6 +474,51 @@ export class ChatManager {
       this.storage.recordProviderHistorySyncFailure?.(threadId, error instanceof Error ? error.message : String(error));
       if (required) throw error;
       return this.get(threadId);
+    }
+  }
+
+  /** Inspects native ownership without starting or resuming a Provider session. */
+  async inspectSessionAccess(threadId: ThreadId): Promise<ChatSessionAccessResult> {
+    const checkedAt = new Date().toISOString();
+    const thread = this.requireActiveThread(threadId);
+    const session = this.storage.getSession(threadId);
+    if (!session?.resumeCursor || !thread.providerInstanceId) return { status: 'available', checkedAt };
+    const adapter = this.providers.get(thread.providerInstanceId);
+    if (adapter.hasSession(threadId)) return { status: 'available', checkedAt };
+    if (!adapter.inspectSessionAccess) return { status: 'unknown', checkedAt };
+    try {
+      return await adapter.inspectSessionAccess(session);
+    } catch {
+      return { status: 'unknown', checkedAt };
+    }
+  }
+
+  /** Acquires one Provider writer after reconciling persisted native history once per ownership cycle. */
+  private async ensureProviderSession(thread: ChatThread, cwd: string, modelSelection: ProviderSession['modelSelection']): Promise<ProviderSession> {
+    const providerInstanceId = thread.providerInstanceId!;
+    const adapter = this.providers.get(providerInstanceId);
+    const stored = this.storage.getSession(thread.id);
+    if (!adapter.hasSession(thread.id) && this.ownedProviderSessions.delete(thread.id)) {
+      this.preparedProviderHistory.delete(thread.id);
+    }
+    if (!adapter.hasSession(thread.id) && stored?.resumeCursor && !this.preparedProviderHistory.has(thread.id)) {
+      await this.synchronizeImportedProviderHistory(thread.id, true, true);
+    }
+    try {
+      const session = await this.sessions.ensureReady({
+        threadId: thread.id,
+        providerInstanceId,
+        cwd,
+        runtimeMode: thread.runtimeMode,
+        modelSelection,
+      });
+      this.preparedProviderHistory.add(thread.id);
+      this.ownedProviderSessions.add(thread.id);
+      return session;
+    } catch (error) {
+      this.preparedProviderHistory.delete(thread.id);
+      this.ownedProviderSessions.delete(thread.id);
+      throw error;
     }
   }
 
@@ -759,13 +830,6 @@ export class ChatManager {
     }
     snapshot.activePlan = this.storage.getChatPlan?.(threadId);
     snapshot.pendingInteractions = this.storage.listPendingChatActivities(threadId).filter((activity) => activity.kind === 'approval' || activity.kind === 'user-input').map((activity) => ({ ...activity, interaction: activity.interaction ?? projectChatInteraction({ eventId: activity.id, type: activity.kind === 'approval' ? 'approval.requested' : 'userInput.requested', createdAt: activity.createdAt, payload: activity.payload }) }));
-    const history = this.storage.getProviderHistoryBinding?.(threadId);
-    if (history) snapshot.providerHistorySync = {
-      status: history.lastSyncError ? 'stale' : 'current',
-      synchronizedAt: history.synchronizedAt,
-      nativeUpdatedAt: history.nativeUpdatedAt,
-      ...(history.lastSyncError ? { error: history.lastSyncError } : {}),
-    };
     const checkpointTurns = new Set(snapshot.turnFileChanges?.map(({ turnId }) => turnId) ?? []);
     const providerFiles = new Map<TurnId, Map<string, { activityId?: string; diff?: string }>>();
     const workspacePath = this.storage.getWorkspace?.(snapshot.thread.workspaceId)?.path;
@@ -917,16 +981,24 @@ export class ChatManager {
   }
 
   updateDraft(input: ChatDraftUpdateInput): ChatThreadSnapshot {
-    const thread = this.storage.updateChatDraft(input.threadId, input.draft, input.document);
+    const thread = this.storage.updateChatDraft(input.threadId, input.expectedDraftRevision, input.draft, input.document);
     this.publish(thread);
     return this.get(thread.id);
   }
 
   send(input: ChatSendInput): Promise<ChatTurnStartResult> {
+    const previous = this.storage.getChatCommandReceipt?.(input.commandId);
+    if (previous) {
+      if (previous.threadId !== input.threadId) return Promise.reject(new HearthRuntimeError('CHAT_COMMAND_ID_CONFLICT', 'The command identifier is already owned by another Thread.'));
+      return Promise.resolve({ commandId: previous.commandId, sequence: previous.sequence });
+    }
     const planId = input.document?.sourcePlan?.messageId;
     if (planId && this.planExecutions.has(planId)) return Promise.reject(new HearthRuntimeError('CHAT_PLAN_BUSY', 'This plan is already being submitted.'));
     if (planId) this.planExecutions.add(planId);
-    return this.enqueue(input.threadId, () => this.sendActive(input)).finally(() => { if (planId) this.planExecutions.delete(planId); });
+    return this.enqueueCommand(() => this.acceptTurn(input)).catch((error) => {
+      if (planId) this.planExecutions.delete(planId);
+      throw error;
+    });
   }
 
   /** Resolves trusted Composer resources and conversation-owned images through Runtime. */
@@ -935,11 +1007,11 @@ export class ChatManager {
     if (input.action === 'session.retry') return this.enqueue(threadId, async () => {
       const current = this.get(threadId).thread;
       if (current.composerBlock !== 'active-writer' || current.status === 'running') throw new HearthRuntimeError('CHAT_RETRY_UNAVAILABLE', 'This conversation is not waiting for writer access.');
-      await this.synchronizeImportedProviderHistory(threadId, true);
-      const session = this.requireSession(threadId);
       try {
-        const recovered = await this.providers.get(session.providerInstanceId).recoverSession({ session });
-        this.storage.saveSession({ ...recovered, createdAt: session.createdAt, lastError: undefined });
+        const workspace = this.storage.getWorkspace(current.workspaceId);
+        if (!workspace || !current.providerInstanceId || !current.modelId) throw new HearthRuntimeError('CHAT_THREAD_CONFIGURATION_REQUIRED', 'Select a Provider and model before retrying.');
+        const selection = this.resolveModelSelection(current.providerInstanceId, current.modelId, current.modelOptions, false);
+        await this.ensureProviderSession(current, workspace.path, selection);
         const latest = this.storage.getChatThread(threadId)!;
         this.publish(this.storage.saveChatThread({ ...latest, composerBlock: undefined, status: 'idle', activeTurnId: null, revision: latest.revision + 1 }));
       } catch (error) {
@@ -987,14 +1059,14 @@ export class ChatManager {
       return { action: 'files.search', paths: entries.map(({ path }) => path), entries };
     }
     if (!workspace || !thread.providerInstanceId || !thread.modelId) return { action: 'resources', resources: [] };
-    await this.syncProviderHistory(threadId);
-    const synchronized = this.requireActiveThread(threadId);
-    const session = await this.sessions.ensureReady({ threadId, providerInstanceId: synchronized.providerInstanceId!, cwd: workspace.path, runtimeMode: synchronized.runtimeMode, modelSelection: { instanceId: synchronized.providerInstanceId!, model: synchronized.modelId!, options: synchronized.modelOptions } });
+    const adapter = this.providers.get(thread.providerInstanceId);
     let value: unknown;
-    if (session.provider === 'codex') value = await this.providers.getCodex(session.providerInstanceId).listSkills({ threadId });
-    else if (session.provider === 'claude') value = await this.providers.getClaude(session.providerInstanceId).commands(threadId);
-    else if (session.provider === 'opencode') value = await this.providers.getOpenCode(session.providerInstanceId).listCommands(threadId);
-    else value = this.providers.getPi(session.providerInstanceId).listCommands(threadId);
+    if (adapter.discoverResources) value = await adapter.discoverResources(workspace.path, new AbortController().signal);
+    else if (!adapter.hasSession(threadId)) return { action: 'resources', resources: [] };
+    else if (adapter.kind === 'codex') value = await this.providers.getCodex(thread.providerInstanceId).listSkills({ threadId });
+    else if (adapter.kind === 'claude') value = await this.providers.getClaude(thread.providerInstanceId).commands(threadId);
+    else if (adapter.kind === 'opencode') value = await this.providers.getOpenCode(thread.providerInstanceId).listCommands(threadId);
+    else value = this.providers.getPi(thread.providerInstanceId).listCommands(threadId);
     const resources: ChatResource[] = [];
     const collect = (candidate: unknown, kind: ChatResource['kind']): void => {
       if (Array.isArray(candidate)) { for (const item of candidate) collect(item, kind); return; }
@@ -1003,7 +1075,7 @@ export class ChatManager {
       if (typeof record.name === 'string') resources.push({ kind, name: record.name, description: typeof record.description === 'string' ? record.description : '' });
       else for (const [key, item] of Object.entries(record)) collect(item, key === 'skills' ? 'skill' : kind);
     };
-    collect(value, session.provider === 'codex' ? 'skill' : 'command');
+    collect(value, adapter.kind === 'codex' ? 'skill' : 'command');
     return { action: 'resources', resources };
   }
 
@@ -1053,14 +1125,14 @@ export class ChatManager {
     }
   }
 
-  /** Sends only after archive and rename mutations ahead of this request have settled. */
-  private async sendActive(input: ChatSendInput): Promise<ChatTurnStartResult> {
-    const requested = this.requireActiveThread(input.threadId);
-    if (requested.revision !== input.expectedRevision) throw new HearthRuntimeError('CHAT_THREAD_REVISION_CONFLICT', 'The conversation changed before the message could be sent.', true);
-    const synchronized = await this.synchronizeImportedProviderHistory(input.threadId, true);
-    input = { ...input, expectedRevision: synchronized.thread.revision };
-    await this.checkpointFinishes.get(input.threadId);
-    const before = this.get(input.threadId).thread;
+  /** Accepts a turn durably before starting any external work. */
+  private acceptTurn(input: ChatSendInput): ChatTurnStartResult {
+    const previous = this.storage.getChatCommandReceipt?.(input.commandId);
+    if (previous) {
+      if (previous.threadId !== input.threadId) throw new HearthRuntimeError('CHAT_COMMAND_ID_CONFLICT', 'The command identifier is already owned by another Thread.');
+      return { commandId: previous.commandId, sequence: previous.sequence };
+    }
+    const before = this.requireActiveThread(input.threadId);
     if (before.composerBlock) throw new HearthRuntimeError('CHAT_WRITER_CONFLICT', 'This conversation already has an active writer.', true);
     if (this.revertingWorkspaces.has(before.workspaceId) || this.storage.listChatCheckpoints?.().some((point) => point.workspaceId === before.workspaceId && point.operation)) throw new HearthRuntimeError('CHAT_REVERT_PENDING', 'Complete the pending Workspace rollback before sending.');
     if (this.storage.listPendingChatActivities(before.id).some((activity) => activity.kind === 'approval' || activity.kind === 'user-input')) throw new HearthRuntimeError('CHAT_REQUEST_PENDING', 'Answer the pending request or stop the turn.');
@@ -1074,19 +1146,21 @@ export class ChatManager {
     }
     const content = [input.content, ...(input.document?.contexts.map((context) => context.text) ?? [])].filter(Boolean).join('\n\n');
     if (!content.trim() && !input.document?.images.length) throw new HearthRuntimeError('CHAT_MESSAGE_EMPTY', 'Add text, context, or an image before sending.');
-    const images = await Promise.all((input.document?.images ?? []).map(async (image) => {
-      if (!this.attachments) throw new HearthRuntimeError('CHAT_IMAGES_UNAVAILABLE', 'Image storage is unavailable.');
-      return this.attachments.read(input.threadId, image.id);
-    }));
     if (this.revertingWorkspaces.has(before.workspaceId)) throw new HearthRuntimeError('CHAT_REVERT_BUSY', 'A Workspace rollback is in progress.');
-    const now = new Date().toISOString();
     const message = ChatMessageSchema.parse({
       id: input.messageId, threadId: before.id, role: 'user', content: input.content,
       document: input.document,
       interactionMode: before.interactionMode,
-      ordinal: before.nextOrdinal, status: 'done', createdAt: now, updatedAt: now,
+      ordinal: before.nextOrdinal, status: 'done', createdAt: input.createdAt, updatedAt: input.createdAt,
     });
-    let thread = this.storage.appendUserChatMessage(before.id, input.expectedRevision, message);
+    const accepted = this.storage.acceptChatTurnCommand({
+      commandId: input.commandId,
+      messageEventId: randomUUID(),
+      requestEventId: randomUUID(),
+      message,
+    });
+    if (accepted.replayed) return { commandId: accepted.receipt.commandId, sequence: accepted.receipt.sequence };
+    const thread = accepted.thread;
     if (this.checkpoints) {
       for (const other of this.storage.listChatThreads(before.workspaceId)) if (other.id !== thread.id && other.status === 'running') {
         this.checkpointOverlaps.add(other.id);
@@ -1094,24 +1168,29 @@ export class ChatManager {
       }
     }
     this.publish(thread);
+    this.enqueueProviderOperation(thread.id, () => this.runAcceptedTurn(input, message, content));
+    return { commandId: accepted.receipt.commandId, sequence: accepted.receipt.sequence };
+  }
+
+  /** Dispatches an accepted turn while slow setup continues outside the command queue. */
+  private async runAcceptedTurn(input: ChatSendInput, message: ChatMessage, content: string): Promise<void> {
+    let thread = this.requireActiveThread(input.threadId);
+    let checkpointWorkspacePath: string | undefined;
     try {
       const workspace = this.storage.getWorkspace(thread.workspaceId);
       if (!workspace || workspace.availability !== 'available') throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
+      checkpointWorkspacePath = workspace.path;
       if (!thread.providerInstanceId || !thread.modelId) throw new HearthRuntimeError('CHAT_THREAD_CONFIGURATION_REQUIRED', 'Select a Provider and model before sending.');
+      const images = await Promise.all((input.document?.images ?? []).map(async (image) => {
+        if (!this.attachments) throw new HearthRuntimeError('CHAT_IMAGES_UNAVAILABLE', 'Image storage is unavailable.');
+        return this.attachments.read(input.threadId, image.id);
+      }));
       const modelSelection = this.resolveModelSelection(thread.providerInstanceId, thread.modelId, thread.modelOptions, false);
-      await this.sessions.ensureReady({
-        threadId: thread.id, providerInstanceId: thread.providerInstanceId, cwd: workspace.path,
-        runtimeMode: thread.runtimeMode,
-        modelSelection,
-      });
+      await this.ensureProviderSession(thread, workspace.path, modelSelection);
       if (this.checkpoints) {
         const adapter = this.providers.get(thread.providerInstanceId);
         if (adapter.captureHistory) {
-          try {
-            await this.checkpoints.begin({ messageId: input.messageId, threadId: thread.id, workspaceId: thread.workspaceId, ordinal: message.ordinal, native: await adapter.captureHistory(thread.id) }, workspace.path);
-          } catch (error) {
-            this.applyActivity(this.get(thread.id).thread, { type: 'runtime.warning', eventId: randomUUID(), createdAt: new Date().toISOString(), threadId: thread.id, providerInstanceId: thread.providerInstanceId, provider: adapter.kind, payload: { message: `File checkpoint unavailable: ${error instanceof Error ? error.message : String(error)}` } });
-          }
+          this.startCheckpoint(thread, message, workspace.path, adapter);
         }
       }
       const result = await this.sessions.sendTurn({
@@ -1147,7 +1226,6 @@ export class ChatManager {
         const source = this.storage.getChatThread(ThreadIdSchema.parse(input.document.sourcePlan.threadId))!;
         this.publish(this.storage.saveChatThread({ ...source, implementedPlans: [...(source.implementedPlans ?? []), { messageId: input.document.sourcePlan.messageId, targetThreadId: thread.id, targetMessageId: input.messageId }], revision: source.revision + 1 }));
       }
-      return { snapshot: this.get(thread.id), turnId: result.turnId };
     } catch (error) {
       const current = this.get(thread.id).thread;
       const completedAt = new Date().toISOString();
@@ -1163,8 +1241,48 @@ export class ChatManager {
       this.storage.saveChatThread(failed);
       this.storage.saveChatMessageProjection(failed, { ...message, status: 'failed', updatedAt: failed.updatedAt }, randomUUID(), 'message.failed');
       this.publish(failed);
-      throw error;
+      if (this.checkpoints && checkpointWorkspacePath) {
+        const completion = (this.checkpointBegins.get(message.id) ?? Promise.resolve())
+          .then(() => this.checkpoints!.finish(message.id, checkpointWorkspacePath!))
+          .catch(() => undefined);
+        this.checkpointFinishes.set(thread.id, completion);
+        void completion.finally(() => {
+          this.pendingCheckpointNativeTurns.delete(thread.id);
+          if (this.checkpointFinishes.get(thread.id) === completion) this.checkpointFinishes.delete(thread.id);
+        });
+      }
+    } finally {
+      const planId = input.document?.sourcePlan?.messageId;
+      if (planId) this.planExecutions.delete(planId);
     }
+  }
+
+  /** Captures rollback state without delaying Provider dispatch. */
+  private startCheckpoint(
+    thread: ChatThread,
+    message: ChatMessage,
+    cwd: string,
+    adapter: ReturnType<ProviderRegistry['get']>,
+  ): void {
+    if (!this.checkpoints || !adapter.captureHistory) return;
+    const operation = (async () => {
+      try {
+        const native = await adapter.captureHistory!(thread.id);
+        await this.checkpoints!.begin({ messageId: message.id, threadId: thread.id, workspaceId: thread.workspaceId, ordinal: message.ordinal, native }, cwd);
+        const beforeTurnId = this.pendingCheckpointNativeTurns.get(thread.id);
+        const checkpoint = this.storage.getChatCheckpoint(message.id);
+        if (beforeTurnId && checkpoint) {
+          this.storage.saveChatCheckpoint({ ...checkpoint, native: { beforeTurnId } });
+          this.pendingCheckpointNativeTurns.delete(thread.id);
+        }
+      } catch (error) {
+        this.applyActivity(this.get(thread.id).thread, { type: 'runtime.warning', eventId: randomUUID(), createdAt: new Date().toISOString(), threadId: thread.id, providerInstanceId: thread.providerInstanceId!, provider: adapter.kind, payload: { message: `File checkpoint unavailable: ${error instanceof Error ? error.message : String(error)}` } });
+      }
+    })();
+    this.checkpointBegins.set(message.id, operation);
+    void operation.finally(() => {
+      if (this.checkpointBegins.get(message.id) === operation) this.checkpointBegins.delete(message.id);
+    }).catch(() => undefined);
   }
 
   async interrupt(threadId: ThreadId): Promise<ChatThreadSnapshot> {
@@ -1222,7 +1340,38 @@ export class ChatManager {
   }
 
   close(): void {
+    this.flushContent();
     this.unsubscribe();
+  }
+
+  private flushContent(threadId?: ThreadId, turnId?: ProviderRuntimeEvent['turnId']): void {
+    if (threadId) {
+      clearTimeout(this.contentFlushTimers.get(threadId));
+      this.contentFlushTimers.delete(threadId);
+    } else {
+      for (const timer of this.contentFlushTimers.values()) clearTimeout(timer);
+      this.contentFlushTimers.clear();
+    }
+    for (const event of this.contentBuffer.drain(threadId, turnId)) {
+      const thread = event.threadId ? this.storage.getChatThread(event.threadId) : undefined;
+      if (thread) this.applyContentDelta(thread, event);
+    }
+  }
+
+  private scheduleContentFlush(threadId: ThreadId): void {
+    if (this.contentFlushTimers.has(threadId)) return;
+    const timer = setTimeout(() => {
+      this.contentFlushTimers.delete(threadId);
+      this.flushContent(threadId);
+    }, CHAT_CONTENT_FLUSH_INTERVAL_MS);
+    this.contentFlushTimers.set(threadId, timer);
+  }
+
+  private applyBufferedContent(events: readonly BufferedContentEvent[]): void {
+    for (const event of events) {
+      const thread = event.threadId ? this.storage.getChatThread(event.threadId) : undefined;
+      if (thread) this.applyContentDelta(thread, event);
+    }
   }
 
   private applyProviderEvent(event: ProviderRuntimeEvent): void {
@@ -1233,7 +1382,7 @@ export class ChatManager {
       if (typeof toolCallId === 'string') event = { ...event, type: 'item.updated', itemId: toolCallId, payload: { toolName: 'agent', toolCallId, itemType: 'subagent', action: 'tool', title: typeof native.description === 'string' ? native.description : 'Agent', detail: typeof native.summary === 'string' ? native.summary : undefined, status: native.status === 'failed' ? 'failed' : native.status === 'completed' || native.subtype === 'task_notification' ? 'completed' : 'inProgress' } };
     }
     if (!event.threadId) return;
-    const current = this.storage.getChatThread(event.threadId);
+    let current = this.storage.getChatThread(event.threadId);
     if (!current) return;
     if (event.turnId && current.retiredTurnIds?.includes(event.turnId)) return;
     // Late events from a previous turn must not replace the active turn or its requests.
@@ -1259,12 +1408,15 @@ export class ChatManager {
       if (this.checkpoints && event.provider === 'codex' && event.providerRefs?.turnId) {
         const checkpoint = this.storage.listChatCheckpoints(current.id).findLast((point) => !point.after && point.native.beforeTurnId === null);
         if (checkpoint) this.storage.saveChatCheckpoint({ ...checkpoint, native: { beforeTurnId: event.providerRefs.turnId } });
+        else this.pendingCheckpointNativeTurns.set(current.id, event.providerRefs.turnId);
       }
       this.applyTurnStarted(current, event as ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> });
       return;
     }
     if (['content.delta', 'content.completed', 'plan.delta', 'plan.completed'].includes(event.type) && event.turnId && typeof event.payload.delta === 'string') {
-      this.applyContentDelta(current, event as ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> });
+      const result = this.contentBuffer.accept(event as BufferedContentEvent);
+      this.applyBufferedContent(result.events);
+      if (result.pending) this.scheduleContentFlush(current.id);
       return;
     }
     if (event.type === 'turn.completed' || event.type === 'turn.interrupted' || event.type === 'turn.failed' || event.type === 'thread.recovery.failed') {
@@ -1277,6 +1429,10 @@ export class ChatManager {
         this.settleInterruptedThread(current.id, turnId, event.createdAt, event.eventId);
       }
       return;
+    }
+    if (CONTENT_FLUSH_ACTIVITY_TYPES.has(event.type)) {
+      this.flushContent(current.id, event.turnId);
+      current = this.storage.getChatThread(current.id)!;
     }
     if (ACTIVITY_TYPES.has(event.type)) this.applyActivity(current, event);
   }
@@ -1322,7 +1478,7 @@ export class ChatManager {
     const delta = typeof event.payload.delta === 'string' ? event.payload.delta : '';
     const lastContentAt = delta.length > 0 ? event.createdAt : existing?.lastContentAt;
     const message = ChatMessageSchema.parse(existing
-      ? { ...existing, content: complete ? delta : `${existing.content}${delta}`, proposedPlan: plan || existing.proposedPlan, phase: event.payload.phase ?? existing.phase, status: complete ? 'done' : 'streaming', updatedAt: event.createdAt, ...(lastContentAt ? { lastContentAt } : {}) }
+      ? { ...existing, content: complete ? delta || existing.content : `${existing.content}${delta}`, proposedPlan: plan || existing.proposedPlan, phase: event.payload.phase ?? existing.phase, status: complete ? 'done' : 'streaming', updatedAt: event.createdAt, ...(lastContentAt ? { lastContentAt } : {}) }
       : {
           id, threadId: thread.id, turnId: event.turnId, role: 'assistant', stream,
           ...(event.itemId ? { itemId: event.itemId } : {}), blockId,
@@ -1352,6 +1508,9 @@ export class ChatManager {
   }
 
   private applyTurnState(thread: ChatThread, event: ProviderRuntimeEvent): void {
+    this.flushContent(thread.id, event.turnId ?? thread.activeTurnId ?? undefined);
+    this.contentBuffer.forget(thread.id, event.turnId ?? thread.activeTurnId ?? undefined);
+    thread = this.storage.getChatThread(thread.id)!;
     const status = event.type === 'turn.completed' ? 'idle' : event.type === 'turn.interrupted' ? 'interrupted' : event.type === 'thread.recovery.failed' ? 'recovery-failed' : 'failed';
     const eventTurnId = event.turnId ?? thread.activeTurnId;
     if (event.type === 'turn.completed' && eventTurnId) this.completions.set(thread.id, `${eventTurnId}:${event.createdAt}`);
@@ -1396,7 +1555,8 @@ export class ChatManager {
       const message = eventTurnId ? snapshot.messages.findLast((item) => item.role === 'user' && item.turnId === eventTurnId) : undefined;
       const workspace = this.storage.getWorkspace(thread.workspaceId);
       if (message && workspace) {
-        const completion = this.checkpoints.finish(message.id, workspace.path).then(() => {
+        const completion = (this.checkpointBegins.get(message.id) ?? Promise.resolve()).then(() => this.checkpoints!.finish(message.id, workspace.path)).then(() => {
+          this.pendingCheckpointNativeTurns.delete(thread.id);
           if (this.checkpointOverlaps.delete(thread.id)) {
             const checkpoint = this.storage.getChatCheckpoint(message.id);
             if (checkpoint) this.storage.saveChatCheckpoint({ ...checkpoint, overlapped: true });
@@ -1478,6 +1638,8 @@ export class ChatManager {
 
   /** Settles Chat projections when recovery or a native Session exit interrupts a Turn. */
   private settleInterruptedThread(threadId: ThreadId, turnId: ProviderRuntimeEvent['turnId'], createdAt: string, eventId: string): void {
+    this.flushContent(threadId, turnId);
+    this.contentBuffer.forget(threadId, turnId);
     const current = this.storage.getChatThread(threadId);
     if (!current) return;
     let next = ChatThreadSchema.parse({

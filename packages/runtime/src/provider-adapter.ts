@@ -6,6 +6,8 @@ import type {
   ProviderRuntimeEvent,
   ProviderSession,
   ProviderSnapshot,
+  ChatResource,
+  ChatSessionAccessResult,
   SendTurnInput,
   StartSessionInput,
   ThreadId,
@@ -91,6 +93,12 @@ export interface ProviderAdapter {
   readonly config: ProviderInstanceConfig;
   readonly capabilities: ProviderCapabilities;
   readonly events: AsyncIterable<ProviderRuntimeEvent>;
+  /** Reports whether this adapter currently owns the Thread's live runtime. */
+  hasSession(threadId: ThreadId): boolean;
+  /** Checks native ownership without starting or resuming the conversation. */
+  inspectSessionAccess?(session: ProviderSession): Promise<ChatSessionAccessResult>;
+  /** Discovers Composer resources without acquiring a conversation writer. */
+  discoverResources?(cwd: string, signal: AbortSignal): Promise<ChatResource[]>;
   probe(signal: AbortSignal): Promise<ProviderSnapshot>;
   startSession(input: StartSessionInput & { readonly threadId: ThreadId }): Promise<ProviderSession>;
   recoverSession(input: RecoverSessionInput): Promise<ProviderSession>;

@@ -221,8 +221,8 @@ export class RuntimeHost {
         return this.chat.previewProviderHistory(request.params);
       case 'chat.providerHistory.import':
         return this.chat.importProviderHistory(request.params, this.sessions);
-      case 'chat.providerHistory.sync':
-        return this.chat.syncProviderHistory(request.params.threadId);
+      case 'chat.sessionAccess.inspect':
+        return this.chat.inspectSessionAccess(request.params.threadId);
       case 'chat.thread.states':
         return this.chat.getStates(request.params.threadIds);
       case 'chat.thread.get':

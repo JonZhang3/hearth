@@ -1,5 +1,5 @@
 /** Insets a newly submitted message from the top of the conversation viewport. */
-export const CHAT_ANCHOR_OFFSET = 16;
+export const CHAT_ANCHOR_OFFSET = 24;
 
 /** Treats a small trailing gap as the bottom so fractional layout changes do not disable following. */
 export const CHAT_FOLLOW_OUTPUT_THRESHOLD = 96;

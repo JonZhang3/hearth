@@ -3,6 +3,7 @@ import { ThreadIdSchema, type ProviderSession, type SendTurnInput, type StartSes
 import type { ProviderRegistry } from './provider-registry';
 import type { RuntimeEventBus } from './event-bus';
 import { HearthRuntimeError } from './errors';
+import { isChatWriterConflict } from '@hearth/core';
 
 interface ProviderSessionStorage {
   getSession(threadId: ThreadId): ProviderSession | undefined;
@@ -111,11 +112,12 @@ export class SessionManager {
   async ensureReady(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
     const existing = this.storage.getSession(input.threadId);
     if (!existing) return this.start(input);
+    const existingAdapter = this.providers.get(existing.providerInstanceId);
     if (existing.providerInstanceId !== input.providerInstanceId) {
-      await this.stop(input.threadId);
+      if (existingAdapter.hasSession(input.threadId)) await this.stop(input.threadId);
       return this.start(input);
     }
-    if (existing.status === 'ready' || existing.status === 'running' || existing.status === 'starting') return existing;
+    if (existingAdapter.hasSession(input.threadId)) return existing;
 
     const candidate: ProviderSession = {
       ...existing,
@@ -131,13 +133,34 @@ export class SessionManager {
       try {
         return await this.recoverStoredSession(candidate);
       } catch (error) {
-        this.recordRecoveryFailure(candidate, error);
+        if (!isChatWriterConflict(error)) this.recordRecoveryFailure(candidate, error);
         throw error;
       }
     }
 
     this.storage.saveSession({ ...candidate, status: 'stopped' });
     return this.start(input);
+  }
+
+  /** Invalidates persisted live state after process startup without eagerly resuming Providers. */
+  async prepareForStartup(beforePrepare?: (context: SessionRecoveryContext) => Promise<void>): Promise<void> {
+    for (const persisted of this.storage.listRecoverableSessions()) {
+      const recoveryStartedAt = new Date().toISOString();
+      const interruptedTurnId = persisted.status === 'running' ? persisted.activeTurnId : undefined;
+      if (interruptedTurnId) this.storage.saveTurn(persisted.threadId, interruptedTurnId, 'interrupted', recoveryStartedAt);
+      const prepared = {
+        ...persisted,
+        status: 'interrupted' as const,
+        activeTurnId: undefined,
+        updatedAt: recoveryStartedAt,
+      };
+      this.storage.saveSession(prepared);
+      await beforePrepare?.({
+        session: prepared,
+        ...(interruptedTurnId ? { interruptedTurnId } : {}),
+        recoveryStartedAt,
+      });
+    }
   }
 
   /** Stops inactive sessions while preserving running turns and pending interactions. */

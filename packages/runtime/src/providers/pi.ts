@@ -12,6 +12,7 @@ import { historyTimestamp, normalizeHistoryMessage } from '../provider-history-n
 import { HearthRuntimeError } from '../errors';
 import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from './shared';
+import { inspectNativeSessionProcess } from './native-session-access.ts';
 
 interface PiContext {
   currentMessageId?: string;
@@ -32,6 +33,19 @@ export class PiAdapter implements ProviderAdapter {
   private readonly queue = makeEventQueue();
   readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
   private readonly sessions = new Map<ThreadId, PiContext>();
+
+  hasSession(threadId: ThreadId): boolean {
+    return this.sessions.has(threadId);
+  }
+
+  /** Detects a Pi process launched with this persisted session identity. */
+  inspectSessionAccess(session: ProviderSession) {
+    if (session.resumeCursor?.provider !== 'pi') return Promise.resolve({ status: 'unknown' as const, checkedAt: now() });
+    return inspectNativeSessionProcess(this.config, {
+      processNames: ['pi', 'pi-coding-agent'],
+      sessionIdentities: [session.resumeCursor.sessionId, session.resumeCursor.sessionFile],
+    });
+  }
 
   constructor(readonly config: ProviderInstanceConfig, private readonly processRegistry?: InternalProcessRegistry) {}
 

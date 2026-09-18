@@ -2,7 +2,7 @@ import { extractProposedPlan } from '@hearth/core/chat-plan';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ApplicationSessionSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatActivitySchema, ChatMessageIdSchema, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, PersistedWorkspaceSessionSchema, ProjectIdSchema, ProjectSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderModelCatalogSchema, ProviderSessionSchema, ProviderSnapshotCacheSchema, SshConnectionProfileIdSchema, SshTargetSchema, WorkspaceIdSchema, WorkspaceSchema, WorkspaceSessionSchema, type ApplicationSession, type ChatActivity, type ChatMessage, type ChatThread, type ChatThreadSnapshot, type Project, type ProjectId, type ProjectWithWorkspaces, type ProviderInstanceConfig, type ProviderApplicationSettings, type ProviderModelCatalog, type ProviderSession, type ProviderSnapshotCache, type PersistedWorkspaceSession, type SshConnectionProfileId, type SshTarget, type ThreadId, type TurnId, type Workspace, type WorkspaceId, type WorkspaceSession, type TerminalAgentKind } from '@hearth/contracts';
+import { ApplicationSessionSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatActivitySchema, ChatCommandIdSchema, ChatMessageIdSchema, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, PersistedWorkspaceSessionSchema, ProjectIdSchema, ProjectSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderModelCatalogSchema, ProviderSessionSchema, ProviderSnapshotCacheSchema, SshConnectionProfileIdSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSchema, WorkspaceSessionSchema, type ApplicationSession, type ChatActivity, type ChatCommandId, type ChatMessage, type ChatThread, type ChatThreadSnapshot, type Project, type ProjectId, type ProjectWithWorkspaces, type ProviderInstanceConfig, type ProviderApplicationSettings, type ProviderModelCatalog, type ProviderSession, type ProviderSnapshotCache, type PersistedWorkspaceSession, type SshConnectionProfileId, type SshTarget, type ThreadId, type TurnId, type Workspace, type WorkspaceId, type WorkspaceSession, type TerminalAgentKind } from '@hearth/contracts';
 import { HearthRuntimeError } from './errors.ts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
 import type { ChatCheckpoint } from './chat-checkpoints.ts';
@@ -36,6 +36,13 @@ export interface ProviderHistoryBinding {
   synchronizedAt: string;
   nativeUpdatedAt: string | null;
   lastSyncError: string | null;
+}
+
+export interface ChatCommandReceipt {
+  commandId: ChatCommandId;
+  threadId: ThreadId;
+  sequence: number;
+  acceptedAt: string;
 }
 
 interface ProjectRow {
@@ -85,7 +92,7 @@ export class RuntimeStorage {
       `);
 
       const appliedVersions = this.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>;
-      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version < 1 || version > 13);
+      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version < 1 || version > 14);
       const hasVersionOne = appliedVersions.some(({ version }) => version === 1);
       const hasVersionTwo = appliedVersions.some(({ version }) => version === 2);
       const hasVersionThree = appliedVersions.some(({ version }) => version === 3);
@@ -99,7 +106,8 @@ export class RuntimeStorage {
       const hasVersionEleven = appliedVersions.some(({ version }) => version === 11);
       const hasVersionTwelve = appliedVersions.some(({ version }) => version === 12);
       const hasVersionThirteen = appliedVersions.some(({ version }) => version === 13);
-      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix) || (hasVersionEight && !hasVersionSeven) || (hasVersionNine && !hasVersionEight) || (hasVersionTen && !hasVersionNine) || (hasVersionEleven && !hasVersionTen) || (hasVersionTwelve && !hasVersionEleven) || (hasVersionThirteen && !hasVersionTwelve)) {
+      const hasVersionFourteen = appliedVersions.some(({ version }) => version === 14);
+      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix) || (hasVersionEight && !hasVersionSeven) || (hasVersionNine && !hasVersionEight) || (hasVersionTen && !hasVersionNine) || (hasVersionEleven && !hasVersionTen) || (hasVersionTwelve && !hasVersionEleven) || (hasVersionThirteen && !hasVersionTwelve) || (hasVersionFourteen && !hasVersionThirteen)) {
         throw new Error(`Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`);
       }
 
@@ -366,6 +374,20 @@ export class RuntimeStorage {
               ELSE json_extract(snapshot_json, '$.resumeCursor.sessionId')
             END IS NOT NULL;
           INSERT INTO schema_migrations(version, applied_at) VALUES (13, datetime('now'));
+        `);
+      }
+      if (!hasVersionFourteen) {
+        const eventColumns = this.database.prepare('PRAGMA table_info(chat_events)').all() as Array<{ name: string }>;
+        if (!eventColumns.some(({ name }) => name === 'command_id')) this.database.exec('ALTER TABLE chat_events ADD COLUMN command_id TEXT;');
+        this.database.exec(`
+          CREATE INDEX IF NOT EXISTS chat_events_command ON chat_events(command_id);
+          CREATE TABLE IF NOT EXISTS chat_command_receipts (
+            command_id TEXT PRIMARY KEY,
+            thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            result_sequence INTEGER NOT NULL,
+            accepted_at TEXT NOT NULL
+          );
+          INSERT INTO schema_migrations(version, applied_at) VALUES (14, datetime('now'));
         `);
       }
       this.database.exec('COMMIT');
@@ -1209,11 +1231,99 @@ export class RuntimeStorage {
   }
 
   /** Persists a draft without locking Provider or model selection. */
-  updateChatDraft(threadId: ThreadId, draft: string, draftDocument?: ChatThread['draftDocument']): ChatThread {
+  updateChatDraft(threadId: ThreadId, expectedDraftRevision: number, draft: string, draftDocument?: ChatThread['draftDocument']): ChatThread {
     const current = this.requireChatThread(threadId);
-    const next = ChatThreadSchema.parse({ ...current, draft, draftDocument, revision: current.revision + 1, updatedAt: new Date().toISOString() });
+    if (current.draftRevision !== expectedDraftRevision) throw new HearthRuntimeError('CHAT_DRAFT_REVISION_CONFLICT', 'The draft changed before it could be saved.', true);
+    const next = ChatThreadSchema.parse({
+      ...current,
+      draft,
+      draftDocument,
+      draftRevision: current.draftRevision + 1,
+      revision: current.revision + 1,
+      updatedAt: new Date().toISOString(),
+    });
     this.writeChatThread(next);
     return next;
+  }
+
+  /** Returns the durable result of an already accepted command. */
+  getChatCommandReceipt(commandId: ChatCommandId): ChatCommandReceipt | undefined {
+    const row = this.database.prepare(`
+      SELECT command_id, thread_id, result_sequence, accepted_at
+      FROM chat_command_receipts WHERE command_id = ?
+    `).get(commandId) as { command_id: string; thread_id: string; result_sequence: number; accepted_at: string } | undefined;
+    return row ? {
+      commandId: ChatCommandIdSchema.parse(row.command_id),
+      threadId: ThreadIdSchema.parse(row.thread_id),
+      sequence: row.result_sequence,
+      acceptedAt: row.accepted_at,
+    } : undefined;
+  }
+
+  /** Atomically accepts one turn command and records its idempotency receipt. */
+  acceptChatTurnCommand(input: {
+    commandId: ChatCommandId;
+    messageEventId: string;
+    requestEventId: string;
+    message: ChatMessage;
+  }): { receipt: ChatCommandReceipt; thread: ChatThread; replayed: boolean } {
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = this.getChatCommandReceipt(input.commandId);
+      if (existing) {
+        if (existing.threadId !== input.message.threadId) throw new HearthRuntimeError('CHAT_COMMAND_ID_CONFLICT', 'The command identifier is already owned by another Thread.');
+        const thread = this.requireChatThread(input.message.threadId);
+        this.database.exec('COMMIT');
+        return { receipt: existing, thread, replayed: true };
+      }
+
+      const current = this.requireChatThread(input.message.threadId);
+      if (current.archivedAt || current.archiveOperation) throw new HearthRuntimeError('CHAT_ARCHIVED', 'Restore this conversation before sending messages.');
+      if (current.status === 'running') throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Wait for the current turn or stop it before sending another message.');
+      if (!current.providerInstanceId || !current.modelId) throw new HearthRuntimeError('CHAT_THREAD_CONFIGURATION_REQUIRED', 'Select a Provider and model before sending.');
+      const duplicate = this.database.prepare('SELECT thread_id FROM chat_messages WHERE message_id = ?').get(input.message.id) as { thread_id: string } | undefined;
+      if (duplicate) throw new HearthRuntimeError('CHAT_MESSAGE_ALREADY_EXISTS', `Message ${input.message.id} already exists.`);
+
+      this.writeChatMessage(input.message);
+      const next = ChatThreadSchema.parse({
+        ...current,
+        title: !current.manualTitle && current.messageCount === 0 && current.title === 'New Chat'
+          ? Array.from(input.message.content.replace(/\s+/gu, ' ').trim()).slice(0, 80).join('') || current.title
+          : current.title,
+        messageCount: current.messageCount + 1,
+        nextOrdinal: Math.max(current.nextOrdinal, input.message.ordinal + 1),
+        configurationLocked: true,
+        status: 'running',
+        draft: '',
+        draftDocument: undefined,
+        draftRevision: current.draftRevision + 1,
+        revision: current.revision + 1,
+        updatedAt: input.message.updatedAt,
+      });
+      this.writeChatThread(next);
+      this.database.prepare(`
+        INSERT INTO chat_events(event_id, thread_id, event_type, payload_json, created_at, command_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(input.messageEventId, next.id, 'thread.message-sent', JSON.stringify({ messageId: input.message.id }), input.message.createdAt, input.commandId);
+      const eventResult = this.database.prepare(`
+        INSERT INTO chat_events(event_id, thread_id, event_type, payload_json, created_at, command_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(input.requestEventId, next.id, 'thread.turn-start-requested', JSON.stringify({ messageId: input.message.id }), input.message.createdAt, input.commandId);
+      const sequence = Number(eventResult.lastInsertRowid);
+      this.database.prepare(`
+        INSERT INTO chat_command_receipts(command_id, thread_id, result_sequence, accepted_at)
+        VALUES (?, ?, ?, ?)
+      `).run(input.commandId, next.id, sequence, input.message.createdAt);
+      this.database.exec('COMMIT');
+      return {
+        receipt: { commandId: input.commandId, threadId: next.id, sequence, acceptedAt: input.message.createdAt },
+        thread: next,
+        replayed: false,
+      };
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   /** Atomically appends the first user-visible Message and locks Thread configuration. */

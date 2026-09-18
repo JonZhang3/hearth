@@ -39,6 +39,23 @@ export function formatChatDuration(milliseconds: number): string {
   return `${minutes}m ${seconds % 60}s`;
 }
 
+/** Formats a live Turn clock using only fully elapsed whole seconds. */
+export function formatWorkingDuration(milliseconds: number): string {
+  const seconds = Number.isFinite(milliseconds) ? Math.max(0, Math.floor(milliseconds / 1_000)) : 0;
+  if (seconds < 60) return `${seconds}s`;
+  const hours = Math.floor(seconds / 3_600);
+  const minutes = Math.floor(seconds % 3_600 / 60);
+  const remainder = seconds % 60;
+  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  return remainder > 0 ? `${minutes}m ${remainder}s` : `${minutes}m`;
+}
+
+/** Aligns the next live-clock update to its actual elapsed-second boundary. */
+export function workingTimerDelay(milliseconds: number): number {
+  if (!Number.isFinite(milliseconds)) return 1_000;
+  return 1_000 - Math.floor(Math.max(0, milliseconds)) % 1_000;
+}
+
 /** Finds the last visible assistant response for each Turn and for legacy unkeyed response segments. */
 export function terminalAssistantMessageIds(messages: readonly ChatMessage[]): Set<string> {
   const result = new Map<string, string>();

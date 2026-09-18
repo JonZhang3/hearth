@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { ChatMessageIdSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, ProviderSessionSchema, SshTargetSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
+import { ChatCommandIdSchema, ChatMessageIdSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectIdSchema, ProviderInstanceConfigSchema, ProviderSessionSchema, SshTargetSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
 import { RuntimeStorage } from './storage.ts';
 import { ChatActivitySchema } from '@hearth/contracts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
@@ -311,7 +311,7 @@ test('runtime storage migrates to product snapshots and removes experimental cha
     assert.ok(!names.includes('runtime_events'));
     assert.deepEqual(
       (inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
     );
     inspected.close();
   } finally {
@@ -450,7 +450,7 @@ test('runtime storage locks Provider identity with the first durable Message', (
   const configured = storage.updateChatThreadConfiguration(threadId, thread.revision, {
     providerInstanceId: 'codex' as never, modelId: 'gpt-5', modelOptions: {}, runtimeMode: 'approval-required', interactionMode: 'default',
   });
-  const drafted = storage.updateChatDraft(threadId, 'draft');
+  const drafted = storage.updateChatDraft(threadId, 0, 'draft');
   assert.equal(drafted.configurationLocked, false);
   const message = ChatMessageSchema.parse({
     id: 'message-1', threadId, role: 'user', content: 'hello', status: 'done',
@@ -492,6 +492,47 @@ test('runtime storage locks Provider identity with the first durable Message', (
     'content.delta',
   );
   assert.equal(storage.getLatestChatAssistantResponseAt(threadId), responseAt);
+  storage.close();
+});
+
+test('runtime storage accepts turn commands atomically and fences stale draft writes', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const createdAt = new Date(0).toISOString();
+  const projectId = ProjectIdSchema.parse('project-command');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-command');
+  const threadId = ThreadIdSchema.parse('thread-command');
+  storage.saveProject({ id: projectId, name: 'Command', rootPath: '/tmp/hearth-command', vcs: 'git', createdAt, updatedAt: createdAt });
+  storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: '/tmp/hearth-command', branch: 'main', head: 'abc', isMainWorktree: true, availability: 'available' }]);
+  const thread = storage.createChatThread(ChatThreadSchema.parse({
+    id: threadId, workspaceId, title: 'New Chat', providerInstanceId: 'codex', modelId: 'gpt-5',
+    runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0,
+    configurationLocked: false, status: 'idle', activeTurnId: null, revision: 0, draft: '',
+    createdAt, updatedAt: createdAt,
+  }));
+  const drafted = storage.updateChatDraft(thread.id, thread.draftRevision, 'hello');
+  const message = ChatMessageSchema.parse({
+    id: 'message-command', threadId, ordinal: 0, role: 'user', content: 'hello', status: 'done',
+    createdAt: new Date(1).toISOString(), updatedAt: new Date(1).toISOString(),
+  });
+  const input = {
+    commandId: ChatCommandIdSchema.parse('command-1'),
+    messageEventId: 'event-message',
+    requestEventId: 'event-request',
+    message,
+  };
+
+  const accepted = storage.acceptChatTurnCommand(input);
+  assert.equal(accepted.replayed, false);
+  assert.equal(accepted.thread.status, 'running');
+  assert.equal(accepted.thread.draft, '');
+  assert.equal(accepted.thread.draftRevision, drafted.draftRevision + 1);
+  assert.equal(storage.getChatSnapshot(threadId)?.messages[0]?.id, message.id);
+  const replayed = storage.acceptChatTurnCommand(input);
+  assert.equal(replayed.replayed, true);
+  assert.deepEqual(replayed.receipt, accepted.receipt);
+  assert.equal(replayed.thread.revision, accepted.thread.revision);
+  assert.equal(replayed.thread.messageCount, 1);
+  assert.throws(() => storage.updateChatDraft(threadId, drafted.draftRevision, 'stale'), /draft changed/);
   storage.close();
 });
 
@@ -758,7 +799,7 @@ test('migration binds existing Hearth-created sessions with native cursors', () 
     storage.close();
 
     const legacy = new DatabaseSync(path);
-    legacy.exec("DELETE FROM provider_history_imports; DELETE FROM schema_migrations WHERE version = 13;");
+    legacy.exec("DELETE FROM provider_history_imports; DELETE FROM schema_migrations WHERE version >= 13;");
     legacy.close();
 
     const migrated = new RuntimeStorage(path);

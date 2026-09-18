@@ -5,10 +5,11 @@ import { join } from 'node:path';
 import { ProviderInstanceIdSchema, ProviderInstanceConfigSchema, ProviderToolActivityPayloadSchema, ThreadIdSchema, type ProviderInstanceConfig, type ProviderSession } from '@hearth/contracts';
 import { HearthRuntimeError } from '../errors';
 import { ClaudeAdapter, mapClaudeAuth, parseClaudeAuthStatus } from './claude';
-import { CodexAdapter, mapCodexAuth } from './codex';
+import { CodexAdapter, hasCodexRolloutOwner, mapCodexAuth } from './codex';
 import { CodexAppServerClient } from './codex/client';
 import { OpenCodeAdapter } from './opencode';
 import { PiAdapter, resolvePiSessionDirectory } from './pi';
+import { hasNativeSessionProcess } from './native-session-access';
 
 const threadId = ThreadIdSchema.parse('thread-1');
 
@@ -50,6 +51,20 @@ describe('provider regression coverage', () => {
     const history = await adapter.listHistory('/tmp/hearth-provider-test');
 
     expect(history.map((entry: { title: string }) => entry.title)).toEqual(['Generated title', 'Hello from Codex']);
+  });
+
+  test('Codex rollout ownership accepts only Codex process records', () => {
+    expect(hasCodexRolloutOwner('p82689\nccodex\n')).toBe(true);
+    expect(hasCodexRolloutOwner('p82689\ncCodex Helper\n')).toBe(true);
+    expect(hasCodexRolloutOwner('p82689\ncmdworker\n')).toBe(false);
+    expect(hasCodexRolloutOwner('')).toBe(false);
+  });
+
+  test('native session process matching requires both Provider and session identity', () => {
+    const matcher = { processNames: ['claude'], sessionIdentities: ['session-123'] };
+    expect(hasNativeSessionProcess('123 claude /usr/local/bin/claude --resume session-123\n', matcher)).toBe(true);
+    expect(hasNativeSessionProcess('123 node /tmp/claude-helper --resume session-123\n', matcher)).toBe(false);
+    expect(hasNativeSessionProcess('123 claude /usr/local/bin/claude --resume another-session\n', matcher)).toBe(false);
   });
 
   test('Pi resolves the Workspace session directory without relying on a package-root export', () => {

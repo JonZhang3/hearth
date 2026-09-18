@@ -152,6 +152,7 @@ function chatSnapshot(revision = 0, draft = '', status: ChatThreadSnapshot['thre
       activeTurnId: null,
       revision,
       draft,
+      draftRevision: revision,
       createdAt,
       updatedAt: createdAt,
     },
@@ -365,61 +366,59 @@ afterEach(() => {
 });
 
 describe('Renderer application store', () => {
-  test('revalidates readable Provider history without replacing the Composer', async () => {
+  test('deduplicates concurrent Provider session access inspections', async () => {
     const previous = globalThis.window;
-    const response = deferredValue<ChatThreadSnapshot>();
-    let syncs = 0;
+    const response = deferredValue<{ status: 'available' | 'occupied' | 'unknown'; checkedAt: string }>();
+    let inspections = 0;
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: { hearth: { chat: {
-        syncProviderHistory: async () => { syncs += 1; return response.promise; },
+        inspectSessionAccess: async () => { inspections += 1; return response.promise; },
       } } },
     });
     try {
       const snapshot = chatSnapshot();
-      snapshot.providerHistorySync = { status: 'current', synchronizedAt: '2026-01-01T00:00:00.000Z', nativeUpdatedAt: null };
       useAppStore.setState({
         chatThreads: {
           [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 },
         },
       });
 
-      const first = useAppStore.getState().syncProviderHistory(CHAT_THREAD_ID, { showProgress: false });
-      const second = useAppStore.getState().syncProviderHistory(CHAT_THREAD_ID, { showProgress: false });
+      const first = useAppStore.getState().inspectChatSessionAccess(CHAT_THREAD_ID);
+      const second = useAppStore.getState().inspectChatSessionAccess(CHAT_THREAD_ID);
 
-      expect(syncs).toBe(1);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.mutation).toBeUndefined();
-      response.resolve({ ...chatSnapshot(1), providerHistorySync: { ...snapshot.providerHistorySync, synchronizedAt: new Date().toISOString() } });
+      expect(inspections).toBe(1);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sessionAccessInspecting).toBe(true);
+      const checkedAt = new Date().toISOString();
+      response.resolve({ status: 'occupied', checkedAt });
       await Promise.all([first, second]);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.thread.revision).toBe(1);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+        sessionAccess: { status: 'occupied', checkedAt },
+        sessionAccessInspecting: false,
+      });
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
     }
   });
 
-  test('shows progress while Provider history has not completed its initial synchronization', async () => {
+  test('keeps an unknown Provider session inspection non-blocking', async () => {
     const previous = globalThis.window;
-    const response = deferredValue<ChatThreadSnapshot>();
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
-      value: { hearth: { chat: { syncProviderHistory: async () => response.promise } } },
+      value: { hearth: { chat: { inspectSessionAccess: async () => ({ status: 'unknown', checkedAt: new Date(0).toISOString() }) } } },
     });
     try {
       const snapshot = chatSnapshot();
-      snapshot.providerHistorySync = { status: 'current', synchronizedAt: new Date(0).toISOString(), nativeUpdatedAt: null };
       useAppStore.setState({
         chatThreads: {
           [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 },
         },
       });
 
-      const syncing = useAppStore.getState().syncProviderHistory(CHAT_THREAD_ID);
-
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.mutation).toBe('history-sync');
-      response.resolve({ ...chatSnapshot(1), providerHistorySync: { ...snapshot.providerHistorySync, synchronizedAt: new Date().toISOString() } });
-      await syncing;
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.mutation).toBeUndefined();
+      await useAppStore.getState().inspectChatSessionAccess(CHAT_THREAD_ID);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sessionAccess?.status).toBe('unknown');
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sessionAccessInspecting).toBe(false);
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -602,7 +601,8 @@ describe('Renderer application store', () => {
         updateWorkspaceSession: async () => pin.promise,
         chat: {
           updateDraft: async () => chatSnapshot(1, 'Hello'),
-          send: async () => ({ snapshot: { ...chatSnapshot(2), messages: [useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.optimisticMessage!] } }),
+          send: async ({ commandId }: { commandId: string }) => ({ commandId, sequence: 1 }),
+          getThread: async () => ({ ...chatSnapshot(2, '', 'running'), messages: [useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.optimisticMessage!] }),
         },
       } },
     });
@@ -619,10 +619,28 @@ describe('Renderer application store', () => {
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
         mutation: 'send',
         optimisticMessage: { role: 'user', content: 'Hello' },
+        sendAnchorMessageId: expect.any(String),
       });
-      pin.resolve({ ...session, tabGroups: session.tabGroups.map((group) => ({ ...group, previewTabId: null })) });
+      expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toMatchObject({ followOutput: true, anchorOffset: -24 });
       await sending;
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.optimisticMessage).toBeUndefined();
+      const firstMessage = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.snapshot!.messages[0]!;
+      useAppStore.setState((state) => ({ chatThreads: {
+        ...state.chatThreads,
+        [CHAT_THREAD_ID]: {
+          ...state.chatThreads[CHAT_THREAD_ID]!,
+          snapshot: { ...chatSnapshot(3), messages: [firstMessage] },
+          draft: 'Again',
+          status: 'idle',
+          mutation: undefined,
+        },
+      } }));
+      const secondSend = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sendAnchorMessageId).toBeUndefined();
+      expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toEqual({ followOutput: true });
+      await secondSend;
+      pin.resolve({ ...session, tabGroups: session.tabGroups.map((group) => ({ ...group, previewTabId: null })) });
+      await Promise.resolve();
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });

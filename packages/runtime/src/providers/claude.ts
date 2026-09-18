@@ -10,6 +10,7 @@ import { AsyncQueue } from '../async-queue';
 import { HearthRuntimeError } from '../errors';
 import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runCommandResult, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from './shared';
 import type { CommandResult } from './shared';
+import { inspectNativeSessionProcess } from './native-session-access.ts';
 
 type DecisionResolver = (value: unknown) => void;
 type ClaudeHistoryReader = typeof getSessionMessages;
@@ -159,6 +160,19 @@ export class ClaudeAdapter implements ProviderAdapter {
   private readonly queue = makeEventQueue();
   readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
   private readonly sessions = new Map<ThreadId, ClaudeContext>();
+
+  hasSession(threadId: ThreadId): boolean {
+    return this.sessions.has(threadId);
+  }
+
+  /** Detects an explicitly resumed Claude process without starting the Agent SDK. */
+  inspectSessionAccess(session: ProviderSession) {
+    if (session.resumeCursor?.provider !== 'claude') return Promise.resolve({ status: 'unknown' as const, checkedAt: now() });
+    return inspectNativeSessionProcess(this.config, {
+      processNames: ['claude'],
+      sessionIdentities: [session.resumeCursor.sessionId],
+    });
+  }
 
   /** Creates a Claude adapter with an overridable native history reader for isolated transcript parsing. */
   constructor(readonly config: ProviderInstanceConfig, private readonly historyReader: ClaudeHistoryReader = getSessionMessages) {}

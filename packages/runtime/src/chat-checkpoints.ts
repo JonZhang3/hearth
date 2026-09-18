@@ -236,6 +236,8 @@ export class ChatCheckpoints {
       const permissions: Record<string, number> = {};
       if (exact) {
         const entries = (await this.git(root, ['ls-files', '--stage', '-z'], false, env)).stdout.split('\0').filter(Boolean);
+        const files: Array<{ path: string; mode: string }> = [];
+        const replacements: Array<{ path: string; mode: string; oid: string }> = [];
         for (const entry of entries) {
           const match = /^(\d+)\s+[a-f0-9]+\s+0\t([\s\S]+)$/.exec(entry);
           if (!match || match[1] === '160000') continue;
@@ -244,11 +246,22 @@ export class ChatCheckpoints {
           const info = await lstat(target).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
           if (!info) continue;
           if (!info.isFile() && !info.isSymbolicLink()) throw new HearthRuntimeError('CHAT_CHECKPOINT_FILE_TYPE', `Cannot snapshot ${path}.`);
-          const bytes = info.isSymbolicLink() ? Buffer.from(await readlink(target)) : await readFile(target);
           const mode = info.isSymbolicLink() ? '120000' : info.mode & 0o111 ? '100755' : '100644';
-          const oid = await this.storeRawBlob(root, bytes);
-          await this.git(root, ['update-index', '--add', '--cacheinfo', mode, oid, path], false, env);
-          if (info.isFile()) permissions[path] = info.mode & 0o777;
+          if (info.isSymbolicLink()) replacements.push({ path, mode, oid: await this.storeRawBlob(root, Buffer.from(await readlink(target))) });
+          else {
+            permissions[path] = info.mode & 0o777;
+            files.push({ path, mode });
+          }
+        }
+        for (let offset = 0; offset < files.length; offset += 256) {
+          const batch = files.slice(offset, offset + 256);
+          const hashed = (await this.git(root, ['hash-object', '-w', '--no-filters', ...batch.map(({ path }) => `./${path}`)])).stdout.trim().split('\n');
+          if (hashed.length !== batch.length) throw new HearthRuntimeError('CHAT_CHECKPOINT_GIT', 'Git returned an incomplete checkpoint object list.');
+          replacements.push(...batch.map((file, index) => ({ ...file, oid: hashed[index]! })));
+        }
+        for (let offset = 0; offset < replacements.length; offset += 256) {
+          const batch = replacements.slice(offset, offset + 256);
+          await this.git(root, ['update-index', '--add', ...batch.flatMap(({ mode, oid, path }) => ['--cacheinfo', `${mode},${oid},${path}`])], false, env);
         }
       }
       const tree = (await this.git(root, ['write-tree'], false, env)).stdout.trim();
