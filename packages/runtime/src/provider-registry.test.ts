@@ -453,7 +453,7 @@ describe('Provider settings registry', () => {
     expect(stoppedSessions).toBe(0);
   });
 
-  test('limits update discovery to the refreshed Provider kind', async () => {
+  test('limits update discovery to the refreshed Provider instance', async () => {
     const configs = [
       ProviderInstanceConfigSchema.parse({ instanceId: 'codex', kind: 'codex', displayName: 'Codex', enabled: true, binaryPath: 'codex' }),
       ProviderInstanceConfigSchema.parse({ instanceId: 'claude', kind: 'claude', displayName: 'Claude Code', enabled: true, binaryPath: 'claude' }),
@@ -489,19 +489,19 @@ describe('Provider settings registry', () => {
           checkedAt: '2026-08-31T01:00:00.000Z',
         }),
       }) as unknown as ProviderAdapter;
-    const checkedKinds: string[][] = [];
+    const checkedInstances: Array<string | undefined> = [];
     const internal = registry as unknown as {
       adapters: Map<ProviderInstanceId, ProviderAdapter>;
-      refreshLatestVersions(kinds?: readonly string[]): Promise<void>;
+      refreshMaintenance(instanceId?: ProviderInstanceId): Promise<void>;
     };
     for (const config of configs) internal.adapters.set(config.instanceId, createAdapter(config));
-    internal.refreshLatestVersions = async (kinds) => {
-      checkedKinds.push([...(kinds ?? [])]);
+    internal.refreshMaintenance = async (instanceId) => {
+      checkedInstances.push(instanceId);
     };
 
     await registry.refreshSettings(configs[0]!.instanceId);
 
-    expect(checkedKinds).toEqual([['codex']]);
+    expect(checkedInstances).toEqual(['codex']);
   });
 
   test('hydrates a cached catalog and retains it when live discovery is empty', async () => {

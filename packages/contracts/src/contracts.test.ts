@@ -1076,7 +1076,7 @@ describe('runtime contracts', () => {
   });
 
   test('validates protocol envelopes', () => {
-    expect(RUNTIME_PROTOCOL_VERSION).toBe(3);
+    expect(RUNTIME_PROTOCOL_VERSION).toBe(4);
     expect(
       RuntimeReadyEventSchema.safeParse({
         type: 'runtime.ready',

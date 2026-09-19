@@ -1813,11 +1813,13 @@ describe('Renderer application store', () => {
           commitMessageModel: null,
           commitMessagePrompt: 'Write a concise subject.',
         },
+        maintenance: { methods: [], latestVersion: null, updateAvailable: false, checking: false },
       },
     } as ProviderChangedEvent);
 
     expect(useAppStore.getState().providerEntries[0]?.snapshot?.status).toBe('ready');
     expect(useAppStore.getState().providerEntries[0]?.terminalLaunchable).toBeFalse();
+    expect(useAppStore.getState().providerEntries[0]?.maintenance.updateAvailable).toBeFalse();
 
     useAppStore.getState().applyProviderChanged({
       providerInstanceId: 'codex',
@@ -1830,6 +1832,7 @@ describe('Renderer application store', () => {
           commitMessageModel: null,
           commitMessagePrompt: 'Write a concise subject.',
         },
+        maintenance: { methods: [], latestVersion: null, updateAvailable: false, checking: false },
       },
     } as ProviderChangedEvent);
     expect(useAppStore.getState().providerEntries[0]?.snapshot?.status).toBe('unauthenticated');

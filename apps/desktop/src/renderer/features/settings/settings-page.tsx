@@ -1,7 +1,7 @@
 import { ArchivedChatsSettings } from './archived-chats-settings';
 import { Archive02Icon } from '@hugeicons/core-free-icons';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Add01Icon, AlertCircleIcon, ArrowDown01Icon, ArrowLeft01Icon, ArrowRight02Icon, BotIcon, CancelCircleIcon, CheckmarkCircle02Icon, Delete01Icon, GitCompareArrowsIcon, InformationCircleIcon, LayoutTwoColumnIcon, LayoutTwoRowIcon, Loading03Icon, Notification01Icon, PaintBoardIcon, Refresh01Icon, Search01Icon, Settings02Icon, UploadCircle01Icon } from '@hugeicons/core-free-icons';
+import { Add01Icon, AlertCircleIcon, ArrowDown01Icon, ArrowLeft01Icon, ArrowRight02Icon, BotIcon, CancelCircleIcon, CheckmarkCircle02Icon, Copy01Icon, Delete01Icon, GitCompareArrowsIcon, InformationCircleIcon, LayoutTwoColumnIcon, LayoutTwoRowIcon, Loading03Icon, Notification01Icon, PaintBoardIcon, Refresh01Icon, Search01Icon, Settings02Icon, UploadCircle01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { MAX_COMMIT_MESSAGE_PROMPT_LENGTH, type AvailableExternalApplication, type ExternalApplicationId, type NotificationPermissionStatus, type NotificationTiming, type ProviderSettingsEntry, type ProviderSettingsPatch, type ProviderKind, type ProviderEnvironmentBinding } from '@hearth/contracts';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@hearth/ui/components/alert';
@@ -830,7 +830,7 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
       : entry.maintenance.updateAvailable
         ? ('update' as const)
         : undefined;
-  const maintenanceMethod = maintenanceAction ? entry.maintenance.methods.find(({ actions, direct }) => direct && actions.includes(maintenanceAction)) : undefined;
+  const maintenanceMethod = maintenanceAction ? entry.maintenance.methods.find(({ actions }) => actions.includes(maintenanceAction)) : undefined;
   const auth = entry.snapshot?.auth;
   const showAuthMetadata = statusPresentation.labelKey === 'settings.providerStatus.authenticated';
   const statusDetail = statusPresentation.detail === 'unknown-auth'
@@ -877,6 +877,12 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
     }
   };
 
+  const copyManualUpdate = async () => {
+    if (!maintenanceMethod?.commandPreview) return;
+    await window.hearth.clipboard.writeText(maintenanceMethod.commandPreview);
+    toast.success(t('settings.providers.manualUpdateCopied'));
+  };
+
   return (
     <div className="border-t border-border/60 first:border-t-0">
       <div id={`provider-${entry.config.instanceId}-status`} tabIndex={-1} className="flex min-w-0 items-start gap-3 px-4 py-3.5 outline-none sm:px-5">
@@ -906,10 +912,10 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
                 className="provider-update-attention size-5 rounded-sm text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
                 disabled={maintenanceBusy}
                 aria-label={t('settings.providerStatus.updateTo', { version: versionPresentation.kind === 'update' ? versionPresentation.latest : entry.maintenance.latestVersion })}
-                title={t('settings.providerStatus.updateTo', { version: versionPresentation.kind === 'update' ? versionPresentation.latest : entry.maintenance.latestVersion })}
-                onClick={() => void maintain()}
+                title={maintenanceMethod.direct ? t('settings.providerStatus.updateTo', { version: versionPresentation.kind === 'update' ? versionPresentation.latest : entry.maintenance.latestVersion }) : t('settings.providers.manualUpdate')}
+                onClick={() => void (maintenanceMethod.direct ? maintain() : copyManualUpdate())}
               >
-                <HugeiconsIcon icon={maintenanceBusy ? Loading03Icon : UploadCircle01Icon} className={cn('size-3.5', maintenanceBusy && 'animate-spin')} strokeWidth={1.75} aria-hidden="true" />
+                <HugeiconsIcon icon={maintenanceBusy ? Loading03Icon : maintenanceMethod.direct ? UploadCircle01Icon : Copy01Icon} className={cn('size-3.5', maintenanceBusy && 'animate-spin')} strokeWidth={1.75} aria-hidden="true" />
               </Button>
             ) : null}
           </div>
@@ -970,6 +976,22 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
           <ProviderSpecificFields entry={entry} commit={commit} />
           <EnvironmentBindingsEditor entry={entry} commit={commit} />
           <ProviderModelList entry={entry} />
+          {maintenanceAction === 'update' && maintenanceMethod && !maintenanceMethod.direct && maintenanceMethod.commandPreview ? (
+            <div className="border-t border-border/60 p-4 sm:px-5">
+              <Alert>
+                <AlertTitle>{t('settings.providers.manualUpdate')}</AlertTitle>
+                <AlertDescription className="space-y-2">
+                  <p>{maintenanceMethod.unavailableReason ?? t('settings.providers.manualUpdateDescription')}</p>
+                  <div className="flex items-center gap-2">
+                    <code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-[length:var(--code-font-size)]">{maintenanceMethod.commandPreview}</code>
+                    <Button type="button" variant="outline" size="icon-xs" aria-label={t('chatResponse.copy')} onClick={() => void copyManualUpdate()}>
+                      <HugeiconsIcon icon={Copy01Icon} className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            </div>
+          ) : null}
           {saveError ? (
             <div className="border-t border-border/60 p-4 sm:px-5">
               <Alert variant="destructive">

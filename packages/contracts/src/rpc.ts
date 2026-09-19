@@ -12,7 +12,7 @@ import { GitBranchesInputSchema, GitBranchDivergenceInputSchema, GitBranchDiverg
 import { ChatManageInputSchema, ChatManageResultSchema, ArchivedChatsSchema, ArchivedChatDeleteInputSchema, ArchivedChatDeleteResultSchema, ChatDraftUpdateInputSchema, ChatEmptyTabMoveInputSchema, ChatEmptyTabMoveResultSchema, ChatSendInputSchema, ChatTabOpenInputSchema, ChatTabCreateInputSchema, ChatTabCreateResultSchema, ChatSessionAccessResultSchema, ChatThreadConfigurationInputSchema, ChatThreadReadInputSchema, ChatThreadSnapshotSchema, ChatThreadStatesInputSchema, ChatThreadStatesResultSchema, ChatTurnStartResultSchema, ProviderHistoryImportInputSchema, ProviderHistoryListInputSchema, ProviderHistoryListResultSchema, ProviderHistoryPreviewInputSchema, ProviderHistoryPreviewResultSchema, WorkspaceAgentSummariesSchema } from './chat.ts';
 import { BrowserLocalServerSchema } from './browser.ts';
 
-export const RUNTIME_PROTOCOL_VERSION = 3 as const;
+export const RUNTIME_PROTOCOL_VERSION = 4 as const;
 export const RuntimeReadyEventSchema = z.object({
   type: z.literal('runtime.ready'),
   protocolVersion: z.literal(RUNTIME_PROTOCOL_VERSION),

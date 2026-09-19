@@ -3042,6 +3042,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
                 ...entry,
                 snapshot: event.payload.snapshot,
                 terminalLaunchable: event.payload.terminalLaunchable,
+                maintenance: event.payload.maintenance,
               }
             : entry,
         ),

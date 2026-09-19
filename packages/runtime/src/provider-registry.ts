@@ -8,7 +8,7 @@ import { ClaudeAdapter } from './providers/claude';
 import { CodexAdapter } from './providers/codex';
 import { OpenCodeAdapter } from './providers/opencode';
 import { PiAdapter } from './providers/pi';
-import { PACKAGE_NAMES, ProviderMaintenanceManager } from './provider-maintenance.ts';
+import { ProviderMaintenanceManager } from './provider-maintenance.ts';
 import type { InternalProcessRegistry } from './internal-process-registry.ts';
 import { ProviderBackgroundPolicy } from './provider-background-policy.ts';
 import { providerTerminalEnvironment } from './providers/shared.ts';
@@ -26,8 +26,6 @@ const DEFAULT_PROVIDER_PROBE_TIMEOUT_MS = 10_000;
 const TEXT_GENERATION_TIMEOUT_MS = 60_000;
 const TEXT_GENERATION_OUTPUT_LIMIT = 32 * 1024;
 const UPDATE_REFRESH_INTERVAL_MS = 5 * 60_000;
-const UPDATE_CACHE_TTL_MS = 60 * 60_000;
-const UPDATE_REQUEST_TIMEOUT_MS = 4_000;
 
 const DEFAULT_PROVIDERS: ReadonlyArray<ProviderInstanceConfig> = [
   ProviderInstanceConfigSchema.parse({
@@ -90,9 +88,7 @@ export class ProviderRegistry {
   private readonly verifiedAdapterGenerations = new Map<ProviderInstanceId, number>();
   private readonly maintenance: ProviderMaintenanceManager;
   private readonly backgroundPolicy = new ProviderBackgroundPolicy();
-  private readonly latestVersions = new Map<ProviderInstanceConfig['kind'], { version: string | null; expiresAt: number }>();
   private updateTimer?: NodeJS.Timeout;
-  private checkingUpdates = false;
 
   constructor(
     private readonly storage: ProviderRegistryStorage,
@@ -113,11 +109,12 @@ export class ProviderRegistry {
       this.hydrateCachedSnapshot(adapter);
       this.trackEvents(adapter);
     }
-    void this.refresh().catch(() => undefined);
-    if (this.getApplicationSettings().checkForUpdates) void this.refreshLatestVersions().catch(() => undefined);
+    void this.refresh()
+      .then(() => this.getApplicationSettings().checkForUpdates ? this.refreshMaintenance() : undefined)
+      .catch(() => undefined);
     this.updateTimer = setInterval(() => {
       if (this.backgroundPolicy.shouldRefresh()) void this.refreshPeriodic().catch(() => undefined);
-      if (this.getApplicationSettings().checkForUpdates) void this.refreshLatestVersions().catch(() => undefined);
+      if (this.getApplicationSettings().checkForUpdates) void this.refreshMaintenance().catch(() => undefined);
     }, UPDATE_REFRESH_INTERVAL_MS);
     this.updateTimer.unref();
   }
@@ -149,7 +146,7 @@ export class ProviderRegistry {
         snapshot: config.enabled ? (snapshot ?? this.checkingSnapshot(config)) : null,
         terminalLaunchable: config.enabled && Boolean(snapshot && this.isTerminalLaunchableSnapshot(config.instanceId, snapshot)),
         isDefault: DEFAULT_PROVIDER_IDS.has(config.instanceId),
-        maintenance: this.maintenance.info(config, snapshot?.version ?? null, this.latestVersions.get(config.kind)?.version ?? null, this.checkingUpdates),
+        maintenance: this.maintenance.info(config, snapshot?.version ?? null),
       };
     });
   }
@@ -230,6 +227,7 @@ export class ProviderRegistry {
     }
 
     this.invalidateProbe(current.instanceId);
+    this.maintenance.invalidate(current.instanceId);
     if (existingAdapter) await existingAdapter.dispose();
     this.adapters.delete(current.instanceId);
     this.snapshots.delete(current.instanceId);
@@ -255,6 +253,7 @@ export class ProviderRegistry {
     if (adapter) await adapter.dispose();
     this.adapters.delete(instanceId);
     this.snapshots.delete(instanceId);
+    this.maintenance.invalidate(instanceId);
     this.advanceAdapterGeneration(instanceId);
     const removed = this.storage.deleteProvider(instanceId);
     const current = this.storage.getProviderApplicationSettings();
@@ -290,10 +289,7 @@ export class ProviderRegistry {
   /** Refreshes Provider status and returns the complete settings list. */
   async refreshSettings(instanceId?: ProviderInstanceId): Promise<ProviderSettingsEntry[]> {
     await this.refresh(instanceId);
-    if (this.getApplicationSettings().checkForUpdates) {
-      const kinds = instanceId ? [this.get(instanceId).config.kind] : undefined;
-      await this.refreshLatestVersions(kinds);
-    }
+    if (this.getApplicationSettings().checkForUpdates) await this.refreshMaintenance(instanceId);
     return this.listSettings();
   }
 
@@ -316,7 +312,9 @@ export class ProviderRegistry {
     if (patch.commitMessageModel && !this.isKnownSelection(patch.commitMessageModel, true)) {
       throw new HearthRuntimeError('MODEL_NOT_FOUND', 'The selected commit-message model or effort is unavailable.');
     }
-    return this.storage.saveProviderApplicationSettings(next);
+    const saved = this.storage.saveProviderApplicationSettings(next);
+    if (!current.checkForUpdates && saved.checkForUpdates) void this.refreshMaintenance().catch(() => undefined);
+    return saved;
   }
 
   /** Resolves the persisted preference against Providers that can execute now without rewriting it. */
@@ -333,15 +331,14 @@ export class ProviderRegistry {
   }
 
   /** Parses a maintenance request before the manager validates current Provider state. */
-  prepareMaintenance(input: unknown) {
+  async prepareMaintenance(input: unknown) {
     return this.maintenance.prepare(ProviderMaintenancePrepareInputSchema.parse(input));
   }
 
   async executeMaintenance(resolutionId: ProviderMaintenanceResolutionId) {
     const result = await this.maintenance.execute(resolutionId);
     await this.refresh(result.instanceId);
-    const kind = this.storage.listProviders().find(({ instanceId }) => instanceId === result.instanceId)?.kind;
-    if (kind && this.getApplicationSettings().checkForUpdates) await this.refreshLatestVersions([kind]);
+    if (this.getApplicationSettings().checkForUpdates) await this.refreshMaintenance(result.instanceId);
     return result;
   }
 
@@ -580,6 +577,7 @@ export class ProviderRegistry {
         snapshot,
         terminalLaunchable: config.enabled && this.isTerminalLaunchableSnapshot(config.instanceId, snapshot),
         applicationSettings,
+        maintenance: this.maintenance.info(config, snapshot.version),
       },
     });
   }
@@ -804,38 +802,16 @@ export class ProviderRegistry {
     );
   }
 
-  /** Refreshes npm registry advisories for the requested Provider kinds. */
-  private async refreshLatestVersions(requestedKinds?: readonly ProviderInstanceConfig['kind'][]): Promise<void> {
-    this.checkingUpdates = true;
-    try {
-      const kinds = requestedKinds ?? [...new Set(this.storage.listProviders().map(({ kind }) => kind))];
-      await Promise.all(
-        kinds.map(async (kind) => {
-          const cached = this.latestVersions.get(kind);
-          if (cached && cached.expiresAt > Date.now()) return;
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), UPDATE_REQUEST_TIMEOUT_MS);
-          try {
-            const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(PACKAGE_NAMES[kind])}/latest`, { signal: controller.signal });
-            if (!response.ok) throw new Error(`Registry returned ${response.status}.`);
-            const body = (await response.json()) as { version?: unknown };
-            this.latestVersions.set(kind, {
-              version: typeof body.version === 'string' ? body.version : null,
-              expiresAt: Date.now() + UPDATE_CACHE_TTL_MS,
-            });
-          } catch {
-            this.latestVersions.set(kind, {
-              version: cached?.version ?? null,
-              expiresAt: Date.now() + UPDATE_CACHE_TTL_MS,
-            });
-          } finally {
-            clearTimeout(timeout);
-          }
-        }),
-      );
-    } finally {
-      this.checkingUpdates = false;
-    }
+  /** Refreshes installation-channel-aware update metadata per Provider instance. */
+  private async refreshMaintenance(instanceId?: ProviderInstanceId): Promise<void> {
+    const configs = instanceId
+      ? this.storage.listProviders().filter((config) => config.instanceId === instanceId)
+      : this.storage.listProviders();
+    await Promise.all(configs.filter(({ enabled }) => enabled).map(async (config) => {
+      const snapshot = this.snapshots.get(config.instanceId);
+      await this.maintenance.refresh(config, snapshot?.version ?? null);
+      if (snapshot) this.publishSnapshot(snapshot, config);
+    }));
   }
 
   private requireKind<T extends ProviderAdapter>(instanceId: ProviderInstanceId, kind: ProviderInstanceConfig['kind'], constructor: abstract new (...args: never[]) => T): T {

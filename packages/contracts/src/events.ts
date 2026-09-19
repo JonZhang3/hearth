@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ProviderApplicationSettingsSchema, ProviderInstanceIdSchema, ProviderKindSchema, ProviderSnapshotSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
+import { ProviderApplicationSettingsSchema, ProviderInstanceIdSchema, ProviderKindSchema, ProviderMaintenanceInfoSchema, ProviderSnapshotSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
 import { RuntimeInstanceIdSchema, TerminalRuntimeEventSchema } from './terminal.ts';
 import { ProjectCloneProgressEventSchema, WorkspaceIdSchema } from './workspace.ts';
 import { FileChangedEventSchema } from './files.ts';
@@ -74,6 +74,7 @@ export const ProviderChangedEventSchema = ProviderRuntimeEventSchema.extend({
     snapshot: ProviderSnapshotSchema,
     terminalLaunchable: z.boolean(),
     applicationSettings: ProviderApplicationSettingsSchema,
+    maintenance: ProviderMaintenanceInfoSchema,
   }),
 });
 export type ProviderChangedEvent = z.infer<typeof ProviderChangedEventSchema>;

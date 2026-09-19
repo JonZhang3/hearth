@@ -250,9 +250,11 @@ export type ProviderMaintenanceAction = z.infer<typeof ProviderMaintenanceAction
 export const ProviderMaintenanceMethodSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
-  packageManager: z.enum(['npm', 'bun', 'pnpm', 'homebrew', 'native', 'documentation']),
+  packageManager: z.enum(['npm', 'bun', 'pnpm', 'yarn', 'homebrew', 'winget', 'apt', 'dnf', 'apk', 'scoop', 'chocolatey', 'standalone', 'native', 'documentation']),
   actions: z.array(ProviderMaintenanceActionSchema).min(1),
   direct: z.boolean(),
+  commandPreview: z.string().min(1).optional(),
+  unavailableReason: z.string().min(1).optional(),
 });
 export type ProviderMaintenanceMethod = z.infer<typeof ProviderMaintenanceMethodSchema>;
 export const ProviderMaintenanceInfoSchema = z.object({
