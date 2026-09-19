@@ -889,7 +889,9 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
         <span className="inline-flex h-5 w-3 shrink-0 items-center" aria-hidden="true">
           <span className={cn('size-2 rounded-full', PROVIDER_STATUS_DOT_CLASSES[statusPresentation.tone])} />
         </span>
-        <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-3.5" />
+        <span className="inline-flex h-5 w-4 shrink-0 items-center justify-center">
+          <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-4" />
+        </span>
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <button type="button" className="min-w-0 truncate text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>
