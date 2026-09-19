@@ -173,10 +173,10 @@ const MIN_TAB_WIDTH = 96;
 // Keeps tab-adjacent actions aligned with the horizontal padding used by the
 // fixed controls at the opposite end of the header.
 const TAB_END_SLOT_WIDTH = 48;
-const TAB_HEIGHT = 40;
+const TAB_HEIGHT = 36;
 const TAB_TOP = 0;
 const TAB_RADIUS = 10;
-const RAIL_HEIGHT = 40;
+const RAIL_HEIGHT = 36;
 const SURFACE_INSET = 0;
 const LIQUID_JOIN = 12;
 const PANEL_RADIUS = 12;
@@ -297,7 +297,7 @@ function SpringTab({
               viewBox={`0 0 ${surfaceWidth} ${RAIL_HEIGHT + PANEL_RADIUS}`}
               preserveAspectRatio="none"
               className={cn(
-                "pointer-events-none absolute inset-x-0 top-0 h-13 w-full text-background",
+                "pointer-events-none absolute inset-x-0 top-0 h-12 w-full text-background",
                 dragging ? "z-20" : "z-0",
                 surfaceClassName,
               )}
@@ -929,7 +929,7 @@ export function MorphingTabs({
         className,
       )}
     >
-      <div className="relative flex h-10 shrink-0">
+      <div className="relative flex h-9 shrink-0">
         {startContent ? (
           <div className="relative z-40 flex shrink-0 items-center">
             {startContent}
