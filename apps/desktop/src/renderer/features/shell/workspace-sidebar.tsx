@@ -553,7 +553,18 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
                 workspace.availability === 'unavailable' && 'text-muted-foreground',
               )}
             >
-              <button type="button" aria-current={workspaceActive ? 'location' : undefined} onClick={() => { setWorkspaceCardOpen(false); setOpenAgentCardKey(undefined); onSelectWorkspace(workspace); }}>
+              <button
+                type="button"
+                aria-current={workspaceActive ? 'location' : undefined}
+                aria-expanded={workspaceActive ? workspaceExpanded : undefined}
+                aria-controls={workspaceActive ? `workspace-content-${workspace.id}` : undefined}
+                onClick={() => {
+                  setWorkspaceCardOpen(false);
+                  setOpenAgentCardKey(undefined);
+                  if (workspaceActive) toggleWorkspace(workspace.id);
+                  else onSelectWorkspace(workspace);
+                }}
+              >
                 <HugeiconsIcon icon={GitBranchIcon} className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="flex min-w-0 flex-1 items-center gap-1 text-left">
                   <span className="min-w-0 truncate">{workspaceDisplayName}</span>
