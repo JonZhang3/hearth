@@ -30,13 +30,24 @@ test('node-pty uses the copied packaged resource when it exists', () => {
   expect(result).toBe('/Hearth.app/Contents/Resources/node-pty/lib/index.js');
 });
 
-test('WSL wrapper passes distro, lease, and cwd only as argv data', () => {
-  const result = buildWslLaunchArgs('Ubuntu; unsafe', 'lease-1', 'C:\\Work Tree\\repo; touch /tmp/no');
+test('WSL wrapper passes distro, lease, cwd, and hook coordinates only as argv data', () => {
+  const result = buildWslLaunchArgs('Ubuntu; unsafe', 'lease-1', 'C:\\Work Tree\\repo; touch /tmp/no', {
+    HEARTH_AGENT_SESSION_ENDPOINT_FILE: '/home/user/.cache/hearth/endpoint.env',
+    HEARTH_AGENT_SESSION_TOKEN: 'token; unsafe',
+  });
   expect(result.leasePath).toBe('/tmp/hearth-terminal-lease-1.lease');
   expect(result.terminal.slice(0, 4)).toEqual(['-d', 'Ubuntu; unsafe', '--', 'sh']);
-  expect(result.terminal.at(-1)).toBe('C:\\Work Tree\\repo; touch /tmp/no');
+  expect(result.terminal.slice(-6)).toEqual([
+    '/tmp/hearth-terminal-lease-1.lease',
+    '/tmp/hearth-terminal-lease-1.pid',
+    'C:\\Work Tree\\repo; touch /tmp/no',
+    '/home/user/.cache/hearth/endpoint.env',
+    'token; unsafe',
+    '',
+  ]);
   expect(result.heartbeat.slice(0, 4)).toEqual(['-d', 'Ubuntu; unsafe', '--', 'sh']);
   expect(result.terminal[5]).toContain('15');
+  expect(result.terminal[5]).toContain('hook_endpoint_file="$HOME/$hook_endpoint_file"');
   expect(result.heartbeat[5]).toContain('revoke');
 });
 

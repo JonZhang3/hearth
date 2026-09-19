@@ -143,6 +143,37 @@ describe('Terminal close lifecycle', () => {
     await rm(historyDirectory, { recursive: true, force: true });
   });
 
+  test('clears visible Agent activity when status hooks are disabled', async () => {
+    const historyDirectory = await mkdtemp(join(tmpdir(), 'hearth-provider-suspended-'));
+    const events: unknown[] = [];
+    const manager = new TerminalManager(
+      RuntimeInstanceIdSchema.parse('runtime-test'),
+      { listWorkspaceSessions: () => [] } as never,
+      { publish: (event: unknown) => events.push(event) } as never,
+      {} as never,
+      historyDirectory,
+      {} as never,
+      () => { throw new Error('No launch is expected.'); },
+    );
+    const session = TerminalSessionSchema.parse({
+      id: 'session-suspended', runtimeInstanceId: 'runtime-test', workspaceId: 'workspace-suspended', tabId: 'terminal-suspended', paneId: 'pane-suspended',
+      target: { kind: 'local' }, state: 'running', cols: 80, rows: 24, cwd: '/workspace', createdAt: '2026-01-01T00:00:00.000Z',
+      agent: { kind: 'codex', activity: 'waiting-input', generation: 2, statusSequence: 4, updatedAt: '2026-01-01T00:01:00.000Z' },
+    });
+    const sessions = (manager as unknown as { sessions: Map<string, { session: typeof session }> }).sessions;
+    sessions.set(session.id, { session });
+    try {
+      manager.suspendAgentStatusUpdates();
+      expect(sessions.get(session.id)?.session.agent).toMatchObject({ activity: 'unknown', generation: 2, statusSequence: 5 });
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ type: 'terminal.sessionChanged', session: { id: session.id, agent: { activity: 'unknown' } } });
+    } finally {
+      sessions.clear();
+      await manager.closeAll();
+      await rm(historyDirectory, { recursive: true, force: true });
+    }
+  });
+
   test('keeps completion and response timestamps stable during transcript enrichment', async () => {
     const historyDirectory = await mkdtemp(join(tmpdir(), 'hearth-provider-completion-'));
     let onAgentUpdate: ((update: AgentHookUpdate) => void) | undefined;

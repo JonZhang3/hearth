@@ -1836,6 +1836,92 @@ describe('Renderer application store', () => {
     expect(useAppStore.getState().providerEntries[0]?.terminalLaunchable).toBeTrue();
   });
 
+  test('keeps the application settings switch pending until Runtime reconciliation completes', async () => {
+    const previous = globalThis.window;
+    const update = deferredValue<ReturnType<typeof useAppStore.getState>['providerApplicationSettings']>();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: { providers: { updateApplicationSettings: () => update.promise } } },
+    });
+    try {
+      useAppStore.setState({
+        providerApplicationSettings: {
+          agentStatusHooksEnabled: true,
+          checkForUpdates: true,
+          defaultChatModel: null,
+          commitMessageModel: null,
+          commitMessagePrompt: 'Write a concise subject.',
+        },
+        providerApplicationSettingsSaving: false,
+      });
+      const saving = useAppStore.getState().updateProviderApplicationSettings({ agentStatusHooksEnabled: false });
+      expect(useAppStore.getState().providerApplicationSettingsSaving).toBeTrue();
+      update.resolve({
+        ...useAppStore.getState().providerApplicationSettings!,
+        agentStatusHooksEnabled: false,
+      });
+      await saving;
+      expect(useAppStore.getState()).toMatchObject({
+        providerApplicationSettings: { agentStatusHooksEnabled: false },
+        providerApplicationSettingsSaving: false,
+      });
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('serializes application settings writes and keeps saving true until the queue drains', async () => {
+    const previous = globalThis.window;
+    type ApplicationSettings = NonNullable<ReturnType<typeof useAppStore.getState>['providerApplicationSettings']>;
+    const writes: Array<{ patch: Partial<ApplicationSettings>; deferred: ReturnType<typeof deferredValue<ApplicationSettings>> }> = [];
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: { providers: { updateApplicationSettings: (patch: Partial<ApplicationSettings>) => {
+        const deferred = deferredValue<ApplicationSettings>();
+        writes.push({ patch, deferred });
+        return deferred.promise;
+      } } } },
+    });
+    const initial: ApplicationSettings = {
+      agentStatusHooksEnabled: true,
+      checkForUpdates: true,
+      defaultChatModel: null,
+      commitMessageModel: null,
+      commitMessagePrompt: 'Write a concise subject.',
+    };
+    const flushQueue = async () => {
+      for (let index = 0; index < 4; index += 1) await Promise.resolve();
+    };
+    try {
+      useAppStore.setState({ providerApplicationSettings: initial, providerApplicationSettingsSaving: false });
+      const first = useAppStore.getState().updateProviderApplicationSettings({ agentStatusHooksEnabled: false });
+      const second = useAppStore.getState().updateProviderApplicationSettings({ checkForUpdates: false });
+      await flushQueue();
+      expect(writes.map(({ patch }) => patch)).toEqual([{ agentStatusHooksEnabled: false }]);
+      expect(useAppStore.getState().providerApplicationSettingsSaving).toBeTrue();
+
+      writes[0]!.deferred.resolve({ ...initial, agentStatusHooksEnabled: false });
+      await first;
+      await flushQueue();
+      expect(writes.map(({ patch }) => patch)).toEqual([
+        { agentStatusHooksEnabled: false },
+        { checkForUpdates: false },
+      ]);
+      expect(useAppStore.getState().providerApplicationSettingsSaving).toBeTrue();
+
+      writes[1]!.deferred.resolve({ ...initial, agentStatusHooksEnabled: false, checkForUpdates: false });
+      await second;
+      expect(useAppStore.getState()).toMatchObject({
+        providerApplicationSettings: { agentStatusHooksEnabled: false, checkForUpdates: false },
+        providerApplicationSettingsSaving: false,
+      });
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
   test('opens a Settings section and preserves navigation when returning', () => {
     useAppStore.setState({ activeView: 'workbench', previousViewBeforeSettings: 'workbench', settingsSection: 'general' });
     useAppStore.getState().openSettings('providers');

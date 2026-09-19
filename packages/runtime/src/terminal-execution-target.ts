@@ -515,12 +515,14 @@ export function buildWindowsJobHelperArgs(processId: number): string[] {
 
 const WSL_LEASE_SCRIPT = [
   'lease="$1"; pidfile="$2"; requested_cwd="$3"',
+  'hook_endpoint_file="$4"; hook_token="$5"; hook_spool="$6"',
   'for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$lease" ] && break; sleep 1; done',
   '[ -e "$lease" ] || exit 125',
   'case "$requested_cwd" in [A-Za-z]:\\\\*) requested_cwd=$(wslpath -u "$requested_cwd");; esac',
   '[ "$requested_cwd" = "~" ] && requested_cwd="$HOME"',
+  'case "$hook_endpoint_file" in ""|/*) ;; *) hook_endpoint_file="$HOME/$hook_endpoint_file";; esac',
   'cd -- "$requested_cwd" 2>/dev/null || cd -- "$HOME"',
-  'setsid bash -l & root=$!',
+  'HEARTH_AGENT_SESSION_ENDPOINT="" HEARTH_AGENT_SESSION_ENDPOINT_FILE="$hook_endpoint_file" HEARTH_AGENT_SESSION_TOKEN="$hook_token" HEARTH_AGENT_SESSION_SPOOL_FILE="$hook_spool" setsid bash -l & root=$!',
   'umask 077; printf "%s\\n" "$root" > "$pidfile"',
   'terminate() { kill -TERM -- "-$root" 2>/dev/null || true; sleep 2; kill -KILL -- "-$root" 2>/dev/null || true; }',
   'trap "terminate; exit 129" HUP INT TERM',
@@ -545,13 +547,23 @@ const WSL_HEARTBEAT_SCRIPT = [
 ].join('\n');
 
 /** Builds fixed WSL wrapper argv while keeping distro, lease identity, and cwd out of shell source. */
-export function buildWslLaunchArgs(distro: string, leaseId: string, cwd: string): { terminal: string[]; heartbeat: string[]; leasePath: string; pidPath: string } {
+export function buildWslLaunchArgs(
+  distro: string,
+  leaseId: string,
+  cwd: string,
+  environment: Record<string, string> = {},
+): { terminal: string[]; heartbeat: string[]; leasePath: string; pidPath: string } {
   const leasePath = `/tmp/hearth-terminal-${leaseId}.lease`;
   const pidPath = `/tmp/hearth-terminal-${leaseId}.pid`;
   return {
     leasePath,
     pidPath,
-    terminal: ['-d', distro, '--', 'sh', '-c', WSL_LEASE_SCRIPT, 'hearth-wsl-terminal', leasePath, pidPath, cwd],
+    terminal: [
+      '-d', distro, '--', 'sh', '-c', WSL_LEASE_SCRIPT, 'hearth-wsl-terminal', leasePath, pidPath, cwd,
+      environment.HEARTH_AGENT_SESSION_ENDPOINT_FILE ?? '',
+      environment.HEARTH_AGENT_SESSION_TOKEN ?? '',
+      environment.HEARTH_AGENT_SESSION_SPOOL_FILE ?? '',
+    ],
     heartbeat: ['-d', distro, '--', 'sh', '-c', WSL_HEARTBEAT_SCRIPT, 'hearth-wsl-heartbeat', leasePath],
   };
 }
@@ -797,7 +809,7 @@ export class WslExecutionTargetAdapter implements ExecutionTargetAdapter {
     try { accessSync(executable, constants.X_OK); } catch { throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', 'wsl.exe is unavailable.', true); }
     const leaseId = randomUUID();
     const incarnation = randomUUID();
-    const args = buildWslLaunchArgs(input.target.distro, leaseId, cwd);
+    const args = buildWslLaunchArgs(input.target.distro, leaseId, cwd, options?.environment);
     const ownershipHelper = startWslLeaseHelper(executable, args.heartbeat);
     let child: NodePty.IPty | undefined;
     try {

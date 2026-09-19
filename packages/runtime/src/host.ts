@@ -78,7 +78,7 @@ export class RuntimeHost {
     this.providers.initialize();
     await this.chat.start(this.sessions);
     this.navigation.start();
-    await this.agentSessions.start();
+    await this.agentSessions.start(this.providers.getApplicationSettings().agentStatusHooksEnabled);
   }
 
   /** Refreshes repository metadata without making it part of Runtime readiness. */
@@ -203,8 +203,15 @@ export class RuntimeHost {
         return null;
       case 'provider.applicationSettings.get':
         return this.providers.getApplicationSettings();
-      case 'provider.applicationSettings.update':
-        return this.providers.updateApplicationSettings(request.params.patch);
+      case 'provider.applicationSettings.update': {
+        const before = this.providers.getApplicationSettings().agentStatusHooksEnabled;
+        const settings = this.providers.updateApplicationSettings(request.params.patch);
+        if (settings.agentStatusHooksEnabled !== before) {
+          await this.agentSessions.setManagedHooksEnabled(settings.agentStatusHooksEnabled);
+          if (!settings.agentStatusHooksEnabled) this.terminals.suspendAgentStatusUpdates();
+        }
+        return settings;
+      }
       case 'provider.maintenance.prepare':
         return this.providers.prepareMaintenance(request.params.input);
       case 'provider.maintenance.execute':

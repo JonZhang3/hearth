@@ -69,6 +69,7 @@
     "uiFontSize": { "title": "UI フォントサイズ", "description": "Hearth インターフェースで使用する基準フォントサイズを調整します。" },
     "codeFontSize": { "title": "コードフォントサイズ", "description": "ソースコード、コードコンテンツ、ターミナル出力のフォントサイズを調整します。" },
     "reasoningEffort": "推論 Effort",
+    "agentStatusHooks": { "title": "エージェント状態フック", "description": "現在のアプリケーションに作業中、待機中、完了の状態を表示します。オフにすると、現在のアプリケーションが管理するフックを削除し、再インストールを停止します。" },
     "reasoningEffortLevels": { "off": "オフ", "minimal": "最小", "low": "低", "medium": "中", "high": "高", "xhigh": "非常に高い", "max": "最大", "ultra": "Ultra" },
     "gitSourceControl": { "defaultDiffLayoutTitle": "既定の差分レイアウト", "defaultDiffLayoutDescription": "新しく開く Git 差分を並列またはインラインで表示します。", "side-by-side": "並列", "inline": "インライン", "commitMessageModel": "コミットメッセージモデル", "commitMessageModelDescription": "Git コミットメッセージの生成に使用するエージェント、モデル、推論 Effort を選択します。", "commitMessagePrompt": "コミットメッセージプロンプト", "commitMessagePromptDescription": "生成するコミットメッセージの記述指示をカスタマイズします。空にすると既定の指示に戻ります。" },
     "providerStatus": { "authenticated": "認証済み", "available": "利用可能", "checking": "確認中", "disabled": "無効", "notAuthenticated": "未認証", "notFound": "未インストール", "incompatible": "非互換", "unavailable": "利用不可", "connectedAs": "接続中", "revealAccount": "アカウントを表示", "hideAccount": "アカウントを隠す", "updateTo": "{{version}} に更新", "details": { "unknownAuth": "インストール済みで利用可能ですが、認証状態を確認できません。", "login": "ターミナルで `{{command}}` を実行してから、このエージェントを更新してください。" } },

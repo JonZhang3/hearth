@@ -292,6 +292,25 @@ export class TerminalManager {
     return snapshots.updateWorkspace({ ...current, tabs: current.tabs.map((item) => item.id === tabId ? { ...parsed.data, panes: remaining, layout: remove(parsed.data.layout)!, activePaneId: parsed.data.activePaneId === paneId ? remaining[0]!.id : parsed.data.activePaneId } : item) });
   }
 
+  /** Stops presenting stale hook activity without discarding resumable Agent identity. */
+  suspendAgentStatusUpdates(): void {
+    const updatedAt = new Date().toISOString();
+    for (const managed of this.sessions.values()) {
+      const agent = managed.session.agent;
+      if (!agent || agent.activity === 'unknown') continue;
+      managed.session = TerminalSessionSchema.parse({
+        ...managed.session,
+        agent: {
+          ...agent,
+          activity: 'unknown',
+          statusSequence: agent.statusSequence + 1,
+          updatedAt,
+        },
+      });
+      this.publishSession(managed.session);
+    }
+  }
+
   /** Creates a persisted Terminal tab and registers its one-shot Provider launch inside Runtime memory. */
   createProviderTab(input: TerminalProviderTabCreateInput, sessions: SessionSnapshotStore, title: string): TerminalProviderTabCreateResult {
     const workspace = this.storage.getWorkspace(input.workspaceId);
@@ -697,14 +716,19 @@ export class TerminalManager {
     const adapter = this.adapters.get(input.target.kind);
     if (!adapter) throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Terminal target ${input.target.kind} is unavailable.`, true);
     try {
-      const bridgeBinding = input.target.kind === 'local' ? this.agentBridge.register({
+      const bridgeInput = {
         workspaceId: input.workspaceId,
         tabId: input.tabId,
         paneId: input.paneId,
         cwd,
         config: { ...this.agentBridge.getConfigurationEnvironment(), ...recovery?.record.config },
         ...(recovery?.record.sessionFile ? { sessionFile: recovery.record.sessionFile } : {}),
-      }) : undefined;
+      };
+      const bridgeBinding = input.target.kind === 'local'
+        ? this.agentBridge.register(bridgeInput)
+        : input.target.kind === 'wsl'
+          ? await this.agentBridge.registerWsl(input.target.distro, bridgeInput)
+          : undefined;
       let processHandle: TerminalProcessHandle;
       let recoveryLaunchFailed = false;
       const agentLaunch = recovery

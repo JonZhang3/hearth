@@ -69,6 +69,7 @@
     "uiFontSize": { "title": "UI 字號", "description": "調整 Hearth 介面使用的基準字號。" },
     "codeFontSize": { "title": "程式碼字體大小", "description": "調整原始碼、程式碼內容和終端輸出使用的字號。" },
     "reasoningEffort": "推理強度",
+    "agentStatusHooks": { "title": "智能體狀態掛鉤", "description": "在目前應用程式中顯示工作中、等待中和完成狀態。關閉後將移除目前應用程式管理的掛鉤並停止重新安裝。" },
     "reasoningEffortLevels": { "off": "關閉", "minimal": "最低", "low": "低", "medium": "中", "high": "高", "xhigh": "超高", "max": "最高", "ultra": "Ultra" },
     "gitSourceControl": { "defaultDiffLayoutTitle": "預設差異版面", "defaultDiffLayoutDescription": "選擇新開啟的 Git 差異使用並排或內嵌版面。", "side-by-side": "並排", "inline": "內嵌", "commitMessageModel": "提交訊息模型", "commitMessageModelDescription": "選擇用於生成 Git 提交訊息的智能體、模型與推理強度。", "commitMessagePrompt": "提交訊息提示詞", "commitMessagePromptDescription": "自訂生成提交訊息時使用的撰寫要求。清空後恢復預設要求。" },
     "providerStatus": { "authenticated": "已驗證", "available": "可用", "checking": "檢查中", "disabled": "已停用", "notAuthenticated": "未驗證", "notFound": "未安裝", "incompatible": "不相容", "unavailable": "無法使用", "connectedAs": "已連線為", "revealAccount": "顯示帳號", "hideAccount": "隱藏帳號", "updateTo": "更新至 {{version}}", "details": { "unknownAuth": "已安裝並可用，但無法驗證認證狀態。", "login": "在終端機中執行 `{{command}}`，然後重新整理此智能體。" } },

@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import type { RuntimeStorage, TerminalAgentRecoveryRecord } from './storage.ts';
 import {
   AgentSessionBridge,
+  buildWindowsManagedHookCommand,
+  buildWindowsAgentHookScript,
   buildOpenCodePluginSource,
   buildAgentResumeArgv,
   buildPiExtensionSource,
@@ -75,6 +77,64 @@ describe('agent session recovery', () => {
       CLAUDE_CONFIG_DIR: 'relative',
       API_KEY: 'secret',
     })).toEqual({ CODEX_HOME: '/tmp/codex' });
+  });
+
+  test('gates live and replayed reports while managed hooks are disabled', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-agent-hooks-disabled-'));
+    const bridge = new AgentSessionBridge({
+      saveTerminalAgentRecovery: () => undefined,
+      deleteTerminalAgentRecovery: () => undefined,
+    } as unknown as RuntimeStorage, directory);
+    const updates: string[] = [];
+    try {
+      await bridge.start(false);
+      bridge.onUpdate((update) => updates.push(update.activity));
+      const registration = bridge.register({ workspaceId: 'workspace-1', tabId: 'tab-1', paneId: 'pane-1', cwd: '/workspace', config: {} });
+      expect(registration.env.HEARTH_AGENT_SESSION_TOKEN).toBe(registration.token);
+      expect(registration.env.HEARTH_AGENT_SESSION_ENDPOINT).toBeTruthy();
+      expect(existsSync(registration.env.HEARTH_AGENT_SESSION_SPOOL_FILE!)).toBeTrue();
+      const wslRegistration = await bridge.registerWsl('Ubuntu', {
+        workspaceId: 'workspace-1', tabId: 'tab-wsl', paneId: 'pane-wsl', cwd: '/workspace', config: {},
+      });
+      expect(wslRegistration.env).toMatchObject({
+        HEARTH_AGENT_SESSION_ENDPOINT: '',
+        HEARTH_AGENT_SESSION_TOKEN: wslRegistration.token,
+        HEARTH_AGENT_SESSION_SPOOL_FILE: '',
+      });
+      expect(wslRegistration.env.HEARTH_AGENT_SESSION_ENDPOINT_FILE).toMatch(/^\.cache\/hearth\/agent-hooks\/.+\/endpoint\.env$/);
+      const endpoint = readFileSync(join(directory, 'endpoint.env'), 'utf8').trim().split('=')[1]!;
+      const post = () => fetch(`${endpoint}/hook/codex`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hearth-agent-session-token': registration.token },
+        body: JSON.stringify({ hook_event_name: 'Stop', session_id: 'session-1' }),
+      });
+      const response = await post();
+      expect(response.status).toBe(204);
+      expect(updates).toEqual([]);
+
+      await bridge.setManagedHooksEnabled(true);
+      expect((await post()).status).toBe(204);
+      expect(updates).toEqual(['done']);
+    } finally {
+      await bridge.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('builds a bounded Windows hook launcher without interpolating payloads into commands', () => {
+    const source = buildWindowsAgentHookScript('claude');
+    expect(source).toContain('# hearth-agent-session');
+    expect(source).toContain("[Console]::Out.WriteLine('{}')");
+    expect(source).toContain('[Console]::In.ReadToEnd()');
+    expect(source).toContain('-TimeoutSec 1');
+    expect(source).toContain('HEARTH_AGENT_SESSION_SPOOL_FILE');
+    expect(source).toContain('$spoolSize -lt 5242880');
+  });
+
+  test('runs generated Windows hooks with a process-scoped execution-policy override', () => {
+    const command = buildWindowsManagedHookCommand('C:\\Users\\Test User\\hooks\\hearth-agent-session-codex.ps1', 'C:\\Windows');
+    expect(command).toContain('powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File');
+    expect(command).toContain('"C:\\Users\\Test User\\hooks\\hearth-agent-session-codex.ps1"');
   });
 
   test('binds hook reports to a random token and rejects malicious session identities', async () => {

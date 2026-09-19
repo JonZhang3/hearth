@@ -459,7 +459,6 @@ function startRuntime(): void {
       ...process.env,
       HEARTH_DATA_ROOT: hearthDataRoot,
       HEARTH_WORK_ROOT: hearthWorkRoot,
-      HEARTH_AGENT_HOOKS_ENABLED: '1',
     },
   });
 

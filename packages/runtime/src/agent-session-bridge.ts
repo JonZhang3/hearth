@@ -31,6 +31,7 @@ import {
   resolveAgentHookChatTitle,
   type AgentChatTitle,
 } from './agent-session-title.ts';
+import { WslAgentHookRelayManager } from './wsl-agent-hook-relay.ts';
 
 const MAX_REQUEST_BYTES = 256 * 1024;
 const MANAGED_MARKER = 'hearth-agent-session';
@@ -77,6 +78,7 @@ interface BridgeBinding {
   providerSessionId?: string;
   turnTranscriptOffset?: number;
   sessionFile?: string;
+  spoolFile?: string;
 }
 
 /** Receives authenticated, non-secret session identity emitted by supported CLI hooks. */
@@ -86,11 +88,23 @@ export class AgentSessionBridge {
   private endpoint?: string;
   private probe: AgentRuntimeProbe = { environment: {}, executables: {} };
   private updateListener?: (update: AgentHookUpdate) => void;
+  private hooksEnabled = true;
+  private reconciliationGeneration = 0;
+  private reconciliationTail: Promise<void> = Promise.resolve();
+  private readonly wslRelays: WslAgentHookRelayManager;
 
-  constructor(private readonly storage: RuntimeStorage, private readonly scriptsDirectory: string) {}
+  constructor(private readonly storage: RuntimeStorage, private readonly scriptsDirectory: string) {
+    this.wslRelays = new WslAgentHookRelayManager({
+      scriptsDirectory,
+      endpoint: () => this.endpoint,
+      openCodePluginSource: buildOpenCodePluginSource(),
+      piExtensionSource: buildPiExtensionSource(),
+    });
+  }
 
-  async start(): Promise<void> {
+  async start(hooksEnabled = true): Promise<void> {
     if (this.server) return;
+    this.hooksEnabled = hooksEnabled;
     this.probe = await probeAgentRuntime();
     this.server = createServer((request, response) => void this.handle(request, response));
     await new Promise<void>((resolve, reject) => {
@@ -101,22 +115,51 @@ export class AgentSessionBridge {
     if (!address || typeof address === 'string') throw new Error('Agent session bridge did not bind a TCP port.');
     this.endpoint = `http://127.0.0.1:${address.port}`;
     writeEndpointFile(join(this.scriptsDirectory, ENDPOINT_FILE_NAME), this.endpoint);
-    if (process.env.HEARTH_AGENT_HOOKS_ENABLED === '1') installManagedAgentHooks(this.scriptsDirectory, this.probe);
+    if (this.hooksEnabled) {
+      installManagedAgentHooks(this.scriptsDirectory, this.probe);
+    } else {
+      removeManagedAgentHooks(this.scriptsDirectory, this.probe);
+      await this.wslRelays.setEnabled(false);
+    }
+  }
+
+  /** Reconciles the persisted preference while preventing stale installs from winning. */
+  async setManagedHooksEnabled(enabled: boolean): Promise<void> {
+    this.hooksEnabled = enabled;
+    const generation = ++this.reconciliationGeneration;
+    if (!enabled) {
+      for (const binding of this.bindings.values()) {
+        if (binding.spoolFile) clearSpoolFile(binding.spoolFile);
+      }
+    }
+    const wslReconciliation = this.wslRelays.setEnabled(enabled);
+    const reconciliation = this.reconciliationTail.then(() => {
+      if (generation !== this.reconciliationGeneration) return;
+      if (enabled) installManagedAgentHooks(this.scriptsDirectory, this.probe);
+      else removeManagedAgentHooks(this.scriptsDirectory, this.probe);
+    });
+    this.reconciliationTail = reconciliation.catch(() => undefined);
+    await Promise.all([reconciliation, wslReconciliation]);
+  }
+
+  isManagedHooksEnabled(): boolean {
+    return this.hooksEnabled;
   }
 
   register(binding: Omit<BridgeBinding, 'preserveRecoveryOnEnd' | 'turnSequence'>): { token: string; env: Record<string, string>; replay: () => void } {
     if (!this.endpoint) throw new Error('Agent session bridge is not started.');
     const token = randomBytes(32).toString('hex');
+    const spoolDirectory = join(this.scriptsDirectory, 'spool');
+    const paneHash = createHash('sha256').update(`${binding.workspaceId}\0${binding.tabId}\0${binding.paneId}`).digest('hex');
+    const spoolFile = join(spoolDirectory, `${paneHash}.jsonl`);
     this.bindings.set(token, {
       ...binding,
       config: { ...this.probe.environment, ...binding.config },
       preserveRecoveryOnEnd: false,
       turnSequence: 0,
+      spoolFile,
     });
-    const spoolDirectory = join(this.scriptsDirectory, 'spool');
     mkdirSync(spoolDirectory, { recursive: true, mode: 0o700 });
-    const paneHash = createHash('sha256').update(`${binding.workspaceId}\0${binding.tabId}\0${binding.paneId}`).digest('hex');
-    const spoolFile = join(spoolDirectory, `${paneHash}.jsonl`);
     if (!existsSync(spoolFile)) writeFileSync(spoolFile, '', { mode: 0o600 });
     return {
       token,
@@ -130,9 +173,43 @@ export class AgentSessionBridge {
     };
   }
 
+  async registerWsl(
+    distro: string,
+    binding: Omit<BridgeBinding, 'preserveRecoveryOnEnd' | 'turnSequence'>,
+  ): Promise<{ token: string; env: Record<string, string>; replay: () => void }> {
+    const registration = this.register(binding);
+    if (!this.hooksEnabled) {
+      await this.wslRelays.prepareDisabled(distro);
+      return {
+        ...registration,
+        env: {
+          HEARTH_AGENT_SESSION_ENDPOINT: '',
+          HEARTH_AGENT_SESSION_ENDPOINT_FILE: this.wslRelays.getGuestEndpointFilePath(),
+          HEARTH_AGENT_SESSION_TOKEN: registration.token,
+          HEARTH_AGENT_SESSION_SPOOL_FILE: '',
+        },
+      };
+    }
+    const endpointFile = await this.wslRelays.ensure(distro);
+    if (!endpointFile) return { ...registration, env: disabledHookEnvironment() };
+    return {
+      ...registration,
+      env: {
+        HEARTH_AGENT_SESSION_ENDPOINT: '',
+        HEARTH_AGENT_SESSION_ENDPOINT_FILE: endpointFile,
+        HEARTH_AGENT_SESSION_TOKEN: registration.token,
+        HEARTH_AGENT_SESSION_SPOOL_FILE: '',
+      },
+    };
+  }
+
   /** Replays bounded, pane-owned hook events without generating historical notifications. */
   private drainSpool(path: string, token: string): void {
     if (!existsSync(path)) return;
+    if (!this.hooksEnabled) {
+      clearSpoolFile(path);
+      return;
+    }
     try {
       const binding = this.bindings.get(token);
       const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean).slice(-1_024);
@@ -196,7 +273,11 @@ export class AgentSessionBridge {
   }
 
   getLaunchEnvironment(): Record<string, string> {
-    return { ...(this.probe.path ? { PATH: this.probe.path } : {}), ...this.probe.environment };
+    return {
+      ...(this.probe.path ? { PATH: this.probe.path } : {}),
+      ...this.probe.environment,
+      ...(!this.hooksEnabled ? disabledHookEnvironment() : {}),
+    };
   }
 
   /** Resolves the current Provider-owned title for one authenticated Terminal binding. */
@@ -212,6 +293,7 @@ export class AgentSessionBridge {
   }
 
   async close(): Promise<void> {
+    this.wslRelays.close();
     this.bindings.clear();
     const server = this.server;
     this.server = undefined;
@@ -226,6 +308,10 @@ export class AgentSessionBridge {
     const binding = typeof token === 'string' ? this.bindings.get(token) : undefined;
     if (request.method !== 'POST' || !source || !binding) {
       response.writeHead(404).end();
+      return;
+    }
+    if (!this.hooksEnabled) {
+      response.writeHead(204).end();
       return;
     }
     try {
@@ -586,6 +672,23 @@ function writeEndpointFile(path: string, endpoint: string): void {
   renameSync(temporary, path);
 }
 
+function disabledHookEnvironment(): Record<string, string> {
+  return {
+    HEARTH_AGENT_SESSION_ENDPOINT: '',
+    HEARTH_AGENT_SESSION_ENDPOINT_FILE: '',
+    HEARTH_AGENT_SESSION_TOKEN: '',
+    HEARTH_AGENT_SESSION_SPOOL_FILE: '',
+  };
+}
+
+function clearSpoolFile(path: string): void {
+  try {
+    writeFileSync(path, '', { mode: 0o600 });
+  } catch {
+    // Generated delivery state is best-effort and must not block preference changes.
+  }
+}
+
 /** Returns only configuration locations required to reopen provider-owned state. */
 export function readAgentConfigEnvironment(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const result: Record<string, string> = {};
@@ -649,10 +752,15 @@ function probeFromEnvironment(env: NodeJS.ProcessEnv): AgentRuntimeProbe {
 }
 
 function resolveExecutableInPath(name: string, pathValue: string | undefined): string | undefined {
+  const extensions = process.platform === 'win32'
+    ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').map((extension) => extension.toLowerCase())]
+    : [''];
   for (const directory of (pathValue ?? '').split(process.platform === 'win32' ? ';' : ':')) {
     if (!directory) continue;
-    const candidate = join(directory, name);
-    if (isExecutable(candidate)) return candidate;
+    for (const extension of extensions) {
+      const candidate = join(directory, `${name}${extension}`);
+      if (isExecutable(candidate)) return candidate;
+    }
   }
   return undefined;
 }
@@ -667,15 +775,15 @@ function isExecutable(path: string): boolean {
 }
 
 export function installManagedAgentHooks(scriptsDirectory: string, probe: AgentRuntimeProbe): void {
-  if (process.platform === 'win32') return;
   mkdirSync(scriptsDirectory, { recursive: true });
   const scripts = new Map<TerminalAgentKind, string>();
   for (const agent of AGENT_KINDS) {
     if (!probe.executables[agent]) continue;
-    const path = join(scriptsDirectory, `${MANAGED_MARKER}-${agent}.sh`);
+    const extension = process.platform === 'win32' ? 'ps1' : 'sh';
+    const path = join(scriptsDirectory, `${MANAGED_MARKER}-${agent}.${extension}`);
     // This dedicated application directory also contains older generated scripts
     // without an ownership marker; refresh them without touching user hook files.
-    writeManagedFile(path, posixHookScript(agent), false);
+    writeManagedFile(path, process.platform === 'win32' ? buildWindowsAgentHookScript(agent) : posixHookScript(agent), false);
     scripts.set(agent, path);
   }
   const installs = [
@@ -692,11 +800,19 @@ export function installManagedAgentHooks(scriptsDirectory: string, probe: AgentR
 
 /** Removes only entries and files carrying this Runtime's marker. */
 export function removeManagedAgentHooks(scriptsDirectory: string, probe: AgentRuntimeProbe): void {
-  removeClaudeHook(probe.environment.CLAUDE_CONFIG_DIR);
-  removeCodexHook(probe.environment.CODEX_HOME);
-  removeManagedFile(join(probe.environment.OPENCODE_CONFIG_DIR || join(homedir(), '.config', 'opencode'), 'plugins', `${MANAGED_MARKER}.js`));
-  removeManagedFile(join(probe.environment.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent'), 'extensions', `${MANAGED_MARKER}.ts`));
-  for (const agent of AGENT_KINDS) removeManagedFile(join(scriptsDirectory, `${MANAGED_MARKER}-${agent}.sh`));
+  const removals = [
+    () => removeClaudeHook(probe.environment.CLAUDE_CONFIG_DIR),
+    () => removeCodexHook(probe.environment.CODEX_HOME),
+    () => removeManagedFile(join(probe.environment.OPENCODE_CONFIG_DIR || join(homedir(), '.config', 'opencode'), 'plugins', `${MANAGED_MARKER}.js`)),
+    () => removeManagedFile(join(probe.environment.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent'), 'extensions', `${MANAGED_MARKER}.ts`)),
+  ];
+  for (const remove of removals) {
+    try { remove(); } catch { /* One inaccessible integration must not block the others. */ }
+  }
+  for (const agent of AGENT_KINDS) {
+    removeManagedFile(join(scriptsDirectory, `${MANAGED_MARKER}-${agent}.sh`));
+    removeManagedFile(join(scriptsDirectory, `${MANAGED_MARKER}-${agent}.ps1`));
+  }
 }
 
 function posixHookScript(agent: TerminalAgentKind): string {
@@ -714,6 +830,36 @@ function posixHookScript(agent: TerminalAgentKind): string {
     `    [ "$size" -ge 5242880 ] || printf '{"source":"${agent}","receivedAt":%s,"payload":%s}\\n' "$(($(date +%s 2>/dev/null || printf 0) * 1000))" "$payload" >> "$HEARTH_AGENT_SESSION_SPOOL_FILE" 2>/dev/null || true\n` +
     '  fi\n' +
     'fi\nexit 0\n';
+}
+
+export function buildWindowsAgentHookScript(agent: TerminalAgentKind): string {
+  const response = agent === 'claude' ? "[Console]::Out.WriteLine('{}')\n" : '';
+  return `# ${MANAGED_MARKER}\n` +
+    "$ErrorActionPreference = 'Stop'\n" +
+    response +
+    "$token = $env:HEARTH_AGENT_SESSION_TOKEN\n" +
+    "if ([string]::IsNullOrWhiteSpace($token)) { exit 0 }\n" +
+    "$endpoint = $env:HEARTH_AGENT_SESSION_ENDPOINT\n" +
+    "$endpointFile = $env:HEARTH_AGENT_SESSION_ENDPOINT_FILE\n" +
+    "if (-not [string]::IsNullOrWhiteSpace($endpointFile) -and (Test-Path -LiteralPath $endpointFile)) {\n" +
+    "  $line = Get-Content -LiteralPath $endpointFile -ErrorAction SilentlyContinue | Where-Object { $_ -like 'HEARTH_AGENT_SESSION_ENDPOINT=*' } | Select-Object -Last 1\n" +
+    "  if ($line) { $endpoint = $line.Substring('HEARTH_AGENT_SESSION_ENDPOINT='.Length).Trim() }\n" +
+    "}\n" +
+    "if ([string]::IsNullOrWhiteSpace($endpoint)) { exit 0 }\n" +
+    "$payload = [Console]::In.ReadToEnd()\n" +
+    "try {\n" +
+    `  Invoke-WebRequest -UseBasicParsing -Method Post -Uri ($endpoint + '/hook/${agent}') -Headers @{ 'X-Hearth-Agent-Session-Token' = $token } -ContentType 'application/json' -Body $payload -TimeoutSec 1 | Out-Null\n` +
+    "} catch {\n" +
+    "  $spool = $env:HEARTH_AGENT_SESSION_SPOOL_FILE\n" +
+    "  if (-not [string]::IsNullOrWhiteSpace($spool)) {\n" +
+    "    $spoolSize = if (Test-Path -LiteralPath $spool) { (Get-Item -LiteralPath $spool -ErrorAction SilentlyContinue).Length } else { 0 }\n" +
+    "    if ($spoolSize -lt 5242880) {\n" +
+    `      $record = @{ source = '${agent}'; receivedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); payload = ($payload | ConvertFrom-Json) } | ConvertTo-Json -Compress -Depth 32\n` +
+    "      try { Add-Content -LiteralPath $spool -Value $record -Encoding UTF8 } catch {}\n" +
+    "    }\n" +
+    "  }\n" +
+    "}\n" +
+    "exit 0\n";
 }
 
 function managedCommandMatches(value: unknown, agent: TerminalAgentKind): boolean {
@@ -764,7 +910,7 @@ function installClaudeHook(scriptPath: string, configDirectory?: string): void {
   if (!config) return;
   const hooks = readHooksMap(config);
   if (!hooks) return;
-  const command = `/bin/sh ${quotePosix(scriptPath)}`;
+  const command = managedHookCommand(scriptPath);
   for (const event of ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PreToolUse', 'Stop', 'SessionEnd']) {
     if (hooks[event] !== undefined && !Array.isArray(hooks[event])) return;
     const current = Array.isArray(hooks[event]) ? hooks[event] as unknown[] : [];
@@ -793,7 +939,7 @@ function installCodexHook(scriptPath: string, configDirectory?: string): void {
   if (!config) return;
   const hooks = readHooksMap(config);
   if (!hooks) return;
-  const command = `/bin/sh ${quotePosix(scriptPath)}`;
+  const command = managedHookCommand(scriptPath);
   const trustEntries: Array<{ key: string; hash: string }> = [];
   const recognizedHashes = new Map<string, Set<string>>();
   const events = [
@@ -1126,6 +1272,16 @@ function removeManagedFile(path: string): void {
 
 function quotePosix(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+export function buildWindowsManagedHookCommand(scriptPath: string, systemRoot = process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows'): string {
+  const executable = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  return `"${executable.replaceAll('"', '""')}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${scriptPath.replaceAll('"', '""')}"`;
+}
+
+function managedHookCommand(scriptPath: string): string {
+  if (process.platform !== 'win32') return `/bin/sh ${quotePosix(scriptPath)}`;
+  return buildWindowsManagedHookCommand(scriptPath);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

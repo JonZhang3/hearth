@@ -238,6 +238,7 @@ interface PreferencesSlice {
 interface ProvidersSlice {
   providerEntries: ProviderSettingsEntry[];
   providerApplicationSettings?: ProviderApplicationSettings;
+  providerApplicationSettingsSaving: boolean;
   providersLoading: boolean;
   providersRefreshingAll: boolean;
   providerRefreshingIds: ProviderInstanceId[];
@@ -413,6 +414,7 @@ const chatDesiredConfigurations = new Map<ThreadId, {
 }>();
 let providerLoadPromise: Promise<void> | undefined;
 const providerSaveQueues = new Map<ProviderInstanceId, Promise<unknown>>();
+let providerApplicationSettingsSaveTail: Promise<unknown> = Promise.resolve();
 let externalApplicationLoadPromise: Promise<void> | undefined;
 let workspaceAgentSummaryGeneration = 0;
 const AGENT_COMPLETION_READ_STORAGE_KEY = 'hearth-sidebar-agent-completion-read-ids';
@@ -3026,6 +3028,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     providerEntries: [],
     providerApplicationSettings: undefined,
+    providerApplicationSettingsSaving: false,
     providersLoading: false,
     providersRefreshingAll: false,
     providerRefreshingIds: [],
@@ -3136,9 +3139,28 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
     },
     async updateProviderApplicationSettings(patch) {
-      const providerApplicationSettings = await window.hearth.providers.updateApplicationSettings(patch);
-      set({ providerApplicationSettings });
-      return providerApplicationSettings;
+      set({ providerApplicationSettingsSaving: true });
+      const operation = providerApplicationSettingsSaveTail
+        .catch(() => undefined)
+        .then(async () => {
+          try {
+            const providerApplicationSettings = await window.hearth.providers.updateApplicationSettings(patch);
+            set({ providerApplicationSettings, providersError: undefined });
+            return providerApplicationSettings;
+          } catch (reason) {
+            set({ providersError: errorMessage(reason) });
+            throw reason;
+          }
+        });
+      providerApplicationSettingsSaveTail = operation;
+      try {
+        return await operation;
+      } finally {
+        if (providerApplicationSettingsSaveTail === operation) {
+          providerApplicationSettingsSaveTail = Promise.resolve();
+          set({ providerApplicationSettingsSaving: false });
+        }
+      }
     },
     async maintainProvider(input) {
       const result = await window.hearth.providers.maintain(input);

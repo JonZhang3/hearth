@@ -297,6 +297,7 @@ export const DEFAULT_COMMIT_MESSAGE_PROMPT = [
 export const MAX_COMMIT_MESSAGE_PROMPT_LENGTH = 4_000;
 
 export const ProviderApplicationSettingsSchema = z.object({
+  agentStatusHooksEnabled: z.boolean().default(true),
   checkForUpdates: z.boolean().default(true),
   defaultChatModel: ModelSelectionSchema.nullable().default(null),
   commitMessageModel: ModelSelectionSchema.nullable().default(null),
@@ -305,6 +306,7 @@ export const ProviderApplicationSettingsSchema = z.object({
 export type ProviderApplicationSettings = z.infer<typeof ProviderApplicationSettingsSchema>;
 export const ProviderApplicationSettingsPatchSchema = z
   .object({
+    agentStatusHooksEnabled: z.boolean().optional(),
     checkForUpdates: z.boolean().optional(),
     defaultChatModel: ModelSelectionSchema.nullable().optional(),
     commitMessageModel: ModelSelectionSchema.nullable().optional(),

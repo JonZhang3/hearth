@@ -1077,12 +1077,14 @@ test('runtime storage persists application-wide Provider settings', () => {
   const storage = new RuntimeStorage(':memory:');
   const initial = storage.getProviderApplicationSettings();
   assert.deepEqual(initial, {
+    agentStatusHooksEnabled: true,
     checkForUpdates: true,
     defaultChatModel: null,
     commitMessageModel: null,
     commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT,
   });
   const saved = storage.saveProviderApplicationSettings({
+    agentStatusHooksEnabled: false,
     checkForUpdates: false,
     defaultChatModel: null,
     commitMessageModel: {
@@ -1124,6 +1126,7 @@ test('runtime storage drops the removed text-generation preference without a SQL
 
     const reopened = new RuntimeStorage(path);
     assert.deepEqual(reopened.getProviderApplicationSettings(), {
+      agentStatusHooksEnabled: true,
       checkForUpdates: false,
       defaultChatModel: null,
       commitMessageModel: null,

@@ -690,10 +690,11 @@ function FontSizeInput({ value, minimum, maximum, label, onChange }: FontSizeInp
 /** Coordinates update preferences and Provider instance management. */
 function ProviderSettings() {
   const { t } = useTranslation();
-  const { entries, applicationSettings, loading, refreshingAll, refreshingOne, error, refreshProviders, updateApplicationSettings } = useAppStore(
+  const { entries, applicationSettings, applicationSettingsSaving, loading, refreshingAll, refreshingOne, error, refreshProviders, updateApplicationSettings } = useAppStore(
     useShallow((state) => ({
       entries: state.providerEntries,
       applicationSettings: state.providerApplicationSettings,
+      applicationSettingsSaving: state.providerApplicationSettingsSaving,
       loading: state.providersLoading,
       refreshingAll: state.providersRefreshingAll,
       refreshingOne: state.providerRefreshingIds.length > 0,
@@ -739,8 +740,16 @@ function ProviderSettings() {
             />
           </div>
         </SettingsRow>
+        <SettingsRow id="provider-agent-status-hooks" label={t('settings.agentStatusHooks.title')} description={t('settings.agentStatusHooks.description')}>
+          <Switch
+            checked={applicationSettings?.agentStatusHooksEnabled ?? true}
+            aria-label={t('settings.agentStatusHooks.title')}
+            disabled={!applicationSettings || applicationSettingsSaving}
+            onCheckedChange={(agentStatusHooksEnabled) => void updateApplicationSettings({ agentStatusHooksEnabled }).catch(() => undefined)}
+          />
+        </SettingsRow>
         <SettingsRow id="provider-update-checks" label={t('settings.providers.updateChecks')} description={t('settings.providers.updateChecksDescription')}>
-          <Switch checked={applicationSettings?.checkForUpdates ?? true} aria-label={t('settings.providers.updateChecks')} disabled={!applicationSettings} onCheckedChange={(checkForUpdates) => void updateApplicationSettings({ checkForUpdates })} />
+          <Switch checked={applicationSettings?.checkForUpdates ?? true} aria-label={t('settings.providers.updateChecks')} disabled={!applicationSettings || applicationSettingsSaving} onCheckedChange={(checkForUpdates) => void updateApplicationSettings({ checkForUpdates }).catch(() => undefined)} />
         </SettingsRow>
       </SettingsSection>
 
@@ -1351,6 +1360,14 @@ function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettin
       label: t('settings.providers.defaultChatModel'),
       description: t('settings.providers.defaultChatModelDescription'),
       keywords: ['agent', 'provider', 'model', 'effort', 'chat'],
+    },
+    {
+      id: 'provider-agent-status-hooks',
+      section: 'providers',
+      sectionLabel: sectionLabel('providers'),
+      label: t('settings.agentStatusHooks.title'),
+      description: t('settings.agentStatusHooks.description'),
+      keywords: ['agent', 'hooks', 'status', 'working', 'waiting', 'done', 'remove', 'restore', 'config'],
     },
     {
       id: 'provider-update-checks',
