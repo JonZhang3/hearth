@@ -1026,7 +1026,9 @@ export function MorphingTabs({
                     ) : null}
                     <span
                       className={cn(
-                        "min-w-0 truncate text-xs font-medium leading-tight",
+                        // Leave room for an italic glyph's right overhang before
+                        // truncation clips the label at its content boundary.
+                        "min-w-0 truncate pr-0.5 text-xs font-normal leading-tight",
                         classNames?.label,
                         item.labelClassName,
                       )}
