@@ -643,7 +643,10 @@ test('runtime storage synchronizes one native session into one durable Thread', 
   const message = ChatMessageSchema.parse({ id: 'provider-history-message', threadId, ordinal: 0, role: 'user', content: 'Original prompt', status: 'done', createdAt, updatedAt: createdAt });
   const obsoleteActivity = ChatActivitySchema.parse({ id: 'provider-history-obsolete', threadId, ordinal: 1, kind: 'tool', eventType: 'history.tool', status: 'done', title: 'Obsolete', payload: {}, createdAt, updatedAt: createdAt });
 
-  const first = storage.importProviderHistory('codex', 'native-thread', thread, session, [{ nativeKey: 'native-message', value: message }], [{ nativeKey: 'obsolete-activity', value: obsoleteActivity }]);
+  const first = storage.importProviderHistory('codex', 'native-thread', thread, session, [{ nativeKey: 'native-message', value: message }], [{ nativeKeys: ['activity-call', 'activity-result'], value: obsoleteActivity }]);
+  assert.equal(storage.getChatSnapshot(threadId)?.activities.length, 1);
+  assert.equal(storage.getProviderHistoryProjection('codex', 'native-thread', 'activity-call', 'activity'), obsoleteActivity.id);
+  assert.equal(storage.getProviderHistoryProjection('codex', 'native-thread', 'activity-result', 'activity'), obsoleteActivity.id);
   const second = storage.importProviderHistory('codex', 'native-thread', first, session, [{ nativeKey: 'native-message', value: { ...message, content: 'Updated prompt' } }], []);
   assert.equal(storage.getChatSnapshot(threadId)?.activities.some(({ id }) => id === obsoleteActivity.id), false);
 
@@ -675,8 +678,15 @@ test('runtime storage synchronizes one native session into one durable Thread', 
   assert.equal(binding?.nativeSessionId, 'native-thread');
   assert.equal(binding?.threadId, threadId);
   assert.equal(binding?.synchronizedAt, synchronized.updatedAt);
+  assert.equal(binding?.activatedAt, null);
   assert.equal(binding?.nativeUpdatedAt, '2026-09-14T09:00:00.000Z');
   assert.equal(binding?.lastSyncError, null);
+  const continuedAt = '2026-09-14T09:30:00.000Z';
+  acceptUserMessage(storage, ChatMessageSchema.parse({
+    id: 'provider-history-continuation', threadId, ordinal: synchronized.nextOrdinal,
+    role: 'user', content: 'Continue locally', status: 'done', createdAt: continuedAt, updatedAt: continuedAt,
+  }));
+  assert.equal(storage.getProviderHistoryBinding(threadId)?.activatedAt, continuedAt);
   storage.saveSession({ ...session, status: 'ready', updatedAt: '2026-09-14T10:00:00.000Z' });
   assert.equal(storage.getProviderHistoryBinding(threadId)?.synchronizedAt, synchronized.updatedAt);
   storage.close();
@@ -707,6 +717,7 @@ test('runtime storage binds a Hearth-created Provider session once its native cu
   assert.equal(binding?.nativeSessionId, 'native-created-in-hearth');
   assert.equal(binding?.threadId, threadId);
   assert.equal(binding?.synchronizedAt, '1970-01-01T00:00:00.000Z');
+  assert.equal(binding?.activatedAt, createdAt);
   assert.equal(binding?.nativeUpdatedAt, null);
   assert.equal(binding?.lastSyncError, null);
   storage.close();

@@ -176,8 +176,6 @@ export class ChatManager {
   private readonly operations = new Map<ThreadId, Promise<unknown>>();
   private commandTail: Promise<unknown> = Promise.resolve();
   private readonly providerOperations = new Map<ThreadId, Promise<void>>();
-  private readonly preparedProviderHistory = new Set<ThreadId>();
-  private readonly ownedProviderSessions = new Set<ThreadId>();
   private readonly checkpointBegins = new Map<ChatMessageId, Promise<void>>();
   private readonly pendingCheckpointNativeTurns = new Map<ThreadId, string>();
   private readonly checkpointFinishes = new Map<ThreadId, Promise<void>>();
@@ -384,11 +382,15 @@ export class ChatManager {
     const selected = this.decodeHistoryKey(input.sessionKey);
     const native = (await adapter.listHistory(workspace.path)).find(({ nativeSessionId }) => nativeSessionId === selected.nativeSessionId);
     if (!native) throw new HearthRuntimeError('PROVIDER_HISTORY_NOT_FOUND', 'The selected Agent session is no longer available.');
-    const transcript = await adapter.readHistory(native, workspace.path);
     const existingId = this.storage.getProviderHistoryThread(input.providerInstanceId, native.nativeSessionId);
     const existing = existingId ? this.storage.getChatThread(existingId) : undefined;
     if (existing && existing.workspaceId !== input.workspaceId) throw new HearthRuntimeError('CHAT_WORKSPACE_MISMATCH', 'The imported conversation belongs to another Workspace.');
+    const binding = existing ? this.storage.getProviderHistoryBinding?.(existing.id) : undefined;
+    if (existing && binding?.activatedAt) {
+      return this.openTab({ workspaceId: input.workspaceId, threadId: existing.id, tabId: input.tabId, targetGroupId: input.targetGroupId, openMode: 'pinned' }, snapshots);
+    }
     if (existing?.activeTurnId || existing?.status === 'running') throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Finish the active task before synchronizing Agent history.');
+    const transcript = await adapter.readHistory(native, workspace.path);
     const selection = this.historyModelSelection(input.providerInstanceId, transcript.session.modelId);
     const now = new Date().toISOString();
     const threadId = existing?.id ?? ThreadIdSchema.parse(randomUUID());
@@ -411,14 +413,14 @@ export class ChatManager {
     return this.openTab({ workspaceId: input.workspaceId, threadId, tabId: input.tabId, targetGroupId: input.targetGroupId, openMode: 'pinned' }, snapshots);
   }
 
-  /** Reconciles the complete native transcript with durable projections while preserving local identities. */
-  private async synchronizeImportedProviderHistory(threadId: ThreadId, required: boolean, allowPendingTurn = false): Promise<ChatThreadSnapshot> {
+  /** Reconciles a dormant imported transcript before Hearth accepts its first local message. */
+  private async synchronizeImportedProviderHistory(threadId: ThreadId, required: boolean): Promise<ChatThreadSnapshot> {
     const binding = this.storage.getProviderHistoryBinding?.(threadId);
-    if (!binding) return this.get(threadId);
+    if (!binding || binding.activatedAt !== null) return this.get(threadId);
     if (!required && !binding.lastSyncError && Date.now() - Date.parse(binding.synchronizedAt) < 2_000) return this.get(threadId);
     const existing = this.requireActiveThread(threadId);
     const startingSequence = this.storage.getChatThreadSequence(threadId);
-    if (existing.activeTurnId || (existing.status === 'running' && !allowPendingTurn)) {
+    if (existing.activeTurnId || existing.status === 'running') {
       const error = new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Finish the active task before synchronizing Agent history.');
       if (required) throw error;
       return this.get(threadId);
@@ -444,7 +446,10 @@ export class ChatManager {
       });
       const projections = await this.projectProviderHistory(providerInstanceId, binding.nativeSessionId, threadId, transcript);
       const latest = this.requireActiveThread(threadId);
-      if (this.storage.getChatThreadSequence(threadId) !== startingSequence || latest.activeTurnId || (latest.status === 'running' && !allowPendingTurn)) return this.get(threadId);
+      if (this.storage.getChatThreadSequence(threadId) !== startingSequence || latest.activeTurnId || latest.status === 'running') {
+        if (required) throw new HearthRuntimeError('CHAT_THREAD_CHANGED', 'The conversation changed while synchronizing Agent history.');
+        return this.get(threadId);
+      }
       const storedSession = this.storage.getSession(threadId);
       const providerSession = ProviderSessionSchema.parse({
         ...(storedSession ?? {
@@ -494,39 +499,22 @@ export class ChatManager {
     }
   }
 
-  /** Acquires one Provider writer after reconciling persisted native history once per ownership cycle. */
+  /** Acquires one Provider writer from the persisted cursor without replaying native history. */
   private async ensureProviderSession(thread: ChatThread, cwd: string, modelSelection: ProviderSession['modelSelection']): Promise<ProviderSession> {
     const providerInstanceId = thread.providerInstanceId!;
-    const adapter = this.providers.get(providerInstanceId);
-    const stored = this.storage.getSession(thread.id);
-    if (!adapter.hasSession(thread.id) && this.ownedProviderSessions.delete(thread.id)) {
-      this.preparedProviderHistory.delete(thread.id);
-    }
-    if (!adapter.hasSession(thread.id) && stored?.resumeCursor && !this.preparedProviderHistory.has(thread.id)) {
-      await this.synchronizeImportedProviderHistory(thread.id, true, true);
-    }
-    try {
-      const session = await this.sessions.ensureReady({
-        threadId: thread.id,
-        providerInstanceId,
-        cwd,
-        runtimeMode: thread.runtimeMode,
-        modelSelection,
-      });
-      this.preparedProviderHistory.add(thread.id);
-      this.ownedProviderSessions.add(thread.id);
-      return session;
-    } catch (error) {
-      this.preparedProviderHistory.delete(thread.id);
-      this.ownedProviderSessions.delete(thread.id);
-      throw error;
-    }
+    return this.sessions.ensureReady({
+      threadId: thread.id,
+      providerInstanceId,
+      cwd,
+      runtimeMode: thread.runtimeMode,
+      modelSelection,
+    });
   }
 
   /** Converts one native transcript into deterministic Message and Activity projections. */
   private async projectProviderHistory(instanceId: string, nativeSessionId: string, threadId: ThreadId, transcript: NativeHistoryTranscript): Promise<{
     messages: Array<{ nativeKey: string; value: ChatMessage }>;
-    activities: Array<{ nativeKey: string; value: ChatActivity }>;
+    activities: Array<{ nativeKeys: string[]; value: ChatActivity }>;
   }> {
     const turnIds = new Map<string, TurnId>();
     const turnByItemKey = new Map<string, TurnId>();
@@ -575,11 +563,15 @@ export class ChatManager {
         updatedAt: message.updatedAt ?? message.createdAt,
       }) };
     }));
-    const activities = this.coalesceHistoryActivities(transcript.activities).flatMap(({ keys, activity }) => {
+    const activities = this.coalesceHistoryActivities(transcript.activities, turnByItemKey).map(({ keys, activity }) => {
+      const turnId = turnByItemKey.get(activity.key);
+      const projectionKey = activity.kind === 'tool' && activity.toolCallId
+        ? `${turnId ?? 'session'}:${activity.toolCallId}`
+        : activity.key;
       const value = ChatActivitySchema.parse({
-        id: this.historyProjectionId(instanceId, nativeSessionId, 'activity', activity.key),
+        id: this.historyProjectionId(instanceId, nativeSessionId, 'activity', projectionKey),
         threadId,
-        ...(turnByItemKey.get(activity.key) ? { turnId: turnByItemKey.get(activity.key) } : {}),
+        ...(turnId ? { turnId } : {}),
         ordinal: activity.sourceOrdinal,
         kind: activity.kind,
         eventType: `history.${activity.kind}`,
@@ -593,7 +585,7 @@ export class ChatManager {
         createdAt: activity.createdAt,
         updatedAt: activity.createdAt,
       });
-      return keys.map((nativeKey) => ({ nativeKey, value }));
+      return { nativeKeys: keys, value };
     });
     return { messages, activities };
   }
@@ -632,15 +624,16 @@ export class ChatManager {
   }
 
   /** Correlates tool calls and results while retaining every native item mapping. */
-  private coalesceHistoryActivities(activities: NativeHistoryActivity[]): Array<{ keys: string[]; activity: NativeHistoryActivity }> {
+  private coalesceHistoryActivities(activities: NativeHistoryActivity[], turnByItemKey: ReadonlyMap<string, TurnId>): Array<{ keys: string[]; activity: NativeHistoryActivity }> {
     const result: Array<{ keys: string[]; activity: NativeHistoryActivity }> = [];
     const tools = new Map<string, { keys: string[]; activity: NativeHistoryActivity }>();
     for (const activity of activities) {
       if (activity.kind !== 'tool' || !activity.toolCallId) { result.push({ keys: [activity.key], activity }); continue; }
-      const existing = tools.get(activity.toolCallId);
+      const identity = `${turnByItemKey.get(activity.key) ?? 'session'}:${activity.toolCallId}`;
+      const existing = tools.get(identity);
       if (!existing) {
         const entry = { keys: [activity.key], activity };
-        tools.set(activity.toolCallId, entry); result.push(entry); continue;
+        tools.set(identity, entry); result.push(entry); continue;
       }
       existing.keys.push(activity.key);
       const earlierTool = ProviderToolActivityPayloadSchema.safeParse(existing.activity.payload);
@@ -995,7 +988,11 @@ export class ChatManager {
     const planId = input.document?.sourcePlan?.messageId;
     if (planId && this.planExecutions.has(planId)) return Promise.reject(new HearthRuntimeError('CHAT_PLAN_BUSY', 'This plan is already being submitted.'));
     if (planId) this.planExecutions.add(planId);
-    return this.enqueueCommand(() => this.acceptTurn(input)).catch((error) => {
+    return this.enqueue(input.threadId, async () => {
+      const binding = this.storage.getProviderHistoryBinding?.(input.threadId);
+      if (binding && binding.activatedAt === null) await this.synchronizeImportedProviderHistory(input.threadId, true);
+      return this.enqueueCommand(() => this.acceptTurn(input));
+    }).catch((error) => {
       if (planId) this.planExecutions.delete(planId);
       throw error;
     });

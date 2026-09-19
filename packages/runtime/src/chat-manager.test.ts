@@ -93,7 +93,7 @@ describe('Chat manager recovery', () => {
       saveSession: (next: ProviderSession) => { session = next; },
       getSession: () => session,
       getWorkspace: () => ({ id: workspaceId, path: '/workspace', availability: 'available' }),
-      getProviderHistoryBinding: () => ({ providerInstanceId, nativeSessionId: 'native-thread', threadId, synchronizedAt: createdAt, lastSyncError: null }),
+      getProviderHistoryBinding: () => ({ providerInstanceId, nativeSessionId: 'native-thread', threadId, synchronizedAt: createdAt, activatedAt: createdAt, nativeUpdatedAt: null, lastSyncError: null }),
       getChatThread: () => thread,
       getChatActivity: () => undefined,
       getChatSnapshot: () => ({ thread, messages: [message], activities: [] }),
@@ -145,10 +145,14 @@ describe('Chat command acceptance', () => {
       runtimeMode: 'approval-required', createdAt, updatedAt: createdAt,
     });
     let sendTurnCalled = false;
+    let historyReads = 0;
     const never = new Promise<never>(() => undefined);
     const adapter = {
       kind: 'codex' as const,
+      config: { instanceId: providerInstanceId, displayName: 'Codex' },
       hasSession: () => true,
+      listHistory: async () => { historyReads += 1; return []; },
+      readHistory: async () => { historyReads += 1; throw new Error('unexpected history replay'); },
       captureHistory: async () => ({}),
       sendTurn: async () => { sendTurnCalled = true; return never; },
     };
@@ -162,6 +166,10 @@ describe('Chat command acceptance', () => {
       listChatThreads: () => [thread],
       getWorkspace: () => ({ id: workspaceId, path: '/workspace', availability: 'available' }),
       getSession: () => session,
+      getProviderHistoryBinding: () => ({
+        providerInstanceId, nativeSessionId: 'native-thread', threadId,
+        synchronizedAt: createdAt, activatedAt: createdAt, nativeUpdatedAt: null, lastSyncError: null,
+      }),
       getTurnStatus: () => undefined,
       saveSession: () => undefined,
       acceptChatTurnCommand: ({ commandId, message }: { commandId: string; message: ChatMessage }) => {
@@ -192,6 +200,7 @@ describe('Chat command acceptance', () => {
     expect(String(result.commandId)).toBe('command-acceptance');
     expect(result.sequence).toBe(1);
     expect(sendTurnCalled).toBe(true);
+    expect(historyReads).toBe(0);
     manager.close();
     eventBus.close();
   });
@@ -264,6 +273,54 @@ describe('Chat session ownership', () => {
       resources: [{ kind: 'skill', name: 'review', description: 'Review changes' }],
     });
     expect(starts).toBe(0);
+    manager.close();
+    eventBus.close();
+  });
+
+  test('recovers an activated Provider session by cursor without replaying native history', async () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-session-resume');
+    const threadId = ThreadIdSchema.parse('thread-session-resume');
+    const providerInstanceId = ProviderInstanceIdSchema.parse('pi');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const thread = ChatThreadSchema.parse({
+      id: threadId, workspaceId, title: 'Local conversation', providerInstanceId, modelId: 'pi-model',
+      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 2,
+      configurationLocked: true, status: 'idle', activeTurnId: null, draft: '', createdAt, updatedAt: createdAt,
+    });
+    let session = ProviderSessionSchema.parse({
+      threadId, providerInstanceId, provider: 'pi', status: 'interrupted', cwd: '/workspace',
+      runtimeMode: 'approval-required', resumeCursor: { provider: 'pi', sessionId: 'native-session', sessionFile: '/workspace/native-session.jsonl' }, createdAt, updatedAt: createdAt,
+    });
+    let historyReads = 0;
+    let recoveries = 0;
+    const adapter = {
+      kind: 'pi' as const,
+      hasSession: () => false,
+      listHistory: async () => { historyReads += 1; return []; },
+      readHistory: async () => { historyReads += 1; throw new Error('unexpected history replay'); },
+      recoverSession: async () => {
+        recoveries += 1;
+        return { ...session, status: 'ready' as const };
+      },
+    };
+    const storage = {
+      getSession: () => session,
+      saveSession: (next: ProviderSession) => { session = next; },
+      getProviderHistoryBinding: () => ({
+        providerInstanceId, nativeSessionId: 'native-session', threadId,
+        synchronizedAt: createdAt, activatedAt: createdAt, nativeUpdatedAt: null, lastSyncError: null,
+      }),
+    };
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-session-resume'));
+    const manager = new ChatManager(storage as never, { get: () => adapter } as never, eventBus);
+
+    const recovered = await (manager as unknown as {
+      ensureProviderSession(value: ChatThread, cwd: string, selection: ProviderSession['modelSelection']): Promise<ProviderSession>;
+    }).ensureProviderSession(thread, '/workspace', { instanceId: providerInstanceId, model: 'pi-model', options: {} });
+
+    expect(recovered.status).toBe('ready');
+    expect(recoveries).toBe(1);
+    expect(historyReads).toBe(0);
     manager.close();
     eventBus.close();
   });
@@ -443,7 +500,7 @@ describe('Agent history import', () => {
       getProviderTurnIdByNativeTurn: () => undefined,
       getProviderHistoryBinding: () => importedThread ? {
         providerInstanceId, nativeSessionId: 'native-history', threadId: importedThread.id,
-        synchronizedAt: createdAt, nativeUpdatedAt: createdAt, lastSyncError: null,
+        synchronizedAt: createdAt, activatedAt: null, nativeUpdatedAt: createdAt, lastSyncError: null,
       } : undefined,
       getChatThread: () => importedThread,
       getSession: () => importedSession,
@@ -540,7 +597,7 @@ describe('Agent history import', () => {
     importedThread = ChatThreadSchema.parse({ ...importedThread!, title: 'Chosen title', manualTitle: true, usage: { usedTokens: 10 }, updatedAt: importedThread!.updatedAt });
     durableSequence += 1;
     barrier.resolve();
-    await synchronization;
+    await expect(synchronization).rejects.toThrow('conversation changed');
 
     expect(importCount).toBe(1);
     expect(importedThread).toMatchObject({ title: 'Chosen title', manualTitle: true, usage: { usedTokens: 10 } });

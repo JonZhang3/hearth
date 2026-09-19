@@ -35,6 +35,7 @@ export interface ProviderHistoryBinding {
   nativeSessionId: string;
   threadId: ThreadId;
   synchronizedAt: string;
+  activatedAt: string | null;
   nativeUpdatedAt: string | null;
   lastSyncError: string | null;
 }
@@ -825,7 +826,7 @@ export class RuntimeStorage {
   getProviderHistoryBinding(threadId: ThreadId): ProviderHistoryBinding | undefined {
     const row = this.database.prepare(`
       SELECT provider_instance_id AS providerInstanceId, native_session_id AS nativeSessionId,
-        thread_id AS threadId, synchronized_at AS synchronizedAt,
+        thread_id AS threadId, synchronized_at AS synchronizedAt, activated_at AS activatedAt,
         native_updated_at AS nativeUpdatedAt, last_sync_error AS lastSyncError
       FROM provider_history_imports WHERE thread_id = ?
     `).get(threadId) as ProviderHistoryBinding | undefined;
@@ -864,7 +865,7 @@ export class RuntimeStorage {
     thread: ChatThread,
     providerSession: ProviderSession,
     messages: Array<{ nativeKey: string; value: ChatMessage }>,
-    activities: Array<{ nativeKey: string; value: ChatActivity }>,
+    activities: Array<{ nativeKeys: string[]; value: ChatActivity }>,
     nativeUpdatedAt?: string,
   ): ChatThread {
     const threadValue = ChatThreadSchema.parse(thread);
@@ -872,7 +873,7 @@ export class RuntimeStorage {
     // Native history membership is authoritative only for previously mapped projections.
     const currentItems = new Map<string, 'message' | 'activity'>([
       ...messages.map(({ nativeKey }) => [nativeKey, 'message'] as const),
-      ...activities.map(({ nativeKey }) => [nativeKey, 'activity'] as const),
+      ...activities.flatMap(({ nativeKeys }) => nativeKeys.map((nativeKey) => [nativeKey, 'activity'] as const)),
     ]);
     this.database.exec('BEGIN IMMEDIATE');
     try {
@@ -887,12 +888,15 @@ export class RuntimeStorage {
       const priorItems = this.database.prepare(`SELECT native_item_key AS nativeKey, projection_kind AS projectionKind, projection_id AS projectionId
         FROM provider_history_items WHERE provider_instance_id = ? AND native_session_id = ?`
       ).all(providerInstanceId, nativeSessionId) as Array<{ nativeKey: string; projectionKind: 'message' | 'activity'; projectionId: string }>;
+      const retainedProjectionIds = new Set(priorItems.filter((item) => currentItems.get(item.nativeKey) === item.projectionKind).map(({ projectionId }) => projectionId));
       // Remove stale mapped rows without touching locally observed messages that have no native mapping.
       for (const item of priorItems) {
         if (currentItems.get(item.nativeKey) === item.projectionKind) continue;
-        const table = item.projectionKind === 'message' ? 'chat_messages' : 'chat_activities';
-        const idColumn = item.projectionKind === 'message' ? 'message_id' : 'activity_id';
-        this.database.prepare(`DELETE FROM ${table} WHERE ${idColumn} = ? AND thread_id = ?`).run(item.projectionId, threadValue.id);
+        if (!retainedProjectionIds.has(item.projectionId)) {
+          const table = item.projectionKind === 'message' ? 'chat_messages' : 'chat_activities';
+          const idColumn = item.projectionKind === 'message' ? 'message_id' : 'activity_id';
+          this.database.prepare(`DELETE FROM ${table} WHERE ${idColumn} = ? AND thread_id = ?`).run(item.projectionId, threadValue.id);
+        }
         this.database.prepare(`DELETE FROM provider_history_items
           WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ?`
         ).run(providerInstanceId, nativeSessionId, item.nativeKey);
@@ -950,8 +954,11 @@ export class RuntimeStorage {
         }
       }
       for (const entry of activities) {
-        const mapped = this.database.prepare(`SELECT projection_id AS projectionId FROM provider_history_items
-          WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ? AND projection_kind = 'activity'`).get(providerInstanceId, nativeSessionId, entry.nativeKey) as { projectionId: string } | undefined;
+        const mapped = entry.nativeKeys.flatMap((nativeKey) => {
+          const row = this.database.prepare(`SELECT projection_id AS projectionId FROM provider_history_items
+            WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ? AND projection_kind = 'activity'`).get(providerInstanceId, nativeSessionId, nativeKey) as { projectionId: string } | undefined;
+          return row ? [row] : [];
+        })[0];
         const candidates = mapped ? [] : this.database.prepare(`SELECT snapshot_json FROM chat_activities AS activity
           WHERE thread_id = ? AND NOT EXISTS (
             SELECT 1 FROM provider_history_items AS item WHERE item.provider_instance_id = ? AND item.native_session_id = ?
@@ -972,8 +979,8 @@ export class RuntimeStorage {
         } : { ...entry.value, ...(mapped ? { id: mapped.projectionId } : {}) });
         this.database.prepare(`INSERT INTO chat_activities(activity_id, thread_id, snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
           ON CONFLICT(activity_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at`).run(value.id, value.threadId, JSON.stringify(value), value.createdAt, value.updatedAt);
-        this.database.prepare(`INSERT INTO provider_history_items VALUES (?, ?, ?, 'activity', ?)
-          ON CONFLICT(provider_instance_id, native_session_id, native_item_key) DO UPDATE SET projection_kind='activity', projection_id=excluded.projection_id`).run(providerInstanceId, nativeSessionId, entry.nativeKey, value.id);
+        for (const nativeKey of entry.nativeKeys) this.database.prepare(`INSERT INTO provider_history_items VALUES (?, ?, ?, 'activity', ?)
+          ON CONFLICT(provider_instance_id, native_session_id, native_item_key) DO UPDATE SET projection_kind='activity', projection_id=excluded.projection_id`).run(providerInstanceId, nativeSessionId, nativeKey, value.id);
       }
       this.database.prepare(`INSERT INTO provider_sessions(thread_id, snapshot_json, updated_at) VALUES (?, ?, ?)
         ON CONFLICT(thread_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at`).run(sessionValue.threadId, JSON.stringify(sessionValue), sessionValue.updatedAt);
@@ -1327,6 +1334,12 @@ export class RuntimeStorage {
         INSERT INTO chat_command_receipts(command_id, thread_id, result_sequence, accepted_at)
         VALUES (?, ?, ?, ?)
       `).run(input.commandId, next.id, sequence, input.message.createdAt);
+      // Accepting the first local message permanently transfers history ownership to Hearth.
+      this.database.prepare(`
+        UPDATE provider_history_imports
+        SET activated_at = COALESCE(activated_at, ?)
+        WHERE thread_id = ?
+      `).run(input.message.createdAt, next.id);
       this.database.exec('COMMIT');
       return {
         receipt: { commandId: input.commandId, threadId: next.id, sequence, acceptedAt: input.message.createdAt },

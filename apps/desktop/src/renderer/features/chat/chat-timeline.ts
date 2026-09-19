@@ -116,13 +116,6 @@ function canFold(row: OrderedTimelineRow): boolean {
   return row.value.kind !== 'error' && !((row.value.kind === 'approval' || row.value.kind === 'user-input') && (row.value.status === 'pending' || row.value.status === 'running'));
 }
 
-/** Restricts rows after a terminal response to explicit Turn members and structured task progress. */
-function canFoldAfterTerminal(row: OrderedTimelineRow, turnId: TurnId): boolean {
-  if (!canFold(row)) return false;
-  if (row.value.turnId === turnId) return true;
-  return row.type === 'activity' && row.value.kind === 'plan' && Boolean(row.value.steps?.length);
-}
-
 /** Merges duplicate lifecycle rows from imported transcripts by their stable Provider call identity. */
 function collapseToolLifecycles(rows: OrderedTimelineRow[]): OrderedTimelineRow[] {
   const result: OrderedTimelineRow[] = [];
@@ -170,26 +163,25 @@ function foldSettledTurns(rows: OrderedTimelineRow[], snapshot: ChatThreadSnapsh
   const activeTurnId = snapshot.thread?.status === 'running' ? snapshot.thread.activeTurnId ?? (snapshot.thread.latestTurn?.state === 'running' ? snapshot.thread.latestTurn.turnId : undefined) : undefined;
   const hiddenIds = new Set<string>();
   const foldAt = new Map<string, Extract<ChatTimelineRow, { type: 'turn-fold' }>>();
-  for (const [terminalIndex, terminal] of rows.entries()) {
-    if (terminal.type !== 'message' || !terminal.terminal || !terminal.value.turnId || terminal.value.turnId === activeTurnId || retained?.has(terminal.value.turnId) || terminal.value.status === 'streaming') continue;
+  const membersByTurn = new Map<TurnId, { user?: Extract<OrderedTimelineRow, { type: 'message' }>; responses: OrderedTimelineRow[] }>();
+  for (const row of rows) {
+    const turnId = row.value.turnId;
+    if (!turnId) continue;
+    const group = membersByTurn.get(turnId) ?? { responses: [] };
+    if (row.type === 'message' && row.value.role === 'user') group.user = row;
+    else group.responses.push(row);
+    membersByTurn.set(turnId, group);
+  }
+  for (const terminal of rows) {
+    if (terminal.type !== 'message' || !terminal.terminal || !terminal.value.turnId || terminal.value.turnId === activeTurnId || terminal.value.status === 'streaming') continue;
     const turnId = terminal.value.turnId;
-    let boundary = terminalIndex - 1;
-    while (boundary >= 0) {
-      const candidate = rows[boundary]!;
-      if (candidate.type === 'message' && candidate.value.role === 'user') break;
-      boundary -= 1;
-    }
-    const nextUserOffset = rows.slice(terminalIndex + 1).findIndex((row) => row.type === 'message' && row.value.role === 'user');
-    const responseEnd = nextUserOffset < 0 ? rows.length : terminalIndex + 1 + nextUserOffset;
-    const beforeTerminal = rows.slice(boundary + 1, terminalIndex).filter(canFold);
-    // Provider snapshots can publish settled task progress after their final assistant Message.
-    const afterTerminal = rows.slice(terminalIndex + 1, responseEnd).filter((row) => canFoldAfterTerminal(row, turnId));
-    const hidden = [...beforeTerminal, ...afterTerminal];
+    const group = membersByTurn.get(turnId);
+    const hidden = (group?.responses ?? []).filter((row) => row.id !== terminal.id && canFold(row));
     const latestTurn = snapshot.thread?.latestTurn?.turnId === turnId ? snapshot.thread.latestTurn : undefined;
-    const start = latestTurn?.startedAt ?? latestTurn?.requestedAt ?? rows[boundary]?.createdAt ?? terminal.createdAt;
+    const start = latestTurn?.startedAt ?? latestTurn?.requestedAt ?? group?.user?.createdAt ?? terminal.createdAt;
     const end = latestTurn?.completedAt ?? terminal.value.updatedAt;
     const duration = Date.parse(end) - Date.parse(start);
-    const firstResponse = rows[boundary + 1] ?? terminal;
+    const firstResponse = group?.responses[0] ?? terminal;
     foldAt.set(firstResponse.id, { id: `turn-fold:${turnId}`, type: 'turn-fold', createdAt: start, ordinal: firstResponse.ordinal, turnId, durationMs: Number.isFinite(duration) && duration >= 0 ? duration : null, hidden: groupTools(hidden, true) });
     for (const row of hidden) hiddenIds.add(row.id);
   }
@@ -198,7 +190,7 @@ function foldSettledTurns(rows: OrderedTimelineRow[], snapshot: ChatThreadSnapsh
     const fold = foldAt.get(row.id);
     if (fold) {
       result.push(fold);
-      if (expandedTurnIds?.has(fold.turnId)) result.push(...fold.hidden);
+      if (expandedTurnIds?.has(fold.turnId) || retained?.has(fold.turnId)) result.push(...fold.hidden);
     }
     if (!hiddenIds.has(row.id)) result.push(row);
   }

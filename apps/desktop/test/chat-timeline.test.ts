@@ -32,7 +32,8 @@ describe('Chat Timeline', () => {
     expect(first.filter((row) => row.type === 'tool-group').map((row) => row.id)).toEqual(['tool-group:tool-1', 'tool-group:tool-2']);
     value.messages = [ChatMessageSchema.parse({ id: 'answer', threadId, turnId, role: 'assistant', content: 'Done', ordinal: 3, status: 'done', createdAt, updatedAt: createdAt })];
     value.thread = { ...value.thread, status: 'idle', activeTurnId: null };
-    expect(buildChatTimeline(value, { independentToolRows: true, retainProcessTurnIds: new Set([turnId]) }).filter((row) => row.type === 'tool-group')).toHaveLength(2);
+    const retained = buildChatTimeline(value, { independentToolRows: true, retainProcessTurnIds: new Set([turnId]) });
+    expect(retained.map(({ type }) => type)).toEqual(['turn-fold', 'tool-group', 'tool-group', 'message']);
     expect(buildChatTimeline(value, { independentToolRows: true }).filter((row) => row.type === 'tool-group')).toHaveLength(0);
     expect(buildChatTimeline(value, { independentToolRows: true }).some((row) => row.id === first[0]?.id)).toBe(true);
   });
@@ -239,7 +240,7 @@ describe('Chat Timeline', () => {
     expect(rows[3]?.type === 'message' ? rows[3].terminal : null).toBe(false);
   });
 
-  test('anchors a completed Turn header after the user even when imported activity lacks a Turn id', () => {
+  test('keeps an unscoped imported activity outside a completed Turn disclosure', () => {
     const value = snapshot();
     value.messages.push(
       ChatMessageSchema.parse({ id: 'user-1', threadId, turnId, role: 'user', content: 'Work', ordinal: 0, status: 'done', createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z' }),
@@ -248,8 +249,8 @@ describe('Chat Timeline', () => {
     value.activities.push(ChatActivitySchema.parse({ id: 'tool-1', threadId, ordinal: 1, kind: 'tool', eventType: 'item.completed', status: 'done', title: 'Run', payload: {}, createdAt: '2026-09-04T00:00:02.000Z', updatedAt: '2026-09-04T00:00:02.000Z' }));
 
     const rows = buildChatTimeline(value);
-    expect(rows.map(({ type }) => type)).toEqual(['message', 'turn-fold', 'message']);
-    expect(rows[1]?.type === 'turn-fold' ? rows[1].hidden.map(({ type }) => type) : []).toEqual(['tool-group']);
+    expect(rows.map(({ type }) => type)).toEqual(['message', 'tool-group', 'turn-fold', 'message']);
+    expect(rows[2]?.type === 'turn-fold' ? rows[2].hidden : []).toEqual([]);
   });
 
   test('keeps completed Turn duration visible without intermediate output', () => {
@@ -279,7 +280,7 @@ describe('Chat Timeline', () => {
     );
     value.activities.push(
       ChatActivitySchema.parse({
-        id: 'task-plan', threadId, ordinal: 2, kind: 'plan', eventType: 'history.plan', status: 'done', title: 'Task plan', payload: { source: 'opencode.todo' },
+        id: 'task-plan', threadId, turnId, ordinal: 2, kind: 'plan', eventType: 'history.plan', status: 'done', title: 'Task plan', payload: { source: 'opencode.todo' },
         steps: [{ id: 'inspect', title: 'Inspect', status: 'completed' }], createdAt: '2026-09-04T00:00:02.000Z', updatedAt: '2026-09-04T00:00:02.000Z',
       }),
       ChatActivitySchema.parse({
