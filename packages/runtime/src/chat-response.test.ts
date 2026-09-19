@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { ChatMessageSchema, ChatThreadSchema, RuntimeInstanceIdSchema, ThreadIdSchema, TurnIdSchema, type ChatActivity, type ChatMessage, type ChatThread, type ProviderRuntimeEvent } from '@hearth/contracts';
+import { ChatMessageSchema, ChatThreadSchema, RuntimeInstanceIdSchema, ThreadIdSchema, TurnIdSchema, type ChatActivity, type ChatMessage, type ChatThread, type ChatUpdatedEvent, type ProviderRuntimeEvent } from '@hearth/contracts';
 import { ChatManager } from './chat-manager';
 import { RuntimeEventBus } from './event-bus';
 import { projectChatInteraction } from './chat-interaction';
@@ -10,10 +10,11 @@ const createdAt = '2026-09-12T00:00:00.000Z';
 
 /** Uses real event projection with an in-memory storage boundary to exercise lifecycle sequences. */
 function harness(respond: (input: unknown) => Promise<void> = async () => {}, recover: () => Promise<unknown> = async () => ({ status: 'ready' })) {
-  let thread = ChatThreadSchema.parse({ id: threadId, workspaceId: 'workspace', title: 'Test', providerInstanceId: 'codex', modelId: 'model', runtimeMode: 'approval-required', interactionMode: 'plan', messageCount: 0, configurationLocked: true, status: 'running', activeTurnId: turnId, revision: 0, draft: '', createdAt, updatedAt: createdAt });
+  let thread = ChatThreadSchema.parse({ id: threadId, workspaceId: 'workspace', title: 'Test', providerInstanceId: 'codex', modelId: 'model', runtimeMode: 'approval-required', interactionMode: 'plan', messageCount: 0, configurationLocked: true, status: 'running', activeTurnId: turnId, draft: '', createdAt, updatedAt: createdAt });
   let session = { threadId, provider: 'codex' as const, providerInstanceId: 'codex', status: 'interrupted' as const, cwd: '/workspace', runtimeMode: 'approval-required' as const, modelSelection: { instanceId: 'codex', model: 'model', options: {} }, resumeCursor: { provider: 'codex' as const, threadId: 'native-thread' }, createdAt, updatedAt: createdAt };
   const messages = new Map<string, ChatMessage>();
   let messageWrites = 0;
+  let durableSequence = 0;
   const activities = new Map<string, ChatActivity>();
   const events = new Set<string>();
   const storage = {
@@ -21,14 +22,15 @@ function harness(respond: (input: unknown) => Promise<void> = async () => {}, re
     saveSession: (value: typeof session) => { session = value; },
     getWorkspace: () => ({ id: 'workspace', path: '/workspace', availability: 'available' }),
     hasChatEvent: (id: string) => events.has(id),
+    getChatThreadSequence: () => durableSequence,
     getChatThread: () => thread,
     getChatMessage: (id: string) => messages.get(id),
     getChatActivity: (id: string) => activities.get(id),
-    getChatSnapshot: () => ({ thread, messages: [...messages.values()], activities: [...activities.values()] }),
+    getChatSnapshot: () => ({ snapshotSequence: durableSequence, thread, messages: [...messages.values()], activities: [...activities.values()] }),
     listPendingChatActivities: (_threadId?: unknown, requestedTurnId?: string) => [...activities.values()].filter((item) => (item.status === 'pending' || item.status === 'running') && (!requestedTurnId || item.turnId === requestedTurnId)),
-    saveChatThread: (value: ChatThread) => { thread = value; return value; },
-    saveChatMessageProjection: (value: ChatThread, message: ChatMessage, id: string) => { messageWrites += 1; thread = value; messages.set(message.id, message); events.add(id); },
-    saveChatActivityProjection: (value: ChatThread, activity: ChatActivity, id: string) => { thread = value; activities.set(activity.id, activity); events.add(id); },
+    saveChatThread: (value: ChatThread) => { durableSequence += 1; thread = value; return value; },
+    saveChatMessageProjection: (value: ChatThread, message: ChatMessage, id: string) => { durableSequence += 1; messageWrites += 1; thread = value; messages.set(message.id, message); events.add(id); },
+    saveChatActivityProjection: (value: ChatThread, activity: ChatActivity, id: string) => { durableSequence += 1; thread = value; activities.set(activity.id, activity); events.add(id); },
   };
   const bus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('response-runtime'));
   const adapter = { kind: 'codex' as const, config: { instanceId: 'codex', displayName: 'Codex' }, hasSession: () => false, recoverSession: recover };
@@ -38,13 +40,29 @@ function harness(respond: (input: unknown) => Promise<void> = async () => {}, re
     list: () => [{ instanceId: 'codex', models: [{ id: 'model', availability: 'available', reasoningEfforts: [] }] }],
     listSettings: () => [{ config: adapter.config, snapshot: { models: [{ id: 'model', isDefault: true, availability: 'available' }] } }],
   } as never, bus);
-  let sequence = 0;
+  const updates: ChatUpdatedEvent[] = [];
+  bus.on(({ event }) => { if (event.type === 'chat.updated') updates.push(event); });
+  let eventSequence = 0;
   return {
-    manager, messages, activities, thread: () => thread, messageWrites: () => messageWrites,
-    publish: (type: ProviderRuntimeEvent['type'], payload: Record<string, unknown>, refs: Partial<ProviderRuntimeEvent> = {}) => bus.publish({ eventId: `event-${sequence++}`, type, provider: 'codex', threadId, turnId, createdAt, payload, ...refs }),
+    manager, messages, activities, updates, thread: () => thread, messageWrites: () => messageWrites,
+    publish: (type: ProviderRuntimeEvent['type'], payload: Record<string, unknown>, refs: Partial<ProviderRuntimeEvent> = {}) => bus.publish({ eventId: `event-${eventSequence++}`, type, provider: 'codex', threadId, turnId, createdAt, payload, ...refs }),
     close: () => { manager.close(); bus.close(); },
   };
 }
+
+test('publishes one newer final patch when a failed turn creates an error activity', () => {
+  const h = harness();
+  h.publish('content.delta', { delta: 'partial', blockId: 'message' });
+  const beforeFailure = h.updates.at(-1)!.sequence;
+  h.publish('turn.failed', { message: 'Provider failed.' });
+
+  const finalUpdate = h.updates.at(-1)!;
+  expect(finalUpdate.sequence).toBeGreaterThan(beforeFailure);
+  expect(finalUpdate.messages).toEqual([expect.objectContaining({ content: 'partial', status: 'failed' })]);
+  expect(finalUpdate.activities).toEqual([expect.objectContaining({ kind: 'error', status: 'failed' })]);
+  expect(new Set(h.updates.map(({ sequence }) => sequence)).size).toBe(h.updates.length);
+  h.close();
+});
 
 test('replayed deltas do not duplicate content and final snapshots replace partial text', () => {
   const h = harness();

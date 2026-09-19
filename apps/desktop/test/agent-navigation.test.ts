@@ -13,7 +13,7 @@ const workspaceId = WorkspaceIdSchema.parse('navigation-workspace');
 const timestamp = '2026-09-10T00:00:00.000Z';
 
 function summary(id: string, title = id, overrides: Partial<WorkspaceAgentSummary> = {}): WorkspaceAgentSummary {
-  return WorkspaceAgentSummarySchema.parse({ kind: 'chat', threadId: id, workspaceId, tabId: null, title, providerKind: 'codex', providerInstanceId: 'codex', modelId: 'model', activity: 'idle', createdAt: timestamp, updatedAt: timestamp, sortAt: timestamp, lastResponseAt: timestamp, completionId: null, revision: 1, ...overrides });
+  return WorkspaceAgentSummarySchema.parse({ kind: 'chat', threadId: id, workspaceId, tabId: null, title, providerKind: 'codex', providerInstanceId: 'codex', modelId: 'model', activity: 'idle', createdAt: timestamp, updatedAt: timestamp, sortAt: timestamp, lastResponseAt: timestamp, completionId: null, sequence: 1, ...overrides });
 }
 
 function result(items: WorkspaceAgentSummary[] = [summary('thread-1')], sequence = 1): AgentHistoryResult {
@@ -83,8 +83,8 @@ test('default projection shows recent eight and active Chats outside the window'
 });
 
 test('live Chat updates are de-duplicated and sorted by the new sortAt', () => {
-  const history = summary('shared', 'History title', { revision: 1, sortAt: '2026-09-01T00:00:00.000Z' });
-  const live = summary('shared', 'Live title', { revision: 2, activity: 'waiting-input', tabId: 'chat-tab', sortAt: '2026-09-12T00:00:00.000Z' });
+  const history = summary('shared', 'History title', { sequence: 1, sortAt: '2026-09-01T00:00:00.000Z' });
+  const live = summary('shared', 'Live title', { sequence: 2, activity: 'waiting-input', tabId: 'chat-tab', sortAt: '2026-09-12T00:00:00.000Z' });
   const navigation: WorkspaceAgentNavigation = { active: [live], items: [history], loaded: true, showAll: true, loading: false };
   expect(agentNavigationSummaries(navigation)).toEqual([live]);
   const older = summary('older', 'Older', { sortAt: '2026-09-01T00:00:00.000Z' });
@@ -225,7 +225,7 @@ test('snapshot buffer overflow triggers one fresh snapshot with a bounded journa
 
 test('summary projections share one de-duplicated list', () => {
   const history = summary('shared', 'History');
-  const live = { ...history, title: 'Live', revision: 2, activity: 'working' as const };
+  const live = { ...history, title: 'Live', sequence: 2, activity: 'working' as const };
   const navigation: WorkspaceAgentNavigation = { active: [live], items: [history], loaded: true, showAll: false, loading: false };
   expect(workspaceAgentNavigationSummaries({ [workspaceId]: navigation })).toEqual([live]);
   expect(agentNavigationRowCount(navigation)).toBe(1);

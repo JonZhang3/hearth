@@ -587,7 +587,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     && snapshot.activities.length === 0);
   const { compactControls: compactComposer, compactModelPicker } = chatComposerLayout(composerWidth);
 
-  /** Saves a new selection against the latest Thread revision before the first Message exists. */
+  /** Saves a new selection before the first Message locks the Provider binding. */
   const selectModel = (selection: ModelSelection) => {
     if (!snapshot || running || modelPending || (locked && selection.instanceId !== selected?.instanceId)) return;
     const nextEntry = providerEntries.find((entry) => entry.config.instanceId === selection.instanceId);

@@ -14,7 +14,7 @@ describe('Chat manager recovery', () => {
     const createdAt = '2026-01-01T00:00:00.000Z';
     let thread: ChatThread = ChatThreadSchema.parse({
       id: threadId, workspaceId, title: 'Recovery', providerInstanceId, modelId: 'gpt-5.6', runtimeMode: 'approval-required', interactionMode: 'default',
-      messageCount: 0, configurationLocked: true, status: 'running', activeTurnId: turnId, revision: 0, draft: '', createdAt, updatedAt: createdAt,
+      messageCount: 0, configurationLocked: true, status: 'running', activeTurnId: turnId, draft: '', createdAt, updatedAt: createdAt,
     });
     let message: ChatMessage = ChatMessageSchema.parse({
       id: `${turnId}:assistant`, threadId, turnId, role: 'assistant', stream: 'assistant', content: 'partial', status: 'streaming', createdAt, updatedAt: createdAt,
@@ -24,6 +24,7 @@ describe('Chat manager recovery', () => {
       resumeCursor: { provider: 'codex', threadId: 'native-thread' }, activeTurnId: turnId, createdAt, updatedAt: createdAt,
     });
     const storage = {
+      getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
       listRecoverableSessions: () => [session],
       saveTurn: () => undefined,
@@ -74,7 +75,7 @@ describe('Chat manager recovery', () => {
     let recoverCalls = 0;
     let thread: ChatThread = ChatThreadSchema.parse({
       id: threadId, workspaceId, title: 'Recovery', providerInstanceId, modelId: 'gpt-5.6', runtimeMode: 'approval-required', interactionMode: 'default',
-      messageCount: 1, configurationLocked: true, status: 'running', activeTurnId: turnId, revision: 0, draft: '', createdAt, updatedAt: createdAt,
+      messageCount: 1, configurationLocked: true, status: 'running', activeTurnId: turnId, draft: '', createdAt, updatedAt: createdAt,
       latestTurn: { turnId, state: 'running', requestedAt: createdAt, startedAt: createdAt, completedAt: null, assistantMessageId: `${turnId}:assistant` },
     });
     let message: ChatMessage = ChatMessageSchema.parse({
@@ -85,6 +86,7 @@ describe('Chat manager recovery', () => {
       resumeCursor: { provider: 'codex', threadId: 'native-thread' }, activeTurnId: turnId, createdAt, updatedAt: createdAt,
     });
     const storage = {
+      getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
       listRecoverableSessions: () => [session],
       saveTurn: () => undefined,
@@ -135,7 +137,7 @@ describe('Chat command acceptance', () => {
     let thread = ChatThreadSchema.parse({
       id: threadId, workspaceId, title: 'New Chat', providerInstanceId, modelId: 'gpt-5.6',
       runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, nextOrdinal: 0,
-      configurationLocked: false, status: 'idle', activeTurnId: null, revision: 0, draft: 'hello',
+      configurationLocked: false, status: 'idle', activeTurnId: null, draft: 'hello',
       createdAt, updatedAt: createdAt,
     });
     const session = ProviderSessionSchema.parse({
@@ -151,6 +153,7 @@ describe('Chat command acceptance', () => {
       sendTurn: async () => { sendTurnCalled = true; return never; },
     };
     const storage = {
+      getChatThreadSequence: () => 1,
       getChatCommandReceipt: () => undefined,
       getChatThread: () => thread,
       getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
@@ -164,7 +167,7 @@ describe('Chat command acceptance', () => {
       acceptChatTurnCommand: ({ commandId, message }: { commandId: string; message: ChatMessage }) => {
         thread = ChatThreadSchema.parse({
           ...thread, status: 'running', configurationLocked: true, messageCount: 1, nextOrdinal: 1,
-          draft: '', draftRevision: thread.draftRevision + 1, revision: thread.revision + 1, updatedAt: message.createdAt,
+          draft: '', draftRevision: thread.draftRevision + 1, updatedAt: message.createdAt,
         });
         return { receipt: { commandId, threadId, sequence: 1, acceptedAt: message.createdAt }, thread, replayed: false };
       },
@@ -203,7 +206,7 @@ describe('Chat session ownership', () => {
     const thread = ChatThreadSchema.parse({
       id: threadId, workspaceId, title: 'Persisted', providerInstanceId, modelId: 'gpt-5.6',
       runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1,
-      configurationLocked: true, status: 'idle', activeTurnId: null, revision: 1, draft: '', createdAt, updatedAt: createdAt,
+      configurationLocked: true, status: 'idle', activeTurnId: null, draft: '', createdAt, updatedAt: createdAt,
     });
     const session = ProviderSessionSchema.parse({
       threadId, providerInstanceId, provider: 'codex', status: 'interrupted', cwd: '/workspace',
@@ -238,7 +241,7 @@ describe('Chat session ownership', () => {
     const thread = ChatThreadSchema.parse({
       id: threadId, workspaceId, title: 'Resources', providerInstanceId, modelId: 'gpt-5.6',
       runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0,
-      configurationLocked: false, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: createdAt,
+      configurationLocked: false, status: 'idle', activeTurnId: null, draft: '', createdAt, updatedAt: createdAt,
     });
     let starts = 0;
     const adapter = {
@@ -273,6 +276,7 @@ describe('Chat defaults', () => {
     const currentSession = WorkspaceSessionSchema.parse({ ...createWorkspaceSession(workspaceId), updatedAt: createdAt });
     let savedThread: ChatThread | undefined;
     const storage = {
+      getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
       getWorkspace: () => ({ availability: 'available' }),
       createChatThreadWithWorkspaceSession: (thread: ChatThread) => { savedThread = thread; },
@@ -330,7 +334,6 @@ describe('empty Chat Workspace moves', () => {
       configurationLocked: false,
       status: 'idle',
       activeTurnId: null,
-      revision: 2,
       draft: 'Change the world',
       draftDocument: {
         version: 1,
@@ -344,6 +347,7 @@ describe('empty Chat Workspace moves', () => {
     let sourceSession = insertWorkspacePreviewTab(createWorkspaceSession(sourceWorkspaceId), tab);
     let targetSession = createWorkspaceSession(targetWorkspaceId);
     const storage = {
+      getChatThreadSequence: () => 1,
       getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
       listPendingChatActivities: () => [],
       listChatCheckpoints: () => [],
@@ -364,13 +368,13 @@ describe('empty Chat Workspace moves', () => {
     };
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-move-empty'));
     const manager = new ChatManager(storage as never, {} as never, eventBus);
-    const input = { threadId, tabId: tab.id, targetWorkspaceId, targetGroupId: targetSession.focusedGroupId, expectedRevision: thread.revision };
+    const input = { threadId, tabId: tab.id, targetWorkspaceId, targetGroupId: targetSession.focusedGroupId };
 
     await expect(manager.moveEmptyTab(input, sessions as never)).rejects.toThrow('Remove Workspace context');
     thread = ChatThreadSchema.parse({ ...thread, draftDocument: { ...thread.draftDocument!, contexts: [] } });
     const result = await manager.moveEmptyTab(input, sessions as never);
 
-    expect(result.snapshot.thread).toMatchObject({ workspaceId: targetWorkspaceId, draft: 'Change the world', revision: 3 });
+    expect(result.snapshot.thread).toMatchObject({ workspaceId: targetWorkspaceId, draft: 'Change the world' });
     expect(result.snapshot.thread.draftDocument?.images[0]?.name).toBe('idea.png');
     expect(result.sourceWorkspaceSession.tabs).toHaveLength(0);
     expect(result.targetWorkspaceSession.tabs[0]).toMatchObject({ id: tab.id, workspaceId: targetWorkspaceId, threadId });
@@ -392,13 +396,14 @@ describe('Chat Plan dismissal', () => {
     let thread = ChatThreadSchema.parse({
       id: threadId, workspaceId, title: 'Plan', providerInstanceId: 'codex', modelId: 'gpt-5',
       runtimeMode: 'approval-required', interactionMode: 'plan', messageCount: 1,
-      configurationLocked: true, status: 'idle', activeTurnId: null, revision: 1, draft: '', createdAt: now, updatedAt: now,
+      configurationLocked: true, status: 'idle', activeTurnId: null, draft: '', createdAt: now, updatedAt: now,
     });
     const storage = {
       getChatThread: () => thread,
       getChatSnapshot: () => ({ thread, messages: [plan], activities: [] }),
       getChatPlan: () => thread.dismissedPlanMessageIds?.includes(plan.id) ? undefined : plan,
       saveChatThread: (next: ChatThread) => { thread = ChatThreadSchema.parse(next); return thread; },
+      getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
       getSession: () => undefined,
     };
@@ -407,7 +412,7 @@ describe('Chat Plan dismissal', () => {
 
     const result = await manager.action(threadId, { action: 'plan.dismiss', messageId: plan.id });
 
-    expect(result).toEqual({ action: 'plan.dismiss', revision: 2 });
+    expect(result).toEqual({ action: 'plan.dismiss', sequence: 1 });
     expect(thread.dismissedPlanMessageIds).toEqual([plan.id]);
     expect(manager.get(threadId).activePlan).toBeUndefined();
     manager.close();
@@ -426,8 +431,13 @@ describe('Agent history import', () => {
     let importedMessages: ChatMessage[] = [];
     let importedActivities: Array<{ ordinal: number; turnId?: TurnId }> = [];
     let transcriptVersion = 0;
+    let durableSequence = 1;
+    let importCount = 0;
+    let historyReadBarrier: Promise<void> | undefined;
+    let historyReadStarted = 0;
     let workspaceSession = WorkspaceSessionSchema.parse(createWorkspaceSession(workspaceId));
     const storage = {
+      getChatThreadSequence: () => durableSequence,
       getWorkspace: () => ({ id: workspaceId, projectId, path: '/tmp/history-import', availability: 'available' }),
       getProviderHistoryThread: () => undefined,
       getProviderTurnIdByNativeTurn: () => undefined,
@@ -437,10 +447,12 @@ describe('Agent history import', () => {
       } : undefined,
       getChatThread: () => importedThread,
       getSession: () => importedSession,
-      getChatSnapshot: () => importedThread ? { thread: importedThread, messages: importedMessages, activities: importedActivities } : undefined,
+      getChatSnapshot: () => importedThread ? { snapshotSequence: durableSequence, thread: importedThread, messages: importedMessages, activities: importedActivities } : undefined,
       getChatPlan: () => undefined,
       listPendingChatActivities: () => [],
       importProviderHistory: (_instanceId: string, _nativeSessionId: string, thread: ChatThread, session: ProviderSession, messages: Array<{ value: ChatMessage }>, activities: Array<{ value: { ordinal: number; turnId?: TurnId } }>) => {
+        importCount += 1;
+        durableSequence += 1;
         importedMessages = messages.map(({ value }) => value);
         importedActivities = activities.map(({ value }) => value);
         const maxOrdinal = Math.max(-1, ...importedMessages.map(({ ordinal }) => ordinal), ...importedActivities.map(({ ordinal }) => ordinal));
@@ -457,7 +469,10 @@ describe('Agent history import', () => {
       kind: 'codex' as const,
       config: { instanceId: providerInstanceId, displayName: 'Codex' },
       listHistory: async () => [{ nativeSessionId: 'native-history', title: '🙂'.repeat(100), createdAt, updatedAt: createdAt, messageCount: 2, modelId: 'retired-model' }],
-      readHistory: async () => ({
+      readHistory: async () => {
+        historyReadStarted += 1;
+        await historyReadBarrier;
+        return ({
         session: { nativeSessionId: 'native-history', title: '🙂'.repeat(100), createdAt, updatedAt: createdAt, messageCount: 5, modelId: 'retired-model' },
         resumeCursor: { provider: 'codex' as const, threadId: 'native-history' },
         messages: [
@@ -469,13 +484,17 @@ describe('Agent history import', () => {
           ...(transcriptVersion > 0 ? [{ key: 'message-4', nativeTurnId: 'native-turn-2', sourceOrdinal: 6, role: 'assistant' as const, content: 'External Provider response', createdAt }] : []),
         ],
         activities: [{ key: 'activity-1', nativeTurnId: 'native-turn-1', sourceOrdinal: 2, kind: 'tool' as const, title: 'Read', status: 'done' as const, createdAt }],
-      }),
+      }); },
     };
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-history-import'));
     const manager = new ChatManager(storage as never, { get: () => adapter, listSettings: () => [{ config: adapter.config, snapshot: { models: [
       { id: 'retired-model', isDefault: false, availability: 'unavailable' },
       { id: 'current-model', isDefault: true, availability: 'available' },
     ] } }] } as never, eventBus);
+    let historyInvalidated = false;
+    eventBus.on(({ event }) => {
+      if (event.type === 'chat.updated' && event.invalidate) historyInvalidated = true;
+    });
 
     const preview = await manager.previewProviderHistory({
       workspaceId,
@@ -509,6 +528,22 @@ describe('Agent history import', () => {
     expect(importedActivities[0]?.turnId).toBe(importedMessages[0]?.turnId);
     expect(result.snapshot.thread.nextOrdinal).toBe(6);
     expect(importedSession?.status).toBe('interrupted');
+    expect(historyInvalidated).toBe(true);
+
+    transcriptVersion = 1;
+    const barrier = Promise.withResolvers<void>();
+    historyReadBarrier = barrier.promise;
+    const synchronization = (manager as unknown as {
+      synchronizeImportedProviderHistory(id: ThreadId, required: boolean, allowPendingTurn?: boolean): Promise<unknown>;
+    }).synchronizeImportedProviderHistory(importedThread!.id, true);
+    while (historyReadStarted < 3) await Promise.resolve();
+    importedThread = ChatThreadSchema.parse({ ...importedThread!, title: 'Chosen title', manualTitle: true, usage: { usedTokens: 10 }, updatedAt: importedThread!.updatedAt });
+    durableSequence += 1;
+    barrier.resolve();
+    await synchronization;
+
+    expect(importCount).toBe(1);
+    expect(importedThread).toMatchObject({ title: 'Chosen title', manualTitle: true, usage: { usedTokens: 10 } });
 
     manager.close();
     eventBus.close();
@@ -524,7 +559,7 @@ describe('Chat Sidebar summaries', () => {
     const thread = ChatThreadSchema.parse({
       id: threadId, workspaceId, title: 'Thread title', providerInstanceId: null, modelId: null,
       runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1,
-      configurationLocked: true, status: 'running', activeTurnId: turnId, revision: 3,
+      configurationLocked: true, status: 'running', activeTurnId: turnId,
       draft: '', createdAt, updatedAt: createdAt,
     });
     const workspace = createWorkspaceSession(workspaceId);
@@ -535,6 +570,7 @@ describe('Chat Sidebar summaries', () => {
       getSession: () => undefined,
       getLatestChatUserMessageAt: () => undefined,
       getLatestChatAssistantResponseAt: () => createdAt,
+      getChatThreadSequence: () => 3,
       hasCompletedChatPlan: () => false,
       listPendingChatActivities: () => [ChatActivitySchema.parse({
         id: 'approval', threadId, turnId, kind: 'approval', eventType: 'approval.requested',
@@ -546,7 +582,7 @@ describe('Chat Sidebar summaries', () => {
 
     expect(manager.listAgentSummaries([workspace])).toEqual([{
       kind: 'chat', sortAt: createdAt, canArchive: false, workspaceId, tabId: 'chat-tab', threadId, title: 'Thread title', modelId: null,
-      providerKind: null, providerInstanceId: null, activity: 'waiting-permission', revision: 3,
+      providerKind: null, providerInstanceId: null, activity: 'waiting-permission', sequence: 3,
       createdAt, updatedAt: createdAt, lastResponseAt: createdAt, completionId: null,
     }]);
     workspace.tabs = [];
@@ -567,13 +603,14 @@ describe('Chat Sidebar summaries', () => {
     const thread = ChatThreadSchema.parse({
       id: threadId, workspaceId, title: 'Plan', providerInstanceId, modelId: 'claude-sonnet',
       runtimeMode: 'approval-required', interactionMode: 'plan', messageCount: 2,
-      configurationLocked: true, status: 'idle', activeTurnId: null, revision: 4,
+      configurationLocked: true, status: 'idle', activeTurnId: null,
       latestTurn: { turnId, state: 'done', requestedAt: createdAt, startedAt: createdAt, completedAt, assistantMessageId: `${turnId}:assistant` },
       draft: '', createdAt, updatedAt: completedAt,
     });
     const workspace = createWorkspaceSession(workspaceId);
     workspace.tabs = [{ id: 'chat-plan', kind: 'chat', title: 'Plan', status: 'ready', workspaceId, threadId, createdAt }];
     const storage = {
+      getChatThreadSequence: () => 4,
       getChatThread: () => thread,
       listChatThreads: () => [thread],
       getSession: () => undefined,
@@ -616,7 +653,6 @@ describe('Chat configuration', () => {
       configurationLocked: true,
       status: 'idle',
       activeTurnId: null,
-      revision: 0,
       draft: '',
       createdAt,
       updatedAt: createdAt,
@@ -625,10 +661,11 @@ describe('Chat configuration', () => {
     const storage = {
       listPendingChatActivities: () => [],
       getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
-      updateChatThreadConfiguration: (_threadId: ThreadId, _expectedRevision: number, patch: Partial<ChatThread>) => {
-        thread = ChatThreadSchema.parse({ ...thread, ...patch, revision: thread.revision + 1 });
+      updateChatThreadConfiguration: (_threadId: ThreadId, patch: Partial<ChatThread>) => {
+        thread = ChatThreadSchema.parse({ ...thread, ...patch });
         return thread;
       },
+      getChatThreadSequence: () => 1,
     };
     const providers = {
       list: () => {
@@ -644,14 +681,12 @@ describe('Chat configuration', () => {
 
     manager.updateConfiguration({
       threadId,
-      expectedRevision: 0,
       providerInstanceId,
       modelId: 'gpt-5.6',
       runtimeMode: 'full-access',
     });
     manager.updateConfiguration({
       threadId,
-      expectedRevision: 1,
       providerInstanceId,
       modelId: 'gpt-5.6',
       modelOptions: { reasoningEffort: 'ultra', serviceTier: 'fast' },
@@ -664,7 +699,6 @@ describe('Chat configuration', () => {
     expect(providerListCalls).toBe(0);
     expect(() => manager.updateConfiguration({
       threadId,
-      expectedRevision: 2,
       providerInstanceId,
       modelId: 'gpt-5.6',
       modelOptions: { serviceTier: 'fast', reasoningEffort: 'max' },
@@ -696,18 +730,19 @@ describe('Chat snapshot pagination', () => {
     let thread = ChatThreadSchema.parse({
       id: threadId, workspaceId, title: 'Pagination', providerInstanceId: null, modelId: null,
       runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 100,
-      configurationLocked: false, status: 'idle', activeTurnId: null, revision: 0,
+      configurationLocked: false, status: 'idle', activeTurnId: null,
       draft: '', createdAt, updatedAt: createdAt,
     });
     const pages: Array<{ turnLimit?: number; beforeCursor?: string } | undefined> = [];
     const storage = {
+      getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
       getChatSnapshot: (_threadId: ThreadId, page?: { turnLimit?: number; beforeCursor?: string }) => {
         pages.push(page);
         return { thread, messages: [], activities: [], page: { beforeCursor: null, hasMore: false } };
       },
       updateChatDraft: (_threadId: ThreadId, _expectedDraftRevision: number, draft: string) => {
-        thread = ChatThreadSchema.parse({ ...thread, draft, draftRevision: thread.draftRevision + 1, revision: thread.revision + 1 });
+        thread = ChatThreadSchema.parse({ ...thread, draft, draftRevision: thread.draftRevision + 1 });
         return thread;
       },
     };
@@ -726,6 +761,7 @@ describe('Chat snapshot pagination', () => {
     const threadId = ThreadIdSchema.parse('thread-history-page');
     const pages: Array<{ turnLimit?: number; beforeCursor?: string } | undefined> = [];
     const storage = {
+      getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
       getChatSnapshot: (_threadId: ThreadId, page?: { turnLimit?: number; beforeCursor?: string }) => {
         pages.push(page);
@@ -757,7 +793,7 @@ describe('Chat Provider file summaries', () => {
     const thread = ChatThreadSchema.parse({
       id: threadId, workspaceId, title: 'File summary', providerInstanceId: null, modelId: null,
       runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0,
-      configurationLocked: false, status: 'idle', activeTurnId: null, revision: 0,
+      configurationLocked: false, status: 'idle', activeTurnId: null,
       draft: '', createdAt, updatedAt: createdAt,
     });
     const outsideActivity = ChatActivitySchema.parse({
@@ -786,6 +822,7 @@ describe('Chat Provider file summaries', () => {
     });
     let activities = [outsideActivity];
     const storage = {
+      getChatThreadSequence: () => 1,
       getWorkspace: () => ({ path: '/workspace/project' }),
       getChatThread: () => thread,
       getChatActivity: (activityId: string) => activities.find(({ id }) => id === activityId),
@@ -834,12 +871,13 @@ describe('Chat provider projections', () => {
     let thread = ChatThreadSchema.parse({
       id: threadId, workspaceId, title: 'Projection', providerInstanceId, modelId: 'model',
       runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0,
-      configurationLocked: true, status: 'running', activeTurnId: turnId, revision: 0,
+      configurationLocked: true, status: 'running', activeTurnId: turnId,
       draft: '', createdAt, updatedAt: createdAt,
     });
     const messages = new Map<string, ChatMessage>();
     const activities = new Map<string, ReturnType<typeof ChatActivitySchema.parse>>();
     const storage = {
+      getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
       getChatThread: () => thread,
       getChatMessage: (id: string) => messages.get(id),
@@ -882,11 +920,12 @@ describe('durable Chat views and metadata', () => {
     let thread = ChatThreadSchema.parse({
       id: 'thread-durable-chat', workspaceId, title: 'First prompt', providerInstanceId, modelId: 'initial-model',
       runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true,
-      status: 'idle', activeTurnId: null, revision: 1, draft: '', createdAt, updatedAt: createdAt,
+      status: 'idle', activeTurnId: null, draft: '', createdAt, updatedAt: createdAt,
     });
     let workspaceSession = WorkspaceSessionSchema.parse(createWorkspaceSession(workspaceId));
     let writes = 0;
     const storage = {
+      getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
       getChatThread: () => thread,
       getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
@@ -918,8 +957,9 @@ describe('durable Chat views and metadata', () => {
 test('exposes only completions observed by the current Runtime', () => {
   const workspaceId = WorkspaceIdSchema.parse('workspace-completion-memory');
   const now = '2026-01-01T00:00:00.000Z';
-  let thread = ChatThreadSchema.parse({ id: 'thread-completion-memory', workspaceId, title: 'Task', providerInstanceId: 'codex', modelId: 'model', runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true, status: 'idle', activeTurnId: null, revision: 1, draft: '', createdAt: now, updatedAt: now, latestTurn: { turnId: 'turn-old', state: 'done', requestedAt: now, startedAt: now, completedAt: now, assistantMessageId: null } });
+  let thread = ChatThreadSchema.parse({ id: 'thread-completion-memory', workspaceId, title: 'Task', providerInstanceId: 'codex', modelId: 'model', runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true, status: 'idle', activeTurnId: null, draft: '', createdAt: now, updatedAt: now, latestTurn: { turnId: 'turn-old', state: 'done', requestedAt: now, startedAt: now, completedAt: now, assistantMessageId: null } });
   const storage = {
+    getChatThreadSequence: () => 1,
     getChatThread: () => thread, listChatThreads: () => [thread],
     getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
     saveChatThread: (next: ChatThread) => { thread = next; return next; },

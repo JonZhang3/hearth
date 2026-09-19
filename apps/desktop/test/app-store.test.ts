@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { WorkspaceAgentSummarySchema } from '@hearth/contracts';
+import { ChatMessageSchema, WorkspaceAgentSummarySchema } from '@hearth/contracts';
 import type { ApplicationSession, BrowserTab, ChatMessageId, ChatTab, ChatThreadSnapshot, FileDiskBaseline, FileTab, GitDiffTab, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderSettingsEntry, RuntimeMode, TerminalSession, ThreadId, WorkspaceAgentSummary, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
 import { createTerminalTab, createWorkspaceSession, insertWorkspacePreviewTab, insertWorkspaceTab, moveWorkspaceTab } from '@hearth/core';
 
@@ -135,9 +135,10 @@ describe('Workspace Sidebar updates', () => {
   });
 });
 
-function chatSnapshot(revision = 0, draft = '', status: ChatThreadSnapshot['thread']['status'] = 'idle'): ChatThreadSnapshot {
+function chatSnapshot(sequence = 0, draft = '', status: ChatThreadSnapshot['thread']['status'] = 'idle'): ChatThreadSnapshot {
   const createdAt = new Date(0).toISOString();
   return {
+    snapshotSequence: sequence,
     thread: {
       id: CHAT_THREAD_ID,
       workspaceId: WORKSPACE_ID,
@@ -150,9 +151,8 @@ function chatSnapshot(revision = 0, draft = '', status: ChatThreadSnapshot['thre
       configurationLocked: false,
       status,
       activeTurnId: null,
-      revision,
       draft,
-      draftRevision: revision,
+      draftRevision: sequence,
       createdAt,
       updatedAt: createdAt,
     },
@@ -380,7 +380,7 @@ describe('Renderer application store', () => {
       const snapshot = chatSnapshot();
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 },
+          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
         },
       });
 
@@ -412,7 +412,7 @@ describe('Renderer application store', () => {
       const snapshot = chatSnapshot();
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 },
+          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
         },
       });
 
@@ -578,7 +578,7 @@ describe('Renderer application store', () => {
       persisted = insertWorkspacePreviewTab(persisted, chat);
       useAppStore.setState({
         workspaceSession: persisted,
-        chatThreads: { [CHAT_THREAD_ID]: { snapshot: chatSnapshot(), draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 } },
+        chatThreads: { [CHAT_THREAD_ID]: { snapshot: chatSnapshot(), draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 } },
       });
       useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'draft');
       while (persisted.tabGroups[0]?.previewTabId !== null) await Promise.resolve();
@@ -601,8 +601,16 @@ describe('Renderer application store', () => {
         updateWorkspaceSession: async () => pin.promise,
         chat: {
           updateDraft: async () => chatSnapshot(1, 'Hello'),
-          send: async ({ commandId }: { commandId: string }) => ({ commandId, sequence: 1 }),
-          getThread: async () => ({ ...chatSnapshot(2, '', 'running'), messages: [useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.optimisticMessage!] }),
+          send: async ({ commandId }: { commandId: string }) => {
+            const message = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.optimisticMessage!;
+            const accepted = chatSnapshot(1, '', 'running');
+            queueMicrotask(() => useAppStore.getState().applyChatUpdated({
+              eventId: `accepted-${commandId}`, type: 'chat.updated', createdAt: message.createdAt,
+              workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: accepted.snapshotSequence,
+              thread: accepted.thread, messages: [message], summaryChange: 'immediate',
+            }));
+            return { commandId, sequence: accepted.snapshotSequence };
+          },
         },
       } },
     });
@@ -610,7 +618,7 @@ describe('Renderer application store', () => {
       useAppStore.setState({
         workspaceSession: session,
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot: chatSnapshot(), draft: 'Hello', draftDirty: true, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 },
+          [CHAT_THREAD_ID]: { snapshot: chatSnapshot(), draft: 'Hello', draftDirty: true, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
         },
       });
 
@@ -636,8 +644,8 @@ describe('Renderer application store', () => {
         },
       } }));
       const secondSend = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sendAnchorMessageId).toBeUndefined();
-      expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toEqual({ followOutput: true });
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sendAnchorMessageId).toBeDefined();
+      expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toMatchObject({ followOutput: true, anchorOffset: -24 });
       await secondSend;
       pin.resolve({ ...session, tabGroups: session.tabGroups.map((group) => ({ ...group, previewTabId: null })) });
       await Promise.resolve();
@@ -652,9 +660,9 @@ describe('Renderer application store', () => {
       kind: 'chat', threadId: 'summary-dedup-thread', workspaceId: WORKSPACE_ID, tabId: null,
       title: 'History title', providerKind: 'codex', providerInstanceId: 'codex', modelId: 'model',
       activity: 'idle', createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(),
-      sortAt: new Date(0).toISOString(), lastResponseAt: null, completionId: null, revision: 1,
+      sortAt: new Date(0).toISOString(), lastResponseAt: null, completionId: null, sequence: 1,
     });
-    const live = { ...history, title: 'Live title', activity: 'waiting-input' as const, tabId: 'chat-tab', revision: 2 };
+    const live = { ...history, title: 'Live title', activity: 'waiting-input' as const, tabId: 'chat-tab', sequence: 2 };
     const navigation: WorkspaceAgentNavigation = {
       active: [live], items: [history], loaded: true, showAll: false, loading: false,
     };
@@ -876,7 +884,7 @@ describe('Renderer application store', () => {
       const snapshot = chatSnapshot();
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 },
+          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
         },
       });
       useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'first');
@@ -899,7 +907,7 @@ describe('Renderer application store', () => {
     useAppStore.setState({
       workspaceSession: chatSession().session,
       chatThreads: {
-        [CHAT_THREAD_ID]: { snapshot, draft: 'before', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0, mutation: 'move' },
+        [CHAT_THREAD_ID]: { snapshot, draft: 'before', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0, mutation: 'move' },
       },
     });
 
@@ -922,7 +930,7 @@ describe('Renderer application store', () => {
       },
     } } } });
     try {
-      useAppStore.setState({ chatThreads: { [CHAT_THREAD_ID]: { snapshot: chatSnapshot(), draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 } } });
+      useAppStore.setState({ chatThreads: { [CHAT_THREAD_ID]: { snapshot: chatSnapshot(), draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 } } });
       useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'same', initial);
       const saving = useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
       while (!documents.length) await Promise.resolve();
@@ -948,17 +956,17 @@ describe('Renderer application store', () => {
       const snapshot = chatSnapshot();
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot, draft: 'local draft', draftDirty: true, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 },
+          [CHAT_THREAD_ID]: { snapshot, draft: 'local draft', draftDirty: true, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
         },
       });
       useAppStore.getState().applyChatUpdated({
         eventId: 'chat-event', type: 'chat.updated', createdAt: new Date(1).toISOString(),
-        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, revision: 1, status: 'running',
+        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: 1,
+        thread: chatSnapshot(1, 'stale Runtime draft', 'running').thread, summaryChange: 'immediate',
       });
-      while (useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.thread.revision !== 1) await Promise.resolve();
 
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
-        draft: 'local draft', draftDirty: true, status: 'running', observedRevision: 1,
+        draft: 'local draft', draftDirty: true, status: 'running', observedSequence: 1,
       });
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
@@ -966,10 +974,8 @@ describe('Renderer application store', () => {
     }
   });
 
-  test('refreshes a cached Chat until it reaches the latest observed revision', async () => {
+  test('applies a live Chat patch without reading another snapshot', async () => {
     const previous = globalThis.window;
-    const firstRead = deferredValue<ChatThreadSnapshot>();
-    const secondRead = deferredValue<ChatThreadSnapshot>();
     let reads = 0;
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
@@ -978,7 +984,7 @@ describe('Renderer application store', () => {
           chat: {
             getThread: () => {
               reads += 1;
-              return reads === 1 ? firstRead.promise : secondRead.promise;
+              return Promise.resolve(chatSnapshot());
             },
           },
         },
@@ -988,21 +994,102 @@ describe('Renderer application store', () => {
       const snapshot = chatSnapshot();
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 },
+          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
         },
       });
       useAppStore.getState().applyChatUpdated({
         eventId: 'chat-event-2', type: 'chat.updated', createdAt: new Date(2).toISOString(),
-        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, revision: 2, status: 'running',
+        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: 2,
+        thread: chatSnapshot(2, '', 'running').thread, summaryChange: 'response',
       });
+
+      expect(reads).toBe(0);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.snapshotSequence).toBe(2);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('keeps an invalidated Chat snapshot incomplete until an authoritative read catches up', async () => {
+    const previous = globalThis.window;
+    const response = deferredValue<ChatThreadSnapshot>();
+    let reads = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: { chat: { getThread: () => { reads += 1; return response.promise; } } } },
+    });
+    try {
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: { snapshot: chatSnapshot(1), draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 1 },
+        },
+      });
+
+      useAppStore.getState().applyChatUpdated({
+        eventId: 'invalidating-event', type: 'chat.updated', createdAt: new Date(2).toISOString(),
+        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: 2,
+        thread: chatSnapshot(2, '', 'running').thread, invalidate: true, summaryChange: 'response',
+      });
+
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+        observedSequence: 2,
+        requiredSnapshotSequence: 2,
+        snapshot: { snapshotSequence: 1 },
+      });
+      const loading = useAppStore.getState().loadChatThread(CHAT_THREAD_ID);
+      expect(reads).toBe(1);
+      response.resolve(chatSnapshot(2, '', 'running'));
+      await loading;
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+        observedSequence: 2,
+        snapshot: { snapshotSequence: 2 },
+      });
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.requiredSnapshotSequence).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('reloads when an event overtakes the initial Chat snapshot', async () => {
+    const previous = globalThis.window;
+    const firstRead = deferredValue<ChatThreadSnapshot>();
+    const secondRead = deferredValue<ChatThreadSnapshot>();
+    let reads = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: { chat: { getThread: () => ++reads === 1 ? firstRead.promise : secondRead.promise } } },
+    });
+    try {
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: { draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
+        },
+      });
+      const loading = useAppStore.getState().loadChatThread(CHAT_THREAD_ID);
       while (reads === 0) await Promise.resolve();
-      firstRead.resolve(chatSnapshot(1, '', 'running'));
+
+      const message = ChatMessageSchema.parse({
+        id: 'racing-message', threadId: CHAT_THREAD_ID, role: 'assistant', content: 'new response',
+        status: 'done', createdAt: new Date(2).toISOString(), updatedAt: new Date(2).toISOString(),
+      });
+      const current = chatSnapshot(2, '', 'idle');
+      useAppStore.getState().applyChatUpdated({
+        eventId: 'racing-event', type: 'chat.updated', createdAt: new Date(2).toISOString(),
+        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: 2,
+        thread: current.thread, messages: [message], summaryChange: 'response',
+      });
+      firstRead.resolve(chatSnapshot(1));
       while (reads < 2) await Promise.resolve();
-      secondRead.resolve(chatSnapshot(2, '', 'running'));
-      while (useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.loading) await Promise.resolve();
+      secondRead.resolve({ ...current, messages: [message] });
+      await loading;
 
       expect(reads).toBe(2);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.thread.revision).toBe(2);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot).toMatchObject({
+        snapshotSequence: 2,
+        messages: [{ id: message.id, content: 'new response' }],
+      });
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -1013,7 +1100,7 @@ describe('Renderer application store', () => {
     const previous = globalThis.window;
     const firstUpdate = deferredValue<ChatThreadSnapshot>();
     const requests: Array<{
-      expectedRevision: number;
+      threadId: ThreadId;
       providerInstanceId: ProviderInstanceId;
       modelId: string;
       modelOptions: Record<string, string | number | boolean>;
@@ -1052,7 +1139,7 @@ describe('Renderer application store', () => {
       snapshot.thread.modelOptions = { reasoningEffort: 'low' };
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedRevision: 0 },
+          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
         },
       });
 
@@ -1078,7 +1165,6 @@ describe('Renderer application store', () => {
       await Promise.all([modelUpdate, runtimeUpdate]);
 
       expect(requests[1]).toMatchObject({
-        expectedRevision: 1,
         providerInstanceId,
         modelId: 'model-b',
         modelOptions: { reasoningEffort: 'high' },
@@ -1121,7 +1207,7 @@ describe('Renderer application store', () => {
         chatThreads: {
           [CHAT_THREAD_ID]: {
             snapshot: chatSnapshot(), draft: '', draftDirty: false, draftSaving: false,
-            loading: false, status: 'idle', observedRevision: 0,
+            loading: false, status: 'idle', observedSequence: 0,
             wrappedCodeBlocks: ['assistant-1:body:24'],
             codeBlockScrollLeft: scrollPositions,
           },
@@ -1129,9 +1215,9 @@ describe('Renderer application store', () => {
       });
       useAppStore.getState().applyChatUpdated({
         eventId: 'code-wrap-refresh', type: 'chat.updated', createdAt: new Date(1).toISOString(),
-        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, revision: 1, status: 'idle',
+        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: 1,
+        thread: chatSnapshot(1).thread, summaryChange: 'none',
       });
-      while (useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.thread.revision !== 1) await Promise.resolve();
 
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.wrappedCodeBlocks).toEqual(['assistant-1:body:24']);
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.codeBlockScrollLeft).toBe(scrollPositions);
@@ -1148,7 +1234,8 @@ describe('Renderer application store', () => {
     const initial = chatSnapshot();
     const dismissed: ChatThreadSnapshot = {
       ...initial,
-      thread: { ...initial.thread, dismissedPlanMessageIds: [messageId], revision: 1 },
+      snapshotSequence: 1,
+      thread: { ...initial.thread, dismissedPlanMessageIds: [messageId] },
       activePlan: undefined,
     };
     Object.defineProperty(globalThis, 'window', {
@@ -1156,8 +1243,14 @@ describe('Renderer application store', () => {
       value: {
         hearth: {
           chat: {
-            action: async () => ({ action: 'plan.dismiss', revision: 1 }),
-            getThread: async () => dismissed,
+            action: async () => {
+              queueMicrotask(() => useAppStore.getState().applyChatUpdated({
+                eventId: 'plan-dismissed', type: 'chat.updated', createdAt: new Date(1).toISOString(),
+                workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: 1,
+                thread: dismissed.thread, summaryChange: 'immediate',
+              }));
+              return { action: 'plan.dismiss', sequence: 1 };
+            },
           },
         },
       },
@@ -1166,7 +1259,7 @@ describe('Renderer application store', () => {
       chatThreads: {
         [CHAT_THREAD_ID]: {
           snapshot: initial, draft: '', draftDirty: false, draftSaving: false,
-          loading: false, status: 'idle', observedRevision: 0,
+          loading: false, status: 'idle', observedSequence: 0,
         },
       },
     });
@@ -1205,6 +1298,40 @@ describe('Renderer application store', () => {
       expect(useAppStore.getState().chatCloseConfirmation).toBeUndefined();
       expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(0);
       expect(persisted.tabs).toHaveLength(0);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('reuses a recently closed Chat snapshot without another read', async () => {
+    const previous = globalThis.window;
+    const { session, tab } = chatSession();
+    let persisted = session;
+    let reads = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat: { getThread: async () => { reads += 1; return chatSnapshot(1); } },
+          getWorkspaceSession: async () => persisted,
+          updateWorkspaceSession: async (next: WorkspaceSession) => { persisted = next; return next; },
+        },
+      },
+    });
+    try {
+      const snapshot = chatSnapshot(1);
+      useAppStore.setState({
+        workspaceSession: session,
+        chatThreads: {
+          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 1 },
+        },
+      });
+
+      await useAppStore.getState().closeTab(tab.id);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot).toBe(snapshot);
+      await useAppStore.getState().loadChatThread(CHAT_THREAD_ID);
+      expect(reads).toBe(0);
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });

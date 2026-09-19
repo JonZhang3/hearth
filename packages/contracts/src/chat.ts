@@ -132,7 +132,6 @@ export const ChatThreadSchema = z.object({
   dismissedPlanMessageIds: z.array(ChatMessageIdSchema).max(100).optional(),
   retiredTurnIds: z.array(TurnIdSchema).optional(),
   usage: z.object({ usedTokens: z.number().nonnegative(), maxTokens: z.number().positive().optional(), totalProcessedTokens: z.number().nonnegative().optional(), modelId: z.string().optional(), compactsAutomatically: z.boolean().optional() }).optional(),
-  revision: z.number().int().nonnegative(),
   draft: z.string().max(256 * 1024),
   draftDocument: ChatDraftDocumentSchema.optional(),
   draftRevision: z.number().int().nonnegative().default(0),
@@ -174,7 +173,7 @@ export const WorkspaceAgentSummarySchema = z.discriminatedUnion('kind', [
     sortAt: z.string().datetime(),
     tabId: z.string().min(1).nullable(),
     threadId: ThreadIdSchema,
-    revision: z.number().int().nonnegative(),
+    sequence: z.number().int().nonnegative(),
   }),
   WorkspaceAgentSummaryBaseSchema.extend({
     kind: z.literal('terminal'),
@@ -219,6 +218,7 @@ export const ChatThreadReadInputSchema = z.object({
 export type ChatThreadReadInput = z.infer<typeof ChatThreadReadInputSchema>;
 
 export const ChatThreadSnapshotSchema = z.object({
+  snapshotSequence: z.number().int().nonnegative(),
   thread: ChatThreadSchema,
   activePlan: ChatMessageSchema.optional(),
   pendingInteractions: z.array(ChatActivitySchema).optional(),
@@ -231,6 +231,7 @@ export const ChatThreadSnapshotSchema = z.object({
     hasMore: z.boolean(),
     beforeActivityCursor: z.string().nullable().optional(),
     activityPageBeforeCursor: z.string().nullable().optional(),
+    threadSequence: z.number().int().nonnegative(),
   }).optional(),
 });
 export type ChatThreadSnapshot = z.infer<typeof ChatThreadSnapshotSchema>;
@@ -281,7 +282,6 @@ export const ChatEmptyTabMoveInputSchema = z.object({
   tabId: z.string().min(1),
   targetWorkspaceId: WorkspaceIdSchema,
   targetGroupId: WorkspaceTabGroupIdSchema,
-  expectedRevision: z.number().int().nonnegative(),
 });
 export type ChatEmptyTabMoveInput = z.infer<typeof ChatEmptyTabMoveInputSchema>;
 
@@ -359,7 +359,6 @@ export type ChatSessionAccessResult = z.infer<typeof ChatSessionAccessResultSche
 
 export const ChatThreadConfigurationInputSchema = z.object({
   threadId: ThreadIdSchema,
-  expectedRevision: z.number().int().nonnegative(),
   providerInstanceId: ProviderInstanceIdSchema,
   modelId: z.string().min(1),
   modelOptions: ModelSelectionOptionsSchema.optional(),

@@ -24,7 +24,7 @@ test('checkpoint rollback preserves the index and unrelated edits, and retries r
     const now = new Date().toISOString();
     storage.saveProject({ id: projectId, name: 'Checkpoint', rootPath: workspace, vcs: 'git', createdAt: now, updatedAt: now });
     storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: workspace, branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
-    const thread = storage.createChatThread(ChatThreadSchema.parse({ id: 'checkpoint-thread', workspaceId, title: 'Test', providerInstanceId: null, modelId: null, runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: false, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt: now, updatedAt: now }));
+    const thread = storage.createChatThread(ChatThreadSchema.parse({ id: 'checkpoint-thread', workspaceId, title: 'Test', providerInstanceId: null, modelId: null, runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: false, status: 'idle', activeTurnId: null, draft: '', createdAt: now, updatedAt: now }));
     const checkpoints = new ChatCheckpoints(join(root, 'blobs'), storage);
     const messageId = 'checkpoint-message' as ChatMessageId;
     await checkpoints.begin({ messageId, threadId: thread.id, workspaceId, ordinal: 0, native: {} }, workspace);
@@ -96,7 +96,7 @@ test('checkpoint rollback preserves raw filtered bytes and complete file permiss
     const now = new Date().toISOString();
     storage.saveProject({ id: projectId, name: 'Checkpoint', rootPath: workspace, vcs: 'git', createdAt: now, updatedAt: now });
     storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: workspace, branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
-    const thread = storage.createChatThread(ChatThreadSchema.parse({ id: 'checkpoint-raw-thread', workspaceId, title: 'Test', providerInstanceId: null, modelId: null, runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: false, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt: now, updatedAt: now }));
+    const thread = storage.createChatThread(ChatThreadSchema.parse({ id: 'checkpoint-raw-thread', workspaceId, title: 'Test', providerInstanceId: null, modelId: null, runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: false, status: 'idle', activeTurnId: null, draft: '', createdAt: now, updatedAt: now }));
     const checkpoints = new ChatCheckpoints(join(root, 'blobs'), storage);
     const messageId = 'checkpoint-raw-message' as ChatMessageId;
 
@@ -147,7 +147,7 @@ test('legacy checkpoint blobs migrate to hidden Git refs without reading current
     const now = new Date().toISOString();
     storage.saveProject({ id: projectId, name: 'Migration', rootPath: workspace, vcs: 'git', createdAt: now, updatedAt: now });
     storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: workspace, branch: null, head: null, isMainWorktree: true, availability: 'available' }]);
-    const thread = storage.createChatThread(ChatThreadSchema.parse({ id: 'migration-thread', workspaceId, title: 'Migration', providerInstanceId: null, modelId: null, runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: false, status: 'idle', activeTurnId: null, revision: 0, draft: '', createdAt: now, updatedAt: now }));
+    const thread = storage.createChatThread(ChatThreadSchema.parse({ id: 'migration-thread', workspaceId, title: 'Migration', providerInstanceId: null, modelId: null, runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, configurationLocked: false, status: 'idle', activeTurnId: null, draft: '', createdAt: now, updatedAt: now }));
     storage.saveChatCheckpoint({ messageId, threadId: thread.id, workspaceId, ordinal: 0, native: {}, before: { 'file.txt': { hash: beforeHash, mode: 0o644, kind: 'file' } }, after: { 'file.txt': { hash: afterHash, mode: 0o644, kind: 'file' } } });
     const checkpoints = new ChatCheckpoints(blobs, storage);
     await checkpoints.backfill();

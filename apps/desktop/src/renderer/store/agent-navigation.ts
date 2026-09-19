@@ -94,11 +94,11 @@ interface RankedSummary {
   source: number;
 }
 
-/** Chooses the newest metadata and lets live Runtime state win equal revisions. */
+/** Chooses the newest metadata and lets live Runtime state win equal sequences. */
 function preferSummary(existing: RankedSummary | undefined, candidate: WorkspaceAgentSummary, source: number): RankedSummary {
   if (!existing) return { summary: candidate, source };
   if (candidate.kind === 'chat' && existing.summary.kind === 'chat') {
-    if (candidate.revision > existing.summary.revision || (candidate.revision === existing.summary.revision && source >= existing.source)) return { summary: candidate, source };
+    if (candidate.sequence > existing.summary.sequence || (candidate.sequence === existing.summary.sequence && source >= existing.source)) return { summary: candidate, source };
     return existing;
   }
   return source >= existing.source ? { summary: candidate, source } : existing;
@@ -111,7 +111,7 @@ function upsertSummary(items: readonly WorkspaceAgentSummary[], candidate: Works
   const next = items.map((item) => {
     if (agentKey(item) !== key) return item;
     found = true;
-    if (item.kind === 'chat' && candidate.kind === 'chat' && candidate.revision < item.revision) return item;
+    if (item.kind === 'chat' && candidate.kind === 'chat' && candidate.sequence < item.sequence) return item;
     return candidate;
   });
   if (!found) next.push(candidate);
@@ -382,7 +382,7 @@ export class AgentNavigationClient {
     const map = new Map<string, WorkspaceAgentSummary>();
     for (const item of items) {
       const previous = map.get(agentKey(item));
-      if (!previous || (item.kind === 'chat' && previous.kind === 'chat' && item.revision >= previous.revision)) map.set(agentKey(item), item);
+      if (!previous || (item.kind === 'chat' && previous.kind === 'chat' && item.sequence >= previous.sequence)) map.set(agentKey(item), item);
     }
     return [...map.values()].sort(compareAgentChats);
   }

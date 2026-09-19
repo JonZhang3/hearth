@@ -53,7 +53,7 @@ export const ChatActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('files.search'), query: z.string().max(512) }),
   z.object({ action: z.literal('plan.dismiss'), messageId: z.string().min(1) }),
   z.object({ action: z.literal('revert.preview'), messageId: z.string().min(1) }),
-  z.object({ action: z.literal('revert.execute'), messageId: z.string().min(1), expectedRevision: z.number().int().nonnegative() }),
+  z.object({ action: z.literal('revert.execute'), messageId: z.string().min(1), basedOnSequence: z.number().int().nonnegative() }),
 ]);
 export type ChatAction = z.infer<typeof ChatActionSchema>;
 export const ChatActionResultSchema = z.discriminatedUnion('action', [
@@ -62,8 +62,8 @@ export const ChatActionResultSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('image.read'), image: ProviderImageInputSchema }),
   z.object({ action: z.literal('resources'), resources: z.array(ChatResourceSchema) }),
   z.object({ action: z.literal('files.search'), paths: z.array(z.string()), entries: z.array(z.object({ path: z.string(), kind: z.enum(['file', 'directory']) })).optional() }),
-  z.object({ action: z.literal('plan.dismiss'), revision: z.number().int().nonnegative() }),
-  z.object({ action: z.literal('revert.preview'), paths: z.array(z.string()), conflicts: z.array(z.string()), revision: z.number().int().nonnegative() }),
+  z.object({ action: z.literal('plan.dismiss'), sequence: z.number().int().nonnegative() }),
+  z.object({ action: z.literal('revert.preview'), paths: z.array(z.string()), conflicts: z.array(z.string()), basedOnSequence: z.number().int().nonnegative() }),
   z.object({ action: z.literal('revert.execute') }),
 ]);
 export type ChatActionResult = z.infer<typeof ChatActionResultSchema>;

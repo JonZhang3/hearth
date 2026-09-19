@@ -9,13 +9,14 @@ const turnId = TurnIdSchema.parse('turn-1');
 function snapshot(status: 'idle' | 'running' = 'idle'): ChatThreadSnapshot {
   const createdAt = '2026-09-04T00:00:00.000Z';
   return {
+    snapshotSequence: 0,
     thread: ChatThreadSchema.parse({
       id: threadId, workspaceId: WorkspaceIdSchema.parse('workspace-1'), title: 'Chat',
       providerInstanceId: ProviderInstanceIdSchema.parse('provider-1'), modelId: 'model-1',
       runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, nextOrdinal: 0,
       configurationLocked: true, status, activeTurnId: status === 'running' ? turnId : null,
       latestTurn: status === 'running' ? { turnId, state: 'running', requestedAt: createdAt, startedAt: createdAt, completedAt: null, assistantMessageId: null } : null,
-      revision: 0, draft: '', createdAt, updatedAt: createdAt,
+      draft: '', createdAt, updatedAt: createdAt,
     }),
     messages: [],
     activities: [],

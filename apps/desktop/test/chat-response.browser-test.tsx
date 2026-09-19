@@ -11,7 +11,7 @@ const workspaceId = WorkspaceIdSchema.parse('fixture-workspace');
 const createdAt = '2026-09-12T10:00:00.000Z';
 let root: Root | undefined;
 let host: HTMLElement | undefined;
-let revision = 0;
+let sequence = 0;
 const decisions: string[] = [];
 let lastAnswer: { answers: Record<string, string[]>; answerDetails?: Record<string, { selected: string[]; custom?: string }> } | undefined;
 
@@ -25,7 +25,8 @@ function snapshot(scenario: string): ChatThreadSnapshot {
     return value;
   }
   const running = scenario === 'approval' || scenario === 'question';
-  const thread = ChatThreadSchema.parse({ id: threadId, workspaceId, title: 'Response fixture', providerInstanceId: 'codex', modelId: 'model', runtimeMode: 'approval-required', interactionMode: 'plan', messageCount: 2, configurationLocked: true, status: running ? 'running' : 'idle', activeTurnId: running ? 'turn' : null, revision: revision++, draft: '保留的草稿', usage: { usedTokens: 24919, maxTokens: 258400, totalProcessedTokens: 73000, compactsAutomatically: true }, createdAt, updatedAt: createdAt });
+  const snapshotSequence = sequence++;
+  const thread = ChatThreadSchema.parse({ id: threadId, workspaceId, title: 'Response fixture', providerInstanceId: 'codex', modelId: 'model', runtimeMode: 'approval-required', interactionMode: 'plan', messageCount: 2, configurationLocked: true, status: running ? 'running' : 'idle', activeTurnId: running ? 'turn' : null, draft: '保留的草稿', usage: { usedTokens: 24919, maxTokens: 258400, totalProcessedTokens: 73000, compactsAutomatically: true }, createdAt, updatedAt: createdAt });
   const messages = [ChatMessageSchema.parse({ id: 'user', threadId, turnId: 'turn', role: 'user', content: '你好，你能帮我做什么？', ordinal: 0, status: 'done', createdAt, updatedAt: createdAt }), ChatMessageSchema.parse({ id: 'answer', threadId, turnId: 'turn', role: 'assistant', interactionMode: 'plan', content: scenario === 'plan' ? '# 修复计划\n\n1. 检查事件映射\n2. 验证交互状态' : '你好！我可以协助阅读、分析和修改代码。', proposedPlan: scenario === 'plan', ordinal: 5, status: 'done', createdAt, updatedAt: createdAt })];
   const activities: ChatActivity[] = [];
   const activity = (value: Record<string, unknown>) => ChatActivitySchema.parse({ id: scenario, threadId, turnId: 'turn', ordinal: 2, title: 'Activity', status: 'done', payload: {}, createdAt, updatedAt: createdAt, ...value });
@@ -33,14 +34,14 @@ function snapshot(scenario: string): ChatThreadSnapshot {
   if (scenario === 'approval') activities.push(activity({ id: 'command', itemId: 'command', toolCallId: 'command', ordinal: 1, kind: 'tool', status: 'running', eventType: 'item.started', payload: { toolName: 'commandExecution', toolCallId: 'command', itemType: 'command', action: 'run', target: 'rg --files apps/desktop', status: 'inProgress' } }));
   if (running) activities.push(activity({ itemId: scenario === 'approval' ? 'command' : undefined, requestId: scenario, kind: scenario === 'approval' ? 'approval' : 'user-input', eventType: scenario === 'approval' ? 'approval.requested' : 'userInput.requested', status: 'pending', interaction: scenario === 'approval' ? { description: 'rg --files apps/desktop', options: [{ id: 'accept', label: 'accept' }, { id: 'decline', label: 'decline' }] } : { questions: [{ id: 'q1', title: '选择实施范围', allowCustom: true, options: [{ value: 'all', label: '全部 Provider', description: '统一响应展示和状态映射' }, { value: 'one', label: '仅当前 Provider' }] }, { id: 'q2', title: '补充验收要求', allowCustom: true }] } }));
   if (scenario === 'tools') activities.push(activity({ kind: 'tool', ordinal: 6, eventType: 'item.completed', status: 'failed', detail: 'FAIL: expected successful response\n1 test failed', payload: { toolName: 'commandExecution', toolCallId: 'tool', itemType: 'command', action: 'run', target: 'bun test', exitCode: 1, status: 'failed' } }));
-  return { thread, messages, activities, pendingInteractions: activities.filter((activity) => activity.status === 'pending') };
+  return { snapshotSequence, thread, messages, activities, pendingInteractions: activities.filter((activity) => activity.status === 'pending') };
 }
 
 /** Replaces fixture data while exercising real rendering and interaction components. */
 export function setResponseFixtureScenario(scenario: string): void {
   const value = snapshot(scenario);
   const current = useAppStore.getState().chatThreads[threadId];
-  flushSync(() => useAppStore.setState({ chatThreads: { [threadId]: { snapshot: value, draft: current?.draft ?? value.thread.draft, draftDocument: current?.draftDocument, draftDirty: false, draftSaving: false, loading: false, status: value.thread.status, observedRevision: value.thread.revision } } }));
+  flushSync(() => useAppStore.setState({ chatThreads: { [threadId]: { snapshot: value, draft: current?.draft ?? value.thread.draft, draftDocument: current?.draftDocument, draftDirty: false, draftSaving: false, loading: false, status: value.thread.status, observedSequence: value.snapshotSequence } } }));
 }
 
 /** Mounts a real Chat View with isolated state and recorded responses. */

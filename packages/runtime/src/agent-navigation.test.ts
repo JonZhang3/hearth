@@ -11,13 +11,14 @@ test('10,000 streamed deltas across 20 active threads never trigger global summa
   const workspace = createWorkspaceSession(workspaceId);
   const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('stream-runtime'));
   const createdAt = new Date(0).toISOString();
-  const threads = Array.from({ length: 20 }, (_, index) => ChatThreadSchema.parse({ id: `stream-thread-${index}`, workspaceId, title: 'Stream', providerInstanceId: null, modelId: null, runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true, status: 'running', activeTurnId: null, revision: 0, draft: '', createdAt, updatedAt: createdAt }));
+  const threads = Array.from({ length: 20 }, (_, index) => ChatThreadSchema.parse({ id: `stream-thread-${index}`, workspaceId, title: 'Stream', providerInstanceId: null, modelId: null, runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true, status: 'running', activeTurnId: null, draft: '', createdAt, updatedAt: createdAt }));
   let reads = 0;
   let responseWrites = 0;
   let globalReads = 0;
   let workspaceReads = 0;
+  const sequences = new Map<string, number>();
   const row = (thread: typeof threads[number]) => ({ thread, permission: false, input: false, planReady: false, lastResponseAt: createdAt, sortAt: createdAt });
-  const storage = { navigation: {
+  const storage = { getChatThreadSequence: (threadId: string) => sequences.get(threadId) ?? 0, navigation: {
     listActive: () => { globalReads++; return threads.map(row); },
     list: () => threads.map(row),
     get: (id: string) => { reads++; return row(threads.find((thread) => thread.id === id)!); },
@@ -38,8 +39,8 @@ test('10,000 streamed deltas across 20 active threads never trigger global summa
     reads = 0; responseWrites = 0; globalReads = 0; workspaceReads = 0;
     for (let index = 0; index < 10_000; index++) {
       const thread = threads[index % threads.length]!;
-      thread.revision++;
-      events.publish({ type: 'chat.updated', eventId: `delta-${index}`, createdAt, workspaceId, threadId: thread.id, revision: thread.revision, status: 'running', summaryChange: 'response' });
+      sequences.set(thread.id, index + 1);
+      events.publish({ type: 'chat.updated', eventId: `delta-${index}`, createdAt, workspaceId, threadId: thread.id, sequence: index + 1, thread, summaryChange: 'response' });
     }
     assert.equal(reads, 0);
     assert.equal(navigation.diagnostics().dirty, 20);
@@ -51,7 +52,8 @@ test('10,000 streamed deltas across 20 active threads never trigger global summa
     assert.equal(batches, 1);
     const completed = threads[0]!;
     completed.status = 'idle';
-    events.publish({ type: 'chat.updated', eventId: 'settled', createdAt, workspaceId, threadId: completed.id, revision: ++completed.revision, status: 'idle', summaryChange: 'immediate' });
+    sequences.set(completed.id, 10_001);
+    events.publish({ type: 'chat.updated', eventId: 'settled', createdAt, workspaceId, threadId: completed.id, sequence: 10_001, thread: completed, summaryChange: 'immediate' });
     assert.equal(navigation.diagnostics().active, 19);
     assert.equal(batches, 2);
   } finally { unsubscribe(); navigation.close(); chat.close(); events.close(); }
@@ -96,7 +98,7 @@ test('lists all eligible Chat summaries in one ordered result and retains bounde
   const navigation = new AgentNavigation({ navigation: {
     listActive: () => [], list: () => rows, setOpen: () => undefined, version: () => 1,
   } } as never, events, { listWorkspaces: () => [workspace], getWorkspace: () => workspace, onWorkspaceChanged: () => () => undefined } as never,
-  { projectAgentSummary: ({ thread }: { thread: { id: string } }) => ({ kind: 'chat', threadId: thread.id, workspaceId, tabId: null, title: thread.id, providerKind: null, providerInstanceId: null, modelId: null, activity: 'idle', createdAt, updatedAt: createdAt, sortAt: createdAt, lastResponseAt: createdAt, completionId: null, revision: 1 } as WorkspaceAgentSummary) } as never,
+  { projectAgentSummary: ({ thread }: { thread: { id: string } }) => ({ kind: 'chat', threadId: thread.id, workspaceId, tabId: null, title: thread.id, providerKind: null, providerInstanceId: null, modelId: null, activity: 'idle', createdAt, updatedAt: createdAt, sortAt: createdAt, lastResponseAt: createdAt, completionId: null, sequence: 1 } as WorkspaceAgentSummary) } as never,
   { listAgentSummaries: () => [] } as never);
   try {
     const result = navigation.list({ workspaceId });

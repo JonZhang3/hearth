@@ -4,7 +4,7 @@ import { RuntimeInstanceIdSchema, TerminalRuntimeEventSchema } from './terminal.
 import { ProjectCloneProgressEventSchema, WorkspaceIdSchema } from './workspace.ts';
 import { FileChangedEventSchema } from './files.ts';
 import { GitChangedEventSchema } from './git.ts';
-import { ChatThreadStatusSchema, AgentNavigationEventSchema } from './chat.ts';
+import { ChatActivitySchema, ChatMessageIdSchema, ChatMessageSchema, ChatThreadSchema, ChatTurnFileSummarySchema, AgentNavigationEventSchema } from './chat.ts';
 
 export const RuntimeEventTypeSchema = z.enum([
   'provider.changed', 'session.started', 'session.state.changed', 'session.exited',
@@ -83,8 +83,14 @@ export const ChatUpdatedEventSchema = z.object({
   createdAt: z.string().datetime(),
   workspaceId: WorkspaceIdSchema,
   threadId: ThreadIdSchema,
-  revision: z.number().int().nonnegative(),
-  status: ChatThreadStatusSchema,
+  sequence: z.number().int().nonnegative(),
+  thread: ChatThreadSchema,
+  messages: z.array(ChatMessageSchema).optional(),
+  activities: z.array(ChatActivitySchema).optional(),
+  removedMessageIds: z.array(ChatMessageIdSchema).optional(),
+  removedActivityIds: z.array(z.string().min(1)).optional(),
+  turnFileChanges: z.array(ChatTurnFileSummarySchema).max(100).optional(),
+  invalidate: z.boolean().optional(),
   summaryChange: z.enum(['immediate', 'response', 'none']).optional(),
 });
 export type ChatUpdatedEvent = z.infer<typeof ChatUpdatedEventSchema>;

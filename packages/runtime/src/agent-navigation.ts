@@ -49,7 +49,7 @@ export class AgentNavigation {
           this.dirty.delete(event.threadId);
           const previous = this.active.get(`chat:${event.threadId}`) ?? this.recent.get(`chat:${event.threadId}`);
           this.storage.navigation.refreshFacts(event.threadId);
-          this.storage.navigation.refreshResponse(event.threadId, event.status !== 'running');
+          this.storage.navigation.refreshResponse(event.threadId, event.thread.status !== 'running');
           const changes = this.refreshThread(event.threadId, event.workspaceId);
           const critical = changes.some((change) => change.operation !== 'upsert' || !previous || change.summary.activity !== previous.activity || change.summary.tabId !== previous.tabId);
           this.emit(changes, critical);

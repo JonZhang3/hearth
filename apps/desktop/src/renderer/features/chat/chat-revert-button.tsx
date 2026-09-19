@@ -28,7 +28,7 @@ export function ChatRevertButton({ message, compact = false }: { message: ChatMe
       const state = useAppStore.getState();
       const workspaceId = state.chatThreads[message.threadId]?.snapshot?.thread.workspaceId;
       if (Object.values(state.fileWorkingCopies).some((copy) => copy.workspaceId === workspaceId && copy.content !== copy.savedContent)) throw new Error(t('chatComposer.unsavedFiles'));
-      await window.hearth.chat.action(message.threadId, { action: 'revert.execute', messageId: message.id, expectedRevision: preview.revision });
+      await window.hearth.chat.action(message.threadId, { action: 'revert.execute', messageId: message.id, basedOnSequence: preview.basedOnSequence });
       // Invalidate paginated rows so messages removed by Runtime cannot survive the normal merge.
       useAppStore.setState((current) => ({ chatThreads: { ...current.chatThreads, [message.threadId]: { ...current.chatThreads[message.threadId]!, snapshot: undefined } } }));
       await useAppStore.getState().loadChatThread(message.threadId);

@@ -7,20 +7,22 @@ import { RuntimeEventBus } from './event-bus';
 /** Supplies independent native and local archive boundaries for failure and retry tests. */
 function fixture(native = true) {
   const now = new Date(0).toISOString();
-  let thread = ChatThreadSchema.parse({ id: 'archive-thread', workspaceId: 'archive-workspace', title: 'Conversation', providerInstanceId: 'codex', modelId: 'model', runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true, status: 'idle', activeTurnId: null, revision: 1, draft: '', createdAt: now, updatedAt: now });
+  let thread = ChatThreadSchema.parse({ id: 'archive-thread', workspaceId: 'archive-workspace', title: 'Conversation', providerInstanceId: 'codex', modelId: 'model', runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true, status: 'idle', activeTurnId: null, draft: '', createdAt: now, updatedAt: now });
   let session = ProviderSessionSchema.parse({ threadId: thread.id, providerInstanceId: 'codex', provider: 'codex', cwd: '/workspace', runtimeMode: 'approval-required', status: 'ready', resumeCursor: { provider: 'codex', threadId: 'native-thread' }, createdAt: now, updatedAt: now });
   let workspace = createWorkspaceSession(thread.workspaceId);
   workspace = insertWorkspaceTab(workspace, { id: 'archive-tab', kind: 'chat', status: 'ready', title: thread.title, workspaceId: thread.workspaceId, threadId: thread.id, createdAt: now }, workspace.focusedGroupId);
   const calls: boolean[] = [];
+  let durableSequence = 0;
   let nativeFailure = false, commitFailure = false;
   const storage = {
-    getChatThread: () => thread, getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
+    getChatThread: () => thread, getChatThreadSequence: () => durableSequence,
+    getChatSnapshot: () => ({ snapshotSequence: durableSequence, thread, messages: [], activities: [] }),
     listChatThreads: () => [thread], getSession: () => session, listPendingChatActivities: () => [],
     getLatestChatUserMessageAt: () => undefined,
     getLatestChatAssistantResponseAt: () => now,
     saveSession: (value: typeof session) => { session = value; },
-    saveChatThread: (value: ChatThread) => { thread = value; return value; },
-    commitChatArchive: (value: ChatThread, next?: WorkspaceSession) => { if (commitFailure) throw new Error('commit failed'); thread = value; if (next) workspace = next; },
+    saveChatThread: (value: ChatThread) => { durableSequence += 1; thread = value; return value; },
+    commitChatArchive: (value: ChatThread, next?: WorkspaceSession) => { if (commitFailure) throw new Error('commit failed'); durableSequence += 1; thread = value; if (next) workspace = next; },
   };
   const snapshots = { getWorkspace: () => workspace, adoptPersistedWorkspace: (value: WorkspaceSession) => { workspace = value; } };
   const adapter = { stopSession: async () => undefined, ...(native ? { setSessionArchived: async (_session: unknown, archived: boolean) => { calls.push(archived); if (nativeFailure) throw new Error('native failed'); } } : {}) };
