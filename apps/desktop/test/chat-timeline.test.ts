@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProviderInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, type ChatThreadSnapshot } from '@hearth/contracts';
-import { buildChatTimeline, formatChatDuration, formatWorkingDuration, summarizeChatToolGroup, terminalAssistantMessageIds, workingTimerDelay } from '../src/renderer/features/chat/chat-timeline';
+import { buildChatTimeline, formatChatDuration, formatWorkingDuration, reconcileChatTimeline, summarizeChatToolGroup, terminalAssistantMessageIds, workingTimerDelay } from '../src/renderer/features/chat/chat-timeline';
 
 const threadId = ThreadIdSchema.parse('thread-1');
 const turnId = TurnIdSchema.parse('turn-1');
@@ -24,6 +24,31 @@ function snapshot(status: 'idle' | 'running' = 'idle'): ChatThreadSnapshot {
 }
 
 describe('Chat Timeline', () => {
+  test('compact process rows retain every tool and their identities through completion', () => {
+    const value = snapshot('running');
+    const createdAt = '2026-09-04T00:00:00.000Z';
+    value.activities = [1, 2].map((index) => ChatActivitySchema.parse({ id: `tool-${index}`, threadId, turnId, ordinal: index, kind: 'tool', eventType: 'item.started', status: 'running', title: 'Run', payload: {}, createdAt, updatedAt: createdAt }));
+    const first = buildChatTimeline(value, { independentToolRows: true });
+    expect(first.filter((row) => row.type === 'tool-group').map((row) => row.id)).toEqual(['tool-group:tool-1', 'tool-group:tool-2']);
+    value.messages = [ChatMessageSchema.parse({ id: 'answer', threadId, turnId, role: 'assistant', content: 'Done', ordinal: 3, status: 'done', createdAt, updatedAt: createdAt })];
+    value.thread = { ...value.thread, status: 'idle', activeTurnId: null };
+    expect(buildChatTimeline(value, { independentToolRows: true, retainProcessTurnIds: new Set([turnId]) }).filter((row) => row.type === 'tool-group')).toHaveLength(2);
+    expect(buildChatTimeline(value, { independentToolRows: true }).filter((row) => row.type === 'tool-group')).toHaveLength(0);
+    expect(buildChatTimeline(value, { independentToolRows: true }).some((row) => row.id === first[0]?.id)).toBe(true);
+  });
+  test('reuses unchanged row identities while replacing only a streamed Message', () => {
+    const value = snapshot('running');
+    const user = ChatMessageSchema.parse({ id: 'user-1', threadId, turnId, role: 'user', content: 'Hello', ordinal: 0, status: 'done', createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z' });
+    const assistant = ChatMessageSchema.parse({ id: 'assistant-1', threadId, turnId, role: 'assistant', content: 'First', ordinal: 1, status: 'streaming', createdAt: '2026-09-04T00:00:01.000Z', updatedAt: '2026-09-04T00:00:01.000Z' });
+    value.messages.push(user, assistant);
+    const previous = buildChatTimeline(value);
+    value.messages = [user, { ...assistant, content: 'First second', updatedAt: '2026-09-04T00:00:02.000Z' }];
+    const next = reconcileChatTimeline(previous, buildChatTimeline(value));
+    expect(next.find(({ id }) => id === 'message:user-1')).toBe(previous.find(({ id }) => id === 'message:user-1'));
+    expect(next.find(({ id }) => id === 'message:assistant-1')).not.toBe(previous.find(({ id }) => id === 'message:assistant-1'));
+    expect(next.find(({ id }) => id === 'working:active-turn')).toBe(previous.find(({ id }) => id === 'working:active-turn'));
+  });
+
   test('groups adjacent tool calls from the same Turn and keeps chronological order', () => {
     const snapshot = {
       messages: [{ id: 'm1', role: 'assistant', content: 'done', status: 'done', createdAt: '2026-01-01T00:00:03.000Z', updatedAt: '2026-01-01T00:00:03.000Z' }],

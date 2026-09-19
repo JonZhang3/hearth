@@ -57,7 +57,8 @@ export function CodeBlock({
   const copyTimer = useRef<number | undefined>(undefined);
   const [copied, setCopied] = useState(false);
   const streaming = status === "streaming";
-  const tokens = useAgentCodeTokens(code, language);
+  // Streaming prefixes are short-lived; retain the last valid prefix and highlight once settled.
+  const tokens = useAgentCodeTokens(code, language, !streaming);
   const highlighted = useMemo(
     () => new Set(highlightLines),
     [highlightLines],
@@ -188,6 +189,7 @@ function languageLabel(language: AgentCodeLanguage): string {
   if (language === "typescript") return "TypeScript";
   if (language === "tsx") return "TSX";
   if (language === "json") return "JSON";
+  if (language === "markdown") return "Markdown";
   if (language === "bash") return "Shell";
   if (language === "diff") return "Diff";
   return "Plain Text";

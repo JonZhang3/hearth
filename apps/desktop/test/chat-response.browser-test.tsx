@@ -1,4 +1,5 @@
 import { createRoot, type Root } from 'react-dom/client';
+import { Profiler, type ProfilerOnRenderCallback } from 'react';
 import { flushSync } from 'react-dom';
 import { ChatActivitySchema, ChatMessageSchema, ChatTabSchema, ChatThreadSchema, ProviderSettingsEntrySchema, ThreadIdSchema, WorkspaceIdSchema, type ChatActivity, type ChatThreadSnapshot } from '@hearth/contracts';
 import { TooltipProvider } from '@hearth/ui/components/tooltip';
@@ -45,7 +46,7 @@ export function setResponseFixtureScenario(scenario: string): void {
 }
 
 /** Mounts a real Chat View with isolated state and recorded responses. */
-export async function mountResponseFixture(): Promise<void> {
+export async function mountResponseFixture(onRender: ProfilerOnRenderCallback = () => {}): Promise<void> {
   await initializeI18n(['zh-CN']);
   Object.assign(window, { hearth: { clipboard: { writeText: async () => null }, openExternal: async () => null, files: { resolveReferences: async () => [] }, chat: { action: async () => ({ action: 'resources', resources: [] }) } } });
   const provider = ProviderSettingsEntrySchema.parse({ config: { instanceId: 'codex', kind: 'codex', displayName: 'Codex', enabled: true, binaryPath: 'codex', environmentBindings: [] }, snapshot: { instanceId: 'codex', kind: 'codex', displayName: 'Codex', status: 'ready', installed: true, auth: { status: 'authenticated' }, version: '1', models: [{ id: 'model', name: 'Model', reasoning: false, isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }], capabilities: { provider: 'codex', resume: true, features: [] }, checkedAt: createdAt }, terminalLaunchable: true, isDefault: true, maintenance: { methods: [], latestVersion: null, updateAvailable: false, checking: false } });
@@ -54,7 +55,7 @@ export async function mountResponseFixture(): Promise<void> {
   host = document.createElement('div'); host.style.cssText = 'display:flex;height:100%;min-height:0'; document.body.appendChild(host);
   root = createRoot(host);
   const tab = ChatTabSchema.parse({ id: 'fixture-tab', kind: 'chat', status: 'ready', threadId, workspaceId, title: 'Chat', createdAt });
-  flushSync(() => root!.render(<TooltipProvider><ChatView tab={tab} /></TooltipProvider>));
+  flushSync(() => root!.render(<Profiler id="chat" onRender={onRender}><TooltipProvider><ChatView tab={tab} /></TooltipProvider></Profiler>));
 }
 
 /** Returns submitted responses and the untouched ordinary draft for browser assertions. */

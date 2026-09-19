@@ -1,6 +1,13 @@
 /** Insets a newly submitted message from the top of the conversation viewport. */
 export const CHAT_ANCHOR_OFFSET = 24;
 
+/** Frame-rate independent, monotonic following without overshoot or restarting on new output. */
+export function chatFollowStep(current: number, target: number, elapsedMs: number): number {
+  if (target <= current || target - current <= 0.5) return target;
+  const next = current + (target - current) * -Math.expm1(-Math.max(0, elapsedMs) / 70);
+  return target - next <= 0.5 ? target : next;
+}
+
 /** Treats a small trailing gap as the bottom so fractional layout changes do not disable following. */
 export const CHAT_FOLLOW_OUTPUT_THRESHOLD = 96;
 

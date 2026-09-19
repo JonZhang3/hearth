@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { AgentCode } from '@hearth/ui/components/agents/agent-code';
 
 import {
   CODE_FONT_SIZE_STORAGE_KEY,
@@ -22,6 +25,12 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 describe('Renderer typography preferences', () => {
+  test('applies the code typography token to shared Agent code surfaces', () => {
+    const markup = renderToStaticMarkup(createElement(AgentCode, { code: 'const value = 1;', language: 'typescript' }));
+    expect(markup).toContain('code-font-size');
+    expect(markup).not.toContain('text-xs');
+  });
+
   test('accepts only persisted integers inside each supported range', () => {
     expect(readStoredUiFontSize(memoryStorage({ [UI_FONT_SIZE_STORAGE_KEY]: '11' }))).toBe(11);
     expect(readStoredUiFontSize(memoryStorage({ [UI_FONT_SIZE_STORAGE_KEY]: '16' }))).toBe(16);

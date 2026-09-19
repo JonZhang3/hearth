@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
@@ -6,6 +6,8 @@ import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
+import remarkParse from 'remark-parse';
+import { unified } from 'unified';
 import { Attachment01Icon, LinkSquare01Icon, TextWrapIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useTranslation } from 'react-i18next';
@@ -42,8 +44,68 @@ const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
   },
 };
 
+export interface StreamingMarkdownBlock {
+  start: number;
+  end: number;
+  content: string;
+  mutable: boolean;
+}
+
+interface StreamingMarkdownCacheEntry {
+  content: string;
+  blocks: StreamingMarkdownBlock[];
+}
+
+const STREAMING_MARKDOWN_CACHE_LIMIT = 200;
+const streamingMarkdownCache = new Map<string, StreamingMarkdownCacheEntry>();
+const streamingMarkdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
+
+function parseStreamingMarkdownSuffix(content: string, baseOffset: number): StreamingMarkdownBlock[] {
+  const root = streamingMarkdownParser.parse(content) as MarkdownAstNode;
+  const children = root.children ?? [];
+  if (children.length === 0) return content ? [{ start: baseOffset, end: baseOffset + content.length, content, mutable: true }] : [];
+  const starts = children.map((node, index) => index === 0 ? 0 : node.position?.start?.offset ?? 0);
+  return starts.map((start, index) => {
+    const end = starts[index + 1] ?? content.length;
+    return { start: baseOffset + start, end: baseOffset + end, content: content.slice(start, end), mutable: index === starts.length - 1 };
+  });
+}
+
+/** Reuses completed top-level Markdown blocks and reparses only the mutable suffix. */
+export function streamingMarkdownBlocks(key: string, content: string): StreamingMarkdownBlock[] {
+  const previous = streamingMarkdownCache.get(key);
+  if (previous?.content === content) return previous.blocks;
+  let blocks: StreamingMarkdownBlock[];
+  if (previous && content.startsWith(previous.content) && previous.blocks.length > 0) {
+    const mutableStart = previous.blocks.at(-1)!.start;
+    blocks = [...previous.blocks.slice(0, -1), ...parseStreamingMarkdownSuffix(content.slice(mutableStart), mutableStart)];
+  } else {
+    blocks = parseStreamingMarkdownSuffix(content, 0);
+  }
+  streamingMarkdownCache.delete(key);
+  streamingMarkdownCache.set(key, { content, blocks });
+  while (streamingMarkdownCache.size > STREAMING_MARKDOWN_CACHE_LIMIT) {
+    const oldest = streamingMarkdownCache.keys().next().value as string | undefined;
+    if (!oldest) break;
+    streamingMarkdownCache.delete(oldest);
+  }
+  return blocks;
+}
+
 /** Renders safe Chat Markdown with Workspace-aware file navigation. */
-export function ChatMarkdown({ content, streaming, threadId, codeBlockStateKey, workspaceId, workspacePath, document, onOpenFile }: ChatMarkdownProps) {
+export function ChatMarkdown(props: ChatMarkdownProps) {
+  const { content, codeBlockStateKey, document, streaming } = props;
+  // Cross-block references, footnotes and raw HTML require one parser context.
+  const needsDocumentContext = Boolean(document) || /\[[^\]\n]*\](?!\()|<\/?[a-zA-Z]/.test(content);
+  const blocks = useMemo(() => codeBlockStateKey && !needsDocumentContext
+    ? streamingMarkdownBlocks(codeBlockStateKey, content)
+    : [{ start: 0, end: content.length, content, mutable: true }], [codeBlockStateKey, content, needsDocumentContext]);
+  return <div className="markdown-preview prose prose-sm max-w-none break-words text-foreground dark:prose-invert prose-pre:bg-transparent prose-pre:p-0">
+    {blocks.map((block) => <ChatMarkdownBlock key={block.start} {...props} content={block.content} sourceOffset={block.start} streaming={streaming && block.mutable} />)}
+  </div>;
+}
+
+const ChatMarkdownBlock = memo(function ChatMarkdownBlock({ content, streaming, threadId, codeBlockStateKey, workspaceId, workspacePath, document, onOpenFile, sourceOffset }: ChatMarkdownProps & { sourceOffset: number }) {
   const inlineRanges = useMemo(() => resolveInlineRanges(content, document), [content, document]);
   const referencedContexts = useMemo(() => new Map((document?.contexts ?? []).map((context) => [context.id, context])), [document?.contexts]);
   const referencePlugin = useMemo(() => createChatReferencePlugin(content, document), [content, document]);
@@ -92,8 +154,7 @@ export function ChatMarkdown({ content, streaming, threadId, codeBlockStateKey, 
     >{children}</MarkdownFileTag>;
   };
 
-  return <div className="markdown-preview prose prose-sm max-w-none break-words text-foreground dark:prose-invert prose-pre:bg-transparent prose-pre:p-0">
-    <ReactMarkdown
+  return <MarkdownBlockContext.Provider value={{ streaming, threadId, codeBlockStateKey, sourceOffset }}><ReactMarkdown
       urlTransform={(url) => url.startsWith('file:') || url.startsWith('chat-reference:') ? url : defaultUrlTransform(url)}
       remarkPlugins={[remarkGfm, remarkBreaks, remarkMath, referencePlugin]}
       rehypePlugins={[rehypeRaw, [rehypeSanitize, CHAT_MARKDOWN_SANITIZE_SCHEMA], rehypeKatex]}
@@ -109,12 +170,7 @@ export function ChatMarkdown({ content, streaming, threadId, codeBlockStateKey, 
             ? fileTag(target, children)
             : <ExternalMarkdownLink href={href}>{children}</ExternalMarkdownLink>;
         },
-        pre: ({ children, node }) => {
-          const block = parseChatCodeBlockNode(node);
-          return block
-            ? <MarkdownCodeBlock code={block.code} language={block.language} streaming={streaming} threadId={threadId} stateId={codeBlockStateKey ? `${codeBlockStateKey}:${block.sourceOffset}` : undefined} />
-            : <pre>{children}</pre>;
-        },
+        pre: MarkdownPre,
         code: ({ className, children }) => {
           const value = plainText(children).replace(/\n$/, '');
           const target = workspacePath ? resolveChatInlineCodeFileLink(value, workspacePath) : undefined;
@@ -129,9 +185,18 @@ export function ChatMarkdown({ content, streaming, threadId, codeBlockStateKey, 
           ? <input {...props} type="checkbox" disabled aria-readonly="true" />
           : <input {...props} type={type} />,
       }}
-    >{content}</ReactMarkdown>
-  </div>;
+    >{content}</ReactMarkdown></MarkdownBlockContext.Provider>;
+});
+
+const MarkdownBlockContext = createContext<{ streaming: boolean; threadId?: ThreadId; codeBlockStateKey?: string; sourceOffset: number }>({ streaming: false, sourceOffset: 0 });
+
+/** A stable component type preserves code controls when a prefix or completion status changes. */
+function MarkdownPre({ children, node }: { children?: ReactNode; node?: unknown }) {
+  const { streaming, threadId, codeBlockStateKey, sourceOffset } = useContext(MarkdownBlockContext);
+  const block = parseChatCodeBlockNode(node);
+  return block ? <MarkdownCodeBlock code={block.code} language={block.language} streaming={streaming} threadId={threadId} stateId={codeBlockStateKey ? `${codeBlockStateKey}:${sourceOffset + block.sourceOffset}` : undefined} /> : <pre>{children}</pre>;
 }
+
 
 /** Uses only Runtime-confirmed paths as openable file targets. */
 function materializeChatFileLink(

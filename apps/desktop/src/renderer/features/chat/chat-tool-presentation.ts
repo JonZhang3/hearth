@@ -1,5 +1,18 @@
 import { ProviderToolActivityPayloadSchema, type ChatActivity, type ProviderToolActivityPayload } from '@hearth/contracts';
 
+/** Counts actual retained output, never treating a command or input argument as output. */
+export function chatToolOutputLines(activity: ChatActivity, tool: ProviderToolActivityPayload | undefined): { count: number; truncated: boolean } | undefined {
+  const output = tool?.detail ?? activity.detail ?? tool?.outputDelta;
+  if (!output) return undefined;
+  return { count: output.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').length, truncated: activity.payload.detailTruncated === true };
+}
+
+/** Lifecycle labels preserve the action while exposing completion, failure, and waiting separately. */
+export function chatToolActionLabel(action: ProviderToolActivityPayload['action'] | 'list-files', status: ChatActivity['status']) {
+  const phase = status === 'running' ? 'active' : status === 'done' ? 'complete' : 'idle';
+  return `chatResponse.actions.${action}.${phase}` as const;
+}
+
 /** Reads an object-shaped value without trusting historical Activity payloads. */
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' ? value as Record<string, unknown> : undefined;

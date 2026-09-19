@@ -13,6 +13,7 @@ export type AgentCodeLanguage =
   | "bash"
   | "diff"
   | "json"
+  | "markdown"
   | "text"
   | "tsx"
   | "typescript";
@@ -40,6 +41,7 @@ export interface AgentCodeLineProps {
 
 const LIGHT_THEME = "github-light-high-contrast";
 const DARK_THEME = "github-dark-high-contrast";
+const TOKEN_CACHE_LIMIT = 160;
 let agentCodeHighlighter: Promise<Highlighter> | null = null;
 const tokenCache = new Map<string, AgentCodeTokenLines>();
 
@@ -47,7 +49,7 @@ function getAgentCodeHighlighter() {
   if (!agentCodeHighlighter) {
     agentCodeHighlighter = createHighlighter({
       themes: [LIGHT_THEME, DARK_THEME],
-      langs: ["bash", "diff", "json", "tsx", "typescript"],
+      langs: ["bash", "diff", "json", "markdown", "tsx", "typescript"],
     });
   }
   return agentCodeHighlighter;
@@ -57,9 +59,28 @@ function tokenCacheKey(code: string, language: AgentCodeLanguage) {
   return `${language}\u0000${code}`;
 }
 
+function readTokenCache(key: string) {
+  const value = tokenCache.get(key);
+  if (!value) return undefined;
+  tokenCache.delete(key);
+  tokenCache.set(key, value);
+  return value;
+}
+
+function writeTokenCache(key: string, value: AgentCodeTokenLines) {
+  tokenCache.delete(key);
+  tokenCache.set(key, value);
+  while (tokenCache.size > TOKEN_CACHE_LIMIT) {
+    const oldest = tokenCache.keys().next().value as string | undefined;
+    if (!oldest) break;
+    tokenCache.delete(oldest);
+  }
+}
+
 export function useAgentCodeTokens(
   code: string,
   language: AgentCodeLanguage,
+  refresh = true,
 ) {
   const key = tokenCacheKey(code, language);
   const cached = tokenCache.get(key);
@@ -71,11 +92,12 @@ export function useAgentCodeTokens(
   } | null>(cached ? { key, code, language, lines: cached } : null);
 
   useEffect(() => {
-    const current = tokenCache.get(key);
+    const current = readTokenCache(key);
     if (current) {
       setResult({ key, code, language, lines: current });
       return;
     }
+    if (!refresh) return;
 
     let cancelled = false;
     getAgentCodeHighlighter().then((highlighter) => {
@@ -96,13 +118,13 @@ export function useAgentCodeTokens(
             dark: token.variants.dark?.color,
           })),
       );
-      tokenCache.set(key, lines);
+      writeTokenCache(key, lines);
       setResult({ key, code, language, lines });
     });
     return () => {
       cancelled = true;
     };
-  }, [code, key, language]);
+  }, [code, key, language, refresh]);
 
   if (result?.key === key) return result.lines;
   if (result?.language === language && code.startsWith(result.code)) {
@@ -154,7 +176,7 @@ export function AgentCode({
   return (
     <pre
       className={cn(
-        "m-0 overflow-x-auto whitespace-pre font-mono text-xs leading-5 text-foreground/85",
+        "code-font-size m-0 overflow-x-auto whitespace-pre font-mono text-foreground/85",
         className,
       )}
     >

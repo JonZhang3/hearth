@@ -6,11 +6,11 @@ import { useAppStore } from '../../store/app-store';
 export function useChatDisclosureIds(threadId: ThreadId): [Set<string>, (update: (current: Set<string>) => Set<string>) => void] {
   const values = useAppStore((state) => state.chatThreads[threadId]?.expandedItems);
   const ids = useMemo(() => new Set(values ?? []), [values]);
-  const update = (updater: (current: Set<string>) => Set<string>) => useAppStore.setState((state) => {
+  const update = useCallback((updater: (current: Set<string>) => Set<string>) => useAppStore.setState((state) => {
     const thread = state.chatThreads[threadId];
     if (!thread) return state;
     return { chatThreads: { ...state.chatThreads, [threadId]: { ...thread, expandedItems: [...updater(new Set(thread.expandedItems ?? []))] } } };
-  });
+  }), [threadId]);
   return [ids, update];
 }
 

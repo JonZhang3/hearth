@@ -1,4 +1,21 @@
 import { expect, test } from 'bun:test';
+import { chatFollowStep } from '../src/renderer/features/chat/chat-scroll';
+
+test('continuous following is monotonic and independent of display refresh rate', () => {
+  const follow = (hz: number) => {
+    let position = 0;
+    for (let frame = 0; frame < hz / 2; frame++) {
+      const next = chatFollowStep(position, 1000, 1000 / hz);
+      expect(next).toBeGreaterThanOrEqual(position);
+      expect(next).toBeLessThanOrEqual(1000);
+      position = next;
+    }
+    return position;
+  };
+  expect(follow(60)).toBeCloseTo(follow(120), 6);
+  expect(chatFollowStep(999.8, 1000, 16)).toBe(1000);
+  expect(chatFollowStep(1000, 500, 16)).toBe(500);
+});
 import { chatAnchorScrollTop, chatEndPadding, chatFollowOutputAfterScroll, chatMinimapKeyboardScrollTop, chatMinimapScrollTop, chatShouldFollowOutput, chatShouldPinToBottom } from '../src/renderer/features/chat/chat-scroll';
 
 test('short and first messages use only the viewport area above the Composer', () => {

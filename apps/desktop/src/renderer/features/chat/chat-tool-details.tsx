@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatActivity } from '@hearth/contracts';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Copy01Icon } from '@hugeicons/core-free-icons';
 import { Button } from '@hearth/ui/components/button';
+import { AgentCode, type AgentCodeLanguage } from '@hearth/ui/components/agents/agent-code';
 import { cn } from '@hearth/ui/lib/utils';
 import { resolveChatFileLink } from './chat-file-links';
 import { ChatMarkdown } from './chat-markdown';
@@ -42,15 +43,16 @@ export function ChatToolDetails({ activity, detail, active = true }: { activity:
       void openFile(relativePath, relativePath.split('/').at(-1) ?? relativePath);
     }} />;
   }
-  const pre = 'app-scrollbar code-font-size max-h-64 overflow-auto whitespace-pre-wrap break-words py-2 font-mono text-muted-foreground';
-  return <div className="min-w-0 space-y-1 pl-6">
-    {tool?.target && tool.action === 'run' && tool.target !== detail ? <pre className={pre}>{tool.target}</pre> : null}
-    {tool?.input !== undefined ? <pre className={pre}>{JSON.stringify(tool.input, null, 2).slice(0, 131072)}</pre> : null}
+  const input = tool?.input !== undefined ? JSON.stringify(tool.input, null, 2).slice(0, 131072) : '';
+  const output = [detail, tool?.outputDelta && tool.outputDelta !== detail ? tool.outputDelta : undefined].filter(Boolean).join('\n');
+  const structured = tool?.result?.structured !== undefined ? JSON.stringify(tool.result.structured, null, 2).slice(0, 131072) : '';
+  return <div className="ml-7 mt-2 min-w-0 space-y-3 pb-1">
+    {tool?.target && tool.action === 'run' && tool.target !== detail ? <ToolCodeSection label={t('toolDetails.command')} code={tool.target} language="bash" /> : null}
+    {input ? <ToolCodeSection label={t('toolDetails.input')} code={input} language="json" /> : null}
     {activity.payload.detailTruncated ? <p className="text-muted-foreground">{t('chatResponse.truncated')}</p> : null}
-    {detail ? <pre className={pre}>{detail}</pre> : null}
-    {tool?.outputDelta && tool.outputDelta !== detail ? <pre className={pre}>{tool.outputDelta}</pre> : null}
+    {output ? <ToolCodeSection label={t('toolDetails.output')} code={output} language={commandOutputLanguage(tool?.target ?? '', output)} copy /> : null}
     {nativeImage ? <button type="button" onClick={() => setPreview(preview ? undefined : nativeImage)} aria-label={t('chatResponse.previewImage')}><img src={nativeImage} alt={t('chatResponse.previewImage')} className="max-h-32 max-w-48 rounded-md object-contain" /></button> : null}
-    {tool?.result?.structured !== undefined ? <pre className={pre}>{JSON.stringify(tool.result.structured, null, 2).slice(0, 131072)}</pre> : null}
+    {structured ? <ToolCodeSection label={t('toolDetails.result')} code={structured} language="json" copy /> : null}
     {tool?.changedFiles?.map((path) => <ChatMarkdown key={path} content={`[${path.replace(/[\[\]]/g, '')}](<${path.replace(/[<>]/g, '')}>)`} streaming={false} workspaceId={thread?.workspaceId} workspacePath={workspace?.path} onOpenFile={(relativePath) => void openFile(relativePath, relativePath.split('/').at(-1) ?? relativePath)} />)}
     {tool?.result?.links?.map((link) => <Button key={link.url} type="button" size="sm" variant="link" onClick={() => void window.hearth.openExternal(link.url)}>{link.label}</Button>)}
     <div className="flex flex-wrap gap-2">{tool?.result?.images?.map((image, index) => {
@@ -62,19 +64,56 @@ export function ChatToolDetails({ activity, detail, active = true }: { activity:
   </div>;
 }
 
+/** Reuses the same readable shell surface for Provider-neutral tool payloads. */
+function ToolCodeSection({ label, code, language, copy = false }: { label: string; code: string; language: AgentCodeLanguage; copy?: boolean }) {
+  const { t } = useTranslation();
+  return <ToolOutputSection label={label} actions={copy ? <Button type="button" variant="ghost" size="icon-xs" aria-label={t('chatResponse.copy')} onClick={() => void window.hearth.clipboard.writeText(code)}><HugeiconsIcon icon={Copy01Icon} className="size-3.5" aria-hidden="true" /></Button> : undefined}>
+    <div className="app-scrollbar max-h-96 min-h-0 overflow-auto overscroll-contain rounded-lg border border-border/70 bg-muted/45 px-3 py-2.5 [scrollbar-gutter:stable]">
+      <AgentCode code={code} language={language} className="min-w-full w-max text-foreground/85" />
+    </div>
+  </ToolOutputSection>;
+}
+
 /** Displays a shell invocation and its output as one inspectable console surface. */
 function CommandToolDetails({ command, output, exitCode }: { command: string; output: string; exitCode?: number }) {
   const { t } = useTranslation();
   const copyValue = [`$ ${command}`, output].filter(Boolean).join('\n');
-  return <div className="ml-7 mt-1 overflow-hidden rounded-xl border border-border/80 bg-card/45">
-    <div className="flex h-9 items-center border-b border-border/70 px-3 text-sm text-muted-foreground">
-      <span className="flex-1">Shell</span>
+  const outputLanguage = commandOutputLanguage(command, output);
+  return <div className="ml-7 mt-2 min-w-0 space-y-3 pb-1">
+    <ToolOutputSection label={t('toolDetails.command')}>
+      <div className="app-scrollbar overflow-x-auto rounded-lg border border-border/70 bg-muted/45 px-3 py-2.5 [scrollbar-gutter:stable]">
+        <AgentCode code={command} language="bash" className="min-w-max text-foreground/90" />
+      </div>
+    </ToolOutputSection>
+    {output || typeof exitCode === 'number' ? <ToolOutputSection label={t('toolDetails.output')} actions={<>
+      {typeof exitCode === 'number' && exitCode !== 0 ? <span className="rounded-md bg-destructive/10 px-1.5 py-0.5 font-mono code-font-size tabular-nums text-destructive">{t('chatResponse.exitCode')}: {exitCode}</span> : null}
       <Button type="button" variant="ghost" size="icon-xs" aria-label={t('chatResponse.copy')} onClick={() => void window.hearth.clipboard.writeText(copyValue)}>
-        <HugeiconsIcon icon={Copy01Icon} className="size-4" aria-hidden="true" />
+        <HugeiconsIcon icon={Copy01Icon} className="size-3.5" aria-hidden="true" />
       </Button>
-    </div>
-    <pre className="app-scrollbar code-font-size max-h-96 min-h-0 overscroll-contain overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-muted-foreground [scrollbar-gutter:stable]"><span className="text-foreground/45">$ </span>{command}{output ? `\n${output}` : ''}{typeof exitCode === 'number' && exitCode !== 0 ? `\n\n${t('chatResponse.exitCode')}: ${exitCode}` : ''}</pre>
+    </>}>
+      <div className="app-scrollbar max-h-96 min-h-0 overflow-auto overscroll-contain rounded-lg border border-border/70 bg-muted/45 px-3 py-2.5 [scrollbar-gutter:stable]">
+        {output ? <AgentCode code={output} language={outputLanguage} className="min-w-full w-max text-foreground/85" /> : <span className="text-muted-foreground">{t('chatResponse.done')}</span>}
+      </div>
+    </ToolOutputSection> : null}
   </div>;
+}
+
+/** Gives command details a stable hierarchy without nesting decorative cards. */
+function ToolOutputSection({ label, actions, children }: { label: string; actions?: ReactNode; children: ReactNode }) {
+  return <section className="min-w-0">
+    <div className="mb-1.5 flex min-h-6 items-center gap-2 px-0.5 text-sm text-muted-foreground">
+      <span className="font-medium">{label}</span>
+      <span className="ml-auto flex items-center gap-1">{actions}</span>
+    </div>
+    {children}
+  </section>;
+}
+
+/** Highlights common file-read output while leaving arbitrary process output literal. */
+export function commandOutputLanguage(command: string, output: string): AgentCodeLanguage {
+  if (/\.(?:md|mdx)(?:[\s'";|]|$)/i.test(command) || /^\s{0,3}(?:#{1,6}\s|[-*+]\s|```|\|.+\|)/m.test(output)) return 'markdown';
+  if (/\.(?:json|jsonc)(?:[\s'";|]|$)/i.test(command) && /^\s*[\[{]/.test(output)) return 'json';
+  return 'text';
 }
 
 /** Displays each changed file as an inline, line-numbered unified diff. */
