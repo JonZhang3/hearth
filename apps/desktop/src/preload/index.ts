@@ -16,6 +16,7 @@ import {
   type ProjectCloneProgressEvent,
   type ProjectCreateInput,
   type ProjectId,
+  type ProjectIconImage,
   type ProjectRemoveInspection,
   type ProjectUpdateInput,
   type ProjectWithWorkspaces,
@@ -329,6 +330,7 @@ export interface HearthDesktopApi {
   onProjectCloneProgress(listener: (event: ProjectCloneProgressEvent) => void): () => void;
   syncProject(projectId: ProjectId): Promise<ProjectWithWorkspaces>;
   updateProject(input: ProjectUpdateInput): Promise<ProjectWithWorkspaces>;
+  readProjectIcon(projectId: ProjectId): Promise<ProjectIconImage | null>;
   inspectProjectRemoval(projectId: ProjectId): Promise<ProjectRemoveInspection>;
   removeProject(projectId: ProjectId): Promise<ProjectWithWorkspaces[]>;
   getWorkspaceCreateOptions(projectId: ProjectId): Promise<WorkspaceCreateOptions>;
@@ -633,6 +635,7 @@ const desktopApi: HearthDesktopApi = {
   },
   syncProject: (projectId) => ipcRenderer.invoke('hearth:project:sync', projectId),
   updateProject: (input) => ipcRenderer.invoke('hearth:project:update', input),
+  readProjectIcon: (projectId) => ipcRenderer.invoke('hearth:project:icon-read', { projectId }),
   inspectProjectRemoval: (projectId) => ipcRenderer.invoke('hearth:project:remove-inspect', projectId),
   removeProject: (projectId) => ipcRenderer.invoke('hearth:project:remove', projectId),
   getWorkspaceCreateOptions: (projectId) => ipcRenderer.invoke('hearth:workspace:create-options', projectId),

@@ -15,11 +15,49 @@ export type ProjectVcs = z.infer<typeof ProjectVcsSchema>;
 export const ProjectDisplayNameSchema = z.string().trim().min(1).max(160);
 export const WorkspaceDisplayNameSchema = z.string().trim().min(1).max(160);
 
+export const ProjectIconNameSchema = z.enum([
+  'folder', 'money', 'book', 'education', 'edit', 'design', 'code', 'terminal',
+  'music', 'entertainment', 'brush', 'palette', 'health', 'settings', 'flower',
+  'briefcase', 'analytics', 'award', 'fitness', 'notebook', 'legal', 'global',
+  'travel', 'tools', 'pet', 'science', 'brain', 'favorite', 'plant', 'package',
+  'rocket', 'camera', 'coffee', 'game', 'idea', 'security', 'database', 'cloud',
+  'home', 'shopping',
+]);
+export type ProjectIconName = z.infer<typeof ProjectIconNameSchema>;
+
+export const ProjectIconColorSchema = z.enum(['neutral', 'red', 'orange', 'amber', 'green', 'blue', 'violet', 'pink']);
+export type ProjectIconColor = z.infer<typeof ProjectIconColorSchema>;
+
+export const ProjectIconPreferenceSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('automatic') }),
+  z.object({
+    kind: z.literal('emoji'),
+    value: z.string().min(1).max(64).refine((value) => !/[\u0000-\u001f\u007f]/.test(value), 'Emoji contains control characters.'),
+  }),
+  z.object({ kind: z.literal('icon'), name: ProjectIconNameSchema, color: ProjectIconColorSchema }),
+]);
+export type ProjectIconPreference = z.infer<typeof ProjectIconPreferenceSchema>;
+
+export const ProjectAutomaticIconSchema = z.object({
+  source: z.enum(['local', 'github']),
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml', 'image/x-icon']),
+  revision: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type ProjectAutomaticIcon = z.infer<typeof ProjectAutomaticIconSchema>;
+
+export const ProjectIconImageSchema = z.object({
+  data: z.string().max(700_000),
+  mimeType: ProjectAutomaticIconSchema.shape.mimeType,
+});
+export type ProjectIconImage = z.infer<typeof ProjectIconImageSchema>;
+
 export const ProjectSchema = z.object({
   id: ProjectIdSchema,
   name: z.string().min(1),
   rootPath: z.string().min(1),
   vcs: ProjectVcsSchema,
+  iconPreference: ProjectIconPreferenceSchema.default({ kind: 'automatic' }),
+  automaticIcon: ProjectAutomaticIconSchema.nullable().default(null),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -155,8 +193,12 @@ export type ProjectCreateInput = z.infer<typeof ProjectCreateInputSchema>;
 export const ProjectUpdateInputSchema = z.object({
   projectId: ProjectIdSchema,
   name: ProjectDisplayNameSchema,
+  iconPreference: ProjectIconPreferenceSchema.optional(),
 });
 export type ProjectUpdateInput = z.infer<typeof ProjectUpdateInputSchema>;
+
+export const ProjectIconReadInputSchema = z.object({ projectId: ProjectIdSchema });
+export type ProjectIconReadInput = z.infer<typeof ProjectIconReadInputSchema>;
 
 export const WorkspaceCreateInputSchema = z.object({
   projectId: ProjectIdSchema,

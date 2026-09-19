@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ApplicationSessionSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatActivitySchema, ChatCommandIdSchema, ChatMessageIdSchema, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, PersistedWorkspaceSessionSchema, ProjectIdSchema, ProjectSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderModelCatalogSchema, ProviderSessionSchema, ProviderSnapshotCacheSchema, SshConnectionProfileIdSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSchema, WorkspaceSessionSchema, type ApplicationSession, type ChatActivity, type ChatCommandId, type ChatMessage, type ChatThread, type ChatThreadSnapshot, type Project, type ProjectId, type ProjectWithWorkspaces, type ProviderInstanceConfig, type ProviderApplicationSettings, type ProviderModelCatalog, type ProviderSession, type ProviderSnapshotCache, type PersistedWorkspaceSession, type SshConnectionProfileId, type SshTarget, type ThreadId, type TurnId, type Workspace, type WorkspaceId, type WorkspaceSession, type TerminalAgentKind } from '@hearth/contracts';
+import { ApplicationSessionSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatActivitySchema, ChatCommandIdSchema, ChatMessageIdSchema, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, PersistedWorkspaceSessionSchema, ProjectAutomaticIconSchema, ProjectIconPreferenceSchema, ProjectIdSchema, ProjectSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderModelCatalogSchema, ProviderSessionSchema, ProviderSnapshotCacheSchema, SshConnectionProfileIdSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSchema, WorkspaceSessionSchema, type ApplicationSession, type ChatActivity, type ChatCommandId, type ChatMessage, type ChatThread, type ChatThreadSnapshot, type Project, type ProjectAutomaticIcon, type ProjectIconPreference, type ProjectId, type ProjectWithWorkspaces, type ProviderInstanceConfig, type ProviderApplicationSettings, type ProviderModelCatalog, type ProviderSession, type ProviderSnapshotCache, type PersistedWorkspaceSession, type SshConnectionProfileId, type SshTarget, type ThreadId, type TurnId, type Workspace, type WorkspaceId, type WorkspaceSession, type TerminalAgentKind } from '@hearth/contracts';
 import { HearthRuntimeError } from './errors.ts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
 import type { ChatCheckpoint } from './chat-checkpoints.ts';
@@ -55,6 +55,8 @@ interface ProjectRow {
   created_at: string;
   updated_at: string;
   work_root_name: string | null;
+  icon_preference_json: string;
+  automatic_icon_json: string | null;
 }
 
 interface WorkspaceRow {
@@ -94,7 +96,7 @@ export class RuntimeStorage {
       `);
 
       const appliedVersions = this.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>;
-      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version < 1 || version > 14);
+      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version < 1 || version > 15);
       const hasVersionOne = appliedVersions.some(({ version }) => version === 1);
       const hasVersionTwo = appliedVersions.some(({ version }) => version === 2);
       const hasVersionThree = appliedVersions.some(({ version }) => version === 3);
@@ -109,7 +111,8 @@ export class RuntimeStorage {
       const hasVersionTwelve = appliedVersions.some(({ version }) => version === 12);
       const hasVersionThirteen = appliedVersions.some(({ version }) => version === 13);
       const hasVersionFourteen = appliedVersions.some(({ version }) => version === 14);
-      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix) || (hasVersionEight && !hasVersionSeven) || (hasVersionNine && !hasVersionEight) || (hasVersionTen && !hasVersionNine) || (hasVersionEleven && !hasVersionTen) || (hasVersionTwelve && !hasVersionEleven) || (hasVersionThirteen && !hasVersionTwelve) || (hasVersionFourteen && !hasVersionThirteen)) {
+      const hasVersionFifteen = appliedVersions.some(({ version }) => version === 15);
+      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix) || (hasVersionEight && !hasVersionSeven) || (hasVersionNine && !hasVersionEight) || (hasVersionTen && !hasVersionNine) || (hasVersionEleven && !hasVersionTen) || (hasVersionTwelve && !hasVersionEleven) || (hasVersionThirteen && !hasVersionTwelve) || (hasVersionFourteen && !hasVersionThirteen) || (hasVersionFifteen && !hasVersionFourteen)) {
         throw new Error(`Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`);
       }
 
@@ -392,6 +395,16 @@ export class RuntimeStorage {
           INSERT INTO schema_migrations(version, applied_at) VALUES (14, datetime('now'));
         `);
       }
+      if (!hasVersionFifteen) {
+        const projectColumns = this.database.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
+        if (!projectColumns.some(({ name }) => name === 'icon_preference_json')) {
+          this.database.exec(`ALTER TABLE projects ADD COLUMN icon_preference_json TEXT NOT NULL DEFAULT '{"kind":"automatic"}';`);
+        }
+        if (!projectColumns.some(({ name }) => name === 'automatic_icon_json')) {
+          this.database.exec('ALTER TABLE projects ADD COLUMN automatic_icon_json TEXT;');
+        }
+        this.database.exec("INSERT INTO schema_migrations(version, applied_at) VALUES (15, datetime('now')); ");
+      }
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
@@ -538,17 +551,18 @@ export class RuntimeStorage {
     return row ? this.decodeProject(row) : undefined;
   }
 
-  saveProject(project: Project): void {
+  saveProject(project: Omit<Project, 'iconPreference' | 'automaticIcon'> & Partial<Pick<Project, 'iconPreference' | 'automaticIcon'>>): void {
     const value = ProjectSchema.parse(project);
     this.database
       .prepare(
         `
-      INSERT INTO projects(id, name, root_path, vcs, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO projects(id, name, root_path, vcs, icon_preference_json, automatic_icon_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET name=excluded.name, root_path=excluded.root_path,
-        vcs=excluded.vcs, updated_at=excluded.updated_at
+        vcs=excluded.vcs, icon_preference_json=excluded.icon_preference_json,
+        automatic_icon_json=excluded.automatic_icon_json, updated_at=excluded.updated_at
     `,
       )
-      .run(value.id, value.name, value.rootPath, value.vcs, value.createdAt, value.updatedAt);
+      .run(value.id, value.name, value.rootPath, value.vcs, JSON.stringify(value.iconPreference), value.automaticIcon ? JSON.stringify(value.automaticIcon) : null, value.createdAt, value.updatedAt);
   }
 
   /** Updates repository facts without replacing user-owned Project metadata or creating a missing row. */
@@ -568,6 +582,25 @@ export class RuntimeStorage {
   updateProjectName(projectId: ProjectId, name: string): Project {
     const now = new Date().toISOString();
     const result = this.database.prepare('UPDATE projects SET name = ?, updated_at = ? WHERE id = ?').run(name, now, projectId);
+    if (result.changes === 0) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    return this.getProject(projectId)!;
+  }
+
+  /** Updates user-owned Project presentation without touching repository identity. */
+  updateProjectPresentation(projectId: ProjectId, name: string, iconPreference: ProjectIconPreference): Project {
+    const preference = ProjectIconPreferenceSchema.parse(iconPreference);
+    const now = new Date().toISOString();
+    const result = this.database.prepare('UPDATE projects SET name = ?, icon_preference_json = ?, updated_at = ? WHERE id = ?')
+      .run(name, JSON.stringify(preference), now, projectId);
+    if (result.changes === 0) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    return this.getProject(projectId)!;
+  }
+
+  /** Records the immutable automatic icon snapshot captured when a Project is first added. */
+  updateProjectAutomaticIcon(projectId: ProjectId, automaticIcon: ProjectAutomaticIcon | null): Project {
+    const value = automaticIcon ? ProjectAutomaticIconSchema.parse(automaticIcon) : null;
+    const result = this.database.prepare('UPDATE projects SET automatic_icon_json = ? WHERE id = ?')
+      .run(value ? JSON.stringify(value) : null, projectId);
     if (result.changes === 0) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
     return this.getProject(projectId)!;
   }
@@ -1651,6 +1684,8 @@ export class RuntimeStorage {
       name: row.name,
       rootPath: row.root_path,
       vcs: row.vcs,
+      iconPreference: JSON.parse(row.icon_preference_json),
+      automaticIcon: row.automatic_icon_json ? JSON.parse(row.automatic_icon_json) : null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     });

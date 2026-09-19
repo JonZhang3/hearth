@@ -4,9 +4,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@hearth/ui/components/alert-dialog';
 import { Checkbox } from '@hearth/ui/components/checkbox';
 import { Input } from '@hearth/ui/components/input';
-import { Add01Icon, Archive02Icon, Delete02Icon, Edit02Icon, Cancel01Icon, ArrowRight01Icon, Activity01Icon, AiBrain03Icon, AlertCircleIcon, Chat01Icon, ComputerTerminal01Icon, CheckmarkCircle02Icon, Folder01Icon, Folder02Icon, FolderAddIcon, GitBranchIcon, MoreHorizontalIcon, PauseIcon, Search01Icon, Settings02Icon, ShieldQuestionMarkIcon, TaskDone01Icon } from '@hugeicons/core-free-icons';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@hearth/ui/components/input-group';
+import { Add01Icon, Archive02Icon, Delete02Icon, Edit02Icon, Cancel01Icon, ArrowRight01Icon, Activity01Icon, AiBrain03Icon, AlertCircleIcon, Chat01Icon, ComputerTerminal01Icon, CheckmarkCircle02Icon, Folder01Icon, FolderAddIcon, GitBranchIcon, MoreHorizontalIcon, PauseIcon, Search01Icon, Settings02Icon, ShieldQuestionMarkIcon, TaskDone01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { TerminalTabSchema, type ThreadId, type AgentActivity, type ApplicationSession, type ProjectRemoveInspection, type ProjectWithWorkspaces, type Workspace, type WorkspaceAgentSummary, type WorkspaceCreateOptions, type WorkspaceCreateReference, type WorkspaceRemoveInspection, type WorkspaceSession } from '@hearth/contracts';
+import { TerminalTabSchema, type ThreadId, type AgentActivity, type ApplicationSession, type ProjectIconImage, type ProjectIconPreference, type ProjectRemoveInspection, type ProjectWithWorkspaces, type Workspace, type WorkspaceAgentSummary, type WorkspaceCreateOptions, type WorkspaceCreateReference, type WorkspaceRemoveInspection, type WorkspaceSession } from '@hearth/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@hearth/ui/components/popover';
 import { Button } from '@hearth/ui/components/button';
 import { Spinner } from '@hearth/ui/components/spinner';
@@ -34,6 +35,8 @@ import { clearSourceControlData } from '../source-control/source-control-data';
 import { clearSourceControlSessionState } from '../source-control/source-control-session-state';
 import { clearSourceControlViewState } from '../source-control/source-control-view-state';
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
+import { ProjectIconView } from '../projects/project-icon';
+import { ProjectIconPicker } from '../projects/project-icon-picker';
 
 const COLLAPSED_WORKSPACES_STORAGE_KEY = 'hearth-sidebar-collapsed-workspaces';
 const COLLAPSED_PROJECTS_STORAGE_KEY = 'hearth-sidebar-collapsed-projects';
@@ -316,9 +319,10 @@ interface AgentSidebarContextValue {
 const AgentSidebarContext = createContext<AgentSidebarContextValue | null>(null);
 
 /** Keeps Project navigation and independent row actions keyboard-accessible without nesting buttons. */
-function ProjectNavigationRow({ project, expanded, onToggle, onEdit, onRemove, onCreateWorkspace }: {
+function ProjectNavigationRow({ project, expanded, automaticIcon, onToggle, onEdit, onRemove, onCreateWorkspace }: {
   project: ProjectWithWorkspaces;
   expanded: boolean;
+  automaticIcon?: ProjectIconImage | null;
   onToggle(): void;
   onEdit(): void;
   onRemove(): void;
@@ -338,7 +342,7 @@ function ProjectNavigationRow({ project, expanded, onToggle, onEdit, onRemove, o
   };
   return <div className="group/project flex h-8 min-w-0 items-center rounded-md transition-colors duration-150 ease-out hover:bg-sidebar-hover has-[:focus-visible]:bg-sidebar-hover motion-reduce:transition-none">
     <SidebarMenuButton className="min-w-0 flex-1 bg-transparent pr-1 hover:bg-transparent" aria-expanded={expanded} onClick={onToggle}>
-      <HugeiconsIcon icon={expanded ? Folder02Icon : Folder01Icon} aria-hidden="true" />
+      <ProjectIconView preference={project.project.iconPreference} automatic={automaticIcon} expanded={expanded} />
       <span className="min-w-0 flex-1 truncate text-left">{project.project.name}</span>
     </SidebarMenuButton>
     <span className={cn("pointer-events-none flex w-16 shrink-0 translate-x-1 items-center justify-end gap-0.5 pr-1 opacity-0 transition-[opacity,transform] duration-150 ease-in-out group-hover/project:pointer-events-auto group-hover/project:translate-x-0 group-hover/project:opacity-100 group-hover/project:duration-200 group-hover/project:ease-[cubic-bezier(0.22,1,0.36,1)] group-has-[:focus-visible]/project:pointer-events-auto group-has-[:focus-visible]/project:translate-x-0 group-has-[:focus-visible]/project:opacity-100 group-has-[:focus-visible]/project:duration-200 group-has-[:focus-visible]/project:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none", projectActionsOpen && "pointer-events-auto translate-x-0 opacity-100 duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]")}>
@@ -611,6 +615,8 @@ export function WorkspaceSidebar({ isMac, projects, application, onOpenSearch, o
   const [contextAgent, setContextAgent] = useState<string>();
   const [editProject, setEditProject] = useState<ProjectWithWorkspaces>();
   const [projectName, setProjectName] = useState('');
+  const [projectIconPreference, setProjectIconPreference] = useState<ProjectIconPreference>({ kind: 'automatic' });
+  const [automaticProjectIcons, setAutomaticProjectIcons] = useState<Record<string, ProjectIconImage | null>>({});
   const [createForProject, setCreateForProject] = useState<ProjectWithWorkspaces>();
   const [createOptions, setCreateOptions] = useState<WorkspaceCreateOptions>();
   const [references, setReferences] = useState<WorkspaceCreateReference[]>([]);
@@ -633,6 +639,16 @@ export function WorkspaceSidebar({ isMac, projects, application, onOpenSearch, o
   const referenceSearchRequest = useRef(0);
   const projectRemovalRequest = useRef(0);
   const workspaceRemovalRequest = useRef(0);
+  useEffect(() => {
+    let active = true;
+    const available = projects.filter(({ project }) => project.automaticIcon && !(project.id in automaticProjectIcons));
+    if (available.length === 0) return () => { active = false; };
+    void Promise.all(available.map(async ({ project }) => [project.id, await window.hearth.readProjectIcon(project.id).catch(() => null)] as const)).then((entries) => {
+      if (!active) return;
+      setAutomaticProjectIcons((current) => ({ ...current, ...Object.fromEntries(entries) }));
+    });
+    return () => { active = false; };
+  }, [automaticProjectIcons, projects]);
   /** Keeps rename errors in the dialog and reports other action failures through Sonner. */
   const runAgentAction = async (summary: WorkspaceAgentSummary, action: 'rename' | 'archive' | 'close', title?: string): Promise<void> => {
     setOpenAgentCardKey(undefined);
@@ -847,8 +863,8 @@ export function WorkspaceSidebar({ isMac, projects, application, onOpenSearch, o
                 renderRow={(row) => row.workspace ? <SidebarDisclosure id={`project-workspace-${row.workspace.id}`} expanded={row.expanded}>
                     <ul className="ml-4 w-[calc(100%-1rem)] pb-2"><WorkspaceAgentSection workspace={row.workspace} project={row.project} workspaceExpanded={!collapsedWorkspaces.has(row.workspace.id)} /></ul>
                   </SidebarDisclosure>
-                  : <ProjectNavigationRow project={projects.find(({ project }) => project.id === row.project.id)!} expanded={row.expanded} onToggle={() => toggleProject(row.project.id)}
-                      onEdit={() => { const entry = projects.find(({ project }) => project.id === row.project.id)!; setEditProject(entry); setProjectName(entry.project.name); setManagementError(undefined); }}
+                  : <ProjectNavigationRow project={projects.find(({ project }) => project.id === row.project.id)!} expanded={row.expanded} automaticIcon={automaticProjectIcons[row.project.id]} onToggle={() => toggleProject(row.project.id)}
+                      onEdit={() => { const entry = projects.find(({ project }) => project.id === row.project.id)!; setEditProject(entry); setProjectName(entry.project.name); setProjectIconPreference(entry.project.iconPreference); setManagementError(undefined); }}
                       onRemove={() => void openProjectRemove(projects.find(({ project }) => project.id === row.project.id)!)}
                       onCreateWorkspace={() => void openWorkspaceCreate(projects.find(({ project }) => project.id === row.project.id)!)} />} />
             )}
@@ -874,9 +890,12 @@ export function WorkspaceSidebar({ isMac, projects, application, onOpenSearch, o
         </DialogContent>
       </Dialog>
       <Dialog open={Boolean(editProject)} onOpenChange={(open) => { if (!open && !managementBusy) { setEditProject(undefined); setManagementError(undefined); } }}>
-        <DialogContent closeLabel={t('common.close')}><DialogHeader><DialogTitle>{t('navigation.editProject')}</DialogTitle></DialogHeader>
-          <form onSubmit={(event) => { event.preventDefault(); if (!editProject || !projectName.trim() || managementBusy) return; setManagementBusy(true); setManagementError(undefined); void window.hearth.updateProject({ projectId: editProject.project.id, name: projectName.trim() }).then((result) => { replaceProject(result); setEditProject(undefined); }).catch((error) => setManagementError(error instanceof Error ? error.message : String(error))).finally(() => setManagementBusy(false)); }}>
-            <Input autoFocus value={projectName} maxLength={160} aria-label={t('navigation.projectName')} onChange={(event) => setProjectName(event.target.value)} />
+        <DialogContent onEscapeKeyDown={(event) => { if (document.querySelector('[data-morph-popover-portal]')) event.preventDefault(); }} closeLabel={t('common.close')}><DialogHeader><DialogTitle>{t('navigation.editProject')}</DialogTitle></DialogHeader>
+          <form onSubmit={(event) => { event.preventDefault(); if (!editProject || !projectName.trim() || managementBusy) return; setManagementBusy(true); setManagementError(undefined); void window.hearth.updateProject({ projectId: editProject.project.id, name: projectName.trim(), iconPreference: projectIconPreference }).then((result) => { replaceProject(result); setEditProject(undefined); }).catch((error) => setManagementError(error instanceof Error ? error.message : String(error))).finally(() => setManagementBusy(false)); }}>
+            <InputGroup>
+              <InputGroupAddon align="inline-start" className="pr-0"><ProjectIconPicker value={projectIconPreference} automatic={editProject ? automaticProjectIcons[editProject.project.id] : null} onChange={setProjectIconPreference} /></InputGroupAddon>
+              <InputGroupInput autoFocus value={projectName} maxLength={160} aria-label={t('navigation.projectName')} onChange={(event) => setProjectName(event.target.value)} />
+            </InputGroup>
             {managementError ? <p role="alert" className="mt-2 text-destructive">{managementError}</p> : null}
             <DialogFooter className="mt-4"><Button type="submit" disabled={!projectName.trim() || managementBusy}>{t('workspace.save')}</Button></DialogFooter>
           </form>

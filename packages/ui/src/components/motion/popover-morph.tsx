@@ -1,6 +1,7 @@
 "use client";
 // beui.dev/components/motion/popover
 
+import { FocusScope } from "@radix-ui/react-focus-scope";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   type FocusEvent as ReactFocusEvent,
@@ -40,6 +41,7 @@ type MorphContextValue = {
   triggerRef: React.MutableRefObject<HTMLElement | null>;
   registerTrigger: (node: HTMLElement | null) => void;
   contentRef: React.MutableRefObject<HTMLDivElement | null>;
+  trapFocusRef: React.MutableRefObject<boolean>;
 };
 
 const MorphContext = createContext<MorphContextValue | null>(null);
@@ -76,6 +78,7 @@ export function MorphPopover({
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const trapFocusRef = useRef(false);
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const controlled = controlledOpen !== undefined;
   const open = controlled ? controlledOpen : internalOpen;
@@ -114,13 +117,19 @@ export function MorphPopover({
     const inPanel =
       focused instanceof HTMLElement && contentRef.current?.contains(focused);
     if (!inPanel) return;
+    if (trapFocusRef.current) return;
     const restore = trigger ?? (root && root.tabIndex >= 0 ? root : null);
     restore?.focus();
   }, [root, setOpen, trigger]);
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    };
     const onPointer = (e: PointerEvent) => {
       const target = e.target as Node;
       if (
@@ -148,6 +157,7 @@ export function MorphPopover({
       triggerRef: anchorRef,
       registerTrigger: setTrigger,
       contentRef,
+      trapFocusRef,
     }),
     [open, setOpen, toggle, baseId, anchorRef],
   );
@@ -343,6 +353,8 @@ export interface MorphPopoverContentProps {
   collisionPadding?: number;
   /** Optional element whose visible rect constrains the portalled panel. */
   collisionBoundaryRef?: React.MutableRefObject<HTMLElement | null>;
+  /** Keep focus inside the panel while it is open. */
+  trapFocus?: boolean;
   className?: string;
 }
 
@@ -354,11 +366,13 @@ export function MorphPopoverContent({
   radius = 16,
   collisionPadding = 8,
   collisionBoundaryRef,
+  trapFocus = false,
   className,
 }: MorphPopoverContentProps) {
   const ctx = useMorphContext("MorphPopoverContent");
   const reduce = useReducedMotion() ?? false;
   const [portalReady, setPortalReady] = useState(false);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
   const layout = usePopoverPortalPosition(
     ctx.triggerRef,
     ctx.contentRef,
@@ -367,6 +381,18 @@ export function MorphPopoverContent({
   );
 
   useEffect(() => setPortalReady(true), []);
+  useLayoutEffect(() => {
+    ctx.trapFocusRef.current = trapFocus;
+    return () => {
+      ctx.trapFocusRef.current = false;
+    };
+  }, [ctx.trapFocusRef, trapFocus]);
+  const portalRoot = portalReady
+    ? ctx.triggerRef.current?.closest<HTMLElement>('[data-slot="dialog-content"]') ?? document.body
+    : null;
+  const portalRootRect = portalRoot && portalRoot !== document.body
+    ? portalRoot.getBoundingClientRect()
+    : null;
   const position = layout
     ? resolvePopoverPosition(layout, {
         side,
@@ -419,6 +445,9 @@ export function MorphPopoverContent({
   // Keep the server and first client render identical, then mount the portal.
   if (!portalReady) return null;
 
+  // A Radix modal only permits scrolling inside its Content subtree. Portal
+  // nested popovers back into that Content and translate viewport coordinates
+  // into its transformed containing block; body-level popovers stay fixed.
   return createPortal(
     <AnimatePresence>
       {ctx.open ? (
@@ -434,34 +463,58 @@ export function MorphPopoverContent({
           exit={reduce ? { opacity: 0 } : "hidden"}
           transition={reduce ? { duration: 0.12 } : undefined}
           style={{
-            left: position?.left ?? 0,
-            top: position?.top ?? 0,
+            left: (position?.left ?? 0) - (portalRootRect?.left ?? 0),
+            top: (position?.top ?? 0) - (portalRootRect?.top ?? 0),
             visibility: layout ? "visible" : "hidden",
             transformOrigin: originFor(resolvedSide, anchorX),
           }}
-          className="fixed z-[9999] drop-shadow-md"
+          className={cn(
+            "pointer-events-auto z-[9999] drop-shadow-md",
+            portalRootRect ? "absolute" : "fixed",
+          )}
         >
-          <motion.div
-            ref={ctx.contentRef}
-            id={ctx.contentId}
-            role="dialog"
-            aria-labelledby={ctx.triggerId}
-            variants={clip}
-            style={{
-              borderRadius: radius,
-              maxWidth: position?.availableWidth,
-              maxHeight: position?.availableHeight,
+          <FocusScope
+            asChild
+            loop={trapFocus}
+            trapped={trapFocus}
+            onMountAutoFocus={(event) => {
+              if (!trapFocus) {
+                event.preventDefault();
+                return;
+              }
+              restoreFocusRef.current = document.activeElement instanceof HTMLElement
+                ? document.activeElement
+                : ctx.triggerRef.current;
             }}
-            className={cn(
-              "overflow-hidden border border-border bg-background",
-              className,
-            )}
+            onUnmountAutoFocus={(event) => {
+              event.preventDefault();
+              if (!trapFocus) return;
+              const restore = restoreFocusRef.current ?? ctx.triggerRef.current;
+              setTimeout(() => restore?.focus({ preventScroll: true }), 0);
+            }}
           >
-            {children}
-          </motion.div>
+            <motion.div
+              ref={ctx.contentRef}
+              id={ctx.contentId}
+              role="dialog"
+              aria-labelledby={ctx.triggerId}
+              variants={clip}
+              style={{
+                borderRadius: radius,
+                maxWidth: position?.availableWidth,
+                maxHeight: position?.availableHeight,
+              }}
+              className={cn(
+                "overflow-hidden border border-border bg-background",
+                className,
+              )}
+            >
+              {children}
+            </motion.div>
+          </FocusScope>
         </motion.div>
       ) : null}
     </AnimatePresence>,
-    document.body,
+    portalRoot ?? document.body,
   );
 }

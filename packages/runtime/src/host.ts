@@ -19,12 +19,14 @@ import { InternalProcessRegistry } from './internal-process-registry.ts';
 import { AgentNavigation } from './agent-navigation.ts';
 import { HearthRuntimeError } from './errors.ts';
 import { KeyedOperationQueue } from './keyed-operation-queue.ts';
+import { ProjectIconCache } from './project-icon-cache.ts';
 
 /** Coordinates the first-stage product modules exposed over the runtime seam. */
 export class RuntimeHost {
   readonly storage: RuntimeStorage;
   readonly events: RuntimeEventBus;
   readonly worktrees: WorktreeManager;
+  readonly projectIcons: ProjectIconCache;
   readonly sessions: SessionSnapshotStore;
   readonly sshTargets: SshTargetManager;
   readonly terminals: TerminalManager;
@@ -49,7 +51,8 @@ export class RuntimeHost {
   ) {
     this.storage = new RuntimeStorage(databasePath);
     this.events = new RuntimeEventBus(runtimeInstanceId);
-    this.worktrees = new WorktreeManager(this.storage, this.events, workRoot);
+    this.projectIcons = new ProjectIconCache(join(dirname(databasePath), 'project-icons'));
+    this.worktrees = new WorktreeManager(this.storage, this.events, workRoot, this.projectIcons);
     this.sessions = new SessionSnapshotStore(this.storage);
     this.sshTargets = new SshTargetManager(this.storage);
     this.agentSessions = new AgentSessionBridge(this.storage, join(dirname(historyPath), 'agent-hooks'));
@@ -119,16 +122,21 @@ export class RuntimeHost {
         return this.enqueueProjectOperation(request.params.projectId, () => this.worktrees.syncProject(request.params.projectId));
       case 'project.update':
         return this.enqueueProjectOperation(request.params.projectId, () => this.worktrees.updateProject(request.params));
+      case 'project.icon.read': {
+        const project = this.storage.getProject(request.params.projectId);
+        if (!project) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${request.params.projectId} does not exist.`);
+        return this.projectIcons.read(project);
+      }
       case 'project.remove.inspect':
         this.worktrees.requireExistingProject(request.params.projectId);
         return { projectId: request.params.projectId, blockers: this.removalBlockers(this.storage.listWorkspaces(request.params.projectId).map(({ id }) => id)) };
       case 'project.remove': {
-        return this.enqueueProjectOperation(request.params.projectId, () => {
+        return this.enqueueProjectOperation(request.params.projectId, async () => {
           this.worktrees.requireExistingProject(request.params.projectId);
           const workspaceIds = this.storage.listWorkspaces(request.params.projectId).map(({ id }) => id);
           const blockers = this.removalBlockers(workspaceIds);
           if (blockers.length > 0) throw new HearthRuntimeError('PROJECT_REMOVE_BLOCKED', 'The Project cannot be removed until its blocking state is resolved.', false, undefined, { blockers });
-          const projects = this.worktrees.removeProject(request.params.projectId);
+          const projects = await this.worktrees.removeProject(request.params.projectId);
           this.sessions.forgetWorkspaces(workspaceIds);
           this.navigation.forgetWorkspaces(workspaceIds);
           return projects;
@@ -364,7 +372,6 @@ export class RuntimeHost {
         return this.terminals.shutdownAll();
     }
   }
-
   /** Collects volatile Runtime blockers that Git and SQLite cannot observe alone. */
   private removalBlockers(workspaceIds: readonly WorkspaceId[]): WorkspaceRemovalBlocker[] {
     const ids = new Set(workspaceIds);

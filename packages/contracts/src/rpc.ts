@@ -4,7 +4,7 @@ import { AgentNavigationSnapshotSchema, AgentHistoryReadSchema, AgentHistoryResu
 import { RuntimeEventEnvelopeSchema } from './events.ts';
 import { SshConfigHostListResultSchema, SshConnectionProfileIdSchema, SshResolvedConfigSchema, SshTargetCreateSchema, SshTargetSchema, SshTargetUpdateSchema } from './ssh.ts';
 import { TerminalAgentManageInputSchema, RuntimeInstanceIdSchema, TerminalAckDataParamsSchema, TerminalCloseGuardParamsSchema, TerminalCloseGuardResultSchema, TerminalCloseParamsSchema, TerminalCloseResultSchema, TerminalCloseTabParamsSchema, TerminalCloseTabResultSchema, TerminalClearParamsSchema, TerminalClearResultSchema, TerminalCreateParamsSchema, TerminalCreateResultSchema, TerminalGetSnapshotParamsSchema, TerminalListParamsSchema, TerminalListResultSchema, TerminalReadyParamsSchema, TerminalResizeParamsSchema, TerminalLinkClassificationSchema, TerminalSetVisibilityParamsSchema, TerminalShutdownAllResultSchema, TerminalSignalParamsSchema, TerminalClassifyLinkTargetParamsSchema, TerminalLinkTargetSchema, TerminalResolveLinkTargetParamsSchema, TerminalSnapshotSchema, TerminalWriteParamsSchema, TerminalWriteResultSchema } from './terminal.ts';
-import { ApplicationSessionSchema, ProjectAddInputSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectIdSchema, ProjectRemoveInspectionSchema, ProjectUpdateInputSchema, ProjectWithWorkspacesSchema, TerminalProviderTabCreateInputSchema, TerminalProviderTabCreateResultSchema, WorkspaceCreateInputSchema, WorkspaceCreateOptionsSchema, WorkspaceCreateResultSchema, WorkspaceDirtyDraftRefSchema, WorkspaceIdSchema, WorkspaceReferenceSearchInputSchema, WorkspaceReferenceSearchResultSchema, WorkspaceRemoveInputSchema, WorkspaceRemoveInspectionSchema, WorkspaceRemoveResultSchema, WorkspaceSchema, WorkspaceSessionSchema, WorkspaceUpdateInputSchema } from './workspace.ts';
+import { ApplicationSessionSchema, ProjectAddInputSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectIconImageSchema, ProjectIconReadInputSchema, ProjectIdSchema, ProjectRemoveInspectionSchema, ProjectUpdateInputSchema, ProjectWithWorkspacesSchema, TerminalProviderTabCreateInputSchema, TerminalProviderTabCreateResultSchema, WorkspaceCreateInputSchema, WorkspaceCreateOptionsSchema, WorkspaceCreateResultSchema, WorkspaceDirtyDraftRefSchema, WorkspaceIdSchema, WorkspaceReferenceSearchInputSchema, WorkspaceReferenceSearchResultSchema, WorkspaceRemoveInputSchema, WorkspaceRemoveInspectionSchema, WorkspaceRemoveResultSchema, WorkspaceSchema, WorkspaceSessionSchema, WorkspaceUpdateInputSchema } from './workspace.ts';
 import { ApprovalResponseInputSchema, CancelCommitMessageGenerationInputSchema, CancelCommitMessageGenerationResultSchema, GenerateCommitMessageInputSchema, GenerateCommitMessageResultSchema, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderBackgroundActivitySchema, ProviderHostPowerStateSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderMaintenancePreviewSchema, ProviderMaintenanceResolutionIdSchema, ProviderMaintenanceResultSchema, ProviderSettingsEntrySchema, ProviderSettingsPatchSchema, ThreadIdSchema, UserInputResponseSchema } from './provider.ts';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileReferenceResolutionSchema, FileRelativePathSchema, FileRenameResultSchema, FileSearchInputSchema, FileSearchResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
@@ -12,7 +12,7 @@ import { GitBranchesInputSchema, GitBranchDivergenceInputSchema, GitBranchDiverg
 import { ChatManageInputSchema, ChatManageResultSchema, ArchivedChatsSchema, ArchivedChatDeleteInputSchema, ArchivedChatDeleteResultSchema, ChatDraftUpdateInputSchema, ChatEmptyTabMoveInputSchema, ChatEmptyTabMoveResultSchema, ChatSendInputSchema, ChatTabOpenInputSchema, ChatTabCreateInputSchema, ChatTabCreateResultSchema, ChatSessionAccessResultSchema, ChatThreadConfigurationInputSchema, ChatThreadReadInputSchema, ChatThreadSnapshotSchema, ChatThreadStatesInputSchema, ChatThreadStatesResultSchema, ChatTurnStartResultSchema, ProviderHistoryImportInputSchema, ProviderHistoryListInputSchema, ProviderHistoryListResultSchema, ProviderHistoryPreviewInputSchema, ProviderHistoryPreviewResultSchema, WorkspaceAgentSummariesSchema } from './chat.ts';
 import { BrowserLocalServerSchema } from './browser.ts';
 
-export const RUNTIME_PROTOCOL_VERSION = 2 as const;
+export const RUNTIME_PROTOCOL_VERSION = 3 as const;
 export const RuntimeReadyEventSchema = z.object({
   type: z.literal('runtime.ready'),
   protocolVersion: z.literal(RUNTIME_PROTOCOL_VERSION),
@@ -39,6 +39,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('project.create', ProjectCreateInputSchema),
   request('project.sync', z.object({ projectId: ProjectIdSchema })),
   request('project.update', ProjectUpdateInputSchema),
+  request('project.icon.read', ProjectIconReadInputSchema),
   request('project.remove.inspect', z.object({ projectId: ProjectIdSchema })),
   request('project.remove', z.object({ projectId: ProjectIdSchema })),
   request('workspace.createOptions', z.object({ projectId: ProjectIdSchema })),
@@ -241,6 +242,7 @@ export const RuntimeResultSchemas = {
   'project.create': ProjectWithWorkspacesSchema,
   'project.sync': ProjectWithWorkspacesSchema,
   'project.update': ProjectWithWorkspacesSchema,
+  'project.icon.read': ProjectIconImageSchema.nullable(),
   'project.remove.inspect': ProjectRemoveInspectionSchema,
   'project.remove': z.array(ProjectWithWorkspacesSchema),
   'workspace.createOptions': WorkspaceCreateOptionsSchema,

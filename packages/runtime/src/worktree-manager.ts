@@ -4,9 +4,10 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { parseProjectCloneRemoteUrl, ProjectAddInputSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectDisplayNameSchema, ProjectIdSchema, ProjectSchema, WorkspaceCreateInputSchema, WorkspaceIdSchema, WorkspaceReferenceSearchInputSchema, WorkspaceSchema, WorkspaceUpdateInputSchema, type Project, type ProjectAddInput, type ProjectAddResult, type ProjectCloneInput, type ProjectCloneProgressEvent, type ProjectCloneProgressPhase, type ProjectCreateInput, type ProjectId, type ProjectWithWorkspaces, type Workspace, type WorkspaceCreateInput, type WorkspaceCreateOptions, type WorkspaceCreateReference, type WorkspaceCreateResult, type WorkspaceId, type WorkspaceReferenceSearchInput, type WorkspaceReferenceSearchResult, type WorkspaceRemoveInspection } from '@hearth/contracts';
+import { parseProjectCloneRemoteUrl, ProjectAddInputSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectDisplayNameSchema, ProjectIdSchema, ProjectSchema, ProjectUpdateInputSchema, WorkspaceCreateInputSchema, WorkspaceIdSchema, WorkspaceReferenceSearchInputSchema, WorkspaceSchema, WorkspaceUpdateInputSchema, type Project, type ProjectAddInput, type ProjectAddResult, type ProjectCloneInput, type ProjectCloneProgressEvent, type ProjectCloneProgressPhase, type ProjectCreateInput, type ProjectId, type ProjectWithWorkspaces, type Workspace, type WorkspaceCreateInput, type WorkspaceCreateOptions, type WorkspaceCreateReference, type WorkspaceCreateResult, type WorkspaceId, type WorkspaceReferenceSearchInput, type WorkspaceReferenceSearchResult, type WorkspaceRemoveInspection } from '@hearth/contracts';
 import { HearthRuntimeError } from './errors.ts';
 import type { RuntimeEventBus } from './event-bus.ts';
+import type { ProjectIconCache } from './project-icon-cache.ts';
 import type { RuntimeStorage } from './storage.ts';
 
 const execFileAsync = promisify(execFile);
@@ -75,11 +76,13 @@ export class WorktreeManager {
   private readonly storage: RuntimeStorage;
   private readonly events?: Pick<RuntimeEventBus, 'publish'>;
   private readonly workRoot: string;
+  private readonly projectIcons?: ProjectIconCache;
 
-  constructor(storage: RuntimeStorage, events?: Pick<RuntimeEventBus, 'publish'>, workRoot = join(homedir(), 'hearth-dev', 'work')) {
+  constructor(storage: RuntimeStorage, events?: Pick<RuntimeEventBus, 'publish'>, workRoot = join(homedir(), 'hearth-dev', 'work'), projectIcons?: ProjectIconCache) {
     this.storage = storage;
     this.events = events;
     this.workRoot = workRoot;
+    this.projectIcons = projectIcons;
   }
 
   /** Verifies that a Project exists without exposing mutable storage internals. */
@@ -88,10 +91,12 @@ export class WorktreeManager {
   }
 
   /** Updates a Project label without changing its repository or managed worktree paths. */
-  updateProject(input: { projectId: ProjectId; name: string }): ProjectWithWorkspaces {
-    const name = ProjectDisplayNameSchema.parse(input.name);
-    this.storage.updateProjectName(ProjectIdSchema.parse(input.projectId), name);
-    return this.requireProject(input.projectId);
+  updateProject(input: { projectId: ProjectId; name: string; iconPreference?: Project['iconPreference'] }): ProjectWithWorkspaces {
+    const parsed = ProjectUpdateInputSchema.parse(input);
+    const project = this.storage.getProject(parsed.projectId);
+    if (!project) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${parsed.projectId} does not exist.`);
+    this.storage.updateProjectPresentation(parsed.projectId, ProjectDisplayNameSchema.parse(parsed.name), parsed.iconPreference ?? project.iconPreference);
+    return this.requireProject(parsed.projectId);
   }
 
   /** Returns current Git creation choices after a best-effort remote refresh. */
@@ -224,8 +229,9 @@ export class WorktreeManager {
   }
 
   /** Removes Hearth-owned Project state while leaving repositories and worktrees on disk. */
-  removeProject(projectId: ProjectId): ProjectWithWorkspaces[] {
+  async removeProject(projectId: ProjectId): Promise<ProjectWithWorkspaces[]> {
     if (!this.storage.deleteProject(projectId)) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    await this.projectIcons?.remove(projectId).catch(() => undefined);
     return this.storage.listProjects();
   }
 
@@ -551,7 +557,10 @@ export class WorktreeManager {
       updatedAt: now,
     });
     if (existing) this.storage.updateProjectRepositoryMetadata(project);
-    else this.storage.saveProject(project);
+    else {
+      this.storage.saveProject(project);
+      await this.captureInitialIcon(project);
+    }
     await this.sync(project.id, worktrees);
     return this.requireProject(project.id);
   }
@@ -570,7 +579,10 @@ export class WorktreeManager {
       updatedAt: now,
     });
     if (existing) this.storage.updateProjectRepositoryMetadata(project);
-    else this.storage.saveProject(project);
+    else {
+      this.storage.saveProject(project);
+      await this.captureInitialIcon(project);
+    }
     await this.syncFolderWorkspace(project.id, rootPath);
     return this.requireProject(project.id);
   }
@@ -586,6 +598,17 @@ export class WorktreeManager {
       isMainWorktree: true,
       availability: 'available',
     })]);
+  }
+
+  /** Captures one best-effort automatic icon snapshot without making Project creation fail. */
+  private async captureInitialIcon(project: Project): Promise<void> {
+    if (!this.projectIcons) return;
+    try {
+      this.storage.updateProjectAutomaticIcon(project.id, await this.projectIcons.discoverAndWrite(project));
+    } catch {
+      await this.projectIcons.remove(project.id).catch(() => undefined);
+      this.storage.updateProjectAutomaticIcon(project.id, null);
+    }
   }
 
   private async sync(projectId: ProjectId, records: readonly WorktreeRecord[]): Promise<void> {

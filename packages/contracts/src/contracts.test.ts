@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ApplicationSessionSchema, AvailableExternalApplicationSchema, BrowserGuestRegistrationSchema, BrowserPreviewFrameSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, OpenWithApplicationInputSchema, DirectoryEntrySchema, FileCreateOutcomeSchema, FileRenameOutcomeSchema, FileSearchInputSchema, FileSearchResultSchema, GenerateCommitMessageResultSchema, GitChangedEventSchema, GitChangeInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffSourceSchema, GitDiffTabSchema, GitHistoryAuthorsResultSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryItemSchema, GitTagCreateInputSchema, PlaceholderTabSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCloneProgressEventSchema, ProjectCreateInputSchema, parseProjectCloneRemoteUrl, parseRuntimeResult, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderAuthSchema, ProviderCapabilitiesSchema, ProviderModelSchema, ProviderResumeCursorSchema, RUNTIME_PROTOCOL_VERSION, RuntimeReadyEventSchema, RuntimeRequestSchema, RuntimeResponseSchema, RuntimeWireMessageSchema, TerminalAgentProviderSessionSchema, TerminalLinkClassificationSchema, TerminalLinkTargetSchema, TerminalTabSchema, WorkspaceSessionSchema } from './index';
-import { ProjectUpdateInputSchema, WorkspaceCreateInputSchema, WorkspaceIdSchema, WorkspaceReferenceSearchResultSchema, WorkspaceRemoveInputSchema, WorkspaceRemoveResultSchema, WorkspaceUpdateInputSchema } from './workspace';
+import { ProjectIconPreferenceSchema, ProjectUpdateInputSchema, WorkspaceCreateInputSchema, WorkspaceIdSchema, WorkspaceReferenceSearchResultSchema, WorkspaceRemoveInputSchema, WorkspaceRemoveResultSchema, WorkspaceUpdateInputSchema } from './workspace';
 import { ChatEmptyTabMoveInputSchema, ChatTabCreateInputSchema, ChatTabOpenInputSchema } from './chat';
 
 describe('runtime contracts', () => {
@@ -13,6 +13,14 @@ describe('runtime contracts', () => {
     expect(WorkspaceRemoveInputSchema.parse({ workspaceId: 'workspace-1' }).deleteBranch).toBeFalse();
     expect(WorkspaceReferenceSearchResultSchema.safeParse({ references: Array.from({ length: 101 }, (_, index) => ({ name: `branch-${index}`, fullName: `refs/heads/branch-${index}`, kind: 'local', checkedOut: false })), nextCursor: null }).success).toBeFalse();
     expect(WorkspaceRemoveResultSchema.safeParse({ projects: [], deletedBranch: null, preservedBranch: { branchName: 'feature', head: 'abc' } }).success).toBeTrue();
+  });
+
+  test('bounds persisted Project icon preferences', () => {
+    expect(ProjectIconPreferenceSchema.parse({ kind: 'automatic' })).toEqual({ kind: 'automatic' });
+    expect(ProjectIconPreferenceSchema.parse({ kind: 'emoji', value: '👩🏽‍💻' })).toEqual({ kind: 'emoji', value: '👩🏽‍💻' });
+    expect(ProjectIconPreferenceSchema.safeParse({ kind: 'emoji', value: '\u0000' }).success).toBeFalse();
+    expect(ProjectIconPreferenceSchema.safeParse({ kind: 'icon', name: 'code', color: 'blue' }).success).toBeTrue();
+    expect(ProjectIconPreferenceSchema.safeParse({ kind: 'icon', name: 'unknown', color: 'blue' }).success).toBeFalse();
   });
 
   test('defaults Chat tab placement to pinned and accepts explicit previews', () => {
@@ -1067,7 +1075,7 @@ describe('runtime contracts', () => {
   });
 
   test('validates protocol envelopes', () => {
-    expect(RUNTIME_PROTOCOL_VERSION).toBe(2);
+    expect(RUNTIME_PROTOCOL_VERSION).toBe(3);
     expect(
       RuntimeReadyEventSchema.safeParse({
         type: 'runtime.ready',

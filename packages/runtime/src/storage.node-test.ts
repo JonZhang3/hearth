@@ -80,9 +80,26 @@ test('repository metadata refresh preserves the Project name', () => {
     name: 'Renamed',
     rootPath: '/tmp/resolved',
     vcs: 'git',
+    iconPreference: { kind: 'automatic' },
+    automaticIcon: null,
     createdAt,
     updatedAt: '2026-09-17T00:00:00.000Z',
   });
+  storage.close();
+});
+
+test('repository metadata refresh preserves Project icon presentation and automatic snapshot', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('project-icon-presentation');
+  const createdAt = '2026-09-10T00:00:00.000Z';
+  storage.saveProject({ id: projectId, name: 'Icon', rootPath: '/tmp/icon', vcs: 'git', createdAt, updatedAt: createdAt });
+  storage.updateProjectAutomaticIcon(projectId, { source: 'local', mimeType: 'image/png', revision: 'a'.repeat(64) });
+  storage.updateProjectPresentation(projectId, 'Icon', { kind: 'icon', name: 'code', color: 'blue' });
+
+  storage.updateProjectRepositoryMetadata({ id: projectId, rootPath: '/tmp/icon-resolved', vcs: 'git', updatedAt: '2026-09-19T00:00:00.000Z' });
+
+  assert.deepEqual(storage.getProject(projectId)?.iconPreference, { kind: 'icon', name: 'code', color: 'blue' });
+  assert.deepEqual(storage.getProject(projectId)?.automaticIcon, { source: 'local', mimeType: 'image/png', revision: 'a'.repeat(64) });
   storage.close();
 });
 
@@ -320,7 +337,7 @@ test('runtime storage migrates to product snapshots and removes experimental cha
     assert.ok(!names.includes('runtime_events'));
     assert.deepEqual(
       (inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
     );
     inspected.close();
   } finally {

@@ -8,6 +8,7 @@ import test from 'node:test';
 import { RuntimeStorage } from './storage.ts';
 import { ProjectOperationIdSchema, type ProjectCloneProgressEvent } from '@hearth/contracts';
 import { consumeGitCloneProgress, createNonInteractiveGitEnvironment, WorktreeManager } from './worktree-manager.ts';
+import { ProjectIconCache } from './project-icon-cache.ts';
 
 const FIRST_OPERATION_ID = ProjectOperationIdSchema.parse('00000000-0000-4000-8000-000000000001');
 const SECOND_OPERATION_ID = ProjectOperationIdSchema.parse('00000000-0000-4000-8000-000000000002');
@@ -15,6 +16,41 @@ const SECOND_OPERATION_ID = ProjectOperationIdSchema.parse('00000000-0000-4000-8
 function git(directory: string, ...args: string[]): void {
   execFileSync('git', ['-C', directory, ...args], { stdio: 'ignore' });
 }
+
+function projectIconPng(marker: number): Buffer {
+  const bytes = Buffer.alloc(25);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes);
+  bytes.writeUInt32BE(16, 16);
+  bytes.writeUInt32BE(16, 20);
+  bytes[24] = marker;
+  return bytes;
+}
+
+test('worktree manager captures a Project icon only during first add', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-project-icon-add-'));
+  const storage = new RuntimeStorage(':memory:');
+  const cache = new ProjectIconCache(join(directory, 'cache'));
+  const projectRoot = join(directory, 'project');
+  mkdirSync(join(projectRoot, 'public'), { recursive: true });
+  writeFileSync(join(projectRoot, 'public', 'favicon.png'), projectIconPng(1));
+  try {
+    const manager = new WorktreeManager(storage, undefined, join(directory, 'work'), cache);
+    const added = await manager.addProject({ path: projectRoot, mode: 'folder' });
+    assert.equal(added.status, 'added');
+    if (added.status !== 'added') throw new Error('Expected the folder Project to be added.');
+    const initialMetadata = added.project.project.automaticIcon;
+    assert.equal(initialMetadata?.source, 'local');
+
+    writeFileSync(join(projectRoot, 'public', 'favicon.png'), projectIconPng(2));
+    const synced = await manager.syncProject(added.project.project.id);
+    assert.deepEqual(synced.project.automaticIcon, initialMetadata);
+    const image = await cache.read(synced.project);
+    assert.equal(Buffer.from(image!.data, 'base64')[24], 1);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 async function addDetectedProject(manager: WorktreeManager, path: string) {
   const result = await manager.addProject({ path, mode: 'detect' });
@@ -112,7 +148,7 @@ test('worktree manager creates, labels, inspects, and removes a managed Workspac
     assert.equal(storage.getWorkspace(created.workspace.id), undefined);
     assert.equal(execFileSync('git', ['-C', repository, 'branch', '--list', 'Feature-One'], { encoding: 'utf8' }).trim(), '');
 
-    manager.removeProject(project.project.id);
+    await manager.removeProject(project.project.id);
     assert.equal(storage.listProjects().length, 0);
     assert.equal(existsSync(repository), true);
   } finally {

@@ -18,6 +18,7 @@ import {
   ProjectAddInputSchema,
   ProjectCloneInputSchema,
   ProjectCreateInputSchema,
+  ProjectIconReadInputSchema,
   ProjectIdSchema,
   ProjectUpdateInputSchema,
   ProviderApplicationSettingsPatchSchema,
@@ -804,6 +805,9 @@ function registerDesktopHandlers(): void {
   );
   ipcMain.handle('hearth:project:update', async (_event, input: unknown) =>
     (await requireRuntimeClient()).request('project.update', ProjectUpdateInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:project:icon-read', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('project.icon.read', ProjectIconReadInputSchema.parse(input)),
   );
   ipcMain.handle('hearth:project:remove-inspect', async (_event, projectId: string) =>
     (await requireRuntimeClient()).request('project.remove.inspect', { projectId: ProjectIdSchema.parse(projectId) }),
