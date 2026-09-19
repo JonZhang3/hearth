@@ -760,6 +760,10 @@ function registerDesktopHandlers(): void {
     }
     return resolveSystemScrollbarVisibility(process.platform, macPreference);
   });
+  ipcMain.handle('hearth:system:window-full-screen', (event) => {
+    assertTrustedSender(event);
+    return mainWindow?.isFullScreen() ?? false;
+  });
   ipcMain.handle('hearth:system:set-locale', async (event, input: unknown) => {
     assertTrustedSender(event);
     desktopLocale = DesktopLocaleSchema.parse(input);
@@ -1487,6 +1491,16 @@ function createWindow(): void {
   });
   window.on('maximize', persistWindowState);
   window.on('unmaximize', persistWindowState);
+  window.on('enter-full-screen', () => {
+    if (!window.webContents.isDestroyed()) {
+      window.webContents.send('hearth:system:window-full-screen-changed', true);
+    }
+  });
+  window.on('leave-full-screen', () => {
+    if (!window.webContents.isDestroyed()) {
+      window.webContents.send('hearth:system:window-full-screen-changed', false);
+    }
+  });
 
   window.webContents.on('render-process-gone', (_event, details) => {
     rendererReady = false;

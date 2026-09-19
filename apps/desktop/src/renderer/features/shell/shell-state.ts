@@ -10,6 +10,16 @@ export const WORKSPACE_SIDEBAR_KEYBOARD_RESIZE_STEP = 8;
 export const WORKSPACE_SHELL_START_PADDING = 8;
 export const WORKSPACE_SHELL_END_PADDING = 8;
 
+/** Keeps the macOS Sidebar control clear of traffic lights unless full screen hides them. */
+export function macSidebarTriggerPositionClass(fullScreen: boolean): string {
+  return fullScreen ? 'left-2' : 'left-21';
+}
+
+/** Reserves only the visible macOS title-bar controls before the first Tab. */
+export function macTitlebarStartContentClass(fullScreen: boolean): string {
+  return fullScreen ? 'w-10' : 'w-28';
+}
+
 interface ResolveWorkspaceLayoutWidthsInput {
   containerWidth: number;
   shellSidebarOpen: boolean;

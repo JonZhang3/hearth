@@ -84,6 +84,8 @@ import {
   MIN_WORKSPACE_MAIN_WIDTH,
   clampSidebarWidth,
   isTerminalForegroundActive,
+  macSidebarTriggerPositionClass,
+  macTitlebarStartContentClass,
   resolveWorkspaceLayoutWidths,
 } from "./shell-state";
 import { SidebarResizeHandle } from "./sidebar-resize-handle";
@@ -267,6 +269,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   const model = useWorkspaceModel();
   const [providerHistoryGroupId, setProviderHistoryGroupId] = useState<WorkspaceTabGroupId>();
   const isMac = window.hearth.getPlatform() === "darwin";
+  const [windowFullScreen, setWindowFullScreen] = useState(false);
   const standalone = model.application?.currentView === "standalone-chat";
   const fileWatchNeeded = workspaceNeedsFileWatch(model.workspaceSession);
   const gitWatchNeeded = workspaceNeedsGitWatch(model.workspaceSession);
@@ -275,6 +278,19 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
 
   useWorkspaceFileWatch(model.workspaceSession?.workspaceId, fileWatchNeeded || statusBarGitActive);
   useWorkspaceGitWatch(model.workspaceSession?.workspaceId, (gitWatchNeeded && gitEnabled) || statusBarGitActive);
+
+  useEffect(() => {
+    if (!isMac) return;
+    let receivedTransition = false;
+    const removeListener = window.hearth.system.onWindowFullScreenChange((fullScreen) => {
+      receivedTransition = true;
+      setWindowFullScreen(fullScreen);
+    });
+    void window.hearth.system.getWindowFullScreen().then((fullScreen) => {
+      if (!receivedTransition) setWindowFullScreen(fullScreen);
+    }).catch(() => undefined);
+    return removeListener;
+  }, [isMac]);
 
   useEffect(() => {
     void initializeWorkspace();
@@ -389,12 +405,12 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   }, [fileExplorerRevealPath, gitEnabled, projectId, sourceControlUnavailable, t, workspaceId, workspacePath]);
 
   const startContent = useMemo(() => isMac ? (
-    !sidebarOpen ? <div className="w-28" aria-hidden="true" /> : null
+    !sidebarOpen ? <div className={macTitlebarStartContentClass(windowFullScreen)} aria-hidden="true" /> : null
   ) : (
     <div className="window-no-drag px-1">
       <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />
     </div>
-  ), [isMac, sidebarOpen, t]);
+  ), [isMac, sidebarOpen, t, windowFullScreen]);
   const endContent = useMemo(() => (
     <div className="window-no-drag flex items-center px-2">
       <Button
@@ -670,7 +686,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
           : Promise.resolve()}
       />
       {isMac && (
-        <div className="window-no-drag pointer-events-auto fixed top-2 left-21 z-30 flex h-10 items-center">
+        <div className={cn("window-no-drag pointer-events-auto fixed top-2 z-30 flex h-10 items-center", macSidebarTriggerPositionClass(windowFullScreen))}>
           <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />
         </div>
       )}

@@ -362,6 +362,10 @@ export interface HearthDesktopApi {
   readonly notebook: HearthNotebookApi;
   readonly system: {
     getScrollbarVisibility(): Promise<SystemScrollbarVisibility>;
+    /** Returns whether the native application window currently occupies macOS full screen. */
+    getWindowFullScreen(): Promise<boolean>;
+    /** Observes native full-screen transitions that change the macOS title-bar controls. */
+    onWindowFullScreenChange(listener: (fullScreen: boolean) => void): () => void;
     /** Applies the resolved Renderer appearance to native application icons. */
     setApplicationIconTheme(theme: 'light' | 'dark'): Promise<null>;
     onResume(listener: () => void): () => void;
@@ -678,6 +682,14 @@ const desktopApi: HearthDesktopApi = {
   },
   system: {
     getScrollbarVisibility: async () => SystemScrollbarVisibilitySchema.parse(await ipcRenderer.invoke('hearth:system:scrollbar-visibility')),
+    getWindowFullScreen: async () => (await ipcRenderer.invoke('hearth:system:window-full-screen')) === true,
+    onWindowFullScreenChange: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+        if (typeof value === 'boolean') listener(value);
+      };
+      ipcRenderer.on('hearth:system:window-full-screen-changed', handler);
+      return () => ipcRenderer.removeListener('hearth:system:window-full-screen-changed', handler);
+    },
     setApplicationIconTheme: (theme) => ipcRenderer.invoke('hearth:system:set-application-icon-theme', theme),
     onResume: (listener) => {
       const handler = () => listener();

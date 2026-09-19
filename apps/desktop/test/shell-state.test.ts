@@ -13,6 +13,8 @@ import {
   clampSidebarWidth,
   clampWorkspaceSidebarWidth,
   isTerminalForegroundActive,
+  macSidebarTriggerPositionClass,
+  macTitlebarStartContentClass,
   readSidebarOpen,
   readSidebarWidth,
   resolveWorkspaceLayoutWidths,
@@ -38,6 +40,13 @@ function createStorage(initialValues: Record<string, string> = {}) {
 }
 
 describe("desktop shell state", () => {
+  test("moves the macOS Sidebar control into the space vacated in full screen", () => {
+    expect(macSidebarTriggerPositionClass(false)).toBe("left-21");
+    expect(macSidebarTriggerPositionClass(true)).toBe("left-2");
+    expect(macTitlebarStartContentClass(false)).toBe("w-28");
+    expect(macTitlebarStartContentClass(true)).toBe("w-10");
+  });
+
   test("keeps Terminal layout retention separate from foreground visibility", () => {
     expect(isTerminalForegroundActive(true, true)).toBeTrue();
     expect(isTerminalForegroundActive(true, false)).toBeFalse();
