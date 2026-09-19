@@ -410,8 +410,12 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
     </div>
   ), [model.setSidebarVisible, model.workspaceSession?.sidebar.visible, t]);
   const emptyContent = useMemo(() => (
-    <PlaceholderContent title={t('workspace.emptyTitle')} description={t('workspace.emptyDescription')} />
-  ), [t]);
+    <WorkspaceEmptyActions
+      showWorkspaceActions
+      onAddProject={() => setAddProjectOpen(true)}
+      onCreate={model.createTab}
+    />
+  ), [model.createTab, setAddProjectOpen]);
   const createControl = useCallback((groupId: WorkspaceTabGroupId) => (
     <CreateResourceControl
       groupId={groupId}
@@ -633,14 +637,15 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
               title={t('navigation.standaloneChat')}
               description={t('workspace.standaloneDescription')}
             />
-          ) : (
+          ) : model.loading ? (
             <PlaceholderContent
-              title={model.loading ? t('workspace.loadingTitle') : t('workspace.noActiveTitle')}
-              description={
-                model.loading
-                  ? t('workspace.loadingDescription')
-                  : t('workspace.noActiveDescription')
-              }
+              title={t('workspace.loadingTitle')}
+              description={t('workspace.loadingDescription')}
+            />
+          ) : (
+            <WorkspaceEmptyActions
+              onAddProject={() => setAddProjectOpen(true)}
+              onCreate={model.createTab}
             />
           )}
           </SidebarInset>
@@ -796,6 +801,65 @@ function PlaceholderContent({
           <EmptyDescription>{description}</EmptyDescription>
         </EmptyHeader>
       </Empty>
+    </section>
+  );
+}
+
+function WorkspaceEmptyActions({
+  showWorkspaceActions = false,
+  onAddProject,
+  onCreate,
+}: {
+  showWorkspaceActions?: boolean;
+  onAddProject(): void;
+  onCreate(kind: Exclude<PlaceholderTabKind, "file">): void;
+}) {
+  const { t } = useTranslation();
+  const actions = showWorkspaceActions
+    ? [
+        { id: "add-project", icon: Add01Icon, label: t('navigation.addProject'), onSelect: onAddProject },
+        ...RESOURCE_ACTIONS.map((action) => ({
+          id: action.kind,
+          icon: action.icon,
+          label: t(TAB_TITLE_KEYS[action.kind]),
+          onSelect: () => onCreate(action.kind),
+        })),
+      ]
+    : [{ id: "add-project", icon: Add01Icon, label: t('navigation.addProject'), onSelect: onAddProject }];
+
+  return (
+    <section className="flex min-h-0 flex-1 select-none items-center justify-center p-6">
+      <div className="flex w-full flex-col items-center gap-8">
+        <div className="flex flex-col items-center gap-4">
+          <img src="./assets/logo-animated.svg" alt="" draggable={false} className="h-auto w-[72px]" />
+          <p className="text-[length:calc(var(--ui-font-size)*1.125)] text-muted-foreground">
+            {t(showWorkspaceActions ? 'workspace.emptyActionPrompt' : 'workspace.noActiveActionPrompt')}
+          </p>
+        </div>
+        <div
+          className={cn(
+            "grid w-full gap-3",
+            showWorkspaceActions ? "max-w-[440px] grid-cols-2" : "max-w-[212px] grid-cols-1",
+          )}
+        >
+          {actions.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              className="group flex min-h-24 min-w-0 flex-col items-start justify-between rounded-xl border border-border bg-muted/30 p-4 text-left text-foreground transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out hover:border-foreground/20 hover:bg-muted/60 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none active:translate-y-px"
+              onClick={action.onSelect}
+            >
+              <HugeiconsIcon
+                icon={action.icon}
+                className="size-5 text-muted-foreground transition-colors group-hover:text-foreground"
+                aria-hidden="true"
+                strokeWidth={1.75}
+              />
+              <span className="text-[length:var(--ui-font-size)] font-medium">{action.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
     </section>
   );
 }

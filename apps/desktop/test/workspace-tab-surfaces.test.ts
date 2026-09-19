@@ -109,4 +109,23 @@ describe('Workspace retained surface geometry', () => {
     expect(tabsSource).toContain('key="__empty__"');
     expect(tabsSource).not.toContain('className="flex min-h-0 min-w-0 flex-1"');
   });
+
+  test('renders the Workspace empty state as native large action blocks', () => {
+    const shellSource = fs.readFileSync(new URL('../src/renderer/features/shell/workspace-shell.tsx', import.meta.url), 'utf8');
+    const emptyActionsStart = shellSource.indexOf('function WorkspaceEmptyActions');
+    const emptyActionsEnd = shellSource.indexOf('function resourceName', emptyActionsStart);
+    const emptyActionsSource = shellSource.slice(emptyActionsStart, emptyActionsEnd);
+
+    expect(emptyActionsStart).toBeGreaterThan(-1);
+    expect(emptyActionsSource).toContain('src="./assets/logo-animated.svg"');
+    expect(emptyActionsSource).toContain('max-w-[440px] grid-cols-2');
+    expect(emptyActionsSource).toContain('min-h-24');
+    expect(emptyActionsSource).toContain('text-[length:calc(var(--ui-font-size)*1.125)]');
+    expect(emptyActionsSource).toContain('text-[length:var(--ui-font-size)] font-medium');
+    expect(emptyActionsSource).toContain('<button');
+    expect(emptyActionsSource).not.toContain('<Button');
+    expect(emptyActionsSource).toContain("t('navigation.addProject')");
+    expect(emptyActionsSource).toContain("'workspace.emptyActionPrompt' : 'workspace.noActiveActionPrompt'");
+    expect(emptyActionsSource).toContain('onCreate(action.kind)');
+  });
 });
