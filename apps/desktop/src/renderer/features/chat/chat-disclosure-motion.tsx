@@ -3,6 +3,11 @@ import type { ReactNode } from 'react';
 import { EASE_OUT } from '@hearth/ui/lib/ease';
 import { cn } from '@hearth/ui/lib/utils';
 
+export const CHAT_DISCLOSURE_ENTER_DURATION_MS = 220;
+export const CHAT_DISCLOSURE_ENTER_OPACITY_DURATION_MS = 180;
+export const CHAT_DISCLOSURE_EXIT_DURATION_MS = 160;
+export const CHAT_DISCLOSURE_EXIT_OPACITY_DURATION_MS = CHAT_DISCLOSURE_EXIT_DURATION_MS;
+
 /** Keeps compact disclosure content mounted through a visible enter and exit transition. */
 export function ChatDisclosureMotion({ open, className, children }: { open: boolean; className?: string; children: ReactNode }) {
   const reduceMotion = useReducedMotion() ?? false;
@@ -18,17 +23,17 @@ export function ChatDisclosureMotion({ open, className, children }: { open: bool
             opacity: 0,
             y: -2,
             transition: {
-              height: { duration: 0.16, ease: EASE_OUT },
-              opacity: { duration: 0.1, ease: EASE_OUT },
-              y: { duration: 0.16, ease: EASE_OUT },
+              height: { duration: CHAT_DISCLOSURE_EXIT_DURATION_MS / 1_000, ease: EASE_OUT },
+              opacity: { duration: CHAT_DISCLOSURE_EXIT_OPACITY_DURATION_MS / 1_000, ease: EASE_OUT },
+              y: { duration: CHAT_DISCLOSURE_EXIT_DURATION_MS / 1_000, ease: EASE_OUT },
             },
           }}
       transition={reduceMotion
         ? { duration: 0 }
         : {
-            height: { duration: 0.22, ease: EASE_OUT },
-            opacity: { duration: 0.18, ease: EASE_OUT },
-            y: { duration: 0.22, ease: EASE_OUT },
+            height: { duration: CHAT_DISCLOSURE_ENTER_DURATION_MS / 1_000, ease: EASE_OUT },
+            opacity: { duration: CHAT_DISCLOSURE_ENTER_OPACITY_DURATION_MS / 1_000, ease: EASE_OUT },
+            y: { duration: CHAT_DISCLOSURE_ENTER_DURATION_MS / 1_000, ease: EASE_OUT },
           }}
       className={cn('overflow-hidden', className)}
     >{children}</motion.div> : null}

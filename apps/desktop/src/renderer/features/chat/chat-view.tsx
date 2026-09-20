@@ -12,6 +12,7 @@ import type { BrowserPendingReference, ChatActivity, ChatContext, ChatMessage, C
 import type { RuntimeMode } from '@hearth/contracts';
 import { splitProposedPlan, splitStreamingProposedPlan, extractProposedPlan, getReasoningEffort, normalizeModelSelection, REASONING_EFFORT_OPTION_ID } from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
+import { EASE_OUT_CSS } from '@hearth/ui/lib/ease';
 import { Alert, AlertDescription, AlertTitle } from '@hearth/ui/components/alert';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@hearth/ui/components/dropdown-menu';
@@ -23,7 +24,7 @@ import { TodoList } from '@hearth/ui/components/agents/todo-list';
 import { ChatComposer as PromptInput, ChatImagePreview } from './chat-composer';
 import { cn } from '@hearth/ui/lib/utils';
 import 'katex/dist/katex.min.css';
-import { memo, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, type CSSProperties, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
 import { ProviderModelPicker } from '../providers/provider-model-picker';
@@ -45,7 +46,7 @@ import { resolveChatToolPresentation } from './chat-tool-presentation';
 import { ChatComposerBanner } from './chat-composer-banner';
 import { ChatComposerSurface } from './chat-composer-surface';
 import { ChatChangedFilesCard } from './chat-changed-files-card';
-import { ChatDisclosureMotion } from './chat-disclosure-motion';
+import { CHAT_DISCLOSURE_ENTER_DURATION_MS, CHAT_DISCLOSURE_EXIT_DURATION_MS, ChatDisclosureMotion } from './chat-disclosure-motion';
 import { resolveChatToolFileChanges, summarizeChatDiff } from './chat-tool-diff';
 import { chatCommandActionKind, resolveChatCommandActions, type ChatCommandAction } from './chat-tool-command';
 import { resolveChatFileLink } from './chat-file-links';
@@ -59,12 +60,36 @@ import { FileTypeIcon } from '../../components/file-type-icon';
 const CHAT_LOAD_EARLIER_HEIGHT = 40;
 /** Covers the disclosure transition and the following virtual-row measurement frame. */
 const CHAT_ANCHOR_RESTORE_WINDOW_MS = 320;
-  /** Keeps virtual row position transitions active only while a completed Turn changes projection. */
-const CHAT_TIMELINE_DISCLOSURE_MOTION_MS = 360;
-/** Lets expanded Turn rows finish their exit before removing them from the virtual projection. */
-const CHAT_TIMELINE_DISCLOSURE_EXIT_MS = 140;
+/** Keeps virtual-row transitions active through the following measurement frame. */
+const CHAT_TIMELINE_DISCLOSURE_MOTION_BUFFER_MS = 140;
 
 type PlanExpandedChange = (disclosureId: string, expanded: boolean, anchor: HTMLElement) => void;
+
+/** Precomputes the final positions of rows following a Turn that is still mounted for its exit animation. */
+function turnCollapseOffsets(rows: readonly ChatTimelineRow[], measurements: readonly { start: number; end: number }[], collapsingTurnIds: ReadonlySet<TurnId>): Map<string, number> {
+  if (collapsingTurnIds.size === 0) return new Map();
+  const indexById = new Map(rows.map((row, index) => [row.id, index]));
+  const ranges = rows.flatMap((row) => {
+    if (row.type !== 'turn-fold' || !collapsingTurnIds.has(row.turnId)) return [];
+    const hiddenIndexes = row.hidden.flatMap(({ id }) => {
+      const index = indexById.get(id);
+      return index === undefined ? [] : [index];
+    });
+    const firstIndex = hiddenIndexes.at(0);
+    const lastIndex = hiddenIndexes.at(-1);
+    if (firstIndex === undefined || lastIndex === undefined) return [];
+    const first = measurements[firstIndex];
+    const last = measurements[lastIndex];
+    if (!first || !last) return [];
+    return [{ lastIndex, height: Math.max(0, last.end - first.start) }];
+  });
+  const result = new Map<string, number>();
+  rows.forEach((row, index) => {
+    const offset = ranges.reduce((total, range) => index > range.lastIndex ? total + range.height : total, 0);
+    if (offset > 0) result.set(row.id, offset);
+  });
+  return result;
+}
 
 function workspaceDisplayName(workspace: Workspace): string {
   return workspace.displayName
@@ -251,7 +276,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const expandedTurns = expandedItems as Set<TurnId>;
   const turnFileChanges = useMemo(() => new Map(snapshot?.turnFileChanges?.map((summary) => [summary.turnId, summary]) ?? []), [snapshot?.turnFileChanges]);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
-  const [timelineDisclosureMotion, setTimelineDisclosureMotion] = useState(false);
+  const [timelineDisclosureMotionDuration, setTimelineDisclosureMotionDuration] = useState<number | null>(null);
   const [collapsingTurns, setCollapsingTurns] = useState<Set<TurnId>>(() => new Set());
   const [endPadding, setEndPadding] = useState(CHAT_ANCHOR_OFFSET);
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -444,6 +469,10 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   });
   // Preserve the reading position when already-passed rows resize, including during backward scrolling.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => item.end <= (viewportRef.current?.scrollTop ?? 0);
+  const collapsingTurnOffsets = useMemo(
+    () => turnCollapseOffsets(rows, virtualizer.measurementsCache, collapsingTurns),
+    [collapsingTurns, rows, virtualizer.measurementsCache],
+  );
 
   const disclosureContextRef = useRef({ rows, virtualizer });
   disclosureContextRef.current = { rows, virtualizer };
@@ -470,13 +499,13 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   }, [snapshot?.thread.status, snapshot?.thread.activeTurnId]);
 
   /** Activates bounded position transitions while virtual rows enter, leave, or move. */
-  const beginTimelineDisclosureMotion = useCallback(() => {
+  const beginTimelineDisclosureMotion = useCallback((duration: number) => {
     clearTimeout(timelineDisclosureMotionTimer.current);
-    setTimelineDisclosureMotion(true);
+    setTimelineDisclosureMotionDuration(duration);
     timelineDisclosureMotionTimer.current = setTimeout(() => {
       timelineDisclosureMotionTimer.current = undefined;
-      setTimelineDisclosureMotion(false);
-    }, CHAT_TIMELINE_DISCLOSURE_MOTION_MS);
+      setTimelineDisclosureMotionDuration(null);
+    }, duration + CHAT_TIMELINE_DISCLOSURE_MOTION_BUFFER_MS);
   }, []);
 
   /** Saves the selected Timeline anchor before one discrete disclosure projection change. */
@@ -510,7 +539,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       clearTimeout(pendingCollapse);
       turnCollapseTimers.current.delete(turnId);
     }
-    beginTimelineDisclosureMotion();
+    beginTimelineDisclosureMotion(expanded ? CHAT_DISCLOSURE_ENTER_DURATION_MS : CHAT_DISCLOSURE_EXIT_DURATION_MS);
     if (expanded) {
       setCollapsingTurns((current) => {
         const next = new Set(current);
@@ -533,8 +562,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         next.delete(turnId);
         return next;
       });
-      beginTimelineDisclosureMotion();
-    }, CHAT_TIMELINE_DISCLOSURE_EXIT_MS);
+    }, CHAT_DISCLOSURE_EXIT_DURATION_MS);
     turnCollapseTimers.current.set(turnId, timer);
   }, [beginTimelineDisclosureMotion, cancelFollowScroll, flushScrollPersistence, setChatScroll, setExpandedItems, tab.threadId]);
 
@@ -863,7 +891,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
               if (!row) return null;
               const revealedTurnRow = revealedTurnRowIds.has(row.id);
               const collapsingTurnRow = collapsingTurnRowIds.has(row.id);
-              const targetY = item.start - loadEarlierOffset;
+              const targetY = item.start - loadEarlierOffset - (collapsingTurnOffsets.get(row.id) ?? 0);
               const content = row.type === 'message'
                 ? <ChatMessageRow onPresentationChange={onPresentationChange} message={row.value} terminal={row.terminal} turnFileSummary={row.terminal && row.value.turnId ? turnFileChanges.get(row.value.turnId) : undefined} latestFileTurnId={snapshot?.turnFileChanges?.at(-1)?.turnId} revertMessage={row.value.turnId ? snapshot?.messages.find((message) => message.role === 'user' && message.turnId === row.value.turnId) : undefined} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} />
                 : row.type === 'working'
@@ -888,9 +916,14 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                   className={cn(
                     'absolute left-5 right-5',
                     row.type === 'working' || row.type === 'thinking' || row.type === 'turn-fold' || row.type === 'tool-group' ? 'pb-2' : 'pb-4',
-                    timelineDisclosureMotion && 'chat-timeline-row-motion',
+                    timelineDisclosureMotionDuration !== null && 'chat-timeline-row-motion',
                   )}
-                  style={{ transform: `translateY(${targetY}px)` }}
+                  style={{
+                    transform: `translateY(${targetY}px)`,
+                    ...(timelineDisclosureMotionDuration !== null
+                      ? { '--chat-disclosure-duration': `${timelineDisclosureMotionDuration}ms`, '--chat-disclosure-ease': EASE_OUT_CSS }
+                      : {}),
+                  } as CSSProperties}
                 >
                   <div className={cn('chat-timeline-row-content', arrivingRowIds.has(row.id) && 'is-arriving')}>
                     {revealedTurnRow
