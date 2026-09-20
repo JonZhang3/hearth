@@ -5,7 +5,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Checkbox } from '@hearth/ui/components/checkbox';
 import { Input } from '@hearth/ui/components/input';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@hearth/ui/components/input-group';
-import { Add01Icon, Archive02Icon, Delete02Icon, Edit02Icon, Cancel01Icon, ArrowRight01Icon, Activity01Icon, AiBrain03Icon, AlertCircleIcon, Chat01Icon, ComputerTerminal01Icon, CheckmarkCircle02Icon, Folder01Icon, FolderAddIcon, GitBranchIcon, MoreHorizontalIcon, PauseIcon, Search01Icon, Settings02Icon, ShieldQuestionMarkIcon, TaskDone01Icon } from '@hugeicons/core-free-icons';
+import { Add01Icon, Archive02Icon, Delete02Icon, Edit02Icon, Cancel01Icon, ArrowRight01Icon, Activity01Icon, AiBrain03Icon, AlertCircleIcon, BubbleChatQuestionIcon, Chat01Icon, ComputerTerminal01Icon, CheckmarkCircle01Icon, Folder01Icon, FolderAddIcon, GitBranchIcon, MoreHorizontalIcon, NoteDoneIcon, PauseCircleIcon, Search01Icon, Settings02Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { TerminalTabSchema, type ThreadId, type AgentActivity, type ApplicationSession, type ProjectIconImage, type ProjectIconPreference, type ProjectRemoveInspection, type ProjectWithWorkspaces, type Workspace, type WorkspaceAgentSummary, type WorkspaceCreateOptions, type WorkspaceCreateReference, type WorkspaceRemoveInspection, type WorkspaceSession } from '@hearth/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@hearth/ui/components/popover';
@@ -14,7 +14,7 @@ import { Spinner } from '@hearth/ui/components/spinner';
 import { toast } from '@hearth/ui/components/sonner';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@hearth/ui/components/hover-card';
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '@hearth/ui/components/sidebar';
-import { ActivityIcon as AnimatedActivityIcon, CheckIcon as AnimatedCheckIcon, Loading02Icon as AnimatedLoadingIcon } from '@animateicons/react/huge';
+import { ActivityIcon as AnimatedActivityIcon, Loading02Icon as AnimatedLoadingIcon } from '@animateicons/react/huge';
 import type { IconHandle } from '@animateicons/react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { cn } from '@hearth/ui/lib/utils';
@@ -122,7 +122,7 @@ function aggregateActivity(activities: readonly AgentActivity[]): AgentActivity 
 }
 
 /** Starts native icon motion unless the user requests reduced motion. */
-function RoutineStatusIcon({ activity }: { activity: 'working' | 'connecting' | 'done' }) {
+function RoutineStatusIcon({ activity }: { activity: 'working' | 'connecting' }) {
   const ref = useRef<IconHandle>(null);
   useEffect(() => {
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -131,7 +131,7 @@ function RoutineStatusIcon({ activity }: { activity: 'working' | 'connecting' | 
     preference.addEventListener('change', update);
     return () => preference.removeEventListener('change', update);
   }, [activity]);
-  const Icon = activity === 'working' ? AnimatedActivityIcon : activity === 'connecting' ? AnimatedLoadingIcon : AnimatedCheckIcon;
+  const Icon = activity === 'working' ? AnimatedActivityIcon : AnimatedLoadingIcon;
   return <Icon ref={ref} size={14} isAnimated={false} aria-hidden />;
 }
 
@@ -142,7 +142,7 @@ function AgentActivityIndicator({ activity, compact, showLabel: showLabelOverrid
   const color = activity === 'waiting-permission'
     ? 'text-amber-600 dark:text-amber-300/90'
     : activity === 'waiting-input'
-      ? 'text-indigo-600 dark:text-indigo-300/90'
+      ? 'text-amber-600 dark:text-amber-300/90'
       : activity === 'plan-ready'
         ? 'text-violet-600 dark:text-violet-300/90'
         : activity === 'done'
@@ -154,22 +154,19 @@ function AgentActivityIndicator({ activity, compact, showLabel: showLabelOverrid
               : ['idle', 'unknown'].includes(activity)
                 ? 'text-muted-foreground'
                 : 'text-sky-600 dark:text-sky-300/80';
-  const icon = activity === 'waiting-permission' ? ShieldQuestionMarkIcon
-    : activity === 'waiting-input' ? Chat01Icon
-      : activity === 'plan-ready' ? TaskDone01Icon
-        : activity === 'done' ? CheckmarkCircle02Icon
-          : activity === 'failed' ? AlertCircleIcon
-            : activity === 'interrupted' ? PauseIcon
-              : Activity01Icon;
+  const icon = activity === 'waiting-permission' || activity === 'waiting-input' ? BubbleChatQuestionIcon
+    : activity === 'plan-ready' ? NoteDoneIcon
+      : activity === 'done' ? CheckmarkCircle01Icon
+        : activity === 'failed' ? AlertCircleIcon
+          : activity === 'interrupted' ? PauseCircleIcon
+            : Activity01Icon;
   const showLabel = showLabelOverride ?? (!compact && ['waiting-permission', 'waiting-input', 'plan-ready'].includes(activity));
 
   const content = (
     <span role="img" aria-label={label} className={cn('inline-flex shrink-0 items-center justify-center gap-1 text-[calc(var(--ui-font-size)-2px)]', color)}>
-      {(compact || showLabel || ['waiting-permission', 'waiting-input', 'plan-ready'].includes(activity)) && !['failed', 'interrupted', 'unknown'].includes(activity)
-        ? <span className={cn(compact ? 'size-2.25' : 'size-1.5', 'rounded-full', activity === 'waiting-permission' ? 'bg-amber-500 dark:bg-amber-300/90' : activity === 'waiting-input' ? 'bg-indigo-500 dark:bg-indigo-300/90' : activity === 'plan-ready' ? 'bg-violet-500 dark:bg-violet-300/90' : activity === 'done' ? 'bg-emerald-500 dark:bg-emerald-300/90' : 'bg-sky-500 dark:bg-sky-300/80', ['working', 'connecting'].includes(activity) && 'motion-safe:animate-pulse')} />
-        : activity === 'working' || activity === 'connecting' || activity === 'done'
-          ? <RoutineStatusIcon activity={activity} />
-          : <HugeiconsIcon icon={icon} className="size-3.5" strokeWidth={1.75} aria-hidden />}
+      {activity === 'working' || activity === 'connecting'
+        ? <RoutineStatusIcon activity={activity} />
+        : <HugeiconsIcon icon={icon} className="size-3.5" strokeWidth={1.75} aria-hidden />}
       {showLabel ? <span className="whitespace-nowrap">{label}</span> : null}
     </span>
   );
