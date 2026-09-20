@@ -18,6 +18,7 @@ import { dispatchConfiguredSystemNotification } from './features/notification-so
 
 useAppStore.getState().initializeTheme();
 useAppStore.getState().initializeTypography();
+useAppStore.getState().initializePointerCursor();
 
 const PROVIDER_ACTIVITY_REPORT_INTERVAL_MS = 25_000;
 const PROVIDER_ACTIVITY_TTL_MS = 45_000;

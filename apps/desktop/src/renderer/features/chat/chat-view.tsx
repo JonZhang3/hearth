@@ -1168,7 +1168,7 @@ const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, mess
   const supplemental = <>
     {message.interrupted ? <p className="text-muted-foreground">{t('chatResponse.interrupted')}</p> : null}
     {!user && message.document?.images.length ? <div className="my-2 flex flex-wrap gap-2">{message.document.images.map((image) => <ChatImagePreview key={image.id} threadId={message.threadId} image={image} variant="message" />)}</div> : null}
-    {!user ? message.document?.contexts.map((context) => <details key={context.id} className="my-1 text-xs"><summary className="cursor-pointer">{context.label}</summary><pre className="whitespace-pre-wrap">{context.text}</pre></details>) : null}
+    {!user ? message.document?.contexts.map((context) => <details key={context.id} className="my-1 text-xs"><summary>{context.label}</summary><pre className="whitespace-pre-wrap">{context.text}</pre></details>) : null}
   </>;
   if (plan !== undefined) return <div className="group/message min-w-0 space-y-3 px-1">
     {parts?.before ? <ChatMarkdown content={parts.before} streaming={false} threadId={message.threadId} codeBlockStateKey={`${message.id}:before`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
@@ -1338,7 +1338,7 @@ function CommandActivityRows({ activity, actions, detail, expanded, shimmering, 
       const fileLink = action.kind === 'read' && action.path && workspacePath ? resolveChatFileLink(action.path, workspacePath) : undefined;
       const kind = chatCommandActionKind(action);
       const icon = kind === 'read' ? File01Icon : kind === 'search' ? Search01Icon : ComputerTerminal01Icon;
-      return <div key={index} role="button" tabIndex={0} aria-expanded={expanded} className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onExpandedChange} onKeyDown={(event) => {
+      return <div key={index} role="button" tabIndex={0} aria-expanded={expanded} className="flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md py-0.5 text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onExpandedChange} onKeyDown={(event) => {
         if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault();
         onExpandedChange();

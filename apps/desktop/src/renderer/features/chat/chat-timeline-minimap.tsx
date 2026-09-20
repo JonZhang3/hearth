@@ -128,7 +128,7 @@ export function TimelineMinimap({ rows, viewportRef, thumbRef, trackRef, viewpor
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={0}
-      className="absolute inset-0 z-10 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[dragging]:cursor-grabbing"
+      className="absolute inset-0 z-10 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[dragging]:cursor-grabbing"
       onPointerDown={(event) => startDrag(event, false)}
       onKeyDown={(event) => {
         const viewport = viewportRef.current;

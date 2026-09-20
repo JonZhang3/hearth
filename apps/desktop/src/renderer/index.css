@@ -85,6 +85,33 @@ body,
   overflow: hidden;
 }
 
+@layer base {
+  :where(html[data-pointer-cursor="enabled"] :is(
+    a[href],
+    area[href],
+    button:not(:disabled),
+    input:not(:disabled):is([type="button"], [type="checkbox"], [type="color"], [type="file"], [type="radio"], [type="range"], [type="reset"], [type="submit"]),
+    label:has(:is(button, input, select):not(:disabled)),
+    select:not(:disabled),
+    summary,
+    [role="button"],
+    [role="checkbox"],
+    [role="link"],
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="option"],
+    [role="radio"],
+    [role="scrollbar"],
+    [role="slider"],
+    [role="switch"],
+    [role="tab"],
+    [role="treeitem"]
+  ):not(:disabled):not([aria-disabled="true"]):not([data-disabled])) {
+    cursor: pointer;
+  }
+}
+
 .window-drag-region {
   -webkit-app-region: drag;
 }
@@ -608,7 +635,6 @@ html[data-scrollbar-visibility="transient"]
   align-items: baseline;
   gap: 0.3em;
   color: var(--primary);
-  cursor: pointer;
   font-weight: 500;
   text-decoration: none;
   vertical-align: baseline;

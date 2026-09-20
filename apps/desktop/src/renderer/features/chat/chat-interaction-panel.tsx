@@ -62,7 +62,7 @@ export function ChatInteractionPanel({ activity, count, busy, error, onApproval,
       <div className="flex items-start justify-between gap-2"><p id={`question-${activity.id}`} className="font-medium">{question.title}</p>{questions.length > 1 ? <span className="shrink-0 text-muted-foreground">{step + 1}/{questions.length}</span> : null}</div>
       {question.description ? <p className="text-muted-foreground">{question.description}</p> : null}
       <div role="group" aria-labelledby={`question-${activity.id}`} className="app-scrollbar max-h-56 space-y-1 overflow-auto">
-        {question.options?.map((option) => <label key={option.value} className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 hover:bg-muted">
+        {question.options?.map((option) => <label key={option.value} className="flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-muted">
           <input disabled={busy} type={question.multiple ? 'checkbox' : 'radio'} name={activity.id} value={option.value} checked={answer?.selected.includes(option.value) ?? false} onChange={() => {
             const selected = question.multiple ? answer?.selected.includes(option.value) ? answer.selected.filter((value) => value !== option.value) : [...(answer?.selected ?? []), option.value] : [option.value];
             save({ answers: { ...allAnswers, [question.id]: { selected, custom: '' } } });

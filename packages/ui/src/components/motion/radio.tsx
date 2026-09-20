@@ -107,7 +107,7 @@ export function RadioGroupItem({
       htmlFor={id}
       className={cn(
         "inline-flex items-center gap-3",
-        disabled ? "cursor-not-allowed" : "cursor-pointer",
+        disabled && "cursor-not-allowed",
         className,
       )}
     >

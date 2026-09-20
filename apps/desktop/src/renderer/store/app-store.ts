@@ -16,6 +16,7 @@ import { readDefaultExternalApplication, writeDefaultExternalApplication } from 
 import { applyTheme, readStoredTheme, writeStoredTheme, type ResolvedTheme, type Theme } from '../theme/theme-state';
 import { CODE_FONT_SIZE_STORAGE_KEY, MAX_CODE_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, UI_FONT_SIZE_STORAGE_KEY, applyTypography, clampFontSize, readStoredCodeFontSize, readStoredUiFontSize, writeStoredFontSize } from '../theme/typography-state';
 import { applyScrollbarVisibility, readStoredScrollbarPreference, resolveScrollbarVisibility, writeStoredScrollbarPreference, type ResolvedScrollbarVisibility, type ScrollbarPreference } from '../theme/scrollbar-state';
+import { applyPointerCursor, readStoredPointerCursor, writeStoredPointerCursor } from '../theme/pointer-cursor-state';
 import { AUTO_SAVE_DELAY_STORAGE_KEY, AUTO_SAVE_MODE_STORAGE_KEY, clampAutoSaveDelay, readStoredAutoSaveDelay, readStoredAutoSaveMode, writeAutoSavePreference, type AutoSaveMode } from '../features/files/auto-save-preferences';
 import { readNotificationPreferences, writeNotificationPreference, type NotificationPreferences } from '../features/settings/notification-preferences';
 import { clearFileViewerSessionState } from '../features/files/file-viewer-session-state';
@@ -202,6 +203,7 @@ interface PreferencesSlice {
   resolvedTheme: ResolvedTheme;
   uiFontSize: number;
   codeFontSize: number;
+  pointerCursorEnabled: boolean;
   autoSaveMode: AutoSaveMode;
   autoSaveDelayMs: number;
   defaultDiffLayout: DiffLayoutPreference;
@@ -223,6 +225,8 @@ interface PreferencesSlice {
   initializeTypography(): void;
   setUiFontSize(size: number): void;
   setCodeFontSize(size: number): void;
+  initializePointerCursor(): void;
+  setPointerCursorEnabled(enabled: boolean): void;
   setAutoSaveMode(mode: AutoSaveMode): void;
   setAutoSaveDelayMs(delayMs: number): void;
   setDefaultDiffLayout(layout: DiffLayoutPreference): void;
@@ -2901,6 +2905,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     resolvedTheme: 'light',
     uiFontSize: readStoredUiFontSize(),
     codeFontSize: readStoredCodeFontSize(),
+    pointerCursorEnabled: readStoredPointerCursor(),
     autoSaveMode: readStoredAutoSaveMode(),
     autoSaveDelayMs: readStoredAutoSaveDelay(),
     defaultDiffLayout: readStoredDefaultDiffLayout(),
@@ -2943,6 +2948,14 @@ export const useAppStore = create<AppStore>()((set, get) => {
       writeStoredFontSize(CODE_FONT_SIZE_STORAGE_KEY, codeFontSize);
       applyTypography(get().uiFontSize, codeFontSize);
       set({ codeFontSize });
+    },
+    initializePointerCursor() {
+      applyPointerCursor(get().pointerCursorEnabled);
+    },
+    setPointerCursorEnabled(pointerCursorEnabled) {
+      writeStoredPointerCursor(pointerCursorEnabled);
+      applyPointerCursor(pointerCursorEnabled);
+      set({ pointerCursorEnabled });
     },
     setAutoSaveMode(autoSaveMode) {
       writeAutoSavePreference(AUTO_SAVE_MODE_STORAGE_KEY, autoSaveMode);

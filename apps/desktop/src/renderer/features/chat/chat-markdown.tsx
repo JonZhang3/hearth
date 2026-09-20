@@ -180,7 +180,7 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({ content, streaming, 
         },
         table: ({ children }) => <div className="app-scrollbar my-4 overflow-x-auto"><table>{children}</table></div>,
         details: ({ children, ...props }) => <details {...props} className="group my-3 rounded-lg border border-border/70 px-3 open:pb-3">{children}</details>,
-        summary: ({ children, ...props }) => <summary {...props} className="cursor-pointer select-none py-2 font-medium marker:text-muted-foreground">{children}</summary>,
+        summary: ({ children, ...props }) => <summary {...props} className="select-none py-2 font-medium marker:text-muted-foreground">{children}</summary>,
         input: ({ type, ...props }) => type === 'checkbox'
           ? <input {...props} type="checkbox" disabled aria-readonly="true" />
           : <input {...props} type={type} />,

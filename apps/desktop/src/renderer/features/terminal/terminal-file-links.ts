@@ -132,6 +132,7 @@ export function terminalLinkRange(
 /** Registers an asynchronous local-file provider; unresolved candidates remain ordinary terminal text. */
 export function createTerminalFileLinkProvider(input: {
   terminal: Terminal;
+  pointerCursor(): boolean;
   resolve(pathText: string): Promise<TerminalLinkClassification>;
   activate(event: MouseEvent, link: TerminalFileLink, target: AvailableTerminalLink): void;
 }): ILinkProvider {
@@ -170,7 +171,7 @@ export function createTerminalFileLinkProvider(input: {
         return {
           text: candidate.text,
           range,
-          decorations: { pointerCursor: true, underline: true },
+          decorations: { pointerCursor: input.pointerCursor(), underline: true },
           activate: (event) => input.activate(event, candidate, target),
         };
       })).then((links) => callback(links.filter((link): link is ILink => Boolean(link))));

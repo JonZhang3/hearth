@@ -66,6 +66,7 @@
     "defaultOpenApplication": { "title": "ファイルを開く既定の場所", "description": "ファイルとフォルダーを開く既定のアプリケーションを選択します。", "label": "既定のアプリケーション", "loading": "アプリケーションを検出中…", "empty": "利用可能なアプリケーションがありません", "error": "インストール済みアプリケーションを検出できませんでした。" },
     "theme": { "title": "テーマ", "description": "デスクトップの外観に合わせる方法を選択します。", "system": "システム", "light": "ライト", "dark": "ダーク" },
     "scrollbars": { "title": "スクロールバー", "description": "スクロールバーを表示するタイミングを選択します。", "system": "システム設定に従う", "always": "常に表示", "when-scrolling": "スクロール時に表示" },
+    "pointerCursor": { "title": "ポインターカーソルを使用", "description": "操作可能な要素にカーソルを合わせたときにポインターカーソルへ切り替えます。" },
     "uiFontSize": { "title": "UI フォントサイズ", "description": "Hearth インターフェースで使用する基準フォントサイズを調整します。" },
     "codeFontSize": { "title": "コードフォントサイズ", "description": "ソースコード、コードコンテンツ、ターミナル出力のフォントサイズを調整します。" },
     "reasoningEffort": "推論 Effort",

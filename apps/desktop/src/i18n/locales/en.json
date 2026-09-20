@@ -350,6 +350,7 @@
     "defaultOpenApplication": { "title": "Default file opening location", "description": "Choose the default application for opening files and folders.", "label": "Default application", "loading": "Detecting applications…", "empty": "No applications available", "error": "Installed applications could not be detected." },
     "theme": { "title": "Theme", "description": "Choose how Hearth follows your desktop appearance.", "system": "System", "light": "Light", "dark": "Dark" },
     "scrollbars": { "title": "Scroll bars", "description": "Choose when scroll bars remain visible.", "system": "System", "always": "Always", "when-scrolling": "When scrolling" },
+    "pointerCursor": { "title": "Use pointer cursor", "description": "Switch to the pointer cursor when hovering over interactive elements." },
     "uiFontSize": { "title": "UI font size", "description": "Adjust the base font size used throughout the Hearth interface." },
     "codeFontSize": { "title": "Code font size", "description": "Adjust the font size used for source code, code content, and Terminal output." },
     "reasoningEffort": "Reasoning effort",

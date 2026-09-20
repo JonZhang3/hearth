@@ -136,10 +136,12 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
   const platform = window.hearth.getPlatform();
   const { t } = useTranslation();
   const codeFontSize = useAppStore((state) => state.codeFontSize);
+  const pointerCursorEnabled = useAppStore((state) => state.pointerCursorEnabled);
   const hostRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLElement>(null);
   const terminalRef = useRef<Terminal | undefined>(undefined);
   const codeFontSizeRef = useRef(codeFontSize);
+  const pointerCursorEnabledRef = useRef(pointerCursorEnabled);
   const fitTerminalRef = useRef<() => void>(() => undefined);
   const sessionIdRef = useRef<TerminalSessionId | undefined>(undefined);
   const cwdRef = useRef("");
@@ -166,6 +168,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
 
   activeRef.current = active;
   codeFontSizeRef.current = codeFontSize;
+  pointerCursorEnabledRef.current = pointerCursorEnabled;
   onDefaultTitleResolvedRef.current = onDefaultTitleResolved;
   onParkReadyChangeRef.current = onParkReadyChange;
 
@@ -352,6 +355,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     });
     const fileLinks = terminal.registerLinkProvider(createTerminalFileLinkProvider({
       terminal,
+      pointerCursor: () => pointerCursorEnabledRef.current,
       resolve: async (pathText) => {
         const targetSessionId = sessionIdRef.current;
         if (!targetSessionId) return { status: 'unavailable' };

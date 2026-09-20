@@ -81,7 +81,7 @@ export function ComposerMenu({ anchor, items, activeId, status, onActive, onSele
     }}>
       <CommandList ref={list} label={t('chatComposer.suggestions')} aria-busy={status === 'loading'} className="app-scrollbar overscroll-contain" onScroll={(event) => updateScrollFade(event.currentTarget, geometry.overlap)} style={{ maxHeight: Math.max(0, geometry.maxHeight - 10), paddingBottom: geometry.overlap, scrollPaddingBlockStart: '1.5rem', scrollPaddingBlockEnd: `calc(1.5rem + ${geometry.overlap}px)`, maskImage: 'linear-gradient(to bottom,transparent,black var(--composer-fade-top,0px),black calc(100% - var(--composer-overlap,0px) - var(--composer-fade-bottom,0px)),transparent calc(100% - var(--composer-overlap,0px)),transparent)' }}>
         <CommandGroup>
-          {items.map((item) => <CommandItem key={composerMenuItemId(item)} value={composerMenuItemId(item)} onSelect={() => onSelect(item)} className="cursor-pointer gap-2 px-2.5 py-1.5" style={activeId === composerMenuItemId(item) ? { backgroundColor: 'var(--composer-menu-selection)' } : undefined}>
+          {items.map((item) => <CommandItem key={composerMenuItemId(item)} value={composerMenuItemId(item)} onSelect={() => onSelect(item)} className="gap-2 px-2.5 py-1.5" style={activeId === composerMenuItemId(item) ? { backgroundColor: 'var(--composer-menu-selection)' } : undefined}>
             {item.kind === 'file' ? <FileTypeIcon path={item.label} directory={item.pathKind === 'directory'} /> : null}
             <span className="max-w-[45%] shrink-0 truncate">{item.kind === 'file' ? item.label.split('/').at(-1) : item.label}</span>
             <span className="min-w-0 flex-1 truncate text-muted-foreground">{item.description}</span>

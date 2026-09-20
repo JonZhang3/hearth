@@ -66,6 +66,7 @@
     "defaultOpenApplication": { "title": "預設檔案開啟位置", "description": "選擇預設用於開啟檔案和資料夾的應用程式。", "label": "預設應用程式", "loading": "正在偵測應用程式…", "empty": "沒有可用的應用程式", "error": "無法偵測已安裝的應用程式。" },
     "theme": { "title": "主題", "description": "選擇 Hearth 如何配合桌面外觀。", "system": "跟隨系統", "light": "淺色", "dark": "深色" },
     "scrollbars": { "title": "捲動軸", "description": "選擇捲動軸何時保持顯示。", "system": "跟隨系統", "always": "永遠顯示", "when-scrolling": "捲動時顯示" },
+    "pointerCursor": { "title": "使用指標游標", "description": "將游標移至互動元素上時切換為指標游標。" },
     "uiFontSize": { "title": "UI 字號", "description": "調整 Hearth 介面使用的基準字號。" },
     "codeFontSize": { "title": "程式碼字體大小", "description": "調整原始碼、程式碼內容和終端輸出使用的字號。" },
     "reasoningEffort": "推理強度",

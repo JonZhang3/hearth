@@ -21,6 +21,14 @@ const ITEMS: readonly SettingsSearchItem[] = [
     description: 'Use light or dark mode.',
   },
   {
+    id: 'appearance-pointer-cursor',
+    section: 'appearance',
+    sectionLabel: 'Appearance',
+    label: 'Use pointer cursor',
+    description: 'Switch to the pointer cursor when hovering over interactive elements.',
+    keywords: ['pointer', 'cursor'],
+  },
+  {
     id: 'general-default-open-application',
     section: 'general',
     sectionLabel: 'General',
@@ -63,6 +71,7 @@ describe('Settings search', () => {
   test('matches localized labels, descriptions, and dynamic keywords', () => {
     expect(filterSettingsSearchItems(ITEMS, 'GENERAL language').map((item) => item.id)).toEqual(['general-language']);
     expect(filterSettingsSearchItems(ITEMS, 'dark mode').map((item) => item.id)).toEqual(['appearance-theme']);
+    expect(filterSettingsSearchItems(ITEMS, 'pointer cursor').map((item) => item.id)).toEqual(['appearance-pointer-cursor']);
     expect(filterSettingsSearchItems(ITEMS, 'alpha binary').map((item) => item.id)).toEqual(['provider-alpha-binary']);
     expect(filterSettingsSearchItems(ITEMS, 'zed opening').map((item) => item.id)).toEqual(['general-default-open-application']);
     expect(filterSettingsSearchItems(ITEMS, 'workflow inline diff').map((item) => item.id)).toEqual(['git-source-control-default-layout']);

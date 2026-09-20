@@ -1084,8 +1084,8 @@ export function MorphingTabs({
                     "group absolute left-0 top-0 flex touch-pan-y items-stretch",
                     TOUCH_GESTURE_CLASS,
                     item.disabled && "cursor-not-allowed",
-                    !item.disabled &&
-                      (item.reorderable === false ? "cursor-pointer" : isDragging ? "cursor-grabbing" : "cursor-grab"),
+                    !item.disabled && item.reorderable !== false &&
+                      (isDragging ? "cursor-grabbing" : "cursor-grab"),
                   )}
                   registerPosition={registerPosition}
                   onPointerDown={(event) => startDrag(item.id, event)}

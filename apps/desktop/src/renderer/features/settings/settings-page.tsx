@@ -493,14 +493,16 @@ function NotificationPermissionNotice({
 /** Applies the selected appearance immediately through the shared preference store. */
 function AppearanceSettings() {
   const { t } = useTranslation();
-  const { theme, scrollbarPreference, uiFontSize, codeFontSize, setTheme, setScrollbarPreference, setUiFontSize, setCodeFontSize } = useAppStore(
+  const { theme, scrollbarPreference, pointerCursorEnabled, uiFontSize, codeFontSize, setTheme, setScrollbarPreference, setPointerCursorEnabled, setUiFontSize, setCodeFontSize } = useAppStore(
     useShallow((state) => ({
       theme: state.theme,
       scrollbarPreference: state.scrollbarPreference,
+      pointerCursorEnabled: state.pointerCursorEnabled,
       uiFontSize: state.uiFontSize,
       codeFontSize: state.codeFontSize,
       setTheme: state.setTheme,
       setScrollbarPreference: state.setScrollbarPreference,
+      setPointerCursorEnabled: state.setPointerCursorEnabled,
       setUiFontSize: state.setUiFontSize,
       setCodeFontSize: state.setCodeFontSize,
     })),
@@ -539,6 +541,9 @@ function AppearanceSettings() {
             </SelectGroup>
           </SelectContent>
         </Select>
+      </SettingsRow>
+      <SettingsRow id="appearance-pointer-cursor" label={t('settings.pointerCursor.title')} description={t('settings.pointerCursor.description')}>
+        <Switch checked={pointerCursorEnabled} onCheckedChange={setPointerCursorEnabled} aria-label={t('settings.pointerCursor.title')} />
       </SettingsRow>
       <SettingsRow id="appearance-ui-font-size" label={t('settings.uiFontSize.title')} description={t('settings.uiFontSize.description')}>
         <FontSizeInput value={uiFontSize} minimum={MIN_UI_FONT_SIZE} maximum={MAX_UI_FONT_SIZE} label={t('settings.uiFontSize.title')} onChange={setUiFontSize} />
@@ -1344,6 +1349,14 @@ function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettin
       label: t('settings.scrollbars.title'),
       description: t('settings.scrollbars.description'),
       keywords: SCROLLBAR_PREFERENCES.map((preference) => t(`settings.scrollbars.${preference}`)),
+    },
+    {
+      id: 'appearance-pointer-cursor',
+      section: 'appearance',
+      sectionLabel: sectionLabel('appearance'),
+      label: t('settings.pointerCursor.title'),
+      description: t('settings.pointerCursor.description'),
+      keywords: ['pointer', 'cursor'],
     },
     {
       id: 'appearance-code-font-size',
