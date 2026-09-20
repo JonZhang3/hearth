@@ -21,7 +21,6 @@ export interface ChatTimelineOptions {
   sendStartedAt?: string;
   expandedTurnIds?: ReadonlySet<TurnId>;
   activePlanActivityId?: string;
-  independentToolRows?: boolean;
   retainProcessTurnIds?: ReadonlySet<TurnId>;
 }
 
@@ -81,7 +80,10 @@ function orderedRows(snapshot: ChatThreadSnapshot, optimisticMessage?: ChatMessa
   const terminalIds = terminalAssistantMessageIds(messages);
   return [
     ...messages.map((value) => ({ id: `message:${value.id}`, type: 'message' as const, createdAt: value.createdAt, ordinal: value.ordinal ?? 0, value, terminal: terminalIds.has(value.id) })),
-    ...snapshot.activities.filter((activity) => activity.id !== activePlanActivityId && activity.kind !== 'approval' && !(activity.kind === 'error' && isChatWriterConflict(activity.detail))).map((value) => ({ id: `activity:${value.id}`, type: 'activity' as const, createdAt: value.createdAt, ordinal: value.ordinal ?? 0, value })),
+    ...snapshot.activities.filter((activity) => activity.id !== activePlanActivityId
+      && activity.kind !== 'approval'
+      && activity.eventType !== 'codex.diff.updated'
+      && !(activity.kind === 'error' && isChatWriterConflict(activity.detail))).map((value) => ({ id: `activity:${value.id}`, type: 'activity' as const, createdAt: value.createdAt, ordinal: value.ordinal ?? 0, value })),
   ].sort((left, right) => left.ordinal - right.ordinal || left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
 }
 
@@ -251,7 +253,7 @@ export function buildChatTimeline(snapshot: ChatThreadSnapshot, options: ChatTim
     const lastUserIndex = rows.findLastIndex((row) => row.type === 'message' && row.value.role === 'user');
     const startedAt = (snapshot.thread?.latestTurn?.state === 'running' ? snapshot.thread.latestTurn.startedAt : undefined) ?? options.sendStartedAt ?? rows[lastUserIndex]?.createdAt ?? new Date().toISOString();
     const ordinal = (rows[lastUserIndex]?.ordinal ?? -1) + 0.1;
-    rows.splice(lastUserIndex + 1, 0, { id: options.independentToolRows && snapshot.thread.activeTurnId ? `turn-fold:${snapshot.thread.activeTurnId}` : 'working:active-turn', type: 'working', createdAt: startedAt, ordinal, startedAt });
+    rows.splice(lastUserIndex + 1, 0, { id: snapshot.thread.activeTurnId ? `turn-fold:${snapshot.thread.activeTurnId}` : 'working:active-turn', type: 'working', createdAt: startedAt, ordinal, startedAt });
     const hasPendingInteraction = (snapshot.pendingInteractions ?? snapshot.activities).some((activity) => (activity.kind === 'approval' || activity.kind === 'user-input') && (activity.status === 'pending' || activity.status === 'running'));
     const hasVisibleActivity = hasPendingInteraction || Boolean(options.activePlanActivityId) || rows.slice(lastUserIndex + 2).some((row) =>
       row.type === 'activity' && (isChatToolActivity(row.value) || row.value.kind === 'error')
@@ -275,12 +277,13 @@ export function buildChatTimeline(snapshot: ChatThreadSnapshot, options: ChatTim
     const adjacentRow = rows[insertionIndex] ?? rows[lastUserIndex];
     rows.splice(insertionIndex, 0, { id: `turn-fold:${settled.turnId}`, type: 'turn-fold', createdAt: start, ordinal: adjacentRow?.ordinal ?? 0, turnId: settled.turnId, durationMs: Math.max(0, Date.parse(end) - Date.parse(start)), hidden: [] });
   }
-  const projected = placePlansAtTurnEnd(groupTools(rows));
-  if (!options.independentToolRows) return projected;
-  // Each call keeps its own virtual row while its lifecycle and output change.
-  return projected.flatMap<ChatTimelineRow>((row) => row.type === 'tool-group'
-    ? row.values.map((value) => ({ id: `tool-group:${value.id}`, type: 'tool-group', createdAt: value.createdAt, ordinal: value.ordinal, values: [value], summary: summarizeChatToolGroup([value]) }))
-    : [row]);
+  return placePlansAtTurnEnd(groupTools(rows));
+}
+
+/** Finds the trailing tool group for the active Turn without marking earlier completed groups live. */
+export function latestToolGroupIdForTurn(rows: readonly ChatTimelineRow[], turnId: TurnId | null | undefined): string | undefined {
+  if (!turnId) return undefined;
+  return rows.findLast((row) => row.type === 'tool-group' && row.values.at(-1)?.turnId === turnId)?.id;
 }
 
 function sameToolSummary(left: ChatToolGroupSummary, right: ChatToolGroupSummary): boolean {

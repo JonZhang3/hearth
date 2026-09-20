@@ -31,7 +31,7 @@ import { ProviderReasoningEffortSelect } from '../providers/provider-reasoning-e
 import { selectWorkspaceBrowserReferences, useAppStore, type ChatScrollState } from '../../store/app-store';
 import { chatComposerLayout } from './chat-composer-layout';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
-import { buildChatTimeline, formatChatDuration, formatWorkingDuration, reconcileChatTimeline, workingTimerDelay, type ChatToolGroupSummary, type ChatTimelineRow } from './chat-timeline';
+import { buildChatTimeline, formatChatDuration, formatWorkingDuration, latestToolGroupIdForTurn, reconcileChatTimeline, workingTimerDelay, type ChatToolGroupSummary, type ChatTimelineRow } from './chat-timeline';
 import { ChatMarkdown } from './chat-markdown';
 import { CHAT_ANCHOR_OFFSET, chatEndPadding, chatFollowStep, chatFollowOutputAfterScroll, chatShouldFollowOutput, chatShouldPinToBottom } from './chat-scroll';
 import { ChatRevertButton } from './chat-revert-button';
@@ -393,7 +393,6 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       ...(chatState?.optimisticMessage ? { optimisticMessage: chatState.optimisticMessage } : {}),
       ...(chatState?.sendStartedAt ? { sendStartedAt: chatState.sendStartedAt } : {}),
       expandedTurnIds: expandedTurns,
-      independentToolRows: true,
       retainProcessTurnIds: liveProcessTurnsRef.current,
       ...(activeTaskPlan ? { activePlanActivityId: activeTaskPlan.id } : {}),
     }) : [];
@@ -401,6 +400,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     previousRowsRef.current = reconciled;
     return reconciled;
   }, [activeTaskPlan, chatState?.optimisticMessage, chatState?.sendStartedAt, expandedTurns, snapshot, processRevision]);
+  const liveToolGroupId = snapshot?.thread.status === 'running' ? latestToolGroupIdForTurn(rows, activeTurnId) : undefined;
   const seenTimelineRowsRef = useRef<Set<string> | null>(null);
   const arrivalTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [arrivingRowIds, setArrivingRowIds] = useState<Set<string>>(() => new Set());
@@ -873,7 +873,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                     : row.type === 'turn-fold'
                       ? <TurnFoldRow durationMs={row.durationMs} expandable={row.hidden.length > 0} expanded={expandedTurns.has(row.turnId) && !collapsingTurns.has(row.turnId)} onExpandedChange={(expanded, trigger) => setTimelineDisclosureExpanded(row.turnId, expanded, trigger)} />
                       : row.type === 'tool-group'
-                        ? <ToolActivityGroup activities={row.values} summary={row.summary} expanded={expandedToolGroups.has(row.id)} onExpandedChange={(expanded) => setExpandedItems((current) => {
+                        ? <ToolActivityGroup activities={row.values} summary={row.summary} active={row.id === liveToolGroupId} expanded={expandedToolGroups.has(row.id)} onExpandedChange={(expanded) => setExpandedItems((current) => {
                             const next = new Set(current);
                             if (expanded) next.add(row.id); else next.delete(row.id);
                             return next;
@@ -1261,9 +1261,51 @@ function CopyMessageButton({ content, label }: { content: string; label: string 
   return <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon-xs" aria-label={label} onClick={() => void window.hearth.clipboard.writeText(content)}><HugeiconsIcon icon={Copy01Icon} className="size-3.5" aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{label}</TooltipContent></Tooltip>;
 }
 
-/** Keeps each tool call visible and independently memoized throughout its lifecycle. */
-function ToolActivityGroup({ activities }: { activities: ChatActivity[]; summary: ChatToolGroupSummary; expanded: boolean; onExpandedChange: (expanded: boolean) => void }) {
-  return <div className="space-y-1 text-sm">{activities.map((activity) => <ToolActivityRow key={activity.id} activity={activity} />)}</div>;
+/** Shows the latest live call or a compact summary while retaining memoized call rows when expanded. */
+function ToolActivityGroup({ activities, summary, active, expanded, onExpandedChange }: { activities: ChatActivity[]; summary: ChatToolGroupSummary; active: boolean; expanded: boolean; onExpandedChange: (expanded: boolean) => void }) {
+  const { t, i18n } = useTranslation();
+  if (activities.length === 1) return <ToolActivityRow activity={activities[0]!} />;
+  const latest = activities.at(-1)!;
+  if (active && !expanded) return <LiveToolGroupRow activity={latest} onExpand={() => onExpandedChange(true)} />;
+  const soleAction = summary.actions.length === 1 ? summary.actions[0] : undefined;
+  const icon = soleAction?.action === 'read' ? File01Icon : soleAction?.action === 'edit' ? PencilLineIcon : soleAction?.action === 'run' ? ComputerTerminal01Icon : soleAction?.action === 'search' ? Search01Icon : Wrench01Icon;
+  const labels = summary.actions.map(({ action, count }) => t(`chatResponse.toolSummary.${action}`, { count }));
+  const label = new Intl.ListFormat(i18n.resolvedLanguage, { style: 'short', type: 'conjunction' }).format(labels);
+  return <div className="space-y-0.5 text-sm">
+    <button type="button" className="flex min-h-6 w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-muted-foreground transition-colors duration-150 hover:bg-muted/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70" aria-expanded={expanded} aria-label={summary.failed ? `${label}, ${t('chatResponse.failed')}` : label} onClick={() => onExpandedChange(!expanded)}>
+      <span className="flex size-6 shrink-0 items-center justify-center"><HugeiconsIcon icon={icon} className="size-4 text-muted-foreground/70" aria-hidden="true" /></span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {summary.failed ? <HugeiconsIcon icon={CancelCircleIcon} className="size-3.5 shrink-0 text-destructive" aria-hidden="true" /> : null}
+      <HugeiconsIcon icon={ArrowRight01Icon} className={cn('t-acc-chevron mr-1 size-3.5 shrink-0', expanded && 'rotate-90')} aria-hidden="true" />
+    </button>
+    <ChatDisclosureMotion open={expanded} className="rounded-md pl-1 pr-0.5">
+      {activities.map((activity) => <ToolActivityRow key={activity.id} activity={activity} />)}
+    </ChatDisclosureMotion>
+  </div>;
+}
+
+/** Keeps the latest call visible while the Turn is active and opens its complete group. */
+function LiveToolGroupRow({ activity, onExpand }: { activity: ChatActivity; onExpand: () => void }) {
+  const { t } = useTranslation();
+  const waiting = useAppStore((state) => {
+    const snapshot = state.chatThreads[activity.threadId]?.snapshot;
+    return toolAwaitsApproval(activity, snapshot?.pendingInteractions ?? snapshot?.activities ?? []);
+  });
+  const tool = resolveChatToolPresentation(activity);
+  const action = tool?.action ?? 'tool';
+  const target = tool?.target ?? activity.detail;
+  const icon = action === 'read' ? File01Icon : action === 'edit' ? PencilLineIcon : action === 'run' ? ComputerTerminal01Icon : action === 'search' ? Search01Icon : Wrench01Icon;
+  const shimmering = waiting || activity.status === 'running' || activity.status === 'pending';
+  return <button type="button" className="flex min-h-6 w-full min-w-0 items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left leading-5 hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70" aria-expanded={false} onClick={onExpand}>
+    <span className="flex size-6 shrink-0 items-center justify-center"><HugeiconsIcon icon={icon} className="size-4 text-muted-foreground/70" aria-hidden="true" /></span>
+    <style>{TEXT_SHIMMER_KEYFRAMES}</style>
+    <span data-approval-shimmer={waiting || undefined} data-tool-running={activity.status === 'running' || undefined} className={cn('flex min-w-0 flex-1 items-center gap-2 overflow-hidden', shimmering ? TEXT_SHIMMER_CLASS_NAME : 'text-muted-foreground')} style={shimmering ? textShimmerStyle(1.8) : undefined}>
+      <span className="shrink-0 font-medium">{action === 'tool' ? activity.title : t(chatToolActionLabel(action, activity.status))}</span>
+      {target ? <span className="min-w-0 flex-1 truncate" title={target}>{target}</span> : null}
+    </span>
+    {activity.status === 'failed' ? <HugeiconsIcon icon={CancelCircleIcon} className="size-4 shrink-0 text-destructive" aria-label={t('chatResponse.failed')} /> : null}
+    <HugeiconsIcon icon={ArrowRight01Icon} className="mr-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+  </button>;
 }
 
 /** Renders normalized and legacy tool Activities with the same compact visual vocabulary. */

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProviderInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, type ChatThreadSnapshot } from '@hearth/contracts';
-import { buildChatTimeline, formatChatDuration, formatWorkingDuration, reconcileChatTimeline, summarizeChatToolGroup, terminalAssistantMessageIds, workingTimerDelay } from '../src/renderer/features/chat/chat-timeline';
+import { buildChatTimeline, formatChatDuration, formatWorkingDuration, latestToolGroupIdForTurn, reconcileChatTimeline, summarizeChatToolGroup, terminalAssistantMessageIds, workingTimerDelay } from '../src/renderer/features/chat/chat-timeline';
 
 const threadId = ThreadIdSchema.parse('thread-1');
 const turnId = TurnIdSchema.parse('turn-1');
@@ -24,18 +24,25 @@ function snapshot(status: 'idle' | 'running' = 'idle'): ChatThreadSnapshot {
 }
 
 describe('Chat Timeline', () => {
-  test('compact process rows retain every tool and their identities through completion', () => {
+  test('keeps one stable group identity while adjacent tools append and complete', () => {
     const value = snapshot('running');
     const createdAt = '2026-09-04T00:00:00.000Z';
-    value.activities = [1, 2].map((index) => ChatActivitySchema.parse({ id: `tool-${index}`, threadId, turnId, ordinal: index, kind: 'tool', eventType: 'item.started', status: 'running', title: 'Run', payload: {}, createdAt, updatedAt: createdAt }));
-    const first = buildChatTimeline(value, { independentToolRows: true });
-    expect(first.filter((row) => row.type === 'tool-group').map((row) => row.id)).toEqual(['tool-group:tool-1', 'tool-group:tool-2']);
+    value.activities = [ChatActivitySchema.parse({ id: 'tool-1', threadId, turnId, ordinal: 1, kind: 'tool', eventType: 'item.started', status: 'running', title: 'Run', payload: {}, createdAt, updatedAt: createdAt })];
+    const first = buildChatTimeline(value);
+    expect(first.find((row) => row.type === 'tool-group')).toMatchObject({ id: 'tool-group:tool-1', values: [{ id: 'tool-1' }] });
+    value.activities = [
+      { ...value.activities[0]!, status: 'done' },
+      ChatActivitySchema.parse({ id: 'tool-2', threadId, turnId, ordinal: 2, kind: 'tool', eventType: 'item.started', status: 'running', title: 'Run', payload: {}, createdAt, updatedAt: createdAt }),
+    ];
+    const appended = buildChatTimeline(value);
+    expect(appended.find((row) => row.type === 'tool-group')).toMatchObject({ id: 'tool-group:tool-1', values: [{ id: 'tool-1' }, { id: 'tool-2' }] });
     value.messages = [ChatMessageSchema.parse({ id: 'answer', threadId, turnId, role: 'assistant', content: 'Done', ordinal: 3, status: 'done', createdAt, updatedAt: createdAt })];
     value.thread = { ...value.thread, status: 'idle', activeTurnId: null };
-    const retained = buildChatTimeline(value, { independentToolRows: true, retainProcessTurnIds: new Set([turnId]) });
-    expect(retained.map(({ type }) => type)).toEqual(['turn-fold', 'tool-group', 'tool-group', 'message']);
-    expect(buildChatTimeline(value, { independentToolRows: true }).filter((row) => row.type === 'tool-group')).toHaveLength(0);
-    expect(buildChatTimeline(value, { independentToolRows: true }).some((row) => row.id === first[0]?.id)).toBe(true);
+    const retained = buildChatTimeline(value, { retainProcessTurnIds: new Set([turnId]) });
+    expect(retained.map(({ type }) => type)).toEqual(['turn-fold', 'tool-group', 'message']);
+    expect(retained.find((row) => row.type === 'tool-group')).toMatchObject({ id: 'tool-group:tool-1', values: [{ id: 'tool-1' }, { id: 'tool-2' }] });
+    expect(buildChatTimeline(value).filter((row) => row.type === 'tool-group')).toHaveLength(0);
+    expect(first[0]?.id).toBe(`turn-fold:${turnId}`);
   });
   test('reuses unchanged row identities while replacing only a streamed Message', () => {
     const value = snapshot('running');
@@ -47,7 +54,7 @@ describe('Chat Timeline', () => {
     const next = reconcileChatTimeline(previous, buildChatTimeline(value));
     expect(next.find(({ id }) => id === 'message:user-1')).toBe(previous.find(({ id }) => id === 'message:user-1'));
     expect(next.find(({ id }) => id === 'message:assistant-1')).not.toBe(previous.find(({ id }) => id === 'message:assistant-1'));
-    expect(next.find(({ id }) => id === 'working:active-turn')).toBe(previous.find(({ id }) => id === 'working:active-turn'));
+    expect(next.find(({ id }) => id === `turn-fold:${turnId}`)).toBe(previous.find(({ id }) => id === `turn-fold:${turnId}`));
   });
 
   test('groups adjacent tool calls from the same Turn and keeps chronological order', () => {
@@ -63,6 +70,54 @@ describe('Chat Timeline', () => {
 
     expect(rows.map(({ type }) => type)).toEqual(['tool-group', 'message']);
     expect(rows[0]?.type === 'tool-group' ? rows[0].values.map(({ id }) => id) : []).toEqual(['a1', 'a2']);
+  });
+
+  test('ignores neutral lifecycle rows while preserving visible group boundaries', () => {
+    const value = snapshot('running');
+    const secondTurnId = TurnIdSchema.parse('turn-2');
+    const createdAt = '2026-09-04T00:00:00.000Z';
+    const tool = (id: string, ordinal: number, activityTurnId: typeof turnId) => ChatActivitySchema.parse({ id, threadId, turnId: activityTurnId, ordinal, kind: 'tool', eventType: 'item.completed', status: 'done', title: 'Read', payload: { action: 'read' }, createdAt, updatedAt: createdAt });
+    value.messages.push(ChatMessageSchema.parse({ id: 'commentary', threadId, turnId, role: 'assistant', phase: 'commentary', content: 'Checking', ordinal: 2, status: 'done', createdAt, updatedAt: createdAt }));
+    value.activities.push(
+      tool('before-message', 1, turnId),
+      tool('after-message', 3, turnId),
+      ChatActivitySchema.parse({ id: 'approval', threadId, turnId, ordinal: 4, kind: 'approval', eventType: 'approval.resolved', status: 'resolved', title: 'Approval', payload: {}, createdAt, updatedAt: createdAt }),
+      tool('after-approval', 5, turnId),
+      ChatActivitySchema.parse({ id: 'diff-update', threadId, turnId, ordinal: 6, kind: 'diff', eventType: 'codex.diff.updated', status: 'done', title: 'Files changed', payload: {}, createdAt, updatedAt: createdAt }),
+      tool('after-diff', 7, turnId),
+      ChatActivitySchema.parse({ id: 'question', threadId, turnId, ordinal: 8, kind: 'user-input', eventType: 'userInput.resolved', status: 'resolved', title: 'Question', payload: {}, createdAt, updatedAt: createdAt }),
+      tool('after-question', 9, turnId),
+      ChatActivitySchema.parse({ id: 'warning', threadId, turnId, ordinal: 10, kind: 'warning', eventType: 'runtime.warning', status: 'done', title: 'Warning', payload: {}, createdAt, updatedAt: createdAt }),
+      tool('after-warning', 11, turnId),
+      ChatActivitySchema.parse({ id: 'error', threadId, turnId, ordinal: 12, kind: 'error', eventType: 'tool.error', status: 'failed', title: 'Error', payload: {}, createdAt, updatedAt: createdAt }),
+      tool('after-error', 13, turnId),
+      tool('other-turn', 14, secondTurnId),
+    );
+
+    const rows = buildChatTimeline(value);
+    const groups = rows.filter((row) => row.type === 'tool-group');
+    expect(groups.map((row) => row.values.map(({ id }) => id))).toEqual([
+      ['before-message'], ['after-message', 'after-approval', 'after-diff'], ['after-question'], ['after-warning'], ['after-error'], ['other-turn'],
+    ]);
+    expect(rows.some((row) => row.type === 'activity' && row.value.kind === 'approval')).toBe(false);
+    expect(rows.some((row) => row.type === 'activity' && row.value.eventType === 'codex.diff.updated')).toBe(false);
+    expect(rows.some((row) => row.type === 'activity' && row.value.kind === 'warning')).toBe(true);
+    expect(rows.some((row) => row.type === 'activity' && row.value.kind === 'error')).toBe(true);
+  });
+
+  test('marks only the trailing group in the active Turn as live', () => {
+    const value = snapshot('running');
+    const createdAt = '2026-09-04T00:00:00.000Z';
+    value.activities.push(
+      ChatActivitySchema.parse({ id: 'first', threadId, turnId, ordinal: 1, kind: 'tool', eventType: 'item.completed', status: 'done', title: 'Read', payload: { action: 'read' }, createdAt, updatedAt: createdAt }),
+      ChatActivitySchema.parse({ id: 'warning', threadId, turnId, ordinal: 2, kind: 'warning', eventType: 'runtime.warning', status: 'done', title: 'Warning', payload: {}, createdAt, updatedAt: createdAt }),
+      ChatActivitySchema.parse({ id: 'latest', threadId, turnId, ordinal: 3, kind: 'tool', eventType: 'item.started', status: 'running', title: 'Run', payload: { action: 'run' }, createdAt, updatedAt: createdAt }),
+    );
+
+    const rows = buildChatTimeline(value);
+    expect(rows.filter((row) => row.type === 'tool-group').map(({ id }) => id)).toEqual(['tool-group:first', 'tool-group:latest']);
+    expect(latestToolGroupIdForTurn(rows, turnId)).toBe('tool-group:latest');
+    expect(latestToolGroupIdForTurn(rows, TurnIdSchema.parse('missing-turn'))).toBeUndefined();
   });
 
   test('summarizes file changes by distinct path and exposes historical file-change events as tools', () => {

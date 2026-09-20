@@ -36,8 +36,15 @@ function replay(burst: boolean) {
   const original = base.snapshot!;
   const user = ChatMessageSchema.parse({ id: `user-${run}`, threadId, turnId, role: 'user', content: '检查流式输出、工具状态、代码块和完成折叠。', ordinal: 0, status: 'done', createdAt, updatedAt: createdAt });
   const reasoning = ChatMessageSchema.parse({ id: `reasoning-${run}`, threadId, turnId, role: 'assistant', stream: 'reasoning', content: '分析文件与验证步骤。', ordinal: 1, status: 'streaming', createdAt, updatedAt: createdAt });
-  const answer = ChatMessageSchema.parse({ id: `answer-${run}`, threadId, turnId, role: 'assistant', content: '', ordinal: 30, status: 'streaming', createdAt, updatedAt: createdAt });
-  const activities = Array.from({ length: 12 }, (_, index) => ChatActivitySchema.parse({ id: `tool-${run}-${index}`, threadId, turnId, ordinal: index + 2, kind: 'tool', title: 'commandExecution', eventType: 'item.started', status: index === 11 ? 'running' : 'done', detail: 'one\ntwo\nthree\n', payload: { toolName: 'commandExecution', itemType: 'command', action: 'run', target: `cat apps/desktop/src/example-${index}.ts`, status: index === 11 ? 'inProgress' : 'completed', data: { item: { commandActions: [{ type: 'read', path: `apps/desktop/src/example-${index}.ts` }] } } }, createdAt, updatedAt: createdAt }));
+  const answer = ChatMessageSchema.parse({ id: `answer-${run}`, threadId, turnId, role: 'assistant', content: '', ordinal: 50, status: 'streaming', createdAt, updatedAt: createdAt });
+  const activities = Array.from({ length: 12 }, (_, index) => {
+    const ordinal = index * 3 + 2;
+    return [
+      ChatActivitySchema.parse({ id: `tool-${run}-${index}`, threadId, turnId, ordinal, kind: 'tool', title: 'commandExecution', eventType: 'item.started', status: index === 11 ? 'running' : 'done', detail: 'one\ntwo\nthree\n', payload: { toolName: 'commandExecution', itemType: 'command', action: 'run', target: `cat apps/desktop/src/example-${index}.ts`, status: index === 11 ? 'inProgress' : 'completed', data: { item: { commandActions: [{ type: 'read', path: `apps/desktop/src/example-${index}.ts` }] } } }, createdAt, updatedAt: createdAt }),
+      ChatActivitySchema.parse({ id: `approval-${run}-${index}`, threadId, turnId, ordinal: ordinal + 1, kind: 'approval', title: 'Approval resolved', eventType: 'approval.resolved', status: 'resolved', payload: {}, createdAt, updatedAt: createdAt }),
+      ChatActivitySchema.parse({ id: `diff-${run}-${index}`, threadId, turnId, ordinal: ordinal + 2, kind: 'diff', title: 'Files changed', eventType: 'codex.diff.updated', status: 'done', payload: {}, createdAt, updatedAt: createdAt }),
+    ];
+  }).flat();
   const text = Array.from({ length: 36 }, (_, index) => `### 第 ${index + 1} 段\n\n中文流式内容与 emoji 👨‍👩‍👧‍👦，保持阅读位置，逐步展示增量。\n\n${index % 6 === 0 ? '```ts\nconst message = "streaming output";\nconsole.log(message);\n```\n\n' : ''}`).join('');
   let offset = 0;
   let lastTime = 0;
