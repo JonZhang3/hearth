@@ -34,41 +34,18 @@ describe('session snapshot store', () => {
     store.close();
   });
 
-  test('persists early v1 Terminal placeholders once without rewriting current v2 snapshots', () => {
-    const now = '2026-01-01T00:00:00.000Z';
-    const saved: WorkspaceSession[][] = [];
-    const legacy = {
-      schemaVersion: 1 as const,
-      workspaceId: WorkspaceIdSchema.parse('workspace-1'),
-      tabs: [{ id: 'terminal-1', kind: 'terminal', title: 'Terminal', status: 'placeholder' as const, createdAt: now }],
-      activeTabId: 'terminal-1',
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' as const },
-      updatedAt: now,
-    };
-    const storage = {
-      getWorkspaceSession: () => legacy,
-      saveWorkspaceSessions: (sessions: WorkspaceSession[]) => saved.push(sessions),
+  test('does not rewrite an already-normalized persisted Workspace snapshot', () => {
+    const persisted = createWorkspaceSession(WorkspaceIdSchema.parse('workspace-1'));
+    const writes: WorkspaceSession[][] = [];
+    const store = new SessionSnapshotStore({
+      getWorkspaceSession: () => persisted,
+      saveWorkspaceSessions: (sessions: WorkspaceSession[]) => writes.push(sessions),
       getApplicationSession: () => undefined,
       saveApplicationSession: () => undefined,
-    };
-    const store = new SessionSnapshotStore(storage as never);
-    expect(store.getWorkspace(legacy.workspaceId).tabs[0]).toMatchObject({
-      kind: 'terminal',
-      activePaneId: 'terminal-1:pane',
-    });
-    store.flush();
-    expect(saved).toHaveLength(1);
-
-    const current = saved[0]![0]!;
-    const currentWrites: WorkspaceSession[][] = [];
-    const currentStore = new SessionSnapshotStore({
-      ...storage,
-      getWorkspaceSession: () => current,
-      saveWorkspaceSessions: (sessions: WorkspaceSession[]) => currentWrites.push(sessions),
     } as never);
-    currentStore.getWorkspace(current.workspaceId);
-    currentStore.flush();
-    expect(currentWrites).toHaveLength(0);
+    store.getWorkspace(persisted.workspaceId);
+    store.flush();
+    expect(writes).toHaveLength(0);
   });
 
   test('lists dirty file and writable diff drafts without returning their content', () => {

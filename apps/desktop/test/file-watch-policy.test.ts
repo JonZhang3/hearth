@@ -1,30 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import type { FileTab, GitDiffTab, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
+import { createWorkspaceSession } from '@hearth/core';
 
 import { workspaceNeedsFileWatch, workspaceNeedsGitWatch } from '../src/renderer/features/files/file-watch-policy';
 
 const workspaceId = 'workspace-watch-policy' as WorkspaceId;
 
 function session(overrides: Partial<WorkspaceSession> = {}): WorkspaceSession {
+  const base = createWorkspaceSession(workspaceId);
   return {
-    schemaVersion: 2,
-    workspaceId,
-    tabs: [],
-    sidebar: {
-      visible: false,
-      width: 320,
-      activeTool: 'file-explorer',
-      sourceControl: {
-        viewMode: 'tree',
-        historyViewMode: 'tree',
-        collapsedSections: ['commits', 'branches', 'remotes'],
-        collapsedChangeAreas: [],
-        sectionHeights: { commits: null, branches: null, remotes: null },
-        targetBranch: null,
-        collapsedBranchPaths: [],
-      },
-    },
-    updatedAt: new Date(0).toISOString(),
+    ...base,
+    sidebar: { ...base.sidebar, visible: false },
     ...overrides,
   };
 }

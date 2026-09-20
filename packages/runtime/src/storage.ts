@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ApplicationSessionSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatActivitySchema, ChatCommandIdSchema, ChatMessageIdSchema, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, PersistedWorkspaceSessionSchema, ProjectAutomaticIconSchema, ProjectIconPreferenceSchema, ProjectIdSchema, ProjectSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderModelCatalogSchema, ProviderSessionSchema, ProviderSnapshotCacheSchema, SshConnectionProfileIdSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSchema, WorkspaceSessionSchema, type ApplicationSession, type ChatActivity, type ChatCommandId, type ChatMessage, type ChatThread, type ChatThreadSnapshot, type Project, type ProjectAutomaticIcon, type ProjectIconPreference, type ProjectId, type ProjectWithWorkspaces, type ProviderInstanceConfig, type ProviderApplicationSettings, type ProviderModelCatalog, type ProviderSession, type ProviderSnapshotCache, type PersistedWorkspaceSession, type SshConnectionProfileId, type SshTarget, type ThreadId, type TurnId, type Workspace, type WorkspaceId, type WorkspaceSession, type TerminalAgentKind } from '@hearth/contracts';
+import { ApplicationSessionSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatActivitySchema, ChatCommandIdSchema, ChatMessageIdSchema, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectAutomaticIconSchema, ProjectIconPreferenceSchema, ProjectIdSchema, ProjectSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderModelCatalogSchema, ProviderSessionSchema, ProviderSnapshotCacheSchema, SshConnectionProfileIdSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSchema, WorkspaceSessionSchema, type ApplicationSession, type ChatActivity, type ChatCommandId, type ChatMessage, type ChatThread, type ChatThreadSnapshot, type Project, type ProjectAutomaticIcon, type ProjectIconPreference, type ProjectId, type ProjectWithWorkspaces, type ProviderInstanceConfig, type ProviderApplicationSettings, type ProviderModelCatalog, type ProviderSession, type ProviderSnapshotCache, type SshConnectionProfileId, type SshTarget, type ThreadId, type TurnId, type Workspace, type WorkspaceId, type WorkspaceSession, type TerminalAgentKind } from '@hearth/contracts';
 import { HearthRuntimeError } from './errors.ts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
 import type { ChatCheckpoint } from './chat-checkpoints.ts';
@@ -84,7 +84,7 @@ export class RuntimeStorage {
     this.navigation = new ChatNavigationStorage(this.database);
   }
 
-  /** Applies ordered schema migrations without replacing valid persisted product data. */
+  /** Creates the current schema once, without carrying forward any prior version's upgrade path. */
   private migrate(): void {
     this.database.exec('BEGIN IMMEDIATE');
     try {
@@ -96,47 +96,14 @@ export class RuntimeStorage {
       `);
 
       const appliedVersions = this.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>;
-      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version < 1 || version > 15);
-      const hasVersionOne = appliedVersions.some(({ version }) => version === 1);
-      const hasVersionTwo = appliedVersions.some(({ version }) => version === 2);
-      const hasVersionThree = appliedVersions.some(({ version }) => version === 3);
-      const hasVersionFour = appliedVersions.some(({ version }) => version === 4);
-      const hasVersionFive = appliedVersions.some(({ version }) => version === 5);
-      const hasVersionSix = appliedVersions.some(({ version }) => version === 6);
-      const hasVersionSeven = appliedVersions.some(({ version }) => version === 7);
-      const hasVersionEight = appliedVersions.some(({ version }) => version === 8);
-      const hasVersionNine = appliedVersions.some(({ version }) => version === 9);
-      const hasVersionTen = appliedVersions.some(({ version }) => version === 10);
-      const hasVersionEleven = appliedVersions.some(({ version }) => version === 11);
-      const hasVersionTwelve = appliedVersions.some(({ version }) => version === 12);
-      const hasVersionThirteen = appliedVersions.some(({ version }) => version === 13);
-      const hasVersionFourteen = appliedVersions.some(({ version }) => version === 14);
-      const hasVersionFifteen = appliedVersions.some(({ version }) => version === 15);
-      if (unsupportedVersions.length > 0 || (hasVersionTwo && !hasVersionOne) || (hasVersionThree && !hasVersionTwo) || (hasVersionFour && !hasVersionThree) || (hasVersionFive && !hasVersionFour) || (hasVersionSix && !hasVersionFive) || (hasVersionSeven && !hasVersionSix) || (hasVersionEight && !hasVersionSeven) || (hasVersionNine && !hasVersionEight) || (hasVersionTen && !hasVersionNine) || (hasVersionEleven && !hasVersionTen) || (hasVersionTwelve && !hasVersionEleven) || (hasVersionThirteen && !hasVersionTwelve) || (hasVersionFourteen && !hasVersionThirteen) || (hasVersionFifteen && !hasVersionFourteen)) {
+      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version !== 1);
+      if (unsupportedVersions.length > 0) {
         throw new Error(`Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`);
       }
 
-      const currentTableCount = this.database
-        .prepare(
-          `
-          SELECT COUNT(*) AS count
-          FROM sqlite_master
-          WHERE type = 'table' AND name IN (
-            'provider_instances', 'projects', 'workspaces', 'workspace_sessions',
-            'application_session', 'ssh_targets', 'terminal_agent_recovery'
-          )
-        `,
-        )
-        .get() as { count: number };
-      // An early pre-release v1 database may contain only Provider and experimental chat tables.
-      if (!hasVersionOne || currentTableCount.count !== 7) {
+      if (appliedVersions.length === 0) {
         this.database.exec(`
-          DROP TABLE IF EXISTS runtime_events;
-          DROP TABLE IF EXISTS turns;
-          DROP TABLE IF EXISTS session_bindings;
-          DROP TABLE IF EXISTS threads;
-
-          CREATE TABLE IF NOT EXISTS provider_instances (
+          CREATE TABLE provider_instances (
             instance_id TEXT PRIMARY KEY,
             kind TEXT NOT NULL,
             display_name TEXT NOT NULL,
@@ -144,16 +111,18 @@ export class RuntimeStorage {
             config_json TEXT NOT NULL,
             updated_at TEXT NOT NULL
           );
-          CREATE TABLE IF NOT EXISTS projects (
+          CREATE TABLE projects (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
             root_path TEXT NOT NULL UNIQUE,
             vcs TEXT NOT NULL CHECK (vcs IN ('git', 'none')),
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
-            work_root_name TEXT
+            work_root_name TEXT,
+            icon_preference_json TEXT NOT NULL DEFAULT '{"kind":"automatic"}',
+            automatic_icon_json TEXT
           );
-          CREATE TABLE IF NOT EXISTS workspaces (
+          CREATE TABLE workspaces (
             id TEXT PRIMARY KEY,
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
             path TEXT NOT NULL UNIQUE,
@@ -163,25 +132,25 @@ export class RuntimeStorage {
             availability TEXT NOT NULL CHECK (availability IN ('available', 'unavailable')),
             display_name TEXT
           );
-          CREATE TABLE IF NOT EXISTS workspace_sessions (
+          CREATE TABLE workspace_sessions (
             workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
             schema_version INTEGER NOT NULL,
             snapshot_json TEXT NOT NULL,
             updated_at TEXT NOT NULL
           );
-          CREATE TABLE IF NOT EXISTS application_session (
+          CREATE TABLE application_session (
             singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
             schema_version INTEGER NOT NULL,
             snapshot_json TEXT NOT NULL,
             updated_at TEXT NOT NULL
           );
-          CREATE TABLE IF NOT EXISTS ssh_targets (
+          CREATE TABLE ssh_targets (
             id TEXT PRIMARY KEY,
             source TEXT NOT NULL CHECK (source IN ('ssh-config', 'manual')),
             config_json TEXT NOT NULL,
             updated_at TEXT NOT NULL
           );
-          CREATE TABLE IF NOT EXISTS terminal_agent_recovery (
+          CREATE TABLE terminal_agent_recovery (
             workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
             tab_id TEXT NOT NULL,
             pane_id TEXT NOT NULL,
@@ -193,135 +162,91 @@ export class RuntimeStorage {
             status TEXT NOT NULL CHECK (status IN ('live', 'quit', 'claimed', 'failed')),
             captured_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
+            metadata_json TEXT,
             PRIMARY KEY(workspace_id, tab_id, pane_id)
           );
-          INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, datetime('now'));
-        `);
-      }
-
-      this.database.exec(`
-        CREATE TABLE IF NOT EXISTS provider_application_settings (
-          singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
-          settings_json TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        );
-        INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, datetime('now'));
-      `);
-
-      this.database.exec(`
-        CREATE TABLE IF NOT EXISTS provider_model_catalogs (
-          instance_id TEXT PRIMARY KEY REFERENCES provider_instances(instance_id) ON DELETE CASCADE,
-          kind TEXT NOT NULL,
-          config_fingerprint TEXT NOT NULL,
-          models_json TEXT NOT NULL,
-          discovered_at TEXT NOT NULL
-        );
-      `);
-      if (!hasVersionThree) {
-        const rows = this.database.prepare('SELECT instance_id, config_json FROM provider_instances').all() as Array<{ instance_id: string; config_json: string }>;
-        const update = this.database.prepare('UPDATE provider_instances SET config_json = ? WHERE instance_id = ?');
-        for (const row of rows) {
-          const config = ProviderInstanceConfigSchema.parse(JSON.parse(row.config_json));
-          update.run(JSON.stringify(config), row.instance_id);
-        }
-      }
-      this.database.exec(`INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (3, datetime('now'));`);
-      this.database.exec(`
-        CREATE TABLE IF NOT EXISTS chat_threads (
-          thread_id TEXT PRIMARY KEY,
-          workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-          snapshot_json TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS chat_messages (
-          message_id TEXT PRIMARY KEY,
-          thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
-          snapshot_json TEXT NOT NULL,
-          created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS chat_messages_thread_created
-          ON chat_messages(thread_id, created_at, message_id);
-        CREATE TABLE IF NOT EXISTS chat_activities (
-          activity_id TEXT PRIMARY KEY,
-          thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
-          snapshot_json TEXT NOT NULL,
-          created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS chat_activities_thread_created
-          ON chat_activities(thread_id, created_at, activity_id);
-        CREATE TABLE IF NOT EXISTS chat_events (
-          sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-          event_id TEXT NOT NULL UNIQUE,
-          thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
-          event_type TEXT NOT NULL,
-          payload_json TEXT NOT NULL,
-          created_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS provider_sessions (
-          thread_id TEXT PRIMARY KEY REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
-          snapshot_json TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS provider_turns (
-          thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
-          turn_id TEXT NOT NULL,
-          status TEXT NOT NULL,
-          native_refs_json TEXT,
-          created_at TEXT NOT NULL,
-          PRIMARY KEY(thread_id, turn_id)
-        );
-        INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (4, datetime('now'));
-      `);
-      this.database.exec(`
-        CREATE TABLE IF NOT EXISTS provider_snapshot_cache (
-          instance_id TEXT PRIMARY KEY REFERENCES provider_instances(instance_id) ON DELETE CASCADE,
-          kind TEXT NOT NULL,
-          config_fingerprint TEXT NOT NULL,
-          snapshot_json TEXT NOT NULL,
-          checked_at TEXT NOT NULL
-        );
-        INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (5, datetime('now'));
-      `);
-      if (!appliedVersions.some(({ version }) => version === 6)) {
-        this.database.exec("ALTER TABLE terminal_agent_recovery ADD COLUMN metadata_json TEXT; INSERT INTO schema_migrations(version, applied_at) VALUES (6, datetime('now'));");
-      }
-      if (!hasVersionSeven) {
-        // Change only product status fields; Provider payloads retain their native vocabulary.
-        this.database.exec(`
-          UPDATE chat_threads SET snapshot_json = json_set(snapshot_json, '$.latestTurn.state',
-            CASE json_extract(snapshot_json, '$.latestTurn.state') WHEN 'completed' THEN 'done' ELSE 'failed' END)
-            WHERE json_extract(snapshot_json, '$.latestTurn.state') IN ('completed', 'error');
-          UPDATE chat_messages SET snapshot_json = json_set(snapshot_json, '$.status', 'done')
-            WHERE json_extract(snapshot_json, '$.status') = 'completed';
-          UPDATE chat_activities SET snapshot_json = json_set(snapshot_json, '$.status', 'done')
-            WHERE json_extract(snapshot_json, '$.status') = 'completed';
-          INSERT INTO schema_migrations(version, applied_at) VALUES (7, datetime('now'));
-        `);
-      }
-      if (!hasVersionEight) this.database.exec(`
-        CREATE TABLE chat_checkpoints (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE, snapshot_json TEXT NOT NULL);
-        INSERT INTO schema_migrations(version, applied_at) VALUES (8, datetime('now'));
-      `);
-      if (!hasVersionNine) {
-        const projectColumns = this.database.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
-        const workspaceColumns = this.database.prepare("PRAGMA table_info(workspaces)").all() as Array<{ name: string }>;
-        if (!projectColumns.some(({ name }) => name === 'work_root_name')) this.database.exec('ALTER TABLE projects ADD COLUMN work_root_name TEXT;');
-        if (!workspaceColumns.some(({ name }) => name === 'display_name')) this.database.exec('ALTER TABLE workspaces ADD COLUMN display_name TEXT;');
-        this.database.exec("INSERT INTO schema_migrations(version, applied_at) VALUES (9, datetime('now'));");
-      }
-      if (!hasVersionTen) {
-        this.database.exec(`
-          CREATE TABLE IF NOT EXISTS provider_history_imports (
+          CREATE TABLE provider_application_settings (
+            singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+            settings_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+          CREATE TABLE provider_model_catalogs (
+            instance_id TEXT PRIMARY KEY REFERENCES provider_instances(instance_id) ON DELETE CASCADE,
+            kind TEXT NOT NULL,
+            config_fingerprint TEXT NOT NULL,
+            models_json TEXT NOT NULL,
+            discovered_at TEXT NOT NULL
+          );
+          CREATE TABLE provider_snapshot_cache (
+            instance_id TEXT PRIMARY KEY REFERENCES provider_instances(instance_id) ON DELETE CASCADE,
+            kind TEXT NOT NULL,
+            config_fingerprint TEXT NOT NULL,
+            snapshot_json TEXT NOT NULL,
+            checked_at TEXT NOT NULL
+          );
+          CREATE TABLE chat_threads (
+            thread_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+            snapshot_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+          CREATE TABLE chat_messages (
+            message_id TEXT PRIMARY KEY,
+            thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            snapshot_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+          CREATE INDEX chat_messages_thread_created
+            ON chat_messages(thread_id, created_at, message_id);
+          CREATE TABLE chat_activities (
+            activity_id TEXT PRIMARY KEY,
+            thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            snapshot_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+          CREATE INDEX chat_activities_thread_created
+            ON chat_activities(thread_id, created_at, activity_id);
+          CREATE TABLE chat_events (
+            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id TEXT NOT NULL UNIQUE,
+            thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            event_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            command_id TEXT
+          );
+          CREATE INDEX chat_events_command ON chat_events(command_id);
+          CREATE TABLE provider_sessions (
+            thread_id TEXT PRIMARY KEY REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            snapshot_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+          CREATE TABLE provider_turns (
+            thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            turn_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            native_refs_json TEXT,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(thread_id, turn_id)
+          );
+          CREATE TABLE chat_checkpoints (
+            message_id TEXT PRIMARY KEY,
+            thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            snapshot_json TEXT NOT NULL
+          );
+          CREATE TABLE provider_history_imports (
             provider_instance_id TEXT NOT NULL,
             native_session_id TEXT NOT NULL,
             thread_id TEXT NOT NULL UNIQUE REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
             synchronized_at TEXT NOT NULL,
             activated_at TEXT,
+            native_updated_at TEXT,
+            last_sync_error TEXT,
             PRIMARY KEY(provider_instance_id, native_session_id)
           );
-          CREATE TABLE IF NOT EXISTS provider_history_items (
+          CREATE TABLE provider_history_items (
             provider_instance_id TEXT NOT NULL,
             native_session_id TEXT NOT NULL,
             native_item_key TEXT NOT NULL,
@@ -330,80 +255,14 @@ export class RuntimeStorage {
             PRIMARY KEY(provider_instance_id, native_session_id, native_item_key),
             FOREIGN KEY(provider_instance_id, native_session_id) REFERENCES provider_history_imports(provider_instance_id, native_session_id) ON DELETE CASCADE
           );
-          INSERT INTO schema_migrations(version, applied_at) VALUES (10, datetime('now'));
-        `);
-      }
-      if (!hasVersionEleven) {
-        // Imported history without a Hearth turn is settled, while its native Session remains lazily recoverable.
-        this.database.exec(`
-          UPDATE chat_threads
-          SET snapshot_json = json_set(snapshot_json, '$.status', 'idle')
-          WHERE json_extract(snapshot_json, '$.status') = 'interrupted'
-            AND json_extract(snapshot_json, '$.activeTurnId') IS NULL
-            AND json_extract(snapshot_json, '$.latestTurn') IS NULL
-            AND EXISTS (
-              SELECT 1 FROM provider_history_imports
-              WHERE provider_history_imports.thread_id = chat_threads.thread_id
-            );
-          INSERT INTO schema_migrations(version, applied_at) VALUES (11, datetime('now'));
-        `);
-      }
-      if (!hasVersionTwelve) {
-        const historyColumns = this.database.prepare('PRAGMA table_info(provider_history_imports)').all() as Array<{ name: string }>;
-        if (!historyColumns.some(({ name }) => name === 'native_updated_at')) this.database.exec('ALTER TABLE provider_history_imports ADD COLUMN native_updated_at TEXT;');
-        if (!historyColumns.some(({ name }) => name === 'last_sync_error')) this.database.exec('ALTER TABLE provider_history_imports ADD COLUMN last_sync_error TEXT;');
-        this.database.exec("INSERT INTO schema_migrations(version, applied_at) VALUES (12, datetime('now')); ");
-      }
-      if (!hasVersionThirteen) {
-        // Sessions created in Hearth also own a native transcript once a resume cursor exists.
-        this.database.exec(`
-          INSERT OR IGNORE INTO provider_history_imports(
-            provider_instance_id, native_session_id, thread_id, synchronized_at,
-            activated_at, native_updated_at, last_sync_error
-          )
-          SELECT
-            json_extract(snapshot_json, '$.providerInstanceId'),
-            CASE json_extract(snapshot_json, '$.resumeCursor.provider')
-              WHEN 'codex' THEN json_extract(snapshot_json, '$.resumeCursor.threadId')
-              ELSE json_extract(snapshot_json, '$.resumeCursor.sessionId')
-            END,
-            thread_id,
-            '1970-01-01T00:00:00.000Z',
-            updated_at,
-            NULL,
-            NULL
-          FROM provider_sessions
-          WHERE json_type(snapshot_json, '$.resumeCursor') = 'object'
-            AND CASE json_extract(snapshot_json, '$.resumeCursor.provider')
-              WHEN 'codex' THEN json_extract(snapshot_json, '$.resumeCursor.threadId')
-              ELSE json_extract(snapshot_json, '$.resumeCursor.sessionId')
-            END IS NOT NULL;
-          INSERT INTO schema_migrations(version, applied_at) VALUES (13, datetime('now'));
-        `);
-      }
-      if (!hasVersionFourteen) {
-        const eventColumns = this.database.prepare('PRAGMA table_info(chat_events)').all() as Array<{ name: string }>;
-        if (!eventColumns.some(({ name }) => name === 'command_id')) this.database.exec('ALTER TABLE chat_events ADD COLUMN command_id TEXT;');
-        this.database.exec(`
-          CREATE INDEX IF NOT EXISTS chat_events_command ON chat_events(command_id);
-          CREATE TABLE IF NOT EXISTS chat_command_receipts (
+          CREATE TABLE chat_command_receipts (
             command_id TEXT PRIMARY KEY,
             thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
             result_sequence INTEGER NOT NULL,
             accepted_at TEXT NOT NULL
           );
-          INSERT INTO schema_migrations(version, applied_at) VALUES (14, datetime('now'));
+          INSERT INTO schema_migrations(version, applied_at) VALUES (1, datetime('now'));
         `);
-      }
-      if (!hasVersionFifteen) {
-        const projectColumns = this.database.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
-        if (!projectColumns.some(({ name }) => name === 'icon_preference_json')) {
-          this.database.exec(`ALTER TABLE projects ADD COLUMN icon_preference_json TEXT NOT NULL DEFAULT '{"kind":"automatic"}';`);
-        }
-        if (!projectColumns.some(({ name }) => name === 'automatic_icon_json')) {
-          this.database.exec('ALTER TABLE projects ADD COLUMN automatic_icon_json TEXT;');
-        }
-        this.database.exec("INSERT INTO schema_migrations(version, applied_at) VALUES (15, datetime('now')); ");
       }
       this.database.exec('COMMIT');
     } catch (error) {
@@ -690,11 +549,11 @@ export class RuntimeStorage {
     return this.database.prepare('DELETE FROM workspaces WHERE id = ?').run(workspaceId).changes > 0;
   }
 
-  getWorkspaceSession(workspaceId: WorkspaceId): PersistedWorkspaceSession | undefined {
+  getWorkspaceSession(workspaceId: WorkspaceId): WorkspaceSession | undefined {
     const row = this.database.prepare('SELECT snapshot_json FROM workspace_sessions WHERE workspace_id = ?').get(workspaceId) as { snapshot_json: string } | undefined;
     if (!row) return undefined;
     try {
-      return PersistedWorkspaceSessionSchema.parse(JSON.parse(row.snapshot_json));
+      return WorkspaceSessionSchema.parse(JSON.parse(row.snapshot_json));
     } catch (error) {
       throw new Error(`Workspace session ${workspaceId} is invalid.`, {
         cause: error,
@@ -703,11 +562,11 @@ export class RuntimeStorage {
   }
 
   /** Lists valid durable Workspace snapshots for bounded shutdown cleanup. */
-  listWorkspaceSessions(): PersistedWorkspaceSession[] {
+  listWorkspaceSessions(): WorkspaceSession[] {
     const rows = this.database.prepare('SELECT snapshot_json FROM workspace_sessions').all() as Array<{ snapshot_json: string }>;
     return rows.flatMap((row) => {
       try {
-        const parsed = PersistedWorkspaceSessionSchema.safeParse(JSON.parse(row.snapshot_json));
+        const parsed = WorkspaceSessionSchema.safeParse(JSON.parse(row.snapshot_json));
         return parsed.success ? [parsed.data] : [];
       } catch {
         return [];

@@ -12,7 +12,7 @@ This document summarizes the Terminal contract. The executable schemas remain au
 Runtime Protocol and Workspace Session versions are independent:
 
 - `RUNTIME_PROTOCOL_VERSION` is currently `1`;
-- `WorkspaceSessionSchema` is currently `2` and accepts persisted v1 input for normalization.
+- `WorkspaceSessionSchema` is currently `1` and accepts no other persisted input; there is no normalization path from an earlier version.
 
 Each Runtime process generates a new `runtimeInstanceId`. Main rejects an incompatible Runtime Protocol version instead of attempting an untyped downgrade.
 

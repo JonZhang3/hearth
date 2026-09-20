@@ -1,6 +1,28 @@
 import { describe, expect, test } from 'bun:test';
-import { ThreadIdSchema, WorkspaceIdSchema, WorkspaceTabGroupIdSchema } from '@hearth/contracts';
-import { createTerminalTab, createWorkspaceSession, insertWorkspacePreviewTab, insertWorkspaceTab, moveWorkspaceTab, normalizeWorkspaceSession, pinWorkspaceTab, removeWorkspaceTabFromSession, reorderWorkspaceGroupTabs, reorderWorkspaceSidebarTabs, workspaceLayoutDepth } from './workspace';
+import { ThreadIdSchema, WorkspaceIdSchema, WorkspaceTabGroupIdSchema, type WorkspaceSessionInput } from '@hearth/contracts';
+import { createTerminalTab, createWorkspaceSession, insertWorkspacePreviewTab, insertWorkspaceTab, moveWorkspaceTab, normalizeWorkspaceSession, pinWorkspaceTab, removeWorkspaceTabFromSession, reorderWorkspaceGroupTabs, reorderWorkspaceSidebarTabs, workspaceLayoutDepth, workspaceRootGroupId } from './workspace';
+
+const WORKSPACE_ID = WorkspaceIdSchema.parse('workspace-1');
+
+/** Places every given Tab into the single root Group, matching what one Workspace normally persists. */
+function sessionInputWithTabs(
+  tabs: WorkspaceSessionInput['tabs'],
+  activeTabId: string | null,
+  sidebarWidth = 320,
+): WorkspaceSessionInput {
+  const groupId = workspaceRootGroupId(WORKSPACE_ID);
+  return {
+    schemaVersion: 1,
+    workspaceId: WORKSPACE_ID,
+    tabs,
+    activeTabId,
+    tabGroups: [{ id: groupId, tabIds: tabs.map((tab) => tab.id), activeTabId }],
+    mainLayout: { kind: 'leaf', groupId },
+    focusedGroupId: groupId,
+    sidebar: { visible: true, width: sidebarWidth, activeTool: 'file-explorer' },
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+}
 
 describe('workspace session rules', () => {
   test('persists a Sidebar permutation without changing content or fixed tool state', () => {
@@ -87,47 +109,6 @@ describe('workspace session rules', () => {
     expect(split.tabGroups.every((group) => group.previewTabId === null)).toBeTrue();
   });
 
-  test('repairs a missing active tab without dropping future tab kinds', () => {
-    const now = '2026-01-01T00:00:00.000Z';
-    const session = normalizeWorkspaceSession({
-      schemaVersion: 1,
-      workspaceId: WorkspaceIdSchema.parse('workspace-1'),
-      tabs: [
-        {
-          id: 'tab-1',
-          kind: 'future-resource',
-          title: 'Future',
-          status: 'placeholder',
-          createdAt: now,
-        },
-      ],
-      activeTabId: 'missing',
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: now,
-    });
-    expect(session.activeTabId).toBe('tab-1');
-    expect(session.tabs[0]?.kind).toBe('future-resource');
-  });
-
-  test('migrates an early v1 terminal placeholder to the stable single-pane v2 model', () => {
-    const now = '2026-01-01T00:00:00.000Z';
-    const session = normalizeWorkspaceSession({
-      schemaVersion: 1,
-      workspaceId: WorkspaceIdSchema.parse('workspace-1'),
-      tabs: [{ id: 'terminal-1', kind: 'terminal', title: 'Terminal', status: 'placeholder', createdAt: now }],
-      activeTabId: 'terminal-1',
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: now,
-    });
-    expect(session.schemaVersion).toBe(3);
-    expect(session.tabs[0]).toMatchObject({
-      id: 'terminal-1',
-      kind: 'terminal',
-      activePaneId: 'terminal-1:pane',
-      layout: { kind: 'leaf', paneId: 'terminal-1:pane' },
-    });
-  });
-
   test('rejects duplicate tab identities', () => {
     const now = '2026-01-01T00:00:00.000Z';
     const tab = {
@@ -137,31 +118,19 @@ describe('workspace session rules', () => {
       status: 'placeholder' as const,
       createdAt: now,
     };
-    expect(() =>
-      normalizeWorkspaceSession({
-        schemaVersion: 1,
-        workspaceId: WorkspaceIdSchema.parse('workspace-1'),
-        tabs: [tab, tab],
-        activeTabId: 'tab-1',
-        sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-        updatedAt: now,
-      }),
-    ).toThrow('duplicate tab');
+    expect(() => normalizeWorkspaceSession(sessionInputWithTabs([tab, tab], 'tab-1'))).toThrow(/unique/i);
   });
 
   test('moves eligible Tabs into the Sidebar but keeps Chat in the main layout', () => {
     const now = '2026-01-01T00:00:00.000Z';
-    const session = normalizeWorkspaceSession({
-      schemaVersion: 2,
-      workspaceId: WorkspaceIdSchema.parse('workspace-1'),
-      tabs: [
+    const session = normalizeWorkspaceSession(sessionInputWithTabs(
+      [
         { id: 'chat-1', kind: 'chat', title: 'Chat', status: 'placeholder', createdAt: now },
         { id: 'browser-1', kind: 'browser', title: 'Browser', status: 'placeholder', createdAt: now },
       ],
-      activeTabId: 'chat-1',
-      sidebar: { visible: true, width: 360, activeTool: 'file-explorer' },
-      updatedAt: now,
-    });
+      'chat-1',
+      360,
+    ));
     const chatMove = moveWorkspaceTab(session, 'chat-1', { kind: 'sidebar' });
     expect(chatMove).toBe(session);
 
@@ -183,27 +152,19 @@ describe('workspace session rules', () => {
 
   test('rejects future resource kinds from the Sidebar', () => {
     const now = '2026-01-01T00:00:00.000Z';
-    const session = normalizeWorkspaceSession({
-      schemaVersion: 2,
-      workspaceId: WorkspaceIdSchema.parse('workspace-1'),
-      tabs: [{ id: 'future-1', kind: 'future-resource', title: 'Future', status: 'placeholder', createdAt: now }],
-      activeTabId: 'future-1',
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: now,
-    });
+    const session = normalizeWorkspaceSession(sessionInputWithTabs(
+      [{ id: 'future-1', kind: 'future-resource', title: 'Future', status: 'placeholder', createdAt: now }],
+      'future-1',
+    ));
     expect(moveWorkspaceTab(session, 'future-1', { kind: 'sidebar' })).toBe(session);
   });
 
   test('bounds nested splits to two levels and four Groups', () => {
     const now = '2026-01-01T00:00:00.000Z';
-    let session = normalizeWorkspaceSession({
-      schemaVersion: 2,
-      workspaceId: WorkspaceIdSchema.parse('workspace-1'),
-      tabs: ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, kind: 'future-resource', title: id, status: 'placeholder' as const, createdAt: now })),
-      activeTabId: 'a',
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: now,
-    });
+    let session = normalizeWorkspaceSession(sessionInputWithTabs(
+      ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, kind: 'future-resource', title: id, status: 'placeholder' as const, createdAt: now })),
+      'a',
+    ));
     const root = session.focusedGroupId;
     session = moveWorkspaceTab(session, 'b', { kind: 'split', groupId: root, groupIdHint: WorkspaceTabGroupIdSchema.parse('group-b'), direction: 'right' });
     session = moveWorkspaceTab(session, 'c', { kind: 'split', groupId: root, groupIdHint: WorkspaceTabGroupIdSchema.parse('group-c'), direction: 'down' });
@@ -215,14 +176,10 @@ describe('workspace session rules', () => {
 
   test('collapses an empty source Group after moving its last Tab', () => {
     const now = '2026-01-01T00:00:00.000Z';
-    let session = normalizeWorkspaceSession({
-      schemaVersion: 2,
-      workspaceId: WorkspaceIdSchema.parse('workspace-1'),
-      tabs: ['a', 'b'].map((id) => ({ id, kind: 'future-resource', title: id, status: 'placeholder' as const, createdAt: now })),
-      activeTabId: 'a',
-      sidebar: { visible: true, width: 320, activeTool: 'file-explorer' },
-      updatedAt: now,
-    });
+    let session = normalizeWorkspaceSession(sessionInputWithTabs(
+      ['a', 'b'].map((id) => ({ id, kind: 'future-resource', title: id, status: 'placeholder' as const, createdAt: now })),
+      'a',
+    ));
     const root = session.focusedGroupId;
     const second = WorkspaceTabGroupIdSchema.parse('group-b');
     session = moveWorkspaceTab(session, 'b', { kind: 'split', groupId: root, groupIdHint: second, direction: 'right' });

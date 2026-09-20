@@ -887,7 +887,7 @@ describe('runtime contracts', () => {
 
   test('validates recoverable snapshots', () => {
     const workspaceSession = {
-      schemaVersion: 3,
+      schemaVersion: 1,
       workspaceId: 'workspace-1',
       tabs: [],
       activeTabId: null,
@@ -1076,7 +1076,7 @@ describe('runtime contracts', () => {
   });
 
   test('validates protocol envelopes', () => {
-    expect(RUNTIME_PROTOCOL_VERSION).toBe(4);
+    expect(RUNTIME_PROTOCOL_VERSION).toBe(1);
     expect(
       RuntimeReadyEventSchema.safeParse({
         type: 'runtime.ready',

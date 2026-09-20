@@ -62,14 +62,7 @@ Current tables:
 - `provider_sessions`;
 - `provider_turns`.
 
-The current migration chain is:
-
-1. v1 creates Project, Workspace, session, SSH target, Terminal recovery, and Provider instance storage;
-2. v2 adds application-wide Provider settings;
-3. v3 adds Provider model catalogs and normalizes existing Provider configuration.
-4. v4 adds Workspace Chat events, projections, and Provider session recovery metadata.
-
-Runtime requires a contiguous supported migration history and rejects unknown versions. An early pre-release v1 database containing experimental `threads`, `session_bindings`, `turns`, or `runtime_events` tables is normalized to the current product baseline; those experimental tables are not part of the supported schema.
+The current schema is created in one step, as `schema_migrations` version 1. Runtime rejects any other recorded version instead of attempting an untyped upgrade.
 
 ## Project and Workspace records
 
@@ -81,11 +74,11 @@ Project creation and clone interpret Location as a parent directory. Persistence
 
 Clone `operationId`, phase, and percentage are transient `project.clone.progress` Runtime events. They are not part of Project, Workspace, Workspace Session, or Application Session state.
 
-## Workspace Session v2
+## Workspace Session v1
 
 Each Workspace owns one versioned JSON snapshot. The executable schema is `WorkspaceSessionSchema` in `packages/contracts/src/workspace.ts`.
 
-A v2 snapshot contains:
+A v1 snapshot contains:
 
 - `workspaceId`;
 - recoverable `tabs`;
@@ -112,7 +105,7 @@ Workspace Session must not contain:
 
 Dirty File and Git Diff text is a deliberate exception to the no-file-copy rule: it is Hearth-owned crash-recovery state, not a replacement for the disk file. A disk baseline is retained so save can detect external changes.
 
-Runtime accepts persisted Workspace Session v1 and v2 input. Core migration converts early Terminal placeholders to stable single-pane Terminal tabs, applies defaults for newer Source Control state, changes the current schema version to v2, and repairs invalid active references. Migration does not start a Shell or perform filesystem/Git mutations.
+Runtime accepts only the current Workspace Session v1 shape; there is no migration path from an earlier version. Core still repairs duplicate identities and invalid active Terminal pane references without starting a Shell or performing filesystem/Git mutations.
 
 ## Application Session v1
 

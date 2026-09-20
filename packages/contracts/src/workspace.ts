@@ -533,20 +533,15 @@ const WorkspaceSessionBodySchema = z.object({
   activeTabId: z.string().min(1).nullable(),
   browser: WorkspaceBrowserStateSchema.default({ pendingReferences: [], recentEntries: [] }),
   sidebar: WorkspaceSidebarStateSchema,
-  updatedAt: z.string().datetime(),
-});
-
-const WorkspaceSessionV2Schema = WorkspaceSessionBodySchema.extend({ schemaVersion: z.literal(2) });
-
-const WorkspaceSessionV3BodySchema = WorkspaceSessionBodySchema.extend({
   tabGroups: z.array(WorkspaceTabGroupSchema).min(1).max(4),
   mainLayout: WorkspaceTabGroupLayoutNodeSchema,
   focusedGroupId: WorkspaceTabGroupIdSchema,
+  updatedAt: z.string().datetime(),
 });
 
 /** Enforces the bounded layout and unique Tab placement persisted by the Workspace. */
 function validateWorkspaceLayout(
-  session: z.infer<typeof WorkspaceSessionV3BodySchema>,
+  session: z.infer<typeof WorkspaceSessionBodySchema>,
   context: z.RefinementCtx,
 ): void {
   const groupIds = new Set<string>(session.tabGroups.map((group) => group.id));
@@ -613,9 +608,11 @@ function validateWorkspaceLayout(
   }
 }
 
-export const WorkspaceSessionSchema = WorkspaceSessionV3BodySchema.extend({ schemaVersion: z.literal(3) })
+export const WorkspaceSessionSchema = WorkspaceSessionBodySchema.extend({ schemaVersion: z.literal(1) })
   .superRefine(validateWorkspaceLayout);
 export type WorkspaceSession = z.infer<typeof WorkspaceSessionSchema>;
+/** Accepts a persisted or hand-built snapshot whose defaulted preference groups are filled in during parsing. */
+export type WorkspaceSessionInput = z.input<typeof WorkspaceSessionSchema>;
 
 /** Returns the Runtime-owned Workspace snapshot after creating a Provider Terminal tab. */
 export const TerminalProviderTabCreateResultSchema = z.object({
@@ -632,13 +629,6 @@ export const WorkspaceDirtyDraftRefSchema = z.object({
   diskBaseline: FileDiskBaselineSchema.optional(),
 });
 export type WorkspaceDirtyDraftRef = z.infer<typeof WorkspaceDirtyDraftRefSchema>;
-
-export const WorkspaceSessionV1Schema = WorkspaceSessionBodySchema.extend({ schemaVersion: z.literal(1) });
-export type WorkspaceSessionV1 = z.infer<typeof WorkspaceSessionV1Schema>;
-
-export const PersistedWorkspaceSessionSchema = z.union([WorkspaceSessionSchema, WorkspaceSessionV2Schema, WorkspaceSessionV1Schema]);
-/** Accepts older persisted snapshots whose newly introduced preference groups are defaulted during parsing. */
-export type PersistedWorkspaceSession = z.input<typeof PersistedWorkspaceSessionSchema>;
 
 export const ApplicationViewSchema = z.enum(['workspace', 'standalone-chat']);
 export type ApplicationView = z.infer<typeof ApplicationViewSchema>;

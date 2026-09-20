@@ -1,12 +1,10 @@
 import {
   ApplicationSessionSchema,
-  PersistedWorkspaceSessionSchema,
   TerminalPaneIdSchema,
   TerminalTabIdSchema,
   WorkspaceTabGroupIdSchema,
   WorkspaceSessionSchema,
   type ApplicationSession,
-  type PersistedWorkspaceSession,
   type ProviderInstanceId,
   type TerminalLayoutNode,
   type TerminalTab,
@@ -16,6 +14,7 @@ import {
   type WorkspaceTab,
   type WorkspaceId,
   type WorkspaceSession,
+  type WorkspaceSessionInput,
 } from '@hearth/contracts';
 
 export const DEFAULT_WORKSPACE_SIDEBAR_WIDTH = 320;
@@ -31,7 +30,7 @@ export function workspaceRootGroupId(workspaceId: WorkspaceId): WorkspaceTabGrou
 export function createWorkspaceSession(workspaceId: WorkspaceId): WorkspaceSession {
   const rootGroupId = workspaceRootGroupId(workspaceId);
   return WorkspaceSessionSchema.parse({
-    schemaVersion: 3,
+    schemaVersion: 1,
     workspaceId,
     tabs: [],
     activeTabId: null,
@@ -83,29 +82,6 @@ export function createTerminalTab(input: CreateTerminalTabInput): TerminalTab {
     layout: { kind: 'leaf', paneId },
     panes: [{ id: paneId, target: { kind: 'local' }, cwd: { kind: 'workspace' }, createdAt, ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}) }],
   };
-}
-
-/** Converts early v1 Terminal placeholders into the canonical v1 pane model without starting runtime resources. */
-export function migrateWorkspaceSession(input: PersistedWorkspaceSession): WorkspaceSession {
-  const persisted = PersistedWorkspaceSessionSchema.parse(input);
-  const tabIds = persisted.tabs.map((tab) => tab.id);
-  if (new Set(tabIds).size !== tabIds.length) throw new Error('Workspace session contains duplicate tab identity.');
-  if (persisted.schemaVersion === 3) return persisted;
-  const rootGroupId = workspaceRootGroupId(persisted.workspaceId);
-  const tabs = persisted.tabs.map((tab) =>
-    tab.kind === 'terminal' && !('panes' in tab)
-      ? createTerminalTab({ id: tab.id, paneId: `${tab.id}:pane`, title: tab.title, createdAt: tab.createdAt })
-      : tab,
-  );
-  return WorkspaceSessionSchema.parse({
-    ...persisted,
-    schemaVersion: 3,
-    tabs,
-    activeTabId: tabs.some((tab) => tab.id === persisted.activeTabId) ? persisted.activeTabId : tabs[0]?.id ?? null,
-    tabGroups: [{ id: rootGroupId, tabIds: tabs.map((tab) => tab.id), activeTabId: tabs.some((tab) => tab.id === persisted.activeTabId) ? persisted.activeTabId : tabs[0]?.id ?? null }],
-    mainLayout: { kind: 'leaf', groupId: rootGroupId },
-    focusedGroupId: rootGroupId,
-  });
 }
 
 function collectLeafIds(node: TerminalLayoutNode, result: string[] = []): string[] {
@@ -432,12 +408,9 @@ export function activateWorkspaceTab(session: WorkspaceSession, tabId: string): 
 }
 
 /** Validates stable identities and repairs active references without changing a valid layout. */
-export function normalizeWorkspaceSession(input: PersistedWorkspaceSession): WorkspaceSession {
-  const parsed = migrateWorkspaceSession(input);
-  const ids = new Set<string>();
+export function normalizeWorkspaceSession(input: WorkspaceSessionInput): WorkspaceSession {
+  const parsed = WorkspaceSessionSchema.parse(input);
   for (const tab of parsed.tabs) {
-    if (ids.has(tab.id)) throw new Error(`Workspace session contains duplicate tab ${tab.id}.`);
-    ids.add(tab.id);
     if (!isTerminalTab(tab)) continue;
     const paneIds: string[] = tab.panes.map((pane) => pane.id);
     if (new Set(paneIds).size !== paneIds.length) throw new Error(`Terminal tab ${tab.id} contains duplicate pane ids.`);
