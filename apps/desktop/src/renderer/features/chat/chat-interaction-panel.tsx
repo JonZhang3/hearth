@@ -48,7 +48,7 @@ export function ChatInteractionPanel({ activity, count, busy, error, onApproval,
     className="rounded-[22px] border border-border/80 bg-card shadow-sm dark:shadow-none"
     actions={<div className="flex flex-wrap gap-2">{activity.interaction?.options?.map((option) => <Button key={option.id} type="button" size="sm" disabled={busy} variant={option.id === 'accept' ? 'default' : 'outline'} className="rounded-full" onClick={() => activity.requestId && onApproval(activity.requestId, option.id)}>{t(`chatResponse.${option.label}`, { defaultValue: option.label })}</Button>)}</div>}
   >
-    <pre className="app-scrollbar code-font-size max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono">{activity.interaction?.description ?? activity.detail ?? activity.title}</pre>
+    <pre className="app-scrollbar code-font-size max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono">{activity.interaction?.description ?? activity.detail ?? (activity.payload.method === 'item/fileChange/requestApproval' ? `${t('chatResponse.edit')} · ${t('chatResponse.approval')}` : activity.title)}</pre>
     {activity.interaction?.url ? <Button type="button" size="sm" variant="link" onClick={() => void window.hearth.openExternal(activity.interaction!.url!)}>{activity.interaction.url}</Button> : null}
     {error ? <p role="alert" className="mt-2 text-destructive">{error}</p> : null}
   </ApprovalCard>;

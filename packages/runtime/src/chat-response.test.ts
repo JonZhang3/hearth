@@ -101,6 +101,17 @@ test('file-change lifecycle keeps one tool Activity and never regresses its term
   h.close();
 });
 
+test('file-change approval describes the matching tool files', () => {
+  const h = harness();
+  const tool = { toolName: 'fileChange', toolCallId: 'change', itemType: 'file-change', action: 'edit', status: 'inProgress' };
+  h.publish('item.started', { ...tool, changedFiles: ['/workspace/src/view.ts', '/workspace/src/app.ts', '/workspace/src/view.ts'] }, { itemId: 'change' });
+  h.publish('approval.requested', { method: 'item/fileChange/requestApproval', params: { reason: null, grantRoot: null } }, { requestId: 'request', itemId: 'change' });
+
+  const approval = [...h.activities.values()].find((activity) => activity.kind === 'approval');
+  expect(approval?.interaction?.description).toBe('src/app.ts\nsrc/view.ts');
+  h.close();
+});
+
 test('warnings are settled notifications and request resolution retains its original turn', () => {
   const h = harness();
   h.publish('runtime.warning', { method: 'warning', params: { message: 'Configuration needs attention.' } });

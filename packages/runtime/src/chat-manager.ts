@@ -111,6 +111,20 @@ export function normalizeProviderChangedFilePath(workspacePath: string | undefin
   return parsed.success ? parsed.data : null;
 }
 
+/** Describes the file-change tool that a native approval references without exposing paths outside the Workspace. */
+function describeFileChangeApproval(itemId: string, activities: readonly ChatActivity[], workspacePath?: string): string | undefined {
+  const paths = activities.flatMap((activity) => {
+    if (activity.kind !== 'tool' || (activity.itemId !== itemId && activity.toolCallId !== itemId)) return [];
+    const tool = ProviderToolActivityPayloadSchema.safeParse(activity.payload);
+    if (!tool.success || tool.data.itemType !== 'file-change') return [];
+    return tool.data.changedFiles?.flatMap((filePath) => {
+      const relativePath = normalizeProviderChangedFilePath(workspacePath, filePath);
+      return relativePath ? [relativePath] : [];
+    }) ?? [];
+  });
+  return [...new Set(paths)].sort().join('\n') || undefined;
+}
+
 type ProviderFilePatch = { path: string; diff: string };
 
 /** Reads an object-shaped Provider value without trusting its native payload. */
@@ -1607,7 +1621,20 @@ export class ChatManager {
     // Later progress notifications cannot overwrite a stronger terminal outcome.
     const terminalRank = { pending: 0, running: 0, resolved: 1, done: 2, failed: 3 } as const;
     const status = existing && terminalRank[existing.status] > terminalRank[nextStatus] ? existing.status : nextStatus;
-    const interaction = projectChatInteraction(event) ?? existing?.interaction;
+    const projectedInteraction = projectChatInteraction(event);
+    const fileChangeApprovalDescription = event.type === 'approval.requested'
+      && event.payload.method === 'item/fileChange/requestApproval'
+      && event.itemId
+      && !projectedInteraction?.description
+      ? describeFileChangeApproval(
+          event.itemId,
+          this.storage.listPendingChatActivities(thread.id, event.turnId),
+          this.storage.getWorkspace?.(thread.workspaceId)?.path,
+        )
+      : undefined;
+    const interaction = projectedInteraction
+      ? { ...projectedInteraction, ...(fileChangeApprovalDescription ? { description: fileChangeApprovalDescription } : {}) }
+      : existing?.interaction;
     if (payload.answers && typeof payload.answers === 'object' && interaction?.questions?.some((question) => question.secret)) {
       const privateIds = new Set(interaction.questions.filter((question) => question.secret).map((question) => question.id));
       payload.answers = Object.fromEntries(Object.entries(payload.answers).map(([id, answer]) => [id, privateIds.has(id) ? [] : answer]));
