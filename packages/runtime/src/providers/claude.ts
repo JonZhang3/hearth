@@ -79,6 +79,28 @@ const CLAUDE_SUBSCRIPTION_LABELS: Readonly<Record<string, string>> = {
   free: 'Claude Free Subscription',
 };
 
+function toTitleCaseWords(value: string): string {
+  return value
+    .split(/[\s_-]+/g)
+    .filter(Boolean)
+    .map((word) => word[0]!.toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
+}
+
+/**
+ * The CLI's `auth status --json` reports short codes (`pro`, `max5`), but the
+ * Agent SDK's `initializationResult().account.subscriptionType` reports
+ * human-readable names (`Claude Pro`) that don't match those dictionary keys.
+ * Fall back to formatting the raw value instead of dropping the tier.
+ */
+function claudeSubscriptionLabel(subscriptionType: string): string {
+  const normalized = subscriptionType.toLowerCase().replace(/[\s_-]+/g, '');
+  const known = CLAUDE_SUBSCRIPTION_LABELS[normalized];
+  if (known) return known;
+  const tierName = toTitleCaseWords(subscriptionType).replace(/^Claude\s+/, '');
+  return /subscription$/i.test(tierName) ? `Claude ${tierName}` : `Claude ${tierName} Subscription`;
+}
+
 const CLAUDE_API_PROVIDER_LABELS: Readonly<Record<string, string>> = {
   bedrock: 'Amazon Bedrock',
   vertex: 'Google Vertex AI',
@@ -130,8 +152,7 @@ export function mapClaudeAuth(value: unknown, evidence: ClaudeAuthEvidence): Pro
   const email = readString(account, 'email') ?? evidence.email;
   const subscriptionType = readString(account, 'subscriptionType') ?? evidence.subscriptionType;
   const apiProvider = readString(account, 'apiProvider') ?? evidence.apiProvider;
-  const normalizedSubscription = subscriptionType?.toLowerCase().replace(/[\s_-]+/g, '');
-  const subscriptionLabel = normalizedSubscription ? CLAUDE_SUBSCRIPTION_LABELS[normalizedSubscription] : undefined;
+  const subscriptionLabel = subscriptionType ? claudeSubscriptionLabel(subscriptionType) : undefined;
   const providerLabel = apiProvider && apiProvider !== 'firstParty' ? CLAUDE_API_PROVIDER_LABELS[apiProvider] : undefined;
   const apiKeySource = readString(account, 'apiKeySource');
   const tokenSource = readString(account, 'tokenSource');

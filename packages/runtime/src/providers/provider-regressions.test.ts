@@ -627,6 +627,26 @@ describe('provider regression coverage', () => {
     });
   });
 
+  test('Claude formats human-readable subscription names from the Agent SDK account payload', () => {
+    // The SDK's initializationResult().account.subscriptionType reports names like
+    // "Claude Pro" rather than the CLI's short codes ("pro"), and must still resolve
+    // to a tier label instead of falling back to the generic "Claude Account".
+    expect(mapClaudeAuth({
+      email: 'developer@example.com',
+      subscriptionType: 'Claude Pro',
+    }, { status: 'authenticated', authMethod: 'claude.ai' })).toEqual({
+      status: 'authenticated',
+      account: 'developer@example.com',
+      label: 'Claude Pro Subscription',
+    });
+    expect(mapClaudeAuth({
+      subscriptionType: 'Claude Max',
+    }, { status: 'authenticated', authMethod: 'claude.ai' })).toEqual({
+      status: 'authenticated',
+      label: 'Claude Max Subscription',
+    });
+  });
+
   test('Claude treats CLI status as authoritative and distinguishes credential sources', () => {
     const signedOut = parseClaudeAuthStatus({
       stdout: JSON.stringify({ loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' }),
