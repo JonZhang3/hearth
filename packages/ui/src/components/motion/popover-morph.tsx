@@ -508,7 +508,7 @@ export function MorphPopoverContent({
                 maxHeight: position?.availableHeight,
               }}
               className={cn(
-                "overflow-hidden border border-border bg-background",
+                "overflow-hidden border border-border bg-popover",
                 className,
               )}
             >

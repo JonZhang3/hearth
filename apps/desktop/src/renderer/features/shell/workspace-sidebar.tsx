@@ -279,7 +279,7 @@ function CollapsedAgentGroups({ summaries, receipts, renderAgent, activeKey, t }
     {groups.map(({ activity, keys }) => {
       const entries = keys.flatMap((key) => { const summary = byKey.get(key); return summary ? [summary] : []; });
       if (!entries.length) return null;
-      return <li key={activity} className="flex shrink-0 items-center gap-1.5 rounded-md bg-sidebar-accent/40 px-1 py-0.5">
+      return <li key={activity} className="flex shrink-0 items-center gap-1.5 rounded-md bg-sidebar-accent/30 px-1 py-0.5">
         <AgentActivityIndicator activity={aggregateActivity(entries.map((summary) => visibleAgentActivity(summary, receipts))) ?? 'idle'} showLabel={false} tooltip={false} t={t} />
         <ul className="isolate flex items-center [&>li+li]:-ml-1">{entries.slice(0, COLLAPSED_AGENT_GROUP_LIMIT).map((summary) => renderAgent(summary, true))}</ul>
         {entries.length > COLLAPSED_AGENT_GROUP_LIMIT ? <Popover open={openGroup === activity} onOpenChange={(open) => { setOpenGroup(open ? activity : undefined); if (open) setHeldGroups((current) => current ?? currentGroups); }}>
@@ -448,7 +448,7 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
                   <HoverCardTrigger asChild>
                     {/* Keep both row actions inside one non-button trigger so moving to Archive preserves the HoverCard. */}
                     <div className="relative">
-                      <SidebarMenuSubButton asChild isActive={active} className={cn('translate-x-0 text-muted-foreground transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sidebar-hover hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent', !compact ? 'w-full pl-3 pr-1.5 group-hover/agent:bg-sidebar-hover group-hover/agent:text-sidebar-accent-foreground group-hover/agent:data-active:bg-sidebar-accent' : 'size-6 justify-center rounded-sm bg-sidebar px-0 ring-1 ring-sidebar-border')}>
+                      <SidebarMenuSubButton asChild isActive={active} className={cn('translate-x-0 text-muted-foreground transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sidebar-hover hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent', !compact ? 'w-full pl-3 pr-1.5 group-hover/agent:bg-sidebar-hover group-hover/agent:text-sidebar-accent-foreground group-hover/agent:data-active:bg-sidebar-accent' : 'size-6 justify-center rounded-sm bg-sidebar px-0 ring-1 ring-border')}>
                         <button
                           type="button"
                           aria-label={!compact ? undefined : summary.title}
@@ -534,7 +534,7 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
       key={workspace.id}
       className={cn(
         'rounded-lg transition-colors duration-150 ease-out motion-reduce:transition-none',
-        workspaceActive && 'bg-sidebar-accent/40',
+        workspaceActive && 'bg-sidebar-accent/30',
       )}
     >
       <ContextMenu onOpenChange={(open) => { if (open) setWorkspaceCardOpen(false); }}><ContextMenuTrigger asChild><div>
