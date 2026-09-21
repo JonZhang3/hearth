@@ -1173,6 +1173,13 @@ function TurnFoldRow({ durationMs, expandable, expanded, onExpandedChange }: { d
   </button>;
 }
 
+/** Resumed Claude Code sessions can carry paste-wrapper markers verbatim in User content; strip them, and the newline each tag introduces, for display. */
+const PASTED_CONTENT_OPEN_TAG = /<pasted_content(?:\s+id="[^"]*")?>\n?/g;
+const PASTED_CONTENT_CLOSE_TAG = /\n?<\/pasted_content(?:\s+id="[^"]*")?>/g;
+function stripPastedContentTags(content: string): string {
+  return content.includes('<pasted_content') ? content.replace(PASTED_CONTENT_OPEN_TAG, '').replace(PASTED_CONTENT_CLOSE_TAG, '') : content;
+}
+
 const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, message, terminal, turnFileSummary, latestFileTurnId, revertMessage, workspaceId, workspacePath, onOpenFile, onPlanExpandedChange }: { onPresentationChange: (messageId: string, turnId: TurnId | null | undefined, pending: boolean) => void; message: ChatMessage; terminal: boolean; turnFileSummary?: ChatTurnFileSummary; latestFileTurnId?: TurnId; revertMessage?: ChatMessage; workspaceId: WorkspaceId; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void; onPlanExpandedChange: PlanExpandedChange }) {
   const { t, i18n } = useTranslation();
   const user = message.role === 'user';
@@ -1187,7 +1194,8 @@ const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, mess
   if (message.stream === 'reasoning') {
     return <ReasoningMessage message={presentedMessage} settled={presentation.settled} />;
   }
-  const collapsible = user && (presentedMessage.content.length > 420 || presentedMessage.content.split('\n').length > 6);
+  const displayContent = user ? stripPastedContentTags(presentedMessage.content) : presentedMessage.content;
+  const collapsible = user && (displayContent.length > 420 || displayContent.split('\n').length > 6);
   const completedParts = !user && !presentedMessage.proposedPlan ? splitProposedPlan(presentedMessage.content) : undefined;
   const streamingParts = !user && !presentedMessage.proposedPlan && presentedMessage.status === 'streaming' ? splitStreamingProposedPlan(presentedMessage.content) : undefined;
   const parts = completedParts ?? streamingParts;
@@ -1209,7 +1217,7 @@ const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, mess
       <CopyMessageButton content={message.content} label={t('chat.copyMessage')} />
     </MessageFooter> : null}
   </div>;
-  const body = <>{parts?.before ? <ChatMarkdown content={parts.before} streaming={false} threadId={message.threadId} codeBlockStateKey={`${message.id}:before`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}{plan !== undefined ? <ChatPlanCard message={presentedMessage} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(message.id, expanded, anchor)} /> : <ChatMarkdown content={presentedMessage.content} streaming={presentedMessage.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:body`} workspaceId={workspaceId} workspacePath={workspacePath} document={user ? message.document : undefined} onOpenFile={onOpenFile} />}
+  const body = <>{parts?.before ? <ChatMarkdown content={parts.before} streaming={false} threadId={message.threadId} codeBlockStateKey={`${message.id}:before`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}{plan !== undefined ? <ChatPlanCard message={presentedMessage} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(message.id, expanded, anchor)} /> : <ChatMarkdown content={displayContent} streaming={presentedMessage.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:body`} workspaceId={workspaceId} workspacePath={workspacePath} document={user ? message.document : undefined} onOpenFile={onOpenFile} />}
     {parts?.after ? <ChatMarkdown content={parts.after} streaming={presentedMessage.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:after`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
     {supplemental}
   </>;
@@ -1225,7 +1233,7 @@ const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, mess
         {turnFileSummary ? <ChatChangedFilesCard summary={turnFileSummary} threadId={message.threadId} revertMessage={revertMessage} defaultExpanded={turnFileSummary.turnId === latestFileTurnId} /> : null}
         {showFooter ? <MessageFooter className="opacity-100 transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/message:opacity-100 [@media(hover:hover)]:group-focus-within/message:opacity-100">
           <MessageTimestamp value={user ? message.createdAt : message.updatedAt} locale={i18n.resolvedLanguage} />
-          <CopyMessageButton content={message.content} label={t('chat.copyMessage')} />
+          <CopyMessageButton content={user ? stripPastedContentTags(message.content) : message.content} label={t('chat.copyMessage')} />
           {user && message.canRevert ? <ChatRevertButton message={message} /> : null}
         </MessageFooter> : null}
       </MessageContent>
