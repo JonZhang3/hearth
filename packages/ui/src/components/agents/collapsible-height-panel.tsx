@@ -10,6 +10,12 @@ export interface CollapsibleHeightPanelProps
   contentRef: (node: HTMLDivElement | null) => void;
   /** The frame's animated height — `'auto'` once expanded, a measured pixel value once collapsed. */
   height: number | "auto";
+  /** The collapsed window stated in CSS, applied only while `height` is still `'auto'`. A
+   * measurement lands a commit after the mount, so without it that first commit lays the content
+   * out at full height — and a virtualized list measures rows as they mount, recording that
+   * height and positioning everything below the row against it. A conservative upper bound is
+   * enough; the measured value takes over on the next commit. */
+  collapsedWindow?: string;
   contentClassName?: string;
   children?: ReactNode;
 }
@@ -23,6 +29,7 @@ export interface CollapsibleHeightPanelProps
 export function CollapsibleHeightPanel({
   contentRef,
   height,
+  collapsedWindow,
   contentClassName,
   className,
   children,
@@ -36,7 +43,7 @@ export function CollapsibleHeightPanel({
       // height never lands and the content stays at full height until something re-triggers it.
       animate={{ height }}
       className={cn("transition-[mask-image] duration-200", className)}
-      style={{ overflow: "hidden" }}
+      style={{ overflow: "hidden", maxHeight: height === "auto" ? collapsedWindow : undefined }}
       {...props}
     >
       <div ref={contentRef} className={contentClassName}>

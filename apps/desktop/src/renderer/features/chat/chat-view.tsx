@@ -5,7 +5,7 @@ import { ChatQuestionHistory } from './chat-question-history';
 import { toolAwaitsApproval } from './chat-interaction-state';
 import { TEXT_SHIMMER_CLASS_NAME, TEXT_SHIMMER_KEYFRAMES, textShimmerStyle } from '@hearth/ui/lib/text-shimmer';
 import { useChatDisclosureIds } from './chat-disclosure';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { useVirtualizer, type ScrollToOptions as VirtualScrollToOptions, type VirtualItem, type Virtualizer } from '@tanstack/react-virtual';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { AlertCircleIcon, ArrowDown01Icon, ArrowRight01Icon, Attachment01Icon, CancelCircleIcon, CheckmarkCircle02Icon, ComputerTerminal01Icon, Copy01Icon, Edit02Icon, EllipsisIcon, File01Icon, MinusSignIcon, PencilLineIcon, Search01Icon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Tick02Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
 import type { BrowserPendingReference, ChatActivity, ChatContext, ChatMessage, ChatMessageId, ChatTab, ChatTurnFileSummary, ModelSelection, ProjectWithWorkspaces, TurnId, Workspace, WorkspaceId } from '@hearth/contracts';
@@ -64,6 +64,13 @@ const CHAT_ANCHOR_RESTORE_WINDOW_MS = 320;
 const CHAT_TIMELINE_DISCLOSURE_MOTION_BUFFER_MS = 140;
 
 type PlanExpandedChange = (disclosureId: string, expanded: boolean, anchor: HTMLElement) => void;
+
+/** Reports whether a resized row sits entirely above the fold, so compensating for it preserves
+ * the reading position rather than shifting it. See the call site for why this replaces the
+ * virtualizer's own predicate. */
+function shouldCompensateRowResize(item: VirtualItem, _delta: number, instance: Virtualizer<HTMLDivElement, Element>): boolean {
+  return item.end <= (instance.scrollOffset ?? 0) + instance.scrollAdjustments;
+}
 
 /** Resolves how far a row sits above the viewport top, equivalent to `scrollTop - start`. Rows are
  * absolutely positioned and translated, so only the live rects carry this. The viewport's own
@@ -325,7 +332,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   /** Retains the reading position a Plan was opened from, so collapsing it returns there. */
   const planDisclosureAnchors = useRef(new Map<string, { offset: number; wasFollowing: boolean }>());
   /** Lets code defined before the virtualizer exists still reach its current instance. */
-  const virtualizerRef = useRef<{ scrollToOffset: (toOffset: number) => void } | null>(null);
+  const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(null);
+  /** Records a scroll the virtualizer drove, for the next interruption to settle. */
+  const virtualizerScrollPendingRef = useRef(false);
   const pendingScrollPersistenceRef = useRef<ChatScrollState | null>(null);
   const scrollPersistenceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const restoreFrames = useRef(new Set<number>());
@@ -400,10 +409,19 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     cancelFollowScroll();
     programmaticScrollRef.current = null;
     positioningCleanup.current?.();
-    // A prior scrollToIndex/scrollToOffset keeps re-asserting its target for several frames
-    // after the call returns, which otherwise fights a scroll the user starts in that window
-    // (most noticeably right after a Tab opens and jumps to the bottom). Re-targeting the
-    // virtualizer at the viewport's current offset settles that reconciliation immediately.
+    // A prior scrollToIndex keeps re-asserting its target for several frames after the call
+    // returns, which otherwise fights a scroll the user starts in that window (most noticeably
+    // right after a Tab opens and jumps to the bottom). Re-targeting the virtualizer at the
+    // viewport's current offset settles that reconciliation immediately.
+    //
+    // This only runs when the virtualizer actually has a target of its own to settle. Doing it
+    // unconditionally — this is reached from every wheel event — re-entered its programmatic
+    // scroll state on each one, and that state does not clear again until the offset holds
+    // still, so it stayed live for the whole gesture. While it is live the virtualizer treats
+    // the reader's scrolling as its own and keeps measuring rows synchronously as they mount,
+    // which it otherwise defers to the async observer precisely to stay off the gesture.
+    if (!virtualizerScrollPendingRef.current) return;
+    virtualizerScrollPendingRef.current = false;
     const viewport = viewportRef.current;
     if (viewport) virtualizerRef.current?.scrollToOffset(viewport.scrollTop);
   }, [cancelFollowScroll]);
@@ -547,8 +565,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const workspaceOwner = useMemo(() => projects.find(({ workspaces }) => workspaces.some(({ id }) => id === tab.workspaceId)), [projects, tab.workspaceId]);
   const workspace = useMemo(() => workspaceOwner?.workspaces.find(({ id }) => id === tab.workspaceId), [tab.workspaceId, workspaceOwner]);
   const workspacePath = workspace?.path;
+  // `useFlushSync` stays at its default: the virtualizer writes `scrollTop` synchronously inside
+  // its ResizeObserver callback to compensate a resize above the fold, and only a synchronous
+  // re-render commits the rows' new positions in that same paint. Deferring it lets the browser
+  // paint one frame pairing the new `scrollTop` with the old row positions, which the reader sees
+  // as the viewport jumping by the resize delta and snapping back.
   const virtualizer = useVirtualizer({
-    useFlushSync: false,
     count: rows.length,
     getScrollElement: () => viewportRef.current,
     estimateSize: (index) => rows[index]?.type === 'message' ? 92 : 76,
@@ -558,10 +580,34 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     scrollPaddingStart: CHAT_ANCHOR_OFFSET,
     paddingEnd: endPadding + composerHeight,
     scrollMargin: loadEarlierOffset,
+    // A virtualizer-driven scroll has landed once it stops reporting motion, so the target an
+    // interruption would have had to settle is gone with it.
+    onChange: (instance) => { if (!instance.isScrolling) virtualizerScrollPendingRef.current = false; },
   });
-  // Preserve the reading position when already-passed rows resize, including during backward scrolling.
-  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => item.end <= (viewportRef.current?.scrollTop ?? 0);
+  // Compensates a row resizing entirely above the fold, so the reading position survives it.
+  //
+  // Deliberately narrower than the virtualizer's own predicate on a first measurement, and wider
+  // on later ones. A row that merely *spans* the fold grows below the reader's anchor, so
+  // shifting by its delta would drag the viewport down — that holds whether the row is being
+  // measured for the first time or the hundredth, and the default only guards the latter case.
+  // The default also skips re-measurements entirely while a backward scroll is in flight, which
+  // assumes row heights are stable once measured. Timeline rows are not: images resolve, KaTeX
+  // and highlighting land, a Plan settles from its clamp. Leaving those uncompensated is exactly
+  // what makes the Timeline drift under the reader — down as a row above grows, up as one
+  // shrinks — so the compensation stays direction-agnostic here.
+  //
+  // The fold is read off the instance rather than the DOM: consecutive rows resizing in one
+  // observer callback each compensate in turn, and only `scrollAdjustments` carries the writes
+  // that have not reached `scrollTop` yet.
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = shouldCompensateRowResize;
   virtualizerRef.current = virtualizer;
+
+  /** Scrolls the Timeline and records the target for the next interruption to settle. */
+  const scrollTimelineToIndex = useCallback((index: number, options: VirtualScrollToOptions) => {
+    virtualizerScrollPendingRef.current = true;
+    virtualizer.scrollToIndex(index, options);
+  }, [virtualizer]);
+
   const collapsingTurnOffsets = useMemo(
     () => turnCollapseOffsets(rows, virtualizer.measurementsCache, collapsingTurns),
     [collapsingTurns, rows, virtualizer.measurementsCache],
@@ -779,17 +825,17 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     followOutputRef.current = saved.followOutput;
     queueRestoreFrame(() => {
       if (saved.followOutput) {
-        virtualizer.scrollToIndex(rows.length - 1, { align: 'end' });
+        scrollTimelineToIndex(rows.length - 1, { align: 'end' });
         return;
       }
       const anchorIndex = saved.anchorId ? rows.findIndex(({ id }) => id === saved.anchorId) : -1;
       if (anchorIndex < 0) {
         followOutputRef.current = true;
         setChatScroll(tab.threadId, { followOutput: true });
-        virtualizer.scrollToIndex(rows.length - 1, { align: 'end' });
+        scrollTimelineToIndex(rows.length - 1, { align: 'end' });
         return;
       }
-      virtualizer.scrollToIndex(anchorIndex, { align: 'start' });
+      scrollTimelineToIndex(anchorIndex, { align: 'start' });
       queueRestoreFrame(() => {
         let stopped = false;
         const expiresAt = performance.now() + CHAT_ANCHOR_RESTORE_WINDOW_MS;
@@ -811,7 +857,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         settle();
       });
     });
-  }, [queueRestoreFrame, rows, setChatScroll, tab.threadId, virtualizer, writeScrollTop]);
+  }, [queueRestoreFrame, rows, scrollTimelineToIndex, setChatScroll, tab.threadId, virtualizer, writeScrollTop]);
 
   /** Restores the first visible row after older Turn rows are prepended. */
   useLayoutEffect(() => {
@@ -822,13 +868,13 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     followOutputRef.current = false;
     historyAnchorRef.current = null;
     if (index < 0) return;
-    virtualizer.scrollToIndex(index, { align: 'start' });
+    scrollTimelineToIndex(index, { align: 'start' });
     queueRestoreFrame(() => {
       const viewport = viewportRef.current;
       const item = virtualizer.getVirtualItems().find((candidate) => candidate.index === index);
       if (viewport && item) viewport.scrollTop = item.start + anchor.offset;
     });
-  }, [chatState?.loading, queueRestoreFrame, rows, virtualizer]);
+  }, [chatState?.loading, queueRestoreFrame, rows, scrollTimelineToIndex, virtualizer]);
 
   /** Positions each submitted user message once while retaining live follow until user navigation. */
   useLayoutEffect(() => {
@@ -1122,7 +1168,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
           setEndPadding(CHAT_ANCHOR_OFFSET);
           setShowScrollToBottom(false);
           setChatScroll(tab.threadId, { followOutput: true });
-          virtualizer.scrollToIndex(rows.length - 1, { align: 'end' });
+          scrollTimelineToIndex(rows.length - 1, { align: 'end' });
           queueRestoreFrame(() => finishProcessRef.current?.());
         }}><HugeiconsIcon icon={ArrowDown01Icon} className="size-4" aria-hidden="true" /></Button> : null}
         {rows.length >= 24 ? <TimelineMinimap
@@ -1133,7 +1179,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
           viewportId={timelineViewportId}
           bottomInset={Math.max(96, composerHeight + 16)}
           onInteractionStart={() => { interruptAutomaticPositioning(); followOutputRef.current = false; }}
-          onSelectRow={(index) => virtualizer.scrollToIndex(index, { align: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}
+          onSelectRow={(index) => scrollTimelineToIndex(index, { align: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}
         /> : null}
       </div>
 
@@ -1444,6 +1490,18 @@ function CopyMessageButton({ content, label }: { content: string; label: string 
   return <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon-xs" aria-label={label} onClick={() => void window.hearth.clipboard.writeText(content)}><HugeiconsIcon icon={Copy01Icon} className="size-3.5" aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{label}</TooltipContent></Tooltip>;
 }
 
+/** Retains one formatter per language: constructing an `Intl` formatter carries ICU setup cost,
+ * and Tool group rows format their summary on every render the Timeline commits while scrolling. */
+const toolSummaryFormatters = new Map<string, Intl.ListFormat>();
+function toolSummaryFormatter(language: string | undefined): Intl.ListFormat {
+  const key = language ?? '';
+  const retained = toolSummaryFormatters.get(key);
+  if (retained) return retained;
+  const formatter = new Intl.ListFormat(language, { style: 'short', type: 'conjunction' });
+  toolSummaryFormatters.set(key, formatter);
+  return formatter;
+}
+
 /** Shows the latest live call or a compact summary while retaining memoized call rows when expanded. */
 function ToolActivityGroup({ activities, summary, active, expanded, onExpandedChange }: { activities: ChatActivity[]; summary: ChatToolGroupSummary; active: boolean; expanded: boolean; onExpandedChange: (expanded: boolean) => void }) {
   const { t, i18n } = useTranslation();
@@ -1453,7 +1511,7 @@ function ToolActivityGroup({ activities, summary, active, expanded, onExpandedCh
   const soleAction = summary.actions.length === 1 ? summary.actions[0] : undefined;
   const icon = soleAction?.action === 'read' ? File01Icon : soleAction?.action === 'edit' ? PencilLineIcon : soleAction?.action === 'run' ? ComputerTerminal01Icon : soleAction?.action === 'search' ? Search01Icon : Wrench01Icon;
   const labels = summary.actions.map(({ action, count }) => t(`chatResponse.toolSummary.${action}`, { count }));
-  const label = new Intl.ListFormat(i18n.resolvedLanguage, { style: 'short', type: 'conjunction' }).format(labels);
+  const label = toolSummaryFormatter(i18n.resolvedLanguage).format(labels);
   return <div className="space-y-0.5 text-sm">
     <button type="button" className="flex min-h-6 w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-muted-foreground transition-colors duration-150 hover:bg-muted/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70" aria-expanded={expanded} aria-label={summary.failed ? `${label}, ${t('chatResponse.failed')}` : label} onClick={() => onExpandedChange(!expanded)}>
       <span className="flex size-6 shrink-0 items-center justify-center"><HugeiconsIcon icon={icon} className="size-4 text-muted-foreground/70" aria-hidden="true" /></span>

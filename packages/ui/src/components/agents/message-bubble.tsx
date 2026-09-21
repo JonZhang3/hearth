@@ -351,6 +351,10 @@ export function MessageBubbleCollapsible({
         contentRef={contentRef}
         contentClassName={contentClassName}
         height={targetHeight ?? "auto"}
+        // `lh` states the same whole-line window `clampToLines` measures. It reads the frame's
+        // own line-height and leaves out the content's padding, so it is a lower bound rather
+        // than that exact height — close enough to keep the row's first measurement honest.
+        collapsedWindow={currentOpen ? undefined : `calc(${collapsedLines} * 1lh)`}
         transition={
           isFirstSettle
             ? { duration: 0 }

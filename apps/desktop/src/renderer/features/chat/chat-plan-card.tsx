@@ -225,6 +225,7 @@ export function ChatPlanCard({ message, content, workspaceId, workspacePath, onO
       // The open target stays `'auto'` rather than the measured height so streamed text is
       // never clipped by a height animation chasing it one token behind.
       height={previewHeight ?? 'auto'}
+      collapsedWindow={clamped ? `${PLAN_COLLAPSED_HEIGHT}px` : undefined}
       transition={streaming || isFirstSettle || reduce
         ? { duration: 0 }
         : { duration: (open ? CHAT_DISCLOSURE_ENTER_DURATION_MS : CHAT_DISCLOSURE_EXIT_DURATION_MS) / 1_000, ease: EASE_OUT }}
