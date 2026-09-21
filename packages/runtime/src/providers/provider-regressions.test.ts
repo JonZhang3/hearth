@@ -152,6 +152,27 @@ describe('provider regression coverage', () => {
     expect(transcript.activities).toEqual([]);
   });
 
+  test('Claude history routes a background agent completion to its tool activity instead of a user message', async () => {
+    const rows = [
+      { uuid: 'launch', type: 'assistant', message: { model: 'claude-sonnet-5', content: [{ type: 'tool_use', id: 'toolu_agent1', name: 'Agent', input: { description: 'Trivial done task' } }] } },
+      { uuid: 'launch-result', type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_agent1', content: 'Async agent launched successfully.' }] } },
+      { uuid: 'notification', type: 'user', message: { content: '<task-notification>\n<task-id>agent1</task-id>\n<tool-use-id>toolu_agent1</tool-use-id>\n<status>completed</status>\n<summary>Agent "Trivial done task" finished</summary>\n<result>done</result>\n</task-notification>' } },
+      { uuid: 'assistant-reply', type: 'assistant', message: { model: 'claude-sonnet-5', content: [{ type: 'text', text: 'The background agent finished.' }] } },
+    ];
+    const adapter = new ClaudeAdapter(config('claude'), (async () => rows) as any);
+
+    const transcript = await adapter.readHistory({
+      nativeSessionId: 'claude-task-notification', title: 'Claude task notification', createdAt: '2026-09-14T00:00:00.000Z', updatedAt: '2026-09-14T00:00:03.000Z',
+    }, '/tmp/hearth-provider-test');
+
+    expect(transcript.messages.every((message) => message.role !== 'user')).toBe(true);
+    const agentActivities = transcript.activities.filter((activity) => activity.toolCallId === 'toolu_agent1');
+    expect(agentActivities.length).toBeGreaterThan(0);
+    const notificationActivity = agentActivities.at(-1);
+    expect(notificationActivity).toEqual(expect.objectContaining({ title: 'Agent "Trivial done task" finished', detail: 'done', status: 'done' }));
+    expect(ProviderToolActivityPayloadSchema.parse(notificationActivity?.payload)).toMatchObject({ itemType: 'subagent', status: 'completed' });
+  });
+
   test('Codex archives a loaded conversation through its owning client', async () => {
     const adapter = new CodexAdapter(config('codex')) as any;
     const requests: unknown[] = [];

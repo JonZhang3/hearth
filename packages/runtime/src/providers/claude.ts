@@ -5,7 +5,7 @@ import type { ApprovalResponseInput, ProviderAuth, ProviderCapabilities, Provide
 import { ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
 import { getFastMode, getReasoningAuto, getReasoningEffort, REASONING_EFFORT_OFF } from '@hearth/core';
 import type { InterruptTurnInput, NativeHistorySession, NativeHistoryTranscript, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
-import { historyText, historyTimestamp, normalizeHistoryMessage } from '../provider-history-normalizer.ts';
+import { historyText, historyTimestamp, historyToolActivity, normalizeHistoryMessage } from '../provider-history-normalizer.ts';
 import { AsyncQueue } from '../async-queue';
 import { HearthRuntimeError } from '../errors';
 import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runCommandResult, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from './shared';
@@ -243,6 +243,20 @@ export class ClaudeAdapter implements ProviderAdapter {
       const record = asRecord(row.message);
       const timestamp = historyTimestamp(record?.timestamp, new Date(new Date(session.createdAt).getTime() + index).toISOString());
       const content = record?.content ?? row.message;
+      const notification = row.type === 'user' && typeof content === 'string' ? parseTaskNotificationText(content) : undefined;
+      if (notification) {
+        const itemId = notification.toolUseId ?? row.uuid;
+        const failed = notification.status === 'failed' || notification.status === 'stopped';
+        const activity = historyToolActivity(itemId, 'taskNotification', {
+          name: 'agent',
+          tool_use_id: notification.toolUseId,
+          status: failed ? 'failed' : 'completed',
+          title: notification.summary,
+          result: notification.result,
+        }, timestamp, sourceOrdinal++);
+        activities.push({ ...activity, providerRefs: { sessionId: session.nativeSessionId, messageId: row.uuid, itemId } });
+        return;
+      }
       const visibleContent = Array.isArray(content) ? content.filter((blockValue) => {
         const block = asRecord(blockValue);
         return !(block?.type === 'tool_result' && plansByToolId.has(readString(block, 'tool_use_id') ?? ''));
@@ -997,4 +1011,17 @@ function toolResultDetail(item: Record<string, unknown>): { detail?: string } {
     return typeof block?.text === 'string' ? [block.text] : [];
   }).join('\n').trim();
   return detail ? { detail } : {};
+}
+
+/**
+ * Claude appends a background agent's completion to the transcript as a plain-string `user`-role
+ * message so the model can react to it. It is a status update the CLI generated, not text the
+ * human actually typed, so history replay must route it to the matching Agent tool activity
+ * instead of rendering it as a chat bubble.
+ */
+function parseTaskNotificationText(text: string): { toolUseId?: string; status?: string; summary?: string; result?: string } | undefined {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('<task-notification>') || !trimmed.endsWith('</task-notification>')) return undefined;
+  const tag = (name: string) => trimmed.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1]?.trim() || undefined;
+  return { toolUseId: tag('tool-use-id'), status: tag('status'), summary: tag('summary'), result: tag('result') };
 }
