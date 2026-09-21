@@ -1152,7 +1152,8 @@ export class ChatManager {
       const owner = this.storage.getChatThread(ThreadIdSchema.parse(input.document.sourcePlan.threadId));
       const markdown = source?.proposedPlan ? source.content.trim() : extractProposedPlan(source?.content ?? '');
       if (!source || !owner || source.threadId !== owner.id || owner.workspaceId !== before.workspaceId || owner.dismissedPlanMessageIds?.includes(source.id) || (this.storage.getChatPlan?.(owner.id)?.id ?? source.id) !== source.id || source.status !== 'done' || source.interrupted || !markdown || owner.status === 'running' || owner.implementedPlans?.some((plan) => plan.messageId === source.id)) throw new HearthRuntimeError('CHAT_PLAN_UNAVAILABLE', 'This plan is no longer available for execution.');
-      input = { ...input, content: `Implement the following plan:\n\n${markdown}` };
+      // Continuing the same Thread keeps the Plan in the live session's own history; only a fresh Thread needs the full markdown restated.
+      input = { ...input, content: owner.id === before.id ? 'Proceed with the plan above.' : `Implement the following plan:\n\n${markdown}` };
     }
     const content = [input.content, ...(input.document?.contexts.map((context) => context.text) ?? [])].filter(Boolean).join('\n\n');
     if (!content.trim() && !input.document?.images.length) throw new HearthRuntimeError('CHAT_MESSAGE_EMPTY', 'Add text, context, or an image before sending.');

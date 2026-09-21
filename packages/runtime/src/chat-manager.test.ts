@@ -477,6 +477,112 @@ describe('Chat Plan dismissal', () => {
   });
 });
 
+describe('Chat Plan implementation', () => {
+  function buildHarness(input: { sourceThreadId: ThreadId; targetThreadId: ThreadId; workspaceId: ReturnType<typeof WorkspaceIdSchema.parse> }) {
+    const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const plan = ChatMessageSchema.parse({
+      id: 'plan-message', threadId: input.sourceThreadId, role: 'assistant', stream: 'assistant', content: '# Plan\n\nDo the thing.', proposedPlan: true,
+      status: 'done', ordinal: 1, createdAt, updatedAt: createdAt,
+    });
+    const threads = new Map<ThreadId, ChatThread>();
+    for (const threadId of [input.sourceThreadId, input.targetThreadId]) {
+      threads.set(threadId, ChatThreadSchema.parse({
+        id: threadId, workspaceId: input.workspaceId, title: 'Plan', providerInstanceId, modelId: 'gpt-5.6',
+        runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, nextOrdinal: 1,
+        configurationLocked: false, status: 'idle', activeTurnId: null, draft: '', createdAt, updatedAt: createdAt,
+      }));
+    }
+    const session = ProviderSessionSchema.parse({
+      threadId: input.targetThreadId, providerInstanceId, provider: 'codex', status: 'ready', cwd: '/workspace',
+      runtimeMode: 'approval-required', createdAt, updatedAt: createdAt,
+    });
+    let sentInput: string | undefined;
+    const never = new Promise<never>(() => undefined);
+    const adapter = {
+      kind: 'codex' as const,
+      config: { instanceId: providerInstanceId, displayName: 'Codex' },
+      hasSession: () => true,
+      captureHistory: async () => ({}),
+      sendTurn: async (turn: { input: string }) => { sentInput = turn.input; return never; },
+    };
+    const storage = {
+      getChatThreadSequence: () => 1,
+      getChatCommandReceipt: () => undefined,
+      getChatThread: (id: ThreadId) => threads.get(id),
+      getChatMessage: (id: string) => (id === plan.id ? plan : undefined),
+      getChatPlan: (threadId: ThreadId) => (threadId === input.sourceThreadId ? plan : undefined),
+      getChatSnapshot: () => ({ thread: threads.get(input.targetThreadId)!, messages: [], activities: [] }),
+      listPendingChatActivities: () => [],
+      listChatCheckpoints: () => [],
+      listChatThreads: () => [...threads.values()],
+      getWorkspace: () => ({ id: input.workspaceId, path: '/workspace', availability: 'available' }),
+      getSession: () => session,
+      getProviderHistoryBinding: () => undefined,
+      getTurnStatus: () => undefined,
+      saveSession: () => undefined,
+      acceptChatTurnCommand: ({ commandId, message }: { commandId: string; message: ChatMessage }) => {
+        const current = threads.get(input.targetThreadId)!;
+        const next = ChatThreadSchema.parse({
+          ...current, status: 'running', configurationLocked: true, messageCount: current.messageCount + 1, nextOrdinal: current.nextOrdinal + 1,
+          draft: '', draftRevision: current.draftRevision + 1, updatedAt: message.createdAt,
+        });
+        threads.set(input.targetThreadId, next);
+        return { receipt: { commandId, threadId: input.targetThreadId, sequence: 1, acceptedAt: message.createdAt }, thread: next, replayed: false };
+      },
+    };
+    const providers = {
+      get: () => adapter,
+      list: () => [{ instanceId: providerInstanceId, models: [{ id: 'gpt-5.6', name: 'GPT-5.6', availability: 'available', reasoningEfforts: [] }] }],
+    };
+    const checkpoints = { begin: () => never, finish: async () => undefined };
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse(`runtime-plan-implement-${input.targetThreadId}`));
+    const manager = new ChatManager(storage as never, providers as never, eventBus, undefined, checkpoints as never);
+    return { manager, eventBus, plan, getSentInput: () => sentInput };
+  }
+
+  test('sends a short instruction when implementing the Plan in the Thread that proposed it', async () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-plan-implement-same');
+    const threadId = ThreadIdSchema.parse('thread-plan-implement-same');
+    const { manager, eventBus, plan, getSentInput } = buildHarness({ sourceThreadId: threadId, targetThreadId: threadId, workspaceId });
+
+    await manager.send({
+      commandId: 'command-plan-implement-same' as never,
+      threadId,
+      messageId: 'message-plan-implement-same' as never,
+      content: `Implement the following plan:\n\n${plan.content}`,
+      document: { version: 1, contexts: [], images: [], sourcePlan: { threadId, messageId: plan.id } },
+      createdAt: '2026-01-01T00:01:00.000Z',
+    });
+    for (let index = 0; index < 10 && getSentInput() === undefined; index += 1) await Promise.resolve();
+
+    expect(getSentInput()).toBe('Proceed with the plan above.');
+    manager.close();
+    eventBus.close();
+  });
+
+  test('restates the full Plan markdown when implementing it in a new Thread', async () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-plan-implement-new');
+    const sourceThreadId = ThreadIdSchema.parse('thread-plan-implement-source');
+    const targetThreadId = ThreadIdSchema.parse('thread-plan-implement-target');
+    const { manager, eventBus, plan, getSentInput } = buildHarness({ sourceThreadId, targetThreadId, workspaceId });
+
+    await manager.send({
+      commandId: 'command-plan-implement-new' as never,
+      threadId: targetThreadId,
+      messageId: 'message-plan-implement-new' as never,
+      content: `Implement the following plan:\n\n${plan.content}`,
+      document: { version: 1, contexts: [], images: [], sourcePlan: { threadId: sourceThreadId, messageId: plan.id } },
+      createdAt: '2026-01-01T00:01:00.000Z',
+    });
+    for (let index = 0; index < 10 && getSentInput() === undefined; index += 1) await Promise.resolve();
+
+    expect(getSentInput()).toBe(`Implement the following plan:\n\n${plan.content}`);
+    manager.close();
+    eventBus.close();
+  });
+});
+
 describe('Agent history import', () => {
   test('settles the imported Thread while retaining a lazily recoverable native Session', async () => {
     const projectId = ProjectIdSchema.parse('project-history-import');
