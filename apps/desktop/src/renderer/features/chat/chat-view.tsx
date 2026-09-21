@@ -1050,7 +1050,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
               const collapsingTurnRow = collapsingTurnRowIds.has(row.id);
               const targetY = item.start - loadEarlierOffset - (collapsingTurnOffsets.get(row.id) ?? 0);
               const content = row.type === 'message'
-                ? <ChatMessageRow onPresentationChange={onPresentationChange} message={row.value} terminal={row.terminal} turnFileSummary={row.terminal && row.value.turnId ? turnFileChanges.get(row.value.turnId) : undefined} latestFileTurnId={snapshot?.turnFileChanges?.at(-1)?.turnId} revertMessage={row.value.turnId ? snapshot?.messages.find((message) => message.role === 'user' && message.turnId === row.value.turnId) : undefined} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} onPlanStreamingSettled={onPlanStreamingSettled} composerHeight={composerHeight} />
+                ? <ChatMessageRow onPresentationChange={onPresentationChange} message={row.value} terminal={row.terminal} turnFileSummary={row.terminal && row.value.turnId ? turnFileChanges.get(row.value.turnId) : undefined} latestFileTurnId={snapshot?.turnFileChanges?.at(-1)?.turnId} revertMessage={row.value.turnId ? snapshot?.messages.find((message) => message.role === 'user' && message.turnId === row.value.turnId) : undefined} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} onPlanStreamingSettled={onPlanStreamingSettled} />
                 : row.type === 'working'
                   ? <WorkingRow startedAt={row.startedAt} />
                   : row.type === 'thinking'
@@ -1063,7 +1063,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                             if (expanded) next.add(row.id); else next.delete(row.id);
                             return next;
                           })} />
-                        : <ChatActivityRow activity={row.value} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} onPlanStreamingSettled={onPlanStreamingSettled} composerHeight={composerHeight} />;
+                        : <ChatActivityRow activity={row.value} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} onPlanStreamingSettled={onPlanStreamingSettled} />;
               return (
                 <div
                   key={row.id}
@@ -1327,7 +1327,7 @@ function stripPastedContentTags(content: string): string {
   return content.includes('<pasted_content') ? content.replace(PASTED_CONTENT_OPEN_TAG, '').replace(PASTED_CONTENT_CLOSE_TAG, '') : content;
 }
 
-const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, message, terminal, turnFileSummary, latestFileTurnId, revertMessage, workspaceId, workspacePath, onOpenFile, onPlanExpandedChange, onPlanStreamingSettled, composerHeight }: { onPresentationChange: (messageId: string, turnId: TurnId | null | undefined, pending: boolean) => void; message: ChatMessage; terminal: boolean; turnFileSummary?: ChatTurnFileSummary; latestFileTurnId?: TurnId; revertMessage?: ChatMessage; workspaceId: WorkspaceId; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void; onPlanExpandedChange: PlanExpandedChange; onPlanStreamingSettled: (anchor: HTMLElement) => void; composerHeight: number }) {
+const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, message, terminal, turnFileSummary, latestFileTurnId, revertMessage, workspaceId, workspacePath, onOpenFile, onPlanExpandedChange, onPlanStreamingSettled }: { onPresentationChange: (messageId: string, turnId: TurnId | null | undefined, pending: boolean) => void; message: ChatMessage; terminal: boolean; turnFileSummary?: ChatTurnFileSummary; latestFileTurnId?: TurnId; revertMessage?: ChatMessage; workspaceId: WorkspaceId; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void; onPlanExpandedChange: PlanExpandedChange; onPlanStreamingSettled: (anchor: HTMLElement) => void }) {
   const { t, i18n } = useTranslation();
   const user = message.role === 'user';
   const presentation = useChatStreamingPresentation(message.id, message.content, !user && message.status === 'streaming', user || message.status === 'failed' || Boolean(message.interrupted));
@@ -1355,7 +1355,7 @@ const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, mess
   </>;
   if (plan !== undefined) return <div className="group/message min-w-0 space-y-3 px-1">
     {parts?.before ? <ChatMarkdown content={parts.before} streaming={false} threadId={message.threadId} codeBlockStateKey={`${message.id}:before`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
-    <ChatPlanCard message={presentedMessage} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(message.id, expanded, anchor)} onStreamingSettled={onPlanStreamingSettled} composerHeight={composerHeight} />
+    <ChatPlanCard message={presentedMessage} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(message.id, expanded, anchor)} onStreamingSettled={onPlanStreamingSettled} />
     {parts?.after ? <ChatMarkdown content={parts.after} streaming={presentedMessage.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:after`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
     {supplemental}
     {turnFileSummary ? <ChatChangedFilesCard summary={turnFileSummary} threadId={message.threadId} revertMessage={revertMessage} defaultExpanded={turnFileSummary.turnId === latestFileTurnId} /> : null}
@@ -1364,7 +1364,7 @@ const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, mess
       <CopyMessageButton content={message.content} label={t('chat.copyMessage')} />
     </MessageFooter> : null}
   </div>;
-  const body = <>{parts?.before ? <ChatMarkdown content={parts.before} streaming={false} threadId={message.threadId} codeBlockStateKey={`${message.id}:before`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}{plan !== undefined ? <ChatPlanCard message={presentedMessage} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(message.id, expanded, anchor)} onStreamingSettled={onPlanStreamingSettled} composerHeight={composerHeight} /> : <ChatMarkdown content={displayContent} streaming={presentedMessage.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:body`} workspaceId={workspaceId} workspacePath={workspacePath} document={user ? message.document : undefined} onOpenFile={onOpenFile} />}
+  const body = <>{parts?.before ? <ChatMarkdown content={parts.before} streaming={false} threadId={message.threadId} codeBlockStateKey={`${message.id}:before`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}{plan !== undefined ? <ChatPlanCard message={presentedMessage} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(message.id, expanded, anchor)} onStreamingSettled={onPlanStreamingSettled} /> : <ChatMarkdown content={displayContent} streaming={presentedMessage.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:body`} workspaceId={workspaceId} workspacePath={workspacePath} document={user ? message.document : undefined} onOpenFile={onOpenFile} />}
     {parts?.after ? <ChatMarkdown content={parts.after} streaming={presentedMessage.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:after`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
     {supplemental}
   </>;
@@ -1587,21 +1587,20 @@ function CommandActivityRows({ activity, actions, detail, expanded, shimmering, 
 }
 
 /** Keeps interaction history read-only; only the Composer can submit responses. */
-function ChatActivityRow({ activity, workspaceId, workspacePath, onOpenFile, onPlanExpandedChange, onPlanStreamingSettled, composerHeight }: {
+function ChatActivityRow({ activity, workspaceId, workspacePath, onOpenFile, onPlanExpandedChange, onPlanStreamingSettled }: {
   activity: ChatActivity;
   workspaceId: WorkspaceId;
   workspacePath?: string;
   onOpenFile(relativePath: string, line?: number, column?: number): void;
   onPlanExpandedChange: PlanExpandedChange;
   onPlanStreamingSettled: (anchor: HTMLElement) => void;
-  composerHeight: number;
 }) {
   const { t } = useTranslation();
   const [expandedItems, setExpandedItems] = useChatDisclosureIds(activity.threadId);
   if (activity.kind === 'approval') return null;
   if (activity.kind === 'user-input') return <ChatQuestionHistory activity={activity} />;
   if (activity.kind === 'plan' && activity.steps?.length) return <TodoList title={t('planUi.label')} items={activity.steps} defaultOpen />;
-  if (activity.kind === 'plan' && activity.detail?.trim()) return <ChatPlanCard message={activity} content={activity.detail} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(activity.id, expanded, anchor)} onStreamingSettled={onPlanStreamingSettled} composerHeight={composerHeight} />;
+  if (activity.kind === 'plan' && activity.detail?.trim()) return <ChatPlanCard message={activity} content={activity.detail} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(activity.id, expanded, anchor)} onStreamingSettled={onPlanStreamingSettled} />;
   const title = activity.kind === 'warning' ? t('chatResponse.warning') : activity.kind === 'error' ? t('chatResponse.error') : activity.title;
   const warningDetail = activity.interaction?.description ?? activity.detail;
   if (activity.kind === 'warning') return <Alert variant="warning" className="min-w-0 text-[length:var(--ui-font-size)]">

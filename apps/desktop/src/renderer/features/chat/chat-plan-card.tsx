@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useReducedMotion } from 'motion/react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Copy01Icon, Download01Icon, EllipsisIcon, FolderDownloadIcon } from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, Copy01Icon, Download01Icon, EllipsisIcon, FolderDownloadIcon } from '@hugeicons/core-free-icons';
 import type { ChatActivity, ChatMessage, WorkspaceId } from '@hearth/contracts';
 import { Badge } from '@hearth/ui/components/badge';
 import { Button } from '@hearth/ui/components/button';
@@ -21,10 +21,6 @@ const PLAN_HEADING_PATTERN = /^\s{0,3}#{1,6}\s+(.+)$/m;
 
 /** Bounds the collapsed Plan window so a long document previews without dominating the Timeline. */
 const PLAN_COLLAPSED_HEIGHT = 416;
-
-/** Clears the Composer's floating overlay (its own `pt-10`/`pb-4` in chat-view.tsx, plus a margin)
- * so the sticky trigger settles just above it instead of fading under its background gradient. */
-const COMPOSER_OVERLAY_CLEARANCE = 80;
 
 /** Bounds the preview without consulting the element, so the reference stays stable. */
 const clampPlanPreview = () => PLAN_COLLAPSED_HEIGHT;
@@ -75,19 +71,20 @@ export function chatPlanFilename(content: string): string {
 }
 
 /** Presents a Plan as a dedicated document with progressive disclosure and safe export actions. */
-export function ChatPlanCard({ message, content, workspaceId, workspacePath, onOpenFile, onExpandedChange, onStreamingSettled, composerHeight }: {
+export function ChatPlanCard({ message, content, workspaceId, workspacePath, onOpenFile, onExpandedChange, onStreamingSettled }: {
   message: ChatMessage | ChatActivity; content: string; workspaceId: WorkspaceId; workspacePath?: string;
   onOpenFile(relativePath: string, line?: number, column?: number): void;
   onExpandedChange?(expanded: boolean, anchor: HTMLElement): void;
   onStreamingSettled?(anchor: HTMLElement): void;
-  /** Keeps the floating collapse trigger clear of the Composer's overlay, which sits above it. */
-  composerHeight: number;
 }) {
   const { t } = useTranslation();
   const reduce = useReducedMotion() ?? false;
+  const contentId = useId();
   const [expandedIds, updateExpanded] = useChatDisclosureIds(message.threadId);
   const expanded = expandedIds.has(message.id);
   const rootRef = useRef<HTMLElement>(null);
+  const headerSentinelRef = useRef<HTMLDivElement>(null);
+  const [headerStuck, setHeaderStuck] = useState(false);
   /** Delegates disclosure changes to the Timeline so the Plan header remains visually anchored. */
   const setExpanded = (open: boolean) => {
     if (onExpandedChange && rootRef.current) onExpandedChange(open, rootRef.current);
@@ -118,6 +115,20 @@ export function ChatPlanCard({ message, content, workspaceId, workspacePath, onO
     // Reported before the collapse commits, so the Timeline can read the pre-collapse geometry.
     if (settled && !expanded && rootRef.current) onStreamingSettled?.(rootRef.current);
   }, [expanded, onStreamingSettled, streaming, streamingState]);
+
+  /** Reports when the header has left its resting place, so it only grows a surface once it is
+   * actually floating over the document rather than sitting flush inside the card. */
+  useEffect(() => {
+    const sentinel = headerSentinelRef.current;
+    const viewport = rootRef.current?.closest('[data-chat-viewport]');
+    if (!sentinel || !viewport || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setHeaderStuck(entry ? !entry.isIntersecting : false),
+      { root: viewport },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, []);
 
   /** Closes the streamed disclosure alongside the reader's own choice so one click always reads. */
   const toggle = () => {
@@ -162,63 +173,72 @@ export function ChatPlanCard({ message, content, workspaceId, workspacePath, onO
   };
 
   return <section ref={rootRef} data-chat-plan className="rounded-[24px] border border-border/80 bg-card/70 p-4 sm:p-5">
-    <div className="flex items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-2">
-        <Badge variant="secondary">{t('planUi.label')}</Badge>
-        <h3 className="truncate text-sm font-medium text-foreground">{chatPlanTitle(content) ?? t('planUi.label')}</h3>
-        {streaming ? <span className="shrink-0 text-xs text-muted-foreground">{t('chatResponse.running')}</span> : null}
-      </div>
-      <ContextMenu open={actionsOpen} onOpenChange={setActionsOpen}>
-        <ContextMenuTrigger asChild>
-          <Button type="button" size="icon-xs" variant="outline" aria-label={t('chatResponse.planActions')} aria-haspopup="menu" aria-expanded={actionsOpen} onClick={toggleActions}>
-            <HugeiconsIcon icon={EllipsisIcon} className="size-4" aria-hidden="true" />
-          </Button>
-        </ContextMenuTrigger>
-        <ContextMenuContent style={{ translate: 'calc(-100% + 4px) 0' }}>
-          <ContextMenuGroup>
-            <ContextMenuItem disabled={!complete || busy} onSelect={() => void perform(() => window.hearth.clipboard.writeText(`${content.trimEnd()}\n`))}>
-              <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} aria-hidden="true" />
-              {t('chatResponse.copy')}
-            </ContextMenuItem>
-            <ContextMenuItem disabled={!complete} onSelect={download}>
-              <HugeiconsIcon icon={Download01Icon} strokeWidth={1.75} aria-hidden="true" />
-              {t('chatResponse.download')}
-            </ContextMenuItem>
-            <ContextMenuItem disabled={!complete || busy} onSelect={() => setSaving(true)}>
-              <HugeiconsIcon icon={FolderDownloadIcon} strokeWidth={1.75} aria-hidden="true" />
-              {t('chatResponse.save')}
-            </ContextMenuItem>
-          </ContextMenuGroup>
-        </ContextMenuContent>
-      </ContextMenu>
-    </div>
-    {body || !streaming ? <div className="mt-4">
-      <CollapsibleHeightPanel
-        contentRef={contentRef}
-        // The open target stays `'auto'` rather than the measured height so streamed text is
-        // never clipped by a height animation chasing it one token behind.
-        height={previewHeight ?? 'auto'}
-        transition={streaming || isFirstSettle || reduce
-          ? { duration: 0 }
-          : { duration: (open ? CHAT_DISCLOSURE_ENTER_DURATION_MS : CHAT_DISCLOSURE_EXIT_DURATION_MS) / 1_000, ease: EASE_OUT }}
-        // The fade belongs on the clipped element: on the full-height content below, the
-        // gradient's stops resolve against the unclipped height and land outside the preview.
-        className={cn(
-          'motion-reduce:transition-none',
-          showFade && '[mask-image:linear-gradient(to_bottom,#000_calc(100%_-_96px),transparent)]',
-        )}
-      >
-        <ChatMarkdown content={body} streaming={streaming} threadId={message.threadId} codeBlockStateKey={`${message.id}:plan`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />
-      </CollapsibleHeightPanel>
-    </div> : null}
-    {long ? <div
-      className="sticky z-10 mt-4 flex justify-center"
-      // Sticks within the card's own bounds — this `<section>` is its containing block — so a
-      // reader deep inside a long Plan can always reach it without scrolling back to the top or
-      // hunting for the end. Cleared of the Composer's floating overlay, which sits above it.
-      style={{ bottom: composerHeight + COMPOSER_OVERLAY_CLEARANCE }}
+    <div ref={headerSentinelRef} aria-hidden="true" />
+    <div
+      data-stuck={headerStuck ? '' : undefined}
+      // Pulled out to the card's edges so the surface it grows while floating covers the document
+      // scrolling beneath it, then re-inset so the header itself does not move.
+      className={cn(
+        'sticky top-0 z-10 -mx-4 -mt-4 rounded-t-[24px] border-b px-4 pb-4 pt-4 transition-colors duration-150 sm:-mx-5 sm:-mt-5 sm:px-5 sm:pt-5',
+        headerStuck ? 'border-border/60 bg-card/95 backdrop-blur-md' : 'border-transparent',
+      )}
     >
-      <Button type="button" variant="outline" size="sm" className="shadow-sm" onClick={toggle}>{t(open ? 'chatResponse.collapsePlan' : 'chatResponse.expandPlan')}</Button>
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <Badge variant="secondary">{t('planUi.label')}</Badge>
+          <h3 className="truncate text-sm font-medium text-foreground">{chatPlanTitle(content) ?? t('planUi.label')}</h3>
+          {streaming ? <span className="shrink-0 text-xs text-muted-foreground">{t('chatResponse.running')}</span> : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {long ? <Button type="button" size="icon-xs" variant="ghost" aria-expanded={open} aria-controls={contentId} aria-label={t(open ? 'chatResponse.collapsePlan' : 'chatResponse.expandPlan')} onClick={toggle}>
+            <HugeiconsIcon icon={ArrowDown01Icon} className={cn('t-acc-chevron size-4', open && 'rotate-180')} aria-hidden="true" />
+          </Button> : null}
+          <ContextMenu open={actionsOpen} onOpenChange={setActionsOpen}>
+            <ContextMenuTrigger asChild>
+              <Button type="button" size="icon-xs" variant="outline" aria-label={t('chatResponse.planActions')} aria-haspopup="menu" aria-expanded={actionsOpen} onClick={toggleActions}>
+                <HugeiconsIcon icon={EllipsisIcon} className="size-4" aria-hidden="true" />
+              </Button>
+            </ContextMenuTrigger>
+            <ContextMenuContent style={{ translate: 'calc(-100% + 4px) 0' }}>
+              <ContextMenuGroup>
+                <ContextMenuItem disabled={!complete || busy} onSelect={() => void perform(() => window.hearth.clipboard.writeText(`${content.trimEnd()}\n`))}>
+                  <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} aria-hidden="true" />
+                  {t('chatResponse.copy')}
+                </ContextMenuItem>
+                <ContextMenuItem disabled={!complete} onSelect={download}>
+                  <HugeiconsIcon icon={Download01Icon} strokeWidth={1.75} aria-hidden="true" />
+                  {t('chatResponse.download')}
+                </ContextMenuItem>
+                <ContextMenuItem disabled={!complete || busy} onSelect={() => setSaving(true)}>
+                  <HugeiconsIcon icon={FolderDownloadIcon} strokeWidth={1.75} aria-hidden="true" />
+                  {t('chatResponse.save')}
+                </ContextMenuItem>
+              </ContextMenuGroup>
+            </ContextMenuContent>
+          </ContextMenu>
+        </div>
+      </div>
+    </div>
+    {body || !streaming ? <CollapsibleHeightPanel
+      id={contentId}
+      contentRef={contentRef}
+      // The open target stays `'auto'` rather than the measured height so streamed text is
+      // never clipped by a height animation chasing it one token behind.
+      height={previewHeight ?? 'auto'}
+      transition={streaming || isFirstSettle || reduce
+        ? { duration: 0 }
+        : { duration: (open ? CHAT_DISCLOSURE_ENTER_DURATION_MS : CHAT_DISCLOSURE_EXIT_DURATION_MS) / 1_000, ease: EASE_OUT }}
+      // The fade belongs on the clipped element: on the full-height content below, the
+      // gradient's stops resolve against the unclipped height and land outside the preview.
+      className={cn(
+        'motion-reduce:transition-none',
+        showFade && '[mask-image:linear-gradient(to_bottom,#000_calc(100%_-_96px),transparent)]',
+      )}
+    >
+      <ChatMarkdown content={body} streaming={streaming} threadId={message.threadId} codeBlockStateKey={`${message.id}:plan`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />
+    </CollapsibleHeightPanel> : null}
+    {long ? <div className="mt-4 flex justify-center">
+      <Button type="button" variant="outline" size="sm" aria-expanded={open} aria-controls={contentId} onClick={toggle}>{t(open ? 'chatResponse.collapsePlan' : 'chatResponse.expandPlan')}</Button>
     </div> : null}
     {feedback ? <p role="status" className="mt-2 text-sm text-muted-foreground">{feedback}</p> : null}
     <Dialog open={saving} onOpenChange={(open) => { if (!busy) setSaving(open); }}>
