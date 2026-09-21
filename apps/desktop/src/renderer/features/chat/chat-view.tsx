@@ -305,6 +305,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const followTargetRef = useRef(0);
   const followFrameTimeRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef<number | null>(null);
+  /** Lets code defined before the virtualizer exists still reach its current instance. */
+  const virtualizerRef = useRef<{ scrollToOffset: (toOffset: number) => void } | null>(null);
   const pendingScrollPersistenceRef = useRef<ChatScrollState | null>(null);
   const scrollPersistenceTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const restoreFrames = useRef(new Set<number>());
@@ -379,6 +381,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     cancelFollowScroll();
     programmaticScrollRef.current = null;
     positioningCleanup.current?.();
+    // A prior scrollToIndex/scrollToOffset keeps re-asserting its target for several frames
+    // after the call returns, which otherwise fights a scroll the user starts in that window
+    // (most noticeably right after a Tab opens and jumps to the bottom). Re-targeting the
+    // virtualizer at the viewport's current offset settles that reconciliation immediately.
+    const viewport = viewportRef.current;
+    if (viewport) virtualizerRef.current?.scrollToOffset(viewport.scrollTop);
   }, [cancelFollowScroll]);
 
   useEffect(() => {
@@ -472,6 +480,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   });
   // Preserve the reading position when already-passed rows resize, including during backward scrolling.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => item.end <= (viewportRef.current?.scrollTop ?? 0);
+  virtualizerRef.current = virtualizer;
   const collapsingTurnOffsets = useMemo(
     () => turnCollapseOffsets(rows, virtualizer.measurementsCache, collapsingTurns),
     [collapsingTurns, rows, virtualizer.measurementsCache],
