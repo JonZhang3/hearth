@@ -28,7 +28,7 @@ import {
   type PopoverSide as Side,
   usePopoverPortalPosition,
 } from "./popover-position";
-import { EASE_OUT, SPRING_LAYOUT, SPRING_PANEL } from "@hearth/ui/lib/ease";
+import { EASE_DISMISS, EASE_OUT, SPRING_LAYOUT, SPRING_PANEL } from "@hearth/ui/lib/ease";
 import { cn } from "@hearth/ui/lib/utils";
 
 type MorphContextValue = {
@@ -337,9 +337,11 @@ function clipHidden(
 }
 const clipShown = (radius: number) => `inset(0% 0% 0% 0% round ${radius}px)`;
 
-// Preserve the original spring character on the wrapper, but tween the complex
-// clip-path so it cannot snap when the spring resolves its final distance.
-const MORPH_CLIP_TRANSITION = { duration: 0.32, ease: EASE_OUT } as const;
+// Tween the complex clip-path so it cannot snap when the spring resolves its final distance.
+// Entrance and exit deliberately differ — matching Context Menu's cadence — so dismissal reads
+// as a quick, deliberate retreat rather than the entrance simply played backwards.
+const MORPH_ENTER_TRANSITION = { duration: 0.3, ease: EASE_OUT } as const;
+const MORPH_EXIT_TRANSITION = { duration: 0.1, ease: EASE_DISMISS } as const;
 
 export interface MorphPopoverContentProps {
   children: ReactNode;
@@ -415,12 +417,13 @@ export function MorphPopoverContent({
   const anchorX =
     position?.anchorX ?? (align === "end" ? contentWidth - radius : radius);
 
-  // Both directions travel between the exact same hidden/show states. Exit
-  // targets "hidden" directly instead of introducing separate choreography.
+  // Exit targets "hidden" directly instead of introducing separate choreography, but each
+  // variant carries its own transition — Framer Motion applies whichever variant is being
+  // animated *to*, so `animate="show"` uses show's transition and `exit="hidden"` uses hidden's.
   const wrap = reduce
     ? undefined
     : {
-        hidden: { opacity: 0, scale: 0.96, transition: SPRING_PANEL },
+        hidden: { opacity: 0, scale: 0.96, transition: MORPH_EXIT_TRANSITION },
         show: { opacity: 1, scale: 1, transition: SPRING_PANEL },
       };
   const clip = reduce
@@ -434,11 +437,11 @@ export function MorphPopoverContent({
             contentHeight,
             radius,
           ),
-          transition: MORPH_CLIP_TRANSITION,
+          transition: MORPH_EXIT_TRANSITION,
         },
         show: {
           clipPath: clipShown(radius),
-          transition: MORPH_CLIP_TRANSITION,
+          transition: MORPH_ENTER_TRANSITION,
         },
       };
 

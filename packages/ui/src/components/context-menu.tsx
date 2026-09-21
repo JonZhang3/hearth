@@ -3,7 +3,7 @@ import * as ContextMenuPrimitive from "@radix-ui/react-context-menu"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 
 import { cn } from "@hearth/ui/lib/utils"
-import { EASE_OUT, SPRING_LAYOUT, SPRING_PANEL } from "@hearth/ui/lib/ease"
+import { EASE_DISMISS, EASE_OUT, SPRING_LAYOUT, SPRING_PANEL } from "@hearth/ui/lib/ease"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowRight01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 
@@ -28,7 +28,7 @@ const CONTEXT_MENU_ENTER_DURATION = 0.3
 /** Makes dismissal responsive while preserving the complete reverse morph. */
 const CONTEXT_MENU_EXIT_DURATION = 0.1
 /** Reverses EASE_OUT so dismissal remains visible while retracing the entrance. */
-const CONTEXT_MENU_EXIT_EASE = [0.7, 0, 0.84, 0] as const
+const CONTEXT_MENU_EXIT_EASE = EASE_DISMISS
 /** Keeps the expanded surface radius stable while clip-path interpolates. */
 const CONTEXT_MENU_SHOWN_CLIP = "inset(0px 0px 0px 0px round 12px)"
 
