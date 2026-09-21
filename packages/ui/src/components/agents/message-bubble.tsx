@@ -16,6 +16,8 @@ import {
   useCallback,
   useContext,
   useId,
+  useLayoutEffect,
+  useRef,
   useState,
 } from "react";
 import {
@@ -290,13 +292,38 @@ export function MessageBubbleGroup({
   );
 }
 
-const LINE_CLAMP_CLASS = {
-  2: "line-clamp-2",
-  3: "line-clamp-3",
-  4: "line-clamp-4",
-  5: "line-clamp-5",
-  6: "line-clamp-6",
-} as const;
+/** Measures the natural (full) content height and the line-clamped collapsed
+ * height in pixels, so the collapse/expand transition can animate real
+ * `height` instead of relying on the browser's non-animatable
+ * `-webkit-line-clamp` toggle. Keeps both in sync with content/box changes
+ * via `ResizeObserver`. */
+function useCollapsibleHeights(collapsedLines: number) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [fullHeight, setFullHeight] = useState<number | null>(null);
+  const [collapsedHeight, setCollapsedHeight] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    const measure = () => {
+      const style = getComputedStyle(el);
+      const lineHeight = Number.parseFloat(style.lineHeight) || 0;
+      const paddingY =
+        Number.parseFloat(style.paddingTop) +
+        Number.parseFloat(style.paddingBottom);
+      const full = el.scrollHeight;
+      const collapsed = Math.min(lineHeight * collapsedLines + paddingY, full);
+      setFullHeight(full);
+      setCollapsedHeight(collapsed);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [collapsedLines]);
+
+  return { contentRef, fullHeight, collapsedHeight };
+}
 
 export function MessageBubbleCollapsible({
   open,
@@ -316,6 +343,8 @@ export function MessageBubbleCollapsible({
   const notifyLayout = useContext(MessageBubbleLayoutContext);
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const currentOpen = open ?? internalOpen;
+  const { contentRef, fullHeight, collapsedHeight } =
+    useCollapsibleHeights(collapsedLines);
 
   const setOpen = useCallback(
     (next: boolean) => {
@@ -326,6 +355,14 @@ export function MessageBubbleCollapsible({
     [notifyLayout, onOpenChange, open],
   );
 
+  const measured = fullHeight !== null && collapsedHeight !== null;
+  const targetHeight = measured
+    ? currentOpen
+      ? fullHeight
+      : collapsedHeight
+    : undefined;
+  const showFade = measured && !currentOpen && fullHeight > collapsedHeight + 1;
+
   return (
     <div
       data-slot="message-bubble-collapsible"
@@ -333,18 +370,25 @@ export function MessageBubbleCollapsible({
       className={cn("w-full", className)}
       {...props}
     >
-      <div
+      <motion.div
         id={contentId}
-        className={cn(
-          "transition-[mask-image] duration-200",
-          !currentOpen && LINE_CLAMP_CLASS[collapsedLines],
-          !currentOpen &&
-            "[mask-image:linear-gradient(to_bottom,#000_68%,transparent_100%)]",
-          contentClassName,
-        )}
+        initial={false}
+        animate={targetHeight !== undefined ? { height: targetHeight } : false}
+        transition={reduce ? { duration: 0.12 } : SPRING_LAYOUT}
+        style={{ overflow: "hidden" }}
       >
-        {children}
-      </div>
+        <div
+          ref={contentRef}
+          className={cn(
+            "transition-[mask-image] duration-200",
+            showFade &&
+              "[mask-image:linear-gradient(to_bottom,#000_68%,transparent_100%)]",
+            contentClassName,
+          )}
+        >
+          {children}
+        </div>
+      </motion.div>
       <button
         type="button"
         aria-expanded={currentOpen}
