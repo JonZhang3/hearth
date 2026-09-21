@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, SendTurnInput, StartSessionInput, ThreadId, TurnId, TurnStartResult } from '@hearth/contracts';
-import { getReasoningEffort } from '@hearth/core';
+import { getReasoningEffort, REASONING_EFFORT_OFF } from '@hearth/core';
 import { TurnIdSchema } from '@hearth/contracts';
 import { ThreadIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
@@ -518,7 +518,7 @@ export class PiAdapter implements ProviderAdapter {
       const idValue = `${provider}/${modelId}`;
       const levelMap = asRecord(model?.thinkingLevelMap);
       const reasoningEfforts = model?.reasoning === true
-        ? ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].filter((level) => {
+        ? [REASONING_EFFORT_OFF, 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].filter((level) => {
             if (!levelMap) return level !== 'xhigh' && level !== 'max';
             return level in levelMap && levelMap[level] != null;
           })
@@ -536,6 +536,7 @@ export class PiAdapter implements ProviderAdapter {
           : reasoningEfforts.includes('medium')
             ? 'medium'
             : reasoningEfforts[0],
+        supportsAutoReasoning: false,
         serviceTiers: [],
         availability: 'available' as const,
       }];
@@ -554,8 +555,9 @@ export class PiAdapter implements ProviderAdapter {
       provider: model.provider,
       reasoning: Boolean(model.reasoning),
       isDefault: false,
-      reasoningEfforts: model.reasoning ? ['off', 'minimal', 'low', 'medium', 'high'] : [],
+      reasoningEfforts: model.reasoning ? [REASONING_EFFORT_OFF, 'minimal', 'low', 'medium', 'high'] : [],
       defaultReasoningEffort: model.reasoning ? 'medium' : undefined,
+      supportsAutoReasoning: false,
       serviceTiers: [],
       availability: 'available',
     }));

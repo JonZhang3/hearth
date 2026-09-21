@@ -28,10 +28,10 @@ export type SettingsSection = 'general' | 'notifications' | 'appearance' | 'git-
 export type LanguagePreference = 'system' | SupportedLocale;
 export interface FileNavigationTarget { line: number; column?: number; nonce: number }
 
-export type ChatConfigurationField = 'provider' | 'model' | 'effort' | 'interactionMode' | 'runtimeMode';
+export type ChatConfigurationField = 'provider' | 'model' | 'effort' | 'fastMode' | 'reasoningAuto' | 'interactionMode' | 'runtimeMode';
 
 export type ChatConfigurationUpdate =
-  | { field: 'provider' | 'model' | 'effort'; selection: ModelSelection; runtimeMode?: RuntimeMode }
+  | { field: 'provider' | 'model' | 'effort' | 'fastMode' | 'reasoningAuto'; selection: ModelSelection; runtimeMode?: RuntimeMode }
   | { field: 'interactionMode'; value: 'default' | 'plan' }
   | { field: 'runtimeMode'; value: RuntimeMode };
 
@@ -1336,7 +1336,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const existingDesired = chatDesiredConfigurations.get(threadId);
       const providerInstanceId = existingDesired?.providerInstanceId ?? thread.providerInstanceId;
       const modelId = existingDesired?.modelId ?? thread.modelId;
-      const changesModelSelection = update.field === 'provider' || update.field === 'model' || update.field === 'effort';
+      const changesModelSelection = update.field === 'provider' || update.field === 'model' || update.field === 'effort' || update.field === 'fastMode' || update.field === 'reasoningAuto';
       if ((!providerInstanceId || !modelId) && !changesModelSelection) return;
 
       /** Represents the complete desired configuration so queued updates cannot revert earlier choices. */

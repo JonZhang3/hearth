@@ -588,6 +588,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
           reasoning: false,
           isDefault: false,
           reasoningEfforts: [],
+          supportsAutoReasoning: false,
           serviceTiers: [],
           availability: 'available',
         });

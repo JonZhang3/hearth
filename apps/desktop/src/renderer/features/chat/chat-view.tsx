@@ -10,7 +10,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { AlertCircleIcon, ArrowDown01Icon, ArrowRight01Icon, Attachment01Icon, CancelCircleIcon, CheckmarkCircle02Icon, ComputerTerminal01Icon, Copy01Icon, Edit02Icon, EllipsisIcon, File01Icon, MinusSignIcon, PencilLineIcon, Search01Icon, ShieldCheckIcon, ShieldQuestionMarkIcon, Task01Icon, Tick02Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
 import type { BrowserPendingReference, ChatActivity, ChatContext, ChatMessage, ChatMessageId, ChatTab, ChatTurnFileSummary, ModelSelection, ProjectWithWorkspaces, TurnId, Workspace, WorkspaceId } from '@hearth/contracts';
 import type { RuntimeMode } from '@hearth/contracts';
-import { splitProposedPlan, splitStreamingProposedPlan, extractProposedPlan, getReasoningEffort, normalizeModelSelection, REASONING_EFFORT_OPTION_ID } from '@hearth/core';
+import { splitProposedPlan, splitStreamingProposedPlan, extractProposedPlan } from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
 import { EASE_OUT_CSS } from '@hearth/ui/lib/ease';
 import { Alert, AlertDescription, AlertTitle } from '@hearth/ui/components/alert';
@@ -27,9 +27,8 @@ import 'katex/dist/katex.min.css';
 import { memo, type CSSProperties, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
-import { ProviderModelPicker } from '../providers/provider-model-picker';
-import { ProviderReasoningEffortSelect } from '../providers/provider-reasoning-effort-select';
-import { selectWorkspaceBrowserReferences, useAppStore, type ChatScrollState } from '../../store/app-store';
+import { ProviderModelEffortPicker } from '../providers/provider-model-effort-picker';
+import { selectWorkspaceBrowserReferences, useAppStore, type ChatConfigurationField, type ChatScrollState } from '../../store/app-store';
 import { chatComposerLayout } from './chat-composer-layout';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
 import { buildChatTimeline, formatChatDuration, formatWorkingDuration, latestToolGroupIdForTurn, reconcileChatTimeline, workingTimerDelay, type ChatToolGroupSummary, type ChatTimelineRow } from './chat-timeline';
@@ -266,7 +265,11 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const pendingConfigurationFields = chatState?.configurationPendingFields;
   const providerPending = pendingConfigurationFields?.includes('provider') ?? false;
   const modelPending = providerPending || (pendingConfigurationFields?.includes('model') ?? false);
-  const effortPending = providerPending || modelPending || (pendingConfigurationFields?.includes('effort') ?? false);
+  /** Provider/model changes reset every model-selection option, so their fields are pending too. */
+  const isModelOptionPending = (field: ChatConfigurationField) => providerPending || modelPending || (pendingConfigurationFields?.includes(field) ?? false);
+  const effortPending = isModelOptionPending('effort');
+  const fastModePending = isModelOptionPending('fastMode');
+  const reasoningAutoPending = isModelOptionPending('reasoningAuto');
   const interactionModePending = providerPending || (pendingConfigurationFields?.includes('interactionMode') ?? false);
   const runtimeModePending = providerPending || (pendingConfigurationFields?.includes('runtimeMode') ?? false);
   const [composerWidth, setComposerWidth] = useState<number | null>(null);
@@ -719,9 +722,6 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       }
     : null;
   const selectedEntry = selected ? providerEntries.find((entry) => entry.config.instanceId === selected.instanceId) : undefined;
-  const selectedModel = selectedEntry?.snapshot?.models.find((model) => model.id === selected?.model && model.availability !== 'unavailable');
-  const effectiveSelection = selected && selectedModel ? normalizeModelSelection(selected, selectedModel) : selected;
-  const reasoningEffort = getReasoningEffort(effectiveSelection);
   const providerKind = selectedEntry?.config.kind;
   const permissionOptions = providerKind ? chatPermissionOptions(providerKind) : [];
   const persistedRuntimeMode = snapshot?.thread.runtimeMode ?? 'approval-required';
@@ -764,11 +764,15 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     });
   };
 
-  /** Saves one supported effort as part of the unlocked model selection. */
-  const selectEffort = (selection: ModelSelection) => {
-    if (!snapshot || running || effortPending) return;
-    void configureChatThread(tab.threadId, { field: 'effort', selection });
+  /** Builds a guarded setter for one model-selection option field — effort, fast mode, and the
+   * Auto flag all save the same way, just onto a different field. */
+  const selectModelOption = (field: 'effort' | 'fastMode' | 'reasoningAuto', pending: boolean) => (selection: ModelSelection) => {
+    if (!snapshot || running || pending) return;
+    void configureChatThread(tab.threadId, { field, selection });
   };
+  const selectEffort = selectModelOption('effort', effortPending);
+  const selectFastMode = selectModelOption('fastMode', fastModePending);
+  const selectReasoningAuto = selectModelOption('reasoningAuto', reasoningAutoPending);
 
   /** Persists modes independently from the Provider and model lock. */
   const updateModes = (patch: { interactionMode?: 'default' | 'plan'; runtimeMode?: RuntimeMode }) => {
@@ -994,8 +998,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             messageId={visibleActionablePlan.id}
             content={visibleActionablePlan.proposedPlan ? visibleActionablePlan.content : extractProposedPlan(visibleActionablePlan.content)!}
             modelControls={<div className="flex min-w-0 items-center gap-1">
-              <ProviderModelPicker entries={providerEntries.filter((entry) => entry.config.instanceId === selected?.instanceId)} value={selected} ariaLabel={t('chat.model')} disabled={modelPending} presentation="composer" compact={compactModelPicker} collisionBoundaryRef={chatViewRef} onChange={(value) => void selectModel(value)} />
-              {selectedModel && selectedModel.reasoningEfforts.length > 0 ? <ProviderReasoningEffortSelect entries={providerEntries} value={effectiveSelection} ariaLabel={t('settings.reasoningEffort')} disabled={effortPending} presentation="composer" onChange={selectEffort} /> : null}
+              <ProviderModelEffortPicker entries={providerEntries.filter((entry) => entry.config.instanceId === selected?.instanceId)} value={selected} ariaLabel={t('chat.model')} disabled={effortPending} compact={compactModelPicker} collisionBoundaryRef={chatViewRef} onSelectModel={(value) => void selectModel(value)} onSelectEffort={selectEffort} onSelectFastMode={selectFastMode} onSelectAuto={selectReasoningAuto} />
             </div>}
             onDismiss={() => void useAppStore.getState().dismissChatPlan(tab.threadId, visibleActionablePlan.id)}
           /> : <ChatComposerSurface.Host>
@@ -1022,8 +1025,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                 <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" disabled={submitting || moving} title={t('chatComposer.addContext')} aria-label={t('chatComposer.addContext')}><HugeiconsIcon icon={Attachment01Icon} className="size-4" aria-hidden="true" /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-80"><DropdownMenuLabel>{t('chatComposer.addContext')}</DropdownMenuLabel><DropdownMenuGroup>{pendingBrowserReferences.map((reference) => <DropdownMenuItem key={reference.id} onSelect={() => attachBrowserReference(reference)} className="items-start"><span className="flex min-w-0 flex-col"><span className="truncate font-mono text-xs">{reference.selector}</span><span className="truncate text-xs text-muted-foreground">{reference.url}</span></span></DropdownMenuItem>)}</DropdownMenuGroup></DropdownMenuContent>
               </DropdownMenu> : null}
-              <ProviderModelPicker entries={locked ? providerEntries.filter((entry) => entry.config.instanceId === selected?.instanceId) : providerEntries} value={selected} ariaLabel={t('chat.model')} disabled={running || modelPending} presentation="composer" compact={compactModelPicker} collisionBoundaryRef={chatViewRef} onChange={(value) => void selectModel(value)} />
-              {!compactComposer ? <ProviderReasoningEffortSelect entries={providerEntries} value={effectiveSelection} ariaLabel={t('settings.reasoningEffort')} disabled={running || effortPending} presentation="composer" onChange={selectEffort} /> : null}
+              <ProviderModelEffortPicker entries={locked ? providerEntries.filter((entry) => entry.config.instanceId === selected?.instanceId) : providerEntries} value={selected} ariaLabel={t('chat.model')} disabled={running || effortPending} compact={compactModelPicker} collisionBoundaryRef={chatViewRef} onSelectModel={(value) => void selectModel(value)} onSelectEffort={selectEffort} onSelectFastMode={selectFastMode} onSelectAuto={selectReasoningAuto} />
               {!compactComposer ? <Select
                 value={snapshot.thread.interactionMode}
                 disabled={running || interactionModePending}
@@ -1090,27 +1092,11 @@ export function ChatView({ tab }: { tab: ChatTab }) {
               {compactComposer ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon-sm" className="shrink-0" disabled={!providerKind || running || interactionModePending || runtimeModePending || effortPending} aria-label={t('chat.moreControls')}>
+                    <Button variant="ghost" size="icon-sm" className="shrink-0" disabled={!providerKind || running || interactionModePending || runtimeModePending} aria-label={t('chat.moreControls')}>
                       <HugeiconsIcon icon={EllipsisIcon} className="size-4" aria-hidden="true" />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent side="top" align="start" className="w-64">
-                    {selectedModel && selectedModel.reasoningEfforts.length > 0 && reasoningEffort ? (
-                      <>
-                        <DropdownMenuLabel>{t('settings.reasoningEffort')}</DropdownMenuLabel>
-                        <DropdownMenuRadioGroup value={reasoningEffort} onValueChange={(value) => selectEffort(normalizeModelSelection({
-                          ...effectiveSelection!,
-                          options: { ...(effectiveSelection?.options ?? {}), [REASONING_EFFORT_OPTION_ID]: value },
-                        }, selectedModel))}>
-                          {selectedModel.reasoningEfforts.map((option) => (
-                            <DropdownMenuRadioItem key={option} value={option}>
-                              {t(`settings.reasoningEffortLevels.${option}`, { defaultValue: option })}
-                            </DropdownMenuRadioItem>
-                          ))}
-                        </DropdownMenuRadioGroup>
-                        <DropdownMenuSeparator />
-                      </>
-                    ) : null}
                     <DropdownMenuLabel>{t('chat.mode')}</DropdownMenuLabel>
                     <DropdownMenuRadioGroup value={snapshot.thread.interactionMode} onValueChange={(value) => void updateModes({ interactionMode: value as 'default' | 'plan' })}>
                       <DropdownMenuRadioItem value="default"><HugeiconsIcon icon={Wrench01Icon} className="size-3.5" aria-hidden="true" />{t('chat.buildMode')}</DropdownMenuRadioItem>

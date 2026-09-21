@@ -952,7 +952,7 @@ test('runtime storage persists validated Provider model catalogs and cascades de
     instanceId: config.instanceId,
     kind: config.kind,
     configFingerprint: 'fingerprint',
-    models: [{ id: 'gpt-5', name: 'GPT-5', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
+    models: [{ id: 'gpt-5', name: 'GPT-5', isDefault: true, reasoningEfforts: [], supportsAutoReasoning: false, serviceTiers: [], availability: 'available' }],
     discoveredAt: '2026-08-31T00:00:00.000Z',
   });
   assert.deepEqual(storage.getProviderModelCatalog(config.instanceId), catalog);

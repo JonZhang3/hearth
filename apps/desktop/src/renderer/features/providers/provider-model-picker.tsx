@@ -1,5 +1,5 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject } from 'react';
-import { ArrowDown01Icon, Search01Icon, StarIcon, Tick02Icon } from '@hugeicons/core-free-icons';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type MutableRefObject } from 'react';
+import { ArrowDown01Icon, Search01Icon, StarIcon, Tick02Icon, ZapIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { ModelSelection, ProviderModel, ProviderSettingsEntry } from '@hearth/contracts';
@@ -13,14 +13,14 @@ import { useTranslation } from 'react-i18next';
 import { ProviderIcon } from './provider-icons';
 import { availableProviderModels, PROVIDER_MODEL_PREFERENCES_CHANGED, readProviderModelPreferences, writeProviderModelPreferences } from './provider-model-preferences';
 
-interface PickerModel {
+export interface PickerModel {
   entry: ProviderSettingsEntry;
   model: ProviderModel;
   favorite: boolean;
   hidden: boolean;
 }
 
-interface ProviderModelMenuContentProps {
+export interface ProviderModelMenuContentProps {
   activeGroup: string;
   ariaLabel: string;
   availableEntries: readonly ProviderSettingsEntry[];
@@ -44,14 +44,24 @@ export interface ProviderModelPickerProps {
   onChange(value: ModelSelection): void;
 }
 
-/** Selects cached Runtime models through one shared Settings and composer surface. */
-export function ProviderModelPicker({ entries, value, ariaLabel, disabled, presentation = 'settings', compact = false, collisionBoundaryRef, onChange }: ProviderModelPickerProps) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+export interface ProviderModelCatalog {
+  availableEntries: readonly ProviderSettingsEntry[];
+  models: readonly PickerModel[];
+  selected: PickerModel | undefined;
+  group: string;
+  setGroup(group: string): void;
+  /** Re-anchors the active rail group on the current selection — call this when a popover reopens. */
+  resetGroupToSelection(): void;
+  query: string;
+  setQuery(query: string): void;
+  toggleFavorite(item: PickerModel): void;
+}
+
+/** Resolves the shared favorites/filter/search state behind every surface that lists Runtime models. */
+export function useProviderModelCatalog(entries: readonly ProviderSettingsEntry[], value: ModelSelection | null): ProviderModelCatalog {
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<string>(value?.instanceId ?? 'favorites');
   const [preferenceRevision, setPreferenceRevision] = useState(0);
-  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const refresh = () => setPreferenceRevision((revision) => revision + 1);
@@ -74,13 +84,6 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
   }, [availableEntries, preferenceRevision]);
   const selected = models.find((item) => item.entry.config.instanceId === value?.instanceId && item.model.id === value.model);
 
-  /** Persists a model selection and dismisses the controlled menu. */
-  const choose = (item: PickerModel) => {
-    onChange(normalizeModelSelection({ instanceId: item.entry.config.instanceId, model: item.model.id }, item.model));
-    setOpen(false);
-    requestAnimationFrame(() => triggerRef.current?.focus());
-  };
-
   /** Updates a favorite without affecting the shared presentation order. */
   const toggleFavorite = (item: PickerModel) => {
     const preferences = readProviderModelPreferences(item.entry.config.instanceId);
@@ -91,9 +94,42 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
     });
   };
 
-  const trigger = (
+  return {
+    availableEntries,
+    models,
+    selected,
+    group,
+    setGroup,
+    resetGroupToSelection: () => setGroup(value?.instanceId ?? 'favorites'),
+    query,
+    setQuery,
+    toggleFavorite,
+  };
+}
+
+export interface ProviderModelTriggerButtonProps extends Omit<ComponentProps<typeof Button>, 'variant' | 'className' | 'disabled' | 'title' | 'children'> {
+  selected: PickerModel | undefined;
+  ariaLabel: string;
+  disabled?: boolean;
+  presentation?: 'settings' | 'composer';
+  compact?: boolean;
+  /** Current reasoning-effort label, shown after the model name (e.g. "Sonnet Medium"), Codex-Desktop style. */
+  effortLabel?: string;
+  /** Shows a lightning-bolt indicator after the effort label when the fast-mode service tier is active. */
+  fastModeOn?: boolean;
+}
+
+/**
+ * Renders the shared trigger skin for both the standalone and merged model pickers.
+ * Forwards unlisted props (`ref`, `onClick`, `id`, `aria-*`) via `...rest` — MorphPopoverTrigger
+ * clones its child with exactly those to wire up the toggle, so dropping any of them silently
+ * disables the popover.
+ */
+export function ProviderModelTriggerButton({ selected, ariaLabel, disabled, presentation = 'settings', compact = false, effortLabel, fastModeOn = false, ...rest }: ProviderModelTriggerButtonProps) {
+  const { t } = useTranslation();
+  return (
     <Button
-      ref={triggerRef}
+      {...rest}
       data-provider-model-trigger
       variant={presentation === 'composer' ? 'ghost' : 'outline'}
       className={cn(
@@ -101,7 +137,7 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
         presentation === 'composer'
           ? cn(
               'h-8 min-w-0 gap-1.5 rounded-xl border-0 bg-transparent px-2 text-[length:var(--ui-font-size)] font-normal text-foreground/85 shadow-none hover:bg-muted hover:text-foreground disabled:text-muted-foreground',
-              compact ? 'w-8 justify-center px-0' : 'w-auto max-w-52',
+              compact ? 'w-8 justify-center px-0' : 'w-auto max-w-64',
             )
           : 'w-full sm:w-60',
       )}
@@ -111,11 +147,31 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
     >
       <span className="flex min-w-0 items-center gap-1.5">
         {selected ? <ProviderIcon kind={selected.entry.config.kind} displayName={selected.entry.config.displayName} className="size-3.5" /> : null}
-        <span className={cn('truncate', !selected && 'text-muted-foreground', compact && selected && 'sr-only')}>{selected?.model.name ?? t('settings.providers.noModels')}</span>
+        <span className={cn('truncate', !selected && 'text-muted-foreground', compact && selected && 'sr-only')}>
+          {selected?.model.name ?? t('settings.providers.noModels')}
+          {effortLabel && !compact ? <span className="text-muted-foreground"> {effortLabel}</span> : null}
+        </span>
+        {fastModeOn && !compact ? <HugeiconsIcon icon={ZapIcon} className="size-3 shrink-0 fill-current text-amber-500" aria-hidden="true" /> : null}
       </span>
       <HugeiconsIcon icon={ArrowDown01Icon} className={cn('size-3.5 opacity-60', compact && selected && 'hidden')} aria-hidden="true" />
     </Button>
   );
+}
+
+/** Selects cached Runtime models through one shared Settings and composer surface. */
+export function ProviderModelPicker({ entries, value, ariaLabel, disabled, presentation = 'settings', compact = false, collisionBoundaryRef, onChange }: ProviderModelPickerProps) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const catalog = useProviderModelCatalog(entries, value);
+
+  /** Persists a model selection and dismisses the controlled menu. */
+  const choose = (item: PickerModel) => {
+    onChange(normalizeModelSelection({ instanceId: item.entry.config.instanceId, model: item.model.id }, item.model));
+    setOpen(false);
+    requestAnimationFrame(() => triggerRef.current?.focus());
+  };
+
+  const trigger = <ProviderModelTriggerButton ref={triggerRef} selected={catalog.selected} ariaLabel={ariaLabel} disabled={disabled} presentation={presentation} compact={compact} />;
 
   if (disabled) return trigger;
 
@@ -125,7 +181,7 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
-        if (nextOpen && value?.instanceId) setGroup(value.instanceId);
+        if (nextOpen) catalog.resetGroupToSelection();
       }}
     >
       <MorphPopoverTrigger>{trigger}</MorphPopoverTrigger>
@@ -139,16 +195,16 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
         className="settings-ui-font-size h-[440px] w-[min(480px,calc(100vw-2rem))] bg-popover text-popover-foreground"
       >
         <ProviderModelMenuContent
-          activeGroup={group}
+          activeGroup={catalog.group}
           ariaLabel={ariaLabel}
-          availableEntries={availableEntries}
-          models={models}
-          query={query}
+          availableEntries={catalog.availableEntries}
+          models={catalog.models}
+          query={catalog.query}
           selectedValue={value}
           onChoose={choose}
-          onGroupChange={setGroup}
-          onQueryChange={setQuery}
-          onToggleFavorite={toggleFavorite}
+          onGroupChange={catalog.setGroup}
+          onQueryChange={catalog.setQuery}
+          onToggleFavorite={catalog.toggleFavorite}
         />
       </MorphPopoverContent>
     </MorphPopover>
@@ -156,7 +212,7 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
 }
 
 /** Mounts virtualizer state together with the Context Menu viewport so the first measurement has a scroll element. */
-function ProviderModelMenuContent({ activeGroup, ariaLabel, availableEntries, models, query, selectedValue, onChoose, onGroupChange, onQueryChange, onToggleFavorite }: ProviderModelMenuContentProps) {
+export function ProviderModelMenuContent({ activeGroup, ariaLabel, availableEntries, models, query, selectedValue, onChoose, onGroupChange, onQueryChange, onToggleFavorite }: ProviderModelMenuContentProps) {
   const { t } = useTranslation();
   const deferredQuery = useDeferredValue(query.trim().toLocaleLowerCase());
   const [activeIndex, setActiveIndex] = useState(-1);

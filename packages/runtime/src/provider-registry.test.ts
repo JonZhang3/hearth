@@ -559,7 +559,7 @@ describe('Provider settings registry', () => {
 
   test('keeps a cached ready snapshot visible but non-operational until a live probe succeeds', async () => {
     const config = ProviderInstanceConfigSchema.parse({ ...TEXT_GENERATION_CONFIG });
-    const model: ProviderModel = { id: 'cached-model', name: 'Cached Model', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' };
+    const model: ProviderModel = { id: 'cached-model', name: 'Cached Model', isDefault: true, reasoningEfforts: [], supportsAutoReasoning: false, serviceTiers: [], availability: 'available' };
     let probeStatus: 'ready' | 'error' = 'ready';
     const storage: any = {
       listProviders: () => [config],

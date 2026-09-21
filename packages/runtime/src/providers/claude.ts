@@ -3,7 +3,7 @@ import { forkSession, getSessionMessages, listSessions, query } from '@anthropic
 import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import type { ApprovalResponseInput, ProviderAuth, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, SendTurnInput, StartSessionInput, ThreadId, TurnId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
 import { ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
-import { getReasoningEffort } from '@hearth/core';
+import { getFastMode, getReasoningAuto, getReasoningEffort, REASONING_EFFORT_OFF } from '@hearth/core';
 import type { InterruptTurnInput, NativeHistorySession, NativeHistoryTranscript, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
 import { historyText, historyTimestamp, normalizeHistoryMessage } from '../provider-history-normalizer.ts';
 import { AsyncQueue } from '../async-queue';
@@ -26,7 +26,10 @@ interface ClaudeContext {
   consumeTask: Promise<void>;
 }
 
-const CLAUDE_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+// REASONING_EFFORT_OFF isn't a real Claude Agent SDK `EffortLevel` — it's synthesized here so the
+// composer can offer "no extended thinking" as a normal step; openSession() maps it to
+// `thinking:{type:'disabled'}` instead of the (invalid) `effort:'off'`.
+const CLAUDE_REASONING_EFFORTS = [REASONING_EFFORT_OFF, 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 const CLAUDE_REASONING_MODELS = [
   ['claude-fable-5', 'Claude Fable 5'],
   ['claude-opus-5', 'Claude Opus 5'],
@@ -46,6 +49,10 @@ const CLAUDE_MODELS: readonly ProviderModel[] = [
     isDefault: modelId === 'claude-sonnet-5',
     reasoningEfforts: [...CLAUDE_REASONING_EFFORTS],
     defaultReasoningEffort: 'medium',
+    // Adaptive thinking is gated to specific newer models (SDK docs: "Opus 4.6+") with no
+    // reliable static mapping from this hardcoded ID list — left false here and populated from
+    // live SDK discovery in mergeModelCatalog instead, which is the real source of truth.
+    supportsAutoReasoning: false,
     serviceTiers: [],
     availability: 'unknown',
   })),
@@ -56,6 +63,7 @@ const CLAUDE_MODELS: readonly ProviderModel[] = [
     reasoning: false,
     isDefault: false,
     reasoningEfforts: [],
+    supportsAutoReasoning: false,
     serviceTiers: [],
     availability: 'unknown',
   },
@@ -362,17 +370,21 @@ export class ClaudeAdapter implements ProviderAdapter {
       const model = asRecord(value);
       const rawId = readString(model, 'resolvedModel') ?? readString(model, 'value');
       if (!rawId || ['default', 'sonnet', 'opus', 'haiku'].includes(rawId)) continue;
-      const efforts = Array.isArray(model?.supportedEffortLevels)
+      const liveEfforts = Array.isArray(model?.supportedEffortLevels)
         ? model.supportedEffortLevels.filter((effort): effort is string => typeof effort === 'string')
         : [];
+      // Prepend the synthetic off step (see CLAUDE_REASONING_EFFORTS) only when the model has
+      // real effort levels to turn off in the first place.
+      const efforts = liveEfforts.length > 0 ? [REASONING_EFFORT_OFF, ...liveEfforts] : [];
       discovered.set(rawId, {
         id: rawId,
         name: readString(model, 'displayName') ?? rawId,
         provider: 'anthropic',
-        reasoning: model?.supportsEffort === true || efforts.length > 0,
+        reasoning: model?.supportsEffort === true || liveEfforts.length > 0,
         isDefault: rawId === 'claude-sonnet-5',
         reasoningEfforts: efforts,
-        defaultReasoningEffort: efforts.includes('medium') ? 'medium' : efforts[0],
+        defaultReasoningEffort: liveEfforts.includes('medium') ? 'medium' : liveEfforts[0],
+        supportsAutoReasoning: model?.supportsAdaptiveThinking === true,
         serviceTiers: model?.supportsFastMode === true ? ['fast'] : [],
         defaultServiceTier: model?.supportsFastMode === true ? 'default' : undefined,
         availability: 'available',
@@ -413,6 +425,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     const canUseTool = (toolName: string, toolInput: Record<string, unknown>, options: { signal: AbortSignal; toolUseID?: string }) => this.handlePermission(input.threadId, toolName, toolInput, options, pendingApprovals, pendingUserInputs);
     const permissionMode = input.runtimeMode === 'full-access' ? 'bypassPermissions' : input.runtimeMode === 'auto-accept-edits' ? 'acceptEdits' : 'default';
     const effort = getReasoningEffort(input.modelSelection);
+    const thinkingDisabled = effort === REASONING_EFFORT_OFF;
+    const fastMode = Boolean(getFastMode(input.modelSelection));
+    const auto = getReasoningAuto(input.modelSelection);
+    const thinking = auto ? { type: 'adaptive' as const } : thinkingDisabled ? { type: 'disabled' as const } : undefined;
     const queryRuntime: any = query({
       prompt,
       options: {
@@ -426,7 +442,9 @@ export class ClaudeAdapter implements ProviderAdapter {
         permissionMode,
         ...(permissionMode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
         ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
-        ...(effort ? { effort } : {}),
+        ...(effort && !thinkingDisabled ? { effort } : {}),
+        ...(fastMode ? { settings: { fastMode: true } } : {}),
+        ...(thinking ? { thinking } : {}),
         ...(this.extraArgs() ? { extraArgs: this.extraArgs() } : {}),
         ...(resume ? { resume } : { sessionId }),
         ...(resumeSessionAt ? { resumeSessionAt } : {}),

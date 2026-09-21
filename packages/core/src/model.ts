@@ -1,6 +1,13 @@
 import type { ModelSelection, ProviderKind, ProviderModel, ProviderResumeCursor, ProviderRuntimeEvent, ProviderSessionStatus, RuntimeMode, ThreadId, TurnId } from '@hearth/contracts';
 
 export const REASONING_EFFORT_OPTION_ID = 'reasoningEffort';
+export const FAST_MODE_OPTION_ID = 'fastMode';
+export const REASONING_AUTO_OPTION_ID = 'reasoningAuto';
+/** The synthetic "no extended thinking" effort value. Real for Pi (passed straight through to its
+ * SDK); synthesized for Claude, whose adapter translates it into `thinking:{type:'disabled'}`
+ * instead of sending it as an `effort` value. A shared constant keeps every reader/writer of this
+ * sentinel — the Pi and Claude adapters, and the composer's `emptyValue` UI prop — in lockstep. */
+export const REASONING_EFFORT_OFF = 'off';
 
 /** Returns the explicitly selected reasoning effort when the option is a string. */
 export function getReasoningEffort(selection: ModelSelection | null | undefined): string | undefined {
@@ -17,12 +24,34 @@ export function resolveReasoningEffort(model: ProviderModel, requested?: string)
   return model.reasoningEfforts[0];
 }
 
-/** Normalizes one selection without carrying an unsupported effort into Provider execution. */
+/** Returns the selected fast-mode service tier when the option is a string. */
+export function getFastMode(selection: ModelSelection | null | undefined): string | undefined {
+  const value = selection?.options?.[FAST_MODE_OPTION_ID];
+  return typeof value === 'string' ? value : undefined;
+}
+
+/** Unlike reasoning effort, an unsupported or stale request resolves to "off" rather than a default tier. */
+export function resolveFastModeTier(model: ProviderModel, requested?: string): string | undefined {
+  return requested && model.serviceTiers.includes(requested) ? requested : undefined;
+}
+
+/** Returns whether adaptive ("Auto") reasoning is explicitly enabled for this selection. */
+export function getReasoningAuto(selection: ModelSelection | null | undefined): boolean {
+  return selection?.options?.[REASONING_AUTO_OPTION_ID] === true;
+}
+
+/** Replaces one option with its resolved value, or drops it entirely when resolution comes up empty. */
+function setOrDelete(options: Record<string, string | number | boolean>, id: string, resolved: string | boolean | undefined): void {
+  delete options[id];
+  if (resolved) options[id] = resolved;
+}
+
+/** Normalizes one selection without carrying an unsupported effort, fast-mode tier, or auto flag into Provider execution. */
 export function normalizeModelSelection(selection: ModelSelection, model: ProviderModel): ModelSelection {
   const options = { ...(selection.options ?? {}) };
-  delete options[REASONING_EFFORT_OPTION_ID];
-  const effort = resolveReasoningEffort(model, getReasoningEffort(selection));
-  if (effort) options[REASONING_EFFORT_OPTION_ID] = effort;
+  setOrDelete(options, REASONING_EFFORT_OPTION_ID, resolveReasoningEffort(model, getReasoningEffort(selection)));
+  setOrDelete(options, FAST_MODE_OPTION_ID, resolveFastModeTier(model, getFastMode(selection)));
+  setOrDelete(options, REASONING_AUTO_OPTION_ID, getReasoningAuto(selection) && model.supportsAutoReasoning);
   return {
     instanceId: selection.instanceId,
     model: selection.model,

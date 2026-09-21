@@ -1,5 +1,5 @@
 import type { ApprovalResponseInput, ChatResource, ProviderAuth, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, SendTurnInput, StartSessionInput, ThreadId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
-import { getReasoningEffort } from '@hearth/core';
+import { getFastMode, getReasoningEffort } from '@hearth/core';
 import { ProviderToolActivityPayloadSchema, ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
@@ -327,12 +327,14 @@ export class CodexAdapter implements ProviderAdapter {
     try {
       await this.initialize(client);
       const effort = getReasoningEffort(input.modelSelection);
+      const serviceTier = getFastMode(input.modelSelection);
       const openResult = CodexThreadResultSchema.parse(await client.request(resumeThreadId ? 'thread/resume' : 'thread/start', {
         ...(resumeThreadId ? { threadId: resumeThreadId } : {}), cwd: input.cwd,
         approvalPolicy: input.runtimeMode === 'full-access' ? 'never' : input.runtimeMode === 'auto-accept-edits' ? 'on-request' : 'untrusted',
         sandbox: input.runtimeMode === 'full-access' ? 'danger-full-access' : input.runtimeMode === 'auto-accept-edits' ? 'workspace-write' : 'read-only',
         ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
         ...(effort ? { effort } : {}),
+        ...(serviceTier ? { serviceTier } : {}),
       }));
       const providerThreadId = openResult.thread.id;
       const timestamp = now();
@@ -359,6 +361,7 @@ export class CodexAdapter implements ProviderAdapter {
     const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
     const permissionOverrides = this.turnPermissionOverrides(runtimeMode);
     const effort = getReasoningEffort(input.modelSelection);
+    const serviceTier = getFastMode(input.modelSelection);
     const response = CodexTurnResultSchema.parse(await context.client.request('turn/start', {
       threadId: context.providerThreadId,
       input: [...(input.input ? [{ type: 'text', text: input.input }] : []), ...(input.images ?? []).map((image) => ({ type: 'image', url: `data:${image.mimeType};base64,${image.data}` }))],
@@ -366,6 +369,7 @@ export class CodexAdapter implements ProviderAdapter {
       ...permissionOverrides,
       ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
       ...(effort ? { effort } : {}),
+      ...(serviceTier ? { serviceTier } : {}),
     }));
     const providerTurnId = response.turn.id;
     const turnId = TurnIdSchema.parse(id());
@@ -642,6 +646,7 @@ export class CodexAdapter implements ProviderAdapter {
         isDefault: record?.isDefault === true,
         reasoningEfforts,
         defaultReasoningEffort: readString(record, 'defaultReasoningEffort'),
+        supportsAutoReasoning: false,
         serviceTiers,
         defaultServiceTier: readString(record, 'defaultServiceTier'),
         availability: 'available' as const,

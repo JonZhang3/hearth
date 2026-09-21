@@ -61,6 +61,7 @@ export const ProviderModelSchema = z.object({
   isDefault: z.boolean().default(false),
   reasoningEfforts: z.array(z.string().min(1)).default([]),
   defaultReasoningEffort: z.string().min(1).optional(),
+  supportsAutoReasoning: z.boolean().default(false),
   serviceTiers: z.array(z.string().min(1)).default([]),
   defaultServiceTier: z.string().min(1).optional(),
   availability: z.enum(['available', 'unavailable', 'unknown']).default('available'),
