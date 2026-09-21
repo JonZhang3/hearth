@@ -1,6 +1,6 @@
 import { CHAT_PLAN_RESPONSE_INSTRUCTIONS, normalizeChatPlanSteps } from '../chat-plan';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
-import type { ApprovalResponseInput, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, RuntimeMode, SendTurnInput, StartSessionInput, ThreadId, TurnId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
+import type { ApprovalResponseInput, ChatResource, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, RuntimeMode, SendTurnInput, StartSessionInput, ThreadId, TurnId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
 import { TurnIdSchema } from '@hearth/contracts';
 import { ThreadIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
@@ -10,6 +10,7 @@ import { HearthRuntimeError } from '../errors';
 import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import { OpenCodeServerOwner } from './opencode-server-owner.ts';
 import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from './shared';
+import { collectNamedRecords } from '../record-walker.ts';
 
 interface OpenCodeContext {
   session: ProviderSession;
@@ -437,6 +438,16 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async listCommands(threadId: ThreadId): Promise<unknown> {
     const context = this.requireSession(threadId);
     return this.data(await context.client.command.list({ directory: context.session.cwd }));
+  }
+
+  /** Lists this directory's native commands (e.g. the built-in `init` AGENTS.md setup) from a
+   * throwaway server lease, so the `/`-menu can discover them before a Thread has an active
+   * session — mirrors CodexAdapter.discoverResources. */
+  async discoverResources(cwd: string, signal: AbortSignal): Promise<ChatResource[]> {
+    return this.serverOwner.withServer(signal, async (server) => {
+      const value = this.data(await this.createClient(server.url, cwd).command.list({ directory: cwd }));
+      return collectNamedRecords<ChatResource>(value, (name, record) => ({ kind: 'command', name, description: typeof record.description === 'string' ? record.description : '' }));
+    }).catch(() => []);
   }
 
   async runCommand(input: { threadId: ThreadId; command: string; arguments?: string; agent?: string; model?: string; images?: SendTurnInput['images'] }): Promise<unknown> {

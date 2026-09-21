@@ -40,6 +40,25 @@ export function getReasoningAuto(selection: ModelSelection | null | undefined): 
   return selection?.options?.[REASONING_AUTO_OPTION_ID] === true;
 }
 
+/** Whether a model exposes a reasoning-effort control, independent of Provider kind. */
+export function modelHasReasoningEffort(model: ProviderModel | undefined): boolean {
+  return Boolean(model && model.reasoningEfforts.length > 0);
+}
+
+/** Whether a model exposes a fast-mode service tier, independent of Provider kind. */
+export function modelHasFastMode(model: ProviderModel | undefined): boolean {
+  return Boolean(model && model.serviceTiers.length > 0);
+}
+
+/** Flips the fast-mode service tier on or off for a selection — shared by every fast-mode toggle
+ * control (the composer's `/fastMode` item and ProviderModelEffortPicker's Zap button). */
+export function toggleFastModeSelection(selection: ModelSelection, model: ProviderModel): ModelSelection {
+  const options = { ...(selection.options ?? {}) };
+  if (getFastMode(selection)) delete options[FAST_MODE_OPTION_ID];
+  else options[FAST_MODE_OPTION_ID] = model.serviceTiers[0]!;
+  return normalizeModelSelection({ ...selection, options }, model);
+}
+
 /** Replaces one option with its resolved value, or drops it entirely when resolution comes up empty. */
 function setOrDelete(options: Record<string, string | number | boolean>, id: string, resolved: string | boolean | undefined): void {
   delete options[id];

@@ -45,6 +45,14 @@ export const ChatResourceSchema = z.object({
 });
 export type ChatResource = z.infer<typeof ChatResourceSchema>;
 
+/** Connection state of one MCP server, as surfaced by a Provider that supports `mcp.status`. */
+export const ChatMcpServerStatusSchema = z.object({
+  name: z.string(),
+  status: z.enum(['connected', 'error', 'connecting', 'disconnected']),
+  error: z.string().optional(),
+});
+export type ChatMcpServerStatus = z.infer<typeof ChatMcpServerStatusSchema>;
+
 export const ChatActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('session.retry') }),
   z.object({ action: z.literal('image.import'), name: z.string().min(1).max(255), data: ProviderImageInputSchema.shape.data }),
@@ -54,6 +62,7 @@ export const ChatActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('plan.dismiss'), messageId: z.string().min(1) }),
   z.object({ action: z.literal('revert.preview'), messageId: z.string().min(1) }),
   z.object({ action: z.literal('revert.execute'), messageId: z.string().min(1), basedOnSequence: z.number().int().nonnegative() }),
+  z.object({ action: z.literal('mcp.status') }),
 ]);
 export type ChatAction = z.infer<typeof ChatActionSchema>;
 export const ChatActionResultSchema = z.discriminatedUnion('action', [
@@ -65,5 +74,6 @@ export const ChatActionResultSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('plan.dismiss'), sequence: z.number().int().nonnegative() }),
   z.object({ action: z.literal('revert.preview'), paths: z.array(z.string()), conflicts: z.array(z.string()), basedOnSequence: z.number().int().nonnegative() }),
   z.object({ action: z.literal('revert.execute') }),
+  z.object({ action: z.literal('mcp.status'), servers: z.array(ChatMcpServerStatusSchema) }),
 ]);
 export type ChatActionResult = z.infer<typeof ChatActionResultSchema>;

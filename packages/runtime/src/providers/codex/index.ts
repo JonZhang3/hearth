@@ -9,6 +9,7 @@ import type { ProviderAdapter, RecoverSessionInput, InterruptTurnInput, NativeHi
 import { historyText, historyTimestamp, historyToolActivity, normalizeHistoryMessage } from '../../provider-history-normalizer.ts';
 import { HearthRuntimeError } from '../../errors';
 import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runCommandResult, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from '../shared';
+import { collectNamedRecords } from '../../record-walker.ts';
 import { CodexAppServerClient } from './client';
 import type { InternalProcessRegistry } from '../../internal-process-registry.ts';
 import { CodexAccountReadResultSchema, CodexModelListResultSchema, CodexObjectResultSchema, CodexThreadResultSchema, CodexThreadWithTurnsResultSchema, CodexTurnResultSchema } from './protocol';
@@ -511,19 +512,7 @@ export class CodexAdapter implements ProviderAdapter {
     try {
       await this.initialize(client);
       const value = CodexObjectResultSchema.parse(await client.request('skills/list', { cwds: [cwd], forceReload: false }));
-      const resources: ChatResource[] = [];
-      const collect = (candidate: unknown): void => {
-        if (Array.isArray(candidate)) { for (const item of candidate) collect(item); return; }
-        if (!candidate || typeof candidate !== 'object') return;
-        const record = candidate as Record<string, unknown>;
-        if (typeof record.name === 'string') {
-          resources.push({ kind: 'skill', name: record.name, description: typeof record.description === 'string' ? record.description : '' });
-          return;
-        }
-        for (const item of Object.values(record)) collect(item);
-      };
-      collect(value);
-      return resources;
+      return collectNamedRecords<ChatResource>(value, (name, record) => ({ kind: 'skill', name, description: typeof record.description === 'string' ? record.description : '' }));
     } finally {
       signal.removeEventListener('abort', handleAbort);
       await client.close();

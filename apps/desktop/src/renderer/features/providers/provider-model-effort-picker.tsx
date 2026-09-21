@@ -3,7 +3,7 @@ import { ArrowLeft01Icon, ArrowRight01Icon, Tick02Icon, ZapIcon } from '@hugeico
 import { HugeiconsIcon } from '@hugeicons/react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { ModelSelection, ProviderSettingsEntry } from '@hearth/contracts';
-import { FAST_MODE_OPTION_ID, getFastMode, getReasoningAuto, getReasoningEffort, normalizeModelSelection, REASONING_AUTO_OPTION_ID, REASONING_EFFORT_OFF, REASONING_EFFORT_OPTION_ID } from '@hearth/core';
+import { getFastMode, getReasoningAuto, getReasoningEffort, modelHasFastMode, modelHasReasoningEffort, normalizeModelSelection, REASONING_AUTO_OPTION_ID, REASONING_EFFORT_OFF, REASONING_EFFORT_OPTION_ID, toggleFastModeSelection } from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
 import { MorphPopover, MorphPopoverContent, MorphPopoverTrigger } from '@hearth/ui/components/motion/popover-morph';
 import { SegmentedSlider } from '@hearth/ui/components/segmented-slider';
@@ -43,9 +43,9 @@ export function ProviderModelEffortPicker({ entries, value, ariaLabel, disabled,
   const selectedModel = catalog.selected?.model;
   const normalized = value && selectedModel ? normalizeModelSelection(value, selectedModel) : value;
   const effort = getReasoningEffort(normalized);
-  const hasEffort = Boolean(selectedModel && selectedModel.reasoningEfforts.length > 0 && effort);
+  const hasEffort = Boolean(modelHasReasoningEffort(selectedModel) && effort);
   const fastModeTier = getFastMode(normalized);
-  const hasFastMode = Boolean(selectedModel && selectedModel.serviceTiers.length > 0);
+  const hasFastMode = modelHasFastMode(selectedModel);
   const autoOn = getReasoningAuto(normalized);
   const hasAutoReasoning = Boolean(selectedModel?.supportsAutoReasoning);
   // A locked (already-conversed) thread's `entries` prop is pre-filtered down to its one bound
@@ -80,10 +80,7 @@ export function ProviderModelEffortPicker({ entries, value, ariaLabel, disabled,
   /** Toggles the fast-mode service tier without dismissing the menu. */
   const toggleFastMode = () => {
     if (!normalized || !selectedModel) return;
-    const options = { ...(normalized.options ?? {}) };
-    if (fastModeTier) delete options[FAST_MODE_OPTION_ID];
-    else options[FAST_MODE_OPTION_ID] = selectedModel.serviceTiers[0]!;
-    onSelectFastMode(normalizeModelSelection({ ...normalized, options }, selectedModel));
+    onSelectFastMode(toggleFastModeSelection(normalized, selectedModel));
   };
 
   /** Toggles adaptive ("Auto") reasoning without dismissing the menu. */

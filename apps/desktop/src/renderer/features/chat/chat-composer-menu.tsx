@@ -1,14 +1,33 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { HugeiconsIcon } from '@hugeicons/react';
+import type { IconSvgElement } from '@hugeicons/react';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { Command, CommandList, CommandGroup, CommandItem, CommandEmpty } from '@hearth/ui/components/command';
 import { composerMenuScrollTop } from './chat-composer-menu-scroll';
 
-export interface ComposerMenuItem { label: string; description: string; kind: 'file' | 'skill' | 'command' | 'mode'; pathKind?: 'file' | 'directory' }
+export type ComposerMenuGroup = 'primary' | 'skills';
+
+export interface ComposerMenuItem {
+  /** Stable dispatch key for 'action' items, and for the 'command' item id 'init'; unused otherwise. */
+  id?: string;
+  label: string;
+  description: string;
+  kind: 'file' | 'skill' | 'review' | 'command' | 'action';
+  pathKind?: 'file' | 'directory';
+  icon?: IconSvgElement;
+  group?: ComposerMenuGroup;
+  /** For 'command' items: dispatch this Provider-discovered command name instead of inserting
+   * `label` as literal text — set when a builtin (e.g. `/init`) has a discovered native equivalent. */
+  nativeCommand?: string;
+}
+
+/** Fixed render order for grouped items; anything without a recognized group renders last, unheaded. */
+const GROUP_ORDER: ComposerMenuGroup[] = ['primary', 'skills'];
 
 /** Uses resource identity rather than result position for keyboard and pointer selection. */
-export function composerMenuItemId(item: ComposerMenuItem): string { return `${item.kind}:${item.label}`; }
+export function composerMenuItemId(item: ComposerMenuItem): string { return `${item.kind}:${item.kind === 'action' ? item.id : item.label}`; }
 
 /** Fades overflowing edges while keeping content clear of the Composer overlap. */
 function updateScrollFade(viewport: HTMLElement, overlap: number): void {
@@ -74,19 +93,23 @@ export function ComposerMenu({ anchor, items, activeId, status, onActive, onSele
   }, [activeId, items, geometry, anchor]);
   const portalRoot = anchor.current?.closest<HTMLElement>('[data-slot="chat-composer-shell"]');
   if (!geometry || !portalRoot) return null;
+  // 'primary' intentionally carries no heading — only 'skills' (and the trailing ungrouped provider-native commands) get one.
+  const groupLabels: Partial<Record<ComposerMenuGroup, string>> = { skills: t('chatComposer.groupSkills') };
+  // Grouped buckets render first, in a fixed order; anything without a recognized group (file mentions, provider-native commands) renders last, unheaded.
+  const buckets = [...GROUP_ORDER.map((group) => ({ key: group, heading: groupLabels[group], entries: items.filter((item) => item.group === group) })), { key: 'ungrouped', heading: undefined, entries: items.filter((item) => !item.group || !GROUP_ORDER.includes(item.group)) }].filter((bucket) => bucket.entries.length > 0);
   return createPortal(<div data-chat-composer-menu className="pointer-events-none fixed z-0" style={{ left: geometry.left, bottom: geometry.bottom, width: geometry.width }}>
     <Command label={t('chatComposer.suggestions')} shouldFilter={false} value={activeId} onValueChange={onActive} className="pointer-events-auto h-auto rounded-t-2xl rounded-b-none border border-b-0 border-border/70 bg-[color-mix(in_oklab,var(--popover)_66%,transparent)] shadow-lg shadow-foreground/5 backdrop-blur-xl [--composer-menu-selection:color-mix(in_oklab,var(--foreground)_6%,var(--popover))]" onMouseDown={(event) => event.preventDefault()} onPointerMoveCapture={(event) => {
       const item = event.target instanceof Element ? event.target.closest<HTMLElement>('[cmdk-item]') : null;
       pointerActiveId.current = item?.dataset.value;
     }}>
       <CommandList ref={list} label={t('chatComposer.suggestions')} aria-busy={status === 'loading'} className="app-scrollbar overscroll-contain" onScroll={(event) => updateScrollFade(event.currentTarget, geometry.overlap)} style={{ maxHeight: Math.max(0, geometry.maxHeight - 10), paddingBottom: geometry.overlap, scrollPaddingBlockStart: '1.5rem', scrollPaddingBlockEnd: `calc(1.5rem + ${geometry.overlap}px)`, maskImage: 'linear-gradient(to bottom,transparent,black var(--composer-fade-top,0px),black calc(100% - var(--composer-overlap,0px) - var(--composer-fade-bottom,0px)),transparent calc(100% - var(--composer-overlap,0px)),transparent)' }}>
-        <CommandGroup>
-          {items.map((item) => <CommandItem key={composerMenuItemId(item)} value={composerMenuItemId(item)} onSelect={() => onSelect(item)} className="gap-2 px-2.5 py-1.5" style={activeId === composerMenuItemId(item) ? { backgroundColor: 'var(--composer-menu-selection)' } : undefined}>
-            {item.kind === 'file' ? <FileTypeIcon path={item.label} directory={item.pathKind === 'directory'} /> : null}
+        {buckets.map((bucket) => <CommandGroup key={bucket.key} heading={bucket.heading}>
+          {bucket.entries.map((item) => <CommandItem key={composerMenuItemId(item)} value={composerMenuItemId(item)} onSelect={() => onSelect(item)} className="gap-2 px-2.5 py-1.5" style={activeId === composerMenuItemId(item) ? { backgroundColor: 'var(--composer-menu-selection)' } : undefined}>
+            {item.icon ? <HugeiconsIcon icon={item.icon} className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /> : item.kind === 'file' ? <FileTypeIcon path={item.label} directory={item.pathKind === 'directory'} /> : null}
             <span className="max-w-[45%] shrink-0 truncate">{item.kind === 'file' ? item.label.split('/').at(-1) : item.label}</span>
             <span className="min-w-0 flex-1 truncate text-muted-foreground">{item.description}</span>
           </CommandItem>)}
-        </CommandGroup>
+        </CommandGroup>)}
         {status === 'ready' ? <CommandEmpty>{t('chatComposer.noResults')}</CommandEmpty> : <div role="status" className="px-2.5 py-2 text-muted-foreground">{t(status === 'loading' ? 'chatComposer.searching' : 'chatComposer.searchFailed')}</div>}
       </CommandList>
     </Command>

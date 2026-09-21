@@ -9,20 +9,24 @@ import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext
 import { $createTextNode, $getRoot, $getSelection, $isRangeSelection, COMMAND_PRIORITY_HIGH, KEY_DOWN_COMMAND, CLEAR_HISTORY_COMMAND } from 'lexical';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Attachment01Icon, Cancel01Icon } from '@hugeicons/core-free-icons';
+import { Attachment01Icon, Brain01Icon, Cancel01Icon, ChartHistogramIcon, CpuIcon, DocumentValidationIcon, FileEditIcon, PlugIcon, Task01Icon, ZapIcon } from '@hugeicons/core-free-icons';
 import { Button } from '@hearth/ui/components/button';
 import { Button as MotionButton } from '@hearth/ui/components/motion/button/index';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { SPRING_SWAP } from '@hearth/ui/lib/ease';
 import { Dialog, DialogContent, DialogTitle } from '@hearth/ui/components/dialog';
 import { cn } from '@hearth/ui/lib/utils';
-import type { ChatContext, ChatImage, ChatResource, ThreadId, WorkspaceId } from '@hearth/contracts';
+import { modelHasFastMode, modelHasReasoningEffort, toggleFastModeSelection } from '@hearth/core';
+import type { ChatContext, ChatImage, ModelSelection, ChatResource, ThreadId, WorkspaceId } from '@hearth/contracts';
 import { useAppStore } from '../../store/app-store';
 
 import { ChatMentionNode, composerLeaves, composerPointOffset, selectComposerRange, readComposerReferences, restoreComposerDocument } from './chat-composer-nodes';
 import { detectComposerTrigger, resolveInlineRanges, type ComposerTrigger } from './chat-composer-document';
 import { ComposerMenu, composerMenuItemId, type ComposerMenuItem } from './chat-composer-menu';
 import { ComposerClipboardPlugin } from './chat-composer-clipboard';
+import { AGENTS_INIT_PROMPT } from './chat-composer-init-prompt';
+import { McpStatusPopover } from '../providers/mcp-status-popover';
+import { ChatStatusPopover } from './chat-status-popover';
 
 interface ChatComposerProps {
   threadId: ThreadId;
@@ -79,6 +83,8 @@ function ComposerEditor(props: ChatComposerProps) {
   const [searchStatus, setSearchStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [items, setItems] = useState<ComposerMenuItem[]>([]);
   const [activeId, setActiveId] = useState('');
+  const [mcpStatusOpen, setMcpStatusOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
   const lastDocument = useRef<string | undefined>(undefined);
   const inlineIds = useRef(new Set<string>());
   const resourceCache = useRef<{ key: string; expires: number; promise: Promise<ChatResource[]> } | undefined>(undefined);
@@ -129,23 +135,61 @@ function ComposerEditor(props: ChatComposerProps) {
     setItems([]);
     setSearchStatus('loading');
     if (!trigger) { setItems([]); return; }
-    const load = async () => {
+    const load = async (): Promise<ComposerMenuItem[]> => {
       if (trigger.marker === '@') {
         const result = await window.hearth.chat.action(props.threadId, { action: 'files.search', query: trigger.query });
         return result.action === 'files.search' ? (result.entries ?? result.paths.map((path) => ({ path, kind: 'file' as const }))).map(({ path, kind }) => ({ label: path, description: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '', kind: 'file' as const, pathKind: kind })) : [];
       }
-      const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
+      const snapshot = useAppStore.getState().chatThreads[props.threadId]?.snapshot;
+      const thread = snapshot?.thread;
       const key = `${props.workspaceId}:${thread?.providerInstanceId}:${thread?.modelId}`;
       if (!resourceCache.current || resourceCache.current.key !== key || resourceCache.current.expires < Date.now()) {
         resourceCache.current = { key, expires: Date.now() + 30_000, promise: window.hearth.chat.action(props.threadId, { action: 'resources' }).then((result) => result.action === 'resources' ? result.resources : []) };
       }
       const resources = await resourceCache.current.promise;
-      const builtins = trigger.marker === '/' ? ['model', 'plan', 'default'].map((label) => ({ label, description: `/${label}`, kind: 'mode' as const })) : [];
-      return [...builtins, ...resources.filter((resource) => resource.kind === (trigger.marker === '$' ? 'skill' : 'command')).map((resource) => ({ ...resource, label: resource.name }))].filter((item) => item.label.toLowerCase().includes(trigger.query.toLowerCase())).slice(0, 30);
+      if (trigger.marker === '$') {
+        return resources.filter((resource) => resource.kind === 'skill').map((resource) => ({ ...resource, label: resource.name, kind: 'skill' as const })).filter((item) => item.label.toLowerCase().includes(trigger.query.toLowerCase())).slice(0, 30);
+      }
+      const providerEntries = useAppStore.getState().providerEntries;
+      const selectedEntry = thread?.providerInstanceId ? providerEntries.find((entry) => entry.config.instanceId === thread.providerInstanceId) : undefined;
+      const selectedModel = selectedEntry?.snapshot?.models.find((model) => model.id === thread?.modelId);
+      const skills = resources.filter((resource) => resource.kind === 'skill').map((resource) => ({ ...resource, label: resource.name, kind: 'skill' as const, group: 'skills' as const }));
+      const allCommands = resources.filter((resource) => resource.kind === 'command').map((resource) => ({ ...resource, label: resource.name, kind: 'command' as const }));
+      // Prefer the Provider's own native "init" command (e.g. OpenCode's built-in AGENTS.md setup)
+      // over the hand-written fallback prompt when one is discovered; drop it from the trailing
+      // native-commands bucket so it doesn't also show up as a second, duplicate "/init" entry.
+      const nativeInit = allCommands.find((command) => command.label.trim().toLowerCase() === 'init');
+      const commands = nativeInit ? allCommands.filter((command) => command !== nativeInit) : allCommands;
+      const builtins: ComposerMenuItem[] = [
+        { id: 'model', label: t('chat.model'), description: t('chatComposer.selectModel'), kind: 'action', icon: CpuIcon, group: 'primary' },
+        ...((snapshot?.turnFileChanges?.length ?? 0) > 0 ? [{ label: t('chatComposer.review'), description: t('chatComposer.reviewDescription'), kind: 'review', icon: DocumentValidationIcon, group: 'primary' } satisfies ComposerMenuItem] : []),
+        { id: 'init', label: t('chatComposer.init'), description: t('chatComposer.initDescription'), kind: 'command', icon: FileEditIcon, group: 'primary', nativeCommand: nativeInit?.label },
+        // Toggles interactionMode plan<->default — no separate "Build/default" entry; selecting this again cancels Plan mode.
+        { id: 'plan', label: t('chat.planMode'), description: t('chatComposer.planModeDescription'), kind: 'action', icon: Task01Icon, group: 'primary' },
+        ...(modelHasFastMode(selectedModel) ? [{ id: 'fastMode', label: t('chatComposer.fastMode'), description: t('chatComposer.fastModeDescription'), kind: 'action', icon: ZapIcon, group: 'primary' } satisfies ComposerMenuItem] : []),
+        ...(modelHasReasoningEffort(selectedModel) ? [{ id: 'reasoning', label: t('settings.reasoningEffort'), description: t('chatComposer.reasoningEffortDescription'), kind: 'action', icon: Brain01Icon, group: 'primary' } satisfies ComposerMenuItem] : []),
+        ...(snapshot?.capabilities?.mcp ? [{ id: 'mcp', label: t('chatComposer.mcp'), description: t('chatComposer.mcpDescription'), kind: 'action', icon: PlugIcon, group: 'primary' } satisfies ComposerMenuItem] : []),
+        { id: 'status', label: t('chatComposer.status'), description: t('chatComposer.statusDescription'), kind: 'action', icon: ChartHistogramIcon, group: 'primary' },
+      ];
+      const results: ComposerMenuItem[] = [...builtins, ...skills, ...commands];
+      const query = trigger.query.toLowerCase();
+      return results.filter((item) => item.label.toLowerCase().includes(query) || Boolean(item.id?.toLowerCase().includes(query))).slice(0, 30);
     };
     const timer = setTimeout(() => { void load().then((result) => { if (!cancelled) { setItems(result); setActiveId(result[0] ? composerMenuItemId(result[0]) : ''); setSearchStatus('ready'); } }).catch(() => { if (!cancelled) { setItems([]); setSearchStatus('error'); } }); }, 150);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [props.threadId, props.workspaceId, trigger?.marker, trigger?.query, state?.snapshot?.thread.providerInstanceId, state?.snapshot?.thread.modelId]);
+  }, [props.threadId, props.workspaceId, trigger?.marker, trigger?.query, state?.snapshot?.thread.providerInstanceId, state?.snapshot?.thread.modelId, t]);
+
+  /** Toggles the selected model's fast-mode service tier directly, mirroring the Zap toggle inside
+   * ProviderModelEffortPicker — `/fastMode` should flip it without opening that popover. */
+  const toggleFastMode = () => {
+    const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
+    if (!thread?.providerInstanceId || !thread.modelId) return;
+    const selectedEntry = useAppStore.getState().providerEntries.find((entry) => entry.config.instanceId === thread.providerInstanceId);
+    const selectedModel = selectedEntry?.snapshot?.models.find((model) => model.id === thread.modelId);
+    if (!selectedModel) return;
+    const current: ModelSelection = { instanceId: thread.providerInstanceId, model: thread.modelId, ...(Object.keys(thread.modelOptions).length > 0 ? { options: thread.modelOptions } : {}) };
+    void useAppStore.getState().configureChatThread(props.threadId, { field: 'fastMode', selection: toggleFastModeSelection(current, selectedModel) });
+  };
 
   /** Replaces the active trigger range without disturbing text after the cursor. */
   const selectItem = (item: (typeof items)[number]) => {
@@ -156,17 +200,31 @@ function ComposerEditor(props: ChatComposerProps) {
       const current = detectComposerTrigger($getRoot().getTextContent(), composerPointOffset(currentSelection.anchor), readComposerReferences().ranges);
       if (!current || current.start !== trigger.start || current.query !== trigger.query) return;
       const selection = selectComposerRange(current.start, current.end);
-      if (item.kind === 'mode') {
+      if (item.kind === 'action') {
         selection.insertText('');
-        if (item.label === 'model') wrapperRef.current?.querySelector<HTMLButtonElement>('[data-provider-model-trigger]')?.click();
-        else void useAppStore.getState().configureChatThread(props.threadId, { field: 'interactionMode', value: item.label as 'plan' | 'default' });
+        if (item.id === 'model' || item.id === 'reasoning') wrapperRef.current?.querySelector<HTMLButtonElement>('[data-provider-model-trigger]')?.click();
+        else if (item.id === 'fastMode') toggleFastMode();
+        else if (item.id === 'plan') {
+          const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
+          void useAppStore.getState().configureChatThread(props.threadId, { field: 'interactionMode', value: thread?.interactionMode === 'plan' ? 'default' : 'plan' });
+        }
+        else if (item.id === 'mcp') setMcpStatusOpen(true);
+        else if (item.id === 'status') setStatusOpen(true);
       } else if (item.kind === 'command') {
-        selection.insertText(`/${item.label} `);
-        const current = useAppStore.getState().chatThreads[props.threadId];
-        useAppStore.getState().setChatDraft(props.threadId, $getRoot().getTextContent(), { ...current?.draftDocument, version: 1, images: current?.draftDocument?.images ?? [], contexts: current?.draftDocument?.contexts ?? [], nativeCommand: item.label });
+        // 'init' dispatches the Provider's own discovered command when the item carries one (e.g.
+        // OpenCode), otherwise falls back to inserting the hand-written prompt as plain text.
+        if (item.id === 'init' && !item.nativeCommand) {
+          selection.insertText(AGENTS_INIT_PROMPT);
+        } else {
+          const nativeCommandName = item.nativeCommand ?? item.label;
+          selection.insertText(`/${nativeCommandName} `);
+          const current = useAppStore.getState().chatThreads[props.threadId];
+          useAppStore.getState().setChatDraft(props.threadId, $getRoot().getTextContent(), { ...current?.draftDocument, version: 1, images: current?.draftDocument?.images ?? [], contexts: current?.draftDocument?.contexts ?? [], nativeCommand: nativeCommandName });
+        }
       }
       else {
-        const context: ChatContext = { id: crypto.randomUUID(), kind: item.kind, label: item.label, text: item.kind === 'file' ? `${item.pathKind === 'directory' ? 'Directory' : 'File'}: ${item.label}` : `Use skill: ${item.label}`, ...(item.pathKind ? { pathKind: item.pathKind } : {}) };
+        const text = item.kind === 'file' ? `${item.pathKind === 'directory' ? 'Directory' : 'File'}: ${item.label}` : item.kind === 'review' ? t('chatComposer.reviewInstruction') : `Use skill: ${item.label}`;
+        const context: ChatContext = { id: crypto.randomUUID(), kind: item.kind, label: item.label, text, ...(item.pathKind ? { pathKind: item.pathKind } : {}) };
         inlineIds.current.add(context.id);
         selection.insertNodes([new ChatMentionNode(context), $createTextNode(' ')]);
 
@@ -277,6 +335,8 @@ function ComposerEditor(props: ChatComposerProps) {
         </AnimatePresence>
       </MotionButton>
     </div>
+    <McpStatusPopover threadId={props.threadId} open={mcpStatusOpen} onOpenChange={setMcpStatusOpen} />
+    <ChatStatusPopover threadId={props.threadId} usage={state?.snapshot?.thread.usage} open={statusOpen} onOpenChange={setStatusOpen} />
   </div>;
 }
 

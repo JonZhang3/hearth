@@ -2,12 +2,13 @@ import { isChatWriterConflict } from '@hearth/core';
 import { projectChatInteraction, chatNotificationDetail } from './chat-interaction.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { posix, win32 } from 'node:path';
-import type { ChatAction, ChatActionResult, ChatResource } from '@hearth/contracts';
+import type { ChatAction, ChatActionResult, ChatMcpServerStatus, ChatResource } from '@hearth/contracts';
 import type { ChatAttachments } from './chat-attachments.ts';
 import type { ChatCheckpoints } from './chat-checkpoints.ts';
 import { projectChatUsage } from './chat-usage.ts';
 import { projectChatPlan } from './chat-plan.ts';
 import { searchChatFiles } from './chat-resources.ts';
+import { collectNamedRecords } from './record-walker.ts';
 import {
   CHAT_ACTIVITY_DETAIL_MAX_LENGTH,
   ChatActivitySchema,
@@ -177,6 +178,21 @@ function providerPatchKind(diff: string): 'added' | 'modified' | 'deleted' {
 function modelOptionsEqual(left: ChatThread['modelOptions'], right: ChatThread['modelOptions']): boolean {
   const leftKeys = Object.keys(left);
   return leftKeys.length === Object.keys(right).length && leftKeys.every((key) => left[key] === right[key]);
+}
+
+/** Best-effort normalization of a Provider's raw MCP status payload — no adapter publishes a typed schema for `mcpStatus()`, which returns `unknown`. */
+function normalizeMcpStatus(candidate: unknown): ChatMcpServerStatus[] {
+  const toStatus = (value: unknown): ChatMcpServerStatus['status'] => {
+    const text = String(value ?? '').toLowerCase();
+    if (['connected', 'ready', 'ok', 'online', 'success'].includes(text)) return 'connected';
+    if (['connecting', 'starting', 'pending'].includes(text)) return 'connecting';
+    if (['error', 'failed', 'failure'].includes(text)) return 'error';
+    return 'disconnected';
+  };
+  return collectNamedRecords(candidate, (name, record) => {
+    const statusValue = record.status ?? record.state ?? (record.connected === true ? 'connected' : record.connected === false ? 'disconnected' : undefined);
+    return { name, status: toStatus(statusValue), ...(typeof record.error === 'string' ? { error: record.error } : {}) };
+  });
 }
 
 /** Owns durable Thread projections while Provider adapters remain responsible for native sessions. */
@@ -829,7 +845,7 @@ export class ChatManager {
     }
     if ((this.attachments || this.checkpoints) && snapshot.thread.providerInstanceId) {
       const provider = this.providers.list().find((item) => item.instanceId === snapshot.thread.providerInstanceId);
-      snapshot.capabilities = { images: Boolean(provider && this.attachments), plan: Boolean(provider), skills: provider?.kind === 'codex' || provider?.kind === 'pi', commands: Boolean(provider && provider.kind !== 'codex'), revert: Boolean(provider && this.checkpoints) };
+      snapshot.capabilities = { images: Boolean(provider && this.attachments), plan: Boolean(provider), skills: provider?.kind === 'codex' || provider?.kind === 'pi', commands: Boolean(provider && provider.kind !== 'codex'), revert: Boolean(provider && this.checkpoints), mcp: provider?.capabilities?.provider !== 'pi' && Boolean(provider?.capabilities?.features?.includes('mcp.status')) };
     }
     if (!snapshot.thread.composerBlock && ['failed', 'recovery-failed'].includes(snapshot.thread.status)) {
       const lastError = snapshot.activities.findLast((activity) => activity.kind === 'error');
@@ -1067,6 +1083,12 @@ export class ChatManager {
       if (!workspace || workspace.availability !== 'available') throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
       const entries = await searchChatFiles(workspace.path, input.query);
       return { action: 'files.search', paths: entries.map(({ path }) => path), entries };
+    }
+    if (input.action === 'mcp.status') {
+      if (!thread.providerInstanceId) return { action: 'mcp.status', servers: [] };
+      const adapter = this.providers.get(thread.providerInstanceId);
+      if (!adapter.hasSession(threadId)) return { action: 'mcp.status', servers: [] };
+      return { action: 'mcp.status', servers: normalizeMcpStatus(await adapter.mcpStatus?.(threadId)) };
     }
     if (!workspace || !thread.providerInstanceId || !thread.modelId) return { action: 'resources', resources: [] };
     const adapter = this.providers.get(thread.providerInstanceId);

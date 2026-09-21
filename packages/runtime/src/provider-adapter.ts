@@ -99,6 +99,8 @@ export interface ProviderAdapter {
   inspectSessionAccess?(session: ProviderSession): Promise<ChatSessionAccessResult>;
   /** Discovers Composer resources without acquiring a conversation writer. */
   discoverResources?(cwd: string, signal: AbortSignal): Promise<ChatResource[]>;
+  /** Reports raw, per-server MCP connection status for a running session, when supported (see `capabilities.features` 'mcp.status'). */
+  mcpStatus?(threadId: ThreadId): Promise<unknown>;
   probe(signal: AbortSignal): Promise<ProviderSnapshot>;
   startSession(input: StartSessionInput & { readonly threadId: ThreadId }): Promise<ProviderSession>;
   recoverSession(input: RecoverSessionInput): Promise<ProviderSession>;
