@@ -16,8 +16,6 @@ import {
   useCallback,
   useContext,
   useId,
-  useLayoutEffect,
-  useRef,
   useState,
 } from "react";
 import {
@@ -25,7 +23,9 @@ import {
   SPRING_LAYOUT,
   SPRING_SWAP,
 } from "@hearth/ui/lib/ease";
+import { useCollapsibleHeight } from "@hearth/ui/hooks/use-collapsible-height";
 import { cn } from "@hearth/ui/lib/utils";
+import { CollapsibleHeightPanel } from "@hearth/ui/components/agents/collapsible-height-panel";
 import { MessageSideContext } from "@hearth/ui/components/agents/message-context";
 
 export type MessageBubbleVariant =
@@ -292,39 +292,6 @@ export function MessageBubbleGroup({
   );
 }
 
-/** Measures the natural (full) content height and the line-clamped collapsed
- * height in pixels, so the collapse/expand transition can animate real
- * `height` instead of relying on the browser's non-animatable
- * `-webkit-line-clamp` toggle. Keeps both in sync with content/box changes
- * via `ResizeObserver`. */
-function useCollapsibleHeights(collapsedLines: number) {
-  const contentRef = useRef<HTMLDivElement>(null);
-  const [fullHeight, setFullHeight] = useState<number | null>(null);
-  const [collapsedHeight, setCollapsedHeight] = useState<number | null>(null);
-
-  useLayoutEffect(() => {
-    const el = contentRef.current;
-    if (!el) return;
-    const measure = () => {
-      const style = getComputedStyle(el);
-      const lineHeight = Number.parseFloat(style.lineHeight) || 0;
-      const paddingY =
-        Number.parseFloat(style.paddingTop) +
-        Number.parseFloat(style.paddingBottom);
-      const full = el.scrollHeight;
-      const collapsed = Math.min(lineHeight * collapsedLines + paddingY, full);
-      setFullHeight(full);
-      setCollapsedHeight(collapsed);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [collapsedLines]);
-
-  return { contentRef, fullHeight, collapsedHeight };
-}
-
 export function MessageBubbleCollapsible({
   open,
   defaultOpen = false,
@@ -343,8 +310,17 @@ export function MessageBubbleCollapsible({
   const notifyLayout = useContext(MessageBubbleLayoutContext);
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const currentOpen = open ?? internalOpen;
-  const { contentRef, fullHeight, collapsedHeight } =
-    useCollapsibleHeights(collapsedLines);
+  /** Clamps the preview to whole lines of the bubble's own type. */
+  const clampToLines = useCallback((element: HTMLDivElement) => {
+    const style = getComputedStyle(element);
+    const lineHeight = Number.parseFloat(style.lineHeight) || 0;
+    const paddingY =
+      Number.parseFloat(style.paddingTop) +
+      Number.parseFloat(style.paddingBottom);
+    return lineHeight * collapsedLines + paddingY;
+  }, [collapsedLines]);
+  const { contentRef, fullHeight, collapsedHeight, isFirstSettle } =
+    useCollapsibleHeight<HTMLDivElement>(clampToLines);
 
   const setOpen = useCallback(
     (next: boolean) => {
@@ -356,15 +332,6 @@ export function MessageBubbleCollapsible({
   );
 
   const measured = fullHeight !== null && collapsedHeight !== null;
-  // The first measured height lands before the browser paints, so it must be
-  // applied instantly: a freshly rendered message should already look
-  // collapsed instead of visibly shrinking down from its full height. Only
-  // later changes — open/close toggles and content resizes — get the spring.
-  const hasSettledRef = useRef(false);
-  useLayoutEffect(() => {
-    if (measured) hasSettledRef.current = true;
-  }, [measured]);
-  const isFirstSettle = measured && !hasSettledRef.current;
   const targetHeight = measured
     ? currentOpen
       ? fullHeight
@@ -379,14 +346,11 @@ export function MessageBubbleCollapsible({
       className={cn("w-full", className)}
       {...props}
     >
-      <motion.div
+      <CollapsibleHeightPanel
         id={contentId}
-        initial={false}
-        // Motion must own `height` from the very first render. Handing it
-        // `false` while the height is still unmeasured leaves the element
-        // permanently unmanaged, so the collapsed height never lands and the
-        // bubble stays at full height until something else re-triggers it.
-        animate={{ height: targetHeight ?? "auto" }}
+        contentRef={contentRef}
+        contentClassName={contentClassName}
+        height={targetHeight ?? "auto"}
         transition={
           isFirstSettle
             ? { duration: 0 }
@@ -398,17 +362,14 @@ export function MessageBubbleCollapsible({
         // below, the gradient's stops resolve against the unclipped height and
         // land far outside the collapsed window. It spans the trigger row's
         // height (h-7) so only the clipped last line softens.
-        className={cn(
-          "transition-[mask-image] duration-200",
-          showFade &&
-            "[mask-image:linear-gradient(to_bottom,#000_calc(100%_-_28px),transparent)]",
-        )}
-        style={{ overflow: "hidden" }}
+        className={
+          showFade
+            ? "[mask-image:linear-gradient(to_bottom,#000_calc(100%_-_28px),transparent)]"
+            : undefined
+        }
       >
-        <div ref={contentRef} className={contentClassName}>
-          {children}
-        </div>
-      </motion.div>
+        {children}
+      </CollapsibleHeightPanel>
       <button
         type="button"
         aria-expanded={currentOpen}

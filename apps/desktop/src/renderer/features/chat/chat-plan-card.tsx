@@ -1,18 +1,33 @@
-import { useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useReducedMotion } from 'motion/react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Copy01Icon, Download01Icon, EllipsisIcon, FolderDownloadIcon } from '@hugeicons/core-free-icons';
 import type { ChatActivity, ChatMessage, WorkspaceId } from '@hearth/contracts';
 import { Badge } from '@hearth/ui/components/badge';
 import { Button } from '@hearth/ui/components/button';
+import { CollapsibleHeightPanel } from '@hearth/ui/components/agents/collapsible-height-panel';
 import { ContextMenu, ContextMenuContent, ContextMenuGroup, ContextMenuItem, ContextMenuTrigger } from '@hearth/ui/components/context-menu';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@hearth/ui/components/dialog';
 import { Input } from '@hearth/ui/components/input';
+import { useCollapsibleHeight } from '@hearth/ui/hooks/use-collapsible-height';
+import { EASE_OUT } from '@hearth/ui/lib/ease';
 import { cn } from '@hearth/ui/lib/utils';
 import { useChatDisclosureIds } from './chat-disclosure';
+import { CHAT_DISCLOSURE_ENTER_DURATION_MS, CHAT_DISCLOSURE_EXIT_DURATION_MS } from './chat-disclosure-motion';
 import { ChatMarkdown } from './chat-markdown';
 
 const PLAN_HEADING_PATTERN = /^\s{0,3}#{1,6}\s+(.+)$/m;
+
+/** Bounds the collapsed Plan window so a long document previews without dominating the Timeline. */
+const PLAN_COLLAPSED_HEIGHT = 416;
+
+/** Clears the Composer's floating overlay (its own `pt-10`/`pb-4` in chat-view.tsx, plus a margin)
+ * so the sticky trigger settles just above it instead of fading under its background gradient. */
+const COMPOSER_OVERLAY_CLEARANCE = 80;
+
+/** Bounds the preview without consulting the element, so the reference stays stable. */
+const clampPlanPreview = () => PLAN_COLLAPSED_HEIGHT;
 
 /** Returns the first Markdown heading as the concise Plan title. */
 export function chatPlanTitle(content: string): string | undefined {
@@ -26,6 +41,33 @@ export function chatPlanBody(content: string): string {
   return [content.slice(0, match.index).trimEnd(), content.slice(match.index + match[0].length).trimStart()].filter(Boolean).join('\n\n');
 }
 
+/** Reports whether a Plan is long enough that previewing it serves the reader better than showing it whole. */
+export function chatPlanIsLong(body: string): boolean {
+  return body.length > 900 || body.split('\n').length > 20;
+}
+
+export interface ChatPlanStreamingState {
+  /** Holds the Plan open for the duration of one streamed write. */
+  open: boolean;
+  streaming: boolean;
+}
+
+/** Keeps a Plan open while the Provider writes it and closes it once, when the write settles.
+ *
+ * Only an observed transition closes the Plan, so a Plan that was already complete when its row
+ * mounted — restored history, or a Provider that emits the document in a single event — lands
+ * collapsed instead of animating shut. Reacting to edges rather than to the current status also
+ * survives the virtualizer unmounting and remounting the row mid-stream. */
+export function chatPlanStreamingStep(state: ChatPlanStreamingState, streaming: boolean): ChatPlanStreamingState {
+  if (streaming === state.streaming) return state;
+  return { open: streaming, streaming };
+}
+
+/** Closes a Plan the reader collapsed themselves, without disturbing whether it is still streaming. */
+export function chatPlanStreamingClose(state: ChatPlanStreamingState): ChatPlanStreamingState {
+  return state.open ? { ...state, open: false } : state;
+}
+
 /** Builds a portable filename from the Plan title and falls back to a stable default. */
 export function chatPlanFilename(content: string): string {
   const title = chatPlanTitle(content)?.normalize('NFKC').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
@@ -33,12 +75,16 @@ export function chatPlanFilename(content: string): string {
 }
 
 /** Presents a Plan as a dedicated document with progressive disclosure and safe export actions. */
-export function ChatPlanCard({ message, content, workspaceId, workspacePath, onOpenFile, onExpandedChange }: {
+export function ChatPlanCard({ message, content, workspaceId, workspacePath, onOpenFile, onExpandedChange, onStreamingSettled, composerHeight }: {
   message: ChatMessage | ChatActivity; content: string; workspaceId: WorkspaceId; workspacePath?: string;
   onOpenFile(relativePath: string, line?: number, column?: number): void;
   onExpandedChange?(expanded: boolean, anchor: HTMLElement): void;
+  onStreamingSettled?(anchor: HTMLElement): void;
+  /** Keeps the floating collapse trigger clear of the Composer's overlay, which sits above it. */
+  composerHeight: number;
 }) {
   const { t } = useTranslation();
+  const reduce = useReducedMotion() ?? false;
   const [expandedIds, updateExpanded] = useChatDisclosureIds(message.threadId);
   const expanded = expandedIds.has(message.id);
   const rootRef = useRef<HTMLElement>(null);
@@ -55,7 +101,33 @@ export function ChatPlanCard({ message, content, workspaceId, workspacePath, onO
   const [feedback, setFeedback] = useState('');
   const complete = message.status === 'done' && !('interrupted' in message && message.interrupted);
   const body = chatPlanBody(content);
-  const long = body.length > 900 || body.split('\n').length > 20;
+  // Messages report 'streaming'; the Activity projection of a Plan reports 'running'.
+  const streaming = message.status === 'streaming' || message.status === 'running';
+  const [streamingState, setStreamingState] = useState<ChatPlanStreamingState>(() => ({ open: streaming, streaming }));
+  const open = expanded || streamingState.open;
+  // `streaming` short-circuits first: `chatPlanIsLong` splits the body into lines on every
+  // streamed token otherwise, when its result is already going to be discarded.
+  const long = streaming || chatPlanIsLong(body);
+  const { contentRef, fullHeight, collapsedHeight, isFirstSettle } = useCollapsibleHeight<HTMLDivElement>(clampPlanPreview);
+
+  useLayoutEffect(() => {
+    const next = chatPlanStreamingStep(streamingState, streaming);
+    if (next === streamingState) return;
+    const settled = streamingState.open && !next.open;
+    setStreamingState(next);
+    // Reported before the collapse commits, so the Timeline can read the pre-collapse geometry.
+    if (settled && !expanded && rootRef.current) onStreamingSettled?.(rootRef.current);
+  }, [expanded, onStreamingSettled, streaming, streamingState]);
+
+  /** Closes the streamed disclosure alongside the reader's own choice so one click always reads. */
+  const toggle = () => {
+    if (open && streamingState.open) setStreamingState(chatPlanStreamingClose(streamingState));
+    setExpanded(!open);
+  };
+
+  const clamped = long && !open;
+  const previewHeight = clamped ? collapsedHeight : null;
+  const showFade = clamped && fullHeight !== null && collapsedHeight !== null && fullHeight > collapsedHeight + 1;
 
   /** Reports export failures locally without changing conversation state. */
   const perform = async (action: () => Promise<unknown>) => {
@@ -94,7 +166,7 @@ export function ChatPlanCard({ message, content, workspaceId, workspacePath, onO
       <div className="flex min-w-0 items-center gap-2">
         <Badge variant="secondary">{t('planUi.label')}</Badge>
         <h3 className="truncate text-sm font-medium text-foreground">{chatPlanTitle(content) ?? t('planUi.label')}</h3>
-        {message.status === 'streaming' ? <span className="shrink-0 text-xs text-muted-foreground">{t('chatResponse.running')}</span> : null}
+        {streaming ? <span className="shrink-0 text-xs text-muted-foreground">{t('chatResponse.running')}</span> : null}
       </div>
       <ContextMenu open={actionsOpen} onOpenChange={setActionsOpen}>
         <ContextMenuTrigger asChild>
@@ -120,13 +192,34 @@ export function ChatPlanCard({ message, content, workspaceId, workspacePath, onO
         </ContextMenuContent>
       </ContextMenu>
     </div>
-    {body || message.status !== 'streaming' ? <div className="mt-4">
-      <div className={cn('relative', long && !expanded && 'max-h-104 overflow-hidden')}>
-        <ChatMarkdown content={body} streaming={message.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:plan`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />
-        {long && !expanded ? <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-card/95 via-card/80 to-transparent" /> : null}
-      </div>
+    {body || !streaming ? <div className="mt-4">
+      <CollapsibleHeightPanel
+        contentRef={contentRef}
+        // The open target stays `'auto'` rather than the measured height so streamed text is
+        // never clipped by a height animation chasing it one token behind.
+        height={previewHeight ?? 'auto'}
+        transition={streaming || isFirstSettle || reduce
+          ? { duration: 0 }
+          : { duration: (open ? CHAT_DISCLOSURE_ENTER_DURATION_MS : CHAT_DISCLOSURE_EXIT_DURATION_MS) / 1_000, ease: EASE_OUT }}
+        // The fade belongs on the clipped element: on the full-height content below, the
+        // gradient's stops resolve against the unclipped height and land outside the preview.
+        className={cn(
+          'motion-reduce:transition-none',
+          showFade && '[mask-image:linear-gradient(to_bottom,#000_calc(100%_-_96px),transparent)]',
+        )}
+      >
+        <ChatMarkdown content={body} streaming={streaming} threadId={message.threadId} codeBlockStateKey={`${message.id}:plan`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} />
+      </CollapsibleHeightPanel>
     </div> : null}
-    {long ? <div className="mt-4 flex justify-center"><Button type="button" variant="outline" size="sm" onClick={() => setExpanded(!expanded)}>{t(expanded ? 'chatResponse.collapsePlan' : 'chatResponse.expandPlan')}</Button></div> : null}
+    {long ? <div
+      className="sticky z-10 mt-4 flex justify-center"
+      // Sticks within the card's own bounds — this `<section>` is its containing block — so a
+      // reader deep inside a long Plan can always reach it without scrolling back to the top or
+      // hunting for the end. Cleared of the Composer's floating overlay, which sits above it.
+      style={{ bottom: composerHeight + COMPOSER_OVERLAY_CLEARANCE }}
+    >
+      <Button type="button" variant="outline" size="sm" className="shadow-sm" onClick={toggle}>{t(open ? 'chatResponse.collapsePlan' : 'chatResponse.expandPlan')}</Button>
+    </div> : null}
     {feedback ? <p role="status" className="mt-2 text-sm text-muted-foreground">{feedback}</p> : null}
     <Dialog open={saving} onOpenChange={(open) => { if (!busy) setSaving(open); }}>
       <DialogContent closeLabel={t('chatComposer.close')} className="sm:max-w-xl">

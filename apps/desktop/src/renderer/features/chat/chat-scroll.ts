@@ -46,6 +46,41 @@ export function chatAnchorScrollTop(start: number): number {
   return Math.max(0, start - CHAT_ANCHOR_OFFSET);
 }
 
+/** Describes how a disclosure collapse should reconcile the viewport with the shrinking row. */
+export type ChatDisclosureAnchorPlan =
+  | { kind: 'none' }
+  | { kind: 'glide'; offset: number }
+  | { kind: 'jump'; offset: number };
+
+/** Resolves the reading position a collapse must land on, given the row's live geometry.
+ *
+ * A collapsing row keeps its own `start`; only the rows below it move. Writing the saved
+ * offset directly would therefore travel the whole distance in the first frame, reading as a
+ * jump back to the heading followed by the collapse. Splitting on the distance keeps a short
+ * correction synchronised with the height animation and turns a long one into a deliberate
+ * landing instead of an uninformative blur. */
+export function chatDisclosureAnchorPlan({ rowStart, rowEnd, scrollTop, clientHeight, savedOffset }: {
+  rowStart: number;
+  rowEnd: number;
+  scrollTop: number;
+  clientHeight: number;
+  savedOffset?: number;
+}): ChatDisclosureAnchorPlan {
+  // Entirely above the fold the virtualizer compensates the size change itself, and entirely
+  // below the fold nothing visible moves; both leave the reading position already correct.
+  if (rowEnd <= scrollTop) return { kind: 'none' };
+  if (rowStart >= scrollTop + clientHeight) return { kind: 'none' };
+  const offset = savedOffset ?? scrollTop - rowStart;
+  return Math.abs(rowStart + offset - scrollTop) <= clientHeight
+    ? { kind: 'glide', offset }
+    : { kind: 'jump', offset };
+}
+
+/** Keeps a resolved anchor inside the scroll range the collapsed content leaves behind. */
+export function chatClampScrollTop(scrollTop: number, scrollHeight: number, clientHeight: number): number {
+  return Math.max(0, Math.min(scrollTop, scrollHeight - clientHeight));
+}
+
 /** Maps a captured minimap pointer to the Timeline scroll range. */
 export function chatMinimapScrollTop(
   pointerOffset: number,

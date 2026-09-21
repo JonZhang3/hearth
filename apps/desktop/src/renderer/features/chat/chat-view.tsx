@@ -12,7 +12,8 @@ import type { BrowserPendingReference, ChatActivity, ChatContext, ChatMessage, C
 import type { RuntimeMode } from '@hearth/contracts';
 import { splitProposedPlan, splitStreamingProposedPlan, extractProposedPlan } from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
-import { EASE_OUT_CSS } from '@hearth/ui/lib/ease';
+import { EASE_OUT, EASE_OUT_CSS } from '@hearth/ui/lib/ease';
+import { animate } from 'motion/react';
 import { Alert, AlertDescription, AlertTitle } from '@hearth/ui/components/alert';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@hearth/ui/components/dropdown-menu';
@@ -33,7 +34,7 @@ import { chatComposerLayout } from './chat-composer-layout';
 import { chatPermissionOptions, normalizeChatRuntimeMode } from './chat-permissions';
 import { buildChatTimeline, formatChatDuration, formatWorkingDuration, latestToolGroupIdForTurn, reconcileChatTimeline, workingTimerDelay, type ChatToolGroupSummary, type ChatTimelineRow } from './chat-timeline';
 import { ChatMarkdown } from './chat-markdown';
-import { CHAT_ANCHOR_OFFSET, chatEndPadding, chatFollowStep, chatFollowOutputAfterScroll, chatShouldFollowOutput, chatShouldPinToBottom } from './chat-scroll';
+import { CHAT_ANCHOR_OFFSET, chatClampScrollTop, chatDisclosureAnchorPlan, chatEndPadding, chatFollowStep, chatFollowOutputAfterScroll, chatShouldFollowOutput, chatShouldPinToBottom } from './chat-scroll';
 import { ChatRevertButton } from './chat-revert-button';
 import { ChatToolDetails, DiffStats } from './chat-tool-details';
 import { ChatInteractionPanel } from './chat-interaction-panel';
@@ -63,6 +64,22 @@ const CHAT_ANCHOR_RESTORE_WINDOW_MS = 320;
 const CHAT_TIMELINE_DISCLOSURE_MOTION_BUFFER_MS = 140;
 
 type PlanExpandedChange = (disclosureId: string, expanded: boolean, anchor: HTMLElement) => void;
+
+/** Resolves how far a row sits above the viewport top, equivalent to `scrollTop - start`. Rows are
+ * absolutely positioned and translated, so only the live rects carry this. The viewport's own
+ * screen position is passed in rather than re-read: scrolling moves content inside the viewport,
+ * not the viewport itself, so callers resolve it once per hold rather than once per frame. */
+function chatRowOffset(row: HTMLElement, viewportTop: number): number {
+  return viewportTop - row.getBoundingClientRect().top;
+}
+
+/** Resolves a disclosure's Timeline row and current measurement from its anchor element. */
+function resolveDisclosureRow(rows: readonly ChatTimelineRow[], measurements: readonly { start: number; end: number }[], anchor: HTMLElement): { rowId: string; item: { start: number; end: number } } | undefined {
+  const rowId = anchor.closest<HTMLElement>('[data-chat-row]')?.dataset.chatRow;
+  const index = rowId ? rows.findIndex(({ id }) => id === rowId) : -1;
+  const item = index >= 0 ? measurements[index] : undefined;
+  return rowId && item ? { rowId, item } : undefined;
+}
 
 /** Precomputes the final positions of rows following a Turn that is still mounted for its exit animation. */
 function turnCollapseOffsets(rows: readonly ChatTimelineRow[], measurements: readonly { start: number; end: number }[], collapsingTurnIds: ReadonlySet<TurnId>): Map<string, number> {
@@ -305,6 +322,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const followTargetRef = useRef(0);
   const followFrameTimeRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef<number | null>(null);
+  /** Retains the reading position a Plan was opened from, so collapsing it returns there. */
+  const planDisclosureAnchors = useRef(new Map<string, { offset: number; wasFollowing: boolean }>());
   /** Lets code defined before the virtualizer exists still reach its current instance. */
   const virtualizerRef = useRef<{ scrollToOffset: (toOffset: number) => void } | null>(null);
   const pendingScrollPersistenceRef = useRef<ChatScrollState | null>(null);
@@ -388,6 +407,68 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     const viewport = viewportRef.current;
     if (viewport) virtualizerRef.current?.scrollToOffset(viewport.scrollTop);
   }, [cancelFollowScroll]);
+
+  /** Writes `scrollTop` and marks the write as the component's own, so `onScroll` cannot read it
+   * as the reader taking the viewport over — which would otherwise hand bottom-following back and
+   * let this write and the follow loop fight over the same frame. */
+  const writeScrollTop = useCallback((viewport: HTMLElement, value: number) => {
+    viewport.scrollTop = value;
+    previousScrollTopRef.current = value;
+    programmaticScrollRef.current = value;
+  }, []);
+
+  /** Holds a row at a chosen reading offset while a disclosure animates its height.
+   *
+   * The offset is maintained as an invariant rather than written as an absolute position: content
+   * above the row can still be growing while a Turn streams, the virtualizer compensates sizes on
+   * its own, and the browser clamps whatever the collapsed document can no longer hold. The row
+   * element and the viewport's own screen position are resolved once — scrolling moves content
+   * inside the viewport, not the viewport itself, so re-querying either on every animation frame
+   * would only repeat the same lookup and force the same layout read. */
+  const holdDisclosureAnchor = useCallback((rowId: string, offset: number, durationMs: number) => {
+    const viewport = viewportRef.current;
+    const row = viewport?.querySelector<HTMLElement>(`[data-chat-row="${CSS.escape(rowId)}"]`);
+    if (!viewport || !row) return;
+    const viewportTop = viewport.getBoundingClientRect().top;
+    let stopped = false;
+    const apply = (want: number) => {
+      const current = chatRowOffset(row, viewportTop);
+      writeScrollTop(viewport, chatClampScrollTop(viewport.scrollTop + (want - current), viewport.scrollHeight, viewport.clientHeight));
+    };
+    let controls: { stop(): void } | undefined;
+    const stop = () => {
+      stopped = true;
+      controls?.stop();
+      if (positioningCleanup.current === stop) positioningCleanup.current = undefined;
+    };
+    // The virtualizer remeasures a frame behind the height animation, so the offset is held
+    // through the buffer and only the position it actually lands on is persisted. Writing the
+    // pre-collapse offset instead would send the next thread restore past the collapsed row.
+    const settle = (expiresAt: number) => {
+      if (stopped) return;
+      apply(offset);
+      if (performance.now() < expiresAt) {
+        queueRestoreFrame(() => settle(expiresAt));
+        return;
+      }
+      persistScroll({ followOutput: false, anchorId: rowId, anchorOffset: chatRowOffset(row, viewportTop) }, true);
+      stop();
+    };
+    positioningCleanup.current?.();
+    positioningCleanup.current = stop;
+    if (durationMs <= 0) {
+      // Applied before the disclosure commits: a resizing row keeps its own top, so this is
+      // already the final position and the reader never sees an intermediate frame.
+      settle(performance.now() + CHAT_TIMELINE_DISCLOSURE_MOTION_BUFFER_MS);
+      return;
+    }
+    controls = animate(chatRowOffset(row, viewportTop), offset, {
+      duration: durationMs / 1_000,
+      ease: EASE_OUT,
+      onUpdate: apply,
+      onComplete: () => settle(performance.now() + CHAT_TIMELINE_DISCLOSURE_MOTION_BUFFER_MS),
+    });
+  }, [persistScroll, queueRestoreFrame, writeScrollTop]);
 
   useEffect(() => {
     void loadChatThread(tab.threadId);
@@ -520,24 +601,83 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     }, duration + CHAT_TIMELINE_DISCLOSURE_MOTION_BUFFER_MS);
   }, []);
 
+  /** Resolves a collapsing inline disclosure's reconciliation plan and, when the reader's chosen
+   * offset is still reachable, holds the row there through the shrink. Shared by the reader's own
+   * collapse click and the Plan closing itself once its streamed write settles. */
+  const settleInlineDisclosure = useCallback((rowId: string, item: { start: number; end: number }, savedOffset?: number) => {
+    const viewport = viewportRef.current;
+    if (!viewport) return undefined;
+    const plan = chatDisclosureAnchorPlan({
+      rowStart: item.start,
+      rowEnd: item.end,
+      scrollTop: viewport.scrollTop,
+      clientHeight: viewport.clientHeight,
+      ...(savedOffset === undefined ? {} : { savedOffset }),
+    });
+    if (plan.kind !== 'none') holdDisclosureAnchor(rowId, plan.offset, plan.kind === 'jump' ? 0 : CHAT_DISCLOSURE_EXIT_DURATION_MS);
+    return plan;
+  }, [holdDisclosureAnchor]);
+
+  /** Reconciles the viewport with an inline disclosure — a Plan document — resizing in place.
+   *
+   * Unlike a Turn fold, nothing mounts or unmounts here: one row animates its own height while the
+   * rows below it are remeasured every frame. Opening therefore needs no repositioning, because the
+   * growth happens below the reader; it only has to stop bottom-following, which would otherwise
+   * drag them to the end of a document they just asked to see the start of.
+   *
+   * Collapsing is only reachable while the row is still in view — the button lives inside the card
+   * — so any scrolling that happened while it was open was the reader working through the document,
+   * never a decision to abandon their place. The saved position is therefore always honoured; there
+   * is no "the reader moved on" case for this control to defer to. */
+  const applyInlineDisclosureScroll = useCallback((disclosureId: string, expanded: boolean, rowId?: string, item?: { start: number; end: number }) => {
+    const viewport = viewportRef.current;
+    if (!viewport || !rowId || !item) return;
+    const offset = viewport.scrollTop - item.start;
+    if (expanded) {
+      planDisclosureAnchors.current.set(disclosureId, { offset, wasFollowing: followOutputRef.current });
+      followOutputRef.current = false;
+      persistScroll({ followOutput: false, anchorId: rowId, anchorOffset: offset }, true);
+      return;
+    }
+    const saved = planDisclosureAnchors.current.get(disclosureId);
+    planDisclosureAnchors.current.delete(disclosureId);
+    // Restoring the saved pixel offset would chase a stale target if new messages arrived below
+    // while the Plan was open, so being at the live edge before opening it takes priority instead.
+    if (saved?.wasFollowing) {
+      followOutputRef.current = true;
+      persistScroll({ followOutput: true }, true);
+      return;
+    }
+    followOutputRef.current = false;
+    const plan = settleInlineDisclosure(rowId, item, saved?.offset);
+    if (!plan || plan.kind === 'none') persistScroll({ followOutput: false, anchorId: rowId, anchorOffset: offset }, true);
+  }, [persistScroll, settleInlineDisclosure]);
+
+  /** Returns the viewport to the conversation once a streamed Plan closes itself. */
+  const onPlanStreamingSettled = useCallback((anchor: HTMLElement) => {
+    const viewport = viewportRef.current;
+    // Bottom-following already glides to the shrinking end of the document, frame by frame.
+    if (!viewport || followOutputRef.current) return;
+    const { rows, virtualizer } = disclosureContextRef.current;
+    const resolved = resolveDisclosureRow(rows, virtualizer.measurementsCache, anchor);
+    if (!resolved) return;
+    cancelFollowScroll();
+    positioningCleanup.current?.();
+    settleInlineDisclosure(resolved.rowId, resolved.item);
+  }, [cancelFollowScroll, settleInlineDisclosure]);
+
   /** Saves the selected Timeline anchor before one discrete disclosure projection change. */
   const setTimelineDisclosureExpanded = useCallback<PlanExpandedChange>((disclosureId, expanded, anchor) => {
     const { rows, virtualizer } = disclosureContextRef.current;
     cancelFollowScroll();
     flushScrollPersistence();
     positioningCleanup.current?.();
-    followOutputRef.current = false;
     const disclosureRow = rows.find((row) => row.type === 'turn-fold' && row.turnId === disclosureId);
     const turnFold = disclosureRow?.type === 'turn-fold' ? disclosureRow : undefined;
     const viewport = viewportRef.current;
-    const rowId = anchor.closest<HTMLElement>('[data-chat-row]')?.dataset.chatRow;
-    const index = rows.findIndex(({ id }) => id === rowId);
-    const item = index >= 0 ? virtualizer.measurementsCache[index] : undefined;
-    setChatScroll(tab.threadId, {
-      followOutput: false,
-      ...(viewport && item ? { anchorId: rowId, anchorOffset: viewport.scrollTop - item.start } : {}),
-    });
+    const resolved = resolveDisclosureRow(rows, virtualizer.measurementsCache, anchor);
     if (!turnFold) {
+      applyInlineDisclosureScroll(disclosureId, expanded, resolved?.rowId, resolved?.item);
       setExpandedItems((current) => {
         const next = new Set(current);
         if (expanded) next.add(disclosureId); else next.delete(disclosureId);
@@ -545,6 +685,11 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       });
       return;
     }
+    followOutputRef.current = false;
+    setChatScroll(tab.threadId, {
+      followOutput: false,
+      ...(viewport && resolved ? { anchorId: resolved.rowId, anchorOffset: viewport.scrollTop - resolved.item.start } : {}),
+    });
     const turnId = turnFold.turnId;
     const pendingCollapse = turnCollapseTimers.current.get(turnId);
     if (pendingCollapse) {
@@ -576,7 +721,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       });
     }, CHAT_DISCLOSURE_EXIT_DURATION_MS);
     turnCollapseTimers.current.set(turnId, timer);
-  }, [beginTimelineDisclosureMotion, cancelFollowScroll, flushScrollPersistence, setChatScroll, setExpandedItems, tab.threadId]);
+  }, [applyInlineDisclosureScroll, beginTimelineDisclosureMotion, cancelFollowScroll, flushScrollPersistence, setChatScroll, setExpandedItems, tab.threadId]);
 
   /** Measures the actual viewport after panel resizing and Composer height changes. */
   useLayoutEffect(() => {
@@ -653,10 +798,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
           if (stopped) return;
           const viewport = viewportRef.current;
           const anchor = virtualizer.measurementsCache[anchorIndex];
-          if (viewport && anchor) {
-            viewport.scrollTop = anchor.start + (saved.anchorOffset ?? 0);
-            previousScrollTopRef.current = viewport.scrollTop;
-          }
+          if (viewport && anchor) writeScrollTop(viewport, anchor.start + (saved.anchorOffset ?? 0));
           if (performance.now() < expiresAt) queueRestoreFrame(settle);
           else stop();
         };
@@ -669,7 +811,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         settle();
       });
     });
-  }, [queueRestoreFrame, rows, setChatScroll, tab.threadId, virtualizer]);
+  }, [queueRestoreFrame, rows, setChatScroll, tab.threadId, virtualizer, writeScrollTop]);
 
   /** Restores the first visible row after older Turn rows are prepended. */
   useLayoutEffect(() => {
@@ -842,7 +984,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         }}
         onPointerDown={interruptAutomaticPositioning}
         onKeyDown={(event) => {
-          if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) interruptAutomaticPositioning();
+          if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
+            interruptAutomaticPositioning();
+          }
           if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || event.key === ' ' && event.shiftKey) {
             followOutputRef.current = false;
             persistScroll({ followOutput: false }, true);
@@ -906,7 +1050,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
               const collapsingTurnRow = collapsingTurnRowIds.has(row.id);
               const targetY = item.start - loadEarlierOffset - (collapsingTurnOffsets.get(row.id) ?? 0);
               const content = row.type === 'message'
-                ? <ChatMessageRow onPresentationChange={onPresentationChange} message={row.value} terminal={row.terminal} turnFileSummary={row.terminal && row.value.turnId ? turnFileChanges.get(row.value.turnId) : undefined} latestFileTurnId={snapshot?.turnFileChanges?.at(-1)?.turnId} revertMessage={row.value.turnId ? snapshot?.messages.find((message) => message.role === 'user' && message.turnId === row.value.turnId) : undefined} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} />
+                ? <ChatMessageRow onPresentationChange={onPresentationChange} message={row.value} terminal={row.terminal} turnFileSummary={row.terminal && row.value.turnId ? turnFileChanges.get(row.value.turnId) : undefined} latestFileTurnId={snapshot?.turnFileChanges?.at(-1)?.turnId} revertMessage={row.value.turnId ? snapshot?.messages.find((message) => message.role === 'user' && message.turnId === row.value.turnId) : undefined} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} onPlanStreamingSettled={onPlanStreamingSettled} composerHeight={composerHeight} />
                 : row.type === 'working'
                   ? <WorkingRow startedAt={row.startedAt} />
                   : row.type === 'thinking'
@@ -919,7 +1063,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                             if (expanded) next.add(row.id); else next.delete(row.id);
                             return next;
                           })} />
-                        : <ChatActivityRow activity={row.value} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} />;
+                        : <ChatActivityRow activity={row.value} workspaceId={tab.workspaceId} workspacePath={workspacePath} onOpenFile={onOpenChatFile} onPlanExpandedChange={setTimelineDisclosureExpanded} onPlanStreamingSettled={onPlanStreamingSettled} composerHeight={composerHeight} />;
               return (
                 <div
                   key={row.id}
@@ -932,7 +1076,10 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                     timelineDisclosureMotionDuration !== null && 'chat-timeline-row-motion',
                   )}
                   style={{
-                    transform: `translateY(${targetY}px)`,
+                    // Positioned with `top` rather than `translateY`: a transformed ancestor
+                    // silently disables `position: sticky` in every descendant, which is what the
+                    // Plan card's floating collapse trigger relies on.
+                    top: targetY,
                     ...(timelineDisclosureMotionDuration !== null
                       ? { '--chat-disclosure-duration': `${timelineDisclosureMotionDuration}ms`, '--chat-disclosure-ease': EASE_OUT_CSS }
                       : {}),
@@ -1180,7 +1327,7 @@ function stripPastedContentTags(content: string): string {
   return content.includes('<pasted_content') ? content.replace(PASTED_CONTENT_OPEN_TAG, '').replace(PASTED_CONTENT_CLOSE_TAG, '') : content;
 }
 
-const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, message, terminal, turnFileSummary, latestFileTurnId, revertMessage, workspaceId, workspacePath, onOpenFile, onPlanExpandedChange }: { onPresentationChange: (messageId: string, turnId: TurnId | null | undefined, pending: boolean) => void; message: ChatMessage; terminal: boolean; turnFileSummary?: ChatTurnFileSummary; latestFileTurnId?: TurnId; revertMessage?: ChatMessage; workspaceId: WorkspaceId; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void; onPlanExpandedChange: PlanExpandedChange }) {
+const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, message, terminal, turnFileSummary, latestFileTurnId, revertMessage, workspaceId, workspacePath, onOpenFile, onPlanExpandedChange, onPlanStreamingSettled, composerHeight }: { onPresentationChange: (messageId: string, turnId: TurnId | null | undefined, pending: boolean) => void; message: ChatMessage; terminal: boolean; turnFileSummary?: ChatTurnFileSummary; latestFileTurnId?: TurnId; revertMessage?: ChatMessage; workspaceId: WorkspaceId; workspacePath?: string; onOpenFile: (relativePath: string, line?: number, column?: number) => void; onPlanExpandedChange: PlanExpandedChange; onPlanStreamingSettled: (anchor: HTMLElement) => void; composerHeight: number }) {
   const { t, i18n } = useTranslation();
   const user = message.role === 'user';
   const presentation = useChatStreamingPresentation(message.id, message.content, !user && message.status === 'streaming', user || message.status === 'failed' || Boolean(message.interrupted));
@@ -1208,7 +1355,7 @@ const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, mess
   </>;
   if (plan !== undefined) return <div className="group/message min-w-0 space-y-3 px-1">
     {parts?.before ? <ChatMarkdown content={parts.before} streaming={false} threadId={message.threadId} codeBlockStateKey={`${message.id}:before`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
-    <ChatPlanCard message={presentedMessage} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(message.id, expanded, anchor)} />
+    <ChatPlanCard message={presentedMessage} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(message.id, expanded, anchor)} onStreamingSettled={onPlanStreamingSettled} composerHeight={composerHeight} />
     {parts?.after ? <ChatMarkdown content={parts.after} streaming={presentedMessage.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:after`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
     {supplemental}
     {turnFileSummary ? <ChatChangedFilesCard summary={turnFileSummary} threadId={message.threadId} revertMessage={revertMessage} defaultExpanded={turnFileSummary.turnId === latestFileTurnId} /> : null}
@@ -1217,7 +1364,7 @@ const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, mess
       <CopyMessageButton content={message.content} label={t('chat.copyMessage')} />
     </MessageFooter> : null}
   </div>;
-  const body = <>{parts?.before ? <ChatMarkdown content={parts.before} streaming={false} threadId={message.threadId} codeBlockStateKey={`${message.id}:before`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}{plan !== undefined ? <ChatPlanCard message={presentedMessage} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(message.id, expanded, anchor)} /> : <ChatMarkdown content={displayContent} streaming={presentedMessage.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:body`} workspaceId={workspaceId} workspacePath={workspacePath} document={user ? message.document : undefined} onOpenFile={onOpenFile} />}
+  const body = <>{parts?.before ? <ChatMarkdown content={parts.before} streaming={false} threadId={message.threadId} codeBlockStateKey={`${message.id}:before`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}{plan !== undefined ? <ChatPlanCard message={presentedMessage} content={plan} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(message.id, expanded, anchor)} onStreamingSettled={onPlanStreamingSettled} composerHeight={composerHeight} /> : <ChatMarkdown content={displayContent} streaming={presentedMessage.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:body`} workspaceId={workspaceId} workspacePath={workspacePath} document={user ? message.document : undefined} onOpenFile={onOpenFile} />}
     {parts?.after ? <ChatMarkdown content={parts.after} streaming={presentedMessage.status === 'streaming'} threadId={message.threadId} codeBlockStateKey={`${message.id}:after`} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} /> : null}
     {supplemental}
   </>;
@@ -1440,19 +1587,21 @@ function CommandActivityRows({ activity, actions, detail, expanded, shimmering, 
 }
 
 /** Keeps interaction history read-only; only the Composer can submit responses. */
-function ChatActivityRow({ activity, workspaceId, workspacePath, onOpenFile, onPlanExpandedChange }: {
+function ChatActivityRow({ activity, workspaceId, workspacePath, onOpenFile, onPlanExpandedChange, onPlanStreamingSettled, composerHeight }: {
   activity: ChatActivity;
   workspaceId: WorkspaceId;
   workspacePath?: string;
   onOpenFile(relativePath: string, line?: number, column?: number): void;
   onPlanExpandedChange: PlanExpandedChange;
+  onPlanStreamingSettled: (anchor: HTMLElement) => void;
+  composerHeight: number;
 }) {
   const { t } = useTranslation();
   const [expandedItems, setExpandedItems] = useChatDisclosureIds(activity.threadId);
   if (activity.kind === 'approval') return null;
   if (activity.kind === 'user-input') return <ChatQuestionHistory activity={activity} />;
   if (activity.kind === 'plan' && activity.steps?.length) return <TodoList title={t('planUi.label')} items={activity.steps} defaultOpen />;
-  if (activity.kind === 'plan' && activity.detail?.trim()) return <ChatPlanCard message={activity} content={activity.detail} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(activity.id, expanded, anchor)} />;
+  if (activity.kind === 'plan' && activity.detail?.trim()) return <ChatPlanCard message={activity} content={activity.detail} workspaceId={workspaceId} workspacePath={workspacePath} onOpenFile={onOpenFile} onExpandedChange={(expanded, anchor) => onPlanExpandedChange(activity.id, expanded, anchor)} onStreamingSettled={onPlanStreamingSettled} composerHeight={composerHeight} />;
   const title = activity.kind === 'warning' ? t('chatResponse.warning') : activity.kind === 'error' ? t('chatResponse.error') : activity.title;
   const warningDetail = activity.interaction?.description ?? activity.detail;
   if (activity.kind === 'warning') return <Alert variant="warning" className="min-w-0 text-[length:var(--ui-font-size)]">

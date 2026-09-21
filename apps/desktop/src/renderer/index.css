@@ -18,10 +18,12 @@
   transition: transform var(--acc-chevron) var(--acc-ease);
 }
 
-/** Moves measured Timeline rows on the compositor while a disclosure changes geometry. */
+/** Glides measured Timeline rows to their new offsets while a disclosure changes geometry.
+ * Animates `top` rather than `transform`: rows carry the Plan card's sticky collapse trigger,
+ * and a transformed ancestor disables `position: sticky` throughout its subtree. */
 .chat-timeline-row-motion {
-  transition: transform var(--chat-disclosure-duration, var(--chat-disclosure-enter)) var(--chat-disclosure-ease);
-  will-change: transform;
+  transition: top var(--chat-disclosure-duration, var(--chat-disclosure-enter)) var(--chat-disclosure-ease);
+  will-change: top;
 }
 
 /** Matches compact disclosure motion while retaining independently virtualized Turn rows. */
