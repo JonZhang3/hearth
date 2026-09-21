@@ -533,8 +533,8 @@ function WorkspaceAgentSection({ workspace, project, workspaceExpanded }: { work
     <SidebarMenuSubItem
       key={workspace.id}
       className={cn(
-        'rounded-lg transition-colors duration-150 ease-out motion-reduce:transition-none',
-        workspaceActive && 'bg-sidebar-accent/30',
+        'rounded-lg border transition-colors duration-150 ease-out motion-reduce:transition-none',
+        workspaceActive ? 'border-dashed border-sidebar-border bg-sidebar-accent/30' : 'border-transparent',
       )}
     >
       <ContextMenu onOpenChange={(open) => { if (open) setWorkspaceCardOpen(false); }}><ContextMenuTrigger asChild><div>
