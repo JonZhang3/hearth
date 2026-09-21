@@ -192,18 +192,26 @@ function SegmentedSlider({ steps, value, onValueChange, disabled, className, emp
             <span ref={labelRef} aria-hidden="true" className="invisible absolute top-0 left-3 whitespace-nowrap text-[length:var(--ui-font-size)] font-medium">
               {activeStep?.label}
             </span>
-            {!isEmpty && labelFits ? (
-              <AnimatedStepLabel stepKey={liveIndex} text={activeStep?.label} direction={direction} reduceMotion={reduceMotion} className="pl-3 text-white" />
-            ) : null}
           </SliderPrimitive.Range>
-          {/* The empty ("Off") step has no fill to hold a label inside, so its name renders as a
-              plain track-colored label instead — dark text, since there's no colored background
-              behind it here (unlike every other step's white in-fill label). */}
-          {isEmpty ? (
-            <div className="pointer-events-none absolute inset-y-0 left-0 flex h-full items-center overflow-hidden pl-3" style={{ width: "100%" }}>
-              <AnimatedStepLabel stepKey={liveIndex} text={activeStep?.label} direction={direction} reduceMotion={reduceMotion} className="text-foreground" />
-            </div>
-          ) : null}
+          {/* One shared label overlay, clipped to the current step's fill width (the same percent
+              Radix gives the Range above; 100% for the empty "Off" step, which has no fill of its
+              own). Keeping a single AnimatedStepLabel instance across the isEmpty boundary — instead
+              of two separately mounted copies — lets the Off <-> Low transition slide/fade like any
+              other step change, rather than hard-swapping components. */}
+          <div
+            className="pointer-events-none absolute inset-y-0 left-0 h-full overflow-hidden"
+            style={{ width: `${isEmpty ? 100 : percentAt(liveIndex)}%` }}
+          >
+            {isEmpty || labelFits ? (
+              <AnimatedStepLabel
+                stepKey={liveIndex}
+                text={activeStep?.label}
+                direction={direction}
+                reduceMotion={reduceMotion}
+                className={cn("pl-3", isEmpty ? "text-foreground" : "text-white")}
+              />
+            ) : null}
+          </div>
         </SliderPrimitive.Track>
         <SliderPrimitive.Thumb
           data-slot="segmented-slider-thumb"
