@@ -1227,7 +1227,7 @@ const ChatMessageRow = memo(function ChatMessageRow({ onPresentationChange, mess
         {user ? <UserMessageAttachments message={message} /> : null}
         <MessageBubble variant={user ? 'soft' : 'ghost'}>
           <MessageBubbleContent className={cn(!user && 'w-full max-w-none', message.status === 'failed' && 'text-destructive')}>
-            {collapsible ? <MessageBubbleCollapsible collapsedLines={6} moreLabel={t('chat.showFullMessage')} lessLabel={t('chat.showLess')}>{body}</MessageBubbleCollapsible> : body}
+            {collapsible ? <MessageBubbleCollapsible collapsedLines={4} moreLabel={t('chat.showFullMessage')} lessLabel={t('chat.showLess')}>{body}</MessageBubbleCollapsible> : body}
           </MessageBubbleContent>
         </MessageBubble>
         {turnFileSummary ? <ChatChangedFilesCard summary={turnFileSummary} threadId={message.threadId} revertMessage={revertMessage} defaultExpanded={turnFileSummary.turnId === latestFileTurnId} /> : null}

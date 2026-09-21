@@ -356,6 +356,15 @@ export function MessageBubbleCollapsible({
   );
 
   const measured = fullHeight !== null && collapsedHeight !== null;
+  // The first measured height lands before the browser paints, so it must be
+  // applied instantly: a freshly rendered message should already look
+  // collapsed instead of visibly shrinking down from its full height. Only
+  // later changes — open/close toggles and content resizes — get the spring.
+  const hasSettledRef = useRef(false);
+  useLayoutEffect(() => {
+    if (measured) hasSettledRef.current = true;
+  }, [measured]);
+  const isFirstSettle = measured && !hasSettledRef.current;
   const targetHeight = measured
     ? currentOpen
       ? fullHeight
@@ -373,19 +382,30 @@ export function MessageBubbleCollapsible({
       <motion.div
         id={contentId}
         initial={false}
-        animate={targetHeight !== undefined ? { height: targetHeight } : false}
-        transition={reduce ? { duration: 0.12 } : SPRING_LAYOUT}
+        // Motion must own `height` from the very first render. Handing it
+        // `false` while the height is still unmeasured leaves the element
+        // permanently unmanaged, so the collapsed height never lands and the
+        // bubble stays at full height until something else re-triggers it.
+        animate={{ height: targetHeight ?? "auto" }}
+        transition={
+          isFirstSettle
+            ? { duration: 0 }
+            : reduce
+              ? { duration: 0.12 }
+              : SPRING_LAYOUT
+        }
+        // The fade belongs on the clipped element: on the full-height content
+        // below, the gradient's stops resolve against the unclipped height and
+        // land far outside the collapsed window. It spans the trigger row's
+        // height (h-7) so only the clipped last line softens.
+        className={cn(
+          "transition-[mask-image] duration-200",
+          showFade &&
+            "[mask-image:linear-gradient(to_bottom,#000_calc(100%_-_28px),transparent)]",
+        )}
         style={{ overflow: "hidden" }}
       >
-        <div
-          ref={contentRef}
-          className={cn(
-            "transition-[mask-image] duration-200",
-            showFade &&
-              "[mask-image:linear-gradient(to_bottom,#000_68%,transparent_100%)]",
-            contentClassName,
-          )}
-        >
+        <div ref={contentRef} className={contentClassName}>
           {children}
         </div>
       </motion.div>
@@ -395,7 +415,7 @@ export function MessageBubbleCollapsible({
         aria-controls={contentId}
         onClick={() => setOpen(!currentOpen)}
         className={cn(
-          "mt-2 inline-flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+          "mt-2 inline-flex h-4 items-center gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
           triggerClassName,
         )}
       >
