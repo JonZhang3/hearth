@@ -24,6 +24,29 @@ import {
   type AgentRuntimeProbe,
 } from './agent-session-bridge.ts';
 
+/**
+ * `AgentSessionBridge.start()` probes the real login shell and, when it finds a
+ * live Provider CLI, installs hooks into that Provider's real config file
+ * (e.g. `~/.claude/settings.json`) unless CLAUDE_CONFIG_DIR/CODEX_HOME/etc.
+ * point elsewhere. Tests that call `start()` must redirect these into the
+ * test's temp directory, or they leave the developer's real Provider config
+ * pointing at a script path that gets deleted when the test cleans up.
+ */
+function isolateAgentConfigEnv(directory: string): () => void {
+  const keys = ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'OPENCODE_CONFIG_DIR', 'PI_CODING_AGENT_DIR'] as const;
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  process.env.CODEX_HOME = join(directory, 'config-codex');
+  process.env.CLAUDE_CONFIG_DIR = join(directory, 'config-claude');
+  process.env.OPENCODE_CONFIG_DIR = join(directory, 'config-opencode');
+  process.env.PI_CODING_AGENT_DIR = join(directory, 'config-pi');
+  return () => {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  };
+}
+
 const base: TerminalAgentRecoveryRecord = {
   workspaceId: 'workspace-1',
   tabId: 'tab-1',
@@ -100,6 +123,7 @@ describe('agent session recovery', () => {
 
   test('gates live and replayed reports while managed hooks are disabled', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'hearth-agent-hooks-disabled-'));
+    const restoreAgentConfigEnv = isolateAgentConfigEnv(directory);
     const bridge = new AgentSessionBridge(
       {
         saveTerminalAgentRecovery: () => undefined,
@@ -155,6 +179,7 @@ describe('agent session recovery', () => {
       expect(updates).toEqual(['done']);
     } finally {
       await bridge.close();
+      restoreAgentConfigEnv();
       rmSync(directory, { recursive: true, force: true });
     }
   });
@@ -182,6 +207,7 @@ describe('agent session recovery', () => {
 
   test('binds hook reports to a random token and rejects malicious session identities', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'hearth-agent-bridge-'));
+    const restoreAgentConfigEnv = isolateAgentConfigEnv(directory);
     const saved: TerminalAgentRecoveryRecord[] = [];
     const deleted: string[][] = [];
     const storage = {
@@ -355,6 +381,7 @@ describe('agent session recovery', () => {
       expect(saved).toHaveLength(6);
     } finally {
       await bridge.close();
+      restoreAgentConfigEnv();
       rmSync(directory, { recursive: true, force: true });
     }
   });
@@ -441,6 +468,7 @@ describe('agent session recovery', () => {
 
   test('preserves concrete completion messages from every Provider hook shape', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'hearth-agent-completions-'));
+    const restoreAgentConfigEnv = isolateAgentConfigEnv(directory);
     const bridge = new AgentSessionBridge(
       {
         saveTerminalAgentRecovery() {},
@@ -523,12 +551,14 @@ describe('agent session recovery', () => {
       ]);
     } finally {
       await bridge.close();
+      restoreAgentConfigEnv();
       rmSync(directory, { recursive: true, force: true });
     }
   });
 
   test('publishes transcript enrichment only for the current binding and turn', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'hearth-agent-enrichment-race-'));
+    const restoreAgentConfigEnv = isolateAgentConfigEnv(directory);
     const transcript = join(directory, 'pi-session.jsonl');
     writeFileSync(
       transcript,
@@ -620,6 +650,7 @@ describe('agent session recovery', () => {
       expect(updates).toEqual(['Stale reply.']);
     } finally {
       await bridge.close();
+      restoreAgentConfigEnv();
       rmSync(directory, { recursive: true, force: true });
     }
   });
