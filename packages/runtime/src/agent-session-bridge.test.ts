@@ -433,9 +433,9 @@ describe('agent session recovery', () => {
       expect(statSync(join(codexHome, 'hooks.json')).mtimeMs).toBe(firstCodexModifiedAt);
       expect(statSync(join(claudeHome, 'settings.json')).mtimeMs).toBe(firstClaudeModifiedAt);
       expect(statSync(join(codexHome, 'config.toml')).mtimeMs).toBe(firstCodexTrustModifiedAt);
-      expect(codexHooks.match(/hearth-agent-session/g)?.length).toBe(3);
+      expect(codexHooks.match(/hearth-agent-session/g)?.length).toBe(5);
       expect(claudeSettings.match(/hearth-agent-session/g)?.length).toBe(6);
-      expect(codexHooks.match(/"timeout": 10/g)?.length).toBe(3);
+      expect(codexHooks.match(/"timeout": 10/g)?.length).toBe(5);
       expect(claudeSettings.match(/"timeout": 10/g)?.length).toBe(6);
       expect(codexHooks).toContain('user-hook');
       expect(claudeSettings).toContain('user-hook');
@@ -682,7 +682,7 @@ describe('agent session recovery', () => {
 
       const hooks = readFileSync(hooksPath, 'utf8');
       const trust = readFileSync(configPath, 'utf8');
-      expect(hooks.match(/hearth-agent-session/g)?.length).toBe(3);
+      expect(hooks.match(/hearth-agent-session/g)?.length).toBe(5);
       expect(hooks).toContain('user-one');
       expect(hooks).toContain('user-two');
       expect(hooks).toContain('user-adjacent');
