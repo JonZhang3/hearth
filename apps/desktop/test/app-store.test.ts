@@ -1611,7 +1611,7 @@ describe('Renderer application store', () => {
     }
   });
 
-  test('restores a visually hidden Terminal when foreground-process confirmation is required', async () => {
+  test('keeps a Terminal Tab visible while foreground-process confirmation is pending', async () => {
     const previous = globalThis.window;
     const tab = createTerminalTab({ id: 'terminal-confirm', paneId: 'pane-confirm', createdAt: new Date(0).toISOString() });
     const session = withTabs(createWorkspaceSession(WORKSPACE_ID), [tab], tab.id);
@@ -1634,8 +1634,10 @@ describe('Renderer application store', () => {
 
       const closing = useAppStore.getState().closeTab(tab.id);
 
-      expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(0);
-      expect(useAppStore.getState().pendingTabClosures).toEqual({ [tab.id]: true });
+      // The Tab must not disappear (and reappear) while awaiting the confirmation check,
+      // otherwise the Tab strip flickers before the confirm dialog opens.
+      expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(1);
+      expect(useAppStore.getState().pendingTabClosures).toEqual({});
       closeResult.resolve({
         status: 'confirmation-required',
         processes: [{ sessionId: 'session-confirm', requiresConfirmation: true, processName: 'vim', cwd: '/workspace' }],
@@ -1651,7 +1653,7 @@ describe('Renderer application store', () => {
     }
   });
 
-  test('merges a confirmed-running Terminal back without reverting concurrent Workspace changes', async () => {
+  test('leaves concurrent Workspace changes untouched when Terminal close needs confirmation', async () => {
     const previous = globalThis.window;
     const terminal = createTerminalTab({ id: 'terminal-confirm-concurrent', paneId: 'pane-confirm-concurrent', createdAt: new Date(0).toISOString() });
     const initial = withTabs(createWorkspaceSession(WORKSPACE_ID), [terminal], terminal.id);
@@ -1684,9 +1686,11 @@ describe('Renderer application store', () => {
       });
       await closing;
 
+      // Since the Terminal was never removed while awaiting confirmation, the concurrent
+      // insert of `file` is preserved untouched and nothing was persisted to disk.
       expect(useAppStore.getState().workspaceSession?.tabs.map(({ id }) => id)).toEqual([terminal.id, file.id]);
       expect(useAppStore.getState().workspaceSession).toMatchObject({ activeTabId: file.id, sidebar: { width: 444 } });
-      expect(persisted.tabs.map(({ id }) => id)).toEqual([terminal.id, file.id]);
+      expect(persisted.tabs.map(({ id }) => id)).toEqual([terminal.id]);
       expect(useAppStore.getState().terminalCloseConfirmation?.tabId).toBe(terminal.id);
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
@@ -1719,7 +1723,8 @@ describe('Renderer application store', () => {
       useAppStore.setState({ workspaceSession: initial });
       const closing = useAppStore.getState().closeTab(terminal.id);
 
-      expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(0);
+      // The Tab stays put until the foreground-process check resolves.
+      expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(1);
       useAppStore.setState({ workspaceSession: otherSession });
       closeResult.resolve({ status: 'closed', sessionIds: [], forced: false });
       await closing;

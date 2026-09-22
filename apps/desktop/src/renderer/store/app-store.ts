@@ -2586,12 +2586,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (!next) return;
       closingTabs.add(tabId);
       const retainsSurface = terminalTab.success || Boolean(browserTab);
-      if (retainsSurface) {
-        set((state) => ({ pendingTabClosures: { ...state.pendingTabClosures, [tabId]: true } }));
-      }
+      let removedFromSession = false;
       let removal: Promise<void> | undefined;
-      if (terminalTab.success) beginWorkspaceWrite(next);
-      else removal = persistWorkspace(next);
       const operation = (async () => {
         try {
           if (terminalTab.success) {
@@ -2601,31 +2597,19 @@ export const useAppStore = create<AppStore>()((set, get) => {
               confirmedRunningProcess,
             });
             if (result.status === 'confirmation-required') {
-              const current = get().workspaceSession;
-              const restored = current?.workspaceId === workspaceId
-                ? restoreRemovedWorkspaceTab(current, initial, next, tabId)
-                : undefined;
               closingTabs.delete(tabId);
-              const restoration = restored
-                ? persistWorkspace(restored)
-                : mutateWorkspace(
-                    workspaceId,
-                    (latest) => restoreRemovedWorkspaceTab(latest, initial, next, tabId),
-                    { propagateErrors: true },
-                  );
-              set((state) => {
-                const pendingTabClosures = { ...state.pendingTabClosures };
-                delete pendingTabClosures[tabId];
-                return {
-                  workspaceSession: restored ?? state.workspaceSession,
-                  pendingTabClosures,
-                  terminalCloseConfirmation: { tabId, processes: result.processes },
-                };
-              });
-              await restoration;
+              set({ terminalCloseConfirmation: { tabId, processes: result.processes } });
               return;
             }
+          }
+          if (retainsSurface) {
+            set((state) => ({ pendingTabClosures: { ...state.pendingTabClosures, [tabId]: true } }));
+          }
+          removedFromSession = true;
+          if (terminalTab.success) {
             removal = mutateWorkspace(workspaceId, (latest) => removeWorkspaceTab(latest, tabId) ?? latest, { propagateErrors: true });
+          } else {
+            removal = persistWorkspace(next);
           }
           const cleanup = chatTab
             ? flushChatDraft(chatTab.threadId)
@@ -2655,7 +2639,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           if (chatTab) retainChatThread(chatTab.threadId);
         } catch (reason) {
           const current = get().workspaceSession;
-          const restored = terminalTab.success && current?.workspaceId === workspaceId
+          const restored = removedFromSession && terminalTab.success && current?.workspaceId === workspaceId
             ? restoreRemovedWorkspaceTab(current, initial, next, tabId)
             : undefined;
           set((state) => {
