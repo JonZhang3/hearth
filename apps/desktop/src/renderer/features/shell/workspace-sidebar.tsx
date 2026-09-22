@@ -951,7 +951,7 @@ function WorkspaceAgentSection({
                     asChild
                     isActive={active}
                     className={cn(
-                      'translate-x-0 text-muted-foreground transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sidebar-hover hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-foreground data-active:hover:bg-sidebar-accent',
+                      'translate-x-0 text-muted-foreground transition-colors duration-150 ease-out motion-reduce:transition-none hover:bg-sidebar-hover hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent',
                       !compact
                         ? 'w-full pl-3 pr-1.5 group-hover/agent:bg-sidebar-hover group-hover/agent:text-sidebar-accent-foreground group-hover/agent:data-active:bg-sidebar-accent'
                         : 'size-6 justify-center rounded-sm bg-sidebar px-0 ring-1 ring-border',
