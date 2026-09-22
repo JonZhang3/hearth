@@ -44,12 +44,19 @@ export const NotificationDispatchResultSchema = z.object({
 });
 export type NotificationDispatchResult = z.infer<typeof NotificationDispatchResultSchema>;
 
-export const NotificationNavigationTargetSchema = z.object({
-  kind: z.literal('terminal-pane'),
-  workspaceId: z.string().min(1),
-  tabId: z.string().min(1),
-  paneId: z.string().min(1),
-});
+export const NotificationNavigationTargetSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('terminal-pane'),
+    workspaceId: z.string().min(1),
+    tabId: z.string().min(1),
+    paneId: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal('chat-thread'),
+    workspaceId: z.string().min(1),
+    threadId: z.string().min(1),
+  }),
+]);
 export type NotificationNavigationTarget = z.infer<typeof NotificationNavigationTargetSchema>;
 
 /** Generic request accepted by Electron Main from trusted product features. */

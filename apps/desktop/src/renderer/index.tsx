@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
 import { TooltipProvider } from '@hearth/ui/components/tooltip';
-import { WorkspaceIdSchema } from '@hearth/contracts';
+import { ThreadIdSchema, WorkspaceIdSchema, type WorkspaceAgentSummary } from '@hearth/contracts';
 
 import { App } from './App';
 import {
@@ -19,11 +19,19 @@ import { ThemeProvider } from './theme/theme-provider';
 import { ScrollbarProvider } from './theme/scrollbar-provider';
 import { desktopI18n, initializeI18n, readPreferredLanguages } from './i18n';
 import { resolveLanguagePreference, useAppStore } from './store/app-store';
-import { agentNavigation } from './store/agent-navigation';
+import {
+  agentKey,
+  agentNavigation,
+  useAgentNavigation,
+  workspaceAgentNavigationSummaries,
+} from './store/agent-navigation';
 import {
   buildAgentNotification,
   buildAgentNotificationId,
+  buildChatAgentNotification,
+  buildChatAgentNotificationId,
   resolveNotificationWorkspaceName,
+  type AgentNotificationLabels,
 } from './features/agent-notification';
 import { dispatchConfiguredSystemNotification } from './features/notification-sound';
 
@@ -40,6 +48,78 @@ let lastProviderInteractionAt = Date.now();
 // snapshot enriches the same completed turn.
 const AGENT_COMPLETION_NOTIFICATION_DELAY_MS = 1_500;
 const pendingAgentCompletionNotifications = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Shares one localized action/fallback vocabulary across Terminal and Chat notifications. */
+function agentNotificationLabels(): AgentNotificationLabels {
+  return {
+    actions: {
+      done: desktopI18n.t('agentNotification.actions.done'),
+      'waiting-input': desktopI18n.t('agentNotification.actions.question'),
+      'waiting-permission': desktopI18n.t('agentNotification.actions.permission'),
+    },
+    conversation: (title) => desktopI18n.t('agentNotification.conversation', { title }),
+    fallbacks: {
+      done: desktopI18n.t('notifications.agent.done'),
+      'waiting-input': desktopI18n.t('notifications.agent.question'),
+      'waiting-permission': desktopI18n.t('notifications.agent.permission'),
+    },
+  };
+}
+
+function isNotifiableChatActivity(
+  activity: WorkspaceAgentSummary['activity'],
+): activity is 'done' | 'waiting-input' | 'waiting-permission' {
+  return activity === 'done' || activity === 'waiting-input' || activity === 'waiting-permission';
+}
+
+/** Dispatches notification copy for a Chat Thread transition surfaced by Agent navigation. */
+function dispatchChatAgentStatusNotification(
+  summary: Extract<WorkspaceAgentSummary, { kind: 'chat' }>,
+): void {
+  const activity = summary.activity as 'done' | 'waiting-input' | 'waiting-permission';
+  const state = useAppStore.getState();
+  const preferences = state.notificationPreferences;
+  const isPermission = activity === 'waiting-permission';
+  const isQuestion = activity === 'waiting-input';
+  if (
+    (isPermission && !preferences.permissionEnabled) ||
+    (isQuestion && !preferences.questionEnabled)
+  )
+    return;
+  const owner = state.projects.find(({ workspaces }) =>
+    workspaces.some(({ id }) => id === summary.workspaceId),
+  );
+  const workspace = owner?.workspaces.find(({ id }) => id === summary.workspaceId);
+  const snapshot = state.chatThreads[summary.threadId]?.snapshot;
+  const lastAssistantMessage = snapshot?.messages.findLast(
+    (message) => message.role === 'assistant' && message.status === 'done',
+  )?.content;
+  const pendingInteraction = snapshot?.pendingInteractions?.find((item) =>
+    isPermission ? item.kind === 'approval' : isQuestion ? item.kind === 'user-input' : false,
+  );
+  const content = buildChatAgentNotification({
+    activity,
+    providerKind: summary.providerKind,
+    chatTitle: summary.title,
+    projectName: owner?.project.name,
+    workspaceName: workspace
+      ? resolveNotificationWorkspaceName(workspace.branch, workspace.path)
+      : undefined,
+    lastAssistantMessage,
+    interactionMessage: pendingInteraction?.interaction?.description ?? pendingInteraction?.title,
+    labels: agentNotificationLabels(),
+  });
+  void dispatchConfiguredSystemNotification(
+    {
+      id: buildChatAgentNotificationId(summary.threadId, summary.sequence, activity),
+      category: 'chat-status',
+      ...content,
+      timing: preferences.timing,
+      target: { kind: 'chat-thread', workspaceId: summary.workspaceId, threadId: summary.threadId },
+    },
+    preferences,
+  ).catch(() => undefined);
+}
 
 /** Dispatches notification copy from the newest matching Agent snapshot after transcript enrichment. */
 function dispatchAgentStatusNotification(
@@ -62,19 +142,7 @@ function dispatchAgentStatusNotification(
     workspaceName: workspace
       ? resolveNotificationWorkspaceName(workspace.branch, workspace.path)
       : undefined,
-    labels: {
-      actions: {
-        done: desktopI18n.t('agentNotification.actions.done'),
-        'waiting-input': desktopI18n.t('agentNotification.actions.question'),
-        'waiting-permission': desktopI18n.t('agentNotification.actions.permission'),
-      },
-      conversation: (title) => desktopI18n.t('agentNotification.conversation', { title }),
-      fallbacks: {
-        done: desktopI18n.t('notifications.agent.done'),
-        'waiting-input': desktopI18n.t('notifications.agent.question'),
-        'waiting-permission': desktopI18n.t('notifications.agent.permission'),
-      },
-    },
+    labels: agentNotificationLabels(),
   });
   if (!content) return;
   const preferences = state.notificationPreferences;
@@ -135,7 +203,22 @@ window.hearth.lifecycle.onBeforeClose((request) => {
 });
 window.hearth.providers.onChanged((event) => useAppStore.getState().applyProviderChanged(event));
 window.hearth.chat.onUpdated((event) => useAppStore.getState().applyChatUpdated(event));
-window.hearth.onAgentNavigation((event) => agentNavigation.receive(event));
+window.hearth.onAgentNavigation((event) => {
+  const previousByKey = new Map(
+    workspaceAgentNavigationSummaries(useAgentNavigation.getState().workspaces).map((summary) => [
+      agentKey(summary),
+      summary,
+    ]),
+  );
+  agentNavigation.receive(event);
+  for (const change of event.event.changes) {
+    if (change.operation !== 'upsert' || !change.active || change.summary.kind !== 'chat') continue;
+    if (!isNotifiableChatActivity(change.summary.activity)) continue;
+    const previous = previousByKey.get(agentKey(change.summary));
+    if (previous?.activity === change.summary.activity) continue;
+    dispatchChatAgentStatusNotification(change.summary);
+  }
+});
 window.hearth.terminal.onEvent((event) => {
   const previous =
     event.type === 'terminal.sessionChanged'
@@ -188,14 +271,20 @@ window.hearth.terminal.onEvent((event) => {
   );
 });
 window.hearth.notifications.onActivated((target) => {
-  if (target.kind === 'terminal-pane')
-    void useAppStore
-      .getState()
-      .activateTerminalPane(
-        WorkspaceIdSchema.parse(target.workspaceId),
-        target.tabId,
-        target.paneId,
-      );
+  const state = useAppStore.getState();
+  if (target.kind === 'terminal-pane') {
+    void state.activateTerminalPane(
+      WorkspaceIdSchema.parse(target.workspaceId),
+      target.tabId,
+      target.paneId,
+    );
+    return;
+  }
+  const owner = state.projects.find(({ workspaces }) =>
+    workspaces.some(({ id }) => id === target.workspaceId),
+  );
+  const workspace = owner?.workspaces.find(({ id }) => id === target.workspaceId);
+  if (workspace) void state.openChatThread(workspace, ThreadIdSchema.parse(target.threadId));
 });
 void useAppStore
   .getState()

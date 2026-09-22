@@ -1,4 +1,5 @@
 import type {
+  ProviderKind,
   TerminalAgentActivity,
   TerminalAgentKind,
   TerminalAgentState,
@@ -61,6 +62,50 @@ export function buildAgentNotification(input: {
   return { title, body };
 }
 
+/** Gives every observed Chat Thread transition a stable native-notification identity. */
+export function buildChatAgentNotificationId(
+  threadId: string,
+  sequence: number,
+  activity: 'done' | 'waiting-input' | 'waiting-permission',
+): string {
+  return `chat:${threadId}:${sequence}:${activity}`;
+}
+
+/** Formats one Chat Thread status transition into bounded native-notification copy. */
+export function buildChatAgentNotification(input: {
+  activity: 'done' | 'waiting-input' | 'waiting-permission';
+  providerKind: ProviderKind | null;
+  chatTitle: string;
+  projectName?: string;
+  workspaceName?: string;
+  lastAssistantMessage?: string;
+  interactionMessage?: string;
+  labels: AgentNotificationLabels;
+}): { title: string; body: string } {
+  const context = normalizeText(
+    [input.projectName, input.workspaceName].filter(Boolean).join(' / ') || 'Workspace',
+    NOTIFICATION_CONTEXT_MAX_CHARACTERS,
+  );
+  const provider = providerLabel(input.providerKind);
+  const action = input.labels.actions[input.activity];
+  const title = normalizeText(
+    `${context} - ${provider} ${action}`,
+    NOTIFICATION_TITLE_MAX_CHARACTERS,
+  );
+  const bodyCandidate =
+    input.activity === 'done' ? input.lastAssistantMessage : input.interactionMessage;
+  const conversationFallback = input.chatTitle
+    ? input.labels.conversation(input.chatTitle)
+    : undefined;
+  const body =
+    [bodyCandidate, conversationFallback, input.labels.fallbacks[input.activity]]
+      .map((candidate) =>
+        candidate ? normalizeText(candidate, NOTIFICATION_BODY_MAX_CHARACTERS) : '',
+      )
+      .find(Boolean) ?? '';
+  return { title, body };
+}
+
 /** Uses the Workspace branch when available and falls back to the directory name. */
 export function resolveNotificationWorkspaceName(
   branch: string | null,
@@ -81,11 +126,12 @@ function isNotifiableActivity(
   return activity === 'done' || activity === 'waiting-input' || activity === 'waiting-permission';
 }
 
-function providerLabel(kind: TerminalAgentKind): string {
+function providerLabel(kind: TerminalAgentKind | ProviderKind | null): string {
   if (kind === 'claude') return 'Claude Code';
   if (kind === 'opencode') return 'OpenCode';
   if (kind === 'pi') return 'Pi';
-  return 'Codex';
+  if (kind === 'codex') return 'Codex';
+  return 'Assistant';
 }
 
 function formatToolPreview(
