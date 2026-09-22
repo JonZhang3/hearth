@@ -13,7 +13,14 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { Button } from '@hearth/ui/components/button';
 import { cn } from '@hearth/ui/lib/utils';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
-import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import type { editor } from 'monaco-editor';
 import { useAppStore } from '../../store/app-store';
@@ -37,23 +44,43 @@ const MAX_DIFF_CODE_UNITS = 6_000_000;
 
 /** Renders an immutable historical patch without inventing missing file contents. */
 export function UnifiedPatchViewer({ patch }: { patch: string }) {
-  return <div className="app-scrollbar code-font-size h-full min-h-0 overflow-auto overscroll-contain font-mono [scrollbar-gutter:stable]">
-    {parseUnifiedDiffLines(patch).map((line, index) => <div key={index} className={cn(
-      'grid w-max min-w-full grid-cols-[3.5rem_3.5rem_minmax(max-content,1fr)] leading-5',
-      line.kind === 'addition' && 'bg-emerald-500/12',
-      line.kind === 'deletion' && 'bg-destructive/15',
-      line.kind === 'meta' && 'text-muted-foreground',
-    )}>
-      <span className="select-none border-r border-border/40 px-2 text-right text-muted-foreground/55">{line.oldLine ?? ''}</span>
-      <span className="select-none border-r border-border/40 px-2 text-right text-muted-foreground/55">{line.newLine ?? ''}</span>
-      <code className={cn('whitespace-pre px-3', line.kind === 'addition' && 'text-emerald-400', line.kind === 'deletion' && 'text-red-400')}>{line.content || ' '}</code>
-    </div>)}
-  </div>;
+  return (
+    <div className="app-scrollbar code-font-size h-full min-h-0 overflow-auto overscroll-contain font-mono [scrollbar-gutter:stable]">
+      {parseUnifiedDiffLines(patch).map((line, index) => (
+        <div
+          key={index}
+          className={cn(
+            'grid w-max min-w-full grid-cols-[3.5rem_3.5rem_minmax(max-content,1fr)] leading-5',
+            line.kind === 'addition' && 'bg-emerald-500/12',
+            line.kind === 'deletion' && 'bg-destructive/15',
+            line.kind === 'meta' && 'text-muted-foreground',
+          )}
+        >
+          <span className="select-none border-r border-border/40 px-2 text-right text-muted-foreground/55">
+            {line.oldLine ?? ''}
+          </span>
+          <span className="select-none border-r border-border/40 px-2 text-right text-muted-foreground/55">
+            {line.newLine ?? ''}
+          </span>
+          <code
+            className={cn(
+              'whitespace-pre px-3',
+              line.kind === 'addition' && 'text-emerald-400',
+              line.kind === 'deletion' && 'text-red-400',
+            )}
+          >
+            {line.content || ' '}
+          </code>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function lineCount(value: string): number {
   let lines = 1;
-  for (let index = 0; index < value.length; index += 1) if (value.charCodeAt(index) === 10) lines += 1;
+  for (let index = 0; index < value.length; index += 1)
+    if (value.charCodeAt(index) === 10) lines += 1;
   return lines;
 }
 
@@ -65,7 +92,11 @@ export interface GitDiffToolbarConfig {
 }
 
 /** Gives every compact Diff action the same accessible Tooltip behavior. */
-function DiffToolbarButton({ label, children, ...props }: {
+function DiffToolbarButton({
+  label,
+  children,
+  ...props
+}: {
   label: string;
   children: ReactNode;
 } & Omit<ComponentProps<typeof Button>, 'children' | 'size' | 'variant'>) {
@@ -73,16 +104,29 @@ function DiffToolbarButton({ label, children, ...props }: {
     <Tooltip>
       <TooltipTrigger asChild>
         <span className="inline-flex">
-          <Button {...props} variant="ghost" size="icon-sm" aria-label={label}>{children}</Button>
+          <Button {...props} variant="ghost" size="icon-sm" aria-label={label}>
+            {children}
+          </Button>
         </span>
       </TooltipTrigger>
-      <TooltipContent className="pointer-events-none" side="bottom" sideOffset={6}>{label}</TooltipContent>
+      <TooltipContent className="pointer-events-none" side="bottom" sideOffset={6}>
+        {label}
+      </TooltipContent>
     </Tooltip>
   );
 }
 
 /** Compares immutable disk content with the current editable draft. */
-export function FileDiffViewer({ original, modified, language, modelPath, toolbar, editable = false, onContentChange, onBlur }: {
+export function FileDiffViewer({
+  original,
+  modified,
+  language,
+  modelPath,
+  toolbar,
+  editable = false,
+  onContentChange,
+  onBlur,
+}: {
   original: string;
   modified: string;
   language: SyntaxLanguageId;
@@ -98,9 +142,11 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
   const [ready, setReady] = useState(language === 'text');
   const [editorReady, setEditorReady] = useState(false);
   const [hasChanges, setHasChanges] = useState(false);
-  const [toolbarState, setToolbarState] = useState<GitDiffToolbarState>(() => (
-    toolbar ? readGitDiffToolbarState(toolbar.tabId, toolbar.defaultLayout) : { layout: 'side-by-side', wordWrap: false }
-  ));
+  const [toolbarState, setToolbarState] = useState<GitDiffToolbarState>(() =>
+    toolbar
+      ? readGitDiffToolbarState(toolbar.tabId, toolbar.defaultLayout)
+      : { layout: 'side-by-side', wordWrap: false },
+  );
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<editor.IStandaloneDiffEditor | null>(null);
   const focusedSideRef = useRef<'original' | 'modified'>('modified');
@@ -109,13 +155,18 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
   const scrollbarCleanupRef = useRef<(() => void) | undefined>(undefined);
   onContentChangeRef.current = onContentChange;
   onBlurRef.current = onBlur;
-  const oversized = original.length + modified.length > MAX_DIFF_CODE_UNITS
-    || lineCount(original) > MAX_DIFF_LINES_PER_SIDE
-    || lineCount(modified) > MAX_DIFF_LINES_PER_SIDE;
+  const oversized =
+    original.length + modified.length > MAX_DIFF_CODE_UNITS ||
+    lineCount(original) > MAX_DIFF_LINES_PER_SIDE ||
+    lineCount(modified) > MAX_DIFF_LINES_PER_SIDE;
   useEffect(() => {
     let active = true;
-    void ensureMonacoLanguage(language).then(() => { if (active) setReady(true); });
-    return () => { active = false; };
+    void ensureMonacoLanguage(language).then(() => {
+      if (active) setReady(true);
+    });
+    return () => {
+      active = false;
+    };
   }, [language]);
   useEffect(() => () => scrollbarCleanupRef.current?.(), []);
   useEffect(() => {
@@ -130,63 +181,91 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
     setEditorReady(false);
     setHasChanges(false);
   }, [oversized, ready]);
-  const handleMount = useCallback<DiffOnMount>((instance) => {
-    scrollbarCleanupRef.current?.();
-    const host = hostRef.current;
-    if (!host) return;
-    editorRef.current = instance;
-    setEditorReady(true);
-    const viewStateKey = toolbar?.tabId;
-    const savedViewState = viewStateKey ? readDiffViewState(viewStateKey) : undefined;
-    if (savedViewState) requestAnimationFrame(() => instance.restoreViewState(savedViewState));
-    const syncChanges = (): void => setHasChanges(Boolean(instance.getLineChanges()?.length));
-    const modifiedEditor = instance.getModifiedEditor();
-    const originalFocus = instance.getOriginalEditor().onDidFocusEditorText(() => { focusedSideRef.current = 'original'; });
-    const modifiedFocus = modifiedEditor.onDidFocusEditorText(() => { focusedSideRef.current = 'modified'; });
-    const disposeScrollbarActivity = installMonacoScrollbarActivity([instance.getOriginalEditor(), modifiedEditor], host);
-    const disposeDiffUpdate = instance.onDidUpdateDiff(syncChanges);
-    const disposeContentChange = editable
-      ? modifiedEditor.onDidChangeModelContent(() => onContentChangeRef.current?.(modifiedEditor.getValue()))
-      : undefined;
-    const disposeBlur = editable ? modifiedEditor.onDidBlurEditorWidget(() => onBlurRef.current?.()) : undefined;
-    syncChanges();
-    scrollbarCleanupRef.current = () => {
-      if (viewStateKey) writeDiffViewState(viewStateKey, instance.saveViewState());
-      disposeScrollbarActivity();
-      originalFocus.dispose();
-      modifiedFocus.dispose();
-      disposeDiffUpdate.dispose();
-      disposeContentChange?.dispose();
-      disposeBlur?.dispose();
-      if (editorRef.current === instance) editorRef.current = null;
-    };
-  }, [editable, toolbar?.tabId]);
+  const handleMount = useCallback<DiffOnMount>(
+    (instance) => {
+      scrollbarCleanupRef.current?.();
+      const host = hostRef.current;
+      if (!host) return;
+      editorRef.current = instance;
+      setEditorReady(true);
+      const viewStateKey = toolbar?.tabId;
+      const savedViewState = viewStateKey ? readDiffViewState(viewStateKey) : undefined;
+      if (savedViewState) requestAnimationFrame(() => instance.restoreViewState(savedViewState));
+      const syncChanges = (): void => setHasChanges(Boolean(instance.getLineChanges()?.length));
+      const modifiedEditor = instance.getModifiedEditor();
+      const originalFocus = instance.getOriginalEditor().onDidFocusEditorText(() => {
+        focusedSideRef.current = 'original';
+      });
+      const modifiedFocus = modifiedEditor.onDidFocusEditorText(() => {
+        focusedSideRef.current = 'modified';
+      });
+      const disposeScrollbarActivity = installMonacoScrollbarActivity(
+        [instance.getOriginalEditor(), modifiedEditor],
+        host,
+      );
+      const disposeDiffUpdate = instance.onDidUpdateDiff(syncChanges);
+      const disposeContentChange = editable
+        ? modifiedEditor.onDidChangeModelContent(() =>
+            onContentChangeRef.current?.(modifiedEditor.getValue()),
+          )
+        : undefined;
+      const disposeBlur = editable
+        ? modifiedEditor.onDidBlurEditorWidget(() => onBlurRef.current?.())
+        : undefined;
+      syncChanges();
+      scrollbarCleanupRef.current = () => {
+        if (viewStateKey) writeDiffViewState(viewStateKey, instance.saveViewState());
+        disposeScrollbarActivity();
+        originalFocus.dispose();
+        modifiedFocus.dispose();
+        disposeDiffUpdate.dispose();
+        disposeContentChange?.dispose();
+        disposeBlur?.dispose();
+        if (editorRef.current === instance) editorRef.current = null;
+      };
+    },
+    [editable, toolbar?.tabId],
+  );
 
   /** Applies a tab-local view override without recreating either Monaco model. */
-  const applyToolbarState = useCallback((next: GitDiffToolbarState): void => {
-    if (!toolbar) return;
-    writeGitDiffToolbarState(toolbar.tabId, next);
-    setToolbarState(next);
-    editorRef.current?.updateOptions(gitDiffEditorViewOptions(next));
-  }, [toolbar]);
+  const applyToolbarState = useCallback(
+    (next: GitDiffToolbarState): void => {
+      if (!toolbar) return;
+      writeGitDiffToolbarState(toolbar.tabId, next);
+      setToolbarState(next);
+      editorRef.current?.updateOptions(gitDiffEditorViewOptions(next));
+    },
+    [toolbar],
+  );
 
-  const layoutLabel = t(toolbarState.layout === 'side-by-side'
-    ? 'sourceControl.diffToolbar.switchInline'
-    : 'sourceControl.diffToolbar.switchSideBySide');
-  const wrapLabel = t(toolbarState.wordWrap
-    ? 'sourceControl.diffToolbar.disableWordWrap'
-    : 'sourceControl.diffToolbar.enableWordWrap');
+  const layoutLabel = t(
+    toolbarState.layout === 'side-by-side'
+      ? 'sourceControl.diffToolbar.switchInline'
+      : 'sourceControl.diffToolbar.switchSideBySide',
+  );
+  const wrapLabel = t(
+    toolbarState.wordWrap
+      ? 'sourceControl.diffToolbar.disableWordWrap'
+      : 'sourceControl.diffToolbar.enableWordWrap',
+  );
   const viewOptions = toolbar ? gitDiffEditorViewOptions(toolbarState) : {};
 
   const editorContent = oversized ? (
     <div className="grid h-full min-h-0 grid-cols-2 divide-x">
-      <pre className="code-font-size file-scroll-surface overflow-auto whitespace-pre p-3">{original}</pre>
-      <pre className="code-font-size file-scroll-surface overflow-auto whitespace-pre p-3">{modified}</pre>
+      <pre className="code-font-size file-scroll-surface overflow-auto whitespace-pre p-3">
+        {original}
+      </pre>
+      <pre className="code-font-size file-scroll-surface overflow-auto whitespace-pre p-3">
+        {modified}
+      </pre>
     </div>
   ) : !ready ? (
     <div className="h-full animate-pulse bg-muted/20" />
   ) : (
-    <div ref={hostRef} className="file-monaco-diff-host min-h-0 min-w-0 w-full flex-1 overflow-hidden">
+    <div
+      ref={hostRef}
+      className="file-monaco-diff-host min-h-0 min-w-0 w-full flex-1 overflow-hidden"
+    >
       <DiffEditor
         width="100%"
         height="100%"
@@ -226,33 +305,61 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
     <div className="flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden">
       {toolbar ? (
         <header className="flex h-10 shrink-0 items-center gap-3 border-b border-border/60 px-2">
-          <span className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground" title={toolbar.sourceLabel}>
+          <span
+            className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground"
+            title={toolbar.sourceLabel}
+          >
             {toolbar.sourceLabel}
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
-            <Button type="button" variant="ghost" size="sm" disabled={!editorReady} onClick={() => {
-              const instance = editorRef.current;
-              if (!instance) return;
-              const selectedEditor = focusedSideRef.current === 'original' ? instance.getOriginalEditor() : instance.getModifiedEditor();
-              const selection = selectedEditor.getSelection();
-              const url = new URL(modelPath);
-              if (!selection || url.protocol !== 'hearth-git-diff:') return;
-              const path = decodeURIComponent(url.pathname.split('/')[1] ?? '');
-              const text = selectedEditor.getModel()?.getValueInRange(selection) ?? '';
-              requestChatContext(WorkspaceIdSchema.parse(url.hostname), { kind: 'review', label: `${path}:${selection.startLineNumber}`, text: `Diff: ${toolbar.sourceLabel}\nFile: ${path}:${selection.startLineNumber}-${selection.endLineNumber}\n\n${text}` });
-            }}>{t('chatComposer.addContext')}</Button>
-            <DiffToolbarButton label={t('sourceControl.diffToolbar.openFile')} onClick={toolbar.onOpenFile}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={!editorReady}
+              onClick={() => {
+                const instance = editorRef.current;
+                if (!instance) return;
+                const selectedEditor =
+                  focusedSideRef.current === 'original'
+                    ? instance.getOriginalEditor()
+                    : instance.getModifiedEditor();
+                const selection = selectedEditor.getSelection();
+                const url = new URL(modelPath);
+                if (!selection || url.protocol !== 'hearth-git-diff:') return;
+                const path = decodeURIComponent(url.pathname.split('/')[1] ?? '');
+                const text = selectedEditor.getModel()?.getValueInRange(selection) ?? '';
+                requestChatContext(WorkspaceIdSchema.parse(url.hostname), {
+                  kind: 'review',
+                  label: `${path}:${selection.startLineNumber}`,
+                  text: `Diff: ${toolbar.sourceLabel}\nFile: ${path}:${selection.startLineNumber}-${selection.endLineNumber}\n\n${text}`,
+                });
+              }}
+            >
+              {t('chatComposer.addContext')}
+            </Button>
+            <DiffToolbarButton
+              label={t('sourceControl.diffToolbar.openFile')}
+              onClick={toolbar.onOpenFile}
+            >
               <HugeiconsIcon icon={File01Icon} strokeWidth={1.7} />
             </DiffToolbarButton>
             <DiffToolbarButton
               label={layoutLabel}
               disabled={!editorReady}
-              onClick={() => applyToolbarState({
-                ...toolbarState,
-                layout: toolbarState.layout === 'side-by-side' ? 'inline' : 'side-by-side',
-              })}
+              onClick={() =>
+                applyToolbarState({
+                  ...toolbarState,
+                  layout: toolbarState.layout === 'side-by-side' ? 'inline' : 'side-by-side',
+                })
+              }
             >
-              <HugeiconsIcon icon={toolbarState.layout === 'side-by-side' ? LayoutTwoRowIcon : LayoutTwoColumnIcon} strokeWidth={1.7} />
+              <HugeiconsIcon
+                icon={
+                  toolbarState.layout === 'side-by-side' ? LayoutTwoRowIcon : LayoutTwoColumnIcon
+                }
+                strokeWidth={1.7}
+              />
             </DiffToolbarButton>
             <DiffToolbarButton
               label={t('sourceControl.diffToolbar.previousChange')}
@@ -273,7 +380,9 @@ export function FileDiffViewer({ original, modified, language, modelPath, toolba
               disabled={!editorReady}
               aria-pressed={toolbarState.wordWrap}
               className={toolbarState.wordWrap ? 'bg-accent text-accent-foreground' : undefined}
-              onClick={() => applyToolbarState({ ...toolbarState, wordWrap: !toolbarState.wordWrap })}
+              onClick={() =>
+                applyToolbarState({ ...toolbarState, wordWrap: !toolbarState.wordWrap })
+              }
             >
               <HugeiconsIcon icon={TextWrapIcon} strokeWidth={1.7} />
             </DiffToolbarButton>

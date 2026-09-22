@@ -1,12 +1,40 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, link, lstat, mkdir, open, readFile, readdir, readlink, realpath, rename, rm, stat, symlink } from 'node:fs/promises';
+import {
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+} from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { subscribe, type AsyncSubscription, type Event as WatcherEvent } from '@parcel/watcher';
 import ignore, { type Ignore } from 'ignore';
 
-import type { DirectoryEntry, FileChangedEvent, FileConditionalWriteResult, FileDiskBaseline, FileMutationResult, FileReadResult, FileReferenceResolution, FileRenameResult, FileSearchResult, FileWriteResult, NativeFileTarget, NotebookRunResult, WorkspaceId } from '@hearth/contracts';
+import type {
+  DirectoryEntry,
+  FileChangedEvent,
+  FileConditionalWriteResult,
+  FileDiskBaseline,
+  FileMutationResult,
+  FileReadResult,
+  FileReferenceResolution,
+  FileRenameResult,
+  FileSearchResult,
+  FileWriteResult,
+  NativeFileTarget,
+  NotebookRunResult,
+  WorkspaceId,
+} from '@hearth/contracts';
 import { rankQuickSearchCandidates } from '@hearth/core';
 
 import type { RuntimeEventBus } from './event-bus';
@@ -37,9 +65,16 @@ const MAX_WATCH_EVENTS = 5_000;
 const NOTEBOOK_TIMEOUT_MS = 60_000;
 const NOTEBOOK_CAPTURE_BYTES = 2 * 1024 * 1024;
 const PREVIEW_MIME_TYPES: Record<string, string> = {
-  '.png': 'image/png', '.apng': 'image/apng', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.ico': 'image/x-icon',
-  '.svg': 'image/svg+xml', '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.apng': 'image/apng',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+  '.svg': 'image/svg+xml',
+  '.pdf': 'application/pdf',
 };
 
 interface WatchState {
@@ -77,7 +112,10 @@ interface LoadingFileSearchIndex {
 export class FileManager {
   private readonly watchers = new Map<WorkspaceId, WatchState>();
   private readonly watcherStarts = new Map<WorkspaceId, Promise<void>>();
-  private readonly ignoreFiles = new Map<WorkspaceId, Map<string, Promise<IgnoreScope | undefined>>>();
+  private readonly ignoreFiles = new Map<
+    WorkspaceId,
+    Map<string, Promise<IgnoreScope | undefined>>
+  >();
   private readonly renameParentClaims = new Map<string, Promise<void>>();
   private readonly fileWriteClaims = new Map<string, Promise<void>>();
   private readonly fileSearchRevisions = new Map<WorkspaceId, number>();
@@ -86,7 +124,10 @@ export class FileManager {
   private loadingFileSearchIndex?: LoadingFileSearchIndex;
   private fileSearchExpiryTimer?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly storage: RuntimeStorage, private readonly events: RuntimeEventBus) {}
+  constructor(
+    private readonly storage: RuntimeStorage,
+    private readonly events: RuntimeEventBus,
+  ) {}
 
   /** Lists direct children without per-entry stat calls so very wide folders remain responsive. */
   async listDirectory(workspaceId: WorkspaceId, relativePath: string): Promise<DirectoryEntry[]> {
@@ -94,17 +135,23 @@ export class FileManager {
     const rootPath = await this.workspaceRoot(workspaceId);
     const ignoreContext = await this.loadIgnoreContext(workspaceId, rootPath, relativePath);
     const entries = await readdir(directoryPath, { withFileTypes: true });
-    if (entries.length > MAX_DIRECTORY_ENTRIES) throw new Error('This folder is too large to list safely.');
+    if (entries.length > MAX_DIRECTORY_ENTRIES)
+      throw new Error('This folder is too large to list safely.');
 
     let retainedBytes = 0;
     const result: DirectoryEntry[] = [];
     for (const entry of entries) {
       if (shouldExcludeFromDirectoryListing(entry.name)) continue;
       retainedBytes += entry.name.length * 6 + 96;
-      if (retainedBytes > MAX_DIRECTORY_RETAINED_BYTES) throw new Error('This folder is too large to list safely.');
-      const entryRelativePath = relativePath ? `${relativePath.replace(/\\/g, '/')}/${entry.name}` : entry.name;
+      if (retainedBytes > MAX_DIRECTORY_RETAINED_BYTES)
+        throw new Error('This folder is too large to list safely.');
+      const entryRelativePath = relativePath
+        ? `${relativePath.replace(/\\/g, '/')}/${entry.name}`
+        : entry.name;
       const kind = entry.isSymbolicLink() ? 'symlink' : entry.isDirectory() ? 'directory' : 'file';
-      const ignored = ignoreContext.parentIgnored || isIgnoredByScopes(ignoreContext.scopes, entryRelativePath, kind);
+      const ignored =
+        ignoreContext.parentIgnored ||
+        isIgnoredByScopes(ignoreContext.scopes, entryRelativePath, kind);
       if (kind === 'directory') {
         result.push({ name: entry.name, relativePath: entryRelativePath, kind, ignored });
         continue;
@@ -133,7 +180,8 @@ export class FileManager {
     const request = (this.fileSearchRequests.get(workspaceId) ?? 0) + 1;
     this.fileSearchRequests.set(workspaceId, request);
     const index = await this.loadFileSearchIndex(workspaceId);
-    if (this.fileSearchRequests.get(workspaceId) !== request) return { matches: [], incomplete: index.incomplete };
+    if (this.fileSearchRequests.get(workspaceId) !== request)
+      return { matches: [], incomplete: index.incomplete };
 
     let matches: string[] = [];
     for (let offset = 0; offset < index.paths.length; offset += FILE_SEARCH_CHUNK_SIZE) {
@@ -144,13 +192,17 @@ export class FileManager {
         fileSearchCandidate,
       );
       if (offset + FILE_SEARCH_CHUNK_SIZE < index.paths.length) await yieldToEventLoop();
-      if (this.fileSearchRequests.get(workspaceId) !== request) return { matches: [], incomplete: index.incomplete };
+      if (this.fileSearchRequests.get(workspaceId) !== request)
+        return { matches: [], incomplete: index.incomplete };
     }
     return { matches, incomplete: index.incomplete };
   }
 
   /** Resolves file references exactly first, then by one unambiguous Workspace-relative suffix. */
-  async resolveReferences(workspaceId: WorkspaceId, relativePaths: readonly string[]): Promise<FileReferenceResolution[]> {
+  async resolveReferences(
+    workspaceId: WorkspaceId,
+    relativePaths: readonly string[],
+  ): Promise<FileReferenceResolution[]> {
     const rootPath = await this.workspaceRoot(workspaceId);
     const requestedPaths = relativePaths.map(normalizeReferencePath);
     const uniquePaths = [...new Set(requestedPaths)];
@@ -177,7 +229,11 @@ export class FileManager {
   }
 
   /** Reads one bounded Workspace file and classifies it for text or binary preview. */
-  async read(workspaceId: WorkspaceId, relativePath: string, retry = true): Promise<FileReadResult> {
+  async read(
+    workspaceId: WorkspaceId,
+    relativePath: string,
+    retry = true,
+  ): Promise<FileReadResult> {
     const filePath = await this.resolveExistingPath(workspaceId, relativePath, 'file');
     const metadata = await lstat(filePath);
     assertFileSize(metadata.size);
@@ -190,7 +246,11 @@ export class FileManager {
         const { bytesRead } = await handle.read(probe, 0, probe.byteLength, 0);
         if (isBinary(probe.subarray(0, bytesRead))) {
           const [after, current] = await Promise.all([handle.stat(), lstat(filePath)]);
-          if (!sameFileVersion(metadata, after) || !sameFileVersion(after, current) || current.isSymbolicLink()) {
+          if (
+            !sameFileVersion(metadata, after) ||
+            !sameFileVersion(after, current) ||
+            current.isSymbolicLink()
+          ) {
             if (retry) return this.read(workspaceId, relativePath, false);
             throw new Error('File changed while it was being read.');
           }
@@ -222,12 +282,22 @@ export class FileManager {
       modifiedAt: after.mtime.toISOString(),
       etag: fileEtag(after.mtimeMs, content.byteLength),
     };
-    if (mimeType) return { ...base, kind: 'binary-preview', contentBase64: content.toString('base64'), mimeType };
+    if (mimeType)
+      return {
+        ...base,
+        kind: 'binary-preview',
+        contentBase64: content.toString('base64'),
+        mimeType,
+      };
     return { ...base, kind: 'text', content: content.toString('utf8') };
   }
 
   /** Writes bounded UTF-8 content only after resolving the existing file inside the Workspace. */
-  async writeText(workspaceId: WorkspaceId, relativePath: string, content: string): Promise<FileWriteResult> {
+  async writeText(
+    workspaceId: WorkspaceId,
+    relativePath: string,
+    content: string,
+  ): Promise<FileWriteResult> {
     const filePath = await this.resolveExistingPath(workspaceId, relativePath, 'file');
     const bytes = Buffer.from(content, 'utf8');
     assertFileSize(bytes.byteLength);
@@ -255,48 +325,58 @@ export class FileManager {
     const targetPath = resolve(canonicalParent, basename(lexicalTarget));
     assertContainedPath(rootPath, targetPath);
 
-    const result = await this.withFileWriteClaim<FileConditionalWriteResult>(targetPath, async () => {
-      if (baseline.kind === 'missing') {
+    const result = await this.withFileWriteClaim<FileConditionalWriteResult>(
+      targetPath,
+      async () => {
+        if (baseline.kind === 'missing') {
+          try {
+            await this.createFileAtomically(targetPath, bytes);
+            return {
+              status: 'saved',
+              result: fileWriteResult(relativePath, await stat(targetPath)),
+            };
+          } catch (error) {
+            if (isExistingPathError(error) || (error as NodeJS.ErrnoException)?.code === 'ELOOP') {
+              return { status: 'conflict', baseline: await this.readDiskBaseline(targetPath) };
+            }
+            throw error;
+          }
+        }
+
         try {
-          await this.createFileAtomically(targetPath, bytes);
+          const current = await lstat(targetPath);
+          if (current.isSymbolicLink() || !current.isFile()) {
+            return { status: 'conflict', baseline: await this.readDiskBaseline(targetPath) };
+          }
+          assertFileSize(current.size);
+          if (baseline.etag !== fileEtag(baseline.mtime, baseline.size)) {
+            return { status: 'conflict', baseline: diskBaseline(current) };
+          }
+          const changedCandidate =
+            current.mtimeMs > baseline.mtime &&
+            baseline.etag !== fileEtag(baseline.mtime, current.size);
+          if (changedCandidate) {
+            const existing = await readFile(targetPath);
+            assertFileSize(existing.byteLength);
+            if (!existing.equals(bytes)) {
+              return { status: 'conflict', baseline: diskBaseline(current) };
+            }
+            return { status: 'saved', result: fileWriteResult(relativePath, current) };
+          }
+          await this.replaceFileAtomically(targetPath, bytes, current.mode);
           return { status: 'saved', result: fileWriteResult(relativePath, await stat(targetPath)) };
         } catch (error) {
-          if (isExistingPathError(error) || (error as NodeJS.ErrnoException)?.code === 'ELOOP') {
+          if (
+            ['ENOENT', 'ELOOP', 'EISDIR'].includes((error as NodeJS.ErrnoException)?.code ?? '')
+          ) {
             return { status: 'conflict', baseline: await this.readDiskBaseline(targetPath) };
           }
           throw error;
         }
-      }
-
-      try {
-        const current = await lstat(targetPath);
-        if (current.isSymbolicLink() || !current.isFile()) {
-          return { status: 'conflict', baseline: await this.readDiskBaseline(targetPath) };
-        }
-        assertFileSize(current.size);
-        if (baseline.etag !== fileEtag(baseline.mtime, baseline.size)) {
-          return { status: 'conflict', baseline: diskBaseline(current) };
-        }
-        const changedCandidate = current.mtimeMs > baseline.mtime
-          && baseline.etag !== fileEtag(baseline.mtime, current.size);
-        if (changedCandidate) {
-          const existing = await readFile(targetPath);
-          assertFileSize(existing.byteLength);
-          if (!existing.equals(bytes)) {
-            return { status: 'conflict', baseline: diskBaseline(current) };
-          }
-          return { status: 'saved', result: fileWriteResult(relativePath, current) };
-        }
-        await this.replaceFileAtomically(targetPath, bytes, current.mode);
-        return { status: 'saved', result: fileWriteResult(relativePath, await stat(targetPath)) };
-      } catch (error) {
-        if (['ENOENT', 'ELOOP', 'EISDIR'].includes((error as NodeJS.ErrnoException)?.code ?? '')) {
-          return { status: 'conflict', baseline: await this.readDiskBaseline(targetPath) };
-        }
-        throw error;
-      }
-    });
-    if (baseline.kind === 'missing' && result.status === 'saved') this.invalidateFileSearch(workspaceId);
+      },
+    );
+    if (baseline.kind === 'missing' && result.status === 'saved')
+      this.invalidateFileSearch(workspaceId);
     return result;
   }
 
@@ -317,7 +397,9 @@ export class FileManager {
   private async withFileWriteClaim<T>(targetPath: string, operation: () => Promise<T>): Promise<T> {
     const previous = this.fileWriteClaims.get(targetPath) ?? Promise.resolve();
     let release!: () => void;
-    const claim = new Promise<void>((resolveClaim) => { release = resolveClaim; });
+    const claim = new Promise<void>((resolveClaim) => {
+      release = resolveClaim;
+    });
     this.fileWriteClaims.set(targetPath, claim);
     await previous;
     try {
@@ -329,7 +411,11 @@ export class FileManager {
   }
 
   /** Publishes complete bytes over an existing regular file without exposing a partial target. */
-  private async replaceFileAtomically(targetPath: string, bytes: Buffer, mode: number): Promise<void> {
+  private async replaceFileAtomically(
+    targetPath: string,
+    bytes: Buffer,
+    mode: number,
+  ): Promise<void> {
     const tempPath = temporaryWritePath(targetPath);
     let published = false;
     try {
@@ -364,7 +450,12 @@ export class FileManager {
   }
 
   /** Creates one file or folder directly inside an existing Workspace directory without overwriting. */
-  async createEntry(workspaceId: WorkspaceId, parentRelativePath: string, name: string, kind: 'file' | 'directory'): Promise<FileMutationResult> {
+  async createEntry(
+    workspaceId: WorkspaceId,
+    parentRelativePath: string,
+    name: string,
+    kind: 'file' | 'directory',
+  ): Promise<FileMutationResult> {
     assertEntryName(name);
     const parentPath = await this.resolveExistingPath(workspaceId, parentRelativePath, 'directory');
     const targetPath = resolve(parentPath, name);
@@ -380,7 +471,11 @@ export class FileManager {
   }
 
   /** Renames one direct Workspace entry in place while refusing root and overwrite operations. */
-  async renameEntry(workspaceId: WorkspaceId, relativePath: string, name: string): Promise<FileRenameResult> {
+  async renameEntry(
+    workspaceId: WorkspaceId,
+    relativePath: string,
+    name: string,
+  ): Promise<FileRenameResult> {
     if (!relativePath) throw new Error('The Workspace root cannot be renamed.');
     assertEntryName(name);
     const source = await this.resolveNativeTarget(workspaceId, relativePath, 'trash');
@@ -388,36 +483,56 @@ export class FileManager {
     const parentPath = await this.resolveExistingPath(workspaceId, parentRelativePath, 'directory');
     const targetPath = resolve(parentPath, name);
     const nextRelativePath = joinRelativePath(parentRelativePath, name);
-    if (nextRelativePath === relativePath) return { previousRelativePath: relativePath, relativePath, kind: source.kind };
+    if (nextRelativePath === relativePath)
+      return { previousRelativePath: relativePath, relativePath, kind: source.kind };
     await this.withRenameParentClaim(parentPath, async () => {
-      if (await isCaseOnlyRename(source.absolutePath, targetPath, name)) await rename(source.absolutePath, targetPath);
+      if (await isCaseOnlyRename(source.absolutePath, targetPath, name))
+        await rename(source.absolutePath, targetPath);
       else await renameExclusive(source.absolutePath, targetPath);
     });
     this.invalidateFileSearch(workspaceId);
-    return { previousRelativePath: relativePath, relativePath: nextRelativePath, kind: source.kind };
+    return {
+      previousRelativePath: relativePath,
+      relativePath: nextRelativePath,
+      kind: source.kind,
+    };
   }
 
   /** Serializes one canonical parent directory without guessing the filesystem's name collation rules. */
-  private async withRenameParentClaim<T>(parentPath: string, operation: () => Promise<T>): Promise<T> {
+  private async withRenameParentClaim<T>(
+    parentPath: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
     const previous = this.renameParentClaims.get(parentPath) ?? Promise.resolve();
     let release!: () => void;
-    const claim = new Promise<void>((resolveClaim) => { release = resolveClaim; });
+    const claim = new Promise<void>((resolveClaim) => {
+      release = resolveClaim;
+    });
     this.renameParentClaims.set(parentPath, claim);
     await previous;
     try {
       return await operation();
     } finally {
       release();
-      if (this.renameParentClaims.get(parentPath) === claim) this.renameParentClaims.delete(parentPath);
+      if (this.renameParentClaims.get(parentPath) === claim)
+        this.renameParentClaims.delete(parentPath);
     }
   }
 
   /** Copies a file or directory recursively into another Workspace directory using a conflict-free name. */
-  async copyEntry(workspaceId: WorkspaceId, sourceRelativePath: string, destinationDirectoryRelativePath: string): Promise<FileMutationResult> {
+  async copyEntry(
+    workspaceId: WorkspaceId,
+    sourceRelativePath: string,
+    destinationDirectoryRelativePath: string,
+  ): Promise<FileMutationResult> {
     if (!sourceRelativePath) throw new Error('The Workspace root cannot be copied.');
     const source = await this.resolveNativeTarget(workspaceId, sourceRelativePath, 'clipboard');
     if (source.kind === 'symlink') throw new Error('Symbolic links cannot be copied.');
-    const destinationDirectory = await this.resolveExistingPath(workspaceId, destinationDirectoryRelativePath, 'directory');
+    const destinationDirectory = await this.resolveExistingPath(
+      workspaceId,
+      destinationDirectoryRelativePath,
+      'directory',
+    );
     if (source.kind === 'directory' && isPathInside(source.absolutePath, destinationDirectory)) {
       throw new Error('A folder cannot be copied into itself.');
     }
@@ -429,7 +544,10 @@ export class FileManager {
       try {
         await copyEntryExclusive(source.absolutePath, targetPath, source.kind);
         this.invalidateFileSearch(workspaceId);
-        return { relativePath: joinRelativePath(destinationDirectoryRelativePath, targetName), kind: source.kind };
+        return {
+          relativePath: joinRelativePath(destinationDirectoryRelativePath, targetName),
+          kind: source.kind,
+        };
       } catch (error) {
         if (isExistingPathError(error)) continue;
         throw error;
@@ -439,7 +557,11 @@ export class FileManager {
   }
 
   /** Resolves an existing Workspace entry for a narrowly declared native desktop operation. */
-  async resolveNativeTarget(workspaceId: WorkspaceId, relativePath: string, purpose: 'clipboard' | 'reveal' | 'trash' | 'open'): Promise<NativeFileTarget> {
+  async resolveNativeTarget(
+    workspaceId: WorkspaceId,
+    relativePath: string,
+    purpose: 'clipboard' | 'reveal' | 'trash' | 'open',
+  ): Promise<NativeFileTarget> {
     const rootPath = await this.workspaceRoot(workspaceId);
     const lexicalCandidate = resolveContainedPath(rootPath, relativePath);
     const candidate = relativePath
@@ -447,14 +569,25 @@ export class FileManager {
       : lexicalCandidate;
     assertContainedPath(rootPath, candidate);
     const metadata = await lstat(candidate);
-    const kind = metadata.isSymbolicLink() ? 'symlink' : metadata.isDirectory() ? 'directory' : metadata.isFile() ? 'file' : undefined;
+    const kind = metadata.isSymbolicLink()
+      ? 'symlink'
+      : metadata.isDirectory()
+        ? 'directory'
+        : metadata.isFile()
+          ? 'file'
+          : undefined;
     if (!kind) throw new Error('Only files and folders are supported.');
-    if (purpose === 'clipboard' && kind === 'symlink') throw new Error('Symbolic links cannot be copied.');
+    if (purpose === 'clipboard' && kind === 'symlink')
+      throw new Error('Symbolic links cannot be copied.');
     if (purpose === 'open' && kind === 'symlink') {
       const canonical = await realpath(candidate);
       assertContainedPath(rootPath, canonical);
       const targetMetadata = await lstat(canonical);
-      const targetKind = targetMetadata.isDirectory() ? 'directory' : targetMetadata.isFile() ? 'file' : undefined;
+      const targetKind = targetMetadata.isDirectory()
+        ? 'directory'
+        : targetMetadata.isFile()
+          ? 'file'
+          : undefined;
       if (!targetKind) throw new Error('Only files and folders are supported.');
       return { absolutePath: canonical, kind: targetKind };
     }
@@ -502,15 +635,19 @@ export class FileManager {
       firstEventAt: 0,
       flushQueue: Promise.resolve(),
     };
-    state.watcher = await subscribe(rootPath, (error, watcherEvents) => {
-      if (error) {
-        this.markWatchOverflow(workspaceId, state);
-        return;
-      }
-      this.enqueueWatcherEvents(workspaceId, state, watcherEvents);
-    }, {
-      ignore: FILE_WATCHER_IGNORE_PATTERNS,
-    });
+    state.watcher = await subscribe(
+      rootPath,
+      (error, watcherEvents) => {
+        if (error) {
+          this.markWatchOverflow(workspaceId, state);
+          return;
+        }
+        this.enqueueWatcherEvents(workspaceId, state, watcherEvents);
+      },
+      {
+        ignore: FILE_WATCHER_IGNORE_PATTERNS,
+      },
+    );
     this.watchers.set(workspaceId, state);
   }
 
@@ -528,7 +665,12 @@ export class FileManager {
   }
 
   /** Executes one Python cell in a bounded child process rooted at the Notebook folder. */
-  async runPythonCell(workspaceId: WorkspaceId, relativePath: string, code: string, preamble = ''): Promise<NotebookRunResult> {
+  async runPythonCell(
+    workspaceId: WorkspaceId,
+    relativePath: string,
+    code: string,
+    preamble = '',
+  ): Promise<NotebookRunResult> {
     const filePath = await this.resolveExistingPath(workspaceId, relativePath, 'file');
     if (!code.trim() && !preamble.trim()) return { stdout: '', stderr: '', exitCode: 0 };
     const configured = process.env.HEARTH_NOTEBOOK_PYTHON?.trim();
@@ -538,7 +680,12 @@ export class FileManager {
       { command: 'python3', args: [] as string[] },
       { command: 'python', args: [] as string[] },
     ];
-    let last: NotebookRunResult = { stdout: '', stderr: '', exitCode: null, error: 'Python was not found.' };
+    let last: NotebookRunResult = {
+      stdout: '',
+      stderr: '',
+      exitCode: null,
+      error: 'Python was not found.',
+    };
     for (const candidate of candidates) {
       last = await runPython(candidate, code, preamble, dirname(filePath));
       if (!last.error?.includes('ENOENT')) return last;
@@ -567,7 +714,11 @@ export class FileManager {
     const rootPath = await this.workspaceRoot(workspaceId);
     while (true) {
       const cached = this.fileSearchIndex;
-      if (cached?.workspaceId === workspaceId && cached.rootPath === rootPath && cached.expiresAt > Date.now()) {
+      if (
+        cached?.workspaceId === workspaceId &&
+        cached.rootPath === rootPath &&
+        cached.expiresAt > Date.now()
+      ) {
         cached.expiresAt = Date.now() + FILE_SEARCH_CACHE_TTL_MS;
         this.scheduleFileSearchExpiry();
         return cached;
@@ -575,7 +726,12 @@ export class FileManager {
 
       const revision = this.fileSearchRevisions.get(workspaceId) ?? 0;
       let loading = this.loadingFileSearchIndex;
-      if (!loading || loading.workspaceId !== workspaceId || loading.rootPath !== rootPath || loading.revision !== revision) {
+      if (
+        !loading ||
+        loading.workspaceId !== workspaceId ||
+        loading.rootPath !== rootPath ||
+        loading.revision !== revision
+      ) {
         loading = {
           workspaceId,
           rootPath,
@@ -604,18 +760,24 @@ export class FileManager {
     if (this.fileSearchExpiryTimer) clearTimeout(this.fileSearchExpiryTimer);
     this.fileSearchExpiryTimer = setTimeout(() => {
       this.fileSearchExpiryTimer = undefined;
-      if (this.fileSearchIndex && this.fileSearchIndex.expiresAt <= Date.now()) this.fileSearchIndex = undefined;
+      if (this.fileSearchIndex && this.fileSearchIndex.expiresAt <= Date.now())
+        this.fileSearchIndex = undefined;
       else if (this.fileSearchIndex) this.scheduleFileSearchExpiry();
     }, FILE_SEARCH_CACHE_TTL_MS);
     this.fileSearchExpiryTimer.unref?.();
   }
 
   /** Loads applicable nested .gitignore files once and stops below an ignored parent directory. */
-  private async loadIgnoreContext(workspaceId: WorkspaceId, rootPath: string, relativePath: string): Promise<{ scopes: IgnoreScope[]; parentIgnored: boolean }> {
+  private async loadIgnoreContext(
+    workspaceId: WorkspaceId,
+    rootPath: string,
+    relativePath: string,
+  ): Promise<{ scopes: IgnoreScope[]; parentIgnored: boolean }> {
     const normalized = relativePath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
     const parts = normalized ? normalized.split('/') : [];
     const bases = [''];
-    for (let index = 1; index <= parts.length; index += 1) bases.push(parts.slice(0, index).join('/'));
+    for (let index = 1; index <= parts.length; index += 1)
+      bases.push(parts.slice(0, index).join('/'));
     const scopes: IgnoreScope[] = [];
     for (const baseRelativePath of bases) {
       if (baseRelativePath && isIgnoredByScopes(scopes, baseRelativePath, 'directory')) {
@@ -628,7 +790,11 @@ export class FileManager {
   }
 
   /** Reads and compiles one bounded .gitignore file behind a Workspace-local promise cache. */
-  private loadIgnoreScope(workspaceId: WorkspaceId, rootPath: string, baseRelativePath: string): Promise<IgnoreScope | undefined> {
+  private loadIgnoreScope(
+    workspaceId: WorkspaceId,
+    rootPath: string,
+    baseRelativePath: string,
+  ): Promise<IgnoreScope | undefined> {
     let workspaceCache = this.ignoreFiles.get(workspaceId);
     if (!workspaceCache) {
       workspaceCache = new Map();
@@ -657,24 +823,39 @@ export class FileManager {
     if (state.firstEventAt === 0) state.firstEventAt = now;
     if (state.timer) clearTimeout(state.timer);
     const elapsed = now - state.firstEventAt;
-    state.timer = setTimeout(() => this.flushWatch(workspaceId, state), Math.min(WATCH_TRAILING_MS, Math.max(0, WATCH_MAX_WAIT_MS - elapsed)));
+    state.timer = setTimeout(
+      () => this.flushWatch(workspaceId, state),
+      Math.min(WATCH_TRAILING_MS, Math.max(0, WATCH_MAX_WAIT_MS - elapsed)),
+    );
   }
 
   /** Converts native watcher events into bounded Workspace-relative changes. */
-  private enqueueWatcherEvents(workspaceId: WorkspaceId, state: WatchState, watcherEvents: readonly WatcherEvent[]): void {
+  private enqueueWatcherEvents(
+    workspaceId: WorkspaceId,
+    state: WatchState,
+    watcherEvents: readonly WatcherEvent[],
+  ): void {
     let searchPathsChanged = false;
     for (const watcherEvent of watcherEvents) {
       const relativePath = normalizeWatcherPath(state.rootPath, watcherEvent.path);
-      if (relativePath === undefined || relativePath.split('/').some(shouldExcludeFromFileWatch)) continue;
-      if (relativePath === '.gitignore' || relativePath.endsWith('/.gitignore')) this.ignoreFiles.delete(workspaceId);
-      if (watcherEvent.type === 'create' || watcherEvent.type === 'delete') searchPathsChanged = true;
+      if (relativePath === undefined || relativePath.split('/').some(shouldExcludeFromFileWatch))
+        continue;
+      if (relativePath === '.gitignore' || relativePath.endsWith('/.gitignore'))
+        this.ignoreFiles.delete(workspaceId);
+      if (watcherEvent.type === 'create' || watcherEvent.type === 'delete')
+        searchPathsChanged = true;
       if (state.changes.length >= MAX_WATCH_EVENTS) {
         this.markWatchOverflow(workspaceId, state);
         return;
       }
       state.changes.push({
         relativePath,
-        change: watcherEvent.type === 'create' ? 'created' : watcherEvent.type === 'delete' ? 'deleted' : 'changed',
+        change:
+          watcherEvent.type === 'create'
+            ? 'created'
+            : watcherEvent.type === 'delete'
+              ? 'deleted'
+              : 'changed',
       });
     }
     if (searchPathsChanged) this.invalidateFileSearch(workspaceId);
@@ -701,48 +882,71 @@ export class FileManager {
     state.firstEventAt = 0;
     if (!overflow && pendingChanges.length === 0) return;
     state.flushQueue = state.flushQueue.then(async () => {
-      const changes = overflow ? [] : await this.describeFileChanges(state.rootPath, coalesceFileChanges(pendingChanges));
+      const changes = overflow
+        ? []
+        : await this.describeFileChanges(state.rootPath, coalesceFileChanges(pendingChanges));
       if (!overflow && changes.length === 0) return;
-      this.events.publish({ eventId: randomUUID(), type: 'files.changed', createdAt: new Date().toISOString(), workspaceId, overflow, changes });
+      this.events.publish({
+        eventId: randomUUID(),
+        type: 'files.changed',
+        createdAt: new Date().toISOString(),
+        workspaceId,
+        overflow,
+        changes,
+      });
     });
   }
 
   /** Adds directory metadata when the changed path still exists at flush time. */
-  private async describeFileChanges(rootPath: string, changes: readonly FileChange[]): Promise<FileChangedEvent['changes']> {
-    return Promise.all(changes.map(async (change) => {
-      if (change.change === 'deleted') return change;
-      try {
-        const metadata = await stat(resolve(rootPath, change.relativePath));
-        return { ...change, isDirectory: metadata.isDirectory() };
-      } catch {
-        return change;
-      }
-    }));
+  private async describeFileChanges(
+    rootPath: string,
+    changes: readonly FileChange[],
+  ): Promise<FileChangedEvent['changes']> {
+    return Promise.all(
+      changes.map(async (change) => {
+        if (change.change === 'deleted') return change;
+        try {
+          const metadata = await stat(resolve(rootPath, change.relativePath));
+          return { ...change, isDirectory: metadata.isDirectory() };
+        } catch {
+          return change;
+        }
+      }),
+    );
   }
 
   /** Resolves the durable Workspace root and rejects unavailable Workspaces. */
   private async workspaceRoot(workspaceId: WorkspaceId): Promise<string> {
     const workspace = this.storage.getWorkspace(workspaceId);
-    if (!workspace || workspace.availability !== 'available') throw new Error('Workspace is unavailable.');
+    if (!workspace || workspace.availability !== 'available')
+      throw new Error('Workspace is unavailable.');
     return realpath(workspace.path);
   }
 
   /** Resolves an existing path while rejecting traversal, symlinks, and type mismatches. */
-  private async resolveExistingPath(workspaceId: WorkspaceId, relativePath: string, expected: 'file' | 'directory'): Promise<string> {
+  private async resolveExistingPath(
+    workspaceId: WorkspaceId,
+    relativePath: string,
+    expected: 'file' | 'directory',
+  ): Promise<string> {
     const rootPath = await this.workspaceRoot(workspaceId);
     const candidate = resolveContainedPath(rootPath, relativePath);
     const metadata = await lstat(candidate);
     if (metadata.isSymbolicLink()) throw new Error('Symbolic links cannot be opened.');
     const canonical = await realpath(candidate);
     assertContainedPath(rootPath, canonical);
-    if (expected === 'directory' ? !metadata.isDirectory() : !metadata.isFile()) throw new Error(`Path is not a ${expected}.`);
+    if (expected === 'directory' ? !metadata.isDirectory() : !metadata.isFile())
+      throw new Error(`Path is not a ${expected}.`);
     return canonical;
   }
 }
 
 /** Normalizes a transport-validated relative path to portable path segments. */
 function normalizeReferencePath(relativePath: string): string {
-  const segments = relativePath.replaceAll('\\', '/').split('/').filter((segment) => segment && segment !== '.');
+  const segments = relativePath
+    .replaceAll('\\', '/')
+    .split('/')
+    .filter((segment) => segment && segment !== '.');
   if (segments.includes('..')) throw new Error('File reference escapes its Workspace.');
   return segments.join('/');
 }
@@ -798,7 +1002,10 @@ function yieldToEventLoop(): Promise<void> {
 }
 
 /** Returns one existing regular file without following a symbolic-link endpoint. */
-async function resolveExactWorkspaceFile(rootPath: string, relativePath: string): Promise<string | null> {
+async function resolveExactWorkspaceFile(
+  rootPath: string,
+  relativePath: string,
+): Promise<string | null> {
   if (!relativePath) return null;
   const candidate = resolveContainedPath(rootPath, relativePath);
   try {
@@ -806,7 +1013,12 @@ async function resolveExactWorkspaceFile(rootPath: string, relativePath: string)
     if (metadata.isSymbolicLink() || !metadata.isFile()) return null;
     const canonical = await realpath(candidate);
     const canonicalRelativePath = relative(rootPath, canonical);
-    if (canonicalRelativePath === '..' || canonicalRelativePath.startsWith(`..${sep}`) || isAbsolute(canonicalRelativePath)) return null;
+    if (
+      canonicalRelativePath === '..' ||
+      canonicalRelativePath.startsWith(`..${sep}`) ||
+      isAbsolute(canonicalRelativePath)
+    )
+      return null;
     return canonicalRelativePath.split(sep).join('/');
   } catch (error) {
     if (isMissingPathError(error)) return null;
@@ -815,7 +1027,10 @@ async function resolveExactWorkspaceFile(rootPath: string, relativePath: string)
 }
 
 /** Scans the Workspace once and accepts only suffixes that identify one file. */
-async function findWorkspaceSuffixMatches(rootPath: string, requestedPaths: readonly string[]): Promise<Map<string, string | null>> {
+async function findWorkspaceSuffixMatches(
+  rootPath: string,
+  requestedPaths: readonly string[],
+): Promise<Map<string, string | null>> {
   const exactMatches = new Map(requestedPaths.map((path) => [path, new Set<string>()]));
   const foldedMatches = new Map(requestedPaths.map((path) => [path, new Set<string>()]));
   const directories = [''];
@@ -838,19 +1053,27 @@ async function findWorkspaceSuffixMatches(rootPath: string, requestedPaths: read
       if (!entry.isFile()) continue;
       for (const requestedPath of requestedPaths) {
         const exact = exactMatches.get(requestedPath);
-        if (exact && exact.size < 2 && pathHasSuffix(candidate, requestedPath)) exact.add(candidate);
+        if (exact && exact.size < 2 && pathHasSuffix(candidate, requestedPath))
+          exact.add(candidate);
         const folded = foldedMatches.get(requestedPath);
-        if (folded && folded.size < 2 && pathHasSuffix(candidate.toLowerCase(), requestedPath.toLowerCase())) folded.add(candidate);
+        if (
+          folded &&
+          folded.size < 2 &&
+          pathHasSuffix(candidate.toLowerCase(), requestedPath.toLowerCase())
+        )
+          folded.add(candidate);
       }
     }
   }
 
-  return new Map(requestedPaths.map((requestedPath) => {
-    const exact = [...(exactMatches.get(requestedPath) ?? [])];
-    if (exact.length > 0) return [requestedPath, exact.length === 1 ? exact[0]! : null];
-    const folded = [...(foldedMatches.get(requestedPath) ?? [])];
-    return [requestedPath, folded.length === 1 ? folded[0]! : null];
-  }));
+  return new Map(
+    requestedPaths.map((requestedPath) => {
+      const exact = [...(exactMatches.get(requestedPath) ?? [])];
+      if (exact.length > 0) return [requestedPath, exact.length === 1 ? exact[0]! : null];
+      const folded = [...(foldedMatches.get(requestedPath) ?? [])];
+      return [requestedPath, folded.length === 1 ? folded[0]! : null];
+    }),
+  );
 }
 
 /** Matches only complete portable path segments rather than arbitrary substrings. */
@@ -859,7 +1082,11 @@ function pathHasSuffix(candidate: string, requestedPath: string): boolean {
 }
 
 /** Copies one top-level entry exclusively and removes only a partially created destination on failure. */
-async function copyEntryExclusive(sourcePath: string, targetPath: string, kind: 'file' | 'directory'): Promise<void> {
+async function copyEntryExclusive(
+  sourcePath: string,
+  targetPath: string,
+  kind: 'file' | 'directory',
+): Promise<void> {
   if (kind === 'file') {
     await copyFile(sourcePath, targetPath, constants.COPYFILE_EXCL);
     return;
@@ -897,7 +1124,9 @@ function copyName(name: string, copyNumber: number): string {
   if (copyNumber === 0) return name;
   const suffix = copyNumber === 1 ? ' copy' : ` copy ${copyNumber}`;
   const extension = extname(name);
-  return extension ? `${name.slice(0, -extension.length)}${suffix}${extension}` : `${name}${suffix}`;
+  return extension
+    ? `${name.slice(0, -extension.length)}${suffix}${extension}`
+    : `${name}${suffix}`;
 }
 
 /** Validates a direct entry name independently of transport parsing. */
@@ -910,7 +1139,10 @@ function assertEntryName(name: string): void {
 /** Returns whether a destination directory is the source directory or one of its descendants. */
 function isPathInside(sourcePath: string, destinationPath: string): boolean {
   const candidate = relative(sourcePath, destinationPath);
-  return candidate === '' || (!candidate.startsWith(`..${sep}`) && candidate !== '..' && !isAbsolute(candidate));
+  return (
+    candidate === '' ||
+    (!candidate.startsWith(`..${sep}`) && candidate !== '..' && !isAbsolute(candidate))
+  );
 }
 
 /** Joins one validated direct name onto a portable Workspace-relative parent path. */
@@ -932,11 +1164,19 @@ function isMissingPathError(error: unknown): boolean {
 
 /** Identifies exclusive-creation conflicts that should advance copy-name generation. */
 function isExistingPathError(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && (error.code === 'EEXIST' || error.code === 'ERR_FS_CP_EEXIST');
+  return (
+    error instanceof Error &&
+    'code' in error &&
+    (error.code === 'EEXIST' || error.code === 'ERR_FS_CP_EEXIST')
+  );
 }
 
 /** Identifies a spelling-only rename of the same directory entry on a case-insensitive filesystem. */
-async function isCaseOnlyRename(sourcePath: string, targetPath: string, targetName: string): Promise<boolean> {
+async function isCaseOnlyRename(
+  sourcePath: string,
+  targetPath: string,
+  targetName: string,
+): Promise<boolean> {
   if (basename(sourcePath) === targetName) return false;
   try {
     const [sourceMetadata, targetMetadata, names] = await Promise.all([
@@ -944,9 +1184,11 @@ async function isCaseOnlyRename(sourcePath: string, targetPath: string, targetNa
       lstat(targetPath),
       readdir(dirname(sourcePath)),
     ]);
-    return sourceMetadata.dev === targetMetadata.dev
-      && sourceMetadata.ino === targetMetadata.ino
-      && !names.includes(targetName);
+    return (
+      sourceMetadata.dev === targetMetadata.dev &&
+      sourceMetadata.ino === targetMetadata.ino &&
+      !names.includes(targetName)
+    );
   } catch (error) {
     if (isMissingPathError(error)) return false;
     throw error;
@@ -961,14 +1203,16 @@ async function renameExclusive(sourcePath: string, targetPath: string): Promise<
   } catch (error) {
     if (!isMissingPathError(error)) throw error;
   }
-  const command = process.platform === 'win32'
-    ? windowsExclusiveRenameCommand(sourcePath, targetPath)
-    : {
-        executable: '/bin/mv',
-        args: process.platform === 'linux'
-          ? ['-nT', '--', sourcePath, targetPath]
-          : ['-n', '-h', '--', sourcePath, targetPath],
-      };
+  const command =
+    process.platform === 'win32'
+      ? windowsExclusiveRenameCommand(sourcePath, targetPath)
+      : {
+          executable: '/bin/mv',
+          args:
+            process.platform === 'linux'
+              ? ['-nT', '--', sourcePath, targetPath]
+              : ['-n', '-h', '--', sourcePath, targetPath],
+        };
   const result = await runFileCommand(command.executable, command.args);
   if (result.exitCode !== 0) throw new Error(result.stderr || 'The entry could not be renamed.');
 
@@ -982,27 +1226,43 @@ async function renameExclusive(sourcePath: string, targetPath: string): Promise<
 }
 
 /** Builds a PowerShell command that calls MoveFileW, whose default contract rejects existing destinations. */
-function windowsExclusiveRenameCommand(sourcePath: string, targetPath: string): { executable: string; args: string[] } {
+function windowsExclusiveRenameCommand(
+  sourcePath: string,
+  targetPath: string,
+): { executable: string; args: string[] } {
   const source = Buffer.from(sourcePath, 'utf16le').toString('base64');
   const target = Buffer.from(targetPath, 'utf16le').toString('base64');
   const script = [
-    "Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class ExclusiveMove { [DllImport(\"kernel32.dll\", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool MoveFile(string source, string target); }'",
+    'Add-Type -TypeDefinition \'using System.Runtime.InteropServices; public static class ExclusiveMove { [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool MoveFile(string source, string target); }\'',
     `$source = [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${source}'))`,
     `$target = [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${target}'))`,
     'if (![ExclusiveMove]::MoveFile($source, $target)) { exit [Runtime.InteropServices.Marshal]::GetLastWin32Error() }',
   ].join('; ');
   return {
     executable: 'powershell.exe',
-    args: ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+    args: [
+      '-NoProfile',
+      '-NonInteractive',
+      '-EncodedCommand',
+      Buffer.from(script, 'utf16le').toString('base64'),
+    ],
   };
 }
 
 /** Runs a bounded filesystem helper and retains stderr for actionable failures. */
-function runFileCommand(executable: string, args: string[]): Promise<{ exitCode: number | null; stderr: string }> {
+function runFileCommand(
+  executable: string,
+  args: string[],
+): Promise<{ exitCode: number | null; stderr: string }> {
   return new Promise((resolveResult, reject) => {
-    const child = spawn(executable, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(executable, args, {
+      windowsHide: true,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
     let stderr = '';
-    child.stderr.on('data', (chunk: Buffer) => { stderr = boundedAppend(stderr, chunk); });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = boundedAppend(stderr, chunk);
+    });
     child.on('error', reject);
     child.on('close', (exitCode) => resolveResult({ exitCode, stderr: stderr.trim() }));
   });
@@ -1023,12 +1283,17 @@ function assertFileSize(bytes: number): void {
 function normalizeWatcherPath(rootPath: string, absolutePath: string): string | undefined {
   const candidate = relative(rootPath, absolutePath);
   if (candidate === '') return '';
-  if (candidate === '..' || candidate.startsWith(`..${sep}`) || isAbsolute(candidate)) return undefined;
+  if (candidate === '..' || candidate.startsWith(`..${sep}`) || isAbsolute(candidate))
+    return undefined;
   return candidate.split(sep).join('/').replace(/\\/g, '/');
 }
 
 /** Applies ancestor ignore scopes in precedence order using paths relative to each rule file. */
-function isIgnoredByScopes(scopes: readonly IgnoreScope[], relativePath: string, kind: DirectoryEntry['kind']): boolean {
+function isIgnoredByScopes(
+  scopes: readonly IgnoreScope[],
+  relativePath: string,
+  kind: DirectoryEntry['kind'],
+): boolean {
   let ignored = false;
   for (const scope of scopes) {
     const scopedPath = scope.baseRelativePath
@@ -1058,7 +1323,10 @@ function diskBaseline(metadata: { mtimeMs: number; size: number }): FileDiskBase
 }
 
 /** Converts a completed write stat into the public file result. */
-function fileWriteResult(relativePath: string, metadata: { mtimeMs: number; mtime: Date; size: number }): FileWriteResult {
+function fileWriteResult(
+  relativePath: string,
+  metadata: { mtimeMs: number; mtime: Date; size: number },
+): FileWriteResult {
   return {
     relativePath,
     size: metadata.size,
@@ -1073,12 +1341,20 @@ function sameFileVersion(
   left: { dev: number | bigint; ino: number | bigint; mtimeMs: number; size: number },
   right: { dev: number | bigint; ino: number | bigint; mtimeMs: number; size: number },
 ): boolean {
-  return left.dev === right.dev && left.ino === right.ino && left.mtimeMs === right.mtimeMs && left.size === right.size;
+  return (
+    left.dev === right.dev &&
+    left.ino === right.ino &&
+    left.mtimeMs === right.mtimeMs &&
+    left.size === right.size
+  );
 }
 
 /** Creates a bounded same-directory path so atomic publication also works for maximum-length filenames. */
 function temporaryWritePath(targetPath: string): string {
-  return resolve(dirname(targetPath), `.hearth-write-${process.pid}-${Date.now()}-${randomUUID()}.tmp`);
+  return resolve(
+    dirname(targetPath),
+    `.hearth-write-${process.pid}-${Date.now()}-${randomUUID()}.tmp`,
+  );
 }
 
 function isBinary(content: Uint8Array): boolean {
@@ -1090,7 +1366,11 @@ function boundedAppend(current: string, chunk: Buffer): string {
   const used = Buffer.byteLength(current, 'utf8');
   if (used >= NOTEBOOK_CAPTURE_BYTES) return current;
   const remaining = NOTEBOOK_CAPTURE_BYTES - used;
-  return current + chunk.subarray(0, remaining).toString('utf8') + (chunk.byteLength > remaining ? '\n[output truncated]\n' : '');
+  return (
+    current +
+    chunk.subarray(0, remaining).toString('utf8') +
+    (chunk.byteLength > remaining ? '\n[output truncated]\n' : '')
+  );
 }
 
 function terminateProcessTree(child: ChildProcessWithoutNullStreams): void {
@@ -1099,15 +1379,33 @@ function terminateProcessTree(child: ChildProcessWithoutNullStreams): void {
     return;
   }
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill());
+    spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    }).on('error', () => child.kill());
     return;
   }
-  try { process.kill(-child.pid, 'SIGTERM'); } catch { child.kill(); }
-  const timer = setTimeout(() => { try { process.kill(-child.pid!, 'SIGKILL'); } catch { /* Process already exited. */ } }, 2_000);
+  try {
+    process.kill(-child.pid, 'SIGTERM');
+  } catch {
+    child.kill();
+  }
+  const timer = setTimeout(() => {
+    try {
+      process.kill(-child.pid!, 'SIGKILL');
+    } catch {
+      /* Process already exited. */
+    }
+  }, 2_000);
   timer.unref?.();
 }
 
-function runPython(candidate: { command: string; args: string[] }, code: string, preamble: string, cwd: string): Promise<NotebookRunResult> {
+function runPython(
+  candidate: { command: string; args: string[] },
+  code: string,
+  preamble: string,
+  cwd: string,
+): Promise<NotebookRunResult> {
   const payload = Buffer.from(JSON.stringify({ code, preamble }), 'utf8').toString('base64');
   const script = [
     'import base64, json, sys, traceback',
@@ -1121,7 +1419,12 @@ function runPython(candidate: { command: string; args: string[] }, code: string,
     '    sys.exit(1)',
   ].join('\n');
   return new Promise((resolveResult) => {
-    const child = spawn(candidate.command, [...candidate.args, '-c', script], { cwd, detached: process.platform !== 'win32', windowsHide: true, env: process.env });
+    const child = spawn(candidate.command, [...candidate.args, '-c', script], {
+      cwd,
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+      env: process.env,
+    });
     let stdout = '';
     let stderr = '';
     let settled = false;
@@ -1135,8 +1438,12 @@ function runPython(candidate: { command: string; args: string[] }, code: string,
       terminateProcessTree(child);
       finish({ stdout, stderr, exitCode: null, error: 'Python cell timed out.' });
     }, NOTEBOOK_TIMEOUT_MS);
-    child.stdout.on('data', (chunk: Buffer) => { stdout = boundedAppend(stdout, chunk); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr = boundedAppend(stderr, chunk); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout = boundedAppend(stdout, chunk);
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = boundedAppend(stderr, chunk);
+    });
     child.on('error', (error) => finish({ stdout, stderr, exitCode: null, error: error.message }));
     child.on('close', (exitCode) => finish({ stdout, stderr, exitCode }));
   });

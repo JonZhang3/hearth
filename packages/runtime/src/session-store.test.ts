@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { WorkspaceIdSchema, type ApplicationSession, type WorkspaceSession } from '@hearth/contracts';
+import {
+  WorkspaceIdSchema,
+  type ApplicationSession,
+  type WorkspaceSession,
+} from '@hearth/contracts';
 import { createWorkspaceSession } from '@hearth/core';
 import { SessionSnapshotStore } from './session-store';
 
@@ -55,18 +59,33 @@ describe('session snapshot store', () => {
       ...emptySession,
       tabs: [
         {
-          id: 'file-1', kind: 'file', title: 'notes.txt', status: 'ready', workspaceId,
-          relativePath: 'notes.txt', viewMode: 'source', dirtyDraftContent: 'file draft',
-          diskBaseline: { kind: 'existing', mtime: 1, size: 4, etag: '1-4' }, createdAt: new Date(0).toISOString(),
+          id: 'file-1',
+          kind: 'file',
+          title: 'notes.txt',
+          status: 'ready',
+          workspaceId,
+          relativePath: 'notes.txt',
+          viewMode: 'source',
+          dirtyDraftContent: 'file draft',
+          diskBaseline: { kind: 'existing', mtime: 1, size: 4, etag: '1-4' },
+          createdAt: new Date(0).toISOString(),
         },
         {
-          id: 'diff-1', kind: 'git-diff', title: 'code.ts', status: 'ready', workspaceId,
-          source: { kind: 'status', area: 'unstaged', path: 'code.ts' }, dirtyDraftContent: 'diff draft',
-          diskBaseline: { kind: 'missing' }, createdAt: new Date(0).toISOString(),
+          id: 'diff-1',
+          kind: 'git-diff',
+          title: 'code.ts',
+          status: 'ready',
+          workspaceId,
+          source: { kind: 'status', area: 'unstaged', path: 'code.ts' },
+          dirtyDraftContent: 'diff draft',
+          diskBaseline: { kind: 'missing' },
+          createdAt: new Date(0).toISOString(),
         },
       ],
       activeTabId: 'file-1',
-      tabGroups: [{ ...emptySession.tabGroups[0]!, tabIds: ['file-1', 'diff-1'], activeTabId: 'file-1' }],
+      tabGroups: [
+        { ...emptySession.tabGroups[0]!, tabIds: ['file-1', 'diff-1'], activeTabId: 'file-1' },
+      ],
       updatedAt: new Date(0).toISOString(),
     };
     const store = new SessionSnapshotStore({
@@ -78,8 +97,20 @@ describe('session snapshot store', () => {
     } as never);
 
     expect(store.listDirtyDrafts()).toEqual([
-      { workspaceId, tabId: 'file-1', owner: 'file', relativePath: 'notes.txt', diskBaseline: { kind: 'existing', mtime: 1, size: 4, etag: '1-4' } },
-      { workspaceId, tabId: 'diff-1', owner: 'git-diff', relativePath: 'code.ts', diskBaseline: { kind: 'missing' } },
+      {
+        workspaceId,
+        tabId: 'file-1',
+        owner: 'file',
+        relativePath: 'notes.txt',
+        diskBaseline: { kind: 'existing', mtime: 1, size: 4, etag: '1-4' },
+      },
+      {
+        workspaceId,
+        tabId: 'diff-1',
+        owner: 'git-diff',
+        relativePath: 'code.ts',
+        diskBaseline: { kind: 'missing' },
+      },
     ]);
   });
 
@@ -88,10 +119,17 @@ describe('session snapshot store', () => {
     const emptySession = createWorkspaceSession(workspaceId);
     const initial: WorkspaceSession = {
       ...emptySession,
-      tabs: [{
-        id: 'chat-1', kind: 'chat', title: 'Chat', status: 'ready', workspaceId,
-        threadId: 'thread-1' as never, createdAt: new Date(0).toISOString(),
-      }],
+      tabs: [
+        {
+          id: 'chat-1',
+          kind: 'chat',
+          title: 'Chat',
+          status: 'ready',
+          workspaceId,
+          threadId: 'thread-1' as never,
+          createdAt: new Date(0).toISOString(),
+        },
+      ],
       activeTabId: 'chat-1',
       tabGroups: [{ ...emptySession.tabGroups[0]!, tabIds: ['chat-1'], activeTabId: 'chat-1' }],
     };
@@ -102,10 +140,12 @@ describe('session snapshot store', () => {
       saveApplicationSession: () => undefined,
     } as never);
 
-    expect(() => store.updateWorkspace({
-      ...initial,
-      tabs: [{ ...initial.tabs[0]!, threadId: 'thread-2' } as never],
-      updatedAt: new Date(1).toISOString(),
-    })).toThrow('cannot be rebound');
+    expect(() =>
+      store.updateWorkspace({
+        ...initial,
+        tabs: [{ ...initial.tabs[0]!, threadId: 'thread-2' } as never],
+        updatedAt: new Date(1).toISOString(),
+      }),
+    ).toThrow('cannot be rebound');
   });
 });

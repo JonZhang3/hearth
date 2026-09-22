@@ -1,15 +1,169 @@
 import { z } from 'zod';
 import { ChatActionSchema, ChatActionResultSchema } from './chat-content.ts';
-import { AgentNavigationSnapshotSchema, AgentHistoryReadSchema, AgentHistoryResultSchema } from './chat.ts';
+import {
+  AgentNavigationSnapshotSchema,
+  AgentHistoryReadSchema,
+  AgentHistoryResultSchema,
+} from './chat.ts';
 import { RuntimeEventEnvelopeSchema } from './events.ts';
-import { SshConfigHostListResultSchema, SshConnectionProfileIdSchema, SshResolvedConfigSchema, SshTargetCreateSchema, SshTargetSchema, SshTargetUpdateSchema } from './ssh.ts';
-import { TerminalAgentManageInputSchema, RuntimeInstanceIdSchema, TerminalAckDataParamsSchema, TerminalCloseGuardParamsSchema, TerminalCloseGuardResultSchema, TerminalCloseParamsSchema, TerminalCloseResultSchema, TerminalCloseTabParamsSchema, TerminalCloseTabResultSchema, TerminalClearParamsSchema, TerminalClearResultSchema, TerminalCreateParamsSchema, TerminalCreateResultSchema, TerminalGetSnapshotParamsSchema, TerminalListParamsSchema, TerminalListResultSchema, TerminalReadyParamsSchema, TerminalResizeParamsSchema, TerminalLinkClassificationSchema, TerminalSetVisibilityParamsSchema, TerminalShutdownAllResultSchema, TerminalSignalParamsSchema, TerminalClassifyLinkTargetParamsSchema, TerminalLinkTargetSchema, TerminalResolveLinkTargetParamsSchema, TerminalSnapshotSchema, TerminalWriteParamsSchema, TerminalWriteResultSchema } from './terminal.ts';
-import { ApplicationSessionSchema, ProjectAddInputSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectIconImageSchema, ProjectIconReadInputSchema, ProjectIdSchema, ProjectRemoveInspectionSchema, ProjectUpdateInputSchema, ProjectWithWorkspacesSchema, TerminalProviderTabCreateInputSchema, TerminalProviderTabCreateResultSchema, WorkspaceCreateInputSchema, WorkspaceCreateOptionsSchema, WorkspaceCreateResultSchema, WorkspaceDirtyDraftRefSchema, WorkspaceIdSchema, WorkspaceReferenceSearchInputSchema, WorkspaceReferenceSearchResultSchema, WorkspaceRemoveInputSchema, WorkspaceRemoveInspectionSchema, WorkspaceRemoveResultSchema, WorkspaceSchema, WorkspaceSessionSchema, WorkspaceUpdateInputSchema } from './workspace.ts';
-import { ApprovalResponseInputSchema, CancelCommitMessageGenerationInputSchema, CancelCommitMessageGenerationResultSchema, GenerateCommitMessageInputSchema, GenerateCommitMessageResultSchema, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderBackgroundActivitySchema, ProviderHostPowerStateSchema, ProviderInstanceIdSchema, ProviderMaintenancePrepareInputSchema, ProviderMaintenancePreviewSchema, ProviderMaintenanceResolutionIdSchema, ProviderMaintenanceResultSchema, ProviderSettingsEntrySchema, ProviderSettingsPatchSchema, ThreadIdSchema, UserInputResponseSchema } from './provider.ts';
+import {
+  SshConfigHostListResultSchema,
+  SshConnectionProfileIdSchema,
+  SshResolvedConfigSchema,
+  SshTargetCreateSchema,
+  SshTargetSchema,
+  SshTargetUpdateSchema,
+} from './ssh.ts';
+import {
+  TerminalAgentManageInputSchema,
+  RuntimeInstanceIdSchema,
+  TerminalAckDataParamsSchema,
+  TerminalCloseGuardParamsSchema,
+  TerminalCloseGuardResultSchema,
+  TerminalCloseParamsSchema,
+  TerminalCloseResultSchema,
+  TerminalCloseTabParamsSchema,
+  TerminalCloseTabResultSchema,
+  TerminalClearParamsSchema,
+  TerminalClearResultSchema,
+  TerminalCreateParamsSchema,
+  TerminalCreateResultSchema,
+  TerminalGetSnapshotParamsSchema,
+  TerminalListParamsSchema,
+  TerminalListResultSchema,
+  TerminalReadyParamsSchema,
+  TerminalResizeParamsSchema,
+  TerminalLinkClassificationSchema,
+  TerminalSetVisibilityParamsSchema,
+  TerminalShutdownAllResultSchema,
+  TerminalSignalParamsSchema,
+  TerminalClassifyLinkTargetParamsSchema,
+  TerminalLinkTargetSchema,
+  TerminalResolveLinkTargetParamsSchema,
+  TerminalSnapshotSchema,
+  TerminalWriteParamsSchema,
+  TerminalWriteResultSchema,
+} from './terminal.ts';
+import {
+  ApplicationSessionSchema,
+  ProjectAddInputSchema,
+  ProjectAddResultSchema,
+  ProjectCloneInputSchema,
+  ProjectCreateInputSchema,
+  ProjectIconImageSchema,
+  ProjectIconReadInputSchema,
+  ProjectIdSchema,
+  ProjectRemoveInspectionSchema,
+  ProjectUpdateInputSchema,
+  ProjectWithWorkspacesSchema,
+  TerminalProviderTabCreateInputSchema,
+  TerminalProviderTabCreateResultSchema,
+  WorkspaceCreateInputSchema,
+  WorkspaceCreateOptionsSchema,
+  WorkspaceCreateResultSchema,
+  WorkspaceDirtyDraftRefSchema,
+  WorkspaceIdSchema,
+  WorkspaceReferenceSearchInputSchema,
+  WorkspaceReferenceSearchResultSchema,
+  WorkspaceRemoveInputSchema,
+  WorkspaceRemoveInspectionSchema,
+  WorkspaceRemoveResultSchema,
+  WorkspaceSchema,
+  WorkspaceSessionSchema,
+  WorkspaceUpdateInputSchema,
+} from './workspace.ts';
+import {
+  ApprovalResponseInputSchema,
+  CancelCommitMessageGenerationInputSchema,
+  CancelCommitMessageGenerationResultSchema,
+  GenerateCommitMessageInputSchema,
+  GenerateCommitMessageResultSchema,
+  ProviderApplicationSettingsPatchSchema,
+  ProviderApplicationSettingsSchema,
+  ProviderBackgroundActivitySchema,
+  ProviderHostPowerStateSchema,
+  ProviderInstanceIdSchema,
+  ProviderMaintenancePrepareInputSchema,
+  ProviderMaintenancePreviewSchema,
+  ProviderMaintenanceResolutionIdSchema,
+  ProviderMaintenanceResultSchema,
+  ProviderSettingsEntrySchema,
+  ProviderSettingsPatchSchema,
+  ThreadIdSchema,
+  UserInputResponseSchema,
+} from './provider.ts';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
-import { DirectoryEntrySchema, FileConditionalWriteResultSchema, FileEntryNameSchema, FileMutationResultSchema, FileReadResultSchema, FileReferenceResolutionSchema, FileRelativePathSchema, FileRenameResultSchema, FileSearchInputSchema, FileSearchResultSchema, FileWriteResultSchema, NativeFileTargetSchema, NotebookRunResultSchema } from './files.ts';
-import { GitBranchesInputSchema, GitBranchDivergenceInputSchema, GitBranchDivergenceSchema, GitBranchActionInputSchema, GitBranchSchema, GitChangeInputSchema, GitCommitInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDecorationResultSchema, GitDiffResultSchema, GitDiffSourceSchema, GitFileStatusSchema, GitHistoryAuthorsResultSchema, GitHistoryContextInputSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitMutationResultSchema, GitRecoveryInputSchema, GitRefSchema, GitRemoteActionInputSchema, GitTagCreateInputSchema, GitRemoteSchema, GitStatusResultSchema } from './git.ts';
-import { ChatManageInputSchema, ChatManageResultSchema, ArchivedChatsSchema, ArchivedChatDeleteInputSchema, ArchivedChatDeleteResultSchema, ChatDraftUpdateInputSchema, ChatEmptyTabMoveInputSchema, ChatEmptyTabMoveResultSchema, ChatSendInputSchema, ChatTabOpenInputSchema, ChatTabCreateInputSchema, ChatTabCreateResultSchema, ChatSessionAccessResultSchema, ChatThreadConfigurationInputSchema, ChatThreadReadInputSchema, ChatThreadSnapshotSchema, ChatThreadStatesInputSchema, ChatThreadStatesResultSchema, ChatTurnStartResultSchema, ProviderHistoryImportInputSchema, ProviderHistoryListInputSchema, ProviderHistoryListResultSchema, ProviderHistoryPreviewInputSchema, ProviderHistoryPreviewResultSchema, WorkspaceAgentSummariesSchema } from './chat.ts';
+import {
+  DirectoryEntrySchema,
+  FileConditionalWriteResultSchema,
+  FileEntryNameSchema,
+  FileMutationResultSchema,
+  FileReadResultSchema,
+  FileReferenceResolutionSchema,
+  FileRelativePathSchema,
+  FileRenameResultSchema,
+  FileSearchInputSchema,
+  FileSearchResultSchema,
+  FileWriteResultSchema,
+  NativeFileTargetSchema,
+  NotebookRunResultSchema,
+} from './files.ts';
+import {
+  GitBranchesInputSchema,
+  GitBranchDivergenceInputSchema,
+  GitBranchDivergenceSchema,
+  GitBranchActionInputSchema,
+  GitBranchSchema,
+  GitChangeInputSchema,
+  GitCommitInputSchema,
+  GitCompareInputSchema,
+  GitCompareResultSchema,
+  GitDecorationResultSchema,
+  GitDiffResultSchema,
+  GitDiffSourceSchema,
+  GitFileStatusSchema,
+  GitHistoryAuthorsResultSchema,
+  GitHistoryContextInputSchema,
+  GitHistoryContextSchema,
+  GitHistoryCountResultSchema,
+  GitHistoryInputSchema,
+  GitHistoryPageSchema,
+  GitHistoryScopeSchema,
+  GitMutationResultSchema,
+  GitRecoveryInputSchema,
+  GitRefSchema,
+  GitRemoteActionInputSchema,
+  GitTagCreateInputSchema,
+  GitRemoteSchema,
+  GitStatusResultSchema,
+} from './git.ts';
+import {
+  ChatManageInputSchema,
+  ChatManageResultSchema,
+  ArchivedChatsSchema,
+  ArchivedChatDeleteInputSchema,
+  ArchivedChatDeleteResultSchema,
+  ChatDraftUpdateInputSchema,
+  ChatEmptyTabMoveInputSchema,
+  ChatEmptyTabMoveResultSchema,
+  ChatSendInputSchema,
+  ChatTabOpenInputSchema,
+  ChatTabCreateInputSchema,
+  ChatTabCreateResultSchema,
+  ChatSessionAccessResultSchema,
+  ChatThreadConfigurationInputSchema,
+  ChatThreadReadInputSchema,
+  ChatThreadSnapshotSchema,
+  ChatThreadStatesInputSchema,
+  ChatThreadStatesResultSchema,
+  ChatTurnStartResultSchema,
+  ProviderHistoryImportInputSchema,
+  ProviderHistoryListInputSchema,
+  ProviderHistoryListResultSchema,
+  ProviderHistoryPreviewInputSchema,
+  ProviderHistoryPreviewResultSchema,
+  WorkspaceAgentSummariesSchema,
+} from './chat.ts';
 import { BrowserLocalServerSchema } from './browser.ts';
 
 export const RUNTIME_PROTOCOL_VERSION = 1 as const;
@@ -64,9 +218,18 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('provider.backgroundActivity.report', ProviderBackgroundActivitySchema),
   request('provider.hostPower.update', ProviderHostPowerStateSchema),
   request('provider.applicationSettings.get', EmptyParamsSchema),
-  request('provider.applicationSettings.update', z.object({ patch: ProviderApplicationSettingsPatchSchema })),
-  request('provider.maintenance.prepare', z.object({ input: ProviderMaintenancePrepareInputSchema })),
-  request('provider.maintenance.execute', z.object({ resolutionId: ProviderMaintenanceResolutionIdSchema })),
+  request(
+    'provider.applicationSettings.update',
+    z.object({ patch: ProviderApplicationSettingsPatchSchema }),
+  ),
+  request(
+    'provider.maintenance.prepare',
+    z.object({ input: ProviderMaintenancePrepareInputSchema }),
+  ),
+  request(
+    'provider.maintenance.execute',
+    z.object({ resolutionId: ProviderMaintenanceResolutionIdSchema }),
+  ),
   request('provider.generateCommitMessage', GenerateCommitMessageInputSchema),
   request('provider.cancelCommitMessageGeneration', CancelCommitMessageGenerationInputSchema),
   request('chat.tab.create', ChatTabCreateInputSchema),
@@ -168,9 +331,15 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('git.unwatch', z.object({ workspaceId: WorkspaceIdSchema })),
   request('git.compare', GitCompareInputSchema),
   request('git.historyContext', GitHistoryContextInputSchema),
-  request('git.historyCount', z.object({ workspaceId: WorkspaceIdSchema, scope: GitHistoryScopeSchema })),
+  request(
+    'git.historyCount',
+    z.object({ workspaceId: WorkspaceIdSchema, scope: GitHistoryScopeSchema }),
+  ),
   request('git.history', GitHistoryInputSchema),
-  request('git.historyAuthors', z.object({ workspaceId: WorkspaceIdSchema, scope: GitHistoryScopeSchema })),
+  request(
+    'git.historyAuthors',
+    z.object({ workspaceId: WorkspaceIdSchema, scope: GitHistoryScopeSchema }),
+  ),
   request('git.commitFiles', z.object({ workspaceId: WorkspaceIdSchema, commit: GitRefSchema })),
   request('git.branches', GitBranchesInputSchema),
   request('git.branchDivergence', GitBranchDivergenceInputSchema),
@@ -202,7 +371,10 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   ),
   request('sshTarget.remove', z.object({ id: SshConnectionProfileIdSchema })),
   request('sshTarget.listConfigHosts', z.object({ query: z.string().max(256).optional() })),
-  request('sshTarget.importConfig', z.object({ aliases: z.array(z.string().min(1)).max(100).optional() })),
+  request(
+    'sshTarget.importConfig',
+    z.object({ aliases: z.array(z.string().min(1)).max(100).optional() }),
+  ),
   request('sshTarget.resolve', z.object({ id: SshConnectionProfileIdSchema })),
   request('terminal.create', TerminalCreateParamsSchema),
   request('terminal.providerTab.create', TerminalProviderTabCreateInputSchema),
@@ -315,13 +487,12 @@ export const RuntimeResultSchemas = {
   'git.historyCount': GitHistoryCountResultSchema,
   'git.history': GitHistoryPageSchema,
   'git.historyAuthors': GitHistoryAuthorsResultSchema,
-  'git.commitFiles': z
-    .array(
-      GitDiffResultSchema.pick({ path: true }).extend({
-        previousPath: FileRelativePathSchema.optional(),
-        status: GitFileStatusSchema,
-      }),
-    ),
+  'git.commitFiles': z.array(
+    GitDiffResultSchema.pick({ path: true }).extend({
+      previousPath: FileRelativePathSchema.optional(),
+      status: GitFileStatusSchema,
+    }),
+  ),
   'git.branches': z.array(GitBranchSchema).max(20_000),
   'git.branchDivergence': z.array(GitBranchDivergenceSchema).max(64),
   'git.remotes': z.array(GitRemoteSchema).max(1_000),
@@ -360,7 +531,10 @@ export const RuntimeResultSchemas = {
 } satisfies Record<RuntimeMethod, z.ZodType>;
 
 export type RuntimeResult<M extends RuntimeMethod> = z.infer<(typeof RuntimeResultSchemas)[M]>;
-export function parseRuntimeResult<M extends RuntimeMethod>(method: M, value: unknown): RuntimeResult<M> {
+export function parseRuntimeResult<M extends RuntimeMethod>(
+  method: M,
+  value: unknown,
+): RuntimeResult<M> {
   return RuntimeResultSchemas[method].parse(value) as RuntimeResult<M>;
 }
 
@@ -387,7 +561,11 @@ export const RuntimeResponseSchema = z.discriminatedUnion('ok', [
   }),
 ]);
 export type RuntimeResponse = z.infer<typeof RuntimeResponseSchema>;
-export const RuntimeWireMessageSchema = z.union([RuntimeRequestSchema, RuntimeResponseSchema, RuntimeEventEnvelopeSchema]);
+export const RuntimeWireMessageSchema = z.union([
+  RuntimeRequestSchema,
+  RuntimeResponseSchema,
+  RuntimeEventEnvelopeSchema,
+]);
 export type RuntimeWireMessage = z.infer<typeof RuntimeWireMessageSchema>;
 export function isRuntimeReadyEvent(value: unknown): value is RuntimeReadyEvent {
   return RuntimeReadyEventSchema.safeParse(value).success;

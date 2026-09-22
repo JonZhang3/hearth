@@ -18,15 +18,18 @@ export interface ChatStreamingPresentation {
   settled: boolean;
 }
 
-const graphemeSegmenter = typeof Intl.Segmenter === 'function'
-  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-  : null;
+const graphemeSegmenter =
+  typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null;
 
 /** Splits text without exposing partial surrogate pairs, emoji, or combining sequences. */
 export function chatGraphemeBoundaries(content: string): number[] {
   if (!content) return [];
   if (graphemeSegmenter) {
-    return [...graphemeSegmenter.segment(content)].map(({ index, segment }) => index + segment.length);
+    return [...graphemeSegmenter.segment(content)].map(
+      ({ index, segment }) => index + segment.length,
+    );
   }
   const boundaries: number[] = [];
   let offset = 0;
@@ -38,25 +41,43 @@ export function chatGraphemeBoundaries(content: string): number[] {
 }
 
 /** Resegments only the final prior grapheme and appended suffix, where a cluster can still change. */
-export function appendChatGraphemeBoundaries(previousContent: string, previousBoundaries: readonly number[], content: string): number[] {
-  if (!content.startsWith(previousContent) || previousBoundaries.length === 0) return chatGraphemeBoundaries(content);
+export function appendChatGraphemeBoundaries(
+  previousContent: string,
+  previousBoundaries: readonly number[],
+  content: string,
+): number[] {
+  if (!content.startsWith(previousContent) || previousBoundaries.length === 0)
+    return chatGraphemeBoundaries(content);
   const mutableStart = previousBoundaries.at(-2) ?? 0;
   return [
     ...previousBoundaries.filter((boundary) => boundary <= mutableStart),
-    ...chatGraphemeBoundaries(content.slice(mutableStart)).map((boundary) => mutableStart + boundary),
+    ...chatGraphemeBoundaries(content.slice(mutableStart)).map(
+      (boundary) => mutableStart + boundary,
+    ),
   ];
 }
 
 /** Chooses the smallest reveal budget that still drains the current backlog by its deadline. */
 export function chatStreamingRevealBudget(backlog: number, remainingMs: number): number {
   if (backlog <= 0) return 0;
-  const remainingFrames = Math.max(1, Math.ceil(remainingMs / CHAT_STREAMING_PRESENTATION_INTERVAL_MS));
+  const remainingFrames = Math.max(
+    1,
+    Math.ceil(remainingMs / CHAT_STREAMING_PRESENTATION_INTERVAL_MS),
+  );
   return Math.max(1, Math.ceil(backlog / remainingFrames));
 }
 
 function initialEntry(content: string): PresentationEntry {
   const boundaries = chatGraphemeBoundaries(content);
-  return { canonical: content, displayed: content, boundaries, displayedGraphemes: boundaries.length, deadlineAt: null, batches: [], revealedBase: boundaries.length };
+  return {
+    canonical: content,
+    displayed: content,
+    boundaries,
+    displayedGraphemes: boundaries.length,
+    deadlineAt: null,
+    batches: [],
+    revealedBase: boundaries.length,
+  };
 }
 
 /** Independent arrival windows avoid releasing a continuous stream in deadline-sized bursts. */
@@ -65,7 +86,12 @@ export function chatStreamingBatchProgress(count: number, ageMs: number): number
 }
 
 /** Smooths only live appended content; mounted history and replacement snapshots remain immediate. */
-export function useChatStreamingPresentation(key: string, canonical: string, live: boolean, immediate = false): ChatStreamingPresentation {
+export function useChatStreamingPresentation(
+  key: string,
+  canonical: string,
+  live: boolean,
+  immediate = false,
+): ChatStreamingPresentation {
   // A remounted virtual row starts from the latest snapshot instead of replaying stale buffered text.
   const [initial] = useState(() => initialEntry(canonical));
   const entryRef = useRef<PresentationEntry>(initial);
@@ -78,7 +104,9 @@ export function useChatStreamingPresentation(key: string, canonical: string, liv
 
   useEffect(() => {
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => { reducedMotionRef.current = preference.matches; };
+    const update = () => {
+      reducedMotionRef.current = preference.matches;
+    };
     const syncHidden = () => {
       if (document.visibilityState === 'visible') return;
       const entry = entryRef.current;
@@ -113,8 +141,16 @@ export function useChatStreamingPresentation(key: string, canonical: string, liv
         while (entry.batches[0] && now - entry.batches[0].at >= 180) {
           entry.revealedBase += entry.batches.shift()!.count;
         }
-        const progress = entry.revealedBase + entry.batches.reduce((total, batch) => total + chatStreamingBatchProgress(batch.count, now - batch.at), 0);
-        entry.displayedGraphemes = Math.min(entry.boundaries.length, Math.max(entry.displayedGraphemes, Math.floor(progress)));
+        const progress =
+          entry.revealedBase +
+          entry.batches.reduce(
+            (total, batch) => total + chatStreamingBatchProgress(batch.count, now - batch.at),
+            0,
+          );
+        entry.displayedGraphemes = Math.min(
+          entry.boundaries.length,
+          Math.max(entry.displayedGraphemes, Math.floor(progress)),
+        );
         lastFrameAtRef.current = now;
       }
       const end = entry.boundaries[entry.displayedGraphemes - 1] ?? 0;
@@ -148,7 +184,13 @@ export function useChatStreamingPresentation(key: string, canonical: string, liv
         : chatGraphemeBoundaries(canonical);
       entry.canonical = canonical;
     }
-    if (immediate || !canAnimate || !append || document.visibilityState !== 'visible' || reducedMotionRef.current) {
+    if (
+      immediate ||
+      !canAnimate ||
+      !append ||
+      document.visibilityState !== 'visible' ||
+      reducedMotionRef.current
+    ) {
       Object.assign(entry, initialEntry(canonical));
       setDisplayed(canonical);
       return;
@@ -162,5 +204,7 @@ export function useChatStreamingPresentation(key: string, canonical: string, liv
     if (entry.displayed !== canonical) scheduleRef.current();
   }, [canonical, immediate, key, live]);
 
-  return immediate ? { content: canonical, settled: true } : { content: displayed, settled: displayed === canonical };
+  return immediate
+    ? { content: canonical, settled: true }
+    : { content: displayed, settled: displayed === canonical };
 }

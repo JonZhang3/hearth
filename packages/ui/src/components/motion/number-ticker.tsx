@@ -1,11 +1,11 @@
-"use client";
+'use client';
 
 // Adapted from beUI Number Ticker: https://beui.dev/components/motion/number
-import { animate, motion, useInView, useReducedMotion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { animate, motion, useInView, useReducedMotion } from 'motion/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { EASE_OUT } from "@hearth/ui/lib/ease";
-import { cn } from "@hearth/ui/lib/utils";
+import { EASE_OUT } from '@hearth/ui/lib/ease';
+import { cn } from '@hearth/ui/lib/utils';
 
 export interface NumberTickerProps {
   value: number;
@@ -55,18 +55,22 @@ export function NumberTicker({
 
   const text = useMemo(() => {
     const rounded = Math.round(value);
-    const formatted = format ? format(rounded) : locale ? rounded.toLocaleString() : rounded.toString();
-    return pad ? formatted.padStart(pad, "0") : formatted;
+    const formatted = format
+      ? format(rounded)
+      : locale
+        ? rounded.toLocaleString()
+        : rounded.toString();
+    return pad ? formatted.padStart(pad, '0') : formatted;
   }, [format, locale, pad, value]);
   const glyphs = useMemo(() => {
-    const characters = text.split("");
+    const characters = text.split('');
     // Place-value keys preserve each rolling digit when the formatted value changes length.
     return characters.map((character, index) => ({
       character,
       id: `g-${characters.length - 1 - index}`,
     }));
   }, [text]);
-  const readableText = `${prefix ?? ""}${text}${suffix ?? ""}`;
+  const readableText = `${prefix ?? ''}${text}${suffix ?? ''}`;
   const [entered, setEntered] = useState(false);
 
   useEffect(() => {
@@ -79,12 +83,17 @@ export function NumberTicker({
   }, [armed, duration, entered, glyphs.length, stagger]);
 
   return (
-    <span ref={containerRef} className={cn("inline-flex items-center tabular-nums", className)}>
+    <span ref={containerRef} className={cn('inline-flex items-center tabular-nums', className)}>
       <span className="sr-only">{readableText}</span>
       <span aria-hidden="true" className="inline-flex items-center">
         {prefix ? <span>{prefix}</span> : null}
         {glyphs.map(({ character, id }, index) => {
-          if (!/\d/.test(character)) return <span key={id} className="inline-block">{character}</span>;
+          if (!/\d/.test(character))
+            return (
+              <span key={id} className="inline-block">
+                {character}
+              </span>
+            );
           return (
             <Digit
               key={id}
@@ -124,19 +133,19 @@ function Digit({
     const node = columnRef.current;
     const controls = animate(
       node,
-      { filter: ["blur(10px)", "blur(0px)"] },
+      { filter: ['blur(10px)', 'blur(0px)'] },
       { duration: Math.min(duration * 0.75, 0.32), delay, ease: EASE_OUT },
     );
     return () => {
       controls.stop();
-      node.style.filter = "blur(0px)";
+      node.style.filter = 'blur(0px)';
     };
   }, [blur, delay, digit, duration, reduceMotion]);
 
   return (
     <span
-      className={cn("relative inline-block overflow-hidden", className)}
-      style={{ height: `${DIGIT_HEIGHT_EM}em`, width: "1ch" }}
+      className={cn('relative inline-block overflow-hidden', className)}
+      style={{ height: `${DIGIT_HEIGHT_EM}em`, width: '1ch' }}
     >
       <motion.span
         ref={columnRef}

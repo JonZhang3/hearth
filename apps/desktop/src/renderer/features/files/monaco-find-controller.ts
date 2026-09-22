@@ -55,7 +55,9 @@ export interface MonacoFindController extends editor.IEditorContribution {
 }
 
 /** Resolves Monaco's eager Find contribution without exposing its private implementation elsewhere. */
-export function getMonacoFindController(instance: editor.IStandaloneCodeEditor): MonacoFindController | null {
+export function getMonacoFindController(
+  instance: editor.IStandaloneCodeEditor,
+): MonacoFindController | null {
   return instance.getContribution<MonacoFindController>(FIND_CONTROLLER_ID);
 }
 

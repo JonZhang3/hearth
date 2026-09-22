@@ -33,15 +33,23 @@ const browserClock: FileExplorerGitClock = {
 };
 
 /** Compares bounded decoration entries without allocating serialized copies. */
-function entriesEqual(left: readonly GitDecorationEntry[], right: readonly GitDecorationEntry[]): boolean {
-  return left.length === right.length && left.every((entry, index) => {
-    const candidate = right[index];
-    return candidate !== undefined
-      && entry.path === candidate.path
-      && entry.previousPath === candidate.previousPath
-      && entry.area === candidate.area
-      && entry.status === candidate.status;
-  });
+function entriesEqual(
+  left: readonly GitDecorationEntry[],
+  right: readonly GitDecorationEntry[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((entry, index) => {
+      const candidate = right[index];
+      return (
+        candidate !== undefined &&
+        entry.path === candidate.path &&
+        entry.previousPath === candidate.previousPath &&
+        entry.area === candidate.area &&
+        entry.status === candidate.status
+      );
+    })
+  );
 }
 
 /** Owns one Workspace's bounded decoration snapshot and paced refresh lifecycle. */
@@ -143,9 +151,11 @@ export class FileExplorerGitData {
       const entries = entriesEqual(this.snapshot.entries, result.entries)
         ? this.snapshot.entries
         : result.entries;
-      if (entries !== this.snapshot.entries
-        || result.didHitLimit !== this.snapshot.didHitLimit
-        || stale !== this.snapshot.stale) {
+      if (
+        entries !== this.snapshot.entries ||
+        result.didHitLimit !== this.snapshot.didHitLimit ||
+        stale !== this.snapshot.stale
+      ) {
         this.publish({ entries, didHitLimit: result.didHitLimit, stale });
       }
     } catch {
@@ -154,7 +164,8 @@ export class FileExplorerGitData {
       if (generation === this.generation) {
         this.refreshing = false;
         this.lastRunEndedAt = this.clock.now();
-        if (this.trailingRefresh || version !== this.invalidationVersion) this.refreshIfNeeded(false);
+        if (this.trailingRefresh || version !== this.invalidationVersion)
+          this.refreshIfNeeded(false);
       } else {
         this.refreshing = false;
         this.refreshIfNeeded(true);
@@ -177,7 +188,10 @@ function pruneInactiveEntries(protectedWorkspaceId: WorkspaceId): void {
 }
 
 /** Returns the bounded Workspace owner used by the active File Explorer. */
-export function getFileExplorerGitData(workspaceId: WorkspaceId, api: HearthGitApi): FileExplorerGitData {
+export function getFileExplorerGitData(
+  workspaceId: WorkspaceId,
+  api: HearthGitApi,
+): FileExplorerGitData {
   let entry = entries.get(workspaceId);
   if (!entry) entry = new FileExplorerGitData(workspaceId, api);
   entries.delete(workspaceId);

@@ -1,4 +1,8 @@
-import { RUNTIME_PROTOCOL_VERSION, type RuntimeInstanceId, type RuntimeReadyEvent } from '@hearth/contracts';
+import {
+  RUNTIME_PROTOCOL_VERSION,
+  type RuntimeInstanceId,
+  type RuntimeReadyEvent,
+} from '@hearth/contracts';
 
 /**
  * Creates the first event emitted by a newly started runtime process.

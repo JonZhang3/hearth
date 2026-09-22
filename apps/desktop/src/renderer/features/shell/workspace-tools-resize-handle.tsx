@@ -1,9 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  type KeyboardEvent,
-  type PointerEvent,
-} from 'react';
+import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -49,8 +44,7 @@ export function WorkspaceToolsResizeHandle({
         window.cancelAnimationFrame(resizeState.rafId);
       }
       if (resizeState.transitionDuration) {
-        resizeState.aside.style.transitionDuration =
-          resizeState.transitionDuration;
+        resizeState.aside.style.transitionDuration = resizeState.transitionDuration;
       } else {
         resizeState.aside.style.removeProperty('transition-duration');
       }
@@ -66,15 +60,10 @@ export function WorkspaceToolsResizeHandle({
   function handlePointerDown(event: PointerEvent<HTMLDivElement>): void {
     if (event.button !== 0) return;
 
-    const aside = event.currentTarget.closest<HTMLElement>(
-      '[data-workspace-tools-sidebar]',
-    );
+    const aside = event.currentTarget.closest<HTMLElement>('[data-workspace-tools-sidebar]');
     if (!aside) return;
 
-    const startWidth = clampWorkspaceSidebarWidth(
-      aside.getBoundingClientRect().width,
-      maxWidth,
-    );
+    const startWidth = clampWorkspaceSidebarWidth(aside.getBoundingClientRect().width, maxWidth);
     const transitionDuration = aside.style.transitionDuration;
     aside.style.transitionDuration = '0ms';
     pointerResize.current = {
@@ -138,8 +127,7 @@ export function WorkspaceToolsResizeHandle({
     // Commit the direct width before restoring the Toggle transition duration.
     resizeState.aside.getBoundingClientRect();
     if (resizeState.transitionDuration) {
-      resizeState.aside.style.transitionDuration =
-        resizeState.transitionDuration;
+      resizeState.aside.style.transitionDuration = resizeState.transitionDuration;
     } else {
       resizeState.aside.style.removeProperty('transition-duration');
     }

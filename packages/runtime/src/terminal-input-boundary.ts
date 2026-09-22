@@ -21,7 +21,9 @@ export class TerminalInputBoundaryScanner {
         index += PASTE_END.length;
         continue;
       }
-      const incomplete = [PASTE_START, PASTE_END].find((sequence) => sequence.startsWith(value.slice(index)));
+      const incomplete = [PASTE_START, PASTE_END].find((sequence) =>
+        sequence.startsWith(value.slice(index)),
+      );
       if (incomplete) {
         this.carry = value.slice(index);
         break;

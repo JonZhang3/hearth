@@ -9,7 +9,9 @@ import {
 
 describe('tree layout', () => {
   test('advances each nested level by the shared tree indent', () => {
-    expect(getTreeRowContentInset(2, true) - getTreeRowContentInset(1, true)).toBe(TREE_LEVEL_INDENT);
+    expect(getTreeRowContentInset(2, true) - getTreeRowContentInset(1, true)).toBe(
+      TREE_LEVEL_INDENT,
+    );
   });
 
   test('aligns leaf content with directory content after its disclosure icon', () => {

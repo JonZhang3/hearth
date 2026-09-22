@@ -7,7 +7,11 @@ import type {
   WorkspaceSidebarTool,
 } from '@hearth/contracts';
 import { WorkspaceTabGroupIdSchema } from '@hearth/contracts';
-import { MAX_WORKSPACE_TAB_GROUPS, canPlaceWorkspaceTabInSidebar, type WorkspaceTabMoveTarget } from '@hearth/core';
+import {
+  MAX_WORKSPACE_TAB_GROUPS,
+  canPlaceWorkspaceTabInSidebar,
+  type WorkspaceTabMoveTarget,
+} from '@hearth/core';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -28,7 +32,16 @@ import {
 } from '@hearth/ui/components/motion/morphing-tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { cn } from '@hearth/ui/lib/utils';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -81,17 +94,22 @@ interface WorkspaceDropGeometrySnapshot {
 }
 
 type WorkspaceDropPreview =
-  | { kind: 'group'; groupId: WorkspaceTabGroupId; zone: WorkspaceTabDropZone; rect: WorkspaceDropRect }
+  | {
+      kind: 'group';
+      groupId: WorkspaceTabGroupId;
+      zone: WorkspaceTabDropZone;
+      rect: WorkspaceDropRect;
+    }
   | { kind: 'sidebar'; zone: 'center'; rect: WorkspaceDropRect }
   | {
-    kind: 'tab-insertion';
-    destination: 'group' | 'sidebar';
-    groupId?: WorkspaceTabGroupId;
-    index: number;
-    anchorTabId: string | null;
-    side: 'left' | 'right';
-    rect: WorkspaceDropRect;
-  };
+      kind: 'tab-insertion';
+      destination: 'group' | 'sidebar';
+      groupId?: WorkspaceTabGroupId;
+      index: number;
+      anchorTabId: string | null;
+      side: 'left' | 'right';
+      rect: WorkspaceDropRect;
+    };
 
 interface SidebarToolItem {
   id: WorkspaceSidebarTool;
@@ -104,7 +122,10 @@ interface SidebarToolItem {
 
 interface WorkspaceTabLayoutProps {
   externalInsertionStore?: WorkspaceTabExternalInsertionStore;
-  onExternalInsertionRectChange?: (targetKey: string, rect: MorphingTabsExternalInsertionRect | null) => void;
+  onExternalInsertionRectChange?: (
+    targetKey: string,
+    rect: MorphingTabsExternalInsertionRect | null,
+  ) => void;
   onTabDrag?: (event: MorphingTabDragEvent) => boolean;
   onReorderSidebarTabs: (ids: string[]) => void;
   session: WorkspaceSession;
@@ -165,11 +186,15 @@ function captureWorkspaceTabSequence(container: Element): WorkspaceTabSequenceGe
   const rail = container.querySelector<HTMLElement>('[role="tablist"]');
   if (!rail) return null;
   const railRect = workspaceDropRect(rail);
-  const tabs = Array.from(container.querySelectorAll<HTMLElement>('[data-workspace-tab-id]')).flatMap((element) => {
-    const tabId = element.dataset.workspaceTabId;
-    const index = Number.parseInt(element.dataset.workspaceTabIndex ?? '', 10);
-    return tabId && Number.isInteger(index) ? [{ tabId, index, rect: workspaceDropRect(element) }] : [];
-  }).sort((left, right) => left.index - right.index);
+  const tabs = Array.from(container.querySelectorAll<HTMLElement>('[data-workspace-tab-id]'))
+    .flatMap((element) => {
+      const tabId = element.dataset.workspaceTabId;
+      const index = Number.parseInt(element.dataset.workspaceTabIndex ?? '', 10);
+      return tabId && Number.isInteger(index)
+        ? [{ tabId, index, rect: workspaceDropRect(element) }]
+        : [];
+    })
+    .sort((left, right) => left.index - right.index);
   // Add and close controls move when an insertion slot opens. Their old bounds
   // must not cut holes in the destination rail during a captured Tab gesture.
   const areaControlRects = Array.from(rail.querySelectorAll<HTMLElement>('[role="tab"]'))
@@ -201,29 +226,43 @@ function captureWorkspaceDropGeometry(root: HTMLElement | null): WorkspaceDropGe
   const sidebarRect = sidebar ? workspaceDropRect(sidebar) : null;
   return {
     groups,
-    sidebar: sidebar && sidebarRect && sidebarRect.width > 0 && sidebarRect.height > 0
-      ? { panelRect: sidebarRect, tabSequence: captureWorkspaceTabSequence(sidebar) }
-      : null,
+    sidebar:
+      sidebar && sidebarRect && sidebarRect.width > 0 && sidebarRect.height > 0
+        ? { panelRect: sidebarRect, tabSequence: captureWorkspaceTabSequence(sidebar) }
+        : null,
   };
 }
 
 /** Avoids React updates while the pointer remains inside the same preview zone. */
-function workspaceDropPreviewEqual(left: WorkspaceDropPreview | null, right: WorkspaceDropPreview | null): boolean {
+function workspaceDropPreviewEqual(
+  left: WorkspaceDropPreview | null,
+  right: WorkspaceDropPreview | null,
+): boolean {
   if (left === right) return true;
   if (!left || !right || left.kind !== right.kind) return false;
-  if (left.kind === 'group' && right.kind === 'group' && (left.groupId !== right.groupId || left.zone !== right.zone)) return false;
+  if (
+    left.kind === 'group' &&
+    right.kind === 'group' &&
+    (left.groupId !== right.groupId || left.zone !== right.zone)
+  )
+    return false;
   if (left.kind === 'sidebar' && right.kind === 'sidebar' && left.zone !== right.zone) return false;
   if (left.kind === 'tab-insertion' && right.kind === 'tab-insertion') {
-    if (left.destination !== right.destination
-      || left.groupId !== right.groupId
-      || left.index !== right.index
-      || left.anchorTabId !== right.anchorTabId
-      || left.side !== right.side) return false;
+    if (
+      left.destination !== right.destination ||
+      left.groupId !== right.groupId ||
+      left.index !== right.index ||
+      left.anchorTabId !== right.anchorTabId ||
+      left.side !== right.side
+    )
+      return false;
   }
-  return left.rect.left === right.rect.left
-    && left.rect.top === right.rect.top
-    && left.rect.width === right.rect.width
-    && left.rect.height === right.rect.height;
+  return (
+    left.rect.left === right.rect.left &&
+    left.rect.top === right.rect.top &&
+    left.rect.width === right.rect.width &&
+    left.rect.height === right.rect.height
+  );
 }
 
 /** Creates the canonical insertion boundary for an otherwise empty Tab rail. */
@@ -237,15 +276,24 @@ function emptyWorkspaceTabInsertionRect(railRect: WorkspaceDropRect): WorkspaceD
 }
 
 /** Returns the nesting depth of a Group leaf or null when the layout is inconsistent. */
-function workspaceGroupDepth(node: WorkspaceTabGroupLayoutNode, groupId: WorkspaceTabGroupId, depth = 0): number | null {
+function workspaceGroupDepth(
+  node: WorkspaceTabGroupLayoutNode,
+  groupId: WorkspaceTabGroupId,
+  depth = 0,
+): number | null {
   if (node.kind === 'leaf') return node.groupId === groupId ? depth : null;
-  return workspaceGroupDepth(node.first, groupId, depth + 1) ?? workspaceGroupDepth(node.second, groupId, depth + 1);
+  return (
+    workspaceGroupDepth(node.first, groupId, depth + 1) ??
+    workspaceGroupDepth(node.second, groupId, depth + 1)
+  );
 }
 
 /** Checks both persisted limits before presenting an edge split target. */
 function canSplitWorkspaceGroup(session: WorkspaceSession, groupId: WorkspaceTabGroupId): boolean {
-  return session.tabGroups.length < MAX_WORKSPACE_TAB_GROUPS
-    && (workspaceGroupDepth(session.mainLayout, groupId) ?? 2) < 2;
+  return (
+    session.tabGroups.length < MAX_WORKSPACE_TAB_GROUPS &&
+    (workspaceGroupDepth(session.mainLayout, groupId) ?? 2) < 2
+  );
 }
 
 /** Adds cross-region dragging and move actions around one Morphing Tabs item. */
@@ -279,17 +327,18 @@ function DraggableTabFrame({
   const moveToSplit = (direction: SplitDirection): void => {
     const targetGroupId = source === 'group' ? groupId : undefined;
     if (!targetGroupId) return;
-    onMove({ kind: 'split', groupId: targetGroupId, direction, groupIdHint: WorkspaceTabGroupIdSchema.parse(crypto.randomUUID()) });
+    onMove({
+      kind: 'split',
+      groupId: targetGroupId,
+      direction,
+      groupIdHint: WorkspaceTabGroupIdSchema.parse(crypto.randomUUID()),
+    });
   };
 
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <div
-          data-workspace-tab-id={tab.id}
-          data-workspace-tab-index={index}
-          className="relative"
-        >
+        <div data-workspace-tab-id={tab.id} data-workspace-tab-index={index} className="relative">
           {children}
         </div>
       </ContextMenuTrigger>
@@ -310,19 +359,33 @@ function DraggableTabFrame({
                     <ContextMenuPortal>
                       <ContextMenuSubContent>
                         <ContextMenuGroup>
-                          <ContextMenuItem onSelect={() => moveToSplit('left')}>{t('workspace.splitLeft')}</ContextMenuItem>
-                          <ContextMenuItem onSelect={() => moveToSplit('right')}>{t('workspace.splitRight')}</ContextMenuItem>
-                          <ContextMenuItem onSelect={() => moveToSplit('up')}>{t('workspace.splitUp')}</ContextMenuItem>
-                          <ContextMenuItem onSelect={() => moveToSplit('down')}>{t('workspace.splitDown')}</ContextMenuItem>
+                          <ContextMenuItem onSelect={() => moveToSplit('left')}>
+                            {t('workspace.splitLeft')}
+                          </ContextMenuItem>
+                          <ContextMenuItem onSelect={() => moveToSplit('right')}>
+                            {t('workspace.splitRight')}
+                          </ContextMenuItem>
+                          <ContextMenuItem onSelect={() => moveToSplit('up')}>
+                            {t('workspace.splitUp')}
+                          </ContextMenuItem>
+                          <ContextMenuItem onSelect={() => moveToSplit('down')}>
+                            {t('workspace.splitDown')}
+                          </ContextMenuItem>
                         </ContextMenuGroup>
                       </ContextMenuSubContent>
                     </ContextMenuPortal>
                   </ContextMenuSub>
                 ) : null}
-                {canMoveToSidebar ? <ContextMenuItem onSelect={() => onMove({ kind: 'sidebar' })}>{t('workspace.moveToSidebar')}</ContextMenuItem> : null}
+                {canMoveToSidebar ? (
+                  <ContextMenuItem onSelect={() => onMove({ kind: 'sidebar' })}>
+                    {t('workspace.moveToSidebar')}
+                  </ContextMenuItem>
+                ) : null}
               </>
             ) : (
-              <ContextMenuItem onSelect={() => onMove({ kind: 'group', groupId: groupId! })}>{t('workspace.moveToMain')}</ContextMenuItem>
+              <ContextMenuItem onSelect={() => onMove({ kind: 'group', groupId: groupId! })}>
+                {t('workspace.moveToMain')}
+              </ContextMenuItem>
             )}
           </ContextMenuGroup>
         ) : null}
@@ -396,7 +459,12 @@ function SplitResizeHandle({
     event.preventDefault();
   };
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    const delta = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -0.05 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 0.05 : 0;
+    const delta =
+      event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+        ? -0.05
+        : event.key === 'ArrowRight' || event.key === 'ArrowDown'
+          ? 0.05
+          : 0;
     if (!delta) return;
     event.preventDefault();
     onCommit(Math.min(0.85, Math.max(0.15, ratio + delta)));
@@ -411,7 +479,9 @@ function SplitResizeHandle({
       aria-valuenow={Math.round(ratio * 100)}
       className={cn(
         'workspace-split-resize-handle window-no-drag relative shrink-0 outline-none before:absolute before:bg-border',
-        vertical ? 'w-1 cursor-col-resize before:inset-y-0 before:left-1/2 before:w-px' : 'h-1 cursor-row-resize before:inset-x-0 before:top-1/2 before:h-px',
+        vertical
+          ? 'w-1 cursor-col-resize before:inset-y-0 before:left-1/2 before:w-px'
+          : 'h-1 cursor-row-resize before:inset-x-0 before:top-1/2 before:h-px',
       )}
       style={{ zIndex: WORKSPACE_SURFACE_LAYERS.resizeHandle }}
       onPointerDown={handlePointerDown}
@@ -435,32 +505,51 @@ function TabGroupPanel({
   props: WorkspaceTabLayoutProps;
 }) {
   const insertionTargetKey = groupInsertionTargetKey(group.id);
-  const externalInsertion = useWorkspaceTabExternalInsertion(props.externalInsertionStore, insertionTargetKey);
+  const externalInsertion = useWorkspaceTabExternalInsertion(
+    props.externalInsertionStore,
+    insertionTargetKey,
+  );
   const handleExternalInsertionRectChange = useCallback(
-    (rect: MorphingTabsExternalInsertionRect | null) => props.onExternalInsertionRectChange?.(insertionTargetKey, rect),
+    (rect: MorphingTabsExternalInsertionRect | null) =>
+      props.onExternalInsertionRectChange?.(insertionTargetKey, rect),
     [insertionTargetKey, props.onExternalInsertionRectChange],
   );
   const activeTab = tabs.find((tab) => tab.id === group.activeTabId) ?? tabs[0];
   const canSplit = tabs.length > 1 && canSplitWorkspaceGroup(props.session, group.id);
   // Reuse content elements when only the transient header insertion changes.
-  const items = useMemo<MorphingTabsItem[]>(() => tabs.map((tab) => ({
-    id: tab.id,
-    label: props.getTabTitle(tab),
-    icon: props.renderTabIcon(tab),
-    content: props.renderTabContent(tab),
-    contentTransition: tab.kind === 'terminal' || tab.kind === 'browser' ? 'lightweight' : 'standard',
-    labelClassName: group.previewTabId === tab.id ? 'italic [font-synthesis:style]' : undefined,
-  })), [group.previewTabId, props.getTabTitle, props.renderTabContent, props.renderTabIcon, tabs]);
+  const items = useMemo<MorphingTabsItem[]>(
+    () =>
+      tabs.map((tab) => ({
+        id: tab.id,
+        label: props.getTabTitle(tab),
+        icon: props.renderTabIcon(tab),
+        content: props.renderTabContent(tab),
+        contentTransition:
+          tab.kind === 'terminal' || tab.kind === 'browser' ? 'lightweight' : 'standard',
+        labelClassName: group.previewTabId === tab.id ? 'italic [font-synthesis:style]' : undefined,
+      })),
+    [group.previewTabId, props.getTabTitle, props.renderTabContent, props.renderTabIcon, tabs],
+  );
   return (
-    <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background" data-workspace-tab-group={group.id}>
+    <section
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+      data-workspace-tab-group={group.id}
+    >
       <MorphingTabs
         ariaLabel={props.mainAriaLabel}
         className="window-drag-region h-full"
-        classNames={{ rail: 'select-none', tab: 'window-no-drag', close: 'window-no-drag', content: 'window-no-drag' }}
+        classNames={{
+          rail: 'select-none',
+          tab: 'window-no-drag',
+          close: 'window-no-drag',
+          content: 'window-no-drag',
+        }}
         items={items}
         value={activeTab?.id ?? null}
         onOrderChange={(ids, movedId) => props.onReorderTabs(group.id, ids, movedId)}
-        onTabDoubleClick={(tabId) => { if (group.previewTabId === tabId) props.onPinTab(tabId); }}
+        onTabDoubleClick={(tabId) => {
+          if (group.previewTabId === tabId) props.onPinTab(tabId);
+        }}
         onTabDrag={props.onTabDrag}
         externalInsertion={externalInsertion}
         onExternalInsertionRectChange={handleExternalInsertionRectChange}
@@ -489,9 +578,13 @@ function TabGroupPanel({
             >
               {renderedTab}
             </DraggableTabFrame>
-          ) : renderedTab;
+          ) : (
+            renderedTab
+          );
         }}
-        onValueChange={(tabId) => { if (tabId) props.onActivateTab(tabId); }}
+        onValueChange={(tabId) => {
+          if (tabId) props.onActivateTab(tabId);
+        }}
         onClose={props.onCloseTab}
       />
     </section>
@@ -519,16 +612,52 @@ function SplitLayout({
   if (node.kind === 'leaf') {
     const group = groupsById.get(node.groupId);
     if (!group) return null;
-    return <TabGroupPanel group={group} tabs={group.tabIds.flatMap((id) => tabsById.get(id) ?? [])} firstGroupId={firstGroupId} lastGroupId={lastGroupId} props={props} />;
+    return (
+      <TabGroupPanel
+        group={group}
+        tabs={group.tabIds.flatMap((id) => tabsById.get(id) ?? [])}
+        firstGroupId={firstGroupId}
+        lastGroupId={lastGroupId}
+        props={props}
+      />
+    );
   }
   return (
-    <div className={cn('flex min-h-0 min-w-0 flex-1 overflow-hidden', node.direction === 'vertical' && 'flex-col')}>
+    <div
+      className={cn(
+        'flex min-h-0 min-w-0 flex-1 overflow-hidden',
+        node.direction === 'vertical' && 'flex-col',
+      )}
+    >
       <div className="flex min-h-0 min-w-0 overflow-hidden" style={{ flex: `${node.ratio} 1 0%` }}>
-        <SplitLayout node={node.first} path={[...path, 'first']} groupsById={groupsById} tabsById={tabsById} firstGroupId={firstGroupId} lastGroupId={lastGroupId} props={props} />
+        <SplitLayout
+          node={node.first}
+          path={[...path, 'first']}
+          groupsById={groupsById}
+          tabsById={tabsById}
+          firstGroupId={firstGroupId}
+          lastGroupId={lastGroupId}
+          props={props}
+        />
       </div>
-      <SplitResizeHandle direction={node.direction} ratio={node.ratio} onCommit={(ratio) => props.onResizeSplit(path, ratio)} />
-      <div className="flex min-h-0 min-w-0 overflow-hidden" style={{ flex: `${1 - node.ratio} 1 0%` }}>
-        <SplitLayout node={node.second} path={[...path, 'second']} groupsById={groupsById} tabsById={tabsById} firstGroupId={firstGroupId} lastGroupId={lastGroupId} props={props} />
+      <SplitResizeHandle
+        direction={node.direction}
+        ratio={node.ratio}
+        onCommit={(ratio) => props.onResizeSplit(path, ratio)}
+      />
+      <div
+        className="flex min-h-0 min-w-0 overflow-hidden"
+        style={{ flex: `${1 - node.ratio} 1 0%` }}
+      >
+        <SplitLayout
+          node={node.second}
+          path={[...path, 'second']}
+          groupsById={groupsById}
+          tabsById={tabsById}
+          firstGroupId={firstGroupId}
+          lastGroupId={lastGroupId}
+          props={props}
+        />
       </div>
     </div>
   );
@@ -536,52 +665,72 @@ function SplitLayout({
 
 /** Renders the mixed fixed-tool and movable-content Sidebar strip. */
 function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProps }) {
-  const externalInsertion = useWorkspaceTabExternalInsertion(props.externalInsertionStore, sidebarInsertionTargetKey);
+  const externalInsertion = useWorkspaceTabExternalInsertion(
+    props.externalInsertionStore,
+    sidebarInsertionTargetKey,
+  );
   const handleExternalInsertionRectChange = useCallback(
-    (rect: MorphingTabsExternalInsertionRect | null) => props.onExternalInsertionRectChange?.(sidebarInsertionTargetKey, rect),
+    (rect: MorphingTabsExternalInsertionRect | null) =>
+      props.onExternalInsertionRectChange?.(sidebarInsertionTargetKey, rect),
     [props.onExternalInsertionRectChange],
   );
-  const tabsById = useMemo(() => new Map(props.session.tabs.map((tab) => [tab.id, tab])), [props.session.tabs]);
+  const tabsById = useMemo(
+    () => new Map(props.session.tabs.map((tab) => [tab.id, tab])),
+    [props.session.tabs],
+  );
   const contentTabs = useMemo(
     () => props.session.sidebar.tabIds.flatMap((id) => tabsById.get(id) ?? []),
     [props.session.sidebar.tabIds, tabsById],
   );
   const activeContent = contentTabs.find((tab) => tab.id === props.session.sidebar.activeTabId);
-  const activeTool = props.sidebarTools.find((tool) => tool.id === props.session.sidebar.activeTool) ?? props.sidebarTools[0];
-  const items = useMemo<MorphingTabsItem[]>(() => [
-    ...props.sidebarTools.map((tool) => ({
-      id: tool.id,
-      label: tool.label,
-      icon: tool.icon,
-      content: tool.content,
-      disabled: tool.disabled,
-      closable: false,
-      reorderable: false,
-      tabClassName: 'window-no-drag justify-center px-0 text-center',
-      iconClassName: 'size-5',
-      labelClassName: 'sr-only',
-    })),
-    ...contentTabs.map((tab) => ({
-      id: tab.id,
-      label: props.getTabTitle(tab),
-      icon: props.renderTabIcon(tab),
-      content: null,
-      contentTransition: tab.kind === 'terminal' || tab.kind === 'browser' ? 'lightweight' as const : 'standard' as const,
-    })),
-  ], [contentTabs, props.getTabTitle, props.renderTabIcon, props.sidebarTools]);
-  const panelOverlay = useMemo(() => <>
-    {contentTabs.map((tab) => (
-      <div
-        key={tab.id}
-        className="absolute inset-0 z-10 min-h-0 min-w-0"
-        style={{ display: tab.id === activeContent?.id ? 'flex' : 'none' }}
-        aria-hidden={tab.id !== activeContent?.id}
-        inert={tab.id !== activeContent?.id}
-      >
-        {props.renderTabContent(tab)}
-      </div>
-    ))}
-  </>, [activeContent?.id, contentTabs, props.renderTabContent]);
+  const activeTool =
+    props.sidebarTools.find((tool) => tool.id === props.session.sidebar.activeTool) ??
+    props.sidebarTools[0];
+  const items = useMemo<MorphingTabsItem[]>(
+    () => [
+      ...props.sidebarTools.map((tool) => ({
+        id: tool.id,
+        label: tool.label,
+        icon: tool.icon,
+        content: tool.content,
+        disabled: tool.disabled,
+        closable: false,
+        reorderable: false,
+        tabClassName: 'window-no-drag justify-center px-0 text-center',
+        iconClassName: 'size-5',
+        labelClassName: 'sr-only',
+      })),
+      ...contentTabs.map((tab) => ({
+        id: tab.id,
+        label: props.getTabTitle(tab),
+        icon: props.renderTabIcon(tab),
+        content: null,
+        contentTransition:
+          tab.kind === 'terminal' || tab.kind === 'browser'
+            ? ('lightweight' as const)
+            : ('standard' as const),
+      })),
+    ],
+    [contentTabs, props.getTabTitle, props.renderTabIcon, props.sidebarTools],
+  );
+  const panelOverlay = useMemo(
+    () => (
+      <>
+        {contentTabs.map((tab) => (
+          <div
+            key={tab.id}
+            className="absolute inset-0 z-10 min-h-0 min-w-0"
+            style={{ display: tab.id === activeContent?.id ? 'flex' : 'none' }}
+            aria-hidden={tab.id !== activeContent?.id}
+            inert={tab.id !== activeContent?.id}
+          >
+            {props.renderTabContent(tab)}
+          </div>
+        ))}
+      </>
+    ),
+    [activeContent?.id, contentTabs, props.renderTabContent],
+  );
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <MorphingTabs
@@ -602,7 +751,9 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
             return (
               <Tooltip>
                 <TooltipTrigger asChild>{renderedTab}</TooltipTrigger>
-                <TooltipContent side="bottom" sideOffset={2}>{tool.title ?? tool.label}</TooltipContent>
+                <TooltipContent side="bottom" sideOffset={2}>
+                  {tool.title ?? tool.label}
+                </TooltipContent>
               </Tooltip>
             );
           }
@@ -622,7 +773,9 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
             >
               {renderedTab}
             </DraggableTabFrame>
-          ) : renderedTab;
+          ) : (
+            renderedTab
+          );
         }}
         onValueChange={(id) => {
           if (!id) return;
@@ -630,7 +783,9 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
           if (tool) props.onActivateTool(tool.id);
           else props.onActivateTab(id);
         }}
-        onClose={(id) => { if (tabsById.has(id)) props.onCloseTab(id); }}
+        onClose={(id) => {
+          if (tabsById.has(id)) props.onCloseTab(id);
+        }}
       />
     </div>
   );
@@ -640,26 +795,28 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
 const WorkspaceTabSidebar = memo(WorkspaceTabSidebarComponent, (previous, next) => {
   const previousSidebar = previous.props.session.sidebar;
   const nextSidebar = next.props.session.sidebar;
-  return previous.props.session.tabs === next.props.session.tabs
-    && previous.props.session.focusedGroupId === next.props.session.focusedGroupId
-    && previousSidebar.activeTabId === nextSidebar.activeTabId
-    && previousSidebar.activeTool === nextSidebar.activeTool
-    && previousSidebar.tabIds === nextSidebar.tabIds
-    && previous.props.sidebarAriaLabel === next.props.sidebarAriaLabel
-    && previous.props.sidebarTools === next.props.sidebarTools
-    && previous.props.getTabTitle === next.props.getTabTitle
-    && previous.props.onActivateTab === next.props.onActivateTab
-    && previous.props.onPinTab === next.props.onPinTab
-    && previous.props.onActivateTool === next.props.onActivateTool
-    && previous.props.onCloseTab === next.props.onCloseTab
-    && previous.props.externalInsertionStore === next.props.externalInsertionStore
-    && previous.props.onExternalInsertionRectChange === next.props.onExternalInsertionRectChange
-    && previous.props.onTabDrag === next.props.onTabDrag
-    && previous.props.onReorderTabs === next.props.onReorderTabs
-    && previous.props.onReorderSidebarTabs === next.props.onReorderSidebarTabs
-    && previous.props.onMoveTab === next.props.onMoveTab
-    && previous.props.renderTabContent === next.props.renderTabContent
-    && previous.props.renderTabIcon === next.props.renderTabIcon;
+  return (
+    previous.props.session.tabs === next.props.session.tabs &&
+    previous.props.session.focusedGroupId === next.props.session.focusedGroupId &&
+    previousSidebar.activeTabId === nextSidebar.activeTabId &&
+    previousSidebar.activeTool === nextSidebar.activeTool &&
+    previousSidebar.tabIds === nextSidebar.tabIds &&
+    previous.props.sidebarAriaLabel === next.props.sidebarAriaLabel &&
+    previous.props.sidebarTools === next.props.sidebarTools &&
+    previous.props.getTabTitle === next.props.getTabTitle &&
+    previous.props.onActivateTab === next.props.onActivateTab &&
+    previous.props.onPinTab === next.props.onPinTab &&
+    previous.props.onActivateTool === next.props.onActivateTool &&
+    previous.props.onCloseTab === next.props.onCloseTab &&
+    previous.props.externalInsertionStore === next.props.externalInsertionStore &&
+    previous.props.onExternalInsertionRectChange === next.props.onExternalInsertionRectChange &&
+    previous.props.onTabDrag === next.props.onTabDrag &&
+    previous.props.onReorderTabs === next.props.onReorderTabs &&
+    previous.props.onReorderSidebarTabs === next.props.onReorderSidebarTabs &&
+    previous.props.onMoveTab === next.props.onMoveTab &&
+    previous.props.renderTabContent === next.props.renderTabContent &&
+    previous.props.renderTabIcon === next.props.renderTabIcon
+  );
 });
 
 interface WorkspaceMainAreaProps {
@@ -671,50 +828,65 @@ interface WorkspaceMainAreaProps {
 }
 
 /** Keeps Sidebar-only session changes outside the main split layout render path. */
-const WorkspaceMainArea = memo(function WorkspaceMainArea({
-  firstGroupId,
-  groupsById,
-  lastGroupId,
-  props,
-  tabsById,
-}: WorkspaceMainAreaProps) {
-  return (
-    <main className="flex min-h-0 min-w-0 flex-1" style={{ minWidth: props.mainMinWidth }}>
-      <SplitLayout node={props.session.mainLayout} path={[]} groupsById={groupsById} tabsById={tabsById} firstGroupId={firstGroupId} lastGroupId={lastGroupId} props={props} />
-    </main>
-  );
-}, (previous, next) => (
-  previous.groupsById === next.groupsById
-    && previous.tabsById === next.tabsById
-    && previous.props.session.mainLayout === next.props.session.mainLayout
-    && previous.props.session.tabGroups === next.props.session.tabGroups
-    && previous.firstGroupId === next.firstGroupId
-    && previous.lastGroupId === next.lastGroupId
-    && previous.props.mainMinWidth === next.props.mainMinWidth
-    && previous.props.mainAriaLabel === next.props.mainAriaLabel
-    && previous.props.startContent === next.props.startContent
-    && previous.props.endContent === next.props.endContent
-    && previous.props.emptyContent === next.props.emptyContent
-    && previous.props.createControl === next.props.createControl
-    && previous.props.getTabTitle === next.props.getTabTitle
-    && previous.props.onActivateTab === next.props.onActivateTab
-    && previous.props.onPinTab === next.props.onPinTab
-    && previous.props.onCloseTab === next.props.onCloseTab
-    && previous.props.externalInsertionStore === next.props.externalInsertionStore
-    && previous.props.onExternalInsertionRectChange === next.props.onExternalInsertionRectChange
-    && previous.props.onTabDrag === next.props.onTabDrag
-    && previous.props.onReorderTabs === next.props.onReorderTabs
-    && previous.props.onReorderSidebarTabs === next.props.onReorderSidebarTabs
-    && previous.props.onMoveTab === next.props.onMoveTab
-    && previous.props.onResizeSplit === next.props.onResizeSplit
-    && previous.props.renderTabContent === next.props.renderTabContent
-    && previous.props.renderTabIcon === next.props.renderTabIcon
-));
+const WorkspaceMainArea = memo(
+  function WorkspaceMainArea({
+    firstGroupId,
+    groupsById,
+    lastGroupId,
+    props,
+    tabsById,
+  }: WorkspaceMainAreaProps) {
+    return (
+      <main className="flex min-h-0 min-w-0 flex-1" style={{ minWidth: props.mainMinWidth }}>
+        <SplitLayout
+          node={props.session.mainLayout}
+          path={[]}
+          groupsById={groupsById}
+          tabsById={tabsById}
+          firstGroupId={firstGroupId}
+          lastGroupId={lastGroupId}
+          props={props}
+        />
+      </main>
+    );
+  },
+  (previous, next) =>
+    previous.groupsById === next.groupsById &&
+    previous.tabsById === next.tabsById &&
+    previous.props.session.mainLayout === next.props.session.mainLayout &&
+    previous.props.session.tabGroups === next.props.session.tabGroups &&
+    previous.firstGroupId === next.firstGroupId &&
+    previous.lastGroupId === next.lastGroupId &&
+    previous.props.mainMinWidth === next.props.mainMinWidth &&
+    previous.props.mainAriaLabel === next.props.mainAriaLabel &&
+    previous.props.startContent === next.props.startContent &&
+    previous.props.endContent === next.props.endContent &&
+    previous.props.emptyContent === next.props.emptyContent &&
+    previous.props.createControl === next.props.createControl &&
+    previous.props.getTabTitle === next.props.getTabTitle &&
+    previous.props.onActivateTab === next.props.onActivateTab &&
+    previous.props.onPinTab === next.props.onPinTab &&
+    previous.props.onCloseTab === next.props.onCloseTab &&
+    previous.props.externalInsertionStore === next.props.externalInsertionStore &&
+    previous.props.onExternalInsertionRectChange === next.props.onExternalInsertionRectChange &&
+    previous.props.onTabDrag === next.props.onTabDrag &&
+    previous.props.onReorderTabs === next.props.onReorderTabs &&
+    previous.props.onReorderSidebarTabs === next.props.onReorderSidebarTabs &&
+    previous.props.onMoveTab === next.props.onMoveTab &&
+    previous.props.onResizeSplit === next.props.onResizeSplit &&
+    previous.props.renderTabContent === next.props.renderTabContent &&
+    previous.props.renderTabIcon === next.props.renderTabIcon,
+);
 
 /** Renders the active drop target above retained surfaces without updating the Workspace layout tree. */
 function WorkspaceGlobalDropOverlay({ preview }: { preview: WorkspaceDropPreview | null }) {
   if (!preview || typeof document === 'undefined') return null;
-  const previewName = preview.kind === 'group' ? preview.zone : preview.kind === 'sidebar' ? 'sidebar' : 'tab-insertion';
+  const previewName =
+    preview.kind === 'group'
+      ? preview.zone
+      : preview.kind === 'sidebar'
+        ? 'sidebar'
+        : 'tab-insertion';
   return createPortal(
     <div
       aria-hidden
@@ -728,9 +900,11 @@ function WorkspaceGlobalDropOverlay({ preview }: { preview: WorkspaceDropPreview
         zIndex: WORKSPACE_SURFACE_LAYERS.dropPreview,
       }}
     >
-      {preview.kind === 'tab-insertion'
-        ? <div className="absolute inset-0 rounded-full bg-primary shadow-sm" />
-        : <div className="absolute inset-2 rounded-lg border-2 border-primary/50 bg-primary/10 shadow-sm" />}
+      {preview.kind === 'tab-insertion' ? (
+        <div className="absolute inset-0 rounded-full bg-primary shadow-sm" />
+      ) : (
+        <div className="absolute inset-2 rounded-lg border-2 border-primary/50 bg-primary/10 shadow-sm" />
+      )}
     </div>,
     document.body,
   );
@@ -741,7 +915,9 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
   const [externalInsertionStore] = useState(createWorkspaceTabExternalInsertionStore);
   const sourceDragRef = useRef<DragData | null>(null);
   const lastDragEventRef = useRef<MorphingTabDragEvent | null>(null);
-  const externalSlotRef = useRef<{ key: string; rect: MorphingTabsExternalInsertionRect } | null>(null);
+  const externalSlotRef = useRef<{ key: string; rect: MorphingTabsExternalInsertionRect } | null>(
+    null,
+  );
   const pendingInsertionClearRef = useRef<number | null>(null);
   const floatingRef = useRef<HTMLDivElement>(null);
   const floatingPositionRef = useRef({ x: 0, y: 0, width: 0, height: 0 });
@@ -749,37 +925,58 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
   const dragGeometryRef = useRef<WorkspaceDropGeometrySnapshot | null>(null);
   const [activeTab, setActiveTab] = useState<WorkspaceTab | null>(null);
   const [dropPreview, setDropPreview] = useState<WorkspaceDropPreview | null>(null);
-  const tabsById = useMemo(() => new Map(props.session.tabs.map((tab) => [tab.id, tab])), [props.session.tabs]);
-  const groupsById = useMemo(() => new Map(props.session.tabGroups.map((group) => [group.id, group])), [props.session.tabGroups]);
+  const tabsById = useMemo(
+    () => new Map(props.session.tabs.map((tab) => [tab.id, tab])),
+    [props.session.tabs],
+  );
+  const groupsById = useMemo(
+    () => new Map(props.session.tabGroups.map((group) => [group.id, group])),
+    [props.session.tabGroups],
+  );
   const leafIds = useMemo(() => {
-    const visit = (node: WorkspaceTabGroupLayoutNode): WorkspaceTabGroupId[] => node.kind === 'leaf' ? [node.groupId] : [...visit(node.first), ...visit(node.second)];
+    const visit = (node: WorkspaceTabGroupLayoutNode): WorkspaceTabGroupId[] =>
+      node.kind === 'leaf' ? [node.groupId] : [...visit(node.first), ...visit(node.second)];
     return visit(props.session.mainLayout);
   }, [props.session.mainLayout]);
-  const surfaceAnchorRevision = useMemo(() => JSON.stringify({
-    layout: props.session.mainLayout,
-    groups: props.session.tabGroups.map((group) => [group.id, group.activeTabId]),
-    sidebar: [props.session.sidebar.visible, props.session.sidebar.activeTabId],
-    overlay: props.surfaceAnchorRevision,
-  }), [props.session.mainLayout, props.session.sidebar.activeTabId, props.session.sidebar.visible, props.session.tabGroups, props.surfaceAnchorRevision]);
+  const surfaceAnchorRevision = useMemo(
+    () =>
+      JSON.stringify({
+        layout: props.session.mainLayout,
+        groups: props.session.tabGroups.map((group) => [group.id, group.activeTabId]),
+        sidebar: [props.session.sidebar.visible, props.session.sidebar.activeTabId],
+        overlay: props.surfaceAnchorRevision,
+      }),
+    [
+      props.session.mainLayout,
+      props.session.sidebar.activeTabId,
+      props.session.sidebar.visible,
+      props.session.tabGroups,
+      props.surfaceAnchorRevision,
+    ],
+  );
 
   /** Positions the global preview without publishing high-frequency pointer state to React. */
-  const updateFloatingPreview = useCallback((event: MorphingTabDragEvent, slot?: MorphingTabsExternalInsertionRect | null): void => {
-    const width = slot?.width ?? event.sourceRect.width;
-    const height = slot?.height ?? event.sourceRect.height;
-    const grabRatioX = event.sourceRect.width > 0 ? event.offsetX / event.sourceRect.width : 0.5;
-    const grabRatioY = event.sourceRect.height > 0 ? event.offsetY / event.sourceRect.height : 0.5;
-    const position = {
-      x: event.x - width * Math.max(0, Math.min(1, grabRatioX)),
-      y: event.y - height * Math.max(0, Math.min(1, grabRatioY)),
-      width,
-      height,
-    };
-    floatingPositionRef.current = position;
-    if (!floatingRef.current) return;
-    floatingRef.current.style.width = `${width}px`;
-    floatingRef.current.style.height = `${height}px`;
-    floatingRef.current.style.transform = `translate3d(${position.x}px,${position.y}px,0)`;
-  }, []);
+  const updateFloatingPreview = useCallback(
+    (event: MorphingTabDragEvent, slot?: MorphingTabsExternalInsertionRect | null): void => {
+      const width = slot?.width ?? event.sourceRect.width;
+      const height = slot?.height ?? event.sourceRect.height;
+      const grabRatioX = event.sourceRect.width > 0 ? event.offsetX / event.sourceRect.width : 0.5;
+      const grabRatioY =
+        event.sourceRect.height > 0 ? event.offsetY / event.sourceRect.height : 0.5;
+      const position = {
+        x: event.x - width * Math.max(0, Math.min(1, grabRatioX)),
+        y: event.y - height * Math.max(0, Math.min(1, grabRatioY)),
+        width,
+        height,
+      };
+      floatingPositionRef.current = position;
+      if (!floatingRef.current) return;
+      floatingRef.current.style.width = `${width}px`;
+      floatingRef.current.style.height = `${height}px`;
+      floatingRef.current.style.transform = `translate3d(${position.x}px,${position.y}px,0)`;
+    },
+    [],
+  );
 
   const clearDrag = useCallback((): void => {
     if (pendingInsertionClearRef.current !== null) {
@@ -795,168 +992,224 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
     sourceDragRef.current = null;
   }, [externalInsertionStore]);
 
-  useEffect(() => () => {
-    if (pendingInsertionClearRef.current !== null) cancelAnimationFrame(pendingInsertionClearRef.current);
-    externalInsertionStore.clear();
-  }, [externalInsertionStore]);
+  useEffect(
+    () => () => {
+      if (pendingInsertionClearRef.current !== null)
+        cancelAnimationFrame(pendingInsertionClearRef.current);
+      externalInsertionStore.clear();
+    },
+    [externalInsertionStore],
+  );
 
   /** Adapts the floating preview after the destination rail measures its reserved slot. */
-  const handleExternalInsertionRectChange = useCallback((targetKey: string, rect: MorphingTabsExternalInsertionRect | null): void => {
-    if (externalInsertionStore.getTargetKey() !== targetKey) return;
-    externalSlotRef.current = rect ? { key: targetKey, rect } : null;
-    const event = lastDragEventRef.current;
-    if (event) updateFloatingPreview(event, rect);
-  }, [externalInsertionStore, updateFloatingPreview]);
+  const handleExternalInsertionRectChange = useCallback(
+    (targetKey: string, rect: MorphingTabsExternalInsertionRect | null): void => {
+      if (externalInsertionStore.getTargetKey() !== targetKey) return;
+      externalSlotRef.current = rect ? { key: targetKey, rect } : null;
+      const event = lastDragEventRef.current;
+      if (event) updateFloatingPreview(event, rect);
+    },
+    [externalInsertionStore, updateFloatingPreview],
+  );
 
   /** Resolves both the visible feedback and final drop from the same geometry snapshot. */
-  const resolveDropPreview = useCallback((event: MorphingTabDragEvent): WorkspaceDropPreview | null => {
-    const drag = sourceDragRef.current;
-    const geometry = dragGeometryRef.current;
-    const point = { x: event.x, y: event.y };
+  const resolveDropPreview = useCallback(
+    (event: MorphingTabDragEvent): WorkspaceDropPreview | null => {
+      const drag = sourceDragRef.current;
+      const geometry = dragGeometryRef.current;
+      const point = { x: event.x, y: event.y };
 
-    const draggedTab = tabsById.get(drag?.tabId ?? '');
-    if (!drag || drag.kind !== 'workspace-tab' || !geometry || !point || !draggedTab) return null;
+      const draggedTab = tabsById.get(drag?.tabId ?? '');
+      if (!drag || drag.kind !== 'workspace-tab' || !geometry || !point || !draggedTab) return null;
 
-    const pointHitsSidebarTool = geometry.sidebar?.tabSequence?.areaControlRects.some((rect) => (
-      workspaceDropRectContains(rect, point)
-    ));
-    if (pointHitsSidebarTool) {
-      if (drag.source === 'sidebar') return null;
-      return geometry.sidebar && canPlaceWorkspaceTabInSidebar(draggedTab)
-        ? { kind: 'sidebar', zone: 'center', rect: geometry.sidebar.panelRect }
-        : null;
-    }
-
-    // Cross-region Header insertion uses the pointer inside the destination rail.
-    const headerTarget = geometry.groups.find((group) => group.tabSequence && workspaceDropRectContains(group.tabSequence.railRect, point));
-    if (headerTarget) {
-      const sequence = headerTarget.tabSequence;
-      const hovered = sequence?.tabs.find((tab) => point.x < tab.rect.left + tab.rect.width) ?? sequence?.tabs.at(-1);
-      if (!sequence) return null;
-      if (!hovered) return {
-        kind: 'tab-insertion',
-        destination: 'group',
-        groupId: headerTarget.groupId,
-        index: 0,
-        anchorTabId: null,
-        side: 'left',
-        rect: emptyWorkspaceTabInsertionRect(sequence.railRect),
-      };
-      const insertion = resolveWorkspaceTabInsertionFromTabTarget(
-        sequence.tabs,
-        drag.tabId,
-        hovered.tabId,
-        point.x,
-        hovered.rect,
+      const pointHitsSidebarTool = geometry.sidebar?.tabSequence?.areaControlRects.some((rect) =>
+        workspaceDropRectContains(rect, point),
       );
-      return insertion ? {
-        kind: 'tab-insertion',
-        destination: 'group',
-        groupId: headerTarget.groupId,
-        index: insertion.index,
-        anchorTabId: insertion.anchorTabId,
-        side: insertion.side,
-        rect: insertion.rect,
-      } : null;
-    }
+      if (pointHitsSidebarTool) {
+        if (drag.source === 'sidebar') return null;
+        return geometry.sidebar && canPlaceWorkspaceTabInSidebar(draggedTab)
+          ? { kind: 'sidebar', zone: 'center', rect: geometry.sidebar.panelRect }
+          : null;
+      }
 
-    if (geometry.sidebar?.tabSequence && workspaceDropRectContains(geometry.sidebar.tabSequence.railRect, point)) {
-      const sequence = geometry.sidebar?.tabSequence;
-      const hovered = sequence?.tabs.find((tab) => point.x < tab.rect.left + tab.rect.width) ?? sequence?.tabs.at(-1);
-      if (!sequence || !canPlaceWorkspaceTabInSidebar(draggedTab)) return null;
-      if (!hovered) return {
-        kind: 'tab-insertion',
-        destination: 'sidebar',
-        index: 0,
-        anchorTabId: null,
-        side: 'left',
-        rect: emptyWorkspaceTabInsertionRect(sequence.railRect),
-      };
-      const insertion = resolveWorkspaceTabInsertionFromTabTarget(
-        sequence.tabs,
-        drag.tabId,
-        hovered.tabId,
-        point.x,
-        hovered.rect,
+      // Cross-region Header insertion uses the pointer inside the destination rail.
+      const headerTarget = geometry.groups.find(
+        (group) =>
+          group.tabSequence && workspaceDropRectContains(group.tabSequence.railRect, point),
       );
-      return insertion ? {
-        kind: 'tab-insertion',
-        destination: 'sidebar',
-        index: insertion.index,
-        anchorTabId: insertion.anchorTabId,
-        side: insertion.side,
-        rect: insertion.rect,
-      } : null;
-    }
+      if (headerTarget) {
+        const sequence = headerTarget.tabSequence;
+        const hovered =
+          sequence?.tabs.find((tab) => point.x < tab.rect.left + tab.rect.width) ??
+          sequence?.tabs.at(-1);
+        if (!sequence) return null;
+        if (!hovered)
+          return {
+            kind: 'tab-insertion',
+            destination: 'group',
+            groupId: headerTarget.groupId,
+            index: 0,
+            anchorTabId: null,
+            side: 'left',
+            rect: emptyWorkspaceTabInsertionRect(sequence.railRect),
+          };
+        const insertion = resolveWorkspaceTabInsertionFromTabTarget(
+          sequence.tabs,
+          drag.tabId,
+          hovered.tabId,
+          point.x,
+          hovered.rect,
+        );
+        return insertion
+          ? {
+              kind: 'tab-insertion',
+              destination: 'group',
+              groupId: headerTarget.groupId,
+              index: insertion.index,
+              anchorTabId: insertion.anchorTabId,
+              side: insertion.side,
+              rect: insertion.rect,
+            }
+          : null;
+      }
 
-    if (geometry.sidebar && workspaceDropRectContains(geometry.sidebar.panelRect, point)) {
-      if (drag.source === 'sidebar') return null;
-      if (!canPlaceWorkspaceTabInSidebar(draggedTab)) return null;
-      const sequence = geometry.sidebar.tabSequence;
+      if (
+        geometry.sidebar?.tabSequence &&
+        workspaceDropRectContains(geometry.sidebar.tabSequence.railRect, point)
+      ) {
+        const sequence = geometry.sidebar?.tabSequence;
+        const hovered =
+          sequence?.tabs.find((tab) => point.x < tab.rect.left + tab.rect.width) ??
+          sequence?.tabs.at(-1);
+        if (!sequence || !canPlaceWorkspaceTabInSidebar(draggedTab)) return null;
+        if (!hovered)
+          return {
+            kind: 'tab-insertion',
+            destination: 'sidebar',
+            index: 0,
+            anchorTabId: null,
+            side: 'left',
+            rect: emptyWorkspaceTabInsertionRect(sequence.railRect),
+          };
+        const insertion = resolveWorkspaceTabInsertionFromTabTarget(
+          sequence.tabs,
+          drag.tabId,
+          hovered.tabId,
+          point.x,
+          hovered.rect,
+        );
+        return insertion
+          ? {
+              kind: 'tab-insertion',
+              destination: 'sidebar',
+              index: insertion.index,
+              anchorTabId: insertion.anchorTabId,
+              side: insertion.side,
+              rect: insertion.rect,
+            }
+          : null;
+      }
+
+      if (geometry.sidebar && workspaceDropRectContains(geometry.sidebar.panelRect, point)) {
+        if (drag.source === 'sidebar') return null;
+        if (!canPlaceWorkspaceTabInSidebar(draggedTab)) return null;
+        const sequence = geometry.sidebar.tabSequence;
+        if (sequence && workspaceDropRectContains(sequence.railRect, point)) return null;
+        return { kind: 'sidebar', zone: 'center', rect: geometry.sidebar.panelRect };
+      }
+
+      const target = geometry.groups.find((group) =>
+        workspaceDropRectContains(group.panelRect, point),
+      );
+      if (!target) return null;
+      const sequence = target.tabSequence;
       if (sequence && workspaceDropRectContains(sequence.railRect, point)) return null;
-      return { kind: 'sidebar', zone: 'center', rect: geometry.sidebar.panelRect };
-    }
-
-    const target = geometry.groups.find((group) => workspaceDropRectContains(group.panelRect, point));
-    if (!target) return null;
-    const sequence = target.tabSequence;
-    if (sequence && workspaceDropRectContains(sequence.railRect, point)) return null;
-    const zone = resolveWorkspaceTabDropZone(target.panelRect, target.bodyRect, point);
-    if (!zone) return null;
-    if (zone === 'center') {
-      return drag.source === 'group' && drag.groupId === target.groupId
-        ? null
-        : { kind: 'group', groupId: target.groupId, zone, rect: resolveWorkspaceDropPreviewRect(target.panelRect, zone) };
-    }
-    const sourceGroup = drag.groupId ? groupsById.get(drag.groupId) : undefined;
-    const emptiesOwnGroup = drag.source === 'group' && drag.groupId === target.groupId && sourceGroup?.tabIds.length === 1;
-    if (emptiesOwnGroup || !canSplitWorkspaceGroup(props.session, target.groupId)) return null;
-    return { kind: 'group', groupId: target.groupId, zone, rect: resolveWorkspaceDropPreviewRect(target.panelRect, zone) };
-  }, [groupsById, props.session, tabsById]);
+      const zone = resolveWorkspaceTabDropZone(target.panelRect, target.bodyRect, point);
+      if (!zone) return null;
+      if (zone === 'center') {
+        return drag.source === 'group' && drag.groupId === target.groupId
+          ? null
+          : {
+              kind: 'group',
+              groupId: target.groupId,
+              zone,
+              rect: resolveWorkspaceDropPreviewRect(target.panelRect, zone),
+            };
+      }
+      const sourceGroup = drag.groupId ? groupsById.get(drag.groupId) : undefined;
+      const emptiesOwnGroup =
+        drag.source === 'group' &&
+        drag.groupId === target.groupId &&
+        sourceGroup?.tabIds.length === 1;
+      if (emptiesOwnGroup || !canSplitWorkspaceGroup(props.session, target.groupId)) return null;
+      return {
+        kind: 'group',
+        groupId: target.groupId,
+        zone,
+        rect: resolveWorkspaceDropPreviewRect(target.panelRect, zone),
+      };
+    },
+    [groupsById, props.session, tabsById],
+  );
 
   /** Commits exactly the insertion or area target shown by the active feedback. */
-  const commitDrop = useCallback((event: MorphingTabDragEvent): void => {
-    const drag = sourceDragRef.current;
-    if (!drag || drag.kind !== 'workspace-tab') {
-      clearDrag();
-      return;
-    }
-
-    const resolved = resolveDropPreview(event);
-    let preserveInsertion = false;
-    if (resolved?.kind === 'tab-insertion') {
-      if (resolved.destination === 'sidebar') {
-        props.onMoveTab(drag.tabId, { kind: 'sidebar', index: resolved.index });
-        preserveInsertion = true;
-      } else if (resolved.groupId) {
-        props.onMoveTab(drag.tabId, { kind: 'group', groupId: resolved.groupId, index: resolved.index });
-        preserveInsertion = true;
+  const commitDrop = useCallback(
+    (event: MorphingTabDragEvent): void => {
+      const drag = sourceDragRef.current;
+      if (!drag || drag.kind !== 'workspace-tab') {
+        clearDrag();
+        return;
       }
-    } else if (resolved?.kind === 'sidebar') {
-      props.onMoveTab(drag.tabId, { kind: 'sidebar' });
-    } else if (resolved?.kind === 'group') {
-      props.onMoveTab(drag.tabId, resolved.zone === 'center'
-        ? { kind: 'group', groupId: resolved.groupId }
-        : { kind: 'split', groupId: resolved.groupId, direction: resolved.zone, groupIdHint: WorkspaceTabGroupIdSchema.parse(crypto.randomUUID()) });
-    }
-    if (!preserveInsertion) {
-      clearDrag();
-      return;
-    }
 
-    // Keep the destination gap for one paint so the committed item can replace
-    // it at the same slot without a collapse-and-expand flash.
-    setActiveTab(null);
-    setDropPreview(null);
-    externalSlotRef.current = null;
-    lastDragEventRef.current = null;
-    dragGeometryRef.current = null;
-    sourceDragRef.current = null;
-    pendingInsertionClearRef.current = requestAnimationFrame(() => {
-      externalInsertionStore.clear(drag.sessionId);
-      pendingInsertionClearRef.current = null;
-    });
-  }, [clearDrag, externalInsertionStore, props.onMoveTab, resolveDropPreview]);
+      const resolved = resolveDropPreview(event);
+      let preserveInsertion = false;
+      if (resolved?.kind === 'tab-insertion') {
+        if (resolved.destination === 'sidebar') {
+          props.onMoveTab(drag.tabId, { kind: 'sidebar', index: resolved.index });
+          preserveInsertion = true;
+        } else if (resolved.groupId) {
+          props.onMoveTab(drag.tabId, {
+            kind: 'group',
+            groupId: resolved.groupId,
+            index: resolved.index,
+          });
+          preserveInsertion = true;
+        }
+      } else if (resolved?.kind === 'sidebar') {
+        props.onMoveTab(drag.tabId, { kind: 'sidebar' });
+      } else if (resolved?.kind === 'group') {
+        props.onMoveTab(
+          drag.tabId,
+          resolved.zone === 'center'
+            ? { kind: 'group', groupId: resolved.groupId }
+            : {
+                kind: 'split',
+                groupId: resolved.groupId,
+                direction: resolved.zone,
+                groupIdHint: WorkspaceTabGroupIdSchema.parse(crypto.randomUUID()),
+              },
+        );
+      }
+      if (!preserveInsertion) {
+        clearDrag();
+        return;
+      }
+
+      // Keep the destination gap for one paint so the committed item can replace
+      // it at the same slot without a collapse-and-expand flash.
+      setActiveTab(null);
+      setDropPreview(null);
+      externalSlotRef.current = null;
+      lastDragEventRef.current = null;
+      dragGeometryRef.current = null;
+      sourceDragRef.current = null;
+      pendingInsertionClearRef.current = requestAnimationFrame(() => {
+        externalInsertionStore.clear(drag.sessionId);
+        pendingInsertionClearRef.current = null;
+      });
+    },
+    [clearDrag, externalInsertionStore, props.onMoveTab, resolveDropPreview],
+  );
   const dragHandlerRef = useRef<(event: MorphingTabDragEvent) => boolean>(() => false);
   dragHandlerRef.current = (event) => {
     if (event.phase === 'start') {
@@ -965,7 +1218,9 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
         pendingInsertionClearRef.current = null;
       }
       externalInsertionStore.clear();
-      const group = props.session.tabGroups.find((candidate) => candidate.tabIds.includes(event.id));
+      const group = props.session.tabGroups.find((candidate) =>
+        candidate.tabIds.includes(event.id),
+      );
       sourceDragRef.current = {
         kind: 'workspace-tab',
         sessionId: crypto.randomUUID(),
@@ -980,13 +1235,19 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
     const source = sourceDragRef.current;
     const geometry = dragGeometryRef.current;
     if (!source || !geometry) return false;
-    if (event.phase === 'cancel') { clearDrag(); return false; }
+    if (event.phase === 'cancel') {
+      clearDrag();
+      return false;
+    }
     lastDragEventRef.current = event;
-    const rail = source.source === 'sidebar' ? geometry.sidebar?.tabSequence?.railRect
-      : geometry.groups.find((group) => group.groupId === source.groupId)?.tabSequence?.railRect;
+    const rail =
+      source.source === 'sidebar'
+        ? geometry.sidebar?.tabSequence?.railRect
+        : geometry.groups.find((group) => group.groupId === source.groupId)?.tabSequence?.railRect;
     const local = Boolean(rail && workspaceDropRectContains(rail, { x: event.x, y: event.y }));
     if (event.phase === 'end') {
-      if (local) clearDrag(); else commitDrop(event);
+      if (local) clearDrag();
+      else commitDrop(event);
       return !local;
     }
     if (local) {
@@ -999,13 +1260,17 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
     setActiveTab(tabsById.get(event.id) ?? null);
     const preview = resolveDropPreview(event);
     if (preview?.kind === 'tab-insertion') {
-      const key = preview.destination === 'sidebar'
-        ? sidebarInsertionTargetKey
-        : preview.groupId ? groupInsertionTargetKey(preview.groupId) : null;
+      const key =
+        preview.destination === 'sidebar'
+          ? sidebarInsertionTargetKey
+          : preview.groupId
+            ? groupInsertionTargetKey(preview.groupId)
+            : null;
       if (key) {
-        const insertionIndex = preview.destination === 'sidebar'
-          ? props.sidebarTools.length + preview.index
-          : preview.index;
+        const insertionIndex =
+          preview.destination === 'sidebar'
+            ? props.sidebarTools.length + preview.index
+            : preview.index;
         externalInsertionStore.set({
           key,
           insertion: {
@@ -1015,37 +1280,57 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
           },
         });
         const measuredSlot = externalSlotRef.current;
-        const matchingSlot = measuredSlot?.key === key
-          && measuredSlot.rect.sessionId === source.sessionId
-          && measuredSlot.rect.id === source.tabId
-          && measuredSlot.rect.index === insertionIndex
-          ? measuredSlot.rect
-          : null;
+        const matchingSlot =
+          measuredSlot?.key === key &&
+          measuredSlot.rect.sessionId === source.sessionId &&
+          measuredSlot.rect.id === source.tabId &&
+          measuredSlot.rect.index === insertionIndex
+            ? measuredSlot.rect
+            : null;
         updateFloatingPreview(event, matchingSlot);
-        setDropPreview((current) => current === null ? current : null);
+        setDropPreview((current) => (current === null ? current : null));
         return true;
       }
     }
     externalInsertionStore.clear(source.sessionId);
     externalSlotRef.current = null;
     updateFloatingPreview(event);
-    setDropPreview((current) => workspaceDropPreviewEqual(current, preview) ? current : preview);
+    setDropPreview((current) => (workspaceDropPreviewEqual(current, preview) ? current : preview));
     return true;
   };
-  const handleTabDrag = useCallback((event: MorphingTabDragEvent) => dragHandlerRef.current(event), []);
-  const childProps = useMemo(() => ({
-    ...props,
-    externalInsertionStore,
-    onExternalInsertionRectChange: handleExternalInsertionRectChange,
-    onTabDrag: handleTabDrag,
-  }), [externalInsertionStore, handleExternalInsertionRectChange, handleTabDrag, props]);
+  const handleTabDrag = useCallback(
+    (event: MorphingTabDragEvent) => dragHandlerRef.current(event),
+    [],
+  );
+  const childProps = useMemo(
+    () => ({
+      ...props,
+      externalInsertionStore,
+      onExternalInsertionRectChange: handleExternalInsertionRectChange,
+      onTabDrag: handleTabDrag,
+    }),
+    [externalInsertionStore, handleExternalInsertionRectChange, handleTabDrag, props],
+  );
   return (
     <>
-      <div ref={layoutRootRef} className="relative isolate flex min-h-0 min-w-0 flex-1 overflow-hidden" data-workspace-tab-layout-root>
-        <WorkspaceMainArea firstGroupId={leafIds[0]!} groupsById={groupsById} lastGroupId={leafIds.at(-1)!} props={childProps} tabsById={tabsById} />
+      <div
+        ref={layoutRootRef}
+        className="relative isolate flex min-h-0 min-w-0 flex-1 overflow-hidden"
+        data-workspace-tab-layout-root
+      >
+        <WorkspaceMainArea
+          firstGroupId={leafIds[0]!}
+          groupsById={groupsById}
+          lastGroupId={leafIds.at(-1)!}
+          props={childProps}
+          tabsById={tabsById}
+        />
         {/* Keep the Sidebar in layout so its width can transition to and from zero. */}
         <aside
-          className={cn('workspace-tools-sidebar relative flex min-w-0 shrink-0 select-none flex-col overflow-visible border-l', !props.sidebarVisible && 'border-transparent')}
+          className={cn(
+            'workspace-tools-sidebar relative flex min-w-0 shrink-0 select-none flex-col overflow-visible border-l',
+            !props.sidebarVisible && 'border-transparent',
+          )}
           data-workspace-tab-sidebar
           data-workspace-tools-sidebar
           style={{ width: props.sidebarWidth }}
@@ -1055,16 +1340,39 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
           {props.sidebarResizeHandle}
           <WorkspaceTabSidebar props={childProps} />
         </aside>
-        <WorkspaceSurfacePlane layoutRootRef={layoutRootRef} anchorRevision={surfaceAnchorRevision} tabIds={props.surfaceTabIds}>
+        <WorkspaceSurfacePlane
+          layoutRootRef={layoutRootRef}
+          anchorRevision={surfaceAnchorRevision}
+          tabIds={props.surfaceTabIds}
+        >
           {props.retainedContent}
         </WorkspaceSurfacePlane>
         {props.overlayContent}
       </div>
       <WorkspaceGlobalDropOverlay preview={dropPreview} />
-      {activeTab ? createPortal(<div ref={floatingRef} className="pointer-events-none fixed left-0 top-0 flex items-center gap-2 rounded-lg border bg-background px-3 shadow-lg"
-        style={{ transform: 'translate3d(' + floatingPositionRef.current.x + 'px,' + floatingPositionRef.current.y + 'px,0)', width: floatingPositionRef.current.width, height: floatingPositionRef.current.height, zIndex: WORKSPACE_SURFACE_LAYERS.dragOverlay }}>
-        {props.renderTabIcon(activeTab)}<span className="truncate">{props.getTabTitle(activeTab)}</span>
-      </div>, document.body) : null}
+      {activeTab
+        ? createPortal(
+            <div
+              ref={floatingRef}
+              className="pointer-events-none fixed left-0 top-0 flex items-center gap-2 rounded-lg border bg-background px-3 shadow-lg"
+              style={{
+                transform:
+                  'translate3d(' +
+                  floatingPositionRef.current.x +
+                  'px,' +
+                  floatingPositionRef.current.y +
+                  'px,0)',
+                width: floatingPositionRef.current.width,
+                height: floatingPositionRef.current.height,
+                zIndex: WORKSPACE_SURFACE_LAYERS.dragOverlay,
+              }}
+            >
+              {props.renderTabIcon(activeTab)}
+              <span className="truncate">{props.getTabTitle(activeTab)}</span>
+            </div>,
+            document.body,
+          )
+        : null}
     </>
   );
 }
@@ -1073,39 +1381,41 @@ function WorkspaceTabLayoutComponent(props: WorkspaceTabLayoutProps) {
 export const WorkspaceTabLayout = memo(WorkspaceTabLayoutComponent, (previous, next) => {
   const previousSidebar = previous.session.sidebar;
   const nextSidebar = next.session.sidebar;
-  return previous.session.workspaceId === next.session.workspaceId
-    && previous.session.tabs === next.session.tabs
-    && previous.session.tabGroups === next.session.tabGroups
-    && previous.session.mainLayout === next.session.mainLayout
-    && previous.session.activeTabId === next.session.activeTabId
-    && previous.session.focusedGroupId === next.session.focusedGroupId
-    && previousSidebar.activeTool === nextSidebar.activeTool
-    && previousSidebar.activeTabId === nextSidebar.activeTabId
-    && previousSidebar.tabIds === nextSidebar.tabIds
-    && previous.mainMinWidth === next.mainMinWidth
-    && previous.mainAriaLabel === next.mainAriaLabel
-    && previous.sidebarAriaLabel === next.sidebarAriaLabel
-    && previous.sidebarVisible === next.sidebarVisible
-    && previous.sidebarWidth === next.sidebarWidth
-    && previous.sidebarResizeHandle === next.sidebarResizeHandle
-    && previous.sidebarTools === next.sidebarTools
-    && previous.startContent === next.startContent
-    && previous.endContent === next.endContent
-    && previous.emptyContent === next.emptyContent
-    && previous.retainedContent === next.retainedContent
-    && previous.overlayContent === next.overlayContent
-    && previous.surfaceTabIds === next.surfaceTabIds
-    && previous.surfaceAnchorRevision === next.surfaceAnchorRevision
-    && previous.createControl === next.createControl
-    && previous.renderTabContent === next.renderTabContent
-    && previous.renderTabIcon === next.renderTabIcon
-    && previous.getTabTitle === next.getTabTitle
-    && previous.onActivateTab === next.onActivateTab
-    && previous.onPinTab === next.onPinTab
-    && previous.onActivateTool === next.onActivateTool
-    && previous.onCloseTab === next.onCloseTab
-    && previous.onReorderSidebarTabs === next.onReorderSidebarTabs
-    && previous.onMoveTab === next.onMoveTab
-    && previous.onReorderTabs === next.onReorderTabs
-    && previous.onResizeSplit === next.onResizeSplit;
+  return (
+    previous.session.workspaceId === next.session.workspaceId &&
+    previous.session.tabs === next.session.tabs &&
+    previous.session.tabGroups === next.session.tabGroups &&
+    previous.session.mainLayout === next.session.mainLayout &&
+    previous.session.activeTabId === next.session.activeTabId &&
+    previous.session.focusedGroupId === next.session.focusedGroupId &&
+    previousSidebar.activeTool === nextSidebar.activeTool &&
+    previousSidebar.activeTabId === nextSidebar.activeTabId &&
+    previousSidebar.tabIds === nextSidebar.tabIds &&
+    previous.mainMinWidth === next.mainMinWidth &&
+    previous.mainAriaLabel === next.mainAriaLabel &&
+    previous.sidebarAriaLabel === next.sidebarAriaLabel &&
+    previous.sidebarVisible === next.sidebarVisible &&
+    previous.sidebarWidth === next.sidebarWidth &&
+    previous.sidebarResizeHandle === next.sidebarResizeHandle &&
+    previous.sidebarTools === next.sidebarTools &&
+    previous.startContent === next.startContent &&
+    previous.endContent === next.endContent &&
+    previous.emptyContent === next.emptyContent &&
+    previous.retainedContent === next.retainedContent &&
+    previous.overlayContent === next.overlayContent &&
+    previous.surfaceTabIds === next.surfaceTabIds &&
+    previous.surfaceAnchorRevision === next.surfaceAnchorRevision &&
+    previous.createControl === next.createControl &&
+    previous.renderTabContent === next.renderTabContent &&
+    previous.renderTabIcon === next.renderTabIcon &&
+    previous.getTabTitle === next.getTabTitle &&
+    previous.onActivateTab === next.onActivateTab &&
+    previous.onPinTab === next.onPinTab &&
+    previous.onActivateTool === next.onActivateTool &&
+    previous.onCloseTab === next.onCloseTab &&
+    previous.onReorderSidebarTabs === next.onReorderSidebarTabs &&
+    previous.onMoveTab === next.onMoveTab &&
+    previous.onReorderTabs === next.onReorderTabs &&
+    previous.onResizeSplit === next.onResizeSplit
+  );
 });

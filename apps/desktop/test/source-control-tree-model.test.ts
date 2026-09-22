@@ -4,10 +4,28 @@ import type { GitFileChange } from '@hearth/contracts';
 import { projectSourceControlRows } from '../src/renderer/features/source-control/source-control-tree-model';
 
 const entries: GitFileChange[] = [
-  { area: 'unstaged', path: 'apps/desktop/src/main.ts', status: 'modified', additions: 3, deletions: 1 },
-  { area: 'unstaged', path: 'apps/desktop/package.json', status: 'modified', additions: 1, deletions: 0 },
+  {
+    area: 'unstaged',
+    path: 'apps/desktop/src/main.ts',
+    status: 'modified',
+    additions: 3,
+    deletions: 1,
+  },
+  {
+    area: 'unstaged',
+    path: 'apps/desktop/package.json',
+    status: 'modified',
+    additions: 1,
+    deletions: 0,
+  },
   { area: 'unstaged', path: 'README.md', status: 'modified' },
-  { area: 'staged', path: 'apps/desktop/src/main.ts', status: 'modified', additions: 2, deletions: 0 },
+  {
+    area: 'staged',
+    path: 'apps/desktop/src/main.ts',
+    status: 'modified',
+    additions: 2,
+    deletions: 0,
+  },
 ];
 
 describe('Source Control tree projection', () => {
@@ -44,7 +62,12 @@ describe('Source Control tree projection', () => {
   });
 
   test('persists explicit directory collapses without changing new directory defaults', () => {
-    const rows = projectSourceControlRows(entries, 'tree', new Set(['unstaged:apps/desktop']), new Set());
+    const rows = projectSourceControlRows(
+      entries,
+      'tree',
+      new Set(['unstaged:apps/desktop']),
+      new Set(),
+    );
     const collapsed = rows.find((row) => row.id === 'directory:unstaged:apps/desktop');
 
     expect(collapsed?.expanded).toBeFalse();
@@ -76,7 +99,12 @@ describe('Source Control tree projection', () => {
   });
 
   test('keeps collapsed area rows and omits only their descendants', () => {
-    const rows = projectSourceControlRows(entries, 'tree', new Set(['unstaged:apps']), new Set(['unstaged']));
+    const rows = projectSourceControlRows(
+      entries,
+      'tree',
+      new Set(['unstaged:apps']),
+      new Set(['unstaged']),
+    );
     const unstagedArea = rows.find((row) => row.id === 'area:unstaged');
 
     expect(unstagedArea).toMatchObject({ expanded: false, fileCount: 3 });

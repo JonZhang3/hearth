@@ -84,7 +84,10 @@ export function terminalEventsAfterSequence(
 }
 
 /** Detects whether queued live events can be replayed without requiring a new snapshot. */
-export function hasTerminalSequenceGap(events: ReadonlyArray<TerminalDataEvent>, throughSequence: number): boolean {
+export function hasTerminalSequenceGap(
+  events: ReadonlyArray<TerminalDataEvent>,
+  throughSequence: number,
+): boolean {
   let expectedSequence = throughSequence + 1;
   for (const event of events) {
     if (event.sequence <= throughSequence) continue;

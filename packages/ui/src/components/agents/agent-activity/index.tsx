@@ -1,8 +1,8 @@
-"use client";
+'use client';
 // beui.dev/components/agents/agent-activity
 
-import { ChevronDown } from "@hearth/ui/components/agents/hugeicons";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { ChevronDown } from '@hearth/ui/components/agents/hugeicons';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   type ReactNode,
   useCallback,
@@ -11,21 +11,13 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-} from "react";
-import { ThinkingShimmer } from "@hearth/ui/components/agents/loading-states/thinking-shimmer";
-import { AgentDisclosure } from "@hearth/ui/components/agents/agent-disclosure";
-import {
-  EASE_OUT,
-  SPRING_LAYOUT,
-  SPRING_SWAP,
-} from "@hearth/ui/lib/ease";
-import { cn } from "@hearth/ui/lib/utils";
-import { ActivityRow } from "./activity-row";
-import type {
-  AgentActivityContentType,
-  AgentActivityItem,
-  AgentActivityProps,
-} from "./types";
+} from 'react';
+import { ThinkingShimmer } from '@hearth/ui/components/agents/loading-states/thinking-shimmer';
+import { AgentDisclosure } from '@hearth/ui/components/agents/agent-disclosure';
+import { EASE_OUT, SPRING_LAYOUT, SPRING_SWAP } from '@hearth/ui/lib/ease';
+import { cn } from '@hearth/ui/lib/utils';
+import { ActivityRow } from './activity-row';
+import type { AgentActivityContentType, AgentActivityItem, AgentActivityProps } from './types';
 
 export type {
   AgentActivityContentType,
@@ -40,7 +32,7 @@ export type {
   AgentSearchResult,
   AgentStepStatus,
   AgentTraceKind,
-} from "./types";
+} from './types';
 
 function formatDuration(duration: number) {
   const seconds = Math.max(0, Math.round(duration));
@@ -77,15 +69,15 @@ function useControllableOpen({
 
 function getContentType(items: AgentActivityItem[]): AgentActivityContentType {
   const first = items[0]?.type;
-  return first && items.every((item) => item.type === first) ? first : "mixed";
+  return first && items.every((item) => item.type === first) ? first : 'mixed';
 }
 
 function getActiveLabel(type: AgentActivityContentType) {
-  if (type === "search") return "Searching the web…";
-  if (type === "tool") return "Running tools…";
-  if (type === "trace") return "Working through the run…";
-  if (type === "mixed") return "Working through it…";
-  return "Thinking…";
+  if (type === 'search') return 'Searching the web…';
+  if (type === 'tool') return 'Running tools…';
+  if (type === 'trace') return 'Working through the run…';
+  if (type === 'mixed') return 'Working through it…';
+  return 'Thinking…';
 }
 
 function getSummary(
@@ -93,33 +85,31 @@ function getSummary(
   items: AgentActivityItem[],
   duration: number,
 ): ReactNode {
-  if (type === "step" || type === "text") {
+  if (type === 'step' || type === 'text') {
     return (
       <>
         Thought for <span className="tabular-nums">{formatDuration(duration)}</span>
       </>
     );
   }
-  if (type === "search") return "Searched the web";
-  if (type === "tool") {
-    return `Ran ${items.length} ${items.length === 1 ? "tool" : "tools"}`;
+  if (type === 'search') return 'Searched the web';
+  if (type === 'tool') {
+    return `Ran ${items.length} ${items.length === 1 ? 'tool' : 'tools'}`;
   }
-  if (type === "trace") {
+  if (type === 'trace') {
     const messages = items.filter(
-      (item) =>
-        item.type === "trace" &&
-        (item.kind === "thinking" || item.kind === "message"),
+      (item) => item.type === 'trace' && (item.kind === 'thinking' || item.kind === 'message'),
     ).length;
     const tools = items.length - messages;
-    return `${tools} ${tools === 1 ? "tool call" : "tool calls"}, ${messages} ${messages === 1 ? "message" : "messages"}`;
+    return `${tools} ${tools === 1 ? 'tool call' : 'tool calls'}, ${messages} ${messages === 1 ? 'message' : 'messages'}`;
   }
-  return `Completed ${items.length} ${items.length === 1 ? "step" : "steps"}`;
+  return `Completed ${items.length} ${items.length === 1 ? 'step' : 'steps'}`;
 }
 
 export function AgentActivity({
   items,
   contentType: initialContentType,
-  status = "working",
+  status = 'working',
   duration = 0,
   open,
   defaultOpen = false,
@@ -146,17 +136,13 @@ export function AgentActivity({
     defaultOpen,
     onOpenChange,
   });
-  const working = status === "working";
+  const working = status === 'working';
   const expanded = working || currentOpen;
-  const contentType = items.length
-    ? getContentType(items)
-    : (initialContentType ?? "mixed");
+  const contentType = items.length ? getContentType(items) : (initialContentType ?? 'mixed');
   const cappedHeight = Math.min(contentHeight, Math.max(0, maxHeight));
   const viewportHeight = working ? Math.max(0, maxHeight) : cappedHeight;
   const capped = contentHeight > maxHeight;
-  const streamOffset = working
-    ? Math.min(0, viewportHeight - contentHeight)
-    : 0;
+  const streamOffset = working ? Math.min(0, viewportHeight - contentHeight) : 0;
 
   useLayoutEffect(() => {
     const node = contentRef.current;
@@ -165,14 +151,14 @@ export function AgentActivity({
     const measure = () => setContentHeight(node.offsetHeight);
     measure();
 
-    if (typeof ResizeObserver === "undefined") return;
+    if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
-    if (previousStatus.current === "working" && status === "complete") {
+    if (previousStatus.current === 'working' && status === 'complete') {
       setOpen(!collapseOnComplete);
     }
     previousStatus.current = status;
@@ -188,16 +174,16 @@ export function AgentActivity({
   const completedSummary = summary ?? getSummary(contentType, items, duration);
   const maskImage = capped
     ? working
-      ? "linear-gradient(to bottom, transparent, black 12px)"
-      : "linear-gradient(to bottom, transparent, black 12px, black calc(100% - 12px), transparent)"
+      ? 'linear-gradient(to bottom, transparent, black 12px)'
+      : 'linear-gradient(to bottom, transparent, black 12px, black calc(100% - 12px), transparent)'
     : undefined;
 
   return (
     <div
-      data-state={working ? "working" : expanded ? "open" : "closed"}
+      data-state={working ? 'working' : expanded ? 'open' : 'closed'}
       data-content={contentType}
       aria-busy={working}
-      className={cn("w-full text-sm", className)}
+      className={cn('w-full text-sm', className)}
     >
       {working ? (
         <div
@@ -205,9 +191,11 @@ export function AgentActivity({
           role="status"
           className="flex h-7 min-w-0 items-center text-muted-foreground"
         >
-          {renderWorkingStatus
-            ? renderWorkingStatus({ label: liveLabel, duration })
-            : <ThinkingShimmer>{liveLabel}</ThinkingShimmer>}
+          {renderWorkingStatus ? (
+            renderWorkingStatus({ label: liveLabel, duration })
+          ) : (
+            <ThinkingShimmer>{liveLabel}</ThinkingShimmer>
+          )}
         </div>
       ) : (
         <button
@@ -244,8 +232,8 @@ export function AgentActivity({
         <div
           ref={viewportRef}
           className={cn(
-            "scrollbar-hide pr-1",
-            capped && expanded && !working ? "overflow-y-auto" : "overflow-y-hidden",
+            'scrollbar-hide pr-1',
+            capped && expanded && !working ? 'overflow-y-auto' : 'overflow-y-hidden',
           )}
           style={{ height: viewportHeight, maskImage, WebkitMaskImage: maskImage }}
         >
@@ -255,7 +243,7 @@ export function AgentActivity({
             initial={false}
             animate={{ y: streamOffset }}
             transition={reduce ? { duration: 0 } : SPRING_LAYOUT}
-            className={cn("space-y-0.5 py-2", contentClassName)}
+            className={cn('space-y-0.5 py-2', contentClassName)}
           >
             <AnimatePresence mode="popLayout">
               {items.map((item) => (

@@ -8,14 +8,14 @@ export function splitTerminalInput(value: string): string[] {
   for (const character of value) {
     const characterBytes = utf8CodePointBytes(character.codePointAt(0)!);
     if (currentBytes + characterBytes > INPUT_LIMIT_BYTES && current.length > 0) {
-      chunks.push(current.join(""));
+      chunks.push(current.join(''));
       current = [];
       currentBytes = 0;
     }
     current.push(character);
     currentBytes += characterBytes;
   }
-  if (current.length > 0) chunks.push(current.join(""));
+  if (current.length > 0) chunks.push(current.join(''));
   return chunks;
 }
 

@@ -2,7 +2,7 @@ import {
   decideRuntimeTerminalFit,
   isUsableTerminalDimensions,
   type TerminalDimensions,
-} from "./terminal-layout";
+} from './terminal-layout';
 
 export interface StableTerminalFitSchedulerOptions {
   cancelFrame: (handle: number) => void;
@@ -14,9 +14,7 @@ export interface StableTerminalFitSchedulerOptions {
 }
 
 /** Coalesces layout notifications into one bounded stable-grid fit operation. */
-export function createStableTerminalFitScheduler(
-  options: StableTerminalFitSchedulerOptions,
-) {
+export function createStableTerminalFitScheduler(options: StableTerminalFitSchedulerOptions) {
   // Keep browser callbacks detached from the options object. Calling native Web APIs
   // as object methods changes their receiver and can throw `Illegal invocation`.
   const { cancelFrame, requestFrame } = options;
@@ -46,12 +44,12 @@ export function createStableTerminalFitScheduler(
           proposed,
           sampledFrames,
         );
-        if (decision === "fit") {
+        if (decision === 'fit') {
           pendingFrame = undefined;
           options.fit();
           return;
         }
-        if (decision === "abort" || decision === "complete") {
+        if (decision === 'abort' || decision === 'complete') {
           pendingFrame = undefined;
           return;
         }

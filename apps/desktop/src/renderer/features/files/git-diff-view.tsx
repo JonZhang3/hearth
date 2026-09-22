@@ -40,29 +40,41 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
   const editable = isEditableGitDiffSource(tab.source);
 
   /** Reloads mutable Git snapshots while discarding completions from an obsolete tab source. */
-  const load = useCallback((initial: boolean) => {
-    const generation = requestGenerationRef.current + 1;
-    requestGenerationRef.current = generation;
-    if (initial) setState({ status: 'loading' });
-    // Session preference writes reparse tab objects. Only a semantic source change may restart this request.
-    const source = sourceRef.current;
-    if (gitDiffRequestIdentity({ workspaceId: tab.workspaceId, source }) !== requestIdentity) return;
-    void window.hearth.git.diff(tab.workspaceId, source).then((result) => {
-      if (requestGenerationRef.current !== generation) return;
-      setState((current) => mergeGitDiffResult(current, result));
-    }).catch(() => {
-      if (requestGenerationRef.current !== generation) return;
-      setState(mergeGitDiffRefreshError);
-    });
-    return () => {
-      if (requestGenerationRef.current === generation) requestGenerationRef.current += 1;
-    };
-  }, [requestIdentity]);
+  const load = useCallback(
+    (initial: boolean) => {
+      const generation = requestGenerationRef.current + 1;
+      requestGenerationRef.current = generation;
+      if (initial) setState({ status: 'loading' });
+      // Session preference writes reparse tab objects. Only a semantic source change may restart this request.
+      const source = sourceRef.current;
+      if (gitDiffRequestIdentity({ workspaceId: tab.workspaceId, source }) !== requestIdentity)
+        return;
+      void window.hearth.git
+        .diff(tab.workspaceId, source)
+        .then((result) => {
+          if (requestGenerationRef.current !== generation) return;
+          setState((current) => mergeGitDiffResult(current, result));
+        })
+        .catch(() => {
+          if (requestGenerationRef.current !== generation) return;
+          setState(mergeGitDiffRefreshError);
+        });
+      return () => {
+        if (requestGenerationRef.current === generation) requestGenerationRef.current += 1;
+      };
+    },
+    [requestIdentity],
+  );
 
   useEffect(() => load(true), [load]);
 
   useEffect(() => {
-    if (tab.source.kind === 'commit' || tab.source.kind === 'chat-checkpoint' || tab.source.kind === 'chat-activity') return;
+    if (
+      tab.source.kind === 'commit' ||
+      tab.source.kind === 'chat-checkpoint' ||
+      tab.source.kind === 'chat-activity'
+    )
+      return;
     let cancelLoad: (() => void) | undefined;
     let timer: number | undefined;
     const refresh = (): void => {
@@ -72,11 +84,12 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
         cancelLoad = load(false);
       }, 150);
     };
-    const unsubscribeFiles = tab.source.kind === 'status'
-      ? window.hearth.files.onChanged((event) => {
-        if (event.workspaceId === tab.workspaceId) refresh();
-      })
-      : undefined;
+    const unsubscribeFiles =
+      tab.source.kind === 'status'
+        ? window.hearth.files.onChanged((event) => {
+            if (event.workspaceId === tab.workspaceId) refresh();
+          })
+        : undefined;
     const unsubscribeGit = window.hearth.git.onChanged((event) => {
       if (event.workspaceId === tab.workspaceId) refresh();
     });
@@ -89,10 +102,12 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
   }, [load, tab.source.kind, tab.workspaceId]);
 
   useEffect(() => {
-    if (editable && state.status === 'ready') syncWorkingCopy(tab, state.modified, state.modifiedBaseline);
+    if (editable && state.status === 'ready')
+      syncWorkingCopy(tab, state.modified, state.modifiedBaseline);
   }, [editable, state, syncWorkingCopy, tab]);
 
-  const dirty = editable && Boolean(workingCopy && workingCopy.content !== workingCopy.savedContent);
+  const dirty =
+    editable && Boolean(workingCopy && workingCopy.content !== workingCopy.savedContent);
 
   useEffect(() => {
     if (!workingCopy?.conflict) {
@@ -103,9 +118,12 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
       setConflictContent('');
       return;
     }
-    void window.hearth.files.read(tab.workspaceId, tab.source.path).then((result) => {
-      if (result.kind === 'text') setConflictContent(result.content);
-    }).catch(() => setConflictContent(undefined));
+    void window.hearth.files
+      .read(tab.workspaceId, tab.source.path)
+      .then((result) => {
+        if (result.kind === 'text') setConflictContent(result.content);
+      })
+      .catch(() => setConflictContent(undefined));
   }, [tab.source.path, tab.workspaceId, workingCopy?.conflict]);
   const save = useCallback((): void => {
     if (dirty) void saveWorkingCopy(tab.id);
@@ -124,23 +142,39 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
   }, [editable, save]);
 
   const sourceSummary = gitDiffSourceSummary(tab.source);
-  const sourceLabel = sourceSummary.key === 'sourceControl.comparisonAgainst'
-    ? t(sourceSummary.key, sourceSummary.values)
-    : sourceSummary.key === 'sourceControl.diffToolbar.commitSource'
+  const sourceLabel =
+    sourceSummary.key === 'sourceControl.comparisonAgainst'
       ? t(sourceSummary.key, sourceSummary.values)
-      : t(sourceSummary.key);
+      : sourceSummary.key === 'sourceControl.diffToolbar.commitSource'
+        ? t(sourceSummary.key, sourceSummary.values)
+        : t(sourceSummary.key);
 
   if (state.status === 'loading') return <Skeleton className="m-4 min-h-0 flex-1" />;
   if (state.status === 'patch') {
-    return <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-2">
-        <span className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground" title={sourceLabel}>{sourceLabel}</span>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={t('chatResponse.copy')} onClick={() => void window.hearth.clipboard.writeText(state.patch)}>
-          <HugeiconsIcon icon={Copy01Icon} className="size-4" aria-hidden="true" />
-        </Button>
-      </header>
-      <div className="min-h-0 flex-1 overflow-hidden"><UnifiedPatchViewer patch={state.patch} /></div>
-    </div>;
+    return (
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-2">
+          <span
+            className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground"
+            title={sourceLabel}
+          >
+            {sourceLabel}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('chatResponse.copy')}
+            onClick={() => void window.hearth.clipboard.writeText(state.patch)}
+          >
+            <HugeiconsIcon icon={Copy01Icon} className="size-4" aria-hidden="true" />
+          </Button>
+        </header>
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <UnifiedPatchViewer patch={state.patch} />
+        </div>
+      </div>
+    );
   }
   if (state.status !== 'ready') {
     const key = state.status === 'error' ? 'loadFailed' : state.kind;
@@ -158,10 +192,22 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
       {workingCopy?.conflict && conflictContent !== undefined ? (
         <div className="flex shrink-0 items-center gap-2 border-b bg-muted px-3 py-2 text-xs">
           <span className="mr-auto">{t('editor.saveConflict')}</span>
-          <Button size="sm" variant="outline" onClick={() => void resolveConflict(tab.id, 'reload', conflictContent, workingCopy.conflict!)}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void resolveConflict(tab.id, 'reload', conflictContent, workingCopy.conflict!)
+            }
+          >
             {t('editor.reloadFromDisk')}
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => void resolveConflict(tab.id, 'keep', conflictContent, workingCopy.conflict!)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              void resolveConflict(tab.id, 'keep', conflictContent, workingCopy.conflict!)
+            }
+          >
             {t('editor.keepDraft')}
           </Button>
         </div>
@@ -169,7 +215,7 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
       <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
         <FileDiffViewer
           original={state.original}
-          modified={editable ? workingCopy?.content ?? state.modified : state.modified}
+          modified={editable ? (workingCopy?.content ?? state.modified) : state.modified}
           language={detectLanguage(tab.source.path)}
           modelPath={`hearth-git-diff://${tab.workspaceId}/${encodeURIComponent(tab.source.path)}/${tab.id}`}
           toolbar={{

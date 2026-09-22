@@ -4,7 +4,39 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { parseProjectCloneRemoteUrl, ProjectAddInputSchema, ProjectCloneInputSchema, ProjectCreateInputSchema, ProjectDisplayNameSchema, ProjectIdSchema, ProjectSchema, ProjectUpdateInputSchema, WorkspaceCreateInputSchema, WorkspaceIdSchema, WorkspaceReferenceSearchInputSchema, WorkspaceSchema, WorkspaceUpdateInputSchema, type Project, type ProjectAddInput, type ProjectAddResult, type ProjectCloneInput, type ProjectCloneProgressEvent, type ProjectCloneProgressPhase, type ProjectCreateInput, type ProjectId, type ProjectWithWorkspaces, type Workspace, type WorkspaceCreateInput, type WorkspaceCreateOptions, type WorkspaceCreateReference, type WorkspaceCreateResult, type WorkspaceId, type WorkspaceReferenceSearchInput, type WorkspaceReferenceSearchResult, type WorkspaceRemoveInspection } from '@hearth/contracts';
+import {
+  parseProjectCloneRemoteUrl,
+  ProjectAddInputSchema,
+  ProjectCloneInputSchema,
+  ProjectCreateInputSchema,
+  ProjectDisplayNameSchema,
+  ProjectIdSchema,
+  ProjectSchema,
+  ProjectUpdateInputSchema,
+  WorkspaceCreateInputSchema,
+  WorkspaceIdSchema,
+  WorkspaceReferenceSearchInputSchema,
+  WorkspaceSchema,
+  WorkspaceUpdateInputSchema,
+  type Project,
+  type ProjectAddInput,
+  type ProjectAddResult,
+  type ProjectCloneInput,
+  type ProjectCloneProgressEvent,
+  type ProjectCloneProgressPhase,
+  type ProjectCreateInput,
+  type ProjectId,
+  type ProjectWithWorkspaces,
+  type Workspace,
+  type WorkspaceCreateInput,
+  type WorkspaceCreateOptions,
+  type WorkspaceCreateReference,
+  type WorkspaceCreateResult,
+  type WorkspaceId,
+  type WorkspaceReferenceSearchInput,
+  type WorkspaceReferenceSearchResult,
+  type WorkspaceRemoveInspection,
+} from '@hearth/contracts';
 import { HearthRuntimeError } from './errors.ts';
 import type { RuntimeEventBus } from './event-bus.ts';
 import type { ProjectIconCache } from './project-icon-cache.ts';
@@ -15,7 +47,20 @@ const PROJECT_CLONE_TIMEOUT_MS = 120_000;
 const PROJECT_GIT_INIT_TIMEOUT_MS = 30_000;
 const PROJECT_GIT_COMMIT_TIMEOUT_MS = 30_000;
 const WORKTREE_GIT_TIMEOUT_MS = 60_000;
-const GENERATED_WORKSPACE_NAMES = ['Badger', 'Cedar', 'Dolphin', 'Falcon', 'Juniper', 'Kestrel', 'Lynx', 'Maple', 'Otter', 'Puffin', 'Raven', 'Willow'] as const;
+const GENERATED_WORKSPACE_NAMES = [
+  'Badger',
+  'Cedar',
+  'Dolphin',
+  'Falcon',
+  'Juniper',
+  'Kestrel',
+  'Lynx',
+  'Maple',
+  'Otter',
+  'Puffin',
+  'Raven',
+  'Willow',
+] as const;
 
 interface WorktreeRecord {
   path: string;
@@ -44,7 +89,9 @@ const GIT_CLONE_PROGRESS_PHASES: Readonly<Record<string, ProjectCloneProgressPha
 };
 
 /** Builds a deterministic non-interactive environment for Git network and local operations. */
-export function createNonInteractiveGitEnvironment(baseEnvironment: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function createNonInteractiveGitEnvironment(
+  baseEnvironment: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
   return {
     ...baseEnvironment,
     GIT_TERMINAL_PROMPT: '0',
@@ -54,7 +101,11 @@ export function createNonInteractiveGitEnvironment(baseEnvironment: NodeJS.Proce
 }
 
 /** Parses complete carriage-return or newline-delimited Git progress records while retaining a partial tail. */
-export function consumeGitCloneProgress(previousTail: string, chunk: string, flush = false): GitCloneProgressParseResult {
+export function consumeGitCloneProgress(
+  previousTail: string,
+  chunk: string,
+  flush = false,
+): GitCloneProgressParseResult {
   const parts = `${previousTail}${chunk}`.split(/[\r\n]+/);
   const trailingPart = parts.pop() ?? '';
   const tail = flush ? '' : trailingPart;
@@ -78,7 +129,12 @@ export class WorktreeManager {
   private readonly workRoot: string;
   private readonly projectIcons?: ProjectIconCache;
 
-  constructor(storage: RuntimeStorage, events?: Pick<RuntimeEventBus, 'publish'>, workRoot = join(homedir(), 'hearth-dev', 'work'), projectIcons?: ProjectIconCache) {
+  constructor(
+    storage: RuntimeStorage,
+    events?: Pick<RuntimeEventBus, 'publish'>,
+    workRoot = join(homedir(), 'hearth-dev', 'work'),
+    projectIcons?: ProjectIconCache,
+  ) {
     this.storage = storage;
     this.events = events;
     this.workRoot = workRoot;
@@ -91,11 +147,23 @@ export class WorktreeManager {
   }
 
   /** Updates a Project label without changing its repository or managed worktree paths. */
-  updateProject(input: { projectId: ProjectId; name: string; iconPreference?: Project['iconPreference'] }): ProjectWithWorkspaces {
+  updateProject(input: {
+    projectId: ProjectId;
+    name: string;
+    iconPreference?: Project['iconPreference'];
+  }): ProjectWithWorkspaces {
     const parsed = ProjectUpdateInputSchema.parse(input);
     const project = this.storage.getProject(parsed.projectId);
-    if (!project) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${parsed.projectId} does not exist.`);
-    this.storage.updateProjectPresentation(parsed.projectId, ProjectDisplayNameSchema.parse(parsed.name), parsed.iconPreference ?? project.iconPreference);
+    if (!project)
+      throw new HearthRuntimeError(
+        'PROJECT_NOT_FOUND',
+        `Project ${parsed.projectId} does not exist.`,
+      );
+    this.storage.updateProjectPresentation(
+      parsed.projectId,
+      ProjectDisplayNameSchema.parse(parsed.name),
+      parsed.iconPreference ?? project.iconPreference,
+    );
     return this.requireProject(parsed.projectId);
   }
 
@@ -107,24 +175,47 @@ export class WorktreeManager {
     const remotes = await this.optionalGit(project.rootPath, ['remote']);
     if (remotes) {
       try {
-        await execFileAsync('git', ['-C', project.rootPath, 'fetch', '--all', '--prune'], { env: createNonInteractiveGitEnvironment(), timeout: WORKTREE_GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 });
+        await execFileAsync('git', ['-C', project.rootPath, 'fetch', '--all', '--prune'], {
+          env: createNonInteractiveGitEnvironment(),
+          timeout: WORKTREE_GIT_TIMEOUT_MS,
+          maxBuffer: 1024 * 1024,
+        });
       } catch {
-        fetchWarning = 'Remote references could not be refreshed. Local references are still available.';
+        fetchWarning =
+          'Remote references could not be refreshed. Local references are still available.';
       }
     }
     const defaultBaseRef = await this.resolveDefaultBaseRef(project.rootPath);
-    return { suggestedName: await this.suggestWorkspaceName(projectId, project.rootPath), defaultBaseRef, fetchWarning };
+    return {
+      suggestedName: await this.suggestWorkspaceName(projectId, project.rootPath),
+      defaultBaseRef,
+      fetchWarning,
+    };
   }
 
   /** Searches Git references incrementally without materializing an unbounded repository-wide result. */
-  async searchWorkspaceReferences(input: WorkspaceReferenceSearchInput): Promise<WorkspaceReferenceSearchResult> {
+  async searchWorkspaceReferences(
+    input: WorkspaceReferenceSearchInput,
+  ): Promise<WorkspaceReferenceSearchResult> {
     const parsed = WorkspaceReferenceSearchInputSchema.parse(input);
     const project = this.requireGitProject(parsed.projectId);
     await this.requireProjectOutsideWorkRoot(project.rootPath);
     const inspection = await this.inspectGit(project.rootPath);
-    if (inspection.status !== 'git') throw new HearthRuntimeError('NOT_GIT_REPOSITORY', 'The Project directory is not a Git repository.');
-    const checkedOut = new Set(inspection.worktrees.flatMap(({ branch }) => branch ? [branch] : []));
-    return this.readReferencePage(project.rootPath, parsed.query, parsed.cursor, parsed.limit, checkedOut);
+    if (inspection.status !== 'git')
+      throw new HearthRuntimeError(
+        'NOT_GIT_REPOSITORY',
+        'The Project directory is not a Git repository.',
+      );
+    const checkedOut = new Set(
+      inspection.worktrees.flatMap(({ branch }) => (branch ? [branch] : [])),
+    );
+    return this.readReferencePage(
+      project.rootPath,
+      parsed.query,
+      parsed.cursor,
+      parsed.limit,
+      checkedOut,
+    );
   }
 
   /** Creates a managed Git worktree and persists its stable user-facing label. */
@@ -135,7 +226,11 @@ export class WorktreeManager {
     const options = await this.getWorkspaceCreateOptions(parsed.projectId);
     const requestedName = parsed.name ?? options.suggestedName;
     const baseRef = parsed.baseRef ?? options.defaultBaseRef;
-    if (!baseRef || baseRef.startsWith('-')) throw new HearthRuntimeError('WORKSPACE_BASE_REQUIRED', 'Choose a valid base branch or reference.');
+    if (!baseRef || baseRef.startsWith('-'))
+      throw new HearthRuntimeError(
+        'WORKSPACE_BASE_REQUIRED',
+        'Choose a valid base branch or reference.',
+      );
 
     const projectRootName = await this.resolveProjectWorkRootName(project.id, project.name);
     const projectWorkRoot = this.ensureInsideWorkRoot(join(this.workRoot, projectRootName));
@@ -152,26 +247,55 @@ export class WorktreeManager {
       targetPath = await this.availableWorkspacePath(projectWorkRoot, effectiveName);
       effectiveName = basename(targetPath);
     } else if (!explicitBranch) {
-      ({ effectiveName, branchName, targetPath } = await this.availableWorkspaceIdentity(project.rootPath, projectWorkRoot, effectiveName));
+      ({ effectiveName, branchName, targetPath } = await this.availableWorkspaceIdentity(
+        project.rootPath,
+        projectWorkRoot,
+        effectiveName,
+      ));
     } else {
       targetPath = await this.availableWorkspacePath(projectWorkRoot, effectiveName);
       effectiveName = basename(targetPath);
-      if (await this.branchExists(project.rootPath, branchName)) throw new HearthRuntimeError('WORKSPACE_BRANCH_EXISTS', `Branch ${branchName} already exists.`);
+      if (await this.branchExists(project.rootPath, branchName))
+        throw new HearthRuntimeError(
+          'WORKSPACE_BRANCH_EXISTS',
+          `Branch ${branchName} already exists.`,
+        );
     }
 
     this.ensureInsideWorkRoot(targetPath);
     const args = parsed.reuseExistingBranch
       ? ['-C', project.rootPath, 'worktree', 'add', targetPath, branchName]
-      : ['-C', project.rootPath, 'worktree', 'add', ...(baseRef.startsWith('refs/remotes/') ? ['--track'] : []), '-b', branchName, targetPath, baseRef];
+      : [
+          '-C',
+          project.rootPath,
+          'worktree',
+          'add',
+          ...(baseRef.startsWith('refs/remotes/') ? ['--track'] : []),
+          '-b',
+          branchName,
+          targetPath,
+          baseRef,
+        ];
     try {
-      await execFileAsync('git', args, { env: createNonInteractiveGitEnvironment(), timeout: WORKTREE_GIT_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 });
+      await execFileAsync('git', args, {
+        env: createNonInteractiveGitEnvironment(),
+        timeout: WORKTREE_GIT_TIMEOUT_MS,
+        maxBuffer: 4 * 1024 * 1024,
+      });
     } catch (error) {
-      throw new HearthRuntimeError('WORKSPACE_CREATE_FAILED', this.gitErrorMessage(error, 'Git could not create the Workspace.'));
+      throw new HearthRuntimeError(
+        'WORKSPACE_CREATE_FAILED',
+        this.gitErrorMessage(error, 'Git could not create the Workspace.'),
+      );
     }
     const synced = await this.syncProject(project.id);
     const createdPath = await realpath(targetPath);
     const created = synced.workspaces.find(({ path }) => resolve(path) === resolve(createdPath));
-    if (!created) throw new HearthRuntimeError('WORKSPACE_CREATE_FAILED', 'The created Workspace could not be synchronized.');
+    if (!created)
+      throw new HearthRuntimeError(
+        'WORKSPACE_CREATE_FAILED',
+        'The created Workspace could not be synchronized.',
+      );
     const workspace = this.storage.updateWorkspaceDisplayName(created.id, requestedName.trim());
     return { project: this.requireProject(project.id), workspace, warning: options.fetchWarning };
   }
@@ -185,52 +309,107 @@ export class WorktreeManager {
   /** Inspects filesystem safety and branch ancestry without mutating the repository. */
   async inspectWorkspaceRemoval(workspaceId: WorkspaceId): Promise<WorkspaceRemoveInspection> {
     const workspace = this.storage.getWorkspace(workspaceId);
-    if (!workspace) throw new HearthRuntimeError('WORKSPACE_NOT_FOUND', `Workspace ${workspaceId} does not exist.`);
+    if (!workspace)
+      throw new HearthRuntimeError(
+        'WORKSPACE_NOT_FOUND',
+        `Workspace ${workspaceId} does not exist.`,
+      );
     const project = this.requireGitProject(workspace.projectId);
-    const blockers: WorkspaceRemoveInspection['blockers'] = workspace.isMainWorktree ? ['main-worktree'] : [];
+    const blockers: WorkspaceRemoveInspection['blockers'] = workspace.isMainWorktree
+      ? ['main-worktree']
+      : [];
     const current = await this.inspectGit(project.rootPath);
-    const isRegisteredWorktree = current.status === 'git'
-      && current.worktrees.some(({ path }) => resolve(path) === resolve(workspace.path));
-    if (!workspace.isMainWorktree && workspace.availability === 'available' && isRegisteredWorktree) {
-      const status = await execFileAsync('git', ['-C', workspace.path, 'status', '--porcelain=v1', '--untracked-files=all'], { timeout: WORKTREE_GIT_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 }).catch(() => undefined);
+    const isRegisteredWorktree =
+      current.status === 'git' &&
+      current.worktrees.some(({ path }) => resolve(path) === resolve(workspace.path));
+    if (
+      !workspace.isMainWorktree &&
+      workspace.availability === 'available' &&
+      isRegisteredWorktree
+    ) {
+      const status = await execFileAsync(
+        'git',
+        ['-C', workspace.path, 'status', '--porcelain=v1', '--untracked-files=all'],
+        { timeout: WORKTREE_GIT_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 },
+      ).catch(() => undefined);
       if (!status || status.stdout.trim()) blockers.push('dirty-files');
     }
     const defaultBaseRef = await this.resolveDefaultBaseRef(project.rootPath);
     let mergeStatus: WorkspaceRemoveInspection['mergeStatus'] = 'unknown';
     if (workspace.branch && defaultBaseRef) {
-      const merged = await this.isAncestor(project.rootPath, `refs/heads/${workspace.branch}`, defaultBaseRef);
+      const merged = await this.isAncestor(
+        project.rootPath,
+        `refs/heads/${workspace.branch}`,
+        defaultBaseRef,
+      );
       mergeStatus = merged === undefined ? 'unknown' : merged ? 'merged' : 'unmerged';
     }
-    return { workspaceId, path: workspace.path, branch: workspace.branch, defaultBaseRef, mergeStatus, blockers };
+    return {
+      workspaceId,
+      path: workspace.path,
+      branch: workspace.branch,
+      defaultBaseRef,
+      mergeStatus,
+      blockers,
+    };
   }
 
   /** Removes a non-main worktree and optionally its local branch after safety checks pass. */
-  async removeWorkspace(workspaceId: WorkspaceId, deleteBranch: boolean): Promise<{ deletedBranch: string | null; preservedBranch: { branchName: string; head: string | null } | null }> {
+  async removeWorkspace(
+    workspaceId: WorkspaceId,
+    deleteBranch: boolean,
+  ): Promise<{
+    deletedBranch: string | null;
+    preservedBranch: { branchName: string; head: string | null } | null;
+  }> {
     const inspection = await this.inspectWorkspaceRemoval(workspaceId);
-    if (inspection.blockers.length > 0) throw new HearthRuntimeError('WORKSPACE_REMOVE_BLOCKED', 'The Workspace cannot be removed until its blocking state is resolved.', false, undefined, { blockers: inspection.blockers });
+    if (inspection.blockers.length > 0)
+      throw new HearthRuntimeError(
+        'WORKSPACE_REMOVE_BLOCKED',
+        'The Workspace cannot be removed until its blocking state is resolved.',
+        false,
+        undefined,
+        { blockers: inspection.blockers },
+      );
     const workspace = this.storage.getWorkspace(workspaceId)!;
     const project = this.requireGitProject(workspace.projectId);
     try {
       const current = await this.inspectGit(project.rootPath);
-      if (current.status === 'git' && current.worktrees.some(({ path }) => resolve(path) === resolve(workspace.path))) {
-        await execFileAsync('git', ['-C', project.rootPath, 'worktree', 'remove', workspace.path], { timeout: WORKTREE_GIT_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 });
+      if (
+        current.status === 'git' &&
+        current.worktrees.some(({ path }) => resolve(path) === resolve(workspace.path))
+      ) {
+        await execFileAsync('git', ['-C', project.rootPath, 'worktree', 'remove', workspace.path], {
+          timeout: WORKTREE_GIT_TIMEOUT_MS,
+          maxBuffer: 4 * 1024 * 1024,
+        });
       }
     } catch (error) {
-      throw new HearthRuntimeError('WORKSPACE_REMOVE_FAILED', this.gitErrorMessage(error, 'Git could not remove the Workspace.'));
+      throw new HearthRuntimeError(
+        'WORKSPACE_REMOVE_FAILED',
+        this.gitErrorMessage(error, 'Git could not remove the Workspace.'),
+      );
     }
     this.storage.deleteWorkspace(workspaceId);
     if (!deleteBranch || !workspace.branch) return { deletedBranch: null, preservedBranch: null };
     try {
-      await execFileAsync('git', ['-C', project.rootPath, 'branch', '-D', workspace.branch], { timeout: WORKTREE_GIT_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 });
+      await execFileAsync('git', ['-C', project.rootPath, 'branch', '-D', workspace.branch], {
+        timeout: WORKTREE_GIT_TIMEOUT_MS,
+        maxBuffer: 4 * 1024 * 1024,
+      });
       return { deletedBranch: workspace.branch, preservedBranch: null };
     } catch {
-      return { deletedBranch: null, preservedBranch: { branchName: workspace.branch, head: workspace.head } };
+      return {
+        deletedBranch: null,
+        preservedBranch: { branchName: workspace.branch, head: workspace.head },
+      };
     }
   }
 
   /** Removes Hearth-owned Project state while leaving repositories and worktrees on disk. */
   async removeProject(projectId: ProjectId): Promise<ProjectWithWorkspaces[]> {
-    if (!this.storage.deleteProject(projectId)) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    if (!this.storage.deleteProject(projectId))
+      throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
     await this.projectIcons?.remove(projectId).catch(() => undefined);
     return this.storage.listProjects();
   }
@@ -239,7 +418,10 @@ export class WorktreeManager {
   async addProject(input: ProjectAddInput): Promise<ProjectAddResult> {
     const parsed = ProjectAddInputSchema.safeParse(input);
     if (!parsed.success) {
-      throw new HearthRuntimeError('INVALID_PROJECT_ADD_INPUT', 'The Project directory or add mode is invalid.');
+      throw new HearthRuntimeError(
+        'INVALID_PROJECT_ADD_INPUT',
+        'The Project directory or add mode is invalid.',
+      );
     }
 
     const selectedPath = await this.resolveDirectory(parsed.data.path);
@@ -259,7 +441,10 @@ export class WorktreeManager {
           maxBuffer: 1024 * 1024,
         });
       } catch {
-        throw new HearthRuntimeError('PROJECT_GIT_INIT_FAILED', 'Git could not initialize this folder.');
+        throw new HearthRuntimeError(
+          'PROJECT_GIT_INIT_FAILED',
+          'Git could not initialize this folder.',
+        );
       }
       return { status: 'added', project: await this.saveGitProject(selectedPath) };
     }
@@ -268,24 +453,40 @@ export class WorktreeManager {
     if (inspection.status !== 'git') {
       return { status: 'confirmation-required', path: selectedPath };
     }
-    return { status: 'added', project: await this.saveGitProjectFromWorktrees(inspection.worktrees) };
+    return {
+      status: 'added',
+      project: await this.saveGitProjectFromWorktrees(inspection.worktrees),
+    };
   }
 
   /** Clones an explicitly supported Git remote without exposing credentials or Git diagnostics. */
   async cloneProject(input: ProjectCloneInput): Promise<ProjectWithWorkspaces> {
     const parsed = ProjectCloneInputSchema.safeParse(input);
     if (!parsed.success) {
-      throw new HearthRuntimeError('INVALID_PROJECT_CLONE_INPUT', 'The Git remote or destination is not supported.');
+      throw new HearthRuntimeError(
+        'INVALID_PROJECT_CLONE_INPUT',
+        'The Git remote or destination is not supported.',
+      );
     }
 
     const remote = parseProjectCloneRemoteUrl(parsed.data.remoteUrl);
     if (!remote) {
-      throw new HearthRuntimeError('INVALID_PROJECT_CLONE_INPUT', 'The repository directory name could not be inferred.');
+      throw new HearthRuntimeError(
+        'INVALID_PROJECT_CLONE_INPUT',
+        'The repository directory name could not be inferred.',
+      );
     }
-    const parentPath = await this.resolveProjectParent(parsed.data.parentPath, 'PROJECT_CLONE_DESTINATION_UNAVAILABLE');
+    const parentPath = await this.resolveProjectParent(
+      parsed.data.parentPath,
+      'PROJECT_CLONE_DESTINATION_UNAVAILABLE',
+    );
     const destinationPath = join(parentPath, remote.directoryName);
     await this.requireProjectOutsideWorkRoot(destinationPath);
-    await this.requireEmptyTarget(destinationPath, 'PROJECT_CLONE_DESTINATION_NOT_EMPTY', 'The clone destination must be an empty directory.');
+    await this.requireEmptyTarget(
+      destinationPath,
+      'PROJECT_CLONE_DESTINATION_NOT_EMPTY',
+      'The clone destination must be an empty directory.',
+    );
     this.publishCloneProgress(parsed.data.operationId, 'preparing', 0);
     await this.runGitClone(parsed.data, destinationPath);
     const project = await this.saveGitProject(destinationPath);
@@ -297,22 +498,35 @@ export class WorktreeManager {
   async createProject(input: ProjectCreateInput): Promise<ProjectWithWorkspaces> {
     const parsed = ProjectCreateInputSchema.safeParse(input);
     if (!parsed.success) {
-      throw new HearthRuntimeError('INVALID_PROJECT_CREATE_INPUT', 'The Project name or parent directory is invalid.');
+      throw new HearthRuntimeError(
+        'INVALID_PROJECT_CREATE_INPUT',
+        'The Project name or parent directory is invalid.',
+      );
     }
     if (!(await this.isGitExecutableAvailable())) {
       throw new HearthRuntimeError('GIT_UNAVAILABLE', 'Git is required to create a new Project.');
     }
     const environment = createNonInteractiveGitEnvironment();
     await this.requireGitIdentity(environment);
-    const parentPath = await this.resolveProjectParent(parsed.data.parentPath, 'PROJECT_CREATE_PARENT_UNAVAILABLE');
+    const parentPath = await this.resolveProjectParent(
+      parsed.data.parentPath,
+      'PROJECT_CREATE_PARENT_UNAVAILABLE',
+    );
     const targetPath = join(parentPath, parsed.data.name);
     await this.requireProjectOutsideWorkRoot(targetPath);
-    await this.requireEmptyTarget(targetPath, 'PROJECT_CREATE_TARGET_NOT_EMPTY', 'The Project target must be an empty directory.');
+    await this.requireEmptyTarget(
+      targetPath,
+      'PROJECT_CREATE_TARGET_NOT_EMPTY',
+      'The Project target must be an empty directory.',
+    );
     try {
       await mkdir(targetPath, { recursive: false });
     } catch (error) {
       if (!this.isAlreadyExistingPath(error)) {
-        throw new HearthRuntimeError('PROJECT_CREATE_TARGET_UNAVAILABLE', 'The Project target cannot be created.');
+        throw new HearthRuntimeError(
+          'PROJECT_CREATE_TARGET_UNAVAILABLE',
+          'The Project target cannot be created.',
+        );
       }
     }
     try {
@@ -321,16 +535,26 @@ export class WorktreeManager {
         timeout: PROJECT_GIT_INIT_TIMEOUT_MS,
         maxBuffer: 1024 * 1024,
       });
-      await execFileAsync('git', ['-C', targetPath, 'commit', '--allow-empty', '-m', 'Initial commit'], {
-        env: environment,
-        timeout: PROJECT_GIT_COMMIT_TIMEOUT_MS,
-        maxBuffer: 1024 * 1024,
-      });
+      await execFileAsync(
+        'git',
+        ['-C', targetPath, 'commit', '--allow-empty', '-m', 'Initial commit'],
+        {
+          env: environment,
+          timeout: PROJECT_GIT_COMMIT_TIMEOUT_MS,
+          maxBuffer: 1024 * 1024,
+        },
+      );
     } catch (error) {
       if (this.isGitIdentityError(error)) {
-        throw new HearthRuntimeError('PROJECT_CREATE_GIT_IDENTITY_REQUIRED', 'Git author identity is not configured. Configure user.name and user.email, then try again.');
+        throw new HearthRuntimeError(
+          'PROJECT_CREATE_GIT_IDENTITY_REQUIRED',
+          'Git author identity is not configured. Configure user.name and user.email, then try again.',
+        );
       }
-      throw new HearthRuntimeError('PROJECT_CREATE_FAILED', 'Git could not initialize the new Project.');
+      throw new HearthRuntimeError(
+        'PROJECT_CREATE_FAILED',
+        'Git could not initialize the new Project.',
+      );
     }
     return this.saveGitProject(targetPath);
   }
@@ -350,39 +574,61 @@ export class WorktreeManager {
       });
     } catch (error) {
       if (this.isGitIdentityError(error)) {
-        throw new HearthRuntimeError('PROJECT_CREATE_GIT_IDENTITY_REQUIRED', 'Git author identity is not configured. Configure user.name and user.email, then try again.');
+        throw new HearthRuntimeError(
+          'PROJECT_CREATE_GIT_IDENTITY_REQUIRED',
+          'Git author identity is not configured. Configure user.name and user.email, then try again.',
+        );
       }
-      throw new HearthRuntimeError('PROJECT_CREATE_FAILED', 'Git could not validate the author identity for the new Project.');
+      throw new HearthRuntimeError(
+        'PROJECT_CREATE_FAILED',
+        'Git could not validate the author identity for the new Project.',
+      );
     }
   }
 
   async syncProject(projectId: ProjectId): Promise<ProjectWithWorkspaces> {
     const project = this.storage.getProject(projectId);
-    if (!project) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    if (!project)
+      throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
     const rootPath = await this.resolveDirectory(project.rootPath);
     const inspection = await this.inspectGit(rootPath);
     if (inspection.status === 'git') {
       const gitRootPath = await this.resolveDirectory(inspection.worktrees[0]?.path ?? rootPath);
-      this.storage.updateProjectRepositoryMetadata({ id: project.id, rootPath: gitRootPath, vcs: 'git', updatedAt: new Date().toISOString() });
+      this.storage.updateProjectRepositoryMetadata({
+        id: project.id,
+        rootPath: gitRootPath,
+        vcs: 'git',
+        updatedAt: new Date().toISOString(),
+      });
       await this.sync(project.id, inspection.worktrees);
       return this.requireProject(project.id);
     }
     if (project.vcs === 'git') {
-      const code = inspection.status === 'git-unavailable' ? 'GIT_UNAVAILABLE' : 'NOT_GIT_REPOSITORY';
-      const message = inspection.status === 'git-unavailable'
-        ? 'Git is not available on this machine.'
-        : 'The Project directory is not a Git repository.';
+      const code =
+        inspection.status === 'git-unavailable' ? 'GIT_UNAVAILABLE' : 'NOT_GIT_REPOSITORY';
+      const message =
+        inspection.status === 'git-unavailable'
+          ? 'Git is not available on this machine.'
+          : 'The Project directory is not a Git repository.';
       throw new HearthRuntimeError(code, message);
     }
-    this.storage.updateProjectRepositoryMetadata({ id: project.id, rootPath, vcs: project.vcs, updatedAt: new Date().toISOString() });
+    this.storage.updateProjectRepositoryMetadata({
+      id: project.id,
+      rootPath,
+      vcs: project.vcs,
+      updatedAt: new Date().toISOString(),
+    });
     await this.syncFolderWorkspace(project.id, rootPath);
     return this.requireProject(project.id);
   }
 
   /** Creates and resolves a parent directory after expanding the supported home shorthand. */
   private async resolveProjectParent(parentPath: string, errorCode: string): Promise<string> {
-    const expandedPath = parentPath.startsWith('~/') ? join(homedir(), parentPath.slice(2)) : parentPath;
-    if (!isAbsolute(expandedPath)) throw new HearthRuntimeError(errorCode, 'The Project parent directory is invalid.');
+    const expandedPath = parentPath.startsWith('~/')
+      ? join(homedir(), parentPath.slice(2))
+      : parentPath;
+    if (!isAbsolute(expandedPath))
+      throw new HearthRuntimeError(errorCode, 'The Project parent directory is invalid.');
     try {
       await mkdir(expandedPath, { recursive: true });
       return await this.resolveDirectory(expandedPath);
@@ -392,7 +638,11 @@ export class WorktreeManager {
   }
 
   /** Allows a missing target or an existing empty directory without overwriting user files. */
-  private async requireEmptyTarget(targetPath: string, errorCode: string, message: string): Promise<void> {
+  private async requireEmptyTarget(
+    targetPath: string,
+    errorCode: string,
+    message: string,
+  ): Promise<void> {
     try {
       const destination = await stat(targetPath);
       if (!destination.isDirectory() || (await readdir(targetPath)).length > 0) {
@@ -412,18 +662,27 @@ export class WorktreeManager {
       if (!(await stat(resolvedPath)).isDirectory()) throw new Error('Not a directory.');
       return resolvedPath;
     } catch {
-      throw new HearthRuntimeError('PROJECT_PATH_UNAVAILABLE', 'The selected Project directory cannot be accessed.');
+      throw new HearthRuntimeError(
+        'PROJECT_PATH_UNAVAILABLE',
+        'The selected Project directory cannot be accessed.',
+      );
     }
   }
 
   /** Distinguishes a normal non-repository result from a missing Git executable. */
   private async inspectGit(selectedPath: string): Promise<GitInspection> {
     try {
-      const { stdout } = await execFileAsync('git', ['-C', selectedPath, 'worktree', 'list', '--porcelain'], { maxBuffer: 1024 * 1024 });
+      const { stdout } = await execFileAsync(
+        'git',
+        ['-C', selectedPath, 'worktree', 'list', '--porcelain'],
+        { maxBuffer: 1024 * 1024 },
+      );
       const worktrees = this.parse(stdout);
       return worktrees.length > 0 ? { status: 'git', worktrees } : { status: 'not-git' };
     } catch (error) {
-      return this.isMissingExecutable(error) ? { status: 'git-unavailable' } : { status: 'not-git' };
+      return this.isMissingExecutable(error)
+        ? { status: 'git-unavailable' }
+        : { status: 'not-git' };
     }
   }
 
@@ -438,7 +697,9 @@ export class WorktreeManager {
   }
 
   private isMissingExecutable(error: unknown): boolean {
-    return Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT');
+    return Boolean(
+      error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT',
+    );
   }
 
   /** Runs clone with forced progress output and emits only sanitized structured progress. */
@@ -477,18 +738,28 @@ export class WorktreeManager {
       }, PROJECT_CLONE_TIMEOUT_MS);
 
       child.stderr.on('data', (chunk: Buffer) => publishUpdates(chunk.toString('utf8')));
-      child.once('error', () => finish(new HearthRuntimeError('PROJECT_CLONE_FAILED', 'Git could not clone the repository.')));
+      child.once('error', () =>
+        finish(
+          new HearthRuntimeError('PROJECT_CLONE_FAILED', 'Git could not clone the repository.'),
+        ),
+      );
       child.once('close', (code, signal) => {
         if (code === 0 && signal === null) {
           finish();
         } else {
-          finish(new HearthRuntimeError('PROJECT_CLONE_FAILED', 'Git could not clone the repository.'));
+          finish(
+            new HearthRuntimeError('PROJECT_CLONE_FAILED', 'Git could not clone the repository.'),
+          );
         }
       });
     });
   }
 
-  private publishCloneProgress(operationId: ProjectCloneProgressEvent['operationId'], phase: ProjectCloneProgressPhase, percent: number): void {
+  private publishCloneProgress(
+    operationId: ProjectCloneProgressEvent['operationId'],
+    phase: ProjectCloneProgressPhase,
+    percent: number,
+  ): void {
     this.events?.publish({ type: 'project.clone.progress', operationId, phase, percent });
   }
 
@@ -502,13 +773,18 @@ export class WorktreeManager {
   }
 
   private isAlreadyExistingPath(error: unknown): boolean {
-    return Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST');
+    return Boolean(
+      error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST',
+    );
   }
 
   private isGitIdentityError(error: unknown): boolean {
-    const stderr = error && typeof error === 'object' && 'stderr' in error ? String(error.stderr) : '';
+    const stderr =
+      error && typeof error === 'object' && 'stderr' in error ? String(error.stderr) : '';
     const message = error instanceof Error ? error.message : '';
-    return /Please tell me who you are|user\.name|user\.email|Author identity unknown|empty ident name|unable to auto-detect email address/i.test(`${message}\n${stderr}`);
+    return /Please tell me who you are|user\.name|user\.email|Author identity unknown|empty ident name|unable to auto-detect email address/i.test(
+      `${message}\n${stderr}`,
+    );
   }
 
   /** Parses Git porcelain records without treating detached HEAD as a branch. */
@@ -538,12 +814,17 @@ export class WorktreeManager {
     const resolvedPath = await this.resolveDirectory(selectedPath);
     const inspection = await this.inspectGit(resolvedPath);
     if (inspection.status !== 'git') {
-      throw new HearthRuntimeError('NOT_GIT_REPOSITORY', 'The Project directory is not a Git repository.');
+      throw new HearthRuntimeError(
+        'NOT_GIT_REPOSITORY',
+        'The Project directory is not a Git repository.',
+      );
     }
     return this.saveGitProjectFromWorktrees(inspection.worktrees);
   }
 
-  private async saveGitProjectFromWorktrees(worktrees: readonly WorktreeRecord[]): Promise<ProjectWithWorkspaces> {
+  private async saveGitProjectFromWorktrees(
+    worktrees: readonly WorktreeRecord[],
+  ): Promise<ProjectWithWorkspaces> {
     const rootPath = await this.resolveDirectory(worktrees[0]?.path ?? '');
     await this.requireProjectOutsideWorkRoot(rootPath);
     const now = new Date().toISOString();
@@ -589,22 +870,27 @@ export class WorktreeManager {
 
   private async syncFolderWorkspace(projectId: ProjectId, rootPath: string): Promise<void> {
     const existing = this.storage.findWorkspaceByPath(rootPath);
-    this.storage.syncWorkspaces(projectId, [WorkspaceSchema.parse({
-      id: existing?.id ?? WorkspaceIdSchema.parse(randomUUID()),
-      projectId,
-      path: rootPath,
-      branch: null,
-      head: null,
-      isMainWorktree: true,
-      availability: 'available',
-    })]);
+    this.storage.syncWorkspaces(projectId, [
+      WorkspaceSchema.parse({
+        id: existing?.id ?? WorkspaceIdSchema.parse(randomUUID()),
+        projectId,
+        path: rootPath,
+        branch: null,
+        head: null,
+        isMainWorktree: true,
+        availability: 'available',
+      }),
+    ]);
   }
 
   /** Captures one best-effort automatic icon snapshot without making Project creation fail. */
   private async captureInitialIcon(project: Project): Promise<void> {
     if (!this.projectIcons) return;
     try {
-      this.storage.updateProjectAutomaticIcon(project.id, await this.projectIcons.discoverAndWrite(project));
+      this.storage.updateProjectAutomaticIcon(
+        project.id,
+        await this.projectIcons.discoverAndWrite(project),
+      );
     } catch {
       await this.projectIcons.remove(project.id).catch(() => undefined);
       this.storage.updateProjectAutomaticIcon(project.id, null);
@@ -638,7 +924,10 @@ export class WorktreeManager {
   }
 
   /** Resolves and reserves a stable Project directory segment under the managed work root. */
-  private async resolveProjectWorkRootName(projectId: ProjectId, projectName: string): Promise<string> {
+  private async resolveProjectWorkRootName(
+    projectId: ProjectId,
+    projectName: string,
+  ): Promise<string> {
     const stored = this.storage.getProjectWorkRootName(projectId);
     if (stored) return stored;
     const base = this.sanitizeWorkspaceName(projectName);
@@ -646,30 +935,54 @@ export class WorktreeManager {
     for (let suffix = 1; suffix < 10_000; suffix += 1) {
       const candidate = suffix === 1 ? base : `${base}-${suffix}`;
       const candidatePath = join(this.workRoot, candidate);
-      const ownsExistingPath = workspaces.some(({ path }) => resolve(path).startsWith(`${resolve(candidatePath)}${sep}`));
-      if (!this.storage.projectWorkRootNameExists(candidate, projectId) && (ownsExistingPath || !(await this.pathExists(candidatePath)))) {
+      const ownsExistingPath = workspaces.some(({ path }) =>
+        resolve(path).startsWith(`${resolve(candidatePath)}${sep}`),
+      );
+      if (
+        !this.storage.projectWorkRootNameExists(candidate, projectId) &&
+        (ownsExistingPath || !(await this.pathExists(candidatePath)))
+      ) {
         this.storage.setProjectWorkRootName(projectId, candidate);
         return candidate;
       }
     }
-    throw new HearthRuntimeError('WORKSPACE_PATH_UNAVAILABLE', 'A Project work directory could not be allocated.');
+    throw new HearthRuntimeError(
+      'WORKSPACE_PATH_UNAVAILABLE',
+      'A Project work directory could not be allocated.',
+    );
   }
 
   /** Converts a label into one portable Git branch and directory segment. */
   private sanitizeWorkspaceName(input: string): string {
-    const value = input.trim().replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/-+/g, '-').replace(/\.{2,}/g, '.').replace(/^[.-]+|[.-]+$/g, '').slice(0, 120);
-    if (!value || value === '.' || value === '..') throw new HearthRuntimeError('INVALID_WORKSPACE_NAME', 'Enter a valid Workspace name.');
+    const value = input
+      .trim()
+      .replace(/[^\p{L}\p{N}._-]+/gu, '-')
+      .replace(/-+/g, '-')
+      .replace(/\.{2,}/g, '.')
+      .replace(/^[.-]+|[.-]+$/g, '')
+      .slice(0, 120);
+    if (!value || value === '.' || value === '..')
+      throw new HearthRuntimeError('INVALID_WORKSPACE_NAME', 'Enter a valid Workspace name.');
     return value;
   }
 
   private async suggestWorkspaceName(projectId: ProjectId, projectRoot: string): Promise<string> {
-    const occupied = new Set(this.storage.listWorkspaces(projectId).flatMap(({ branch, displayName }) => [branch, displayName].filter((value): value is string => Boolean(value))).map((value) => value.toLocaleLowerCase()));
+    const occupied = new Set(
+      this.storage
+        .listWorkspaces(projectId)
+        .flatMap(({ branch, displayName }) =>
+          [branch, displayName].filter((value): value is string => Boolean(value)),
+        )
+        .map((value) => value.toLocaleLowerCase()),
+    );
     for (const name of GENERATED_WORKSPACE_NAMES) {
-      if (!occupied.has(name.toLocaleLowerCase()) && !(await this.branchExists(projectRoot, name))) return name;
+      if (!occupied.has(name.toLocaleLowerCase()) && !(await this.branchExists(projectRoot, name)))
+        return name;
     }
     for (let suffix = 2; suffix < 10_000; suffix += 1) {
       const name = `${GENERATED_WORKSPACE_NAMES[(suffix - 2) % GENERATED_WORKSPACE_NAMES.length]}-${Math.floor((suffix - 2) / GENERATED_WORKSPACE_NAMES.length) + 2}`;
-      if (!occupied.has(name.toLocaleLowerCase()) && !(await this.branchExists(projectRoot, name))) return name;
+      if (!occupied.has(name.toLocaleLowerCase()) && !(await this.branchExists(projectRoot, name)))
+        return name;
     }
     return `Workspace-${Date.now()}`;
   }
@@ -680,9 +993,14 @@ export class WorktreeManager {
     const workRoot = await this.canonicalizePath(this.workRoot);
     const projectToWorkRoot = relative(project, workRoot);
     const workRootToProject = relative(workRoot, project);
-    const overlaps = projectToWorkRoot === ''
-      || (!isAbsolute(projectToWorkRoot) && projectToWorkRoot !== '..' && !projectToWorkRoot.startsWith(`..${sep}`))
-      || (!isAbsolute(workRootToProject) && workRootToProject !== '..' && !workRootToProject.startsWith(`..${sep}`));
+    const overlaps =
+      projectToWorkRoot === '' ||
+      (!isAbsolute(projectToWorkRoot) &&
+        projectToWorkRoot !== '..' &&
+        !projectToWorkRoot.startsWith(`..${sep}`)) ||
+      (!isAbsolute(workRootToProject) &&
+        workRootToProject !== '..' &&
+        !workRootToProject.startsWith(`..${sep}`));
     if (overlaps) {
       throw new HearthRuntimeError(
         'PROJECT_PATH_OVERLAPS_WORK_ROOT',
@@ -708,12 +1026,30 @@ export class WorktreeManager {
   }
 
   /** Reads one cursor-based page while terminating Git output after the page boundary is known. */
-  private readReferencePage(root: string, query: string, cursor: string | null, limit: number, checkedOut: ReadonlySet<string>): Promise<WorkspaceReferenceSearchResult> {
+  private readReferencePage(
+    root: string,
+    query: string,
+    cursor: string | null,
+    limit: number,
+    checkedOut: ReadonlySet<string>,
+  ): Promise<WorkspaceReferenceSearchResult> {
     return new Promise((resolvePage, rejectPage) => {
-      const child = spawn('git', ['-C', root, 'for-each-ref', '--sort=refname', '--format=%(refname)%00%(refname:short)', 'refs/heads', 'refs/remotes'], {
-        env: createNonInteractiveGitEnvironment(),
-        stdio: ['ignore', 'pipe', 'ignore'],
-      });
+      const child = spawn(
+        'git',
+        [
+          '-C',
+          root,
+          'for-each-ref',
+          '--sort=refname',
+          '--format=%(refname)%00%(refname:short)',
+          'refs/heads',
+          'refs/remotes',
+        ],
+        {
+          env: createNonInteractiveGitEnvironment(),
+          stdio: ['ignore', 'pipe', 'ignore'],
+        },
+      );
       const normalizedQuery = query.toLocaleLowerCase();
       const references: WorkspaceCreateReference[] = [];
       let tail = '';
@@ -739,12 +1075,24 @@ export class WorktreeManager {
           child.kill('SIGTERM');
           return;
         }
-        const kind = fullName.startsWith('refs/remotes/') ? 'remote' as const : 'local' as const;
-        references.push({ name, fullName, kind, checkedOut: kind === 'local' && checkedOut.has(name) });
+        const kind = fullName.startsWith('refs/remotes/')
+          ? ('remote' as const)
+          : ('local' as const);
+        references.push({
+          name,
+          fullName,
+          kind,
+          checkedOut: kind === 'local' && checkedOut.has(name),
+        });
       };
       const timeout = setTimeout(() => {
         child.kill('SIGKILL');
-        finish(new HearthRuntimeError('WORKSPACE_REFERENCE_SEARCH_FAILED', 'Git reference search timed out.'));
+        finish(
+          new HearthRuntimeError(
+            'WORKSPACE_REFERENCE_SEARCH_FAILED',
+            'Git reference search timed out.',
+          ),
+        );
       }, WORKTREE_GIT_TIMEOUT_MS);
 
       child.stdout.setEncoding('utf8');
@@ -757,11 +1105,24 @@ export class WorktreeManager {
           if (stoppedAtPageBoundary) break;
         }
       });
-      child.once('error', () => finish(new HearthRuntimeError('WORKSPACE_REFERENCE_SEARCH_FAILED', 'Git references could not be searched.')));
+      child.once('error', () =>
+        finish(
+          new HearthRuntimeError(
+            'WORKSPACE_REFERENCE_SEARCH_FAILED',
+            'Git references could not be searched.',
+          ),
+        ),
+      );
       child.once('close', (code) => {
         if (!stoppedAtPageBoundary && tail) acceptLine(tail);
         if (code === 0 || stoppedAtPageBoundary) finish();
-        else finish(new HearthRuntimeError('WORKSPACE_REFERENCE_SEARCH_FAILED', 'Git references could not be searched.'));
+        else
+          finish(
+            new HearthRuntimeError(
+              'WORKSPACE_REFERENCE_SEARCH_FAILED',
+              'Git references could not be searched.',
+            ),
+          );
       });
     });
   }
@@ -770,7 +1131,11 @@ export class WorktreeManager {
     const root = resolve(this.workRoot);
     const target = resolve(targetPath);
     const rel = relative(root, target);
-    if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)) throw new HearthRuntimeError('INVALID_WORKSPACE_PATH', 'The Workspace path must stay inside the managed work directory.');
+    if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`))
+      throw new HearthRuntimeError(
+        'INVALID_WORKSPACE_PATH',
+        'The Workspace path must stay inside the managed work directory.',
+      );
     return target;
   }
 
@@ -780,28 +1145,46 @@ export class WorktreeManager {
       const target = this.ensureInsideWorkRoot(join(projectRoot, name));
       if (!(await this.pathExists(target))) return target;
     }
-    throw new HearthRuntimeError('WORKSPACE_PATH_UNAVAILABLE', 'A Workspace directory could not be allocated.');
+    throw new HearthRuntimeError(
+      'WORKSPACE_PATH_UNAVAILABLE',
+      'A Workspace directory could not be allocated.',
+    );
   }
 
-  private async availableWorkspaceIdentity(root: string, projectRoot: string, base: string): Promise<{ effectiveName: string; branchName: string; targetPath: string }> {
+  private async availableWorkspaceIdentity(
+    root: string,
+    projectRoot: string,
+    base: string,
+  ): Promise<{ effectiveName: string; branchName: string; targetPath: string }> {
     for (let suffix = 1; suffix < 10_000; suffix += 1) {
       const effectiveName = suffix === 1 ? base : `${base}-${suffix}`;
       const targetPath = this.ensureInsideWorkRoot(join(projectRoot, effectiveName));
-      if (!(await this.pathExists(targetPath)) && !(await this.branchExists(root, effectiveName))) return { effectiveName, branchName: effectiveName, targetPath };
+      if (!(await this.pathExists(targetPath)) && !(await this.branchExists(root, effectiveName)))
+        return { effectiveName, branchName: effectiveName, targetPath };
     }
-    throw new HearthRuntimeError('WORKSPACE_IDENTITY_UNAVAILABLE', 'A unique Workspace name could not be allocated.');
+    throw new HearthRuntimeError(
+      'WORKSPACE_IDENTITY_UNAVAILABLE',
+      'A unique Workspace name could not be allocated.',
+    );
   }
 
   private async pathExists(path: string): Promise<boolean> {
-    try { await stat(path); return true; } catch (error) {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return false;
+    try {
+      await stat(path);
+      return true;
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')
+        return false;
       return true;
     }
   }
 
   private async validateBranchName(root: string, branch: string): Promise<void> {
     try {
-      await execFileAsync('git', ['-C', root, 'check-ref-format', '--branch', branch], { timeout: 5_000, maxBuffer: 64 * 1024 });
+      await execFileAsync('git', ['-C', root, 'check-ref-format', '--branch', branch], {
+        timeout: 5_000,
+        maxBuffer: 64 * 1024,
+      });
     } catch {
       throw new HearthRuntimeError('INVALID_WORKSPACE_BRANCH', 'Enter a valid Git branch name.');
     }
@@ -809,30 +1192,57 @@ export class WorktreeManager {
 
   private async branchExists(root: string, branch: string): Promise<boolean> {
     try {
-      await execFileAsync('git', ['-C', root, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { timeout: 5_000, maxBuffer: 64 * 1024 });
+      await execFileAsync(
+        'git',
+        ['-C', root, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`],
+        { timeout: 5_000, maxBuffer: 64 * 1024 },
+      );
       return true;
-    } catch { return false; }
+    } catch {
+      return false;
+    }
   }
 
   private localBranchName(ref: string): string {
     if (ref.startsWith('refs/heads/')) return ref.slice('refs/heads/'.length);
     if (!ref.startsWith('refs/') && !ref.includes('..') && !ref.startsWith('-')) return ref;
-    throw new HearthRuntimeError('WORKSPACE_BRANCH_REUSE_INVALID', 'Only a local branch can be reused.');
+    throw new HearthRuntimeError(
+      'WORKSPACE_BRANCH_REUSE_INVALID',
+      'Only a local branch can be reused.',
+    );
   }
 
   private async requireReusableBranch(root: string, branch: string): Promise<void> {
     await this.validateBranchName(root, branch);
-    if (!(await this.branchExists(root, branch))) throw new HearthRuntimeError('WORKSPACE_BRANCH_REUSE_INVALID', 'Only an existing local branch can be reused.');
+    if (!(await this.branchExists(root, branch)))
+      throw new HearthRuntimeError(
+        'WORKSPACE_BRANCH_REUSE_INVALID',
+        'Only an existing local branch can be reused.',
+      );
     const inspection = await this.inspectGit(root);
-    if (inspection.status === 'git' && inspection.worktrees.some(({ branch: checkedOutBranch }) => checkedOutBranch === branch)) {
-      throw new HearthRuntimeError('WORKSPACE_BRANCH_CHECKED_OUT', 'The selected branch is already checked out in another Workspace.');
+    if (
+      inspection.status === 'git' &&
+      inspection.worktrees.some(({ branch: checkedOutBranch }) => checkedOutBranch === branch)
+    ) {
+      throw new HearthRuntimeError(
+        'WORKSPACE_BRANCH_CHECKED_OUT',
+        'The selected branch is already checked out in another Workspace.',
+      );
     }
   }
 
   private async resolveDefaultBaseRef(root: string): Promise<string | null> {
-    const origin = await this.optionalGit(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']);
+    const origin = await this.optionalGit(root, [
+      'symbolic-ref',
+      '--quiet',
+      'refs/remotes/origin/HEAD',
+    ]);
     if (origin) return origin;
-    const remote = await this.optionalGit(root, ['for-each-ref', '--format=%(symref)', 'refs/remotes/*/HEAD']);
+    const remote = await this.optionalGit(root, [
+      'for-each-ref',
+      '--format=%(symref)',
+      'refs/remotes/*/HEAD',
+    ]);
     const firstRemote = remote?.split(/\r?\n/).find(Boolean);
     if (firstRemote) return firstRemote;
     const local = await this.optionalGit(root, ['symbolic-ref', '--quiet', 'HEAD']);
@@ -841,14 +1251,26 @@ export class WorktreeManager {
 
   private async optionalGit(root: string, args: string[]): Promise<string | null> {
     try {
-      const { stdout } = await execFileAsync('git', ['-C', root, ...args], { timeout: WORKTREE_GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 });
+      const { stdout } = await execFileAsync('git', ['-C', root, ...args], {
+        timeout: WORKTREE_GIT_TIMEOUT_MS,
+        maxBuffer: 1024 * 1024,
+      });
       return stdout.trim() || null;
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }
 
-  private async isAncestor(root: string, ancestor: string, target: string): Promise<boolean | undefined> {
+  private async isAncestor(
+    root: string,
+    ancestor: string,
+    target: string,
+  ): Promise<boolean | undefined> {
     try {
-      await execFileAsync('git', ['-C', root, 'merge-base', '--is-ancestor', ancestor, target], { timeout: WORKTREE_GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 });
+      await execFileAsync('git', ['-C', root, 'merge-base', '--is-ancestor', ancestor, target], {
+        timeout: WORKTREE_GIT_TIMEOUT_MS,
+        maxBuffer: 64 * 1024,
+      });
       return true;
     } catch (error) {
       if (error && typeof error === 'object' && 'code' in error && error.code === 1) return false;
@@ -858,8 +1280,13 @@ export class WorktreeManager {
 
   private requireGitProject(projectId: ProjectId): Project {
     const project = this.storage.getProject(projectId);
-    if (!project) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
-    if (project.vcs !== 'git') throw new HearthRuntimeError('NOT_GIT_REPOSITORY', 'Workspace creation requires a Git Project.');
+    if (!project)
+      throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    if (project.vcs !== 'git')
+      throw new HearthRuntimeError(
+        'NOT_GIT_REPOSITORY',
+        'Workspace creation requires a Git Project.',
+      );
     return project;
   }
 
@@ -873,7 +1300,8 @@ export class WorktreeManager {
 
   private requireProject(projectId: ProjectId): ProjectWithWorkspaces {
     const result = this.storage.listProjects().find(({ project }) => project.id === projectId);
-    if (!result) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    if (!result)
+      throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
     return result;
   }
 }

@@ -9,9 +9,7 @@ interface ActiveDirectoryLoad<T> {
   token: DirectoryLoadToken;
 }
 
-type DirectoryLoadResult<T> =
-  | { status: 'current'; value: T }
-  | { status: 'superseded' };
+type DirectoryLoadResult<T> = { status: 'current'; value: T } | { status: 'superseded' };
 
 export interface FileExplorerDirectoryLoadOptions<T> {
   commit: (value: T) => void;
@@ -29,7 +27,10 @@ export class FileExplorerDirectoryLoader<T> {
   private session = 0;
 
   /** Returns cached data, joins an active read, or starts the requested directory read. */
-  async load(relativePath: string, options: FileExplorerDirectoryLoadOptions<T>): Promise<T | undefined> {
+  async load(
+    relativePath: string,
+    options: FileExplorerDirectoryLoadOptions<T>,
+  ): Promise<T | undefined> {
     if (!options.force) {
       const activeLoad = this.activeLoads.get(relativePath);
       if (activeLoad) return this.awaitLatest(relativePath, activeLoad, options);
@@ -71,7 +72,10 @@ export class FileExplorerDirectoryLoader<T> {
   }
 
   /** Starts a new generation for one directory and commits only while it remains current. */
-  private start(relativePath: string, options: FileExplorerDirectoryLoadOptions<T>): ActiveDirectoryLoad<T> {
+  private start(
+    relativePath: string,
+    options: FileExplorerDirectoryLoadOptions<T>,
+  ): ActiveDirectoryLoad<T> {
     const token = { revision: this.nextRevision + 1, session: this.session };
     this.nextRevision = token.revision;
     this.currentRevisions.set(relativePath, token.revision);
@@ -101,20 +105,25 @@ export class FileExplorerDirectoryLoader<T> {
     if (result.status === 'current') return result.value;
 
     const latestLoad = this.activeLoads.get(relativePath);
-    if (latestLoad && latestLoad !== load) return this.awaitLatest(relativePath, latestLoad, options);
+    if (latestLoad && latestLoad !== load)
+      return this.awaitLatest(relativePath, latestLoad, options);
     if (!this.isCommittedRevisionCurrent(relativePath)) return undefined;
     return options.getCached();
   }
 
   /** Returns whether a read still owns the current generation for its directory. */
   private isCurrent(relativePath: string, token: DirectoryLoadToken): boolean {
-    return token.session === this.session && this.currentRevisions.get(relativePath) === token.revision;
+    return (
+      token.session === this.session && this.currentRevisions.get(relativePath) === token.revision
+    );
   }
 
   /** Returns whether the cached value was written by the current directory generation. */
   private isCommittedRevisionCurrent(relativePath: string): boolean {
     const currentRevision = this.currentRevisions.get(relativePath);
-    return currentRevision !== undefined && this.committedRevisions.get(relativePath) === currentRevision;
+    return (
+      currentRevision !== undefined && this.committedRevisions.get(relativePath) === currentRevision
+    );
   }
 
   /** Builds the bounded set of paths currently retained by the loader. */

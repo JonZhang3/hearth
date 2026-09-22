@@ -1,38 +1,192 @@
 import type { ChatDraftDocument, ChatSessionAccessResult } from '@hearth/contracts';
-import { TerminalPaneIdSchema, TerminalTabIdSchema, type ApprovalDecision, type AvailableExternalApplication, type ApplicationSession, type BrowserPendingReference, type BrowserRecentEntry, type BrowserTab, type ChatCommandId, type ChatMessage, type ChatMessageId, type ChatTab, type ChatThreadSnapshot, type ChatThreadStatus, type ChatUpdatedEvent, type ModelSelection, type PlaceholderTabKind, type FileTab, type FileDiskBaseline, type GitDiffSource, type GitDiffTab, type FileRenameOutcome, type ProjectAddInput, type ProjectAddResult, type ProjectCloneInput, type ProjectCreateInput, type ProjectId, type ProjectWithWorkspaces, type ProviderChangedEvent, type ProviderInstanceId, type ProviderApplicationSettings, type ProviderApplicationSettingsPatch, type ProviderMaintenancePrepareInput, type ProviderSettingsEntry, type ProviderSettingsPatch, type RuntimeMode, type TerminalRuntimeEvent, type TerminalSession, type ThreadId, type UserInputResponse, type Workspace, type WorkspaceAgentSummary, type WorkspaceDirtyDraftRef, type WorkspaceId, type WorkspaceSession, type WorkspaceSidebarTool, type WorkspaceTabGroupId, type ExternalApplicationId, type SystemScrollbarVisibility } from '@hearth/contracts';
+import {
+  TerminalPaneIdSchema,
+  TerminalTabIdSchema,
+  type ApprovalDecision,
+  type AvailableExternalApplication,
+  type ApplicationSession,
+  type BrowserPendingReference,
+  type BrowserRecentEntry,
+  type BrowserTab,
+  type ChatCommandId,
+  type ChatMessage,
+  type ChatMessageId,
+  type ChatTab,
+  type ChatThreadSnapshot,
+  type ChatThreadStatus,
+  type ChatUpdatedEvent,
+  type ModelSelection,
+  type PlaceholderTabKind,
+  type FileTab,
+  type FileDiskBaseline,
+  type GitDiffSource,
+  type GitDiffTab,
+  type FileRenameOutcome,
+  type ProjectAddInput,
+  type ProjectAddResult,
+  type ProjectCloneInput,
+  type ProjectCreateInput,
+  type ProjectId,
+  type ProjectWithWorkspaces,
+  type ProviderChangedEvent,
+  type ProviderInstanceId,
+  type ProviderApplicationSettings,
+  type ProviderApplicationSettingsPatch,
+  type ProviderMaintenancePrepareInput,
+  type ProviderSettingsEntry,
+  type ProviderSettingsPatch,
+  type RuntimeMode,
+  type TerminalRuntimeEvent,
+  type TerminalSession,
+  type ThreadId,
+  type UserInputResponse,
+  type Workspace,
+  type WorkspaceAgentSummary,
+  type WorkspaceDirtyDraftRef,
+  type WorkspaceId,
+  type WorkspaceSession,
+  type WorkspaceSidebarTool,
+  type WorkspaceTabGroupId,
+  type ExternalApplicationId,
+  type SystemScrollbarVisibility,
+} from '@hearth/contracts';
 import { TerminalTabSchema, ThreadIdSchema, WorkspaceSessionSchema } from '@hearth/contracts';
-import { activateWorkspaceTab, createTerminalTab, insertWorkspacePreviewTab, insertWorkspaceTab, moveWorkspaceTab, pinWorkspaceTab, reorderWorkspaceGroupTabs, reorderWorkspaceSidebarTabs, setWorkspaceSplitRatio, type WorkspaceTabMoveTarget } from '@hearth/core';
+import {
+  activateWorkspaceTab,
+  createTerminalTab,
+  insertWorkspacePreviewTab,
+  insertWorkspaceTab,
+  moveWorkspaceTab,
+  pinWorkspaceTab,
+  reorderWorkspaceGroupTabs,
+  reorderWorkspaceSidebarTabs,
+  setWorkspaceSplitRatio,
+  type WorkspaceTabMoveTarget,
+} from '@hearth/core';
 import { create } from 'zustand';
 import { toast } from '@hearth/ui/components/sonner';
-import { agentNavigation, useAgentNavigation, workspaceAgentNavigationSummaries } from './agent-navigation';
+import {
+  agentNavigation,
+  useAgentNavigation,
+  workspaceAgentNavigationSummaries,
+} from './agent-navigation';
 
 import { desktopI18n, resolveSupportedLocale, type SupportedLocale } from '../i18n';
-import { SIDEBAR_OPEN_STORAGE_KEY, SIDEBAR_WIDTH_STORAGE_KEY, clampSidebarWidth, readSidebarOpen, readSidebarWidth, writeShellPreference } from '../features/shell/shell-state';
-import { cacheSavedText, invalidateFileResource, prefetchFileRead } from '../features/files/file-resource-cache';
-import { isEditableGitDiffSource, syncGitDiffWorkingCopy as mergeGitDiffWorkingCopySnapshot } from '../features/files/git-diff-edit-state';
-import { deleteGitDiffToolbarState, readStoredDefaultDiffLayout, writeStoredDefaultDiffLayout, type DiffLayoutPreference } from '../features/files/git-diff-preferences';
-import { prepareWorkspaceForWindowOpen, removeWorkspaceTab, workspaceSessionsEqual, type TerminalCloseConfirmation } from '../features/workspace/workspace-state';
+import {
+  SIDEBAR_OPEN_STORAGE_KEY,
+  SIDEBAR_WIDTH_STORAGE_KEY,
+  clampSidebarWidth,
+  readSidebarOpen,
+  readSidebarWidth,
+  writeShellPreference,
+} from '../features/shell/shell-state';
+import {
+  cacheSavedText,
+  invalidateFileResource,
+  prefetchFileRead,
+} from '../features/files/file-resource-cache';
+import {
+  isEditableGitDiffSource,
+  syncGitDiffWorkingCopy as mergeGitDiffWorkingCopySnapshot,
+} from '../features/files/git-diff-edit-state';
+import {
+  deleteGitDiffToolbarState,
+  readStoredDefaultDiffLayout,
+  writeStoredDefaultDiffLayout,
+  type DiffLayoutPreference,
+} from '../features/files/git-diff-preferences';
+import {
+  prepareWorkspaceForWindowOpen,
+  removeWorkspaceTab,
+  workspaceSessionsEqual,
+  type TerminalCloseConfirmation,
+} from '../features/workspace/workspace-state';
 import { DEFAULT_TAB_TITLES } from '../features/workspace/tab-titles';
-import { readDefaultExternalApplication, writeDefaultExternalApplication } from '../features/external-applications/external-application-preference';
-import { applyTheme, readStoredTheme, writeStoredTheme, type ResolvedTheme, type Theme } from '../theme/theme-state';
-import { CODE_FONT_SIZE_STORAGE_KEY, MAX_CODE_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, UI_FONT_SIZE_STORAGE_KEY, applyTypography, clampFontSize, readStoredCodeFontSize, readStoredUiFontSize, writeStoredFontSize } from '../theme/typography-state';
-import { applyScrollbarVisibility, readStoredScrollbarPreference, resolveScrollbarVisibility, writeStoredScrollbarPreference, type ResolvedScrollbarVisibility, type ScrollbarPreference } from '../theme/scrollbar-state';
-import { applyPointerCursor, readStoredPointerCursor, writeStoredPointerCursor } from '../theme/pointer-cursor-state';
-import { AUTO_SAVE_DELAY_STORAGE_KEY, AUTO_SAVE_MODE_STORAGE_KEY, clampAutoSaveDelay, readStoredAutoSaveDelay, readStoredAutoSaveMode, writeAutoSavePreference, type AutoSaveMode } from '../features/files/auto-save-preferences';
-import { readNotificationPreferences, writeNotificationPreference, type NotificationPreferences } from '../features/settings/notification-preferences';
+import {
+  readDefaultExternalApplication,
+  writeDefaultExternalApplication,
+} from '../features/external-applications/external-application-preference';
+import {
+  applyTheme,
+  readStoredTheme,
+  writeStoredTheme,
+  type ResolvedTheme,
+  type Theme,
+} from '../theme/theme-state';
+import {
+  CODE_FONT_SIZE_STORAGE_KEY,
+  MAX_CODE_FONT_SIZE,
+  MAX_UI_FONT_SIZE,
+  MIN_CODE_FONT_SIZE,
+  MIN_UI_FONT_SIZE,
+  UI_FONT_SIZE_STORAGE_KEY,
+  applyTypography,
+  clampFontSize,
+  readStoredCodeFontSize,
+  readStoredUiFontSize,
+  writeStoredFontSize,
+} from '../theme/typography-state';
+import {
+  applyScrollbarVisibility,
+  readStoredScrollbarPreference,
+  resolveScrollbarVisibility,
+  writeStoredScrollbarPreference,
+  type ResolvedScrollbarVisibility,
+  type ScrollbarPreference,
+} from '../theme/scrollbar-state';
+import {
+  applyPointerCursor,
+  readStoredPointerCursor,
+  writeStoredPointerCursor,
+} from '../theme/pointer-cursor-state';
+import {
+  AUTO_SAVE_DELAY_STORAGE_KEY,
+  AUTO_SAVE_MODE_STORAGE_KEY,
+  clampAutoSaveDelay,
+  readStoredAutoSaveDelay,
+  readStoredAutoSaveMode,
+  writeAutoSavePreference,
+  type AutoSaveMode,
+} from '../features/files/auto-save-preferences';
+import {
+  readNotificationPreferences,
+  writeNotificationPreference,
+  type NotificationPreferences,
+} from '../features/settings/notification-preferences';
 import { clearFileViewerSessionState } from '../features/files/file-viewer-session-state';
 import { clearDiffViewState } from '../features/files/diff-view-state';
 import { clearProviderSettingsSessionState } from '../features/settings/settings-session-state';
 
 export type TopLevelView = 'workbench' | 'settings';
-export type SettingsSection = 'general' | 'notifications' | 'appearance' | 'git-source-control' | 'providers' | 'archived-chats';
+export type SettingsSection =
+  | 'general'
+  | 'notifications'
+  | 'appearance'
+  | 'git-source-control'
+  | 'providers'
+  | 'archived-chats';
 export type LanguagePreference = 'system' | SupportedLocale;
-export interface FileNavigationTarget { line: number; column?: number; nonce: number }
+export interface FileNavigationTarget {
+  line: number;
+  column?: number;
+  nonce: number;
+}
 
-export type ChatConfigurationField = 'provider' | 'model' | 'effort' | 'fastMode' | 'reasoningAuto' | 'interactionMode' | 'runtimeMode';
+export type ChatConfigurationField =
+  | 'provider'
+  | 'model'
+  | 'effort'
+  | 'fastMode'
+  | 'reasoningAuto'
+  | 'interactionMode'
+  | 'runtimeMode';
 
 export type ChatConfigurationUpdate =
-  | { field: 'provider' | 'model' | 'effort' | 'fastMode' | 'reasoningAuto'; selection: ModelSelection; runtimeMode?: RuntimeMode }
+  | {
+      field: 'provider' | 'model' | 'effort' | 'fastMode' | 'reasoningAuto';
+      selection: ModelSelection;
+      runtimeMode?: RuntimeMode;
+    }
   | { field: 'interactionMode'; value: 'default' | 'plan' }
   | { field: 'runtimeMode'; value: RuntimeMode };
 
@@ -77,19 +231,47 @@ interface WorkspaceSlice {
   selectWorkspace(workspace: Workspace): Promise<void>;
   showStandaloneChat(): Promise<void>;
   createTab(kind: PlaceholderTabKind, groupId?: WorkspaceTabGroupId): Promise<void>;
-  createProviderTerminal(providerInstanceId: ProviderInstanceId, groupId?: WorkspaceTabGroupId): Promise<void>;
-  updateBrowserTab(tabId: string, patch: Partial<Pick<BrowserTab, 'title' | 'url' | 'profileId' | 'viewport' | 'zoom' | 'colorScheme' | 'faviconUrl'>>): Promise<void>;
+  createProviderTerminal(
+    providerInstanceId: ProviderInstanceId,
+    groupId?: WorkspaceTabGroupId,
+  ): Promise<void>;
+  updateBrowserTab(
+    tabId: string,
+    patch: Partial<
+      Pick<
+        BrowserTab,
+        'title' | 'url' | 'profileId' | 'viewport' | 'zoom' | 'colorScheme' | 'faviconUrl'
+      >
+    >,
+  ): Promise<void>;
   removeBrowserRecentEntry(url: string): Promise<void>;
   addBrowserReference(reference: BrowserPendingReference): Promise<void>;
   removeBrowserReference(referenceId: string): Promise<void>;
-  openFile(relativePath: string, title: string, target?: Omit<FileNavigationTarget, 'nonce'>): Promise<void>;
+  openFile(
+    relativePath: string,
+    title: string,
+    target?: Omit<FileNavigationTarget, 'nonce'>,
+  ): Promise<void>;
   openGitDiff(source: GitDiffSource, title: string): Promise<void>;
-  setSourceControlPreferences(preferences: WorkspaceSession['sidebar']['sourceControl']): Promise<void>;
-  updateFileTab(tabId: string, patch: Partial<Pick<FileTab, 'viewMode' | 'dirtyDraftContent' | 'diskBaseline'>>): Promise<void>;
+  setSourceControlPreferences(
+    preferences: WorkspaceSession['sidebar']['sourceControl'],
+  ): Promise<void>;
+  updateFileTab(
+    tabId: string,
+    patch: Partial<Pick<FileTab, 'viewMode' | 'dirtyDraftContent' | 'diskBaseline'>>,
+  ): Promise<void>;
   /** Creates the live editor buffer without replacing an existing buffer for the same file tab. */
-  initializeFileWorkingCopy(tab: FileTab, diskContent: string, diskBaseline: FileDiskBaseline): void;
+  initializeFileWorkingCopy(
+    tab: FileTab,
+    diskContent: string,
+    diskBaseline: FileDiskBaseline,
+  ): void;
   /** Creates or refreshes the writable snapshot behind an unstaged Git diff tab. */
-  syncGitDiffWorkingCopy(tab: GitDiffTab, modifiedContent: string, diskBaseline?: FileDiskBaseline): void;
+  syncGitDiffWorkingCopy(
+    tab: GitDiffTab,
+    modifiedContent: string,
+    diskBaseline?: FileDiskBaseline,
+  ): void;
   /** Applies an editor mutation synchronously and returns the resulting live content. */
   updateFileWorkingCopy(tabId: string, update: FileContentUpdate): string | undefined;
   /** Replaces both live and saved content after an explicit disk reload. */
@@ -97,7 +279,12 @@ interface WorkspaceSlice {
   /** Serializes file writes and preserves edits made after each write snapshot was captured. */
   saveFileTab(tabId: string, content?: string, workspaceId?: WorkspaceId): Promise<boolean>;
   saveDirtyWorkingCopies(options?: { revealOnFailure?: boolean }): Promise<boolean>;
-  resolveWorkingCopyConflict(tabId: string, action: 'reload' | 'keep', diskContent: string, baseline: FileDiskBaseline): Promise<void>;
+  resolveWorkingCopyConflict(
+    tabId: string,
+    action: 'reload' | 'keep',
+    diskContent: string,
+    baseline: FileDiskBaseline,
+  ): Promise<void>;
   /** Renames an entry and rebases every open descendant file tab and Working Copy. */
   renameFileEntry(relativePath: string, name: string): Promise<FileRenameOutcome>;
   /** Moves an entry to the platform Trash and removes every affected open file tab. */
@@ -115,11 +302,19 @@ interface WorkspaceSlice {
   requestApplicationClose(request: { requestId: number; isQuitting: boolean }): Promise<void>;
   confirmApplicationClose(save: boolean): Promise<void>;
   cancelApplicationClose(): void;
-  reorderTabs(groupId: WorkspaceTabGroupId, orderedIds: string[], movedTabId?: string): Promise<void>;
+  reorderTabs(
+    groupId: WorkspaceTabGroupId,
+    orderedIds: string[],
+    movedTabId?: string,
+  ): Promise<void>;
   reorderSidebarTabs(orderedIds: string[]): Promise<void>;
   moveTab(tabId: string, target: WorkspaceTabMoveTarget): Promise<void>;
   setWorkspaceSplitRatio(path: readonly ('first' | 'second')[], ratio: number): Promise<void>;
-  resolveDefaultTerminalTitle(workspaceId: WorkspaceId, tabId: string, title: string): Promise<void>;
+  resolveDefaultTerminalTitle(
+    workspaceId: WorkspaceId,
+    tabId: string,
+    title: string,
+  ): Promise<void>;
   setTerminalTitle(workspaceId: WorkspaceId, tabId: string, title: string): Promise<void>;
   setWorkspaceSidebarTool(activeTool: WorkspaceSidebarTool): Promise<void>;
   setWorkspaceSidebarVisible(visible: boolean): Promise<void>;
@@ -170,16 +365,34 @@ interface ChatSlice {
   flushChatDraft(threadId: ThreadId): Promise<void>;
   flushAllChatDrafts(): Promise<void>;
   sendChatMessage(threadId: ThreadId): Promise<void>;
-  implementChatPlan(threadId: ThreadId, messageId: ChatMessageId, markdown: string, newChat: boolean): Promise<void>;
+  implementChatPlan(
+    threadId: ThreadId,
+    messageId: ChatMessageId,
+    markdown: string,
+    newChat: boolean,
+  ): Promise<void>;
   dismissChatPlan(threadId: ThreadId, messageId: ChatMessageId): Promise<void>;
   createContextChat(workspaceId: WorkspaceId): Promise<ThreadId>;
-  manageAgent(summary: WorkspaceAgentSummary, action: 'rename' | 'archive' | 'close', title?: string): Promise<void>;
+  manageAgent(
+    summary: WorkspaceAgentSummary,
+    action: 'rename' | 'archive' | 'close',
+    title?: string,
+  ): Promise<void>;
   restoreArchivedChat(threadId: ThreadId): Promise<void>;
   openChatThread(workspace: Workspace, threadId: ThreadId): Promise<void>;
   moveEmptyChatThread(threadId: ThreadId, targetWorkspaceId: WorkspaceId): Promise<void>;
-  importProviderHistory(workspaceId: WorkspaceId, providerInstanceId: ProviderInstanceId, sessionKey: string, targetGroupId: WorkspaceTabGroupId): Promise<void>;
+  importProviderHistory(
+    workspaceId: WorkspaceId,
+    providerInstanceId: ProviderInstanceId,
+    sessionKey: string,
+    targetGroupId: WorkspaceTabGroupId,
+  ): Promise<void>;
   interruptChatThread(threadId: ThreadId): Promise<void>;
-  respondChatApproval(threadId: ThreadId, requestId: string, decision: ApprovalDecision): Promise<void>;
+  respondChatApproval(
+    threadId: ThreadId,
+    requestId: string,
+    decision: ApprovalDecision,
+  ): Promise<void>;
   respondChatUserInput(input: UserInputResponse): Promise<void>;
   setChatScroll(threadId: ThreadId, scroll: ChatScrollState): void;
 }
@@ -219,7 +432,10 @@ interface PreferencesSlice {
   externalApplicationsError?: string;
   defaultExternalApplicationId: ExternalApplicationId | null;
   notificationPreferences: NotificationPreferences;
-  setNotificationPreference<K extends keyof NotificationPreferences>(key: K, value: NotificationPreferences[K]): void;
+  setNotificationPreference<K extends keyof NotificationPreferences>(
+    key: K,
+    value: NotificationPreferences[K],
+  ): void;
   initializeTheme(): void;
   syncSystemTheme(): void;
   setTheme(theme: Theme): void;
@@ -255,7 +471,9 @@ interface ProvidersSlice {
   updateProvider(patch: ProviderSettingsPatch): Promise<ProviderSettingsEntry>;
   deleteProvider(instanceId: ProviderInstanceId): Promise<void>;
   refreshProviders(instanceId?: ProviderInstanceId): Promise<void>;
-  updateProviderApplicationSettings(patch: ProviderApplicationSettingsPatch): Promise<ProviderApplicationSettings>;
+  updateProviderApplicationSettings(
+    patch: ProviderApplicationSettingsPatch,
+  ): Promise<ProviderApplicationSettings>;
   maintainProvider(input: ProviderMaintenancePrepareInput): Promise<void>;
 }
 
@@ -274,17 +492,25 @@ export function isAgentPaneVisible(
   session: Pick<TerminalSession, 'workspaceId' | 'tabId' | 'paneId'>,
   visibility: RendererVisibilitySnapshot,
 ): boolean {
-  if (!visibility.documentVisible || !visibility.windowFocused || state.activeView !== 'workbench') return false;
-  if (state.application?.currentView !== 'workspace' || state.application.currentWorkspaceId !== session.workspaceId) return false;
+  if (!visibility.documentVisible || !visibility.windowFocused || state.activeView !== 'workbench')
+    return false;
+  if (
+    state.application?.currentView !== 'workspace' ||
+    state.application.currentWorkspaceId !== session.workspaceId
+  )
+    return false;
   const workspace = state.workspaceSession;
   if (!workspace || workspace.workspaceId !== session.workspaceId) return false;
-  const tabVisible = workspace.tabGroups.some((group) => group.activeTabId === session.tabId)
-    || (workspace.sidebar.visible && workspace.sidebar.activeTabId === session.tabId);
+  const tabVisible =
+    workspace.tabGroups.some((group) => group.activeTabId === session.tabId) ||
+    (workspace.sidebar.visible && workspace.sidebar.activeTabId === session.tabId);
   if (!tabVisible) return false;
   const tab = workspace.tabs.find((candidate) => candidate.id === session.tabId);
   const terminal = tab ? TerminalTabSchema.safeParse(tab) : undefined;
   if (!terminal?.success) return false;
-  const activePane = terminal.data.panes.find((pane) => pane.id === terminal.data.activePaneId) ?? terminal.data.panes[0];
+  const activePane =
+    terminal.data.panes.find((pane) => pane.id === terminal.data.activePaneId) ??
+    terminal.data.panes[0];
   return activePane?.id === session.paneId;
 }
 
@@ -294,17 +520,25 @@ export function isAgentSummaryVisible(
   summary: WorkspaceAgentSummary,
   visibility: RendererVisibilitySnapshot,
 ): boolean {
-  if (!visibility.documentVisible || !visibility.windowFocused || state.activeView !== 'workbench') return false;
-  if (state.application?.currentView !== 'workspace' || state.application.currentWorkspaceId !== summary.workspaceId) return false;
+  if (!visibility.documentVisible || !visibility.windowFocused || state.activeView !== 'workbench')
+    return false;
+  if (
+    state.application?.currentView !== 'workspace' ||
+    state.application.currentWorkspaceId !== summary.workspaceId
+  )
+    return false;
   const workspace = state.workspaceSession;
   if (!workspace || workspace.workspaceId !== summary.workspaceId || !summary.tabId) return false;
-  const tabVisible = workspace.tabGroups.some((group) => group.activeTabId === summary.tabId)
-    || (workspace.sidebar.visible && workspace.sidebar.activeTabId === summary.tabId);
+  const tabVisible =
+    workspace.tabGroups.some((group) => group.activeTabId === summary.tabId) ||
+    (workspace.sidebar.visible && workspace.sidebar.activeTabId === summary.tabId);
   if (!tabVisible || summary.kind === 'chat') return tabVisible;
   const tab = workspace.tabs.find((candidate) => candidate.id === summary.tabId);
   const terminal = tab ? TerminalTabSchema.safeParse(tab) : undefined;
   if (!terminal?.success) return false;
-  const activePane = terminal.data.panes.find((pane) => pane.id === terminal.data.activePaneId) ?? terminal.data.panes[0];
+  const activePane =
+    terminal.data.panes.find((pane) => pane.id === terminal.data.activePaneId) ??
+    terminal.data.panes[0];
   return activePane?.id === summary.paneId;
 }
 
@@ -392,7 +626,8 @@ function mergeRefreshedProjects(
   const refreshedIds = new Set(refreshed.map((entry) => entry.project.id));
   const merged = refreshed.flatMap((entry) => {
     const projectId = entry.project.id;
-    const changed = (projectMutationVersions.get(projectId) ?? 0) !== (baselineVersions.get(projectId) ?? 0);
+    const changed =
+      (projectMutationVersions.get(projectId) ?? 0) !== (baselineVersions.get(projectId) ?? 0);
     if (!changed) return [entry];
     const currentEntry = currentById.get(projectId);
     return currentEntry ? [currentEntry] : [];
@@ -400,7 +635,8 @@ function mergeRefreshedProjects(
   for (const entry of current) {
     const projectId = entry.project.id;
     if (refreshedIds.has(projectId)) continue;
-    if ((projectMutationVersions.get(projectId) ?? 0) !== (baselineVersions.get(projectId) ?? 0)) merged.push(entry);
+    if ((projectMutationVersions.get(projectId) ?? 0) !== (baselineVersions.get(projectId) ?? 0))
+      merged.push(entry);
   }
   return merged;
 }
@@ -411,13 +647,16 @@ const chatThreadRetentionTimers = new Map<ThreadId, ReturnType<typeof setTimeout
 const chatSessionAccessInspections = new Map<ThreadId, Promise<void>>();
 const chatConfigurationQueues = new Map<ThreadId, Promise<void>>();
 const chatConfigurationPendingCounts = new Map<ThreadId, Map<ChatConfigurationField, number>>();
-const chatDesiredConfigurations = new Map<ThreadId, {
-  providerInstanceId: ProviderInstanceId;
-  modelId: string;
-  modelOptions: NonNullable<ModelSelection['options']>;
-  runtimeMode: RuntimeMode;
-  interactionMode: 'default' | 'plan';
-}>();
+const chatDesiredConfigurations = new Map<
+  ThreadId,
+  {
+    providerInstanceId: ProviderInstanceId;
+    modelId: string;
+    modelOptions: NonNullable<ModelSelection['options']>;
+    runtimeMode: RuntimeMode;
+    interactionMode: 'default' | 'plan';
+  }
+>();
 let providerLoadPromise: Promise<void> | undefined;
 const providerSaveQueues = new Map<ProviderInstanceId, Promise<unknown>>();
 let providerApplicationSettingsSaveTail: Promise<unknown> = Promise.resolve();
@@ -427,25 +666,38 @@ const AGENT_COMPLETION_READ_STORAGE_KEY = 'hearth-sidebar-agent-completion-read-
 
 /** Discards legacy durable receipts; completion acknowledgements belong to this Renderer only. */
 function readAgentCompletionReadIds(): Record<string, string> {
-  try { window.localStorage.removeItem(AGENT_COMPLETION_READ_STORAGE_KEY); } catch { /* Storage may be unavailable. */ }
+  try {
+    window.localStorage.removeItem(AGENT_COMPLETION_READ_STORAGE_KEY);
+  } catch {
+    /* Storage may be unavailable. */
+  }
   return {};
 }
 
 /** Builds a stable key across summary refreshes for one Agent surface. */
 export function workspaceAgentSummaryKey(summary: WorkspaceAgentSummary): string {
-  return summary.kind === 'chat' ? `chat:${summary.threadId}` : `terminal:${summary.workspaceId}:${summary.paneId}`;
+  return summary.kind === 'chat'
+    ? `chat:${summary.threadId}`
+    : `terminal:${summary.workspaceId}:${summary.paneId}`;
 }
 
 /** Returns whether the live Working Copy or its persisted fallback contains unsaved content. */
 function isFileTabDirty(state: Pick<AppStore, 'fileWorkingCopies'>, tab: FileTab): boolean {
   const workingCopy = state.fileWorkingCopies[tab.id];
-  return workingCopy ? workingCopy.content !== workingCopy.savedContent : tab.dirtyDraftContent !== undefined;
+  return workingCopy
+    ? workingCopy.content !== workingCopy.savedContent
+    : tab.dirtyDraftContent !== undefined;
 }
 
 /** Returns whether a tab has a live edit or a persisted draft while its view is unmounted. */
-function isWorkingCopyDirty(state: Pick<AppStore, 'fileWorkingCopies'>, tab: Pick<FileTab | GitDiffTab, 'id' | 'dirtyDraftContent'>): boolean {
+function isWorkingCopyDirty(
+  state: Pick<AppStore, 'fileWorkingCopies'>,
+  tab: Pick<FileTab | GitDiffTab, 'id' | 'dirtyDraftContent'>,
+): boolean {
   const workingCopy = state.fileWorkingCopies[tab.id];
-  return workingCopy ? workingCopy.content !== workingCopy.savedContent : tab.dirtyDraftContent !== undefined;
+  return workingCopy
+    ? workingCopy.content !== workingCopy.savedContent
+    : tab.dirtyDraftContent !== undefined;
 }
 
 /** Returns whether a file path identifies an entry or one of its descendants. */
@@ -454,8 +706,14 @@ export function isFilePathWithin(relativePath: string, entryRelativePath: string
 }
 
 /** Replaces one leading entry path while preserving an optional descendant suffix. */
-export function replaceFilePathPrefix(relativePath: string, previousPrefix: string, nextPrefix: string): string {
-  return relativePath === previousPrefix ? nextPrefix : `${nextPrefix}${relativePath.slice(previousPrefix.length)}`;
+export function replaceFilePathPrefix(
+  relativePath: string,
+  previousPrefix: string,
+  nextPrefix: string,
+): string {
+  return relativePath === previousPrefix
+    ? nextPrefix
+    : `${nextPrefix}${relativePath.slice(previousPrefix.length)}`;
 }
 
 /** Cancels queued saves and waits for an already-started write before destructive close. */
@@ -476,7 +734,8 @@ function restoreRemovedWorkspaceTab(
   optimisticRemoval: WorkspaceSession,
   tabId: string,
 ): WorkspaceSession {
-  if (current.workspaceId !== original.workspaceId || current.tabs.some((tab) => tab.id === tabId)) return current;
+  if (current.workspaceId !== original.workspaceId || current.tabs.some((tab) => tab.id === tabId))
+    return current;
   const tab = original.tabs.find((candidate) => candidate.id === tabId);
   if (!tab) return current;
   if (workspaceSessionsEqual(current, optimisticRemoval)) return original;
@@ -485,9 +744,10 @@ function restoreRemovedWorkspaceTab(
   const tabs = [...current.tabs];
   tabs.splice(Math.min(originalTabIndex, tabs.length), 0, tab);
   const originalGroup = original.tabGroups.find((group) => group.tabIds.includes(tabId));
-  const targetGroupId = originalGroup && current.tabGroups.some((group) => group.id === originalGroup.id)
-    ? originalGroup.id
-    : current.focusedGroupId;
+  const targetGroupId =
+    originalGroup && current.tabGroups.some((group) => group.id === originalGroup.id)
+      ? originalGroup.id
+      : current.focusedGroupId;
   const originalGroupIndex = originalGroup?.tabIds.indexOf(tabId) ?? Number.MAX_SAFE_INTEGER;
   const restoreToSidebar = original.sidebar.tabIds.includes(tabId);
   return WorkspaceSessionSchema.parse({
@@ -507,7 +767,11 @@ function restoreRemovedWorkspaceTab(
           ...current.sidebar,
           tabIds: (() => {
             const tabIds = [...current.sidebar.tabIds];
-            tabIds.splice(Math.min(original.sidebar.tabIds.indexOf(tabId), tabIds.length), 0, tabId);
+            tabIds.splice(
+              Math.min(original.sidebar.tabIds.indexOf(tabId), tabIds.length),
+              0,
+              tabId,
+            );
             return tabIds;
           })(),
           activeTabId: current.sidebar.activeTabId ?? tabId,
@@ -522,15 +786,19 @@ export function hasOperationalCommitMessageModel(
   state: Pick<AppStore, 'providerApplicationSettings' | 'providerEntries'>,
 ): boolean {
   if (!state.providerApplicationSettings?.commitMessageModel) return false;
-  return state.providerEntries.some((entry) =>
-    entry.config.enabled &&
-    entry.snapshot?.status === 'ready' &&
-    entry.snapshot.models.some(({ availability }) => availability !== 'unavailable'),
+  return state.providerEntries.some(
+    (entry) =>
+      entry.config.enabled &&
+      entry.snapshot?.status === 'ready' &&
+      entry.snapshot.models.some(({ availability }) => availability !== 'unavailable'),
   );
 }
 
 /** Serializes read-modify-write operations for one Workspace without blocking other Workspaces. */
-async function enqueueWorkspaceMutation<T>(workspaceId: WorkspaceId, mutation: () => Promise<T>): Promise<T> {
+async function enqueueWorkspaceMutation<T>(
+  workspaceId: WorkspaceId,
+  mutation: () => Promise<T>,
+): Promise<T> {
   const previous = workspaceMutationQueues.get(workspaceId) ?? Promise.resolve();
   const result = previous.catch(() => undefined).then(mutation);
   const tail = result.then(
@@ -549,19 +817,33 @@ async function enqueueWorkspaceMutation<T>(workspaceId: WorkspaceId, mutation: (
 }
 
 /** Locks multiple Workspace mutation queues in stable order for one cross-Workspace operation. */
-async function enqueueWorkspaceMutations<T>(workspaceIds: readonly WorkspaceId[], mutation: () => Promise<T>): Promise<T> {
+async function enqueueWorkspaceMutations<T>(
+  workspaceIds: readonly WorkspaceId[],
+  mutation: () => Promise<T>,
+): Promise<T> {
   const ordered = [...new Set(workspaceIds)].sort();
-  const run = (index: number): Promise<T> => index >= ordered.length
-    ? mutation()
-    : enqueueWorkspaceMutation(ordered[index]!, () => run(index + 1));
+  const run = (index: number): Promise<T> =>
+    index >= ordered.length
+      ? mutation()
+      : enqueueWorkspaceMutation(ordered[index]!, () => run(index + 1));
   return run(0);
 }
 
 /** Reads the explicit language preference without making storage mandatory. */
 export function readLanguagePreference(storage?: Pick<Storage, 'getItem'>): LanguagePreference {
   try {
-    const value = storage?.getItem(LANGUAGE_STORAGE_KEY) ?? (typeof window === 'undefined' ? null : window.localStorage.getItem(LANGUAGE_STORAGE_KEY));
-    if (value === 'system' || value === 'en' || value === 'ja' || value === 'zh-CN' || value === 'zh-TW' || value === 'zh-HK') return value;
+    const value =
+      storage?.getItem(LANGUAGE_STORAGE_KEY) ??
+      (typeof window === 'undefined' ? null : window.localStorage.getItem(LANGUAGE_STORAGE_KEY));
+    if (
+      value === 'system' ||
+      value === 'en' ||
+      value === 'ja' ||
+      value === 'zh-CN' ||
+      value === 'zh-TW' ||
+      value === 'zh-HK'
+    )
+      return value;
   } catch {
     // System language remains a safe default when storage is unavailable.
   }
@@ -569,15 +851,27 @@ export function readLanguagePreference(storage?: Pick<Storage, 'getItem'>): Lang
 }
 
 /** Resolves an explicit language or the closest supported system language. */
-export function resolveLanguagePreference(preference: LanguagePreference, preferredLanguages: readonly string[]): SupportedLocale {
+export function resolveLanguagePreference(
+  preference: LanguagePreference,
+  preferredLanguages: readonly string[],
+): SupportedLocale {
   return preference === 'system' ? resolveSupportedLocale(preferredLanguages) : preference;
 }
 
 /** Moves one visited page to the front while preserving metadata learned by later Webview events. */
-export function upsertBrowserRecentEntry(entries: readonly BrowserRecentEntry[], tab: BrowserTab, patch: Partial<Pick<BrowserTab, 'url' | 'title' | 'faviconUrl'>>): BrowserRecentEntry[] {
-  if (!/^https?:\/\//i.test(tab.url) || !('url' in patch || 'title' in patch || 'faviconUrl' in patch)) return [...entries];
+export function upsertBrowserRecentEntry(
+  entries: readonly BrowserRecentEntry[],
+  tab: BrowserTab,
+  patch: Partial<Pick<BrowserTab, 'url' | 'title' | 'faviconUrl'>>,
+): BrowserRecentEntry[] {
+  if (
+    !/^https?:\/\//i.test(tab.url) ||
+    !('url' in patch || 'title' in patch || 'faviconUrl' in patch)
+  )
+    return [...entries];
   const existing = entries.find((entry) => entry.url === tab.url);
-  const title = typeof patch.title === 'string' ? patch.title.trim().slice(0, 512) : existing?.title;
+  const title =
+    typeof patch.title === 'string' ? patch.title.trim().slice(0, 512) : existing?.title;
   const faviconUrl = typeof patch.faviconUrl === 'string' ? patch.faviconUrl : existing?.faviconUrl;
   return [
     {
@@ -606,7 +900,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
     let accepted = false;
     set((state) => {
       const current = state.chatThreads[threadId];
-      const requiredSequence = Math.max(current?.observedSequence ?? 0, current?.requiredSnapshotSequence ?? 0);
+      const requiredSequence = Math.max(
+        current?.observedSequence ?? 0,
+        current?.requiredSnapshotSequence ?? 0,
+      );
       if (snapshot.snapshotSequence < requiredSequence) return state;
       accepted = true;
       const currentMessages = current?.snapshot?.messages ?? [];
@@ -616,8 +913,14 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const mergedSnapshot = current?.snapshot?.page
         ? {
             ...snapshot,
-            messages: [...currentMessages.filter(({ id }) => !nextMessageIds.has(id)), ...snapshot.messages],
-            activities: [...currentActivities.filter(({ id }) => !nextActivityIds.has(id)), ...snapshot.activities],
+            messages: [
+              ...currentMessages.filter(({ id }) => !nextMessageIds.has(id)),
+              ...snapshot.messages,
+            ],
+            activities: [
+              ...currentActivities.filter(({ id }) => !nextActivityIds.has(id)),
+              ...snapshot.activities,
+            ],
             page: current.snapshot.page,
           }
         : snapshot;
@@ -628,12 +931,16 @@ export const useAppStore = create<AppStore>()((set, get) => {
             expandedItems: current?.expandedItems,
             wrappedCodeBlocks: current?.wrappedCodeBlocks,
             codeBlockScrollLeft: current?.codeBlockScrollLeft ?? new Map(),
-            dismissedPlanMessageId: current?.dismissedPlanMessageId && !snapshot.thread.dismissedPlanMessageIds?.includes(current.dismissedPlanMessageId)
-              ? current.dismissedPlanMessageId
-              : undefined,
+            dismissedPlanMessageId:
+              current?.dismissedPlanMessageId &&
+              !snapshot.thread.dismissedPlanMessageIds?.includes(current.dismissedPlanMessageId)
+                ? current.dismissedPlanMessageId
+                : undefined,
             snapshot: mergedSnapshot,
             draft: current?.draftDirty ? current.draft : snapshot.thread.draft,
-            draftDocument: current?.draftDirty ? current.draftDocument : snapshot.thread.draftDocument,
+            draftDocument: current?.draftDirty
+              ? current.draftDocument
+              : snapshot.thread.draftDocument,
             draftDirty: current?.draftDirty ?? false,
             draftSaving: current?.draftSaving ?? false,
             loading: current?.loading ?? false,
@@ -645,10 +952,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
             observedSequence: Math.max(current?.observedSequence ?? 0, snapshot.snapshotSequence),
             requiredSnapshotSequence: undefined,
             error: current?.error,
-            optimisticMessage: current?.optimisticMessage && !snapshot.messages.some(({ id }) => id === current.optimisticMessage?.id)
-              ? current.optimisticMessage
-              : undefined,
-            sendStartedAt: snapshot.thread.status === 'running' ? current?.sendStartedAt : undefined,
+            optimisticMessage:
+              current?.optimisticMessage &&
+              !snapshot.messages.some(({ id }) => id === current.optimisticMessage?.id)
+                ? current.optimisticMessage
+                : undefined,
+            sendStartedAt:
+              snapshot.thread.status === 'running' ? current?.sendStartedAt : undefined,
             sendAnchorMessageId: current?.sendAnchorMessageId,
           },
         },
@@ -665,8 +975,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
       chatThreadRetentionTimers.delete(threadId);
       set((state) => {
         const current = state.chatThreads[threadId];
-        const stillOpen = state.workspaceSession?.tabs.some((tab) => tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === threadId);
-        if (!current || stillOpen || current.draftDirty || current.draftSaving || current.mutation) return state;
+        const stillOpen = state.workspaceSession?.tabs.some(
+          (tab) => tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === threadId,
+        );
+        if (!current || stillOpen || current.draftDirty || current.draftSaving || current.mutation)
+          return state;
         const chatThreads = { ...state.chatThreads };
         delete chatThreads[threadId];
         return { chatThreads };
@@ -720,7 +1033,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
         set((state) => ({
           chatThreads: {
             ...state.chatThreads,
-            [threadId]: { ...state.chatThreads[threadId]!, loading: false, error: errorMessage(reason) },
+            [threadId]: {
+              ...state.chatThreads[threadId]!,
+              loading: false,
+              error: errorMessage(reason),
+            },
           },
         }));
         throw reason;
@@ -742,7 +1059,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
     const operation = (async () => {
       set((state) => {
         const current = state.chatThreads[threadId];
-        return current ? { chatThreads: { ...state.chatThreads, [threadId]: { ...current, draftSaving: true } } } : state;
+        return current
+          ? { chatThreads: { ...state.chatThreads, [threadId]: { ...current, draftSaving: true } } }
+          : state;
       });
       try {
         while (get().chatThreads[threadId]?.draftDirty) {
@@ -750,12 +1069,23 @@ export const useAppStore = create<AppStore>()((set, get) => {
           const document = get().chatThreads[threadId]!.draftDocument;
           const expectedDraftRevision = get().chatThreads[threadId]!.snapshot?.thread.draftRevision;
           if (expectedDraftRevision === undefined) return;
-          const snapshot = await window.hearth.chat.updateDraft({ threadId, draft: value, document, expectedDraftRevision });
+          const snapshot = await window.hearth.chat.updateDraft({
+            threadId,
+            draft: value,
+            document,
+            expectedDraftRevision,
+          });
           applyChatSnapshot(snapshot);
           set((state) => {
             const current = state.chatThreads[threadId];
-            if (!current || current.draft !== value || current.draftDocument !== document) return state;
-            return { chatThreads: { ...state.chatThreads, [threadId]: { ...current, draftDirty: false, error: undefined } } };
+            if (!current || current.draft !== value || current.draftDocument !== document)
+              return state;
+            return {
+              chatThreads: {
+                ...state.chatThreads,
+                [threadId]: { ...current, draftDirty: false, error: undefined },
+              },
+            };
           });
         }
       } catch (reason) {
@@ -765,13 +1095,27 @@ export const useAppStore = create<AppStore>()((set, get) => {
         }
         set((state) => {
           const current = state.chatThreads[threadId];
-          return current ? { chatThreads: { ...state.chatThreads, [threadId]: { ...current, error: errorMessage(reason) } } } : state;
+          return current
+            ? {
+                chatThreads: {
+                  ...state.chatThreads,
+                  [threadId]: { ...current, error: errorMessage(reason) },
+                },
+              }
+            : state;
         });
         throw reason;
       } finally {
         set((state) => {
           const current = state.chatThreads[threadId];
-          return current ? { chatThreads: { ...state.chatThreads, [threadId]: { ...current, draftSaving: false } } } : state;
+          return current
+            ? {
+                chatThreads: {
+                  ...state.chatThreads,
+                  [threadId]: { ...current, draftSaving: false },
+                },
+              }
+            : state;
         });
         chatDraftFlushes.delete(threadId);
         if (!get().chatThreads[threadId]?.draftDirty) {
@@ -788,7 +1132,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
   /** Hydrates lightweight Agent work state for every Chat Tab without loading its Timeline. */
   const hydrateChatThreadStates = async (session: WorkspaceSession): Promise<void> => {
     if (typeof window.hearth.chat?.getStates !== 'function') return;
-    const threadIds = session.tabs.flatMap((tab) => tab.kind === 'chat' && tab.status === 'ready' ? [tab.threadId] : []);
+    const threadIds = session.tabs.flatMap((tab) =>
+      tab.kind === 'chat' && tab.status === 'ready' ? [tab.threadId] : [],
+    );
     if (threadIds.length === 0) return;
     try {
       const threads = await window.hearth.chat.getStates({ threadIds });
@@ -828,7 +1174,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
         let readIdsChanged = false;
         for (const summary of summaries) {
           const key = workspaceAgentSummaryKey(summary);
-          if (summary.completionId && readIds[key] !== summary.completionId && isAgentSummaryVisible(state, summary, visibility)) {
+          if (
+            summary.completionId &&
+            readIds[key] !== summary.completionId &&
+            isAgentSummaryVisible(state, summary, visibility)
+          ) {
             readIds[key] = summary.completionId ?? '';
             readIdsChanged = true;
           }
@@ -842,7 +1192,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
       });
     } catch (reason) {
       if (generation !== workspaceAgentSummaryGeneration) return;
-      set({ workspaceAgentSummariesLoading: false, workspaceAgentSummariesError: errorMessage(reason) });
+      set({
+        workspaceAgentSummariesLoading: false,
+        workspaceAgentSummariesError: errorMessage(reason),
+      });
     }
   };
 
@@ -873,7 +1226,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
   };
 
   /** Commits an already-queued optimistic write while ignoring superseded requests and responses. */
-  const commitWorkspaceWrite = async (pending: PendingWorkspaceWrite, propagateErrors = false): Promise<void> => {
+  const commitWorkspaceWrite = async (
+    pending: PendingWorkspaceWrite,
+    propagateErrors = false,
+  ): Promise<void> => {
     const { generation, rendererGeneration, session } = pending;
     if (workspaceWriteGenerations.get(session.workspaceId) !== generation) return;
     try {
@@ -881,11 +1237,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (workspaceMutationGeneration !== rendererGeneration) return;
       const current = get().workspaceSession;
       set({
-        workspaceSession: current && workspaceSessionsEqual(current, normalized) ? current : normalized,
+        workspaceSession:
+          current && workspaceSessionsEqual(current, normalized) ? current : normalized,
         workspaceError: undefined,
       });
     } catch (reason) {
-      if (workspaceMutationGeneration === rendererGeneration) set({ workspaceError: errorMessage(reason) });
+      if (workspaceMutationGeneration === rendererGeneration)
+        set({ workspaceError: errorMessage(reason) });
       if (propagateErrors) throw reason;
     }
   };
@@ -897,10 +1255,17 @@ export const useAppStore = create<AppStore>()((set, get) => {
   };
 
   /** Rebases a background mutation on the latest authoritative Workspace inside its write queue. */
-  const mutateWorkspace = async (workspaceId: WorkspaceId, mutation: (session: WorkspaceSession) => WorkspaceSession | undefined, options?: { propagateErrors?: boolean }): Promise<void> => {
+  const mutateWorkspace = async (
+    workspaceId: WorkspaceId,
+    mutation: (session: WorkspaceSession) => WorkspaceSession | undefined,
+    options?: { propagateErrors?: boolean },
+  ): Promise<void> => {
     await enqueueWorkspaceMutation(workspaceId, async () => {
       const activeBeforeRead = get().workspaceSession;
-      const fetched = activeBeforeRead?.workspaceId === workspaceId ? activeBeforeRead : await window.hearth.getWorkspaceSession(workspaceId);
+      const fetched =
+        activeBeforeRead?.workspaceId === workspaceId
+          ? activeBeforeRead
+          : await window.hearth.getWorkspaceSession(workspaceId);
       const activeAfterRead = get().workspaceSession;
       const base = activeAfterRead?.workspaceId === workspaceId ? activeAfterRead : fetched;
       const next = mutation(base);
@@ -915,7 +1280,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const newlyActive = get().workspaceSession;
       if (newlyActive?.workspaceId === workspaceId) {
         const rebased = mutation(newlyActive);
-        if (rebased) await commitWorkspaceWrite(beginWorkspaceWrite(rebased), options?.propagateErrors);
+        if (rebased)
+          await commitWorkspaceWrite(beginWorkspaceWrite(rebased), options?.propagateErrors);
       } else {
         set({ workspaceError: undefined });
       }
@@ -927,9 +1293,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
     if (!tab) return;
     const tabId = tab.id;
     if (get().workspaceSession?.tabs.some((candidate) => candidate.id === tabId)) return;
-    const chatThreadId = tab.kind === 'chat' && 'threadId' in tab && typeof tab.threadId === 'string'
-      ? ThreadIdSchema.parse(tab.threadId)
-      : undefined;
+    const chatThreadId =
+      tab.kind === 'chat' && 'threadId' in tab && typeof tab.threadId === 'string'
+        ? ThreadIdSchema.parse(tab.threadId)
+        : undefined;
     const autoSaveTimer = autoSaveTimers.get(tabId);
     if (autoSaveTimer !== undefined) globalThis.clearTimeout(autoSaveTimer);
     autoSaveTimers.delete(tabId);
@@ -949,13 +1316,18 @@ export const useAppStore = create<AppStore>()((set, get) => {
   };
 
   /** Returns the replaceable Tab currently owned by one main Group. */
-  const previewTabForGroup = (session: WorkspaceSession, groupId: WorkspaceTabGroupId): WorkspaceSession['tabs'][number] | undefined => {
+  const previewTabForGroup = (
+    session: WorkspaceSession,
+    groupId: WorkspaceTabGroupId,
+  ): WorkspaceSession['tabs'][number] | undefined => {
     const tabId = session.tabGroups.find((group) => group.id === groupId)?.previewTabId;
     return tabId ? session.tabs.find((tab) => tab.id === tabId) : undefined;
   };
 
   /** Activates the authoritative main Workspace returned by a Project mutation. */
-  const activateAddedProject = async (result: ProjectWithWorkspaces): Promise<ProjectWithWorkspaces> => {
+  const activateAddedProject = async (
+    result: ProjectWithWorkspaces,
+  ): Promise<ProjectWithWorkspaces> => {
     markProjectMutation(result.project.id);
     set({ projects: await window.hearth.listProjects() });
     const workspace = result.workspaces.find((item) => item.isMainWorktree) ?? result.workspaces[0];
@@ -965,11 +1337,14 @@ export const useAppStore = create<AppStore>()((set, get) => {
   };
 
   /** Applies a patch to the durable Workspace sidebar snapshot. */
-  const updateWorkspaceSidebar = async (patch: Partial<WorkspaceSession['sidebar']>): Promise<void> => {
+  const updateWorkspaceSidebar = async (
+    patch: Partial<WorkspaceSession['sidebar']>,
+  ): Promise<void> => {
     const session = get().workspaceSession;
     if (!session) return;
-    const changed = (Object.keys(patch) as Array<keyof WorkspaceSession['sidebar']>)
-      .some((key) => !Object.is(session.sidebar[key], patch[key]));
+    const changed = (Object.keys(patch) as Array<keyof WorkspaceSession['sidebar']>).some(
+      (key) => !Object.is(session.sidebar[key], patch[key]),
+    );
     if (!changed) return;
     await persistWorkspace({
       ...session,
@@ -979,7 +1354,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
   };
 
   /** Persists recoverable drafts for one Workspace without requiring it to remain active. */
-  const persistWorkingCopyDrafts = async (workspaceId: WorkspaceId, options?: { propagateErrors?: boolean }): Promise<void> => {
+  const persistWorkingCopyDrafts = async (
+    workspaceId: WorkspaceId,
+    options?: { propagateErrors?: boolean },
+  ): Promise<void> => {
     await mutateWorkspace(
       workspaceId,
       (session) => {
@@ -990,7 +1368,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
           if (!copy || copy.workspaceId !== workspaceId) return tab;
           const dirtyDraftContent = copy.content !== copy.savedContent ? copy.content : undefined;
           if (tab.kind === 'file' && tab.status === 'ready') {
-            if (tab.dirtyDraftContent === dirtyDraftContent && JSON.stringify(tab.diskBaseline) === JSON.stringify(copy.diskBaseline)) return tab;
+            if (
+              tab.dirtyDraftContent === dirtyDraftContent &&
+              JSON.stringify(tab.diskBaseline) === JSON.stringify(copy.diskBaseline)
+            )
+              return tab;
             changed = true;
             return {
               ...tab,
@@ -998,8 +1380,16 @@ export const useAppStore = create<AppStore>()((set, get) => {
               diskBaseline: copy.diskBaseline,
             };
           }
-          if (tab.kind === 'git-diff' && tab.status === 'ready' && isEditableGitDiffSource(tab.source)) {
-            if (tab.dirtyDraftContent === dirtyDraftContent && JSON.stringify(tab.diskBaseline) === JSON.stringify(copy.diskBaseline)) return tab;
+          if (
+            tab.kind === 'git-diff' &&
+            tab.status === 'ready' &&
+            isEditableGitDiffSource(tab.source)
+          ) {
+            if (
+              tab.dirtyDraftContent === dirtyDraftContent &&
+              JSON.stringify(tab.diskBaseline) === JSON.stringify(copy.diskBaseline)
+            )
+              return tab;
             changed = true;
             return {
               ...tab,
@@ -1022,11 +1412,20 @@ export const useAppStore = create<AppStore>()((set, get) => {
       (session) => {
         let changed = false;
         const tabs = session.tabs.map((tab) => {
-          if (tab.kind === 'file' && tab.status === 'ready' && tab.dirtyDraftContent !== undefined) {
+          if (
+            tab.kind === 'file' &&
+            tab.status === 'ready' &&
+            tab.dirtyDraftContent !== undefined
+          ) {
             changed = true;
             return { ...tab, dirtyDraftContent: undefined };
           }
-          if (tab.kind === 'git-diff' && tab.status === 'ready' && isEditableGitDiffSource(tab.source) && (tab.dirtyDraftContent !== undefined || tab.diskBaseline !== undefined)) {
+          if (
+            tab.kind === 'git-diff' &&
+            tab.status === 'ready' &&
+            isEditableGitDiffSource(tab.source) &&
+            (tab.dirtyDraftContent !== undefined || tab.diskBaseline !== undefined)
+          ) {
             changed = true;
             return {
               ...tab,
@@ -1067,13 +1466,17 @@ export const useAppStore = create<AppStore>()((set, get) => {
   /** Activates the first failed draft so its existing conflict surface can resolve the close blocker. */
   const revealDirtyWorkingCopy = async (ref: WorkspaceDirtyDraftRef): Promise<void> => {
     const session = await window.hearth.getWorkspaceSession(ref.workspaceId);
-    const nextSession = session.activeTabId === ref.tabId
-      ? session
-      : await window.hearth.updateWorkspaceSession(activateWorkspaceTab(session, ref.tabId));
+    const nextSession =
+      session.activeTabId === ref.tabId
+        ? session
+        : await window.hearth.updateWorkspaceSession(activateWorkspaceTab(session, ref.tabId));
     set({ workspaceSession: nextSession });
     const application = get().application;
     if (!application || application.currentWorkspaceId === ref.workspaceId) return;
-    const projectId = get().projects.find((entry) => entry.workspaces.some((workspace) => workspace.id === ref.workspaceId))?.project.id ?? application.currentProjectId;
+    const projectId =
+      get().projects.find((entry) =>
+        entry.workspaces.some((workspace) => workspace.id === ref.workspaceId),
+      )?.project.id ?? application.currentProjectId;
     await persistApplication({
       ...application,
       currentProjectId: projectId,
@@ -1108,12 +1511,19 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
   /** Coalesces crash-recovery draft persistence per Workspace. */
   const scheduleWorkingCopyDraftPersistence = (workspaceId: WorkspaceId): void => {
-    if (typeof window === 'undefined' || typeof window.hearth?.updateWorkspaceSession !== 'function') return;
+    if (
+      typeof window === 'undefined' ||
+      typeof window.hearth?.updateWorkspaceSession !== 'function'
+    )
+      return;
     const existing = workingCopyDraftTimers.get(workspaceId);
     if (existing !== undefined) globalThis.clearTimeout(existing);
     const timer = globalThis.setTimeout(() => {
       workingCopyDraftTimers.delete(workspaceId);
-      if (typeof window !== 'undefined' && typeof window.hearth?.updateWorkspaceSession === 'function') {
+      if (
+        typeof window !== 'undefined' &&
+        typeof window.hearth?.updateWorkspaceSession === 'function'
+      ) {
         void persistWorkingCopyDrafts(workspaceId);
       }
     }, 400);
@@ -1149,7 +1559,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
         return;
       }
       if (event.type !== 'terminal.sessionChanged') return;
-      set((state) => ({ terminalSessions: { ...state.terminalSessions, [event.session.id]: event.session } }));
+      set((state) => ({
+        terminalSessions: { ...state.terminalSessions, [event.session.id]: event.session },
+      }));
     },
 
     async loadTerminalSessions() {
@@ -1159,7 +1571,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (generation !== terminalSessionLoadGeneration) return;
       set((state) => {
         if (generation !== terminalSessionLoadGeneration) return state;
-        const terminalSessions = mergeLoadedTerminalSessions(result.sessions, baseline, state.terminalSessions);
+        const terminalSessions = mergeLoadedTerminalSessions(
+          result.sessions,
+          baseline,
+          state.terminalSessions,
+        );
         return { terminalSessions };
       });
     },
@@ -1193,7 +1609,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
         const current = state.chatThreads[event.threadId];
         if (event.sequence <= (current?.observedSequence ?? 0)) return state;
         const snapshot = current?.snapshot;
-        const upsert = <T extends { id: string }>(items: readonly T[], changes: readonly T[] | undefined): T[] => {
+        const upsert = <T extends { id: string }>(
+          items: readonly T[],
+          changes: readonly T[] | undefined,
+        ): T[] => {
           if (!changes?.length) return items as T[];
           const byId = new Map(changes.map((item) => [item.id, item]));
           const merged = items.map((item) => byId.get(item.id) ?? item);
@@ -1202,36 +1621,55 @@ export const useAppStore = create<AppStore>()((set, get) => {
           return merged;
         };
         const messages = snapshot
-          ? upsert(snapshot.messages.filter((item) => !event.removedMessageIds?.includes(item.id)), event.messages)
+          ? upsert(
+              snapshot.messages.filter((item) => !event.removedMessageIds?.includes(item.id)),
+              event.messages,
+            )
           : [];
         const activities = snapshot
-          ? upsert(snapshot.activities.filter((item) => !event.removedActivityIds?.includes(item.id)), event.activities)
+          ? upsert(
+              snapshot.activities.filter((item) => !event.removedActivityIds?.includes(item.id)),
+              event.activities,
+            )
           : [];
-        const requiresSnapshot = event.invalidate || !snapshot || current?.requiredSnapshotSequence !== undefined;
-        const nextSnapshot = snapshot ? {
-          ...snapshot,
-          snapshotSequence: requiresSnapshot ? snapshot.snapshotSequence : event.sequence,
-          thread: event.thread,
-          messages,
-          activities,
-          activePlan: messages.findLast((message) => message.proposedPlan
-            && message.status === 'done'
-            && !event.thread.dismissedPlanMessageIds?.includes(message.id)),
-          pendingInteractions: activities.filter((activity) => (activity.kind === 'approval' || activity.kind === 'user-input') && (activity.status === 'pending' || activity.status === 'running')),
-          ...(event.turnFileChanges ? { turnFileChanges: event.turnFileChanges } : {}),
-        } : undefined;
+        const requiresSnapshot =
+          event.invalidate || !snapshot || current?.requiredSnapshotSequence !== undefined;
+        const nextSnapshot = snapshot
+          ? {
+              ...snapshot,
+              snapshotSequence: requiresSnapshot ? snapshot.snapshotSequence : event.sequence,
+              thread: event.thread,
+              messages,
+              activities,
+              activePlan: messages.findLast(
+                (message) =>
+                  message.proposedPlan &&
+                  message.status === 'done' &&
+                  !event.thread.dismissedPlanMessageIds?.includes(message.id),
+              ),
+              pendingInteractions: activities.filter(
+                (activity) =>
+                  (activity.kind === 'approval' || activity.kind === 'user-input') &&
+                  (activity.status === 'pending' || activity.status === 'running'),
+              ),
+              ...(event.turnFileChanges ? { turnFileChanges: event.turnFileChanges } : {}),
+            }
+          : undefined;
         return {
           chatThreads: {
             ...state.chatThreads,
             [event.threadId]: {
               ...current,
-              dismissedPlanMessageId: current?.dismissedPlanMessageId
-                && !event.thread.dismissedPlanMessageIds?.includes(current.dismissedPlanMessageId)
-                ? current.dismissedPlanMessageId
-                : undefined,
+              dismissedPlanMessageId:
+                current?.dismissedPlanMessageId &&
+                !event.thread.dismissedPlanMessageIds?.includes(current.dismissedPlanMessageId)
+                  ? current.dismissedPlanMessageId
+                  : undefined,
               snapshot: nextSnapshot,
               draft: current?.draftDirty ? current.draft : event.thread.draft,
-              draftDocument: current?.draftDirty ? current.draftDocument : event.thread.draftDocument,
+              draftDocument: current?.draftDirty
+                ? current.draftDocument
+                : event.thread.draftDocument,
               draftDirty: current?.draftDirty ?? false,
               draftSaving: current?.draftSaving ?? false,
               loading: current?.loading ?? false,
@@ -1242,36 +1680,55 @@ export const useAppStore = create<AppStore>()((set, get) => {
               requiredSnapshotSequence: requiresSnapshot
                 ? Math.max(current?.requiredSnapshotSequence ?? 0, event.sequence)
                 : undefined,
-              optimisticMessage: current?.optimisticMessage && !event.messages?.some(({ id }) => id === current.optimisticMessage?.id)
-                ? current.optimisticMessage
-                : undefined,
+              optimisticMessage:
+                current?.optimisticMessage &&
+                !event.messages?.some(({ id }) => id === current.optimisticMessage?.id)
+                  ? current.optimisticMessage
+                  : undefined,
             },
           },
         };
       });
-      if (event.invalidate && get().chatThreads[event.threadId]?.snapshot) void refreshChatThread(event.threadId).catch(() => undefined);
+      if (event.invalidate && get().chatThreads[event.threadId]?.snapshot)
+        void refreshChatThread(event.threadId).catch(() => undefined);
     },
 
     /** Reopens the existing native conversation without sending another user message. */
     async retryChatSession(threadId) {
       const current = get().chatThreads[threadId];
       if (!current || current.mutation) return;
-      set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'retry', error: undefined } } }));
+      set((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: { ...state.chatThreads[threadId]!, mutation: 'retry', error: undefined },
+        },
+      }));
       try {
         const result = await window.hearth.chat.action(threadId, { action: 'session.retry' });
         applyChatSnapshot(await window.hearth.chat.getThread(threadId));
         if (result.action === 'session.retry' && result.status === 'blocked') return;
       } catch (reason) {
-        set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } } }));
+        set((state) => ({
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) },
+          },
+        }));
       } finally {
-        set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } } }));
+        set((state) => ({
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined },
+          },
+        }));
       }
     },
 
     async loadChatThread(threadId) {
       resumeChatThread(threadId);
       const current = get().chatThreads[threadId];
-      if (current?.snapshot && current.requiredSnapshotSequence === undefined && !current.error) return;
+      if (current?.snapshot && current.requiredSnapshotSequence === undefined && !current.error)
+        return;
       await refreshChatThread(threadId, true).catch(() => undefined);
     },
 
@@ -1279,22 +1736,62 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async inspectChatSessionAccess(threadId) {
       const pending = chatSessionAccessInspections.get(threadId);
       if (pending) return pending;
-      set((state) => state.chatThreads[threadId]
-        ? { chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, sessionAccessInspecting: true } } }
-        : state);
+      set((state) =>
+        state.chatThreads[threadId]
+          ? {
+              chatThreads: {
+                ...state.chatThreads,
+                [threadId]: { ...state.chatThreads[threadId]!, sessionAccessInspecting: true },
+              },
+            }
+          : state,
+      );
       let operation!: Promise<void>;
-      operation = window.hearth.chat.inspectSessionAccess(threadId)
-        .then((sessionAccess) => set((state) => state.chatThreads[threadId]
-          ? { chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, sessionAccess } } }
-          : state))
-        .catch(() => set((state) => state.chatThreads[threadId]
-          ? { chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, sessionAccess: state.chatThreads[threadId]!.sessionAccess ?? { status: 'unknown', checkedAt: new Date().toISOString() } } } }
-          : state))
+      operation = window.hearth.chat
+        .inspectSessionAccess(threadId)
+        .then((sessionAccess) =>
+          set((state) =>
+            state.chatThreads[threadId]
+              ? {
+                  chatThreads: {
+                    ...state.chatThreads,
+                    [threadId]: { ...state.chatThreads[threadId]!, sessionAccess },
+                  },
+                }
+              : state,
+          ),
+        )
+        .catch(() =>
+          set((state) =>
+            state.chatThreads[threadId]
+              ? {
+                  chatThreads: {
+                    ...state.chatThreads,
+                    [threadId]: {
+                      ...state.chatThreads[threadId]!,
+                      sessionAccess: state.chatThreads[threadId]!.sessionAccess ?? {
+                        status: 'unknown',
+                        checkedAt: new Date().toISOString(),
+                      },
+                    },
+                  },
+                }
+              : state,
+          ),
+        )
         .finally(() => {
-          set((state) => state.chatThreads[threadId]
-            ? { chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, sessionAccessInspecting: false } } }
-            : state);
-          if (chatSessionAccessInspections.get(threadId) === operation) chatSessionAccessInspections.delete(threadId);
+          set((state) =>
+            state.chatThreads[threadId]
+              ? {
+                  chatThreads: {
+                    ...state.chatThreads,
+                    [threadId]: { ...state.chatThreads[threadId]!, sessionAccessInspecting: false },
+                  },
+                }
+              : state,
+          );
+          if (chatSessionAccessInspections.get(threadId) === operation)
+            chatSessionAccessInspections.delete(threadId);
         });
       chatSessionAccessInspections.set(threadId, operation);
       return operation;
@@ -1305,28 +1802,62 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const activityCursor = current?.snapshot?.page?.beforeActivityCursor;
       const cursor = current?.snapshot?.page?.beforeCursor;
       if (!current?.snapshot || (!cursor && !activityCursor) || current.loading) return;
-      set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, loading: true } } }));
+      set((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: { ...state.chatThreads[threadId]!, loading: true },
+        },
+      }));
       try {
-        const page = await window.hearth.chat.getThread(threadId, activityCursor ? current.snapshot.page?.activityPageBeforeCursor ?? undefined : cursor ?? undefined, activityCursor ?? undefined);
+        const page = await window.hearth.chat.getThread(
+          threadId,
+          activityCursor
+            ? (current.snapshot.page?.activityPageBeforeCursor ?? undefined)
+            : (cursor ?? undefined),
+          activityCursor ?? undefined,
+        );
         set((state) => {
           const latest = state.chatThreads[threadId];
           if (!latest?.snapshot) return state;
           const messageIds = new Set(latest.snapshot.messages.map(({ id }) => id));
           const activityIds = new Set(latest.snapshot.activities.map(({ id }) => id));
-          return { chatThreads: { ...state.chatThreads, [threadId]: {
-            ...latest,
-            loading: false,
-            snapshot: {
-              ...latest.snapshot,
-              thread: latest.snapshot.snapshotSequence >= page.snapshotSequence ? latest.snapshot.thread : page.thread,
-              messages: [...page.messages.filter(({ id }) => !messageIds.has(id)), ...latest.snapshot.messages],
-              activities: [...page.activities.filter(({ id }) => !activityIds.has(id)), ...latest.snapshot.activities],
-              page: page.page,
+          return {
+            chatThreads: {
+              ...state.chatThreads,
+              [threadId]: {
+                ...latest,
+                loading: false,
+                snapshot: {
+                  ...latest.snapshot,
+                  thread:
+                    latest.snapshot.snapshotSequence >= page.snapshotSequence
+                      ? latest.snapshot.thread
+                      : page.thread,
+                  messages: [
+                    ...page.messages.filter(({ id }) => !messageIds.has(id)),
+                    ...latest.snapshot.messages,
+                  ],
+                  activities: [
+                    ...page.activities.filter(({ id }) => !activityIds.has(id)),
+                    ...latest.snapshot.activities,
+                  ],
+                  page: page.page,
+                },
+              },
             },
-          } } };
+          };
         });
       } catch (reason) {
-        set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, loading: false, error: errorMessage(reason) } } }));
+        set((state) => ({
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: {
+              ...state.chatThreads[threadId]!,
+              loading: false,
+              error: errorMessage(reason),
+            },
+          },
+        }));
       }
     },
 
@@ -1338,26 +1869,38 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const existingDesired = chatDesiredConfigurations.get(threadId);
       const providerInstanceId = existingDesired?.providerInstanceId ?? thread.providerInstanceId;
       const modelId = existingDesired?.modelId ?? thread.modelId;
-      const changesModelSelection = update.field === 'provider' || update.field === 'model' || update.field === 'effort' || update.field === 'fastMode' || update.field === 'reasoningAuto';
+      const changesModelSelection =
+        update.field === 'provider' ||
+        update.field === 'model' ||
+        update.field === 'effort' ||
+        update.field === 'fastMode' ||
+        update.field === 'reasoningAuto';
       if ((!providerInstanceId || !modelId) && !changesModelSelection) return;
 
       /** Represents the complete desired configuration so queued updates cannot revert earlier choices. */
       const desired = {
-        providerInstanceId: changesModelSelection ? update.selection.instanceId : providerInstanceId!,
+        providerInstanceId: changesModelSelection
+          ? update.selection.instanceId
+          : providerInstanceId!,
         modelId: changesModelSelection ? update.selection.model : modelId!,
-        modelOptions: changesModelSelection ? (update.selection.options ?? {}) : (existingDesired?.modelOptions ?? thread.modelOptions),
-        runtimeMode: update.field === 'runtimeMode'
-          ? update.value
-          : changesModelSelection
-            ? update.runtimeMode ?? existingDesired?.runtimeMode ?? thread.runtimeMode
-            : existingDesired?.runtimeMode ?? thread.runtimeMode,
-        interactionMode: update.field === 'interactionMode'
-          ? update.value
-          : existingDesired?.interactionMode ?? thread.interactionMode,
+        modelOptions: changesModelSelection
+          ? (update.selection.options ?? {})
+          : (existingDesired?.modelOptions ?? thread.modelOptions),
+        runtimeMode:
+          update.field === 'runtimeMode'
+            ? update.value
+            : changesModelSelection
+              ? (update.runtimeMode ?? existingDesired?.runtimeMode ?? thread.runtimeMode)
+              : (existingDesired?.runtimeMode ?? thread.runtimeMode),
+        interactionMode:
+          update.field === 'interactionMode'
+            ? update.value
+            : (existingDesired?.interactionMode ?? thread.interactionMode),
       };
       chatDesiredConfigurations.set(threadId, desired);
 
-      const counts = chatConfigurationPendingCounts.get(threadId) ?? new Map<ChatConfigurationField, number>();
+      const counts =
+        chatConfigurationPendingCounts.get(threadId) ?? new Map<ChatConfigurationField, number>();
       counts.set(update.field, (counts.get(update.field) ?? 0) + 1);
       chatConfigurationPendingCounts.set(threadId, counts);
       set((state) => ({
@@ -1375,49 +1918,61 @@ export const useAppStore = create<AppStore>()((set, get) => {
       /** Serializes configuration writes so later selections include earlier desired fields. */
       const previous = chatConfigurationQueues.get(threadId) ?? Promise.resolve();
       let operation!: Promise<void>;
-      operation = previous.catch(() => undefined).then(async () => {
-        const latest = get().chatThreads[threadId]?.snapshot;
-        if (!latest) return;
-        try {
-          applyChatSnapshot(await window.hearth.chat.updateConfiguration({
-            threadId,
-            ...desired,
-          }));
-        } catch (reason) {
-          set((state) => ({
-            chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } },
-          }));
-          await refreshChatThread(threadId).catch(() => undefined);
-        }
-      }).finally(() => {
-        const pendingCounts = chatConfigurationPendingCounts.get(threadId);
-        const nextCount = (pendingCounts?.get(update.field) ?? 1) - 1;
-        if (nextCount > 0) pendingCounts?.set(update.field, nextCount);
-        else pendingCounts?.delete(update.field);
-        if (pendingCounts?.size === 0) chatConfigurationPendingCounts.delete(threadId);
+      operation = previous
+        .catch(() => undefined)
+        .then(async () => {
+          const latest = get().chatThreads[threadId]?.snapshot;
+          if (!latest) return;
+          try {
+            applyChatSnapshot(
+              await window.hearth.chat.updateConfiguration({
+                threadId,
+                ...desired,
+              }),
+            );
+          } catch (reason) {
+            set((state) => ({
+              chatThreads: {
+                ...state.chatThreads,
+                [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) },
+              },
+            }));
+            await refreshChatThread(threadId).catch(() => undefined);
+          }
+        })
+        .finally(() => {
+          const pendingCounts = chatConfigurationPendingCounts.get(threadId);
+          const nextCount = (pendingCounts?.get(update.field) ?? 1) - 1;
+          if (nextCount > 0) pendingCounts?.set(update.field, nextCount);
+          else pendingCounts?.delete(update.field);
+          if (pendingCounts?.size === 0) chatConfigurationPendingCounts.delete(threadId);
 
-        const pendingFields = pendingCounts ? [...pendingCounts.keys()] : [];
-        set((state) => ({
-          chatThreads: {
-            ...state.chatThreads,
-            [threadId]: {
-              ...state.chatThreads[threadId]!,
-              mutation: pendingFields.length > 0 ? 'configuration' : undefined,
-              configurationPendingFields: pendingFields.length > 0 ? pendingFields : undefined,
+          const pendingFields = pendingCounts ? [...pendingCounts.keys()] : [];
+          set((state) => ({
+            chatThreads: {
+              ...state.chatThreads,
+              [threadId]: {
+                ...state.chatThreads[threadId]!,
+                mutation: pendingFields.length > 0 ? 'configuration' : undefined,
+                configurationPendingFields: pendingFields.length > 0 ? pendingFields : undefined,
+              },
             },
-          },
-        }));
-        if (chatConfigurationQueues.get(threadId) === operation) {
-          chatConfigurationQueues.delete(threadId);
-          chatDesiredConfigurations.delete(threadId);
-        }
-      });
+          }));
+          if (chatConfigurationQueues.get(threadId) === operation) {
+            chatConfigurationQueues.delete(threadId);
+            chatDesiredConfigurations.delete(threadId);
+          }
+        });
       chatConfigurationQueues.set(threadId, operation);
       await operation;
     },
 
     setChatDraft(threadId, draft, document) {
-      if (get().chatThreads[threadId]?.mutation === 'move' || get().chatThreads[threadId]?.mutation === 'send') return;
+      if (
+        get().chatThreads[threadId]?.mutation === 'move' ||
+        get().chatThreads[threadId]?.mutation === 'send'
+      )
+        return;
       set((state) => ({
         chatThreads: {
           ...state.chatThreads,
@@ -1433,16 +1988,26 @@ export const useAppStore = create<AppStore>()((set, get) => {
         },
       }));
       const composer = get().chatThreads[threadId];
-      if (composer && (composer.draft.trim() || composer.draftDocument?.images.length || composer.draftDocument?.contexts.length)) {
-        const tabId = get().workspaceSession?.tabs.find((tab) => tab.kind === 'chat' && tab.threadId === threadId)?.id;
+      if (
+        composer &&
+        (composer.draft.trim() ||
+          composer.draftDocument?.images.length ||
+          composer.draftDocument?.contexts.length)
+      ) {
+        const tabId = get().workspaceSession?.tabs.find(
+          (tab) => tab.kind === 'chat' && tab.threadId === threadId,
+        )?.id;
         if (tabId) void get().pinTab(tabId);
       }
       const existing = chatDraftTimers.get(threadId);
       if (existing !== undefined) globalThis.clearTimeout(existing);
-      chatDraftTimers.set(threadId, globalThis.setTimeout(() => {
-        chatDraftTimers.delete(threadId);
-        void flushChatDraft(threadId).catch(() => undefined);
-      }, 350));
+      chatDraftTimers.set(
+        threadId,
+        globalThis.setTimeout(() => {
+          chatDraftTimers.delete(threadId);
+          void flushChatDraft(threadId).catch(() => undefined);
+        }, 350),
+      );
     },
 
     flushChatDraft,
@@ -1458,11 +2023,22 @@ export const useAppStore = create<AppStore>()((set, get) => {
     /** Serializes context destination creation with other mutations in the same Workspace. */
     async createContextChat(workspaceId) {
       return enqueueWorkspaceMutation(workspaceId, async () => {
-        const workspace = get().workspaceSession?.workspaceId === workspaceId ? get().workspaceSession! : await window.hearth.getWorkspaceSession(workspaceId);
+        const workspace =
+          get().workspaceSession?.workspaceId === workspaceId
+            ? get().workspaceSession!
+            : await window.hearth.getWorkspaceSession(workspaceId);
         const replacedPreviewTab = previewTabForGroup(workspace, workspace.focusedGroupId);
-        const result = await window.hearth.chat.createTab({ workspaceId, tabId: crypto.randomUUID(), targetGroupId: workspace.focusedGroupId, openMode: 'preview', runtimeMode: 'approval-required', interactionMode: 'default' });
+        const result = await window.hearth.chat.createTab({
+          workspaceId,
+          tabId: crypto.randomUUID(),
+          targetGroupId: workspace.focusedGroupId,
+          openMode: 'preview',
+          runtimeMode: 'approval-required',
+          interactionMode: 'default',
+        });
         applyChatSnapshot(result.snapshot);
-        if (get().workspaceSession?.workspaceId === workspaceId) set({ workspaceSession: result.workspaceSession });
+        if (get().workspaceSession?.workspaceId === workspaceId)
+          set({ workspaceSession: result.workspaceSession });
         releaseReplacedPreviewState(replacedPreviewTab);
         return result.snapshot.thread.id;
       });
@@ -1471,22 +2047,48 @@ export const useAppStore = create<AppStore>()((set, get) => {
     /** Starts a plan turn with its own durable draft and preserves the source when opening another Chat. */
     async implementChatPlan(threadId, messageId, markdown, newChat) {
       const source = get().chatThreads[threadId]?.snapshot?.thread;
-      if (!source?.providerInstanceId || !source.modelId || source.status === 'running' || !markdown.trim()) return;
+      if (
+        !source?.providerInstanceId ||
+        !source.modelId ||
+        source.status === 'running' ||
+        !markdown.trim()
+      )
+        return;
       let targetId = threadId;
       if (newChat) {
         await enqueueWorkspaceMutation(source.workspaceId, async () => {
-          const workspace = get().workspaceSession?.workspaceId === source.workspaceId ? get().workspaceSession! : await window.hearth.getWorkspaceSession(source.workspaceId);
+          const workspace =
+            get().workspaceSession?.workspaceId === source.workspaceId
+              ? get().workspaceSession!
+              : await window.hearth.getWorkspaceSession(source.workspaceId);
           const replacedPreviewTab = previewTabForGroup(workspace, workspace.focusedGroupId);
-          const result = await window.hearth.chat.createTab({ workspaceId: source.workspaceId, tabId: crypto.randomUUID(), targetGroupId: workspace.focusedGroupId, openMode: 'preview', providerInstanceId: source.providerInstanceId!, modelId: source.modelId!, modelOptions: source.modelOptions, runtimeMode: source.runtimeMode, interactionMode: 'default' });
+          const result = await window.hearth.chat.createTab({
+            workspaceId: source.workspaceId,
+            tabId: crypto.randomUUID(),
+            targetGroupId: workspace.focusedGroupId,
+            openMode: 'preview',
+            providerInstanceId: source.providerInstanceId!,
+            modelId: source.modelId!,
+            modelOptions: source.modelOptions,
+            runtimeMode: source.runtimeMode,
+            interactionMode: 'default',
+          });
           targetId = result.snapshot.thread.id;
           applyChatSnapshot(result.snapshot);
-          if (get().workspaceSession?.workspaceId === source.workspaceId) set({ workspaceSession: result.workspaceSession });
+          if (get().workspaceSession?.workspaceId === source.workspaceId)
+            set({ workspaceSession: result.workspaceSession });
           releaseReplacedPreviewState(replacedPreviewTab);
         });
-      } else await get().configureChatThread(threadId, { field: 'interactionMode', value: 'default' });
+      } else
+        await get().configureChatThread(threadId, { field: 'interactionMode', value: 'default' });
       const target = get().chatThreads[targetId];
       if (target?.snapshot?.thread.interactionMode !== 'default' || target.error) return;
-      get().setChatDraft(targetId, `Implement the following plan:\n\n${markdown}`, { version: 1, contexts: [], images: [], sourcePlan: { threadId, messageId } });
+      get().setChatDraft(targetId, `Implement the following plan:\n\n${markdown}`, {
+        version: 1,
+        contexts: [],
+        images: [],
+        sourcePlan: { threadId, messageId },
+      });
       await get().sendChatMessage(targetId);
     },
 
@@ -1496,7 +2098,14 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (!current?.snapshot || current.dismissedPlanMessageId) return;
       set((state) => {
         const latest = state.chatThreads[threadId];
-        return latest ? { chatThreads: { ...state.chatThreads, [threadId]: { ...latest, dismissedPlanMessageId: messageId } } } : state;
+        return latest
+          ? {
+              chatThreads: {
+                ...state.chatThreads,
+                [threadId]: { ...latest, dismissedPlanMessageId: messageId },
+              },
+            }
+          : state;
       });
       try {
         await window.hearth.chat.action(threadId, { action: 'plan.dismiss', messageId });
@@ -1504,7 +2113,16 @@ export const useAppStore = create<AppStore>()((set, get) => {
         set((state) => {
           const latest = state.chatThreads[threadId];
           if (!latest || latest.dismissedPlanMessageId !== messageId) return state;
-          return { chatThreads: { ...state.chatThreads, [threadId]: { ...latest, dismissedPlanMessageId: undefined, error: errorMessage(reason) } } };
+          return {
+            chatThreads: {
+              ...state.chatThreads,
+              [threadId]: {
+                ...latest,
+                dismissedPlanMessageId: undefined,
+                error: errorMessage(reason),
+              },
+            },
+          };
         });
       }
     },
@@ -1513,7 +2131,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const current = get().chatThreads[threadId];
       const content = current?.draft.trim();
       const document = current?.draftDocument;
-      if (!current?.snapshot || (!content && !document?.images.length && !document?.contexts.length) || current.mutation || current.status === 'running') return;
+      if (
+        !current?.snapshot ||
+        (!content && !document?.images.length && !document?.contexts.length) ||
+        current.mutation ||
+        current.status === 'running'
+      )
+        return;
       const messageId = crypto.randomUUID() as ChatMessageId;
       const sendStartedAt = new Date().toISOString();
       const optimisticMessage: ChatMessage = {
@@ -1528,7 +2152,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
         createdAt: sendStartedAt,
         updatedAt: sendStartedAt,
       };
-      const tabId = get().workspaceSession?.tabs.find((tab) => tab.kind === 'chat' && tab.threadId === threadId)?.id;
+      const tabId = get().workspaceSession?.tabs.find(
+        (tab) => tab.kind === 'chat' && tab.threadId === threadId,
+      )?.id;
       set((state) => ({
         chatThreads: {
           ...state.chatThreads,
@@ -1547,24 +2173,48 @@ export const useAppStore = create<AppStore>()((set, get) => {
         },
       }));
       try {
-        if (tabId) void get().pinTab(tabId).catch(() => undefined);
+        if (tabId)
+          void get()
+            .pinTab(tabId)
+            .catch(() => undefined);
         const draftTimer = chatDraftTimers.get(threadId);
         if (draftTimer !== undefined) globalThis.clearTimeout(draftTimer);
         chatDraftTimers.delete(threadId);
-        await window.hearth.chat.send({ commandId: crypto.randomUUID() as ChatCommandId, threadId, messageId, content: content ?? '', document, createdAt: sendStartedAt });
+        await window.hearth.chat.send({
+          commandId: crypto.randomUUID() as ChatCommandId,
+          threadId,
+          messageId,
+          content: content ?? '',
+          document,
+          createdAt: sendStartedAt,
+        });
         set((state) => ({
-          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!,
-            ...(state.chatThreads[threadId]?.draft === current.draft && JSON.stringify(state.chatThreads[threadId]?.draftDocument) === JSON.stringify(document)
-              ? { draft: '', draftDocument: undefined, draftDirty: false } : {}) } },
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: {
+              ...state.chatThreads[threadId]!,
+              ...(state.chatThreads[threadId]?.draft === current.draft &&
+              JSON.stringify(state.chatThreads[threadId]?.draftDocument) ===
+                JSON.stringify(document)
+                ? { draft: '', draftDocument: undefined, draftDirty: false }
+                : {}),
+            },
+          },
         }));
       } catch (reason) {
         set((state) => ({
-          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } },
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) },
+          },
         }));
         await refreshChatThread(threadId).catch(() => undefined);
       } finally {
         set((state) => ({
-          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } },
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined },
+          },
         }));
       }
     },
@@ -1572,19 +2222,35 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async interruptChatThread(threadId) {
       const current = get().chatThreads[threadId];
       if (current?.mutation === 'interrupt') return;
-      if (current) set((state) => ({
-        chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'interrupt', error: undefined } },
-      }));
+      if (current)
+        set((state) => ({
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: {
+              ...state.chatThreads[threadId]!,
+              mutation: 'interrupt',
+              error: undefined,
+            },
+          },
+        }));
       try {
         applyChatSnapshot(await window.hearth.chat.interrupt(threadId));
       } catch (reason) {
-        if (get().chatThreads[threadId]) set((state) => ({
-          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } },
-        }));
+        if (get().chatThreads[threadId])
+          set((state) => ({
+            chatThreads: {
+              ...state.chatThreads,
+              [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) },
+            },
+          }));
       } finally {
-        if (get().chatThreads[threadId]) set((state) => ({
-          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } },
-        }));
+        if (get().chatThreads[threadId])
+          set((state) => ({
+            chatThreads: {
+              ...state.chatThreads,
+              [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined },
+            },
+          }));
       }
     },
 
@@ -1592,17 +2258,28 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const current = get().chatThreads[threadId];
       if (!current || current.mutation) return;
       set((state) => ({
-        chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'approval', error: undefined } },
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: { ...state.chatThreads[threadId]!, mutation: 'approval', error: undefined },
+        },
       }));
       try {
-        applyChatSnapshot(await window.hearth.chat.respondApproval({ threadId, requestId, decision }));
+        applyChatSnapshot(
+          await window.hearth.chat.respondApproval({ threadId, requestId, decision }),
+        );
       } catch (reason) {
         set((state) => ({
-          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } },
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) },
+          },
         }));
       } finally {
         set((state) => ({
-          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } },
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined },
+          },
         }));
       }
     },
@@ -1611,17 +2288,33 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const current = get().chatThreads[input.threadId];
       if (!current || current.mutation) return;
       set((state) => ({
-        chatThreads: { ...state.chatThreads, [input.threadId]: { ...state.chatThreads[input.threadId]!, mutation: 'user-input', error: undefined } },
+        chatThreads: {
+          ...state.chatThreads,
+          [input.threadId]: {
+            ...state.chatThreads[input.threadId]!,
+            mutation: 'user-input',
+            error: undefined,
+          },
+        },
       }));
       try {
         applyChatSnapshot(await window.hearth.chat.respondUserInput(input));
       } catch (reason) {
         set((state) => ({
-          chatThreads: { ...state.chatThreads, [input.threadId]: { ...state.chatThreads[input.threadId]!, error: errorMessage(reason) } },
+          chatThreads: {
+            ...state.chatThreads,
+            [input.threadId]: {
+              ...state.chatThreads[input.threadId]!,
+              error: errorMessage(reason),
+            },
+          },
         }));
       } finally {
         set((state) => ({
-          chatThreads: { ...state.chatThreads, [input.threadId]: { ...state.chatThreads[input.threadId]!, mutation: undefined } },
+          chatThreads: {
+            ...state.chatThreads,
+            [input.threadId]: { ...state.chatThreads[input.threadId]!, mutation: undefined },
+          },
         }));
       }
     },
@@ -1634,14 +2327,22 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (workspaceLoadPromise) return workspaceLoadPromise;
       workspaceLoadPromise = (async () => {
         try {
-          const [projects, application] = await Promise.all([window.hearth.listProjects(), window.hearth.getApplicationSession()]);
+          const [projects, application] = await Promise.all([
+            window.hearth.listProjects(),
+            window.hearth.getApplicationSession(),
+          ]);
           set({ projects, application });
           void refreshWorkspaceAgentSummaries();
           if (application.currentWorkspaceId) {
             const generation = ++workspaceMutationGeneration;
-            const persisted = await window.hearth.getWorkspaceSession(application.currentWorkspaceId);
+            const persisted = await window.hearth.getWorkspaceSession(
+              application.currentWorkspaceId,
+            );
             const prepared = prepareWorkspaceForWindowOpen(persisted);
-            const session = prepared === persisted ? persisted : await window.hearth.updateWorkspaceSession(prepared);
+            const session =
+              prepared === persisted
+                ? persisted
+                : await window.hearth.updateWorkspaceSession(prepared);
             if (workspaceMutationGeneration === generation) {
               set({ workspaceSession: session });
               void hydrateChatThreadStates(session);
@@ -1670,9 +2371,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (projectRefreshPromise) return projectRefreshPromise;
       const baselineVersions = new Map(projectMutationVersions);
       set({ projectsRefreshing: true });
-      projectRefreshPromise = window.hearth.refreshProjects()
+      projectRefreshPromise = window.hearth
+        .refreshProjects()
         .then((projects) => {
-          set((state) => ({ projects: mergeRefreshedProjects(state.projects, projects, baselineVersions) }));
+          set((state) => ({
+            projects: mergeRefreshedProjects(state.projects, projects, baselineVersions),
+          }));
         })
         .catch(() => undefined)
         .finally(() => {
@@ -1685,7 +2389,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
     applyProjectMutation(project) {
       markProjectMutation(project.project.id);
       set((state) => ({
-        projects: state.projects.map((entry) => entry.project.id === project.project.id ? project : entry),
+        projects: state.projects.map((entry) =>
+          entry.project.id === project.project.id ? project : entry,
+        ),
       }));
     },
 
@@ -1699,13 +2405,16 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (!application) return;
       const previousSession = get().workspaceSession;
       if (
-        previousSession?.workspaceId === workspace.id
-        && application.currentWorkspaceId === workspace.id
-        && application.currentView === 'workspace'
-      ) return;
+        previousSession?.workspaceId === workspace.id &&
+        application.currentWorkspaceId === workspace.id &&
+        application.currentView === 'workspace'
+      )
+        return;
       if (previousSession && previousSession.workspaceId !== workspace.id) {
         if (get().autoSaveMode === 'on-focus-change') await get().saveDirtyWorkingCopies();
-        await Promise.all(previousSession.tabs.map((tab) => fileSaveQueues.get(tab.id)?.catch(() => false)));
+        await Promise.all(
+          previousSession.tabs.map((tab) => fileSaveQueues.get(tab.id)?.catch(() => false)),
+        );
         const draftTimer = workingCopyDraftTimers.get(previousSession.workspaceId);
         if (draftTimer !== undefined) globalThis.clearTimeout(draftTimer);
         workingCopyDraftTimers.delete(previousSession.workspaceId);
@@ -1740,7 +2449,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     async addLocalProject(input) {
       const result = await window.hearth.addProject(input);
-      return result.status === 'added' ? { ...result, project: await activateAddedProject(result.project) } : result;
+      return result.status === 'added'
+        ? { ...result, project: await activateAddedProject(result.project) }
+        : result;
     },
 
     async cloneProject(input) {
@@ -1767,7 +2478,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
     /** Restores archive visibility without selecting a Workspace or opening a Tab. */
     async restoreArchivedChat(threadId) {
       const result = await window.hearth.chat.manage({ action: 'restore', threadId });
-      if (get().workspaceSession?.workspaceId === result.workspaceSession?.workspaceId) set({ workspaceSession: result.workspaceSession ?? undefined });
+      if (get().workspaceSession?.workspaceId === result.workspaceSession?.workspaceId)
+        set({ workspaceSession: result.workspaceSession ?? undefined });
     },
 
     /** Applies Agent actions through the Workspace mutation queue to preserve concurrent Tab edits. */
@@ -1777,24 +2489,42 @@ export const useAppStore = create<AppStore>()((set, get) => {
           if (action === 'close') {
             if (!summary.tabId) return;
             await flushChatDraft(summary.threadId);
-            const current = get().workspaceSession?.workspaceId === summary.workspaceId ? get().workspaceSession! : await window.hearth.getWorkspaceSession(summary.workspaceId);
+            const current =
+              get().workspaceSession?.workspaceId === summary.workspaceId
+                ? get().workspaceSession!
+                : await window.hearth.getWorkspaceSession(summary.workspaceId);
             const next = removeWorkspaceTab(current, summary.tabId);
             if (next) {
               await window.hearth.updateWorkspaceSession(next);
-              if (get().workspaceSession?.workspaceId === summary.workspaceId) set({ workspaceSession: next });
+              if (get().workspaceSession?.workspaceId === summary.workspaceId)
+                set({ workspaceSession: next });
             }
           } else {
             await flushChatDraft(summary.threadId);
-            const result = await window.hearth.chat.manage(action === 'rename' ? { action, threadId: summary.threadId, title: title! } : { action, threadId: summary.threadId });
+            const result = await window.hearth.chat.manage(
+              action === 'rename'
+                ? { action, threadId: summary.threadId, title: title! }
+                : { action, threadId: summary.threadId },
+            );
             const cached = get().chatThreads[summary.threadId]?.snapshot;
             if (cached) applyChatSnapshot({ ...cached, thread: result.thread });
-            if (result.workspaceSession && get().workspaceSession?.workspaceId === summary.workspaceId) set({ workspaceSession: result.workspaceSession });
+            if (
+              result.workspaceSession &&
+              get().workspaceSession?.workspaceId === summary.workspaceId
+            )
+              set({ workspaceSession: result.workspaceSession });
           }
         } else {
           if (!summary.sessionId || action === 'archive') return;
           const nativeId = summary.providerSessionId;
-          const next = await window.hearth.terminal.manageAgent({ sessionId: summary.sessionId, providerSessionId: nativeId, action, ...(title ? { title } : {}) });
-          if (get().workspaceSession?.workspaceId === summary.workspaceId) set({ workspaceSession: next });
+          const next = await window.hearth.terminal.manageAgent({
+            sessionId: summary.sessionId,
+            providerSessionId: nativeId,
+            action,
+            ...(title ? { title } : {}),
+          });
+          if (get().workspaceSession?.workspaceId === summary.workspaceId)
+            set({ workspaceSession: next });
         }
       });
     },
@@ -1804,21 +2534,36 @@ export const useAppStore = create<AppStore>()((set, get) => {
       try {
         const activeSession = get().workspaceSession;
         const application = get().application;
-        if (activeSession?.workspaceId === workspace.id && application?.currentWorkspaceId === workspace.id) {
-          const existing = activeSession.tabs.find((tab): tab is ChatTab => tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === threadId);
+        if (
+          activeSession?.workspaceId === workspace.id &&
+          application?.currentWorkspaceId === workspace.id
+        ) {
+          const existing = activeSession.tabs.find(
+            (tab): tab is ChatTab =>
+              tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === threadId,
+          );
           if (existing) {
-            const viewUpdate = application.currentView === 'workspace'
-              ? Promise.resolve()
-              : persistApplication({ ...application, currentView: 'workspace', updatedAt: new Date().toISOString() });
+            const viewUpdate =
+              application.currentView === 'workspace'
+                ? Promise.resolve()
+                : persistApplication({
+                    ...application,
+                    currentView: 'workspace',
+                    updatedAt: new Date().toISOString(),
+                  });
             await Promise.all([viewUpdate, get().activateTab(existing.id)]);
             return;
           }
         }
         await get().selectWorkspace(workspace);
         const selectedSession = get().workspaceSession;
-        const selectedExisting = selectedSession?.workspaceId === workspace.id
-          ? selectedSession.tabs.find((tab): tab is ChatTab => tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === threadId)
-          : undefined;
+        const selectedExisting =
+          selectedSession?.workspaceId === workspace.id
+            ? selectedSession.tabs.find(
+                (tab): tab is ChatTab =>
+                  tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === threadId,
+              )
+            : undefined;
         if (selectedExisting) {
           await get().activateTab(selectedExisting.id);
           return;
@@ -1828,15 +2573,28 @@ export const useAppStore = create<AppStore>()((set, get) => {
           const current = get().workspaceSession;
           if (current?.workspaceId !== workspace.id) return;
           const replacedPreviewTab = previewTabForGroup(current, current.focusedGroupId);
-          const result = await window.hearth.chat.openTab({ workspaceId: workspace.id, threadId, tabId: crypto.randomUUID(), targetGroupId: current.focusedGroupId, openMode: 'preview' });
+          const result = await window.hearth.chat.openTab({
+            workspaceId: workspace.id,
+            threadId,
+            tabId: crypto.randomUUID(),
+            targetGroupId: current.focusedGroupId,
+            openMode: 'preview',
+          });
           applyChatSnapshot(result.snapshot);
           if (get().workspaceSession?.workspaceId !== workspace.id) return;
           set({ workspaceSession: result.workspaceSession });
-          if (replacedPreviewTab && !result.workspaceSession.tabs.some((tab) => tab.id === replacedPreviewTab.id)) releaseReplacedPreviewState(replacedPreviewTab);
-          const tab = result.workspaceSession.tabs.find((candidate) => candidate.kind === 'chat' && candidate.threadId === threadId);
+          if (
+            replacedPreviewTab &&
+            !result.workspaceSession.tabs.some((tab) => tab.id === replacedPreviewTab.id)
+          )
+            releaseReplacedPreviewState(replacedPreviewTab);
+          const tab = result.workspaceSession.tabs.find(
+            (candidate) => candidate.kind === 'chat' && candidate.threadId === threadId,
+          );
           openedTabId = tab?.id;
         });
-        if (openedTabId && get().workspaceSession?.workspaceId === workspace.id) await get().activateTab(openedTabId);
+        if (openedTabId && get().workspaceSession?.workspaceId === workspace.id)
+          await get().activateTab(openedTabId);
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
       }
@@ -1846,20 +2604,42 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async moveEmptyChatThread(threadId, targetWorkspaceId) {
       const initial = get().chatThreads[threadId];
       const sourceWorkspaceId = initial?.snapshot?.thread.workspaceId;
-      const targetWorkspace = get().projects.flatMap(({ workspaces }) => workspaces).find(({ id }) => id === targetWorkspaceId);
-      if (!initial?.snapshot || !sourceWorkspaceId || !targetWorkspace || sourceWorkspaceId === targetWorkspaceId || initial.mutation) return;
-      set((state) => ({ chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: 'move', error: undefined } } }));
+      const targetWorkspace = get()
+        .projects.flatMap(({ workspaces }) => workspaces)
+        .find(({ id }) => id === targetWorkspaceId);
+      if (
+        !initial?.snapshot ||
+        !sourceWorkspaceId ||
+        !targetWorkspace ||
+        sourceWorkspaceId === targetWorkspaceId ||
+        initial.mutation
+      )
+        return;
+      set((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: { ...state.chatThreads[threadId]!, mutation: 'move', error: undefined },
+        },
+      }));
       try {
         await flushChatDraft(threadId);
         await enqueueWorkspaceMutations([sourceWorkspaceId, targetWorkspaceId], async () => {
           const current = get().chatThreads[threadId];
-          const sourceSession = get().workspaceSession?.workspaceId === sourceWorkspaceId
-            ? get().workspaceSession!
-            : await window.hearth.getWorkspaceSession(sourceWorkspaceId);
-          const sourceTab = sourceSession.tabs.find((tab): tab is ChatTab => tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === threadId);
-          if (!current?.snapshot || !sourceTab) throw new Error('The empty Chat is no longer available in its source Workspace.');
+          const sourceSession =
+            get().workspaceSession?.workspaceId === sourceWorkspaceId
+              ? get().workspaceSession!
+              : await window.hearth.getWorkspaceSession(sourceWorkspaceId);
+          const sourceTab = sourceSession.tabs.find(
+            (tab): tab is ChatTab =>
+              tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === threadId,
+          );
+          if (!current?.snapshot || !sourceTab)
+            throw new Error('The empty Chat is no longer available in its source Workspace.');
           const targetSession = await window.hearth.getWorkspaceSession(targetWorkspaceId);
-          const replacedPreviewTab = previewTabForGroup(targetSession, targetSession.focusedGroupId);
+          const replacedPreviewTab = previewTabForGroup(
+            targetSession,
+            targetSession.focusedGroupId,
+          );
           const result = await window.hearth.chat.moveEmptyTab({
             threadId,
             tabId: sourceTab.id,
@@ -1867,18 +2647,30 @@ export const useAppStore = create<AppStore>()((set, get) => {
             targetGroupId: targetSession.focusedGroupId,
           });
           applyChatSnapshot(result.snapshot);
-          if (get().workspaceSession?.workspaceId === sourceWorkspaceId) set({ workspaceSession: result.sourceWorkspaceSession });
-          if (result.replacedTargetTabId && replacedPreviewTab?.id === result.replacedTargetTabId) releaseReplacedPreviewState(replacedPreviewTab);
+          if (get().workspaceSession?.workspaceId === sourceWorkspaceId)
+            set({ workspaceSession: result.sourceWorkspaceSession });
+          if (result.replacedTargetTabId && replacedPreviewTab?.id === result.replacedTargetTabId)
+            releaseReplacedPreviewState(replacedPreviewTab);
         });
         await get().selectWorkspace(targetWorkspace);
       } catch (reason) {
         set((state) => ({
-          chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) } },
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) },
+          },
         }));
       } finally {
-        set((state) => state.chatThreads[threadId]
-          ? { chatThreads: { ...state.chatThreads, [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined } } }
-          : state);
+        set((state) =>
+          state.chatThreads[threadId]
+            ? {
+                chatThreads: {
+                  ...state.chatThreads,
+                  [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined },
+                },
+              }
+            : state,
+        );
       }
     },
 
@@ -1888,14 +2680,24 @@ export const useAppStore = create<AppStore>()((set, get) => {
       await enqueueWorkspaceMutation(workspaceId, async () => {
         const current = get().workspaceSession;
         if (current?.workspaceId !== workspaceId) return;
-        const result = await window.hearth.chat.importProviderHistory({ workspaceId, providerInstanceId, sessionKey, tabId: crypto.randomUUID(), targetGroupId });
+        const result = await window.hearth.chat.importProviderHistory({
+          workspaceId,
+          providerInstanceId,
+          sessionKey,
+          tabId: crypto.randomUUID(),
+          targetGroupId,
+        });
         applyChatSnapshot(result.snapshot);
         if (get().workspaceSession?.workspaceId !== workspaceId) return;
         set({ workspaceSession: result.workspaceSession });
-        const tab = result.workspaceSession.tabs.find((candidate) => candidate.kind === 'chat' && candidate.threadId === result.snapshot.thread.id);
+        const tab = result.workspaceSession.tabs.find(
+          (candidate) =>
+            candidate.kind === 'chat' && candidate.threadId === result.snapshot.thread.id,
+        );
         openedTabId = tab?.id;
       });
-      if (openedTabId && get().workspaceSession?.workspaceId === workspaceId) await get().activateTab(openedTabId);
+      if (openedTabId && get().workspaceSession?.workspaceId === workspaceId)
+        await get().activateTab(openedTabId);
     },
 
     async createTab(kind, requestedGroupId) {
@@ -1920,30 +2722,44 @@ export const useAppStore = create<AppStore>()((set, get) => {
             if (get().workspaceSession?.workspaceId === session.workspaceId) {
               set({ workspaceSession: result.workspaceSession, workspaceError: undefined });
               const previousPreview = previewTabForGroup(session, groupId);
-              if (previousPreview && !result.workspaceSession.tabs.some((tab) => tab.id === previousPreview.id)) {
+              if (
+                previousPreview &&
+                !result.workspaceSession.tabs.some((tab) => tab.id === previousPreview.id)
+              ) {
                 releaseReplacedPreviewState(previousPreview);
               }
             }
           });
           return;
         }
-        const tab = kind === 'terminal'
-          ? createTerminalTab({ id, paneId: crypto.randomUUID(), title: DEFAULT_TAB_TITLES[kind] })
-          : kind === 'browser'
-            ? {
+        const tab =
+          kind === 'terminal'
+            ? createTerminalTab({
                 id,
-                kind,
+                paneId: crypto.randomUUID(),
                 title: DEFAULT_TAB_TITLES[kind],
-                status: 'ready' as const,
-                workspaceId: session.workspaceId,
-                url: 'about:blank',
-                profileId: 'default',
-                viewport: { mode: 'fill' as const },
-                zoom: 1,
-                colorScheme: 'system' as const,
-                createdAt: new Date().toISOString(),
-              }
-            : { id, kind, title: DEFAULT_TAB_TITLES[kind], status: 'placeholder' as const, createdAt: new Date().toISOString() };
+              })
+            : kind === 'browser'
+              ? {
+                  id,
+                  kind,
+                  title: DEFAULT_TAB_TITLES[kind],
+                  status: 'ready' as const,
+                  workspaceId: session.workspaceId,
+                  url: 'about:blank',
+                  profileId: 'default',
+                  viewport: { mode: 'fill' as const },
+                  zoom: 1,
+                  colorScheme: 'system' as const,
+                  createdAt: new Date().toISOString(),
+                }
+              : {
+                  id,
+                  kind,
+                  title: DEFAULT_TAB_TITLES[kind],
+                  status: 'placeholder' as const,
+                  createdAt: new Date().toISOString(),
+                };
         await persistWorkspace(insertWorkspaceTab(session, tab, groupId));
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
@@ -1975,26 +2791,37 @@ export const useAppStore = create<AppStore>()((set, get) => {
     },
 
     async activateTerminalPane(workspaceId, tabId, paneId) {
-      const currentWorkspace = get().projects.flatMap(({ workspaces }) => workspaces).find((workspace) => workspace.id === workspaceId);
+      const currentWorkspace = get()
+        .projects.flatMap(({ workspaces }) => workspaces)
+        .find((workspace) => workspace.id === workspaceId);
       if (!currentWorkspace) return;
       if (get().activeView !== 'workbench') set({ activeView: 'workbench' });
-      if (get().application?.currentWorkspaceId !== workspaceId) await get().selectWorkspace(currentWorkspace);
+      if (get().application?.currentWorkspaceId !== workspaceId)
+        await get().selectWorkspace(currentWorkspace);
       else if (get().application?.currentView !== 'workspace') {
         const application = get().application;
-        if (application) await persistApplication({ ...application, currentView: 'workspace', updatedAt: new Date().toISOString() });
+        if (application)
+          await persistApplication({
+            ...application,
+            currentView: 'workspace',
+            updatedAt: new Date().toISOString(),
+          });
       }
       const session = get().workspaceSession;
       if (!session || session.workspaceId !== workspaceId) return;
-      const next = activateWorkspaceTab({
-        ...session,
-        tabs: session.tabs.map((tab) => {
-          if (tab.id !== tabId) return tab;
-          const terminal = TerminalTabSchema.safeParse(tab);
-          return terminal.success && terminal.data.panes.some((pane) => pane.id === paneId)
-            ? { ...terminal.data, activePaneId: TerminalPaneIdSchema.parse(paneId) }
-            : tab;
-        }),
-      }, tabId);
+      const next = activateWorkspaceTab(
+        {
+          ...session,
+          tabs: session.tabs.map((tab) => {
+            if (tab.id !== tabId) return tab;
+            const terminal = TerminalTabSchema.safeParse(tab);
+            return terminal.success && terminal.data.panes.some((pane) => pane.id === paneId)
+              ? { ...terminal.data, activePaneId: TerminalPaneIdSchema.parse(paneId) }
+              : tab;
+          }),
+        },
+        tabId,
+      );
       await persistWorkspace(next);
       get().clearVisibleAgentUnread();
     },
@@ -2007,23 +2834,45 @@ export const useAppStore = create<AppStore>()((set, get) => {
       let openedTabId: string | undefined;
       let replacedPreviewTab: WorkspaceSession['tabs'][number] | undefined;
       await mutateWorkspace(session.workspaceId, (latest) => {
-        const existing = latest.tabs.find((tab): tab is FileTab => tab.kind === 'file' && tab.status === 'ready' && tab.relativePath === relativePath);
+        const existing = latest.tabs.find(
+          (tab): tab is FileTab =>
+            tab.kind === 'file' && tab.status === 'ready' && tab.relativePath === relativePath,
+        );
         if (existing) {
           openedTabId = existing.id;
-          return activateWorkspaceTab({
-            ...latest,
-            tabs: target ? latest.tabs.map((tab) => tab.id === existing.id ? { ...existing, viewMode: 'source' as const } : tab) : latest.tabs,
-          }, existing.id);
+          return activateWorkspaceTab(
+            {
+              ...latest,
+              tabs: target
+                ? latest.tabs.map((tab) =>
+                    tab.id === existing.id ? { ...existing, viewMode: 'source' as const } : tab,
+                  )
+                : latest.tabs,
+            },
+            existing.id,
+          );
         }
         const tab: FileTab = {
-          id: tabId, kind: 'file', title, status: 'ready', workspaceId: latest.workspaceId,
-          relativePath, viewMode: target ? 'source' : 'preview', createdAt: new Date().toISOString(),
+          id: tabId,
+          kind: 'file',
+          title,
+          status: 'ready',
+          workspaceId: latest.workspaceId,
+          relativePath,
+          viewMode: target ? 'source' : 'preview',
+          createdAt: new Date().toISOString(),
         };
         openedTabId = tab.id;
         replacedPreviewTab = previewTabForGroup(latest, latest.focusedGroupId);
         return insertWorkspacePreviewTab(latest, tab);
       });
-      if (target && openedTabId) set((state) => ({ fileNavigationTargets: { ...state.fileNavigationTargets, [openedTabId!]: { ...target, nonce: Date.now() } } }));
+      if (target && openedTabId)
+        set((state) => ({
+          fileNavigationTargets: {
+            ...state.fileNavigationTargets,
+            [openedTabId!]: { ...target, nonce: Date.now() },
+          },
+        }));
       releaseReplacedPreviewState(replacedPreviewTab);
     },
 
@@ -2034,11 +2883,21 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const tabId = crypto.randomUUID();
       let replacedPreviewTab: WorkspaceSession['tabs'][number] | undefined;
       await mutateWorkspace(session.workspaceId, (latest) => {
-        const existing = latest.tabs.find((tab): tab is GitDiffTab => tab.kind === 'git-diff' && tab.status === 'ready' && JSON.stringify(tab.source) === sourceKey);
+        const existing = latest.tabs.find(
+          (tab): tab is GitDiffTab =>
+            tab.kind === 'git-diff' &&
+            tab.status === 'ready' &&
+            JSON.stringify(tab.source) === sourceKey,
+        );
         if (existing) return activateWorkspaceTab(latest, existing.id);
         const tab: GitDiffTab = {
-          id: tabId, kind: 'git-diff', title, status: 'ready', workspaceId: latest.workspaceId,
-          source, createdAt: new Date().toISOString(),
+          id: tabId,
+          kind: 'git-diff',
+          title,
+          status: 'ready',
+          workspaceId: latest.workspaceId,
+          source,
+          createdAt: new Date().toISOString(),
         };
         replacedPreviewTab = previewTabForGroup(latest, latest.focusedGroupId);
         return insertWorkspacePreviewTab(latest, tab);
@@ -2049,8 +2908,15 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async updateBrowserTab(tabId, patch) {
       const session = get().workspaceSession;
       if (!session) return;
-      const current = session.tabs.find((tab): tab is BrowserTab => tab.id === tabId && tab.kind === 'browser' && tab.status === 'ready');
-      if (!current || Object.entries(patch).every(([key, value]) => current[key as keyof BrowserTab] === value)) return;
+      const current = session.tabs.find(
+        (tab): tab is BrowserTab =>
+          tab.id === tabId && tab.kind === 'browser' && tab.status === 'ready',
+      );
+      if (
+        !current ||
+        Object.entries(patch).every(([key, value]) => current[key as keyof BrowserTab] === value)
+      )
+        return;
       const navigated = typeof patch.url === 'string' && patch.url !== current.url;
       const nextTab: BrowserTab = {
         ...current,
@@ -2060,8 +2926,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const browser = session.browser ?? { pendingReferences: [], recentEntries: [] };
       await persistWorkspace({
         ...session,
-        browser: { ...browser, recentEntries: upsertBrowserRecentEntry(browser.recentEntries, nextTab, patch) },
-        tabs: session.tabs.map((tab) => tab.id === tabId ? nextTab : tab),
+        browser: {
+          ...browser,
+          recentEntries: upsertBrowserRecentEntry(browser.recentEntries, nextTab, patch),
+        },
+        tabs: session.tabs.map((tab) => (tab.id === tabId ? nextTab : tab)),
         updatedAt: new Date().toISOString(),
       });
     },
@@ -2074,7 +2943,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
         if (!browser.recentEntries.some((entry) => entry.url === url)) return undefined;
         return {
           ...session,
-          browser: { ...browser, recentEntries: browser.recentEntries.filter((entry) => entry.url !== url) },
+          browser: {
+            ...browser,
+            recentEntries: browser.recentEntries.filter((entry) => entry.url !== url),
+          },
           updatedAt: new Date().toISOString(),
         };
       });
@@ -2086,7 +2958,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const browser = session.browser ?? { pendingReferences: [], recentEntries: [] };
       await persistWorkspace({
         ...session,
-        browser: { ...browser, pendingReferences: [...browser.pendingReferences.filter(({ id }) => id !== reference.id), reference].slice(-20) },
+        browser: {
+          ...browser,
+          pendingReferences: [
+            ...browser.pendingReferences.filter(({ id }) => id !== reference.id),
+            reference,
+          ].slice(-20),
+        },
         updatedAt: new Date().toISOString(),
       });
     },
@@ -2097,7 +2975,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (!session || !browser.pendingReferences.some(({ id }) => id === referenceId)) return;
       await persistWorkspace({
         ...session,
-        browser: { ...browser, pendingReferences: browser.pendingReferences.filter(({ id }) => id !== referenceId) },
+        browser: {
+          ...browser,
+          pendingReferences: browser.pendingReferences.filter(({ id }) => id !== referenceId),
+        },
         updatedAt: new Date().toISOString(),
       });
     },
@@ -2109,9 +2990,19 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async updateFileTab(tabId, patch) {
       const session = get().workspaceSession;
       if (!session) return;
-      const current = session.tabs.find((tab): tab is FileTab => tab.id === tabId && tab.kind === 'file' && tab.status === 'ready');
-      if (!current || Object.entries(patch).every(([key, value]) => current[key as keyof FileTab] === value)) return;
-      const tabs = session.tabs.map((tab) => (tab.id === tabId && tab.kind === 'file' && tab.status === 'ready' ? { ...tab, ...patch } : tab));
+      const current = session.tabs.find(
+        (tab): tab is FileTab => tab.id === tabId && tab.kind === 'file' && tab.status === 'ready',
+      );
+      if (
+        !current ||
+        Object.entries(patch).every(([key, value]) => current[key as keyof FileTab] === value)
+      )
+        return;
+      const tabs = session.tabs.map((tab) =>
+        tab.id === tabId && tab.kind === 'file' && tab.status === 'ready'
+          ? { ...tab, ...patch }
+          : tab,
+      );
       await persistWorkspace({
         ...session,
         tabs,
@@ -2122,7 +3013,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
     initializeFileWorkingCopy(tab, diskContent, diskBaseline) {
       set((state) => {
         const current = state.fileWorkingCopies[tab.id];
-        if (current?.workspaceId === tab.workspaceId && current.relativePath === tab.relativePath) return state;
+        if (current?.workspaceId === tab.workspaceId && current.relativePath === tab.relativePath)
+          return state;
         const content = tab.dirtyDraftContent ?? diskContent;
         const revision = content === diskContent ? 0 : 1;
         return {
@@ -2136,8 +3028,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
               savedContent: diskContent,
               revision,
               savedRevision: 0,
-              diskBaseline: tab.diskBaseline ?? (tab.dirtyDraftContent === undefined ? diskBaseline : undefined),
-              ...(tab.dirtyDraftContent !== undefined && !tab.diskBaseline ? { conflict: diskBaseline } : {}),
+              diskBaseline:
+                tab.diskBaseline ??
+                (tab.dirtyDraftContent === undefined ? diskBaseline : undefined),
+              ...(tab.dirtyDraftContent !== undefined && !tab.diskBaseline
+                ? { conflict: diskBaseline }
+                : {}),
             },
           },
         };
@@ -2166,7 +3062,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
               owner: 'git-diff',
               content: next.content,
               savedContent: modifiedContent,
-              diskBaseline: restoredPersistedDraft ? tab.diskBaseline : (diskBaseline ?? tab.diskBaseline ?? current?.diskBaseline),
+              diskBaseline: restoredPersistedDraft
+                ? tab.diskBaseline
+                : (diskBaseline ?? tab.diskBaseline ?? current?.diskBaseline),
               ...(current?.conflict ? { conflict: current.conflict } : {}),
             },
           },
@@ -2234,23 +3132,39 @@ export const useAppStore = create<AppStore>()((set, get) => {
           if ((fileSaveGenerations.get(tabId) ?? 0) !== queuedGeneration) return false;
           const state = get();
           const workingCopy = state.fileWorkingCopies[tabId];
-          const activeOwnsTab = state.workspaceSession?.tabs.some((candidate) => candidate.id === tabId);
+          const activeOwnsTab = state.workspaceSession?.tabs.some(
+            (candidate) => candidate.id === tabId,
+          );
           const ownerWorkspaceId = workingCopy?.workspaceId ?? workspaceId;
-          const session = activeOwnsTab ? state.workspaceSession : ownerWorkspaceId ? await window.hearth.getWorkspaceSession(ownerWorkspaceId) : undefined;
+          const session = activeOwnsTab
+            ? state.workspaceSession
+            : ownerWorkspaceId
+              ? await window.hearth.getWorkspaceSession(ownerWorkspaceId)
+              : undefined;
           const sessionTab = session?.tabs.find((candidate) => candidate.id === tabId);
-          const fileTab = sessionTab?.kind === 'file' && sessionTab.status === 'ready' ? sessionTab : undefined;
-          const gitDiffTab = sessionTab?.kind === 'git-diff' && sessionTab.status === 'ready' && isEditableGitDiffSource(sessionTab.source) ? sessionTab : undefined;
+          const fileTab =
+            sessionTab?.kind === 'file' && sessionTab.status === 'ready' ? sessionTab : undefined;
+          const gitDiffTab =
+            sessionTab?.kind === 'git-diff' &&
+            sessionTab.status === 'ready' &&
+            isEditableGitDiffSource(sessionTab.source)
+              ? sessionTab
+              : undefined;
           if (!session || (!fileTab && !gitDiffTab)) return false;
           const relativePath = fileTab?.relativePath ?? gitDiffTab!.source.path;
-          const nextContent = workingCopy?.content ?? fileTab?.dirtyDraftContent ?? gitDiffTab?.dirtyDraftContent;
+          const nextContent =
+            workingCopy?.content ?? fileTab?.dirtyDraftContent ?? gitDiffTab?.dirtyDraftContent;
           if (nextContent === undefined) return true;
           if (workingCopy && workingCopy.content === workingCopy.savedContent) return true;
-          const diskBaseline = workingCopy?.diskBaseline ?? fileTab?.diskBaseline ?? gitDiffTab?.diskBaseline;
+          const diskBaseline =
+            workingCopy?.diskBaseline ?? fileTab?.diskBaseline ?? gitDiffTab?.diskBaseline;
           if (workingCopy?.conflict) return false;
           if (!diskBaseline) {
             let savedContent = '';
             let currentBaseline: FileDiskBaseline = { kind: 'missing' };
-            const disk = await window.hearth.files.read(session.workspaceId, relativePath).catch(() => undefined);
+            const disk = await window.hearth.files
+              .read(session.workspaceId, relativePath)
+              .catch(() => undefined);
             if (disk?.kind === 'text') {
               savedContent = disk.content;
               currentBaseline = {
@@ -2281,11 +3195,18 @@ export const useAppStore = create<AppStore>()((set, get) => {
           }
           const savedRevision = workingCopy?.revision ?? 0;
           try {
-            const outcome = await window.hearth.files.writeTextConditional(session.workspaceId, relativePath, nextContent, diskBaseline);
+            const outcome = await window.hearth.files.writeTextConditional(
+              session.workspaceId,
+              relativePath,
+              nextContent,
+              diskBaseline,
+            );
             if (outcome.status === 'conflict') {
               let savedContent = '';
               if (outcome.baseline.kind === 'existing') {
-                const disk = await window.hearth.files.read(session.workspaceId, fileTab?.relativePath ?? gitDiffTab!.source.path).catch(() => undefined);
+                const disk = await window.hearth.files
+                  .read(session.workspaceId, fileTab?.relativePath ?? gitDiffTab!.source.path)
+                  .catch(() => undefined);
                 if (disk?.kind === 'text') savedContent = disk.content;
               }
               set((latestState) => {
@@ -2357,7 +3278,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
                       },
                     };
                   }
-                  if (candidate.kind === 'git-diff' && candidate.status === 'ready' && isEditableGitDiffSource(candidate.source)) {
+                  if (
+                    candidate.kind === 'git-diff' &&
+                    candidate.status === 'ready' &&
+                    isEditableGitDiffSource(candidate.source)
+                  ) {
                     return {
                       ...candidate,
                       dirtyDraftContent: undefined,
@@ -2380,7 +3305,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
           } catch (reason) {
             set({ workspaceError: errorMessage(reason) });
             const current = get().fileWorkingCopies[tabId];
-            if (current && current.content !== current.savedContent && !current.conflict) scheduleAutoSave(tabId);
+            if (current && current.content !== current.savedContent && !current.conflict)
+              scheduleAutoSave(tabId);
             return false;
           }
         });
@@ -2395,7 +3321,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async saveDirtyWorkingCopies(options) {
       try {
         const refs = await collectDirtyWorkingCopies();
-        refs.sort((left, right) => `${left.workspaceId}\0${left.relativePath}`.localeCompare(`${right.workspaceId}\0${right.relativePath}`));
+        refs.sort((left, right) =>
+          `${left.workspaceId}\0${left.relativePath}`.localeCompare(
+            `${right.workspaceId}\0${right.relativePath}`,
+          ),
+        );
         for (const ref of refs) {
           if (await get().saveFileTab(ref.tabId, undefined, ref.workspaceId)) continue;
           if (options?.revealOnFailure) await revealDirtyWorkingCopy(ref);
@@ -2443,14 +3373,31 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async renameFileEntry(relativePath, name) {
       const session = get().workspaceSession;
       if (!session) throw new Error('Workspace is unavailable.');
-      const affectedTabIds = new Set(session.tabs.filter((tab): tab is FileTab => tab.kind === 'file' && tab.status === 'ready' && isFilePathWithin(tab.relativePath, relativePath)).map((tab) => tab.id));
+      const affectedTabIds = new Set(
+        session.tabs
+          .filter(
+            (tab): tab is FileTab =>
+              tab.kind === 'file' &&
+              tab.status === 'ready' &&
+              isFilePathWithin(tab.relativePath, relativePath),
+          )
+          .map((tab) => tab.id),
+      );
       for (const [tabId, copy] of Object.entries(get().fileWorkingCopies)) {
-        if (copy.workspaceId === session.workspaceId && isFilePathWithin(copy.relativePath, relativePath)) affectedTabIds.add(tabId);
+        if (
+          copy.workspaceId === session.workspaceId &&
+          isFilePathWithin(copy.relativePath, relativePath)
+        )
+          affectedTabIds.add(tabId);
       }
       for (const tabId of affectedTabIds) fileMutationLocks.add(tabId);
       await Promise.all([...affectedTabIds].map(quiesceFileSave));
       try {
-        const outcome = await window.hearth.files.renameEntry(session.workspaceId, relativePath, name);
+        const outcome = await window.hearth.files.renameEntry(
+          session.workspaceId,
+          relativePath,
+          name,
+        );
         if (!outcome.ok) return outcome;
         const result = outcome.result;
         invalidateFileResource(session.workspaceId, result.previousRelativePath);
@@ -2458,10 +3405,17 @@ export const useAppStore = create<AppStore>()((set, get) => {
         set((state) => {
           const fileWorkingCopies = { ...state.fileWorkingCopies };
           for (const [tabId, copy] of Object.entries(fileWorkingCopies)) {
-            if (copy.workspaceId === session.workspaceId && isFilePathWithin(copy.relativePath, result.previousRelativePath)) {
+            if (
+              copy.workspaceId === session.workspaceId &&
+              isFilePathWithin(copy.relativePath, result.previousRelativePath)
+            ) {
               fileWorkingCopies[tabId] = {
                 ...copy,
-                relativePath: replaceFilePathPrefix(copy.relativePath, result.previousRelativePath, result.relativePath),
+                relativePath: replaceFilePathPrefix(
+                  copy.relativePath,
+                  result.previousRelativePath,
+                  result.relativePath,
+                ),
               };
             }
           }
@@ -2470,17 +3424,41 @@ export const useAppStore = create<AppStore>()((set, get) => {
         await mutateWorkspace(session.workspaceId, (latest) => ({
           ...latest,
           tabs: latest.tabs.map((tab) => {
-            if (tab.kind === 'file' && tab.status === 'ready' && isFilePathWithin(tab.relativePath, result.previousRelativePath)) {
-              const nextRelativePath = replaceFilePathPrefix(tab.relativePath, result.previousRelativePath, result.relativePath);
+            if (
+              tab.kind === 'file' &&
+              tab.status === 'ready' &&
+              isFilePathWithin(tab.relativePath, result.previousRelativePath)
+            ) {
+              const nextRelativePath = replaceFilePathPrefix(
+                tab.relativePath,
+                result.previousRelativePath,
+                result.relativePath,
+              );
               return {
                 ...tab,
                 relativePath: nextRelativePath,
                 title: nextRelativePath.split('/').at(-1) ?? tab.title,
               };
             }
-            if (tab.kind === 'git-diff' && tab.status === 'ready' && isFilePathWithin(tab.source.path, result.previousRelativePath)) {
-              const path = replaceFilePathPrefix(tab.source.path, result.previousRelativePath, result.relativePath);
-              const previousPath = tab.source.previousPath && isFilePathWithin(tab.source.previousPath, result.previousRelativePath) ? replaceFilePathPrefix(tab.source.previousPath, result.previousRelativePath, result.relativePath) : tab.source.previousPath;
+            if (
+              tab.kind === 'git-diff' &&
+              tab.status === 'ready' &&
+              isFilePathWithin(tab.source.path, result.previousRelativePath)
+            ) {
+              const path = replaceFilePathPrefix(
+                tab.source.path,
+                result.previousRelativePath,
+                result.relativePath,
+              );
+              const previousPath =
+                tab.source.previousPath &&
+                isFilePathWithin(tab.source.previousPath, result.previousRelativePath)
+                  ? replaceFilePathPrefix(
+                      tab.source.previousPath,
+                      result.previousRelativePath,
+                      result.relativePath,
+                    )
+                  : tab.source.previousPath;
               return {
                 ...tab,
                 title: path.split('/').at(-1) ?? tab.title,
@@ -2503,9 +3481,22 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async trashFileEntry(relativePath) {
       const session = get().workspaceSession;
       if (!session) throw new Error('Workspace is unavailable.');
-      const affectedTabIds = new Set(session.tabs.filter((tab): tab is FileTab => tab.kind === 'file' && tab.status === 'ready' && isFilePathWithin(tab.relativePath, relativePath)).map((tab) => tab.id));
+      const affectedTabIds = new Set(
+        session.tabs
+          .filter(
+            (tab): tab is FileTab =>
+              tab.kind === 'file' &&
+              tab.status === 'ready' &&
+              isFilePathWithin(tab.relativePath, relativePath),
+          )
+          .map((tab) => tab.id),
+      );
       for (const [tabId, copy] of Object.entries(get().fileWorkingCopies)) {
-        if (copy.workspaceId === session.workspaceId && isFilePathWithin(copy.relativePath, relativePath)) affectedTabIds.add(tabId);
+        if (
+          copy.workspaceId === session.workspaceId &&
+          isFilePathWithin(copy.relativePath, relativePath)
+        )
+          affectedTabIds.add(tabId);
       }
       for (const tabId of affectedTabIds) fileMutationLocks.add(tabId);
       await Promise.all([...affectedTabIds].map(quiesceFileSave));
@@ -2516,7 +3507,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
         await mutateWorkspace(session.workspaceId, (latest) => {
           let next = latest;
           for (const tab of latest.tabs) {
-            const matches = tab.kind === 'file' && tab.status === 'ready' ? isFilePathWithin(tab.relativePath, relativePath) : tab.kind === 'git-diff' && tab.status === 'ready' ? isFilePathWithin(tab.source.path, relativePath) : false;
+            const matches =
+              tab.kind === 'file' && tab.status === 'ready'
+                ? isFilePathWithin(tab.relativePath, relativePath)
+                : tab.kind === 'git-diff' && tab.status === 'ready'
+                  ? isFilePathWithin(tab.source.path, relativePath)
+                  : false;
             if (!matches) continue;
             removedTabIds.add(tab.id);
             next = removeWorkspaceTab(next, tab.id) ?? next;
@@ -2526,7 +3522,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
         set((state) => {
           const fileWorkingCopies = { ...state.fileWorkingCopies };
           for (const [tabId, copy] of Object.entries(fileWorkingCopies)) {
-            if (removedTabIds.has(tabId) || (copy.workspaceId === session.workspaceId && isFilePathWithin(copy.relativePath, relativePath))) {
+            if (
+              removedTabIds.has(tabId) ||
+              (copy.workspaceId === session.workspaceId &&
+                isFilePathWithin(copy.relativePath, relativePath))
+            ) {
               delete fileWorkingCopies[tabId];
             }
           }
@@ -2549,7 +3549,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
       const previousTabId = session.activeTabId;
       const activation = persistWorkspace(activateWorkspaceTab(session, tabId));
-      if (get().autoSaveMode === 'on-focus-change' && previousTabId) void get().saveFileTab(previousTabId);
+      if (get().autoSaveMode === 'on-focus-change' && previousTabId)
+        void get().saveFileTab(previousTabId);
       await activation;
       get().clearVisibleAgentUnread();
     },
@@ -2573,11 +3574,27 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async closeTab(tabId, confirmedRunningProcess = false) {
       const initial = get().workspaceSession;
       if (!initial || closingTabs.has(tabId)) return;
-      const fileTab = initial.tabs.find((tab): tab is FileTab => tab.id === tabId && tab.kind === 'file' && tab.status === 'ready');
-      const gitDiffTab = initial.tabs.find((tab): tab is GitDiffTab => tab.id === tabId && tab.kind === 'git-diff' && tab.status === 'ready');
-      const chatTab = initial.tabs.find((tab): tab is ChatTab => tab.id === tabId && tab.kind === 'chat' && tab.status === 'ready');
-      const browserTab = initial.tabs.find((tab): tab is BrowserTab => tab.id === tabId && tab.kind === 'browser' && tab.status === 'ready');
-      const dirty = fileTab ? isFileTabDirty(get(), fileTab) : Boolean(gitDiffTab && isEditableGitDiffSource(gitDiffTab.source) && isWorkingCopyDirty(get(), gitDiffTab));
+      const fileTab = initial.tabs.find(
+        (tab): tab is FileTab => tab.id === tabId && tab.kind === 'file' && tab.status === 'ready',
+      );
+      const gitDiffTab = initial.tabs.find(
+        (tab): tab is GitDiffTab =>
+          tab.id === tabId && tab.kind === 'git-diff' && tab.status === 'ready',
+      );
+      const chatTab = initial.tabs.find(
+        (tab): tab is ChatTab => tab.id === tabId && tab.kind === 'chat' && tab.status === 'ready',
+      );
+      const browserTab = initial.tabs.find(
+        (tab): tab is BrowserTab =>
+          tab.id === tabId && tab.kind === 'browser' && tab.status === 'ready',
+      );
+      const dirty = fileTab
+        ? isFileTabDirty(get(), fileTab)
+        : Boolean(
+            gitDiffTab &&
+            isEditableGitDiffSource(gitDiffTab.source) &&
+            isWorkingCopyDirty(get(), gitDiffTab),
+          );
       if (dirty && !confirmedRunningProcess) {
         set({ fileCloseConfirmation: { tabId } });
         return;
@@ -2605,11 +3622,17 @@ export const useAppStore = create<AppStore>()((set, get) => {
             }
           }
           if (retainsSurface) {
-            set((state) => ({ pendingTabClosures: { ...state.pendingTabClosures, [tabId]: true } }));
+            set((state) => ({
+              pendingTabClosures: { ...state.pendingTabClosures, [tabId]: true },
+            }));
           }
           removedFromSession = true;
           if (terminalTab.success) {
-            removal = mutateWorkspace(workspaceId, (latest) => removeWorkspaceTab(latest, tabId) ?? latest, { propagateErrors: true });
+            removal = mutateWorkspace(
+              workspaceId,
+              (latest) => removeWorkspaceTab(latest, tabId) ?? latest,
+              { propagateErrors: true },
+            );
           } else {
             removal = persistWorkspace(next);
           }
@@ -2636,14 +3659,20 @@ export const useAppStore = create<AppStore>()((set, get) => {
             }
             const pendingTabClosures = { ...state.pendingTabClosures };
             delete pendingTabClosures[tabId];
-            return { fileWorkingCopies, fileNavigationTargets, chatScrollByThread, pendingTabClosures };
+            return {
+              fileWorkingCopies,
+              fileNavigationTargets,
+              chatScrollByThread,
+              pendingTabClosures,
+            };
           });
           if (chatTab) retainChatThread(chatTab.threadId);
         } catch (reason) {
           const current = get().workspaceSession;
-          const restored = removedFromSession && terminalTab.success && current?.workspaceId === workspaceId
-            ? restoreRemovedWorkspaceTab(current, initial, next, tabId)
-            : undefined;
+          const restored =
+            removedFromSession && terminalTab.success && current?.workspaceId === workspaceId
+              ? restoreRemovedWorkspaceTab(current, initial, next, tabId)
+              : undefined;
           set((state) => {
             const pendingTabClosures = { ...state.pendingTabClosures };
             delete pendingTabClosures[tabId];
@@ -2699,9 +3728,21 @@ export const useAppStore = create<AppStore>()((set, get) => {
           set({ fileCloseConfirmation: undefined });
           return;
         }
-        const sessionTab = get().workspaceSession?.tabs.find((candidate) => candidate.id === confirmation.tabId);
-        if (sessionTab?.kind === 'file' && sessionTab.status === 'ready' && isFileTabDirty(get(), sessionTab)) return;
-        if (sessionTab?.kind === 'git-diff' && sessionTab.status === 'ready' && isWorkingCopyDirty(get(), sessionTab)) return;
+        const sessionTab = get().workspaceSession?.tabs.find(
+          (candidate) => candidate.id === confirmation.tabId,
+        );
+        if (
+          sessionTab?.kind === 'file' &&
+          sessionTab.status === 'ready' &&
+          isFileTabDirty(get(), sessionTab)
+        )
+          return;
+        if (
+          sessionTab?.kind === 'git-diff' &&
+          sessionTab.status === 'ready' &&
+          isWorkingCopyDirty(get(), sessionTab)
+        )
+          return;
       } else {
         await quiesceFileSave(confirmation.tabId);
       }
@@ -2725,8 +3766,14 @@ export const useAppStore = create<AppStore>()((set, get) => {
           globalThis.clearTimeout(timer);
           workingCopyDraftTimers.delete(workspaceId);
         }
-        const workspaceIds = new Set(Object.values(get().fileWorkingCopies).map((copy) => copy.workspaceId));
-        await Promise.all([...workspaceIds].map((workspaceId) => persistWorkingCopyDrafts(workspaceId, { propagateErrors: true })));
+        const workspaceIds = new Set(
+          Object.values(get().fileWorkingCopies).map((copy) => copy.workspaceId),
+        );
+        await Promise.all(
+          [...workspaceIds].map((workspaceId) =>
+            persistWorkingCopyDrafts(workspaceId, { propagateErrors: true }),
+          ),
+        );
         if (get().applicationCloseRequest?.requestId !== request.requestId) return;
         if ((await collectDirtyWorkingCopies()).length === 0) {
           finishApplicationCloseRequest(request.requestId, true);
@@ -2749,13 +3796,20 @@ export const useAppStore = create<AppStore>()((set, get) => {
         await waitForTabCloseTasks();
         await get().flushAllChatDrafts();
         const refs = await collectDirtyWorkingCopies();
-        const workspaceIds = new Set([...Object.values(get().fileWorkingCopies).map((copy) => copy.workspaceId), ...refs.map((ref) => ref.workspaceId)]);
+        const workspaceIds = new Set([
+          ...Object.values(get().fileWorkingCopies).map((copy) => copy.workspaceId),
+          ...refs.map((ref) => ref.workspaceId),
+        ]);
         if (save) {
           if (!(await get().saveDirtyWorkingCopies({ revealOnFailure: true }))) {
             finishApplicationCloseRequest(request.requestId, false);
             return;
           }
-          await Promise.all([...workspaceIds].map((workspaceId) => persistWorkingCopyDrafts(workspaceId, { propagateErrors: true })));
+          await Promise.all(
+            [...workspaceIds].map((workspaceId) =>
+              persistWorkingCopyDrafts(workspaceId, { propagateErrors: true }),
+            ),
+          );
         } else {
           for (const timer of autoSaveTimers.values()) globalThis.clearTimeout(timer);
           autoSaveTimers.clear();
@@ -2816,10 +3870,18 @@ export const useAppStore = create<AppStore>()((set, get) => {
       try {
         await mutateWorkspace(workspaceId, (session) => {
           const tab = session.tabs.find((candidate) => candidate.id === tabId);
-          if (!tab || tab.kind !== 'terminal' || tab.customTitle !== null || tab.title !== DEFAULT_TAB_TITLES.terminal) return undefined;
+          if (
+            !tab ||
+            tab.kind !== 'terminal' ||
+            tab.customTitle !== null ||
+            tab.title !== DEFAULT_TAB_TITLES.terminal
+          )
+            return undefined;
           return {
             ...session,
-            tabs: session.tabs.map((candidate) => (candidate.id === tabId ? { ...candidate, title } : candidate)),
+            tabs: session.tabs.map((candidate) =>
+              candidate.id === tabId ? { ...candidate, title } : candidate,
+            ),
             updatedAt: new Date().toISOString(),
           };
         });
@@ -2834,10 +3896,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
       try {
         await mutateWorkspace(workspaceId, (session) => {
           const tab = session.tabs.find((candidate) => candidate.id === tabId);
-          if (!tab || tab.kind !== 'terminal' || tab.customTitle === normalizedTitle) return undefined;
+          if (!tab || tab.kind !== 'terminal' || tab.customTitle === normalizedTitle)
+            return undefined;
           return {
             ...session,
-            tabs: session.tabs.map((candidate) => (candidate.id === tabId ? { ...candidate, customTitle: normalizedTitle } : candidate)),
+            tabs: session.tabs.map((candidate) =>
+              candidate.id === tabId ? { ...candidate, customTitle: normalizedTitle } : candidate,
+            ),
             updatedAt: new Date().toISOString(),
           };
         });
@@ -2850,7 +3915,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const activeTabId = get().workspaceSession?.sidebar.activeTabId;
       if (get().workspaceSession?.sidebar.activeTool === activeTool && !activeTabId) return;
       const update = updateWorkspaceSidebar({ activeTool, activeTabId: null });
-      if (activeTabId && get().autoSaveMode === 'on-focus-change') void get().saveFileTab(activeTabId);
+      if (activeTabId && get().autoSaveMode === 'on-focus-change')
+        void get().saveFileTab(activeTabId);
       await update;
     },
     setWorkspaceSidebarVisible: (visible) => updateWorkspaceSidebar({ visible }),
@@ -2866,7 +3932,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const activeView = get().activeView;
       set({
         activeView: 'settings',
-        previousViewBeforeSettings: activeView === 'settings' ? get().previousViewBeforeSettings : activeView,
+        previousViewBeforeSettings:
+          activeView === 'settings' ? get().previousViewBeforeSettings : activeView,
         settingsSection: section ?? get().settingsSection,
       });
     },
@@ -2908,7 +3975,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
     notificationPreferences: readNotificationPreferences(),
     setNotificationPreference(key, value) {
       writeNotificationPreference(key, value);
-      set((state) => ({ notificationPreferences: { ...state.notificationPreferences, [key]: value } }));
+      set((state) => ({
+        notificationPreferences: { ...state.notificationPreferences, [key]: value },
+      }));
     },
     initializeTheme() {
       set({ resolvedTheme: applyTheme(get().theme) });
@@ -2970,12 +4039,18 @@ export const useAppStore = create<AppStore>()((set, get) => {
       set({ defaultDiffLayout });
     },
     initializeScrollbarPreference(systemScrollbarVisibility) {
-      const resolvedScrollbarVisibility = resolveScrollbarVisibility(get().scrollbarPreference, systemScrollbarVisibility);
+      const resolvedScrollbarVisibility = resolveScrollbarVisibility(
+        get().scrollbarPreference,
+        systemScrollbarVisibility,
+      );
       applyScrollbarVisibility(resolvedScrollbarVisibility);
       set({ systemScrollbarVisibility, resolvedScrollbarVisibility });
     },
     setScrollbarPreference(scrollbarPreference) {
-      const resolvedScrollbarVisibility = resolveScrollbarVisibility(scrollbarPreference, get().systemScrollbarVisibility);
+      const resolvedScrollbarVisibility = resolveScrollbarVisibility(
+        scrollbarPreference,
+        get().systemScrollbarVisibility,
+      );
       writeStoredScrollbarPreference(scrollbarPreference);
       applyScrollbarVisibility(resolvedScrollbarVisibility);
       set({ scrollbarPreference, resolvedScrollbarVisibility });
@@ -2985,7 +4060,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
         set({ systemScrollbarVisibility });
         return;
       }
-      const resolvedScrollbarVisibility = resolveScrollbarVisibility('system', systemScrollbarVisibility);
+      const resolvedScrollbarVisibility = resolveScrollbarVisibility(
+        'system',
+        systemScrollbarVisibility,
+      );
       applyScrollbarVisibility(resolvedScrollbarVisibility);
       set({ systemScrollbarVisibility, resolvedScrollbarVisibility });
     },
@@ -3052,7 +4130,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async loadProviders() {
       if (providerLoadPromise) return providerLoadPromise;
       set({ providersLoading: true });
-      providerLoadPromise = Promise.all([window.hearth.providers.list(), window.hearth.providers.getApplicationSettings()])
+      providerLoadPromise = Promise.all([
+        window.hearth.providers.list(),
+        window.hearth.providers.getApplicationSettings(),
+      ])
         .then(([providerEntries, providerApplicationSettings]) => {
           set({
             providerEntries,
@@ -3078,9 +4159,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
           }));
           try {
             const entry = await window.hearth.providers.update(patch);
-            const providerApplicationSettings = await window.hearth.providers.getApplicationSettings();
+            const providerApplicationSettings =
+              await window.hearth.providers.getApplicationSettings();
             set({
-              providerEntries: get().providerEntries.map((current) => (current.config.instanceId === entry.config.instanceId ? entry : current)),
+              providerEntries: get().providerEntries.map((current) =>
+                current.config.instanceId === entry.config.instanceId ? entry : current,
+              ),
               providerApplicationSettings,
             });
             return entry;
@@ -3097,21 +4181,25 @@ export const useAppStore = create<AppStore>()((set, get) => {
       try {
         return await operation;
       } finally {
-        if (providerSaveQueues.get(patch.instanceId) === operation) providerSaveQueues.delete(patch.instanceId);
+        if (providerSaveQueues.get(patch.instanceId) === operation)
+          providerSaveQueues.delete(patch.instanceId);
       }
     },
     async deleteProvider(instanceId) {
       const result = await window.hearth.providers.delete(instanceId);
       clearProviderSettingsSessionState(instanceId);
       set({
-        providerEntries: get().providerEntries.filter((entry) => entry.config.instanceId !== instanceId),
+        providerEntries: get().providerEntries.filter(
+          (entry) => entry.config.instanceId !== instanceId,
+        ),
         providerApplicationSettings: result.settings,
       });
     },
     async refreshProviders(instanceId) {
       const current = get();
       if (instanceId) {
-        if (current.providersRefreshingAll || current.providerRefreshingIds.includes(instanceId)) return;
+        if (current.providersRefreshingAll || current.providerRefreshingIds.includes(instanceId))
+          return;
         set((state) => ({
           providerRefreshingIds: [...state.providerRefreshingIds, instanceId],
           providersError: undefined,
@@ -3145,7 +4233,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
         .catch(() => undefined)
         .then(async () => {
           try {
-            const providerApplicationSettings = await window.hearth.providers.updateApplicationSettings(patch);
+            const providerApplicationSettings =
+              await window.hearth.providers.updateApplicationSettings(patch);
             set({ providerApplicationSettings, providersError: undefined });
             return providerApplicationSettings;
           } catch (reason) {
@@ -3166,7 +4255,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async maintainProvider(input) {
       const current = get();
       if (current.providerMaintainingIds.includes(input.instanceId)) return;
-      const displayName = current.providerEntries.find((item) => item.config.instanceId === input.instanceId)?.config.displayName ?? input.instanceId;
+      const displayName =
+        current.providerEntries.find((item) => item.config.instanceId === input.instanceId)?.config
+          .displayName ?? input.instanceId;
       set((state) => ({
         providerMaintainingIds: [...state.providerMaintainingIds, input.instanceId],
       }));
@@ -3174,16 +4265,26 @@ export const useAppStore = create<AppStore>()((set, get) => {
         const result = await window.hearth.providers.maintain(input);
         if (!result) return;
         await get().refreshProviders(input.instanceId);
-        const successKey = input.action === 'update' ? 'settings.providers.updateSucceeded' : 'settings.providers.installSucceeded';
-        const latestVersion = get().providerEntries.find((item) => item.config.instanceId === input.instanceId)?.maintenance.latestVersion ?? '';
+        const successKey =
+          input.action === 'update'
+            ? 'settings.providers.updateSucceeded'
+            : 'settings.providers.installSucceeded';
+        const latestVersion =
+          get().providerEntries.find((item) => item.config.instanceId === input.instanceId)
+            ?.maintenance.latestVersion ?? '';
         toast.success(desktopI18n.t(successKey, { name: displayName, version: latestVersion }));
       } catch (reason) {
-        const failureKey = input.action === 'update' ? 'settings.providers.updateFailed' : 'settings.providers.installFailed';
+        const failureKey =
+          input.action === 'update'
+            ? 'settings.providers.updateFailed'
+            : 'settings.providers.installFailed';
         toast.error(desktopI18n.t(failureKey, { name: displayName, error: errorMessage(reason) }));
         throw reason;
       } finally {
         set((state) => ({
-          providerMaintainingIds: state.providerMaintainingIds.filter((id) => id !== input.instanceId),
+          providerMaintainingIds: state.providerMaintainingIds.filter(
+            (id) => id !== input.instanceId,
+          ),
         }));
       }
     },

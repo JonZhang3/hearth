@@ -11,8 +11,9 @@ export function readDefaultExternalApplication(
   storage?: Pick<Storage, 'getItem'>,
 ): ExternalApplicationId | null {
   try {
-    const value = storage?.getItem(DEFAULT_EXTERNAL_APPLICATION_STORAGE_KEY)
-      ?? (typeof window === 'undefined'
+    const value =
+      storage?.getItem(DEFAULT_EXTERNAL_APPLICATION_STORAGE_KEY) ??
+      (typeof window === 'undefined'
         ? null
         : window.localStorage.getItem(DEFAULT_EXTERNAL_APPLICATION_STORAGE_KEY));
     const parsed = ExternalApplicationIdSchema.safeParse(value);

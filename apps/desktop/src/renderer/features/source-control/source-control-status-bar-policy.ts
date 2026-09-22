@@ -29,14 +29,13 @@ export function getSourceControlStatusBarPolicy(
 ): SourceControlStatusBarPolicy {
   const changeCount = new Set(input.entries.map((entry) => entry.path)).size;
   const hasStaged = input.entries.some((entry) => entry.area === 'staged');
-  const hasUnstaged = input.entries.some((entry) => (
-    entry.area === 'conflict' || entry.area === 'unstaged' || entry.area === 'untracked'
-  ));
-  const mutationBlocked = input.busy
-    || input.generating
-    || input.operation !== 'none'
-    || !input.validated;
-  const action: SourceControlStatusBarAction = changeCount > 0 || !input.hasUpstream ? 'open-commit' : 'push';
+  const hasUnstaged = input.entries.some(
+    (entry) => entry.area === 'conflict' || entry.area === 'unstaged' || entry.area === 'untracked',
+  );
+  const mutationBlocked =
+    input.busy || input.generating || input.operation !== 'none' || !input.validated;
+  const action: SourceControlStatusBarAction =
+    changeCount > 0 || !input.hasUpstream ? 'open-commit' : 'push';
   const canPush = input.hasUpstream && input.ahead > 0 && input.behind === 0;
 
   return {

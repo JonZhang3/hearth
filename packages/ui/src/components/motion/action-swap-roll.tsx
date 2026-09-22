@@ -1,4 +1,4 @@
-"use client";
+'use client';
 
 import {
   ActionSwapButton,
@@ -7,17 +7,13 @@ import {
   type ActionSwapButtonProps,
   type ActionSwapIconProps,
   type ActionSwapTextProps,
-} from "./action-swap";
+} from './action-swap';
 
-export type {
-  ActionSwapButtonSize,
-  ActionSwapButtonVariant,
-  ActionSwapItem,
-} from "./action-swap";
+export type { ActionSwapButtonSize, ActionSwapButtonVariant, ActionSwapItem } from './action-swap';
 
-export type ActionSwapRollButtonProps = Omit<ActionSwapButtonProps, "animation">;
-export type ActionSwapRollTextProps = Omit<ActionSwapTextProps, "animation">;
-export type ActionSwapRollIconProps = Omit<ActionSwapIconProps, "animation">;
+export type ActionSwapRollButtonProps = Omit<ActionSwapButtonProps, 'animation'>;
+export type ActionSwapRollTextProps = Omit<ActionSwapTextProps, 'animation'>;
+export type ActionSwapRollIconProps = Omit<ActionSwapIconProps, 'animation'>;
 
 export function ActionSwapRollButton(props: ActionSwapRollButtonProps) {
   return <ActionSwapButton {...props} animation="roll" />;

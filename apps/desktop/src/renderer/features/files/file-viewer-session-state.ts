@@ -33,13 +33,17 @@ function writeBounded<T>(states: Map<string, T>, key: string, value: T, limit = 
 }
 
 export const readImageViewerSessionState = (key: string) => imageStates.get(key);
-export const writeImageViewerSessionState = (key: string, value: ImageViewerSessionState) => writeBounded(imageStates, key, value);
+export const writeImageViewerSessionState = (key: string, value: ImageViewerSessionState) =>
+  writeBounded(imageStates, key, value);
 export const readPdfViewerSessionState = (key: string) => pdfStates.get(key);
-export const writePdfViewerSessionState = (key: string, value: PdfViewerSessionState) => writeBounded(pdfStates, key, value);
+export const writePdfViewerSessionState = (key: string, value: PdfViewerSessionState) =>
+  writeBounded(pdfStates, key, value);
 export const readNotebookViewerSessionState = (key: string) => notebookStates.get(key);
-export const writeNotebookViewerSessionState = (key: string, value: NotebookViewerSessionState) => writeBounded(notebookStates, key, value);
+export const writeNotebookViewerSessionState = (key: string, value: NotebookViewerSessionState) =>
+  writeBounded(notebookStates, key, value);
 export const readFileScrollSessionState = (key: string) => scrollStates.get(key);
-export const writeFileScrollSessionState = (key: string, value: ScrollPosition) => writeBounded(scrollStates, key, value);
+export const writeFileScrollSessionState = (key: string, value: ScrollPosition) =>
+  writeBounded(scrollStates, key, value);
 
 export function clearFileViewerSessionState(keyPrefix: string): void {
   for (const states of [imageStates, pdfStates, notebookStates, scrollStates]) {

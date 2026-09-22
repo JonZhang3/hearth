@@ -26,7 +26,11 @@ describe('Auto Save preferences', () => {
 
   test('persists explicit values through the supplied storage seam', () => {
     const writes: Array<[string, string]> = [];
-    writeAutoSavePreference('mode', 'off', { setItem: (key, value) => { writes.push([key, value]); } });
+    writeAutoSavePreference('mode', 'off', {
+      setItem: (key, value) => {
+        writes.push([key, value]);
+      },
+    });
     expect(writes).toEqual([['mode', 'off']]);
   });
 });

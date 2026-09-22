@@ -62,11 +62,16 @@ function resolveWorkspaceTabInsertionAtItem(
 }
 
 /** Returns whether a viewport point is inside the supplied rectangle. */
-export function workspaceDropRectContains(rect: WorkspaceDropRect, point: WorkspaceDropPoint): boolean {
-  return point.x >= rect.left
-    && point.x <= rect.left + rect.width
-    && point.y >= rect.top
-    && point.y <= rect.top + rect.height;
+export function workspaceDropRectContains(
+  rect: WorkspaceDropRect,
+  point: WorkspaceDropPoint,
+): boolean {
+  return (
+    point.x >= rect.left &&
+    point.x <= rect.left + rect.width &&
+    point.y >= rect.top &&
+    point.y <= rect.top + rect.height
+  );
 }
 
 /** Resolves one drop zone while reserving the Tab header for reorder interactions. */
@@ -75,7 +80,8 @@ export function resolveWorkspaceTabDropZone(
   bodyRect: WorkspaceDropRect,
   point: WorkspaceDropPoint,
 ): WorkspaceTabDropZone | null {
-  if (!workspaceDropRectContains(panelRect, point) || !workspaceDropRectContains(bodyRect, point)) return null;
+  if (!workspaceDropRectContains(panelRect, point) || !workspaceDropRectContains(bodyRect, point))
+    return null;
 
   const localX = point.x - panelRect.left;
   const horizontalEdge = panelRect.width * HORIZONTAL_EDGE_RATIO;
@@ -107,9 +113,9 @@ export function resolveWorkspaceTabInsertionFromTabTarget(
   const next = insertion.side === 'right' ? items[targetPosition + 1] : undefined;
   return next
     ? {
-      ...insertion,
-      rect: workspaceTabInsertionIndicatorRect(next.rect.left, next.rect),
-    }
+        ...insertion,
+        rect: workspaceTabInsertionIndicatorRect(next.rect.left, next.rect),
+      }
     : insertion;
 }
 

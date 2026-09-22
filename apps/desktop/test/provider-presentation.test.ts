@@ -14,7 +14,9 @@ describe('Provider presentation', () => {
   });
 
   test('uses a chat title while retaining Provider identity as the fallback', () => {
-    expect(terminalSessionDisplayTitle({ kind: 'pi', chatTitle: 'Build a release' }, 'π - hearth')).toBe('Build a release');
+    expect(
+      terminalSessionDisplayTitle({ kind: 'pi', chatTitle: 'Build a release' }, 'π - hearth'),
+    ).toBe('Build a release');
     expect(terminalSessionDisplayTitle({ kind: 'codex' }, 'codex - hearth')).toBe('Codex');
   });
 
@@ -23,6 +25,12 @@ describe('Provider presentation', () => {
   });
 
   test('keeps a manual Terminal title above the Agent chat title', () => {
-    expect(terminalSessionDisplayTitle({ kind: 'codex', chatTitle: 'Generated title' }, 'codex', 'My task')).toBe('My task');
+    expect(
+      terminalSessionDisplayTitle(
+        { kind: 'codex', chatTitle: 'Generated title' },
+        'codex',
+        'My task',
+      ),
+    ).toBe('My task');
   });
 });

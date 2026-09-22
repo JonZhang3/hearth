@@ -1,15 +1,17 @@
-"use client";
+'use client';
 
-import { motion, type HTMLMotionProps } from "motion/react";
-import type { ReactNode } from "react";
-import { cn } from "@hearth/ui/lib/utils";
+import { motion, type HTMLMotionProps } from 'motion/react';
+import type { ReactNode } from 'react';
+import { cn } from '@hearth/ui/lib/utils';
 
-export interface CollapsibleHeightPanelProps
-  extends Omit<HTMLMotionProps<"div">, "animate" | "children" | "initial" | "style"> {
+export interface CollapsibleHeightPanelProps extends Omit<
+  HTMLMotionProps<'div'>,
+  'animate' | 'children' | 'initial' | 'style'
+> {
   /** From `useCollapsibleHeight<HTMLDivElement>`; attached to the measured content, not this frame. */
   contentRef: (node: HTMLDivElement | null) => void;
   /** The frame's animated height — `'auto'` once expanded, a measured pixel value once collapsed. */
-  height: number | "auto";
+  height: number | 'auto';
   /** The collapsed window stated in CSS, applied only while `height` is still `'auto'`. A
    * measurement lands a commit after the mount, so without it that first commit lays the content
    * out at full height — and a virtualized list measures rows as they mount, recording that
@@ -42,8 +44,8 @@ export function CollapsibleHeightPanel({
       // height is still unmeasured leaves the element permanently unmanaged, so the collapsed
       // height never lands and the content stays at full height until something re-triggers it.
       animate={{ height }}
-      className={cn("transition-[mask-image] duration-200", className)}
-      style={{ overflow: "hidden", maxHeight: height === "auto" ? collapsedWindow : undefined }}
+      className={cn('transition-[mask-image] duration-200', className)}
+      style={{ overflow: 'hidden', maxHeight: height === 'auto' ? collapsedWindow : undefined }}
       {...props}
     >
       <div ref={contentRef} className={contentClassName}>

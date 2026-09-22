@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
-import { orderProviderModels, reorderProviderModels, restoreProviderModelOrder, selectableProviderModels } from '../src/renderer/features/providers/provider-model-preferences';
+import {
+  orderProviderModels,
+  reorderProviderModels,
+  restoreProviderModelOrder,
+  selectableProviderModels,
+} from '../src/renderer/features/providers/provider-model-preferences';
 
 describe('Provider model preferences', () => {
   test('keeps discovery order regardless of favorites', () => {
@@ -41,16 +46,23 @@ describe('Provider model preferences', () => {
   });
 
   test('restores a hidden model after visible models and retains stale preference ids', () => {
-    expect(restoreProviderModelOrder(['a', 'c'], ['a', 'b', 'c', 'stale'], 'b')).toEqual(['a', 'c', 'b', 'stale']);
+    expect(restoreProviderModelOrder(['a', 'c'], ['a', 'b', 'c', 'stale'], 'b')).toEqual([
+      'a',
+      'c',
+      'b',
+      'stale',
+    ]);
   });
 
   test('ignores unknown persisted model ids when ordering the current catalog', () => {
     const models = [{ id: 'a' }, { id: 'b' }];
-    expect(orderProviderModels(models, {
-      favoriteIds: ['missing'],
-      orderedIds: ['missing', 'b'],
-      hiddenIds: ['missing'],
-    }).map(({ id }) => id)).toEqual(['b', 'a']);
+    expect(
+      orderProviderModels(models, {
+        favoriteIds: ['missing'],
+        orderedIds: ['missing', 'b'],
+        hiddenIds: ['missing'],
+      }).map(({ id }) => id),
+    ).toEqual(['b', 'a']);
   });
 
   test('omits hidden and unavailable models from selectable presentation surfaces', () => {
@@ -59,10 +71,12 @@ describe('Provider model preferences', () => {
       { id: 'b', availability: 'unavailable' },
       { id: 'c', availability: 'unknown' },
     ];
-    expect(selectableProviderModels(models, {
-      favoriteIds: [],
-      orderedIds: [],
-      hiddenIds: ['c'],
-    }).map(({ id }) => id)).toEqual(['a']);
+    expect(
+      selectableProviderModels(models, {
+        favoriteIds: [],
+        orderedIds: [],
+        hiddenIds: ['c'],
+      }).map(({ id }) => id),
+    ).toEqual(['a']);
   });
 });

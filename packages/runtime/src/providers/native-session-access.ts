@@ -23,8 +23,14 @@ export function hasNativeSessionProcess(output: string, matcher: ProcessSessionM
     if (!columns) return false;
     const command = normalize(basename(columns[2]!));
     const args = columns[3]!;
-    const executableNames = args.split(/\s+/).slice(0, 2).map((value) => normalize(basename(value)));
-    const providerProcess = names.some((name) => command === name || command.startsWith(`${name}-`) || executableNames.includes(name));
+    const executableNames = args
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((value) => normalize(basename(value)));
+    const providerProcess = names.some(
+      (name) =>
+        command === name || command.startsWith(`${name}-`) || executableNames.includes(name),
+    );
     return providerProcess && identities.some((identity) => args.includes(identity));
   });
 }
@@ -35,11 +41,20 @@ export async function inspectNativeSessionProcess(
   matcher: ProcessSessionMatcher,
 ): Promise<ChatSessionAccessResult> {
   const checkedAt = now();
-  if (process.platform !== 'darwin' && process.platform !== 'linux') return { status: 'unknown', checkedAt };
+  if (process.platform !== 'darwin' && process.platform !== 'linux')
+    return { status: 'unknown', checkedAt };
   try {
-    const result = await runCommandResult('ps', ['-axo', 'pid=,comm=,args='], config, new AbortController().signal);
+    const result = await runCommandResult(
+      'ps',
+      ['-axo', 'pid=,comm=,args='],
+      config,
+      new AbortController().signal,
+    );
     if (result.exitCode !== 0) return { status: 'unknown', checkedAt };
-    return { status: hasNativeSessionProcess(result.stdout, matcher) ? 'occupied' : 'unknown', checkedAt };
+    return {
+      status: hasNativeSessionProcess(result.stdout, matcher) ? 'occupied' : 'unknown',
+      checkedAt,
+    };
   } catch {
     return { status: 'unknown', checkedAt };
   }

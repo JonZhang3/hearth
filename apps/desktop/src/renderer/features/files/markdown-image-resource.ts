@@ -49,7 +49,10 @@ function notify(resource: ImageResource): void {
 }
 
 /** Returns the current Blob URL snapshot consumed by useSyncExternalStore. */
-export function getMarkdownImageSnapshot(workspaceId: WorkspaceId, relativePath: string): string | undefined {
+export function getMarkdownImageSnapshot(
+  workspaceId: WorkspaceId,
+  relativePath: string,
+): string | undefined {
   return resources.get(resourceKey(workspaceId, relativePath))?.url;
 }
 
@@ -73,7 +76,11 @@ export function subscribeMarkdownImage(
 }
 
 /** Loads one authorized local image and rejects stale in-flight results after invalidation. */
-export function loadMarkdownImage(workspaceId: WorkspaceId, relativePath: string, force = false): Promise<string | undefined> {
+export function loadMarkdownImage(
+  workspaceId: WorkspaceId,
+  relativePath: string,
+  force = false,
+): Promise<string | undefined> {
   const key = resourceKey(workspaceId, relativePath);
   let resource = resources.get(key);
   if (!resource) {
@@ -83,8 +90,37 @@ export function loadMarkdownImage(workspaceId: WorkspaceId, relativePath: string
   if (resource.url && !force) return Promise.resolve(resource.url);
   if (resource.loading) return resource.loading;
   const version = resource.version;
-  const loading = window.hearth.files.read(workspaceId, relativePath).then((result) => {
-    if (result.kind !== 'binary-preview' || !result.mimeType.startsWith('image/')) {
+  const loading = window.hearth.files
+    .read(workspaceId, relativePath)
+    .then((result) => {
+      if (result.kind !== 'binary-preview' || !result.mimeType.startsWith('image/')) {
+        const latest = resources.get(key);
+        if (latest?.version === version) {
+          const previousUrl = latest.url;
+          latest.url = undefined;
+          notify(latest);
+          if (previousUrl) scheduleRevocation(previousUrl);
+        }
+        return undefined;
+      }
+      const binary = atob(result.contentBase64.replace(/\s/g, ''));
+      const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: result.mimeType }));
+      const latest = resources.get(key);
+      if (!latest || latest.version !== version) {
+        URL.revokeObjectURL(url);
+        return undefined;
+      }
+      const previousUrl = latest.url;
+      latest.url = url;
+      resources.delete(key);
+      resources.set(key, latest);
+      notify(latest);
+      if (previousUrl && previousUrl !== url) scheduleRevocation(previousUrl);
+      evictUnusedResources();
+      return url;
+    })
+    .catch(() => {
       const latest = resources.get(key);
       if (latest?.version === version) {
         const previousUrl = latest.url;
@@ -93,36 +129,11 @@ export function loadMarkdownImage(workspaceId: WorkspaceId, relativePath: string
         if (previousUrl) scheduleRevocation(previousUrl);
       }
       return undefined;
-    }
-    const binary = atob(result.contentBase64.replace(/\s/g, ''));
-    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: result.mimeType }));
-    const latest = resources.get(key);
-    if (!latest || latest.version !== version) {
-      URL.revokeObjectURL(url);
-      return undefined;
-    }
-    const previousUrl = latest.url;
-    latest.url = url;
-    resources.delete(key);
-    resources.set(key, latest);
-    notify(latest);
-    if (previousUrl && previousUrl !== url) scheduleRevocation(previousUrl);
-    evictUnusedResources();
-    return url;
-  }).catch(() => {
-    const latest = resources.get(key);
-    if (latest?.version === version) {
-      const previousUrl = latest.url;
-      latest.url = undefined;
-      notify(latest);
-      if (previousUrl) scheduleRevocation(previousUrl);
-    }
-    return undefined;
-  }).finally(() => {
-    const latest = resources.get(key);
-    if (latest?.loading === loading) latest.loading = undefined;
-  });
+    })
+    .finally(() => {
+      const latest = resources.get(key);
+      if (latest?.loading === loading) latest.loading = undefined;
+    });
   resource.loading = loading;
   return loading;
 }

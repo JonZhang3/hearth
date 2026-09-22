@@ -18,5 +18,7 @@ export function ExternalApplicationIcon({
       draggable={false}
       className={resolvedClassName}
     />
-  ) : <span className={resolvedClassName} aria-hidden="true" />;
+  ) : (
+    <span className={resolvedClassName} aria-hidden="true" />
+  );
 }

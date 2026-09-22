@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { createStableTerminalFitScheduler } from "../src/renderer/features/terminal/terminal-fit-scheduler";
+import { describe, expect, test } from 'bun:test';
+import { createStableTerminalFitScheduler } from '../src/renderer/features/terminal/terminal-fit-scheduler';
 
 function createFrameHarness() {
   let nextId = 1;
@@ -22,8 +22,8 @@ function createFrameHarness() {
   };
 }
 
-describe("stable Terminal fit scheduler", () => {
-  test("calls frame callbacks without binding the scheduler options as receiver", () => {
+describe('stable Terminal fit scheduler', () => {
+  test('calls frame callbacks without binding the scheduler options as receiver', () => {
     const callbacks = new Map<number, () => void>();
     let nextId = 1;
     const scheduler = createStableTerminalFitScheduler({
@@ -48,13 +48,16 @@ describe("stable Terminal fit scheduler", () => {
     expect(callbacks.size).toBe(0);
   });
 
-  test("coalesces repeated requests and fits once after a matching frame", () => {
+  test('coalesces repeated requests and fits once after a matching frame', () => {
     const frames = createFrameHarness();
     let fits = 0;
     const scheduler = createStableTerminalFitScheduler({
       cancelFrame: frames.cancel,
       canMeasure: Boolean,
-      fit: () => { fits += 1; return true; },
+      fit: () => {
+        fits += 1;
+        return true;
+      },
       getCurrent: () => ({ cols: 80, rows: 24 }),
       measure: () => ({ cols: 64, rows: 24 }),
       requestFrame: frames.request,
@@ -67,7 +70,7 @@ describe("stable Terminal fit scheduler", () => {
     expect(fits).toBe(1);
   });
 
-  test("waits through changing grids and uses the final stable dimensions", () => {
+  test('waits through changing grids and uses the final stable dimensions', () => {
     const frames = createFrameHarness();
     const measured = [
       { cols: 70, rows: 24 },
@@ -80,7 +83,10 @@ describe("stable Terminal fit scheduler", () => {
     const scheduler = createStableTerminalFitScheduler({
       cancelFrame: frames.cancel,
       canMeasure: Boolean,
-      fit: () => { fittedAt = measured[Math.max(0, index - 1)]?.cols ?? 0; return true; },
+      fit: () => {
+        fittedAt = measured[Math.max(0, index - 1)]?.cols ?? 0;
+        return true;
+      },
       getCurrent: () => ({ cols: 80, rows: 24 }),
       measure: () => measured[Math.min(index++, measured.length - 1)],
       requestFrame: frames.request,
@@ -93,13 +99,16 @@ describe("stable Terminal fit scheduler", () => {
     expect(fittedAt).toBe(64);
   });
 
-  test("does not fit an unchanged grid", () => {
+  test('does not fit an unchanged grid', () => {
     const frames = createFrameHarness();
     let fits = 0;
     const scheduler = createStableTerminalFitScheduler({
       cancelFrame: frames.cancel,
       canMeasure: Boolean,
-      fit: () => { fits += 1; return true; },
+      fit: () => {
+        fits += 1;
+        return true;
+      },
       getCurrent: () => ({ cols: 80, rows: 24 }),
       measure: () => ({ cols: 80, rows: 24 }),
       requestFrame: frames.request,
@@ -110,14 +119,17 @@ describe("stable Terminal fit scheduler", () => {
     expect(fits).toBe(0);
   });
 
-  test("fits once at the bounded frame limit when the grid never stabilizes", () => {
+  test('fits once at the bounded frame limit when the grid never stabilizes', () => {
     const frames = createFrameHarness();
     let cols = 70;
     let fits = 0;
     const scheduler = createStableTerminalFitScheduler({
       cancelFrame: frames.cancel,
       canMeasure: Boolean,
-      fit: () => { fits += 1; return true; },
+      fit: () => {
+        fits += 1;
+        return true;
+      },
       getCurrent: () => ({ cols: 80, rows: 24 }),
       measure: () => ({ cols: cols--, rows: 24 }),
       requestFrame: frames.request,
@@ -129,13 +141,16 @@ describe("stable Terminal fit scheduler", () => {
     expect(frames.pendingCount).toBe(0);
   });
 
-  test("cancels queued work without fitting after disposal", () => {
+  test('cancels queued work without fitting after disposal', () => {
     const frames = createFrameHarness();
     let fits = 0;
     const scheduler = createStableTerminalFitScheduler({
       cancelFrame: frames.cancel,
       canMeasure: Boolean,
-      fit: () => { fits += 1; return true; },
+      fit: () => {
+        fits += 1;
+        return true;
+      },
       getCurrent: () => ({ cols: 80, rows: 24 }),
       measure: () => ({ cols: 64, rows: 24 }),
       requestFrame: frames.request,

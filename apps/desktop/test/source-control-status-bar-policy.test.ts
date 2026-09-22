@@ -33,39 +33,53 @@ describe('Source Control status bar policy', () => {
   });
 
   test('pushes a clean branch only when it has outgoing commits', () => {
-    expect(getSourceControlStatusBarPolicy({
-      ...base,
-      entries: [],
-      ahead: 2,
-      hasUpstream: true,
-    }).primary).toEqual({ action: 'push', disabled: false });
+    expect(
+      getSourceControlStatusBarPolicy({
+        ...base,
+        entries: [],
+        ahead: 2,
+        hasUpstream: true,
+      }).primary,
+    ).toEqual({ action: 'push', disabled: false });
 
-    expect(getSourceControlStatusBarPolicy({
-      ...base,
-      entries: [],
-      ahead: 2,
-      behind: 1,
-      hasUpstream: true,
-    }).primary).toEqual({ action: 'push', disabled: true });
+    expect(
+      getSourceControlStatusBarPolicy({
+        ...base,
+        entries: [],
+        ahead: 2,
+        behind: 1,
+        hasUpstream: true,
+      }).primary,
+    ).toEqual({ action: 'push', disabled: true });
 
-    expect(getSourceControlStatusBarPolicy({
-      ...base,
-      entries: [],
-    }).primary).toEqual({ action: 'open-commit', disabled: true });
+    expect(
+      getSourceControlStatusBarPolicy({
+        ...base,
+        entries: [],
+      }).primary,
+    ).toEqual({ action: 'open-commit', disabled: true });
   });
 
   test('allows manual commits without a configured message model', () => {
-    expect(getSourceControlStatusBarPolicy({
-      ...base,
-      entries: [change('a.ts', 'unstaged')],
-    }).primary.disabled).toBeFalse();
+    expect(
+      getSourceControlStatusBarPolicy({
+        ...base,
+        entries: [change('a.ts', 'unstaged')],
+      }).primary.disabled,
+    ).toBeFalse();
   });
 
   test('blocks mutations while generation, mutation, recovery, or validation is incomplete', () => {
     const input = { ...base, entries: [change('a.ts', 'staged')] };
-    expect(getSourceControlStatusBarPolicy({ ...input, generating: true }).primary.disabled).toBeTrue();
+    expect(
+      getSourceControlStatusBarPolicy({ ...input, generating: true }).primary.disabled,
+    ).toBeTrue();
     expect(getSourceControlStatusBarPolicy({ ...input, busy: true }).primary.disabled).toBeTrue();
-    expect(getSourceControlStatusBarPolicy({ ...input, operation: 'merge' }).primary.disabled).toBeTrue();
-    expect(getSourceControlStatusBarPolicy({ ...input, validated: false }).primary.disabled).toBeTrue();
+    expect(
+      getSourceControlStatusBarPolicy({ ...input, operation: 'merge' }).primary.disabled,
+    ).toBeTrue();
+    expect(
+      getSourceControlStatusBarPolicy({ ...input, validated: false }).primary.disabled,
+    ).toBeTrue();
   });
 });

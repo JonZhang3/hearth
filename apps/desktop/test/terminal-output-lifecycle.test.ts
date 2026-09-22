@@ -41,7 +41,9 @@ test('a snapshot that resolves after clear starts cannot publish its stale paylo
   const lifecycle = new TerminalOutputLifecycle();
   const writes: string[] = [];
   let resolveSnapshot!: (value: string) => void;
-  const snapshot = new Promise<string>((resolve) => { resolveSnapshot = resolve; });
+  const snapshot = new Promise<string>((resolve) => {
+    resolveSnapshot = resolve;
+  });
   const generation = lifecycle.beginHydration();
   const hydration = snapshot.then((data) => {
     if (generation !== undefined && lifecycle.isCurrent(generation)) writes.push(data);

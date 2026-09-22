@@ -1,4 +1,9 @@
-import { RuntimeEventSchema, type RuntimeEvent, type RuntimeEventEnvelope, type RuntimeInstanceId } from '@hearth/contracts';
+import {
+  RuntimeEventSchema,
+  type RuntimeEvent,
+  type RuntimeEventEnvelope,
+  type RuntimeInstanceId,
+} from '@hearth/contracts';
 import { AsyncQueue } from './async-queue';
 
 export class RuntimeEventBus {

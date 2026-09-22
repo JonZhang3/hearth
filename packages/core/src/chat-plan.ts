@@ -21,7 +21,10 @@ export function splitStreamingProposedPlan(content: string): ProposedPlanFragmen
       const opening = line.indexOf('<proposed_plan>');
       if (start < 0 && opening >= 0) start = offset + opening + '<proposed_plan>'.length;
       const closing = line.indexOf('</proposed_plan>');
-      if (start >= 0 && closing >= 0) { end = offset + closing; break; }
+      if (start >= 0 && closing >= 0) {
+        end = offset + closing;
+        break;
+      }
     }
     offset += line.length + 1;
   }
@@ -36,7 +39,9 @@ export function splitStreamingProposedPlan(content: string): ProposedPlanFragmen
 }
 
 /** Extracts a complete explicit plan while rejecting unfinished or empty protocol blocks. */
-export function splitProposedPlan(content: string): { plan: string; before: string; after: string } | undefined {
+export function splitProposedPlan(
+  content: string,
+): { plan: string; before: string; after: string } | undefined {
   const fragment = splitStreamingProposedPlan(content);
   return fragment?.complete && fragment.plan
     ? { plan: fragment.plan, before: fragment.before, after: fragment.after }

@@ -68,19 +68,12 @@ export function SidebarResizeHandle({
   function handlePointerDown(event: PointerEvent<HTMLDivElement>): void {
     if (event.button !== 0) return;
 
-    const wrapper = event.currentTarget.closest<HTMLElement>(
-      '[data-slot="sidebar-wrapper"]',
-    );
-    const sidebarContainer = wrapper?.querySelector<HTMLElement>(
-      '[data-slot="sidebar-container"]',
-    );
+    const wrapper = event.currentTarget.closest<HTMLElement>('[data-slot="sidebar-wrapper"]');
+    const sidebarContainer = wrapper?.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     const sidebarGap = wrapper?.querySelector<HTMLElement>('[data-slot="sidebar-gap"]');
     if (!wrapper || !sidebarContainer || !sidebarGap) return;
 
-    const startWidth = clampSidebarWidth(
-      sidebarGap.getBoundingClientRect().width,
-      maxWidth,
-    );
+    const startWidth = clampSidebarWidth(sidebarGap.getBoundingClientRect().width, maxWidth);
     const transitionElements = [sidebarGap, sidebarContainer, event.currentTarget];
     const transitionTargets = transitionElements.map((element) => ({
       element,
@@ -142,10 +135,7 @@ export function SidebarResizeHandle({
 
     const finalWidth =
       event.type === 'pointerup'
-        ? clampSidebarWidth(
-            resizeState.startWidth + event.clientX - resizeState.startX,
-            maxWidth,
-          )
+        ? clampSidebarWidth(resizeState.startWidth + event.clientX - resizeState.startX, maxWidth)
         : resizeState.pendingWidth;
 
     if (resizeState.rafId !== null) {

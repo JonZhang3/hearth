@@ -16,7 +16,11 @@ const status = {
 const branches = [
   { name: 'main', fullName: 'refs/heads/main', kind: 'local' },
   { name: 'origin/main', fullName: 'refs/remotes/origin/main', kind: 'remote' },
-  { name: 'origin/feature/current', fullName: 'refs/remotes/origin/feature/current', kind: 'remote' },
+  {
+    name: 'origin/feature/current',
+    fullName: 'refs/remotes/origin/feature/current',
+    kind: 'remote',
+  },
 ].map((branch) => ({
   ...branch,
   current: branch.name === 'main',
@@ -28,22 +32,28 @@ const branches = [
   checkedOutWorkspaceId: null,
 })) satisfies GitBranch[];
 
-const remotes = [{
-  name: 'origin',
-  fetchUrl: 'https://example.invalid/repository.git',
-  pushUrl: 'https://example.invalid/repository.git',
-  headBranch: 'main',
-  branches: ['main', 'feature/current'],
-}] satisfies GitRemote[];
+const remotes = [
+  {
+    name: 'origin',
+    fetchUrl: 'https://example.invalid/repository.git',
+    pushUrl: 'https://example.invalid/repository.git',
+    headBranch: 'main',
+    branches: ['main', 'feature/current'],
+  },
+] satisfies GitRemote[];
 
 describe('resolveComparisonTarget', () => {
   test('uses a persisted target only while it remains live', () => {
     expect(resolveComparisonTarget('main', status, branches, remotes)).toBe('main');
-    expect(resolveComparisonTarget('deleted-branch', status, branches, remotes)).toBe('origin/main');
+    expect(resolveComparisonTarget('deleted-branch', status, branches, remotes)).toBe(
+      'origin/main',
+    );
   });
 
   test('falls back to upstream and then no comparison when no live remote HEAD exists', () => {
     expect(resolveComparisonTarget(null, status, branches, [])).toBe('origin/feature/current');
-    expect(resolveComparisonTarget(null, { ...status, upstream: 'origin/deleted' }, branches, [])).toBeNull();
+    expect(
+      resolveComparisonTarget(null, { ...status, upstream: 'origin/deleted' }, branches, []),
+    ).toBeNull();
   });
 });

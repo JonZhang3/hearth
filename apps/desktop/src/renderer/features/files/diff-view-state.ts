@@ -11,7 +11,8 @@ export function writeDiffViewState(tabId: string, state: editor.IDiffEditorViewS
   if (!state) return;
   diffViewStates.delete(tabId);
   diffViewStates.set(tabId, state);
-  while (diffViewStates.size > DIFF_VIEW_STATE_LIMIT) diffViewStates.delete(diffViewStates.keys().next().value!);
+  while (diffViewStates.size > DIFF_VIEW_STATE_LIMIT)
+    diffViewStates.delete(diffViewStates.keys().next().value!);
 }
 
 export function clearDiffViewState(tabId: string): void {

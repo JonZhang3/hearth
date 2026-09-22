@@ -1,9 +1,15 @@
-"use client";
+'use client';
 // beui.dev/components/motion/select
 
-import { ArrowDown01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
-import { motion, type HTMLMotionProps, type Transition, useReducedMotion, type Variants } from "motion/react";
+import { ArrowDown01Icon, Tick02Icon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import {
+  motion,
+  type HTMLMotionProps,
+  type Transition,
+  useReducedMotion,
+  type Variants,
+} from 'motion/react';
 import {
   createContext,
   type ButtonHTMLAttributes,
@@ -19,25 +25,25 @@ import {
   useMemo,
   useRef,
   useState,
-} from "react";
+} from 'react';
 
-import { cn } from "@hearth/ui/lib/utils";
-import { EASE_OUT } from "@hearth/ui/lib/ease";
+import { cn } from '@hearth/ui/lib/utils';
+import { EASE_OUT } from '@hearth/ui/lib/ease';
 
 const INSTANT_TRANSITION: Transition = { duration: 0 };
 /** Keeps the animated Select surfaces aligned with the project's shadcn control radius. */
 const SELECT_RADIUS_PX = 10;
-const CHEVRON_TRANSITION: Transition = { type: "spring", duration: 0.4, bounce: 0.3 };
+const CHEVRON_TRANSITION: Transition = { type: 'spring', duration: 0.4, bounce: 0.3 };
 const LIST_VARIANTS: Variants = {
   hidden: {},
   show: { transition: { staggerChildren: 0.035, delayChildren: 0.05 } },
 };
 const ITEM_VARIANTS: Variants = {
-  hidden: { opacity: 0, y: -6, filter: "blur(3px)" },
-  show: { opacity: 1, y: 0, filter: "blur(0px)" },
+  hidden: { opacity: 0, y: -6, filter: 'blur(3px)' },
+  show: { opacity: 1, y: 0, filter: 'blur(0px)' },
 };
 
-type SelectPlacement = "bottom" | "top";
+type SelectPlacement = 'bottom' | 'top';
 
 interface SelectContextValue {
   value: string | undefined;
@@ -56,7 +62,7 @@ interface SelectContextValue {
   rootRef: MutableRefObject<HTMLDivElement | null>;
   triggerRef: MutableRefObject<HTMLButtonElement | null>;
   contentRef: MutableRefObject<HTMLDivElement | null>;
-  focusIntentRef: MutableRefObject<"first" | "last" | "selected">;
+  focusIntentRef: MutableRefObject<'first' | 'last' | 'selected'>;
 }
 
 const SelectContext = createContext<SelectContextValue | null>(null);
@@ -80,36 +86,54 @@ export interface SelectProps {
 }
 
 /** Owns selection, disclosure, option labels, and focus recovery for one Select. */
-export function Select({ value, defaultValue, onValueChange, open: openProp, defaultOpen = false, onOpenChange, disabled = false, className, children }: SelectProps) {
+export function Select({
+  value,
+  defaultValue,
+  onValueChange,
+  open: openProp,
+  defaultOpen = false,
+  onOpenChange,
+  disabled = false,
+  className,
+  children,
+}: SelectProps) {
   const reduce = useReducedMotion() ?? false;
   const baseId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const focusIntentRef = useRef<"first" | "last" | "selected">("selected");
+  const focusIntentRef = useRef<'first' | 'last' | 'selected'>('selected');
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const [internalValue, setInternalValue] = useState(defaultValue);
   const [labels, setLabels] = useState<Map<string, ReactNode>>(new Map());
-  const [placement, setPlacement] = useState<SelectPlacement>("bottom");
+  const [placement, setPlacement] = useState<SelectPlacement>('bottom');
   const controlled = value !== undefined;
   const openControlled = openProp !== undefined;
   const currentValue = controlled ? value : internalValue;
   const open = openControlled ? openProp : internalOpen;
 
-  const setOpen = useCallback((nextOpen: boolean) => {
-    if (!openControlled) setInternalOpen(nextOpen);
-    onOpenChange?.(nextOpen);
-  }, [onOpenChange, openControlled]);
+  const setOpen = useCallback(
+    (nextOpen: boolean) => {
+      if (!openControlled) setInternalOpen(nextOpen);
+      onOpenChange?.(nextOpen);
+    },
+    [onOpenChange, openControlled],
+  );
 
-  const select = useCallback((nextValue: string) => {
-    if (!controlled) setInternalValue(nextValue);
-    onValueChange?.(nextValue);
-    setOpen(false);
-    requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
-  }, [controlled, onValueChange, setOpen]);
+  const select = useCallback(
+    (nextValue: string) => {
+      if (!controlled) setInternalValue(nextValue);
+      onValueChange?.(nextValue);
+      setOpen(false);
+      requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
+    },
+    [controlled, onValueChange, setOpen],
+  );
 
   const register = useCallback((optionValue: string, label: ReactNode) => {
-    setLabels((current) => current.get(optionValue) === label ? current : new Map(current).set(optionValue, label));
+    setLabels((current) =>
+      current.get(optionValue) === label ? current : new Map(current).set(optionValue, label),
+    );
   }, []);
 
   const unregister = useCallback((optionValue: string) => {
@@ -126,37 +150,54 @@ export function Select({ value, defaultValue, onValueChange, open: openProp, def
     const handlePointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
-    window.addEventListener("pointerdown", handlePointerDown);
-    return () => window.removeEventListener("pointerdown", handlePointerDown);
+    window.addEventListener('pointerdown', handlePointerDown);
+    return () => window.removeEventListener('pointerdown', handlePointerDown);
   }, [open, setOpen]);
 
   useEffect(() => {
     if (disabled && open) setOpen(false);
   }, [disabled, open, setOpen]);
 
-  const context = useMemo<SelectContextValue>(() => ({
-    value: currentValue,
-    open,
-    setOpen,
-    select,
-    register,
-    unregister,
-    labelFor: (optionValue) => optionValue === undefined ? undefined : labels.get(optionValue),
-    reduce,
-    triggerId: `${baseId}-trigger`,
-    listId: `${baseId}-list`,
-    disabled,
-    placement,
-    setPlacement,
-    rootRef,
-    triggerRef,
-    contentRef,
-    focusIntentRef,
-  }), [baseId, currentValue, disabled, labels, open, placement, reduce, register, select, setOpen, unregister]);
+  const context = useMemo<SelectContextValue>(
+    () => ({
+      value: currentValue,
+      open,
+      setOpen,
+      select,
+      register,
+      unregister,
+      labelFor: (optionValue) => (optionValue === undefined ? undefined : labels.get(optionValue)),
+      reduce,
+      triggerId: `${baseId}-trigger`,
+      listId: `${baseId}-list`,
+      disabled,
+      placement,
+      setPlacement,
+      rootRef,
+      triggerRef,
+      contentRef,
+      focusIntentRef,
+    }),
+    [
+      baseId,
+      currentValue,
+      disabled,
+      labels,
+      open,
+      placement,
+      reduce,
+      register,
+      select,
+      setOpen,
+      unregister,
+    ],
+  );
 
   return (
     <SelectContext.Provider value={context}>
-      <div ref={rootRef} className={cn("relative w-fit max-w-full", open && "z-30", className)}>{children}</div>
+      <div ref={rootRef} className={cn('relative w-fit max-w-full', open && 'z-30', className)}>
+        {children}
+      </div>
     </SelectContext.Provider>
   );
 }
@@ -167,21 +208,40 @@ export interface SelectValueProps {
 }
 
 export function SelectValue({ placeholder, className }: SelectValueProps) {
-  const context = useSelectContext("SelectValue");
+  const context = useSelectContext('SelectValue');
   const label = context.labelFor(context.value);
-  return <span className={cn("inline-flex min-w-0 max-w-full items-center gap-1.5 truncate", label !== undefined ? "text-foreground" : "text-muted-foreground", className)}>{label ?? placeholder ?? "Select"}</span>;
+  return (
+    <span
+      className={cn(
+        'inline-flex min-w-0 max-w-full items-center gap-1.5 truncate',
+        label !== undefined ? 'text-foreground' : 'text-muted-foreground',
+        className,
+      )}
+    >
+      {label ?? placeholder ?? 'Select'}
+    </span>
+  );
 }
 
-export interface SelectTriggerProps extends Omit<HTMLMotionProps<"button">, "children"> {
+export interface SelectTriggerProps extends Omit<HTMLMotionProps<'button'>, 'children'> {
   children: ReactNode;
-  size?: "sm" | "default";
+  size?: 'sm' | 'default';
 }
 
 /** Keeps the Trigger stationary while animating the edge facing the detached panel. */
-export function SelectTrigger({ children, className, size = "default", onClick, onKeyDown, ...props }: SelectTriggerProps) {
-  const context = useSelectContext("SelectTrigger");
-  const isTop = context.placement === "top";
-  const radiusKeyframes = context.open ? [0, 0, SELECT_RADIUS_PX] : [SELECT_RADIUS_PX, 0, SELECT_RADIUS_PX];
+export function SelectTrigger({
+  children,
+  className,
+  size = 'default',
+  onClick,
+  onKeyDown,
+  ...props
+}: SelectTriggerProps) {
+  const context = useSelectContext('SelectTrigger');
+  const isTop = context.placement === 'top';
+  const radiusKeyframes = context.open
+    ? [0, 0, SELECT_RADIUS_PX]
+    : [SELECT_RADIUS_PX, 0, SELECT_RADIUS_PX];
   const radiusTransition: Transition = context.reduce
     ? { duration: 0 }
     : context.open
@@ -192,9 +252,9 @@ export function SelectTrigger({ children, className, size = "default", onClick, 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     onKeyDown?.(event);
     if (event.defaultPrevented) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      context.focusIntentRef.current = event.key === "ArrowUp" ? "last" : "first";
+      context.focusIntentRef.current = event.key === 'ArrowUp' ? 'last' : 'first';
       context.setOpen(true);
     }
   };
@@ -225,45 +285,56 @@ export function SelectTrigger({ children, className, size = "default", onClick, 
       onClick={(event) => {
         onClick?.(event);
         if (event.defaultPrevented) return;
-        context.focusIntentRef.current = "selected";
+        context.focusIntentRef.current = 'selected';
         context.setOpen(!context.open);
       }}
       onKeyDown={handleKeyDown}
       className={cn(
-        "relative z-10 flex w-full items-center justify-between gap-2 rounded-lg border border-input bg-transparent text-[length:var(--ui-font-size)] text-foreground outline-none transition-colors",
-        size === "sm" ? "h-7 px-2" : "h-8 px-2.5",
-        "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40",
+        'relative z-10 flex w-full items-center justify-between gap-2 rounded-lg border border-input bg-transparent text-[length:var(--ui-font-size)] text-foreground outline-none transition-colors',
+        size === 'sm' ? 'h-7 px-2' : 'h-8 px-2.5',
+        'focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40',
         className,
       )}
     >
       {children}
-      <motion.span aria-hidden="true" animate={{ rotate: context.open ? 180 : 0 }} transition={context.reduce ? { duration: 0 } : CHEVRON_TRANSITION} className="text-muted-foreground">
+      <motion.span
+        aria-hidden="true"
+        animate={{ rotate: context.open ? 180 : 0 }}
+        transition={context.reduce ? { duration: 0 } : CHEVRON_TRANSITION}
+        className="text-muted-foreground"
+      >
         <HugeiconsIcon icon={ArrowDown01Icon} className="size-4" />
       </motion.span>
     </motion.button>
   );
 }
 
-export interface SelectContentProps extends Omit<HTMLMotionProps<"div">, "children"> {
+export interface SelectContentProps extends Omit<HTMLMotionProps<'div'>, 'children'> {
   children: ReactNode;
 }
 
 /** Measures and unfolds the locally anchored panel on the roomier vertical side. */
-export function SelectContent({ children, className, onKeyDown, style, ...props }: SelectContentProps) {
-  const context = useSelectContext("SelectContent");
+export function SelectContent({
+  children,
+  className,
+  onKeyDown,
+  style,
+  ...props
+}: SelectContentProps) {
+  const context = useSelectContext('SelectContent');
   const innerRef = useRef<HTMLUListElement>(null);
   const focusedOpenRef = useRef(false);
-  const typeaheadRef = useRef("");
+  const typeaheadRef = useRef('');
   const typeaheadTimerRef = useRef<number | undefined>(undefined);
   const [height, setHeight] = useState(0);
   const [availableHeight, setAvailableHeight] = useState<number | null>(null);
-  const isTop = context.placement === "top";
+  const isTop = context.placement === 'top';
   const visibleHeight = availableHeight === null ? height : Math.min(height, availableHeight);
   const nearGap = context.open ? 8 : 0;
   const nearRadius = context.open ? SELECT_RADIUS_PX : 0;
   const gapTransition: Transition = context.open
-    ? { type: "spring", duration: 0.6, bounce: 0.5, delay: 0.12 }
-    : { type: "spring", duration: 0.3, bounce: 0.1 };
+    ? { type: 'spring', duration: 0.6, bounce: 0.5, delay: 0.12 }
+    : { type: 'spring', duration: 0.3, bounce: 0.1 };
   const radiusTransition: Transition = context.open
     ? { duration: 0.3, ease: EASE_OUT, delay: 0.14 }
     : { duration: 0.16, ease: EASE_OUT };
@@ -285,16 +356,21 @@ export function SelectContent({ children, className, onKeyDown, style, ...props 
     if (!trigger || !content) return;
     const updateLayout = () => {
       const rect = trigger.getBoundingClientRect();
-      const layout = resolveSelectLayout(rect.top, rect.bottom, content.scrollHeight, window.innerHeight);
+      const layout = resolveSelectLayout(
+        rect.top,
+        rect.bottom,
+        content.scrollHeight,
+        window.innerHeight,
+      );
       context.setPlacement(layout.placement);
       setAvailableHeight(layout.availableHeight);
     };
     updateLayout();
-    window.addEventListener("resize", updateLayout);
-    window.addEventListener("scroll", updateLayout, true);
+    window.addEventListener('resize', updateLayout);
+    window.addEventListener('scroll', updateLayout, true);
     return () => {
-      window.removeEventListener("resize", updateLayout);
-      window.removeEventListener("scroll", updateLayout, true);
+      window.removeEventListener('resize', updateLayout);
+      window.removeEventListener('scroll', updateLayout, true);
     };
   }, [context.open, context.setPlacement, context.triggerRef, height]);
 
@@ -302,9 +378,12 @@ export function SelectContent({ children, className, onKeyDown, style, ...props 
     if (!context.open || focusedOpenRef.current) return;
     const options = enabledOptions(context.contentRef.current);
     if (options.length === 0) return;
-    const selectedIndex = options.findIndex((option) => option.getAttribute("aria-selected") === "true");
+    const selectedIndex = options.findIndex(
+      (option) => option.getAttribute('aria-selected') === 'true',
+    );
     const intent = context.focusIntentRef.current;
-    const index = intent === "first" ? 0 : intent === "last" ? options.length - 1 : Math.max(0, selectedIndex);
+    const index =
+      intent === 'first' ? 0 : intent === 'last' ? options.length - 1 : Math.max(0, selectedIndex);
     focusedOpenRef.current = true;
     focusSelectOption(options[index]);
   }, [context.contentRef, context.focusIntentRef, context.open]);
@@ -313,9 +392,12 @@ export function SelectContent({ children, className, onKeyDown, style, ...props 
     if (!context.open) focusedOpenRef.current = false;
   }, [context.open]);
 
-  useEffect(() => () => {
-    if (typeaheadTimerRef.current !== undefined) window.clearTimeout(typeaheadTimerRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (typeaheadTimerRef.current !== undefined) window.clearTimeout(typeaheadTimerRef.current);
+    },
+    [],
+  );
 
   /** Handles listbox navigation and prefix matching from one delegated listener. */
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -323,13 +405,13 @@ export function SelectContent({ children, className, onKeyDown, style, ...props 
     if (event.defaultPrevented) return;
     const options = enabledOptions(context.contentRef.current);
     const currentIndex = options.indexOf(document.activeElement as HTMLButtonElement);
-    if (event.key === "Escape") {
+    if (event.key === 'Escape') {
       event.preventDefault();
       context.setOpen(false);
       requestAnimationFrame(() => context.triggerRef.current?.focus({ preventScroll: true }));
       return;
     }
-    if (event.key === "Tab") {
+    if (event.key === 'Tab') {
       context.setOpen(false);
       return;
     }
@@ -342,8 +424,12 @@ export function SelectContent({ children, className, onKeyDown, style, ...props 
     if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey) return;
     typeaheadRef.current += event.key.toLocaleLowerCase();
     if (typeaheadTimerRef.current !== undefined) window.clearTimeout(typeaheadTimerRef.current);
-    typeaheadTimerRef.current = window.setTimeout(() => { typeaheadRef.current = ""; }, 500);
-    const match = options.find((option) => option.dataset.textValue?.toLocaleLowerCase().startsWith(typeaheadRef.current));
+    typeaheadTimerRef.current = window.setTimeout(() => {
+      typeaheadRef.current = '';
+    }, 500);
+    const match = options.find((option) =>
+      option.dataset.textValue?.toLocaleLowerCase().startsWith(typeaheadRef.current),
+    );
     if (match) {
       event.preventDefault();
       focusSelectOption(match);
@@ -360,39 +446,54 @@ export function SelectContent({ children, className, onKeyDown, style, ...props 
       aria-hidden={!context.open}
       inert={!context.open}
       initial={false}
-      animate={context.reduce
-        ? { opacity: context.open ? 1 : 0, height: context.open ? visibleHeight : 0 }
-        : {
-            opacity: context.open ? 1 : 0,
-            height: context.open ? visibleHeight : 0,
-            marginTop: isTop ? 0 : nearGap,
-            marginBottom: isTop ? nearGap : 0,
-            borderTopLeftRadius: isTop ? SELECT_RADIUS_PX : nearRadius,
-            borderTopRightRadius: isTop ? SELECT_RADIUS_PX : nearRadius,
-            borderBottomLeftRadius: isTop ? nearRadius : SELECT_RADIUS_PX,
-            borderBottomRightRadius: isTop ? nearRadius : SELECT_RADIUS_PX,
-          }}
-      transition={context.reduce
-        ? { duration: 0.12 }
-        : {
-            opacity: context.open ? { duration: 0.18 } : { duration: 0.16, delay: 0.12 },
-            height: context.open ? { type: "spring", duration: 0.42, bounce: 0.14 } : { duration: 0.26, ease: EASE_OUT, delay: 0.14 },
-            marginTop: isTop ? INSTANT_TRANSITION : gapTransition,
-            marginBottom: isTop ? gapTransition : INSTANT_TRANSITION,
-            borderTopLeftRadius: isTop ? INSTANT_TRANSITION : radiusTransition,
-            borderTopRightRadius: isTop ? INSTANT_TRANSITION : radiusTransition,
-            borderBottomLeftRadius: isTop ? radiusTransition : INSTANT_TRANSITION,
-            borderBottomRightRadius: isTop ? radiusTransition : INSTANT_TRANSITION,
-          }}
+      animate={
+        context.reduce
+          ? { opacity: context.open ? 1 : 0, height: context.open ? visibleHeight : 0 }
+          : {
+              opacity: context.open ? 1 : 0,
+              height: context.open ? visibleHeight : 0,
+              marginTop: isTop ? 0 : nearGap,
+              marginBottom: isTop ? nearGap : 0,
+              borderTopLeftRadius: isTop ? SELECT_RADIUS_PX : nearRadius,
+              borderTopRightRadius: isTop ? SELECT_RADIUS_PX : nearRadius,
+              borderBottomLeftRadius: isTop ? nearRadius : SELECT_RADIUS_PX,
+              borderBottomRightRadius: isTop ? nearRadius : SELECT_RADIUS_PX,
+            }
+      }
+      transition={
+        context.reduce
+          ? { duration: 0.12 }
+          : {
+              opacity: context.open ? { duration: 0.18 } : { duration: 0.16, delay: 0.12 },
+              height: context.open
+                ? { type: 'spring', duration: 0.42, bounce: 0.14 }
+                : { duration: 0.26, ease: EASE_OUT, delay: 0.14 },
+              marginTop: isTop ? INSTANT_TRANSITION : gapTransition,
+              marginBottom: isTop ? gapTransition : INSTANT_TRANSITION,
+              borderTopLeftRadius: isTop ? INSTANT_TRANSITION : radiusTransition,
+              borderTopRightRadius: isTop ? INSTANT_TRANSITION : radiusTransition,
+              borderBottomLeftRadius: isTop ? radiusTransition : INSTANT_TRANSITION,
+              borderBottomRightRadius: isTop ? radiusTransition : INSTANT_TRANSITION,
+            }
+      }
       onKeyDown={handleKeyDown}
-      style={{ ...style, transformOrigin: isTop ? "bottom" : "top", overflow: "hidden", pointerEvents: context.open ? "auto" : "none" }}
-      className={cn("absolute left-0 z-20 min-w-32 rounded-lg bg-popover text-[length:var(--ui-font-size)] text-popover-foreground shadow-md border", isTop ? "bottom-full" : "top-full", className)}
+      style={{
+        ...style,
+        transformOrigin: isTop ? 'bottom' : 'top',
+        overflow: 'hidden',
+        pointerEvents: context.open ? 'auto' : 'none',
+      }}
+      className={cn(
+        'absolute left-0 z-20 min-w-32 rounded-lg bg-popover text-[length:var(--ui-font-size)] text-popover-foreground shadow-md border',
+        isTop ? 'bottom-full' : 'top-full',
+        className,
+      )}
     >
       <motion.ul
         ref={innerRef}
         variants={context.reduce ? undefined : LIST_VARIANTS}
         initial={false}
-        animate={context.open ? "show" : "hidden"}
+        animate={context.open ? 'show' : 'hidden'}
         style={{ maxHeight: availableHeight ?? undefined }}
         className="flex flex-col gap-1 overflow-y-auto overscroll-contain p-1"
       >
@@ -405,27 +506,51 @@ export function SelectContent({ children, className, onKeyDown, style, ...props 
 export interface SelectGroupProps extends HTMLAttributes<HTMLLIElement> {}
 
 export function SelectGroup({ children, className, ...props }: SelectGroupProps) {
-  return <li role="presentation" className={cn("list-none", className)} {...props}><ul role="group" className="flex flex-col gap-1">{children}</ul></li>;
+  return (
+    <li role="presentation" className={cn('list-none', className)} {...props}>
+      <ul role="group" className="flex flex-col gap-1">
+        {children}
+      </ul>
+    </li>
+  );
 }
 
 export interface SelectLabelProps extends HTMLAttributes<HTMLLIElement> {}
 
 export function SelectLabel({ className, ...props }: SelectLabelProps) {
-  return <li role="presentation" className={cn("px-2.5 py-1 text-muted-foreground", className)} {...props} />;
+  return (
+    <li
+      role="presentation"
+      className={cn('px-2.5 py-1 text-muted-foreground', className)}
+      {...props}
+    />
+  );
 }
 
-export interface SelectItemProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "value" | "children" | "label"> {
+export interface SelectItemProps extends Omit<
+  ButtonHTMLAttributes<HTMLButtonElement>,
+  'value' | 'children' | 'label'
+> {
   value: string;
   children: ReactNode;
   label?: ReactNode;
   textValue?: string;
 }
 
-export function SelectItem({ value, children, label, textValue, className, disabled, onClick, ...props }: SelectItemProps) {
-  const context = useSelectContext("SelectItem");
+export function SelectItem({
+  value,
+  children,
+  label,
+  textValue,
+  className,
+  disabled,
+  onClick,
+  ...props
+}: SelectItemProps) {
+  const context = useSelectContext('SelectItem');
   const selected = context.value === value;
-  const accessibleText = textValue ?? (typeof children === "string" ? children : value);
-  const selectedLabel = label ?? (typeof children === "string" ? children : accessibleText);
+  const accessibleText = textValue ?? (typeof children === 'string' ? children : value);
+  const selectedLabel = label ?? (typeof children === 'string' ? children : accessibleText);
 
   useLayoutEffect(() => {
     context.register(value, selectedLabel);
@@ -446,31 +571,45 @@ export function SelectItem({ value, children, label, textValue, className, disab
           if (!event.defaultPrevented) context.select(value);
         }}
         className={cn(
-          "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--ui-font-size)] outline-none transition-colors",
-          selected ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground",
-          "disabled:pointer-events-none disabled:opacity-50",
+          'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--ui-font-size)] outline-none transition-colors',
+          selected
+            ? 'bg-muted text-foreground'
+            : 'text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground',
+          'disabled:pointer-events-none disabled:opacity-50',
           className,
         )}
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5">{children}</span>
-        {selected ? <HugeiconsIcon icon={Tick02Icon} className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+        {selected ? (
+          <HugeiconsIcon icon={Tick02Icon} className="size-3.5 shrink-0" aria-hidden="true" />
+        ) : null}
       </button>
     </motion.li>
   );
 }
 
 /** Returns the next enabled option index for listbox boundary and arrow keys. */
-export function nextSelectIndex(currentIndex: number, optionCount: number, key: string): number | undefined {
+export function nextSelectIndex(
+  currentIndex: number,
+  optionCount: number,
+  key: string,
+): number | undefined {
   if (optionCount <= 0) return undefined;
-  if (key === "Home") return 0;
-  if (key === "End") return optionCount - 1;
-  if (key === "ArrowDown") return currentIndex < 0 ? 0 : (currentIndex + 1) % optionCount;
-  if (key === "ArrowUp") return currentIndex < 0 ? optionCount - 1 : (currentIndex - 1 + optionCount) % optionCount;
+  if (key === 'Home') return 0;
+  if (key === 'End') return optionCount - 1;
+  if (key === 'ArrowDown') return currentIndex < 0 ? 0 : (currentIndex + 1) % optionCount;
+  if (key === 'ArrowUp')
+    return currentIndex < 0 ? optionCount - 1 : (currentIndex - 1 + optionCount) % optionCount;
   return undefined;
 }
 
 /** Chooses the upper side only when the panel does not fit below and more room exists above. */
-export function resolveSelectPlacement(triggerTop: number, triggerBottom: number, contentHeight: number, viewportHeight: number): SelectPlacement {
+export function resolveSelectPlacement(
+  triggerTop: number,
+  triggerBottom: number,
+  contentHeight: number,
+  viewportHeight: number,
+): SelectPlacement {
   return resolveSelectLayout(triggerTop, triggerBottom, contentHeight, viewportHeight).placement;
 }
 
@@ -485,8 +624,8 @@ export function resolveSelectLayout(
 ): { placement: SelectPlacement; availableHeight: number } {
   const above = Math.max(0, triggerTop - collisionPadding - sideGap);
   const below = Math.max(0, viewportHeight - triggerBottom - collisionPadding - sideGap);
-  const placement = below < contentHeight && above > below ? "top" : "bottom";
-  return { placement, availableHeight: placement === "top" ? above : below };
+  const placement = below < contentHeight && above > below ? 'top' : 'bottom';
+  return { placement, availableHeight: placement === 'top' ? above : below };
 }
 
 function enabledOptions(content: HTMLElement | null) {
@@ -498,5 +637,5 @@ function enabledOptions(content: HTMLElement | null) {
 function focusSelectOption(option: HTMLButtonElement | undefined): void {
   if (!option) return;
   option.focus({ preventScroll: true });
-  option.scrollIntoView({ block: "nearest" });
+  option.scrollIntoView({ block: 'nearest' });
 }

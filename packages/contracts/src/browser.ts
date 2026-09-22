@@ -14,10 +14,25 @@ export const BrowserGuestRegistrationSchema = z.object({
 export type BrowserGuestRegistration = z.infer<typeof BrowserGuestRegistrationSchema>;
 
 export const BrowserGuestCommandSchema = z.discriminatedUnion('action', [
-  z.object({ tabId: BrowserTabIdSchema, action: z.literal('navigate'), url: z.string().min(1).max(16_384) }),
-  z.object({ tabId: BrowserTabIdSchema, action: z.enum(['back', 'forward', 'reload', 'hard-reload', 'stop', 'open-devtools']) }),
-  z.object({ tabId: BrowserTabIdSchema, action: z.literal('set-zoom'), zoom: z.number().min(0.25).max(5) }),
-  z.object({ tabId: BrowserTabIdSchema, action: z.literal('set-color-scheme'), colorScheme: z.enum(['system', 'light', 'dark']) }),
+  z.object({
+    tabId: BrowserTabIdSchema,
+    action: z.literal('navigate'),
+    url: z.string().min(1).max(16_384),
+  }),
+  z.object({
+    tabId: BrowserTabIdSchema,
+    action: z.enum(['back', 'forward', 'reload', 'hard-reload', 'stop', 'open-devtools']),
+  }),
+  z.object({
+    tabId: BrowserTabIdSchema,
+    action: z.literal('set-zoom'),
+    zoom: z.number().min(0.25).max(5),
+  }),
+  z.object({
+    tabId: BrowserTabIdSchema,
+    action: z.literal('set-color-scheme'),
+    colorScheme: z.enum(['system', 'light', 'dark']),
+  }),
   z.object({ tabId: BrowserTabIdSchema, action: z.enum(['clear-cookies', 'clear-cache']) }),
 ]);
 export type BrowserGuestCommand = z.infer<typeof BrowserGuestCommandSchema>;
@@ -71,11 +86,13 @@ export const BrowserPickedElementSchema = z.object({
   htmlPreview: z.string().max(4_096),
   text: z.string().max(2_000),
   componentName: z.string().max(512).nullable(),
-  source: z.object({
-    fileName: z.string().max(4_096).nullable(),
-    lineNumber: z.number().int().positive().nullable(),
-    columnNumber: z.number().int().positive().nullable(),
-  }).nullable(),
+  source: z
+    .object({
+      fileName: z.string().max(4_096).nullable(),
+      lineNumber: z.number().int().positive().nullable(),
+      columnNumber: z.number().int().positive().nullable(),
+    })
+    .nullable(),
   styles: z.string().max(16_384),
   rect: BrowserAnnotationRectSchema,
 });
@@ -123,10 +140,15 @@ export const BrowserAnnotationSchema = z.object({
 });
 export type BrowserAnnotation = z.infer<typeof BrowserAnnotationSchema>;
 
-export const BrowserAnnotationThemeSchema = z.record(
-  z.string().regex(/^--[A-Za-z0-9_-]+$/).max(64),
-  z.string().max(256),
-).refine((value) => Object.keys(value).length <= 128);
+export const BrowserAnnotationThemeSchema = z
+  .record(
+    z
+      .string()
+      .regex(/^--[A-Za-z0-9_-]+$/)
+      .max(64),
+    z.string().max(256),
+  )
+  .refine((value) => Object.keys(value).length <= 128);
 
 export const BrowserPickInputSchema = z.object({
   tabId: BrowserTabIdSchema,

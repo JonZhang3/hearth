@@ -10,8 +10,15 @@ export interface MonacoClipboardMetadata {
   multicursorText?: string[] | null;
 }
 
-interface MonacoPasteEditor extends Pick<editor.IStandaloneCodeEditor,
-  'executeEdits' | 'getModel' | 'getSelection' | 'hasTextFocus' | 'pushUndoStop' | 'setPosition' | 'trigger'
+interface MonacoPasteEditor extends Pick<
+  editor.IStandaloneCodeEditor,
+  | 'executeEdits'
+  | 'getModel'
+  | 'getSelection'
+  | 'hasTextFocus'
+  | 'pushUndoStop'
+  | 'setPosition'
+  | 'trigger'
 > {}
 
 export type MonacoPasteResult =
@@ -23,7 +30,12 @@ export function resolveMonacoPastePayload(
   text: string,
   metadata: MonacoClipboardMetadata | null,
   emptySelectionClipboard: boolean,
-): { text: string; pasteOnNewLine: boolean; multicursorText: string[] | null; mode: string | null } {
+): {
+  text: string;
+  pasteOnNewLine: boolean;
+  multicursorText: string[] | null;
+  mode: string | null;
+} {
   return {
     text,
     pasteOnNewLine: emptySelectionClipboard && metadata?.isFromEmptySelection === true,
@@ -38,7 +50,8 @@ async function pasteLargeText(
   text: string,
   isCurrent: () => boolean,
   chunkCodeUnits = PASTE_CHUNK_CODE_UNITS,
-  yieldToEventLoop: () => Promise<void> = () => new Promise<void>((resolve) => window.setTimeout(resolve)),
+  yieldToEventLoop: () => Promise<void> = () =>
+    new Promise<void>((resolve) => window.setTimeout(resolve)),
 ): Promise<MonacoPasteResult> {
   const model = instance.getModel();
   const selection = instance.getSelection();
@@ -57,8 +70,15 @@ async function pasteLargeText(
         return { status: 'rejected', reason: 'target-lost', chunksWritten };
       }
       const chunk = text.slice(index, index + boundedChunkCodeUnits);
-      const startOffset = model.getOffsetAt({ lineNumber: range.startLineNumber, column: range.startColumn });
-      if (!instance.executeEdits('file-editor-large-paste', [{ range, text: chunk, forceMoveMarkers: true }])) {
+      const startOffset = model.getOffsetAt({
+        lineNumber: range.startLineNumber,
+        column: range.startColumn,
+      });
+      if (
+        !instance.executeEdits('file-editor-large-paste', [
+          { range, text: chunk, forceMoveMarkers: true },
+        ])
+      ) {
         return { status: 'rejected', reason: 'target-lost', chunksWritten };
       }
       const end = model.getPositionAt(startOffset + chunk.length);
@@ -99,11 +119,11 @@ export async function pasteMonacoText(
     return { status: 'rejected', reason: 'target-lost', chunksWritten: 0 };
   }
   if (size === 'direct') {
-    instance.trigger('keyboard', 'paste', resolveMonacoPastePayload(
-      text,
-      options.metadata,
-      options.emptySelectionClipboard,
-    ));
+    instance.trigger(
+      'keyboard',
+      'paste',
+      resolveMonacoPastePayload(text, options.metadata, options.emptySelectionClipboard),
+    );
     return { status: 'pasted', mode: 'direct', chunksWritten: 1 };
   }
   return pasteLargeText(

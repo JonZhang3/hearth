@@ -61,10 +61,58 @@ describe('provider adapter contract', () => {
 
   test('exposes provider-native operations without a shared optional interface', () => {
     const nativeMethods = new Map<string, string[]>([
-      ['codex', ['steerTurn', 'readThread', 'forkThread', 'revertThread', 'listSkills', 'startMcpOAuth', 'accountUsage']],
-      ['claude', ['steerTurn', 'forkThread', 'rewindFiles', 'configure', 'commands', 'agents', 'reloadSkills', 'contextUsage']],
-      ['opencode', ['steerTurn', 'messages', 'forkThread', 'revert', 'unrevert', 'diff', 'runCommand', 'mcpConnect']],
-      ['pi', ['steerTurn', 'followUp', 'clearQueue', 'forkThread', 'navigateTree', 'compact', 'setThinkingLevel', 'reloadResources', 'respondExtensionUi']],
+      [
+        'codex',
+        [
+          'steerTurn',
+          'readThread',
+          'forkThread',
+          'revertThread',
+          'listSkills',
+          'startMcpOAuth',
+          'accountUsage',
+        ],
+      ],
+      [
+        'claude',
+        [
+          'steerTurn',
+          'forkThread',
+          'rewindFiles',
+          'configure',
+          'commands',
+          'agents',
+          'reloadSkills',
+          'contextUsage',
+        ],
+      ],
+      [
+        'opencode',
+        [
+          'steerTurn',
+          'messages',
+          'forkThread',
+          'revert',
+          'unrevert',
+          'diff',
+          'runCommand',
+          'mcpConnect',
+        ],
+      ],
+      [
+        'pi',
+        [
+          'steerTurn',
+          'followUp',
+          'clearQueue',
+          'forkThread',
+          'navigateTree',
+          'compact',
+          'setThinkingLevel',
+          'reloadResources',
+          'respondExtensionUi',
+        ],
+      ],
     ]);
     for (const adapter of adapters) {
       for (const method of nativeMethods.get(adapter.kind) ?? []) {

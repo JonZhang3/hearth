@@ -69,14 +69,30 @@ const ITEMS: readonly SettingsSearchItem[] = [
 
 describe('Settings search', () => {
   test('matches localized labels, descriptions, and dynamic keywords', () => {
-    expect(filterSettingsSearchItems(ITEMS, 'GENERAL language').map((item) => item.id)).toEqual(['general-language']);
-    expect(filterSettingsSearchItems(ITEMS, 'dark mode').map((item) => item.id)).toEqual(['appearance-theme']);
-    expect(filterSettingsSearchItems(ITEMS, 'pointer cursor').map((item) => item.id)).toEqual(['appearance-pointer-cursor']);
-    expect(filterSettingsSearchItems(ITEMS, 'alpha binary').map((item) => item.id)).toEqual(['provider-alpha-binary']);
-    expect(filterSettingsSearchItems(ITEMS, 'zed opening').map((item) => item.id)).toEqual(['general-default-open-application']);
-    expect(filterSettingsSearchItems(ITEMS, 'workflow inline diff').map((item) => item.id)).toEqual(['git-source-control-default-layout']);
-    expect(filterSettingsSearchItems(ITEMS, 'commit model agent').map((item) => item.id)).toEqual(['git-source-control-commit-message-model']);
-    expect(filterSettingsSearchItems(ITEMS, 'writing prompt').map((item) => item.id)).toEqual(['git-source-control-commit-message-prompt']);
+    expect(filterSettingsSearchItems(ITEMS, 'GENERAL language').map((item) => item.id)).toEqual([
+      'general-language',
+    ]);
+    expect(filterSettingsSearchItems(ITEMS, 'dark mode').map((item) => item.id)).toEqual([
+      'appearance-theme',
+    ]);
+    expect(filterSettingsSearchItems(ITEMS, 'pointer cursor').map((item) => item.id)).toEqual([
+      'appearance-pointer-cursor',
+    ]);
+    expect(filterSettingsSearchItems(ITEMS, 'alpha binary').map((item) => item.id)).toEqual([
+      'provider-alpha-binary',
+    ]);
+    expect(filterSettingsSearchItems(ITEMS, 'zed opening').map((item) => item.id)).toEqual([
+      'general-default-open-application',
+    ]);
+    expect(filterSettingsSearchItems(ITEMS, 'workflow inline diff').map((item) => item.id)).toEqual(
+      ['git-source-control-default-layout'],
+    );
+    expect(filterSettingsSearchItems(ITEMS, 'commit model agent').map((item) => item.id)).toEqual([
+      'git-source-control-commit-message-model',
+    ]);
+    expect(filterSettingsSearchItems(ITEMS, 'writing prompt').map((item) => item.id)).toEqual([
+      'git-source-control-commit-message-prompt',
+    ]);
   });
 
   test('returns no results for an empty or unmatched query', () => {

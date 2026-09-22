@@ -9,6 +9,8 @@ export function registerRuntimeSignalHandlers(
   target: RuntimeSignalProcess,
   shutdown: () => Promise<void>,
 ): void {
-  target.once('SIGTERM', () => { void shutdown().finally(() => target.exit(0)); });
+  target.once('SIGTERM', () => {
+    void shutdown().finally(() => target.exit(0));
+  });
   target.on('SIGINT', () => undefined);
 }

@@ -1,8 +1,8 @@
-"use client";
+'use client';
 // beui.dev/components/motion/popover
 
-import { FocusScope } from "@radix-ui/react-focus-scope";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { FocusScope } from '@radix-ui/react-focus-scope';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   type FocusEvent as ReactFocusEvent,
   cloneElement,
@@ -20,16 +20,16 @@ import {
   useMemo,
   useRef,
   useState,
-} from "react";
-import { createPortal } from "react-dom";
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   resolvePopoverPosition,
   type PopoverAlign as Align,
   type PopoverSide as Side,
   usePopoverPortalPosition,
-} from "./popover-position";
-import { EASE_DISMISS, EASE_OUT, SPRING_LAYOUT, SPRING_PANEL } from "@hearth/ui/lib/ease";
-import { cn } from "@hearth/ui/lib/utils";
+} from './popover-position';
+import { EASE_DISMISS, EASE_OUT, SPRING_LAYOUT, SPRING_PANEL } from '@hearth/ui/lib/ease';
+import { cn } from '@hearth/ui/lib/utils';
 
 type MorphContextValue = {
   open: boolean;
@@ -114,8 +114,7 @@ export function MorphPopover({
   const close = useCallback(() => {
     setOpen(false);
     const focused = document.activeElement;
-    const inPanel =
-      focused instanceof HTMLElement && contentRef.current?.contains(focused);
+    const inPanel = focused instanceof HTMLElement && contentRef.current?.contains(focused);
     if (!inPanel) return;
     if (trapFocusRef.current) return;
     const restore = trigger ?? (root && root.tabIndex >= 0 ? root : null);
@@ -125,25 +124,20 @@ export function MorphPopover({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== 'Escape') return;
       e.preventDefault();
       e.stopPropagation();
       close();
     };
     const onPointer = (e: PointerEvent) => {
       const target = e.target as Node;
-      if (
-        root &&
-        !root.contains(target) &&
-        !contentRef.current?.contains(target)
-      )
-        close();
+      if (root && !root.contains(target) && !contentRef.current?.contains(target)) close();
     };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onPointer);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onPointer);
     return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPointer);
     };
   }, [open, root, close]);
 
@@ -164,7 +158,7 @@ export function MorphPopover({
 
   return (
     <MorphContext.Provider value={ctx}>
-      <div ref={setRoot} className={cn("relative inline-flex", className)}>
+      <div ref={setRoot} className={cn('relative inline-flex', className)}>
         {children}
       </div>
     </MorphContext.Provider>
@@ -178,8 +172,8 @@ export interface MorphPopoverTriggerProps {
 function mergeRefs<T>(...refs: Array<Ref<T> | undefined>) {
   return (node: T | null) => {
     for (const ref of refs) {
-      if (typeof ref === "function") ref(node);
-      else if (ref && typeof ref === "object")
+      if (typeof ref === 'function') ref(node);
+      else if (ref && typeof ref === 'object')
         (ref as React.MutableRefObject<T | null>).current = node;
     }
   };
@@ -187,12 +181,11 @@ function mergeRefs<T>(...refs: Array<Ref<T> | undefined>) {
 
 /** Wraps a single element, toggling the popover on click. */
 export function MorphPopoverTrigger({ children }: MorphPopoverTriggerProps) {
-  const ctx = useMorphContext("MorphPopoverTrigger");
+  const ctx = useMorphContext('MorphPopoverTrigger');
   if (!isValidElement(children)) return children;
 
   const child = children as ReactElement<Record<string, unknown>>;
-  const childOnClick = child.props.onClick as
-    ((e: unknown) => void) | undefined;
+  const childOnClick = child.props.onClick as ((e: unknown) => void) | undefined;
   const childRef = (child.props as { ref?: Ref<HTMLElement> }).ref;
 
   return cloneElement(child, {
@@ -202,9 +195,9 @@ export function MorphPopoverTrigger({ children }: MorphPopoverTriggerProps) {
       childOnClick?.(e);
       ctx.toggle();
     },
-    "aria-haspopup": "dialog",
-    "aria-expanded": ctx.open,
-    "aria-controls": ctx.open ? ctx.contentId : undefined,
+    'aria-haspopup': 'dialog',
+    'aria-expanded': ctx.open,
+    'aria-controls': ctx.open ? ctx.contentId : undefined,
   });
 }
 
@@ -219,8 +212,7 @@ interface MorphPopoverHighlightContextValue {
   activate(element: HTMLElement): void;
 }
 
-const MorphPopoverHighlightContext =
-  createContext<MorphPopoverHighlightContextValue | null>(null);
+const MorphPopoverHighlightContext = createContext<MorphPopoverHighlightContextValue | null>(null);
 
 export interface MorphPopoverHighlightProps {
   children: ReactNode;
@@ -228,15 +220,10 @@ export interface MorphPopoverHighlightProps {
 }
 
 /** Provides one shared background that glides between focused or pointed items. */
-export function MorphPopoverHighlight({
-  children,
-  className,
-}: MorphPopoverHighlightProps) {
+export function MorphPopoverHighlight({ children, className }: MorphPopoverHighlightProps) {
   const reduce = useReducedMotion() ?? false;
   const surfaceRef = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState<MorphPopoverHighlightBounds | null>(
-    null,
-  );
+  const [active, setActive] = useState<MorphPopoverHighlightBounds | null>(null);
   const activate = useCallback((element: HTMLElement) => {
     const surface = surfaceRef.current;
     if (!surface || !surface.contains(element)) return;
@@ -245,11 +232,7 @@ export function MorphPopoverHighlight({
     setActive({
       height: itemRect.height,
       width: itemRect.width,
-      x:
-        itemRect.left -
-        surfaceRect.left -
-        surface.clientLeft +
-        surface.scrollLeft,
+      x: itemRect.left - surfaceRect.left - surface.clientLeft + surface.scrollLeft,
       y: itemRect.top - surfaceRect.top - surface.clientTop + surface.scrollTop,
     });
   }, []);
@@ -257,7 +240,7 @@ export function MorphPopoverHighlight({
 
   return (
     <MorphPopoverHighlightContext.Provider value={value}>
-      <div ref={surfaceRef} className={cn("relative isolate", className)}>
+      <div ref={surfaceRef} className={cn('relative isolate', className)}>
         {active ? (
           <motion.span
             aria-hidden="true"
@@ -316,21 +299,15 @@ export function MorphPopoverHighlightItem({
 }
 
 const originFor = (side: Side, anchorX: number) =>
-  `${anchorX}px ${side === "bottom" ? "top" : "bottom"}`;
+  `${anchorX}px ${side === 'bottom' ? 'top' : 'bottom'}`;
 
 // Keep the hidden clip tethered to the measured trigger even after the panel
 // flips alignment or shifts away from its preferred edge.
-function clipHidden(
-  side: Side,
-  anchorX: number,
-  width: number,
-  height: number,
-  radius: number,
-) {
+function clipHidden(side: Side, anchorX: number, width: number, height: number, radius: number) {
   const horizontalRadius = Math.min(radius, width / 2);
   const verticalSize = Math.min(radius * 2, height);
-  const top = side === "bottom" ? 0 : Math.max(0, height - verticalSize);
-  const bottom = side === "bottom" ? Math.max(0, height - verticalSize) : 0;
+  const top = side === 'bottom' ? 0 : Math.max(0, height - verticalSize);
+  const bottom = side === 'bottom' ? Math.max(0, height - verticalSize) : 0;
   const right = Math.max(0, width - anchorX - horizontalRadius);
   const left = Math.max(0, anchorX - horizontalRadius);
   return `inset(${top}px ${right}px ${bottom}px ${left}px round ${radius}px)`;
@@ -362,8 +339,8 @@ export interface MorphPopoverContentProps {
 
 export function MorphPopoverContent({
   children,
-  side = "bottom",
-  align = "end",
+  side = 'bottom',
+  align = 'end',
   sideOffset = 8,
   radius = 16,
   collisionPadding = 8,
@@ -371,7 +348,7 @@ export function MorphPopoverContent({
   trapFocus = false,
   className,
 }: MorphPopoverContentProps) {
-  const ctx = useMorphContext("MorphPopoverContent");
+  const ctx = useMorphContext('MorphPopoverContent');
   const reduce = useReducedMotion() ?? false;
   const [portalReady, setPortalReady] = useState(false);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -390,11 +367,11 @@ export function MorphPopoverContent({
     };
   }, [ctx.trapFocusRef, trapFocus]);
   const portalRoot = portalReady
-    ? ctx.triggerRef.current?.closest<HTMLElement>('[data-slot="dialog-content"]') ?? document.body
+    ? (ctx.triggerRef.current?.closest<HTMLElement>('[data-slot="dialog-content"]') ??
+      document.body)
     : null;
-  const portalRootRect = portalRoot && portalRoot !== document.body
-    ? portalRoot.getBoundingClientRect()
-    : null;
+  const portalRootRect =
+    portalRoot && portalRoot !== document.body ? portalRoot.getBoundingClientRect() : null;
   const position = layout
     ? resolvePopoverPosition(layout, {
         side,
@@ -406,16 +383,9 @@ export function MorphPopoverContent({
     : null;
   const resolvedSide = position?.side ?? side;
   const resolvedAlign = position?.align ?? align;
-  const contentWidth = Math.min(
-    layout?.content.width ?? 0,
-    position?.availableWidth ?? 0,
-  );
-  const contentHeight = Math.min(
-    layout?.content.height ?? 0,
-    position?.availableHeight ?? 0,
-  );
-  const anchorX =
-    position?.anchorX ?? (align === "end" ? contentWidth - radius : radius);
+  const contentWidth = Math.min(layout?.content.width ?? 0, position?.availableWidth ?? 0);
+  const contentHeight = Math.min(layout?.content.height ?? 0, position?.availableHeight ?? 0);
+  const anchorX = position?.anchorX ?? (align === 'end' ? contentWidth - radius : radius);
 
   // Exit targets "hidden" directly instead of introducing separate choreography, but each
   // variant carries its own transition — Framer Motion applies whichever variant is being
@@ -430,13 +400,7 @@ export function MorphPopoverContent({
     ? undefined
     : {
         hidden: {
-          clipPath: clipHidden(
-            resolvedSide,
-            anchorX,
-            contentWidth,
-            contentHeight,
-            radius,
-          ),
+          clipPath: clipHidden(resolvedSide, anchorX, contentWidth, contentHeight, radius),
           transition: MORPH_EXIT_TRANSITION,
         },
         show: {
@@ -461,19 +425,19 @@ export function MorphPopoverContent({
           // Match the Context Menu elevation on the unclipped wrapper so the
           // shadow continues to hug the morphing surface below.
           variants={wrap}
-          initial={reduce ? { opacity: 0 } : "hidden"}
-          animate={reduce ? { opacity: 1 } : "show"}
-          exit={reduce ? { opacity: 0 } : "hidden"}
+          initial={reduce ? { opacity: 0 } : 'hidden'}
+          animate={reduce ? { opacity: 1 } : 'show'}
+          exit={reduce ? { opacity: 0 } : 'hidden'}
           transition={reduce ? { duration: 0.12 } : undefined}
           style={{
             left: (position?.left ?? 0) - (portalRootRect?.left ?? 0),
             top: (position?.top ?? 0) - (portalRootRect?.top ?? 0),
-            visibility: layout ? "visible" : "hidden",
+            visibility: layout ? 'visible' : 'hidden',
             transformOrigin: originFor(resolvedSide, anchorX),
           }}
           className={cn(
-            "pointer-events-auto z-[9999] drop-shadow-md",
-            portalRootRect ? "absolute" : "fixed",
+            'pointer-events-auto z-[9999] drop-shadow-md',
+            portalRootRect ? 'absolute' : 'fixed',
           )}
         >
           <FocusScope
@@ -485,9 +449,10 @@ export function MorphPopoverContent({
                 event.preventDefault();
                 return;
               }
-              restoreFocusRef.current = document.activeElement instanceof HTMLElement
-                ? document.activeElement
-                : ctx.triggerRef.current;
+              restoreFocusRef.current =
+                document.activeElement instanceof HTMLElement
+                  ? document.activeElement
+                  : ctx.triggerRef.current;
             }}
             onUnmountAutoFocus={(event) => {
               event.preventDefault();
@@ -507,10 +472,7 @@ export function MorphPopoverContent({
                 maxWidth: position?.availableWidth,
                 maxHeight: position?.availableHeight,
               }}
-              className={cn(
-                "overflow-hidden border border-border bg-popover",
-                className,
-              )}
+              className={cn('overflow-hidden border border-border bg-popover', className)}
             >
               {children}
             </motion.div>

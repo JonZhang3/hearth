@@ -26,10 +26,11 @@ export function createWorkspaceTabExternalInsertionStore(): WorkspaceTabExternal
   };
 
   const set = (target: WorkspaceTabExternalInsertionTarget | null): void => {
-    const unchanged = current?.key === target?.key
-      && current?.insertion.sessionId === target?.insertion.sessionId
-      && current?.insertion.id === target?.insertion.id
-      && current?.insertion.index === target?.insertion.index;
+    const unchanged =
+      current?.key === target?.key &&
+      current?.insertion.sessionId === target?.insertion.sessionId &&
+      current?.insertion.id === target?.insertion.id &&
+      current?.insertion.index === target?.insertion.index;
     if (unchanged) return;
 
     const previousKey = current?.key ?? null;
@@ -43,7 +44,7 @@ export function createWorkspaceTabExternalInsertionStore(): WorkspaceTabExternal
       if (sessionId && current?.insertion.sessionId !== sessionId) return;
       set(null);
     },
-    getSnapshot: (key) => current?.key === key ? current.insertion : null,
+    getSnapshot: (key) => (current?.key === key ? current.insertion : null),
     getTargetKey: () => current?.key ?? null,
     set,
     subscribe: (key, listener) => {

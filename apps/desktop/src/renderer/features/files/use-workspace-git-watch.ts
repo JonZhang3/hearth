@@ -29,28 +29,35 @@ export function useWorkspaceGitWatch(workspaceId: WorkspaceId | undefined, enabl
       if (previousWorkspaceId) void window.hearth.git.unwatch(previousWorkspaceId);
       return;
     }
-    void window.hearth.git.watch(desiredWorkspaceId).then(() => {
-      if (transitionRef.current.generation !== generation) {
-        void window.hearth.git.unwatch(desiredWorkspaceId);
-        return;
-      }
-      transitionRef.current.activeWorkspaceId = desiredWorkspaceId;
-      if (previousWorkspaceId && previousWorkspaceId !== desiredWorkspaceId) {
-        void window.hearth.git.unwatch(previousWorkspaceId);
-      }
-    }).catch((error) => {
-      if (transitionRef.current.generation === generation) {
-        transitionRef.current.activeWorkspaceId = undefined;
-        if (previousWorkspaceId) void window.hearth.git.unwatch(previousWorkspaceId);
-      }
-      console.error(`Failed to watch Git metadata for Workspace ${desiredWorkspaceId}.`, error);
-    });
+    void window.hearth.git
+      .watch(desiredWorkspaceId)
+      .then(() => {
+        if (transitionRef.current.generation !== generation) {
+          void window.hearth.git.unwatch(desiredWorkspaceId);
+          return;
+        }
+        transitionRef.current.activeWorkspaceId = desiredWorkspaceId;
+        if (previousWorkspaceId && previousWorkspaceId !== desiredWorkspaceId) {
+          void window.hearth.git.unwatch(previousWorkspaceId);
+        }
+      })
+      .catch((error) => {
+        if (transitionRef.current.generation === generation) {
+          transitionRef.current.activeWorkspaceId = undefined;
+          if (previousWorkspaceId) void window.hearth.git.unwatch(previousWorkspaceId);
+        }
+        console.error(`Failed to watch Git metadata for Workspace ${desiredWorkspaceId}.`, error);
+      });
   }, [desiredWorkspaceId]);
 
-  useEffect(() => () => {
-    const transition = transitionRef.current;
-    transition.generation += 1;
-    if (transition.activeWorkspaceId) void window.hearth.git.unwatch(transition.activeWorkspaceId);
-    transition.activeWorkspaceId = undefined;
-  }, []);
+  useEffect(
+    () => () => {
+      const transition = transitionRef.current;
+      transition.generation += 1;
+      if (transition.activeWorkspaceId)
+        void window.hearth.git.unwatch(transition.activeWorkspaceId);
+      transition.activeWorkspaceId = undefined;
+    },
+    [],
+  );
 }

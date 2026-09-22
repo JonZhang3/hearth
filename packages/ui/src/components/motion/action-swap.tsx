@@ -1,10 +1,16 @@
-"use client";
+'use client';
 
-import { AnimatePresence, motion, useReducedMotion, type HTMLMotionProps, type Variants } from "motion/react";
-import { useState } from "react";
-import type { ReactNode } from "react";
-import { EASE_OUT, SPRING_PRESS, SPRING_SWAP } from "@hearth/ui/lib/ease";
-import { cn } from "@hearth/ui/lib/utils";
+import {
+  AnimatePresence,
+  motion,
+  useReducedMotion,
+  type HTMLMotionProps,
+  type Variants,
+} from 'motion/react';
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { EASE_OUT, SPRING_PRESS, SPRING_SWAP } from '@hearth/ui/lib/ease';
+import { cn } from '@hearth/ui/lib/utils';
 
 export type ActionSwapItem = {
   id: string;
@@ -13,16 +19,16 @@ export type ActionSwapItem = {
   ariaLabel?: string;
 };
 
-export type ActionSwapButtonVariant = "primary" | "secondary" | "outline" | "ghost";
-export type ActionSwapButtonSize = "sm" | "md" | "lg" | "icon";
-export type ActionSwapAnimation = "blur" | "roll" | "cascade";
+export type ActionSwapButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost';
+export type ActionSwapButtonSize = 'sm' | 'md' | 'lg' | 'icon';
+export type ActionSwapAnimation = 'blur' | 'roll' | 'cascade';
 
 /** Animations with a single-element variant set (cascade animates per letter). */
-type CoreAnimation = "blur" | "roll";
+type CoreAnimation = 'blur' | 'roll';
 
 export interface ActionSwapButtonProps extends Omit<
-  HTMLMotionProps<"button">,
-  "children" | "onChange"
+  HTMLMotionProps<'button'>,
+  'children' | 'onChange'
 > {
   items: ActionSwapItem[];
   value?: string;
@@ -49,11 +55,11 @@ export interface ActionSwapIconProps {
   className?: string;
 }
 
-const BLUR_TRANSITION = { duration: 0.2, ease: "easeInOut" } as const;
+const BLUR_TRANSITION = { duration: 0.2, ease: 'easeInOut' } as const;
 const ROLL_TRANSITION = SPRING_SWAP;
 const ROLL_EXIT_TRANSITION = { duration: 0.14, ease: EASE_OUT } as const;
-const SWAP_BLUR = "blur(8px)";
-const ROLL_BLUR = "blur(3px)";
+const SWAP_BLUR = 'blur(8px)';
+const ROLL_BLUR = 'blur(3px)';
 
 // Cascade rolls the label one letter at a time, left to right. The leaving
 // and landing strings overlap as independent layers (no shared cells), so
@@ -62,16 +68,16 @@ const ROLL_BLUR = "blur(3px)";
 const CASCADE_STAGGER = 0.025;
 
 const CASCADE_LETTER_VARIANTS: Variants = {
-  initial: { opacity: 0, y: "105%", filter: ROLL_BLUR },
+  initial: { opacity: 0, y: '105%', filter: ROLL_BLUR },
   animate: (delay: number = 0) => ({
     opacity: 1,
-    y: "0%",
-    filter: "blur(0px)",
+    y: '0%',
+    filter: 'blur(0px)',
     transition: { ...SPRING_SWAP, delay },
   }),
   exit: (delay: number = 0) => ({
     opacity: 0,
-    y: "-105%",
+    y: '-105%',
     filter: ROLL_BLUR,
     transition: { duration: 0.16, ease: EASE_OUT, delay: delay * 0.5 },
   }),
@@ -83,7 +89,7 @@ const TEXT_VARIANTS: Record<CoreAnimation, Variants> = {
     animate: {
       opacity: 1,
       scale: 1,
-      filter: "blur(0px)",
+      filter: 'blur(0px)',
       transition: BLUR_TRANSITION,
     },
     exit: {
@@ -94,16 +100,16 @@ const TEXT_VARIANTS: Record<CoreAnimation, Variants> = {
     },
   },
   roll: {
-    initial: { opacity: 0, y: "90%", filter: ROLL_BLUR },
+    initial: { opacity: 0, y: '90%', filter: ROLL_BLUR },
     animate: {
       opacity: 1,
-      y: "0%",
-      filter: "blur(0px)",
+      y: '0%',
+      filter: 'blur(0px)',
       transition: ROLL_TRANSITION,
     },
     exit: {
       opacity: 0,
-      y: "-90%",
+      y: '-90%',
       filter: ROLL_BLUR,
       transition: ROLL_EXIT_TRANSITION,
     },
@@ -116,7 +122,7 @@ const ICON_VARIANTS: Record<CoreAnimation, Variants> = {
     animate: {
       opacity: 1,
       scale: 1,
-      filter: "blur(0px)",
+      filter: 'blur(0px)',
       transition: BLUR_TRANSITION,
     },
     exit: {
@@ -131,7 +137,7 @@ const ICON_VARIANTS: Record<CoreAnimation, Variants> = {
     animate: {
       opacity: 1,
       y: 0,
-      filter: "blur(0px)",
+      filter: 'blur(0px)',
       transition: ROLL_TRANSITION,
     },
     exit: {
@@ -144,51 +150,47 @@ const ICON_VARIANTS: Record<CoreAnimation, Variants> = {
 };
 
 const VARIANT_CLASS: Record<ActionSwapButtonVariant, string> = {
-  primary: "bg-primary text-primary-foreground hover:bg-primary/90",
-  secondary: "border border-border bg-card text-foreground hover:border-border",
-  outline: "border border-border bg-transparent text-foreground hover:bg-primary/5",
-  ghost: "text-muted-foreground hover:bg-primary/5 hover:text-foreground",
+  primary: 'bg-primary text-primary-foreground hover:bg-primary/90',
+  secondary: 'border border-border bg-card text-foreground hover:border-border',
+  outline: 'border border-border bg-transparent text-foreground hover:bg-primary/5',
+  ghost: 'text-muted-foreground hover:bg-primary/5 hover:text-foreground',
 };
 
 const SIZE_CLASS: Record<ActionSwapButtonSize, string> = {
-  sm: "h-8 gap-1.5 rounded-full px-3 text-xs",
-  md: "h-10 gap-2 rounded-full px-4 text-sm",
-  lg: "h-12 gap-2.5 rounded-full px-5 text-base",
-  icon: "h-10 w-10 rounded-full",
+  sm: 'h-8 gap-1.5 rounded-full px-3 text-xs',
+  md: 'h-10 gap-2 rounded-full px-4 text-sm',
+  lg: 'h-12 gap-2.5 rounded-full px-5 text-base',
+  icon: 'h-10 w-10 rounded-full',
 };
 
 export function ActionSwapText({
   value,
   children,
-  animation = "blur",
+  animation = 'blur',
   className,
 }: ActionSwapTextProps) {
   const reduce = useReducedMotion();
 
   // Cascade needs a plain string to split into letters; non-string content
   // and reduced motion fall back to the closest single-element animation.
-  const label = typeof children === "string" ? children : null;
-  const cascade = animation === "cascade" && label !== null && !reduce;
-  const coreAnimation: CoreAnimation =
-    animation === "cascade" ? "roll" : animation;
+  const label = typeof children === 'string' ? children : null;
+  const cascade = animation === 'cascade' && label !== null && !reduce;
+  const coreAnimation: CoreAnimation = animation === 'cascade' ? 'roll' : animation;
 
   return (
     <span
       className={cn(
-        "relative -my-[0.08em] inline-block max-w-full whitespace-nowrap py-[0.08em] align-bottom",
+        'relative -my-[0.08em] inline-block max-w-full whitespace-nowrap py-[0.08em] align-bottom',
         className,
       )}
       style={{
-        clipPath: "inset(0 -999px)",
-        WebkitClipPath: "inset(0 -999px)",
+        clipPath: 'inset(0 -999px)',
+        WebkitClipPath: 'inset(0 -999px)',
       }}
     >
-      <span
-        aria-hidden
-        className="invisible inline-block whitespace-nowrap"
-      >
+      <span aria-hidden className="invisible inline-block whitespace-nowrap">
         {cascade
-          ? label.split("").map((char, index) => (
+          ? label.split('').map((char, index) => (
               <span
                 // biome-ignore lint/suspicious/noArrayIndexKey: position is the slot identity.
                 key={index}
@@ -212,7 +214,7 @@ export function ActionSwapText({
               exit="exit"
               className="absolute left-0 top-[0.08em] inline-block whitespace-pre"
             >
-              {label.split("").map((char, i) => (
+              {label.split('').map((char, i) => (
                 <motion.span
                   // biome-ignore lint/suspicious/noArrayIndexKey: position is the slot identity — the letter at a position is exactly what rolls.
                   key={i}
@@ -231,9 +233,9 @@ export function ActionSwapText({
           <motion.span
             key={`${animation}-${value}`}
             variants={TEXT_VARIANTS[coreAnimation]}
-            initial={reduce ? false : "initial"}
-            animate={reduce ? { opacity: 1, filter: "blur(0px)", scale: 1, y: 0 } : "animate"}
-            exit={reduce ? undefined : "exit"}
+            initial={reduce ? false : 'initial'}
+            animate={reduce ? { opacity: 1, filter: 'blur(0px)', scale: 1, y: 0 } : 'animate'}
+            exit={reduce ? undefined : 'exit'}
             // Truncation lives on the layer that holds the text — the layer
             // moves as a whole, so clipping it never eats the roll.
             className="absolute left-0 top-[0.08em] inline-block max-w-full truncate will-change-[opacity,filter,transform]"
@@ -249,24 +251,25 @@ export function ActionSwapText({
 export function ActionSwapIcon({
   value,
   children,
-  animation = "blur",
+  animation = 'blur',
   className,
 }: ActionSwapIconProps) {
   const reduce = useReducedMotion();
   // Icons are single elements — cascade maps to its closest motion, roll.
-  const coreAnimation: CoreAnimation =
-    animation === "cascade" ? "roll" : animation;
+  const coreAnimation: CoreAnimation = animation === 'cascade' ? 'roll' : animation;
 
   return (
-    <span className={cn("relative inline-grid shrink-0 place-items-center overflow-hidden", className)}>
+    <span
+      className={cn('relative inline-grid shrink-0 place-items-center overflow-hidden', className)}
+    >
       <AnimatePresence mode="popLayout" initial={false}>
         <motion.span
           key={`${animation}-${value}`}
           aria-hidden
           variants={ICON_VARIANTS[coreAnimation]}
-          initial={reduce ? false : "initial"}
-          animate={reduce ? { opacity: 1, filter: "blur(0px)", scale: 1, y: 0 } : "animate"}
-          exit={reduce ? undefined : "exit"}
+          initial={reduce ? false : 'initial'}
+          animate={reduce ? { opacity: 1, filter: 'blur(0px)', scale: 1, y: 0 } : 'animate'}
+          exit={reduce ? undefined : 'exit'}
           className="col-start-1 row-start-1 inline-flex items-center justify-center will-change-[opacity,filter,transform]"
         >
           {children}
@@ -281,10 +284,10 @@ export function ActionSwapButton({
   value,
   defaultValue,
   onValueChange,
-  variant = "secondary",
-  size = "md",
-  animation = "blur",
-  iconOnly = size === "icon",
+  variant = 'secondary',
+  size = 'md',
+  animation = 'blur',
+  iconOnly = size === 'icon',
   cycle = true,
   className,
   disabled,
@@ -294,14 +297,19 @@ export function ActionSwapButton({
   const reduce = useReducedMotion();
   const [internalValue, setInternalValue] = useState(defaultValue ?? items[0]?.id);
   const currentValue = value ?? internalValue;
-  const activeIndex = Math.max(0, items.findIndex((item) => item.id === currentValue));
+  const activeIndex = Math.max(
+    0,
+    items.findIndex((item) => item.id === currentValue),
+  );
   const activeItem = items[activeIndex] ?? items[0];
   const hasIcon = items.some((item) => item.icon);
   const nextItem = cycle && items.length > 0 ? items[(activeIndex + 1) % items.length] : undefined;
 
   if (!activeItem) return null;
 
-  const accessibleLabel = activeItem.ariaLabel ?? (iconOnly && typeof activeItem.label === "string" ? activeItem.label : undefined);
+  const accessibleLabel =
+    activeItem.ariaLabel ??
+    (iconOnly && typeof activeItem.label === 'string' ? activeItem.label : undefined);
 
   return (
     <motion.button
@@ -310,8 +318,8 @@ export function ActionSwapButton({
       whileTap={reduce || disabled ? undefined : { scale: 0.97 }}
       transition={SPRING_PRESS}
       className={cn(
-        "inline-flex items-center justify-center overflow-hidden font-medium transition-colors",
-        "disabled:pointer-events-none disabled:opacity-50",
+        'inline-flex items-center justify-center overflow-hidden font-medium transition-colors',
+        'disabled:pointer-events-none disabled:opacity-50',
         VARIANT_CLASS[variant],
         SIZE_CLASS[size],
         className,

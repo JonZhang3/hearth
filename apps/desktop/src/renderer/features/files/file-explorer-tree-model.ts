@@ -13,18 +13,18 @@ export interface FileExplorerCreateRequest {
 
 export type FileExplorerRow =
   | {
-    type: 'entry';
-    key: string;
-    entry: DirectoryEntry;
-    level: number;
-    parentRelativePath: string;
-  }
+      type: 'entry';
+      key: string;
+      entry: DirectoryEntry;
+      level: number;
+      parentRelativePath: string;
+    }
   | {
-    type: 'create';
-    key: string;
-    level: number;
-    request: FileExplorerCreateRequest;
-  };
+      type: 'create';
+      key: string;
+      level: number;
+      request: FileExplorerCreateRequest;
+    };
 
 /** Projects loaded directory entries into the exact visible row order. */
 export function projectFileExplorerRows(
@@ -59,7 +59,10 @@ export function projectFileExplorerRows(
     type: 'create',
     key: `create:${createRequest.parentRelativePath}:${createRequest.kind}`,
     level: createRequest.parentRelativePath
-      ? (rows.find((row) => row.type === 'entry' && row.entry.relativePath === createRequest.parentRelativePath)?.level ?? -1) + 1
+      ? (rows.find(
+          (row) =>
+            row.type === 'entry' && row.entry.relativePath === createRequest.parentRelativePath,
+        )?.level ?? -1) + 1
       : 0,
     request: createRequest,
   };
@@ -76,12 +79,16 @@ export function projectFileExplorerRows(
 }
 
 /** Returns the closest visible parent path for left-arrow navigation. */
-export function findVisibleParentPath(rows: readonly FileExplorerRow[], index: number): string | undefined {
+export function findVisibleParentPath(
+  rows: readonly FileExplorerRow[],
+  index: number,
+): string | undefined {
   const row = rows[index];
   if (!row || row.type !== 'entry' || row.level === 0) return undefined;
   for (let candidateIndex = index - 1; candidateIndex >= 0; candidateIndex -= 1) {
     const candidate = rows[candidateIndex];
-    if (candidate?.type === 'entry' && candidate.level === row.level - 1) return candidate.entry.relativePath;
+    if (candidate?.type === 'entry' && candidate.level === row.level - 1)
+      return candidate.entry.relativePath;
   }
   return undefined;
 }

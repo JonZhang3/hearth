@@ -34,7 +34,9 @@ export class HeadlessTerminalModel {
 
   /** Applies one output chunk and resolves after xterm has parsed it. */
   write(data: string): Promise<void> {
-    this.writes = this.writes.then(() => new Promise<void>((resolve) => this.terminal.write(data, resolve)));
+    this.writes = this.writes.then(
+      () => new Promise<void>((resolve) => this.terminal.write(data, resolve)),
+    );
     return this.writes;
   }
 
@@ -67,7 +69,8 @@ export class HeadlessTerminalModel {
       rows = Math.floor((rows ?? TERMINAL_SCROLLBACK_ROWS) / 2);
       ansi = this.serializer.serialize({ scrollback: rows });
     }
-    if (Buffer.byteLength(ansi, 'utf8') > MAX_SNAPSHOT_BYTES) throw new Error(SNAPSHOT_TOO_LARGE_MESSAGE);
+    if (Buffer.byteLength(ansi, 'utf8') > MAX_SNAPSHOT_BYTES)
+      throw new Error(SNAPSHOT_TOO_LARGE_MESSAGE);
     return ansi;
   }
 

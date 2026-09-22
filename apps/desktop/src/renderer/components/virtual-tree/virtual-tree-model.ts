@@ -33,7 +33,8 @@ export function calculateVirtualTreePoolRange(
   const visibleCount = Math.ceil(Math.max(0, viewportHeight) / rowHeight) + 1;
   const capacity = Math.min(rowCount, visibleCount + overscan * 2, Math.max(0, maximumRows));
   const firstVisible = Math.floor(Math.max(0, scrollTop) / rowHeight);
-  const directionalOffset = direction === 0 ? 0 : Math.round(lookAhead / rowHeight) * Math.sign(direction);
+  const directionalOffset =
+    direction === 0 ? 0 : Math.round(lookAhead / rowHeight) * Math.sign(direction);
   const start = Math.min(
     Math.max(0, rowCount - capacity),
     Math.max(0, firstVisible - overscan + directionalOffset),
@@ -80,7 +81,12 @@ export function calculateVirtualTreeScrollTopForIndex(
   }
   if (rowTop < currentScrollTop) return rowTop;
   if (rowBottom > currentScrollTop + viewportHeight) {
-    return clampVirtualTreeScrollTop(rowBottom - viewportHeight, rowCount, rowHeight, viewportHeight);
+    return clampVirtualTreeScrollTop(
+      rowBottom - viewportHeight,
+      rowCount,
+      rowHeight,
+      viewportHeight,
+    );
   }
   return currentScrollTop;
 }

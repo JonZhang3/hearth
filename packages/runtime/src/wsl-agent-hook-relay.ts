@@ -29,7 +29,10 @@ export class WslAgentHookRelayManager {
   private transitionTail: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: WslAgentHookRelayOptions) {
-    this.instanceKey = createHash('sha256').update(options.scriptsDirectory).digest('hex').slice(0, 12);
+    this.instanceKey = createHash('sha256')
+      .update(options.scriptsDirectory)
+      .digest('hex')
+      .slice(0, 12);
   }
 
   async ensure(distro: string): Promise<string | undefined> {
@@ -68,7 +71,7 @@ export class WslAgentHookRelayManager {
       const distros = new Set([
         ...this.stoppedDistros,
         ...[...this.states.values()].map(({ distro }) => distro),
-        ...await this.listDistros(),
+        ...(await this.listDistros()),
       ]);
       if (generation !== this.transitionGeneration) return;
       for (const state of this.states.values()) {
@@ -91,18 +94,43 @@ export class WslAgentHookRelayManager {
   private start(distro: string, action: 'on' | 'off'): RelayState {
     const executable = `${process.env.WINDIR ?? 'C:\\Windows'}\\System32\\wsl.exe`;
     const guestPath = `.cache/hearth/agent-hooks/${this.instanceKey}/relay.js`;
-    const command = 'root="$HOME/$1"; mkdir -p "$(dirname "$root")"; cat > "$root"; exec node "$root" "$2" "$3"';
-    const child = spawn(executable, ['-d', distro, '--exec', 'sh', '-c', command, 'hearth-agent-hook-relay', guestPath, action, this.instanceKey], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
+    const command =
+      'root="$HOME/$1"; mkdir -p "$(dirname "$root")"; cat > "$root"; exec node "$root" "$2" "$3"';
+    const child = spawn(
+      executable,
+      [
+        '-d',
+        distro,
+        '--exec',
+        'sh',
+        '-c',
+        command,
+        'hearth-agent-hook-relay',
+        guestPath,
+        action,
+        this.instanceKey,
+      ],
+      {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+      },
+    );
     child.stdin.on('error', () => undefined);
-    child.stdin.end(buildWslAgentHookRelaySource(this.options.openCodePluginSource, this.options.piExtensionSource));
+    child.stdin.end(
+      buildWslAgentHookRelaySource(
+        this.options.openCodePluginSource,
+        this.options.piExtensionSource,
+      ),
+    );
     child.stderr.resume();
     let resolveReady!: (value: string | undefined) => void;
-    const ready = new Promise<string | undefined>((resolve) => { resolveReady = resolve; });
+    const ready = new Promise<string | undefined>((resolve) => {
+      resolveReady = resolve;
+    });
     let resolveExited!: () => void;
-    const exited = new Promise<void>((resolve) => { resolveExited = resolve; });
+    const exited = new Promise<void>((resolve) => {
+      resolveExited = resolve;
+    });
     const timer = setTimeout(() => resolveReady(undefined), START_TIMEOUT_MS);
     timer.unref?.();
     child.once('error', () => {
@@ -112,8 +140,18 @@ export class WslAgentHookRelayManager {
     });
     let buffered = '';
     const handleLine = (line: string) => {
-      let message: { type?: string; endpointFile?: string; source?: TerminalAgentKind; token?: string; payload?: unknown };
-      try { message = JSON.parse(line) as typeof message; } catch { return; }
+      let message: {
+        type?: string;
+        endpointFile?: string;
+        source?: TerminalAgentKind;
+        token?: string;
+        payload?: unknown;
+      };
+      try {
+        message = JSON.parse(line) as typeof message;
+      } catch {
+        return;
+      }
       if (message.type === 'ready' && message.endpointFile) {
         clearTimeout(timer);
         resolveReady(message.endpointFile);
@@ -124,7 +162,10 @@ export class WslAgentHookRelayManager {
       if (!endpoint) return;
       void fetch(`${endpoint}/hook/${message.source}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-hearth-agent-session-token': message.token },
+        headers: {
+          'content-type': 'application/json',
+          'x-hearth-agent-session-token': message.token,
+        },
         body: JSON.stringify(message.payload),
         signal: AbortSignal.timeout(1_000),
       }).catch(() => undefined);
@@ -164,24 +205,44 @@ export class WslAgentHookRelayManager {
     if (process.platform !== 'win32') return [];
     const executable = `${process.env.WINDIR ?? 'C:\\Windows'}\\System32\\wsl.exe`;
     return await new Promise((resolve) => {
-      const child = spawn(executable, ['--list', '--quiet'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      const child = spawn(executable, ['--list', '--quiet'], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
+      });
       let stdout = '';
-      const timer = setTimeout(() => { child.kill(); resolve([]); }, START_TIMEOUT_MS);
+      const timer = setTimeout(() => {
+        child.kill();
+        resolve([]);
+      }, START_TIMEOUT_MS);
       timer.unref?.();
       child.stdout.setEncoding('utf8');
-      child.stdout.on('data', (chunk: string) => { stdout += chunk; });
-      child.once('error', () => { clearTimeout(timer); resolve([]); });
+      child.stdout.on('data', (chunk: string) => {
+        stdout += chunk;
+      });
+      child.once('error', () => {
+        clearTimeout(timer);
+        resolve([]);
+      });
       child.once('exit', (code) => {
         clearTimeout(timer);
-        resolve(code === 0
-          ? stdout.replaceAll('\0', '').split(/\r?\n/).map((distro) => distro.trim()).filter(Boolean)
-          : []);
+        resolve(
+          code === 0
+            ? stdout
+                .replaceAll('\0', '')
+                .split(/\r?\n/)
+                .map((distro) => distro.trim())
+                .filter(Boolean)
+            : [],
+        );
       });
     });
   }
 }
 
-export function buildWslAgentHookRelaySource(openCodePluginSource: string, piExtensionSource: string): string {
+export function buildWslAgentHookRelaySource(
+  openCodePluginSource: string,
+  piExtensionSource: string,
+): string {
   return String.raw`
 const fs = require('node:fs');
 const crypto = require('node:crypto');

@@ -102,7 +102,9 @@ export interface ProviderAdapter {
   /** Reports raw, per-server MCP connection status for a running session, when supported (see `capabilities.features` 'mcp.status'). */
   mcpStatus?(threadId: ThreadId): Promise<unknown>;
   probe(signal: AbortSignal): Promise<ProviderSnapshot>;
-  startSession(input: StartSessionInput & { readonly threadId: ThreadId }): Promise<ProviderSession>;
+  startSession(
+    input: StartSessionInput & { readonly threadId: ThreadId },
+  ): Promise<ProviderSession>;
   recoverSession(input: RecoverSessionInput): Promise<ProviderSession>;
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
   interruptTurn(input: InterruptTurnInput): Promise<void>;

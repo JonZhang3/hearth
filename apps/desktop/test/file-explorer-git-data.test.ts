@@ -19,9 +19,13 @@ class TestClock implements FileExplorerGitClock {
     this.timers.delete(timer as unknown as number);
   }
 
-  isVisible(): boolean { return this.visible; }
+  isVisible(): boolean {
+    return this.visible;
+  }
 
-  now(): number { return this.nowValue; }
+  now(): number {
+    return this.nowValue;
+  }
 
   setTimer(callback: () => void, delay: number): ReturnType<typeof setTimeout> {
     const id = this.nextId++;
@@ -39,7 +43,9 @@ class TestClock implements FileExplorerGitClock {
     }
   }
 
-  get pendingTimers(): number { return this.timers.size; }
+  get pendingTimers(): number {
+    return this.timers.size;
+  }
 }
 
 async function flush(): Promise<void> {
@@ -50,9 +56,16 @@ describe('File Explorer Git data', () => {
   test('loads immediately and coalesces repeated invalidations behind the minimum gap', async () => {
     const clock = new TestClock();
     let calls = 0;
-    const data = new FileExplorerGitData(workspaceId, {
-      decorations: async () => { calls += 1; return clean; },
-    }, clock);
+    const data = new FileExplorerGitData(
+      workspaceId,
+      {
+        decorations: async () => {
+          calls += 1;
+          return clean;
+        },
+      },
+      clock,
+    );
     const unsubscribe = data.subscribe(() => undefined);
 
     data.refreshIfNeeded(true);
@@ -76,10 +89,19 @@ describe('File Explorer Git data', () => {
     const clock = new TestClock();
     let resolveFirst!: (result: GitDecorationResult) => void;
     let calls = 0;
-    const first = new Promise<GitDecorationResult>((resolve) => { resolveFirst = resolve; });
-    const data = new FileExplorerGitData(workspaceId, {
-      decorations: async () => { calls += 1; return calls === 1 ? first : clean; },
-    }, clock);
+    const first = new Promise<GitDecorationResult>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const data = new FileExplorerGitData(
+      workspaceId,
+      {
+        decorations: async () => {
+          calls += 1;
+          return calls === 1 ? first : clean;
+        },
+      },
+      clock,
+    );
     const unsubscribe = data.subscribe(() => undefined);
 
     data.refreshIfNeeded(true);
@@ -118,13 +140,17 @@ describe('File Explorer Git data', () => {
       area: 'unstaged' as const,
       status: 'modified' as const,
     };
-    const data = new FileExplorerGitData(workspaceId, {
-      decorations: async () => {
-        calls += 1;
-        if (calls === 1) throw new Error('temporary failure');
-        return { entries: [{ ...entry }], didHitLimit: false };
+    const data = new FileExplorerGitData(
+      workspaceId,
+      {
+        decorations: async () => {
+          calls += 1;
+          if (calls === 1) throw new Error('temporary failure');
+          return { entries: [{ ...entry }], didHitLimit: false };
+        },
       },
-    }, clock);
+      clock,
+    );
     const unsubscribe = data.subscribe(() => undefined);
 
     data.refreshIfNeeded(true);

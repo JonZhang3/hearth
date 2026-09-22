@@ -51,7 +51,11 @@ import {
 } from '@hearth/ui/components/alert-dialog';
 import { Button } from '@hearth/ui/components/button';
 import { ButtonGroup } from '@hearth/ui/components/button-group';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@hearth/ui/components/collapsible';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@hearth/ui/components/collapsible';
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -103,11 +107,23 @@ import { useTranslation } from 'react-i18next';
 import { VirtualTreeViewport } from '../../components/virtual-tree/virtual-tree';
 import { hasOperationalCommitMessageModel, useAppStore } from '../../store/app-store';
 import { formatSourceControlNumber } from './source-control-number-format';
-import { getSourceControlData, resolveComparisonTarget, type SourceControlRefreshKind } from './source-control-data';
+import {
+  getSourceControlData,
+  resolveComparisonTarget,
+  type SourceControlRefreshKind,
+} from './source-control-data';
 import { getGitHubCommitUrl } from './source-control-history-actions';
 import { projectHistoryFileRows } from './source-control-history-file-tree';
-import { buildHistoryDateFilter, type HistoryDatePreset, SourceControlHistoryFilter } from './source-control-history-filter';
-import { EMPTY_HISTORY_GRAPH_STATE, projectHistoryGraphPage, type HistoryGraphLane } from './source-control-history-graph';
+import {
+  buildHistoryDateFilter,
+  type HistoryDatePreset,
+  SourceControlHistoryFilter,
+} from './source-control-history-filter';
+import {
+  EMPTY_HISTORY_GRAPH_STATE,
+  projectHistoryGraphPage,
+  type HistoryGraphLane,
+} from './source-control-history-graph';
 import { CommitHistoryRow, type CommitHistoryDisplayRow } from './source-control-history-row';
 import { SourceControlHistoryScope, type HistoryRefFilter } from './source-control-history-scope';
 import { SourceControlTargetPicker } from './source-control-target-picker';
@@ -140,7 +156,10 @@ import {
   setSourceControlCommitMessage,
   subscribeSourceControlComposer,
 } from './source-control-session-state';
-import { readSourceControlViewState, writeSourceControlViewState } from './source-control-view-state';
+import {
+  readSourceControlViewState,
+  writeSourceControlViewState,
+} from './source-control-view-state';
 
 export { resolveComparisonTarget } from './source-control-data';
 
@@ -163,13 +182,25 @@ const MUTATION_REFRESH_SUPPRESSION_TIMEOUT_MS = 5_000;
 const VIRTUAL_ROWS_END_REACHED_THRESHOLD = 5;
 // The placeholder is never treated as validated data or displayed as an empty repository.
 const EMPTY_STATUS: GitStatusResult = {
-  branch: null, head: null, upstream: null, ahead: 0, behind: 0, operation: 'none', entries: [],
+  branch: null,
+  head: null,
+  upstream: null,
+  ahead: 0,
+  behind: 0,
+  operation: 'none',
+  entries: [],
 };
 const EMPTY_BRANCHES: GitBranch[] = [];
 const EMPTY_REMOTES: GitRemote[] = [];
 
 const HISTORY_LOAD_MORE_ROW = { key: 'history:load-more', kind: 'load-more' } as const;
-const CHANGE_AREA_ORDER: readonly GitFileArea[] = ['conflict', 'committed', 'staged', 'unstaged', 'untracked'];
+const CHANGE_AREA_ORDER: readonly GitFileArea[] = [
+  'conflict',
+  'committed',
+  'staged',
+  'unstaged',
+  'untracked',
+];
 const SECTION_IDS = ['changes', 'commits', 'branches', 'remotes'] as const;
 type SectionId = SourceControlSectionId;
 type SectionHeightMap = Partial<Record<SectionId, number>>;
@@ -195,19 +226,31 @@ interface DestructiveRequest {
 }
 
 /** Returns whether the rendered range has entered the fixed prefetch window near the list end. */
-export function isVirtualRowsNearEnd(itemCount: number, lastVirtualIndex: number | undefined): boolean {
-  return itemCount > 0
-    && lastVirtualIndex !== undefined
-    && lastVirtualIndex >= itemCount - VIRTUAL_ROWS_END_REACHED_THRESHOLD;
+export function isVirtualRowsNearEnd(
+  itemCount: number,
+  lastVirtualIndex: number | undefined,
+): boolean {
+  return (
+    itemCount > 0 &&
+    lastVirtualIndex !== undefined &&
+    lastVirtualIndex >= itemCount - VIRTUAL_ROWS_END_REACHED_THRESHOLD
+  );
 }
 
 /** Prevents an automatic retry loop while leaving explicit sentinel retries available. */
-export function shouldAutoLoadHistoryCursor(cursor: string | null | undefined, lastCursor: string | undefined): cursor is string {
+export function shouldAutoLoadHistoryCursor(
+  cursor: string | null | undefined,
+  lastCursor: string | undefined,
+): cursor is string {
   return Boolean(cursor) && cursor !== lastCursor;
 }
 
 /** Applies a generated message only while the user-owned draft remains unchanged. */
-export function preserveEditedCommitMessage(currentDraft: string, draftAtGenerationStart: string, generatedMessage: string): string {
+export function preserveEditedCommitMessage(
+  currentDraft: string,
+  draftAtGenerationStart: string,
+  generatedMessage: string,
+): string {
   return currentDraft === draftAtGenerationStart ? generatedMessage : currentDraft;
 }
 
@@ -222,7 +265,10 @@ function getHistoryScopeKey(scope: GitHistoryScope | undefined): string {
 }
 
 /** Compares immutable history scopes returned by Runtime. */
-function historyScopesEqual(left: GitHistoryScope | undefined, right: GitHistoryScope | undefined): boolean {
+function historyScopesEqual(
+  left: GitHistoryScope | undefined,
+  right: GitHistoryScope | undefined,
+): boolean {
   return getHistoryScopeKey(left) === getHistoryScopeKey(right);
 }
 
@@ -257,7 +303,8 @@ function VirtualRows<T>({
   const firstVirtualIndex = virtualItems[0]?.index;
   useEffect(() => () => onVisibleItems?.([]), [onVisibleItems]);
   useEffect(() => {
-    if (firstVirtualIndex !== undefined && lastVirtualIndex !== undefined) onVisibleItems?.(items.slice(firstVirtualIndex, lastVirtualIndex + 1));
+    if (firstVirtualIndex !== undefined && lastVirtualIndex !== undefined)
+      onVisibleItems?.(items.slice(firstVirtualIndex, lastVirtualIndex + 1));
   }, [firstVirtualIndex, items, lastVirtualIndex, onVisibleItems]);
 
   useEffect(() => {
@@ -288,15 +335,18 @@ function useHistoryGraphMetrics(viewportRef: RefObject<HTMLDivElement | null>, a
     const viewport = viewportRef.current;
     if (!viewport || !active) return;
     const update = (width: number): void => {
-      const next = width < 280
-        ? { laneLimit: 4, laneWidth: 8 }
-        : width < 420
-          ? { laneLimit: 6, laneWidth: 10 }
-          : { laneLimit: 8, laneWidth: 11 };
-      setMetrics((current) => current.laneLimit === next.laneLimit ? current : next);
+      const next =
+        width < 280
+          ? { laneLimit: 4, laneWidth: 8 }
+          : width < 420
+            ? { laneLimit: 6, laneWidth: 10 }
+            : { laneLimit: 8, laneWidth: 11 };
+      setMetrics((current) => (current.laneLimit === next.laneLimit ? current : next));
     };
     update(viewport.clientWidth);
-    const observer = new ResizeObserver((entries) => update(entries[0]?.contentRect.width ?? viewport.clientWidth));
+    const observer = new ResizeObserver((entries) =>
+      update(entries[0]?.contentRect.width ?? viewport.clientWidth),
+    );
     observer.observe(viewport);
     return () => observer.disconnect();
   }, [active, viewportRef]);
@@ -308,8 +358,18 @@ interface SourceSectionResizeHandleProps {
   currentId: ResizableSourceControlSectionId;
   disabled: boolean;
   label: string;
-  onCommit: (currentId: ResizableSourceControlSectionId, previousId: SectionId, pair: SourceControlSectionPair, currentCollapsed: boolean) => void;
-  onPreview: (currentId: ResizableSourceControlSectionId, previousId: SectionId, pair: SourceControlSectionPair, currentCollapsed: boolean) => void;
+  onCommit: (
+    currentId: ResizableSourceControlSectionId,
+    previousId: SectionId,
+    pair: SourceControlSectionPair,
+    currentCollapsed: boolean,
+  ) => void;
+  onPreview: (
+    currentId: ResizableSourceControlSectionId,
+    previousId: SectionId,
+    pair: SourceControlSectionPair,
+    currentCollapsed: boolean,
+  ) => void;
   onResizeStart: () => void;
   previousId: SectionId;
 }
@@ -330,9 +390,14 @@ interface SectionPointerResizeState {
 /** Measures unused vertical space that a collapsed boundary can move into. */
 function measureSourceSectionAvailableGrowth(handle: HTMLDivElement): number {
   const container = handle.closest<HTMLElement>('[data-source-control-sections]');
-  const lastSection = container?.querySelector<HTMLElement>('[data-source-control-section="remotes"]');
+  const lastSection = container?.querySelector<HTMLElement>(
+    '[data-source-control-section="remotes"]',
+  );
   if (!container || !lastSection) return 0;
-  return Math.max(0, container.getBoundingClientRect().bottom - lastSection.getBoundingClientRect().bottom);
+  return Math.max(
+    0,
+    container.getBoundingClientRect().bottom - lastSection.getBoundingClientRect().bottom,
+  );
 }
 
 /** Measures the two sections that share one draggable Source Control boundary. */
@@ -342,8 +407,12 @@ function measureSourceSectionPair(
   previousId: SectionId,
 ): SourceControlSectionPair | undefined {
   const container = handle.closest<HTMLElement>('[data-source-control-sections]');
-  const current = container?.querySelector<HTMLElement>(`[data-source-control-section="${currentId}"]`);
-  const previous = container?.querySelector<HTMLElement>(`[data-source-control-section="${previousId}"]`);
+  const current = container?.querySelector<HTMLElement>(
+    `[data-source-control-section="${currentId}"]`,
+  );
+  const previous = container?.querySelector<HTMLElement>(
+    `[data-source-control-section="${previousId}"]`,
+  );
   if (!current || !previous) return undefined;
   return {
     currentHeight: current.getBoundingClientRect().height,
@@ -378,18 +447,21 @@ function SourceSectionResizeHandle({
         ? pair.previousHeight + availableGrowth
         : Math.max(
             SOURCE_CONTROL_SECTION_MIN_HEIGHTS[currentId],
-            pair.currentHeight + pair.previousHeight - SOURCE_CONTROL_SECTION_MIN_HEIGHTS[previousId],
+            pair.currentHeight +
+              pair.previousHeight -
+              SOURCE_CONTROL_SECTION_MIN_HEIGHTS[previousId],
           );
       handle.setAttribute('aria-valuenow', String(Math.round(valueNow)));
-      handle.setAttribute(
-        'aria-valuemax',
-        String(Math.round(valueMaximum)),
-      );
+      handle.setAttribute('aria-valuemax', String(Math.round(valueMaximum)));
     };
     updateValues();
     const container = handle.closest<HTMLElement>('[data-source-control-sections]');
-    const current = container?.querySelector<HTMLElement>(`[data-source-control-section="${currentId}"]`);
-    const previous = container?.querySelector<HTMLElement>(`[data-source-control-section="${previousId}"]`);
+    const current = container?.querySelector<HTMLElement>(
+      `[data-source-control-section="${currentId}"]`,
+    );
+    const previous = container?.querySelector<HTMLElement>(
+      `[data-source-control-section="${previousId}"]`,
+    );
     if (!container || !current || !previous) return;
     const observer = new ResizeObserver(updateValues);
     observer.observe(current);
@@ -440,42 +512,8 @@ function SourceSectionResizeHandle({
   function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>): void {
     const resizeState = pointerResizeRef.current;
     if (!resizeState || resizeState.pointerId !== event.pointerId) return;
-    resizeState.pendingPair = resizeState.currentCollapsed && resizeState.previousId !== 'changes'
-      ? resizePreviousSourceControlSectionFromPointer(
-          resizeState.pair,
-          resizeState.previousId,
-          resizeState.availableGrowth,
-          resizeState.startY,
-          event.clientY,
-        )
-      : resizeSourceControlSectionPairFromPointer(
-          resizeState.pair,
-          resizeState.currentId,
-          resizeState.previousId,
-          resizeState.startY,
-          event.clientY,
-        );
-    if (resizeState.rafId !== null) return;
-    resizeState.rafId = window.requestAnimationFrame(() => {
-      const activeResizeState = pointerResizeRef.current;
-      if (activeResizeState !== resizeState) return;
-      activeResizeState.rafId = null;
-      onPreview(currentId, previousId, activeResizeState.pendingPair, activeResizeState.currentCollapsed);
-      activeResizeState.handle.setAttribute(
-        'aria-valuenow',
-        String(Math.round(activeResizeState.currentCollapsed
-          ? activeResizeState.pendingPair.previousHeight
-          : activeResizeState.pendingPair.currentHeight)),
-      );
-    });
-  }
-
-  /** Commits the final visible pair and clears the global resize state. */
-  function finishPointerResize(event: ReactPointerEvent<HTMLDivElement>): void {
-    const resizeState = pointerResizeRef.current;
-    if (!resizeState || resizeState.pointerId !== event.pointerId) return;
-    const finalPair = event.type === 'pointerup'
-      ? resizeState.currentCollapsed && resizeState.previousId !== 'changes'
+    resizeState.pendingPair =
+      resizeState.currentCollapsed && resizeState.previousId !== 'changes'
         ? resizePreviousSourceControlSectionFromPointer(
             resizeState.pair,
             resizeState.previousId,
@@ -489,8 +527,53 @@ function SourceSectionResizeHandle({
             resizeState.previousId,
             resizeState.startY,
             event.clientY,
-          )
-      : resizeState.pendingPair;
+          );
+    if (resizeState.rafId !== null) return;
+    resizeState.rafId = window.requestAnimationFrame(() => {
+      const activeResizeState = pointerResizeRef.current;
+      if (activeResizeState !== resizeState) return;
+      activeResizeState.rafId = null;
+      onPreview(
+        currentId,
+        previousId,
+        activeResizeState.pendingPair,
+        activeResizeState.currentCollapsed,
+      );
+      activeResizeState.handle.setAttribute(
+        'aria-valuenow',
+        String(
+          Math.round(
+            activeResizeState.currentCollapsed
+              ? activeResizeState.pendingPair.previousHeight
+              : activeResizeState.pendingPair.currentHeight,
+          ),
+        ),
+      );
+    });
+  }
+
+  /** Commits the final visible pair and clears the global resize state. */
+  function finishPointerResize(event: ReactPointerEvent<HTMLDivElement>): void {
+    const resizeState = pointerResizeRef.current;
+    if (!resizeState || resizeState.pointerId !== event.pointerId) return;
+    const finalPair =
+      event.type === 'pointerup'
+        ? resizeState.currentCollapsed && resizeState.previousId !== 'changes'
+          ? resizePreviousSourceControlSectionFromPointer(
+              resizeState.pair,
+              resizeState.previousId,
+              resizeState.availableGrowth,
+              resizeState.startY,
+              event.clientY,
+            )
+          : resizeSourceControlSectionPairFromPointer(
+              resizeState.pair,
+              resizeState.currentId,
+              resizeState.previousId,
+              resizeState.startY,
+              event.clientY,
+            )
+        : resizeState.pendingPair;
     if (resizeState.rafId !== null) window.cancelAnimationFrame(resizeState.rafId);
     pointerResizeRef.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -505,14 +588,15 @@ function SourceSectionResizeHandle({
     if (disabled) return;
     const pair = measureSourceSectionPair(event.currentTarget, currentId, previousId);
     if (!pair) return;
-    const nextPair = currentCollapsed && previousId !== 'changes'
-      ? resizePreviousSourceControlSectionFromKey(
-          pair,
-          previousId,
-          measureSourceSectionAvailableGrowth(event.currentTarget),
-          event.key,
-        )
-      : resizeSourceControlSectionPairFromKey(pair, currentId, previousId, event.key);
+    const nextPair =
+      currentCollapsed && previousId !== 'changes'
+        ? resizePreviousSourceControlSectionFromKey(
+            pair,
+            previousId,
+            measureSourceSectionAvailableGrowth(event.currentTarget),
+            event.key,
+          )
+        : resizeSourceControlSectionPairFromKey(pair, currentId, previousId, event.key);
     if (nextPair === pair) return;
     event.preventDefault();
     onResizeStart();
@@ -575,9 +659,10 @@ function SourceSection({
   onRetry?: () => void;
 }) {
   const { t } = useTranslation();
-  const sectionStyle = height === undefined
-    ? undefined
-    : { flexBasis: `${height}px`, flexGrow: 0, flexShrink: 1 } satisfies CSSProperties;
+  const sectionStyle =
+    height === undefined
+      ? undefined
+      : ({ flexBasis: `${height}px`, flexGrow: 0, flexShrink: 1 } satisfies CSSProperties);
   return (
     <Collapsible
       open={!collapsed}
@@ -594,12 +679,27 @@ function SourceSection({
             <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="size-3.5" />
           </span>
           <span className="truncate">{title}</span>
-          {count !== undefined ? <span className="text-xs tabular-nums text-muted-foreground">{count}</span> : null}
+          {count !== undefined ? (
+            <span className="text-xs tabular-nums text-muted-foreground">{count}</span>
+          ) : null}
         </CollapsibleTrigger>
-        {error ? <Button variant="ghost" size="icon-sm" className="text-destructive" title={error} aria-label={t('common.refresh')} onClick={onRetry}><HugeiconsIcon icon={Refresh01Icon} className="size-3.5" /></Button> : null}
+        {error ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="text-destructive"
+            title={error}
+            aria-label={t('common.refresh')}
+            onClick={onRetry}
+          >
+            <HugeiconsIcon icon={Refresh01Icon} className="size-3.5" />
+          </Button>
+        ) : null}
         {actions}
       </div>
-      <CollapsibleContent className="source-control-section-content flex min-h-0 flex-1 flex-col overflow-hidden"><SourceSectionBody render={children} /></CollapsibleContent>
+      <CollapsibleContent className="source-control-section-content flex min-h-0 flex-1 flex-col overflow-hidden">
+        <SourceSectionBody render={children} />
+      </CollapsibleContent>
     </Collapsible>
   );
 }
@@ -612,11 +712,11 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     (value: number) => formatSourceControlNumber(value, locale),
     [locale],
   );
-  const preferences = useAppStore((state) => (
+  const preferences = useAppStore((state) =>
     state.workspaceSession?.workspaceId === workspaceId
       ? state.workspaceSession.sidebar.sourceControl
-      : undefined
-  ));
+      : undefined,
+  );
   const openGitDiff = useAppStore((state) => state.openGitDiff);
   const setPreferences = useAppStore((state) => state.setSourceControlPreferences);
   const syncProject = useAppStore((state) => state.syncProject);
@@ -628,25 +728,54 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   const status = snapshot.status ?? EMPTY_STATUS;
   const branches = snapshot.branches ?? EMPTY_BRANCHES;
   const remotes = snapshot.remotes ?? EMPTY_REMOTES;
-  const [history, setHistory] = useState<GitHistoryItem[]>(() => [...(restoredViewState?.history ?? [])]);
-  const [historyError, setHistoryError] = useState<string | undefined>(restoredViewState?.historyError);
-  const [historyCursor, setHistoryCursor] = useState<string | null | undefined>(restoredViewState?.historyCursor);
+  const [history, setHistory] = useState<GitHistoryItem[]>(() => [
+    ...(restoredViewState?.history ?? []),
+  ]);
+  const [historyError, setHistoryError] = useState<string | undefined>(
+    restoredViewState?.historyError,
+  );
+  const [historyCursor, setHistoryCursor] = useState<string | null | undefined>(
+    restoredViewState?.historyCursor,
+  );
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyQuery, setHistoryQuery] = useState(restoredViewState?.historyQuery ?? '');
-  const [debouncedHistoryQuery, setDebouncedHistoryQuery] = useState(restoredViewState?.debouncedHistoryQuery ?? '');
-  const [historyAuthors, setHistoryAuthors] = useState<GitHistoryAuthor[]>(() => [...(restoredViewState?.historyAuthors ?? [])]);
+  const [debouncedHistoryQuery, setDebouncedHistoryQuery] = useState(
+    restoredViewState?.debouncedHistoryQuery ?? '',
+  );
+  const [historyAuthors, setHistoryAuthors] = useState<GitHistoryAuthor[]>(() => [
+    ...(restoredViewState?.historyAuthors ?? []),
+  ]);
   const [historyAuthorsLoading, setHistoryAuthorsLoading] = useState(false);
-  const [selectedAuthorEmails, setSelectedAuthorEmails] = useState<string[]>(() => [...(restoredViewState?.selectedAuthorEmails ?? [])]);
-  const [historyDatePreset, setHistoryDatePreset] = useState<HistoryDatePreset>(restoredViewState?.historyDatePreset ?? 'all');
-  const [historyCustomAfter, setHistoryCustomAfter] = useState(restoredViewState?.historyCustomAfter ?? '');
-  const [historyCustomBefore, setHistoryCustomBefore] = useState(restoredViewState?.historyCustomBefore ?? '');
-  const [expandedHistoryCommits, setExpandedHistoryCommits] = useState<Set<string>>(() => new Set(restoredViewState?.expandedHistoryCommits ?? []));
-  const [historyFiles, setHistoryFiles] = useState<Record<string, Array<{ path: string; previousPath?: string; status: GitFileStatus }>>>(() => ({ ...restoredViewState?.historyFiles }));
+  const [selectedAuthorEmails, setSelectedAuthorEmails] = useState<string[]>(() => [
+    ...(restoredViewState?.selectedAuthorEmails ?? []),
+  ]);
+  const [historyDatePreset, setHistoryDatePreset] = useState<HistoryDatePreset>(
+    restoredViewState?.historyDatePreset ?? 'all',
+  );
+  const [historyCustomAfter, setHistoryCustomAfter] = useState(
+    restoredViewState?.historyCustomAfter ?? '',
+  );
+  const [historyCustomBefore, setHistoryCustomBefore] = useState(
+    restoredViewState?.historyCustomBefore ?? '',
+  );
+  const [expandedHistoryCommits, setExpandedHistoryCommits] = useState<Set<string>>(
+    () => new Set(restoredViewState?.expandedHistoryCommits ?? []),
+  );
+  const [historyFiles, setHistoryFiles] = useState<
+    Record<string, Array<{ path: string; previousPath?: string; status: GitFileStatus }>>
+  >(() => ({ ...restoredViewState?.historyFiles }));
   const [historyFilesLoading, setHistoryFilesLoading] = useState<Set<string>>(() => new Set());
-  const [worktreeHistoryExpanded, setWorktreeHistoryExpanded] = useState(restoredViewState?.worktreeHistoryExpanded ?? false);
-  const [collapsedHistoryPaths, setCollapsedHistoryPaths] = useState<Set<string>>(() => new Set(restoredViewState?.collapsedHistoryPaths ?? []));
+  const [worktreeHistoryExpanded, setWorktreeHistoryExpanded] = useState(
+    restoredViewState?.worktreeHistoryExpanded ?? false,
+  );
+  const [collapsedHistoryPaths, setCollapsedHistoryPaths] = useState<Set<string>>(
+    () => new Set(restoredViewState?.collapsedHistoryPaths ?? []),
+  );
   const busy = useSyncExternalStore(
-    useCallback((listener) => subscribeSourceControlOperation(workspaceId, listener), [workspaceId]),
+    useCallback(
+      (listener) => subscribeSourceControlOperation(workspaceId, listener),
+      [workspaceId],
+    ),
     useCallback(() => getSourceControlOperationBusy(workspaceId), [workspaceId]),
   );
   const [foregroundRefreshing, setForegroundRefreshing] = useState(false);
@@ -691,45 +820,66 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   const tagNameId = useId();
   const tagMessageId = useId();
   const previousChangeRowTopsRef = useRef<Map<string, number> | undefined>(undefined);
-  const previousSectionLayoutRef = useRef<{ heights: Map<SectionId, number>; duration: number } | undefined>(undefined);
+  const previousSectionLayoutRef = useRef<
+    { heights: Map<SectionId, number>; duration: number } | undefined
+  >(undefined);
   const collapsedChangeAreasRef = useRef(collapsedChangeAreas);
   const preferencesRef = useRef(preferences);
   collapsedChangeAreasRef.current = collapsedChangeAreas;
   preferencesRef.current = preferences;
-  const collapsed = useMemo(() => new Set(preferences?.collapsedSections ?? []), [preferences?.collapsedSections]);
+  const collapsed = useMemo(
+    () => new Set(preferences?.collapsedSections ?? []),
+    [preferences?.collapsedSections],
+  );
   const commitsExpanded = !collapsed.has('commits');
   const historyGraphMetrics = useHistoryGraphMetrics(historyViewportRef, !collapsed.has('commits'));
   const collapsedBranchPaths = useMemo(
     () => new Set(preferences?.collapsedBranchPaths ?? []),
     [preferences?.collapsedBranchPaths],
   );
-  const target = useMemo(() => snapshot.status ? resolveComparisonTarget(preferences?.targetBranch ?? null, status, branches, remotes) : null, [snapshot.status, status, branches, remotes, preferences?.targetBranch]);
+  const target = useMemo(
+    () =>
+      snapshot.status
+        ? resolveComparisonTarget(preferences?.targetBranch ?? null, status, branches, remotes)
+        : null,
+    [snapshot.status, status, branches, remotes, preferences?.targetBranch],
+  );
   const activeCompare = compare?.target === target ? compare : undefined;
   const historyScope = historyContext?.scope;
   historyScopeRef.current = historyScope;
   const historyScopeKey = getHistoryScopeKey(historyScope);
   const retainedViewStateRef = useRef(restoredViewState);
   const historyRemoteNames = useMemo(
-    () => remotes.map((remote) => remote.name).toSorted((left, right) => right.length - left.length),
+    () =>
+      remotes.map((remote) => remote.name).toSorted((left, right) => right.length - left.length),
     [remotes],
   );
   const historyDateFilter = useMemo(
     () => buildHistoryDateFilter(historyDatePreset, historyCustomAfter, historyCustomBefore),
     [historyCustomAfter, historyCustomBefore, historyDatePreset],
   );
-  const historyFilter = useMemo<GitHistoryFilter>(() => ({
-    query: debouncedHistoryQuery.trim(),
-    authorEmails: selectedAuthorEmails,
-    ...historyDateFilter,
-  }), [debouncedHistoryQuery, historyDateFilter, selectedAuthorEmails]);
+  const historyFilter = useMemo<GitHistoryFilter>(
+    () => ({
+      query: debouncedHistoryQuery.trim(),
+      authorEmails: selectedAuthorEmails,
+      ...historyDateFilter,
+    }),
+    [debouncedHistoryQuery, historyDateFilter, selectedAuthorEmails],
+  );
   const historyFilterKey = useMemo(() => JSON.stringify(historyFilter), [historyFilter]);
   const historyIsFiltered = Boolean(
-    historyFilter.query || historyFilter.authorEmails.length || historyFilter.after || historyFilter.before,
+    historyFilter.query ||
+    historyFilter.authorEmails.length ||
+    historyFilter.after ||
+    historyFilter.before,
   );
   const historyStale = snapshot.stale.has('history');
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedHistoryQuery(historyQuery), HISTORY_SEARCH_DEBOUNCE_MS);
+    const timer = window.setTimeout(
+      () => setDebouncedHistoryQuery(historyQuery),
+      HISTORY_SEARCH_DEBOUNCE_MS,
+    );
     return () => window.clearTimeout(timer);
   }, [historyQuery]);
 
@@ -781,30 +931,33 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     worktreeHistoryExpanded,
   };
 
-  useEffect(() => () => {
-    const current = liveViewStateRef.current;
-    writeSourceControlViewState(workspaceId, {
-      changesScrollTop: changesViewportRef.current?.scrollTop ?? 0,
-      collapsedHistoryPaths: new Set(current.collapsedHistoryPaths),
-      debouncedHistoryQuery: current.debouncedHistoryQuery,
-      expandedHistoryCommits: new Set(current.expandedHistoryCommits),
-      filterKey: current.historyFilterKey,
-      history: current.history,
-      historyAuthors: current.historyAuthors,
-      historyCursor: current.historyCursor,
-      historyCustomAfter: current.historyCustomAfter,
-      historyCustomBefore: current.historyCustomBefore,
-      historyDatePreset: current.historyDatePreset,
-      historyError: current.historyError,
-      historyFiles: current.historyFiles,
-      historyQuery: current.historyQuery,
-      historyRevision: current.historyRevision,
-      historyScrollTop: historyViewportRef.current?.scrollTop ?? 0,
-      scopeKey: current.historyScopeKey,
-      selectedAuthorEmails: current.selectedAuthorEmails,
-      worktreeHistoryExpanded: current.worktreeHistoryExpanded,
-    });
-  }, [workspaceId]);
+  useEffect(
+    () => () => {
+      const current = liveViewStateRef.current;
+      writeSourceControlViewState(workspaceId, {
+        changesScrollTop: changesViewportRef.current?.scrollTop ?? 0,
+        collapsedHistoryPaths: new Set(current.collapsedHistoryPaths),
+        debouncedHistoryQuery: current.debouncedHistoryQuery,
+        expandedHistoryCommits: new Set(current.expandedHistoryCommits),
+        filterKey: current.historyFilterKey,
+        history: current.history,
+        historyAuthors: current.historyAuthors,
+        historyCursor: current.historyCursor,
+        historyCustomAfter: current.historyCustomAfter,
+        historyCustomBefore: current.historyCustomBefore,
+        historyDatePreset: current.historyDatePreset,
+        historyError: current.historyError,
+        historyFiles: current.historyFiles,
+        historyQuery: current.historyQuery,
+        historyRevision: current.historyRevision,
+        historyScrollTop: historyViewportRef.current?.scrollTop ?? 0,
+        scopeKey: current.historyScopeKey,
+        selectedAuthorEmails: current.selectedAuthorEmails,
+        worktreeHistoryExpanded: current.worktreeHistoryExpanded,
+      });
+    },
+    [workspaceId],
+  );
 
   useEffect(() => {
     historyRequestGeneration.current += 1;
@@ -813,11 +966,11 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     const restored = retainedViewStateRef.current;
     if (restored && !historyScope) return;
     if (
-      restored
-      && restored.scopeKey === historyScopeKey
-      && restored.filterKey === historyFilterKey
-      && restored.historyRevision === snapshot.historyRevision
-      && !snapshot.stale.has('history')
+      restored &&
+      restored.scopeKey === historyScopeKey &&
+      restored.filterKey === historyFilterKey &&
+      restored.historyRevision === snapshot.historyRevision &&
+      !snapshot.stale.has('history')
     ) {
       retainedViewStateRef.current = undefined;
       return;
@@ -848,7 +1001,16 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   }, [preferences?.collapsedChangeAreas]);
 
   useEffect(() => {
-    if (!snapshot.validated || snapshot.pending.has('historyContext') || snapshot.errors.historyContext || !preferences || preferences.historyFollowComparison || preferences.historyRefFilter.mode !== 'custom' || !historyContext) return;
+    if (
+      !snapshot.validated ||
+      snapshot.pending.has('historyContext') ||
+      snapshot.errors.historyContext ||
+      !preferences ||
+      preferences.historyFollowComparison ||
+      preferences.historyRefFilter.mode !== 'custom' ||
+      !historyContext
+    )
+      return;
     const available = new Set(historyContext.refs.map((ref) => ref.fullName));
     const refs = preferences.historyRefFilter.refs.filter((ref) => available.has(ref));
     if (refs.length === preferences.historyRefFilter.refs.length) return;
@@ -856,7 +1018,14 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
       ...preferences,
       historyRefFilter: refs.length ? { mode: 'custom', refs } : { mode: 'auto' },
     });
-  }, [historyContext, preferences, setPreferences, snapshot.validated, snapshot.pending, snapshot.errors.historyContext]);
+  }, [
+    historyContext,
+    preferences,
+    setPreferences,
+    snapshot.validated,
+    snapshot.pending,
+    snapshot.errors.historyContext,
+  ]);
 
   useEffect(() => {
     historyRequestGeneration.current += 1;
@@ -895,33 +1064,36 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     setClosingAreas(new Set());
   }, [restoredViewState, workspaceId]);
 
-  useEffect(() => () => {
-    for (const timer of areaTransitionTimersRef.current.values()) window.clearTimeout(timer);
-    for (const animation of areaLayoutAnimationsRef.current) animation.cancel();
-    for (const animation of sectionLayoutAnimationsRef.current) animation.cancel();
-    window.clearTimeout(mutationRefreshSuppressionTimerRef.current);
-  }, []);
-
-  const refreshSelection = useMemo(
-    () => createSourceControlSelection(preferences),
-    [preferences],
+  useEffect(
+    () => () => {
+      for (const timer of areaTransitionTimersRef.current.values()) window.clearTimeout(timer);
+      for (const animation of areaLayoutAnimationsRef.current) animation.cancel();
+      for (const animation of sectionLayoutAnimationsRef.current) animation.cancel();
+      window.clearTimeout(mutationRefreshSuppressionTimerRef.current);
+    },
+    [],
   );
 
+  const refreshSelection = useMemo(() => createSourceControlSelection(preferences), [preferences]);
+
   /** Reuses valid cached data and limits the global loading affordance to explicit refreshes. */
-  const refresh = useCallback(async (
-    showLoading = false,
-    kind: SourceControlRefreshKind = 'full',
-    ifNeeded = false,
-    maxAgeMs = Number.POSITIVE_INFINITY,
-  ): Promise<void> => {
-    if (showLoading) setForegroundRefreshing(true);
-    try {
-      if (ifNeeded) await data.refreshIfNeeded(refreshSelection, kind, maxAgeMs);
-      else await data.refresh(refreshSelection, kind);
-    } finally {
-      if (showLoading) setForegroundRefreshing(false);
-    }
-  }, [data, refreshSelection]);
+  const refresh = useCallback(
+    async (
+      showLoading = false,
+      kind: SourceControlRefreshKind = 'full',
+      ifNeeded = false,
+      maxAgeMs = Number.POSITIVE_INFINITY,
+    ): Promise<void> => {
+      if (showLoading) setForegroundRefreshing(true);
+      try {
+        if (ifNeeded) await data.refreshIfNeeded(refreshSelection, kind, maxAgeMs);
+        else await data.refresh(refreshSelection, kind);
+      } finally {
+        if (showLoading) setForegroundRefreshing(false);
+      }
+    },
+    [data, refreshSelection],
+  );
 
   useEffect(() => {
     if (active) void refresh(false, 'full', true, SOURCE_CONTROL_ACTIVATION_MAX_AGE_MS);
@@ -930,9 +1102,12 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   useEffect(() => {
     if (active && commitsExpanded) void refresh(false, 'full', true);
   }, [active, commitsExpanded, refresh]);
-  const loadVisibleBranchDetails = useCallback((visible: readonly GitBranch[]) => {
-    void data.loadDivergence(visible);
-  }, [data]);
+  const loadVisibleBranchDetails = useCallback(
+    (visible: readonly GitBranch[]) => {
+      void data.loadDivergence(visible);
+    },
+    [data],
+  );
 
   useEffect(() => {
     let timer: number | undefined;
@@ -996,24 +1171,36 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   }, [refresh]);
 
   /** Persists one section visibility change without replacing other Workspace preferences. */
-  const setCollapsed = useCallback((id: SectionId, value: boolean) => {
-    if (!preferences) return;
-    const container = sectionsContainerRef.current;
-    for (const animation of sectionLayoutAnimationsRef.current) animation.cancel();
-    sectionLayoutAnimationsRef.current = [];
-    previousSectionLayoutRef.current = !container || window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      ? undefined
-      : {
-          heights: new Map(SECTION_IDS.map((sectionId) => {
-            const section = container.querySelector<HTMLElement>(`[data-source-control-section="${sectionId}"]`);
-            return [sectionId, section?.getBoundingClientRect().height ?? 0];
-          })),
-          duration: value ? SECTION_COLLAPSE_DURATION_MS : SECTION_EXPAND_DURATION_MS,
-        };
-    const next = new Set(preferences.collapsedSections);
-    if (value) next.add(id); else next.delete(id);
-    void setPreferences({ ...preferences, collapsedSections: SECTION_IDS.filter((section) => next.has(section)) });
-  }, [preferences, setPreferences]);
+  const setCollapsed = useCallback(
+    (id: SectionId, value: boolean) => {
+      if (!preferences) return;
+      const container = sectionsContainerRef.current;
+      for (const animation of sectionLayoutAnimationsRef.current) animation.cancel();
+      sectionLayoutAnimationsRef.current = [];
+      previousSectionLayoutRef.current =
+        !container || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? undefined
+          : {
+              heights: new Map(
+                SECTION_IDS.map((sectionId) => {
+                  const section = container.querySelector<HTMLElement>(
+                    `[data-source-control-section="${sectionId}"]`,
+                  );
+                  return [sectionId, section?.getBoundingClientRect().height ?? 0];
+                }),
+              ),
+              duration: value ? SECTION_COLLAPSE_DURATION_MS : SECTION_EXPAND_DURATION_MS,
+            };
+      const next = new Set(preferences.collapsedSections);
+      if (value) next.add(id);
+      else next.delete(id);
+      void setPreferences({
+        ...preferences,
+        collapsedSections: SECTION_IDS.filter((section) => next.has(section)),
+      });
+    },
+    [preferences, setPreferences],
+  );
 
   /** Stops collapse redistribution before a direct section boundary gesture begins. */
   const startSectionResize = useCallback((): void => {
@@ -1023,61 +1210,77 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   }, []);
 
   /** Applies one temporary adjacent-pair height without persisting pointer frames. */
-  const previewSectionResize = useCallback((
-    currentId: ResizableSourceControlSectionId,
-    previousId: SectionId,
-    pair: SourceControlSectionPair,
-    currentCollapsed: boolean,
-  ): void => {
-    setSectionResizePreview(currentCollapsed
-      ? { [previousId]: pair.previousHeight }
-      : {
-          [currentId]: pair.currentHeight,
-          [previousId]: pair.previousHeight,
-        });
-  }, []);
+  const previewSectionResize = useCallback(
+    (
+      currentId: ResizableSourceControlSectionId,
+      previousId: SectionId,
+      pair: SourceControlSectionPair,
+      currentCollapsed: boolean,
+    ): void => {
+      setSectionResizePreview(
+        currentCollapsed
+          ? { [previousId]: pair.previousHeight }
+          : {
+              [currentId]: pair.currentHeight,
+              [previousId]: pair.previousHeight,
+            },
+      );
+    },
+    [],
+  );
 
   /** Persists resizable section heights while leaving Changes as the remaining flex area. */
-  const commitSectionResize = useCallback((
-    currentId: ResizableSourceControlSectionId,
-    previousId: SectionId,
-    pair: SourceControlSectionPair,
-    currentCollapsed: boolean,
-  ): void => {
-    const currentPreferences = preferencesRef.current;
-    if (!currentPreferences) return;
-    const normalizeHeight = (height: number, id: ResizableSourceControlSectionId): number => (
-      Math.min(4096, Math.max(SOURCE_CONTROL_SECTION_MIN_HEIGHTS[id], Math.round(height)))
-    );
-    const sectionHeights = { ...currentPreferences.sectionHeights };
-    if (!currentCollapsed) {
-      sectionHeights[currentId] = normalizeHeight(pair.currentHeight, currentId);
-    }
-    if (previousId !== 'changes') {
-      sectionHeights[previousId] = normalizeHeight(pair.previousHeight, previousId);
-    }
-    void setPreferences({ ...currentPreferences, sectionHeights });
-    setSectionResizePreview({});
-  }, [setPreferences]);
+  const commitSectionResize = useCallback(
+    (
+      currentId: ResizableSourceControlSectionId,
+      previousId: SectionId,
+      pair: SourceControlSectionPair,
+      currentCollapsed: boolean,
+    ): void => {
+      const currentPreferences = preferencesRef.current;
+      if (!currentPreferences) return;
+      const normalizeHeight = (height: number, id: ResizableSourceControlSectionId): number =>
+        Math.min(4096, Math.max(SOURCE_CONTROL_SECTION_MIN_HEIGHTS[id], Math.round(height)));
+      const sectionHeights = { ...currentPreferences.sectionHeights };
+      if (!currentCollapsed) {
+        sectionHeights[currentId] = normalizeHeight(pair.currentHeight, currentId);
+      }
+      if (previousId !== 'changes') {
+        sectionHeights[previousId] = normalizeHeight(pair.previousHeight, previousId);
+      }
+      void setPreferences({ ...currentPreferences, sectionHeights });
+      setSectionResizePreview({});
+    },
+    [setPreferences],
+  );
 
   /** Persists the independent Commits range without changing Header comparison ownership. */
-  const setHistoryRefFilter = useCallback((filter: HistoryRefFilter): void => {
-    if (!preferences) return;
-    void setPreferences({ ...preferences, historyRefFilter: filter });
-  }, [preferences, setPreferences]);
+  const setHistoryRefFilter = useCallback(
+    (filter: HistoryRefFilter): void => {
+      if (!preferences) return;
+      void setPreferences({ ...preferences, historyRefFilter: filter });
+    },
+    [preferences, setPreferences],
+  );
 
   /** Lets the Header comparison temporarily own or release the Commits range. */
-  const setHistoryFollowComparison = useCallback((pressed: boolean): void => {
-    if (!preferences) return;
-    void setPreferences({ ...preferences, historyFollowComparison: pressed });
-  }, [preferences, setPreferences]);
+  const setHistoryFollowComparison = useCallback(
+    (pressed: boolean): void => {
+      if (!preferences) return;
+      void setPreferences({ ...preferences, historyFollowComparison: pressed });
+    },
+    [preferences, setPreferences],
+  );
 
   /** Persists a changed comparison target without subscribing the picker to unrelated panel state. */
-  const setComparisonTarget = useCallback((value: string): void => {
-    const currentPreferences = preferencesRef.current;
-    if (!currentPreferences || currentPreferences.targetBranch === value) return;
-    void setPreferences({ ...currentPreferences, targetBranch: value });
-  }, [setPreferences]);
+  const setComparisonTarget = useCallback(
+    (value: string): void => {
+      const currentPreferences = preferencesRef.current;
+      if (!currentPreferences || currentPreferences.targetBranch === value) return;
+      void setPreferences({ ...currentPreferences, targetBranch: value });
+    },
+    [setPreferences],
+  );
 
   /** Interpolates all sibling heights together so flex redistribution remains continuous in both directions. */
   useLayoutEffect(() => {
@@ -1089,7 +1292,9 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     // Read every final height before starting any animation because applying a flex keyframe
     // immediately changes sibling geometry and would otherwise corrupt later measurements.
     const sectionMeasurements = SECTION_IDS.flatMap((sectionId) => {
-      const section = container.querySelector<HTMLElement>(`[data-source-control-section="${sectionId}"]`);
+      const section = container.querySelector<HTMLElement>(
+        `[data-source-control-section="${sectionId}"]`,
+      );
       const previousHeight = previousLayout.heights.get(sectionId);
       if (!section || previousHeight === undefined) return [];
       const nextHeight = section.getBoundingClientRect().height;
@@ -1098,19 +1303,29 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     });
 
     // Start animations only after the complete final layout snapshot is stable.
-    const animations = sectionMeasurements.map(({ section, previousHeight, nextHeight }) => (
+    const animations = sectionMeasurements.map(({ section, previousHeight, nextHeight }) =>
       section.animate(
         [
-          { flexBasis: `${previousHeight}px`, flexGrow: '0', flexShrink: '0', minHeight: `${previousHeight}px` },
-          { flexBasis: `${nextHeight}px`, flexGrow: '0', flexShrink: '0', minHeight: `${nextHeight}px` },
+          {
+            flexBasis: `${previousHeight}px`,
+            flexGrow: '0',
+            flexShrink: '0',
+            minHeight: `${previousHeight}px`,
+          },
+          {
+            flexBasis: `${nextHeight}px`,
+            flexGrow: '0',
+            flexShrink: '0',
+            minHeight: `${nextHeight}px`,
+          },
         ],
         {
           duration: previousLayout.duration,
           easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
           fill: 'both',
         },
-      )
-    ));
+      ),
+    );
     sectionLayoutAnimationsRef.current = animations;
     void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
       if (sectionLayoutAnimationsRef.current !== animations) return;
@@ -1120,29 +1335,39 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   }, [collapsed]);
 
   /** Persists one canonical compact-directory collapse while clearing legacy keys from its merged chain. */
-  const toggleFolder = useCallback((keys: readonly string[], expanded: boolean) => {
-    if (!preferences) return;
-    const next = new Set(preferences.collapsedBranchPaths);
-    for (const key of keys) next.delete(key);
-    const canonicalKey = keys.at(-1);
-    if (expanded && canonicalKey) next.add(canonicalKey);
-    void setPreferences({ ...preferences, collapsedBranchPaths: [...next] });
-  }, [preferences, setPreferences]);
+  const toggleFolder = useCallback(
+    (keys: readonly string[], expanded: boolean) => {
+      if (!preferences) return;
+      const next = new Set(preferences.collapsedBranchPaths);
+      for (const key of keys) next.delete(key);
+      const canonicalKey = keys.at(-1);
+      if (expanded && canonicalKey) next.add(canonicalKey);
+      void setPreferences({ ...preferences, collapsedBranchPaths: [...next] });
+    },
+    [preferences, setPreferences],
+  );
 
   /** Persists the canonical area order while retaining unrelated Source Control preferences. */
-  const persistCollapsedChangeAreas = useCallback((areas: ReadonlySet<GitFileArea>): void => {
-    const current = preferencesRef.current;
-    if (!current) return;
-    void setPreferences({
-      ...current,
-      collapsedChangeAreas: CHANGE_AREA_ORDER.filter((area) => areas.has(area)),
-    });
-  }, [setPreferences]);
+  const persistCollapsedChangeAreas = useCallback(
+    (areas: ReadonlySet<GitFileArea>): void => {
+      const current = preferencesRef.current;
+      if (!current) return;
+      void setPreferences({
+        ...current,
+        collapsedChangeAreas: CHANGE_AREA_ORDER.filter((area) => areas.has(area)),
+      });
+    },
+    [setPreferences],
+  );
 
   /** Captures visible logical row positions before the virtual projection changes. */
   const captureChangeRowLayout = useCallback((): void => {
     const viewport = changesViewportRef.current;
-    if (!viewport || viewport.dataset.scrolling === 'true' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (
+      !viewport ||
+      viewport.dataset.scrolling === 'true' ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
       previousChangeRowTopsRef.current = undefined;
       return;
     }
@@ -1162,114 +1387,140 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   }, []);
 
   /** Reverses or starts one area transition without changing virtual row geometry mid-animation. */
-  const toggleChangeArea = useCallback((area: GitFileArea): void => {
-    const activeTimer = areaTransitionTimersRef.current.get(area);
-    if (activeTimer !== undefined) window.clearTimeout(activeTimer);
-    areaTransitionTimersRef.current.delete(area);
+  const toggleChangeArea = useCallback(
+    (area: GitFileArea): void => {
+      const activeTimer = areaTransitionTimersRef.current.get(area);
+      if (activeTimer !== undefined) window.clearTimeout(activeTimer);
+      areaTransitionTimersRef.current.delete(area);
 
-    const shouldExpand = collapsedChangeAreasRef.current.has(area) || closingAreas.has(area);
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (shouldExpand) {
-      captureChangeRowLayout();
-      const nextCollapsed = new Set(collapsedChangeAreasRef.current);
-      nextCollapsed.delete(area);
-      collapsedChangeAreasRef.current = nextCollapsed;
-      setCollapsedChangeAreas(nextCollapsed);
-      setClosingAreas((current) => {
-        const next = new Set(current);
-        next.delete(area);
-        return next;
-      });
-      if (!reduceMotion) {
-        setOpeningAreas((current) => new Set(current).add(area));
-        const timer = window.setTimeout(() => {
-          areaTransitionTimersRef.current.delete(area);
+      const shouldExpand = collapsedChangeAreasRef.current.has(area) || closingAreas.has(area);
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (shouldExpand) {
+        captureChangeRowLayout();
+        const nextCollapsed = new Set(collapsedChangeAreasRef.current);
+        nextCollapsed.delete(area);
+        collapsedChangeAreasRef.current = nextCollapsed;
+        setCollapsedChangeAreas(nextCollapsed);
+        setClosingAreas((current) => {
+          const next = new Set(current);
+          next.delete(area);
+          return next;
+        });
+        if (!reduceMotion) {
+          setOpeningAreas((current) => new Set(current).add(area));
+          const timer = window.setTimeout(() => {
+            areaTransitionTimersRef.current.delete(area);
+            setOpeningAreas((current) => {
+              const next = new Set(current);
+              next.delete(area);
+              return next;
+            });
+          }, CHANGE_AREA_OPEN_DURATION_MS);
+          areaTransitionTimersRef.current.set(area, timer);
+        } else {
           setOpeningAreas((current) => {
             const next = new Set(current);
             next.delete(area);
             return next;
           });
-        }, CHANGE_AREA_OPEN_DURATION_MS);
-        areaTransitionTimersRef.current.set(area, timer);
-      } else {
-        setOpeningAreas((current) => {
-          const next = new Set(current);
-          next.delete(area);
-          return next;
-        });
+        }
+        persistCollapsedChangeAreas(nextCollapsed);
+        return;
       }
-      persistCollapsedChangeAreas(nextCollapsed);
-      return;
-    }
 
-    setOpeningAreas((current) => {
-      const next = new Set(current);
-      next.delete(area);
-      return next;
-    });
-    if (reduceMotion) {
-      const nextCollapsed = new Set(collapsedChangeAreasRef.current).add(area);
-      collapsedChangeAreasRef.current = nextCollapsed;
-      setCollapsedChangeAreas(nextCollapsed);
-      persistCollapsedChangeAreas(nextCollapsed);
-      return;
-    }
-    setClosingAreas((current) => new Set(current).add(area));
-    const timer = window.setTimeout(() => {
-      areaTransitionTimersRef.current.delete(area);
-      captureChangeRowLayout();
-      const nextCollapsed = new Set(collapsedChangeAreasRef.current).add(area);
-      collapsedChangeAreasRef.current = nextCollapsed;
-      setCollapsedChangeAreas(nextCollapsed);
-      setClosingAreas((current) => {
+      setOpeningAreas((current) => {
         const next = new Set(current);
         next.delete(area);
         return next;
       });
-      persistCollapsedChangeAreas(nextCollapsed);
-    }, CHANGE_AREA_CLOSE_DURATION_MS);
-    areaTransitionTimersRef.current.set(area, timer);
-  }, [captureChangeRowLayout, closingAreas, persistCollapsedChangeAreas]);
+      if (reduceMotion) {
+        const nextCollapsed = new Set(collapsedChangeAreasRef.current).add(area);
+        collapsedChangeAreasRef.current = nextCollapsed;
+        setCollapsedChangeAreas(nextCollapsed);
+        persistCollapsedChangeAreas(nextCollapsed);
+        return;
+      }
+      setClosingAreas((current) => new Set(current).add(area));
+      const timer = window.setTimeout(() => {
+        areaTransitionTimersRef.current.delete(area);
+        captureChangeRowLayout();
+        const nextCollapsed = new Set(collapsedChangeAreasRef.current).add(area);
+        collapsedChangeAreasRef.current = nextCollapsed;
+        setCollapsedChangeAreas(nextCollapsed);
+        setClosingAreas((current) => {
+          const next = new Set(current);
+          next.delete(area);
+          return next;
+        });
+        persistCollapsedChangeAreas(nextCollapsed);
+      }, CHANGE_AREA_CLOSE_DURATION_MS);
+      areaTransitionTimersRef.current.set(area, timer);
+    },
+    [captureChangeRowLayout, closingAreas, persistCollapsedChangeAreas],
+  );
 
   /** Runs a mutation with shared busy, refresh, project sync, and error handling. */
-  const mutate = useCallback(async (operation: () => Promise<unknown>, projectChanged = false) => {
-    if (busy || !snapshot.validated) return;
-    await runSourceControlOperation(workspaceId, async () => {
-      mutationRefreshActiveRef.current = true;
-      try {
-        await operation();
-        if (projectChanged) await syncProject(projectId);
-      } catch (reason) {
-        toast.error(errorMessage(reason));
-      } finally {
-        // Runtime emits one mutation-origin invalidation after the RPC settles. Arm suppression before
-        // refreshing so that delayed transport cannot duplicate this completed-operation refresh.
-        mutationRefreshActiveRef.current = false;
-        suppressNextMutationRefreshRef.current = true;
-        window.clearTimeout(mutationRefreshSuppressionTimerRef.current);
-        mutationRefreshSuppressionTimerRef.current = window.setTimeout(() => {
-          suppressNextMutationRefreshRef.current = false;
-          mutationRefreshSuppressionTimerRef.current = undefined;
-        }, MUTATION_REFRESH_SUPPRESSION_TIMEOUT_MS);
-        await refresh();
-      }
-    });
-  }, [busy, projectId, refresh, syncProject, snapshot.validated]);
+  const mutate = useCallback(
+    async (operation: () => Promise<unknown>, projectChanged = false) => {
+      if (busy || !snapshot.validated) return;
+      await runSourceControlOperation(workspaceId, async () => {
+        mutationRefreshActiveRef.current = true;
+        try {
+          await operation();
+          if (projectChanged) await syncProject(projectId);
+        } catch (reason) {
+          toast.error(errorMessage(reason));
+        } finally {
+          // Runtime emits one mutation-origin invalidation after the RPC settles. Arm suppression before
+          // refreshing so that delayed transport cannot duplicate this completed-operation refresh.
+          mutationRefreshActiveRef.current = false;
+          suppressNextMutationRefreshRef.current = true;
+          window.clearTimeout(mutationRefreshSuppressionTimerRef.current);
+          mutationRefreshSuppressionTimerRef.current = window.setTimeout(() => {
+            suppressNextMutationRefreshRef.current = false;
+            mutationRefreshSuppressionTimerRef.current = undefined;
+          }, MUTATION_REFRESH_SUPPRESSION_TIMEOUT_MS);
+          await refresh();
+        }
+      });
+    },
+    [busy, projectId, refresh, syncProject, snapshot.validated],
+  );
 
   /** Opens a typed diff tab and lets the Runtime own snapshot resolution. */
-  const openDiff = useCallback((change: GitFileChange) => {
-    const source: GitDiffSource = change.area === 'committed' && target
-      ? { kind: 'committed', target, path: change.path, ...(change.previousPath ? { previousPath: change.previousPath } : {}) }
-      : { kind: 'status', area: change.area as 'conflict' | 'staged' | 'unstaged' | 'untracked', path: change.path, ...(change.previousPath ? { previousPath: change.previousPath } : {}) };
-    void openGitDiff(source, change.path);
-  }, [openGitDiff, target]);
+  const openDiff = useCallback(
+    (change: GitFileChange) => {
+      const source: GitDiffSource =
+        change.area === 'committed' && target
+          ? {
+              kind: 'committed',
+              target,
+              path: change.path,
+              ...(change.previousPath ? { previousPath: change.previousPath } : {}),
+            }
+          : {
+              kind: 'status',
+              area: change.area as 'conflict' | 'staged' | 'unstaged' | 'untracked',
+              path: change.path,
+              ...(change.previousPath ? { previousPath: change.previousPath } : {}),
+            };
+      void openGitDiff(source, change.path);
+    },
+    [openGitDiff, target],
+  );
 
   const allEntries = useMemo(
     () => [...(activeCompare?.entries ?? []), ...(status?.entries ?? [])],
     [activeCompare?.entries, status?.entries],
   );
   const rows = useMemo(
-    () => projectSourceControlRows(allEntries, preferences?.viewMode ?? 'tree', collapsedBranchPaths, collapsedChangeAreas),
+    () =>
+      projectSourceControlRows(
+        allEntries,
+        preferences?.viewMode ?? 'tree',
+        collapsedBranchPaths,
+        collapsedChangeAreas,
+      ),
     [allEntries, collapsedBranchPaths, collapsedChangeAreas, preferences?.viewMode],
   );
 
@@ -1278,7 +1529,12 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     previousChangeRowTopsRef.current = undefined;
     if (!previousTops?.size) return;
     const viewport = changesViewportRef.current;
-    if (!viewport || viewport.dataset.scrolling === 'true' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (
+      !viewport ||
+      viewport.dataset.scrolling === 'true' ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      return;
 
     for (const animation of areaLayoutAnimationsRef.current) animation.cancel();
     const animations: Animation[] = [];
@@ -1287,13 +1543,12 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
       if (previousTop === undefined) continue;
       const offset = previousTop - element.getBoundingClientRect().top;
       if (Math.abs(offset) < 0.5) continue;
-      animations.push(element.animate(
-        [{ translate: `0 ${offset}px` }, { translate: '0 0' }],
-        {
+      animations.push(
+        element.animate([{ translate: `0 ${offset}px` }, { translate: '0 0' }], {
           duration: CHANGE_AREA_LAYOUT_DURATION_MS,
           easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-        },
-      ));
+        }),
+      );
     }
     areaLayoutAnimationsRef.current = animations;
     void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
@@ -1302,90 +1557,158 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   }, [rows]);
 
   const rowById = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows]);
-  const rowLabels = useMemo(() => ({
-    areas: {
-      conflict: t('sourceControl.area.conflict'),
-      committed: t('sourceControl.area.committed'),
-      staged: t('sourceControl.area.staged'),
-      unstaged: t('sourceControl.area.unstaged'),
-      untracked: t('sourceControl.area.untracked'),
-    },
-    delete: t('sourceControl.deleteUntracked'),
-    discard: t('sourceControl.discardChanges'),
-    discardAll: t('sourceControl.discardAllChanges'),
-    stage: t('sourceControl.stageChanges'),
-    stageAll: t('sourceControl.stageAllChanges'),
-    unstage: t('sourceControl.unstageChanges'),
-  }), [t]);
-  const rowAdapter = useSourceControlRowAdapter({ busy: busy || !snapshot.validated, closingAreas, formatNumber, labels: rowLabels, openingAreas });
+  const rowLabels = useMemo(
+    () => ({
+      areas: {
+        conflict: t('sourceControl.area.conflict'),
+        committed: t('sourceControl.area.committed'),
+        staged: t('sourceControl.area.staged'),
+        unstaged: t('sourceControl.area.unstaged'),
+        untracked: t('sourceControl.area.untracked'),
+      },
+      delete: t('sourceControl.deleteUntracked'),
+      discard: t('sourceControl.discardChanges'),
+      discardAll: t('sourceControl.discardAllChanges'),
+      stage: t('sourceControl.stageChanges'),
+      stageAll: t('sourceControl.stageAllChanges'),
+      unstage: t('sourceControl.unstageChanges'),
+    }),
+    [t],
+  );
+  const rowAdapter = useSourceControlRowAdapter({
+    busy: busy || !snapshot.validated,
+    closingAreas,
+    formatNumber,
+    labels: rowLabels,
+    openingAreas,
+  });
 
   /** Delegates recycled row interactions without attaching handlers to every physical slot. */
-  const handleChangesClick = useCallback((event: ReactMouseEvent<HTMLDivElement>): void => {
-    const targetElement = event.target instanceof Element ? event.target : null;
-    const rowElement = targetElement?.closest<HTMLElement>('[data-change-row-id]');
-    const row = rowElement ? rowById.get(rowElement.dataset.changeRowId ?? '') : undefined;
-    if (!row) return;
+  const handleChangesClick = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>): void => {
+      const targetElement = event.target instanceof Element ? event.target : null;
+      const rowElement = targetElement?.closest<HTMLElement>('[data-change-row-id]');
+      const row = rowElement ? rowById.get(rowElement.dataset.changeRowId ?? '') : undefined;
+      if (!row) return;
 
-    const action = targetElement?.closest<HTMLElement>('[data-change-action]')?.dataset.changeAction;
-    if (action) {
-      event.stopPropagation();
-      if (busy) return;
-      if (action === 'stage' || action === 'unstage') {
-        const paths = row.actions[action];
-        if (paths.length) void mutate(() => changeSourceControlPaths(window.hearth.git, { workspaceId, action, paths }));
-        return;
+      const action =
+        targetElement?.closest<HTMLElement>('[data-change-action]')?.dataset.changeAction;
+      if (action) {
+        event.stopPropagation();
+        if (busy) return;
+        if (action === 'stage' || action === 'unstage') {
+          const paths = row.actions[action];
+          if (paths.length)
+            void mutate(() =>
+              changeSourceControlPaths(window.hearth.git, { workspaceId, action, paths }),
+            );
+          return;
+        }
+        if (action === 'delete' || action === 'discard') {
+          const paths = row.actions.discard;
+          if (paths.length)
+            setDestructiveRequest({
+              kind: 'discard',
+              label:
+                row.kind === 'file' ? row.path : `${row.label} (${formatNumber(row.fileCount)})`,
+              area: row.area,
+              paths,
+            });
+          return;
+        }
       }
-      if (action === 'delete' || action === 'discard') {
-        const paths = row.actions.discard;
-        if (paths.length) setDestructiveRequest({
-          kind: 'discard',
-          label: row.kind === 'file' ? row.path : `${row.label} (${formatNumber(row.fileCount)})`,
-          area: row.area,
-          paths,
-        });
-        return;
-      }
-    }
 
-    if (row.kind === 'area') toggleChangeArea(row.area);
-    else if (row.kind === 'directory') toggleFolder(row.collapseKeys, row.expanded);
-    else if (row.kind === 'file' && row.change) openDiff(row.change);
-  }, [busy, formatNumber, mutate, openDiff, rowById, toggleChangeArea, toggleFolder, workspaceId]);
+      if (row.kind === 'area') toggleChangeArea(row.area);
+      else if (row.kind === 'directory') toggleFolder(row.collapseKeys, row.expanded);
+      else if (row.kind === 'file' && row.change) openDiff(row.change);
+    },
+    [busy, formatNumber, mutate, openDiff, rowById, toggleChangeArea, toggleFolder, workspaceId],
+  );
 
-  const historyDateInvalid = historyDatePreset === 'custom'
-    && Boolean(historyCustomAfter && historyCustomBefore && historyCustomAfter > historyCustomBefore);
+  const historyDateInvalid =
+    historyDatePreset === 'custom' &&
+    Boolean(historyCustomAfter && historyCustomBefore && historyCustomAfter > historyCustomBefore);
 
   /** Loads the next stable filtered history page and rejects stale query completions. */
-  const loadHistory = useCallback((reset = false): boolean => {
-    // Use reactive scope state to retry initial loading when refresh supplies both immutable heads.
-    const hasHistory = historyScope?.mode === 'all'
-      ? Boolean(historyContext?.refs.length)
-      : Boolean(historyScope?.heads.length);
-    const currentData = data.getSnapshot();
-    if (!active || !commitsExpanded || currentData.stale.has('history') || currentData.errors.historyContext
-      || ['branches', 'remotes', 'historyContext'].some((area) => currentData.pending.has(area as 'branches' | 'remotes' | 'historyContext'))) return false;
-    if (!historyScope || !hasHistory || historyDateInvalid || historyLoading || (!reset && historyCursor === null)) return false;
-    const generation = reset ? ++historyRequestGeneration.current : historyRequestGeneration.current;
-    setHistoryLoading(true);
-    void data.history(
-      historyScope,
+  const loadHistory = useCallback(
+    (reset = false): boolean => {
+      // Use reactive scope state to retry initial loading when refresh supplies both immutable heads.
+      const hasHistory =
+        historyScope?.mode === 'all'
+          ? Boolean(historyContext?.refs.length)
+          : Boolean(historyScope?.heads.length);
+      const currentData = data.getSnapshot();
+      if (
+        !active ||
+        !commitsExpanded ||
+        currentData.stale.has('history') ||
+        currentData.errors.historyContext ||
+        ['branches', 'remotes', 'historyContext'].some((area) =>
+          currentData.pending.has(area as 'branches' | 'remotes' | 'historyContext'),
+        )
+      )
+        return false;
+      if (
+        !historyScope ||
+        !hasHistory ||
+        historyDateInvalid ||
+        historyLoading ||
+        (!reset && historyCursor === null)
+      )
+        return false;
+      const generation = reset
+        ? ++historyRequestGeneration.current
+        : historyRequestGeneration.current;
+      setHistoryLoading(true);
+      void data
+        .history(historyScope, historyFilter, reset ? undefined : (historyCursor ?? undefined))
+        .then((page) => {
+          if (
+            generation !== historyRequestGeneration.current ||
+            data.getSnapshot().stale.has('history') ||
+            !historyScopesEqual(page.snapshotScope, historyScopeRef.current)
+          )
+            return;
+          setHistory((current) =>
+            reset
+              ? page.items
+              : [
+                  ...current,
+                  ...page.items.filter(
+                    (item) => !current.some((existing) => existing.id === item.id),
+                  ),
+                ],
+          );
+          setHistoryCursor(page.nextCursor);
+        })
+        .catch((reason) => {
+          if (
+            generation === historyRequestGeneration.current &&
+            !data.getSnapshot().stale.has('history')
+          ) {
+            const message = errorMessage(reason);
+            if (/history range changed|INVALID_GIT_HISTORY_SCOPE/.test(message)) void refresh();
+            else setHistoryError(message);
+          }
+        })
+        .finally(() => {
+          if (generation === historyRequestGeneration.current) setHistoryLoading(false);
+        });
+      return true;
+    },
+    [
+      active,
+      commitsExpanded,
+      historyContext?.refs.length,
+      historyCursor,
+      historyDateInvalid,
       historyFilter,
-      reset ? undefined : historyCursor ?? undefined,
-    ).then((page) => {
-      if (generation !== historyRequestGeneration.current || data.getSnapshot().stale.has('history') || !historyScopesEqual(page.snapshotScope, historyScopeRef.current)) return;
-      setHistory((current) => reset ? page.items : [...current, ...page.items.filter((item) => !current.some((existing) => existing.id === item.id))]);
-      setHistoryCursor(page.nextCursor);
-    }).catch((reason) => {
-      if (generation === historyRequestGeneration.current && !data.getSnapshot().stale.has('history')) {
-        const message = errorMessage(reason);
-        if (/history range changed|INVALID_GIT_HISTORY_SCOPE/.test(message)) void refresh();
-        else setHistoryError(message);
-      }
-    }).finally(() => {
-      if (generation === historyRequestGeneration.current) setHistoryLoading(false);
-    });
-    return true;
-  }, [active, commitsExpanded, historyContext?.refs.length, historyCursor, historyDateInvalid, historyFilter, historyLoading, historyScope, refresh, data]);
+      historyLoading,
+      historyScope,
+      refresh,
+      data,
+    ],
+  );
 
   /** Requests the next history page from automatic proximity detection or the sentinel fallback. */
   const loadMoreHistory = useCallback((): void => {
@@ -1399,7 +1722,14 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   }, [historyCursor, loadHistory]);
 
   useEffect(() => {
-    if (commitsExpanded && !historyError && !snapshot.pending.has('historyContext') && !historyStale && historyCursor === undefined) loadHistory(true);
+    if (
+      commitsExpanded &&
+      !historyError &&
+      !snapshot.pending.has('historyContext') &&
+      !historyStale &&
+      historyCursor === undefined
+    )
+      loadHistory(true);
   }, [commitsExpanded, historyCursor, loadHistory, historyError, historyStale, snapshot.pending]);
 
   /** Loads and caches canonical authors only when the filter popover is opened. */
@@ -1410,74 +1740,100 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     const generation = ++historyAuthorsRequestGeneration.current;
     historyAuthorsScopeKeyRef.current = scopeKey;
     setHistoryAuthorsLoading(true);
-    void window.hearth.git.historyAuthors(workspaceId, scope).then((result) => {
-      if (generation === historyAuthorsRequestGeneration.current && !data.getSnapshot().stale.has('history') && historyScopesEqual(historyScopeRef.current, result.snapshotScope)) {
-        setHistoryAuthors(result.authors);
-      }
-    }).catch((reason) => {
-      if (generation === historyAuthorsRequestGeneration.current) {
-        historyAuthorsScopeKeyRef.current = undefined;
-        toast.error(errorMessage(reason));
-      }
-    }).finally(() => {
-      if (generation === historyAuthorsRequestGeneration.current) setHistoryAuthorsLoading(false);
-    });
+    void window.hearth.git
+      .historyAuthors(workspaceId, scope)
+      .then((result) => {
+        if (
+          generation === historyAuthorsRequestGeneration.current &&
+          !data.getSnapshot().stale.has('history') &&
+          historyScopesEqual(historyScopeRef.current, result.snapshotScope)
+        ) {
+          setHistoryAuthors(result.authors);
+        }
+      })
+      .catch((reason) => {
+        if (generation === historyAuthorsRequestGeneration.current) {
+          historyAuthorsScopeKeyRef.current = undefined;
+          toast.error(errorMessage(reason));
+        }
+      })
+      .finally(() => {
+        if (generation === historyAuthorsRequestGeneration.current) setHistoryAuthorsLoading(false);
+      });
   }, [data, historyAuthorsLoading, workspaceId]);
 
   /** Lazily loads one commit's files once and keeps expansion independent from the Git page cursor. */
-  const toggleHistoryCommit = useCallback((commit: string): void => {
-    const willExpand = !expandedHistoryCommits.has(commit);
-    setExpandedHistoryCommits((current) => {
-      const next = new Set(current);
-      if (willExpand) next.add(commit); else next.delete(commit);
-      return next;
-    });
-    if (!willExpand || historyFiles[commit] || historyFilesLoading.has(commit)) return;
-    setHistoryFilesLoading((current) => new Set(current).add(commit));
-    const snapshotScopeKey = getHistoryScopeKey(historyScopeRef.current);
-    void window.hearth.git.commitFiles(workspaceId, commit).then((files) => {
-      if (!data.getSnapshot().stale.has('history') && getHistoryScopeKey(historyScopeRef.current) === snapshotScopeKey) {
-        setHistoryFiles((current) => ({ ...current, [commit]: files }));
-      }
-    }).catch((reason) => toast.error(errorMessage(reason))).finally(() => {
-      setHistoryFilesLoading((current) => {
+  const toggleHistoryCommit = useCallback(
+    (commit: string): void => {
+      const willExpand = !expandedHistoryCommits.has(commit);
+      setExpandedHistoryCommits((current) => {
         const next = new Set(current);
-        next.delete(commit);
+        if (willExpand) next.add(commit);
+        else next.delete(commit);
         return next;
       });
-    });
-  }, [data, expandedHistoryCommits, historyFiles, historyFilesLoading, workspaceId]);
+      if (!willExpand || historyFiles[commit] || historyFilesLoading.has(commit)) return;
+      setHistoryFilesLoading((current) => new Set(current).add(commit));
+      const snapshotScopeKey = getHistoryScopeKey(historyScopeRef.current);
+      void window.hearth.git
+        .commitFiles(workspaceId, commit)
+        .then((files) => {
+          if (
+            !data.getSnapshot().stale.has('history') &&
+            getHistoryScopeKey(historyScopeRef.current) === snapshotScopeKey
+          ) {
+            setHistoryFiles((current) => ({ ...current, [commit]: files }));
+          }
+        })
+        .catch((reason) => toast.error(errorMessage(reason)))
+        .finally(() => {
+          setHistoryFilesLoading((current) => {
+            const next = new Set(current);
+            next.delete(commit);
+            return next;
+          });
+        });
+    },
+    [data, expandedHistoryCommits, historyFiles, historyFilesLoading, workspaceId],
+  );
 
   const historyGraphRows = useMemo(
-    () => projectHistoryGraphPage(
-      history,
-      EMPTY_HISTORY_GRAPH_STATE,
-      historyIsFiltered,
-      historyScope ? {
-        currentHead: historyScope.current?.revision,
-        currentRef: historyScope.current?.fullName,
-        upstreamHead: historyScope.upstream?.revision,
-        upstreamRef: historyScope.upstream?.fullName,
-        baseHead: historyScope.base?.revision,
-        baseRef: historyScope.base?.fullName,
-        comparisonHead: historyScope.comparison?.revision,
-        comparisonRef: historyScope.comparison?.fullName,
-        selectedRefs: historyScope.mode === 'all'
-          ? historyContext?.refs.map((ref) => ref.fullName)
-          : historyScope.heads.map((ref) => ref.fullName),
-      } : undefined,
-    ).rows,
+    () =>
+      projectHistoryGraphPage(
+        history,
+        EMPTY_HISTORY_GRAPH_STATE,
+        historyIsFiltered,
+        historyScope
+          ? {
+              currentHead: historyScope.current?.revision,
+              currentRef: historyScope.current?.fullName,
+              upstreamHead: historyScope.upstream?.revision,
+              upstreamRef: historyScope.upstream?.fullName,
+              baseHead: historyScope.base?.revision,
+              baseRef: historyScope.base?.fullName,
+              comparisonHead: historyScope.comparison?.revision,
+              comparisonRef: historyScope.comparison?.fullName,
+              selectedRefs:
+                historyScope.mode === 'all'
+                  ? historyContext?.refs.map((ref) => ref.fullName)
+                  : historyScope.heads.map((ref) => ref.fullName),
+            }
+          : undefined,
+      ).rows,
     [history, historyContext?.refs, historyIsFiltered, historyScope],
   );
 
   const historyDisplayRows = useMemo<HistoryVirtualRow[]>(() => {
     const displayRows: HistoryVirtualRow[] = [];
     const currentHead = historyScope?.current?.revision;
-    const currentInRange = Boolean(currentHead && (
-      historyScope?.mode === 'all' || historyScope?.heads.some((ref) => ref.revision === currentHead)
-    ));
+    const currentInRange = Boolean(
+      currentHead &&
+      (historyScope?.mode === 'all' ||
+        historyScope?.heads.some((ref) => ref.revision === currentHead)),
+    );
     const divergence = historyContext?.divergence;
-    const divergenceColor = historyScope?.mode === 'comparison' ? 'comparison' as const : 'upstream' as const;
+    const divergenceColor =
+      historyScope?.mode === 'comparison' ? ('comparison' as const) : ('upstream' as const);
     /** Appends working-tree rows on the lane that connects them to the current HEAD. */
     const appendWorktreeRows = (lanes: readonly HistoryGraphLane[]): void => {
       if (!status?.entries.length || !currentInRange) return;
@@ -1493,7 +1849,12 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
       });
       if (worktreeHistoryExpanded) {
         if ((preferences?.historyViewMode ?? 'tree') === 'tree') {
-          for (const row of projectHistoryFileRows(status.entries, 'tree', WORKTREE_HISTORY_SCOPE, collapsedHistoryPaths)) {
+          for (const row of projectHistoryFileRows(
+            status.entries,
+            'tree',
+            WORKTREE_HISTORY_SCOPE,
+            collapsedHistoryPaths,
+          )) {
             if (row.kind === 'directory') {
               displayRows.push({ ...row, key: row.id, lanes });
             } else {
@@ -1534,20 +1895,24 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     }));
     let incomingLanes: readonly HistoryGraphLane[] | undefined;
     if (!historyIsFiltered && divergence?.behind && divergence.mergeBase) {
-      const beforeIndex = projectedRows.findLastIndex((graph) => graph.outputLanes.some(
-        (lane) => lane.id === divergence.mergeBase && lane.color === divergenceColor,
-      ));
+      const beforeIndex = projectedRows.findLastIndex((graph) =>
+        graph.outputLanes.some(
+          (lane) => lane.id === divergence.mergeBase && lane.color === divergenceColor,
+        ),
+      );
       const afterIndex = projectedRows.findIndex((graph) => graph.item.id === divergence.mergeBase);
-      const incomingAlreadyMerged = beforeIndex !== -1
-        && projectedRows[beforeIndex]?.item.parentIds.length === 2
-        && projectedRows[beforeIndex]?.item.parentIds.includes(divergence.mergeBase);
+      const incomingAlreadyMerged =
+        beforeIndex !== -1 &&
+        projectedRows[beforeIndex]?.item.parentIds.length === 2 &&
+        projectedRows[beforeIndex]?.item.parentIds.includes(divergence.mergeBase);
       if (beforeIndex !== -1 && afterIndex !== -1 && !incomingAlreadyMerged) {
         const boundaryId = 'history:incoming';
         const before = projectedRows[beforeIndex];
         if (before) {
-          const replaceLane = (lane: HistoryGraphLane): HistoryGraphLane => (
-            lane.id === divergence.mergeBase && lane.color === divergenceColor ? { ...lane, id: boundaryId } : lane
-          );
+          const replaceLane = (lane: HistoryGraphLane): HistoryGraphLane =>
+            lane.id === divergence.mergeBase && lane.color === divergenceColor
+              ? { ...lane, id: boundaryId }
+              : lane;
           before.inputLanes = before.inputLanes.map(replaceLane);
           before.outputLanes = before.outputLanes.map(replaceLane);
           incomingLanes = before.outputLanes;
@@ -1557,18 +1922,31 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
 
     for (const graph of projectedRows) {
       if (graph.gapBefore) {
-        displayRows.push({ key: `gap:${graph.item.id}`, kind: 'gap', label: t('sourceControl.historyHiddenCommits') });
+        displayRows.push({
+          key: `gap:${graph.item.id}`,
+          kind: 'gap',
+          label: t('sourceControl.historyHiddenCommits'),
+        });
       }
       const isCurrentHead = graph.item.id === currentHead;
-      const needsCurrentBoundary = !historyIsFiltered && isCurrentHead
-        && (Boolean(status?.entries.length) || Boolean(divergence?.ahead));
+      const needsCurrentBoundary =
+        !historyIsFiltered &&
+        isCurrentHead &&
+        (Boolean(status?.entries.length) || Boolean(divergence?.ahead));
       let displayGraph = graph;
       if (needsCurrentBoundary) {
         const currentLaneIndex = graph.inputLanes.findIndex((lane) => lane.id === graph.item.id);
-        const inputLanes = currentLaneIndex === -1
-          ? [...graph.inputLanes, { id: graph.item.id, color: 'current' as const }]
-          : graph.inputLanes.map((lane, index) => index === currentLaneIndex ? { ...lane, color: 'current' as const } : lane);
-        displayGraph = { ...graph, inputLanes, nodeLane: currentLaneIndex === -1 ? inputLanes.length - 1 : currentLaneIndex };
+        const inputLanes =
+          currentLaneIndex === -1
+            ? [...graph.inputLanes, { id: graph.item.id, color: 'current' as const }]
+            : graph.inputLanes.map((lane, index) =>
+                index === currentLaneIndex ? { ...lane, color: 'current' as const } : lane,
+              );
+        displayGraph = {
+          ...graph,
+          inputLanes,
+          nodeLane: currentLaneIndex === -1 ? inputLanes.length - 1 : currentLaneIndex,
+        };
         appendWorktreeRows(inputLanes);
         if (divergence?.ahead) {
           displayRows.push({
@@ -1597,7 +1975,12 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
       displayRows.push({ key: `commit:${graph.item.id}`, kind: 'commit', graph: displayGraph });
       if (expandedHistoryCommits.has(graph.item.id)) {
         const files = historyFiles[graph.item.id] ?? [];
-        for (const row of projectHistoryFileRows(files, preferences?.historyViewMode ?? 'tree', graph.item.id, collapsedHistoryPaths)) {
+        for (const row of projectHistoryFileRows(
+          files,
+          preferences?.historyViewMode ?? 'tree',
+          graph.item.id,
+          collapsedHistoryPaths,
+        )) {
           if (row.kind === 'directory') {
             displayRows.push({ ...row, key: row.id, lanes: displayGraph.outputLanes });
           } else {
@@ -1617,12 +2000,20 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           }
         }
         if (historyFilesLoading.has(graph.item.id)) {
-          displayRows.push({ key: `commit-loading:${graph.item.id}`, kind: 'gap', label: t('sourceControl.historyLoadingFiles') });
+          displayRows.push({
+            key: `commit-loading:${graph.item.id}`,
+            kind: 'gap',
+            label: t('sourceControl.historyLoadingFiles'),
+          });
         }
       }
     }
     if (historyIsFiltered && history.length === 0 && !historyLoading) {
-      displayRows.push({ key: 'history:no-results', kind: 'gap', label: t('sourceControl.historyNoResults') });
+      displayRows.push({
+        key: 'history:no-results',
+        kind: 'gap',
+        label: t('sourceControl.historyNoResults'),
+      });
     }
     if (historyCursor) displayRows.push(HISTORY_LOAD_MORE_ROW);
     return displayRows;
@@ -1646,30 +2037,53 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   ]);
 
   /** Routes virtual graph rows to expansion or typed diff actions. */
-  const toggleHistoryRow = useCallback((row: CommitHistoryDisplayRow): void => {
-    if (row.kind === 'commit') toggleHistoryCommit(row.graph.item.id);
-    if (row.kind === 'directory') {
-      setCollapsedHistoryPaths((current) => {
-        const next = new Set(current);
-        for (const key of row.collapseKeys) next.delete(key);
-        const canonicalKey = row.collapseKeys.at(-1);
-        if (row.expanded && canonicalKey) next.add(canonicalKey);
-        return next;
-      });
-    }
-    if (row.kind === 'boundary' && row.boundary === 'worktree') setWorktreeHistoryExpanded((current) => !current);
-  }, [toggleHistoryCommit]);
+  const toggleHistoryRow = useCallback(
+    (row: CommitHistoryDisplayRow): void => {
+      if (row.kind === 'commit') toggleHistoryCommit(row.graph.item.id);
+      if (row.kind === 'directory') {
+        setCollapsedHistoryPaths((current) => {
+          const next = new Set(current);
+          for (const key of row.collapseKeys) next.delete(key);
+          const canonicalKey = row.collapseKeys.at(-1);
+          if (row.expanded && canonicalKey) next.add(canonicalKey);
+          return next;
+        });
+      }
+      if (row.kind === 'boundary' && row.boundary === 'worktree')
+        setWorktreeHistoryExpanded((current) => !current);
+    },
+    [toggleHistoryCommit],
+  );
 
   /** Opens either a worktree status diff or a commit snapshot file diff. */
-  const openHistoryFile = useCallback((row: Extract<CommitHistoryDisplayRow, { kind: 'file' }>): void => {
-    if (row.commit) {
-      void openGitDiff({ kind: 'commit', commit: row.commit, path: row.path, ...(row.previousPath ? { previousPath: row.previousPath } : {}) }, row.path);
-      return;
-    }
-    if (row.area && row.area !== 'committed') {
-      void openGitDiff({ kind: 'status', area: row.area, path: row.path, ...(row.previousPath ? { previousPath: row.previousPath } : {}) }, row.path);
-    }
-  }, [openGitDiff]);
+  const openHistoryFile = useCallback(
+    (row: Extract<CommitHistoryDisplayRow, { kind: 'file' }>): void => {
+      if (row.commit) {
+        void openGitDiff(
+          {
+            kind: 'commit',
+            commit: row.commit,
+            path: row.path,
+            ...(row.previousPath ? { previousPath: row.previousPath } : {}),
+          },
+          row.path,
+        );
+        return;
+      }
+      if (row.area && row.area !== 'committed') {
+        void openGitDiff(
+          {
+            kind: 'status',
+            area: row.area,
+            path: row.path,
+            ...(row.previousPath ? { previousPath: row.previousPath } : {}),
+          },
+          row.path,
+        );
+      }
+    },
+    [openGitDiff],
+  );
 
   /** Clears every transient history query control as one user action. */
   const clearHistoryFilters = useCallback((): void => {
@@ -1682,22 +2096,25 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   }, []);
 
   /** Submits an explicit commit mode and clears composer state only after success. */
-  const commit = useCallback((all: boolean, remoteAction?: 'push' | 'sync') => {
-    const message = commitMessage.trim();
-    if (!message) return;
-    void mutate(async () => {
-      await commitSourceControlChanges(window.hearth.git, {
-        workspaceId,
-        message,
-        all,
-        amend,
-        signoff,
-        remoteAction,
+  const commit = useCallback(
+    (all: boolean, remoteAction?: 'push' | 'sync') => {
+      const message = commitMessage.trim();
+      if (!message) return;
+      void mutate(async () => {
+        await commitSourceControlChanges(window.hearth.git, {
+          workspaceId,
+          message,
+          all,
+          amend,
+          signoff,
+          remoteAction,
+        });
+        setHistory([]);
+        setHistoryCursor(undefined);
       });
-      setHistory([]);
-      setHistoryCursor(undefined);
-    });
-  }, [amend, commitMessage, mutate, signoff, workspaceId]);
+    },
+    [amend, commitMessage, mutate, signoff, workspaceId],
+  );
 
   /** Generates a commit message without replacing the current draft on failure or stale completion. */
   const generateCommitMessage = useCallback(async (): Promise<void> => {
@@ -1714,7 +2131,11 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     try {
       await cancelSourceControlCommitMessage(workspaceId);
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : t('sourceControl.cancelCommitMessageGenerationFailed'));
+      toast.error(
+        reason instanceof Error
+          ? reason.message
+          : t('sourceControl.cancelCommitMessageGenerationFailed'),
+      );
     }
   }, [t, workspaceId]);
 
@@ -1724,18 +2145,28 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   }, [mutate, workspaceId]);
 
   /** Runs one branch action and refreshes Project worktree metadata when HEAD can change. */
-  const runBranch = useCallback((input: GitBranchActionInput) => {
-    void mutate(() => window.hearth.git.branch(input), ['switch', 'create', 'rename'].includes(input.action));
-  }, [mutate]);
+  const runBranch = useCallback(
+    (input: GitBranchActionInput) => {
+      void mutate(
+        () => window.hearth.git.branch(input),
+        ['switch', 'create', 'rename'].includes(input.action),
+      );
+    },
+    [mutate],
+  );
 
   /** Runs one remote action without silently adding stash or reset behavior. */
-  const runRemote = useCallback((action: GitRemoteActionInput['action']) => {
-    void mutate(() => window.hearth.git.remote({ workspaceId, action }));
-  }, [mutate, workspaceId]);
+  const runRemote = useCallback(
+    (action: GitRemoteActionInput['action']) => {
+      void mutate(() => window.hearth.git.remote({ workspaceId, action }));
+    },
+    [mutate, workspaceId],
+  );
 
   /** Copies one commit field and confirms completion only after the native clipboard write succeeds. */
   const copyCommitText = useCallback((value: string, successMessage: string): void => {
-    void window.hearth.clipboard.writeText(value)
+    void window.hearth.clipboard
+      .writeText(value)
       .then(() => toast.success(successMessage))
       .catch((reason) => toast.error(errorMessage(reason)));
   }, []);
@@ -1779,67 +2210,97 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   }, [mutate, tagDialogCommit, tagMessage, tagName, workspaceId]);
 
   /** Opens the Changes Context Menu at the lower edge of its icon button. */
-  const toggleChangesMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>): void => {
-    if (changesMenuOpen) {
-      setChangesMenuOpen(false);
-      return;
-    }
-    const rect = event.currentTarget.getBoundingClientRect();
-    event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', {
-      bubbles: true,
-      cancelable: true,
-      clientX: rect.right - 4,
-      clientY: rect.bottom + 4,
-    }));
-  }, [changesMenuOpen]);
+  const toggleChangesMenu = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>): void => {
+      if (changesMenuOpen) {
+        setChangesMenuOpen(false);
+        return;
+      }
+      const rect = event.currentTarget.getBoundingClientRect();
+      event.currentTarget.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.right - 4,
+          clientY: rect.bottom + 4,
+        }),
+      );
+    },
+    [changesMenuOpen],
+  );
 
   /** Opens the Commits view menu at the lower edge of its icon button. */
-  const toggleCommitsMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>): void => {
-    if (commitsMenuOpen) {
-      setCommitsMenuOpen(false);
-      return;
-    }
-    const rect = event.currentTarget.getBoundingClientRect();
-    event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', {
-      bubbles: true,
-      cancelable: true,
-      clientX: rect.right - 4,
-      clientY: rect.bottom + 4,
-    }));
-  }, [commitsMenuOpen]);
+  const toggleCommitsMenu = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>): void => {
+      if (commitsMenuOpen) {
+        setCommitsMenuOpen(false);
+        return;
+      }
+      const rect = event.currentTarget.getBoundingClientRect();
+      event.currentTarget.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.right - 4,
+          clientY: rect.bottom + 4,
+        }),
+      );
+    },
+    [commitsMenuOpen],
+  );
 
   /** Opens the commit actions Context Menu at the lower edge of its split-button trigger. */
-  const toggleCommitActionsMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>): void => {
-    if (commitActionsMenuOpen) {
-      setCommitActionsMenuOpen(false);
-      return;
-    }
-    const rect = event.currentTarget.getBoundingClientRect();
-    event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', {
-      bubbles: true,
-      cancelable: true,
-      clientX: rect.right - 4,
-      clientY: rect.bottom + 4,
-    }));
-  }, [commitActionsMenuOpen]);
+  const toggleCommitActionsMenu = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>): void => {
+      if (commitActionsMenuOpen) {
+        setCommitActionsMenuOpen(false);
+        return;
+      }
+      const rect = event.currentTarget.getBoundingClientRect();
+      event.currentTarget.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.right - 4,
+          clientY: rect.bottom + 4,
+        }),
+      );
+    },
+    [commitActionsMenuOpen],
+  );
 
-  if (!preferences) return <div className="p-4 text-sm text-muted-foreground">{t('sourceControl.unavailable')}</div>;
-  const currentBranch = snapshot.status ? status.branch ?? t('sourceControl.detachedHead') : '…';
+  if (!preferences)
+    return (
+      <div className="p-4 text-sm text-muted-foreground">{t('sourceControl.unavailable')}</div>
+    );
+  const currentBranch = snapshot.status ? (status.branch ?? t('sourceControl.detachedHead')) : '…';
   const compareAhead = activeCompare?.ahead ?? 0;
   const compareBehind = activeCompare?.behind ?? 0;
   const compareAdditions = activeCompare?.lineStats?.additions ?? 0;
   const compareDeletions = activeCompare?.lineStats?.deletions ?? 0;
   const hasComparisonLineStats = activeCompare?.lineStats !== undefined;
-  const hasComparisonMetrics = Boolean(compareAhead || compareBehind || compareAdditions || compareDeletions);
+  const hasComparisonMetrics = Boolean(
+    compareAhead || compareBehind || compareAdditions || compareDeletions,
+  );
   const comparisonTarget = target ?? '';
   const comparisonSeparator = t('sourceControl.comparisonSeparator');
   const comparisonCommitSummary = [
-    compareAhead ? t('sourceControl.comparisonAhead', { count: formatNumber(compareAhead) }) : undefined,
-    compareBehind ? t('sourceControl.comparisonBehind', { count: formatNumber(compareBehind) }) : undefined,
-  ].filter((summary): summary is string => Boolean(summary)).join(comparisonSeparator);
+    compareAhead
+      ? t('sourceControl.comparisonAhead', { count: formatNumber(compareAhead) })
+      : undefined,
+    compareBehind
+      ? t('sourceControl.comparisonBehind', { count: formatNumber(compareBehind) })
+      : undefined,
+  ]
+    .filter((summary): summary is string => Boolean(summary))
+    .join(comparisonSeparator);
   const comparisonLineParts = [
-    compareAdditions ? t('sourceControl.comparisonAdditions', { count: formatNumber(compareAdditions) }) : undefined,
-    compareDeletions ? t('sourceControl.comparisonDeletions', { count: formatNumber(compareDeletions) }) : undefined,
+    compareAdditions
+      ? t('sourceControl.comparisonAdditions', { count: formatNumber(compareAdditions) })
+      : undefined,
+    compareDeletions
+      ? t('sourceControl.comparisonDeletions', { count: formatNumber(compareDeletions) })
+      : undefined,
   ].filter((summary): summary is string => Boolean(summary));
   const comparisonLineSummary = comparisonLineParts.length
     ? t('sourceControl.comparisonLines', { summary: comparisonLineParts.join(comparisonSeparator) })
@@ -1848,9 +2309,15 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     t('sourceControl.comparisonAgainst', { target: comparisonTarget }),
     comparisonCommitSummary || undefined,
     comparisonLineSummary,
-    activeCompare && !hasComparisonLineStats ? t('sourceControl.comparisonLinesUnavailable') : undefined,
-    activeCompare && hasComparisonLineStats && !hasComparisonMetrics ? t('sourceControl.comparisonNoDifference') : undefined,
-  ].filter((summary): summary is string => Boolean(summary)).join(' · ');
+    activeCompare && !hasComparisonLineStats
+      ? t('sourceControl.comparisonLinesUnavailable')
+      : undefined,
+    activeCompare && hasComparisonLineStats && !hasComparisonMetrics
+      ? t('sourceControl.comparisonNoDifference')
+      : undefined,
+  ]
+    .filter((summary): summary is string => Boolean(summary))
+    .join(' · ');
   const hasCommitMessage = Boolean(commitMessage.trim());
   const actionPolicy = getSourceControlActionPolicy({
     areas: status.entries.map((entry) => entry.area),
@@ -1866,28 +2333,37 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     busy: busy || !snapshot.validated,
     operation: status.operation,
   });
-  const primaryActionLabel = actionPolicy.primary.kind === 'stage-all'
-    ? t('sourceControl.stageAll')
-    : actionPolicy.primary.kind === 'amend'
-      ? t('sourceControl.amendCommit')
-      : actionPolicy.primary.kind === 'push'
-        ? t('sourceControl.push')
-        : actionPolicy.primary.kind === 'publish'
-          ? t('sourceControl.publishBranch')
-          : t('sourceControl.commit');
-  const primaryActionIcon = actionPolicy.primary.kind === 'stage-all'
-    ? Add01Icon
-    : actionPolicy.primary.kind === 'amend'
-      ? PencilEdit01Icon
-      : actionPolicy.primary.kind === 'push'
-        ? CloudUploadIcon
-        : actionPolicy.primary.kind === 'publish'
+  const primaryActionLabel =
+    actionPolicy.primary.kind === 'stage-all'
+      ? t('sourceControl.stageAll')
+      : actionPolicy.primary.kind === 'amend'
+        ? t('sourceControl.amendCommit')
+        : actionPolicy.primary.kind === 'push'
+          ? t('sourceControl.push')
+          : actionPolicy.primary.kind === 'publish'
+            ? t('sourceControl.publishBranch')
+            : t('sourceControl.commit');
+  const primaryActionIcon =
+    actionPolicy.primary.kind === 'stage-all'
+      ? Add01Icon
+      : actionPolicy.primary.kind === 'amend'
+        ? PencilEdit01Icon
+        : actionPolicy.primary.kind === 'push'
           ? CloudUploadIcon
-          : GitCommitHorizontalIcon;
-  const primaryActionTooltip = actionPolicy.primary.kind === 'commit'
-    ? t(hasCommitMessage ? 'sourceControl.commitStagedChanges' : 'sourceControl.enterCommitMessageToCommit')
-    : primaryActionLabel;
-  const hasPersistedSectionHeight = Object.values(preferences.sectionHeights).some((height) => height !== null);
+          : actionPolicy.primary.kind === 'publish'
+            ? CloudUploadIcon
+            : GitCommitHorizontalIcon;
+  const primaryActionTooltip =
+    actionPolicy.primary.kind === 'commit'
+      ? t(
+          hasCommitMessage
+            ? 'sourceControl.commitStagedChanges'
+            : 'sourceControl.enterCommitMessageToCommit',
+        )
+      : primaryActionLabel;
+  const hasPersistedSectionHeight = Object.values(preferences.sectionHeights).some(
+    (height) => height !== null,
+  );
 
   /** Executes the already-derived primary action without reinterpreting Git state. */
   const runPrimaryAction = (): void => {
@@ -1903,7 +2379,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     if (collapsed.has(id)) return undefined;
     const previewHeight = sectionResizePreview[id];
     if (previewHeight !== undefined) return previewHeight;
-    return id === 'changes' ? undefined : preferences.sectionHeights[id] ?? undefined;
+    return id === 'changes' ? undefined : (preferences.sectionHeights[id] ?? undefined);
   };
 
   /** Creates the local separator shared by each resizable lower section. */
@@ -1929,8 +2405,14 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     <div className="source-control-panel flex h-full w-full min-h-0 min-w-0 flex-1 self-stretch flex-col overflow-hidden bg-background text-sm">
       <div className="source-control-summary shrink-0 border-b px-2">
         <div className="source-control-summary-refs flex min-w-0 items-center gap-2">
-          {foregroundRefreshing ? <Spinner className="size-3.5 shrink-0" aria-label={t('sourceControl.refreshing')} /> : null}
-          <HugeiconsIcon icon={GitMergeIcon} strokeWidth={1.8} className="size-4 shrink-0 text-muted-foreground" />
+          {foregroundRefreshing ? (
+            <Spinner className="size-3.5 shrink-0" aria-label={t('sourceControl.refreshing')} />
+          ) : null}
+          <HugeiconsIcon
+            icon={GitMergeIcon}
+            strokeWidth={1.8}
+            className="size-4 shrink-0 text-muted-foreground"
+          />
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1941,9 +2423,15 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                   {currentBranch}
                 </span>
               </TooltipTrigger>
-              <TooltipContent side="bottom" sideOffset={6}>{currentBranch}</TooltipContent>
+              <TooltipContent side="bottom" sideOffset={6}>
+                {currentBranch}
+              </TooltipContent>
             </Tooltip>
-            <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.8} className="size-3.5 shrink-0 text-muted-foreground" />
+            <HugeiconsIcon
+              icon={ArrowRight01Icon}
+              strokeWidth={1.8}
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
             <SourceControlTargetPicker
               branches={branches}
               currentBranch={status.branch}
@@ -1955,49 +2443,126 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           </div>
         </div>
         <div className="source-control-summary-metrics flex min-h-5 items-center justify-end whitespace-nowrap text-xs tabular-nums">
-          {target ? activeCompare ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <div tabIndex={0} aria-label={comparisonTooltipLabel} className="flex items-center gap-3 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  {hasComparisonMetrics ? <>
-                    {compareAhead || compareBehind ? <div className="flex items-center gap-1.5 text-muted-foreground">
-                      {compareAhead ? <span>↑{formatNumber(compareAhead)}</span> : null}
-                      {compareBehind ? <span>↓{formatNumber(compareBehind)}</span> : null}
-                    </div> : null}
-                    {compareAdditions || compareDeletions ? <div className="flex items-center gap-1.5">
-                      {compareAdditions ? <span className="text-git-added">+{formatNumber(compareAdditions)}</span> : null}
-                      {compareDeletions ? <span className="text-git-deleted">-{formatNumber(compareDeletions)}</span> : null}
-                    </div> : null}
-                  </> : <span className="text-muted-foreground">{t(hasComparisonLineStats ? 'sourceControl.comparisonNoDifference' : 'sourceControl.comparisonUnavailable')}</span>}
-                </div>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" sideOffset={6} className="min-w-56 flex-col items-start gap-0.5">
-                <div className="font-medium">{t('sourceControl.comparisonAgainst', { target: comparisonTarget })}</div>
-                {comparisonCommitSummary ? <div>{comparisonCommitSummary}</div> : null}
-                {comparisonLineSummary ? <div>{comparisonLineSummary}</div> : null}
-                {!hasComparisonLineStats ? <div>{t('sourceControl.comparisonLinesUnavailable')}</div> : null}
-                {hasComparisonLineStats && !hasComparisonMetrics ? <div>{t('sourceControl.comparisonNoDifference')}</div> : null}
-              </TooltipContent>
-            </Tooltip>
-          ) : snapshot.errors.compare ? (
-            <span className="text-muted-foreground" title={snapshot.errors.compare}>{t('sourceControl.comparisonUnavailable')}</span>
-          ) : (
-            <Skeleton className="h-3 w-24" aria-label={t('sourceControl.refreshing')} />
+          {target ? (
+            activeCompare ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <div
+                    tabIndex={0}
+                    aria-label={comparisonTooltipLabel}
+                    className="flex items-center gap-3 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {hasComparisonMetrics ? (
+                      <>
+                        {compareAhead || compareBehind ? (
+                          <div className="flex items-center gap-1.5 text-muted-foreground">
+                            {compareAhead ? <span>↑{formatNumber(compareAhead)}</span> : null}
+                            {compareBehind ? <span>↓{formatNumber(compareBehind)}</span> : null}
+                          </div>
+                        ) : null}
+                        {compareAdditions || compareDeletions ? (
+                          <div className="flex items-center gap-1.5">
+                            {compareAdditions ? (
+                              <span className="text-git-added">
+                                +{formatNumber(compareAdditions)}
+                              </span>
+                            ) : null}
+                            {compareDeletions ? (
+                              <span className="text-git-deleted">
+                                -{formatNumber(compareDeletions)}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        {t(
+                          hasComparisonLineStats
+                            ? 'sourceControl.comparisonNoDifference'
+                            : 'sourceControl.comparisonUnavailable',
+                        )}
+                      </span>
+                    )}
+                  </div>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="bottom"
+                  sideOffset={6}
+                  className="min-w-56 flex-col items-start gap-0.5"
+                >
+                  <div className="font-medium">
+                    {t('sourceControl.comparisonAgainst', { target: comparisonTarget })}
+                  </div>
+                  {comparisonCommitSummary ? <div>{comparisonCommitSummary}</div> : null}
+                  {comparisonLineSummary ? <div>{comparisonLineSummary}</div> : null}
+                  {!hasComparisonLineStats ? (
+                    <div>{t('sourceControl.comparisonLinesUnavailable')}</div>
+                  ) : null}
+                  {hasComparisonLineStats && !hasComparisonMetrics ? (
+                    <div>{t('sourceControl.comparisonNoDifference')}</div>
+                  ) : null}
+                </TooltipContent>
+              </Tooltip>
+            ) : snapshot.errors.compare ? (
+              <span className="text-muted-foreground" title={snapshot.errors.compare}>
+                {t('sourceControl.comparisonUnavailable')}
+              </span>
+            ) : (
+              <Skeleton className="h-3 w-24" aria-label={t('sourceControl.refreshing')} />
+            )
           ) : null}
         </div>
       </div>
 
       {status.operation !== 'none' ? (
         <div className="flex items-center gap-2 bg-destructive/5 px-2 py-2 text-xs">
-          <span className="min-w-0 flex-1">{t('sourceControl.operationActive', { operation: status.operation })}</span>
-          {status.operation !== 'unknown' ? <>
-            <Button disabled={!snapshot.validated || busy} size="xs" onClick={() => void mutate(() => window.hearth.git.recover({ workspaceId, operation: status.operation as 'merge', action: 'continue' }))}>{t('sourceControl.continue')}</Button>
-            <Button disabled={!snapshot.validated || busy} size="xs" variant="outline" onClick={() => void mutate(() => window.hearth.git.recover({ workspaceId, operation: status.operation as 'merge', action: 'abort' }))}>{t('sourceControl.abort')}</Button>
-          </> : null}
+          <span className="min-w-0 flex-1">
+            {t('sourceControl.operationActive', { operation: status.operation })}
+          </span>
+          {status.operation !== 'unknown' ? (
+            <>
+              <Button
+                disabled={!snapshot.validated || busy}
+                size="xs"
+                onClick={() =>
+                  void mutate(() =>
+                    window.hearth.git.recover({
+                      workspaceId,
+                      operation: status.operation as 'merge',
+                      action: 'continue',
+                    }),
+                  )
+                }
+              >
+                {t('sourceControl.continue')}
+              </Button>
+              <Button
+                disabled={!snapshot.validated || busy}
+                size="xs"
+                variant="outline"
+                onClick={() =>
+                  void mutate(() =>
+                    window.hearth.git.recover({
+                      workspaceId,
+                      operation: status.operation as 'merge',
+                      action: 'abort',
+                    }),
+                  )
+                }
+              >
+                {t('sourceControl.abort')}
+              </Button>
+            </>
+          ) : null}
         </div>
       ) : null}
 
-      <div ref={sectionsContainerRef} data-source-control-sections className="flex w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div
+        ref={sectionsContainerRef}
+        data-source-control-sections
+        className="flex w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
         <SourceSection
           error={snapshot.errors.status ?? snapshot.errors.compare}
           onRetry={() => void refresh()}
@@ -2008,7 +2573,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           onCollapsedChange={setCollapsed}
           className={cn('min-h-56', hasPersistedSectionHeight ? 'flex-[2_1_0%]' : 'flex-[2_1_45%]')}
           height={resolveSectionHeight('changes')}
-          actions={(
+          actions={
             <ContextMenu open={changesMenuOpen} onOpenChange={setChangesMenuOpen}>
               <ContextMenuTrigger asChild>
                 <Button
@@ -2021,130 +2586,260 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                   aria-expanded={changesMenuOpen}
                   onClick={toggleChangesMenu}
                 >
-                  <HugeiconsIcon icon={MoreHorizontalIcon} data-icon="inline-start" strokeWidth={1.75} aria-hidden="true" />
+                  <HugeiconsIcon
+                    icon={MoreHorizontalIcon}
+                    data-icon="inline-start"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
                 </Button>
               </ContextMenuTrigger>
               <ContextMenuContent className="w-48">
                 <ContextMenuGroup>
-                  <ContextMenuRadioGroup value={preferences.viewMode} onValueChange={(value) => {
-                    if (value === 'tree' || value === 'list') void setPreferences({ ...preferences, viewMode: value });
-                  }}>
-                    <ContextMenuRadioItem value="tree"><HugeiconsIcon icon={FolderTreeIcon} strokeWidth={1.8} />{t('sourceControl.treeView')}</ContextMenuRadioItem>
-                    <ContextMenuRadioItem value="list"><HugeiconsIcon icon={ListIcon} strokeWidth={1.8} />{t('sourceControl.listView')}</ContextMenuRadioItem>
+                  <ContextMenuRadioGroup
+                    value={preferences.viewMode}
+                    onValueChange={(value) => {
+                      if (value === 'tree' || value === 'list')
+                        void setPreferences({ ...preferences, viewMode: value });
+                    }}
+                  >
+                    <ContextMenuRadioItem value="tree">
+                      <HugeiconsIcon icon={FolderTreeIcon} strokeWidth={1.8} />
+                      {t('sourceControl.treeView')}
+                    </ContextMenuRadioItem>
+                    <ContextMenuRadioItem value="list">
+                      <HugeiconsIcon icon={ListIcon} strokeWidth={1.8} />
+                      {t('sourceControl.listView')}
+                    </ContextMenuRadioItem>
                   </ContextMenuRadioGroup>
                 </ContextMenuGroup>
                 <ContextMenuSeparator />
                 <ContextMenuGroup>
-                  <ContextMenuItem onSelect={() => void refresh(true)}><HugeiconsIcon icon={Refresh01Icon} strokeWidth={1.8} className="size-3.5" />{t('common.refresh')}</ContextMenuItem>
+                  <ContextMenuItem onSelect={() => void refresh(true)}>
+                    <HugeiconsIcon icon={Refresh01Icon} strokeWidth={1.8} className="size-3.5" />
+                    {t('common.refresh')}
+                  </ContextMenuItem>
                 </ContextMenuGroup>
               </ContextMenuContent>
             </ContextMenu>
-          )}
+          }
         >
-          {() => (<>
-          <div className="space-y-2 p-2">
-            <SourceControlCommitMessageInput
-              disabled={actionPolicy.composer.disabled}
-              value={commitMessage}
-              placeholder={t('sourceControl.commitPlaceholder')}
-              generating={generatingCommitMessage}
-              canGenerate={commitMessageModelAvailable && Boolean(status?.entries.length)}
-              generateLabel={t('sourceControl.generateCommitMessage')}
-              cancelGenerationLabel={t('sourceControl.cancelCommitMessageGeneration')}
-              generationUnavailableLabel={t('sourceControl.generateCommitMessageUnavailable')}
-              onChange={(value) => setSourceControlCommitMessage(workspaceId, value)}
-              onGenerate={() => void generateCommitMessage()}
-              onCancelGeneration={() => void cancelCommitMessageGeneration()}
-            />
-            <ButtonGroup className="w-full">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="min-w-0 flex-1" tabIndex={actionPolicy.primary.disabled ? 0 : undefined}>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="w-full min-w-0 rounded-r-none! disabled:text-muted-foreground disabled:opacity-100"
-                      disabled={actionPolicy.primary.disabled}
-                      aria-busy={busy}
-                      onClick={runPrimaryAction}
-                    >
-                      {busy
-                        ? <Spinner data-icon="inline-start" />
-                        : <HugeiconsIcon icon={primaryActionIcon} data-icon="inline-start" strokeWidth={1.75} aria-hidden="true" />}
-                      {primaryActionLabel}
-                    </Button>
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent>{primaryActionTooltip}</TooltipContent>
-              </Tooltip>
-              <ContextMenu open={commitActionsMenuOpen} onOpenChange={setCommitActionsMenuOpen}>
-                <ContextMenuTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="icon-sm"
-                    className="rounded-l-none! border-l-0"
-                    aria-label={t('sourceControl.moreActions')}
-                    title={t('sourceControl.moreActions')}
-                    aria-haspopup="menu"
-                    aria-expanded={commitActionsMenuOpen}
-                    onClick={toggleCommitActionsMenu}
-                  >
-                    <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} />
-                  </Button>
-                </ContextMenuTrigger>
-                <ContextMenuContent className="w-max max-w-[calc(100vw-1rem)]">
-                  <ContextMenuGroup>
-                    <ContextMenuItem disabled={!actionPolicy.menu.commitAll} onSelect={() => commit(true)}><HugeiconsIcon icon={GitCommitHorizontalIcon} strokeWidth={1.8} />{t('sourceControl.commitAll')}</ContextMenuItem>
-                    <ContextMenuItem disabled={!actionPolicy.menu.commitPush} onSelect={() => commit(false, 'push')}><HugeiconsIcon icon={CloudUploadIcon} strokeWidth={1.8} />{t('sourceControl.commitPush')}</ContextMenuItem>
-                    <ContextMenuItem disabled={!actionPolicy.menu.commitSync} onSelect={() => commit(false, 'sync')}><HugeiconsIcon icon={GitCompareArrowsIcon} strokeWidth={1.8} />{t('sourceControl.commitSync')}</ContextMenuItem>
-                  </ContextMenuGroup>
-                  <ContextMenuSeparator />
-                  <ContextMenuGroup>
-                    <ContextMenuCheckboxItem disabled={!actionPolicy.menu.amend} checked={amend} onCheckedChange={(value) => setAmend(value === true)}><HugeiconsIcon icon={PencilEdit01Icon} strokeWidth={1.8} />{t('sourceControl.amend')}</ContextMenuCheckboxItem>
-                    <ContextMenuCheckboxItem disabled={!actionPolicy.menu.signoff} checked={signoff} onCheckedChange={(value) => setSignoff(value === true)}><HugeiconsIcon icon={SignatureIcon} strokeWidth={1.8} />{t('sourceControl.signoff')}</ContextMenuCheckboxItem>
-                  </ContextMenuGroup>
-                  <ContextMenuSeparator />
-                  <ContextMenuGroup>
-                    <ContextMenuItem disabled={!actionPolicy.menu.push} onSelect={() => runRemote('push')}><HugeiconsIcon icon={CloudUploadIcon} strokeWidth={1.8} />{t('sourceControl.push')}</ContextMenuItem>
-                    <ContextMenuItem disabled={!actionPolicy.menu.forcePush} onSelect={() => runRemote('force-push')}><HugeiconsIcon icon={ArrowUpDoubleIcon} strokeWidth={1.8} />{t('sourceControl.forcePush')}</ContextMenuItem>
-                    <ContextMenuItem disabled><HugeiconsIcon icon={GitPullRequestCreateIcon} strokeWidth={1.8} />{t('sourceControl.createPr')}</ContextMenuItem>
-                    <ContextMenuItem disabled><HugeiconsIcon icon={GitPullRequestCreateArrowIcon} strokeWidth={1.8} />{t('sourceControl.pushBeforePr')}</ContextMenuItem>
-                  </ContextMenuGroup>
-                  <ContextMenuSeparator />
-                  <ContextMenuGroup>
-                    <ContextMenuItem disabled={!actionPolicy.menu.pull} onSelect={() => runRemote('pull')}><HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.8} />{t('sourceControl.pull')}</ContextMenuItem>
-                    <ContextMenuItem disabled={!actionPolicy.menu.fastForward} onSelect={() => runRemote('fast-forward')}><HugeiconsIcon icon={FastForwardIcon} strokeWidth={1.8} />{t('sourceControl.fastForward')}</ContextMenuItem>
-                    <ContextMenuItem disabled={!actionPolicy.menu.sync} onSelect={() => runRemote('sync')}><HugeiconsIcon icon={GitCompareArrowsIcon} strokeWidth={1.8} />{t('sourceControl.sync')}</ContextMenuItem>
-                    <ContextMenuItem disabled={!actionPolicy.menu.rebase} onSelect={() => target && runBranch({ workspaceId, action: 'rebase', branch: target })}><HugeiconsIcon icon={GitGraphIcon} strokeWidth={1.8} />{t('sourceControl.rebaseFrom', { branch: target ?? '' })}</ContextMenuItem>
-                    <ContextMenuItem disabled={!actionPolicy.menu.fetch} onSelect={() => runRemote('fetch')}><HugeiconsIcon icon={Refresh01Icon} strokeWidth={1.8} />{t('sourceControl.fetch')}</ContextMenuItem>
-                    <ContextMenuItem disabled={!actionPolicy.menu.publish} onSelect={() => runRemote('publish')}><HugeiconsIcon icon={CloudUploadIcon} strokeWidth={1.8} />{t('sourceControl.publishBranch')}</ContextMenuItem>
-                  </ContextMenuGroup>
-                </ContextMenuContent>
-              </ContextMenu>
-            </ButtonGroup>
-          </div>
-          {!snapshot.status ? <div className="p-3"><Skeleton className="h-16" /></div> : rows.length ? (
-            <VirtualTreeViewport
-              ref={changesViewportRef}
-              adapter={rowAdapter}
-              rows={rows}
-              horizontalScroll={false}
-              rowHeight={CHANGE_ROW_HEIGHT}
-              overscan={CHANGE_TREE_OVERSCAN}
-              lookAhead={CHANGE_TREE_LOOK_AHEAD}
-              role="tree"
-              tabIndex={0}
-              className="min-h-32 min-w-0 flex-1 overflow-hidden p-1 outline-none data-[scrolling=true]:[&_[data-slot=source-control-tree-item]]:animate-none data-[scrolling=true]:[&_[data-slot=source-control-tree-item]]:transition-none"
-              onClick={handleChangesClick}
-              onWheelCapture={cancelChangeRowLayoutAnimations}
-            />
-          ) : <div className="p-4 text-center text-xs text-muted-foreground">{t('sourceControl.clean')}</div>}
-          </>)}
+          {() => (
+            <>
+              <div className="space-y-2 p-2">
+                <SourceControlCommitMessageInput
+                  disabled={actionPolicy.composer.disabled}
+                  value={commitMessage}
+                  placeholder={t('sourceControl.commitPlaceholder')}
+                  generating={generatingCommitMessage}
+                  canGenerate={commitMessageModelAvailable && Boolean(status?.entries.length)}
+                  generateLabel={t('sourceControl.generateCommitMessage')}
+                  cancelGenerationLabel={t('sourceControl.cancelCommitMessageGeneration')}
+                  generationUnavailableLabel={t('sourceControl.generateCommitMessageUnavailable')}
+                  onChange={(value) => setSourceControlCommitMessage(workspaceId, value)}
+                  onGenerate={() => void generateCommitMessage()}
+                  onCancelGeneration={() => void cancelCommitMessageGeneration()}
+                />
+                <ButtonGroup className="w-full">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span
+                        className="min-w-0 flex-1"
+                        tabIndex={actionPolicy.primary.disabled ? 0 : undefined}
+                      >
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="w-full min-w-0 rounded-r-none! disabled:text-muted-foreground disabled:opacity-100"
+                          disabled={actionPolicy.primary.disabled}
+                          aria-busy={busy}
+                          onClick={runPrimaryAction}
+                        >
+                          {busy ? (
+                            <Spinner data-icon="inline-start" />
+                          ) : (
+                            <HugeiconsIcon
+                              icon={primaryActionIcon}
+                              data-icon="inline-start"
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                          )}
+                          {primaryActionLabel}
+                        </Button>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>{primaryActionTooltip}</TooltipContent>
+                  </Tooltip>
+                  <ContextMenu open={commitActionsMenuOpen} onOpenChange={setCommitActionsMenuOpen}>
+                    <ContextMenuTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="icon-sm"
+                        className="rounded-l-none! border-l-0"
+                        aria-label={t('sourceControl.moreActions')}
+                        title={t('sourceControl.moreActions')}
+                        aria-haspopup="menu"
+                        aria-expanded={commitActionsMenuOpen}
+                        onClick={toggleCommitActionsMenu}
+                      >
+                        <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} />
+                      </Button>
+                    </ContextMenuTrigger>
+                    <ContextMenuContent className="w-max max-w-[calc(100vw-1rem)]">
+                      <ContextMenuGroup>
+                        <ContextMenuItem
+                          disabled={!actionPolicy.menu.commitAll}
+                          onSelect={() => commit(true)}
+                        >
+                          <HugeiconsIcon icon={GitCommitHorizontalIcon} strokeWidth={1.8} />
+                          {t('sourceControl.commitAll')}
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                          disabled={!actionPolicy.menu.commitPush}
+                          onSelect={() => commit(false, 'push')}
+                        >
+                          <HugeiconsIcon icon={CloudUploadIcon} strokeWidth={1.8} />
+                          {t('sourceControl.commitPush')}
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                          disabled={!actionPolicy.menu.commitSync}
+                          onSelect={() => commit(false, 'sync')}
+                        >
+                          <HugeiconsIcon icon={GitCompareArrowsIcon} strokeWidth={1.8} />
+                          {t('sourceControl.commitSync')}
+                        </ContextMenuItem>
+                      </ContextMenuGroup>
+                      <ContextMenuSeparator />
+                      <ContextMenuGroup>
+                        <ContextMenuCheckboxItem
+                          disabled={!actionPolicy.menu.amend}
+                          checked={amend}
+                          onCheckedChange={(value) => setAmend(value === true)}
+                        >
+                          <HugeiconsIcon icon={PencilEdit01Icon} strokeWidth={1.8} />
+                          {t('sourceControl.amend')}
+                        </ContextMenuCheckboxItem>
+                        <ContextMenuCheckboxItem
+                          disabled={!actionPolicy.menu.signoff}
+                          checked={signoff}
+                          onCheckedChange={(value) => setSignoff(value === true)}
+                        >
+                          <HugeiconsIcon icon={SignatureIcon} strokeWidth={1.8} />
+                          {t('sourceControl.signoff')}
+                        </ContextMenuCheckboxItem>
+                      </ContextMenuGroup>
+                      <ContextMenuSeparator />
+                      <ContextMenuGroup>
+                        <ContextMenuItem
+                          disabled={!actionPolicy.menu.push}
+                          onSelect={() => runRemote('push')}
+                        >
+                          <HugeiconsIcon icon={CloudUploadIcon} strokeWidth={1.8} />
+                          {t('sourceControl.push')}
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                          disabled={!actionPolicy.menu.forcePush}
+                          onSelect={() => runRemote('force-push')}
+                        >
+                          <HugeiconsIcon icon={ArrowUpDoubleIcon} strokeWidth={1.8} />
+                          {t('sourceControl.forcePush')}
+                        </ContextMenuItem>
+                        <ContextMenuItem disabled>
+                          <HugeiconsIcon icon={GitPullRequestCreateIcon} strokeWidth={1.8} />
+                          {t('sourceControl.createPr')}
+                        </ContextMenuItem>
+                        <ContextMenuItem disabled>
+                          <HugeiconsIcon icon={GitPullRequestCreateArrowIcon} strokeWidth={1.8} />
+                          {t('sourceControl.pushBeforePr')}
+                        </ContextMenuItem>
+                      </ContextMenuGroup>
+                      <ContextMenuSeparator />
+                      <ContextMenuGroup>
+                        <ContextMenuItem
+                          disabled={!actionPolicy.menu.pull}
+                          onSelect={() => runRemote('pull')}
+                        >
+                          <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.8} />
+                          {t('sourceControl.pull')}
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                          disabled={!actionPolicy.menu.fastForward}
+                          onSelect={() => runRemote('fast-forward')}
+                        >
+                          <HugeiconsIcon icon={FastForwardIcon} strokeWidth={1.8} />
+                          {t('sourceControl.fastForward')}
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                          disabled={!actionPolicy.menu.sync}
+                          onSelect={() => runRemote('sync')}
+                        >
+                          <HugeiconsIcon icon={GitCompareArrowsIcon} strokeWidth={1.8} />
+                          {t('sourceControl.sync')}
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                          disabled={!actionPolicy.menu.rebase}
+                          onSelect={() =>
+                            target && runBranch({ workspaceId, action: 'rebase', branch: target })
+                          }
+                        >
+                          <HugeiconsIcon icon={GitGraphIcon} strokeWidth={1.8} />
+                          {t('sourceControl.rebaseFrom', { branch: target ?? '' })}
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                          disabled={!actionPolicy.menu.fetch}
+                          onSelect={() => runRemote('fetch')}
+                        >
+                          <HugeiconsIcon icon={Refresh01Icon} strokeWidth={1.8} />
+                          {t('sourceControl.fetch')}
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                          disabled={!actionPolicy.menu.publish}
+                          onSelect={() => runRemote('publish')}
+                        >
+                          <HugeiconsIcon icon={CloudUploadIcon} strokeWidth={1.8} />
+                          {t('sourceControl.publishBranch')}
+                        </ContextMenuItem>
+                      </ContextMenuGroup>
+                    </ContextMenuContent>
+                  </ContextMenu>
+                </ButtonGroup>
+              </div>
+              {!snapshot.status ? (
+                <div className="p-3">
+                  <Skeleton className="h-16" />
+                </div>
+              ) : rows.length ? (
+                <VirtualTreeViewport
+                  ref={changesViewportRef}
+                  adapter={rowAdapter}
+                  rows={rows}
+                  horizontalScroll={false}
+                  rowHeight={CHANGE_ROW_HEIGHT}
+                  overscan={CHANGE_TREE_OVERSCAN}
+                  lookAhead={CHANGE_TREE_LOOK_AHEAD}
+                  role="tree"
+                  tabIndex={0}
+                  className="min-h-32 min-w-0 flex-1 overflow-hidden p-1 outline-none data-[scrolling=true]:[&_[data-slot=source-control-tree-item]]:animate-none data-[scrolling=true]:[&_[data-slot=source-control-tree-item]]:transition-none"
+                  onClick={handleChangesClick}
+                  onWheelCapture={cancelChangeRowLayoutAnimations}
+                />
+              ) : (
+                <div className="p-4 text-center text-xs text-muted-foreground">
+                  {t('sourceControl.clean')}
+                </div>
+              )}
+            </>
+          )}
         </SourceSection>
 
         <SourceSection
           error={snapshot.errors.historyContext ?? snapshot.errors.count ?? historyError}
-          onRetry={() => { setHistoryError(undefined); if (snapshot.errors.historyContext || snapshot.errors.count) void refresh(); else void loadHistory(true); }}
+          onRetry={() => {
+            setHistoryError(undefined);
+            if (snapshot.errors.historyContext || snapshot.errors.count) void refresh();
+            else void loadHistory(true);
+          }}
           id="commits"
           title={t('sourceControl.commits')}
           count={historyTotalCount === undefined ? '…' : formatNumber(historyTotalCount)}
@@ -2153,7 +2848,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
           className="min-h-40 flex-1"
           height={resolveSectionHeight('commits')}
           resizeHandle={renderSectionResizeHandle('commits', 'changes')}
-          actions={(
+          actions={
             <div className="flex items-center">
               <SourceControlHistoryScope
                 disabled={preferences?.historyFollowComparison ?? true}
@@ -2169,7 +2864,11 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                     aria-label={t('sourceControl.historyFollowComparison')}
                     onPressedChange={setHistoryFollowComparison}
                   >
-                    <HugeiconsIcon icon={GitCompareArrowsIcon} aria-hidden="true" strokeWidth={1.8} />
+                    <HugeiconsIcon
+                      icon={GitCompareArrowsIcon}
+                      aria-hidden="true"
+                      strokeWidth={1.8}
+                    />
                   </Toggle>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" sideOffset={4}>
@@ -2177,11 +2876,18 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                     <span className="inline-flex items-center gap-1.5">
                       <span>{t('sourceControl.historyFollowingComparison')}</span>
                       <span className="inline-flex items-center gap-1 rounded-sm bg-primary px-1.5 py-0.5 font-medium text-primary-foreground">
-                        <HugeiconsIcon icon={GitBranchIcon} aria-hidden="true" className="size-3" strokeWidth={2} />
+                        <HugeiconsIcon
+                          icon={GitBranchIcon}
+                          aria-hidden="true"
+                          className="size-3"
+                          strokeWidth={2}
+                        />
                         <span>{target}</span>
                       </span>
                     </span>
-                  ) : t('sourceControl.historyFollowingCurrent')}
+                  ) : (
+                    t('sourceControl.historyFollowingCurrent')
+                  )}
                 </TooltipContent>
               </Tooltip>
               <ContextMenu open={commitsMenuOpen} onOpenChange={setCommitsMenuOpen}>
@@ -2196,172 +2902,516 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                     aria-expanded={commitsMenuOpen}
                     onClick={toggleCommitsMenu}
                   >
-                    <HugeiconsIcon icon={MoreHorizontalIcon} data-icon="inline-start" strokeWidth={1.75} aria-hidden="true" />
+                    <HugeiconsIcon
+                      icon={MoreHorizontalIcon}
+                      data-icon="inline-start"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
                   </Button>
                 </ContextMenuTrigger>
                 <ContextMenuContent className="w-48">
                   <ContextMenuGroup>
-                    <ContextMenuRadioGroup value={preferences.historyViewMode} onValueChange={(value) => {
-                      if (value === 'tree' || value === 'list') void setPreferences({ ...preferences, historyViewMode: value });
-                    }}>
-                      <ContextMenuRadioItem value="tree"><HugeiconsIcon icon={FolderTreeIcon} strokeWidth={1.8} />{t('sourceControl.treeView')}</ContextMenuRadioItem>
-                      <ContextMenuRadioItem value="list"><HugeiconsIcon icon={ListIcon} strokeWidth={1.8} />{t('sourceControl.listView')}</ContextMenuRadioItem>
+                    <ContextMenuRadioGroup
+                      value={preferences.historyViewMode}
+                      onValueChange={(value) => {
+                        if (value === 'tree' || value === 'list')
+                          void setPreferences({ ...preferences, historyViewMode: value });
+                      }}
+                    >
+                      <ContextMenuRadioItem value="tree">
+                        <HugeiconsIcon icon={FolderTreeIcon} strokeWidth={1.8} />
+                        {t('sourceControl.treeView')}
+                      </ContextMenuRadioItem>
+                      <ContextMenuRadioItem value="list">
+                        <HugeiconsIcon icon={ListIcon} strokeWidth={1.8} />
+                        {t('sourceControl.listView')}
+                      </ContextMenuRadioItem>
                     </ContextMenuRadioGroup>
                   </ContextMenuGroup>
                 </ContextMenuContent>
               </ContextMenu>
             </div>
-          )}
+          }
         >
-          {() => (<>
-          <SourceControlHistoryFilter
-            query={historyQuery}
-            onQueryChange={setHistoryQuery}
-            authors={historyAuthors}
-            authorsLoading={historyAuthorsLoading}
-            selectedAuthorEmails={selectedAuthorEmails}
-            onSelectedAuthorEmailsChange={setSelectedAuthorEmails}
-            datePreset={historyDatePreset}
-            onDatePresetChange={setHistoryDatePreset}
-            customAfter={historyCustomAfter}
-            customBefore={historyCustomBefore}
-            onCustomAfterChange={setHistoryCustomAfter}
-            onCustomBeforeChange={setHistoryCustomBefore}
-            onFilterOpen={loadHistoryAuthors}
-            onClear={clearHistoryFilters}
-          />
-          {!historyContext || (historyLoading && history.length === 0) ? (
-            <div className="flex min-h-32 flex-1 items-center justify-center"><Spinner /></div>
-          ) : historyDisplayRows.length ? (
-            <VirtualRows
-              items={historyDisplayRows}
-              estimateSize={32}
-              viewportRef={historyViewportRef}
-              className="source-control-commit-panel min-h-32 min-w-0 flex-1 overflow-x-hidden"
-              onEndReached={historyCursor && !historyLoading ? autoLoadMoreHistory : undefined}
-              render={(row) => row.kind === 'load-more' ? (
-                <div className="flex h-full items-center justify-center">
-                  <Button variant="ghost" size="sm" disabled={historyLoading} onClick={loadMoreHistory}>
-                    {historyLoading ? <Spinner data-icon="inline-start" /> : null}
-                    {t('sourceControl.loadMore')}
-                  </Button>
+          {() => (
+            <>
+              <SourceControlHistoryFilter
+                query={historyQuery}
+                onQueryChange={setHistoryQuery}
+                authors={historyAuthors}
+                authorsLoading={historyAuthorsLoading}
+                selectedAuthorEmails={selectedAuthorEmails}
+                onSelectedAuthorEmailsChange={setSelectedAuthorEmails}
+                datePreset={historyDatePreset}
+                onDatePresetChange={setHistoryDatePreset}
+                customAfter={historyCustomAfter}
+                customBefore={historyCustomBefore}
+                onCustomAfterChange={setHistoryCustomAfter}
+                onCustomBeforeChange={setHistoryCustomBefore}
+                onFilterOpen={loadHistoryAuthors}
+                onClear={clearHistoryFilters}
+              />
+              {!historyContext || (historyLoading && history.length === 0) ? (
+                <div className="flex min-h-32 flex-1 items-center justify-center">
+                  <Spinner />
                 </div>
-              ) : (
-                <CommitHistoryRow
-                  row={row}
-                  expanded={row.kind === 'commit'
-                    ? expandedHistoryCommits.has(row.graph.item.id)
-                    : row.kind === 'boundary' && row.boundary === 'worktree' && worktreeHistoryExpanded}
-                  metrics={historyGraphMetrics}
-                  locale={locale}
-                  remoteNames={historyRemoteNames}
-                  gitHubCommitUrl={row.kind === 'commit' ? getGitHubCommitUrl(remotes, row.graph.item.id) : undefined}
-                  onToggle={toggleHistoryRow}
-                  onOpenFile={openHistoryFile}
-                  onCopyCommitHash={(item) => copyCommitText(item.id, t('sourceControl.commitHashCopied'))}
-                  onCopyCommitMessage={(item) => copyCommitText(item.subject, t('sourceControl.commitMessageCopied'))}
-                  onCreateTag={openCreateTag}
-                  onOpenGitHubCommit={openGitHubCommit}
+              ) : historyDisplayRows.length ? (
+                <VirtualRows
+                  items={historyDisplayRows}
+                  estimateSize={32}
+                  viewportRef={historyViewportRef}
+                  className="source-control-commit-panel min-h-32 min-w-0 flex-1 overflow-x-hidden"
+                  onEndReached={historyCursor && !historyLoading ? autoLoadMoreHistory : undefined}
+                  render={(row) =>
+                    row.kind === 'load-more' ? (
+                      <div className="flex h-full items-center justify-center">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={historyLoading}
+                          onClick={loadMoreHistory}
+                        >
+                          {historyLoading ? <Spinner data-icon="inline-start" /> : null}
+                          {t('sourceControl.loadMore')}
+                        </Button>
+                      </div>
+                    ) : (
+                      <CommitHistoryRow
+                        row={row}
+                        expanded={
+                          row.kind === 'commit'
+                            ? expandedHistoryCommits.has(row.graph.item.id)
+                            : row.kind === 'boundary' &&
+                              row.boundary === 'worktree' &&
+                              worktreeHistoryExpanded
+                        }
+                        metrics={historyGraphMetrics}
+                        locale={locale}
+                        remoteNames={historyRemoteNames}
+                        gitHubCommitUrl={
+                          row.kind === 'commit'
+                            ? getGitHubCommitUrl(remotes, row.graph.item.id)
+                            : undefined
+                        }
+                        onToggle={toggleHistoryRow}
+                        onOpenFile={openHistoryFile}
+                        onCopyCommitHash={(item) =>
+                          copyCommitText(item.id, t('sourceControl.commitHashCopied'))
+                        }
+                        onCopyCommitMessage={(item) =>
+                          copyCommitText(item.subject, t('sourceControl.commitMessageCopied'))
+                        }
+                        onCreateTag={openCreateTag}
+                        onOpenGitHubCommit={openGitHubCommit}
+                      />
+                    )
+                  }
                 />
+              ) : (
+                <Empty className="min-h-32 border-0">
+                  <EmptyHeader>
+                    <EmptyTitle>{t('sourceControl.historyNoResults')}</EmptyTitle>
+                    <EmptyDescription>
+                      {t('sourceControl.historyNoResultsDescription')}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
               )}
-            />
-          ) : (
-            <Empty className="min-h-32 border-0">
-              <EmptyHeader>
-                <EmptyTitle>{t('sourceControl.historyNoResults')}</EmptyTitle>
-                <EmptyDescription>{t('sourceControl.historyNoResultsDescription')}</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
+            </>
           )}
-          </>)}
         </SourceSection>
 
-        <SourceSection error={snapshot.errors.branches ?? snapshot.errors.divergence} onRetry={() => void refresh()} id="branches" title={t('sourceControl.branches')} count={snapshot.branches ? formatNumber(branches.length) : '…'} collapsed={collapsed.has('branches')} onCollapsedChange={setCollapsed} className="min-h-40 flex-1" height={resolveSectionHeight('branches')} resizeHandle={renderSectionResizeHandle('branches', 'commits')} actions={<Button disabled={!snapshot.validated} variant="ghost" size="icon-sm" onClick={() => {
-          const branch = branches.find((item) => item.current) ?? branches[0];
-          if (branch) { setBranchDialog({ kind: 'create', branch }); setBranchValue(''); }
-        }}><HugeiconsIcon icon={GitBranchPlusIcon} strokeWidth={2} /></Button>}>
-          {() => (<>
-          {!snapshot.branches ? <div className="p-3"><Skeleton className="h-16" /></div> : null}
-          <VirtualRows items={branches} onVisibleItems={loadVisibleBranchDetails} className="min-h-32 flex-1" render={(baseBranch) => {
-            const detail = snapshot.divergence.get(baseBranch.fullName);
-            const branch = detail ? { ...baseBranch, ahead: detail.ahead, behind: detail.behind } : baseBranch;
-            return (<ContextMenu>
-              <ContextMenuTrigger asChild><div className="flex h-full items-center gap-2 px-2 hover:bg-accent/60"><HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.7} className="size-3.5" /><span className={cn('min-w-0 flex-1 truncate', branch.current && 'font-medium text-primary')}>{branch.name}</span>{branch.upstream && branch.ahead === null ? <span className="text-xs text-muted-foreground" title={detail?.unavailable ? t('sourceControl.unavailable') : t('sourceControl.refreshing')}>{detail?.unavailable ? '—' : '…'}</span> : null}{branch.ahead ? <span className="text-xs tabular-nums text-muted-foreground">↑{formatNumber(branch.ahead)}</span> : null}{branch.behind ? <span className="text-xs tabular-nums text-muted-foreground">↓{formatNumber(branch.behind)}</span> : null}{branch.checkedOutWorkspaceId && !branch.current ? <span title={t('sourceControl.checkedOut')}>●</span> : null}</div></ContextMenuTrigger>
-              <ContextMenuContent className="w-52">
-                <ContextMenuItem disabled={!snapshot.validated || branch.current || branch.kind === 'remote' || Boolean(branch.checkedOutWorkspaceId)} onSelect={() => runBranch({ workspaceId, action: 'switch', branch: branch.name })}><HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.8} />{t('sourceControl.switch')}</ContextMenuItem>
-                <ContextMenuItem disabled={!snapshot.validated} onSelect={() => { setBranchDialog({ kind: 'create', branch }); setBranchValue(''); }}><HugeiconsIcon icon={GitBranchPlusIcon} strokeWidth={1.8} />{t('sourceControl.createFrom')}</ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem disabled={!snapshot.validated || branch.current} onSelect={() => runBranch({ workspaceId, action: 'merge', branch: branch.name })}><HugeiconsIcon icon={GitMergeIcon} strokeWidth={1.8} />{t('sourceControl.merge')}</ContextMenuItem>
-                <ContextMenuItem disabled={!snapshot.validated || branch.current} onSelect={() => runBranch({ workspaceId, action: 'rebase', branch: branch.name })}><HugeiconsIcon icon={GitGraphIcon} strokeWidth={1.8} />{t('sourceControl.rebase')}</ContextMenuItem>
-                {branch.kind === 'local' ? <><ContextMenuSeparator /><ContextMenuItem disabled={!snapshot.validated} onSelect={() => { setBranchDialog({ kind: 'rename', branch }); setBranchValue(branch.name); }}><HugeiconsIcon icon={PencilEdit01Icon} strokeWidth={2} />{t('sourceControl.rename')}</ContextMenuItem><ContextMenuItem variant="destructive" disabled={!snapshot.validated || branch.current || Boolean(branch.checkedOutWorkspaceId)} onSelect={() => setDestructiveRequest({ kind: 'delete-branch', label: branch.name, branch })}><HugeiconsIcon icon={Delete01Icon} strokeWidth={2} />{t('common.delete')}</ContextMenuItem></> : null}
-              </ContextMenuContent>
-            </ContextMenu>);
-          }} />
-          </>)}
+        <SourceSection
+          error={snapshot.errors.branches ?? snapshot.errors.divergence}
+          onRetry={() => void refresh()}
+          id="branches"
+          title={t('sourceControl.branches')}
+          count={snapshot.branches ? formatNumber(branches.length) : '…'}
+          collapsed={collapsed.has('branches')}
+          onCollapsedChange={setCollapsed}
+          className="min-h-40 flex-1"
+          height={resolveSectionHeight('branches')}
+          resizeHandle={renderSectionResizeHandle('branches', 'commits')}
+          actions={
+            <Button
+              disabled={!snapshot.validated}
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => {
+                const branch = branches.find((item) => item.current) ?? branches[0];
+                if (branch) {
+                  setBranchDialog({ kind: 'create', branch });
+                  setBranchValue('');
+                }
+              }}
+            >
+              <HugeiconsIcon icon={GitBranchPlusIcon} strokeWidth={2} />
+            </Button>
+          }
+        >
+          {() => (
+            <>
+              {!snapshot.branches ? (
+                <div className="p-3">
+                  <Skeleton className="h-16" />
+                </div>
+              ) : null}
+              <VirtualRows
+                items={branches}
+                onVisibleItems={loadVisibleBranchDetails}
+                className="min-h-32 flex-1"
+                render={(baseBranch) => {
+                  const detail = snapshot.divergence.get(baseBranch.fullName);
+                  const branch = detail
+                    ? { ...baseBranch, ahead: detail.ahead, behind: detail.behind }
+                    : baseBranch;
+                  return (
+                    <ContextMenu>
+                      <ContextMenuTrigger asChild>
+                        <div className="flex h-full items-center gap-2 px-2 hover:bg-accent/60">
+                          <HugeiconsIcon
+                            icon={GitBranchIcon}
+                            strokeWidth={1.7}
+                            className="size-3.5"
+                          />
+                          <span
+                            className={cn(
+                              'min-w-0 flex-1 truncate',
+                              branch.current && 'font-medium text-primary',
+                            )}
+                          >
+                            {branch.name}
+                          </span>
+                          {branch.upstream && branch.ahead === null ? (
+                            <span
+                              className="text-xs text-muted-foreground"
+                              title={
+                                detail?.unavailable
+                                  ? t('sourceControl.unavailable')
+                                  : t('sourceControl.refreshing')
+                              }
+                            >
+                              {detail?.unavailable ? '—' : '…'}
+                            </span>
+                          ) : null}
+                          {branch.ahead ? (
+                            <span className="text-xs tabular-nums text-muted-foreground">
+                              ↑{formatNumber(branch.ahead)}
+                            </span>
+                          ) : null}
+                          {branch.behind ? (
+                            <span className="text-xs tabular-nums text-muted-foreground">
+                              ↓{formatNumber(branch.behind)}
+                            </span>
+                          ) : null}
+                          {branch.checkedOutWorkspaceId && !branch.current ? (
+                            <span title={t('sourceControl.checkedOut')}>●</span>
+                          ) : null}
+                        </div>
+                      </ContextMenuTrigger>
+                      <ContextMenuContent className="w-52">
+                        <ContextMenuItem
+                          disabled={
+                            !snapshot.validated ||
+                            branch.current ||
+                            branch.kind === 'remote' ||
+                            Boolean(branch.checkedOutWorkspaceId)
+                          }
+                          onSelect={() =>
+                            runBranch({ workspaceId, action: 'switch', branch: branch.name })
+                          }
+                        >
+                          <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.8} />
+                          {t('sourceControl.switch')}
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                          disabled={!snapshot.validated}
+                          onSelect={() => {
+                            setBranchDialog({ kind: 'create', branch });
+                            setBranchValue('');
+                          }}
+                        >
+                          <HugeiconsIcon icon={GitBranchPlusIcon} strokeWidth={1.8} />
+                          {t('sourceControl.createFrom')}
+                        </ContextMenuItem>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem
+                          disabled={!snapshot.validated || branch.current}
+                          onSelect={() =>
+                            runBranch({ workspaceId, action: 'merge', branch: branch.name })
+                          }
+                        >
+                          <HugeiconsIcon icon={GitMergeIcon} strokeWidth={1.8} />
+                          {t('sourceControl.merge')}
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                          disabled={!snapshot.validated || branch.current}
+                          onSelect={() =>
+                            runBranch({ workspaceId, action: 'rebase', branch: branch.name })
+                          }
+                        >
+                          <HugeiconsIcon icon={GitGraphIcon} strokeWidth={1.8} />
+                          {t('sourceControl.rebase')}
+                        </ContextMenuItem>
+                        {branch.kind === 'local' ? (
+                          <>
+                            <ContextMenuSeparator />
+                            <ContextMenuItem
+                              disabled={!snapshot.validated}
+                              onSelect={() => {
+                                setBranchDialog({ kind: 'rename', branch });
+                                setBranchValue(branch.name);
+                              }}
+                            >
+                              <HugeiconsIcon icon={PencilEdit01Icon} strokeWidth={2} />
+                              {t('sourceControl.rename')}
+                            </ContextMenuItem>
+                            <ContextMenuItem
+                              variant="destructive"
+                              disabled={
+                                !snapshot.validated ||
+                                branch.current ||
+                                Boolean(branch.checkedOutWorkspaceId)
+                              }
+                              onSelect={() =>
+                                setDestructiveRequest({
+                                  kind: 'delete-branch',
+                                  label: branch.name,
+                                  branch,
+                                })
+                              }
+                            >
+                              <HugeiconsIcon icon={Delete01Icon} strokeWidth={2} />
+                              {t('common.delete')}
+                            </ContextMenuItem>
+                          </>
+                        ) : null}
+                      </ContextMenuContent>
+                    </ContextMenu>
+                  );
+                }}
+              />
+            </>
+          )}
         </SourceSection>
 
-        <SourceSection error={snapshot.errors.remotes} onRetry={() => void refresh()} id="remotes" title={t('sourceControl.remotes')} count={snapshot.remotes ? formatNumber(remotes.length) : '…'} collapsed={collapsed.has('remotes')} onCollapsedChange={setCollapsed} className="min-h-36 flex-1" height={resolveSectionHeight('remotes')} resizeHandle={renderSectionResizeHandle('remotes', 'branches')} actions={<Button variant="ghost" size="icon-sm" disabled={!snapshot.validated} onClick={() => runRemote('fetch')}><HugeiconsIcon icon={Refresh01Icon} strokeWidth={2} className="size-3.5" /></Button>}>
-          {() => (<>
-          {!snapshot.remotes ? <div className="p-3"><Skeleton className="h-16" /></div> : null}
-          <VirtualRows items={remotes.flatMap((remote) => [{ remote, branch: null as string | null }, ...remote.branches.map((branch) => ({ remote, branch }))])} className="min-h-32 flex-1" render={(item) => <div className="flex h-full items-center gap-2 px-2 hover:bg-accent/60" title={item.branch ? `${item.remote.name}/${item.branch}` : item.remote.fetchUrl}>{item.branch ? <><span className="w-3" /><HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.7} className="size-3.5 text-muted-foreground" /><span className="truncate">{item.branch}</span></> : <><HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.7} className="size-3.5" /><span className="truncate font-medium">{item.remote.name}</span><span className="ms-auto truncate text-xs text-muted-foreground">{item.remote.headBranch}</span></>}</div>} />
-          </>)}
+        <SourceSection
+          error={snapshot.errors.remotes}
+          onRetry={() => void refresh()}
+          id="remotes"
+          title={t('sourceControl.remotes')}
+          count={snapshot.remotes ? formatNumber(remotes.length) : '…'}
+          collapsed={collapsed.has('remotes')}
+          onCollapsedChange={setCollapsed}
+          className="min-h-36 flex-1"
+          height={resolveSectionHeight('remotes')}
+          resizeHandle={renderSectionResizeHandle('remotes', 'branches')}
+          actions={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={!snapshot.validated}
+              onClick={() => runRemote('fetch')}
+            >
+              <HugeiconsIcon icon={Refresh01Icon} strokeWidth={2} className="size-3.5" />
+            </Button>
+          }
+        >
+          {() => (
+            <>
+              {!snapshot.remotes ? (
+                <div className="p-3">
+                  <Skeleton className="h-16" />
+                </div>
+              ) : null}
+              <VirtualRows
+                items={remotes.flatMap((remote) => [
+                  { remote, branch: null as string | null },
+                  ...remote.branches.map((branch) => ({ remote, branch })),
+                ])}
+                className="min-h-32 flex-1"
+                render={(item) => (
+                  <div
+                    className="flex h-full items-center gap-2 px-2 hover:bg-accent/60"
+                    title={
+                      item.branch ? `${item.remote.name}/${item.branch}` : item.remote.fetchUrl
+                    }
+                  >
+                    {item.branch ? (
+                      <>
+                        <span className="w-3" />
+                        <HugeiconsIcon
+                          icon={GitBranchIcon}
+                          strokeWidth={1.7}
+                          className="size-3.5 text-muted-foreground"
+                        />
+                        <span className="truncate">{item.branch}</span>
+                      </>
+                    ) : (
+                      <>
+                        <HugeiconsIcon
+                          icon={MoreHorizontalIcon}
+                          strokeWidth={1.7}
+                          className="size-3.5"
+                        />
+                        <span className="truncate font-medium">{item.remote.name}</span>
+                        <span className="ms-auto truncate text-xs text-muted-foreground">
+                          {item.remote.headBranch}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
+              />
+            </>
+          )}
         </SourceSection>
       </div>
 
-      <Dialog open={Boolean(branchDialog)} onOpenChange={(open) => !open && setBranchDialog(undefined)}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>{branchDialog?.kind === 'create' ? t('sourceControl.createBranch') : t('sourceControl.renameBranch')}</DialogTitle><DialogDescription>{branchDialog?.kind === 'create' ? t('sourceControl.createBranchDescription', { branch: branchDialog?.branch.name }) : t('sourceControl.renameBranchDescription')}</DialogDescription></DialogHeader>
-          <Input autoFocus value={branchValue} onChange={(event) => setBranchValue(event.target.value)} />
-          <DialogFooter><Button variant="outline" onClick={() => setBranchDialog(undefined)}>{t('common.cancel')}</Button><Button disabled={!branchValue.trim()} onClick={() => {
-            if (!branchDialog) return;
-            const value = branchValue.trim();
-            if (branchDialog.kind === 'create') runBranch({ workspaceId, action: 'create', branch: value, startPoint: branchDialog.branch.name });
-            else runBranch({ workspaceId, action: 'rename', branch: branchDialog.branch.name, newName: value });
-            setBranchDialog(undefined);
-          }}>{t('common.confirm')}</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={Boolean(tagDialogCommit)} onOpenChange={(open) => {
-        if (open) return;
-        setTagDialogCommit(undefined);
-        setTagName('');
-        setTagMessage('');
-      }}>
+      <Dialog
+        open={Boolean(branchDialog)}
+        onOpenChange={(open) => !open && setBranchDialog(undefined)}
+      >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('sourceControl.createTag')}</DialogTitle>
-            <DialogDescription>{t('sourceControl.createTagDescription', { commit: tagDialogCommit?.id.slice(0, 8) ?? '' })}</DialogDescription>
+            <DialogTitle>
+              {branchDialog?.kind === 'create'
+                ? t('sourceControl.createBranch')
+                : t('sourceControl.renameBranch')}
+            </DialogTitle>
+            <DialogDescription>
+              {branchDialog?.kind === 'create'
+                ? t('sourceControl.createBranchDescription', { branch: branchDialog?.branch.name })
+                : t('sourceControl.renameBranchDescription')}
+            </DialogDescription>
           </DialogHeader>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor={tagNameId}>{t('sourceControl.tagName')}</FieldLabel>
-              <Input id={tagNameId} autoFocus disabled={busy} value={tagName} onChange={(event) => setTagName(event.target.value)} />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor={tagMessageId}>{t('sourceControl.tagMessage')}</FieldLabel>
-              <Textarea id={tagMessageId} disabled={busy} value={tagMessage} onChange={(event) => setTagMessage(event.target.value)} />
-            </Field>
-          </FieldGroup>
+          <Input
+            autoFocus
+            value={branchValue}
+            onChange={(event) => setBranchValue(event.target.value)}
+          />
           <DialogFooter>
-            <Button variant="outline" disabled={busy} onClick={() => setTagDialogCommit(undefined)}>{t('common.cancel')}</Button>
-            <Button disabled={busy || !tagName.trim()} onClick={createTag}>{t('sourceControl.createTag')}</Button>
+            <Button variant="outline" onClick={() => setBranchDialog(undefined)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              disabled={!branchValue.trim()}
+              onClick={() => {
+                if (!branchDialog) return;
+                const value = branchValue.trim();
+                if (branchDialog.kind === 'create')
+                  runBranch({
+                    workspaceId,
+                    action: 'create',
+                    branch: value,
+                    startPoint: branchDialog.branch.name,
+                  });
+                else
+                  runBranch({
+                    workspaceId,
+                    action: 'rename',
+                    branch: branchDialog.branch.name,
+                    newName: value,
+                  });
+                setBranchDialog(undefined);
+              }}
+            >
+              {t('common.confirm')}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={Boolean(destructiveRequest)} onOpenChange={(open) => !open && setDestructiveRequest(undefined)}>
+      <Dialog
+        open={Boolean(tagDialogCommit)}
+        onOpenChange={(open) => {
+          if (open) return;
+          setTagDialogCommit(undefined);
+          setTagName('');
+          setTagMessage('');
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('sourceControl.createTag')}</DialogTitle>
+            <DialogDescription>
+              {t('sourceControl.createTagDescription', {
+                commit: tagDialogCommit?.id.slice(0, 8) ?? '',
+              })}
+            </DialogDescription>
+          </DialogHeader>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor={tagNameId}>{t('sourceControl.tagName')}</FieldLabel>
+              <Input
+                id={tagNameId}
+                autoFocus
+                disabled={busy}
+                value={tagName}
+                onChange={(event) => setTagName(event.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={tagMessageId}>{t('sourceControl.tagMessage')}</FieldLabel>
+              <Textarea
+                id={tagMessageId}
+                disabled={busy}
+                value={tagMessage}
+                onChange={(event) => setTagMessage(event.target.value)}
+              />
+            </Field>
+          </FieldGroup>
+          <DialogFooter>
+            <Button variant="outline" disabled={busy} onClick={() => setTagDialogCommit(undefined)}>
+              {t('common.cancel')}
+            </Button>
+            <Button disabled={busy || !tagName.trim()} onClick={createTag}>
+              {t('sourceControl.createTag')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog
+        open={Boolean(destructiveRequest)}
+        onOpenChange={(open) => !open && setDestructiveRequest(undefined)}
+      >
         <AlertDialogContent>
-          <AlertDialogHeader><AlertDialogTitle>{destructiveRequest?.kind === 'discard' ? t('sourceControl.discardTitle') : t('sourceControl.deleteBranchTitle')}</AlertDialogTitle><AlertDialogDescription>{t('sourceControl.destructiveDescription', { name: destructiveRequest?.label })}</AlertDialogDescription></AlertDialogHeader>
-          <AlertDialogFooter><AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => {
-            const request = destructiveRequest;
-            setDestructiveRequest(undefined);
-            if (request?.kind === 'discard' && request.area && request.paths?.length) {
-              const { area, paths } = request;
-              void mutate(() => changeSourceControlPaths(window.hearth.git, { workspaceId, action: 'discard', paths, area }));
-            }
-            else if (request?.branch) runBranch({ workspaceId, action: 'delete', branch: request.branch.name });
-          }}>{t('common.confirm')}</AlertDialogAction></AlertDialogFooter>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {destructiveRequest?.kind === 'discard'
+                ? t('sourceControl.discardTitle')
+                : t('sourceControl.deleteBranchTitle')}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('sourceControl.destructiveDescription', { name: destructiveRequest?.label })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                const request = destructiveRequest;
+                setDestructiveRequest(undefined);
+                if (request?.kind === 'discard' && request.area && request.paths?.length) {
+                  const { area, paths } = request;
+                  void mutate(() =>
+                    changeSourceControlPaths(window.hearth.git, {
+                      workspaceId,
+                      action: 'discard',
+                      paths,
+                      area,
+                    }),
+                  );
+                } else if (request?.branch)
+                  runBranch({ workspaceId, action: 'delete', branch: request.branch.name });
+              }}
+            >
+              {t('common.confirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </div>

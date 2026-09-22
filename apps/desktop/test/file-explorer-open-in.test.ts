@@ -24,15 +24,25 @@ describe('File Explorer Open in menu', () => {
   });
 
   test('hides actions for folders, symbolic links, loading, errors, and empty results', () => {
-    expect(resolveFileExplorerOpenInState(entry('src', 'directory'), APPLICATIONS, 'zed', false)).toBeUndefined();
-    expect(resolveFileExplorerOpenInState(entry('link', 'symlink'), APPLICATIONS, 'zed', false)).toBeUndefined();
-    expect(resolveFileExplorerOpenInState(entry('file.ts', 'file'), APPLICATIONS, 'zed', true)).toBeUndefined();
-    expect(resolveFileExplorerOpenInState(entry('file.ts', 'file'), [], 'zed', false)).toBeUndefined();
+    expect(
+      resolveFileExplorerOpenInState(entry('src', 'directory'), APPLICATIONS, 'zed', false),
+    ).toBeUndefined();
+    expect(
+      resolveFileExplorerOpenInState(entry('link', 'symlink'), APPLICATIONS, 'zed', false),
+    ).toBeUndefined();
+    expect(
+      resolveFileExplorerOpenInState(entry('file.ts', 'file'), APPLICATIONS, 'zed', true),
+    ).toBeUndefined();
+    expect(
+      resolveFileExplorerOpenInState(entry('file.ts', 'file'), [], 'zed', false),
+    ).toBeUndefined();
   });
 
   test('falls back to the first available application when the preference is unavailable', () => {
-    expect(resolveFileExplorerOpenInState(entry('file.ts', 'file'), APPLICATIONS, 'cursor', false)?.defaultApplication)
-      .toBe(APPLICATIONS[0]);
+    expect(
+      resolveFileExplorerOpenInState(entry('file.ts', 'file'), APPLICATIONS, 'cursor', false)
+        ?.defaultApplication,
+    ).toBe(APPLICATIONS[0]);
   });
 });
 

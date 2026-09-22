@@ -1,19 +1,51 @@
 import { requestChatContext } from '../chat/chat-context-target';
 import {
-  ArrowLeft02Icon, ArrowRight02Icon, ArrowUpRight01Icon, Attachment01Icon, Camera01Icon, Globe02Icon,
-  CursorPointer01Icon, Delete02Icon, MinusSignIcon, MoreVerticalIcon, PictureInPictureIcon,
-  PlusSignIcon, Radio01Icon, Refresh01Icon, Search01Icon,
+  ArrowLeft02Icon,
+  ArrowRight02Icon,
+  ArrowUpRight01Icon,
+  Attachment01Icon,
+  Camera01Icon,
+  Globe02Icon,
+  CursorPointer01Icon,
+  Delete02Icon,
+  MinusSignIcon,
+  MoreVerticalIcon,
+  PictureInPictureIcon,
+  PlusSignIcon,
+  Radio01Icon,
+  Refresh01Icon,
+  Search01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { BrowserLocalServer, BrowserRecentEntry, BrowserTab } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
-  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub,
-  DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
 } from '@hearth/ui/components/dropdown-menu';
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@hearth/ui/components/empty';
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@hearth/ui/components/input-group';
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@hearth/ui/components/empty';
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '@hearth/ui/components/input-group';
 import { Spinner } from '@hearth/ui/components/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { cn } from '@hearth/ui/lib/utils';
@@ -26,17 +58,31 @@ import { useBrowserWorkspaceState } from './browser-workspace-state';
 const ZOOM_STEP = 0.1;
 const NAVIGATION_METADATA_DELAY_MS = 250;
 const BROWSER_ANNOTATION_THEME_PROPERTIES = [
-  '--accent', '--accent-foreground', '--background', '--border', '--foreground', '--input',
-  '--muted', '--muted-foreground', '--popover', '--popover-foreground', '--primary',
-  '--primary-foreground', '--ring',
+  '--accent',
+  '--accent-foreground',
+  '--background',
+  '--border',
+  '--foreground',
+  '--input',
+  '--muted',
+  '--muted-foreground',
+  '--popover',
+  '--popover-foreground',
+  '--primary',
+  '--primary-foreground',
+  '--ring',
 ] as const;
 
 /** Copies the semantic Hearth tokens required by the isolated Browser annotation surface. */
-export function readBrowserAnnotationTheme(styles: Pick<CSSStyleDeclaration, 'getPropertyValue'>): Record<string, string> {
-  return Object.fromEntries(BROWSER_ANNOTATION_THEME_PROPERTIES.flatMap((name) => {
-    const value = styles.getPropertyValue(name).trim().slice(0, 256);
-    return value ? [[name, value]] : [];
-  }));
+export function readBrowserAnnotationTheme(
+  styles: Pick<CSSStyleDeclaration, 'getPropertyValue'>,
+): Record<string, string> {
+  return Object.fromEntries(
+    BROWSER_ANNOTATION_THEME_PROPERTIES.flatMap((name) => {
+      const value = styles.getPropertyValue(name).trim().slice(0, 256);
+      return value ? [[name, value]] : [];
+    }),
+  );
 }
 
 /** Converts address-bar input into an allowed browser URL or a web search. */
@@ -45,7 +91,8 @@ export function resolveBrowserAddress(input: string): string {
   if (!value) return 'about:blank';
   if (value === 'about:blank') return value;
   if (/^https?:\/\//i.test(value)) return value;
-  if (/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/.*)?$/i.test(value)) return `http://${value}`;
+  if (/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/.*)?$/i.test(value))
+    return `http://${value}`;
   if (/^[\w.-]+(?::\d+)?(?:\/.*)?$/.test(value)) return `https://${value}`;
   return `https://www.google.com/search?q=${encodeURIComponent(value)}`;
 }
@@ -58,11 +105,20 @@ export function browserPartition(tab: BrowserTab): string {
 }
 
 /** Selects the first bounded HTTP favicon URL and resolves relative candidates against the page. */
-export function selectBrowserFaviconUrl(candidates: readonly string[], pageUrl: string): string | undefined {
+export function selectBrowserFaviconUrl(
+  candidates: readonly string[],
+  pageUrl: string,
+): string | undefined {
   for (const candidate of candidates.slice(0, 16)) {
     try {
       const url = new URL(candidate, pageUrl);
-      if ((url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password && url.href.length <= 4_096) return url.href;
+      if (
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        !url.username &&
+        !url.password &&
+        url.href.length <= 4_096
+      )
+        return url.href;
     } catch {
       // Malformed page metadata is ignored in favor of the next candidate.
     }
@@ -71,7 +127,9 @@ export function selectBrowserFaviconUrl(candidates: readonly string[], pageUrl: 
 }
 
 /** Reads the guest ID only after Electron has attached a live Webview guest. */
-export function readBrowserGuestId(webview: Pick<Electron.WebviewTag, 'getWebContentsId'> | null | undefined): number | undefined {
+export function readBrowserGuestId(
+  webview: Pick<Electron.WebviewTag, 'getWebContentsId'> | null | undefined,
+): number | undefined {
   if (!webview) return undefined;
   try {
     const webContentsId = webview.getWebContentsId();
@@ -89,16 +147,24 @@ interface BrowserTabViewProps {
 }
 
 /** Compares local server snapshots without replacing stable React state. */
-export function browserLocalServersEqual(left: readonly BrowserLocalServer[], right: readonly BrowserLocalServer[]): boolean {
-  return left.length === right.length && left.every((server, index) => {
-    const other = right[index];
-    return other !== undefined
-      && server.host === other.host
-      && server.port === other.port
-      && server.url === other.url
-      && server.pid === other.pid
-      && server.processName === other.processName;
-  });
+export function browserLocalServersEqual(
+  left: readonly BrowserLocalServer[],
+  right: readonly BrowserLocalServer[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((server, index) => {
+      const other = right[index];
+      return (
+        other !== undefined &&
+        server.host === other.host &&
+        server.port === other.port &&
+        server.url === other.url &&
+        server.pid === other.pid &&
+        server.processName === other.processName
+      );
+    })
+  );
 }
 
 /** Hosts one isolated Chromium guest with compact navigation and inspection controls. */
@@ -111,10 +177,16 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   const zoomRef = useRef(tab.zoom);
   const colorSchemeRef = useRef(tab.colorScheme);
   const loadFailedRef = useRef(false);
-  const registrationRef = useRef<{ webContentsId: number; promise: Promise<void> } | undefined>(undefined);
+  const registrationRef = useRef<{ webContentsId: number; promise: Promise<void> } | undefined>(
+    undefined,
+  );
   const appliedZoomRef = useRef<{ webContentsId: number; value: number } | undefined>(undefined);
-  const appliedColorSchemeRef = useRef<{ webContentsId: number; value: BrowserTab['colorScheme'] } | undefined>(undefined);
-  const pendingMetadataRef = useRef<{ url: string; title?: string; faviconUrl?: string } | undefined>(undefined);
+  const appliedColorSchemeRef = useRef<
+    { webContentsId: number; value: BrowserTab['colorScheme'] } | undefined
+  >(undefined);
+  const pendingMetadataRef = useRef<
+    { url: string; title?: string; faviconUrl?: string } | undefined
+  >(undefined);
   const metadataTimerRef = useRef<number | undefined>(undefined);
   // The request generation prevents a cancelled picker from clearing a newer active session.
   const pickerRequestRef = useRef(0);
@@ -133,20 +205,28 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   const [localServers, setLocalServers] = useState<BrowserLocalServer[]>([]);
   const [webviewGeneration, setWebviewGeneration] = useState(0);
   const [captureFlash, setCaptureFlash] = useState(false);
-  const floating = useBrowserWorkspaceState((state) => state.floatingByWorkspace[tab.workspaceId]?.tabId === tab.id);
+  const floating = useBrowserWorkspaceState(
+    (state) => state.floatingByWorkspace[tab.workspaceId]?.tabId === tab.id,
+  );
   const hasWebview = tab.url !== 'about:blank';
   const partition = browserPartition(tab);
   const viewport = tab.viewport.mode === 'responsive' ? tab.viewport : undefined;
   zoomRef.current = tab.zoom;
   colorSchemeRef.current = tab.colorScheme;
   if (!hasWebview) guestSourceRef.current = undefined;
-  else if (guestSourceRef.current?.partition !== partition) guestSourceRef.current = { partition, src: tab.url };
+  else if (guestSourceRef.current?.partition !== partition)
+    guestSourceRef.current = { partition, src: tab.url };
 
-  const runCommand = useCallback((command: Parameters<typeof window.hearth.browser.command>[0]) =>
-    window.hearth.browser.command(command).catch((error) => {
-      toast.error(t('browser.actionFailed'), { description: error instanceof Error ? error.message : undefined });
-      return null;
-    }), [t]);
+  const runCommand = useCallback(
+    (command: Parameters<typeof window.hearth.browser.command>[0]) =>
+      window.hearth.browser.command(command).catch((error) => {
+        toast.error(t('browser.actionFailed'), {
+          description: error instanceof Error ? error.message : undefined,
+        });
+        return null;
+      }),
+    [t],
+  );
 
   const flushNavigationMetadata = useCallback(() => {
     if (metadataTimerRef.current !== undefined) window.clearTimeout(metadataTimerRef.current);
@@ -160,24 +240,34 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
     });
   }, [tab.id, updateBrowserTab]);
 
-  const scheduleNavigationMetadata = useCallback((url: string, patch: { title?: string; faviconUrl?: string }) => {
-    if (latestUrlRef.current !== url) return;
-    const current = pendingMetadataRef.current?.url === url ? pendingMetadataRef.current : { url };
-    pendingMetadataRef.current = { ...current, ...patch };
-    if (metadataTimerRef.current !== undefined) window.clearTimeout(metadataTimerRef.current);
-    metadataTimerRef.current = window.setTimeout(flushNavigationMetadata, NAVIGATION_METADATA_DELAY_MS);
-  }, [flushNavigationMetadata]);
-
-  const persistNavigation = useCallback((url: string) => {
-    if (pendingMetadataRef.current?.url !== url) {
+  const scheduleNavigationMetadata = useCallback(
+    (url: string, patch: { title?: string; faviconUrl?: string }) => {
+      if (latestUrlRef.current !== url) return;
+      const current =
+        pendingMetadataRef.current?.url === url ? pendingMetadataRef.current : { url };
+      pendingMetadataRef.current = { ...current, ...patch };
       if (metadataTimerRef.current !== undefined) window.clearTimeout(metadataTimerRef.current);
-      metadataTimerRef.current = undefined;
-      pendingMetadataRef.current = undefined;
-    }
-    latestUrlRef.current = url;
-    setDisplayUrl(url);
-    void updateBrowserTab(tab.id, { url });
-  }, [tab.id, updateBrowserTab]);
+      metadataTimerRef.current = window.setTimeout(
+        flushNavigationMetadata,
+        NAVIGATION_METADATA_DELAY_MS,
+      );
+    },
+    [flushNavigationMetadata],
+  );
+
+  const persistNavigation = useCallback(
+    (url: string) => {
+      if (pendingMetadataRef.current?.url !== url) {
+        if (metadataTimerRef.current !== undefined) window.clearTimeout(metadataTimerRef.current);
+        metadataTimerRef.current = undefined;
+        pendingMetadataRef.current = undefined;
+      }
+      latestUrlRef.current = url;
+      setDisplayUrl(url);
+      void updateBrowserTab(tab.id, { url });
+    },
+    [tab.id, updateBrowserTab],
+  );
 
   useEffect(() => {
     latestUrlRef.current = tab.url;
@@ -229,48 +319,67 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
       if (url && faviconUrl) scheduleNavigationMetadata(url, { faviconUrl });
     };
     /** Registers the currently attached guest and restores tab-owned presentation state. */
-    const ensureGuestRegistered = (): { promise: Promise<void>; newlyStarted: boolean } | undefined => {
+    const ensureGuestRegistered = ():
+      { promise: Promise<void>; newlyStarted: boolean } | undefined => {
       const webContentsId = readBrowserGuestId(webview);
       if (webContentsId === undefined) return undefined;
       const current = registrationRef.current;
-      if (current?.webContentsId === webContentsId) return { promise: current.promise, newlyStarted: false };
+      if (current?.webContentsId === webContentsId)
+        return { promise: current.promise, newlyStarted: false };
       const zoom = zoomRef.current;
       const colorScheme = colorSchemeRef.current;
-      const promise = window.hearth.browser.register({
-        tabId: tab.id,
-        workspaceId: tab.workspaceId,
-        webContentsId,
-        partition,
-        zoom,
-        colorScheme,
-      }).then(() => {
-        if (disposed || webviewRef.current !== webview || registrationRef.current?.webContentsId !== webContentsId) return;
-        appliedZoomRef.current = { webContentsId, value: zoom };
-        appliedColorSchemeRef.current = { webContentsId, value: colorScheme };
-        setGuestReady(true);
-      }).catch((error) => {
-        if (registrationRef.current?.webContentsId === webContentsId) registrationRef.current = undefined;
-        if (!disposed && webviewRef.current === webview) setGuestReady(false);
-        throw error;
-      });
+      const promise = window.hearth.browser
+        .register({
+          tabId: tab.id,
+          workspaceId: tab.workspaceId,
+          webContentsId,
+          partition,
+          zoom,
+          colorScheme,
+        })
+        .then(() => {
+          if (
+            disposed ||
+            webviewRef.current !== webview ||
+            registrationRef.current?.webContentsId !== webContentsId
+          )
+            return;
+          appliedZoomRef.current = { webContentsId, value: zoom };
+          appliedColorSchemeRef.current = { webContentsId, value: colorScheme };
+          setGuestReady(true);
+        })
+        .catch((error) => {
+          if (registrationRef.current?.webContentsId === webContentsId)
+            registrationRef.current = undefined;
+          if (!disposed && webviewRef.current === webview) setGuestReady(false);
+          throw error;
+        });
       registrationRef.current = { webContentsId, promise };
       void promise.catch(() => undefined);
       return { promise, newlyStarted: true };
     };
-    const registerGuest = (): void => { ensureGuestRegistered(); };
+    const registerGuest = (): void => {
+      ensureGuestRegistered();
+    };
     const handleDomReady = (): void => {
       const registration = ensureGuestRegistered();
       if (!registration || registration.newlyStarted) return;
-      void registration.promise.then(() => window.hearth.browser.command({
-        tabId: tab.id,
-        action: 'set-color-scheme',
-        colorScheme: colorSchemeRef.current,
-      })).then(() => {
-        if (registrationRef.current?.promise === registration.promise) {
-          const webContentsId = readBrowserGuestId(webview);
-          if (webContentsId !== undefined) appliedColorSchemeRef.current = { webContentsId, value: colorSchemeRef.current };
-        }
-      }).catch(() => undefined);
+      void registration.promise
+        .then(() =>
+          window.hearth.browser.command({
+            tabId: tab.id,
+            action: 'set-color-scheme',
+            colorScheme: colorSchemeRef.current,
+          }),
+        )
+        .then(() => {
+          if (registrationRef.current?.promise === registration.promise) {
+            const webContentsId = readBrowserGuestId(webview);
+            if (webContentsId !== undefined)
+              appliedColorSchemeRef.current = { webContentsId, value: colorSchemeRef.current };
+          }
+        })
+        .catch(() => undefined);
     };
     const handleGuestGone = (): void => {
       if (disposed) return;
@@ -286,7 +395,9 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
       latestUrlRef.current = url;
       setDisplayUrl(url);
       setLoading(false);
-      toast.error(t('browser.pageLoadFailed'), { description: event.errorDescription || undefined });
+      toast.error(t('browser.pageLoadFailed'), {
+        description: event.errorDescription || undefined,
+      });
     };
     webview.addEventListener('did-start-loading', handleStart);
     webview.addEventListener('did-stop-loading', handleStop);
@@ -313,7 +424,17 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
       webview.removeEventListener('render-process-gone', handleGuestGone);
       flushNavigationMetadata();
     };
-  }, [flushNavigationMetadata, hasWebview, partition, persistNavigation, scheduleNavigationMetadata, t, tab.id, tab.workspaceId, webviewGeneration]);
+  }, [
+    flushNavigationMetadata,
+    hasWebview,
+    partition,
+    persistNavigation,
+    scheduleNavigationMetadata,
+    t,
+    tab.id,
+    tab.workspaceId,
+    webviewGeneration,
+  ]);
 
   useEffect(() => {
     setGuestReady(false);
@@ -322,11 +443,14 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
     setCanGoForward(false);
   }, [hasWebview, partition]);
 
-  useEffect(() => () => {
-    pickerRequestRef.current += 1;
-    pickingRef.current = false;
-    void window.hearth.browser.cancelPickElement(tab.id).catch(() => undefined);
-  }, [tab.id]);
+  useEffect(
+    () => () => {
+      pickerRequestRef.current += 1;
+      pickingRef.current = false;
+      void window.hearth.browser.cancelPickElement(tab.id).catch(() => undefined);
+    },
+    [tab.id],
+  );
 
   useEffect(() => {
     if (visible || !pickingRef.current) return;
@@ -339,19 +463,37 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   useEffect(() => {
     if (!guestReady) return;
     const webContentsId = readBrowserGuestId(webviewRef.current);
-    if (webContentsId === undefined || appliedZoomRef.current?.webContentsId === webContentsId && appliedZoomRef.current.value === tab.zoom) return;
-    void window.hearth.browser.command({ tabId: tab.id, action: 'set-zoom', zoom: tab.zoom }).then(() => {
-      if (readBrowserGuestId(webviewRef.current) === webContentsId) appliedZoomRef.current = { webContentsId, value: tab.zoom };
-    }).catch(() => undefined);
+    if (
+      webContentsId === undefined ||
+      (appliedZoomRef.current?.webContentsId === webContentsId &&
+        appliedZoomRef.current.value === tab.zoom)
+    )
+      return;
+    void window.hearth.browser
+      .command({ tabId: tab.id, action: 'set-zoom', zoom: tab.zoom })
+      .then(() => {
+        if (readBrowserGuestId(webviewRef.current) === webContentsId)
+          appliedZoomRef.current = { webContentsId, value: tab.zoom };
+      })
+      .catch(() => undefined);
   }, [guestReady, runCommand, tab.id, tab.zoom]);
 
   useEffect(() => {
     if (!guestReady) return;
     const webContentsId = readBrowserGuestId(webviewRef.current);
-    if (webContentsId === undefined || appliedColorSchemeRef.current?.webContentsId === webContentsId && appliedColorSchemeRef.current.value === tab.colorScheme) return;
-    void window.hearth.browser.command({ tabId: tab.id, action: 'set-color-scheme', colorScheme: tab.colorScheme }).then(() => {
-      if (readBrowserGuestId(webviewRef.current) === webContentsId) appliedColorSchemeRef.current = { webContentsId, value: tab.colorScheme };
-    }).catch(() => undefined);
+    if (
+      webContentsId === undefined ||
+      (appliedColorSchemeRef.current?.webContentsId === webContentsId &&
+        appliedColorSchemeRef.current.value === tab.colorScheme)
+    )
+      return;
+    void window.hearth.browser
+      .command({ tabId: tab.id, action: 'set-color-scheme', colorScheme: tab.colorScheme })
+      .then(() => {
+        if (readBrowserGuestId(webviewRef.current) === webContentsId)
+          appliedColorSchemeRef.current = { webContentsId, value: tab.colorScheme };
+      })
+      .catch(() => undefined);
   }, [guestReady, tab.colorScheme, tab.id]);
 
   useEffect(() => {
@@ -361,15 +503,27 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
     const refresh = (): void => {
       if (inFlight) return;
       inFlight = true;
-      void window.hearth.browser.listLocalServers(tab.workspaceId).then((servers) => {
-        if (!cancelled) setLocalServers((current) => browserLocalServersEqual(current, servers) ? current : servers);
-      }).catch(() => {
-        if (!cancelled) setLocalServers((current) => current.length === 0 ? current : []);
-      }).finally(() => { inFlight = false; });
+      void window.hearth.browser
+        .listLocalServers(tab.workspaceId)
+        .then((servers) => {
+          if (!cancelled)
+            setLocalServers((current) =>
+              browserLocalServersEqual(current, servers) ? current : servers,
+            );
+        })
+        .catch(() => {
+          if (!cancelled) setLocalServers((current) => (current.length === 0 ? current : []));
+        })
+        .finally(() => {
+          inFlight = false;
+        });
     };
     refresh();
     const timer = window.setInterval(refresh, 3_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [hasWebview, tab.workspaceId, visible]);
 
   const navigate = (raw = address): void => {
@@ -383,14 +537,18 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   };
 
   const changeZoom = (next: number): void => {
-    void updateBrowserTab(tab.id, { zoom: Math.min(5, Math.max(0.25, Math.round(next * 10) / 10)) });
+    void updateBrowserTab(tab.id, {
+      zoom: Math.min(5, Math.max(0.25, Math.round(next * 10) / 10)),
+    });
   };
 
   const pickElement = (): void => {
     if (!guestReady) return;
     if (pickingRef.current) {
       void window.hearth.browser.cancelPickElement(tab.id).catch((error) => {
-        toast.error(t('browser.elementPickerFailed'), { description: error instanceof Error ? error.message : undefined });
+        toast.error(t('browser.elementPickerFailed'), {
+          description: error instanceof Error ? error.message : undefined,
+        });
       });
       return;
     }
@@ -399,65 +557,259 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
     pickingRef.current = true;
     const theme = readBrowserAnnotationTheme(getComputedStyle(document.documentElement));
     setPicking(true);
-    void window.hearth.browser.pickElement({ tabId: tab.id, locale: i18n.resolvedLanguage?.startsWith('zh') ? 'zh-CN' : 'en', theme }).then((result) => {
-      if (!result) return;
-      useBrowserWorkspaceState.getState().addPending({ id: result.annotation.id, workspaceId: tab.workspaceId, tabId: tab.id, tabTitle: tab.title, annotation: result.annotation });
-      if (result.screenshotFailed) toast.error(t('browser.annotationScreenshotFailed'));
-    }).catch((error) => toast.error(t('browser.elementPickerFailed'), { description: error instanceof Error ? error.message : undefined })).finally(() => {
-      if (pickerRequestRef.current !== requestId) return;
-      pickingRef.current = false;
-      setPicking(false);
-    });
+    void window.hearth.browser
+      .pickElement({
+        tabId: tab.id,
+        locale: i18n.resolvedLanguage?.startsWith('zh') ? 'zh-CN' : 'en',
+        theme,
+      })
+      .then((result) => {
+        if (!result) return;
+        useBrowserWorkspaceState.getState().addPending({
+          id: result.annotation.id,
+          workspaceId: tab.workspaceId,
+          tabId: tab.id,
+          tabTitle: tab.title,
+          annotation: result.annotation,
+        });
+        if (result.screenshotFailed) toast.error(t('browser.annotationScreenshotFailed'));
+      })
+      .catch((error) =>
+        toast.error(t('browser.elementPickerFailed'), {
+          description: error instanceof Error ? error.message : undefined,
+        }),
+      )
+      .finally(() => {
+        if (pickerRequestRef.current !== requestId) return;
+        pickingRef.current = false;
+        setPicking(false);
+      });
   };
 
   const capture = (): void => {
     if (!guestReady) return;
     setCaptureFlash(true);
     window.setTimeout(() => setCaptureFlash(false), 180);
-    void window.hearth.browser.capture(tab.id, { persist: true, copyToClipboard: true }).then((artifact) => {
-      useBrowserWorkspaceState.getState().showScreenshot(tab.workspaceId, { id: crypto.randomUUID(), dataUrl: artifact.dataUrl, createdAt: artifact.createdAt });
-      if (artifact.clipboardCopied) toast.success(t('browser.screenshotCopied'));
-      else toast.error(t('browser.screenshotCopyFailed'));
-    })
-      .catch((error) => toast.error(t('browser.screenshotFailed'), { description: error instanceof Error ? error.message : undefined }));
+    void window.hearth.browser
+      .capture(tab.id, { persist: true, copyToClipboard: true })
+      .then((artifact) => {
+        useBrowserWorkspaceState.getState().showScreenshot(tab.workspaceId, {
+          id: crypto.randomUUID(),
+          dataUrl: artifact.dataUrl,
+          createdAt: artifact.createdAt,
+        });
+        if (artifact.clipboardCopied) toast.success(t('browser.screenshotCopied'));
+        else toast.error(t('browser.screenshotCopyFailed'));
+      })
+      .catch((error) =>
+        toast.error(t('browser.screenshotFailed'), {
+          description: error instanceof Error ? error.message : undefined,
+        }),
+      );
   };
 
-  return <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
-    {captureFlash ? <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-50 animate-pulse bg-white/55" /> : null}
-    {!floating ? <form className="flex h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2" onSubmit={(event) => { event.preventDefault(); navigate(); }}>
-      <div className="flex items-center gap-0.5" role="group" aria-label={t('browser.navigation')}>
-        <BrowserAction label={t('browser.back')} disabled={!canGoBack} onClick={() => void runCommand({ tabId: tab.id, action: 'back' })} icon={ArrowLeft02Icon} />
-        <BrowserAction label={t('browser.forward')} disabled={!canGoForward} onClick={() => void runCommand({ tabId: tab.id, action: 'forward' })} icon={ArrowRight02Icon} />
-        <BrowserAction label={loading ? t('browser.stop') : t('browser.refresh')} disabled={!guestReady} loading={loading} onClick={() => void runCommand({ tabId: tab.id, action: loading ? 'stop' : 'reload' })} icon={Refresh01Icon} />
+  return (
+    <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+      {captureFlash ? (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-50 animate-pulse bg-white/55"
+        />
+      ) : null}
+      {!floating ? (
+        <form
+          className="flex h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            navigate();
+          }}
+        >
+          <div
+            className="flex items-center gap-0.5"
+            role="group"
+            aria-label={t('browser.navigation')}
+          >
+            <BrowserAction
+              label={t('browser.back')}
+              disabled={!canGoBack}
+              onClick={() => void runCommand({ tabId: tab.id, action: 'back' })}
+              icon={ArrowLeft02Icon}
+            />
+            <BrowserAction
+              label={t('browser.forward')}
+              disabled={!canGoForward}
+              onClick={() => void runCommand({ tabId: tab.id, action: 'forward' })}
+              icon={ArrowRight02Icon}
+            />
+            <BrowserAction
+              label={loading ? t('browser.stop') : t('browser.refresh')}
+              disabled={!guestReady}
+              loading={loading}
+              onClick={() =>
+                void runCommand({ tabId: tab.id, action: loading ? 'stop' : 'reload' })
+              }
+              icon={Refresh01Icon}
+            />
+          </div>
+          <InputGroup className="group/address h-7 flex-1 bg-muted/25">
+            <InputGroupInput
+              ref={addressRef}
+              value={inputFocused ? address : displayUrl === 'about:blank' ? '' : displayUrl}
+              onChange={(event) => setAddress(event.target.value)}
+              onFocus={() => {
+                setAddress(displayUrl === 'about:blank' ? '' : displayUrl);
+                setInputFocused(true);
+                queueMicrotask(() => addressRef.current?.select());
+              }}
+              onBlur={() => setInputFocused(false)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  setAddress(displayUrl === 'about:blank' ? '' : displayUrl);
+                  addressRef.current?.blur();
+                }
+              }}
+              placeholder={t('browser.addressPlaceholder')}
+              aria-label={t('browser.address')}
+              spellCheck={false}
+              className={cn(hasWebview && !inputFocused && 'group-hover/address:pr-8')}
+            />
+            {hasWebview && !inputFocused ? (
+              <InputGroupAddon
+                align="inline-end"
+                className="pointer-events-none absolute inset-y-0 right-0 opacity-0 transition-opacity group-hover/address:pointer-events-auto group-hover/address:opacity-100"
+              >
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <InputGroupButton
+                      size="icon-xs"
+                      aria-label={t('browser.openInSystemBrowser')}
+                      onClick={() => void window.hearth.openExternal(displayUrl)}
+                    >
+                      <HugeiconsIcon icon={ArrowUpRight01Icon} />
+                    </InputGroupButton>
+                  </TooltipTrigger>
+                  <TooltipContent>{t('browser.openInSystemBrowser')}</TooltipContent>
+                </Tooltip>
+              </InputGroupAddon>
+            ) : null}
+          </InputGroup>
+          <BrowserAction
+            label={picking ? t('browser.cancelPicker') : t('browser.pickElement')}
+            disabled={!guestReady}
+            pressed={picking}
+            onClick={pickElement}
+            icon={CursorPointer01Icon}
+          />
+          <BrowserAction
+            label={t('browser.captureScreenshot')}
+            disabled={!guestReady}
+            onClick={capture}
+            icon={Camera01Icon}
+          />
+          <BrowserAction
+            label={t('chatComposer.addContext')}
+            disabled={!guestReady}
+            icon={Attachment01Icon}
+            onClick={() => {
+              void window.hearth.browser
+                .capture(tab.id, { persist: false, copyToClipboard: false })
+                .then((artifact) =>
+                  requestChatContext(
+                    tab.workspaceId,
+                    {
+                      kind: 'browser',
+                      label: tab.title,
+                      text: `Browser screenshot:\nURL: ${tab.url}`,
+                    },
+                    { name: 'browser.png', data: artifact.dataUrl.split(',')[1] ?? '' },
+                  ),
+                )
+                .catch((error) =>
+                  toast.error(t('browser.screenshotFailed'), { description: String(error) }),
+                );
+            }}
+          />
+          <BrowserAction
+            label={floating ? t('browser.closeFloatingPreview') : t('browser.floatPreview')}
+            disabled={!guestReady}
+            pressed={floating}
+            onClick={() =>
+              floating
+                ? useBrowserWorkspaceState.getState().closeFloating(tab.workspaceId)
+                : useBrowserWorkspaceState.getState().openFloating(tab.workspaceId, tab.id)
+            }
+            icon={PictureInPictureIcon}
+          />
+          <BrowserMoreMenu
+            tab={tab}
+            disabled={!guestReady}
+            nativePreview={nativePreview}
+            onCommand={runCommand}
+            onNativePreview={() =>
+              void window.hearth.browser
+                .togglePreview(tab.id)
+                .then(setNativePreview)
+                .catch(() => undefined)
+            }
+            onZoom={changeZoom}
+            onUpdate={(patch) => void updateBrowserTab(tab.id, patch)}
+          />
+        </form>
+      ) : null}
+      {viewport && !floating ? (
+        <BrowserDeviceToolbar
+          viewport={viewport}
+          onChange={(width, height) =>
+            void updateBrowserTab(tab.id, { viewport: { mode: 'responsive', width, height } })
+          }
+        />
+      ) : null}
+      <div
+        className={cn(
+          'app-scrollbar flex min-h-0 flex-1 justify-center overflow-auto',
+          viewport && !floating && 'bg-muted/50 p-4',
+        )}
+      >
+        {!hasWebview ? (
+          <BrowserEmptyState
+            address={address}
+            servers={localServers}
+            recentEntries={recentEntries}
+            onAddress={setAddress}
+            onOpen={navigate}
+            onRemoveRecent={(url) => void removeBrowserRecentEntry(url)}
+          />
+        ) : (
+          <webview
+            key={`${partition}:${webviewGeneration}`}
+            ref={webviewRef}
+            src={guestSourceRef.current?.src ?? tab.url}
+            partition={partition}
+            className="min-h-0 bg-white shadow-sm"
+            style={
+              floating
+                ? { width: '100%', height: '100%' }
+                : viewport
+                  ? { width: viewport.width, minHeight: viewport.height, height: viewport.height }
+                  : { width: '100%', height: '100%' }
+            }
+          />
+        )}
       </div>
-      <InputGroup className="group/address h-7 flex-1 bg-muted/25">
-        <InputGroupInput ref={addressRef} value={inputFocused ? address : (displayUrl === 'about:blank' ? '' : displayUrl)} onChange={(event) => setAddress(event.target.value)}
-          onFocus={() => { setAddress(displayUrl === 'about:blank' ? '' : displayUrl); setInputFocused(true); queueMicrotask(() => addressRef.current?.select()); }} onBlur={() => setInputFocused(false)}
-          onKeyDown={(event) => { if (event.key === 'Escape') { setAddress(displayUrl === 'about:blank' ? '' : displayUrl); addressRef.current?.blur(); } }} placeholder={t('browser.addressPlaceholder')} aria-label={t('browser.address')} spellCheck={false}
-          className={cn(hasWebview && !inputFocused && 'group-hover/address:pr-8')} />
-        {hasWebview && !inputFocused ? <InputGroupAddon align="inline-end" className="pointer-events-none absolute inset-y-0 right-0 opacity-0 transition-opacity group-hover/address:pointer-events-auto group-hover/address:opacity-100">
-          <Tooltip><TooltipTrigger asChild><InputGroupButton size="icon-xs" aria-label={t('browser.openInSystemBrowser')} onClick={() => void window.hearth.openExternal(displayUrl)}><HugeiconsIcon icon={ArrowUpRight01Icon} /></InputGroupButton></TooltipTrigger><TooltipContent>{t('browser.openInSystemBrowser')}</TooltipContent></Tooltip>
-        </InputGroupAddon> : null}
-      </InputGroup>
-      <BrowserAction label={picking ? t('browser.cancelPicker') : t('browser.pickElement')} disabled={!guestReady} pressed={picking} onClick={pickElement} icon={CursorPointer01Icon} />
-      <BrowserAction label={t('browser.captureScreenshot')} disabled={!guestReady} onClick={capture} icon={Camera01Icon} />
-      <BrowserAction label={t('chatComposer.addContext')} disabled={!guestReady} icon={Attachment01Icon} onClick={() => {
-        void window.hearth.browser.capture(tab.id, { persist: false, copyToClipboard: false }).then((artifact) => requestChatContext(tab.workspaceId, { kind: 'browser', label: tab.title, text: `Browser screenshot:\nURL: ${tab.url}` }, { name: 'browser.png', data: artifact.dataUrl.split(',')[1] ?? '' })).catch((error) => toast.error(t('browser.screenshotFailed'), { description: String(error) }));
-      }} />
-      <BrowserAction label={floating ? t('browser.closeFloatingPreview') : t('browser.floatPreview')} disabled={!guestReady} pressed={floating} onClick={() => floating ? useBrowserWorkspaceState.getState().closeFloating(tab.workspaceId) : useBrowserWorkspaceState.getState().openFloating(tab.workspaceId, tab.id)} icon={PictureInPictureIcon} />
-      <BrowserMoreMenu tab={tab} disabled={!guestReady} nativePreview={nativePreview} onCommand={runCommand} onNativePreview={() => void window.hearth.browser.togglePreview(tab.id).then(setNativePreview).catch(() => undefined)} onZoom={changeZoom} onUpdate={(patch) => void updateBrowserTab(tab.id, patch)} />
-    </form> : null}
-    {viewport && !floating ? <BrowserDeviceToolbar viewport={viewport} onChange={(width, height) => void updateBrowserTab(tab.id, { viewport: { mode: 'responsive', width, height } })} /> : null}
-    <div className={cn('app-scrollbar flex min-h-0 flex-1 justify-center overflow-auto', viewport && !floating && 'bg-muted/50 p-4')}>
-      {!hasWebview ? <BrowserEmptyState address={address} servers={localServers} recentEntries={recentEntries} onAddress={setAddress} onOpen={navigate} onRemoveRecent={(url) => void removeBrowserRecentEntry(url)} /> : <webview key={`${partition}:${webviewGeneration}`} ref={webviewRef} src={guestSourceRef.current?.src ?? tab.url} partition={partition} className="min-h-0 bg-white shadow-sm" style={floating ? { width: '100%', height: '100%' } : viewport ? { width: viewport.width, minHeight: viewport.height, height: viewport.height } : { width: '100%', height: '100%' }} />}
     </div>
-  </div>;
+  );
 }
 
 export const BrowserTabView = memo(BrowserTabViewComponent);
 BrowserTabView.displayName = 'BrowserTabView';
 
-function BrowserDeviceToolbar({ viewport, onChange }: { viewport: Extract<BrowserTab['viewport'], { mode: 'responsive' }>; onChange: (width: number, height: number) => void }) {
+function BrowserDeviceToolbar({
+  viewport,
+  onChange,
+}: {
+  viewport: Extract<BrowserTab['viewport'], { mode: 'responsive' }>;
+  onChange: (width: number, height: number) => void;
+}) {
   const { t } = useTranslation();
   const updateDimension = (dimension: 'width' | 'height', raw: string): void => {
     const value = Number.parseInt(raw, 10);
@@ -466,54 +818,446 @@ function BrowserDeviceToolbar({ viewport, onChange }: { viewport: Extract<Browse
     const height = dimension === 'height' ? Math.min(2_160, Math.max(240, value)) : viewport.height;
     onChange(width, height);
   };
-  return <div className="flex h-9 shrink-0 items-center justify-center gap-1.5 border-b border-border/60 bg-muted/20 px-2">
-    <DropdownMenu><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="xs">{t('browser.responsive')}</Button></DropdownMenuTrigger><DropdownMenuContent align="center"><DropdownMenuGroup>
-      <DropdownMenuItem onSelect={() => onChange(390, 844)}>{t('browser.mobile')} · 390 × 844</DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => onChange(768, 1024)}>{t('browser.tablet')} · 768 × 1024</DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => onChange(1440, 900)}>{t('browser.desktop')} · 1440 × 900</DropdownMenuItem>
-    </DropdownMenuGroup></DropdownMenuContent></DropdownMenu>
-    <InputGroup className="h-7 w-20"><InputGroupInput type="number" min={320} max={3840} value={viewport.width} aria-label={t('browser.viewportWidth')} onChange={(event) => updateDimension('width', event.target.value)} className="text-center text-xs tabular-nums" /></InputGroup>
-    <span className="text-xs text-muted-foreground">×</span>
-    <InputGroup className="h-7 w-20"><InputGroupInput type="number" min={240} max={2160} value={viewport.height} aria-label={t('browser.viewportHeight')} onChange={(event) => updateDimension('height', event.target.value)} className="text-center text-xs tabular-nums" /></InputGroup>
-    <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon-xs" aria-label={t('browser.rotateViewport')} onClick={() => onChange(Math.min(3_840, Math.max(320, viewport.height)), Math.min(2_160, Math.max(240, viewport.width)))}><HugeiconsIcon icon={Refresh01Icon} /></Button></TooltipTrigger><TooltipContent>{t('browser.rotateViewport')}</TooltipContent></Tooltip>
-  </div>;
+  return (
+    <div className="flex h-9 shrink-0 items-center justify-center gap-1.5 border-b border-border/60 bg-muted/20 px-2">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="ghost" size="xs">
+            {t('browser.responsive')}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="center">
+          <DropdownMenuGroup>
+            <DropdownMenuItem onSelect={() => onChange(390, 844)}>
+              {t('browser.mobile')} · 390 × 844
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onChange(768, 1024)}>
+              {t('browser.tablet')} · 768 × 1024
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onChange(1440, 900)}>
+              {t('browser.desktop')} · 1440 × 900
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <InputGroup className="h-7 w-20">
+        <InputGroupInput
+          type="number"
+          min={320}
+          max={3840}
+          value={viewport.width}
+          aria-label={t('browser.viewportWidth')}
+          onChange={(event) => updateDimension('width', event.target.value)}
+          className="text-center text-xs tabular-nums"
+        />
+      </InputGroup>
+      <span className="text-xs text-muted-foreground">×</span>
+      <InputGroup className="h-7 w-20">
+        <InputGroupInput
+          type="number"
+          min={240}
+          max={2160}
+          value={viewport.height}
+          aria-label={t('browser.viewportHeight')}
+          onChange={(event) => updateDimension('height', event.target.value)}
+          className="text-center text-xs tabular-nums"
+        />
+      </InputGroup>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t('browser.rotateViewport')}
+            onClick={() =>
+              onChange(
+                Math.min(3_840, Math.max(320, viewport.height)),
+                Math.min(2_160, Math.max(240, viewport.width)),
+              )
+            }
+          >
+            <HugeiconsIcon icon={Refresh01Icon} />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{t('browser.rotateViewport')}</TooltipContent>
+      </Tooltip>
+    </div>
+  );
 }
 
-function BrowserAction({ label, disabled, loading, pressed, onClick, icon }: { label: string; disabled?: boolean; loading?: boolean; pressed?: boolean; onClick: () => void; icon: typeof ArrowLeft02Icon }) {
-  return <Tooltip><TooltipTrigger asChild><Button type="button" variant={pressed ? 'secondary' : 'ghost'} size="icon-sm" disabled={disabled} aria-label={label} aria-pressed={pressed} onClick={onClick}>{loading ? <Spinner /> : <HugeiconsIcon icon={icon} />}</Button></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>;
+function BrowserAction({
+  label,
+  disabled,
+  loading,
+  pressed,
+  onClick,
+  icon,
+}: {
+  label: string;
+  disabled?: boolean;
+  loading?: boolean;
+  pressed?: boolean;
+  onClick: () => void;
+  icon: typeof ArrowLeft02Icon;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant={pressed ? 'secondary' : 'ghost'}
+          size="icon-sm"
+          disabled={disabled}
+          aria-label={label}
+          aria-pressed={pressed}
+          onClick={onClick}
+        >
+          {loading ? <Spinner /> : <HugeiconsIcon icon={icon} />}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
-function BrowserMoreMenu({ tab, disabled, nativePreview, onCommand, onNativePreview, onZoom, onUpdate }: { tab: BrowserTab; disabled: boolean; nativePreview: boolean; onCommand: (command: Parameters<typeof window.hearth.browser.command>[0]) => Promise<null>; onNativePreview: () => void; onZoom: (zoom: number) => void; onUpdate: (patch: Partial<Pick<BrowserTab, 'profileId' | 'viewport' | 'colorScheme'>>) => void; }) {
+function BrowserMoreMenu({
+  tab,
+  disabled,
+  nativePreview,
+  onCommand,
+  onNativePreview,
+  onZoom,
+  onUpdate,
+}: {
+  tab: BrowserTab;
+  disabled: boolean;
+  nativePreview: boolean;
+  onCommand: (command: Parameters<typeof window.hearth.browser.command>[0]) => Promise<null>;
+  onNativePreview: () => void;
+  onZoom: (zoom: number) => void;
+  onUpdate: (patch: Partial<Pick<BrowserTab, 'profileId' | 'viewport' | 'colorScheme'>>) => void;
+}) {
   const { t } = useTranslation();
-  const command = (action: 'hard-reload' | 'open-devtools' | 'clear-cookies' | 'clear-cache'): void => { void onCommand({ tabId: tab.id, action }); };
-  const profileLabel = tab.profileId === 'workspace' ? t('browser.profileWorkspace') : tab.profileId === 'private' ? t('browser.profilePrivate') : t('browser.profileDefault');
-  return <DropdownMenu><Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon-sm" aria-label={t('browser.more')}><HugeiconsIcon icon={MoreVerticalIcon} /></Button></DropdownMenuTrigger></TooltipTrigger><TooltipContent>{t('browser.more')}</TooltipContent></Tooltip>
-    <DropdownMenuContent align="end" className="w-60">
-      <DropdownMenuGroup><DropdownMenuItem disabled={disabled} onSelect={() => command('hard-reload')}>{t('browser.hardReload')}</DropdownMenuItem><DropdownMenuItem disabled={disabled} onSelect={() => command('open-devtools')}>{t('browser.openDevTools')}</DropdownMenuItem><DropdownMenuItem disabled={disabled} onSelect={onNativePreview}>{nativePreview ? t('browser.closeSeparatePreview') : t('browser.openSeparatePreview')}</DropdownMenuItem><DropdownMenuItem disabled={disabled} onSelect={() => onUpdate({ viewport: tab.viewport.mode === 'fill' ? { mode: 'responsive', width: 390, height: 844 } : { mode: 'fill' } })}>{tab.viewport.mode === 'fill' ? t('browser.showDeviceToolbar') : t('browser.hideDeviceToolbar')}</DropdownMenuItem></DropdownMenuGroup>
-      <DropdownMenuSub><DropdownMenuSubTrigger>{t('browser.appearance')}</DropdownMenuSubTrigger><DropdownMenuSubContent><DropdownMenuRadioGroup value={tab.colorScheme} onValueChange={(value) => onUpdate({ colorScheme: value as BrowserTab['colorScheme'] })}><DropdownMenuRadioItem value="system">{t('browser.system')}</DropdownMenuRadioItem><DropdownMenuRadioItem value="light">{t('browser.light')}</DropdownMenuRadioItem><DropdownMenuRadioItem value="dark">{t('browser.dark')}</DropdownMenuRadioItem></DropdownMenuRadioGroup></DropdownMenuSubContent></DropdownMenuSub>
-      <DropdownMenuSub><DropdownMenuSubTrigger>{t('browser.profile')}</DropdownMenuSubTrigger><DropdownMenuSubContent><DropdownMenuRadioGroup value={tab.profileId} onValueChange={(profileId) => onUpdate({ profileId })}><DropdownMenuRadioItem value="default">{t('browser.profileDefault')}</DropdownMenuRadioItem><DropdownMenuRadioItem value="workspace">{t('browser.profileWorkspace')}</DropdownMenuRadioItem><DropdownMenuRadioItem value="private">{t('browser.profilePrivate')}</DropdownMenuRadioItem></DropdownMenuRadioGroup></DropdownMenuSubContent></DropdownMenuSub>
-      <DropdownMenuSeparator /><DropdownMenuItem disabled={disabled} onSelect={(event) => event.preventDefault()} className="justify-between"><span>{t('browser.zoom')}</span><span className="flex items-center gap-1"><Button variant="outline" size="icon-xs" onClick={(event) => { event.stopPropagation(); onZoom(tab.zoom - ZOOM_STEP); }} aria-label={t('browser.zoomOut')}><HugeiconsIcon icon={MinusSignIcon} /></Button><span className="min-w-12 text-center text-xs tabular-nums text-muted-foreground">{Math.round(tab.zoom * 100)}%</span><Button variant="outline" size="icon-xs" onClick={(event) => { event.stopPropagation(); onZoom(tab.zoom + ZOOM_STEP); }} aria-label={t('browser.zoomIn')}><HugeiconsIcon icon={PlusSignIcon} /></Button><Button variant="ghost" size="icon-xs" onClick={(event) => { event.stopPropagation(); onZoom(1); }} aria-label={t('browser.resetZoom')}><HugeiconsIcon icon={Refresh01Icon} /></Button></span></DropdownMenuItem>
-      <DropdownMenuSeparator /><DropdownMenuLabel>{t('browser.profileCurrent', { profile: profileLabel })}</DropdownMenuLabel><DropdownMenuItem disabled={disabled} onSelect={() => command('clear-cookies')}>{t('browser.clearCookies')}</DropdownMenuItem><DropdownMenuItem disabled={disabled} onSelect={() => command('clear-cache')}>{t('browser.clearCache')}</DropdownMenuItem>
-    </DropdownMenuContent>
-  </DropdownMenu>;
+  const command = (
+    action: 'hard-reload' | 'open-devtools' | 'clear-cookies' | 'clear-cache',
+  ): void => {
+    void onCommand({ tabId: tab.id, action });
+  };
+  const profileLabel =
+    tab.profileId === 'workspace'
+      ? t('browser.profileWorkspace')
+      : tab.profileId === 'private'
+        ? t('browser.profilePrivate')
+        : t('browser.profileDefault');
+  return (
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={t('browser.more')}>
+              <HugeiconsIcon icon={MoreVerticalIcon} />
+            </Button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent>{t('browser.more')}</TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuGroup>
+          <DropdownMenuItem disabled={disabled} onSelect={() => command('hard-reload')}>
+            {t('browser.hardReload')}
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={disabled} onSelect={() => command('open-devtools')}>
+            {t('browser.openDevTools')}
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={disabled} onSelect={onNativePreview}>
+            {nativePreview ? t('browser.closeSeparatePreview') : t('browser.openSeparatePreview')}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={disabled}
+            onSelect={() =>
+              onUpdate({
+                viewport:
+                  tab.viewport.mode === 'fill'
+                    ? { mode: 'responsive', width: 390, height: 844 }
+                    : { mode: 'fill' },
+              })
+            }
+          >
+            {tab.viewport.mode === 'fill'
+              ? t('browser.showDeviceToolbar')
+              : t('browser.hideDeviceToolbar')}
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>{t('browser.appearance')}</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuRadioGroup
+              value={tab.colorScheme}
+              onValueChange={(value) =>
+                onUpdate({ colorScheme: value as BrowserTab['colorScheme'] })
+              }
+            >
+              <DropdownMenuRadioItem value="system">{t('browser.system')}</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="light">{t('browser.light')}</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="dark">{t('browser.dark')}</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>{t('browser.profile')}</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuRadioGroup
+              value={tab.profileId}
+              onValueChange={(profileId) => onUpdate({ profileId })}
+            >
+              <DropdownMenuRadioItem value="default">
+                {t('browser.profileDefault')}
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="workspace">
+                {t('browser.profileWorkspace')}
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="private">
+                {t('browser.profilePrivate')}
+              </DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          disabled={disabled}
+          onSelect={(event) => event.preventDefault()}
+          className="justify-between"
+        >
+          <span>{t('browser.zoom')}</span>
+          <span className="flex items-center gap-1">
+            <Button
+              variant="outline"
+              size="icon-xs"
+              onClick={(event) => {
+                event.stopPropagation();
+                onZoom(tab.zoom - ZOOM_STEP);
+              }}
+              aria-label={t('browser.zoomOut')}
+            >
+              <HugeiconsIcon icon={MinusSignIcon} />
+            </Button>
+            <span className="min-w-12 text-center text-xs tabular-nums text-muted-foreground">
+              {Math.round(tab.zoom * 100)}%
+            </span>
+            <Button
+              variant="outline"
+              size="icon-xs"
+              onClick={(event) => {
+                event.stopPropagation();
+                onZoom(tab.zoom + ZOOM_STEP);
+              }}
+              aria-label={t('browser.zoomIn')}
+            >
+              <HugeiconsIcon icon={PlusSignIcon} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              onClick={(event) => {
+                event.stopPropagation();
+                onZoom(1);
+              }}
+              aria-label={t('browser.resetZoom')}
+            >
+              <HugeiconsIcon icon={Refresh01Icon} />
+            </Button>
+          </span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>
+          {t('browser.profileCurrent', { profile: profileLabel })}
+        </DropdownMenuLabel>
+        <DropdownMenuItem disabled={disabled} onSelect={() => command('clear-cookies')}>
+          {t('browser.clearCookies')}
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={disabled} onSelect={() => command('clear-cache')}>
+          {t('browser.clearCache')}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
-function BrowserEmptyState({ address, servers, recentEntries, onAddress, onOpen, onRemoveRecent }: { address: string; servers: BrowserLocalServer[]; recentEntries: readonly BrowserRecentEntry[]; onAddress: (value: string) => void; onOpen: (value?: string) => void; onRemoveRecent: (url: string) => void }) {
+function BrowserEmptyState({
+  address,
+  servers,
+  recentEntries,
+  onAddress,
+  onOpen,
+  onRemoveRecent,
+}: {
+  address: string;
+  servers: BrowserLocalServer[];
+  recentEntries: readonly BrowserRecentEntry[];
+  onAddress: (value: string) => void;
+  onOpen: (value?: string) => void;
+  onRemoveRecent: (url: string) => void;
+}) {
   const { t } = useTranslation();
-  if (servers.length === 0 && recentEntries.length === 0) return <Empty><EmptyHeader><EmptyMedia variant="icon"><HugeiconsIcon icon={Globe02Icon} /></EmptyMedia><EmptyTitle>{t('browser.noPreviewTitle')}</EmptyTitle><EmptyDescription>{t('browser.noPreviewDescription')}</EmptyDescription></EmptyHeader><form className="w-full max-w-xl" onSubmit={(event) => { event.preventDefault(); onOpen(address); }}><InputGroup className="h-10"><InputGroupAddon><HugeiconsIcon icon={Search01Icon} /></InputGroupAddon><InputGroupInput value={address} onChange={(event) => onAddress(event.target.value)} placeholder={t('browser.addressEmptyPlaceholder')} aria-label={t('browser.address')} /></InputGroup></form></Empty>;
-  return <div className="app-scrollbar flex h-full min-h-0 w-full overflow-y-auto px-5 py-8"><div className="mx-auto flex w-full max-w-xl flex-col gap-6">{recentEntries.length > 0 ? <BrowserLinkGroup title={t('browser.recentlyUsed')} entries={recentEntries.slice(0, 8)} onOpen={onOpen} onRemove={onRemoveRecent} /> : null}{servers.length > 0 ? <div className="flex flex-col gap-3"><div className="flex items-center gap-2 text-sm text-muted-foreground"><HugeiconsIcon icon={Radio01Icon} className="size-4 shrink-0" /><h2 className="font-medium">{t('browser.localServers')}</h2></div><div className="flex flex-col divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-background">{servers.map((server) => <Button key={server.port} type="button" variant="ghost" onClick={() => onOpen(server.url)} className="h-auto w-full justify-start gap-3 rounded-none px-3 py-3 text-left"><HugeiconsIcon icon={Globe02Icon} className="size-5 shrink-0 text-muted-foreground" /><span className="flex min-w-0 flex-1 flex-col items-start"><span className="max-w-full truncate text-sm font-medium">{server.processName ?? t('browser.localServer')}</span><span className="max-w-full truncate text-xs text-muted-foreground">{server.host}:{server.port}</span></span></Button>)}</div><p className="px-1 text-xs text-muted-foreground">{t('browser.localServersDescription')}</p></div> : null}</div></div>;
+  if (servers.length === 0 && recentEntries.length === 0)
+    return (
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <HugeiconsIcon icon={Globe02Icon} />
+          </EmptyMedia>
+          <EmptyTitle>{t('browser.noPreviewTitle')}</EmptyTitle>
+          <EmptyDescription>{t('browser.noPreviewDescription')}</EmptyDescription>
+        </EmptyHeader>
+        <form
+          className="w-full max-w-xl"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onOpen(address);
+          }}
+        >
+          <InputGroup className="h-10">
+            <InputGroupAddon>
+              <HugeiconsIcon icon={Search01Icon} />
+            </InputGroupAddon>
+            <InputGroupInput
+              value={address}
+              onChange={(event) => onAddress(event.target.value)}
+              placeholder={t('browser.addressEmptyPlaceholder')}
+              aria-label={t('browser.address')}
+            />
+          </InputGroup>
+        </form>
+      </Empty>
+    );
+  return (
+    <div className="app-scrollbar flex h-full min-h-0 w-full overflow-y-auto px-5 py-8">
+      <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
+        {recentEntries.length > 0 ? (
+          <BrowserLinkGroup
+            title={t('browser.recentlyUsed')}
+            entries={recentEntries.slice(0, 8)}
+            onOpen={onOpen}
+            onRemove={onRemoveRecent}
+          />
+        ) : null}
+        {servers.length > 0 ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <HugeiconsIcon icon={Radio01Icon} className="size-4 shrink-0" />
+              <h2 className="font-medium">{t('browser.localServers')}</h2>
+            </div>
+            <div className="flex flex-col divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-background">
+              {servers.map((server) => (
+                <Button
+                  key={server.port}
+                  type="button"
+                  variant="ghost"
+                  onClick={() => onOpen(server.url)}
+                  className="h-auto w-full justify-start gap-3 rounded-none px-3 py-3 text-left"
+                >
+                  <HugeiconsIcon
+                    icon={Globe02Icon}
+                    className="size-5 shrink-0 text-muted-foreground"
+                  />
+                  <span className="flex min-w-0 flex-1 flex-col items-start">
+                    <span className="max-w-full truncate text-sm font-medium">
+                      {server.processName ?? t('browser.localServer')}
+                    </span>
+                    <span className="max-w-full truncate text-xs text-muted-foreground">
+                      {server.host}:{server.port}
+                    </span>
+                  </span>
+                </Button>
+              ))}
+            </div>
+            <p className="px-1 text-xs text-muted-foreground">
+              {t('browser.localServersDescription')}
+            </p>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
-function BrowserLinkGroup({ title, entries, onOpen, onRemove }: { title: string; entries: readonly BrowserRecentEntry[]; onOpen: (url?: string) => void; onRemove: (url: string) => void }) {
+function BrowserLinkGroup({
+  title,
+  entries,
+  onOpen,
+  onRemove,
+}: {
+  title: string;
+  entries: readonly BrowserRecentEntry[];
+  onOpen: (url?: string) => void;
+  onRemove: (url: string) => void;
+}) {
   const { t } = useTranslation();
-  return <div className="flex flex-col gap-3"><div className="flex items-center gap-2 text-sm text-muted-foreground"><HugeiconsIcon icon={Globe02Icon} className="size-4 shrink-0" /><h2 className="font-medium">{title}</h2></div><div className="flex flex-col divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-background">{entries.map((entry) => <div key={entry.url} className="group flex items-center focus-within:bg-muted"><Button type="button" variant="ghost" onClick={() => onOpen(entry.url)} className="h-auto min-w-0 flex-1 justify-start gap-3 rounded-none px-3 py-3 text-left"><BrowserRecentIcon entry={entry} /><span className="flex min-w-0 flex-1 flex-col items-start"><span className="max-w-full truncate text-sm font-medium">{entry.title ?? entry.url}</span>{entry.title ? <span className="max-w-full truncate text-xs text-muted-foreground">{entry.url}</span> : null}</span></Button><Tooltip><TooltipTrigger asChild><Button type="button" variant="destructive" size="icon-sm" className="pointer-events-none mr-2 shrink-0 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100" aria-label={t('browser.removeRecent')} onClick={() => onRemove(entry.url)}><HugeiconsIcon icon={Delete02Icon} /></Button></TooltipTrigger><TooltipContent>{t('browser.removeRecent')}</TooltipContent></Tooltip></div>)}</div></div>;
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        <HugeiconsIcon icon={Globe02Icon} className="size-4 shrink-0" />
+        <h2 className="font-medium">{title}</h2>
+      </div>
+      <div className="flex flex-col divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-background">
+        {entries.map((entry) => (
+          <div key={entry.url} className="group flex items-center focus-within:bg-muted">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => onOpen(entry.url)}
+              className="h-auto min-w-0 flex-1 justify-start gap-3 rounded-none px-3 py-3 text-left"
+            >
+              <BrowserRecentIcon entry={entry} />
+              <span className="flex min-w-0 flex-1 flex-col items-start">
+                <span className="max-w-full truncate text-sm font-medium">
+                  {entry.title ?? entry.url}
+                </span>
+                {entry.title ? (
+                  <span className="max-w-full truncate text-xs text-muted-foreground">
+                    {entry.url}
+                  </span>
+                ) : null}
+              </span>
+            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="icon-sm"
+                  className="pointer-events-none mr-2 shrink-0 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+                  aria-label={t('browser.removeRecent')}
+                  onClick={() => onRemove(entry.url)}
+                >
+                  <HugeiconsIcon icon={Delete02Icon} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t('browser.removeRecent')}</TooltipContent>
+            </Tooltip>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /** Displays the persisted favicon or a stable globe fallback without an icon container. */
 function BrowserRecentIcon({ entry }: { entry: BrowserRecentEntry }) {
   const [failedUrl, setFailedUrl] = useState<string>();
   const showFavicon = entry.faviconUrl && failedUrl !== entry.faviconUrl;
-  return showFavicon
-    ? <img src={entry.faviconUrl} alt="" aria-hidden="true" draggable={false} referrerPolicy="no-referrer" className="size-5 shrink-0 rounded-sm object-contain" onError={() => setFailedUrl(entry.faviconUrl)} />
-    : <HugeiconsIcon icon={Globe02Icon} className="size-5 shrink-0 text-muted-foreground" />;
+  return showFavicon ? (
+    <img
+      src={entry.faviconUrl}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+      referrerPolicy="no-referrer"
+      className="size-5 shrink-0 rounded-sm object-contain"
+      onError={() => setFailedUrl(entry.faviconUrl)}
+    />
+  ) : (
+    <HugeiconsIcon icon={Globe02Icon} className="size-5 shrink-0 text-muted-foreground" />
+  );
 }

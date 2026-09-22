@@ -29,21 +29,21 @@ Standalone Chat is application-scoped and must not be represented as a synthetic
 
 ## Current capability status
 
-| Surface | Status | Current behavior |
-| --- | --- | --- |
-| Project and Workspace navigation | Implemented | Add folders, initialize Git, create repositories, clone remotes, discover worktrees, and restore navigation. |
-| Terminal Tab | Implemented | Local PTY UI with Runtime-owned sessions, bounded history, snapshots, backpressure, and supported Agent CLI recovery. |
-| File Tab | Implemented | Text editing, save and conditional save, crash-recovery drafts, Monaco, and specialized preview surfaces. |
-| Git Diff Tab | Implemented | Status, committed, and commit-file diffs; editable unstaged working copies retain dirty drafts. |
-| File Explorer | Implemented | Bounded listing and watching, create, rename, copy, trash, native open/reveal, visibility filters, and inline editing. |
-| Source Control | Implemented | Status, compare, history, diffs, stage/unstage/discard, commit, tag, branch, recovery, and remote actions. |
-| Provider Settings | Implemented | Provider discovery, configuration, model catalogs, application-wide model selection, and maintenance actions. |
-| Chat Tab | Implemented | Workspace-scoped Thread UI with durable messages, activities, Provider sessions, streaming updates, approvals, questions, plans, and drafts. |
-| Browser Tab | Placeholder | It has a recoverable tab identity but no live WebView resource. |
-| Standalone Chat | Placeholder | Navigation exists, but no application-level Chat resource is created. |
-| Agent Chat History | Placeholder | The Workspace tool exists but does not expose Provider history. |
-| SSH and WSL Terminal selection UI | Not implemented | Contracts and Runtime adapters exist, but the Renderer currently creates Local single-pane Terminal tabs. |
-| Terminal split UI | Not implemented | The persisted layout schema supports splits; the current UI creates one leaf. |
+| Surface                           | Status          | Current behavior                                                                                                                             |
+| --------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Project and Workspace navigation  | Implemented     | Add folders, initialize Git, create repositories, clone remotes, discover worktrees, and restore navigation.                                 |
+| Terminal Tab                      | Implemented     | Local PTY UI with Runtime-owned sessions, bounded history, snapshots, backpressure, and supported Agent CLI recovery.                        |
+| File Tab                          | Implemented     | Text editing, save and conditional save, crash-recovery drafts, Monaco, and specialized preview surfaces.                                    |
+| Git Diff Tab                      | Implemented     | Status, committed, and commit-file diffs; editable unstaged working copies retain dirty drafts.                                              |
+| File Explorer                     | Implemented     | Bounded listing and watching, create, rename, copy, trash, native open/reveal, visibility filters, and inline editing.                       |
+| Source Control                    | Implemented     | Status, compare, history, diffs, stage/unstage/discard, commit, tag, branch, recovery, and remote actions.                                   |
+| Provider Settings                 | Implemented     | Provider discovery, configuration, model catalogs, application-wide model selection, and maintenance actions.                                |
+| Chat Tab                          | Implemented     | Workspace-scoped Thread UI with durable messages, activities, Provider sessions, streaming updates, approvals, questions, plans, and drafts. |
+| Browser Tab                       | Placeholder     | It has a recoverable tab identity but no live WebView resource.                                                                              |
+| Standalone Chat                   | Placeholder     | Navigation exists, but no application-level Chat resource is created.                                                                        |
+| Agent Chat History                | Placeholder     | The Workspace tool exists but does not expose Provider history.                                                                              |
+| SSH and WSL Terminal selection UI | Not implemented | Contracts and Runtime adapters exist, but the Renderer currently creates Local single-pane Terminal tabs.                                    |
+| Terminal split UI                 | Not implemented | The persisted layout schema supports splits; the current UI creates one leaf.                                                                |
 
 ## Project
 

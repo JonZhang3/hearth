@@ -18,7 +18,9 @@ describe('external application preference', () => {
     const values = new Map<string, string>([[DEFAULT_EXTERNAL_APPLICATION_STORAGE_KEY, 'zed']]);
     const storage = {
       getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => { values.set(key, value); },
+      setItem: (key: string, value: string) => {
+        values.set(key, value);
+      },
     };
     expect(readDefaultExternalApplication(storage)).toBe('zed');
     writeDefaultExternalApplication('vscode', storage);

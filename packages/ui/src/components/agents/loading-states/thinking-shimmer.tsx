@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
-import { TextShimmer } from "@hearth/ui/components/motion/text-shimmer";
-import { cn } from "@hearth/ui/lib/utils";
+import type { ReactNode } from 'react';
+import { TextShimmer } from '@hearth/ui/components/motion/text-shimmer';
+import { cn } from '@hearth/ui/lib/utils';
 
 export interface ThinkingShimmerProps {
   /** Loading message shown to the user. */
@@ -11,16 +11,12 @@ export interface ThinkingShimmerProps {
 }
 
 export function ThinkingShimmer({
-  children = "Thinking…",
+  children = 'Thinking…',
   duration = 1.8,
   className,
 }: ThinkingShimmerProps) {
   return (
-    <TextShimmer
-      as="span"
-      duration={duration}
-      className={cn("font-medium", className)}
-    >
+    <TextShimmer as="span" duration={duration} className={cn('font-medium', className)}>
       {children}
     </TextShimmer>
   );

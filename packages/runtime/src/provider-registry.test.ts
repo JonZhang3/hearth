@@ -1,5 +1,16 @@
 import { describe, expect, test } from 'bun:test';
-import { DEFAULT_COMMIT_MESSAGE_PROMPT, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderInstanceIdSchema, ThreadIdSchema, TurnIdSchema, type ProviderInstanceId, type ProviderModel, type ProviderRuntimeEvent, type ProviderSession } from '@hearth/contracts';
+import {
+  DEFAULT_COMMIT_MESSAGE_PROMPT,
+  ProviderApplicationSettingsSchema,
+  ProviderInstanceConfigSchema,
+  ProviderInstanceIdSchema,
+  ThreadIdSchema,
+  TurnIdSchema,
+  type ProviderInstanceId,
+  type ProviderModel,
+  type ProviderRuntimeEvent,
+  type ProviderSession,
+} from '@hearth/contracts';
 
 import type { ProviderAdapter } from './provider-adapter';
 import { ProviderRegistry } from './provider-registry';
@@ -14,14 +25,16 @@ const TEXT_GENERATION_CONFIG = ProviderInstanceConfigSchema.parse({
 
 function markSnapshotVerified(registry: ProviderRegistry, instanceId: ProviderInstanceId): void {
   const internal = registry as any;
-  const generation = internal.adapterGenerations.get(instanceId) ?? internal.advanceAdapterGeneration(instanceId);
+  const generation =
+    internal.adapterGenerations.get(instanceId) ?? internal.advanceAdapterGeneration(instanceId);
   internal.settledAdapterGenerations.set(instanceId, generation);
   internal.verifiedAdapterGenerations.set(instanceId, generation);
 }
 
 function markSnapshotSettled(registry: ProviderRegistry, instanceId: ProviderInstanceId): void {
   const internal = registry as any;
-  const generation = internal.adapterGenerations.get(instanceId) ?? internal.advanceAdapterGeneration(instanceId);
+  const generation =
+    internal.adapterGenerations.get(instanceId) ?? internal.advanceAdapterGeneration(instanceId);
   internal.settledAdapterGenerations.set(instanceId, generation);
 }
 
@@ -34,27 +47,54 @@ function createTextGenerationRegistry(adapter: ProviderAdapter): ProviderRegistr
     } as never,
     { on: () => () => undefined } as never,
   );
-  (registry as unknown as { adapters: Map<ProviderInstanceId, ProviderAdapter> }).adapters.set(TEXT_GENERATION_CONFIG.instanceId, adapter);
-  (registry as unknown as { snapshots: Map<ProviderInstanceId, unknown> }).snapshots.set(TEXT_GENERATION_CONFIG.instanceId, {
-    instanceId: TEXT_GENERATION_CONFIG.instanceId,
-    kind: TEXT_GENERATION_CONFIG.kind,
-    displayName: TEXT_GENERATION_CONFIG.displayName,
-    status: 'ready',
-    installed: true,
-    auth: { status: 'authenticated' },
-    version: null,
-    models: [{ id: 'gpt-5', name: 'GPT-5', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
-    capabilities: { provider: TEXT_GENERATION_CONFIG.kind, resume: true, features: [] },
-    checkedAt: '2026-09-02T00:00:00.000Z',
-  });
+  (registry as unknown as { adapters: Map<ProviderInstanceId, ProviderAdapter> }).adapters.set(
+    TEXT_GENERATION_CONFIG.instanceId,
+    adapter,
+  );
+  (registry as unknown as { snapshots: Map<ProviderInstanceId, unknown> }).snapshots.set(
+    TEXT_GENERATION_CONFIG.instanceId,
+    {
+      instanceId: TEXT_GENERATION_CONFIG.instanceId,
+      kind: TEXT_GENERATION_CONFIG.kind,
+      displayName: TEXT_GENERATION_CONFIG.displayName,
+      status: 'ready',
+      installed: true,
+      auth: { status: 'authenticated' },
+      version: null,
+      models: [
+        {
+          id: 'gpt-5',
+          name: 'GPT-5',
+          isDefault: true,
+          reasoningEfforts: [],
+          serviceTiers: [],
+          availability: 'available',
+        },
+      ],
+      capabilities: { provider: TEXT_GENERATION_CONFIG.kind, resume: true, features: [] },
+      checkedAt: '2026-09-02T00:00:00.000Z',
+    },
+  );
   markSnapshotVerified(registry, TEXT_GENERATION_CONFIG.instanceId);
   return registry;
 }
 
 /** Creates a deletable Provider with an optional verified fallback model. */
 function createDeletionRegistry(applicationSettingsInput: unknown, withFallback = true) {
-  const deletedConfig = ProviderInstanceConfigSchema.parse({ instanceId: 'custom-codex', kind: 'codex', displayName: 'Custom Codex', enabled: true, binaryPath: 'codex' });
-  const fallbackConfig = ProviderInstanceConfigSchema.parse({ instanceId: 'custom-claude', kind: 'claude', displayName: 'Custom Claude', enabled: true, binaryPath: 'claude' });
+  const deletedConfig = ProviderInstanceConfigSchema.parse({
+    instanceId: 'custom-codex',
+    kind: 'codex',
+    displayName: 'Custom Codex',
+    enabled: true,
+    binaryPath: 'codex',
+  });
+  const fallbackConfig = ProviderInstanceConfigSchema.parse({
+    instanceId: 'custom-claude',
+    kind: 'claude',
+    displayName: 'Custom Claude',
+    enabled: true,
+    binaryPath: 'claude',
+  });
   let configs = withFallback ? [deletedConfig, fallbackConfig] : [deletedConfig];
   let applicationSettings = ProviderApplicationSettingsSchema.parse(applicationSettingsInput);
   const registry = new ProviderRegistry(
@@ -69,7 +109,8 @@ function createDeletionRegistry(applicationSettingsInput: unknown, withFallback 
         return removed;
       },
       getProviderApplicationSettings: () => applicationSettings,
-      saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+      saveProviderApplicationSettings: (settings: typeof applicationSettings) =>
+        (applicationSettings = settings),
     } as never,
     { publish: () => undefined } as never,
   );
@@ -77,7 +118,9 @@ function createDeletionRegistry(applicationSettingsInput: unknown, withFallback 
     adapters: Map<ProviderInstanceId, ProviderAdapter>;
     snapshots: Map<ProviderInstanceId, unknown>;
   };
-  internal.adapters.set(deletedConfig.instanceId, { dispose: async () => undefined } as ProviderAdapter);
+  internal.adapters.set(deletedConfig.instanceId, {
+    dispose: async () => undefined,
+  } as ProviderAdapter);
   if (withFallback) {
     internal.snapshots.set(fallbackConfig.instanceId, {
       instanceId: fallbackConfig.instanceId,
@@ -87,7 +130,17 @@ function createDeletionRegistry(applicationSettingsInput: unknown, withFallback 
       installed: true,
       auth: { status: 'authenticated' },
       version: null,
-      models: [{ id: 'claude-ready', name: 'Claude Ready', isDefault: true, reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'high', serviceTiers: [], availability: 'available' }],
+      models: [
+        {
+          id: 'claude-ready',
+          name: 'Claude Ready',
+          isDefault: true,
+          reasoningEfforts: ['low', 'high'],
+          defaultReasoningEffort: 'high',
+          serviceTiers: [],
+          availability: 'available',
+        },
+      ],
       capabilities: { provider: fallbackConfig.kind, resume: true, features: [] },
       checkedAt: '2026-09-02T00:00:00.000Z',
     });
@@ -129,12 +182,21 @@ describe('Provider settings registry', () => {
       capabilities: { provider: 'opencode', resume: true, features: [] },
       checkedAt: '2026-09-08T00:00:00.000Z',
     } as const;
-    (registry as unknown as { snapshots: Map<ProviderInstanceId, unknown> }).snapshots.set(instanceId, snapshot);
+    (registry as unknown as { snapshots: Map<ProviderInstanceId, unknown> }).snapshots.set(
+      instanceId,
+      snapshot,
+    );
 
     expect(() => registry.resolveTerminalLaunch(instanceId, '/workspace')).toThrow('cannot start');
-    const publishSnapshot = (registry as unknown as {
-      publishSnapshot(value: unknown, providerConfig: unknown, applicationSettings: unknown): void;
-    }).publishSnapshot.bind(registry);
+    const publishSnapshot = (
+      registry as unknown as {
+        publishSnapshot(
+          value: unknown,
+          providerConfig: unknown,
+          applicationSettings: unknown,
+        ): void;
+      }
+    ).publishSnapshot.bind(registry);
     publishSnapshot(snapshot, config, ProviderApplicationSettingsSchema.parse({}));
     expect(published.at(-1)?.payload.terminalLaunchable).toBeFalse();
     markSnapshotVerified(registry, instanceId);
@@ -181,7 +243,10 @@ describe('Provider settings registry', () => {
       capabilities: { provider: 'codex', resume: true, features: [] },
       checkedAt: '2026-09-08T00:00:00.000Z',
     } as const;
-    (registry as unknown as { snapshots: Map<ProviderInstanceId, unknown> }).snapshots.set(config.instanceId, snapshot);
+    (registry as unknown as { snapshots: Map<ProviderInstanceId, unknown> }).snapshots.set(
+      config.instanceId,
+      snapshot,
+    );
     markSnapshotSettled(registry, config.instanceId);
 
     expect(registry.listSettings()[0]?.terminalLaunchable).toBeTrue();
@@ -190,9 +255,15 @@ describe('Provider settings registry', () => {
       executable: '/opt/tools/codex',
       args: [],
     });
-    (registry as unknown as {
-      publishSnapshot(value: unknown, providerConfig: unknown, applicationSettings: unknown): void;
-    }).publishSnapshot(snapshot, config, ProviderApplicationSettingsSchema.parse({}));
+    (
+      registry as unknown as {
+        publishSnapshot(
+          value: unknown,
+          providerConfig: unknown,
+          applicationSettings: unknown,
+        ): void;
+      }
+    ).publishSnapshot(snapshot, config, ProviderApplicationSettingsSchema.parse({}));
     expect(published.at(-1)?.payload.terminalLaunchable).toBeTrue();
   });
 
@@ -201,24 +272,52 @@ describe('Provider settings registry', () => {
     const threadId = ThreadIdSchema.parse('thread-exit');
     const turnId = TurnIdSchema.parse('turn-exit');
     let stored: ProviderSession = {
-      threadId, providerInstanceId: instanceId, provider: 'codex', status: 'running', activeTurnId: turnId,
-      cwd: '/workspace', runtimeMode: 'approval-required', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+      threadId,
+      providerInstanceId: instanceId,
+      provider: 'codex',
+      status: 'running',
+      activeTurnId: turnId,
+      cwd: '/workspace',
+      runtimeMode: 'approval-required',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
     };
     const turns: string[] = [];
-    const registry = new ProviderRegistry({
-      getSession: () => stored,
-      saveSession: (session: ProviderSession) => { stored = session; },
-      saveTurn: (_threadId: string, _turnId: string, status: string) => { turns.push(status); },
-    } as never, {} as never);
-    const applySessionEvent = (registry as unknown as { applySessionEvent(event: ProviderRuntimeEvent): void }).applySessionEvent.bind(registry);
+    const registry = new ProviderRegistry(
+      {
+        getSession: () => stored,
+        saveSession: (session: ProviderSession) => {
+          stored = session;
+        },
+        saveTurn: (_threadId: string, _turnId: string, status: string) => {
+          turns.push(status);
+        },
+      } as never,
+      {} as never,
+    );
+    const applySessionEvent = (
+      registry as unknown as { applySessionEvent(event: ProviderRuntimeEvent): void }
+    ).applySessionEvent.bind(registry);
 
-    applySessionEvent({ eventId: 'exit-stopped', type: 'session.exited', createdAt: '2026-01-01T00:00:01.000Z', threadId, payload: { reason: 'stopped' } });
+    applySessionEvent({
+      eventId: 'exit-stopped',
+      type: 'session.exited',
+      createdAt: '2026-01-01T00:00:01.000Z',
+      threadId,
+      payload: { reason: 'stopped' },
+    });
     expect(stored.status).toBe('stopped');
     expect(stored.activeTurnId).toBeUndefined();
     expect(turns).toEqual(['interrupted']);
 
     stored = { ...stored, status: 'running', activeTurnId: turnId };
-    applySessionEvent({ eventId: 'exit-crashed', type: 'session.exited', createdAt: '2026-01-01T00:00:02.000Z', threadId, payload: { reason: 'crashed', message: 'process exited' } });
+    applySessionEvent({
+      eventId: 'exit-crashed',
+      type: 'session.exited',
+      createdAt: '2026-01-01T00:00:02.000Z',
+      threadId,
+      payload: { reason: 'crashed', message: 'process exited' },
+    });
     expect(stored.status).toBe('interrupted');
     expect(stored.lastError).toBe('process exited');
     expect(turns).toEqual(['interrupted', 'interrupted']);
@@ -244,7 +343,8 @@ describe('Provider settings registry', () => {
       listProviders: () => configs,
       deleteProvider: () => false,
       getProviderApplicationSettings: () => applicationSettings,
-      saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+      saveProviderApplicationSettings: (settings: typeof applicationSettings) =>
+        (applicationSettings = settings),
     };
     const registry = new ProviderRegistry(storage as never, { publish: () => undefined } as never);
     registry.initialize();
@@ -285,7 +385,8 @@ describe('Provider settings registry', () => {
       listProviders: () => configs,
       deleteProvider: () => false,
       getProviderApplicationSettings: () => applicationSettings,
-      saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+      saveProviderApplicationSettings: (settings: typeof applicationSettings) =>
+        (applicationSettings = settings),
     };
     const registry = new ProviderRegistry(storage as never, { publish: () => undefined } as never);
     registry.initialize();
@@ -373,7 +474,12 @@ describe('Provider settings registry', () => {
     } as unknown as ProviderAdapter;
     const registry = createTextGenerationRegistry(adapter);
     const controller = new AbortController();
-    const generation = registry.generateText({ instanceId: TEXT_GENERATION_CONFIG.instanceId, model: 'gpt-5' }, '/trusted/workspace', 'prompt', controller.signal);
+    const generation = registry.generateText(
+      { instanceId: TEXT_GENERATION_CONFIG.instanceId, model: 'gpt-5' },
+      '/trusted/workspace',
+      'prompt',
+      controller.signal,
+    );
 
     await turnStarted;
     controller.abort();
@@ -403,7 +509,12 @@ describe('Provider settings registry', () => {
     } as unknown as ProviderAdapter;
     const registry = createTextGenerationRegistry(adapter);
     const controller = new AbortController();
-    const generation = registry.generateText({ instanceId: TEXT_GENERATION_CONFIG.instanceId, model: 'gpt-5' }, '/trusted/workspace', 'prompt', controller.signal);
+    const generation = registry.generateText(
+      { instanceId: TEXT_GENERATION_CONFIG.instanceId, model: 'gpt-5' },
+      '/trusted/workspace',
+      'prompt',
+      controller.signal,
+    );
 
     controller.abort();
 
@@ -440,7 +551,12 @@ describe('Provider settings registry', () => {
     } as unknown as ProviderAdapter;
     const registry = createTextGenerationRegistry(adapter);
     const controller = new AbortController();
-    const generation = registry.generateText({ instanceId: TEXT_GENERATION_CONFIG.instanceId, model: 'gpt-5' }, '/trusted/workspace', 'prompt', controller.signal);
+    const generation = registry.generateText(
+      { instanceId: TEXT_GENERATION_CONFIG.instanceId, model: 'gpt-5' },
+      '/trusted/workspace',
+      'prompt',
+      controller.signal,
+    );
 
     controller.abort();
 
@@ -455,8 +571,20 @@ describe('Provider settings registry', () => {
 
   test('limits update discovery to the refreshed Provider instance', async () => {
     const configs = [
-      ProviderInstanceConfigSchema.parse({ instanceId: 'codex', kind: 'codex', displayName: 'Codex', enabled: true, binaryPath: 'codex' }),
-      ProviderInstanceConfigSchema.parse({ instanceId: 'claude', kind: 'claude', displayName: 'Claude Code', enabled: true, binaryPath: 'claude' }),
+      ProviderInstanceConfigSchema.parse({
+        instanceId: 'codex',
+        kind: 'codex',
+        displayName: 'Codex',
+        enabled: true,
+        binaryPath: 'codex',
+      }),
+      ProviderInstanceConfigSchema.parse({
+        instanceId: 'claude',
+        kind: 'claude',
+        displayName: 'Claude Code',
+        enabled: true,
+        binaryPath: 'claude',
+      }),
     ];
     let applicationSettings = ProviderApplicationSettingsSchema.parse({ checkForUpdates: true });
     const registry = new ProviderRegistry(
@@ -466,7 +594,8 @@ describe('Provider settings registry', () => {
         listProviders: () => configs,
         deleteProvider: () => false,
         getProviderApplicationSettings: () => applicationSettings,
-        saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+        saveProviderApplicationSettings: (settings: typeof applicationSettings) =>
+          (applicationSettings = settings),
       } as never,
       { publish: () => undefined } as never,
     );
@@ -519,7 +648,8 @@ describe('Provider settings registry', () => {
       listProviders: () => [config],
       deleteProvider: () => false,
       getProviderApplicationSettings: () => applicationSettings,
-      saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+      saveProviderApplicationSettings: (settings: typeof applicationSettings) =>
+        (applicationSettings = settings),
     };
     const registry = new ProviderRegistry(storage, { publish: () => undefined } as never);
     const adapter = {
@@ -546,7 +676,16 @@ describe('Provider settings registry', () => {
       instanceId: config.instanceId,
       kind: config.kind,
       configFingerprint: internal.modelCatalogFingerprint(config),
-      models: [{ id: 'cached-model', name: 'Cached Model', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
+      models: [
+        {
+          id: 'cached-model',
+          name: 'Cached Model',
+          isDefault: true,
+          reasoningEfforts: [],
+          serviceTiers: [],
+          availability: 'available',
+        },
+      ],
       discoveredAt: '2026-08-31T00:00:00.000Z',
     });
 
@@ -559,7 +698,15 @@ describe('Provider settings registry', () => {
 
   test('keeps a cached ready snapshot visible but non-operational until a live probe succeeds', async () => {
     const config = ProviderInstanceConfigSchema.parse({ ...TEXT_GENERATION_CONFIG });
-    const model: ProviderModel = { id: 'cached-model', name: 'Cached Model', isDefault: true, reasoningEfforts: [], supportsAutoReasoning: false, serviceTiers: [], availability: 'available' };
+    const model: ProviderModel = {
+      id: 'cached-model',
+      name: 'Cached Model',
+      isDefault: true,
+      reasoningEfforts: [],
+      supportsAutoReasoning: false,
+      serviceTiers: [],
+      availability: 'available',
+    };
     let probeStatus: 'ready' | 'error' = 'ready';
     const storage: any = {
       listProviders: () => [config],
@@ -608,19 +755,31 @@ describe('Provider settings registry', () => {
 
     internal.hydrateCachedSnapshot(adapter);
     expect(registry.list()[0]?.status).toBe('ready');
-    expect(internal.isOperationalSelection({ instanceId: config.instanceId, model: model.id })).toBe(false);
+    expect(
+      internal.isOperationalSelection({ instanceId: config.instanceId, model: model.id }),
+    ).toBe(false);
 
     await registry.refresh(config.instanceId);
-    expect(internal.isOperationalSelection({ instanceId: config.instanceId, model: model.id })).toBe(true);
+    expect(
+      internal.isOperationalSelection({ instanceId: config.instanceId, model: model.id }),
+    ).toBe(true);
 
     probeStatus = 'error';
     await registry.refresh(config.instanceId);
     expect(registry.list()[0]?.models).toEqual([model]);
-    expect(internal.isOperationalSelection({ instanceId: config.instanceId, model: model.id })).toBe(false);
+    expect(
+      internal.isOperationalSelection({ instanceId: config.instanceId, model: model.id }),
+    ).toBe(false);
   });
 
   test('persists the first available model after the first ready Provider probe', async () => {
-    const config = ProviderInstanceConfigSchema.parse({ instanceId: 'codex', kind: 'codex', displayName: 'Codex', enabled: true, binaryPath: 'codex' });
+    const config = ProviderInstanceConfigSchema.parse({
+      instanceId: 'codex',
+      kind: 'codex',
+      displayName: 'Codex',
+      enabled: true,
+      binaryPath: 'codex',
+    });
     let applicationSettings = ProviderApplicationSettingsSchema.parse({});
     const registry = new ProviderRegistry(
       {
@@ -629,7 +788,8 @@ describe('Provider settings registry', () => {
         listProviders: () => [config],
         deleteProvider: () => false,
         getProviderApplicationSettings: () => applicationSettings,
-        saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+        saveProviderApplicationSettings: (settings: typeof applicationSettings) =>
+          (applicationSettings = settings),
       } as never,
       { publish: () => undefined } as never,
     );
@@ -647,26 +807,60 @@ describe('Provider settings registry', () => {
         auth: { status: 'authenticated' },
         version: null,
         models: [
-          { id: 'first-model', name: 'First', isDefault: false, reasoningEfforts: [], serviceTiers: [], availability: 'available' },
-          { id: 'default-model', name: 'Default', isDefault: true, reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'high', serviceTiers: [], availability: 'available' },
+          {
+            id: 'first-model',
+            name: 'First',
+            isDefault: false,
+            reasoningEfforts: [],
+            serviceTiers: [],
+            availability: 'available',
+          },
+          {
+            id: 'default-model',
+            name: 'Default',
+            isDefault: true,
+            reasoningEfforts: ['low', 'high'],
+            defaultReasoningEffort: 'high',
+            serviceTiers: [],
+            availability: 'available',
+          },
         ],
         capabilities: { provider: config.kind, resume: true, features: [] },
         checkedAt: '2026-09-02T00:00:00.000Z',
       }),
     } as unknown as ProviderAdapter;
-    (registry as unknown as { adapters: Map<ProviderInstanceId, ProviderAdapter> }).adapters.set(config.instanceId, adapter);
+    (registry as unknown as { adapters: Map<ProviderInstanceId, ProviderAdapter> }).adapters.set(
+      config.instanceId,
+      adapter,
+    );
 
     await registry.refresh(config.instanceId);
 
-    const expectedSelection = { instanceId: config.instanceId, model: 'default-model', options: { reasoningEffort: 'high' } };
+    const expectedSelection = {
+      instanceId: config.instanceId,
+      model: 'default-model',
+      options: { reasoningEffort: 'high' },
+    };
     expect(applicationSettings.commitMessageModel).toEqual(expectedSelection);
     expect(applicationSettings.defaultChatModel).toEqual(expectedSelection);
   });
 
   test('does not let a later Provider win the initial selection while an earlier Provider is checking', () => {
     const configs = [
-      ProviderInstanceConfigSchema.parse({ instanceId: 'codex', kind: 'codex', displayName: 'Codex', enabled: true, binaryPath: 'codex' }),
-      ProviderInstanceConfigSchema.parse({ instanceId: 'claude', kind: 'claude', displayName: 'Claude Code', enabled: true, binaryPath: 'claude' }),
+      ProviderInstanceConfigSchema.parse({
+        instanceId: 'codex',
+        kind: 'codex',
+        displayName: 'Codex',
+        enabled: true,
+        binaryPath: 'codex',
+      }),
+      ProviderInstanceConfigSchema.parse({
+        instanceId: 'claude',
+        kind: 'claude',
+        displayName: 'Claude Code',
+        enabled: true,
+        binaryPath: 'claude',
+      }),
     ];
     const registry = new ProviderRegistry(
       {
@@ -685,29 +879,68 @@ describe('Provider settings registry', () => {
     };
     const capabilities = { provider: 'codex', resume: true, features: [] };
     internal.snapshots.set(configs[0]!.instanceId, {
-      instanceId: configs[0]!.instanceId, kind: 'codex', displayName: 'Codex', status: 'checking', installed: false,
-      auth: { status: 'unknown' }, version: null, models: [], capabilities, checkedAt: '2026-09-02T00:00:00.000Z',
+      instanceId: configs[0]!.instanceId,
+      kind: 'codex',
+      displayName: 'Codex',
+      status: 'checking',
+      installed: false,
+      auth: { status: 'unknown' },
+      version: null,
+      models: [],
+      capabilities,
+      checkedAt: '2026-09-02T00:00:00.000Z',
     });
     internal.snapshots.set(configs[1]!.instanceId, {
-      instanceId: configs[1]!.instanceId, kind: 'claude', displayName: 'Claude Code', status: 'ready', installed: true,
-      auth: { status: 'authenticated' }, version: null, models: [{ id: 'claude-ready', name: 'Claude Ready', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
-      capabilities: { ...capabilities, provider: 'claude' }, checkedAt: '2026-09-02T00:00:00.000Z',
+      instanceId: configs[1]!.instanceId,
+      kind: 'claude',
+      displayName: 'Claude Code',
+      status: 'ready',
+      installed: true,
+      auth: { status: 'authenticated' },
+      version: null,
+      models: [
+        {
+          id: 'claude-ready',
+          name: 'Claude Ready',
+          isDefault: true,
+          reasoningEfforts: [],
+          serviceTiers: [],
+          availability: 'available',
+        },
+      ],
+      capabilities: { ...capabilities, provider: 'claude' },
+      checkedAt: '2026-09-02T00:00:00.000Z',
     });
     markSnapshotVerified(registry, configs[1]!.instanceId);
 
     expect(internal.firstSettledOperationalSelection()).toBeNull();
     internal.snapshots.set(configs[0]!.instanceId, {
-      ...internal.snapshots.get(configs[0]!.instanceId) as object,
+      ...(internal.snapshots.get(configs[0]!.instanceId) as object),
       status: 'error',
     });
     markSnapshotSettled(registry, configs[0]!.instanceId);
-    expect(internal.firstSettledOperationalSelection()).toEqual({ instanceId: configs[1]!.instanceId, model: 'claude-ready' });
+    expect(internal.firstSettledOperationalSelection()).toEqual({
+      instanceId: configs[1]!.instanceId,
+      model: 'claude-ready',
+    });
   });
 
   test('moves the persisted commit-message selection when its Provider is disabled', async () => {
     const configs = [
-      ProviderInstanceConfigSchema.parse({ instanceId: 'custom-codex', kind: 'codex', displayName: 'Custom Codex', enabled: true, binaryPath: 'codex' }),
-      ProviderInstanceConfigSchema.parse({ instanceId: 'claude', kind: 'claude', displayName: 'Claude Code', enabled: true, binaryPath: 'claude' }),
+      ProviderInstanceConfigSchema.parse({
+        instanceId: 'custom-codex',
+        kind: 'codex',
+        displayName: 'Custom Codex',
+        enabled: true,
+        binaryPath: 'codex',
+      }),
+      ProviderInstanceConfigSchema.parse({
+        instanceId: 'claude',
+        kind: 'claude',
+        displayName: 'Claude Code',
+        enabled: true,
+        binaryPath: 'claude',
+      }),
     ];
     let applicationSettings = ProviderApplicationSettingsSchema.parse({
       defaultChatModel: { instanceId: configs[0]!.instanceId, model: 'gpt-5' },
@@ -723,7 +956,8 @@ describe('Provider settings registry', () => {
         listProviders: () => configs,
         deleteProvider: () => false,
         getProviderApplicationSettings: () => applicationSettings,
-        saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+        saveProviderApplicationSettings: (settings: typeof applicationSettings) =>
+          (applicationSettings = settings),
       } as never,
       { publish: () => undefined } as never,
     );
@@ -731,7 +965,9 @@ describe('Provider settings registry', () => {
       adapters: Map<ProviderInstanceId, ProviderAdapter>;
       snapshots: Map<ProviderInstanceId, unknown>;
     };
-    internal.adapters.set(configs[0]!.instanceId, { dispose: async () => undefined } as ProviderAdapter);
+    internal.adapters.set(configs[0]!.instanceId, {
+      dispose: async () => undefined,
+    } as ProviderAdapter);
     internal.snapshots.set(configs[1]!.instanceId, {
       instanceId: configs[1]!.instanceId,
       kind: 'claude',
@@ -740,7 +976,16 @@ describe('Provider settings registry', () => {
       installed: true,
       auth: { status: 'authenticated' },
       version: null,
-      models: [{ id: 'claude-ready', name: 'Claude Ready', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
+      models: [
+        {
+          id: 'claude-ready',
+          name: 'Claude Ready',
+          isDefault: true,
+          reasoningEfforts: [],
+          serviceTiers: [],
+          availability: 'available',
+        },
+      ],
       capabilities: { provider: 'claude', resume: true, features: [] },
       checkedAt: '2026-09-02T00:00:00.000Z',
     });
@@ -748,8 +993,14 @@ describe('Provider settings registry', () => {
 
     await registry.updateSettings({ instanceId: configs[0]!.instanceId, enabled: false });
 
-    expect(applicationSettings.commitMessageModel).toEqual({ instanceId: configs[1]!.instanceId, model: 'claude-ready' });
-    expect(applicationSettings.defaultChatModel).toEqual({ instanceId: configs[0]!.instanceId, model: 'gpt-5' });
+    expect(applicationSettings.commitMessageModel).toEqual({
+      instanceId: configs[1]!.instanceId,
+      model: 'claude-ready',
+    });
+    expect(applicationSettings.defaultChatModel).toEqual({
+      instanceId: configs[0]!.instanceId,
+      model: 'gpt-5',
+    });
   });
 
   test('moves both persisted model selections when their Provider is deleted', async () => {
@@ -760,7 +1011,11 @@ describe('Provider settings registry', () => {
 
     const result = await setup.registry.deleteSettings(setup.deletedConfig.instanceId);
 
-    const fallback = { instanceId: setup.fallbackConfig.instanceId, model: 'claude-ready', options: { reasoningEffort: 'high' } };
+    const fallback = {
+      instanceId: setup.fallbackConfig.instanceId,
+      model: 'claude-ready',
+      options: { reasoningEffort: 'high' },
+    };
     expect(result.removed).toBeTrue();
     expect(result.settings.defaultChatModel).toEqual(fallback);
     expect(result.settings.commitMessageModel).toEqual(fallback);
@@ -769,20 +1024,35 @@ describe('Provider settings registry', () => {
   test('moves only the default Chat selection when deleting its Provider', async () => {
     const setup = createDeletionRegistry({
       defaultChatModel: { instanceId: 'custom-codex', model: 'gpt-5' },
-      commitMessageModel: { instanceId: 'custom-claude', model: 'claude-ready', options: { reasoningEffort: 'low' } },
+      commitMessageModel: {
+        instanceId: 'custom-claude',
+        model: 'claude-ready',
+        options: { reasoningEffort: 'low' },
+      },
     });
 
     await setup.registry.deleteSettings(setup.deletedConfig.instanceId);
 
-    expect(setup.readSettings().defaultChatModel).toEqual({ instanceId: setup.fallbackConfig.instanceId, model: 'claude-ready', options: { reasoningEffort: 'high' } });
-    expect(setup.readSettings().commitMessageModel).toEqual({ instanceId: setup.fallbackConfig.instanceId, model: 'claude-ready', options: { reasoningEffort: 'low' } });
+    expect(setup.readSettings().defaultChatModel).toEqual({
+      instanceId: setup.fallbackConfig.instanceId,
+      model: 'claude-ready',
+      options: { reasoningEffort: 'high' },
+    });
+    expect(setup.readSettings().commitMessageModel).toEqual({
+      instanceId: setup.fallbackConfig.instanceId,
+      model: 'claude-ready',
+      options: { reasoningEffort: 'low' },
+    });
   });
 
   test('clears persisted model selections when deleting the last available Provider', async () => {
-    const setup = createDeletionRegistry({
-      defaultChatModel: { instanceId: 'custom-codex', model: 'gpt-5' },
-      commitMessageModel: { instanceId: 'custom-codex', model: 'gpt-5' },
-    }, false);
+    const setup = createDeletionRegistry(
+      {
+        defaultChatModel: { instanceId: 'custom-codex', model: 'gpt-5' },
+        commitMessageModel: { instanceId: 'custom-codex', model: 'gpt-5' },
+      },
+      false,
+    );
 
     await setup.registry.deleteSettings(setup.deletedConfig.instanceId);
 
@@ -819,16 +1089,33 @@ describe('Provider settings registry', () => {
       { publish: () => undefined } as never,
     );
 
-    expect(registry.getApplicationSettings().commitMessageModel).toEqual({ instanceId: config.instanceId, model: 'gpt-5' });
+    expect(registry.getApplicationSettings().commitMessageModel).toEqual({
+      instanceId: config.instanceId,
+      model: 'gpt-5',
+    });
     expect(saveCount).toBe(0);
-    expect(registry.updateApplicationSettings({ checkForUpdates: false }).checkForUpdates).toBe(false);
+    expect(registry.updateApplicationSettings({ checkForUpdates: false }).checkForUpdates).toBe(
+      false,
+    );
     expect(saveCount).toBe(1);
   });
 
   test('uses only ready Provider snapshots for the effective commit-message selection', () => {
     const configs = [
-      ProviderInstanceConfigSchema.parse({ instanceId: 'codex', kind: 'codex', displayName: 'Codex', enabled: true, binaryPath: 'codex' }),
-      ProviderInstanceConfigSchema.parse({ instanceId: 'claude', kind: 'claude', displayName: 'Claude Code', enabled: true, binaryPath: 'claude' }),
+      ProviderInstanceConfigSchema.parse({
+        instanceId: 'codex',
+        kind: 'codex',
+        displayName: 'Codex',
+        enabled: true,
+        binaryPath: 'codex',
+      }),
+      ProviderInstanceConfigSchema.parse({
+        instanceId: 'claude',
+        kind: 'claude',
+        displayName: 'Claude Code',
+        enabled: true,
+        binaryPath: 'claude',
+      }),
     ];
     let applicationSettings = ProviderApplicationSettingsSchema.parse({
       defaultChatModel: { instanceId: 'codex', model: 'cached-model' },
@@ -841,40 +1128,107 @@ describe('Provider settings registry', () => {
         listProviders: () => configs,
         deleteProvider: () => false,
         getProviderApplicationSettings: () => applicationSettings,
-        saveProviderApplicationSettings: (settings: typeof applicationSettings) => (applicationSettings = settings),
+        saveProviderApplicationSettings: (settings: typeof applicationSettings) =>
+          (applicationSettings = settings),
       } as never,
       { publish: () => undefined } as never,
     );
-    const snapshots = (registry as unknown as { snapshots: Map<ProviderInstanceId, unknown> }).snapshots;
+    const snapshots = (registry as unknown as { snapshots: Map<ProviderInstanceId, unknown> })
+      .snapshots;
     const capabilities = { provider: 'codex', resume: true, features: [] };
     const preferredSnapshot = {
-      instanceId: 'codex', kind: 'codex', displayName: 'Codex', status: 'error', installed: true,
-      auth: { status: 'unknown' }, version: null, models: [{ id: 'cached-model', name: 'Cached Model', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
-      capabilities, checkedAt: '2026-08-31T00:00:00.000Z',
+      instanceId: 'codex',
+      kind: 'codex',
+      displayName: 'Codex',
+      status: 'error',
+      installed: true,
+      auth: { status: 'unknown' },
+      version: null,
+      models: [
+        {
+          id: 'cached-model',
+          name: 'Cached Model',
+          isDefault: true,
+          reasoningEfforts: [],
+          serviceTiers: [],
+          availability: 'available',
+        },
+      ],
+      capabilities,
+      checkedAt: '2026-08-31T00:00:00.000Z',
     } as const;
     snapshots.set(configs[0]!.instanceId, preferredSnapshot);
     snapshots.set(configs[1]!.instanceId, {
-      instanceId: 'claude', kind: 'claude', displayName: 'Claude Code', status: 'ready', installed: true,
-      auth: { status: 'authenticated' }, version: null, models: [{ id: 'claude-ready', name: 'Claude Ready', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
-      capabilities: { ...capabilities, provider: 'claude' }, checkedAt: '2026-08-31T00:00:00.000Z',
+      instanceId: 'claude',
+      kind: 'claude',
+      displayName: 'Claude Code',
+      status: 'ready',
+      installed: true,
+      auth: { status: 'authenticated' },
+      version: null,
+      models: [
+        {
+          id: 'claude-ready',
+          name: 'Claude Ready',
+          isDefault: true,
+          reasoningEfforts: [],
+          serviceTiers: [],
+          availability: 'available',
+        },
+      ],
+      capabilities: { ...capabilities, provider: 'claude' },
+      checkedAt: '2026-08-31T00:00:00.000Z',
     });
     markSnapshotVerified(registry, configs[0]!.instanceId);
     markSnapshotVerified(registry, configs[1]!.instanceId);
 
-    expect(registry.updateApplicationSettings({ commitMessageModel: { instanceId: configs[0]!.instanceId, model: 'cached-model' } }).commitMessageModel).toEqual({ instanceId: configs[0]!.instanceId, model: 'cached-model' });
-    expect(() => registry.updateApplicationSettings({
-      defaultChatModel: { instanceId: configs[0]!.instanceId, model: 'cached-model', options: { reasoningEffort: 'unsupported' } },
-    })).toThrow('unavailable');
-    expect(registry.updateApplicationSettings({ commitMessagePrompt: '   ' }).commitMessagePrompt).toBe(DEFAULT_COMMIT_MESSAGE_PROMPT);
-    for (const status of ['checking', 'unavailable', 'unauthenticated', 'incompatible', 'error'] as const) {
+    expect(
+      registry.updateApplicationSettings({
+        commitMessageModel: { instanceId: configs[0]!.instanceId, model: 'cached-model' },
+      }).commitMessageModel,
+    ).toEqual({ instanceId: configs[0]!.instanceId, model: 'cached-model' });
+    expect(() =>
+      registry.updateApplicationSettings({
+        defaultChatModel: {
+          instanceId: configs[0]!.instanceId,
+          model: 'cached-model',
+          options: { reasoningEffort: 'unsupported' },
+        },
+      }),
+    ).toThrow('unavailable');
+    expect(
+      registry.updateApplicationSettings({ commitMessagePrompt: '   ' }).commitMessagePrompt,
+    ).toBe(DEFAULT_COMMIT_MESSAGE_PROMPT);
+    for (const status of [
+      'checking',
+      'unavailable',
+      'unauthenticated',
+      'incompatible',
+      'error',
+    ] as const) {
       snapshots.set(configs[0]!.instanceId, { ...preferredSnapshot, status });
-      expect(registry.resolveCommitMessageSelection()).toEqual({ instanceId: configs[1]!.instanceId, model: 'claude-ready' });
-      expect(registry.resolveDefaultChatSelection()).toEqual({ instanceId: configs[1]!.instanceId, model: 'claude-ready' });
+      expect(registry.resolveCommitMessageSelection()).toEqual({
+        instanceId: configs[1]!.instanceId,
+        model: 'claude-ready',
+      });
+      expect(registry.resolveDefaultChatSelection()).toEqual({
+        instanceId: configs[1]!.instanceId,
+        model: 'claude-ready',
+      });
     }
     snapshots.set(configs[0]!.instanceId, { ...preferredSnapshot, status: 'ready' });
-    expect(registry.resolveCommitMessageSelection()).toEqual({ instanceId: configs[0]!.instanceId, model: 'cached-model' });
-    expect(registry.resolveDefaultChatSelection()).toEqual({ instanceId: configs[0]!.instanceId, model: 'cached-model' });
-    expect(registry.getApplicationSettings().commitMessageModel).toEqual({ instanceId: configs[0]!.instanceId, model: 'cached-model' });
+    expect(registry.resolveCommitMessageSelection()).toEqual({
+      instanceId: configs[0]!.instanceId,
+      model: 'cached-model',
+    });
+    expect(registry.resolveDefaultChatSelection()).toEqual({
+      instanceId: configs[0]!.instanceId,
+      model: 'cached-model',
+    });
+    expect(registry.getApplicationSettings().commitMessageModel).toEqual({
+      instanceId: configs[0]!.instanceId,
+      model: 'cached-model',
+    });
   });
 
   test('shares one in-flight probe for concurrent refreshes of the same instance', async () => {
@@ -892,12 +1246,18 @@ describe('Provider settings registry', () => {
         return probe;
       },
     } as unknown as ProviderAdapter;
-    const registry = new ProviderRegistry({
-      listProviders: () => [TEXT_GENERATION_CONFIG],
-      getProviderApplicationSettings: () => ProviderApplicationSettingsSchema.parse({}),
-      saveProviderApplicationSettings: (settings: unknown) => settings,
-    } as never, { publish: () => undefined } as never);
-    (registry as unknown as { adapters: Map<ProviderInstanceId, ProviderAdapter> }).adapters.set(TEXT_GENERATION_CONFIG.instanceId, adapter);
+    const registry = new ProviderRegistry(
+      {
+        listProviders: () => [TEXT_GENERATION_CONFIG],
+        getProviderApplicationSettings: () => ProviderApplicationSettingsSchema.parse({}),
+        saveProviderApplicationSettings: (settings: unknown) => settings,
+      } as never,
+      { publish: () => undefined } as never,
+    );
+    (registry as unknown as { adapters: Map<ProviderInstanceId, ProviderAdapter> }).adapters.set(
+      TEXT_GENERATION_CONFIG.instanceId,
+      adapter,
+    );
 
     const first = registry.refresh(TEXT_GENERATION_CONFIG.instanceId);
     const second = registry.refresh(TEXT_GENERATION_CONFIG.instanceId);
@@ -923,15 +1283,19 @@ describe('Provider settings registry', () => {
       kind: 'codex',
       config: TEXT_GENERATION_CONFIG,
       capabilities: { provider: 'codex', resume: true, features: [] },
-      probe: () => new Promise((resolve) => {
-        resolveProbe = resolve;
-      }),
+      probe: () =>
+        new Promise((resolve) => {
+          resolveProbe = resolve;
+        }),
     } as unknown as ProviderAdapter;
-    const registry = new ProviderRegistry({
-      listProviders: () => [TEXT_GENERATION_CONFIG],
-      getProviderApplicationSettings: () => ProviderApplicationSettingsSchema.parse({}),
-      saveProviderApplicationSettings: (settings: unknown) => settings,
-    } as never, { publish: () => undefined } as never);
+    const registry = new ProviderRegistry(
+      {
+        listProviders: () => [TEXT_GENERATION_CONFIG],
+        getProviderApplicationSettings: () => ProviderApplicationSettingsSchema.parse({}),
+        saveProviderApplicationSettings: (settings: unknown) => settings,
+      } as never,
+      { publish: () => undefined } as never,
+    );
     const internal = registry as any;
     internal.adapters.set(TEXT_GENERATION_CONFIG.instanceId, adapter);
     const refresh = registry.refresh(TEXT_GENERATION_CONFIG.instanceId);
@@ -945,13 +1309,27 @@ describe('Provider settings registry', () => {
       installed: true,
       auth: { status: 'authenticated' },
       version: '1.0.0',
-      models: [{ id: 'gpt-5', name: 'GPT-5', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
+      models: [
+        {
+          id: 'gpt-5',
+          name: 'GPT-5',
+          isDefault: true,
+          reasoningEfforts: [],
+          serviceTiers: [],
+          availability: 'available',
+        },
+      ],
       capabilities: adapter.capabilities,
       checkedAt: '2026-09-06T00:00:00.000Z',
     });
     await refresh;
 
-    expect(internal.isOperationalSelection({ instanceId: TEXT_GENERATION_CONFIG.instanceId, model: 'gpt-5' })).toBe(false);
+    expect(
+      internal.isOperationalSelection({
+        instanceId: TEXT_GENERATION_CONFIG.instanceId,
+        model: 'gpt-5',
+      }),
+    ).toBe(false);
     expect(internal.verifiedAdapterGenerations.has(TEXT_GENERATION_CONFIG.instanceId)).toBe(false);
   });
 
@@ -963,18 +1341,34 @@ describe('Provider settings registry', () => {
       kind: 'codex',
       config: configs[0],
       capabilities: { provider: 'codex', resume: true, features: [] },
-      dispose: async () => { disposeCount += 1; },
-      probe: async () => { probeCount += 1; throw new Error('unexpected probe'); },
+      dispose: async () => {
+        disposeCount += 1;
+      },
+      probe: async () => {
+        probeCount += 1;
+        throw new Error('unexpected probe');
+      },
     } as unknown as ProviderAdapter;
-    const registry = new ProviderRegistry({
-      upsertProvider: (next: typeof configs[number]) => { configs[0] = next; },
-      listProviders: () => configs,
-      getProviderApplicationSettings: () => ProviderApplicationSettingsSchema.parse({}),
-      saveProviderApplicationSettings: (settings: unknown) => settings,
-    } as never, { publish: () => undefined } as never);
-    (registry as unknown as { adapters: Map<ProviderInstanceId, ProviderAdapter> }).adapters.set(configs[0]!.instanceId, adapter);
+    const registry = new ProviderRegistry(
+      {
+        upsertProvider: (next: (typeof configs)[number]) => {
+          configs[0] = next;
+        },
+        listProviders: () => configs,
+        getProviderApplicationSettings: () => ProviderApplicationSettingsSchema.parse({}),
+        saveProviderApplicationSettings: (settings: unknown) => settings,
+      } as never,
+      { publish: () => undefined } as never,
+    );
+    (registry as unknown as { adapters: Map<ProviderInstanceId, ProviderAdapter> }).adapters.set(
+      configs[0]!.instanceId,
+      adapter,
+    );
 
-    const result = await registry.updateSettings({ instanceId: configs[0]!.instanceId, displayName: 'Renamed' });
+    const result = await registry.updateSettings({
+      instanceId: configs[0]!.instanceId,
+      displayName: 'Renamed',
+    });
 
     expect(result.config.displayName).toBe('Renamed');
     expect(disposeCount).toBe(0);
@@ -982,7 +1376,13 @@ describe('Provider settings registry', () => {
   });
 
   test('clears stale OpenCode models after a successful empty inventory', async () => {
-    const config = ProviderInstanceConfigSchema.parse({ instanceId: 'opencode', kind: 'opencode', displayName: 'OpenCode', enabled: true, binaryPath: 'opencode' });
+    const config = ProviderInstanceConfigSchema.parse({
+      instanceId: 'opencode',
+      kind: 'opencode',
+      displayName: 'OpenCode',
+      enabled: true,
+      binaryPath: 'opencode',
+    });
     const adapter = {
       kind: 'opencode',
       config,
@@ -1000,11 +1400,14 @@ describe('Provider settings registry', () => {
         checkedAt: '2026-09-05T00:00:00.000Z',
       }),
     } as unknown as ProviderAdapter;
-    const registry = new ProviderRegistry({
-      listProviders: () => [config],
-      getProviderApplicationSettings: () => ProviderApplicationSettingsSchema.parse({}),
-      saveProviderApplicationSettings: (settings: unknown) => settings,
-    } as never, { publish: () => undefined } as never);
+    const registry = new ProviderRegistry(
+      {
+        listProviders: () => [config],
+        getProviderApplicationSettings: () => ProviderApplicationSettingsSchema.parse({}),
+        saveProviderApplicationSettings: (settings: unknown) => settings,
+      } as never,
+      { publish: () => undefined } as never,
+    );
     const internal = registry as unknown as {
       adapters: Map<ProviderInstanceId, ProviderAdapter>;
       snapshots: Map<ProviderInstanceId, any>;
@@ -1012,7 +1415,16 @@ describe('Provider settings registry', () => {
     internal.adapters.set(config.instanceId, adapter);
     internal.snapshots.set(config.instanceId, {
       ...(await adapter.probe(new AbortController().signal)),
-      models: [{ id: 'stale/model', name: 'Stale', isDefault: true, reasoningEfforts: [], serviceTiers: [], availability: 'available' }],
+      models: [
+        {
+          id: 'stale/model',
+          name: 'Stale',
+          isDefault: true,
+          reasoningEfforts: [],
+          serviceTiers: [],
+          availability: 'available',
+        },
+      ],
     });
 
     await registry.refresh(config.instanceId);

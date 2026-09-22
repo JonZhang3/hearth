@@ -21,8 +21,15 @@ describe('Terminal application identity', () => {
   });
 
   test('rejects non-application or hidden Desktop Entries', () => {
-    expect(parseDesktopApplicationName('[Desktop Entry]\nType=Link\nName=Link', 'en-US')).toBeUndefined();
-    expect(parseDesktopApplicationName('[Desktop Entry]\nType=Application\nHidden=true\nName=Hidden', 'en-US')).toBeUndefined();
+    expect(
+      parseDesktopApplicationName('[Desktop Entry]\nType=Link\nName=Link', 'en-US'),
+    ).toBeUndefined();
+    expect(
+      parseDesktopApplicationName(
+        '[Desktop Entry]\nType=Application\nHidden=true\nName=Hidden',
+        'en-US',
+      ),
+    ).toBeUndefined();
   });
 
   test('sanitizes application metadata before native display', () => {
@@ -32,15 +39,20 @@ describe('Terminal application identity', () => {
 
   test('reads a macOS bundle name and icon from platform-owned sources', async () => {
     const dependencies = createDependencies('darwin', {
-      runCommand: async (command) => command.endsWith('/mdls') ? 'Editor.app\n' : '',
+      runCommand: async (command) => (command.endsWith('/mdls') ? 'Editor.app\n' : ''),
       readIcon: async () => 'mac-icon',
     });
 
-    await expect(describeTerminalApplication({
-      absolutePath: '/Applications/Editor.app',
-      kind: 'directory',
-      mode: 0o040755,
-    }, dependencies)).resolves.toEqual({ name: 'Editor', icon: 'mac-icon' });
+    await expect(
+      describeTerminalApplication(
+        {
+          absolutePath: '/Applications/Editor.app',
+          kind: 'directory',
+          mode: 0o040755,
+        },
+        dependencies,
+      ),
+    ).resolves.toEqual({ name: 'Editor', icon: 'mac-icon' });
   });
 
   test('passes a Windows application path as a separate PowerShell argument', async () => {
@@ -53,11 +65,14 @@ describe('Terminal application identity', () => {
       },
     });
 
-    const identity = await describeTerminalApplication({
-      absolutePath: `${applicationPath}.exe`,
-      kind: 'file',
-      mode: 0o100644,
-    }, dependencies);
+    const identity = await describeTerminalApplication(
+      {
+        absolutePath: `${applicationPath}.exe`,
+        kind: 'file',
+        mode: 0o100644,
+      },
+      dependencies,
+    );
 
     expect(identity?.name).toBe('System Editor');
     expect(invocations[0]?.command).toBe('powershell.exe');
@@ -74,7 +89,9 @@ describe('Terminal application identity', () => {
     });
     const target = { absolutePath: '/opt/editor', kind: 'file' as const, mode: 0o100755 };
 
-    await expect(describeTerminalApplication(target, elfDependencies)).resolves.toMatchObject({ name: 'editor' });
+    await expect(describeTerminalApplication(target, elfDependencies)).resolves.toMatchObject({
+      name: 'editor',
+    });
     await expect(describeTerminalApplication(target, scriptDependencies)).resolves.toBeUndefined();
   });
 });

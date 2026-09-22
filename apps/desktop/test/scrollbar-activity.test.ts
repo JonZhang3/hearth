@@ -16,12 +16,16 @@ function testClock() {
       timers.set(id, { deadline: now + delay, callback: callback as () => void });
       return id;
     },
-    clearTimeout(id?: number): void { if (id !== undefined) timers.delete(id); },
+    clearTimeout(id?: number): void {
+      if (id !== undefined) timers.delete(id);
+    },
   };
   return {
     clock,
     timers,
-    get scheduled() { return scheduled; },
+    get scheduled() {
+      return scheduled;
+    },
     advance(milliseconds: number): void {
       const end = now + milliseconds;
       while (true) {
@@ -40,11 +44,22 @@ function testClock() {
 function surface() {
   let writes = 0;
   const dataset = new Proxy({} as DOMStringMap, {
-    set(target, key, value) { writes++; return Reflect.set(target, key, value); },
-    deleteProperty(target, key) { writes++; return Reflect.deleteProperty(target, key); },
+    set(target, key, value) {
+      writes++;
+      return Reflect.set(target, key, value);
+    },
+    deleteProperty(target, key) {
+      writes++;
+      return Reflect.deleteProperty(target, key);
+    },
   });
   const element = { dataset, isConnected: true } as HTMLElement;
-  return { element, get writes() { return writes; } };
+  return {
+    element,
+    get writes() {
+      return writes;
+    },
+  };
 }
 
 describe('Scrollbar activity hot path', () => {

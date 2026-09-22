@@ -1,11 +1,6 @@
-"use client";
+'use client';
 
-import {
-  type MutableRefObject,
-  useCallback,
-  useLayoutEffect,
-  useState,
-} from "react";
+import { type MutableRefObject, useCallback, useLayoutEffect, useState } from 'react';
 
 export type PortalLayout = {
   trigger: {
@@ -26,8 +21,8 @@ export type PortalLayout = {
   };
 };
 
-export type PopoverSide = "top" | "bottom";
-export type PopoverAlign = "start" | "end";
+export type PopoverSide = 'top' | 'bottom';
+export type PopoverAlign = 'start' | 'end';
 
 export interface PopoverPositionOptions {
   side: PopoverSide;
@@ -67,7 +62,10 @@ function clamp(value: number, minimum: number, maximum: number) {
 }
 
 /** Resolves size, side, alignment, and minimum shift inside one collision boundary. */
-export function resolvePopoverPosition(layout: PortalLayout, options: PopoverPositionOptions): ResolvedPopoverPosition {
+export function resolvePopoverPosition(
+  layout: PortalLayout,
+  options: PopoverPositionOptions,
+): ResolvedPopoverPosition {
   const { trigger, content, boundary } = layout;
   const padding = Math.max(0, options.collisionPadding);
   const boundaryRight = boundary.left + boundary.width;
@@ -77,34 +75,45 @@ export function resolvePopoverPosition(layout: PortalLayout, options: PopoverPos
   const availableWidth = Math.max(0, boundary.width - padding * 2);
   const contentWidth = Math.min(content.width, availableWidth);
   const availableAbove = Math.max(0, trigger.top - options.sideOffset - minimumTop);
-  const availableBelow = Math.max(0, boundaryBottom - padding - (trigger.top + trigger.height + options.sideOffset));
-  const preferredSpace = options.side === "bottom" ? availableBelow : availableAbove;
-  const oppositeSpace = options.side === "bottom" ? availableAbove : availableBelow;
+  const availableBelow = Math.max(
+    0,
+    boundaryBottom - padding - (trigger.top + trigger.height + options.sideOffset),
+  );
+  const preferredSpace = options.side === 'bottom' ? availableBelow : availableAbove;
+  const oppositeSpace = options.side === 'bottom' ? availableAbove : availableBelow;
   const contentHeight = Math.min(content.height, Math.max(availableAbove, availableBelow));
-  const side = contentHeight <= preferredSpace || preferredSpace >= oppositeSpace
-    ? options.side
-    : options.side === "bottom" ? "top" : "bottom";
-  const availableHeight = side === "bottom" ? availableBelow : availableAbove;
+  const side =
+    contentHeight <= preferredSpace || preferredSpace >= oppositeSpace
+      ? options.side
+      : options.side === 'bottom'
+        ? 'top'
+        : 'bottom';
+  const availableHeight = side === 'bottom' ? availableBelow : availableAbove;
   const resolvedHeight = Math.min(content.height, availableHeight);
   const bottomTop = trigger.top + trigger.height + options.sideOffset;
   const topTop = trigger.top - resolvedHeight - options.sideOffset;
   const maximumLeft = boundaryRight - padding - contentWidth;
   const maximumTop = boundaryBottom - padding - resolvedHeight;
-  const leftFor = (align: PopoverAlign) => align === "end"
-    ? trigger.left + trigger.width - contentWidth
-    : trigger.left;
-  const overflowFor = (left: number) => Math.max(0, minimumLeft - left) + Math.max(0, left + contentWidth - (boundaryRight - padding));
-  const oppositeAlign = options.align === "end" ? "start" : "end";
+  const leftFor = (align: PopoverAlign) =>
+    align === 'end' ? trigger.left + trigger.width - contentWidth : trigger.left;
+  const overflowFor = (left: number) =>
+    Math.max(0, minimumLeft - left) + Math.max(0, left + contentWidth - (boundaryRight - padding));
+  const oppositeAlign = options.align === 'end' ? 'start' : 'end';
   const preferredLeft = leftFor(options.align);
   const oppositeLeft = leftFor(oppositeAlign);
-  const align = overflowFor(oppositeLeft) < overflowFor(preferredLeft) ? oppositeAlign : options.align;
+  const align =
+    overflowFor(oppositeLeft) < overflowFor(preferredLeft) ? oppositeAlign : options.align;
   const left = clamp(leftFor(align), minimumLeft, maximumLeft);
   const anchorInset = Math.min(Math.max(0, options.anchorPadding), contentWidth / 2);
-  const anchorX = clamp(trigger.left + trigger.width / 2 - left, anchorInset, contentWidth - anchorInset);
+  const anchorX = clamp(
+    trigger.left + trigger.width / 2 - left,
+    anchorInset,
+    contentWidth - anchorInset,
+  );
 
   return {
     left,
-    top: clamp(side === "bottom" ? bottomTop : topTop, minimumTop, maximumTop),
+    top: clamp(side === 'bottom' ? bottomTop : topTop, minimumTop, maximumTop),
     side,
     align,
     anchorX,
@@ -169,12 +178,12 @@ export function usePopoverPortalPosition<
     if (content) observer.observe(content);
     if (boundary) observer.observe(boundary);
 
-    window.addEventListener("scroll", update, true);
-    window.addEventListener("resize", update);
+    window.addEventListener('scroll', update, true);
+    window.addEventListener('resize', update);
     return () => {
       observer.disconnect();
-      window.removeEventListener("scroll", update, true);
-      window.removeEventListener("resize", update);
+      window.removeEventListener('scroll', update, true);
+      window.removeEventListener('resize', update);
     };
   }, [active, boundaryRef, contentRef, triggerRef, update]);
 

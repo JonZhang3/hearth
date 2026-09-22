@@ -2,7 +2,10 @@ import type { TerminalLinkClassification } from '@hearth/contracts';
 
 import { useAppStore } from '../../store/app-store';
 
-type ResolvedWorkspaceTarget = Extract<TerminalLinkClassification, { status: 'resolved'; scope: 'workspace' }>;
+type ResolvedWorkspaceTarget = Extract<
+  TerminalLinkClassification,
+  { status: 'resolved'; scope: 'workspace' }
+>;
 let workspaceLinkGeneration = 0;
 
 /** Activates a resolved Workspace target without opening files after a superseding navigation. */

@@ -7,8 +7,13 @@ export interface RuntimeProjectionState {
 }
 
 /** Applies one ordered runtime event while ignoring duplicates and late events. */
-export function applyRuntimeEvent(state: RuntimeProjectionState, sequence: number, event: ProviderRuntimeEvent): RuntimeProjectionState {
-  if (sequence <= state.thread.lastEventSequence || event.threadId !== state.thread.id) return state;
+export function applyRuntimeEvent(
+  state: RuntimeProjectionState,
+  sequence: number,
+  event: ProviderRuntimeEvent,
+): RuntimeProjectionState {
+  if (sequence <= state.thread.lastEventSequence || event.threadId !== state.thread.id)
+    return state;
 
   const turns = new Map(state.turns);
   let status: ProviderSessionStatus = state.thread.status;
@@ -20,7 +25,8 @@ export function applyRuntimeEvent(state: RuntimeProjectionState, sequence: numbe
     if (typeof next === 'string') status = next as ProviderSessionStatus;
   } else if (event.type === 'thread.recovery.failed') {
     status = 'recoveryFailed';
-    lastError = typeof event.payload.message === 'string' ? event.payload.message : 'Recovery failed';
+    lastError =
+      typeof event.payload.message === 'string' ? event.payload.message : 'Recovery failed';
     activeTurnId = undefined;
   } else if (event.type === 'turn.started' && event.turnId) {
     if (activeTurnId && activeTurnId !== event.turnId) {
@@ -28,15 +34,49 @@ export function applyRuntimeEvent(state: RuntimeProjectionState, sequence: numbe
     }
     activeTurnId = event.turnId;
     status = 'running';
-    turns.set(event.turnId, { id: event.turnId, threadId: state.thread.id, status: 'running', createdAt: event.createdAt, updatedAt: event.createdAt });
-  } else if ((event.type === 'turn.completed' || event.type === 'turn.interrupted' || event.type === 'turn.failed') && event.turnId) {
-    const turnStatus = event.type === 'turn.completed' ? 'completed' : event.type === 'turn.interrupted' ? 'interrupted' : 'failed';
+    turns.set(event.turnId, {
+      id: event.turnId,
+      threadId: state.thread.id,
+      status: 'running',
+      createdAt: event.createdAt,
+      updatedAt: event.createdAt,
+    });
+  } else if (
+    (event.type === 'turn.completed' ||
+      event.type === 'turn.interrupted' ||
+      event.type === 'turn.failed') &&
+    event.turnId
+  ) {
+    const turnStatus =
+      event.type === 'turn.completed'
+        ? 'completed'
+        : event.type === 'turn.interrupted'
+          ? 'interrupted'
+          : 'failed';
     const previous = turns.get(event.turnId);
-    turns.set(event.turnId, { id: event.turnId, threadId: state.thread.id, status: turnStatus, createdAt: previous?.createdAt ?? event.createdAt, updatedAt: event.createdAt });
+    turns.set(event.turnId, {
+      id: event.turnId,
+      threadId: state.thread.id,
+      status: turnStatus,
+      createdAt: previous?.createdAt ?? event.createdAt,
+      updatedAt: event.createdAt,
+    });
     if (activeTurnId === event.turnId) activeTurnId = undefined;
-    status = turnStatus === 'failed' ? 'error' : turnStatus === 'interrupted' ? 'interrupted' : 'ready';
-    if (turnStatus === 'failed' && typeof event.payload.message === 'string') lastError = event.payload.message;
+    status =
+      turnStatus === 'failed' ? 'error' : turnStatus === 'interrupted' ? 'interrupted' : 'ready';
+    if (turnStatus === 'failed' && typeof event.payload.message === 'string')
+      lastError = event.payload.message;
   }
 
-  return { thread: { ...state.thread, status, activeTurnId, lastError, lastEventSequence: sequence, updatedAt: event.createdAt }, turns };
+  return {
+    thread: {
+      ...state.thread,
+      status,
+      activeTurnId,
+      lastError,
+      lastEventSequence: sequence,
+      updatedAt: event.createdAt,
+    },
+    turns,
+  };
 }

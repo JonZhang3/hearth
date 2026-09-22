@@ -11,11 +11,14 @@ export interface ChatToolFileChange {
 
 /** Reads an object-shaped value without trusting historical Provider payloads. */
 function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
 }
 
 /** Returns path-aware file changes from live, imported, and legacy tool payloads. */
-export function resolveChatToolFileChanges(activity: ChatActivity, tool: ProviderToolActivityPayload): ChatToolFileChange[] {
+export function resolveChatToolFileChanges(
+  activity: ChatActivity,
+  tool: ProviderToolActivityPayload,
+): ChatToolFileChange[] {
   const data = asRecord(tool.data);
   const params = asRecord(data?.params);
   const rawItem = asRecord(data?.item) ?? asRecord(params?.item) ?? params;

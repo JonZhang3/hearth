@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { dispatchConfiguredSystemNotification, NOTIFICATION_SOUND_OPTIONS, playNotificationSound } from '../src/renderer/features/notification-sound';
+import {
+  dispatchConfiguredSystemNotification,
+  NOTIFICATION_SOUND_OPTIONS,
+  playNotificationSound,
+} from '../src/renderer/features/notification-sound';
 
 const originalAudio = globalThis.Audio;
 const originalWindow = globalThis.window;
@@ -92,7 +96,10 @@ describe('notification sound playback', () => {
     };
 
     await dispatchConfiguredSystemNotification(request, { sound: 'bell', soundVolume: 25 });
-    await dispatchConfiguredSystemNotification({ ...request, id: 'sound-test-2' }, { sound: 'bell', soundVolume: 25 });
+    await dispatchConfiguredSystemNotification(
+      { ...request, id: 'sound-test-2' },
+      { sound: 'bell', soundVolume: 25 },
+    );
 
     expect(requests[0]).toMatchObject({ soundMode: 'application' });
     expect(FakeAudio.instances).toHaveLength(1);

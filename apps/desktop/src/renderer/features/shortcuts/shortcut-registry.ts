@@ -147,7 +147,10 @@ export function resolveShortcutPlatform(platform: string): ShortcutPlatform {
 }
 
 /** Returns the immutable default binding for one command and runtime platform. */
-export function getShortcutBinding(commandId: ShortcutCommandId, platform: string): ShortcutBinding {
+export function getShortcutBinding(
+  commandId: ShortcutCommandId,
+  platform: string,
+): ShortcutBinding {
   return DEFAULT_SHORTCUTS[commandId][resolveShortcutPlatform(platform)];
 }
 
@@ -155,17 +158,21 @@ export function getShortcutBinding(commandId: ShortcutCommandId, platform: strin
 export function formatShortcut(commandId: ShortcutCommandId, platform: string): string {
   const resolvedPlatform = resolveShortcutPlatform(platform);
   const binding = getShortcutBinding(commandId, resolvedPlatform);
-  const labels = resolvedPlatform === 'darwin'
-    ? MAC_MODIFIER_LABELS
-    : resolvedPlatform === 'win32'
-      ? WINDOWS_MODIFIER_LABELS
-      : LINUX_MODIFIER_LABELS;
-  const modifiers = MODIFIER_DISPLAY_ORDER
-    .filter((modifier) => binding.modifiers.includes(modifier))
-    .map((modifier) => labels[modifier]);
-  const trigger = binding.type === 'keyboard'
-    ? binding.key.length === 1 ? binding.key.toUpperCase() : binding.key
-    : binding.label;
+  const labels =
+    resolvedPlatform === 'darwin'
+      ? MAC_MODIFIER_LABELS
+      : resolvedPlatform === 'win32'
+        ? WINDOWS_MODIFIER_LABELS
+        : LINUX_MODIFIER_LABELS;
+  const modifiers = MODIFIER_DISPLAY_ORDER.filter((modifier) =>
+    binding.modifiers.includes(modifier),
+  ).map((modifier) => labels[modifier]);
+  const trigger =
+    binding.type === 'keyboard'
+      ? binding.key.length === 1
+        ? binding.key.toUpperCase()
+        : binding.key
+      : binding.label;
   return resolvedPlatform === 'darwin'
     ? `${modifiers.join('')}${trigger}`
     : [...modifiers, trigger].join('+');
@@ -178,7 +185,8 @@ export function matchesKeyboardShortcut(
   platform: string,
 ): boolean {
   const binding = getShortcutBinding(commandId, platform);
-  if (binding.type !== 'keyboard' || event.key.toLowerCase() !== binding.key.toLowerCase()) return false;
+  if (binding.type !== 'keyboard' || event.key.toLowerCase() !== binding.key.toLowerCase())
+    return false;
   return modifiersMatch(binding, event);
 }
 

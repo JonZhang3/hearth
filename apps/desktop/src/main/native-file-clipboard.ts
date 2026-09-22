@@ -12,7 +12,10 @@ function encodePowerShellCommand(source: string): string {
 }
 
 /** Writes one filesystem entry using the clipboard convention expected by each desktop platform. */
-export async function writeNativeFileClipboard(absolutePath: string, dependencies: NativeFileClipboardDependencies): Promise<void> {
+export async function writeNativeFileClipboard(
+  absolutePath: string,
+  dependencies: NativeFileClipboardDependencies,
+): Promise<void> {
   const fileUrl = dependencies.toFileUrl(absolutePath);
   if (dependencies.platform === 'darwin') {
     dependencies.writeBuffer('public.file-url', Buffer.from(fileUrl, 'utf8'));
@@ -27,7 +30,13 @@ export async function writeNativeFileClipboard(absolutePath: string, dependencie
       '[void]$paths.Add($path)',
       '[System.Windows.Forms.Clipboard]::SetFileDropList($paths)',
     ].join('; ');
-    await dependencies.runCommand('powershell.exe', ['-NoProfile', '-NonInteractive', '-Sta', '-EncodedCommand', encodePowerShellCommand(script)]);
+    await dependencies.runCommand('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Sta',
+      '-EncodedCommand',
+      encodePowerShellCommand(script),
+    ]);
     return;
   }
 
@@ -38,7 +47,11 @@ export async function writeNativeFileClipboard(absolutePath: string, dependencie
     await dependencies.runCommand('wl-copy', ['--type', mimeType], payload);
   } catch {
     try {
-      await dependencies.runCommand('xclip', ['-selection', 'clipboard', '-target', mimeType, '-in'], payload);
+      await dependencies.runCommand(
+        'xclip',
+        ['-selection', 'clipboard', '-target', mimeType, '-in'],
+        payload,
+      );
     } catch {
       dependencies.writeBuffer(mimeType, Buffer.from(payload, 'utf8'));
     }

@@ -17,7 +17,10 @@ import type { RuntimeStorage } from './storage.ts';
 
 /** Owns durable non-secret SSH profiles and explicit OpenSSH config imports. */
 export class SshTargetManager {
-  constructor(private readonly storage: RuntimeStorage, private readonly configPath?: string) {}
+  constructor(
+    private readonly storage: RuntimeStorage,
+    private readonly configPath?: string,
+  ) {}
 
   list(): SshTarget[] {
     return this.storage.listSshTargets();
@@ -26,14 +29,23 @@ export class SshTargetManager {
   add(input: SshTargetCreate): SshTarget {
     const value = SshTargetCreateSchema.parse(input);
     const now = new Date().toISOString();
-    return this.storage.saveSshTarget(SshTargetSchema.parse({ ...value, id: randomUUID(), createdAt: now, updatedAt: now }));
+    return this.storage.saveSshTarget(
+      SshTargetSchema.parse({ ...value, id: randomUUID(), createdAt: now, updatedAt: now }),
+    );
   }
 
   update(id: SshConnectionProfileId, patch: SshTargetUpdate): SshTarget {
     const profileId = SshConnectionProfileIdSchema.parse(id);
     const current = this.require(profileId);
     const update = SshTargetUpdateSchema.parse(patch);
-    return this.storage.saveSshTarget(SshTargetSchema.parse({ ...current, ...update, id: profileId, updatedAt: new Date().toISOString() }));
+    return this.storage.saveSshTarget(
+      SshTargetSchema.parse({
+        ...current,
+        ...update,
+        id: profileId,
+        updatedAt: new Date().toISOString(),
+      }),
+    );
   }
 
   remove(id: SshConnectionProfileId): boolean {
@@ -46,12 +58,17 @@ export class SshTargetManager {
 
   importConfig(aliases?: readonly string[]): SshTarget[] {
     const selected = new Set(aliases?.map((alias) => alias.toLowerCase()));
-    const hosts = discoverSshConfigHosts(this.list(), this.configPath)
-      .filter((host) => !selected.size || selected.has(host.alias.toLowerCase()));
+    const hosts = discoverSshConfigHosts(this.list(), this.configPath).filter(
+      (host) => !selected.size || selected.has(host.alias.toLowerCase()),
+    );
     const existing = this.list();
     const results: SshTarget[] = [];
     for (const host of hosts) {
-      const current = existing.find((target) => target.source === 'ssh-config' && target.configHost?.toLowerCase() === host.alias.toLowerCase());
+      const current = existing.find(
+        (target) =>
+          target.source === 'ssh-config' &&
+          target.configHost?.toLowerCase() === host.alias.toLowerCase(),
+      );
       const value: SshTargetCreate = {
         label: host.alias,
         source: 'ssh-config',
@@ -75,7 +92,8 @@ export class SshTargetManager {
 
   require(id: SshConnectionProfileId): SshTarget {
     const target = this.storage.getSshTarget(id);
-    if (!target) throw new HearthRuntimeError('SSH_TARGET_NOT_FOUND', `SSH target ${id} does not exist.`);
+    if (!target)
+      throw new HearthRuntimeError('SSH_TARGET_NOT_FOUND', `SSH target ${id} does not exist.`);
     return target;
   }
 }

@@ -1,6 +1,9 @@
 import { basename, extname, join } from 'node:path';
 
-import type { TerminalApplicationIdentity, TerminalLinkTargetMetadata } from './terminal-link-access';
+import type {
+  TerminalApplicationIdentity,
+  TerminalLinkTargetMetadata,
+} from './terminal-link-access';
 
 export interface TerminalApplicationIdentityDependencies<TIcon> {
   readonly platform: NodeJS.Platform;
@@ -20,10 +23,15 @@ export async function describeTerminalApplication<TIcon>(
 ): Promise<TerminalApplicationIdentity<TIcon> | undefined> {
   let name: string | undefined;
   if (dependencies.platform === 'darwin') {
-    if (target.kind !== 'directory' || extname(target.absolutePath).toLowerCase() !== '.app') return undefined;
+    if (target.kind !== 'directory' || extname(target.absolutePath).toLowerCase() !== '.app')
+      return undefined;
     name = await readMacApplicationName(target.absolutePath, dependencies);
   } else if (dependencies.platform === 'win32') {
-    if (target.kind !== 'file' || !WINDOWS_APPLICATION_EXTENSIONS.has(extname(target.absolutePath).toLowerCase())) return undefined;
+    if (
+      target.kind !== 'file' ||
+      !WINDOWS_APPLICATION_EXTENSIONS.has(extname(target.absolutePath).toLowerCase())
+    )
+      return undefined;
     name = await readWindowsApplicationName(target.absolutePath, dependencies);
   } else if (dependencies.platform === 'linux') {
     name = await readLinuxApplicationName(target, dependencies);
@@ -51,7 +59,8 @@ export function parseDesktopApplicationName(contents: string, locale: string): s
     const separator = line.indexOf('=');
     if (separator > 0) values.set(line.slice(0, separator), line.slice(separator + 1));
   }
-  if (values.get('Type') !== 'Application' || values.get('Hidden')?.toLowerCase() === 'true') return undefined;
+  if (values.get('Type') !== 'Application' || values.get('Hidden')?.toLowerCase() === 'true')
+    return undefined;
   for (const key of desktopLocaleKeys(locale)) {
     const name = sanitizeApplicationName(values.get(key));
     if (name) return name;
@@ -72,21 +81,20 @@ async function readMacApplicationName<TIcon>(
   bundlePath: string,
   dependencies: TerminalApplicationIdentityDependencies<TIcon>,
 ): Promise<string> {
-  const metadataName = sanitizeApplicationName(await dependencies.runCommand('/usr/bin/mdls', [
-    '-raw',
-    '-name',
-    'kMDItemDisplayName',
-    bundlePath,
-  ]).catch(() => ''));
+  const metadataName = sanitizeApplicationName(
+    await dependencies
+      .runCommand('/usr/bin/mdls', ['-raw', '-name', 'kMDItemDisplayName', bundlePath])
+      .catch(() => ''),
+  );
   if (metadataName && metadataName !== '(null)') return metadataName.replace(/\.app$/i, '');
 
   const infoPlist = join(bundlePath, 'Contents', 'Info.plist');
   for (const key of ['CFBundleDisplayName', 'CFBundleName']) {
-    const value = sanitizeApplicationName(await dependencies.runCommand('/usr/libexec/PlistBuddy', [
-      '-c',
-      `Print :${key}`,
-      infoPlist,
-    ]).catch(() => ''));
+    const value = sanitizeApplicationName(
+      await dependencies
+        .runCommand('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, infoPlist])
+        .catch(() => ''),
+    );
     if (value) return value;
   }
   return applicationFileName(bundlePath);
@@ -102,14 +110,20 @@ async function readWindowsApplicationName<TIcon>(
     'if (-not $description) { $description = $item.VersionInfo.ProductName }',
     'if ($description) { [Console]::Out.Write($description) }',
   ].join('; ');
-  return sanitizeApplicationName(await dependencies.runCommand('powershell.exe', [
-    '-NoLogo',
-    '-NoProfile',
-    '-NonInteractive',
-    '-Command',
-    script,
-    applicationPath,
-  ]).catch(() => '')) ?? applicationFileName(applicationPath);
+  return (
+    sanitizeApplicationName(
+      await dependencies
+        .runCommand('powershell.exe', [
+          '-NoLogo',
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          script,
+          applicationPath,
+        ])
+        .catch(() => ''),
+    ) ?? applicationFileName(applicationPath)
+  );
 }
 
 async function readLinuxApplicationName<TIcon>(
@@ -120,12 +134,21 @@ async function readLinuxApplicationName<TIcon>(
   const extension = extname(target.absolutePath).toLowerCase();
   if (extension === '.desktop') {
     const contents = await dependencies.readText(target.absolutePath).catch(() => '');
-    return parseDesktopApplicationName(contents, dependencies.locale) ?? applicationFileName(target.absolutePath);
+    return (
+      parseDesktopApplicationName(contents, dependencies.locale) ??
+      applicationFileName(target.absolutePath)
+    );
   }
   if (extension === '.appimage') return applicationFileName(target.absolutePath);
   if ((target.mode & 0o111) === 0) return undefined;
-  const prefix = await dependencies.readPrefix(target.absolutePath, 4).catch(() => new Uint8Array());
-  return prefix.length === 4 && prefix[0] === 0x7f && prefix[1] === 0x45 && prefix[2] === 0x4c && prefix[3] === 0x46
+  const prefix = await dependencies
+    .readPrefix(target.absolutePath, 4)
+    .catch(() => new Uint8Array());
+  return prefix.length === 4 &&
+    prefix[0] === 0x7f &&
+    prefix[1] === 0x45 &&
+    prefix[2] === 0x4c &&
+    prefix[3] === 0x46
     ? applicationFileName(target.absolutePath)
     : undefined;
 }

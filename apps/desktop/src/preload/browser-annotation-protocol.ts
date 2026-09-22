@@ -25,7 +25,10 @@ interface BrowserAnnotationSessionTarget {
 }
 
 /** Stops one matching Guest annotation session while tolerating concurrent Guest teardown. */
-export function stopBrowserAnnotationSession(target: BrowserAnnotationSessionTarget, sessionId: string): void {
+export function stopBrowserAnnotationSession(
+  target: BrowserAnnotationSessionTarget,
+  sessionId: string,
+): void {
   try {
     if (!target.isDestroyed()) target.send(BROWSER_ANNOTATION_CHANNELS.stop, { sessionId });
   } catch {

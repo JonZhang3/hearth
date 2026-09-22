@@ -19,8 +19,8 @@ export class RendererRecoveryPolicy {
   decide(reason: RendererExitReason, now: number): RendererRecoveryAction {
     if (reason === 'clean-exit') return 'ignore';
     if (
-      this.lastAutomaticRecoveryAt !== undefined
-      && now - this.lastAutomaticRecoveryAt < this.recoveryWindowMs
+      this.lastAutomaticRecoveryAt !== undefined &&
+      now - this.lastAutomaticRecoveryAt < this.recoveryWindowMs
     ) {
       return 'prompt';
     }

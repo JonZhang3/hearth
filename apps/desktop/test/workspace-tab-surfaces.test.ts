@@ -23,19 +23,36 @@ describe('Workspace retained surface geometry', () => {
       sidebar: { visible: true, activeTabId: 'browser-sidebar' },
     } as never;
 
-    expect(visibleWorkspaceTabIds(session, true, new Set(['terminal-closing', 'browser-sidebar']))).toEqual(['browser-visible']);
+    expect(
+      visibleWorkspaceTabIds(session, true, new Set(['terminal-closing', 'browser-sidebar'])),
+    ).toEqual(['browser-visible']);
   });
 
   test('normalizes insignificant sub-pixel jitter before comparing placement', () => {
-    const first = normalizeWorkspaceSurfaceGeometry({ height: 400.001, left: 12.004, top: 40, width: 799.999 });
-    const second = normalizeWorkspaceSurfaceGeometry({ height: 400.002, left: 12.003, top: 40.004, width: 800.001 });
+    const first = normalizeWorkspaceSurfaceGeometry({
+      height: 400.001,
+      left: 12.004,
+      top: 40,
+      width: 799.999,
+    });
+    const second = normalizeWorkspaceSurfaceGeometry({
+      height: 400.002,
+      left: 12.003,
+      top: 40.004,
+      width: 800.001,
+    });
 
     expect(first).toEqual({ height: 400, left: 12, top: 40, width: 800 });
     expect(workspaceSurfaceGeometryEqual(first, second)).toBe(true);
   });
 
   test('detects a material placement change', () => {
-    const current = normalizeWorkspaceSurfaceGeometry({ height: 400, left: 12, top: 40, width: 800 });
+    const current = normalizeWorkspaceSurfaceGeometry({
+      height: 400,
+      left: 12,
+      top: 40,
+      width: 800,
+    });
     const next = normalizeWorkspaceSurfaceGeometry({ height: 400, left: 13, top: 40, width: 800 });
 
     expect(workspaceSurfaceGeometryEqual(current, next)).toBe(false);
@@ -43,8 +60,18 @@ describe('Workspace retained surface geometry', () => {
 
   test('projects main and Sidebar anchors from the same Workspace root origin', () => {
     const root = { height: 900, left: 100, top: 50, width: 1400 };
-    const main = resolveWorkspaceSurfaceGeometry(root, { height: 820, left: 120, top: 90, width: 900 });
-    const sidebar = resolveWorkspaceSurfaceGeometry(root, { height: 820, left: 1024, top: 90, width: 456 });
+    const main = resolveWorkspaceSurfaceGeometry(root, {
+      height: 820,
+      left: 120,
+      top: 90,
+      width: 900,
+    });
+    const sidebar = resolveWorkspaceSurfaceGeometry(root, {
+      height: 820,
+      left: 1024,
+      top: 90,
+      width: 456,
+    });
 
     expect(main).toEqual({ height: 820, left: 20, top: 40, width: 900 });
     expect(sidebar).toEqual({ height: 820, left: 924, top: 40, width: 456 });
@@ -67,24 +94,45 @@ describe('Workspace retained surface geometry', () => {
 
   test('keeps interaction layers above retained surfaces', () => {
     expect(WORKSPACE_SURFACE_LAYERS.retained).toBeLessThan(WORKSPACE_SURFACE_LAYERS.resizeHandle);
-    expect(WORKSPACE_SURFACE_LAYERS.resizeHandle).toBeLessThan(WORKSPACE_SURFACE_LAYERS.dropPreview);
+    expect(WORKSPACE_SURFACE_LAYERS.resizeHandle).toBeLessThan(
+      WORKSPACE_SURFACE_LAYERS.dropPreview,
+    );
     expect(WORKSPACE_SURFACE_LAYERS.dropPreview).toBeLessThan(WORKSPACE_SURFACE_LAYERS.dragOverlay);
   });
 
   test('scopes surface lookup and clipping to the owning Workspace layout', () => {
-    const surfaceSource = fs.readFileSync(new URL('../src/renderer/features/shell/workspace-tab-surfaces.tsx', import.meta.url), 'utf8');
-    const rendererCss = fs.readFileSync(new URL('../src/renderer/index.css', import.meta.url), 'utf8');
-    const layoutSource = fs.readFileSync(new URL('../src/renderer/features/shell/workspace-tab-layout.tsx', import.meta.url), 'utf8');
-    const browserSource = fs.readFileSync(new URL('../src/renderer/features/browser/retained-browser-layer.tsx', import.meta.url), 'utf8');
-    const terminalSource = fs.readFileSync(new URL('../src/renderer/features/terminal/retained-terminal-layer.tsx', import.meta.url), 'utf8');
+    const surfaceSource = fs.readFileSync(
+      new URL('../src/renderer/features/shell/workspace-tab-surfaces.tsx', import.meta.url),
+      'utf8',
+    );
+    const rendererCss = fs.readFileSync(
+      new URL('../src/renderer/index.css', import.meta.url),
+      'utf8',
+    );
+    const layoutSource = fs.readFileSync(
+      new URL('../src/renderer/features/shell/workspace-tab-layout.tsx', import.meta.url),
+      'utf8',
+    );
+    const browserSource = fs.readFileSync(
+      new URL('../src/renderer/features/browser/retained-browser-layer.tsx', import.meta.url),
+      'utf8',
+    );
+    const terminalSource = fs.readFileSync(
+      new URL('../src/renderer/features/terminal/retained-terminal-layer.tsx', import.meta.url),
+      'utf8',
+    );
 
-    expect(surfaceSource).toContain("layoutRootRef.current ?? plane?.closest<HTMLElement>('[data-workspace-tab-layout-root]')");
+    expect(surfaceSource).toContain(
+      "layoutRootRef.current ?? plane?.closest<HTMLElement>('[data-workspace-tab-layout-root]')",
+    );
     expect(surfaceSource).toContain('const surface = plane.querySelector');
     expect(surfaceSource).not.toContain('document.querySelector');
     expect(surfaceSource).toContain('new MutationObserver(scheduleUpdate)');
     expect(surfaceSource).toContain('mutationObserver.observe(plane, { childList: true })');
     expect(surfaceSource).toContain("surface.setAttribute('data-workspace-surface-placed', '')");
-    expect(rendererCss).toContain('[data-workspace-retained-surface]:not([data-workspace-surface-placed])');
+    expect(rendererCss).toContain(
+      '[data-workspace-retained-surface]:not([data-workspace-surface-placed])',
+    );
     expect(layoutSource).toContain('flex-col overflow-visible border-l');
     expect(layoutSource).toContain('flex-1 flex-col overflow-hidden');
     expect(browserSource).not.toContain('left-0 z-10 min-h-0');
@@ -92,7 +140,10 @@ describe('Workspace retained surface geometry', () => {
   });
 
   test('keeps the empty Tab create control out of the transformed draggable-region path', () => {
-    const tabsSource = fs.readFileSync(new URL('../../../packages/ui/src/components/motion/morphing-tabs.tsx', import.meta.url), 'utf8');
+    const tabsSource = fs.readFileSync(
+      new URL('../../../packages/ui/src/components/motion/morphing-tabs.tsx', import.meta.url),
+      'utf8',
+    );
 
     expect(tabsSource).toContain('tabEndContent && layoutCount === 0');
     expect(tabsSource).toContain('data-morphing-tabs-empty-end-control');
@@ -103,7 +154,10 @@ describe('Workspace retained surface geometry', () => {
   });
 
   test('stacks outgoing, active, and empty Tab panels without sharing horizontal layout space', () => {
-    const tabsSource = fs.readFileSync(new URL('../../../packages/ui/src/components/motion/morphing-tabs.tsx', import.meta.url), 'utf8');
+    const tabsSource = fs.readFileSync(
+      new URL('../../../packages/ui/src/components/motion/morphing-tabs.tsx', import.meta.url),
+      'utf8',
+    );
 
     expect(tabsSource.match(/className="absolute inset-0 flex min-h-0 min-w-0"/g)).toHaveLength(2);
     expect(tabsSource).toContain('key="__empty__"');
@@ -111,7 +165,10 @@ describe('Workspace retained surface geometry', () => {
   });
 
   test('renders the Workspace empty state as native large action blocks', () => {
-    const shellSource = fs.readFileSync(new URL('../src/renderer/features/shell/workspace-shell.tsx', import.meta.url), 'utf8');
+    const shellSource = fs.readFileSync(
+      new URL('../src/renderer/features/shell/workspace-shell.tsx', import.meta.url),
+      'utf8',
+    );
     const emptyActionsStart = shellSource.indexOf('function WorkspaceEmptyActions');
     const emptyActionsEnd = shellSource.indexOf('function resourceName', emptyActionsStart);
     const emptyActionsSource = shellSource.slice(emptyActionsStart, emptyActionsEnd);
@@ -125,7 +182,8 @@ describe('Workspace retained surface geometry', () => {
     expect(emptyActionsSource).toContain('<button');
     expect(emptyActionsSource).not.toContain('<Button');
     expect(emptyActionsSource).toContain("t('navigation.addProject')");
-    expect(emptyActionsSource).toContain("'workspace.emptyActionPrompt' : 'workspace.noActiveActionPrompt'");
+    expect(emptyActionsSource).toContain("'workspace.emptyActionPrompt'");
+    expect(emptyActionsSource).toContain("'workspace.noActiveActionPrompt'");
     expect(emptyActionsSource).toContain('onCreate(action.kind)');
   });
 });

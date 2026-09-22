@@ -7,8 +7,16 @@ import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
 
 import { LANGUAGE_LOADERS, type SyntaxLanguageId } from './language';
 
-interface HighlightRequest { id: number; code: string; language: SyntaxLanguageId }
-interface HighlightToken { content: string; color?: string; fontStyle?: number }
+interface HighlightRequest {
+  id: number;
+  code: string;
+  language: SyntaxLanguageId;
+}
+interface HighlightToken {
+  content: string;
+  color?: string;
+  fontStyle?: number;
+}
 
 const MAX_STATIC_CODE_UNITS = 64 * 1024;
 const loadedLanguages = new Set<SyntaxLanguageId>();
@@ -24,17 +32,23 @@ async function ensureLanguage(language: SyntaxLanguageId): Promise<void> {
   if (language === 'text' || loadedLanguages.has(language)) return;
   let loading = languageLoads.get(language);
   if (!loading) {
-    loading = Promise.all([highlighterPromise, LANGUAGE_LOADERS[language]()]).then(async ([highlighter, module]) => {
-      await highlighter.loadLanguage(...module.default);
-      loadedLanguages.add(language);
-    }).finally(() => languageLoads.delete(language));
+    loading = Promise.all([highlighterPromise, LANGUAGE_LOADERS[language]()])
+      .then(async ([highlighter, module]) => {
+        await highlighter.loadLanguage(...module.default);
+        loadedLanguages.add(language);
+      })
+      .finally(() => languageLoads.delete(language));
     languageLoads.set(language, loading);
   }
   await loading;
 }
 
-function compact(tokens: Array<Array<{ content: string; color?: string; fontStyle?: number }>>): HighlightToken[][] {
-  return tokens.map((line) => line.map(({ content, color, fontStyle }) => ({ content, color, fontStyle })));
+function compact(
+  tokens: Array<Array<{ content: string; color?: string; fontStyle?: number }>>,
+): HighlightToken[][] {
+  return tokens.map((line) =>
+    line.map(({ content, color, fontStyle }) => ({ content, color, fontStyle })),
+  );
 }
 
 self.onmessage = async ({ data }: MessageEvent<HighlightRequest>) => {
@@ -52,6 +66,9 @@ self.onmessage = async ({ data }: MessageEvent<HighlightRequest>) => {
     ]);
     self.postMessage({ id: data.id, light: compact(light.tokens), dark: compact(dark.tokens) });
   } catch (error) {
-    self.postMessage({ id: data.id, error: error instanceof Error ? error.message : String(error) });
+    self.postMessage({
+      id: data.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 };

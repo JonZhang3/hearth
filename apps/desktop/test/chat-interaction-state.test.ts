@@ -1,31 +1,76 @@
 import { expect, test } from 'bun:test';
 import { ChatActivitySchema } from '@hearth/contracts';
-import { questionAnswer, toolAwaitsApproval } from '../src/renderer/features/chat/chat-interaction-state';
+import {
+  questionAnswer,
+  toolAwaitsApproval,
+} from '../src/renderer/features/chat/chat-interaction-state';
 
 /** Builds matching and unrelated native identifiers without relying on command text. */
 function activity(patch: Record<string, unknown> = {}) {
-  return ChatActivitySchema.parse({ id: 'activity', threadId: 'thread', turnId: 'turn', itemId: 'tool', kind: 'tool', eventType: 'item.started', status: 'running', title: 'Command', payload: {}, createdAt: '2026-09-12T00:00:00.000Z', updatedAt: '2026-09-12T00:00:00.000Z', ...patch });
+  return ChatActivitySchema.parse({
+    id: 'activity',
+    threadId: 'thread',
+    turnId: 'turn',
+    itemId: 'tool',
+    kind: 'tool',
+    eventType: 'item.started',
+    status: 'running',
+    title: 'Command',
+    payload: {},
+    createdAt: '2026-09-12T00:00:00.000Z',
+    updatedAt: '2026-09-12T00:00:00.000Z',
+    ...patch,
+  });
 }
 
 test('approval shimmer requires an exact tool identity in the same thread and turn', () => {
   const tool = activity();
   const approval = activity({ kind: 'approval', status: 'pending' });
   expect(toolAwaitsApproval(tool, [approval])).toBe(true);
-  for (const patch of [{ threadId: 'other' }, { turnId: 'old' }, { itemId: 'other' }, { itemId: undefined }, { status: 'done' }, { kind: 'user-input' }]) {
+  for (const patch of [
+    { threadId: 'other' },
+    { turnId: 'old' },
+    { itemId: 'other' },
+    { itemId: undefined },
+    { status: 'done' },
+    { kind: 'user-input' },
+  ]) {
     expect(toolAwaitsApproval(tool, [{ ...approval, ...patch } as typeof approval])).toBe(false);
   }
-  expect(toolAwaitsApproval(activity({ itemId: 'part', toolCallId: 'call' }), [activity({ kind: 'approval', status: 'pending', itemId: 'call' })])).toBe(true);
+  expect(
+    toolAwaitsApproval(activity({ itemId: 'part', toolCallId: 'call' }), [
+      activity({ kind: 'approval', status: 'pending', itemId: 'call' }),
+    ]),
+  ).toBe(true);
 });
 
 test('custom text matching an option remains a custom answer rather than a selection', () => {
   const question = { id: 'q', title: 'Choose', options: [{ value: 'same', label: 'Same' }] };
-  const record = activity({ payload: { answers: { q: ['same'] } }, answerDetails: { q: { selected: [], custom: 'same' } } });
+  const record = activity({
+    payload: { answers: { q: ['same'] } },
+    answerDetails: { q: { selected: [], custom: 'same' } },
+  });
   expect(questionAnswer(record, question)).toEqual({ selected: [], custom: 'same' });
-  expect(questionAnswer({ ...record, answerDetails: undefined }, question)).toEqual({ selected: ['same'], custom: undefined });
-  expect(questionAnswer(record, { ...question, secret: true })).toEqual({ selected: [], custom: undefined });
+  expect(questionAnswer({ ...record, answerDetails: undefined }, question)).toEqual({
+    selected: ['same'],
+    custom: undefined,
+  });
+  expect(questionAnswer(record, { ...question, secret: true })).toEqual({
+    selected: [],
+    custom: undefined,
+  });
 });
 
 test('legacy answers retain all selected choices and unmatched text', () => {
-  const question = { id: 'q', title: 'Choose', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] };
-  expect(questionAnswer(activity({ payload: { answers: { q: ['a', 'b', 'custom'] } } }), question)).toEqual({ selected: ['a', 'b'], custom: 'custom' });
+  const question = {
+    id: 'q',
+    title: 'Choose',
+    options: [
+      { value: 'a', label: 'A' },
+      { value: 'b', label: 'B' },
+    ],
+  };
+  expect(
+    questionAnswer(activity({ payload: { answers: { q: ['a', 'b', 'custom'] } } }), question),
+  ).toEqual({ selected: ['a', 'b'], custom: 'custom' });
 });

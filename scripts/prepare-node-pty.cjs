@@ -14,7 +14,6 @@ if (process.platform !== 'win32') {
   for (const helper of helpers) {
     if (existsSync(helper)) chmodSync(helper, 0o755);
   }
-
 }
 
 const packagedRoot = join(__dirname, '..', 'apps', 'desktop', '.native', 'node-pty');
@@ -30,5 +29,10 @@ cpSync(
   join(packagedRoot, 'prebuilds', `${process.platform}-${process.arch}`),
   { recursive: true },
 );
-const packagedHelper = join(packagedRoot, 'prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper');
+const packagedHelper = join(
+  packagedRoot,
+  'prebuilds',
+  `${process.platform}-${process.arch}`,
+  'spawn-helper',
+);
 if (existsSync(packagedHelper)) chmodSync(packagedHelper, 0o755);

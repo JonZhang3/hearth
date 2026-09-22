@@ -1,4 +1,4 @@
-const SYNC_TERMINAL_FIT_EVENT = "hearth:sync-terminal-fit";
+const SYNC_TERMINAL_FIT_EVENT = 'hearth:sync-terminal-fit';
 
 /** Requests a synchronous fit for discrete layout changes that complete before paint. */
 export function notifySyncTerminalFit(): void {

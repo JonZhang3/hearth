@@ -45,7 +45,11 @@ describe('desktop locale resolution', () => {
   });
 
   test('falls back to browser preferences when the Electron bridge fails or is empty', async () => {
-    expect(await readPreferredLanguages(async () => { throw new Error('unavailable'); }, ['zh-TW'])).toEqual(['zh-TW']);
+    expect(
+      await readPreferredLanguages(async () => {
+        throw new Error('unavailable');
+      }, ['zh-TW']),
+    ).toEqual(['zh-TW']);
     expect(await readPreferredLanguages(async () => [], ['ja-JP'])).toEqual(['ja-JP']);
   });
 });
@@ -65,21 +69,38 @@ test('localizes Agent terminology instead of exposing the English product term',
   expect(TRANSLATION_CATALOGS['zh-HK'].providerHistory.title).toBe('恢復智能體工作階段');
   expect(TRANSLATION_CATALOGS.ja.providerHistory.title).toBe('エージェントセッションを再開');
 
-  for (const catalog of [TRANSLATION_CATALOGS['zh-CN'], TRANSLATION_CATALOGS['zh-TW'], TRANSLATION_CATALOGS['zh-HK'], TRANSLATION_CATALOGS.ja]) {
+  for (const catalog of [
+    TRANSLATION_CATALOGS['zh-CN'],
+    TRANSLATION_CATALOGS['zh-TW'],
+    TRANSLATION_CATALOGS['zh-HK'],
+    TRANSLATION_CATALOGS.ja,
+  ]) {
     expect(catalogValues(catalog).some((value) => /\bAgent\b/.test(value))).toBeFalse();
   }
 });
 
 test('default tab titles localize while custom and unknown titles remain unchanged', () => {
-  const translate = (key: 'tabs.newChat' | 'tabs.newTerminal' | 'tabs.newBrowser' | 'tabs.openFile') => ({
-    'tabs.newChat': '新聊天',
-    'tabs.newTerminal': '新终端',
-    'tabs.newBrowser': '新浏览器',
-    'tabs.openFile': '打开文件',
-  })[key];
+  const translate = (
+    key: 'tabs.newChat' | 'tabs.newTerminal' | 'tabs.newBrowser' | 'tabs.openFile',
+  ) =>
+    ({
+      'tabs.newChat': '新聊天',
+      'tabs.newTerminal': '新终端',
+      'tabs.newBrowser': '新浏览器',
+      'tabs.openFile': '打开文件',
+    })[key];
 
   expect(getTabDisplayTitle({ kind: 'terminal', title: 'New Terminal' }, translate)).toBe('新终端');
-  expect(getTabDisplayTitle({ kind: 'terminal', title: 'New Terminal', customTitle: 'New Terminal' }, translate)).toBe('New Terminal');
-  expect(getTabDisplayTitle({ kind: 'terminal', title: 'Production shell' }, translate)).toBe('Production shell');
-  expect(getTabDisplayTitle({ kind: 'future', title: 'Future resource' }, translate)).toBe('Future resource');
+  expect(
+    getTabDisplayTitle(
+      { kind: 'terminal', title: 'New Terminal', customTitle: 'New Terminal' },
+      translate,
+    ),
+  ).toBe('New Terminal');
+  expect(getTabDisplayTitle({ kind: 'terminal', title: 'Production shell' }, translate)).toBe(
+    'Production shell',
+  );
+  expect(getTabDisplayTitle({ kind: 'future', title: 'Future resource' }, translate)).toBe(
+    'Future resource',
+  );
 });

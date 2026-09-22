@@ -51,6 +51,11 @@ describe('runtime RPC transport', () => {
     await Bun.sleep(0);
 
     expect(port.messages).toHaveLength(1);
-    expect(port.messages[0]).toMatchObject({ kind: 'response', id: 'bad', ok: false, error: { code: 'INVALID_REQUEST' } });
+    expect(port.messages[0]).toMatchObject({
+      kind: 'response',
+      id: 'bad',
+      ok: false,
+      error: { code: 'INVALID_REQUEST' },
+    });
   });
 });

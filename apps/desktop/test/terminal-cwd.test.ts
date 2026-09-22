@@ -6,7 +6,9 @@ test('parses a local OSC 7 working directory', () => {
 });
 
 test('removes the file URL root slash before a Windows drive path', () => {
-  expect(parseTerminalCwd('file:///C:/Users/Jon/My%20Project', 'win32')).toBe('C:/Users/Jon/My Project');
+  expect(parseTerminalCwd('file:///C:/Users/Jon/My%20Project', 'win32')).toBe(
+    'C:/Users/Jon/My Project',
+  );
   expect(parseTerminalCwd('file://workstation/D:/work/project', 'win32')).toBe('D:/work/project');
 });
 
@@ -15,9 +17,7 @@ test('accepts a machine hostname in a POSIX OSC 7 URL', () => {
 });
 
 test('preserves a known Windows UNC host', () => {
-  expect(parseTerminalCwd(
-    'file://server/share/new%20project',
-    'win32',
-    '\\\\server\\share\\current',
-  )).toBe('\\\\server\\share\\new project');
+  expect(
+    parseTerminalCwd('file://server/share/new%20project', 'win32', '\\\\server\\share\\current'),
+  ).toBe('\\\\server\\share\\new project');
 });

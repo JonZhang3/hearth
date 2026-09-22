@@ -1,5 +1,9 @@
 /** Reads an OSC 7 file URL and applies POSIX, drive-letter, and known UNC path rules. */
-export function parseTerminalCwd(value: string, platform: string, currentCwd = ''): string | undefined {
+export function parseTerminalCwd(
+  value: string,
+  platform: string,
+  currentCwd = '',
+): string | undefined {
   try {
     const url = new URL(value);
     if (url.protocol !== 'file:') return undefined;

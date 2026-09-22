@@ -22,7 +22,11 @@ export function syncGitDiffWorkingCopy(
   owner: Pick<GitDiffWorkingCopy, 'workspaceId' | 'relativePath'>,
   modifiedContent: string,
 ): GitDiffWorkingCopy {
-  if (!current || current.workspaceId !== owner.workspaceId || current.relativePath !== owner.relativePath) {
+  if (
+    !current ||
+    current.workspaceId !== owner.workspaceId ||
+    current.relativePath !== owner.relativePath
+  ) {
     return {
       ...owner,
       content: modifiedContent,
@@ -31,7 +35,8 @@ export function syncGitDiffWorkingCopy(
       savedRevision: 0,
     };
   }
-  if (current.content !== current.savedContent || current.savedContent === modifiedContent) return current;
+  if (current.content !== current.savedContent || current.savedContent === modifiedContent)
+    return current;
   const revision = current.revision + 1;
   return {
     ...current,

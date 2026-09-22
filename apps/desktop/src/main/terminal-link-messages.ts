@@ -28,7 +28,8 @@ const TERMINAL_LINK_MESSAGES: Record<DesktopLocale, TerminalLinkMessages> = {
     executableTitle: 'Open executable target?',
     executableRisk: 'This target may run code.',
     targetLabel: 'Target',
-    directoryGrant: (path) => `This Terminal will be allowed to open files under ${path} until it closes.`,
+    directoryGrant: (path) =>
+      `This Terminal will be allowed to open files under ${path} until it closes.`,
     openApplicationTitle: (name) => `Open “${name}”?`,
     openOnce: 'Open Once',
     allowAndOpenOnce: 'Allow and Open Once',
@@ -92,7 +93,8 @@ const TERMINAL_LINK_MESSAGES: Record<DesktopLocale, TerminalLinkMessages> = {
     executableTitle: '実行可能な項目を開きますか？',
     executableRisk: 'この項目はコードを実行する可能性があります。',
     targetLabel: '対象',
-    directoryGrant: (path) => `このターミナルを閉じるまで、${path} 内のファイルを開くことが許可されます。`,
+    directoryGrant: (path) =>
+      `このターミナルを閉じるまで、${path} 内のファイルを開くことが許可されます。`,
     openApplicationTitle: (name) => `「${name}」を開きますか？`,
     openOnce: '今回のみ開く',
     allowAndOpenOnce: '許可して今回のみ開く',

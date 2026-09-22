@@ -1,4 +1,14 @@
-import type { ModelSelection, ProviderKind, ProviderModel, ProviderResumeCursor, ProviderRuntimeEvent, ProviderSessionStatus, RuntimeMode, ThreadId, TurnId } from '@hearth/contracts';
+import type {
+  ModelSelection,
+  ProviderKind,
+  ProviderModel,
+  ProviderResumeCursor,
+  ProviderRuntimeEvent,
+  ProviderSessionStatus,
+  RuntimeMode,
+  ThreadId,
+  TurnId,
+} from '@hearth/contracts';
 
 export const REASONING_EFFORT_OPTION_ID = 'reasoningEffort';
 export const FAST_MODE_OPTION_ID = 'fastMode';
@@ -10,15 +20,23 @@ export const REASONING_AUTO_OPTION_ID = 'reasoningAuto';
 export const REASONING_EFFORT_OFF = 'off';
 
 /** Returns the explicitly selected reasoning effort when the option is a string. */
-export function getReasoningEffort(selection: ModelSelection | null | undefined): string | undefined {
+export function getReasoningEffort(
+  selection: ModelSelection | null | undefined,
+): string | undefined {
   const value = selection?.options?.[REASONING_EFFORT_OPTION_ID];
   return typeof value === 'string' ? value : undefined;
 }
 
 /** Resolves a requested effort against the selected model's current catalog metadata. */
-export function resolveReasoningEffort(model: ProviderModel, requested?: string): string | undefined {
+export function resolveReasoningEffort(
+  model: ProviderModel,
+  requested?: string,
+): string | undefined {
   if (requested && model.reasoningEfforts.includes(requested)) return requested;
-  if (model.defaultReasoningEffort && model.reasoningEfforts.includes(model.defaultReasoningEffort)) {
+  if (
+    model.defaultReasoningEffort &&
+    model.reasoningEfforts.includes(model.defaultReasoningEffort)
+  ) {
     return model.defaultReasoningEffort;
   }
   return model.reasoningEfforts[0];
@@ -52,7 +70,10 @@ export function modelHasFastMode(model: ProviderModel | undefined): boolean {
 
 /** Flips the fast-mode service tier on or off for a selection — shared by every fast-mode toggle
  * control (the composer's `/fastMode` item and ProviderModelEffortPicker's Zap button). */
-export function toggleFastModeSelection(selection: ModelSelection, model: ProviderModel): ModelSelection {
+export function toggleFastModeSelection(
+  selection: ModelSelection,
+  model: ProviderModel,
+): ModelSelection {
   const options = { ...(selection.options ?? {}) };
   if (getFastMode(selection)) delete options[FAST_MODE_OPTION_ID];
   else options[FAST_MODE_OPTION_ID] = model.serviceTiers[0]!;
@@ -60,17 +81,32 @@ export function toggleFastModeSelection(selection: ModelSelection, model: Provid
 }
 
 /** Replaces one option with its resolved value, or drops it entirely when resolution comes up empty. */
-function setOrDelete(options: Record<string, string | number | boolean>, id: string, resolved: string | boolean | undefined): void {
+function setOrDelete(
+  options: Record<string, string | number | boolean>,
+  id: string,
+  resolved: string | boolean | undefined,
+): void {
   delete options[id];
   if (resolved) options[id] = resolved;
 }
 
 /** Normalizes one selection without carrying an unsupported effort, fast-mode tier, or auto flag into Provider execution. */
-export function normalizeModelSelection(selection: ModelSelection, model: ProviderModel): ModelSelection {
+export function normalizeModelSelection(
+  selection: ModelSelection,
+  model: ProviderModel,
+): ModelSelection {
   const options = { ...(selection.options ?? {}) };
-  setOrDelete(options, REASONING_EFFORT_OPTION_ID, resolveReasoningEffort(model, getReasoningEffort(selection)));
+  setOrDelete(
+    options,
+    REASONING_EFFORT_OPTION_ID,
+    resolveReasoningEffort(model, getReasoningEffort(selection)),
+  );
   setOrDelete(options, FAST_MODE_OPTION_ID, resolveFastModeTier(model, getFastMode(selection)));
-  setOrDelete(options, REASONING_AUTO_OPTION_ID, getReasoningAuto(selection) && model.supportsAutoReasoning);
+  setOrDelete(
+    options,
+    REASONING_AUTO_OPTION_ID,
+    getReasoningAuto(selection) && model.supportsAutoReasoning,
+  );
   return {
     instanceId: selection.instanceId,
     model: selection.model,
@@ -105,5 +141,8 @@ export interface TurnState {
 export interface ThreadProjection {
   readonly thread: ThreadState;
   readonly turns: ReadonlyArray<TurnState>;
-  readonly events: ReadonlyArray<{ readonly sequence: number; readonly event: ProviderRuntimeEvent }>;
+  readonly events: ReadonlyArray<{
+    readonly sequence: number;
+    readonly event: ProviderRuntimeEvent;
+  }>;
 }

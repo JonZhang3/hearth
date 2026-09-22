@@ -9,14 +9,26 @@ describe('Browser local server discovery', () => {
       { pid: 10, name: 'opencode', port: 60863 },
       { pid: 11, name: 'opencode', port: 60864 },
     ];
-    expect(filterInternalProcesses(listeners, { has: (pid) => pid === 10 })).toEqual([listeners[1]!]);
+    expect(filterInternalProcesses(listeners, { has: (pid) => pid === 10 })).toEqual([
+      listeners[1]!,
+    ]);
   });
   test('parses IPv4, IPv6, and wildcard listeners from field-oriented lsof output', () => {
-    expect(parseListeningProcesses([
-      'p100', 'cnode', 'nTCP *:5173 (LISTEN)',
-      'p101', 'cbun', 'nTCP 127.0.0.1:3000 (LISTEN)',
-      'p102', 'cvite', 'nTCP [::1]:4173 (LISTEN)',
-    ].join('\n'))).toEqual([
+    expect(
+      parseListeningProcesses(
+        [
+          'p100',
+          'cnode',
+          'nTCP *:5173 (LISTEN)',
+          'p101',
+          'cbun',
+          'nTCP 127.0.0.1:3000 (LISTEN)',
+          'p102',
+          'cvite',
+          'nTCP [::1]:4173 (LISTEN)',
+        ].join('\n'),
+      ),
+    ).toEqual([
       { pid: 100, name: 'node', port: 5173 },
       { pid: 101, name: 'bun', port: 3000 },
       { pid: 102, name: 'vite', port: 4173 },
@@ -42,8 +54,18 @@ describe('Browser local server discovery', () => {
     const manager = new BrowserLocalServerManager({} as never);
     let scans = 0;
     let finish!: () => void;
-    const gate = new Promise<void>((resolve) => { finish = resolve; });
-    const expected = [{ host: 'localhost', port: 5173, url: 'http://localhost:5173/', processName: 'node', pid: 42 }];
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const expected = [
+      {
+        host: 'localhost',
+        port: 5173,
+        url: 'http://localhost:5173/',
+        processName: 'node',
+        pid: 42,
+      },
+    ];
     Object.assign(manager, {
       scan: async () => {
         scans += 1;

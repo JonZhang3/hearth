@@ -1,4 +1,8 @@
-import type { TerminalAgentActivity, TerminalAgentKind, TerminalAgentState } from '@hearth/contracts';
+import type {
+  TerminalAgentActivity,
+  TerminalAgentKind,
+  TerminalAgentState,
+} from '@hearth/contracts';
 
 const NOTIFICATION_BODY_MAX_CHARACTERS = 180;
 const NOTIFICATION_CONTEXT_MAX_CHARACTERS = 80;
@@ -34,28 +38,46 @@ export function buildAgentNotification(input: {
   );
   const provider = providerLabel(input.agent.kind);
   const action = input.labels.actions[input.agent.activity];
-  const title = normalizeText(`${context} - ${provider} ${action}`, NOTIFICATION_TITLE_MAX_CHARACTERS);
-  const bodyCandidate = input.agent.activity === 'done'
-    ? input.agent.lastAssistantMessage
-    : input.agent.activity === 'waiting-input'
-      ? input.agent.interactionMessage ?? input.agent.lastAssistantMessage
-      : input.agent.interactionMessage ?? formatToolPreview(input.agent.toolName, input.agent.toolInput);
+  const title = normalizeText(
+    `${context} - ${provider} ${action}`,
+    NOTIFICATION_TITLE_MAX_CHARACTERS,
+  );
+  const bodyCandidate =
+    input.agent.activity === 'done'
+      ? input.agent.lastAssistantMessage
+      : input.agent.activity === 'waiting-input'
+        ? (input.agent.interactionMessage ?? input.agent.lastAssistantMessage)
+        : (input.agent.interactionMessage ??
+          formatToolPreview(input.agent.toolName, input.agent.toolInput));
   const conversationFallback = input.agent.chatTitle
     ? input.labels.conversation(input.agent.chatTitle)
     : undefined;
-  const body = [bodyCandidate, conversationFallback, input.labels.fallbacks[input.agent.activity]]
-    .map((candidate) => candidate ? normalizeText(candidate, NOTIFICATION_BODY_MAX_CHARACTERS) : '')
-    .find(Boolean) ?? '';
+  const body =
+    [bodyCandidate, conversationFallback, input.labels.fallbacks[input.agent.activity]]
+      .map((candidate) =>
+        candidate ? normalizeText(candidate, NOTIFICATION_BODY_MAX_CHARACTERS) : '',
+      )
+      .find(Boolean) ?? '';
   return { title, body };
 }
 
 /** Uses the Workspace branch when available and falls back to the directory name. */
-export function resolveNotificationWorkspaceName(branch: string | null, workspacePath: string): string {
+export function resolveNotificationWorkspaceName(
+  branch: string | null,
+  workspacePath: string,
+): string {
   if (branch?.trim()) return branch.trim();
-  return workspacePath.replace(/[\\/]+$/gu, '').split(/[\\/]/gu).at(-1) || 'Workspace';
+  return (
+    workspacePath
+      .replace(/[\\/]+$/gu, '')
+      .split(/[\\/]/gu)
+      .at(-1) || 'Workspace'
+  );
 }
 
-function isNotifiableActivity(activity: TerminalAgentActivity): activity is 'done' | 'waiting-input' | 'waiting-permission' {
+function isNotifiableActivity(
+  activity: TerminalAgentActivity,
+): activity is 'done' | 'waiting-input' | 'waiting-permission' {
   return activity === 'done' || activity === 'waiting-input' || activity === 'waiting-permission';
 }
 
@@ -66,7 +88,10 @@ function providerLabel(kind: TerminalAgentKind): string {
   return 'Codex';
 }
 
-function formatToolPreview(toolName: string | undefined, toolInput: string | undefined): string | undefined {
+function formatToolPreview(
+  toolName: string | undefined,
+  toolInput: string | undefined,
+): string | undefined {
   if (toolName && toolInput) return `${toolName}: ${toolInput}`;
   return toolName ?? toolInput;
 }

@@ -6,7 +6,13 @@ export class HearthRuntimeError extends Error {
   readonly provider?: ProviderKind;
   readonly details?: Readonly<Record<string, unknown>>;
 
-  constructor(code: string, message: string, retryable = false, provider?: ProviderKind, details?: Readonly<Record<string, unknown>>) {
+  constructor(
+    code: string,
+    message: string,
+    retryable = false,
+    provider?: ProviderKind,
+    details?: Readonly<Record<string, unknown>>,
+  ) {
     super(message);
     this.name = 'HearthRuntimeError';
     this.code = code;

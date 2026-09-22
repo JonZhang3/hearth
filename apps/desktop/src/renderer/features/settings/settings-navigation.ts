@@ -1,7 +1,11 @@
 import type { SettingsSection } from '../../store/app-store';
 
 export interface SettingsNavigationGroup {
-  readonly labelKey: 'settings.groups.general' | 'settings.groups.workflow' | 'settings.groups.aiCapabilities' | 'settings.archive.group';
+  readonly labelKey:
+    | 'settings.groups.general'
+    | 'settings.groups.workflow'
+    | 'settings.groups.aiCapabilities'
+    | 'settings.archive.group';
   readonly sections: readonly SettingsSection[];
 }
 

@@ -1,8 +1,8 @@
-"use client";
+'use client';
 // beui.dev/components/agents/prompt-input
 
-import { ArrowUp, Plus, Square } from "@hearth/ui/components/agents/hugeicons";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { ArrowUp, Plus, Square } from '@hearth/ui/components/agents/hugeicons';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -13,21 +13,21 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-} from "react";
-import { Button } from "@hearth/ui/components/motion/button/index";
+} from 'react';
+import { Button } from '@hearth/ui/components/motion/button/index';
 import {
   MorphPopover,
   MorphPopoverContent,
   MorphPopoverTrigger,
-} from "@hearth/ui/components/motion/popover-morph";
+} from '@hearth/ui/components/motion/popover-morph';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
-} from "@hearth/ui/components/motion/select";
-import { SPRING_SWAP } from "@hearth/ui/lib/ease";
-import { cn } from "@hearth/ui/lib/utils";
+} from '@hearth/ui/components/motion/select';
+import { SPRING_SWAP } from '@hearth/ui/lib/ease';
+import { cn } from '@hearth/ui/lib/utils';
 
 export interface PromptModel {
   value: string;
@@ -46,7 +46,7 @@ export interface PromptAction {
 
 export interface PromptInputProps extends Omit<
   TextareaHTMLAttributes<HTMLTextAreaElement>,
-  "value" | "defaultValue" | "onChange" | "onSubmit" | "children"
+  'value' | 'defaultValue' | 'onChange' | 'onSubmit' | 'children'
 > {
   value?: string;
   defaultValue?: string;
@@ -71,7 +71,7 @@ export interface PromptInputProps extends Omit<
 
 export function PromptInput({
   value,
-  defaultValue = "",
+  defaultValue = '',
   onValueChange,
   models = [],
   model,
@@ -86,12 +86,12 @@ export function PromptInput({
   minRows = 2,
   maxRows = 8,
   leadingAction,
-  submitLabel = "Send prompt",
-  stopLabel = "Stop generating",
+  submitLabel = 'Send prompt',
+  stopLabel = 'Stop generating',
   className,
   disabled,
-  placeholder = "Ask the agent to do something…",
-  "aria-label": ariaLabel = "Prompt",
+  placeholder = 'Ask the agent to do something…',
+  'aria-label': ariaLabel = 'Prompt',
   onKeyDown,
   ...textareaProps
 }: PromptInputProps) {
@@ -99,15 +99,11 @@ export function PromptInput({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const measurementRef = useRef<HTMLDivElement>(null);
   const [internalValue, setInternalValue] = useState(defaultValue);
-  const [internalModel, setInternalModel] = useState(
-    defaultModel ?? models[0]?.value,
-  );
+  const [internalModel, setInternalModel] = useState(defaultModel ?? models[0]?.value);
   const [actionsOpen, setActionsOpen] = useState(false);
   const currentValue = value ?? internalValue;
   const currentModelValue = model ?? internalModel;
-  const currentModel = models.find(
-    (option) => option.value === currentModelValue,
-  );
+  const currentModel = models.find((option) => option.value === currentModelValue);
   const canSubmit = Boolean(currentValue.trim()) && !disabled && !submitDisabled && !loading;
 
   const resizeTextarea = useCallback(() => {
@@ -130,7 +126,7 @@ export function PromptInput({
 
   useEffect(() => {
     const textarea = textareaRef.current;
-    if (!textarea || typeof ResizeObserver === "undefined") return;
+    if (!textarea || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(resizeTextarea);
     observer.observe(textarea);
     return () => observer.disconnect();
@@ -152,7 +148,7 @@ export function PromptInput({
     if (!prompt || disabled || submitDisabled || loading) return;
 
     onSubmit?.(prompt, currentModelValue);
-    if (value === undefined) setInternalValue("");
+    if (value === undefined) setInternalValue('');
     textareaRef.current?.focus({ preventScroll: true });
   };
 
@@ -160,7 +156,7 @@ export function PromptInput({
     onKeyDown?.(event);
     if (
       event.defaultPrevented ||
-      event.key !== "Enter" ||
+      event.key !== 'Enter' ||
       event.shiftKey ||
       event.nativeEvent.isComposing
     ) {
@@ -174,8 +170,8 @@ export function PromptInput({
     <form
       onSubmit={submit}
       className={cn(
-        "relative w-full rounded-2xl border border-border/80 bg-background p-2 transition-colors has-[>textarea:focus]:border-foreground/25",
-        disabled && "opacity-60",
+        'relative w-full rounded-2xl border border-border/80 bg-background p-2 transition-colors has-[>textarea:focus]:border-foreground/25',
+        disabled && 'opacity-60',
         className,
       )}
     >
@@ -245,9 +241,7 @@ export function PromptInput({
                     </span>
                   ) : null}
                   <span className="min-w-0">
-                    <span className="block text-sm text-foreground">
-                      {action.label}
-                    </span>
+                    <span className="block text-sm text-foreground">{action.label}</span>
                     {action.description ? (
                       <span className="mt-0.5 block text-xs leading-4 text-muted-foreground">
                         {action.description}
@@ -261,11 +255,7 @@ export function PromptInput({
         ) : null}
         {leadingAction}
         {models.length ? (
-          <Select
-            value={currentModelValue}
-            onValueChange={setModel}
-            disabled={disabled || loading}
-          >
+          <Select value={currentModelValue} onValueChange={setModel} disabled={disabled || loading}>
             <SelectTrigger className="h-8 max-w-52 rounded-lg border-0 bg-transparent px-2 py-0 hover:bg-muted aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-foreground/20 dark:bg-transparent dark:hover:bg-muted dark:aria-expanded:bg-muted">
               <span className="flex min-w-0 items-center gap-1.5">
                 {currentModel?.icon ? (
@@ -274,7 +264,7 @@ export function PromptInput({
                   </span>
                 ) : null}
                 <span className="truncate text-muted-foreground">
-                  {currentModel?.label ?? "Choose model"}
+                  {currentModel?.label ?? 'Choose model'}
                 </span>
               </span>
             </SelectTrigger>
@@ -284,15 +274,17 @@ export function PromptInput({
                   key={option.value}
                   value={option.value}
                   disabled={option.disabled}
-                  label={<>
-                    {option.icon ? (
-                      <span className="grid size-4 shrink-0 place-items-center text-muted-foreground [&_svg]:size-3.5">
-                        {option.icon}
-                      </span>
-                    ) : null}
-                    <span className="truncate">{option.label}</span>
-                  </>}
-                  textValue={typeof option.label === "string" ? option.label : option.value}
+                  label={
+                    <>
+                      {option.icon ? (
+                        <span className="grid size-4 shrink-0 place-items-center text-muted-foreground [&_svg]:size-3.5">
+                          {option.icon}
+                        </span>
+                      ) : null}
+                      <span className="truncate">{option.label}</span>
+                    </>
+                  }
+                  textValue={typeof option.label === 'string' ? option.label : option.value}
                   className="py-2"
                 >
                   <span className="flex min-w-0 items-center gap-2">
@@ -312,7 +304,7 @@ export function PromptInput({
         ) : null}
 
         <Button
-          type={loading ? "button" : "submit"}
+          type={loading ? 'button' : 'submit'}
           size="icon"
           disabled={loading ? !onStop : !canSubmit}
           aria-label={loading ? stopLabel : submitLabel}
@@ -321,7 +313,7 @@ export function PromptInput({
         >
           <AnimatePresence initial={false} mode="popLayout">
             <motion.span
-              key={loading ? "stop" : "send"}
+              key={loading ? 'stop' : 'send'}
               initial={reduce ? { opacity: 1 } : { opacity: 0, y: 3, scale: 0.8 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={reduce ? { opacity: 0 } : { opacity: 0, y: -3, scale: 0.8 }}

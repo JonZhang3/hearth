@@ -10,13 +10,32 @@ const WORKSPACE_ID = 'workspace-git-diff-edit' as WorkspaceId;
 
 describe('Git diff edit state', () => {
   test('makes only unstaged worktree diffs editable', () => {
-    expect(isEditableGitDiffSource({ kind: 'status', area: 'unstaged', path: 'file.ts' })).toBe(true);
-    expect(isEditableGitDiffSource({ kind: 'status', area: 'staged', path: 'file.ts' })).toBe(false);
-    expect(isEditableGitDiffSource({ kind: 'status', area: 'conflict', path: 'file.ts' })).toBe(false);
-    expect(isEditableGitDiffSource({ kind: 'status', area: 'untracked', path: 'file.ts' })).toBe(false);
-    expect(isEditableGitDiffSource({ kind: 'committed', target: 'main', path: 'file.ts' })).toBe(false);
-    expect(isEditableGitDiffSource({ kind: 'commit', commit: 'abc1234', path: 'file.ts' })).toBe(false);
-    expect(isEditableGitDiffSource({ kind: 'chat-activity', threadId: 'thread-1', activityId: 'activity-1', path: 'file.ts' })).toBe(false);
+    expect(isEditableGitDiffSource({ kind: 'status', area: 'unstaged', path: 'file.ts' })).toBe(
+      true,
+    );
+    expect(isEditableGitDiffSource({ kind: 'status', area: 'staged', path: 'file.ts' })).toBe(
+      false,
+    );
+    expect(isEditableGitDiffSource({ kind: 'status', area: 'conflict', path: 'file.ts' })).toBe(
+      false,
+    );
+    expect(isEditableGitDiffSource({ kind: 'status', area: 'untracked', path: 'file.ts' })).toBe(
+      false,
+    );
+    expect(isEditableGitDiffSource({ kind: 'committed', target: 'main', path: 'file.ts' })).toBe(
+      false,
+    );
+    expect(isEditableGitDiffSource({ kind: 'commit', commit: 'abc1234', path: 'file.ts' })).toBe(
+      false,
+    );
+    expect(
+      isEditableGitDiffSource({
+        kind: 'chat-activity',
+        threadId: 'thread-1',
+        activityId: 'activity-1',
+        path: 'file.ts',
+      }),
+    ).toBe(false);
   });
 
   test('refreshes clean content without replacing an unsaved draft', () => {

@@ -35,13 +35,25 @@ describe('Git diff preferences', () => {
   test('keeps layout and word wrap overrides local to each tab until close', () => {
     const firstId = 'git-diff-preference-first';
     const secondId = 'git-diff-preference-second';
-    expect(readGitDiffToolbarState(firstId, 'inline')).toEqual({ layout: 'inline', wordWrap: false });
+    expect(readGitDiffToolbarState(firstId, 'inline')).toEqual({
+      layout: 'inline',
+      wordWrap: false,
+    });
     writeGitDiffToolbarState(firstId, { layout: 'side-by-side', wordWrap: true });
-    expect(readGitDiffToolbarState(firstId, 'inline')).toEqual({ layout: 'side-by-side', wordWrap: true });
-    expect(readGitDiffToolbarState(secondId, 'inline')).toEqual({ layout: 'inline', wordWrap: false });
+    expect(readGitDiffToolbarState(firstId, 'inline')).toEqual({
+      layout: 'side-by-side',
+      wordWrap: true,
+    });
+    expect(readGitDiffToolbarState(secondId, 'inline')).toEqual({
+      layout: 'inline',
+      wordWrap: false,
+    });
 
     deleteGitDiffToolbarState(firstId);
-    expect(readGitDiffToolbarState(firstId, 'inline')).toEqual({ layout: 'inline', wordWrap: false });
+    expect(readGitDiffToolbarState(firstId, 'inline')).toEqual({
+      layout: 'inline',
+      wordWrap: false,
+    });
     deleteGitDiffToolbarState(firstId);
     deleteGitDiffToolbarState(secondId);
   });
@@ -65,15 +77,26 @@ describe('Git diff preferences', () => {
         key: `sourceControl.area.${area}`,
       });
     }
-    expect(gitDiffSourceSummary({ kind: 'committed', target: 'origin/main', path: 'src/file.ts' })).toEqual({
+    expect(
+      gitDiffSourceSummary({ kind: 'committed', target: 'origin/main', path: 'src/file.ts' }),
+    ).toEqual({
       key: 'sourceControl.comparisonAgainst',
       values: { target: 'origin/main' },
     });
-    expect(gitDiffSourceSummary({ kind: 'commit', commit: '1234567890abcdef', path: 'src/file.ts' })).toEqual({
+    expect(
+      gitDiffSourceSummary({ kind: 'commit', commit: '1234567890abcdef', path: 'src/file.ts' }),
+    ).toEqual({
       key: 'sourceControl.diffToolbar.commitSource',
       values: { commit: '1234567' },
     });
-    expect(gitDiffSourceSummary({ kind: 'chat-activity', threadId: 'thread-1', activityId: 'activity-1', path: 'src/file.ts' })).toEqual({
+    expect(
+      gitDiffSourceSummary({
+        kind: 'chat-activity',
+        threadId: 'thread-1',
+        activityId: 'activity-1',
+        path: 'src/file.ts',
+      }),
+    ).toEqual({
       key: 'chatResponse.changedFiles',
     });
   });

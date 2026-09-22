@@ -1,4 +1,4 @@
-"use client";
+'use client';
 // beui.dev/components/agents/approval-card
 
 import {
@@ -9,24 +9,24 @@ import {
   LoaderCircle,
   MessageSquareText,
   X,
-} from "@hearth/ui/components/agents/hugeicons";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AgentDisclosure } from "@hearth/ui/components/agents/agent-disclosure";
-import { ActionSwapRollText } from "@hearth/ui/components/motion/action-swap-roll";
-import { Button } from "@hearth/ui/components/motion/button/index";
-import { Checkbox } from "@hearth/ui/components/motion/checkbox";
-import { Input } from "@hearth/ui/components/motion/input";
-import { RadioGroup, RadioGroupItem } from "@hearth/ui/components/motion/radio";
-import { EASE_OUT, SPRING_SWAP } from "@hearth/ui/lib/ease";
-import { cn } from "@hearth/ui/lib/utils";
+} from '@hearth/ui/components/agents/hugeicons';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AgentDisclosure } from '@hearth/ui/components/agents/agent-disclosure';
+import { ActionSwapRollText } from '@hearth/ui/components/motion/action-swap-roll';
+import { Button } from '@hearth/ui/components/motion/button/index';
+import { Checkbox } from '@hearth/ui/components/motion/checkbox';
+import { Input } from '@hearth/ui/components/motion/input';
+import { RadioGroup, RadioGroupItem } from '@hearth/ui/components/motion/radio';
+import { EASE_OUT, SPRING_SWAP } from '@hearth/ui/lib/ease';
+import { cn } from '@hearth/ui/lib/utils';
 import type {
   ApprovalCardAnswer,
   ApprovalCardAnswers,
   ApprovalCardProps,
   ApprovalCardQuestion,
   ApprovalCardStatus,
-} from "./types";
+} from './types';
 
 export type {
   ApprovalCardAnswer,
@@ -35,41 +35,41 @@ export type {
   ApprovalCardProps,
   ApprovalCardQuestion,
   ApprovalCardStatus,
-} from "./types";
+} from './types';
 
-const EMPTY_ANSWER: ApprovalCardAnswer = { selected: [], custom: "" };
+const EMPTY_ANSWER: ApprovalCardAnswer = { selected: [], custom: '' };
 
 function getStatusLabel(status: ApprovalCardStatus) {
-  if (status === "submitting") return "Submitting";
-  if (status === "approved") return "Approved";
-  if (status === "rejected") return "Rejected";
-  if (status === "changes-requested") return "Changes requested";
-  if (status === "answered") return "Response submitted";
-  return "Input required";
+  if (status === 'submitting') return 'Submitting';
+  if (status === 'approved') return 'Approved';
+  if (status === 'rejected') return 'Rejected';
+  if (status === 'changes-requested') return 'Changes requested';
+  if (status === 'answered') return 'Response submitted';
+  return 'Input required';
 }
 
 function getStatusClass(status: ApprovalCardStatus) {
-  if (status === "approved" || status === "answered") {
-    return "text-emerald-600 dark:text-emerald-400";
+  if (status === 'approved' || status === 'answered') {
+    return 'text-emerald-600 dark:text-emerald-400';
   }
-  if (status === "rejected") return "text-rose-600 dark:text-rose-400";
-  if (status === "changes-requested") {
-    return "text-amber-600 dark:text-amber-400";
+  if (status === 'rejected') return 'text-rose-600 dark:text-rose-400';
+  if (status === 'changes-requested') {
+    return 'text-amber-600 dark:text-amber-400';
   }
-  return "text-muted-foreground";
+  return 'text-muted-foreground';
 }
 
 function getStatusBadgeClass(status: ApprovalCardStatus) {
-  if (status === "pending" || status === "changes-requested") {
-    return "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400";
+  if (status === 'pending' || status === 'changes-requested') {
+    return 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400';
   }
-  if (status === "submitting") {
-    return "border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400";
+  if (status === 'submitting') {
+    return 'border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400';
   }
-  if (status === "approved" || status === "answered") {
-    return "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
+  if (status === 'approved' || status === 'answered') {
+    return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400';
   }
-  return "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400";
+  return 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400';
 }
 
 function isAnswered(answer: ApprovalCardAnswer) {
@@ -89,7 +89,7 @@ function QuestionOptions({
   onChange: (answer: ApprovalCardAnswer) => void;
   onSingleSelect?: () => void;
 }) {
-  const custom = answer.custom ?? "";
+  const custom = answer.custom ?? '';
 
   return (
     <div className="mt-3">
@@ -116,9 +116,9 @@ function QuestionOptions({
           </div>
         ) : (
           <RadioGroup
-            value={answer.selected[0] ?? ""}
+            value={answer.selected[0] ?? ''}
             onValueChange={(value) => {
-              onChange({ selected: [value], custom: "" });
+              onChange({ selected: [value], custom: '' });
               onSingleSelect?.();
             }}
             className="gap-0.5"
@@ -140,18 +140,17 @@ function QuestionOptions({
         <Input
           value={custom}
           disabled={disabled}
-          placeholder={question.customPlaceholder ?? "Add another response…"}
+          placeholder={question.customPlaceholder ?? 'Add another response…'}
           onChange={(value) =>
             onChange({
               selected: question.multiple ? answer.selected : [],
               custom: value,
             })
           }
-          className={cn("p-0.5", question.options?.length && "mt-1.5")}
+          className={cn('p-0.5', question.options?.length && 'mt-1.5')}
           classNames={{
-            field:
-              "h-10 rounded-xl border-0 bg-background/70 focus-within:bg-background",
-            input: "px-3 text-sm",
+            field: 'h-10 rounded-xl border-0 bg-background/70 focus-within:bg-background',
+            input: 'px-3 text-sm',
           }}
         />
       ) : null}
@@ -186,11 +185,11 @@ function ProgressDots({ current, ids }: { current: number; ids: string[] }) {
 }
 
 export function ApprovalCard({
-  title = "Approval required",
+  title = 'Approval required',
   description,
   children,
   questions = [],
-  status = "pending",
+  status = 'pending',
   answers,
   defaultAnswers = {},
   onAnswersChange,
@@ -202,16 +201,15 @@ export function ApprovalCard({
   onReject,
   onRequestChanges,
   onDismiss,
-  approveLabel = "Approve",
-  submitLabel = "Submit response",
+  approveLabel = 'Approve',
+  submitLabel = 'Submit response',
   result,
   actions,
   statusLabel: customStatusLabel,
   className,
 }: ApprovalCardProps) {
   const reduce = useReducedMotion() ?? false;
-  const [internalAnswers, setInternalAnswers] =
-    useState<ApprovalCardAnswers>(defaultAnswers);
+  const [internalAnswers, setInternalAnswers] = useState<ApprovalCardAnswers>(defaultAnswers);
   const [internalStep, setInternalStep] = useState(defaultStep);
   const autoAdvanceTimer = useRef<number | undefined>(undefined);
   const currentAnswers = answers ?? internalAnswers;
@@ -221,12 +219,10 @@ export function ApprovalCard({
   );
   const question = questions[currentStep];
   const questionMode = questions.length > 0;
-  const pending = status === "pending";
-  const busy = status === "submitting";
+  const pending = status === 'pending';
+  const busy = status === 'submitting';
   const interactive = pending || busy;
-  const currentAnswer = question
-    ? (currentAnswers[question.id] ?? EMPTY_ANSWER)
-    : EMPTY_ANSWER;
+  const currentAnswer = question ? (currentAnswers[question.id] ?? EMPTY_ANSWER) : EMPTY_ANSWER;
   const displayTitle = question?.title ?? title;
   const titleKey = question?.id ?? String(status);
   const statusLabel = customStatusLabel ?? getStatusLabel(status);
@@ -288,7 +284,7 @@ export function ApprovalCard({
       data-state={status}
       aria-busy={busy}
       className={cn(
-        "w-full overflow-hidden rounded-2xl bg-muted p-4 text-[length:var(--ui-font-size)]",
+        'w-full overflow-hidden rounded-2xl bg-muted p-4 text-[length:var(--ui-font-size)]',
         className,
       )}
     >
@@ -296,19 +292,19 @@ export function ApprovalCard({
         <span
           aria-hidden="true"
           className={cn(
-            "grid size-5 shrink-0 place-items-center text-muted-foreground",
+            'grid size-5 shrink-0 place-items-center text-muted-foreground',
             getStatusClass(status),
           )}
         >
           {busy ? (
-            <LoaderCircle className={cn("size-4", !reduce && "animate-spin")} />
+            <LoaderCircle className={cn('size-4', !reduce && 'animate-spin')} />
           ) : interactive ? (
             questionMode ? (
               <CircleHelp className="size-4" />
             ) : (
               <MessageSquareText className="size-4" />
             )
-          ) : status === "rejected" ? (
+          ) : status === 'rejected' ? (
             <X className="size-4" />
           ) : (
             <Check className="size-4" />
@@ -318,9 +314,7 @@ export function ApprovalCard({
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-start gap-3">
             <h3 className="min-w-0 flex-1 text-[length:var(--ui-font-size)] font-medium leading-5 text-foreground">
-              <ActionSwapRollText value={titleKey}>
-                {displayTitle}
-              </ActionSwapRollText>
+              <ActionSwapRollText value={titleKey}>{displayTitle}</ActionSwapRollText>
             </h3>
             {questionMode && interactive ? (
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground/65">
@@ -329,7 +323,7 @@ export function ApprovalCard({
             ) : (
               <span
                 className={cn(
-                  "shrink-0 rounded-full border px-2 py-0.5 text-[length:var(--ui-font-size)] font-medium transition-colors",
+                  'shrink-0 rounded-full border px-2 py-0.5 text-[length:var(--ui-font-size)] font-medium transition-colors',
                   getStatusBadgeClass(status),
                 )}
               >
@@ -359,9 +353,7 @@ export function ApprovalCard({
                   transition={{ duration: reduce ? 0 : 0.2, ease: EASE_OUT }}
                 >
                   {question.description ? (
-                    <p className="mt-1 leading-5 text-muted-foreground">
-                      {question.description}
-                    </p>
+                    <p className="mt-1 leading-5 text-muted-foreground">{question.description}</p>
                   ) : null}
                   <QuestionOptions
                     question={question}
@@ -375,9 +367,7 @@ export function ApprovalCard({
             ) : (
               <div>
                 {description ? (
-                  <p className="mt-1 leading-5 text-muted-foreground">
-                    {description}
-                  </p>
+                  <p className="mt-1 leading-5 text-muted-foreground">{description}</p>
                 ) : null}
                 {children ? <div className="mt-3">{children}</div> : null}
               </div>
@@ -395,23 +385,18 @@ export function ApprovalCard({
                 >
                   <ArrowLeft className="size-4" />
                 </Button>
-                <ProgressDots
-                  current={currentStep}
-                  ids={questions.map((item) => item.id)}
-                />
+                <ProgressDots current={currentStep} ids={questions.map((item) => item.id)} />
                 <Button
-                  size={currentStep === questions.length - 1 ? "sm" : "icon"}
+                  size={currentStep === questions.length - 1 ? 'sm' : 'icon'}
                   aria-label={
-                    currentStep === questions.length - 1
-                      ? "Submit response"
-                      : "Next question"
+                    currentStep === questions.length - 1 ? 'Submit response' : 'Next question'
                   }
                   disabled={busy || !isAnswered(currentAnswer)}
                   onClick={continueQuestion}
                   className="ml-auto rounded-full"
                 >
                   {busy ? (
-                    <LoaderCircle className={cn("size-4", !reduce && "animate-spin")} />
+                    <LoaderCircle className={cn('size-4', !reduce && 'animate-spin')} />
                   ) : currentStep === questions.length - 1 ? (
                     <>
                       {submitLabel}
@@ -426,12 +411,7 @@ export function ApprovalCard({
               <div className="mt-4">{actions}</div>
             ) : (
               <div className="mt-4 flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={onApprove}
-                  className="rounded-full"
-                >
+                <Button size="sm" disabled={busy} onClick={onApprove} className="rounded-full">
                   {approveLabel}
                 </Button>
                 {onRequestChanges ? (
@@ -461,9 +441,7 @@ export function ApprovalCard({
           </AgentDisclosure>
 
           {!interactive ? (
-            <p className="mt-1 text-sm text-muted-foreground">
-              {result ?? statusLabel}
-            </p>
+            <p className="mt-1 text-sm text-muted-foreground">{result ?? statusLabel}</p>
           ) : null}
         </div>
       </div>

@@ -39,7 +39,11 @@ function PiIcon({ className, ...props }: ProviderSvgProps) {
   return (
     <svg {...props} viewBox="0 0 800 800" className={className}>
       <rect width="800" height="800" rx="160" fill="#000" />
-      <path fill="#fff" fillRule="evenodd" d="M165.29 165.29H517.36V400H400V517.36H282.65V634.72H165.29ZM282.65 282.65V400H400V282.65Z" />
+      <path
+        fill="#fff"
+        fillRule="evenodd"
+        d="M165.29 165.29H517.36V400H400V517.36H282.65V634.72H165.29ZM282.65 282.65V400H400V282.65Z"
+      />
       <path fill="#fff" d="M517.36 400H634.72V634.72H517.36Z" />
     </svg>
   );
@@ -53,10 +57,23 @@ const PROVIDER_ICONS: Record<ProviderKind, (props: ProviderSvgProps) => ReactNod
 };
 
 /** Renders the shared stable brand glyph for one Provider kind. */
-export const ProviderIcon = memo(function ProviderIcon({ kind, displayName, showTitle = true, className }: { kind: ProviderKind; displayName: string; showTitle?: boolean; className?: string }) {
+export const ProviderIcon = memo(function ProviderIcon({
+  kind,
+  displayName,
+  showTitle = true,
+  className,
+}: {
+  kind: ProviderKind;
+  displayName: string;
+  showTitle?: boolean;
+  className?: string;
+}) {
   const Icon = PROVIDER_ICONS[kind];
   return (
-    <span className={cn('inline-flex shrink-0 items-center justify-center', className)} {...(showTitle ? { title: displayName } : {})}>
+    <span
+      className={cn('inline-flex shrink-0 items-center justify-center', className)}
+      {...(showTitle ? { title: displayName } : {})}
+    >
       <Icon className="size-full" aria-hidden="true" />
     </span>
   );

@@ -3,7 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { readWindowState, writeWindowState, type WindowSizeConstraints } from '../src/main/window-size';
+import {
+  readWindowState,
+  writeWindowState,
+  type WindowSizeConstraints,
+} from '../src/main/window-size';
 
 const constraints: WindowSizeConstraints = {
   defaultSize: { width: 1100, height: 780 },
@@ -30,14 +34,22 @@ describe('window size persistence', () => {
     const statePath = createStatePath();
 
     expect(writeWindowState(statePath, { width: 1440, height: 900, maximized: false })).toBe(true);
-    expect(readWindowState(statePath, constraints)).toEqual({ width: 1440, height: 900, maximized: false });
+    expect(readWindowState(statePath, constraints)).toEqual({
+      width: 1440,
+      height: 900,
+      maximized: false,
+    });
   });
 
   test('restores maximized state while constraining normal bounds', () => {
     const statePath = createStatePath();
     writeWindowState(statePath, { width: 3000, height: 400, maximized: true });
 
-    expect(readWindowState(statePath, constraints)).toEqual({ width: 1920, height: 620, maximized: true });
+    expect(readWindowState(statePath, constraints)).toEqual({
+      width: 1920,
+      height: 620,
+      maximized: true,
+    });
   });
 
   test('supports legacy state files that contain only dimensions', () => {
@@ -45,7 +57,11 @@ describe('window size persistence', () => {
     writeWindowState(statePath, { width: 1280, height: 720, maximized: false });
     writeFileSync(statePath, JSON.stringify({ width: 1280, height: 720 }), 'utf8');
 
-    expect(readWindowState(statePath, constraints)).toEqual({ width: 1280, height: 720, maximized: false });
+    expect(readWindowState(statePath, constraints)).toEqual({
+      width: 1280,
+      height: 720,
+      maximized: false,
+    });
   });
 
   test('uses the default size for missing or malformed state', () => {
@@ -54,16 +70,24 @@ describe('window size persistence', () => {
     writeWindowState(malformedStatePath, { ...constraints.defaultSize, maximized: false });
     writeFileSync(malformedStatePath, '{', 'utf8');
 
-    expect(readWindowState(missingStatePath, constraints)).toEqual({ ...constraints.defaultSize, maximized: false });
-    expect(readWindowState(malformedStatePath, constraints)).toEqual({ ...constraints.defaultSize, maximized: false });
+    expect(readWindowState(missingStatePath, constraints)).toEqual({
+      ...constraints.defaultSize,
+      maximized: false,
+    });
+    expect(readWindowState(malformedStatePath, constraints)).toEqual({
+      ...constraints.defaultSize,
+      maximized: false,
+    });
   });
 
   test('constrains the default size when the current display is smaller', () => {
     const statePath = createStatePath();
 
-    expect(readWindowState(statePath, {
-      ...constraints,
-      maxSize: { width: 1000, height: 700 },
-    })).toEqual({ width: 1000, height: 700, maximized: false });
+    expect(
+      readWindowState(statePath, {
+        ...constraints,
+        maxSize: { width: 1000, height: 700 },
+      }),
+    ).toEqual({ width: 1000, height: 700, maximized: false });
   });
 });

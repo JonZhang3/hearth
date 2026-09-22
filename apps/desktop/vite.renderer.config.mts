@@ -30,16 +30,10 @@ export default defineConfig({
     // follow transitive dependencies under Bun's isolated workspace linker.
     alias: {
       cmdk: resolveUiDependency('cmdk'),
-      '@radix-ui/react-alert-dialog': resolveUiDependency(
-        '@radix-ui/react-alert-dialog',
-      ),
-      '@radix-ui/react-context-menu': resolveUiDependency(
-        '@radix-ui/react-context-menu',
-      ),
+      '@radix-ui/react-alert-dialog': resolveUiDependency('@radix-ui/react-alert-dialog'),
+      '@radix-ui/react-context-menu': resolveUiDependency('@radix-ui/react-context-menu'),
       '@radix-ui/react-dialog': resolveUiDependency('@radix-ui/react-dialog'),
-      '@radix-ui/react-dropdown-menu': resolveUiDependency(
-        '@radix-ui/react-dropdown-menu',
-      ),
+      '@radix-ui/react-dropdown-menu': resolveUiDependency('@radix-ui/react-dropdown-menu'),
       '@radix-ui/react-label': resolveUiDependency('@radix-ui/react-label'),
       '@radix-ui/react-progress': resolveUiDependency('@radix-ui/react-progress'),
       '@radix-ui/react-separator': resolveUiDependency('@radix-ui/react-separator'),

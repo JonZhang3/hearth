@@ -23,7 +23,12 @@ import { MonacoFindWidget } from './monaco-find-widget';
 import { exceedsSelectionDragThreshold, hasSelectedText } from './monaco-interactions';
 import { pasteMonacoText, type MonacoClipboardMetadata } from './monaco-paste';
 import { installMonacoScrollbarActivity } from './monaco-scrollbar-activity';
-import { ensureMonacoLanguage, MONACO_DARK_THEME, MONACO_LIGHT_THEME, monaco } from './monaco-setup';
+import {
+  ensureMonacoLanguage,
+  MONACO_DARK_THEME,
+  MONACO_LIGHT_THEME,
+  monaco,
+} from './monaco-setup';
 import type { SyntaxLanguageId } from './language';
 
 export { ensureMonacoLanguage } from './monaco-setup';
@@ -68,20 +73,25 @@ function installSelectionClickCollapse(instance: editor.IStandaloneCodeEditor): 
   const onPointerDown = (event: PointerEvent): void => {
     candidate = null;
     if (
-      event.button !== 0
-      || event.detail !== 1
-      || event.altKey
-      || event.ctrlKey
-      || event.metaKey
-      || event.shiftKey
-    ) return;
+      event.button !== 0 ||
+      event.detail !== 1 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return;
 
     const target = instance.getTargetAtClientPoint(event.clientX, event.clientY);
     const model = instance.getModel();
-    if (!model || target?.type !== monaco.editor.MouseTargetType.CONTENT_TEXT || !target.position) return;
-    const startsInsideSelection = instance.getSelections()?.some(
-      (selection) => !selection.isEmpty() && selection.containsPosition(target.position!),
-    ) ?? false;
+    if (!model || target?.type !== monaco.editor.MouseTargetType.CONTENT_TEXT || !target.position)
+      return;
+    const startsInsideSelection =
+      instance
+        .getSelections()
+        ?.some(
+          (selection) => !selection.isEmpty() && selection.containsPosition(target.position!),
+        ) ?? false;
     if (!startsInsideSelection) return;
 
     candidate = {
@@ -102,11 +112,12 @@ function installSelectionClickCollapse(instance: editor.IStandaloneCodeEditor): 
     const completed = candidate;
     candidate = null;
     if (
-      !completed
-      || completed.pointerId !== event.pointerId
-      || completed.moved
-      || exceedsSelectionDragThreshold(completed.origin, event)
-    ) return;
+      !completed ||
+      completed.pointerId !== event.pointerId ||
+      completed.moved ||
+      exceedsSelectionDragThreshold(completed.origin, event)
+    )
+      return;
 
     // Monaco completes its drag-and-drop branch during pointerup; collapse on the next frame afterward.
     collapseFrame = window.requestAnimationFrame(() => {
@@ -142,12 +153,22 @@ function triggerClipboardAction(
 ): void {
   if (!instance) return;
   instance.focus();
-  const source = hasSelectedText(instance.getSelections()) ? 'context-menu-selection' : 'context-menu-line';
+  const source = hasSelectedText(instance.getSelections())
+    ? 'context-menu-selection'
+    : 'context-menu-line';
   instance.trigger(source, CLIPBOARD_ACTIONS[action], null);
 }
 
 /** Renders a local-worker Monaco model while retaining undo and view state across tab switches. */
-export function FileMonacoEditor({ modelPath, language, content, readOnly = false, navigationTarget, onChange, onBlur }: {
+export function FileMonacoEditor({
+  modelPath,
+  language,
+  content,
+  readOnly = false,
+  navigationTarget,
+  onChange,
+  onBlur,
+}: {
   modelPath: string;
   language: SyntaxLanguageId;
   content: string;
@@ -188,7 +209,8 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
       toast.error(t('editor.pasteTooLarge'));
       return;
     }
-    if (!clipboardResult.text || editorRef.current !== instance || instance.getModel() !== model) return;
+    if (!clipboardResult.text || editorRef.current !== instance || instance.getModel() !== model)
+      return;
 
     const metadata = InMemoryClipboardMetadataManager.INSTANCE.get(
       clipboardResult.text,
@@ -196,7 +218,9 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
     suppressChangeRef.current = true;
     try {
       const result = await pasteMonacoText(instance, clipboardResult.text, {
-        emptySelectionClipboard: Boolean(instance.getOption(monaco.editor.EditorOption.emptySelectionClipboard)),
+        emptySelectionClipboard: Boolean(
+          instance.getOption(monaco.editor.EditorOption.emptySelectionClipboard),
+        ),
         isCurrent: () => editorRef.current === instance && instance.getModel() === model,
         metadata,
       });
@@ -213,62 +237,82 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
     let active = true;
     setSyntaxReady(false);
     void ensureMonacoLanguage(language)
-      .then(() => { if (active) setSyntaxReady(true); })
+      .then(() => {
+        if (active) setSyntaxReady(true);
+      })
       .catch(() => undefined);
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [language]);
 
-  const handleMount = useCallback<OnMount>((instance) => {
-    editorRef.current = instance;
-    // React state tracks only a primitive generation; the imperative Monaco instance remains Ref-owned.
-    setEditorGeneration((generation) => generation + 1);
-    const model = instance.getModel();
-    if (model && model.getValue() !== contentRef.current) {
-      suppressChangeRef.current = true;
-      model.pushEditOperations([], [{ range: model.getFullModelRange(), text: contentRef.current }], () => null);
-      suppressChangeRef.current = false;
-    }
-    const saved = viewStates.get(modelPath);
-    if (saved && !navigationTarget) requestAnimationFrame(() => instance.restoreViewState(saved));
-    const container = instance.getContainerDomNode();
-    const host = container.closest<HTMLElement>('.file-monaco-editor-host');
-    const onPasteEvent = (event: ClipboardEvent): void => {
-      const text = event.clipboardData?.getData('text/plain') ?? '';
-      const size = classifyClipboardText(text);
-      if (size === 'direct') return;
-      event.preventDefault();
-      if (size === 'too-large') {
-        toast.error(t('editor.pasteTooLarge'));
-        return;
+  const handleMount = useCallback<OnMount>(
+    (instance) => {
+      editorRef.current = instance;
+      // React state tracks only a primitive generation; the imperative Monaco instance remains Ref-owned.
+      setEditorGeneration((generation) => generation + 1);
+      const model = instance.getModel();
+      if (model && model.getValue() !== contentRef.current) {
+        suppressChangeRef.current = true;
+        model.pushEditOperations(
+          [],
+          [{ range: model.getFullModelRange(), text: contentRef.current }],
+          () => null,
+        );
+        suppressChangeRef.current = false;
       }
-      suppressChangeRef.current = true;
-      void pasteMonacoText(instance, text, {
-        emptySelectionClipboard: false,
-        isCurrent: () => editorRef.current === instance,
-        metadata: null,
-      }).then((result) => {
-        if (result.status === 'pasted' || result.chunksWritten > 0) onChange(model?.getValue() ?? instance.getValue());
-      }).finally(() => { suppressChangeRef.current = false; });
-    };
-    container.addEventListener('paste', onPasteEvent, { capture: true });
-    const disposeSelectionClickCollapse = installSelectionClickCollapse(instance);
-    const disposeScrollbarActivity = host ? installMonacoScrollbarActivity([instance], host) : () => undefined;
-    const disposeContextMenuCursor = instance.onContextMenu((event) => {
-      const position = event.target.position;
-      if (!position) return;
-      instance.focus();
-      const keepsSelection = instance.getSelections()?.some((selection) => selection.containsPosition(position)) ?? false;
-      if (!keepsSelection) instance.setPosition(position);
-    });
-    const disposeBlur = instance.onDidBlurEditorWidget(() => onBlurRef.current?.());
-    mountCleanupRef.current = () => {
-      container.removeEventListener('paste', onPasteEvent, { capture: true });
-      disposeSelectionClickCollapse();
-      disposeScrollbarActivity();
-      disposeContextMenuCursor.dispose();
-      disposeBlur.dispose();
-    };
-  }, [modelPath, navigationTarget, onChange, t]);
+      const saved = viewStates.get(modelPath);
+      if (saved && !navigationTarget) requestAnimationFrame(() => instance.restoreViewState(saved));
+      const container = instance.getContainerDomNode();
+      const host = container.closest<HTMLElement>('.file-monaco-editor-host');
+      const onPasteEvent = (event: ClipboardEvent): void => {
+        const text = event.clipboardData?.getData('text/plain') ?? '';
+        const size = classifyClipboardText(text);
+        if (size === 'direct') return;
+        event.preventDefault();
+        if (size === 'too-large') {
+          toast.error(t('editor.pasteTooLarge'));
+          return;
+        }
+        suppressChangeRef.current = true;
+        void pasteMonacoText(instance, text, {
+          emptySelectionClipboard: false,
+          isCurrent: () => editorRef.current === instance,
+          metadata: null,
+        })
+          .then((result) => {
+            if (result.status === 'pasted' || result.chunksWritten > 0)
+              onChange(model?.getValue() ?? instance.getValue());
+          })
+          .finally(() => {
+            suppressChangeRef.current = false;
+          });
+      };
+      container.addEventListener('paste', onPasteEvent, { capture: true });
+      const disposeSelectionClickCollapse = installSelectionClickCollapse(instance);
+      const disposeScrollbarActivity = host
+        ? installMonacoScrollbarActivity([instance], host)
+        : () => undefined;
+      const disposeContextMenuCursor = instance.onContextMenu((event) => {
+        const position = event.target.position;
+        if (!position) return;
+        instance.focus();
+        const keepsSelection =
+          instance.getSelections()?.some((selection) => selection.containsPosition(position)) ??
+          false;
+        if (!keepsSelection) instance.setPosition(position);
+      });
+      const disposeBlur = instance.onDidBlurEditorWidget(() => onBlurRef.current?.());
+      mountCleanupRef.current = () => {
+        container.removeEventListener('paste', onPasteEvent, { capture: true });
+        disposeSelectionClickCollapse();
+        disposeScrollbarActivity();
+        disposeContextMenuCursor.dispose();
+        disposeBlur.dispose();
+      };
+    },
+    [modelPath, navigationTarget, onChange, t],
+  );
 
   /** Returns the current imperative editor without exposing it through React State or Props. */
   const getEditor = useCallback(() => editorRef.current, []);
@@ -296,18 +340,25 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
     instance.focus();
   }, [editorGeneration, navigationTarget]);
 
-  useLayoutEffect(() => () => {
-    rememberViewState(modelPath, editorRef.current?.saveViewState() ?? null);
-    mountCleanupRef.current?.();
-    mountCleanupRef.current = undefined;
-    editorRef.current = null;
-  }, [modelPath]);
+  useLayoutEffect(
+    () => () => {
+      rememberViewState(modelPath, editorRef.current?.saveViewState() ?? null);
+      mountCleanupRef.current?.();
+      mountCleanupRef.current = undefined;
+      editorRef.current = null;
+    },
+    [modelPath],
+  );
 
   // Syntax highlighting enhances an already usable editor and must never block its first paint.
   const editorLanguage = syntaxReady && language !== 'text' ? language : 'plaintext';
   const editorTheme = syntaxReady
-    ? resolvedTheme === 'dark' ? MONACO_DARK_THEME : MONACO_LIGHT_THEME
-    : resolvedTheme === 'dark' ? 'vs-dark' : 'vs';
+    ? resolvedTheme === 'dark'
+      ? MONACO_DARK_THEME
+      : MONACO_LIGHT_THEME
+    : resolvedTheme === 'dark'
+      ? 'vs-dark'
+      : 'vs';
 
   return (
     <ContextMenu>
@@ -316,7 +367,10 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
           className="file-monaco-editor-host @container/find-editor relative h-full min-h-0 min-w-0"
           onContextMenuCapture={(event) => {
             const target = event.target;
-            if (target instanceof Element && target.closest('input, textarea, [contenteditable="true"]')) {
+            if (
+              target instanceof Element &&
+              target.closest('input, textarea, [contenteditable="true"]')
+            ) {
               event.stopPropagation();
             }
           }}
@@ -327,7 +381,9 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
             theme={editorTheme}
             defaultValue={content}
             onMount={handleMount}
-            onChange={(value) => { if (!suppressChangeRef.current) onChange(value ?? ''); }}
+            onChange={(value) => {
+              if (!suppressChangeRef.current) onChange(value ?? '');
+            }}
             keepCurrentModel
             saveViewState={false}
             options={{
@@ -374,7 +430,10 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
       </ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuGroup>
-          <ContextMenuItem disabled={readOnly} onSelect={() => triggerClipboardAction(editorRef.current, 'cut')}>
+          <ContextMenuItem
+            disabled={readOnly}
+            onSelect={() => triggerClipboardAction(editorRef.current, 'cut')}
+          >
             {t('editor.cut')}
             <ShortcutKbd className="ml-auto" commandId="editor.cut" />
           </ContextMenuItem>
@@ -382,16 +441,32 @@ export function FileMonacoEditor({ modelPath, language, content, readOnly = fals
             {t('editor.copy')}
             <ShortcutKbd className="ml-auto" commandId="editor.copy" />
           </ContextMenuItem>
-          <ContextMenuItem onSelect={() => {
-            const editor = editorRef.current;
-            const selection = editor?.getSelection();
-            const parts = new URL(modelPath).pathname.split('/').filter(Boolean).map(decodeURIComponent);
-            if (!editor || !selection || parts[0] !== 'hearth' || !parts[1]) return;
-            const path = parts.slice(2).join('/');
-            const text = editor.getModel()?.getValueInRange(selection) ?? '';
-            requestChatContext(WorkspaceIdSchema.parse(parts[1]), { kind: 'file', label: `${path}:${selection.startLineNumber}`, text: `File: ${path}:${selection.startLineNumber}-${selection.endLineNumber}\n\n${text}` });
-          }}>{t('chatComposer.addContext')}</ContextMenuItem>
-          <ContextMenuItem disabled={readOnly} onSelect={() => { void pasteFromContextMenu(); }}>
+          <ContextMenuItem
+            onSelect={() => {
+              const editor = editorRef.current;
+              const selection = editor?.getSelection();
+              const parts = new URL(modelPath).pathname
+                .split('/')
+                .filter(Boolean)
+                .map(decodeURIComponent);
+              if (!editor || !selection || parts[0] !== 'hearth' || !parts[1]) return;
+              const path = parts.slice(2).join('/');
+              const text = editor.getModel()?.getValueInRange(selection) ?? '';
+              requestChatContext(WorkspaceIdSchema.parse(parts[1]), {
+                kind: 'file',
+                label: `${path}:${selection.startLineNumber}`,
+                text: `File: ${path}:${selection.startLineNumber}-${selection.endLineNumber}\n\n${text}`,
+              });
+            }}
+          >
+            {t('chatComposer.addContext')}
+          </ContextMenuItem>
+          <ContextMenuItem
+            disabled={readOnly}
+            onSelect={() => {
+              void pasteFromContextMenu();
+            }}
+          >
             {t('editor.paste')}
             <ShortcutKbd className="ml-auto" commandId="editor.paste" />
           </ContextMenuItem>

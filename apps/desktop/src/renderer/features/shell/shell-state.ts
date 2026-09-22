@@ -46,23 +46,14 @@ export function isTerminalForegroundActive(
 type ShellStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 /** Restricts a persisted or interactive sidebar width to the supported range. */
-export function clampSidebarWidth(
-  width: number,
-  maximum = MAX_SIDEBAR_WIDTH,
-): number {
+export function clampSidebarWidth(width: number, maximum = MAX_SIDEBAR_WIDTH): number {
   if (!Number.isFinite(width)) return DEFAULT_SIDEBAR_WIDTH;
-  const constrainedMaximum = Math.max(
-    MIN_SIDEBAR_WIDTH,
-    Math.min(MAX_SIDEBAR_WIDTH, maximum),
-  );
+  const constrainedMaximum = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, maximum));
   return Math.min(constrainedMaximum, Math.max(MIN_SIDEBAR_WIDTH, width));
 }
 
 /** Restricts a Workspace tools sidebar width to its schema and current layout limits. */
-export function clampWorkspaceSidebarWidth(
-  width: number,
-  maximum: number,
-): number {
+export function clampWorkspaceSidebarWidth(width: number, maximum: number): number {
   const constrainedMaximum = Math.max(MIN_WORKSPACE_SIDEBAR_WIDTH, maximum);
   if (!Number.isFinite(width)) return Math.min(320, constrainedMaximum);
   return Math.min(constrainedMaximum, Math.max(MIN_WORKSPACE_SIDEBAR_WIDTH, width));
@@ -77,12 +68,9 @@ export function resolveWorkspaceLayoutWidths({
   workspaceSidebarWidth,
 }: ResolveWorkspaceLayoutWidthsInput): WorkspaceLayoutWidths {
   const horizontalPadding =
-    WORKSPACE_SHELL_END_PADDING +
-    (shellSidebarOpen ? 0 : WORKSPACE_SHELL_START_PADDING);
+    WORKSPACE_SHELL_END_PADDING + (shellSidebarOpen ? 0 : WORKSPACE_SHELL_START_PADDING);
   const availableWidth = Math.max(0, containerWidth - horizontalPadding);
-  const workspaceSidebarMinimum = workspaceSidebarVisible
-    ? MIN_WORKSPACE_SIDEBAR_WIDTH
-    : 0;
+  const workspaceSidebarMinimum = workspaceSidebarVisible ? MIN_WORKSPACE_SIDEBAR_WIDTH : 0;
   const initialMaxShellSidebarWidth = shellSidebarOpen
     ? Math.max(
         MIN_SIDEBAR_WIDTH,
@@ -179,22 +167,12 @@ export function resizeSidebarFromKey(
 }
 
 /** Applies accessible keyboard resizing for a right-anchored Workspace sidebar. */
-export function resizeWorkspaceSidebarFromKey(
-  width: number,
-  key: string,
-  maximum: number,
-): number {
+export function resizeWorkspaceSidebarFromKey(width: number, key: string, maximum: number): number {
   if (key === 'ArrowLeft') {
-    return clampWorkspaceSidebarWidth(
-      width + WORKSPACE_SIDEBAR_KEYBOARD_RESIZE_STEP,
-      maximum,
-    );
+    return clampWorkspaceSidebarWidth(width + WORKSPACE_SIDEBAR_KEYBOARD_RESIZE_STEP, maximum);
   }
   if (key === 'ArrowRight') {
-    return clampWorkspaceSidebarWidth(
-      width - WORKSPACE_SIDEBAR_KEYBOARD_RESIZE_STEP,
-      maximum,
-    );
+    return clampWorkspaceSidebarWidth(width - WORKSPACE_SIDEBAR_KEYBOARD_RESIZE_STEP, maximum);
   }
   if (key === 'Home') return MIN_WORKSPACE_SIDEBAR_WIDTH;
   if (key === 'End') return maximum;

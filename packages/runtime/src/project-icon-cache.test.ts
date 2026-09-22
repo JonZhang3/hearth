@@ -23,7 +23,8 @@ function png(width: number, height: number, marker: number): Buffer {
 }
 
 afterEach(() => {
-  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
 });
 
 describe('Project automatic icon snapshots', () => {
@@ -55,9 +56,13 @@ describe('Project automatic icon snapshots', () => {
     const projectId = ProjectIdSchema.parse('project-icon-invalid');
 
     const metadata = await cache.discoverAndWrite({ id: projectId, rootPath: root, vcs: 'none' });
-    expect(Buffer.from((await cache.read({ id: projectId, automaticIcon: metadata }))!.data, 'base64')[24]).toBe(2);
+    expect(
+      Buffer.from(
+        (await cache.read({ id: projectId, automaticIcon: metadata }))!.data,
+        'base64',
+      )[24],
+    ).toBe(2);
     await cache.remove(projectId);
     expect(await cache.read({ id: projectId, automaticIcon: metadata })).toBeNull();
   });
-
 });

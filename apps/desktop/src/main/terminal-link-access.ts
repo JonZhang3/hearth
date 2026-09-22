@@ -47,13 +47,23 @@ export interface TerminalLinkAccessDependencies<TIcon> {
   resolveTarget(params: TerminalResolveLinkTargetParams): Promise<TerminalLinkTarget>;
   resolveWorkspaceTarget(workspaceId: WorkspaceId, relativePath: string): Promise<NativeFileTarget>;
   inspectTarget(absolutePath: string): Promise<TerminalLinkTargetMetadata>;
-  describeApplication(target: TerminalLinkTargetMetadata): Promise<TerminalApplicationIdentity<TIcon> | undefined>;
+  describeApplication(
+    target: TerminalLinkTargetMetadata,
+  ): Promise<TerminalApplicationIdentity<TIcon> | undefined>;
   confirm(request: TerminalLinkConfirmation<TIcon>): Promise<boolean>;
   openPath(absolutePath: string): Promise<string>;
 }
 
 const WINDOWS_EXECUTABLE_EXTENSIONS = new Set([
-  '.bat', '.cmd', '.com', '.exe', '.lnk', '.msi', '.msix', '.ps1', '.scr',
+  '.bat',
+  '.cmd',
+  '.com',
+  '.exe',
+  '.lnk',
+  '.msi',
+  '.msix',
+  '.ps1',
+  '.scr',
 ]);
 
 /** Owns short-lived native path grants without exposing an authorization primitive to Renderer. */
@@ -69,7 +79,8 @@ export class TerminalLinkAccessController<TIcon> {
     const initial = await this.requireResolvedTarget(params);
     const initialTarget = await this.inspectResolvedTarget(initial);
     const application = await this.dependencies.describeApplication(initialTarget);
-    const highRisk = Boolean(application) || isExecutableTarget(initialTarget, this.dependencies.platform);
+    const highRisk =
+      Boolean(application) || isExecutableTarget(initialTarget, this.dependencies.platform);
     let authorizationRootToCommit: string | undefined;
 
     if (initial.scope === 'external') {
@@ -77,7 +88,11 @@ export class TerminalLinkAccessController<TIcon> {
       const authorized = this.isAuthorized(params.sessionId, initialTarget.absolutePath);
       if (!authorized) {
         const confirmed = await this.confirmOnce(
-          confirmationKey(params.sessionId, authorizationRoot, highRisk ? initialTarget.absolutePath : undefined),
+          confirmationKey(
+            params.sessionId,
+            authorizationRoot,
+            highRisk ? initialTarget.absolutePath : undefined,
+          ),
           application
             ? {
                 kind: 'open-application',
@@ -87,8 +102,16 @@ export class TerminalLinkAccessController<TIcon> {
                 directoryPath: authorizationRoot,
               }
             : highRisk
-              ? { kind: 'open-executable', targetPath: initialTarget.absolutePath, directoryPath: authorizationRoot }
-              : { kind: 'authorize-directory', directoryPath: authorizationRoot, targetPath: initialTarget.absolutePath },
+              ? {
+                  kind: 'open-executable',
+                  targetPath: initialTarget.absolutePath,
+                  directoryPath: authorizationRoot,
+                }
+              : {
+                  kind: 'authorize-directory',
+                  directoryPath: authorizationRoot,
+                  targetPath: initialTarget.absolutePath,
+                },
         );
         if (!confirmed) return 'cancelled';
         authorizationRootToCommit = authorizationRoot;
@@ -124,12 +147,13 @@ export class TerminalLinkAccessController<TIcon> {
     const current = await this.requireResolvedTarget(params);
     const currentTarget = await this.inspectResolvedTarget(current);
     const currentApplication = await this.dependencies.describeApplication(currentTarget);
-    const currentHighRisk = Boolean(currentApplication) || isExecutableTarget(currentTarget, this.dependencies.platform);
+    const currentHighRisk =
+      Boolean(currentApplication) || isExecutableTarget(currentTarget, this.dependencies.platform);
     if (
-      !sameResolvedTarget(initial, initialTarget, current, currentTarget)
-      || highRisk !== currentHighRisk
-      || Boolean(application) !== Boolean(currentApplication)
-      || application?.name !== currentApplication?.name
+      !sameResolvedTarget(initial, initialTarget, current, currentTarget) ||
+      highRisk !== currentHighRisk ||
+      Boolean(application) !== Boolean(currentApplication) ||
+      application?.name !== currentApplication?.name
     ) {
       throw new Error('Terminal path changed while awaiting authorization.');
     }
@@ -160,16 +184,23 @@ export class TerminalLinkAccessController<TIcon> {
   }
 
   /** Requires Runtime to resolve the Renderer request against an existing local Terminal session. */
-  private async requireResolvedTarget(params: TerminalResolveLinkTargetParams): Promise<ResolvedTerminalLinkTarget> {
+  private async requireResolvedTarget(
+    params: TerminalResolveLinkTargetParams,
+  ): Promise<ResolvedTerminalLinkTarget> {
     const target = await this.dependencies.resolveTarget(params);
     if (target.status !== 'resolved') throw new Error('Terminal path is unavailable.');
     return target;
   }
 
   /** Re-resolves Workspace entries through FileManager before inspecting their native target. */
-  private async inspectResolvedTarget(target: ResolvedTerminalLinkTarget): Promise<TerminalLinkTargetMetadata> {
+  private async inspectResolvedTarget(
+    target: ResolvedTerminalLinkTarget,
+  ): Promise<TerminalLinkTargetMetadata> {
     if (target.scope === 'workspace') {
-      const nativeTarget = await this.dependencies.resolveWorkspaceTarget(target.workspaceId, target.relativePath ?? '');
+      const nativeTarget = await this.dependencies.resolveWorkspaceTarget(
+        target.workspaceId,
+        target.relativePath ?? '',
+      );
       if (nativeTarget.kind !== 'file' && nativeTarget.kind !== 'directory') {
         throw new Error('Terminal path is unavailable.');
       }
@@ -196,7 +227,10 @@ export class TerminalLinkAccessController<TIcon> {
     const pending = this.pendingConfirmations.get(key);
     if (pending) return pending;
     const confirmation = this.confirmationQueue.then(() => this.dependencies.confirm(request));
-    this.confirmationQueue = confirmation.then(() => undefined, () => undefined);
+    this.confirmationQueue = confirmation.then(
+      () => undefined,
+      () => undefined,
+    );
     this.pendingConfirmations.set(key, confirmation);
     void confirmation.then(
       () => this.pendingConfirmations.delete(key),
@@ -209,13 +243,21 @@ export class TerminalLinkAccessController<TIcon> {
 /** Uses exact path segments so similarly prefixed sibling directories never inherit a grant. */
 export function isDescendantOrEqual(targetPath: string, rootPath: string): boolean {
   const relativePath = relative(resolve(rootPath), resolve(targetPath));
-  return relativePath === '' || (relativePath !== '..' && !relativePath.startsWith(`..${sep}`) && !isAbsolute(relativePath));
+  return (
+    relativePath === '' ||
+    (relativePath !== '..' && !relativePath.startsWith(`..${sep}`) && !isAbsolute(relativePath))
+  );
 }
 
 /** Classifies executable targets that require confirmation even inside an authorized directory. */
-export function isExecutableTarget(target: TerminalLinkTargetMetadata, platform: NodeJS.Platform): boolean {
-  if (target.kind === 'directory') return platform === 'darwin' && extname(target.absolutePath).toLowerCase() === '.app';
-  if (platform === 'win32') return WINDOWS_EXECUTABLE_EXTENSIONS.has(extname(target.absolutePath).toLowerCase());
+export function isExecutableTarget(
+  target: TerminalLinkTargetMetadata,
+  platform: NodeJS.Platform,
+): boolean {
+  if (target.kind === 'directory')
+    return platform === 'darwin' && extname(target.absolutePath).toLowerCase() === '.app';
+  if (platform === 'win32')
+    return WINDOWS_EXECUTABLE_EXTENSIONS.has(extname(target.absolutePath).toLowerCase());
   return (target.mode & 0o111) !== 0;
 }
 
@@ -233,11 +275,15 @@ function sameResolvedTarget(
   current: ResolvedTerminalLinkTarget,
   currentTarget: TerminalLinkTargetMetadata,
 ): boolean {
-  return initial.scope === current.scope
-    && initialTarget.absolutePath === currentTarget.absolutePath
-    && initialTarget.kind === currentTarget.kind
-    && initialTarget.device === currentTarget.device
-    && initialTarget.inode === currentTarget.inode
-    && initialTarget.mode === currentTarget.mode
-    && (initial.scope !== 'workspace' || current.scope !== 'workspace' || initial.workspaceId === current.workspaceId);
+  return (
+    initial.scope === current.scope &&
+    initialTarget.absolutePath === currentTarget.absolutePath &&
+    initialTarget.kind === currentTarget.kind &&
+    initialTarget.device === currentTarget.device &&
+    initialTarget.inode === currentTarget.inode &&
+    initialTarget.mode === currentTarget.mode &&
+    (initial.scope !== 'workspace' ||
+      current.scope !== 'workspace' ||
+      initial.workspaceId === current.workspaceId)
+  );
 }

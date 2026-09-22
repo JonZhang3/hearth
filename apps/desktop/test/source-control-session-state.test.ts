@@ -13,7 +13,9 @@ const previousWindow = globalThis.window;
 
 function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((next) => { resolve = next; });
+  const promise = new Promise<T>((next) => {
+    resolve = next;
+  });
   return { promise, resolve };
 }
 
@@ -32,7 +34,11 @@ describe('Source Control composer session state', () => {
 
     const pending = generateSourceControlCommitMessage(workspaceId);
     expect(getSourceControlComposerState(workspaceId).generating).toBe(true);
-    generation.resolve({ status: 'completed', message: 'feat: retain state', source: 'working-tree' });
+    generation.resolve({
+      status: 'completed',
+      message: 'feat: retain state',
+      source: 'working-tree',
+    });
     await pending;
 
     expect(getSourceControlComposerState(workspaceId)).toEqual({
@@ -66,11 +72,11 @@ describe('Source Control composer session state', () => {
           providers: {
             generateCommitMessage: async (input: { scope: string }) => {
               requestedScope = input.scope;
-              return ({
-              status: 'completed',
-              message: 'feat: generated fresh',
-              source: 'working-tree',
-              });
+              return {
+                status: 'completed',
+                message: 'feat: generated fresh',
+                source: 'working-tree',
+              };
             },
           },
         },

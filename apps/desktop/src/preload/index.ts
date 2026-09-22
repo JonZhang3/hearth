@@ -1,6 +1,12 @@
 import type { ChatAction, ChatActionResult } from '@hearth/contracts';
 import { contextBridge, ipcRenderer } from 'electron';
-import { AgentNavigationEnvelopeSchema, type AgentNavigationEnvelope, type AgentNavigationSnapshot, type AgentHistoryRead, type AgentHistoryResult } from '@hearth/contracts';
+import {
+  AgentNavigationEnvelopeSchema,
+  type AgentNavigationEnvelope,
+  type AgentNavigationSnapshot,
+  type AgentHistoryRead,
+  type AgentHistoryResult,
+} from '@hearth/contracts';
 import type { ClipboardReadResult } from '../clipboard-text';
 import {
   TerminalRuntimeEventSchema,
@@ -142,8 +148,16 @@ import {
   type ChatDraftUpdateInput,
   type ChatSendInput,
   type ChatThreadConfigurationInput,
-  type TerminalAgentManageInput, type ChatManageInput, type ChatManageResult, type ArchivedChat, type ArchivedChatDeleteInput, type ArchivedChatDeleteResult,
-  type ChatTabOpenInput, type ChatTabCreateInput, type ChatEmptyTabMoveInput, type ChatEmptyTabMoveResult,
+  type TerminalAgentManageInput,
+  type ChatManageInput,
+  type ChatManageResult,
+  type ArchivedChat,
+  type ArchivedChatDeleteInput,
+  type ArchivedChatDeleteResult,
+  type ChatTabOpenInput,
+  type ChatTabCreateInput,
+  type ChatEmptyTabMoveInput,
+  type ChatEmptyTabMoveResult,
   type ChatTabCreateResult,
   type ChatThread,
   type ChatThreadStatesInput,
@@ -166,16 +180,45 @@ export interface HearthFilesApi {
   listDirectory(workspaceId: WorkspaceId, relativePath: string): Promise<DirectoryEntry[]>;
   search(input: FileSearchInput): Promise<FileSearchResult>;
   read(workspaceId: WorkspaceId, relativePath: string): Promise<FileReadResult>;
-  resolveReferences(workspaceId: WorkspaceId, relativePaths: readonly string[]): Promise<FileReferenceResolution[]>;
-  writeText(workspaceId: WorkspaceId, relativePath: string, content: string): Promise<FileWriteResult>;
-  writeTextConditional(workspaceId: WorkspaceId, relativePath: string, content: string, baseline: FileDiskBaseline): Promise<FileConditionalWriteResult>;
-  createEntry(workspaceId: WorkspaceId, parentRelativePath: string, name: string, kind: 'file' | 'directory'): Promise<FileCreateOutcome>;
-  renameEntry(workspaceId: WorkspaceId, relativePath: string, name: string): Promise<FileRenameOutcome>;
-  copyEntry(workspaceId: WorkspaceId, sourceRelativePath: string, destinationDirectoryRelativePath: string): Promise<FileMutationResult>;
+  resolveReferences(
+    workspaceId: WorkspaceId,
+    relativePaths: readonly string[],
+  ): Promise<FileReferenceResolution[]>;
+  writeText(
+    workspaceId: WorkspaceId,
+    relativePath: string,
+    content: string,
+  ): Promise<FileWriteResult>;
+  writeTextConditional(
+    workspaceId: WorkspaceId,
+    relativePath: string,
+    content: string,
+    baseline: FileDiskBaseline,
+  ): Promise<FileConditionalWriteResult>;
+  createEntry(
+    workspaceId: WorkspaceId,
+    parentRelativePath: string,
+    name: string,
+    kind: 'file' | 'directory',
+  ): Promise<FileCreateOutcome>;
+  renameEntry(
+    workspaceId: WorkspaceId,
+    relativePath: string,
+    name: string,
+  ): Promise<FileRenameOutcome>;
+  copyEntry(
+    workspaceId: WorkspaceId,
+    sourceRelativePath: string,
+    destinationDirectoryRelativePath: string,
+  ): Promise<FileMutationResult>;
   copyNativeEntry(workspaceId: WorkspaceId, relativePath: string): Promise<null>;
   copyText(text: string): Promise<null>;
   revealEntry(workspaceId: WorkspaceId, relativePath: string): Promise<null>;
-  openWith(workspaceId: WorkspaceId, relativePath: string, applicationId: ExternalApplicationId): Promise<null>;
+  openWith(
+    workspaceId: WorkspaceId,
+    relativePath: string,
+    applicationId: ExternalApplicationId,
+  ): Promise<null>;
   trashEntry(workspaceId: WorkspaceId, relativePath: string): Promise<null>;
   watch(workspaceId: WorkspaceId): Promise<null>;
   unwatch(workspaceId: WorkspaceId): Promise<null>;
@@ -189,11 +232,25 @@ export interface HearthGitApi {
   status(workspaceId: WorkspaceId): Promise<GitStatusResult>;
   decorations(workspaceId: WorkspaceId): Promise<GitDecorationResult>;
   compare(workspaceId: WorkspaceId, target: string): Promise<GitCompareResult | null>;
-  historyContext(workspaceId: WorkspaceId, selection: GitHistorySelection): Promise<GitHistoryContext>;
+  historyContext(
+    workspaceId: WorkspaceId,
+    selection: GitHistorySelection,
+  ): Promise<GitHistoryContext>;
   historyCount(workspaceId: WorkspaceId, scope: GitHistoryScope): Promise<GitHistoryCountResult>;
-  history(workspaceId: WorkspaceId, scope: GitHistoryScope, filter: GitHistoryFilter, cursor?: string): Promise<GitHistoryPage>;
-  historyAuthors(workspaceId: WorkspaceId, scope: GitHistoryScope): Promise<GitHistoryAuthorsResult>;
-  commitFiles(workspaceId: WorkspaceId, commit: string): Promise<Array<{ path: string; previousPath?: string; status: GitFileStatus }>>;
+  history(
+    workspaceId: WorkspaceId,
+    scope: GitHistoryScope,
+    filter: GitHistoryFilter,
+    cursor?: string,
+  ): Promise<GitHistoryPage>;
+  historyAuthors(
+    workspaceId: WorkspaceId,
+    scope: GitHistoryScope,
+  ): Promise<GitHistoryAuthorsResult>;
+  commitFiles(
+    workspaceId: WorkspaceId,
+    commit: string,
+  ): Promise<Array<{ path: string; previousPath?: string; status: GitFileStatus }>>;
   branches(workspaceId: WorkspaceId, includeDivergence?: boolean): Promise<GitBranch[]>;
   /** Reads bounded branch graph details for the visible list range. */
   branchDivergence(input: GitBranchDivergenceInput): Promise<GitBranchDivergence[]>;
@@ -219,13 +276,20 @@ export interface HearthClipboardApi {
 }
 
 export interface HearthNotebookApi {
-  runPythonCell(input: { workspaceId: WorkspaceId; relativePath: string; code: string; preamble?: string }): Promise<NotebookRunResult>;
+  runPythonCell(input: {
+    workspaceId: WorkspaceId;
+    relativePath: string;
+    code: string;
+    preamble?: string;
+  }): Promise<NotebookRunResult>;
 }
 
 export interface HearthTerminalApi {
   manageAgent(input: TerminalAgentManageInput): Promise<WorkspaceSession>;
   create(params: TerminalCreateParams): Promise<TerminalCreateResult>;
-  createProviderTab(input: TerminalProviderTabCreateInput): Promise<TerminalProviderTabCreateResult>;
+  createProviderTab(
+    input: TerminalProviderTabCreateInput,
+  ): Promise<TerminalProviderTabCreateResult>;
   write(params: TerminalWriteParams): Promise<TerminalWriteResult>;
   resize(params: TerminalResizeParams): Promise<null>;
   signal(params: TerminalSignalParams): Promise<null>;
@@ -264,14 +328,20 @@ export interface HearthSshTargetApi {
 export interface HearthProviderApi {
   list(): Promise<ProviderSettingsEntry[]>;
   update(patch: ProviderSettingsPatch): Promise<ProviderSettingsEntry>;
-  delete(instanceId: ProviderInstanceId): Promise<{ removed: boolean; settings: ProviderApplicationSettings }>;
+  delete(
+    instanceId: ProviderInstanceId,
+  ): Promise<{ removed: boolean; settings: ProviderApplicationSettings }>;
   refresh(instanceId?: ProviderInstanceId): Promise<ProviderSettingsEntry[]>;
   reportBackgroundActivity(activity: ProviderBackgroundActivity): Promise<null>;
   getApplicationSettings(): Promise<ProviderApplicationSettings>;
-  updateApplicationSettings(patch: ProviderApplicationSettingsPatch): Promise<ProviderApplicationSettings>;
+  updateApplicationSettings(
+    patch: ProviderApplicationSettingsPatch,
+  ): Promise<ProviderApplicationSettings>;
   maintain(input: ProviderMaintenancePrepareInput): Promise<ProviderMaintenanceResult | null>;
   generateCommitMessage(input: GenerateCommitMessageInput): Promise<GenerateCommitMessageResult>;
-  cancelCommitMessageGeneration(workspaceId: WorkspaceId): Promise<CancelCommitMessageGenerationResult>;
+  cancelCommitMessageGeneration(
+    workspaceId: WorkspaceId,
+  ): Promise<CancelCommitMessageGenerationResult>;
   onChanged(listener: (event: ProviderChangedEvent) => void): () => void;
 }
 
@@ -288,7 +358,11 @@ export interface HearthChatApi {
   importProviderHistory(input: ProviderHistoryImportInput): Promise<ChatTabCreateResult>;
   inspectSessionAccess(threadId: ThreadId): Promise<ChatSessionAccessResult>;
   getStates(input: ChatThreadStatesInput): Promise<ChatThread[]>;
-  getThread(threadId: ThreadId, beforeCursor?: string, beforeActivityCursor?: string): Promise<ChatThreadSnapshot>;
+  getThread(
+    threadId: ThreadId,
+    beforeCursor?: string,
+    beforeActivityCursor?: string,
+  ): Promise<ChatThreadSnapshot>;
   updateConfiguration(input: ChatThreadConfigurationInput): Promise<ChatThreadSnapshot>;
   updateDraft(input: ChatDraftUpdateInput): Promise<ChatThreadSnapshot>;
   send(input: ChatSendInput): Promise<ChatTurnStartResult>;
@@ -334,7 +408,9 @@ export interface HearthDesktopApi {
   inspectProjectRemoval(projectId: ProjectId): Promise<ProjectRemoveInspection>;
   removeProject(projectId: ProjectId): Promise<ProjectWithWorkspaces[]>;
   getWorkspaceCreateOptions(projectId: ProjectId): Promise<WorkspaceCreateOptions>;
-  searchWorkspaceReferences(input: WorkspaceReferenceSearchInput): Promise<WorkspaceReferenceSearchResult>;
+  searchWorkspaceReferences(
+    input: WorkspaceReferenceSearchInput,
+  ): Promise<WorkspaceReferenceSearchResult>;
   createWorkspace(input: WorkspaceCreateInput): Promise<WorkspaceCreateResult>;
   updateWorkspace(input: WorkspaceUpdateInput): Promise<Workspace>;
   inspectWorkspaceRemoval(workspaceId: WorkspaceId): Promise<WorkspaceRemoveInspection>;
@@ -374,7 +450,9 @@ export interface HearthDesktopApi {
     notifyReady(): void;
     /** Invalidates volatile Renderer caches after Runtime replacement. */
     onRuntimeRestart(listener: () => void): () => void;
-    onBeforeClose(listener: (request: { requestId: number; isQuitting: boolean }) => void): () => void;
+    onBeforeClose(
+      listener: (request: { requestId: number; isQuitting: boolean }) => void,
+    ): () => void;
     respondToClose(requestId: number, proceed: boolean): void;
   };
 }
@@ -422,12 +500,16 @@ const providers: HearthProviderApi = {
   update: (patch) => ipcRenderer.invoke('hearth:provider:update', patch),
   delete: (instanceId) => ipcRenderer.invoke('hearth:provider:delete', instanceId),
   refresh: (instanceId) => ipcRenderer.invoke('hearth:provider:refresh', instanceId),
-  reportBackgroundActivity: (activity) => ipcRenderer.invoke('hearth:provider:background-activity', activity),
+  reportBackgroundActivity: (activity) =>
+    ipcRenderer.invoke('hearth:provider:background-activity', activity),
   getApplicationSettings: () => ipcRenderer.invoke('hearth:provider:application-settings:get'),
-  updateApplicationSettings: (patch) => ipcRenderer.invoke('hearth:provider:application-settings:update', patch),
+  updateApplicationSettings: (patch) =>
+    ipcRenderer.invoke('hearth:provider:application-settings:update', patch),
   maintain: (input) => ipcRenderer.invoke('hearth:provider:maintain', input),
-  generateCommitMessage: (input) => ipcRenderer.invoke('hearth:provider:generate-commit-message', input),
-  cancelCommitMessageGeneration: (workspaceId) => ipcRenderer.invoke('hearth:provider:cancel-commit-message-generation', workspaceId),
+  generateCommitMessage: (input) =>
+    ipcRenderer.invoke('hearth:provider:generate-commit-message', input),
+  cancelCommitMessageGeneration: (workspaceId) =>
+    ipcRenderer.invoke('hearth:provider:cancel-commit-message-generation', workspaceId),
   onChanged: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
       const parsed = ProviderChangedEventSchema.safeParse(value);
@@ -439,12 +521,25 @@ const providers: HearthProviderApi = {
 };
 
 const notifications: HearthNotificationApi = {
-  dispatch: async (request) => NotificationDispatchResultSchema.parse(await ipcRenderer.invoke('hearth:notification:dispatch', SystemNotificationRequestSchema.parse(request))),
-  getPermissionStatus: async () => NotificationPermissionStatusSchema.parse(await ipcRenderer.invoke('hearth:notification:get-permission-status')),
-  requestPermission: async () => NotificationPermissionStatusSchema.parse(await ipcRenderer.invoke('hearth:notification:request-permission')),
+  dispatch: async (request) =>
+    NotificationDispatchResultSchema.parse(
+      await ipcRenderer.invoke(
+        'hearth:notification:dispatch',
+        SystemNotificationRequestSchema.parse(request),
+      ),
+    ),
+  getPermissionStatus: async () =>
+    NotificationPermissionStatusSchema.parse(
+      await ipcRenderer.invoke('hearth:notification:get-permission-status'),
+    ),
+  requestPermission: async () =>
+    NotificationPermissionStatusSchema.parse(
+      await ipcRenderer.invoke('hearth:notification:request-permission'),
+    ),
   openSystemSettings: () => ipcRenderer.invoke('hearth:notification:open-system-settings'),
   onActivated: (listener) => {
-    const handler = (_event: Electron.IpcRendererEvent, target: NotificationNavigationTarget) => listener(target);
+    const handler = (_event: Electron.IpcRendererEvent, target: NotificationNavigationTarget) =>
+      listener(target);
     ipcRenderer.on('hearth:notification:activated', handler);
     return () => ipcRenderer.removeListener('hearth:notification:activated', handler);
   },
@@ -455,16 +550,26 @@ const chat: HearthChatApi = {
   createTab: (input) => ipcRenderer.invoke('hearth:chat:tab-create', input),
   moveEmptyTab: (input) => ipcRenderer.invoke('hearth:chat:tab-move-empty', input),
   listProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-list', input),
-  previewProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-preview', input),
-  importProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-import', input),
-  inspectSessionAccess: (threadId) => ipcRenderer.invoke('hearth:chat:session-access-inspect', threadId),
+  previewProviderHistory: (input) =>
+    ipcRenderer.invoke('hearth:chat:provider-history-preview', input),
+  importProviderHistory: (input) =>
+    ipcRenderer.invoke('hearth:chat:provider-history-import', input),
+  inspectSessionAccess: (threadId) =>
+    ipcRenderer.invoke('hearth:chat:session-access-inspect', threadId),
   manage: (input) => ipcRenderer.invoke('hearth:chat:manage', input),
   listArchived: () => ipcRenderer.invoke('hearth:chat:archived-list'),
   deleteArchived: (input) => ipcRenderer.invoke('hearth:chat:archived-delete', input),
   openTab: (input) => ipcRenderer.invoke('hearth:chat:tab-open', input),
   getStates: (input) => ipcRenderer.invoke('hearth:chat:thread-states', input),
-  getThread: (threadId, beforeCursor, beforeActivityCursor) => ipcRenderer.invoke('hearth:chat:thread-get', { threadId, turnLimit: 25, ...(beforeCursor ? { beforeCursor } : {}), ...(beforeActivityCursor ? { beforeActivityCursor } : {}) }),
-  updateConfiguration: (input) => ipcRenderer.invoke('hearth:chat:thread-update-configuration', input),
+  getThread: (threadId, beforeCursor, beforeActivityCursor) =>
+    ipcRenderer.invoke('hearth:chat:thread-get', {
+      threadId,
+      turnLimit: 25,
+      ...(beforeCursor ? { beforeCursor } : {}),
+      ...(beforeActivityCursor ? { beforeActivityCursor } : {}),
+    }),
+  updateConfiguration: (input) =>
+    ipcRenderer.invoke('hearth:chat:thread-update-configuration', input),
   updateDraft: (input) => ipcRenderer.invoke('hearth:chat:draft-update', input),
   send: (input) => ipcRenderer.invoke('hearth:chat:turn-start', input),
   interrupt: (threadId) => ipcRenderer.invoke('hearth:chat:turn-interrupt', threadId),
@@ -484,12 +589,14 @@ const browser: HearthBrowserApi = {
   register: (input) => ipcRenderer.invoke('hearth:browser:register', input),
   closeTab: (tabId) => ipcRenderer.invoke('hearth:browser:close-tab', tabId),
   command: (input) => ipcRenderer.invoke('hearth:browser:command', input),
-  capture: (tabId, options = { persist: true, copyToClipboard: false }) => ipcRenderer.invoke('hearth:browser:capture', { tabId, options }),
+  capture: (tabId, options = { persist: true, copyToClipboard: false }) =>
+    ipcRenderer.invoke('hearth:browser:capture', { tabId, options }),
   captureFrame: (tabId) => ipcRenderer.invoke('hearth:browser:capture-frame', tabId),
   pickElement: (input) => ipcRenderer.invoke('hearth:browser:pick-element', input),
   cancelPickElement: (tabId) => ipcRenderer.invoke('hearth:browser:cancel-pick-element', tabId),
   togglePreview: (tabId) => ipcRenderer.invoke('hearth:browser:toggle-preview', tabId),
-  listLocalServers: (workspaceId) => ipcRenderer.invoke('hearth:browser:local-servers', workspaceId),
+  listLocalServers: (workspaceId) =>
+    ipcRenderer.invoke('hearth:browser:local-servers', workspaceId),
 };
 
 const files: HearthFilesApi = {
@@ -499,8 +606,10 @@ const files: HearthFilesApi = {
       workspaceId,
       relativePath,
     }),
-  read: (workspaceId, relativePath) => ipcRenderer.invoke('hearth:files:read', { workspaceId, relativePath }),
-  resolveReferences: (workspaceId, relativePaths) => ipcRenderer.invoke('hearth:files:resolve-references', { workspaceId, relativePaths }),
+  read: (workspaceId, relativePath) =>
+    ipcRenderer.invoke('hearth:files:read', { workspaceId, relativePath }),
+  resolveReferences: (workspaceId, relativePaths) =>
+    ipcRenderer.invoke('hearth:files:resolve-references', { workspaceId, relativePaths }),
   writeText: (workspaceId, relativePath, content) =>
     ipcRenderer.invoke('hearth:files:write-text', {
       workspaceId,
@@ -584,13 +693,15 @@ const git: HearthGitApi = {
   },
   status: (workspaceId) => ipcRenderer.invoke('hearth:git:status', { workspaceId }),
   decorations: (workspaceId) => ipcRenderer.invoke('hearth:git:decorations', { workspaceId }),
-  compare: (workspaceId, target) => ipcRenderer.invoke('hearth:git:compare', { workspaceId, target }),
+  compare: (workspaceId, target) =>
+    ipcRenderer.invoke('hearth:git:compare', { workspaceId, target }),
   historyContext: (workspaceId, selection) =>
     ipcRenderer.invoke('hearth:git:history-context', {
       workspaceId,
       selection,
     }),
-  historyCount: (workspaceId, scope) => ipcRenderer.invoke('hearth:git:history-count', { workspaceId, scope }),
+  historyCount: (workspaceId, scope) =>
+    ipcRenderer.invoke('hearth:git:history-count', { workspaceId, scope }),
   history: (workspaceId, scope, filter, cursor) =>
     ipcRenderer.invoke('hearth:git:history', {
       workspaceId,
@@ -598,9 +709,12 @@ const git: HearthGitApi = {
       filter,
       ...(cursor ? { cursor } : {}),
     }),
-  historyAuthors: (workspaceId, scope) => ipcRenderer.invoke('hearth:git:history-authors', { workspaceId, scope }),
-  commitFiles: (workspaceId, commit) => ipcRenderer.invoke('hearth:git:commit-files', { workspaceId, commit }),
-  branches: (workspaceId, includeDivergence = true) => ipcRenderer.invoke('hearth:git:branches', { workspaceId, includeDivergence }),
+  historyAuthors: (workspaceId, scope) =>
+    ipcRenderer.invoke('hearth:git:history-authors', { workspaceId, scope }),
+  commitFiles: (workspaceId, commit) =>
+    ipcRenderer.invoke('hearth:git:commit-files', { workspaceId, commit }),
+  branches: (workspaceId, includeDivergence = true) =>
+    ipcRenderer.invoke('hearth:git:branches', { workspaceId, includeDivergence }),
   branchDivergence: (input) => ipcRenderer.invoke('hearth:git:branch-divergence', input),
   remotes: (workspaceId) => ipcRenderer.invoke('hearth:git:remotes', { workspaceId }),
   diff: (workspaceId, source) => ipcRenderer.invoke('hearth:git:diff', { workspaceId, source }),
@@ -623,7 +737,8 @@ const desktopApi: HearthDesktopApi = {
   setLocale: (locale) => ipcRenderer.invoke('hearth:system:set-locale', locale),
   getAppVersion: () => ipcRenderer.invoke('hearth:system:app-version'),
   pickProjectDirectory: () => ipcRenderer.invoke('hearth:project:pick-directory'),
-  getDefaultProjectParentDirectory: () => ipcRenderer.invoke('hearth:project:default-parent-directory'),
+  getDefaultProjectParentDirectory: () =>
+    ipcRenderer.invoke('hearth:project:default-parent-directory'),
   listProjects: () => ipcRenderer.invoke('hearth:project:list'),
   refreshProjects: () => ipcRenderer.invoke('hearth:project:refresh-all'),
   addProject: (input) => ipcRenderer.invoke('hearth:project:add', input),
@@ -640,16 +755,22 @@ const desktopApi: HearthDesktopApi = {
   syncProject: (projectId) => ipcRenderer.invoke('hearth:project:sync', projectId),
   updateProject: (input) => ipcRenderer.invoke('hearth:project:update', input),
   readProjectIcon: (projectId) => ipcRenderer.invoke('hearth:project:icon-read', { projectId }),
-  inspectProjectRemoval: (projectId) => ipcRenderer.invoke('hearth:project:remove-inspect', projectId),
+  inspectProjectRemoval: (projectId) =>
+    ipcRenderer.invoke('hearth:project:remove-inspect', projectId),
   removeProject: (projectId) => ipcRenderer.invoke('hearth:project:remove', projectId),
-  getWorkspaceCreateOptions: (projectId) => ipcRenderer.invoke('hearth:workspace:create-options', projectId),
-  searchWorkspaceReferences: (input) => ipcRenderer.invoke('hearth:workspace:references-search', input),
+  getWorkspaceCreateOptions: (projectId) =>
+    ipcRenderer.invoke('hearth:workspace:create-options', projectId),
+  searchWorkspaceReferences: (input) =>
+    ipcRenderer.invoke('hearth:workspace:references-search', input),
   createWorkspace: (input) => ipcRenderer.invoke('hearth:workspace:create', input),
   updateWorkspace: (input) => ipcRenderer.invoke('hearth:workspace:update', input),
-  inspectWorkspaceRemoval: (workspaceId) => ipcRenderer.invoke('hearth:workspace:remove-inspect', workspaceId),
+  inspectWorkspaceRemoval: (workspaceId) =>
+    ipcRenderer.invoke('hearth:workspace:remove-inspect', workspaceId),
   removeWorkspace: (input) => ipcRenderer.invoke('hearth:workspace:remove', input),
-  getWorkspaceSession: (workspaceId) => ipcRenderer.invoke('hearth:workspace-session:get', workspaceId),
-  listWorkspaceAgentSummaries: () => ipcRenderer.invoke('hearth:workspace-session:list-agent-summaries'),
+  getWorkspaceSession: (workspaceId) =>
+    ipcRenderer.invoke('hearth:workspace-session:get', workspaceId),
+  listWorkspaceAgentSummaries: () =>
+    ipcRenderer.invoke('hearth:workspace-session:list-agent-summaries'),
   getAgentNavigationSnapshot: () => ipcRenderer.invoke('hearth:agent-navigation:snapshot'),
   getAgentHistory: (input) => ipcRenderer.invoke('hearth:agent-navigation:history', input),
   onAgentNavigation: (listener) => {
@@ -661,9 +782,11 @@ const desktopApi: HearthDesktopApi = {
     return () => ipcRenderer.removeListener('hearth:agent-navigation:changed', handler);
   },
   listDirtyWorkspaceDrafts: () => ipcRenderer.invoke('hearth:workspace-session:list-dirty-drafts'),
-  updateWorkspaceSession: (session) => ipcRenderer.invoke('hearth:workspace-session:update', session),
+  updateWorkspaceSession: (session) =>
+    ipcRenderer.invoke('hearth:workspace-session:update', session),
   getApplicationSession: () => ipcRenderer.invoke('hearth:application-session:get'),
-  updateApplicationSession: (session) => ipcRenderer.invoke('hearth:application-session:update', session),
+  updateApplicationSession: (session) =>
+    ipcRenderer.invoke('hearth:application-session:update', session),
   openExternal: (url) => ipcRenderer.invoke('hearth:external:open', url),
   clipboard: clipboardApi,
   terminal,
@@ -675,14 +798,21 @@ const desktopApi: HearthDesktopApi = {
   files,
   git,
   externalApplications: {
-    list: async () => AvailableExternalApplicationSchema.array().parse(await ipcRenderer.invoke('hearth:external-application:list')),
+    list: async () =>
+      AvailableExternalApplicationSchema.array().parse(
+        await ipcRenderer.invoke('hearth:external-application:list'),
+      ),
   },
   notebook: {
     runPythonCell: (input) => ipcRenderer.invoke('hearth:notebook:run-python-cell', input),
   },
   system: {
-    getScrollbarVisibility: async () => SystemScrollbarVisibilitySchema.parse(await ipcRenderer.invoke('hearth:system:scrollbar-visibility')),
-    getWindowFullScreen: async () => (await ipcRenderer.invoke('hearth:system:window-full-screen')) === true,
+    getScrollbarVisibility: async () =>
+      SystemScrollbarVisibilitySchema.parse(
+        await ipcRenderer.invoke('hearth:system:scrollbar-visibility'),
+      ),
+    getWindowFullScreen: async () =>
+      (await ipcRenderer.invoke('hearth:system:window-full-screen')) === true,
     onWindowFullScreenChange: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
         if (typeof value === 'boolean') listener(value);
@@ -690,7 +820,8 @@ const desktopApi: HearthDesktopApi = {
       ipcRenderer.on('hearth:system:window-full-screen-changed', handler);
       return () => ipcRenderer.removeListener('hearth:system:window-full-screen-changed', handler);
     },
-    setApplicationIconTheme: (theme) => ipcRenderer.invoke('hearth:system:set-application-icon-theme', theme),
+    setApplicationIconTheme: (theme) =>
+      ipcRenderer.invoke('hearth:system:set-application-icon-theme', theme),
     onResume: (listener) => {
       const handler = () => listener();
       ipcRenderer.on('hearth:system:resume', handler);
@@ -707,7 +838,8 @@ const desktopApi: HearthDesktopApi = {
     onBeforeClose: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
         const request = value as { requestId?: unknown; isQuitting?: unknown };
-        if (!Number.isSafeInteger(request.requestId) || typeof request.isQuitting !== 'boolean') return;
+        if (!Number.isSafeInteger(request.requestId) || typeof request.isQuitting !== 'boolean')
+          return;
         const requestId = request.requestId as number;
         ipcRenderer.send('hearth:lifecycle:close-ack', requestId);
         listener({ requestId, isQuitting: request.isQuitting });

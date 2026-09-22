@@ -35,5 +35,6 @@ export function coalesceFileChanges(changes: readonly FileChange[]): FileChange[
   }
 
   return [...accumulated.values()].flatMap(({ precedingDelete, current }) =>
-    precedingDelete ? [precedingDelete, current] : [current]);
+    precedingDelete ? [precedingDelete, current] : [current],
+  );
 }

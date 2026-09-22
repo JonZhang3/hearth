@@ -2,7 +2,10 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../../store/app-store';
 import CsvWorker from './csv.worker?worker';
-import { readFileScrollSessionState, writeFileScrollSessionState } from './file-viewer-session-state';
+import {
+  readFileScrollSessionState,
+  writeFileScrollSessionState,
+} from './file-viewer-session-state';
 
 const ROW_HEIGHT = 28;
 const OVERSCAN = 12;
@@ -11,7 +14,12 @@ const CELL_HORIZONTAL_PADDING = 24;
 const MIN_COLUMN_WIDTH = 80;
 const MAX_COLUMN_WIDTH = 320;
 
-interface CsvMeta { rowCount: number; columnCount: number; header: string[]; widths: number[] }
+interface CsvMeta {
+  rowCount: number;
+  columnCount: number;
+  header: string[];
+  widths: number[];
+}
 
 /** Scales the worker's default-size width estimate with the active UI font size. */
 function scaleColumnWidth(width: number, uiFontSize: number): number {
@@ -21,7 +29,15 @@ function scaleColumnWidth(width: number, uiFontSize: number): number {
 }
 
 /** Displays large delimited files without parsing or retaining the full row matrix in React. */
-export function CsvViewer({ content, filePath, stateKey }: { content: string; filePath: string; stateKey: string }) {
+export function CsvViewer({
+  content,
+  filePath,
+  stateKey,
+}: {
+  content: string;
+  filePath: string;
+  stateKey: string;
+}) {
   const uiFontSize = useAppStore((state) => state.uiFontSize);
   const scrollRef = useRef<HTMLDivElement>(null);
   const workerRef = useRef<Worker | null>(null);
@@ -32,10 +48,14 @@ export function CsvViewer({ content, filePath, stateKey }: { content: string; fi
   const [error, setError] = useState<string>();
   const restoredScrollRef = useRef(false);
 
-  useEffect(() => () => writeFileScrollSessionState(stateKey, {
-    left: scrollRef.current?.scrollLeft ?? 0,
-    top: scrollRef.current?.scrollTop ?? 0,
-  }), [stateKey]);
+  useEffect(
+    () => () =>
+      writeFileScrollSessionState(stateKey, {
+        left: scrollRef.current?.scrollLeft ?? 0,
+        top: scrollRef.current?.scrollTop ?? 0,
+      }),
+    [stateKey],
+  );
 
   useEffect(() => {
     const worker = new CsvWorker();
@@ -59,13 +79,29 @@ export function CsvViewer({ content, filePath, stateKey }: { content: string; fi
         });
       }
     };
-    const sniff = content.slice(0, 64 * 1024).split(/\r?\n/).find((line) => line.trim()) ?? '';
-    const delimiter = filePath.toLowerCase().endsWith('.tsv') || (sniff.match(/\t/g)?.length ?? 0) > (sniff.match(/,/g)?.length ?? 0) ? '\t' : ',';
+    const sniff =
+      content
+        .slice(0, 64 * 1024)
+        .split(/\r?\n/)
+        .find((line) => line.trim()) ?? '';
+    const delimiter =
+      filePath.toLowerCase().endsWith('.tsv') ||
+      (sniff.match(/\t/g)?.length ?? 0) > (sniff.match(/,/g)?.length ?? 0)
+        ? '\t'
+        : ',';
     worker.postMessage({ type: 'parse', generation, content, delimiter });
-    return () => { worker.terminate(); if (workerRef.current === worker) workerRef.current = null; };
+    return () => {
+      worker.terminate();
+      if (workerRef.current === worker) workerRef.current = null;
+    };
   }, [content, filePath]);
 
-  const virtualizer = useVirtualizer({ count: meta?.rowCount ?? 0, getScrollElement: () => scrollRef.current, estimateSize: () => ROW_HEIGHT, overscan: OVERSCAN });
+  const virtualizer = useVirtualizer({
+    count: meta?.rowCount ?? 0,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: OVERSCAN,
+  });
   useLayoutEffect(() => {
     if (!meta || restoredScrollRef.current) return;
     restoredScrollRef.current = true;
@@ -77,31 +113,105 @@ export function CsvViewer({ content, filePath, stateKey }: { content: string; fi
   const end = (virtualRows.at(-1)?.index ?? -1) + 1;
   useEffect(() => {
     if (!meta || end <= start) return;
-    workerRef.current?.postMessage({ type: 'rows', generation: generationRef.current, requestId: ++requestRef.current, start, end });
+    workerRef.current?.postMessage({
+      type: 'rows',
+      generation: generationRef.current,
+      requestId: ++requestRef.current,
+      start,
+      end,
+    });
   }, [end, meta, start]);
 
   const grid = useMemo(
-    () => `48px ${(meta?.widths ?? []).map((width) => `${scaleColumnWidth(width, uiFontSize)}px`).join(' ')}`,
+    () =>
+      `48px ${(meta?.widths ?? []).map((width) => `${scaleColumnWidth(width, uiFontSize)}px`).join(' ')}`,
     [meta?.widths, uiFontSize],
   );
-  if (error) return <div className="flex h-full items-center justify-center p-4 text-sm text-destructive">{error}</div>;
-  if (!meta) return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Parsing table…</div>;
-  if (meta.rowCount === 0 && meta.header.length === 0) return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Empty file</div>;
+  if (error)
+    return (
+      <div className="flex h-full items-center justify-center p-4 text-sm text-destructive">
+        {error}
+      </div>
+    );
+  if (!meta)
+    return (
+      <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+        Parsing table…
+      </div>
+    );
+  if (meta.rowCount === 0 && meta.header.length === 0)
+    return (
+      <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+        Empty file
+      </div>
+    );
 
   return (
-    <div ref={scrollRef} className="relative h-full overflow-auto font-mono leading-none [font-size:var(--ui-font-size)]">
-      <div role="table" aria-rowcount={meta.rowCount + 1} aria-colcount={meta.columnCount + 1} className="inline-block min-w-full" style={{ width: 'max-content' }}>
-        <div role="row" className="sticky top-0 grid bg-muted" style={{ gridTemplateColumns: grid, height: ROW_HEIGHT }}>
-          <div role="columnheader" className="sticky left-0 flex items-center justify-end border-r px-2">#</div>
-          {Array.from({ length: meta.columnCount }, (_, index) => <div role="columnheader" className="truncate border-r px-2 py-1.5 font-medium" key={index} title={meta.header[index] ?? ''}>{meta.header[index] ?? ''}</div>)}
+    <div
+      ref={scrollRef}
+      className="relative h-full overflow-auto font-mono leading-none [font-size:var(--ui-font-size)]"
+    >
+      <div
+        role="table"
+        aria-rowcount={meta.rowCount + 1}
+        aria-colcount={meta.columnCount + 1}
+        className="inline-block min-w-full"
+        style={{ width: 'max-content' }}
+      >
+        <div
+          role="row"
+          className="sticky top-0 grid bg-muted"
+          style={{ gridTemplateColumns: grid, height: ROW_HEIGHT }}
+        >
+          <div
+            role="columnheader"
+            className="sticky left-0 flex items-center justify-end border-r px-2"
+          >
+            #
+          </div>
+          {Array.from({ length: meta.columnCount }, (_, index) => (
+            <div
+              role="columnheader"
+              className="truncate border-r px-2 py-1.5 font-medium"
+              key={index}
+              title={meta.header[index] ?? ''}
+            >
+              {meta.header[index] ?? ''}
+            </div>
+          ))}
         </div>
         <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
           {virtualRows.map((virtualRow) => {
             const row = rows.get(virtualRow.index) ?? [];
-            return <div role="row" key={virtualRow.key} className="absolute left-0 top-0 grid hover:bg-accent/40" style={{ gridTemplateColumns: grid, height: ROW_HEIGHT, transform: `translateY(${virtualRow.start}px)` }}>
-              <div role="rowheader" className="sticky left-0 flex items-center justify-end border-r bg-background px-2 text-muted-foreground">{virtualRow.index + 1}</div>
-              {Array.from({ length: meta.columnCount }, (_, index) => <div role="cell" className="truncate border-r px-2 py-1.5" key={index} title={row[index] ?? ''}>{row[index] ?? ''}</div>)}
-            </div>;
+            return (
+              <div
+                role="row"
+                key={virtualRow.key}
+                className="absolute left-0 top-0 grid hover:bg-accent/40"
+                style={{
+                  gridTemplateColumns: grid,
+                  height: ROW_HEIGHT,
+                  transform: `translateY(${virtualRow.start}px)`,
+                }}
+              >
+                <div
+                  role="rowheader"
+                  className="sticky left-0 flex items-center justify-end border-r bg-background px-2 text-muted-foreground"
+                >
+                  {virtualRow.index + 1}
+                </div>
+                {Array.from({ length: meta.columnCount }, (_, index) => (
+                  <div
+                    role="cell"
+                    className="truncate border-r px-2 py-1.5"
+                    key={index}
+                    title={row[index] ?? ''}
+                  >
+                    {row[index] ?? ''}
+                  </div>
+                ))}
+              </div>
+            );
           })}
         </div>
       </div>

@@ -1,7 +1,19 @@
-import { execFile, spawn as spawnChild, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import {
+  execFile,
+  spawn as spawnChild,
+  type ChildProcessWithoutNullStreams,
+} from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { homedir, hostname } from 'node:os';
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { readlink } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -53,7 +65,10 @@ export interface TerminalProcessHandle {
   readonly commandMarkers: boolean;
   resolveCwd(): Promise<string | undefined>;
   inspectClose(): Promise<{ requiresConfirmation: boolean; processName?: string }>;
-  inspectForeground(): Promise<{ kind: 'agent' | 'shell' | 'other' | 'unknown'; agent?: TerminalAgentKind }>;
+  inspectForeground(): Promise<{
+    kind: 'agent' | 'shell' | 'other' | 'unknown';
+    agent?: TerminalAgentKind;
+  }>;
   onData(listener: (data: string) => void): () => void;
   onExit(listener: (exit: { code: number; signal?: number }) => void): () => void;
   write(data: string): void;
@@ -69,7 +84,11 @@ export interface TerminalProcessHandle {
 
 export interface ExecutionTargetAdapter {
   readonly kind: TerminalExecutionTarget['kind'];
-  spawn(input: TerminalCreateParams, cwd: string, options?: TerminalSpawnOptions): Promise<TerminalProcessHandle>;
+  spawn(
+    input: TerminalCreateParams,
+    cwd: string,
+    options?: TerminalSpawnOptions,
+  ): Promise<TerminalProcessHandle>;
 }
 
 export interface TerminalSpawnOptions {
@@ -98,7 +117,8 @@ class NodePtyHandle implements TerminalProcessHandle {
   ) {
     this.identity = { pid: child.pid, creationTime: Date.now() };
     this.reportedCwd = initialCwd;
-    this.helper = ownershipHelper ?? (superviseUnixGroup ? startUnixOwnershipHelper(child.pid) : undefined);
+    this.helper =
+      ownershipHelper ?? (superviseUnixGroup ? startUnixOwnershipHelper(child.pid) : undefined);
   }
 
   onData(listener: (data: string) => void): () => void {
@@ -113,7 +133,7 @@ class NodePtyHandle implements TerminalProcessHandle {
   async resolveCwd(): Promise<string | undefined> {
     if (this.target.kind !== 'local') return undefined;
     try {
-      return await resolveLocalProcessCwd(this.child.pid, process.platform) ?? this.reportedCwd;
+      return (await resolveLocalProcessCwd(this.child.pid, process.platform)) ?? this.reportedCwd;
     } catch {
       // The shell may exit between link discovery and inspection; the last validated report remains usable.
     }
@@ -130,19 +150,32 @@ class NodePtyHandle implements TerminalProcessHandle {
     }
     const incompleteStart = combined.lastIndexOf('\x1b]7;');
     const incomplete = incompleteStart >= 0 ? combined.slice(incompleteStart) : '';
-    this.oscTail = incomplete.length <= 32_768 && !/(?:\x07|\x1b\\)/u.test(incomplete) ? incomplete : '';
+    this.oscTail =
+      incomplete.length <= 32_768 && !/(?:\x07|\x1b\\)/u.test(incomplete) ? incomplete : '';
   }
 
   onExit(listener: (exit: { code: number; signal?: number }) => void): () => void {
-    const disposable = this.child.onExit(({ exitCode, signal }) => listener({ code: exitCode, ...(signal !== undefined ? { signal } : {}) }));
+    const disposable = this.child.onExit(({ exitCode, signal }) =>
+      listener({ code: exitCode, ...(signal !== undefined ? { signal } : {}) }),
+    );
     return () => disposable.dispose();
   }
 
-  write(data: string): void { this.child.write(data); }
-  resize(cols: number, rows: number): void { this.child.resize(cols, rows); }
-  pause(): void { this.child.pause(); }
-  resume(): void { this.child.resume(); }
-  clear(): void { this.child.clear(); }
+  write(data: string): void {
+    this.child.write(data);
+  }
+  resize(cols: number, rows: number): void {
+    this.child.resize(cols, rows);
+  }
+  pause(): void {
+    this.child.pause();
+  }
+  resume(): void {
+    this.child.resume();
+  }
+  clear(): void {
+    this.child.clear();
+  }
 
   /** Creates the one-shot runner gate without recreating it after a repeated ready request. */
   releaseAgentLaunch(): void {
@@ -155,15 +188,25 @@ class NodePtyHandle implements TerminalProcessHandle {
     if (this.target.kind !== 'local') {
       return { requiresConfirmation: true, processName: this.processName };
     }
-    const agentIsRunning = this.agentStatePath ? readAgentRunnerState(this.agentStatePath) === 'agent' : false;
-    const requiresConfirmation = agentIsRunning || (process.platform === 'win32'
-      ? await hasWindowsDescendantProcess(this.child.pid)
-      : await hasUnixForegroundProcess(this.child.pid));
-    return { requiresConfirmation, ...(requiresConfirmation ? { processName: this.processName } : {}) };
+    const agentIsRunning = this.agentStatePath
+      ? readAgentRunnerState(this.agentStatePath) === 'agent'
+      : false;
+    const requiresConfirmation =
+      agentIsRunning ||
+      (process.platform === 'win32'
+        ? await hasWindowsDescendantProcess(this.child.pid)
+        : await hasUnixForegroundProcess(this.child.pid));
+    return {
+      requiresConfirmation,
+      ...(requiresConfirmation ? { processName: this.processName } : {}),
+    };
   }
 
   /** Identifies the local foreground command without treating an unavailable process table as exit proof. */
-  async inspectForeground(): Promise<{ kind: 'agent' | 'shell' | 'other' | 'unknown'; agent?: TerminalAgentKind }> {
+  async inspectForeground(): Promise<{
+    kind: 'agent' | 'shell' | 'other' | 'unknown';
+    agent?: TerminalAgentKind;
+  }> {
     if (this.target.kind !== 'local') return { kind: 'unknown' };
     const runnerState = this.agentStatePath ? readAgentRunnerState(this.agentStatePath) : undefined;
     if (runnerState === 'agent') return { kind: 'agent' };
@@ -183,7 +226,12 @@ class NodePtyHandle implements TerminalProcessHandle {
       if (agent) return { kind: 'agent', agent };
     }
     const base = executableBaseName(foregroundChain[0]?.processName ?? '');
-    const shell = this.shellName.split('/').at(-1)?.toLowerCase().replace(/\.exe$/u, '') ?? '';
+    const shell =
+      this.shellName
+        .split('/')
+        .at(-1)
+        ?.toLowerCase()
+        .replace(/\.exe$/u, '') ?? '';
     return base === shell ? { kind: 'shell' } : { kind: 'other' };
   }
 
@@ -197,19 +245,33 @@ class NodePtyHandle implements TerminalProcessHandle {
       if (process.platform === 'win32') this.child.kill();
       else process.kill(-this.child.pid, signal);
     } catch (error) {
-      throw new HearthRuntimeError('TERMINAL_SIGNAL_FAILED', `Cannot send ${signal} to terminal process.`, true, undefined, {
-        platform: process.platform,
-        message: error instanceof Error ? error.message : String(error),
-      });
+      throw new HearthRuntimeError(
+        'TERMINAL_SIGNAL_FAILED',
+        `Cannot send ${signal} to terminal process.`,
+        true,
+        undefined,
+        {
+          platform: process.platform,
+          message: error instanceof Error ? error.message : String(error),
+        },
+      );
     }
   }
 
   releaseOwnershipHelper(killOwnedProcesses = false): void {
     if (this.agentStatePath) {
-      try { unlinkSync(this.agentStatePath); } catch { /* The runner may already have removed its ephemeral state. */ }
+      try {
+        unlinkSync(this.agentStatePath);
+      } catch {
+        /* The runner may already have removed its ephemeral state. */
+      }
     }
     if (this.agentReadyPath) {
-      try { unlinkSync(this.agentReadyPath); } catch { /* The runner may already have consumed its ephemeral gate. */ }
+      try {
+        unlinkSync(this.agentReadyPath);
+      } catch {
+        /* The runner may already have consumed its ephemeral gate. */
+      }
     }
     if (!this.helper) return;
     this.helper.release(killOwnedProcesses);
@@ -220,13 +282,20 @@ class NodePtyHandle implements TerminalProcessHandle {
 }
 
 /** Resolves a local process CWD without relying on optional shell control sequences. */
-export async function resolveLocalProcessCwd(pid: number, platform: NodeJS.Platform): Promise<string | undefined> {
+export async function resolveLocalProcessCwd(
+  pid: number,
+  platform: NodeJS.Platform,
+): Promise<string | undefined> {
   if (platform === 'linux') return readlink(`/proc/${pid}/cwd`);
   if (platform !== 'darwin') return undefined;
-  const { stdout } = await execFileAsync('/usr/sbin/lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
-    timeout: 1_000,
-    maxBuffer: 16 * 1024,
-  });
+  const { stdout } = await execFileAsync(
+    '/usr/sbin/lsof',
+    ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'],
+    {
+      timeout: 1_000,
+      maxBuffer: 16 * 1024,
+    },
+  );
   return parseMacProcessCwd(stdout);
 }
 
@@ -237,13 +306,18 @@ export function parseMacProcessCwd(output: string): string | undefined {
 }
 
 /** Accepts only file URLs that identify the local machine and normalizes platform path syntax. */
-export function parseLocalFileUrl(value: string, platform: NodeJS.Platform, currentCwd = ''): string | undefined {
+export function parseLocalFileUrl(
+  value: string,
+  platform: NodeJS.Platform,
+  currentCwd = '',
+): string | undefined {
   try {
     const url = new URL(value);
     if (url.protocol !== 'file:') return undefined;
     const localHosts = new Set(['', 'localhost', hostname().toLowerCase()]);
     const pathname = decodeURIComponent(url.pathname);
-    if (platform !== 'win32') return localHosts.has(url.hostname.toLowerCase()) ? pathname : undefined;
+    if (platform !== 'win32')
+      return localHosts.has(url.hostname.toLowerCase()) ? pathname : undefined;
 
     const drivePath = pathname.replace(/^\/([A-Za-z]:[\/])/, '$1');
     if (drivePath !== pathname) return drivePath;
@@ -287,12 +361,18 @@ interface InspectedProcess {
 }
 
 /** Reads the foreground process and its ancestors so nested shells remain owned by the outer Agent. */
-async function readUnixForegroundProcessChain(rootPid: number): Promise<InspectedProcess[] | undefined> {
+async function readUnixForegroundProcessChain(
+  rootPid: number,
+): Promise<InspectedProcess[] | undefined> {
   try {
-    const { stdout: groupOutput } = await execFileAsync('/bin/ps', ['-o', 'tpgid=', '-p', String(rootPid)], {
-      timeout: 1_000,
-      maxBuffer: 16 * 1024,
-    });
+    const { stdout: groupOutput } = await execFileAsync(
+      '/bin/ps',
+      ['-o', 'tpgid=', '-p', String(rootPid)],
+      {
+        timeout: 1_000,
+        maxBuffer: 16 * 1024,
+      },
+    );
     const foregroundGroup = Number(groupOutput.trim());
     if (!Number.isInteger(foregroundGroup) || foregroundGroup <= 0) return undefined;
     const { stdout } = await execFileAsync('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,comm=,args='], {
@@ -314,7 +394,9 @@ async function readUnixForegroundProcessChain(rootPid: number): Promise<Inspecte
     }
     const chain: InspectedProcess[] = [];
     const visited = new Set<number>();
-    const foregroundProcesses = [...processes.values()].filter((process) => process.processGroupId === foregroundGroup);
+    const foregroundProcesses = [...processes.values()].filter(
+      (process) => process.processGroupId === foregroundGroup,
+    );
     for (const foregroundProcess of foregroundProcesses) {
       let current: InspectedProcess | undefined = foregroundProcess;
       while (current && !visited.has(current.pid)) {
@@ -338,23 +420,37 @@ const INTERPRETER_AGENT_PATHS: Partial<Record<TerminalAgentKind, readonly string
 };
 
 /** Recognizes supported Provider CLIs from either native executables or fixed interpreter entrypoint paths. */
-export function recognizeTerminalAgentProcess(processName: string, commandLine = ''): TerminalAgentKind | undefined {
+export function recognizeTerminalAgentProcess(
+  processName: string,
+  commandLine = '',
+): TerminalAgentKind | undefined {
   const base = executableBaseName(processName);
-  const direct = TerminalAgentKindSchema.options.find((candidate) => base === candidate || base.startsWith(`${candidate}-`));
+  const direct = TerminalAgentKindSchema.options.find(
+    (candidate) => base === candidate || base.startsWith(`${candidate}-`),
+  );
   if (direct) return direct;
   if (!['node', 'bun', 'python', 'python3'].includes(base)) return undefined;
   const entrypoint = readInterpreterEntrypoint(commandLine, base);
   if (!entrypoint) return undefined;
   const normalizedEntrypoint = entrypoint.toLowerCase().replaceAll('\\', '/');
-  return TerminalAgentKindSchema.options.find((candidate) => INTERPRETER_AGENT_PATHS[candidate]?.some((path) => normalizedEntrypoint.includes(path)));
+  return TerminalAgentKindSchema.options.find((candidate) =>
+    INTERPRETER_AGENT_PATHS[candidate]?.some((path) => normalizedEntrypoint.includes(path)),
+  );
 }
 
 /** Extracts only the interpreter entrypoint, excluding arbitrary command arguments from identity matching. */
 function readInterpreterEntrypoint(commandLine: string, interpreter: string): string | undefined {
   const tokens: string[] = [];
   const pattern = /"([^"]*)"|'([^']*)'|(\S+)/gu;
-  for (const match of commandLine.matchAll(pattern)) tokens.push(match[1] ?? match[2] ?? match[3] ?? '');
-  const optionsWithValue = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader']);
+  for (const match of commandLine.matchAll(pattern))
+    tokens.push(match[1] ?? match[2] ?? match[3] ?? '');
+  const optionsWithValue = new Set([
+    '-r',
+    '--require',
+    '--import',
+    '--loader',
+    '--experimental-loader',
+  ]);
   const firstArgument = executableBaseName(tokens[0] ?? '') === interpreter ? 1 : 0;
   for (let index = firstArgument; index < tokens.length; index += 1) {
     const token = tokens[index] ?? '';
@@ -370,7 +466,13 @@ function readInterpreterEntrypoint(commandLine: string, interpreter: string): st
 }
 
 function executableBaseName(value: string): string {
-  return value.split(/[\\/]/u).at(-1)?.toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/u, '') ?? '';
+  return (
+    value
+      .split(/[\\/]/u)
+      .at(-1)
+      ?.toLowerCase()
+      .replace(/\.(?:exe|cmd|bat|ps1)$/u, '') ?? ''
+  );
 }
 
 const WINDOWS_DESCENDANT_SCRIPT = String.raw`
@@ -398,12 +500,23 @@ async function hasWindowsDescendantProcess(rootPid: number): Promise<boolean> {
 }
 
 /** Reads owned Windows descendants without trusting cached process state. */
-async function readWindowsDescendantProcesses(rootPid: number): Promise<InspectedProcess[] | undefined> {
+async function readWindowsDescendantProcesses(
+  rootPid: number,
+): Promise<InspectedProcess[] | undefined> {
   try {
     const executable = `${process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-    const { stdout } = await execFileAsync(executable, [
-      '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_DESCENDANT_SCRIPT, String(rootPid),
-    ], { timeout: 2_000, windowsHide: true, maxBuffer: 64 * 1024 });
+    const { stdout } = await execFileAsync(
+      executable,
+      [
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        WINDOWS_DESCENDANT_SCRIPT,
+        String(rootPid),
+      ],
+      { timeout: 2_000, windowsHide: true, maxBuffer: 64 * 1024 },
+    );
     const parsed: unknown = JSON.parse(stdout.trim() || '[]');
     const rows = Array.isArray(parsed) ? parsed : [parsed];
     return rows.flatMap((row) => {
@@ -430,10 +543,14 @@ function startUnixOwnershipHelper(processGroupId: number): OwnershipHelper | und
     'sleep 2',
     'kill -KILL -- "-$1" 2>/dev/null || true',
   ].join('; ');
-  const helper = spawnChild('/bin/sh', ['-c', script, 'hearth-terminal-owner', String(processGroupId)], {
-    detached: true,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
+  const helper = spawnChild(
+    '/bin/sh',
+    ['-c', script, 'hearth-terminal-owner', String(processGroupId)],
+    {
+      detached: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    },
+  );
   helper.stdout.resume();
   helper.stderr.resume();
   return {
@@ -482,12 +599,18 @@ $job = [HearthTerminalJob]::Attach($ProcessId)
 async function startWindowsJobHelper(processId: number): Promise<OwnershipHelper> {
   const executable = `${process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
   const helper = spawnChild(executable, buildWindowsJobHelperArgs(processId), {
-    stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
   });
   let stderr = '';
-  helper.stderr.on('data', (chunk) => { stderr = `${stderr}${chunk}`.slice(-4_096); });
+  helper.stderr.on('data', (chunk) => {
+    stderr = `${stderr}${chunk}`.slice(-4_096);
+  });
   await new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('Windows Job Object helper timed out.')), 5_000);
+    const timeout = setTimeout(
+      () => reject(new Error('Windows Job Object helper timed out.')),
+      5_000,
+    );
     const onData = (chunk: Buffer) => {
       if (!chunk.toString('utf8').includes('READY')) return;
       clearTimeout(timeout);
@@ -495,8 +618,14 @@ async function startWindowsJobHelper(processId: number): Promise<OwnershipHelper
       resolve();
     };
     helper.stdout.on('data', onData);
-    helper.once('error', (error) => { clearTimeout(timeout); reject(error); });
-    helper.once('exit', (code) => { clearTimeout(timeout); reject(new Error(`Windows Job Object helper exited with ${code}: ${stderr}`)); });
+    helper.once('error', (error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+    helper.once('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Windows Job Object helper exited with ${code}: ${stderr}`));
+    });
   });
   helper.stdout.resume();
   helper.stderr.resume();
@@ -510,7 +639,15 @@ async function startWindowsJobHelper(processId: number): Promise<OwnershipHelper
 
 /** Builds a fixed PowerShell command whose only dynamic value is the validated root PID. */
 export function buildWindowsJobHelperArgs(processId: number): string[] {
-  return ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_JOB_SCRIPT, '-ProcessId', String(processId)];
+  return [
+    '-NoLogo',
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    WINDOWS_JOB_SCRIPT,
+    '-ProcessId',
+    String(processId),
+  ];
 }
 
 const WSL_LEASE_SCRIPT = [
@@ -559,20 +696,43 @@ export function buildWslLaunchArgs(
     leasePath,
     pidPath,
     terminal: [
-      '-d', distro, '--', 'sh', '-c', WSL_LEASE_SCRIPT, 'hearth-wsl-terminal', leasePath, pidPath, cwd,
+      '-d',
+      distro,
+      '--',
+      'sh',
+      '-c',
+      WSL_LEASE_SCRIPT,
+      'hearth-wsl-terminal',
+      leasePath,
+      pidPath,
+      cwd,
       environment.HEARTH_AGENT_SESSION_ENDPOINT_FILE ?? '',
       environment.HEARTH_AGENT_SESSION_TOKEN ?? '',
       environment.HEARTH_AGENT_SESSION_SPOOL_FILE ?? '',
     ],
-    heartbeat: ['-d', distro, '--', 'sh', '-c', WSL_HEARTBEAT_SCRIPT, 'hearth-wsl-heartbeat', leasePath],
+    heartbeat: [
+      '-d',
+      distro,
+      '--',
+      'sh',
+      '-c',
+      WSL_HEARTBEAT_SCRIPT,
+      'hearth-wsl-heartbeat',
+      leasePath,
+    ],
   };
 }
 
 function startWslLeaseHelper(executable: string, heartbeatArgs: string[]): OwnershipHelper {
-  const heartbeat = spawnChild(executable, heartbeatArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const heartbeat = spawnChild(executable, heartbeatArgs, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
   heartbeat.stdout.resume();
   heartbeat.stderr.resume();
-  heartbeat.on('error', () => { /* Lease expiry remains the cleanup fallback. */ });
+  heartbeat.on('error', () => {
+    /* Lease expiry remains the cleanup fallback. */
+  });
   const timer = setInterval(() => {
     if (heartbeat.stdin.writable) heartbeat.stdin.write('renew\n');
   }, 5_000);
@@ -586,28 +746,48 @@ function startWslLeaseHelper(executable: string, heartbeatArgs: string[]): Owner
   };
 }
 
-async function readWslRootPid(executable: string, distro: string, pidPath: string): Promise<number> {
+async function readWslRootPid(
+  executable: string,
+  distro: string,
+  pidPath: string,
+): Promise<number> {
   for (let attempt = 0; attempt < 20; attempt += 1) {
     try {
-      const { stdout } = await execFileAsync(executable, ['-d', distro, '--', 'cat', pidPath], { timeout: 1_000, windowsHide: true });
+      const { stdout } = await execFileAsync(executable, ['-d', distro, '--', 'cat', pidPath], {
+        timeout: 1_000,
+        windowsHide: true,
+      });
       const pid = Number(stdout.trim());
       if (Number.isInteger(pid) && pid > 0) return pid;
-    } catch { /* The fixed wrapper may still be starting. */ }
+    } catch {
+      /* The fixed wrapper may still be starting. */
+    }
     await new Promise<void>((resolve) => setTimeout(resolve, 100));
   }
-  throw new HearthRuntimeError('TERMINAL_SPAWN_FAILED', 'WSL ownership helper did not report its Linux root PID.', true);
+  throw new HearthRuntimeError(
+    'TERMINAL_SPAWN_FAILED',
+    'WSL ownership helper did not report its Linux root PID.',
+    true,
+  );
 }
 
 function terminalEnvironment(extra?: Record<string, string>): Record<string, string> {
   const environment: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) environment[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) environment[key] = value;
   environment.TERM = environment.TERM || 'xterm-256color';
   environment.COLORTERM = environment.COLORTERM || 'truecolor';
   Object.assign(environment, extra);
   return environment;
 }
 
-function spawnPty(file: string, args: string[], input: TerminalCreateParams, cwd: string, environment?: Record<string, string>): NodePty.IPty {
+function spawnPty(
+  file: string,
+  args: string[],
+  input: TerminalCreateParams,
+  cwd: string,
+  environment?: Record<string, string>,
+): NodePty.IPty {
   try {
     return pty.spawn(file, args, {
       name: 'xterm-256color',
@@ -618,7 +798,11 @@ function spawnPty(file: string, args: string[], input: TerminalCreateParams, cwd
       ...(process.platform === 'win32' ? { useConpty: true } : {}),
     });
   } catch (error) {
-    throw new HearthRuntimeError('TERMINAL_SPAWN_FAILED', `Cannot start terminal process: ${error instanceof Error ? error.message : String(error)}`, true);
+    throw new HearthRuntimeError(
+      'TERMINAL_SPAWN_FAILED',
+      `Cannot start terminal process: ${error instanceof Error ? error.message : String(error)}`,
+      true,
+    );
   }
 }
 
@@ -627,10 +811,21 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
 
   constructor(private readonly runnerDirectory?: string) {}
 
-  async spawn(input: TerminalCreateParams, cwd: string, options?: TerminalSpawnOptions): Promise<TerminalProcessHandle> {
-    const file = process.platform === 'win32' ? (process.env.COMSPEC || 'cmd.exe') : (process.env.SHELL || '/bin/zsh');
+  async spawn(
+    input: TerminalCreateParams,
+    cwd: string,
+    options?: TerminalSpawnOptions,
+  ): Promise<TerminalProcessHandle> {
+    const file =
+      process.platform === 'win32'
+        ? process.env.COMSPEC || 'cmd.exe'
+        : process.env.SHELL || '/bin/zsh';
     const shellLaunch = this.runnerDirectory
-      ? prepareLocalShellLaunch(file, join(this.runnerDirectory, 'shell-integration'), options?.environment)
+      ? prepareLocalShellLaunch(
+          file,
+          join(this.runnerDirectory, 'shell-integration'),
+          options?.environment,
+        )
       : {
           kind: 'unknown' as const,
           args: process.platform === 'win32' ? [] : ['-l'],
@@ -641,25 +836,57 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
           originalZdotdirPresent: false,
         };
     const agentLaunch = options?.agentLaunch;
-    const runnerPath = agentLaunch && this.runnerDirectory
-      ? process.platform === 'win32'
-        ? ensureWindowsAgentRunner(this.runnerDirectory)
-        : ensurePosixAgentRunner(this.runnerDirectory)
-      : undefined;
-    const agentStatePath = agentLaunch && this.runnerDirectory
-      ? join(this.runnerDirectory, `agent-launch-state-${randomUUID()}`)
-      : undefined;
-    const agentReadyPath = agentLaunch && this.runnerDirectory
-      ? join(this.runnerDirectory, `agent-launch-ready-${randomUUID()}`)
-      : undefined;
-    const launchFile = agentLaunch && runnerPath
-      ? process.platform === 'win32' ? 'powershell.exe' : '/bin/sh'
-      : file;
-    const args = agentLaunch && runnerPath && agentStatePath && agentReadyPath
-      ? process.platform === 'win32'
-        ? ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', runnerPath, agentStatePath, agentReadyPath, file, shellLaunch.kind, shellLaunch.continuationValue, agentLaunch.executable, ...agentLaunch.args]
-        : [runnerPath, agentStatePath, agentReadyPath, file, shellLaunch.kind, shellLaunch.integrationRoot, shellLaunch.originalZdotdirPresent ? '1' : '0', shellLaunch.continuationValue, agentLaunch.executable, ...agentLaunch.args]
-      : shellLaunch.args;
+    const runnerPath =
+      agentLaunch && this.runnerDirectory
+        ? process.platform === 'win32'
+          ? ensureWindowsAgentRunner(this.runnerDirectory)
+          : ensurePosixAgentRunner(this.runnerDirectory)
+        : undefined;
+    const agentStatePath =
+      agentLaunch && this.runnerDirectory
+        ? join(this.runnerDirectory, `agent-launch-state-${randomUUID()}`)
+        : undefined;
+    const agentReadyPath =
+      agentLaunch && this.runnerDirectory
+        ? join(this.runnerDirectory, `agent-launch-ready-${randomUUID()}`)
+        : undefined;
+    const launchFile =
+      agentLaunch && runnerPath
+        ? process.platform === 'win32'
+          ? 'powershell.exe'
+          : '/bin/sh'
+        : file;
+    const args =
+      agentLaunch && runnerPath && agentStatePath && agentReadyPath
+        ? process.platform === 'win32'
+          ? [
+              '-NoLogo',
+              '-NoProfile',
+              '-ExecutionPolicy',
+              'Bypass',
+              '-File',
+              runnerPath,
+              agentStatePath,
+              agentReadyPath,
+              file,
+              shellLaunch.kind,
+              shellLaunch.continuationValue,
+              agentLaunch.executable,
+              ...agentLaunch.args,
+            ]
+          : [
+              runnerPath,
+              agentStatePath,
+              agentReadyPath,
+              file,
+              shellLaunch.kind,
+              shellLaunch.integrationRoot,
+              shellLaunch.originalZdotdirPresent ? '1' : '0',
+              shellLaunch.continuationValue,
+              agentLaunch.executable,
+              ...agentLaunch.args,
+            ]
+        : shellLaunch.args;
     const environment = agentLaunch
       ? options?.environment
       : { ...options?.environment, ...shellLaunch.environment };
@@ -681,8 +908,16 @@ export class LocalExecutionTargetAdapter implements ExecutionTargetAdapter {
           agentReadyPath,
         );
       } catch (error) {
-        try { child.kill(); } catch { /* Failed ownership setup still closes the ConPTY root. */ }
-        throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Cannot establish Windows Job Object ownership: ${error instanceof Error ? error.message : String(error)}`, true);
+        try {
+          child.kill();
+        } catch {
+          /* Failed ownership setup still closes the ConPTY root. */
+        }
+        throw new HearthRuntimeError(
+          'TERMINAL_TARGET_UNAVAILABLE',
+          `Cannot establish Windows Job Object ownership: ${error instanceof Error ? error.message : String(error)}`,
+          true,
+        );
       }
     }
     return new NodePtyHandle(
@@ -734,9 +969,14 @@ function ensureWindowsAgentRunner(directory: string): string {
     '',
   ].join('\r\n');
   try {
-    if (!existsSync(path) || readRunner(path) !== source) writeFileSync(path, source, { mode: 0o600 });
+    if (!existsSync(path) || readRunner(path) !== source)
+      writeFileSync(path, source, { mode: 0o600 });
   } catch (error) {
-    throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Cannot prepare the Windows agent launcher: ${error instanceof Error ? error.message : String(error)}`, true);
+    throw new HearthRuntimeError(
+      'TERMINAL_TARGET_UNAVAILABLE',
+      `Cannot prepare the Windows agent launcher: ${error instanceof Error ? error.message : String(error)}`,
+      true,
+    );
   }
   return path;
 }
@@ -780,9 +1020,14 @@ export function ensurePosixAgentRunner(directory: string): string {
     '',
   ].join('\n');
   try {
-    if (!existsSync(path) || readRunner(path) !== source) writeFileSync(path, source, { mode: 0o600 });
+    if (!existsSync(path) || readRunner(path) !== source)
+      writeFileSync(path, source, { mode: 0o600 });
   } catch (error) {
-    throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Cannot prepare the Agent launcher: ${error instanceof Error ? error.message : String(error)}`, true);
+    throw new HearthRuntimeError(
+      'TERMINAL_TARGET_UNAVAILABLE',
+      `Cannot prepare the Agent launcher: ${error instanceof Error ? error.message : String(error)}`,
+      true,
+    );
   }
   return path;
 }
@@ -803,10 +1048,23 @@ function readRunner(path: string): string {
 export class WslExecutionTargetAdapter implements ExecutionTargetAdapter {
   readonly kind = 'wsl' as const;
 
-  async spawn(input: TerminalCreateParams, cwd: string, options?: TerminalSpawnOptions): Promise<TerminalProcessHandle> {
-    if (process.platform !== 'win32' || input.target.kind !== 'wsl') throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', 'WSL is only available on Windows.', true);
+  async spawn(
+    input: TerminalCreateParams,
+    cwd: string,
+    options?: TerminalSpawnOptions,
+  ): Promise<TerminalProcessHandle> {
+    if (process.platform !== 'win32' || input.target.kind !== 'wsl')
+      throw new HearthRuntimeError(
+        'TERMINAL_TARGET_UNAVAILABLE',
+        'WSL is only available on Windows.',
+        true,
+      );
     const executable = `${process.env.WINDIR ?? 'C:\\Windows'}\\System32\\wsl.exe`;
-    try { accessSync(executable, constants.X_OK); } catch { throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', 'wsl.exe is unavailable.', true); }
+    try {
+      accessSync(executable, constants.X_OK);
+    } catch {
+      throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', 'wsl.exe is unavailable.', true);
+    }
     const leaseId = randomUUID();
     const incarnation = randomUUID();
     const args = buildWslLaunchArgs(input.target.distro, leaseId, cwd, options?.environment);
@@ -815,12 +1073,30 @@ export class WslExecutionTargetAdapter implements ExecutionTargetAdapter {
     try {
       child = spawnPty(executable, args.terminal, input, homedir(), options?.environment);
       const rootPid = await readWslRootPid(executable, input.target.distro, args.pidPath);
-      return new NodePtyHandle(child, input.target, {
-        kind: 'wsl-scope', distro: input.target.distro, rootPid, incarnation, leaseId,
-      }, 'wsl', 'wsl', false, cwd, false, ownershipHelper);
+      return new NodePtyHandle(
+        child,
+        input.target,
+        {
+          kind: 'wsl-scope',
+          distro: input.target.distro,
+          rootPid,
+          incarnation,
+          leaseId,
+        },
+        'wsl',
+        'wsl',
+        false,
+        cwd,
+        false,
+        ownershipHelper,
+      );
     } catch (error) {
       ownershipHelper.release(true);
-      try { child?.kill(); } catch { /* Spawn failure owns best-effort cleanup. */ }
+      try {
+        child?.kill();
+      } catch {
+        /* Spawn failure owns best-effort cleanup. */
+      }
       throw error;
     }
   }
@@ -831,28 +1107,74 @@ export class SystemOpenSshExecutionTargetAdapter implements ExecutionTargetAdapt
 
   constructor(private readonly targets: SshTargetManager) {}
 
-  async spawn(input: TerminalCreateParams, _cwd: string, options?: TerminalSpawnOptions): Promise<TerminalProcessHandle> {
-    if (input.target.kind !== 'ssh') throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', 'SSH target is invalid.');
+  async spawn(
+    input: TerminalCreateParams,
+    _cwd: string,
+    options?: TerminalSpawnOptions,
+  ): Promise<TerminalProcessHandle> {
+    if (input.target.kind !== 'ssh')
+      throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', 'SSH target is invalid.');
     const target = this.targets.require(input.target.connectionProfileId);
     await resolveSshTarget(target);
     const executable = findSystemSsh();
-    if (!executable) throw new HearthRuntimeError('SSH_CLIENT_UNAVAILABLE', 'System OpenSSH client is unavailable.');
-    const child = spawnPty(executable, buildSystemSshArgs(target), input, homedir(), options?.environment);
+    if (!executable)
+      throw new HearthRuntimeError(
+        'SSH_CLIENT_UNAVAILABLE',
+        'System OpenSSH client is unavailable.',
+      );
+    const child = spawnPty(
+      executable,
+      buildSystemSshArgs(target),
+      input,
+      homedir(),
+      options?.environment,
+    );
     const identity = { pid: child.pid, creationTime: Date.now() };
     if (process.platform === 'win32') {
       try {
         const helper = await startWindowsJobHelper(child.pid);
-        return new NodePtyHandle(child, input.target, { kind: 'ssh-transport', localProcess: identity }, 'ssh', 'ssh', false, _cwd, false, helper);
+        return new NodePtyHandle(
+          child,
+          input.target,
+          { kind: 'ssh-transport', localProcess: identity },
+          'ssh',
+          'ssh',
+          false,
+          _cwd,
+          false,
+          helper,
+        );
       } catch (error) {
-        try { child.kill(); } catch { /* Failed ownership setup still closes the SSH transport. */ }
-        throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Cannot establish Windows SSH transport ownership: ${error instanceof Error ? error.message : String(error)}`, true);
+        try {
+          child.kill();
+        } catch {
+          /* Failed ownership setup still closes the SSH transport. */
+        }
+        throw new HearthRuntimeError(
+          'TERMINAL_TARGET_UNAVAILABLE',
+          `Cannot establish Windows SSH transport ownership: ${error instanceof Error ? error.message : String(error)}`,
+          true,
+        );
       }
     }
-    return new NodePtyHandle(child, input.target, { kind: 'ssh-transport', localProcess: identity }, 'ssh', 'ssh', false, _cwd, true);
+    return new NodePtyHandle(
+      child,
+      input.target,
+      { kind: 'ssh-transport', localProcess: identity },
+      'ssh',
+      'ssh',
+      false,
+      _cwd,
+      true,
+    );
   }
 }
 
-export function inferTerminalExit(target: TerminalExecutionTarget, code: number, signal?: number): TerminalExit {
+export function inferTerminalExit(
+  target: TerminalExecutionTarget,
+  code: number,
+  signal?: number,
+): TerminalExit {
   return {
     code,
     ...(signal !== undefined ? { signal: String(signal) } : {}),

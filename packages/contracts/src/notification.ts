@@ -7,10 +7,20 @@ export type NotificationTiming = z.infer<typeof NotificationTimingSchema>;
 export const NotificationSoundModeSchema = z.enum(['system', 'application']);
 export type NotificationSoundMode = z.infer<typeof NotificationSoundModeSchema>;
 
-export const NotificationAuthorizationSchema = z.enum(['authorized', 'denied', 'not-determined', 'unknown']);
+export const NotificationAuthorizationSchema = z.enum([
+  'authorized',
+  'denied',
+  'not-determined',
+  'unknown',
+]);
 export type NotificationAuthorization = z.infer<typeof NotificationAuthorizationSchema>;
 
-export const NotificationSettingSchema = z.enum(['enabled', 'disabled', 'not-supported', 'unknown']);
+export const NotificationSettingSchema = z.enum([
+  'enabled',
+  'disabled',
+  'not-supported',
+  'unknown',
+]);
 
 export const NotificationPermissionStatusSchema = z.object({
   authorization: NotificationAuthorizationSchema,
@@ -21,7 +31,15 @@ export const NotificationPermissionStatusSchema = z.object({
 export type NotificationPermissionStatus = z.infer<typeof NotificationPermissionStatusSchema>;
 
 export const NotificationDispatchResultSchema = z.object({
-  state: z.enum(['shown', 'skipped-policy', 'skipped-duplicate', 'unsupported', 'permission-blocked', 'failed', 'unknown']),
+  state: z.enum([
+    'shown',
+    'skipped-policy',
+    'skipped-duplicate',
+    'unsupported',
+    'permission-blocked',
+    'failed',
+    'unknown',
+  ]),
   error: z.string().max(512).optional(),
 });
 export type NotificationDispatchResult = z.infer<typeof NotificationDispatchResultSchema>;

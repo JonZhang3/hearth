@@ -39,9 +39,10 @@ describe('filterComparisonTargets', () => {
       branch('origin/feature-1'),
     ];
 
-    expect(filterComparisonTargets(branches, 'current', null, 'release', 10).map((target) => target.name)).toEqual([
-      'origin/release-1',
-      'origin/release-2',
-    ]);
+    expect(
+      filterComparisonTargets(branches, 'current', null, 'release', 10).map(
+        (target) => target.name,
+      ),
+    ).toEqual(['origin/release-1', 'origin/release-2']);
   });
 });

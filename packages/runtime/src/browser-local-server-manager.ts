@@ -53,26 +53,49 @@ export class BrowserLocalServerManager {
   /** Performs one bounded process and HTTP discovery pass for a Workspace. */
   private async scan(workspaceId: WorkspaceId): Promise<BrowserLocalServer[]> {
     const workspace = this.storage.getWorkspace(workspaceId);
-    if (!workspace || workspace.availability !== 'available' || process.platform === 'win32') return [];
+    if (!workspace || workspace.availability !== 'available' || process.platform === 'win32')
+      return [];
 
-    const [listeners, processTree] = await Promise.all([listListeningProcesses(), readProcessTree()]);
-    const candidates = filterInternalProcesses(listeners, this.internalProcesses).slice(0, MAX_CANDIDATES);
+    const [listeners, processTree] = await Promise.all([
+      listListeningProcesses(),
+      readProcessTree(),
+    ]);
+    const candidates = filterInternalProcesses(listeners, this.internalProcesses).slice(
+      0,
+      MAX_CANDIDATES,
+    );
     const cwdCache = new Map<number, Promise<string | undefined>>();
-    const relatedPids = new Set((await Promise.all([...new Set(candidates.map((listener) => listener.pid))].map(async (pid) =>
-      await isWorkspaceProcess(pid, workspace.path, processTree, cwdCache) ? pid : undefined,
-    ))).filter((pid): pid is number => pid !== undefined));
+    const relatedPids = new Set(
+      (
+        await Promise.all(
+          [...new Set(candidates.map((listener) => listener.pid))].map(async (pid) =>
+            (await isWorkspaceProcess(pid, workspace.path, processTree, cwdCache))
+              ? pid
+              : undefined,
+          ),
+        )
+      ).filter((pid): pid is number => pid !== undefined),
+    );
     const related = candidates.filter((listener) => relatedPids.has(listener.pid));
 
     const unique = new Map<number, ListenerProcess>();
-    for (const listener of related) if (!unique.has(listener.port)) unique.set(listener.port, listener);
-    const probed = await mapWithConcurrency([...unique.values()], WEB_PROBE_CONCURRENCY, (listener) => this.probeBrowserServer(listener));
-    return probed.filter((server): server is BrowserLocalServer => server !== undefined)
+    for (const listener of related)
+      if (!unique.has(listener.port)) unique.set(listener.port, listener);
+    const probed = await mapWithConcurrency(
+      [...unique.values()],
+      WEB_PROBE_CONCURRENCY,
+      (listener) => this.probeBrowserServer(listener),
+    );
+    return probed
+      .filter((server): server is BrowserLocalServer => server !== undefined)
       .sort((left, right) => left.port - right.port)
       .slice(0, MAX_VISIBLE_SERVERS);
   }
 
   /** Reuses recent positive and negative web probes while the owning process is unchanged. */
-  private async probeBrowserServer(listener: ListenerProcess): Promise<BrowserLocalServer | undefined> {
+  private async probeBrowserServer(
+    listener: ListenerProcess,
+  ): Promise<BrowserLocalServer | undefined> {
     const key = `${listener.pid}:${listener.port}`;
     const now = Date.now();
     const cached = this.probeCache.get(key);
@@ -87,12 +110,19 @@ export class BrowserLocalServerManager {
 }
 
 /** Excludes Runtime-owned listeners while preserving user-owned services with the same process name. */
-export function filterInternalProcesses(listeners: readonly ListenerProcess[], registry?: Pick<InternalProcessRegistry, 'has'>): ListenerProcess[] {
+export function filterInternalProcesses(
+  listeners: readonly ListenerProcess[],
+  registry?: Pick<InternalProcessRegistry, 'has'>,
+): ListenerProcess[] {
   return listeners.filter(({ pid }) => !registry?.has(pid));
 }
 
 /** Runs asynchronous work with a fixed upper bound and preserves input ordering. */
-export async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<R>,
+): Promise<R[]> {
   const results = new Array<R>(items.length);
   let cursor = 0;
   const worker = async (): Promise<void> => {
@@ -118,7 +148,8 @@ export function parseListeningProcesses(output: string): ListenerProcess[] {
       name = line.slice(1).trim();
     } else if (line.startsWith('n') && pid) {
       const port = Number.parseInt(/:(\d+)(?:\s|$)/u.exec(line)?.[1] ?? '', 10);
-      if (Number.isInteger(port) && port > 0 && port <= 65_535) result.push({ pid, name: name || 'Local server', port });
+      if (Number.isInteger(port) && port > 0 && port <= 65_535)
+        result.push({ pid, name: name || 'Local server', port });
     }
   }
   return result;
@@ -127,7 +158,11 @@ export function parseListeningProcesses(output: string): ListenerProcess[] {
 async function listListeningProcesses(): Promise<ListenerProcess[]> {
   try {
     const executable = process.platform === 'darwin' ? '/usr/sbin/lsof' : 'lsof';
-    const { stdout } = await execFile(executable, ['-iTCP', '-sTCP:LISTEN', '-P', '-n', '-F', 'pcn'], { timeout: 2_000, maxBuffer: 512 * 1024 });
+    const { stdout } = await execFile(
+      executable,
+      ['-iTCP', '-sTCP:LISTEN', '-P', '-n', '-F', 'pcn'],
+      { timeout: 2_000, maxBuffer: 512 * 1024 },
+    );
     return parseListeningProcesses(stdout);
   } catch {
     return [];
@@ -136,7 +171,10 @@ async function listListeningProcesses(): Promise<ListenerProcess[]> {
 
 async function readProcessTree(): Promise<Map<number, ProcessDetails>> {
   try {
-    const { stdout } = await execFile('ps', ['-axo', 'pid=,ppid=,command='], { timeout: 2_000, maxBuffer: 2 * 1024 * 1024 });
+    const { stdout } = await execFile('ps', ['-axo', 'pid=,ppid=,command='], {
+      timeout: 2_000,
+      maxBuffer: 2 * 1024 * 1024,
+    });
     const result = new Map<number, ProcessDetails>();
     for (const line of stdout.split(/\r?\n/u)) {
       const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/u.exec(line);
@@ -148,7 +186,12 @@ async function readProcessTree(): Promise<Map<number, ProcessDetails>> {
   }
 }
 
-async function isWorkspaceProcess(pid: number, workspacePath: string, processes: ReadonlyMap<number, ProcessDetails>, cwdCache: Map<number, Promise<string | undefined>>): Promise<boolean> {
+async function isWorkspaceProcess(
+  pid: number,
+  workspacePath: string,
+  processes: ReadonlyMap<number, ProcessDetails>,
+  cwdCache: Map<number, Promise<string | undefined>>,
+): Promise<boolean> {
   const root = resolve(workspacePath);
   const checked = new Set<number>();
   let currentPid = pid;
@@ -175,20 +218,34 @@ async function isWorkspaceProcess(pid: number, workspacePath: string, processes:
 function isPathWithin(root: string, candidate: string): boolean {
   const normalizedRoot = resolve(root);
   const normalizedCandidate = resolve(candidate);
-  return normalizedCandidate === normalizedRoot || normalizedCandidate.startsWith(`${normalizedRoot}${sep}`);
+  return (
+    normalizedCandidate === normalizedRoot ||
+    normalizedCandidate.startsWith(`${normalizedRoot}${sep}`)
+  );
 }
 
-async function probeBrowserServer(listener: ListenerProcess): Promise<BrowserLocalServer | undefined> {
+async function probeBrowserServer(
+  listener: ListenerProcess,
+): Promise<BrowserLocalServer | undefined> {
   for (const protocol of ['http', 'https'] as const) {
     const url = `${protocol}://localhost:${listener.port}/`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1_000);
     try {
-      const response = await fetch(url, { signal: controller.signal, headers: { accept: 'text/html' } });
+      const response = await fetch(url, {
+        signal: controller.signal,
+        headers: { accept: 'text/html' },
+      });
       const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
       if (response.ok && (contentType.includes('text/html') || contentType === '')) {
         await response.body?.cancel();
-        return { host: 'localhost', port: listener.port, url, processName: listener.name, pid: listener.pid };
+        return {
+          host: 'localhost',
+          port: listener.port,
+          url,
+          processName: listener.name,
+          pid: listener.pid,
+        };
       }
       await response.body?.cancel();
     } catch {

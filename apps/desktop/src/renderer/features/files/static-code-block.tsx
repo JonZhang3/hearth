@@ -4,12 +4,22 @@ import { cn } from '@hearth/ui/lib/utils';
 import { resolveLanguageId, type SyntaxLanguageId } from './language';
 import ShikiWorker from './shiki-worker?worker';
 
-interface HighlightToken { content: string; color?: string; fontStyle?: number }
-interface HighlightResult { light: HighlightToken[][]; dark: HighlightToken[][] }
+interface HighlightToken {
+  content: string;
+  color?: string;
+  fontStyle?: number;
+}
+interface HighlightResult {
+  light: HighlightToken[][];
+  dark: HighlightToken[][];
+}
 
 let worker: Worker | undefined;
 let requestId = 0;
-const requests = new Map<number, { resolve: (result: HighlightResult) => void; reject: (error: Error) => void }>();
+const requests = new Map<
+  number,
+  { resolve: (result: HighlightResult) => void; reject: (error: Error) => void }
+>();
 
 function getWorker(): Worker {
   if (worker) return worker;
@@ -34,19 +44,68 @@ function highlight(code: string, language: SyntaxLanguageId): Promise<HighlightR
 }
 
 function Tokens({ lines }: { lines: HighlightToken[][] }) {
-  return <>{lines.map((line, lineIndex) => <span key={lineIndex}>{line.map((token, tokenIndex) => <span key={tokenIndex} style={{ color: token.color, fontStyle: token.fontStyle && token.fontStyle & 1 ? 'italic' : undefined, fontWeight: token.fontStyle && token.fontStyle & 2 ? 700 : undefined, textDecoration: token.fontStyle && token.fontStyle & 4 ? 'underline' : token.fontStyle && token.fontStyle & 8 ? 'line-through' : undefined }}>{token.content}</span>)}{lineIndex < lines.length - 1 ? '\n' : null}</span>)}</>;
+  return (
+    <>
+      {lines.map((line, lineIndex) => (
+        <span key={lineIndex}>
+          {line.map((token, tokenIndex) => (
+            <span
+              key={tokenIndex}
+              style={{
+                color: token.color,
+                fontStyle: token.fontStyle && token.fontStyle & 1 ? 'italic' : undefined,
+                fontWeight: token.fontStyle && token.fontStyle & 2 ? 700 : undefined,
+                textDecoration:
+                  token.fontStyle && token.fontStyle & 4
+                    ? 'underline'
+                    : token.fontStyle && token.fontStyle & 8
+                      ? 'line-through'
+                      : undefined,
+              }}
+            >
+              {token.content}
+            </span>
+          ))}
+          {lineIndex < lines.length - 1 ? '\n' : null}
+        </span>
+      ))}
+    </>
+  );
 }
 
 /** Renders a code fence without mounting a Monaco editor or language-service worker. */
-export function StaticCodeBlock({ code, language, className }: { code: string; language?: string; className?: string }) {
+export function StaticCodeBlock({
+  code,
+  language,
+  className,
+}: {
+  code: string;
+  language?: string;
+  className?: string;
+}) {
   const languageId = language ? resolveLanguageId(language) : 'text';
   const [result, setResult] = useState<HighlightResult>();
   useEffect(() => {
     let active = true;
-    void highlight(code, languageId).then((next) => { if (active) setResult(next); }).catch(() => undefined);
-    return () => { active = false; };
+    void highlight(code, languageId)
+      .then((next) => {
+        if (active) setResult(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
   }, [code, languageId]);
   const codeClassName = cn('code-font-size', className);
   if (!result) return <code className={codeClassName}>{code}</code>;
-  return <code className={codeClassName}><span className="dark:hidden"><Tokens lines={result.light} /></span><span className="hidden dark:inline"><Tokens lines={result.dark} /></span></code>;
+  return (
+    <code className={codeClassName}>
+      <span className="dark:hidden">
+        <Tokens lines={result.light} />
+      </span>
+      <span className="hidden dark:inline">
+        <Tokens lines={result.dark} />
+      </span>
+    </code>
+  );
 }

@@ -36,7 +36,12 @@ import { WslAgentHookRelayManager } from './wsl-agent-hook-relay.ts';
 const MAX_REQUEST_BYTES = 256 * 1024;
 const MANAGED_MARKER = 'hearth-agent-session';
 const MANAGED_HOOK_TIMEOUT_SECONDS = 10;
-const CONFIG_ENV_KEYS = ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'OPENCODE_CONFIG_DIR', 'PI_CODING_AGENT_DIR'] as const;
+const CONFIG_ENV_KEYS = [
+  'CODEX_HOME',
+  'CLAUDE_CONFIG_DIR',
+  'OPENCODE_CONFIG_DIR',
+  'PI_CODING_AGENT_DIR',
+] as const;
 const AGENT_KINDS = TerminalAgentKindSchema.options;
 const execFileAsync = promisify(execFile);
 const ENDPOINT_FILE_NAME = 'endpoint.env';
@@ -93,7 +98,10 @@ export class AgentSessionBridge {
   private reconciliationTail: Promise<void> = Promise.resolve();
   private readonly wslRelays: WslAgentHookRelayManager;
 
-  constructor(private readonly storage: RuntimeStorage, private readonly scriptsDirectory: string) {
+  constructor(
+    private readonly storage: RuntimeStorage,
+    private readonly scriptsDirectory: string,
+  ) {
     this.wslRelays = new WslAgentHookRelayManager({
       scriptsDirectory,
       endpoint: () => this.endpoint,
@@ -112,7 +120,8 @@ export class AgentSessionBridge {
       this.server!.listen(0, '127.0.0.1', () => resolve());
     });
     const address = this.server.address();
-    if (!address || typeof address === 'string') throw new Error('Agent session bridge did not bind a TCP port.');
+    if (!address || typeof address === 'string')
+      throw new Error('Agent session bridge did not bind a TCP port.');
     this.endpoint = `http://127.0.0.1:${address.port}`;
     writeEndpointFile(join(this.scriptsDirectory, ENDPOINT_FILE_NAME), this.endpoint);
     if (this.hooksEnabled) {
@@ -146,11 +155,17 @@ export class AgentSessionBridge {
     return this.hooksEnabled;
   }
 
-  register(binding: Omit<BridgeBinding, 'preserveRecoveryOnEnd' | 'turnSequence'>): { token: string; env: Record<string, string>; replay: () => void } {
+  register(binding: Omit<BridgeBinding, 'preserveRecoveryOnEnd' | 'turnSequence'>): {
+    token: string;
+    env: Record<string, string>;
+    replay: () => void;
+  } {
     if (!this.endpoint) throw new Error('Agent session bridge is not started.');
     const token = randomBytes(32).toString('hex');
     const spoolDirectory = join(this.scriptsDirectory, 'spool');
-    const paneHash = createHash('sha256').update(`${binding.workspaceId}\0${binding.tabId}\0${binding.paneId}`).digest('hex');
+    const paneHash = createHash('sha256')
+      .update(`${binding.workspaceId}\0${binding.tabId}\0${binding.paneId}`)
+      .digest('hex');
     const spoolFile = join(spoolDirectory, `${paneHash}.jsonl`);
     this.bindings.set(token, {
       ...binding,
@@ -215,25 +230,51 @@ export class AgentSessionBridge {
       const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean).slice(-1_024);
       writeFileSync(path, '', { mode: 0o600 });
       for (const line of lines) {
-        const record = JSON.parse(line) as { source?: unknown; payload?: unknown; receivedAt?: unknown };
+        const record = JSON.parse(line) as {
+          source?: unknown;
+          payload?: unknown;
+          receivedAt?: unknown;
+        };
         const source = TerminalAgentKindSchema.safeParse(record.source);
-        if (!source.success || !record.payload || typeof record.payload !== 'object' || Array.isArray(record.payload)) continue;
-        if (typeof record.receivedAt === 'number' && record.receivedAt < Date.now() - 7 * 24 * 60 * 60_000) continue;
-        const normalized = normalizeHookPayload(source.data, record.payload as Record<string, unknown>);
+        if (
+          !source.success ||
+          !record.payload ||
+          typeof record.payload !== 'object' ||
+          Array.isArray(record.payload)
+        )
+          continue;
+        if (
+          typeof record.receivedAt === 'number' &&
+          record.receivedAt < Date.now() - 7 * 24 * 60 * 60_000
+        )
+          continue;
+        const normalized = normalizeHookPayload(
+          source.data,
+          record.payload as Record<string, unknown>,
+        );
         if (!normalized) continue;
-        if (binding && normalized.sessionFileCandidate) binding.sessionFile = normalized.sessionFileCandidate;
+        if (binding && normalized.sessionFileCandidate)
+          binding.sessionFile = normalized.sessionFileCandidate;
         if (binding && normalized.resetTurn) binding.turnSequence += 1;
         this.updateListener?.({
           token,
           kind: source.data,
           activity: normalized.activity === 'working' ? 'unknown' : normalized.activity,
           ...(normalized.session ? { providerSessionId: normalized.session.id } : {}),
-          ...(normalized.chatTitle ? { chatTitle: normalized.chatTitle.title, chatTitleSource: normalized.chatTitle.source } : {}),
+          ...(normalized.chatTitle
+            ? {
+                chatTitle: normalized.chatTitle.title,
+                chatTitleSource: normalized.chatTitle.source,
+              }
+            : {}),
           ...normalized.notification,
-        ...(normalized.modelId ? { modelId: normalized.modelId } : {}),
-        ...(normalized.metadataOnly ? { metadataOnly: true } : {}),
+          ...(normalized.modelId ? { modelId: normalized.modelId } : {}),
+          ...(normalized.metadataOnly ? { metadataOnly: true } : {}),
           ...(normalized.notification.lastAssistantMessage
-            ? { lastAssistantMessageAt: normalized.eventAt ?? normalizeEventTimestamp(record.receivedAt) }
+            ? {
+                lastAssistantMessageAt:
+                  normalized.eventAt ?? normalizeEventTimestamp(record.receivedAt),
+              }
             : {}),
           ...(normalized.resetTurn ? { resetTurn: true } : {}),
           ended: normalized.ended,
@@ -281,7 +322,11 @@ export class AgentSessionBridge {
   }
 
   /** Resolves the current Provider-owned title for one authenticated Terminal binding. */
-  async resolveSessionTitle(token: string, kind: TerminalAgentKind, providerSessionId: string): Promise<AgentSessionMetadata | undefined> {
+  async resolveSessionTitle(
+    token: string,
+    kind: TerminalAgentKind,
+    providerSessionId: string,
+  ): Promise<AgentSessionMetadata | undefined> {
     const binding = this.bindings.get(token);
     if (!binding) return undefined;
     return readAgentSessionMetadata({
@@ -302,7 +347,10 @@ export class AgentSessionBridge {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 
-  private async handle(request: IncomingMessage, response: import('node:http').ServerResponse): Promise<void> {
+  private async handle(
+    request: IncomingMessage,
+    response: import('node:http').ServerResponse,
+  ): Promise<void> {
     const source = readSource(request.url);
     const token = request.headers['x-hearth-agent-session-token'];
     const binding = typeof token === 'string' ? this.bindings.get(token) : undefined;
@@ -331,11 +379,21 @@ export class AgentSessionBridge {
       if (normalized.sessionFileCandidate) binding.sessionFile = normalized.sessionFileCandidate;
       if (normalized.resetTurn) {
         binding.turnSequence += 1;
-        binding.turnTranscriptOffset = binding.sessionFile ? (readFileSize(binding.sessionFile) ?? 0) : undefined;
+        binding.turnTranscriptOffset = binding.sessionFile
+          ? (readFileSize(binding.sessionFile) ?? 0)
+          : undefined;
       }
       if (normalized.ended && !binding.preserveRecoveryOnEnd) {
-        this.storage.deleteTerminalAgentRecovery(binding.workspaceId, binding.tabId, binding.paneId);
-      } else if (!normalized.ended && normalized.session && (source !== 'pi' || normalized.session.sessionFile)) {
+        this.storage.deleteTerminalAgentRecovery(
+          binding.workspaceId,
+          binding.tabId,
+          binding.paneId,
+        );
+      } else if (
+        !normalized.ended &&
+        normalized.session &&
+        (source !== 'pi' || normalized.session.sessionFile)
+      ) {
         const now = new Date().toISOString();
         this.storage.saveTerminalAgentRecovery({
           workspaceId: binding.workspaceId,
@@ -345,7 +403,9 @@ export class AgentSessionBridge {
           config: binding.config,
           agentKind: source,
           providerSessionId: normalized.session.id,
-          ...(normalized.session.sessionFile ? { sessionFile: normalized.session.sessionFile } : {}),
+          ...(normalized.session.sessionFile
+            ? { sessionFile: normalized.session.sessionFile }
+            : {}),
           status: 'live',
           capturedAt: now,
           updatedAt: now,
@@ -357,18 +417,35 @@ export class AgentSessionBridge {
         kind: source,
         activity: normalized.activity,
         ...(normalized.session ? { providerSessionId: normalized.session.id } : {}),
-        ...(normalized.chatTitle ? { chatTitle: normalized.chatTitle.title, chatTitleSource: normalized.chatTitle.source } : {}),
+        ...(normalized.chatTitle
+          ? { chatTitle: normalized.chatTitle.title, chatTitleSource: normalized.chatTitle.source }
+          : {}),
         ...normalized.notification,
         ...(normalized.modelId ? { modelId: normalized.modelId } : {}),
         ...(normalized.metadataOnly ? { metadataOnly: true } : {}),
-        ...(normalized.notification.lastAssistantMessage ? { lastAssistantMessageAt: normalized.eventAt ?? receivedAt } : {}),
+        ...(normalized.notification.lastAssistantMessage
+          ? { lastAssistantMessageAt: normalized.eventAt ?? receivedAt }
+          : {}),
         ...(normalized.resetTurn ? { resetTurn: true } : {}),
         ...(normalized.userSubmitted ? { userSubmitted: true } : {}),
         ended: normalized.ended,
       });
       response.writeHead(204).end();
-      if (normalized.activity === 'done' && !normalized.notification.lastAssistantMessage && binding.sessionFile && binding.turnTranscriptOffset !== undefined) {
-        void this.enrichCompletion(token as string, source, normalized, binding.sessionFile, binding.turnTranscriptOffset, turnSequence, receivedAt);
+      if (
+        normalized.activity === 'done' &&
+        !normalized.notification.lastAssistantMessage &&
+        binding.sessionFile &&
+        binding.turnTranscriptOffset !== undefined
+      ) {
+        void this.enrichCompletion(
+          token as string,
+          source,
+          normalized,
+          binding.sessionFile,
+          binding.turnTranscriptOffset,
+          turnSequence,
+          receivedAt,
+        );
       }
     } catch {
       response.writeHead(400).end();
@@ -408,7 +485,8 @@ export class AgentSessionBridge {
         activity: 'done',
         providerSessionId,
         lastAssistantMessage: lastAssistantResponse.message,
-        lastAssistantMessageAt: lastAssistantResponse.respondedAt ?? normalized.eventAt ?? receivedAt,
+        lastAssistantMessageAt:
+          lastAssistantResponse.respondedAt ?? normalized.eventAt ?? receivedAt,
         ended: normalized.ended,
       });
       return;
@@ -419,7 +497,11 @@ export class AgentSessionBridge {
 /** Reads a transcript boundary without allowing file failures to affect hook delivery. */
 function readFileSize(path: string | undefined): number | undefined {
   if (!path) return undefined;
-  try { return statSync(path).size; } catch { return undefined; }
+  try {
+    return statSync(path).size;
+  } catch {
+    return undefined;
+  }
 }
 
 function readSource(url: string | undefined): TerminalAgentKind | undefined {
@@ -445,7 +527,8 @@ async function readJsonBody(request: IncomingMessage): Promise<Record<string, un
     request.once('error', reject);
   });
   const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Agent hook payload is invalid.');
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+    throw new Error('Agent hook payload is invalid.');
   return parsed as Record<string, unknown>;
 }
 
@@ -474,26 +557,32 @@ function normalizeHookPayload(
   source: TerminalAgentKind,
   payload: Record<string, unknown>,
 ): NormalizedHookPayload | undefined {
-  const properties = payload.properties && typeof payload.properties === 'object'
-    ? payload.properties as Record<string, unknown>
-    : payload;
-  const idValue = source === 'opencode'
-    ? properties.sessionID ?? properties.sessionId ?? payload.sessionID
-    : properties.session_id ?? payload.session_id;
-  const sessionFileValue = source === 'pi'
-    ? properties.session_file ?? payload.session_file
-    : source === 'claude' || source === 'codex'
-      ? properties.transcript_path ?? properties.transcriptPath ?? payload.transcript_path ?? payload.transcriptPath
+  const properties =
+    payload.properties && typeof payload.properties === 'object'
+      ? (payload.properties as Record<string, unknown>)
+      : payload;
+  const idValue =
+    source === 'opencode'
+      ? (properties.sessionID ?? properties.sessionId ?? payload.sessionID)
+      : (properties.session_id ?? payload.session_id);
+  const sessionFileValue =
+    source === 'pi'
+      ? (properties.session_file ?? payload.session_file)
+      : source === 'claude' || source === 'codex'
+        ? (properties.transcript_path ??
+          properties.transcriptPath ??
+          payload.transcript_path ??
+          payload.transcriptPath)
+        : undefined;
+  const sessionFileCandidate =
+    typeof sessionFileValue === 'string' &&
+    sessionFileValue.length <= 4_096 &&
+    isAbsolute(sessionFileValue) &&
+    !/[\u0000-\u001f\u007f]/u.test(sessionFileValue)
+      ? sessionFileValue
       : undefined;
-  const sessionFileCandidate = typeof sessionFileValue === 'string'
-    && sessionFileValue.length <= 4_096
-    && isAbsolute(sessionFileValue)
-    && !/[\u0000-\u001f\u007f]/u.test(sessionFileValue)
-    ? sessionFileValue
-    : undefined;
-  const safeSessionFile = sessionFileCandidate && existsSync(sessionFileCandidate)
-    ? sessionFileCandidate
-    : undefined;
+  const safeSessionFile =
+    sessionFileCandidate && existsSync(sessionFileCandidate) ? sessionFileCandidate : undefined;
   const parsed = TerminalAgentProviderSessionSchema.safeParse({
     key: 'session_id',
     id: idValue,
@@ -501,17 +590,38 @@ function normalizeHookPayload(
   });
   if (idValue !== undefined && !parsed.success) return undefined;
   const session = parsed.success ? parsed.data : undefined;
-  const eventName = String(payload.hook_event_name ?? payload.eventName ?? payload.type ?? '').toLowerCase().replaceAll(/[._-]/gu, '');
+  const eventName = String(payload.hook_event_name ?? payload.eventName ?? payload.type ?? '')
+    .toLowerCase()
+    .replaceAll(/[._-]/gu, '');
   const activity = resolveHookActivity(source, eventName, payload);
   const chatTitle = resolveAgentHookChatTitle(source, eventName, payload);
   const notification = resolveHookNotificationDetails(activity, payload, properties);
-  const info = properties.info && typeof properties.info === 'object' ? properties.info as Record<string, unknown> : {};
+  const info =
+    properties.info && typeof properties.info === 'object'
+      ? (properties.info as Record<string, unknown>)
+      : {};
   const model = properties.model ?? payload.model;
-  const modelId = firstNotificationText([properties.modelId, properties.modelID, info.modelID, typeof model === 'string' ? model : (model && typeof model === 'object' ? (model as Record<string, unknown>).id : undefined)], 512);
+  const modelId = firstNotificationText(
+    [
+      properties.modelId,
+      properties.modelID,
+      info.modelID,
+      typeof model === 'string'
+        ? model
+        : model && typeof model === 'object'
+          ? (model as Record<string, unknown>).id
+          : undefined,
+    ],
+    512,
+  );
   const metadataOnly = !activity && Boolean(chatTitle || modelId);
   const eventAt = normalizeEventTimestamp(
-    properties.createdAt ?? properties.created_at ?? properties.timestamp
-      ?? payload.createdAt ?? payload.created_at ?? payload.timestamp,
+    properties.createdAt ??
+      properties.created_at ??
+      properties.timestamp ??
+      payload.createdAt ??
+      payload.created_at ??
+      payload.timestamp,
   );
   if (!session && !activity && !chatTitle && !modelId) return undefined;
   return {
@@ -523,7 +633,9 @@ function normalizeHookPayload(
     ...(modelId ? { modelId } : {}),
     ...(metadataOnly ? { metadataOnly: true } : {}),
     ...(eventAt ? { eventAt } : {}),
-    resetTurn: ['sessionstart', 'sessioncreated', 'userpromptsubmit', 'beforeagentstart'].includes(eventName),
+    resetTurn: ['sessionstart', 'sessioncreated', 'userpromptsubmit', 'beforeagentstart'].includes(
+      eventName,
+    ),
     userSubmitted: ['userpromptsubmit', 'beforeagentstart'].includes(eventName),
     ended: ['sessionend', 'sessionshutdown', 'sessiondeleted'].includes(eventName),
   };
@@ -531,9 +643,14 @@ function normalizeHookPayload(
 
 /** Normalizes Provider timestamps while leaving missing timestamps absent. */
 function normalizeEventTimestamp(value: unknown): string | undefined {
-  const milliseconds = typeof value === 'number'
-    ? value < 10_000_000_000 ? value * 1_000 : value
-    : typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  const milliseconds =
+    typeof value === 'number'
+      ? value < 10_000_000_000
+        ? value * 1_000
+        : value
+      : typeof value === 'string'
+        ? Date.parse(value)
+        : Number.NaN;
   if (!Number.isFinite(milliseconds)) return undefined;
   const date = new Date(milliseconds);
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
@@ -545,15 +662,23 @@ function resolveHookNotificationDetails(
   payload: Record<string, unknown>,
   properties: Record<string, unknown>,
 ): HookNotificationDetails {
-  const toolInputValue = properties.tool_input ?? properties.toolInput ?? properties.input
-    ?? payload.tool_input ?? payload.toolInput ?? payload.input;
-  const toolName = firstNotificationText([
-    properties.tool_name,
-    properties.toolName,
-    properties.name,
-    payload.tool_name,
-    payload.toolName,
-  ], 128);
+  const toolInputValue =
+    properties.tool_input ??
+    properties.toolInput ??
+    properties.input ??
+    payload.tool_input ??
+    payload.toolInput ??
+    payload.input;
+  const toolName = firstNotificationText(
+    [
+      properties.tool_name,
+      properties.toolName,
+      properties.name,
+      payload.tool_name,
+      payload.toolName,
+    ],
+    128,
+  );
   const toolInput = resolveToolInputPreview(toolInputValue);
   const lastAssistantMessage = firstNotificationText([
     properties.last_assistant_message,
@@ -567,14 +692,15 @@ function resolveHookNotificationDetails(
     readAssistantMessage(properties.message),
     readAssistantMessage(payload.message),
   ]);
-  const interactionMessage = activity === 'waiting-input' || activity === 'waiting-permission'
-    ? firstNotificationText([
-        properties.question,
-        payload.question,
-        readQuestionText(toolInputValue),
-        activity === 'waiting-input' ? lastAssistantMessage : undefined,
-      ])
-    : undefined;
+  const interactionMessage =
+    activity === 'waiting-input' || activity === 'waiting-permission'
+      ? firstNotificationText([
+          properties.question,
+          payload.question,
+          readQuestionText(toolInputValue),
+          activity === 'waiting-input' ? lastAssistantMessage : undefined,
+        ])
+      : undefined;
   return {
     ...(lastAssistantMessage ? { lastAssistantMessage } : {}),
     ...(interactionMessage ? { interactionMessage } : {}),
@@ -584,7 +710,10 @@ function resolveHookNotificationDetails(
 }
 
 /** Returns the first normalized string without serializing arbitrary Provider objects. */
-function firstNotificationText(values: readonly unknown[], maxCharacters = 4_096): string | undefined {
+function firstNotificationText(
+  values: readonly unknown[],
+  maxCharacters = 4_096,
+): string | undefined {
   for (const value of values) {
     if (typeof value !== 'string') continue;
     const normalized = value
@@ -602,21 +731,25 @@ function readAssistantMessage(value: unknown): string | undefined {
   if (!isRecord(value) || value.role !== 'assistant') return undefined;
   if (typeof value.content === 'string') return value.content;
   if (!Array.isArray(value.content)) return undefined;
-  return value.content.flatMap((part) => {
-    if (typeof part === 'string') return [part];
-    if (!isRecord(part) || !['text', 'output_text'].includes(String(part.type ?? ''))) return [];
-    return typeof part.text === 'string' ? [part.text] : [];
-  }).join(' ');
+  return value.content
+    .flatMap((part) => {
+      if (typeof part === 'string') return [part];
+      if (!isRecord(part) || !['text', 'output_text'].includes(String(part.type ?? ''))) return [];
+      return typeof part.text === 'string' ? [part.text] : [];
+    })
+    .join(' ');
 }
 
 /** Reads concrete questions from AskUserQuestion-compatible tool input. */
 function readQuestionText(value: unknown): string | undefined {
   if (!isRecord(value)) return undefined;
   const questions = Array.isArray(value.questions) ? value.questions : [];
-  return questions.flatMap((question) => {
-    if (!isRecord(question)) return [];
-    return typeof question.question === 'string' ? [question.question] : [];
-  }).join(' ');
+  return questions
+    .flatMap((question) => {
+      if (!isRecord(question)) return [];
+      return typeof question.question === 'string' ? [question.question] : [];
+    })
+    .join(' ');
 }
 
 /** Builds a safe preview from common tool input fields. */
@@ -635,23 +768,50 @@ function resolveToolInputPreview(value: unknown): string | undefined {
 }
 
 /** Maps only provider events with stable lifecycle meaning. */
-function resolveHookActivity(source: TerminalAgentKind, eventName: string, payload: Record<string, unknown>): TerminalAgentActivity | undefined {
+function resolveHookActivity(
+  source: TerminalAgentKind,
+  eventName: string,
+  payload: Record<string, unknown>,
+): TerminalAgentActivity | undefined {
   if (['sessionstart', 'sessioncreated'].includes(eventName)) return 'idle';
   if (['sessionend', 'sessionshutdown', 'sessiondeleted'].includes(eventName)) return 'unknown';
   const properties = isRecord(payload.properties) ? payload.properties : payload;
-  const toolName = String(properties.tool_name ?? properties.toolName ?? payload.tool_name ?? payload.toolName ?? '')
+  const toolName = String(
+    properties.tool_name ?? properties.toolName ?? payload.tool_name ?? payload.toolName ?? '',
+  )
     .toLowerCase()
     .replaceAll(/[._-]/gu, '');
   if (source === 'pi') {
-    if (['toolcall', 'toolexecutionstart'].includes(eventName) && (toolName === 'ask' || toolName.includes('askuserquestion'))) return 'waiting-input';
-    if (['beforeagentstart', 'agentstart', 'messageend', 'toolcall', 'toolexecutionstart', 'toolexecutionend'].includes(eventName)) return 'working';
+    if (
+      ['toolcall', 'toolexecutionstart'].includes(eventName) &&
+      (toolName === 'ask' || toolName.includes('askuserquestion'))
+    )
+      return 'waiting-input';
+    if (
+      [
+        'beforeagentstart',
+        'agentstart',
+        'messageend',
+        'toolcall',
+        'toolexecutionstart',
+        'toolexecutionend',
+      ].includes(eventName)
+    )
+      return 'working';
     if (eventName === 'agentend') return 'done';
   }
   if (source === 'opencode') {
     const statusValue = (payload.properties as Record<string, unknown> | undefined)?.status;
-    const status = String(isRecord(statusValue) ? statusValue.type ?? '' : statusValue ?? '').toLowerCase();
-    if (['sessionbusy', 'messagepart', 'assistantmessage'].includes(eventName) || (eventName === 'sessionstatus' && status.includes('busy'))) return 'working';
-    if (eventName === 'sessionidle' || (eventName === 'sessionstatus' && status.includes('idle'))) return 'done';
+    const status = String(
+      isRecord(statusValue) ? (statusValue.type ?? '') : (statusValue ?? ''),
+    ).toLowerCase();
+    if (
+      ['sessionbusy', 'messagepart', 'assistantmessage'].includes(eventName) ||
+      (eventName === 'sessionstatus' && status.includes('busy'))
+    )
+      return 'working';
+    if (eventName === 'sessionidle' || (eventName === 'sessionstatus' && status.includes('idle')))
+      return 'done';
     if (['permissionrequest', 'permissionasked'].includes(eventName)) return 'waiting-permission';
     if (['askuserquestion', 'questionasked'].includes(eventName)) return 'waiting-input';
   }
@@ -660,7 +820,8 @@ function resolveHookActivity(source: TerminalAgentKind, eventName: string, paylo
   if (['askuserquestion', 'question'].includes(eventName)) return 'waiting-input';
   if (eventName === 'stopfailure') return 'failed';
   if (['stop', 'agentend'].includes(eventName)) return 'done';
-  if (toolName.includes('askuserquestion') || toolName.includes('requestuserinput')) return 'waiting-input';
+  if (toolName.includes('askuserquestion') || toolName.includes('requestuserinput'))
+    return 'waiting-input';
   return undefined;
 }
 
@@ -690,7 +851,9 @@ function clearSpoolFile(path: string): void {
 }
 
 /** Returns only configuration locations required to reopen provider-owned state. */
-export function readAgentConfigEnvironment(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function readAgentConfigEnvironment(
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
   const result: Record<string, string> = {};
   for (const key of CONFIG_ENV_KEYS) {
     const value = env[key]?.trim();
@@ -701,12 +864,16 @@ export function readAgentConfigEnvironment(env: NodeJS.ProcessEnv = process.env)
 
 export function buildAgentResumeArgv(record: TerminalAgentRecoveryRecord): string[] | undefined {
   switch (record.agentKind) {
-    case 'codex': return ['resume', record.providerSessionId];
-    case 'claude': return ['--resume', record.providerSessionId];
-    case 'opencode': return ['--session', record.providerSessionId];
-    case 'pi': return record.sessionFile && isAbsolute(record.sessionFile) && existsSync(record.sessionFile)
-      ? ['--session', record.sessionFile]
-      : undefined;
+    case 'codex':
+      return ['resume', record.providerSessionId];
+    case 'claude':
+      return ['--resume', record.providerSessionId];
+    case 'opencode':
+      return ['--session', record.providerSessionId];
+    case 'pi':
+      return record.sessionFile && isAbsolute(record.sessionFile) && existsSync(record.sessionFile)
+        ? ['--session', record.sessionFile]
+        : undefined;
   }
 }
 
@@ -720,16 +887,20 @@ async function probeAgentRuntime(): Promise<AgentRuntimeProbe> {
     ...AGENT_KINDS.map((agent) => `printf "%s\\0" "$(command -v ${agent} 2>/dev/null)"`),
   ].join('; ');
   try {
-    const { stdout } = await execFileAsync(shell, ['-lic', script], { timeout: 5_000, maxBuffer: 64 * 1024 });
+    const { stdout } = await execFileAsync(shell, ['-lic', script], {
+      timeout: 5_000,
+      maxBuffer: 64 * 1024,
+    });
     const parts = stdout.split('\0');
     if (parts.length < values.length) return fallback;
-    const environment = readAgentConfigEnvironment(Object.fromEntries(
-      CONFIG_ENV_KEYS.map((key, index) => [key, parts[index + 1] ?? '']),
-    ));
+    const environment = readAgentConfigEnvironment(
+      Object.fromEntries(CONFIG_ENV_KEYS.map((key, index) => [key, parts[index + 1] ?? ''])),
+    );
     const executables: Partial<Record<TerminalAgentKind, string>> = {};
     for (const [index, agent] of AGENT_KINDS.entries()) {
       const executable = parts[CONFIG_ENV_KEYS.length + 1 + index]?.trim();
-      if (executable && isAbsolute(executable) && isExecutable(executable)) executables[agent] = executable;
+      if (executable && isAbsolute(executable) && isExecutable(executable))
+        executables[agent] = executable;
     }
     const path = parts[0] && !/[\u0000-\u001f\u007f]/u.test(parts[0]) ? parts[0] : undefined;
     return { environment, executables, ...(path ? { path } : {}) };
@@ -752,9 +923,15 @@ function probeFromEnvironment(env: NodeJS.ProcessEnv): AgentRuntimeProbe {
 }
 
 function resolveExecutableInPath(name: string, pathValue: string | undefined): string | undefined {
-  const extensions = process.platform === 'win32'
-    ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').map((extension) => extension.toLowerCase())]
-    : [''];
+  const extensions =
+    process.platform === 'win32'
+      ? [
+          '',
+          ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD')
+            .split(';')
+            .map((extension) => extension.toLowerCase()),
+        ]
+      : [''];
   for (const directory of (pathValue ?? '').split(process.platform === 'win32' ? ';' : ':')) {
     if (!directory) continue;
     for (const extension of extensions) {
@@ -783,18 +960,32 @@ export function installManagedAgentHooks(scriptsDirectory: string, probe: AgentR
     const path = join(scriptsDirectory, `${MANAGED_MARKER}-${agent}.${extension}`);
     // This dedicated application directory also contains older generated scripts
     // without an ownership marker; refresh them without touching user hook files.
-    writeManagedFile(path, process.platform === 'win32' ? buildWindowsAgentHookScript(agent) : posixHookScript(agent), false);
+    writeManagedFile(
+      path,
+      process.platform === 'win32' ? buildWindowsAgentHookScript(agent) : posixHookScript(agent),
+      false,
+    );
     scripts.set(agent, path);
   }
   const installs = [
-    scripts.has('claude') ? () => installClaudeHook(scripts.get('claude')!, probe.environment.CLAUDE_CONFIG_DIR) : undefined,
-    scripts.has('codex') ? () => installCodexHook(scripts.get('codex')!, probe.environment.CODEX_HOME) : undefined,
-    scripts.has('opencode') ? () => installOpenCodePlugin(probe.environment.OPENCODE_CONFIG_DIR) : undefined,
+    scripts.has('claude')
+      ? () => installClaudeHook(scripts.get('claude')!, probe.environment.CLAUDE_CONFIG_DIR)
+      : undefined,
+    scripts.has('codex')
+      ? () => installCodexHook(scripts.get('codex')!, probe.environment.CODEX_HOME)
+      : undefined,
+    scripts.has('opencode')
+      ? () => installOpenCodePlugin(probe.environment.OPENCODE_CONFIG_DIR)
+      : undefined,
     scripts.has('pi') ? () => installPiExtension(probe.environment.PI_CODING_AGENT_DIR) : undefined,
   ];
   for (const install of installs) {
     if (!install) continue;
-    try { install(); } catch { /* A malformed or read-only CLI config disables only that integration. */ }
+    try {
+      install();
+    } catch {
+      /* A malformed or read-only CLI config disables only that integration. */
+    }
   }
 }
 
@@ -803,11 +994,29 @@ export function removeManagedAgentHooks(scriptsDirectory: string, probe: AgentRu
   const removals = [
     () => removeClaudeHook(probe.environment.CLAUDE_CONFIG_DIR),
     () => removeCodexHook(probe.environment.CODEX_HOME),
-    () => removeManagedFile(join(probe.environment.OPENCODE_CONFIG_DIR || join(homedir(), '.config', 'opencode'), 'plugins', `${MANAGED_MARKER}.js`)),
-    () => removeManagedFile(join(probe.environment.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent'), 'extensions', `${MANAGED_MARKER}.ts`)),
+    () =>
+      removeManagedFile(
+        join(
+          probe.environment.OPENCODE_CONFIG_DIR || join(homedir(), '.config', 'opencode'),
+          'plugins',
+          `${MANAGED_MARKER}.js`,
+        ),
+      ),
+    () =>
+      removeManagedFile(
+        join(
+          probe.environment.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent'),
+          'extensions',
+          `${MANAGED_MARKER}.ts`,
+        ),
+      ),
   ];
   for (const remove of removals) {
-    try { remove(); } catch { /* One inaccessible integration must not block the others. */ }
+    try {
+      remove();
+    } catch {
+      /* One inaccessible integration must not block the others. */
+    }
   }
   for (const agent of AGENT_KINDS) {
     removeManagedFile(join(scriptsDirectory, `${MANAGED_MARKER}-${agent}.sh`));
@@ -816,7 +1025,8 @@ export function removeManagedAgentHooks(scriptsDirectory: string, probe: AgentRu
 }
 
 function posixHookScript(agent: TerminalAgentKind): string {
-  return `#!/bin/sh\n# ${MANAGED_MARKER}\n${agent === 'claude' ? "printf '{}\\n'\n" : ''}` +
+  return (
+    `#!/bin/sh\n# ${MANAGED_MARKER}\n${agent === 'claude' ? "printf '{}\\n'\n" : ''}` +
     'payload=$(command -p cat 2>/dev/null || cat)\n' +
     '[ -n "$HEARTH_AGENT_SESSION_TOKEN" ] || exit 0\n' +
     'if [ -n "$HEARTH_AGENT_SESSION_ENDPOINT_FILE" ] && [ -r "$HEARTH_AGENT_SESSION_ENDPOINT_FILE" ]; then\n' +
@@ -829,37 +1039,40 @@ function posixHookScript(agent: TerminalAgentKind): string {
     '    if [ -f "$HEARTH_AGENT_SESSION_SPOOL_FILE" ]; then size=$(wc -c < "$HEARTH_AGENT_SESSION_SPOOL_FILE" 2>/dev/null || printf 0); else size=0; fi\n' +
     `    [ "$size" -ge 5242880 ] || printf '{"source":"${agent}","receivedAt":%s,"payload":%s}\\n' "$(($(date +%s 2>/dev/null || printf 0) * 1000))" "$payload" >> "$HEARTH_AGENT_SESSION_SPOOL_FILE" 2>/dev/null || true\n` +
     '  fi\n' +
-    'fi\nexit 0\n';
+    'fi\nexit 0\n'
+  );
 }
 
 export function buildWindowsAgentHookScript(agent: TerminalAgentKind): string {
   const response = agent === 'claude' ? "[Console]::Out.WriteLine('{}')\n" : '';
-  return `# ${MANAGED_MARKER}\n` +
+  return (
+    `# ${MANAGED_MARKER}\n` +
     "$ErrorActionPreference = 'Stop'\n" +
     response +
-    "$token = $env:HEARTH_AGENT_SESSION_TOKEN\n" +
-    "if ([string]::IsNullOrWhiteSpace($token)) { exit 0 }\n" +
-    "$endpoint = $env:HEARTH_AGENT_SESSION_ENDPOINT\n" +
-    "$endpointFile = $env:HEARTH_AGENT_SESSION_ENDPOINT_FILE\n" +
-    "if (-not [string]::IsNullOrWhiteSpace($endpointFile) -and (Test-Path -LiteralPath $endpointFile)) {\n" +
+    '$token = $env:HEARTH_AGENT_SESSION_TOKEN\n' +
+    'if ([string]::IsNullOrWhiteSpace($token)) { exit 0 }\n' +
+    '$endpoint = $env:HEARTH_AGENT_SESSION_ENDPOINT\n' +
+    '$endpointFile = $env:HEARTH_AGENT_SESSION_ENDPOINT_FILE\n' +
+    'if (-not [string]::IsNullOrWhiteSpace($endpointFile) -and (Test-Path -LiteralPath $endpointFile)) {\n' +
     "  $line = Get-Content -LiteralPath $endpointFile -ErrorAction SilentlyContinue | Where-Object { $_ -like 'HEARTH_AGENT_SESSION_ENDPOINT=*' } | Select-Object -Last 1\n" +
     "  if ($line) { $endpoint = $line.Substring('HEARTH_AGENT_SESSION_ENDPOINT='.Length).Trim() }\n" +
-    "}\n" +
-    "if ([string]::IsNullOrWhiteSpace($endpoint)) { exit 0 }\n" +
-    "$payload = [Console]::In.ReadToEnd()\n" +
-    "try {\n" +
+    '}\n' +
+    'if ([string]::IsNullOrWhiteSpace($endpoint)) { exit 0 }\n' +
+    '$payload = [Console]::In.ReadToEnd()\n' +
+    'try {\n' +
     `  Invoke-WebRequest -UseBasicParsing -Method Post -Uri ($endpoint + '/hook/${agent}') -Headers @{ 'X-Hearth-Agent-Session-Token' = $token } -ContentType 'application/json' -Body $payload -TimeoutSec 1 | Out-Null\n` +
-    "} catch {\n" +
-    "  $spool = $env:HEARTH_AGENT_SESSION_SPOOL_FILE\n" +
-    "  if (-not [string]::IsNullOrWhiteSpace($spool)) {\n" +
-    "    $spoolSize = if (Test-Path -LiteralPath $spool) { (Get-Item -LiteralPath $spool -ErrorAction SilentlyContinue).Length } else { 0 }\n" +
-    "    if ($spoolSize -lt 5242880) {\n" +
+    '} catch {\n' +
+    '  $spool = $env:HEARTH_AGENT_SESSION_SPOOL_FILE\n' +
+    '  if (-not [string]::IsNullOrWhiteSpace($spool)) {\n' +
+    '    $spoolSize = if (Test-Path -LiteralPath $spool) { (Get-Item -LiteralPath $spool -ErrorAction SilentlyContinue).Length } else { 0 }\n' +
+    '    if ($spoolSize -lt 5242880) {\n' +
     `      $record = @{ source = '${agent}'; receivedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); payload = ($payload | ConvertFrom-Json) } | ConvertTo-Json -Compress -Depth 32\n` +
-    "      try { Add-Content -LiteralPath $spool -Value $record -Encoding UTF8 } catch {}\n" +
-    "    }\n" +
-    "  }\n" +
-    "}\n" +
-    "exit 0\n";
+    '      try { Add-Content -LiteralPath $spool -Value $record -Encoding UTF8 } catch {}\n' +
+    '    }\n' +
+    '  }\n' +
+    '}\n' +
+    'exit 0\n'
+  );
 }
 
 function managedCommandMatches(value: unknown, agent: TerminalAgentKind): boolean {
@@ -884,7 +1097,10 @@ function removeManagedHookDefinitions(entries: unknown[], agent: TerminalAgentKi
       const hooks = entry.hooks.filter((hook) => {
         if (!isRecord(hook)) return true;
         const args = Array.isArray(hook.args) ? hook.args : [];
-        return !managedCommandMatches(hook.command, agent) && !args.some((arg) => managedCommandMatches(arg, agent));
+        return (
+          !managedCommandMatches(hook.command, agent) &&
+          !args.some((arg) => managedCommandMatches(arg, agent))
+        );
       });
       if (hooks.length !== entry.hooks.length) {
         changed = true;
@@ -893,8 +1109,9 @@ function removeManagedHookDefinitions(entries: unknown[], agent: TerminalAgentKi
       }
     }
     if (!changed) return [entry];
-    const retainsCommand = ['command', 'bash', 'powershell'].some((key) => typeof next[key] === 'string')
-      || (Array.isArray(next.hooks) && next.hooks.length > 0);
+    const retainsCommand =
+      ['command', 'bash', 'powershell'].some((key) => typeof next[key] === 'string') ||
+      (Array.isArray(next.hooks) && next.hooks.length > 0);
     return retainsCommand ? [next] : [];
   });
 }
@@ -911,12 +1128,22 @@ function installClaudeHook(scriptPath: string, configDirectory?: string): void {
   const hooks = readHooksMap(config);
   if (!hooks) return;
   const command = managedHookCommand(scriptPath);
-  for (const event of ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PreToolUse', 'Stop', 'SessionEnd']) {
+  for (const event of [
+    'SessionStart',
+    'UserPromptSubmit',
+    'PermissionRequest',
+    'PreToolUse',
+    'Stop',
+    'SessionEnd',
+  ]) {
     if (hooks[event] !== undefined && !Array.isArray(hooks[event])) return;
-    const current = Array.isArray(hooks[event]) ? hooks[event] as unknown[] : [];
-    hooks[event] = [...removeManagedHookDefinitions(current, 'claude'), {
-      hooks: [{ type: 'command', command, timeout: MANAGED_HOOK_TIMEOUT_SECONDS }],
-    }];
+    const current = Array.isArray(hooks[event]) ? (hooks[event] as unknown[]) : [];
+    hooks[event] = [
+      ...removeManagedHookDefinitions(current, 'claude'),
+      {
+        hooks: [{ type: 'command', command, timeout: MANAGED_HOOK_TIMEOUT_SECONDS }],
+      },
+    ];
   }
   writeJsonConfig(configPath, { ...config, hooks });
 }
@@ -949,12 +1176,13 @@ function installCodexHook(scriptPath: string, configDirectory?: string): void {
   ] as const;
   for (const [event, label] of events) {
     if (hooks[event] !== undefined && !Array.isArray(hooks[event])) return;
-    const current = Array.isArray(hooks[event]) ? hooks[event] as unknown[] : [];
+    const current = Array.isArray(hooks[event]) ? (hooks[event] as unknown[]) : [];
     const hashes = recognizedHashes.get(label) ?? new Set<string>();
     for (const definition of current) {
       if (!isRecord(definition) || !Array.isArray(definition.hooks)) continue;
       for (const hook of definition.hooks) {
-        if (isRecord(hook) && managedCommandMatches(hook.command, 'codex')) hashes.add(codexHookHash(label, hook));
+        if (isRecord(hook) && managedCommandMatches(hook.command, 'codex'))
+          hashes.add(codexHookHash(label, hook));
       }
     }
     const cleaned = removeManagedHookDefinitions(current, 'codex');
@@ -1092,31 +1320,59 @@ function writeJsonConfig(path: string, value: Record<string, unknown>): void {
   writeManagedFile(path, `${JSON.stringify(value, null, 2)}\n`, false, true);
 }
 
-function writeManagedFile(path: string, contents: string, requireMarker = true, backup = false): void {
+function writeManagedFile(
+  path: string,
+  contents: string,
+  requireMarker = true,
+  backup = false,
+): void {
   if (existsSync(path) && requireMarker) {
-    try { if (!readFileSync(path, 'utf8').includes(MANAGED_MARKER)) return; } catch { return; }
+    try {
+      if (!readFileSync(path, 'utf8').includes(MANAGED_MARKER)) return;
+    } catch {
+      return;
+    }
   }
   const writePath = resolveManagedWritePath(path);
   mkdirSync(dirname(writePath), { recursive: true });
   if (existsSync(writePath)) {
-    try { if (readFileSync(writePath, 'utf8') === contents) return; } catch { /* Continue to the atomic repair path. */ }
+    try {
+      if (readFileSync(writePath, 'utf8') === contents) return;
+    } catch {
+      /* Continue to the atomic repair path. */
+    }
   }
   const temporary = join(dirname(writePath), `.${randomUUID()}.tmp`);
   try {
-    writeFileSync(temporary, contents, { mode: existsSync(writePath) ? statSync(writePath).mode : 0o600 });
+    writeFileSync(temporary, contents, {
+      mode: existsSync(writePath) ? statSync(writePath).mode : 0o600,
+    });
     if (backup && existsSync(writePath)) copyFileSync(writePath, `${writePath}.bak`);
     renameSync(temporary, writePath);
   } finally {
-    try { if (existsSync(temporary)) unlinkSync(temporary); } catch { /* Best-effort cleanup after a failed atomic write. */ }
+    try {
+      if (existsSync(temporary)) unlinkSync(temporary);
+    } catch {
+      /* Best-effort cleanup after a failed atomic write. */
+    }
   }
 }
 
 function resolveManagedWritePath(path: string): string {
-  try { return lstatSync(path).isSymbolicLink() ? realpathSync(path) : path; } catch { return path; }
+  try {
+    return lstatSync(path).isSymbolicLink() ? realpathSync(path) : path;
+  } catch {
+    return path;
+  }
 }
 
 function codexHookHash(eventName: string, handler: Record<string, unknown>): string {
-  const normalizedHandler = { async: false, command: handler.command, timeout: handler.timeout, type: 'command' };
+  const normalizedHandler = {
+    async: false,
+    command: handler.command,
+    timeout: handler.timeout,
+    type: 'command',
+  };
   const identity = { event_name: eventName, hooks: [normalizedHandler] };
   return `sha256:${createHash('sha256').update(JSON.stringify(identity)).digest('hex')}`;
 }
@@ -1144,10 +1400,15 @@ function reconcileCodexTrust(
     let end = index + 1;
     while (end < lines.length && !/^\s*\[/.test(lines[end] ?? '')) end += 1;
     const block = lines.slice(index, end);
-    const trustedHash = block.map((line) => /^\s*trusted_hash\s*=\s*"([^"]+)"\s*$/.exec(line)?.[1]).find(Boolean);
-    const managedLabel = [...recognizedHashes.keys()].find((label) => key.startsWith(`${hooksPath}:${label}:`));
-    const owned = desiredKeys.has(key)
-      || Boolean(managedLabel && trustedHash && recognizedHashes.get(managedLabel)?.has(trustedHash));
+    const trustedHash = block
+      .map((line) => /^\s*trusted_hash\s*=\s*"([^"]+)"\s*$/.exec(line)?.[1])
+      .find(Boolean);
+    const managedLabel = [...recognizedHashes.keys()].find((label) =>
+      key.startsWith(`${hooksPath}:${label}:`),
+    );
+    const owned =
+      desiredKeys.has(key) ||
+      Boolean(managedLabel && trustedHash && recognizedHashes.get(managedLabel)?.has(trustedHash));
     if (!owned) retained.push(...block);
     index = end;
   }
@@ -1181,12 +1442,14 @@ function enableCodexHooksFeature(content: string): string {
     if (isTomlStructuralLine(state)) {
       const header = /^\s*\[([^\]]+)\]\s*(?:#.*)?$/.exec(line)?.[1]?.trim();
       if (header) {
-        if (currentTable === 'features' && featuresEndIndex === lines.length) featuresEndIndex = index;
+        if (currentTable === 'features' && featuresEndIndex === lines.length)
+          featuresEndIndex = index;
         currentTable = header;
         if (header === 'features' && featuresHeaderIndex < 0) featuresHeaderIndex = index;
       } else {
         const booleanSetting = /^\s*hooks\s*=\s*(?:true|false)\s*(?:#.*)?$/.test(line);
-        if (booleanSetting && currentTable === 'features' && featureValueIndex < 0) featureValueIndex = index;
+        if (booleanSetting && currentTable === 'features' && featureValueIndex < 0)
+          featureValueIndex = index;
         if (booleanSetting && currentTable === '') obsoleteRootIndexes.push(index);
       }
     }
@@ -1224,18 +1487,30 @@ function scanTomlLine(previous: TomlScanState, line: string): TomlScanState {
   for (let index = 0; index < line.length;) {
     if (mode === 'basic') {
       if (line[index] === '\\') index += 2;
-      else if (line.startsWith('"""', index)) { mode = undefined; index += 3; }
-      else index += 1;
+      else if (line.startsWith('"""', index)) {
+        mode = undefined;
+        index += 3;
+      } else index += 1;
       continue;
     }
     if (mode === 'literal') {
-      if (line.startsWith("'''", index)) { mode = undefined; index += 3; }
-      else index += 1;
+      if (line.startsWith("'''", index)) {
+        mode = undefined;
+        index += 3;
+      } else index += 1;
       continue;
     }
     if (line[index] === '#') break;
-    if (line.startsWith('"""', index)) { mode = 'basic'; index += 3; continue; }
-    if (line.startsWith("'''", index)) { mode = 'literal'; index += 3; continue; }
+    if (line.startsWith('"""', index)) {
+      mode = 'basic';
+      index += 3;
+      continue;
+    }
+    if (line.startsWith("'''", index)) {
+      mode = 'literal';
+      index += 3;
+      continue;
+    }
     if (line[index] === '"' || line[index] === "'") {
       const quote = line[index]!;
       index += 1;
@@ -1259,7 +1534,11 @@ function scanTomlLine(previous: TomlScanState, line: string): TomlScanState {
 function parseCodexTrustHeader(line: string): string | undefined {
   const match = /^\s*\[hooks\.state\."((?:\\.|[^"])*)"\]\s*$/.exec(line);
   if (!match) return undefined;
-  try { return JSON.parse(`"${match[1]}"`) as string; } catch { return undefined; }
+  try {
+    return JSON.parse(`"${match[1]}"`) as string;
+  } catch {
+    return undefined;
+  }
 }
 
 function removeManagedFile(path: string): void {
@@ -1267,14 +1546,19 @@ function removeManagedFile(path: string): void {
   try {
     if (!readFileSync(path, 'utf8').includes(MANAGED_MARKER)) return;
     unlinkSync(path);
-  } catch { /* User-owned or unreadable files are preserved. */ }
+  } catch {
+    /* User-owned or unreadable files are preserved. */
+  }
 }
 
 function quotePosix(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-export function buildWindowsManagedHookCommand(scriptPath: string, systemRoot = process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows'): string {
+export function buildWindowsManagedHookCommand(
+  scriptPath: string,
+  systemRoot = process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows',
+): string {
   const executable = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return `"${executable.replaceAll('"', '""')}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${scriptPath.replaceAll('"', '""')}"`;
 }

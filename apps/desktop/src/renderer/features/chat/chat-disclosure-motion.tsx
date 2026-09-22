@@ -9,33 +9,57 @@ export const CHAT_DISCLOSURE_EXIT_DURATION_MS = 160;
 export const CHAT_DISCLOSURE_EXIT_OPACITY_DURATION_MS = CHAT_DISCLOSURE_EXIT_DURATION_MS;
 
 /** Keeps compact disclosure content mounted through a visible enter and exit transition. */
-export function ChatDisclosureMotion({ open, className, children }: { open: boolean; className?: string; children: ReactNode }) {
+export function ChatDisclosureMotion({
+  open,
+  className,
+  children,
+}: {
+  open: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
   const reduceMotion = useReducedMotion() ?? false;
-  return <AnimatePresence initial={false}>
-    {open ? <motion.div
-      key="content"
-      initial={reduceMotion ? { opacity: 1 } : { height: 0, opacity: 0, y: -4 }}
-      animate={{ height: 'auto', opacity: 1, y: 0 }}
-      exit={reduceMotion
-        ? { height: 0, opacity: 0 }
-        : {
-            height: 0,
-            opacity: 0,
-            y: -2,
-            transition: {
-              height: { duration: CHAT_DISCLOSURE_EXIT_DURATION_MS / 1_000, ease: EASE_OUT },
-              opacity: { duration: CHAT_DISCLOSURE_EXIT_OPACITY_DURATION_MS / 1_000, ease: EASE_OUT },
-              y: { duration: CHAT_DISCLOSURE_EXIT_DURATION_MS / 1_000, ease: EASE_OUT },
-            },
-          }}
-      transition={reduceMotion
-        ? { duration: 0 }
-        : {
-            height: { duration: CHAT_DISCLOSURE_ENTER_DURATION_MS / 1_000, ease: EASE_OUT },
-            opacity: { duration: CHAT_DISCLOSURE_ENTER_OPACITY_DURATION_MS / 1_000, ease: EASE_OUT },
-            y: { duration: CHAT_DISCLOSURE_ENTER_DURATION_MS / 1_000, ease: EASE_OUT },
-          }}
-      className={cn('overflow-hidden', className)}
-    >{children}</motion.div> : null}
-  </AnimatePresence>;
+  return (
+    <AnimatePresence initial={false}>
+      {open ? (
+        <motion.div
+          key="content"
+          initial={reduceMotion ? { opacity: 1 } : { height: 0, opacity: 0, y: -4 }}
+          animate={{ height: 'auto', opacity: 1, y: 0 }}
+          exit={
+            reduceMotion
+              ? { height: 0, opacity: 0 }
+              : {
+                  height: 0,
+                  opacity: 0,
+                  y: -2,
+                  transition: {
+                    height: { duration: CHAT_DISCLOSURE_EXIT_DURATION_MS / 1_000, ease: EASE_OUT },
+                    opacity: {
+                      duration: CHAT_DISCLOSURE_EXIT_OPACITY_DURATION_MS / 1_000,
+                      ease: EASE_OUT,
+                    },
+                    y: { duration: CHAT_DISCLOSURE_EXIT_DURATION_MS / 1_000, ease: EASE_OUT },
+                  },
+                }
+          }
+          transition={
+            reduceMotion
+              ? { duration: 0 }
+              : {
+                  height: { duration: CHAT_DISCLOSURE_ENTER_DURATION_MS / 1_000, ease: EASE_OUT },
+                  opacity: {
+                    duration: CHAT_DISCLOSURE_ENTER_OPACITY_DURATION_MS / 1_000,
+                    ease: EASE_OUT,
+                  },
+                  y: { duration: CHAT_DISCLOSURE_ENTER_DURATION_MS / 1_000, ease: EASE_OUT },
+                }
+          }
+          className={cn('overflow-hidden', className)}
+        >
+          {children}
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
+  );
 }

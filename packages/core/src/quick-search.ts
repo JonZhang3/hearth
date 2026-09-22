@@ -72,7 +72,14 @@ function scoreField(value: string, token: string, primary: boolean): number {
 function hasSegmentPrefix(value: string, token: string): boolean {
   let index = value.indexOf(token);
   while (index >= 0) {
-    if (index === 0 || value[index - 1] === '/' || value[index - 1] === '\\' || value[index - 1] === '-' || value[index - 1] === '_') return true;
+    if (
+      index === 0 ||
+      value[index - 1] === '/' ||
+      value[index - 1] === '\\' ||
+      value[index - 1] === '-' ||
+      value[index - 1] === '_'
+    )
+      return true;
     index = value.indexOf(token, index + 1);
   }
   return false;
@@ -86,7 +93,10 @@ function isSubsequence(value: string, token: string): boolean {
   return tokenIndex === token.length;
 }
 
-function compareRanked<T>(left: RankedQuickSearchCandidate<T>, right: RankedQuickSearchCandidate<T>): number {
+function compareRanked<T>(
+  left: RankedQuickSearchCandidate<T>,
+  right: RankedQuickSearchCandidate<T>,
+): number {
   if (left.score !== right.score) return right.score - left.score;
   if (left.primaryLength !== right.primaryLength) return left.primaryLength - right.primaryLength;
   return left.index - right.index;

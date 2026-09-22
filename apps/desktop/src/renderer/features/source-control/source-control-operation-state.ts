@@ -11,7 +11,10 @@ export function getSourceControlOperationBusy(workspaceId: WorkspaceId): boolean
   return busyWorkspaces.has(workspaceId);
 }
 
-export function subscribeSourceControlOperation(workspaceId: WorkspaceId, listener: () => void): () => void {
+export function subscribeSourceControlOperation(
+  workspaceId: WorkspaceId,
+  listener: () => void,
+): () => void {
   const workspaceListeners = listeners.get(workspaceId) ?? new Set();
   workspaceListeners.add(listener);
   listeners.set(workspaceId, workspaceListeners);

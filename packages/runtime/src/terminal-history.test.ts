@@ -8,7 +8,10 @@ describe('Terminal history store', () => {
   test('retains a bounded UTF-8 tail without rebuilding the full history per append', () => {
     const directory = mkdtempSync(join(tmpdir(), 'hearth-terminal-history-'));
     try {
-      const store = new TerminalHistoryStore(directory, { paneLimitBytes: 10, flushDelayMs: 60_000 });
+      const store = new TerminalHistoryStore(directory, {
+        paneLimitBytes: 10,
+        flushDelayMs: 60_000,
+      });
       store.append('workspace-1', 'pane-1', '12345');
       store.append('workspace-1', 'pane-1', '67890');
       store.append('workspace-1', 'pane-1', '中文');
@@ -26,7 +29,10 @@ describe('Terminal history store', () => {
   test('keeps only the newest chunks during a sustained output burst', () => {
     const directory = mkdtempSync(join(tmpdir(), 'hearth-terminal-history-'));
     try {
-      const store = new TerminalHistoryStore(directory, { paneLimitBytes: 64, flushDelayMs: 60_000 });
+      const store = new TerminalHistoryStore(directory, {
+        paneLimitBytes: 64,
+        flushDelayMs: 60_000,
+      });
       for (let index = 0; index < 2_000; index += 1) store.append('workspace-1', 'pane-1', 'ab');
       expect(store.read('workspace-1', 'pane-1')).toBe('ab'.repeat(32));
       store.close();

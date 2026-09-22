@@ -1,29 +1,19 @@
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type ProjectWithWorkspaces,
   type TerminalTab,
   type WorkspaceId,
   type WorkspaceSession,
-} from "@hearth/contracts";
+} from '@hearth/contracts';
 
-import { TerminalTabView } from "./terminal-tab-view";
+import { TerminalTabView } from './terminal-tab-view';
 import {
   selectTerminalParking,
   type TerminalRetentionClock,
   type TerminalRetentionClocks,
   type TerminalRetentionView,
-} from "./terminal-view-retention";
-import {
-  visibleWorkspaceTabIds,
-} from "../shell/workspace-tab-surfaces";
+} from './terminal-view-retention';
+import { visibleWorkspaceTabIds } from '../shell/workspace-tab-surfaces';
 
 export interface RetainedTerminalView {
   key: string;
@@ -38,11 +28,7 @@ interface RetainedTerminalLayerProps {
   hiddenTabIds?: ReadonlySet<string>;
   foregroundActive: boolean;
   workbenchVisible: boolean;
-  onDefaultTitleResolved: (
-    workspaceId: WorkspaceId,
-    tabId: string,
-    title: string,
-  ) => void;
+  onDefaultTitleResolved: (workspaceId: WorkspaceId, tabId: string, title: string) => void;
   onTitleChange: (workspaceId: WorkspaceId, tabId: string, title: string) => Promise<void>;
 }
 
@@ -54,7 +40,7 @@ export function terminalViewKey(workspaceId: WorkspaceId, tabId: string): string
 /** Narrows recoverable Workspace entries to concrete Terminal tabs. */
 function terminalTabs(session: WorkspaceSession): TerminalTab[] {
   return session.tabs.filter(
-    (candidate): candidate is TerminalTab => candidate.kind === "terminal",
+    (candidate): candidate is TerminalTab => candidate.kind === 'terminal',
   );
 }
 
@@ -92,14 +78,14 @@ export function projectRetainedTerminalViews(
   }
 
   const next = new Map(
-    [...retained].filter(([, view]) => workspacePaths.has(view.workspaceId) && !closedTabIds.has(view.tab.id)),
+    [...retained].filter(
+      ([, view]) => workspacePaths.has(view.workspaceId) && !closedTabIds.has(view.tab.id),
+    ),
   );
   if (!currentSession) return next;
 
   const currentTabs = terminalTabs(currentSession);
-  const currentTabsById = new Map<string, TerminalTab>(
-    currentTabs.map((tab) => [tab.id, tab]),
-  );
+  const currentTabsById = new Map<string, TerminalTab>(currentTabs.map((tab) => [tab.id, tab]));
   const workspacePath = workspacePaths.get(currentSession.workspaceId);
   for (const [key, view] of next) {
     if (view.workspaceId !== currentSession.workspaceId) continue;
@@ -189,10 +175,7 @@ function synchronizeClocks(input: {
   }
   previousActiveKeyRef.current = activeKey;
 
-  if (
-    activeWorkspaceId &&
-    activeWorkspaceId !== previousActiveWorkspaceRef.current
-  ) {
+  if (activeWorkspaceId && activeWorkspaceId !== previousActiveWorkspaceRef.current) {
     sequenceRef.current += 1;
     workspaceActivationSequences.set(activeWorkspaceId, sequenceRef.current);
   }
@@ -202,8 +185,7 @@ function synchronizeClocks(input: {
     } else if (!workspaceClocks.has(workspaceId)) {
       workspaceClocks.set(workspaceId, {
         hiddenSinceMs: nowMs,
-        lastActivatedSequence:
-          workspaceActivationSequences.get(workspaceId) ?? 0,
+        lastActivatedSequence: workspaceActivationSequences.get(workspaceId) ?? 0,
       });
     }
   }
@@ -220,12 +202,8 @@ function RetainedTerminalLayerComponent({
   onDefaultTitleResolved,
   onTitleChange,
 }: RetainedTerminalLayerProps) {
-  const [retained, setRetained] = useState<Map<string, RetainedTerminalView>>(
-    () => new Map(),
-  );
-  const [parkReadyKeys, setParkReadyKeys] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [retained, setRetained] = useState<Map<string, RetainedTerminalView>>(() => new Map());
+  const [parkReadyKeys, setParkReadyKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [parkingRevision, setParkingRevision] = useState(0);
   const sequenceRef = useRef(0);
   const previousActiveKeyRef = useRef<string | undefined>(undefined);
@@ -240,7 +218,8 @@ function RetainedTerminalLayerComponent({
     [currentSession, hiddenTabIds, workbenchVisible],
   );
   const closedTabIds = useMemo(
-    () => new Set([...previousHiddenTabIdsRef.current].filter((tabId) => !hiddenTabIds?.has(tabId))),
+    () =>
+      new Set([...previousHiddenTabIdsRef.current].filter((tabId) => !hiddenTabIds?.has(tabId))),
     [hiddenTabIds],
   );
   const views = useMemo(
@@ -260,13 +239,19 @@ function RetainedTerminalLayerComponent({
   const activeKey = useMemo(() => {
     if (!workbenchVisible || !currentSession?.activeTabId) return undefined;
     const active = currentSession.tabs.find((tab) => tab.id === currentSession.activeTabId);
-    return active?.kind === "terminal"
+    return active?.kind === 'terminal'
       ? terminalViewKey(currentSession.workspaceId, active.id)
       : undefined;
   }, [currentSession, workbenchVisible]);
-  const visibleKeys = useMemo(() => new Set(
-    currentSession ? visibleTabIds.map((tabId) => terminalViewKey(currentSession.workspaceId, tabId)) : [],
-  ), [currentSession, visibleTabIds]);
+  const visibleKeys = useMemo(
+    () =>
+      new Set(
+        currentSession
+          ? visibleTabIds.map((tabId) => terminalViewKey(currentSession.workspaceId, tabId))
+          : [],
+      ),
+    [currentSession, visibleTabIds],
+  );
 
   useEffect(() => {
     if (!retainedViewsEqual(retained, views)) setRetained(views);
@@ -284,7 +269,7 @@ function RetainedTerminalLayerComponent({
     });
   }, [views]);
 
-  const viewIdentity = viewList.map((view) => view.key).join("\u0001");
+  const viewIdentity = viewList.map((view) => view.key).join('\u0001');
   useLayoutEffect(() => {
     synchronizeClocks({
       views: viewList,
@@ -359,9 +344,9 @@ function RetainedTerminalLayerComponent({
             key={view.key}
             className="absolute top-0 left-0 min-h-0 min-w-0"
             style={{
-              display: visible ? "flex" : "none",
+              display: visible ? 'flex' : 'none',
               opacity: visible ? 1 : 0,
-              pointerEvents: visible ? "auto" : "none",
+              pointerEvents: visible ? 'auto' : 'none',
             }}
             aria-hidden={!visible}
             inert={!visible}
@@ -376,9 +361,7 @@ function RetainedTerminalLayerComponent({
                 onDefaultTitleResolved(view.workspaceId, tabId, title)
               }
               onTitleChange={(tabId, title) => onTitleChange(view.workspaceId, tabId, title)}
-              onParkReadyChange={(ready) =>
-                handleParkReadyChange(view.key, ready)
-              }
+              onParkReadyChange={(ready) => handleParkReadyChange(view.key, ready)}
             />
           </div>
         );
@@ -391,16 +374,18 @@ function RetainedTerminalLayerComponent({
 export const RetainedTerminalLayer = memo(RetainedTerminalLayerComponent, (previous, next) => {
   const previousSession = previous.currentSession;
   const nextSession = next.currentSession;
-  return previous.projects === next.projects
-    && previous.foregroundActive === next.foregroundActive
-    && previous.hiddenTabIds === next.hiddenTabIds
-    && previous.workbenchVisible === next.workbenchVisible
-    && previous.onDefaultTitleResolved === next.onDefaultTitleResolved
-    && previous.onTitleChange === next.onTitleChange
-    && previousSession?.workspaceId === nextSession?.workspaceId
-    && previousSession?.tabs === nextSession?.tabs
-    && previousSession?.tabGroups === nextSession?.tabGroups
-    && previousSession?.activeTabId === nextSession?.activeTabId
-    && previousSession?.sidebar.visible === nextSession?.sidebar.visible
-    && previousSession?.sidebar.activeTabId === nextSession?.sidebar.activeTabId;
+  return (
+    previous.projects === next.projects &&
+    previous.foregroundActive === next.foregroundActive &&
+    previous.hiddenTabIds === next.hiddenTabIds &&
+    previous.workbenchVisible === next.workbenchVisible &&
+    previous.onDefaultTitleResolved === next.onDefaultTitleResolved &&
+    previous.onTitleChange === next.onTitleChange &&
+    previousSession?.workspaceId === nextSession?.workspaceId &&
+    previousSession?.tabs === nextSession?.tabs &&
+    previousSession?.tabGroups === nextSession?.tabGroups &&
+    previousSession?.activeTabId === nextSession?.activeTabId &&
+    previousSession?.sidebar.visible === nextSession?.sidebar.visible &&
+    previousSession?.sidebar.activeTabId === nextSession?.sidebar.activeTabId
+  );
 });

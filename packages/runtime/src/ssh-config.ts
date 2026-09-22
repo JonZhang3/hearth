@@ -67,13 +67,18 @@ function readExpandedConfig(rootPath = join(homedir(), '.ssh', 'config')): strin
 
   const visit = (path: string, depth: number): string => {
     const absolute = resolve(path);
-    if (depth > MAX_INCLUDE_DEPTH || visited.size >= MAX_CONFIG_FILES || visited.has(absolute)) return '';
+    if (depth > MAX_INCLUDE_DEPTH || visited.size >= MAX_CONFIG_FILES || visited.has(absolute))
+      return '';
     visited.add(absolute);
     let contents: string;
     try {
       const buffer = readFileSync(absolute);
       totalBytes += buffer.byteLength;
-      if (totalBytes > MAX_CONFIG_BYTES) throw new HearthRuntimeError('SSH_CONFIG_TOO_LARGE', 'SSH config exceeds the safe read limit.');
+      if (totalBytes > MAX_CONFIG_BYTES)
+        throw new HearthRuntimeError(
+          'SSH_CONFIG_TOO_LARGE',
+          'SSH config exceeds the safe read limit.',
+        );
       contents = buffer.toString('utf8');
     } catch (error) {
       if (error instanceof HearthRuntimeError) throw error;
@@ -90,7 +95,9 @@ function readExpandedConfig(rootPath = join(homedir(), '.ssh', 'config')): strin
       for (const pattern of patterns) {
         const expanded = expandHomePath(pattern);
         const absolutePattern = isAbsolute(expanded) ? expanded : join(dirname(absolute), expanded);
-        const paths = /[*?[\]]/.test(absolutePattern) ? globSync(absolutePattern).sort() : [absolutePattern];
+        const paths = /[*?[\]]/.test(absolutePattern)
+          ? globSync(absolutePattern).sort()
+          : [absolutePattern];
         for (const included of paths) output.push(visit(included, depth + 1));
       }
     }
@@ -117,16 +124,26 @@ function parseNamedHosts(contents: string): ParsedHost[] {
     }
     for (const host of current) {
       switch (keyword.toLowerCase()) {
-        case 'hostname': host.hostname ??= value; break;
+        case 'hostname':
+          host.hostname ??= value;
+          break;
         case 'port': {
           const port = Number(value);
           if (Number.isInteger(port) && port > 0 && port <= 65535) host.port ??= port;
           break;
         }
-        case 'user': host.username ??= value; break;
-        case 'identityfile': host.identityFile ??= expandHomePath(value); break;
-        case 'proxycommand': host.proxyCommand ??= value; break;
-        case 'proxyjump': host.proxyJump ??= value; break;
+        case 'user':
+          host.username ??= value;
+          break;
+        case 'identityfile':
+          host.identityFile ??= expandHomePath(value);
+          break;
+        case 'proxycommand':
+          host.proxyCommand ??= value;
+          break;
+        case 'proxyjump':
+          host.proxyJump ??= value;
+          break;
       }
     }
   }
@@ -134,10 +151,18 @@ function parseNamedHosts(contents: string): ParsedHost[] {
 }
 
 /** Returns the complete host discovery set after file and byte bounds have been enforced. */
-export function discoverSshConfigHosts(existingTargets: readonly SshTarget[], configPath?: string): SshConfigHostSummary[] {
-  const imported = new Set(existingTargets.filter((target) => target.source === 'ssh-config').map((target) => target.configHost?.toLowerCase()));
+export function discoverSshConfigHosts(
+  existingTargets: readonly SshTarget[],
+  configPath?: string,
+): SshConfigHostSummary[] {
+  const imported = new Set(
+    existingTargets
+      .filter((target) => target.source === 'ssh-config')
+      .map((target) => target.configHost?.toLowerCase()),
+  );
   const unique = new Map<string, ParsedHost>();
-  for (const host of parseNamedHosts(readExpandedConfig(configPath))) unique.set(host.alias.toLowerCase(), host);
+  for (const host of parseNamedHosts(readExpandedConfig(configPath)))
+    unique.set(host.alias.toLowerCase(), host);
   return [...unique.values()].map((host) => ({
     alias: host.alias,
     hostname: host.hostname ?? host.alias,
@@ -150,11 +175,19 @@ export function discoverSshConfigHosts(existingTargets: readonly SshTarget[], co
   }));
 }
 
-export function listSshConfigHosts(existingTargets: readonly SshTarget[], query = '', configPath?: string): SshConfigHostListResult {
+export function listSshConfigHosts(
+  existingTargets: readonly SshTarget[],
+  query = '',
+  configPath?: string,
+): SshConfigHostListResult {
   const normalizedQuery = query.trim().toLowerCase();
   const discovered = discoverSshConfigHosts(existingTargets, configPath);
-  const matches = discovered.filter((host) =>
-    !normalizedQuery || [host.alias, host.hostname, host.username].some((value) => value?.toLowerCase().includes(normalizedQuery)),
+  const matches = discovered.filter(
+    (host) =>
+      !normalizedQuery ||
+      [host.alias, host.hostname, host.username].some((value) =>
+        value?.toLowerCase().includes(normalizedQuery),
+      ),
   );
   const hosts = matches.slice(0, 100);
   return SshConfigHostListResultSchema.parse({
@@ -168,8 +201,13 @@ export function listSshConfigHosts(existingTargets: readonly SshTarget[], query 
 /** Locates the system OpenSSH client without invoking a shell. */
 export function findSystemSsh(): string | undefined {
   const candidates = [
-    ...(process.platform === 'win32' ? [`${process.env.WINDIR ?? 'C:\\Windows'}\\System32\\OpenSSH\\ssh.exe`] : ['/usr/bin/ssh', '/usr/local/bin/ssh']),
-    ...(process.env.PATH ?? '').split(delimiter).filter(Boolean).map((entry) => join(entry, process.platform === 'win32' ? 'ssh.exe' : 'ssh')),
+    ...(process.platform === 'win32'
+      ? [`${process.env.WINDIR ?? 'C:\\Windows'}\\System32\\OpenSSH\\ssh.exe`]
+      : ['/usr/bin/ssh', '/usr/local/bin/ssh']),
+    ...(process.env.PATH ?? '')
+      .split(delimiter)
+      .filter(Boolean)
+      .map((entry) => join(entry, process.platform === 'win32' ? 'ssh.exe' : 'ssh')),
   ];
   return candidates.find((candidate) => {
     try {
@@ -198,7 +236,8 @@ export function parseSshGOutput(stdout: string): SshResolvedConfig {
     values.set(key, entries);
   }
   const first = (key: string) => values.get(key)?.[0];
-  const pathList = (key: string) => (values.get(key) ?? []).flatMap(splitArguments).map(expandHomePath);
+  const pathList = (key: string) =>
+    (values.get(key) ?? []).flatMap(splitArguments).map(expandHomePath);
   return SshResolvedConfigSchema.parse({
     hostname: first('hostname'),
     user: first('user'),
@@ -230,15 +269,27 @@ export async function resolveSshTarget(target: SshTarget): Promise<SshResolvedCo
   return resolveWithSshArguments(['-G', ...buildSystemSshArgs(target).slice(1)], target.host);
 }
 
-async function resolveWithSshArguments(args: string[], displayHost: string): Promise<SshResolvedConfig> {
+async function resolveWithSshArguments(
+  args: string[],
+  displayHost: string,
+): Promise<SshResolvedConfig> {
   const executable = findSystemSsh();
-  if (!executable) throw new HearthRuntimeError('SSH_CLIENT_UNAVAILABLE', 'System OpenSSH client is unavailable.');
+  if (!executable)
+    throw new HearthRuntimeError('SSH_CLIENT_UNAVAILABLE', 'System OpenSSH client is unavailable.');
   try {
-    const { stdout } = await execFileAsync(executable, args, { timeout: SSH_G_TIMEOUT_MS, maxBuffer: MAX_CONFIG_BYTES, windowsHide: true });
+    const { stdout } = await execFileAsync(executable, args, {
+      timeout: SSH_G_TIMEOUT_MS,
+      maxBuffer: MAX_CONFIG_BYTES,
+      windowsHide: true,
+    });
     return parseSshGOutput(stdout);
   } catch (error) {
     if (error instanceof HearthRuntimeError) throw error;
-    throw new HearthRuntimeError('SSH_CONFIG_RESOLUTION_FAILED', `Cannot resolve SSH target ${displayHost}.`, false);
+    throw new HearthRuntimeError(
+      'SSH_CONFIG_RESOLUTION_FAILED',
+      `Cannot resolve SSH target ${displayHost}.`,
+      false,
+    );
   }
 }
 
@@ -247,8 +298,10 @@ export function buildSystemSshArgs(target: SshTarget): string[] {
   const args = ['-tt', '-F', 'none', '-p', String(target.port), '-l', target.username];
   if (target.identityFile) args.push('-i', target.identityFile);
   if (target.identityAgent) args.push('-o', `IdentityAgent=${target.identityAgent}`);
-  if (target.identitiesOnly !== undefined) args.push('-o', `IdentitiesOnly=${target.identitiesOnly ? 'yes' : 'no'}`);
-  if (target.gssapiAuthentication !== undefined) args.push('-o', `GSSAPIAuthentication=${target.gssapiAuthentication ? 'yes' : 'no'}`);
+  if (target.identitiesOnly !== undefined)
+    args.push('-o', `IdentitiesOnly=${target.identitiesOnly ? 'yes' : 'no'}`);
+  if (target.gssapiAuthentication !== undefined)
+    args.push('-o', `GSSAPIAuthentication=${target.gssapiAuthentication ? 'yes' : 'no'}`);
   if (target.proxyCommand) args.push('-o', `ProxyCommand=${target.proxyCommand}`);
   if (target.proxyJump) args.push('-J', target.proxyJump);
   args.push('--', target.host);

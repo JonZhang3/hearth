@@ -29,14 +29,22 @@ describe('File Explorer visibility preferences', () => {
 
   test('persists preferences independently for each Workspace', () => {
     const storage = createStorage();
-    writeFileExplorerVisibility(firstWorkspaceId, {
-      showDotfiles: false,
-      showIgnoredFiles: true,
-    }, storage);
-    writeFileExplorerVisibility(secondWorkspaceId, {
-      showDotfiles: true,
-      showIgnoredFiles: false,
-    }, storage);
+    writeFileExplorerVisibility(
+      firstWorkspaceId,
+      {
+        showDotfiles: false,
+        showIgnoredFiles: true,
+      },
+      storage,
+    );
+    writeFileExplorerVisibility(
+      secondWorkspaceId,
+      {
+        showDotfiles: true,
+        showIgnoredFiles: false,
+      },
+      storage,
+    );
 
     expect(readFileExplorerVisibility(firstWorkspaceId, storage)).toEqual({
       showDotfiles: false,
@@ -55,8 +63,12 @@ describe('File Explorer visibility preferences', () => {
       [fileExplorerVisibilityStorageKey(firstWorkspaceId)]: JSON.stringify({ showDotfiles: false }),
     });
     const unavailableStorage = {
-      getItem: () => { throw new Error('storage unavailable'); },
-      setItem: () => { throw new Error('storage unavailable'); },
+      getItem: () => {
+        throw new Error('storage unavailable');
+      },
+      setItem: () => {
+        throw new Error('storage unavailable');
+      },
     };
 
     expect(readFileExplorerVisibility(firstWorkspaceId, invalidStorage)).toEqual({
@@ -67,9 +79,15 @@ describe('File Explorer visibility preferences', () => {
       showDotfiles: true,
       showIgnoredFiles: true,
     });
-    expect(() => writeFileExplorerVisibility(firstWorkspaceId, {
-      showDotfiles: false,
-      showIgnoredFiles: false,
-    }, unavailableStorage)).not.toThrow();
+    expect(() =>
+      writeFileExplorerVisibility(
+        firstWorkspaceId,
+        {
+          showDotfiles: false,
+          showIgnoredFiles: false,
+        },
+        unavailableStorage,
+      ),
+    ).not.toThrow();
   });
 });

@@ -1,7 +1,14 @@
 #!/usr/bin/env node
 const { execFileSync, spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } = require('node:fs');
+const {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} = require('node:fs');
 const { createRequire } = require('node:module');
 const path = require('node:path');
 
@@ -31,7 +38,9 @@ function assertElectronBundleLoads(targetApp, expectedVersion) {
     timeout: electronLoadTimeoutMs,
   }).trim();
   if (actualVersion !== expectedVersion) {
-    throw new Error(`Expected Electron ${expectedVersion}, but the cached bundle loaded ${actualVersion || 'no version'}.`);
+    throw new Error(
+      `Expected Electron ${expectedVersion}, but the cached bundle loaded ${actualVersion || 'no version'}.`,
+    );
   }
 }
 
@@ -42,7 +51,15 @@ function isReusableMacBundle({ targetApp, marker, expectedMarker, electronVersio
     path.join(targetApp, 'Contents', 'MacOS', 'hearth-notification-permission'),
     path.join(targetApp, 'Contents', 'Resources', 'Hearth.icns'),
     path.join(targetApp, 'Contents', 'Resources', 'electron.icns'),
-    path.join(targetApp, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'),
+    path.join(
+      targetApp,
+      'Contents',
+      'Frameworks',
+      'Electron Framework.framework',
+      'Versions',
+      'A',
+      'Electron Framework',
+    ),
   ];
   if (!existsSync(marker) || requiredFiles.some((filePath) => !existsSync(filePath))) return false;
   try {
@@ -70,7 +87,12 @@ function buildMacBundle({ sourceApp, targetApp, marker, expectedMarker, electron
   mkdirSync(cacheRoot, { recursive: true });
   cpSync(sourceApp, targetApp, { recursive: true, verbatimSymlinks: true });
   const plist = path.join(targetApp, 'Contents', 'Info.plist');
-  for (const [key, value] of [['CFBundleIdentifier', macBundleId], ['CFBundleName', 'Hearth Dev'], ['CFBundleDisplayName', 'Hearth Dev'], ['CFBundleIconFile', 'electron.icns']]) {
+  for (const [key, value] of [
+    ['CFBundleIdentifier', macBundleId],
+    ['CFBundleName', 'Hearth Dev'],
+    ['CFBundleDisplayName', 'Hearth Dev'],
+    ['CFBundleIconFile', 'electron.icns'],
+  ]) {
     execFileSync('/usr/bin/plutil', ['-replace', key, '-string', value, plist]);
   }
   const applicationIcon = path.join(desktopRoot, 'assets', 'Hearth.icns');
@@ -78,23 +100,36 @@ function buildMacBundle({ sourceApp, targetApp, marker, expectedMarker, electron
   // Existing development registrations may still resolve Electron's stock
   // resource name, so both icon paths must contain the Hearth artwork.
   cpSync(applicationIcon, path.join(targetApp, 'Contents', 'Resources', 'electron.icns'));
-  execFileSync(process.execPath, [
-    path.join(desktopRoot, 'scripts', 'build-notification-permission-macos.cjs'),
-    '--output', path.join(targetApp, 'Contents', 'MacOS', 'hearth-notification-permission'),
-    '--bundle-id', macBundleId,
-  ], { stdio: 'inherit' });
-  execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', targetApp], { stdio: 'inherit' });
-  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', targetApp], { stdio: 'inherit' });
+  execFileSync(
+    process.execPath,
+    [
+      path.join(desktopRoot, 'scripts', 'build-notification-permission-macos.cjs'),
+      '--output',
+      path.join(targetApp, 'Contents', 'MacOS', 'hearth-notification-permission'),
+      '--bundle-id',
+      macBundleId,
+    ],
+    { stdio: 'inherit' },
+  );
+  execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', targetApp], {
+    stdio: 'inherit',
+  });
+  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', targetApp], {
+    stdio: 'inherit',
+  });
   assertElectronBundleLoads(targetApp, electronVersion);
   writeFileSync(marker, expectedMarker);
 }
 
 /** Refreshes LaunchServices after the signed development bundle changes identity resources. */
 function registerMacBundle(targetApp) {
-  const lsregister = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+  const lsregister =
+    '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
   try {
     execFileSync(lsregister, ['-u', targetApp], { stdio: 'ignore' });
-  } catch { /* The bundle may not have been registered yet. */ }
+  } catch {
+    /* The bundle may not have been registered yet. */
+  }
   execFileSync(lsregister, ['-f', targetApp], { stdio: 'ignore' });
 }
 
@@ -102,18 +137,32 @@ if (process.platform === 'darwin') {
   const electronExecutable = desktopRequire('electron');
   const sourceApp = path.resolve(electronExecutable, '../../..');
   const electronVersion = desktopRequire('electron/package.json').version;
-  const helperSource = path.join(desktopRoot, 'native', 'notification-permission-macos', 'main.swift');
-  const helperBuildScript = path.join(desktopRoot, 'scripts', 'build-notification-permission-macos.cjs');
+  const helperSource = path.join(
+    desktopRoot,
+    'native',
+    'notification-permission-macos',
+    'main.swift',
+  );
+  const helperBuildScript = path.join(
+    desktopRoot,
+    'scripts',
+    'build-notification-permission-macos.cjs',
+  );
   const applicationIcon = path.join(desktopRoot, 'assets', 'Hearth.icns');
-  const cacheKey = createHash('sha256').update(JSON.stringify({
-    signaturePolicy: macSignaturePolicyVersion,
-    arch: process.arch,
-    electronVersion,
-    bundleId: macBundleId,
-    helperSource: digestFile(helperSource),
-    helperBuildScript: digestFile(helperBuildScript),
-    applicationIcon: digestFile(applicationIcon),
-  })).digest('hex').slice(0, 16);
+  const cacheKey = createHash('sha256')
+    .update(
+      JSON.stringify({
+        signaturePolicy: macSignaturePolicyVersion,
+        arch: process.arch,
+        electronVersion,
+        bundleId: macBundleId,
+        helperSource: digestFile(helperSource),
+        helperBuildScript: digestFile(helperBuildScript),
+        applicationIcon: digestFile(applicationIcon),
+      }),
+    )
+    .digest('hex')
+    .slice(0, 16);
   const cacheRoot = path.join(desktopRoot, '.electron-dev', cacheKey);
   const targetApp = path.join(cacheRoot, 'Electron.app');
   const marker = path.join(cacheRoot, '.ready');
@@ -126,7 +175,9 @@ if (process.platform === 'darwin') {
     } catch (error) {
       quarantineMacBundle(cacheRoot, cacheKey);
       const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`[hearth-dev] Failed to create a loadable macOS development bundle: ${message}`);
+      throw new Error(
+        `[hearth-dev] Failed to create a loadable macOS development bundle: ${message}`,
+      );
     }
   }
   registerMacBundle(targetApp);

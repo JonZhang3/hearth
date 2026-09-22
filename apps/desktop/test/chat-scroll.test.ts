@@ -16,7 +16,17 @@ test('continuous following is monotonic and independent of display refresh rate'
   expect(chatFollowStep(999.8, 1000, 16)).toBe(1000);
   expect(chatFollowStep(1000, 500, 16)).toBe(500);
 });
-import { chatAnchorScrollTop, chatClampScrollTop, chatDisclosureAnchorPlan, chatEndPadding, chatFollowOutputAfterScroll, chatMinimapKeyboardScrollTop, chatMinimapScrollTop, chatShouldFollowOutput, chatShouldPinToBottom } from '../src/renderer/features/chat/chat-scroll';
+import {
+  chatAnchorScrollTop,
+  chatClampScrollTop,
+  chatDisclosureAnchorPlan,
+  chatEndPadding,
+  chatFollowOutputAfterScroll,
+  chatMinimapKeyboardScrollTop,
+  chatMinimapScrollTop,
+  chatShouldFollowOutput,
+  chatShouldPinToBottom,
+} from '../src/renderer/features/chat/chat-scroll';
 
 test('short and first messages use only the viewport area above the Composer', () => {
   const viewportHeight = 600;
@@ -59,27 +69,54 @@ test('history restoration takes priority over bottom-follow', () => {
 
 test('collapsing a row outside the fold leaves the reading position untouched', () => {
   // Fully above the fold: the virtualizer compensates the size change itself.
-  expect(chatDisclosureAnchorPlan({ rowStart: 0, rowEnd: 400, scrollTop: 400, clientHeight: 600 })).toEqual({ kind: 'none' });
+  expect(
+    chatDisclosureAnchorPlan({ rowStart: 0, rowEnd: 400, scrollTop: 400, clientHeight: 600 }),
+  ).toEqual({ kind: 'none' });
   // Fully below the fold: nothing visible moves.
-  expect(chatDisclosureAnchorPlan({ rowStart: 1_000, rowEnd: 1_400, scrollTop: 200, clientHeight: 600 })).toEqual({ kind: 'none' });
+  expect(
+    chatDisclosureAnchorPlan({ rowStart: 1_000, rowEnd: 1_400, scrollTop: 200, clientHeight: 600 }),
+  ).toEqual({ kind: 'none' });
 });
 
 test('a collapse within one viewport glides and a longer one lands in a single step', () => {
-  expect(chatDisclosureAnchorPlan({ rowStart: 500, rowEnd: 3_500, scrollTop: 600, clientHeight: 600, savedOffset: 100 }))
-    .toEqual({ kind: 'glide', offset: 100 });
+  expect(
+    chatDisclosureAnchorPlan({
+      rowStart: 500,
+      rowEnd: 3_500,
+      scrollTop: 600,
+      clientHeight: 600,
+      savedOffset: 100,
+    }),
+  ).toEqual({ kind: 'glide', offset: 100 });
   // The row's own top stays at 500, so the travel is measured against the saved target of 600.
-  expect(chatDisclosureAnchorPlan({ rowStart: 500, rowEnd: 3_500, scrollTop: 1_200, clientHeight: 600, savedOffset: 100 }))
-    .toEqual({ kind: 'glide', offset: 100 });
-  expect(chatDisclosureAnchorPlan({ rowStart: 500, rowEnd: 3_500, scrollTop: 1_201, clientHeight: 600, savedOffset: 100 }))
-    .toEqual({ kind: 'jump', offset: 100 });
+  expect(
+    chatDisclosureAnchorPlan({
+      rowStart: 500,
+      rowEnd: 3_500,
+      scrollTop: 1_200,
+      clientHeight: 600,
+      savedOffset: 100,
+    }),
+  ).toEqual({ kind: 'glide', offset: 100 });
+  expect(
+    chatDisclosureAnchorPlan({
+      rowStart: 500,
+      rowEnd: 3_500,
+      scrollTop: 1_201,
+      clientHeight: 600,
+      savedOffset: 100,
+    }),
+  ).toEqual({ kind: 'jump', offset: 100 });
 });
 
 test('a collapse without a saved position holds the row where the reader left it', () => {
   // Including a heading parked below the viewport top, which yields a negative offset.
-  expect(chatDisclosureAnchorPlan({ rowStart: 700, rowEnd: 3_500, scrollTop: 600, clientHeight: 600 }))
-    .toEqual({ kind: 'glide', offset: -100 });
-  expect(chatDisclosureAnchorPlan({ rowStart: 500, rowEnd: 3_500, scrollTop: 2_000, clientHeight: 600 }))
-    .toEqual({ kind: 'glide', offset: 1_500 });
+  expect(
+    chatDisclosureAnchorPlan({ rowStart: 700, rowEnd: 3_500, scrollTop: 600, clientHeight: 600 }),
+  ).toEqual({ kind: 'glide', offset: -100 });
+  expect(
+    chatDisclosureAnchorPlan({ rowStart: 500, rowEnd: 3_500, scrollTop: 2_000, clientHeight: 600 }),
+  ).toEqual({ kind: 'glide', offset: 1_500 });
 });
 
 test('a saved position always wins over the deep scroll reading it required', () => {
@@ -87,8 +124,15 @@ test('a saved position always wins over the deep scroll reading it required', ()
   // scrolls deep into the document to read it, landing at scrollTop 3000 before collapsing — this
   // is the ordinary way to read a long Plan, not a decision to abandon the saved position, so it
   // must never be discarded just because scrolling happened while the row was open.
-  expect(chatDisclosureAnchorPlan({ rowStart: 1_000, rowEnd: 4_000, scrollTop: 3_000, clientHeight: 600, savedOffset: -100 }))
-    .toEqual({ kind: 'jump', offset: -100 });
+  expect(
+    chatDisclosureAnchorPlan({
+      rowStart: 1_000,
+      rowEnd: 4_000,
+      scrollTop: 3_000,
+      clientHeight: 600,
+      savedOffset: -100,
+    }),
+  ).toEqual({ kind: 'jump', offset: -100 });
 });
 
 test('resolved anchors stay inside the range the collapsed content leaves behind', () => {

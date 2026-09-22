@@ -33,7 +33,10 @@ const MAX_NOTIFICATION_CHARACTERS = 4_096;
 const MAX_SESSION_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_CODEX_INDEX_BYTES = 8 * 1024 * 1024;
 const TITLE_FILE_CACHE_LIMIT = 128;
-const titleFileCache = new Map<string, { signature: string; pending: Promise<AgentChatTitle | undefined> }>();
+const titleFileCache = new Map<
+  string,
+  { signature: string; pending: Promise<AgentChatTitle | undefined> }
+>();
 
 /** Normalizes untrusted Provider text into a compact product-facing title. */
 export function normalizeAgentChatTitle(value: unknown): string | undefined {
@@ -76,9 +79,10 @@ export function resolveAgentHookChatTitle(
     properties.thread_name,
     properties.threadName,
   ]);
-  const sessionNativeTitle = source === 'opencode' && (eventName === 'sessioncreated' || eventName === 'sessionupdated')
-    ? firstTitle([info?.title, properties.title])
-    : undefined;
+  const sessionNativeTitle =
+    source === 'opencode' && (eventName === 'sessioncreated' || eventName === 'sessionupdated')
+      ? firstTitle([info?.title, properties.title])
+      : undefined;
   const nativeTitle = explicitNativeTitle ?? sessionNativeTitle;
   if (nativeTitle) return { title: nativeTitle, source: 'native' };
   if (!isPromptEvent(eventName)) return undefined;
@@ -87,19 +91,42 @@ export function resolveAgentHookChatTitle(
 }
 
 /** Reads a Provider-owned title without exposing transcript paths outside Runtime. */
-export async function readAgentSessionChatTitle(input: AgentSessionTitleInput): Promise<AgentChatTitle | undefined> {
+export async function readAgentSessionChatTitle(
+  input: AgentSessionTitleInput,
+): Promise<AgentChatTitle | undefined> {
   if (input.kind === 'codex') {
     const codexHome = input.config.CODEX_HOME || join(homedir(), '.codex');
-    return readCachedTitle(`codex:${codexHome}:${input.providerSessionId}`, join(codexHome, 'session_index.jsonl'), () => readCodexTitle(input));
+    return readCachedTitle(
+      `codex:${codexHome}:${input.providerSessionId}`,
+      join(codexHome, 'session_index.jsonl'),
+      () => readCodexTitle(input),
+    );
   }
-  if ((input.kind === 'claude' || input.kind === 'pi') && input.sessionFile && existsSync(input.sessionFile)) {
-    return readCachedTitle(`${input.kind}:${input.sessionFile}:${input.providerSessionId}`, input.sessionFile, () => readJsonLinesTitle(input.kind as 'claude' | 'pi', input.sessionFile!, input.providerSessionId));
+  if (
+    (input.kind === 'claude' || input.kind === 'pi') &&
+    input.sessionFile &&
+    existsSync(input.sessionFile)
+  ) {
+    return readCachedTitle(
+      `${input.kind}:${input.sessionFile}:${input.providerSessionId}`,
+      input.sessionFile,
+      () =>
+        readJsonLinesTitle(
+          input.kind as 'claude' | 'pi',
+          input.sessionFile!,
+          input.providerSessionId,
+        ),
+    );
   }
   return undefined;
 }
 
 /** Reuses title reads until the underlying Provider file changes. */
-async function readCachedTitle(key: string, path: string, reader: () => Promise<AgentChatTitle | undefined>): Promise<AgentChatTitle | undefined> {
+async function readCachedTitle(
+  key: string,
+  path: string,
+  reader: () => Promise<AgentChatTitle | undefined>,
+): Promise<AgentChatTitle | undefined> {
   let signature: string;
   try {
     const metadata = await stat(path);
@@ -133,7 +160,9 @@ function firstTitle(values: readonly unknown[]): string | undefined {
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 }
 
 /** Reads Codex's append-only title index and keeps the newest matching entry. */
@@ -157,7 +186,11 @@ async function readCodexTitle(input: AgentSessionTitleInput): Promise<AgentChatT
 }
 
 /** Parses bounded local Claude and Pi JSONL transcripts for title metadata and the first user turn. */
-async function readJsonLinesTitle(kind: 'claude' | 'pi', path: string, providerSessionId: string): Promise<AgentChatTitle | undefined> {
+async function readJsonLinesTitle(
+  kind: 'claude' | 'pi',
+  path: string,
+  providerSessionId: string,
+): Promise<AgentChatTitle | undefined> {
   let contents: string;
   try {
     contents = await readBoundedTail(path, MAX_SESSION_FILE_BYTES);
@@ -174,9 +207,12 @@ async function readJsonLinesTitle(kind: 'claude' | 'pi', path: string, providerS
     const sessionId = normalizeAgentChatTitle(record.sessionId ?? record.id);
     if (sessionId && sessionId !== providerSessionId) continue;
     if (kind === 'claude') {
-      if (record.type === 'custom-title') customTitle = firstTitle([record.customTitle]) ?? customTitle;
-      else if (record.type === 'ai-title') generatedTitle = firstTitle([record.aiTitle]) ?? generatedTitle;
-      else if (!nativeTitle && record.type === 'agent-name') nativeTitle = firstTitle([record.agentName]);
+      if (record.type === 'custom-title')
+        customTitle = firstTitle([record.customTitle]) ?? customTitle;
+      else if (record.type === 'ai-title')
+        generatedTitle = firstTitle([record.aiTitle]) ?? generatedTitle;
+      else if (!nativeTitle && record.type === 'agent-name')
+        nativeTitle = firstTitle([record.agentName]);
     } else if (record.type === 'session' || record.type === 'session_info') {
       nativeTitle = firstTitle([record.name, record.title]) ?? nativeTitle;
     }
@@ -188,16 +224,22 @@ async function readJsonLinesTitle(kind: 'claude' | 'pi', path: string, providerS
   const resolvedNativeTitle = customTitle ?? generatedTitle ?? nativeTitle;
   return resolvedNativeTitle
     ? { title: resolvedNativeTitle, source: 'native' }
-    : promptTitle ? { title: promptTitle, source: 'prompt' } : undefined;
+    : promptTitle
+      ? { title: promptTitle, source: 'prompt' }
+      : undefined;
 }
 
 function extractMessageText(content: unknown): string | undefined {
   if (typeof content === 'string') return normalizeAgentChatTitle(content);
   if (!Array.isArray(content)) return undefined;
-  return normalizeAgentChatTitle(content.flatMap((part) => {
-    const record = asRecord(part);
-    return record?.type === 'text' && typeof record.text === 'string' ? [record.text] : [];
-  }).join(' '));
+  return normalizeAgentChatTitle(
+    content
+      .flatMap((part) => {
+        const record = asRecord(part);
+        return record?.type === 'text' && typeof record.text === 'string' ? [record.text] : [];
+      })
+      .join(' '),
+  );
 }
 
 export interface AgentAssistantResponse {
@@ -206,11 +248,17 @@ export interface AgentAssistantResponse {
 }
 
 /** Reads the newest assistant-authored text and timestamp from a bounded Provider transcript tail. */
-export async function readAgentSessionLastAssistantResponse(input: AgentSessionTitleInput): Promise<AgentAssistantResponse | undefined> {
+export async function readAgentSessionLastAssistantResponse(
+  input: AgentSessionTitleInput,
+): Promise<AgentAssistantResponse | undefined> {
   if (!input.sessionFile || !existsSync(input.sessionFile)) return undefined;
   let contents: string;
   try {
-    contents = await readBoundedTail(input.sessionFile, MAX_SESSION_FILE_BYTES, input.afterByteOffset);
+    contents = await readBoundedTail(
+      input.sessionFile,
+      MAX_SESSION_FILE_BYTES,
+      input.afterByteOffset,
+    );
   } catch {
     return undefined;
   }
@@ -223,12 +271,20 @@ export async function readAgentSessionLastAssistantResponse(input: AgentSessionT
     const payloadMessage = asRecord(payload?.message);
     for (const candidate of [message, payloadMessage, payload]) {
       if (candidate?.role !== 'assistant') continue;
-      const assistantMessage = extractNotificationContent(candidate.content ?? candidate.text ?? candidate.message);
+      const assistantMessage = extractNotificationContent(
+        candidate.content ?? candidate.text ?? candidate.message,
+      );
       if (!assistantMessage) continue;
       const respondedAt = normalizeEventTimestamp(
-        candidate.createdAt ?? candidate.created_at ?? candidate.timestamp
-          ?? payload?.createdAt ?? payload?.created_at ?? payload?.timestamp
-          ?? record.createdAt ?? record.created_at ?? record.timestamp,
+        candidate.createdAt ??
+          candidate.created_at ??
+          candidate.timestamp ??
+          payload?.createdAt ??
+          payload?.created_at ??
+          payload?.timestamp ??
+          record.createdAt ??
+          record.created_at ??
+          record.timestamp,
       );
       latest = { message: assistantMessage, ...(respondedAt ? { respondedAt } : {}) };
     }
@@ -237,15 +293,22 @@ export async function readAgentSessionLastAssistantResponse(input: AgentSessionT
 }
 
 /** Preserves the text-only transcript reader used by title and notification callers. */
-export async function readAgentSessionLastAssistantMessage(input: AgentSessionTitleInput): Promise<string | undefined> {
+export async function readAgentSessionLastAssistantMessage(
+  input: AgentSessionTitleInput,
+): Promise<string | undefined> {
   return (await readAgentSessionLastAssistantResponse(input))?.message;
 }
 
 /** Normalizes common transcript timestamp shapes without inventing a current time. */
 function normalizeEventTimestamp(value: unknown): string | undefined {
-  const milliseconds = typeof value === 'number'
-    ? value < 10_000_000_000 ? value * 1_000 : value
-    : typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  const milliseconds =
+    typeof value === 'number'
+      ? value < 10_000_000_000
+        ? value * 1_000
+        : value
+      : typeof value === 'string'
+        ? Date.parse(value)
+        : Number.NaN;
   if (!Number.isFinite(milliseconds)) return undefined;
   const date = new Date(milliseconds);
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
@@ -255,12 +318,14 @@ function normalizeEventTimestamp(value: unknown): string | undefined {
 function extractNotificationContent(content: unknown): string | undefined {
   if (typeof content === 'string') return normalizeAgentNotificationText(content);
   if (!Array.isArray(content)) return undefined;
-  const text = content.flatMap((part) => {
-    if (typeof part === 'string') return [part];
-    const record = asRecord(part);
-    if (!record || !['text', 'output_text'].includes(String(record.type ?? ''))) return [];
-    return typeof record.text === 'string' ? [record.text] : [];
-  }).join(' ');
+  const text = content
+    .flatMap((part) => {
+      if (typeof part === 'string') return [part];
+      const record = asRecord(part);
+      if (!record || !['text', 'output_text'].includes(String(record.type ?? ''))) return [];
+      return typeof record.text === 'string' ? [record.text] : [];
+    })
+    .join(' ');
   return normalizeAgentNotificationText(text);
 }
 
@@ -273,7 +338,11 @@ function parseRecord(line: string): Record<string, unknown> | undefined {
 }
 
 /** Reads only the newest bounded bytes from an append-oriented Provider file. */
-async function readBoundedTail(path: string, maxBytes: number, afterByteOffset?: number): Promise<string> {
+async function readBoundedTail(
+  path: string,
+  maxBytes: number,
+  afterByteOffset?: number,
+): Promise<string> {
   const file = await open(path, 'r');
   try {
     const metadata = await file.stat();
@@ -299,7 +368,9 @@ export interface AgentSessionMetadata {
 }
 
 /** Reads only bounded Provider metadata and assistant response timestamps. */
-export async function readAgentSessionMetadata(input: AgentSessionTitleInput): Promise<AgentSessionMetadata> {
+export async function readAgentSessionMetadata(
+  input: AgentSessionTitleInput,
+): Promise<AgentSessionMetadata> {
   const title = await readAgentSessionChatTitle(input);
   const response = await readAgentSessionLastAssistantResponse(input);
   const result: AgentSessionMetadata = { title, lastResponseAt: response?.respondedAt };

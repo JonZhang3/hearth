@@ -16,7 +16,14 @@ export function parseUnifiedDiffLines(diff: string): UnifiedDiffLine[] {
       newLine = Number(hunk[2]);
       return { kind: 'meta', content };
     }
-    if (content.startsWith('---') || content.startsWith('+++') || content.startsWith('\\ No newline at end of file') || oldLine === undefined || newLine === undefined) return { kind: 'meta', content };
+    if (
+      content.startsWith('---') ||
+      content.startsWith('+++') ||
+      content.startsWith('\\ No newline at end of file') ||
+      oldLine === undefined ||
+      newLine === undefined
+    )
+      return { kind: 'meta', content };
     if (content.startsWith('+')) return { kind: 'addition', content, newLine: newLine++ };
     if (content.startsWith('-')) return { kind: 'deletion', content, oldLine: oldLine++ };
     const line = { kind: 'context' as const, content, oldLine, newLine };

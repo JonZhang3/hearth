@@ -29,15 +29,28 @@ interface WorkspaceSurfacePlaneProps {
 }
 
 /** Returns every content Tab whose surface is currently visible in the split layout or Sidebar. */
-export function visibleWorkspaceTabIds(session: WorkspaceSession | undefined, enabled: boolean, hiddenTabIds?: ReadonlySet<string>): string[] {
+export function visibleWorkspaceTabIds(
+  session: WorkspaceSession | undefined,
+  enabled: boolean,
+  hiddenTabIds?: ReadonlySet<string>,
+): string[] {
   if (!session || !enabled) return [];
-  const visible = session.tabGroups.flatMap((group) => group.activeTabId && !hiddenTabIds?.has(group.activeTabId) ? [group.activeTabId] : []);
-  if (session.sidebar.visible && session.sidebar.activeTabId && !hiddenTabIds?.has(session.sidebar.activeTabId)) visible.push(session.sidebar.activeTabId);
+  const visible = session.tabGroups.flatMap((group) =>
+    group.activeTabId && !hiddenTabIds?.has(group.activeTabId) ? [group.activeTabId] : [],
+  );
+  if (
+    session.sidebar.visible &&
+    session.sidebar.activeTabId &&
+    !hiddenTabIds?.has(session.sidebar.activeTabId)
+  )
+    visible.push(session.sidebar.activeTabId);
   return visible;
 }
 
 /** Normalizes sub-pixel measurements so insignificant layout jitter does not cause DOM writes. */
-export function normalizeWorkspaceSurfaceGeometry(geometry: WorkspaceSurfaceGeometry): WorkspaceSurfaceGeometry {
+export function normalizeWorkspaceSurfaceGeometry(
+  geometry: WorkspaceSurfaceGeometry,
+): WorkspaceSurfaceGeometry {
   const normalize = (value: number): number => Math.round(value * 100) / 100;
   return {
     height: normalize(geometry.height),
@@ -66,11 +79,11 @@ export function workspaceSurfaceGeometryEqual(
   right: WorkspaceSurfaceGeometry,
 ): boolean {
   return Boolean(
-    left
-      && left.height === right.height
-      && left.left === right.left
-      && left.top === right.top
-      && left.width === right.width,
+    left &&
+    left.height === right.height &&
+    left.left === right.left &&
+    left.top === right.top &&
+    left.width === right.width,
   );
 }
 
@@ -79,7 +92,9 @@ export function selectWorkspaceSurfaceUpdates(
   cached: ReadonlyMap<string, WorkspaceSurfaceGeometry>,
   placements: readonly WorkspaceSurfacePlacement[],
 ): WorkspaceSurfacePlacement[] {
-  return placements.filter(({ geometry, tabId }) => !workspaceSurfaceGeometryEqual(cached.get(tabId), geometry));
+  return placements.filter(
+    ({ geometry, tabId }) => !workspaceSurfaceGeometryEqual(cached.get(tabId), geometry),
+  );
 }
 
 /** Owns retained surface stacking and placement without scheduling Workspace React renders. */
@@ -96,7 +111,8 @@ function WorkspaceSurfacePlaneComponent({
     const plane = planeRef.current;
     // Child layout effects run before the parent's host ref is attached on
     // first mount. The committed DOM already identifies the owning root.
-    const root = layoutRootRef.current ?? plane?.closest<HTMLElement>('[data-workspace-tab-layout-root]');
+    const root =
+      layoutRootRef.current ?? plane?.closest<HTMLElement>('[data-workspace-tab-layout-root]');
     if (!root || !plane || tabIds.length === 0) return;
 
     const cached = new Map<string, WorkspaceSurfaceGeometry>();
@@ -106,13 +122,18 @@ function WorkspaceSurfacePlaneComponent({
     let frame: number | undefined;
 
     /** Resolves the current DOM nodes because retained surfaces may mount after the plane effect. */
-    const collectEntries = () => tabIds.flatMap((tabId) => {
-      const escapedId = CSS.escape(tabId);
-      const anchor = root.querySelector<HTMLElement>(`[data-workspace-browser-floating-anchor="${escapedId}"]`)
-        ?? root.querySelector<HTMLElement>(`[data-workspace-tab-anchor="${escapedId}"]`);
-      const surface = plane.querySelector<HTMLElement>(`[data-workspace-retained-surface="${escapedId}"]`);
-      return anchor && surface ? [{ anchor, surface, tabId }] : [];
-    });
+    const collectEntries = () =>
+      tabIds.flatMap((tabId) => {
+        const escapedId = CSS.escape(tabId);
+        const anchor =
+          root.querySelector<HTMLElement>(
+            `[data-workspace-browser-floating-anchor="${escapedId}"]`,
+          ) ?? root.querySelector<HTMLElement>(`[data-workspace-tab-anchor="${escapedId}"]`);
+        const surface = plane.querySelector<HTMLElement>(
+          `[data-workspace-retained-surface="${escapedId}"]`,
+        );
+        return anchor && surface ? [{ anchor, surface, tabId }] : [];
+      });
 
     /** Reads all geometry before writing styles so one surface cannot invalidate another measurement. */
     const update = (): void => {
@@ -124,7 +145,10 @@ function WorkspaceSurfacePlaneComponent({
           observedAnchors.add(anchor);
           resizeObserver.observe(anchor);
           const observer = new MutationObserver(scheduleUpdate);
-          observer.observe(anchor.parentElement ?? anchor, { attributes: true, attributeFilter: ['style'] });
+          observer.observe(anchor.parentElement ?? anchor, {
+            attributes: true,
+            attributeFilter: ['style'],
+          });
           anchorMutationObservers.set(anchor, observer);
         }
         if (cachedSurfaces.get(tabId) !== surface) {
@@ -182,9 +206,11 @@ function WorkspaceSurfacePlaneComponent({
 }
 
 /** Skips retained surface work when only transient Workspace drag state changes. */
-export const WorkspaceSurfacePlane = memo(WorkspaceSurfacePlaneComponent, (previous, next) => (
-  previous.anchorRevision === next.anchorRevision
-    && previous.children === next.children
-    && previous.layoutRootRef === next.layoutRootRef
-    && previous.tabIds === next.tabIds
-));
+export const WorkspaceSurfacePlane = memo(
+  WorkspaceSurfacePlaneComponent,
+  (previous, next) =>
+    previous.anchorRevision === next.anchorRevision &&
+    previous.children === next.children &&
+    previous.layoutRootRef === next.layoutRootRef &&
+    previous.tabIds === next.tabIds,
+);

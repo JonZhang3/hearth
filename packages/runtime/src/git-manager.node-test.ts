@@ -40,15 +40,17 @@ test('GitManager fences status reads across a concurrent mutation', async () => 
       createdAt: now,
       updatedAt: now,
     });
-    storage.syncWorkspaces(projectId, [{
-      id: workspaceId,
-      projectId,
-      path: root,
-      branch: 'main',
-      head: git(root, 'rev-parse', 'HEAD'),
-      isMainWorktree: true,
-      availability: 'available',
-    }]);
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: root,
+        branch: 'main',
+        head: git(root, 'rev-parse', 'HEAD'),
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
 
     const manager = new GitManager(storage);
     type GitRunner = (
@@ -63,8 +65,12 @@ test('GitManager fences status reads across a concurrent mutation', async () => 
     let statusCalls = 0;
     let markOldStatusCaptured!: () => void;
     let releaseOldStatus!: () => void;
-    const oldStatusCaptured = new Promise<void>((resolve) => { markOldStatusCaptured = resolve; });
-    const oldStatusGate = new Promise<void>((resolve) => { releaseOldStatus = resolve; });
+    const oldStatusCaptured = new Promise<void>((resolve) => {
+      markOldStatusCaptured = resolve;
+    });
+    const oldStatusGate = new Promise<void>((resolve) => {
+      releaseOldStatus = resolve;
+    });
     mutableManager.git = async (...args) => {
       if (!args[1].includes('status')) return originalGit(...args);
       statusCalls += 1;
@@ -84,7 +90,10 @@ test('GitManager fences status reads across a concurrent mutation', async () => 
       const mutationResult = await Promise.race([
         mutation,
         new Promise<never>((_resolve, reject) => {
-          timeout = setTimeout(() => reject(new Error('Mutation reused a pre-mutation status scan.')), 2_000);
+          timeout = setTimeout(
+            () => reject(new Error('Mutation reused a pre-mutation status scan.')),
+            2_000,
+          );
         }),
       ]);
       assert.equal(statusCalls, 2);
@@ -129,15 +138,17 @@ test('GitManager returns complete Source Control data while bounding decorations
       createdAt: now,
       updatedAt: now,
     });
-    storage.syncWorkspaces(projectId, [{
-      id: workspaceId,
-      projectId,
-      path: root,
-      branch: 'feature/large-status',
-      head: git(root, 'rev-parse', 'HEAD'),
-      isMainWorktree: true,
-      availability: 'available',
-    }]);
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: root,
+        branch: 'feature/large-status',
+        head: git(root, 'rev-parse', 'HEAD'),
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
     const manager = new GitManager(storage);
 
     const comparison = await manager.compare(workspaceId, 'main');
@@ -154,7 +165,10 @@ test('GitManager returns complete Source Control data while bounding decorations
     assert.equal(decorations.didHitLimit, true);
     const staged = await manager.change({ workspaceId, action: 'stage-all' });
     assert.equal(staged.status.entries.length, 1_001);
-    assert.equal(staged.status.entries.every((entry) => entry.area === 'staged'), true);
+    assert.equal(
+      staged.status.entries.every((entry) => entry.area === 'staged'),
+      true,
+    );
   } finally {
     storage.close();
     rmSync(root, { recursive: true, force: true });
@@ -195,17 +209,31 @@ test('GitManager groups changes and supports commit, comparison, history, and br
       },
     ]);
     const manager = new GitManager(storage);
-    git(root, 'remote', 'add', 'origin', 'https://user:secret@example.invalid/repository.git?token=hidden');
+    git(
+      root,
+      'remote',
+      'add',
+      'origin',
+      'https://user:secret@example.invalid/repository.git?token=hidden',
+    );
     const remotes = await manager.remotes(workspaceId);
     assert.equal(remotes[0]?.fetchUrl, 'https://example.invalid/repository.git');
 
     writeFileSync(join(root, 'tracked.txt'), 'changed\n');
     writeFileSync(join(root, 'new.txt'), 'new\n');
     const decorations = await manager.decorations(workspaceId);
-    assert.deepEqual(decorations.entries.map(({ area, path }) => `${area}:${path}`).sort(), ['unstaged:tracked.txt', 'untracked:new.txt']);
-    assert.ok(decorations.entries.every((entry) => !('additions' in entry) && !('deletions' in entry)));
+    assert.deepEqual(decorations.entries.map(({ area, path }) => `${area}:${path}`).sort(), [
+      'unstaged:tracked.txt',
+      'untracked:new.txt',
+    ]);
+    assert.ok(
+      decorations.entries.every((entry) => !('additions' in entry) && !('deletions' in entry)),
+    );
     const dirty = await manager.status(workspaceId);
-    assert.deepEqual(dirty.entries.map(({ area, path }) => `${area}:${path}`).sort(), ['unstaged:tracked.txt', 'untracked:new.txt']);
+    assert.deepEqual(dirty.entries.map(({ area, path }) => `${area}:${path}`).sort(), [
+      'unstaged:tracked.txt',
+      'untracked:new.txt',
+    ]);
     assert.deepEqual(
       dirty.entries.find((entry) => entry.path === 'tracked.txt'),
       {
@@ -305,7 +333,12 @@ test('GitManager groups changes and supports commit, comparison, history, and br
     assert.deepEqual(selfComparison.lineStats, { additions: 3, deletions: 0 });
     assert.equal(await manager.compare(workspaceId, 'missing-comparison-target'), null);
     git(root, 'update-ref', 'refs/remotes/origin/feature/source-control', 'HEAD');
-    git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/feature/source-control');
+    git(
+      root,
+      'symbolic-ref',
+      'refs/remotes/origin/HEAD',
+      'refs/remotes/origin/feature/source-control',
+    );
     const snapshotHead = git(root, 'rev-parse', 'HEAD');
     const automaticContext = await manager.historyContext(workspaceId, {
       mode: 'auto',
@@ -334,8 +367,14 @@ test('GitManager groups changes and supports commit, comparison, history, and br
     assert.ok(history.items.length >= 3);
     assert.equal(history.items[0]?.authorEmail, 'another@example.invalid');
     assert.ok(history.items[0]?.refs.some((ref) => ref.kind === 'local' && ref.isHead));
-    assert.ok(history.items[0]?.refs.some((ref) => ref.fullName === 'refs/remotes/origin/feature/source-control'));
-    assert.ok(history.items.every((item) => item.refs.every((ref) => !ref.fullName.includes('/HEAD'))));
+    assert.ok(
+      history.items[0]?.refs.some(
+        (ref) => ref.fullName === 'refs/remotes/origin/feature/source-control',
+      ),
+    );
+    assert.ok(
+      history.items.every((item) => item.refs.every((ref) => !ref.fullName.includes('/HEAD'))),
+    );
     const messageHistory = await manager.history(workspaceId, currentScope, {
       query: 'feature',
       authorEmails: [],
@@ -365,7 +404,10 @@ test('GitManager groups changes and supports commit, comparison, history, and br
     });
     assert.equal(datedHistory.items.length, history.items.length);
     const historyAuthors = await manager.historyAuthors(workspaceId, currentScope);
-    assert.deepEqual(historyAuthors.authors.map((author) => author.email).sort(), ['another@example.invalid', 'hearth@example.invalid']);
+    assert.deepEqual(historyAuthors.authors.map((author) => author.email).sort(), [
+      'another@example.invalid',
+      'hearth@example.invalid',
+    ]);
     const historyCount = await manager.historyCount(workspaceId, currentScope);
     assert.deepEqual(historyCount, { snapshotScope: currentScope, count: 3 });
     await manager.createTag({
@@ -381,7 +423,10 @@ test('GitManager groups changes and supports commit, comparison, history, and br
       message: 'Annotated test tag',
     });
     assert.equal(git(root, 'rev-parse', 'annotated-test^{}'), snapshotHead);
-    assert.equal(git(root, 'for-each-ref', '--format=%(contents)', 'refs/tags/annotated-test'), 'Annotated test tag');
+    assert.equal(
+      git(root, 'for-each-ref', '--format=%(contents)', 'refs/tags/annotated-test'),
+      'Annotated test tag',
+    );
     await assert.rejects(
       manager.createTag({
         workspaceId,
@@ -420,10 +465,17 @@ test('GitManager groups changes and supports commit, comparison, history, and br
     });
     assert.deepEqual(combinedHistory.snapshotScope, combinedScope);
     assert.ok(combinedHistory.items.some((item) => item.subject === 'Target-only commit'));
-    assert.equal(new Set(combinedHistory.items.map((item) => item.id)).size, combinedHistory.items.length);
+    assert.equal(
+      new Set(combinedHistory.items.map((item) => item.id)).size,
+      combinedHistory.items.length,
+    );
     assert.equal((await manager.historyCount(workspaceId, combinedScope)).count, 4);
     const combinedAuthors = await manager.historyAuthors(workspaceId, combinedScope);
-    assert.equal(combinedAuthors.authors.find((author) => author.email === 'hearth@example.invalid')?.commitCount, 3);
+    assert.equal(
+      combinedAuthors.authors.find((author) => author.email === 'hearth@example.invalid')
+        ?.commitCount,
+      3,
+    );
     const targetHashHistory = await manager.history(workspaceId, combinedScope, {
       query: targetHead.slice(0, 8),
       authorEmails: [],
@@ -444,12 +496,25 @@ test('GitManager groups changes and supports commit, comparison, history, and br
       authorEmails: [],
     });
     assert.ok(firstPage.nextCursor);
-    const secondPage = await manager.history(workspaceId, pagedScope, { query: '', authorEmails: [] }, firstPage.nextCursor ?? undefined);
+    const secondPage = await manager.history(
+      workspaceId,
+      pagedScope,
+      { query: '', authorEmails: [] },
+      firstPage.nextCursor ?? undefined,
+    );
     assert.equal(
       firstPage.items.some((item) => secondPage.items.some((next) => next.id === item.id)),
       false,
     );
-    await assert.rejects(manager.history(workspaceId, (await manager.historyContext(workspaceId, { mode: 'auto' })).scope, { query: '', authorEmails: [] }, firstPage.nextCursor ?? undefined), /history cursor does not match/i);
+    await assert.rejects(
+      manager.history(
+        workspaceId,
+        (await manager.historyContext(workspaceId, { mode: 'auto' })).scope,
+        { query: '', authorEmails: [] },
+        firstPage.nextCursor ?? undefined,
+      ),
+      /history cursor does not match/i,
+    );
     const branches = await manager.branches(workspaceId);
     assert.equal(branches.find((branch) => branch.current)?.name, 'feature/source-control');
     const diff = await manager.diff(workspaceId, {
@@ -487,20 +552,25 @@ test('GitManager bounds commit-message patches and observes cancellation before 
       createdAt: now,
       updatedAt: now,
     });
-    storage.syncWorkspaces(projectId, [{
-      id: workspaceId,
-      projectId,
-      path: root,
-      branch: 'main',
-      head: git(root, 'rev-parse', 'HEAD'),
-      isMainWorktree: true,
-      availability: 'available',
-    }]);
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: root,
+        branch: 'main',
+        head: git(root, 'rev-parse', 'HEAD'),
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
     const manager = new GitManager(storage);
     const controller = new AbortController();
     controller.abort();
 
-    await assert.rejects(manager.commitMessageContext(workspaceId, 'auto', controller.signal), (error) => error === controller.signal.reason);
+    await assert.rejects(
+      manager.commitMessageContext(workspaceId, 'auto', controller.signal),
+      (error) => error === controller.signal.reason,
+    );
 
     writeFileSync(join(root, 'large.txt'), `${'after\n'.repeat(8_000)}`);
     const context = await manager.commitMessageContext(workspaceId);
@@ -617,7 +687,8 @@ test('GitManager preserves rename identity across status, comparison, and commit
     git(root, 'init', '-b', 'main');
     git(root, 'config', 'user.name', 'Hearth Test');
     git(root, 'config', 'user.email', 'hearth@example.invalid');
-    const originalContent = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join('\n') + '\n';
+    const originalContent =
+      Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join('\n') + '\n';
     const renamedContent = originalContent.replace('line 10\n', 'line 10 changed\n');
     writeFileSync(join(root, 'old.txt'), originalContent);
     git(root, 'add', 'old.txt');
@@ -647,7 +718,9 @@ test('GitManager preserves rename identity across status, comparison, and commit
     git(root, 'mv', 'old.txt', 'new.txt');
     writeFileSync(join(root, 'new.txt'), renamedContent);
     git(root, 'add', 'new.txt');
-    const renamed = (await manager.status(workspaceId)).entries.find((entry) => entry.status === 'renamed');
+    const renamed = (await manager.status(workspaceId)).entries.find(
+      (entry) => entry.status === 'renamed',
+    );
     assert.equal(renamed?.previousPath, 'old.txt');
     const stagedDiff = await manager.diff(workspaceId, {
       kind: 'status',
@@ -866,7 +939,9 @@ test('GitManager lists and opens merge commits against their first parent', asyn
     ]);
     const manager = new GitManager(storage);
 
-    assert.deepEqual(await manager.commitFiles(workspaceId, mergeCommit), [{ path: 'feature.txt', status: 'added' }]);
+    assert.deepEqual(await manager.commitFiles(workspaceId, mergeCommit), [
+      { path: 'feature.txt', status: 'added' },
+    ]);
     const mergeDiff = await manager.diff(workspaceId, {
       kind: 'commit',
       commit: mergeCommit,
@@ -876,7 +951,9 @@ test('GitManager lists and opens merge commits against their first parent', asyn
     assert.equal(mergeDiff.original, '');
     assert.equal(mergeDiff.modified, 'feature\n');
 
-    assert.deepEqual(await manager.commitFiles(workspaceId, rootCommit), [{ path: 'base.txt', status: 'added' }]);
+    assert.deepEqual(await manager.commitFiles(workspaceId, rootCommit), [
+      { path: 'base.txt', status: 'added' },
+    ]);
     const rootDiff = await manager.diff(workspaceId, {
       kind: 'commit',
       commit: rootCommit,
@@ -898,7 +975,8 @@ test('GitManager represents unrelated histories and publishes external metadata 
   const projectId = ProjectIdSchema.parse('project-git-unrelated');
   const workspaceId = WorkspaceIdSchema.parse('workspace-git-unrelated');
   const changeWaiters: Array<(event: GitChangedEvent) => void> = [];
-  const waitForChange = () => new Promise<GitChangedEvent>((resolve) => changeWaiters.push(resolve));
+  const waitForChange = () =>
+    new Promise<GitChangedEvent>((resolve) => changeWaiters.push(resolve));
   const events = {
     /** Resolves the oldest pending observer with the validated Git change event. */
     publish(event: GitChangedEvent) {
@@ -947,9 +1025,17 @@ test('GitManager represents unrelated histories and publishes external metadata 
     assert.equal(comparison.mergeBase, null);
     assert.equal(comparison.ahead, 1);
     assert.equal(comparison.behind, 1);
-    assert.deepEqual(comparison.entries.map((entry) => `${entry.status}:${entry.path}`).sort(), ['added:orphan.txt', 'deleted:main.txt']);
+    assert.deepEqual(comparison.entries.map((entry) => `${entry.status}:${entry.path}`).sort(), [
+      'added:orphan.txt',
+      'deleted:main.txt',
+    ]);
 
-    const changed = await Promise.race([externalChange, new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('Timed out waiting for git.changed.')), 5_000))]);
+    const changed = await Promise.race([
+      externalChange,
+      new Promise<never>((_resolve, reject) =>
+        setTimeout(() => reject(new Error('Timed out waiting for git.changed.')), 5_000),
+      ),
+    ]);
     assert.equal(changed.type, 'git.changed');
     assert.equal(changed.origin, 'watch');
 
@@ -960,7 +1046,12 @@ test('GitManager represents unrelated histories and publishes external metadata 
       action: 'stage',
       paths: ['mutation.txt'],
     });
-    const mutationChanged = await Promise.race([mutationChange, new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('Timed out waiting for mutation git.changed.')), 5_000))]);
+    const mutationChanged = await Promise.race([
+      mutationChange,
+      new Promise<never>((_resolve, reject) =>
+        setTimeout(() => reject(new Error('Timed out waiting for mutation git.changed.')), 5_000),
+      ),
+    ]);
     assert.equal(mutationChanged.origin, 'mutation');
   } finally {
     await manager?.close();
@@ -991,14 +1082,34 @@ test('GitManager defers branch divergence and pins visible details to revisions'
       git(root, 'branch', '--set-upstream-to=origin/main', `feature-${index}`);
     }
     const now = new Date().toISOString();
-    storage.saveProject({ id: projectId, name: 'Branch details', rootPath: root, vcs: 'git', createdAt: now, updatedAt: now });
-    storage.syncWorkspaces(projectId, [{ id: workspaceId, projectId, path: root, branch: 'main', head, isMainWorktree: true, availability: 'available' }]);
+    storage.saveProject({
+      id: projectId,
+      name: 'Branch details',
+      rootPath: root,
+      vcs: 'git',
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: root,
+        branch: 'main',
+        head,
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
     const manager = new GitManager(storage);
     const lightweight = await manager.branches(workspaceId, false);
     const full = await manager.branches(workspaceId);
     assert.equal(lightweight.length, 14);
     assert.ok(lightweight.every((branch) => !branch.fullName.endsWith('/HEAD')));
-    assert.deepEqual(lightweight.map(({ ahead, behind, ...rest }) => rest), full.map(({ ahead, behind, ...rest }) => rest));
+    assert.deepEqual(
+      lightweight.map(({ ahead, behind, ...rest }) => rest),
+      full.map(({ ahead, behind, ...rest }) => rest),
+    );
     assert.equal(lightweight.find((branch) => branch.current)?.ahead, null);
     assert.equal(full.find((branch) => branch.current)?.ahead, 1);
     assert.equal((await manager.status(workspaceId)).ahead, 1);
@@ -1007,13 +1118,34 @@ test('GitManager defers branch divergence and pins visible details to revisions'
       manager.branchDivergence({ workspaceId, refs: refs.slice(0, 6) }),
       manager.branchDivergence({ workspaceId, refs: refs.slice(6) }),
     ]);
-    assert.ok(results.flat().every((detail) => detail.target === head && detail.upstreamTarget === base && detail.ahead === 1 && detail.behind === 0 && !detail.unavailable));
+    assert.ok(
+      results
+        .flat()
+        .every(
+          (detail) =>
+            detail.target === head &&
+            detail.upstreamTarget === base &&
+            detail.ahead === 1 &&
+            detail.behind === 0 &&
+            !detail.unavailable,
+        ),
+    );
     git(root, 'update-ref', '-d', 'refs/remotes/origin/main');
-    const gone = await manager.branchDivergence({ workspaceId, refs: ['refs/heads/main', 'refs/heads/deleted'] });
-    assert.ok(gone.every((detail) => detail.unavailable && detail.ahead === null && detail.behind === null));
+    const gone = await manager.branchDivergence({
+      workspaceId,
+      refs: ['refs/heads/main', 'refs/heads/deleted'],
+    });
+    assert.ok(
+      gone.every((detail) => detail.unavailable && detail.ahead === null && detail.behind === null),
+    );
     assert.equal(gone[0]?.target, head);
     assert.equal(gone[1]?.target, null);
-    await assert.rejects(manager.branchDivergence({ workspaceId, refs: Array.from({ length: 65 }, () => 'refs/heads/main') }));
+    await assert.rejects(
+      manager.branchDivergence({
+        workspaceId,
+        refs: Array.from({ length: 65 }, () => 'refs/heads/main'),
+      }),
+    );
     await assert.rejects(manager.branchDivergence({ workspaceId, refs: ['--all'] }));
     await manager.close();
   } finally {

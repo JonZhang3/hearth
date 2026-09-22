@@ -1,6 +1,7 @@
 import type { NotificationPermissionStatus, NotificationTiming } from '@hearth/contracts';
 
-export type NotificationPermissionPresentation = 'hidden' | 'checking' | 'authorized' | 'request' | 'blocked' | 'unknown';
+export type NotificationPermissionPresentation =
+  'hidden' | 'checking' | 'authorized' | 'request' | 'blocked' | 'unknown';
 
 /** Resolves the notification permission UI without conflating app policy with operating-system state. */
 export function resolveNotificationPermissionPresentation(

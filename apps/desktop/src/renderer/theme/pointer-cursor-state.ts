@@ -6,8 +6,11 @@ type PointerCursorRoot = Pick<HTMLElement, 'dataset'>;
 /** Reads whether enabled interactive elements should use the pointer cursor. */
 export function readStoredPointerCursor(storage?: Pick<PointerCursorStorage, 'getItem'>): boolean {
   try {
-    const value = storage?.getItem(POINTER_CURSOR_STORAGE_KEY)
-      ?? (typeof window === 'undefined' ? null : window.localStorage.getItem(POINTER_CURSOR_STORAGE_KEY));
+    const value =
+      storage?.getItem(POINTER_CURSOR_STORAGE_KEY) ??
+      (typeof window === 'undefined'
+        ? null
+        : window.localStorage.getItem(POINTER_CURSOR_STORAGE_KEY));
     if (value === 'false') return false;
     if (value === 'true') return true;
   } catch {
@@ -17,7 +20,10 @@ export function readStoredPointerCursor(storage?: Pick<PointerCursorStorage, 'ge
 }
 
 /** Applies the pointer-cursor preference to every Renderer portal through the root element. */
-export function applyPointerCursor(enabled: boolean, root: PointerCursorRoot = document.documentElement): void {
+export function applyPointerCursor(
+  enabled: boolean,
+  root: PointerCursorRoot = document.documentElement,
+): void {
   root.dataset.pointerCursor = enabled ? 'enabled' : 'disabled';
 }
 

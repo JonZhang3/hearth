@@ -1,6 +1,14 @@
 import { ChatAttachments } from './chat-attachments.ts';
 import { ChatCheckpoints } from './chat-checkpoints.ts';
-import { RUNTIME_PROTOCOL_VERSION, type ProjectId, type ProjectWithWorkspaces, type RuntimeInstanceId, type RuntimeRequest, type WorkspaceId, type WorkspaceRemovalBlocker } from '@hearth/contracts';
+import {
+  RUNTIME_PROTOCOL_VERSION,
+  type ProjectId,
+  type ProjectWithWorkspaces,
+  type RuntimeInstanceId,
+  type RuntimeRequest,
+  type WorkspaceId,
+  type WorkspaceRemovalBlocker,
+} from '@hearth/contracts';
 import { RuntimeEventBus } from './event-bus';
 import { SessionSnapshotStore } from './session-store';
 import { SshTargetManager } from './ssh-target-manager.ts';
@@ -55,12 +63,26 @@ export class RuntimeHost {
     this.worktrees = new WorktreeManager(this.storage, this.events, workRoot, this.projectIcons);
     this.sessions = new SessionSnapshotStore(this.storage);
     this.sshTargets = new SshTargetManager(this.storage);
-    this.agentSessions = new AgentSessionBridge(this.storage, join(dirname(historyPath), 'agent-hooks'));
-    this.providers = new ProviderRegistry(this.storage, this.events, undefined, this.internalProcesses);
+    this.agentSessions = new AgentSessionBridge(
+      this.storage,
+      join(dirname(historyPath), 'agent-hooks'),
+    );
+    this.providers = new ProviderRegistry(
+      this.storage,
+      this.events,
+      undefined,
+      this.internalProcesses,
+    );
     this.files = new FileManager(this.storage, this.events);
     this.git = new GitManager(this.storage, this.events);
     this.commitMessages = new CommitMessageGenerator(this.providers, this.git);
-    this.chat = new ChatManager(this.storage, this.providers, this.events, new ChatAttachments(join(dirname(databasePath), 'chat-attachments')), new ChatCheckpoints(join(dirname(databasePath), 'chat-checkpoints'), this.storage));
+    this.chat = new ChatManager(
+      this.storage,
+      this.providers,
+      this.events,
+      new ChatAttachments(join(dirname(databasePath), 'chat-attachments')),
+      new ChatCheckpoints(join(dirname(databasePath), 'chat-checkpoints'), this.storage),
+    );
     this.browserLocalServers = new BrowserLocalServerManager(this.storage, this.internalProcesses);
     this.terminals = new TerminalManager(
       runtimeInstanceId,
@@ -71,7 +93,13 @@ export class RuntimeHost {
       this.agentSessions,
       (instanceId, cwd) => this.providers.resolveTerminalLaunch(instanceId, cwd),
     );
-    this.navigation = new AgentNavigation(this.storage, this.events, this.sessions, this.chat, this.terminals);
+    this.navigation = new AgentNavigation(
+      this.storage,
+      this.events,
+      this.sessions,
+      this.chat,
+      this.terminals,
+    );
   }
 
   async start(): Promise<void> {
@@ -85,7 +113,11 @@ export class RuntimeHost {
   async refreshProjects(): Promise<ProjectWithWorkspaces[]> {
     if (this.projectRefreshPromise) return this.projectRefreshPromise;
     const operation = Promise.allSettled(
-      this.storage.listProjects().map(({ project }) => this.enqueueProjectOperation(project.id, () => this.worktrees.syncProject(project.id))),
+      this.storage
+        .listProjects()
+        .map(({ project }) =>
+          this.enqueueProjectOperation(project.id, () => this.worktrees.syncProject(project.id)),
+        ),
     ).then(() => this.storage.listProjects());
     this.projectRefreshPromise = operation;
     try {
@@ -119,23 +151,45 @@ export class RuntimeHost {
       case 'project.create':
         return this.worktrees.createProject(request.params);
       case 'project.sync':
-        return this.enqueueProjectOperation(request.params.projectId, () => this.worktrees.syncProject(request.params.projectId));
+        return this.enqueueProjectOperation(request.params.projectId, () =>
+          this.worktrees.syncProject(request.params.projectId),
+        );
       case 'project.update':
-        return this.enqueueProjectOperation(request.params.projectId, () => this.worktrees.updateProject(request.params));
+        return this.enqueueProjectOperation(request.params.projectId, () =>
+          this.worktrees.updateProject(request.params),
+        );
       case 'project.icon.read': {
         const project = this.storage.getProject(request.params.projectId);
-        if (!project) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${request.params.projectId} does not exist.`);
+        if (!project)
+          throw new HearthRuntimeError(
+            'PROJECT_NOT_FOUND',
+            `Project ${request.params.projectId} does not exist.`,
+          );
         return this.projectIcons.read(project);
       }
       case 'project.remove.inspect':
         this.worktrees.requireExistingProject(request.params.projectId);
-        return { projectId: request.params.projectId, blockers: this.removalBlockers(this.storage.listWorkspaces(request.params.projectId).map(({ id }) => id)) };
+        return {
+          projectId: request.params.projectId,
+          blockers: this.removalBlockers(
+            this.storage.listWorkspaces(request.params.projectId).map(({ id }) => id),
+          ),
+        };
       case 'project.remove': {
         return this.enqueueProjectOperation(request.params.projectId, async () => {
           this.worktrees.requireExistingProject(request.params.projectId);
-          const workspaceIds = this.storage.listWorkspaces(request.params.projectId).map(({ id }) => id);
+          const workspaceIds = this.storage
+            .listWorkspaces(request.params.projectId)
+            .map(({ id }) => id);
           const blockers = this.removalBlockers(workspaceIds);
-          if (blockers.length > 0) throw new HearthRuntimeError('PROJECT_REMOVE_BLOCKED', 'The Project cannot be removed until its blocking state is resolved.', false, undefined, { blockers });
+          if (blockers.length > 0)
+            throw new HearthRuntimeError(
+              'PROJECT_REMOVE_BLOCKED',
+              'The Project cannot be removed until its blocking state is resolved.',
+              false,
+              undefined,
+              { blockers },
+            );
           const projects = await this.worktrees.removeProject(request.params.projectId);
           this.sessions.forgetWorkspaces(workspaceIds);
           this.navigation.forgetWorkspaces(workspaceIds);
@@ -147,22 +201,51 @@ export class RuntimeHost {
       case 'workspace.references.search':
         return this.worktrees.searchWorkspaceReferences(request.params);
       case 'workspace.create':
-        return this.enqueueProjectOperation(request.params.projectId, () => this.worktrees.createWorkspace(request.params));
+        return this.enqueueProjectOperation(request.params.projectId, () =>
+          this.worktrees.createWorkspace(request.params),
+        );
       case 'workspace.update': {
         const projectId = this.requireWorkspaceProjectId(request.params.workspaceId);
-        return this.enqueueProjectOperation(projectId, () => this.worktrees.updateWorkspace(request.params));
+        return this.enqueueProjectOperation(projectId, () =>
+          this.worktrees.updateWorkspace(request.params),
+        );
       }
       case 'workspace.remove.inspect': {
         const inspection = await this.worktrees.inspectWorkspaceRemoval(request.params.workspaceId);
-        return { ...inspection, blockers: [...new Set([...inspection.blockers, ...this.removalBlockers([request.params.workspaceId])])] };
+        return {
+          ...inspection,
+          blockers: [
+            ...new Set([
+              ...inspection.blockers,
+              ...this.removalBlockers([request.params.workspaceId]),
+            ]),
+          ],
+        };
       }
       case 'workspace.remove': {
         const projectId = this.requireWorkspaceProjectId(request.params.workspaceId);
         return this.enqueueProjectOperation(projectId, async () => {
-          const inspection = await this.worktrees.inspectWorkspaceRemoval(request.params.workspaceId);
-          const blockers = [...new Set([...inspection.blockers, ...this.removalBlockers([request.params.workspaceId])])];
-          if (blockers.length > 0) throw new HearthRuntimeError('WORKSPACE_REMOVE_BLOCKED', 'The Workspace cannot be removed until its blocking state is resolved.', false, undefined, { blockers });
-          const branchResult = await this.worktrees.removeWorkspace(request.params.workspaceId, request.params.deleteBranch);
+          const inspection = await this.worktrees.inspectWorkspaceRemoval(
+            request.params.workspaceId,
+          );
+          const blockers = [
+            ...new Set([
+              ...inspection.blockers,
+              ...this.removalBlockers([request.params.workspaceId]),
+            ]),
+          ];
+          if (blockers.length > 0)
+            throw new HearthRuntimeError(
+              'WORKSPACE_REMOVE_BLOCKED',
+              'The Workspace cannot be removed until its blocking state is resolved.',
+              false,
+              undefined,
+              { blockers },
+            );
+          const branchResult = await this.worktrees.removeWorkspace(
+            request.params.workspaceId,
+            request.params.deleteBranch,
+          );
           this.sessions.forgetWorkspaces([request.params.workspaceId]);
           this.navigation.forgetWorkspaces([request.params.workspaceId]);
           return { projects: this.storage.listProjects(), ...branchResult };
@@ -220,10 +303,14 @@ export class RuntimeHost {
         return this.commitMessages.generate(request.params.workspaceId, request.params.scope);
       case 'provider.cancelCommitMessageGeneration':
         return this.commitMessages.cancel(request.params.workspaceId);
-      case 'chat.manage': return this.chat.manage(request.params, this.sessions);
-      case 'chat.action': return this.chat.action(request.params.threadId, request.params.input);
-      case 'chat.archived.list': return this.chat.listArchived();
-      case 'chat.archived.delete': return this.chat.deleteArchived(request.params);
+      case 'chat.manage':
+        return this.chat.manage(request.params, this.sessions);
+      case 'chat.action':
+        return this.chat.action(request.params.threadId, request.params.input);
+      case 'chat.archived.list':
+        return this.chat.listArchived();
+      case 'chat.archived.delete':
+        return this.chat.deleteArchived(request.params);
       case 'chat.tab.open':
         return this.chat.openTab(request.params, this.sessions);
       case 'chat.tab.create':
@@ -257,23 +344,56 @@ export class RuntimeHost {
       case 'files.listDirectory':
         return this.files.listDirectory(request.params.workspaceId, request.params.relativePath);
       case 'files.search':
-        return this.files.search(request.params.workspaceId, request.params.query, request.params.limit);
+        return this.files.search(
+          request.params.workspaceId,
+          request.params.query,
+          request.params.limit,
+        );
       case 'files.read':
         return this.files.read(request.params.workspaceId, request.params.relativePath);
       case 'files.resolveReferences':
-        return this.files.resolveReferences(request.params.workspaceId, request.params.relativePaths);
+        return this.files.resolveReferences(
+          request.params.workspaceId,
+          request.params.relativePaths,
+        );
       case 'files.writeText':
-        return this.files.writeText(request.params.workspaceId, request.params.relativePath, request.params.content);
+        return this.files.writeText(
+          request.params.workspaceId,
+          request.params.relativePath,
+          request.params.content,
+        );
       case 'files.writeTextConditional':
-        return this.files.writeTextConditional(request.params.workspaceId, request.params.relativePath, request.params.content, request.params.baseline);
+        return this.files.writeTextConditional(
+          request.params.workspaceId,
+          request.params.relativePath,
+          request.params.content,
+          request.params.baseline,
+        );
       case 'files.createEntry':
-        return this.files.createEntry(request.params.workspaceId, request.params.parentRelativePath, request.params.name, request.params.kind);
+        return this.files.createEntry(
+          request.params.workspaceId,
+          request.params.parentRelativePath,
+          request.params.name,
+          request.params.kind,
+        );
       case 'files.renameEntry':
-        return this.files.renameEntry(request.params.workspaceId, request.params.relativePath, request.params.name);
+        return this.files.renameEntry(
+          request.params.workspaceId,
+          request.params.relativePath,
+          request.params.name,
+        );
       case 'files.copyEntry':
-        return this.files.copyEntry(request.params.workspaceId, request.params.sourceRelativePath, request.params.destinationDirectoryRelativePath);
+        return this.files.copyEntry(
+          request.params.workspaceId,
+          request.params.sourceRelativePath,
+          request.params.destinationDirectoryRelativePath,
+        );
       case 'files.resolveNativeTarget':
-        return this.files.resolveNativeTarget(request.params.workspaceId, request.params.relativePath, request.params.purpose);
+        return this.files.resolveNativeTarget(
+          request.params.workspaceId,
+          request.params.relativePath,
+          request.params.purpose,
+        );
       case 'files.watch':
         return this.files.watch(request.params.workspaceId);
       case 'files.unwatch':
@@ -293,7 +413,12 @@ export class RuntimeHost {
       case 'git.historyCount':
         return this.git.historyCount(request.params.workspaceId, request.params.scope);
       case 'git.history':
-        return this.git.history(request.params.workspaceId, request.params.scope, request.params.filter, request.params.cursor);
+        return this.git.history(
+          request.params.workspaceId,
+          request.params.scope,
+          request.params.filter,
+          request.params.cursor,
+        );
       case 'git.historyAuthors':
         return this.git.historyAuthors(request.params.workspaceId, request.params.scope);
       case 'git.commitFiles':
@@ -309,7 +434,7 @@ export class RuntimeHost {
           ? this.chat.checkpointDiff(request.params.workspaceId, request.params.source)
           : request.params.source.kind === 'chat-activity'
             ? this.chat.activityDiff(request.params.workspaceId, request.params.source)
-          : this.git.diff(request.params.workspaceId, request.params.source);
+            : this.git.diff(request.params.workspaceId, request.params.source);
       case 'git.change':
         return this.git.change(request.params);
       case 'git.commit':
@@ -323,7 +448,12 @@ export class RuntimeHost {
       case 'git.remote':
         return this.git.remote(request.params);
       case 'notebook.runPythonCell':
-        return this.files.runPythonCell(request.params.workspaceId, request.params.relativePath, request.params.code, request.params.preamble);
+        return this.files.runPythonCell(
+          request.params.workspaceId,
+          request.params.relativePath,
+          request.params.code,
+          request.params.preamble,
+        );
       case 'sshTarget.list':
         return this.sshTargets.list();
       case 'sshTarget.add':
@@ -344,7 +474,11 @@ export class RuntimeHost {
         return this.terminals.create(request.params);
       case 'terminal.providerTab.create': {
         const provider = this.providers.assertTerminalLaunchable(request.params.providerInstanceId);
-        return this.terminals.createProviderTab(request.params, this.sessions, provider.displayName);
+        return this.terminals.createProviderTab(
+          request.params,
+          this.sessions,
+          provider.displayName,
+        );
       }
       case 'terminal.write':
         return this.terminals.write(request.params);
@@ -354,7 +488,8 @@ export class RuntimeHost {
         return this.terminals.signal(request.params);
       case 'terminal.inspectClose':
         return this.terminals.inspectClose(request.params);
-      case 'terminal.agent.manage': return this.terminals.manageAgent(request.params, this.sessions);
+      case 'terminal.agent.manage':
+        return this.terminals.manageAgent(request.params, this.sessions);
       case 'terminal.close':
         return this.terminals.close(request.params);
       case 'terminal.closeTab':
@@ -383,21 +518,41 @@ export class RuntimeHost {
   private removalBlockers(workspaceIds: readonly WorkspaceId[]): WorkspaceRemovalBlocker[] {
     const ids = new Set(workspaceIds);
     const blockers = new Set<WorkspaceRemovalBlocker>();
-    if (this.sessions.listDirtyDrafts().some(({ workspaceId }) => ids.has(workspaceId))) blockers.add('dirty-draft');
-    if (this.terminals.list({}).sessions.some(({ workspaceId }) => ids.has(workspaceId))) blockers.add('running-terminal');
-    if (this.navigation.snapshot().items.some((summary) => ids.has(summary.workspaceId) && ['working', 'connecting', 'waiting-permission', 'waiting-input', 'plan-ready'].includes(summary.activity))) blockers.add('running-agent');
+    if (this.sessions.listDirtyDrafts().some(({ workspaceId }) => ids.has(workspaceId)))
+      blockers.add('dirty-draft');
+    if (this.terminals.list({}).sessions.some(({ workspaceId }) => ids.has(workspaceId)))
+      blockers.add('running-terminal');
+    if (
+      this.navigation
+        .snapshot()
+        .items.some(
+          (summary) =>
+            ids.has(summary.workspaceId) &&
+            ['working', 'connecting', 'waiting-permission', 'waiting-input', 'plan-ready'].includes(
+              summary.activity,
+            ),
+        )
+    )
+      blockers.add('running-agent');
     return [...blockers];
   }
 
   /** Serializes mutations for one Project while allowing independent Projects to proceed. */
-  private enqueueProjectOperation<T>(projectId: ProjectId, operation: () => T | Promise<T>): Promise<T> {
+  private enqueueProjectOperation<T>(
+    projectId: ProjectId,
+    operation: () => T | Promise<T>,
+  ): Promise<T> {
     return this.projectOperations.enqueue(projectId, operation);
   }
 
   /** Resolves the owning Project before a Workspace mutation enters its Project queue. */
   private requireWorkspaceProjectId(workspaceId: WorkspaceId): ProjectId {
     const workspace = this.storage.getWorkspace(workspaceId);
-    if (!workspace) throw new HearthRuntimeError('WORKSPACE_NOT_FOUND', `Workspace ${workspaceId} does not exist.`);
+    if (!workspace)
+      throw new HearthRuntimeError(
+        'WORKSPACE_NOT_FOUND',
+        `Workspace ${workspaceId} does not exist.`,
+      );
     return workspace.projectId;
   }
 

@@ -1,6 +1,9 @@
 import { describe, expect, mock, test } from 'bun:test';
 
-import { installPrivilegedNavigationPolicy, normalizeExternalUrl } from '../src/main/privileged-navigation';
+import {
+  installPrivilegedNavigationPolicy,
+  normalizeExternalUrl,
+} from '../src/main/privileged-navigation';
 
 interface NavigationEvent {
   preventDefault(): void;
@@ -11,7 +14,9 @@ function installPolicy(developmentRendererUrl?: string) {
   let navigateHandler: ((event: NavigationEvent, url: string) => void) | undefined;
   const openExternal = mock(async (_url: string) => undefined);
   const contents = {
-    setWindowOpenHandler: (handler: typeof openHandler) => { openHandler = handler; },
+    setWindowOpenHandler: (handler: typeof openHandler) => {
+      openHandler = handler;
+    },
     on: (event: string, handler: typeof navigateHandler) => {
       if (event === 'will-navigate') navigateHandler = handler;
       return contents;

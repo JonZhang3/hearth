@@ -3,16 +3,35 @@ import { ArrowLeft01Icon, ArrowRight01Icon, Tick02Icon, ZapIcon } from '@hugeico
 import { HugeiconsIcon } from '@hugeicons/react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { ModelSelection, ProviderSettingsEntry } from '@hearth/contracts';
-import { getFastMode, getReasoningAuto, getReasoningEffort, modelHasFastMode, modelHasReasoningEffort, normalizeModelSelection, REASONING_AUTO_OPTION_ID, REASONING_EFFORT_OFF, REASONING_EFFORT_OPTION_ID, toggleFastModeSelection } from '@hearth/core';
+import {
+  getFastMode,
+  getReasoningAuto,
+  getReasoningEffort,
+  modelHasFastMode,
+  modelHasReasoningEffort,
+  normalizeModelSelection,
+  REASONING_AUTO_OPTION_ID,
+  REASONING_EFFORT_OFF,
+  REASONING_EFFORT_OPTION_ID,
+  toggleFastModeSelection,
+} from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
-import { MorphPopover, MorphPopoverContent, MorphPopoverTrigger } from '@hearth/ui/components/motion/popover-morph';
+import {
+  MorphPopover,
+  MorphPopoverContent,
+  MorphPopoverTrigger,
+} from '@hearth/ui/components/motion/popover-morph';
 import { SegmentedSlider } from '@hearth/ui/components/segmented-slider';
 import { Switch } from '@hearth/ui/components/switch';
 import { cn } from '@hearth/ui/lib/utils';
 import { useTranslation } from 'react-i18next';
 
 import { ProviderIcon } from './provider-icons';
-import { ProviderModelTriggerButton, useProviderModelCatalog, type PickerModel } from './provider-model-picker';
+import {
+  ProviderModelTriggerButton,
+  useProviderModelCatalog,
+  type PickerModel,
+} from './provider-model-picker';
 
 export interface ProviderModelEffortPickerProps {
   entries: readonly ProviderSettingsEntry[];
@@ -28,12 +47,21 @@ export interface ProviderModelEffortPickerProps {
 }
 
 type PickerScreen =
-  | { kind: 'main' }
-  | { kind: 'providers' }
-  | { kind: 'models'; entry: ProviderSettingsEntry };
+  { kind: 'main' } | { kind: 'providers' } | { kind: 'models'; entry: ProviderSettingsEntry };
 
 /** Merges model, reasoning-effort, and fast-mode selection into one composer popover: a compact card (fast-mode toggle, model row, effort slider) that drills into a provider list, then a model list, when the model row is tapped. */
-export function ProviderModelEffortPicker({ entries, value, ariaLabel, disabled, compact = false, collisionBoundaryRef, onSelectModel, onSelectEffort, onSelectFastMode, onSelectAuto }: ProviderModelEffortPickerProps) {
+export function ProviderModelEffortPicker({
+  entries,
+  value,
+  ariaLabel,
+  disabled,
+  compact = false,
+  collisionBoundaryRef,
+  onSelectModel,
+  onSelectEffort,
+  onSelectFastMode,
+  onSelectAuto,
+}: ProviderModelEffortPickerProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [screen, setScreen] = useState<PickerScreen>({ kind: 'main' });
@@ -54,27 +82,47 @@ export function ProviderModelEffortPicker({ entries, value, ariaLabel, disabled,
   const canChangeProvider = catalog.availableEntries.length > 1;
   const openModelPicker = () => {
     const onlyEntry = catalog.availableEntries[0];
-    setScreen(!canChangeProvider && onlyEntry ? { kind: 'models', entry: onlyEntry } : { kind: 'providers' });
+    setScreen(
+      !canChangeProvider && onlyEntry
+        ? { kind: 'models', entry: onlyEntry }
+        : { kind: 'providers' },
+    );
   };
   const modelsForScreen = useMemo(
-    () => screen.kind === 'models' ? catalog.models.filter((item) => item.entry.config.instanceId === screen.entry.config.instanceId && !item.hidden) : [],
+    () =>
+      screen.kind === 'models'
+        ? catalog.models.filter(
+            (item) =>
+              item.entry.config.instanceId === screen.entry.config.instanceId && !item.hidden,
+          )
+        : [],
     [catalog.models, screen],
   );
 
   /** Persists a model selection and returns to the main screen, without closing — the user may
    * still want to adjust reasoning effort or fast mode for the model they just picked. */
   const chooseModel = (item: PickerModel) => {
-    onSelectModel(normalizeModelSelection({ instanceId: item.entry.config.instanceId, model: item.model.id }, item.model));
+    onSelectModel(
+      normalizeModelSelection(
+        { instanceId: item.entry.config.instanceId, model: item.model.id },
+        item.model,
+      ),
+    );
     setScreen({ kind: 'main' });
   };
 
   /** Persists an effort change without dismissing the menu, matching typical slider UX. */
   const commitEffort = (nextEffort: string) => {
     if (!normalized || !selectedModel) return;
-    onSelectEffort(normalizeModelSelection({
-      ...normalized,
-      options: { ...(normalized.options ?? {}), [REASONING_EFFORT_OPTION_ID]: nextEffort },
-    }, selectedModel));
+    onSelectEffort(
+      normalizeModelSelection(
+        {
+          ...normalized,
+          options: { ...(normalized.options ?? {}), [REASONING_EFFORT_OPTION_ID]: nextEffort },
+        },
+        selectedModel,
+      ),
+    );
   };
 
   /** Toggles the fast-mode service tier without dismissing the menu. */
@@ -92,8 +140,22 @@ export function ProviderModelEffortPicker({ entries, value, ariaLabel, disabled,
     onSelectAuto(normalizeModelSelection({ ...normalized, options }, selectedModel));
   };
 
-  const effortLabel = hasEffort && effort ? t(`settings.reasoningEffortLevels.${effort}`, { defaultValue: effort }) : undefined;
-  const trigger = <ProviderModelTriggerButton ref={triggerRef} selected={catalog.selected} ariaLabel={ariaLabel} disabled={disabled} presentation="composer" compact={compact} effortLabel={effortLabel} fastModeOn={Boolean(fastModeTier)} />;
+  const effortLabel =
+    hasEffort && effort
+      ? t(`settings.reasoningEffortLevels.${effort}`, { defaultValue: effort })
+      : undefined;
+  const trigger = (
+    <ProviderModelTriggerButton
+      ref={triggerRef}
+      selected={catalog.selected}
+      ariaLabel={ariaLabel}
+      disabled={disabled}
+      presentation="composer"
+      compact={compact}
+      effortLabel={effortLabel}
+      fastModeOn={Boolean(fastModeTier)}
+    />
+  );
 
   // Only take the disabled shortcut while closed. Committing an effort or fast-mode change
   // marks its field pending for one IPC round-trip, which briefly flips `disabled` true while
@@ -162,7 +224,13 @@ export function ProviderModelEffortPicker({ entries, value, ariaLabel, disabled,
 }
 
 /** Crossfades between the picker's screens without a shared layout animation between unrelated content. */
-function PickerScreenTransition({ screenKey, children }: { screenKey: string; children: React.ReactNode }) {
+function PickerScreenTransition({
+  screenKey,
+  children,
+}: {
+  screenKey: string;
+  children: React.ReactNode;
+}) {
   const reduce = useReducedMotion() ?? false;
   return (
     <AnimatePresence mode="wait" initial={false}>
@@ -196,10 +264,28 @@ interface MainScreenProps {
 }
 
 /** The popover's default screen: the fast-mode toggle, the model entry point, and the reasoning-effort slider. */
-function MainScreen({ selected, ariaLabel, hasFastMode, fastModeOn, onToggleFastMode, hasEffort, effort, selectedModel, onCommitEffort, hasAutoReasoning, autoOn, onToggleAuto, onOpenProviders }: MainScreenProps) {
+function MainScreen({
+  selected,
+  ariaLabel,
+  hasFastMode,
+  fastModeOn,
+  onToggleFastMode,
+  hasEffort,
+  effort,
+  selectedModel,
+  onCommitEffort,
+  hasAutoReasoning,
+  autoOn,
+  onToggleAuto,
+  onOpenProviders,
+}: MainScreenProps) {
   const { t } = useTranslation();
   const effortSteps = useMemo(
-    () => selectedModel?.reasoningEfforts.map((option) => ({ value: option, label: t(`settings.reasoningEffortLevels.${option}`, { defaultValue: option }) })) ?? [],
+    () =>
+      selectedModel?.reasoningEfforts.map((option) => ({
+        value: option,
+        label: t(`settings.reasoningEffortLevels.${option}`, { defaultValue: option }),
+      })) ?? [],
     [selectedModel, t],
   );
   return (
@@ -216,10 +302,17 @@ function MainScreen({ selected, ariaLabel, hasFastMode, fastModeOn, onToggleFast
             aria-pressed={fastModeOn}
             aria-label={t('chatComposer.fastMode')}
             title={t('chatComposer.fastMode')}
-            className={cn('absolute top-0 left-0 shrink-0 rounded-lg', fastModeOn ? 'text-amber-500 hover:text-amber-500' : 'text-muted-foreground')}
+            className={cn(
+              'absolute top-0 left-0 shrink-0 rounded-lg',
+              fastModeOn ? 'text-amber-500 hover:text-amber-500' : 'text-muted-foreground',
+            )}
             onClick={onToggleFastMode}
           >
-            <HugeiconsIcon icon={ZapIcon} className={cn('size-4', fastModeOn && 'fill-current')} aria-hidden="true" />
+            <HugeiconsIcon
+              icon={ZapIcon}
+              className={cn('size-4', fastModeOn && 'fill-current')}
+              aria-hidden="true"
+            />
           </Button>
         ) : null}
         <button
@@ -228,11 +321,19 @@ function MainScreen({ selected, ariaLabel, hasFastMode, fastModeOn, onToggleFast
           className="mx-auto flex max-w-[240px] flex-col items-center gap-0.5 rounded-lg px-2 py-2 text-center outline-none hover:bg-foreground/[0.06]"
           onClick={onOpenProviders}
         >
-          <span className="max-w-full truncate text-[length:var(--ui-font-size)]">{selected?.model.name ?? t('settings.providers.noModels')}</span>
+          <span className="max-w-full truncate text-[length:var(--ui-font-size)]">
+            {selected?.model.name ?? t('settings.providers.noModels')}
+          </span>
           {selected ? (
             <span className="flex max-w-full items-center gap-1 text-muted-foreground">
-              <ProviderIcon kind={selected.entry.config.kind} displayName={selected.entry.config.displayName} className="size-3.5 shrink-0" />
-              <span className="truncate text-[length:var(--ui-font-size)]">{selected.entry.config.displayName}</span>
+              <ProviderIcon
+                kind={selected.entry.config.kind}
+                displayName={selected.entry.config.displayName}
+                className="size-3.5 shrink-0"
+              />
+              <span className="truncate text-[length:var(--ui-font-size)]">
+                {selected.entry.config.displayName}
+              </span>
             </span>
           ) : null}
         </button>
@@ -240,10 +341,14 @@ function MainScreen({ selected, ariaLabel, hasFastMode, fastModeOn, onToggleFast
       {hasEffort && selectedModel ? (
         <div className="flex flex-col gap-2 px-2 pt-0.5 pb-1">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-[length:var(--ui-font-size)] font-medium">{t('settings.reasoningEffort')}</h2>
+            <h2 className="text-[length:var(--ui-font-size)] font-medium">
+              {t('settings.reasoningEffort')}
+            </h2>
             {hasAutoReasoning ? (
               <div className="flex shrink-0 items-center gap-1.5">
-                <span className="text-[length:var(--ui-font-size)] text-muted-foreground">{t('chatComposer.autoReasoning')}</span>
+                <span className="text-[length:var(--ui-font-size)] text-muted-foreground">
+                  {t('chatComposer.autoReasoning')}
+                </span>
                 <Switch
                   size="sm"
                   checked={autoOn}
@@ -268,28 +373,59 @@ function MainScreen({ selected, ariaLabel, hasFastMode, fastModeOn, onToggleFast
 }
 
 /** Header shared by the picker's drill-down screens: a back arrow plus a title (and optional subtitle). */
-function ScreenHeader({ title, description, onBack }: { title: string; description?: string; onBack(): void }) {
+function ScreenHeader({
+  title,
+  description,
+  onBack,
+}: {
+  title: string;
+  description?: string;
+  onBack(): void;
+}) {
   const { t } = useTranslation();
   return (
     <div className="flex items-center gap-2 border-b px-3 py-2.5">
-      <Button type="button" variant="ghost" size="icon-sm" aria-label={t('common.back')} title={t('common.back')} onClick={onBack}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={t('common.back')}
+        title={t('common.back')}
+        onClick={onBack}
+      >
         <HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true" />
       </Button>
       <div className="flex min-w-0 flex-col">
         <span className="truncate text-[length:var(--ui-font-size)] font-medium">{title}</span>
-        {description ? <span className="truncate text-[length:var(--ui-font-size)] text-muted-foreground">{description}</span> : null}
+        {description ? (
+          <span className="truncate text-[length:var(--ui-font-size)] text-muted-foreground">
+            {description}
+          </span>
+        ) : null}
       </div>
     </div>
   );
 }
 
 /** Plain list of provider instances to drill into. */
-function ProvidersScreen({ entries, onBack, onChoose }: { entries: readonly ProviderSettingsEntry[]; onBack(): void; onChoose(entry: ProviderSettingsEntry): void }) {
+function ProvidersScreen({
+  entries,
+  onBack,
+  onChoose,
+}: {
+  entries: readonly ProviderSettingsEntry[];
+  onBack(): void;
+  onChoose(entry: ProviderSettingsEntry): void;
+}) {
   const { t } = useTranslation();
   return (
     <div className="flex max-h-[360px] flex-col">
       <ScreenHeader title={t('chatComposer.chooseProvider')} onBack={onBack} />
-      <div className="app-scrollbar min-h-0 flex-1 overflow-auto p-2" role="listbox" aria-label={t('chatComposer.chooseProvider')}>
+      <div
+        className="app-scrollbar min-h-0 flex-1 overflow-auto p-2"
+        role="listbox"
+        aria-label={t('chatComposer.chooseProvider')}
+      >
         {entries.map((entry) => (
           <button
             key={entry.config.instanceId}
@@ -298,26 +434,62 @@ function ProvidersScreen({ entries, onBack, onChoose }: { entries: readonly Prov
             className="flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => onChoose(entry)}
           >
-            <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-4 shrink-0" />
-            <span className="min-w-0 flex-1 truncate text-[length:var(--ui-font-size)]">{entry.config.displayName}</span>
-            <HugeiconsIcon icon={ArrowRight01Icon} className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <ProviderIcon
+              kind={entry.config.kind}
+              displayName={entry.config.displayName}
+              className="size-4 shrink-0"
+            />
+            <span className="min-w-0 flex-1 truncate text-[length:var(--ui-font-size)]">
+              {entry.config.displayName}
+            </span>
+            <HugeiconsIcon
+              icon={ArrowRight01Icon}
+              className="size-3.5 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
           </button>
         ))}
-        {entries.length === 0 ? <p className="p-4 text-center text-[length:var(--ui-font-size)] text-muted-foreground">{t('settings.providers.noModels')}</p> : null}
+        {entries.length === 0 ? (
+          <p className="p-4 text-center text-[length:var(--ui-font-size)] text-muted-foreground">
+            {t('settings.providers.noModels')}
+          </p>
+        ) : null}
       </div>
     </div>
   );
 }
 
 /** Plain list of one provider's models, with a checkmark on the current selection. */
-function ModelsScreen({ entry, models, selectedValue, onBack, onChoose }: { entry: ProviderSettingsEntry; models: readonly PickerModel[]; selectedValue: ModelSelection | null; onBack(): void; onChoose(item: PickerModel): void }) {
+function ModelsScreen({
+  entry,
+  models,
+  selectedValue,
+  onBack,
+  onChoose,
+}: {
+  entry: ProviderSettingsEntry;
+  models: readonly PickerModel[];
+  selectedValue: ModelSelection | null;
+  onBack(): void;
+  onChoose(item: PickerModel): void;
+}) {
   const { t } = useTranslation();
   return (
     <div className="flex max-h-[360px] flex-col">
-      <ScreenHeader title={t('chatComposer.selectModel')} description={entry.config.displayName} onBack={onBack} />
-      <div className="app-scrollbar min-h-0 flex-1 overflow-auto p-2" role="listbox" aria-label={t('chatComposer.selectModel')}>
+      <ScreenHeader
+        title={t('chatComposer.selectModel')}
+        description={entry.config.displayName}
+        onBack={onBack}
+      />
+      <div
+        className="app-scrollbar min-h-0 flex-1 overflow-auto p-2"
+        role="listbox"
+        aria-label={t('chatComposer.selectModel')}
+      >
         {models.map((item) => {
-          const isSelected = item.entry.config.instanceId === selectedValue?.instanceId && item.model.id === selectedValue.model;
+          const isSelected =
+            item.entry.config.instanceId === selectedValue?.instanceId &&
+            item.model.id === selectedValue.model;
           return (
             <button
               key={item.model.id}
@@ -327,12 +499,20 @@ function ModelsScreen({ entry, models, selectedValue, onBack, onChoose }: { entr
               className="flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => onChoose(item)}
             >
-              <span className="min-w-0 flex-1 truncate text-[length:var(--ui-font-size)]">{item.model.name}</span>
-              {isSelected ? <HugeiconsIcon icon={Tick02Icon} className="size-4 shrink-0" aria-hidden="true" /> : null}
+              <span className="min-w-0 flex-1 truncate text-[length:var(--ui-font-size)]">
+                {item.model.name}
+              </span>
+              {isSelected ? (
+                <HugeiconsIcon icon={Tick02Icon} className="size-4 shrink-0" aria-hidden="true" />
+              ) : null}
             </button>
           );
         })}
-        {models.length === 0 ? <p className="p-4 text-center text-[length:var(--ui-font-size)] text-muted-foreground">{t('settings.providers.noModels')}</p> : null}
+        {models.length === 0 ? (
+          <p className="p-4 text-center text-[length:var(--ui-font-size)] text-muted-foreground">
+            {t('settings.providers.noModels')}
+          </p>
+        ) : null}
       </div>
     </div>
   );

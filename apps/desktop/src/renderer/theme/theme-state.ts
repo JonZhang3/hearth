@@ -9,8 +9,9 @@ type ThemeStorage = Pick<Storage, 'getItem' | 'setItem'>;
 /** Returns a persisted theme only when it matches the supported values. */
 export function readStoredTheme(storage?: ThemeStorage): Theme {
   try {
-    const value = storage?.getItem(THEME_STORAGE_KEY)
-      ?? (typeof window === 'undefined' ? null : window.localStorage.getItem(THEME_STORAGE_KEY));
+    const value =
+      storage?.getItem(THEME_STORAGE_KEY) ??
+      (typeof window === 'undefined' ? null : window.localStorage.getItem(THEME_STORAGE_KEY));
     if (value === 'light' || value === 'dark' || value === 'system') return value;
   } catch {
     // An unavailable preference store must not prevent Renderer startup.

@@ -12,20 +12,29 @@ export function installMonacoScrollbarActivity(
   const overviewEditor = instances.at(-1);
   const syncOverviewOverflow = (): void => {
     if (!overviewEditor) return;
-    const overflow = String(overviewEditor.getScrollHeight() > overviewEditor.getLayoutInfo().height);
+    const overflow = String(
+      overviewEditor.getScrollHeight() > overviewEditor.getLayoutInfo().height,
+    );
     if (host.dataset.scrollbarOverflow !== overflow) host.dataset.scrollbarOverflow = overflow;
   };
-  const markActive = (): void => { activity.mark(host); };
-  const finishDrag = (): void => { delete host.dataset.scrollbarDragging; };
+  const markActive = (): void => {
+    activity.mark(host);
+  };
+  const finishDrag = (): void => {
+    delete host.dataset.scrollbarDragging;
+  };
   const onPointerDown = (event: PointerEvent): void => {
-    if (!(event.target instanceof Element) || !event.target.closest('.scrollbar, .diffOverview')) return;
+    if (!(event.target instanceof Element) || !event.target.closest('.scrollbar, .diffOverview'))
+      return;
     host.dataset.scrollbarDragging = 'true';
     markActive();
   };
-  const scrollListeners = instances.map((instance) => instance.onDidScrollChange((event) => {
-    if (instance === overviewEditor && event.scrollHeightChanged) syncOverviewOverflow();
-    if (event.scrollTopChanged || event.scrollLeftChanged) markActive();
-  }));
+  const scrollListeners = instances.map((instance) =>
+    instance.onDidScrollChange((event) => {
+      if (instance === overviewEditor && event.scrollHeightChanged) syncOverviewOverflow();
+      if (event.scrollTopChanged || event.scrollLeftChanged) markActive();
+    }),
+  );
   const layoutListener = overviewEditor?.onDidLayoutChange(syncOverviewOverflow);
   syncOverviewOverflow();
   host.addEventListener('pointerdown', onPointerDown, true);

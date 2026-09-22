@@ -27,7 +27,7 @@ function serializeNotebook(root: NotebookRoot): string {
 /** Returns one object cell without allowing asynchronous output to target a non-cell value. */
 function cellAt(root: NotebookRoot, index: number): NotebookCellRecord | undefined {
   const cell = root.cells[index];
-  return cell && typeof cell === 'object' ? cell as NotebookCellRecord : undefined;
+  return cell && typeof cell === 'object' ? (cell as NotebookCellRecord) : undefined;
 }
 
 export interface EnsuredNotebookCell {
@@ -54,18 +54,32 @@ export function ensureNotebookCellId(
 /** Finds a current Cell by stable ID after edits, moves, or deletes during execution. */
 export function findNotebookCellIndexById(content: string, cellId: string): number {
   const root = parseNotebookRoot(content);
-  return root.cells.findIndex((value) => value && typeof value === 'object' && (value as NotebookCellRecord).id === cellId);
+  return root.cells.findIndex(
+    (value) => value && typeof value === 'object' && (value as NotebookCellRecord).id === cellId,
+  );
 }
 
 /** Merges one execution result into the latest Notebook and ignores a deleted target Cell. */
-export function updateNotebookCellOutputsById(content: string, cellId: string, result: NotebookRunResult): string {
+export function updateNotebookCellOutputsById(
+  content: string,
+  cellId: string,
+  result: NotebookRunResult,
+): string {
   const root = parseNotebookRoot(content);
-  const index = root.cells.findIndex((value) => value && typeof value === 'object' && (value as NotebookCellRecord).id === cellId);
+  const index = root.cells.findIndex(
+    (value) => value && typeof value === 'object' && (value as NotebookCellRecord).id === cellId,
+  );
   const cell = index >= 0 ? cellAt(root, index) : undefined;
   if (!cell) return content;
-  const output = result.stderr || result.error
-    ? { output_type: 'error', ename: result.error ?? 'PythonError', evalue: result.stderr || result.error, traceback: [] }
-    : { output_type: 'stream', name: 'stdout', text: result.stdout };
+  const output =
+    result.stderr || result.error
+      ? {
+          output_type: 'error',
+          ename: result.error ?? 'PythonError',
+          evalue: result.stderr || result.error,
+          traceback: [],
+        }
+      : { output_type: 'stream', name: 'stdout', text: result.stdout };
   cell.outputs = [output];
   cell.execution_count = (typeof cell.execution_count === 'number' ? cell.execution_count : 0) + 1;
   return serializeNotebook(root);

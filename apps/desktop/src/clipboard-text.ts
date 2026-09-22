@@ -1,14 +1,15 @@
 export const CLIPBOARD_DIRECT_PASTE_MAX_BYTES = 64 * 1024;
 export const CLIPBOARD_TEXT_MAX_BYTES = 16 * 1024 * 1024;
 
-export type ClipboardReadResult =
-  | { ok: true; text: string }
-  | { ok: false; reason: 'too-large' };
+export type ClipboardReadResult = { ok: true; text: string } | { ok: false; reason: 'too-large' };
 
 export type ClipboardTextSize = 'direct' | 'chunked' | 'too-large';
 
 /** Measures UTF-8 bytes without allocating a second copy of the clipboard text. */
-export function measureClipboardTextBytes(text: string, stopAfterBytes = Number.POSITIVE_INFINITY): {
+export function measureClipboardTextBytes(
+  text: string,
+  stopAfterBytes = Number.POSITIVE_INFINITY,
+): {
   byteLength: number;
   exceededLimit: boolean;
 } {
@@ -30,12 +31,18 @@ export function measureClipboardTextBytes(text: string, stopAfterBytes = Number.
 }
 
 /** Classifies text against the editor's direct, chunked, and rejected paste ranges. */
-export function classifyClipboardText(text: string, limits: {
-  directMaxBytes?: number;
-  maxBytes?: number;
-} = {}): ClipboardTextSize {
+export function classifyClipboardText(
+  text: string,
+  limits: {
+    directMaxBytes?: number;
+    maxBytes?: number;
+  } = {},
+): ClipboardTextSize {
   const maxBytes = limits.maxBytes ?? CLIPBOARD_TEXT_MAX_BYTES;
-  const directMaxBytes = Math.min(limits.directMaxBytes ?? CLIPBOARD_DIRECT_PASTE_MAX_BYTES, maxBytes);
+  const directMaxBytes = Math.min(
+    limits.directMaxBytes ?? CLIPBOARD_DIRECT_PASTE_MAX_BYTES,
+    maxBytes,
+  );
   if (text.length > maxBytes) return 'too-large';
   const directMeasurement = measureClipboardTextBytes(text, directMaxBytes);
   if (!directMeasurement.exceededLimit) return 'direct';
@@ -43,7 +50,10 @@ export function classifyClipboardText(text: string, limits: {
 }
 
 /** Produces the bounded result returned across the privileged Clipboard bridge. */
-export function createClipboardReadResult(text: string, maxBytes = CLIPBOARD_TEXT_MAX_BYTES): ClipboardReadResult {
+export function createClipboardReadResult(
+  text: string,
+  maxBytes = CLIPBOARD_TEXT_MAX_BYTES,
+): ClipboardReadResult {
   if (text.length > maxBytes || measureClipboardTextBytes(text, maxBytes).exceededLimit) {
     return { ok: false, reason: 'too-large' };
   }

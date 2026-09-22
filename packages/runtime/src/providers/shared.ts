@@ -3,7 +3,17 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import { ProviderContentDeltaPayloadSchema, ProviderToolActivityPayloadSchema, type ProviderContentDeltaPayload, type ProviderInstanceConfig, type ProviderRuntimeEvent, type ProviderToolActivityPayload, type RuntimeEventType, type ThreadId, type TurnId } from '@hearth/contracts';
+import {
+  ProviderContentDeltaPayloadSchema,
+  ProviderToolActivityPayloadSchema,
+  type ProviderContentDeltaPayload,
+  type ProviderInstanceConfig,
+  type ProviderRuntimeEvent,
+  type ProviderToolActivityPayload,
+  type RuntimeEventType,
+  type ThreadId,
+  type TurnId,
+} from '@hearth/contracts';
 import { AsyncQueue } from '../async-queue';
 import { HearthRuntimeError } from '../errors';
 
@@ -49,7 +59,12 @@ export function contentDeltaEvent(
   payload: ProviderContentDeltaPayload,
   refs?: RuntimeEventRefs,
 ): ProviderRuntimeEvent {
-  return runtimeEvent(config, 'content.delta', ProviderContentDeltaPayloadSchema.parse(payload), refs);
+  return runtimeEvent(
+    config,
+    'content.delta',
+    ProviderContentDeltaPayloadSchema.parse(payload),
+    refs,
+  );
 }
 
 /** Emits one normalized lifecycle update for a logical Provider tool call. */
@@ -59,11 +74,19 @@ export function toolActivityEvent(
   payload: ProviderToolActivityPayload,
   refs?: RuntimeEventRefs,
 ): ProviderRuntimeEvent {
-  return runtimeEvent(config, type, ProviderToolActivityPayloadSchema.parse({ ...toolResultPresentation(payload), ...payload }), refs);
+  return runtimeEvent(
+    config,
+    type,
+    ProviderToolActivityPayloadSchema.parse({ ...toolResultPresentation(payload), ...payload }),
+    refs,
+  );
 }
 
 /** Derives the compact action and target shared by Provider-specific tool payloads. */
-export function toolPresentation(toolName: string, input: unknown): Pick<ProviderToolActivityPayload, 'action' | 'target'> {
+export function toolPresentation(
+  toolName: string,
+  input: unknown,
+): Pick<ProviderToolActivityPayload, 'action' | 'target'> {
   const normalizedName = toolName.toLowerCase();
   const action = /(?:edit|write|patch|apply|filechange)/.test(normalizedName)
     ? 'edit'
@@ -75,9 +98,12 @@ export function toolPresentation(toolName: string, input: unknown): Pick<Provide
           ? 'read'
           : 'tool';
   const record = asRecord(input);
-  const target = firstDisplayValue(record, action === 'run'
-    ? ['command', 'cmd', 'script']
-    : ['path', 'filePath', 'file_path', 'target', 'directory', 'query', 'pattern']);
+  const target = firstDisplayValue(
+    record,
+    action === 'run'
+      ? ['command', 'cmd', 'script']
+      : ['path', 'filePath', 'file_path', 'target', 'directory', 'query', 'pattern'],
+  );
   return { action, ...(target ? { target } : {}) };
 }
 
@@ -98,14 +124,22 @@ export function toolItemType(toolName: string): ProviderToolActivityPayload['ite
 }
 
 /** Selects one short human-readable value without serializing the full tool payload. */
-function firstDisplayValue(record: Record<string, unknown> | undefined, keys: readonly string[]): string | undefined {
+function firstDisplayValue(
+  record: Record<string, unknown> | undefined,
+  keys: readonly string[],
+): string | undefined {
   if (!record) return undefined;
   for (const key of keys) {
     const value = record[key];
     if (typeof value === 'string' && value.trim()) return value.trim();
     if (Array.isArray(value)) {
-      const strings = value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0);
-      if (strings.length > 0) return strings.length === 1 ? strings[0]!.trim() : `${strings[0]!.trim()} +${strings.length - 1}`;
+      const strings = value.filter(
+        (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0,
+      );
+      if (strings.length > 0)
+        return strings.length === 1
+          ? strings[0]!.trim()
+          : `${strings[0]!.trim()} +${strings.length - 1}`;
     }
   }
   return undefined;
@@ -117,7 +151,13 @@ function cloneSafeRecord(value: Record<string, unknown>): Record<string, unknown
 }
 
 function cloneSafeValue(value: unknown, seen: WeakSet<object>): unknown {
-  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  )
+    return value;
   if (typeof value === 'bigint') return value.toString();
   if (value === undefined || typeof value === 'function' || typeof value === 'symbol') return null;
   if (value instanceof Error) return { name: value.name, message: value.message };
@@ -154,24 +194,44 @@ export function providerEnvironment(config: ProviderInstanceConfig): NodeJS.Proc
 }
 
 /** Builds the concrete non-optional environment used by an interactive Provider CLI. */
-export function providerTerminalEnvironment(config: ProviderInstanceConfig): Record<string, string> {
+export function providerTerminalEnvironment(
+  config: ProviderInstanceConfig,
+): Record<string, string> {
   const environment = providerEnvironment(config);
   if (config.kind === 'pi') {
     environment.PI_CODING_AGENT_DIR = expandHome(config.agentDir || '~/.pi/agent');
   }
   return Object.fromEntries(
-    Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    Object.entries(environment).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    ),
   );
 }
 
-const CODEX_SHARED_DIRECTORIES = ['sessions', 'archived_sessions', 'sqlite', 'shell_snapshots', 'worktrees', 'skills', 'plugins', 'cache', 'logs'] as const;
+const CODEX_SHARED_DIRECTORIES = [
+  'sessions',
+  'archived_sessions',
+  'sqlite',
+  'shell_snapshots',
+  'worktrees',
+  'skills',
+  'plugins',
+  'cache',
+  'logs',
+] as const;
 
 /** Creates the account-isolated Codex home layout before launching a Provider process. */
 function prepareCodexHome(config: ProviderInstanceConfig): string | undefined {
   const sharedHome = resolve(expandHome(config.homePath || '~/.codex'));
   if (!config.shadowHomePath) return config.homePath ? sharedHome : undefined;
   const shadowHome = resolve(expandHome(config.shadowHomePath));
-  if (shadowHome === sharedHome) throw new HearthRuntimeError('INVALID_PROVIDER_CONFIG', 'Codex shadow home must differ from CODEX_HOME.', false, 'codex');
+  if (shadowHome === sharedHome)
+    throw new HearthRuntimeError(
+      'INVALID_PROVIDER_CONFIG',
+      'Codex shadow home must differ from CODEX_HOME.',
+      false,
+      'codex',
+    );
   mkdirSync(sharedHome, { recursive: true });
   mkdirSync(shadowHome, { recursive: true });
   for (const name of CODEX_SHARED_DIRECTORIES) {
@@ -183,9 +243,16 @@ function prepareCodexHome(config: ProviderInstanceConfig): string | undefined {
       continue;
     }
     const state = lstatSync(link);
-    const linkedTarget = state.isSymbolicLink() ? resolve(shadowHome, readlinkSync(link)) : undefined;
+    const linkedTarget = state.isSymbolicLink()
+      ? resolve(shadowHome, readlinkSync(link))
+      : undefined;
     if (!state.isSymbolicLink() || linkedTarget !== target) {
-      throw new HearthRuntimeError('INVALID_PROVIDER_CONFIG', `Codex shadow home entry ${name} conflicts with shared state.`, false, 'codex');
+      throw new HearthRuntimeError(
+        'INVALID_PROVIDER_CONFIG',
+        `Codex shadow home entry ${name} conflicts with shared state.`,
+        false,
+        'codex',
+      );
     }
   }
   return shadowHome;
@@ -204,7 +271,13 @@ export interface CommandResult {
 }
 
 /** Runs a short CLI probe without invoking a shell and preserves structured output from non-zero exits. */
-export function runCommandResult(command: string, args: ReadonlyArray<string>, config: ProviderInstanceConfig, signal: AbortSignal, cwd?: string): Promise<CommandResult> {
+export function runCommandResult(
+  command: string,
+  args: ReadonlyArray<string>,
+  config: ProviderInstanceConfig,
+  signal: AbortSignal,
+  cwd?: string,
+): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, [...args], {
       cwd,
@@ -220,20 +293,36 @@ export function runCommandResult(command: string, args: ReadonlyArray<string>, c
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
       stderr += chunk;
     });
-    child.once('error', (error) => reject(new HearthRuntimeError('PROVIDER_NOT_INSTALLED', error.message, false, config.kind)));
+    child.once('error', (error) =>
+      reject(new HearthRuntimeError('PROVIDER_NOT_INSTALLED', error.message, false, config.kind)),
+    );
     child.once('exit', (code) => resolve({ stdout, stderr, exitCode: code ?? -1 }));
   });
 }
 
 /** Runs a short CLI probe and rejects unsuccessful exit codes. */
-export async function runCommand(command: string, args: ReadonlyArray<string>, config: ProviderInstanceConfig, signal: AbortSignal, cwd?: string): Promise<{ stdout: string; stderr: string }> {
+export async function runCommand(
+  command: string,
+  args: ReadonlyArray<string>,
+  config: ProviderInstanceConfig,
+  signal: AbortSignal,
+  cwd?: string,
+): Promise<{ stdout: string; stderr: string }> {
   const result = await runCommandResult(command, args, config, signal, cwd);
-  if (result.exitCode !== 0) throw new HearthRuntimeError('PROVIDER_PROBE_FAILED', result.stderr.trim() || `${command} exited with ${result.exitCode}`, true, config.kind);
+  if (result.exitCode !== 0)
+    throw new HearthRuntimeError(
+      'PROVIDER_PROBE_FAILED',
+      result.stderr.trim() || `${command} exited with ${result.exitCode}`,
+      true,
+      config.kind,
+    );
   return { stdout: result.stdout, stderr: result.stderr };
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 }
 
 export function readString(value: unknown, key: string): string | undefined {
@@ -242,12 +331,15 @@ export function readString(value: unknown, key: string): string | undefined {
 }
 
 /** Extracts displayable result blocks while retaining only known-safe raster image formats. */
-function toolResultPresentation(payload: ProviderToolActivityPayload): Partial<ProviderToolActivityPayload> {
+function toolResultPresentation(
+  payload: ProviderToolActivityPayload,
+): Partial<ProviderToolActivityPayload> {
   const data = payload.data;
   const item = asRecord(data?.item) ?? asRecord(asRecord(data?.params)?.item);
   const event = asRecord(data?.event);
   const part = asRecord(data?.part);
-  const native = item?.result ?? event?.result ?? event?.partialResult ?? asRecord(part?.state)?.output ?? item;
+  const native =
+    item?.result ?? event?.result ?? event?.partialResult ?? asRecord(part?.state)?.output ?? item;
   const result = asRecord(native);
   const blocks = Array.isArray(result?.content) ? result.content : [];
   const images: NonNullable<NonNullable<ProviderToolActivityPayload['result']>['images']> = [];
@@ -258,15 +350,31 @@ function toolResultPresentation(payload: ProviderToolActivityPayload): Partial<P
     if (typeof block?.text === 'string') text.push(block.text);
     const source = asRecord(block?.source) ?? block;
     const mimeType = source?.mimeType ?? source?.media_type;
-    if (block?.type === 'image' && ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(String(mimeType)) && typeof source?.data === 'string' && source.data.length <= 14 * 1024 * 1024 && /^[A-Za-z0-9+/=\s]+$/.test(source.data)) images.push({ mimeType: mimeType as 'image/png', data: source.data });
+    if (
+      block?.type === 'image' &&
+      ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(String(mimeType)) &&
+      typeof source?.data === 'string' &&
+      source.data.length <= 14 * 1024 * 1024 &&
+      /^[A-Za-z0-9+/=\s]+$/.test(source.data)
+    )
+      images.push({ mimeType: mimeType as 'image/png', data: source.data });
     const url = block?.uri ?? block?.url;
-    if (typeof url === 'string' && /^https?:\/\//i.test(url)) links.push({ url, label: typeof block?.name === 'string' ? block.name : url });
+    if (typeof url === 'string' && /^https?:\/\//i.test(url))
+      links.push({ url, label: typeof block?.name === 'string' ? block.name : url });
   }
   const input = item?.arguments ?? item?.input ?? event?.args ?? asRecord(part?.state)?.input;
   const structured = result?.structuredContent;
   return {
     ...(input !== undefined ? { input } : {}),
     ...(text.length ? { detail: text.join('\n') } : {}),
-    ...(structured !== undefined || images.length || links.length ? { result: { ...(structured !== undefined ? { structured } : {}), ...(images.length ? { images: images.slice(0, 8) } : {}), ...(links.length ? { links } : {}) } } : {}),
+    ...(structured !== undefined || images.length || links.length
+      ? {
+          result: {
+            ...(structured !== undefined ? { structured } : {}),
+            ...(images.length ? { images: images.slice(0, 8) } : {}),
+            ...(links.length ? { links } : {}),
+          },
+        }
+      : {}),
   };
 }

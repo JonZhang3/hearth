@@ -6,10 +6,29 @@ import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
-import { $createTextNode, $getRoot, $getSelection, $isRangeSelection, COMMAND_PRIORITY_HIGH, KEY_DOWN_COMMAND, CLEAR_HISTORY_COMMAND } from 'lexical';
+import {
+  $createTextNode,
+  $getRoot,
+  $getSelection,
+  $isRangeSelection,
+  COMMAND_PRIORITY_HIGH,
+  KEY_DOWN_COMMAND,
+  CLEAR_HISTORY_COMMAND,
+} from 'lexical';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Attachment01Icon, Brain01Icon, Cancel01Icon, ChartHistogramIcon, CpuIcon, DocumentValidationIcon, FileEditIcon, PlugIcon, Task01Icon, ZapIcon } from '@hugeicons/core-free-icons';
+import {
+  Attachment01Icon,
+  Brain01Icon,
+  Cancel01Icon,
+  ChartHistogramIcon,
+  CpuIcon,
+  DocumentValidationIcon,
+  FileEditIcon,
+  PlugIcon,
+  Task01Icon,
+  ZapIcon,
+} from '@hugeicons/core-free-icons';
 import { Button } from '@hearth/ui/components/button';
 import { Button as MotionButton } from '@hearth/ui/components/motion/button/index';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -17,11 +36,29 @@ import { SPRING_SWAP } from '@hearth/ui/lib/ease';
 import { Dialog, DialogContent, DialogTitle } from '@hearth/ui/components/dialog';
 import { cn } from '@hearth/ui/lib/utils';
 import { modelHasFastMode, modelHasReasoningEffort, toggleFastModeSelection } from '@hearth/core';
-import type { ChatContext, ChatImage, ModelSelection, ChatResource, ThreadId, WorkspaceId } from '@hearth/contracts';
+import type {
+  ChatContext,
+  ChatImage,
+  ModelSelection,
+  ChatResource,
+  ThreadId,
+  WorkspaceId,
+} from '@hearth/contracts';
 import { useAppStore } from '../../store/app-store';
 
-import { ChatMentionNode, composerLeaves, composerPointOffset, selectComposerRange, readComposerReferences, restoreComposerDocument } from './chat-composer-nodes';
-import { detectComposerTrigger, resolveInlineRanges, type ComposerTrigger } from './chat-composer-document';
+import {
+  ChatMentionNode,
+  composerLeaves,
+  composerPointOffset,
+  selectComposerRange,
+  readComposerReferences,
+  restoreComposerDocument,
+} from './chat-composer-nodes';
+import {
+  detectComposerTrigger,
+  resolveInlineRanges,
+  type ComposerTrigger,
+} from './chat-composer-document';
 import { ComposerMenu, composerMenuItemId, type ComposerMenuItem } from './chat-composer-menu';
 import { ComposerClipboardPlugin } from './chat-composer-clipboard';
 import { AGENTS_INIT_PROMPT } from './chat-composer-init-prompt';
@@ -50,21 +87,44 @@ interface ChatComposerProps {
 }
 
 function ComposerSendIcon() {
-  return <svg className="size-4" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-    <path d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>;
+  return (
+    <svg className="size-4" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+      <path
+        d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
 }
 
 function ComposerStopIcon() {
-  return <svg className="size-4" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-    <rect x="2" y="2" width="8" height="8" rx="1.5" />
-  </svg>;
+  return (
+    <svg className="size-4" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+      <rect x="2" y="2" width="8" height="8" rx="1.5" />
+    </svg>
+  );
 }
 
 /** Provides a Chat-only rich input while preserving the existing Composer controls. */
 export function ChatComposer(props: ChatComposerProps) {
-  const config = useMemo(() => ({ namespace: `chat-${props.threadId}`, nodes: [ChatMentionNode], onError: (error: Error) => { throw error; } }), [props.threadId]);
-  return <LexicalComposer key={props.threadId} initialConfig={config}><ComposerEditor {...props} /></LexicalComposer>;
+  const config = useMemo(
+    () => ({
+      namespace: `chat-${props.threadId}`,
+      nodes: [ChatMentionNode],
+      onError: (error: Error) => {
+        throw error;
+      },
+    }),
+    [props.threadId],
+  );
+  return (
+    <LexicalComposer key={props.threadId} initialConfig={config}>
+      <ComposerEditor {...props} />
+    </LexicalComposer>
+  );
 }
 
 /** Synchronizes product drafts with Lexical and discovers resources only while a menu is open. */
@@ -87,22 +147,36 @@ function ComposerEditor(props: ChatComposerProps) {
   const [statusOpen, setStatusOpen] = useState(false);
   const lastDocument = useRef<string | undefined>(undefined);
   const inlineIds = useRef(new Set<string>());
-  const resourceCache = useRef<{ key: string; expires: number; promise: Promise<ChatResource[]> } | undefined>(undefined);
+  const resourceCache = useRef<
+    { key: string; expires: number; promise: Promise<ChatResource[]> } | undefined
+  >(undefined);
   const keyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false);
-  useEffect(() => editor.registerCommand(KEY_DOWN_COMMAND, (event) => keyHandler.current(event), COMMAND_PRIORITY_HIGH), [editor]);
+  useEffect(
+    () =>
+      editor.registerCommand(
+        KEY_DOWN_COMMAND,
+        (event) => keyHandler.current(event),
+        COMMAND_PRIORITY_HIGH,
+      ),
+    [editor],
+  );
 
   /** Applies only external draft revisions; local edits preserve selection and history. */
   useEffect(() => {
     const signature = JSON.stringify([props.value, doc?.inlineReferences, doc?.contexts]);
     if (lastDocument.current === signature) return;
     lastDocument.current = signature;
-    inlineIds.current = new Set(resolveInlineRanges(props.value, doc).map(({ contextId }) => contextId));
+    inlineIds.current = new Set(
+      resolveInlineRanges(props.value, doc).map(({ contextId }) => contextId),
+    );
     editor.update(() => restoreComposerDocument(props.value, doc), { tag: 'external-draft' });
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
     setTrigger(null);
   }, [doc?.inlineReferences, doc?.contexts, editor, props.value]);
 
-  useEffect(() => { editor.setEditable(!props.readOnly); }, [editor, props.readOnly]);
+  useEffect(() => {
+    editor.setEditable(!props.readOnly);
+  }, [editor, props.readOnly]);
 
   /** Imports image bytes before adding durable references, preserving concurrent text edits. */
   const addImages = async (files: File[]) => {
@@ -110,7 +184,11 @@ function ComposerEditor(props: ChatComposerProps) {
     setUploading(true);
     setError('');
     try {
-      if ((doc?.images.length ?? 0) + files.length > 8 || files.some((file) => file.size > 10 * 1024 * 1024)) throw new Error(t('chatComposer.imageLimit'));
+      if (
+        (doc?.images.length ?? 0) + files.length > 8 ||
+        files.some((file) => file.size > 10 * 1024 * 1024)
+      )
+        throw new Error(t('chatComposer.imageLimit'));
       const added: ChatImage[] = [];
       for (const file of files) {
         const data = await new Promise<string>((resolve, reject) => {
@@ -119,14 +197,26 @@ function ComposerEditor(props: ChatComposerProps) {
           reader.onerror = () => reject(reader.error);
           reader.readAsDataURL(file);
         });
-        const result = await window.hearth.chat.action(props.threadId, { action: 'image.import', name: file.name || 'image', data });
+        const result = await window.hearth.chat.action(props.threadId, {
+          action: 'image.import',
+          name: file.name || 'image',
+          data,
+        });
         if (result.action === 'image.import') added.push(result.image);
       }
       const current = useAppStore.getState().chatThreads[props.threadId];
       if (!current) return;
-      useAppStore.getState().setChatDraft(props.threadId, current.draft, { ...current.draftDocument, version: 1, contexts: current.draftDocument?.contexts ?? [], images: [...(current.draftDocument?.images ?? []), ...added] });
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
-    finally { setUploading(false); }
+      useAppStore.getState().setChatDraft(props.threadId, current.draft, {
+        ...current.draftDocument,
+        version: 1,
+        contexts: current.draftDocument?.contexts ?? [],
+        images: [...(current.draftDocument?.images ?? []), ...added],
+      });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setUploading(false);
+    }
   };
 
   useEffect(() => {
@@ -134,61 +224,222 @@ function ComposerEditor(props: ChatComposerProps) {
     setActiveId('');
     setItems([]);
     setSearchStatus('loading');
-    if (!trigger) { setItems([]); return; }
+    if (!trigger) {
+      setItems([]);
+      return;
+    }
     const load = async (): Promise<ComposerMenuItem[]> => {
       if (trigger.marker === '@') {
-        const result = await window.hearth.chat.action(props.threadId, { action: 'files.search', query: trigger.query });
-        return result.action === 'files.search' ? (result.entries ?? result.paths.map((path) => ({ path, kind: 'file' as const }))).map(({ path, kind }) => ({ label: path, description: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '', kind: 'file' as const, pathKind: kind })) : [];
+        const result = await window.hearth.chat.action(props.threadId, {
+          action: 'files.search',
+          query: trigger.query,
+        });
+        return result.action === 'files.search'
+          ? (result.entries ?? result.paths.map((path) => ({ path, kind: 'file' as const }))).map(
+              ({ path, kind }) => ({
+                label: path,
+                description: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '',
+                kind: 'file' as const,
+                pathKind: kind,
+              }),
+            )
+          : [];
       }
       const snapshot = useAppStore.getState().chatThreads[props.threadId]?.snapshot;
       const thread = snapshot?.thread;
       const key = `${props.workspaceId}:${thread?.providerInstanceId}:${thread?.modelId}`;
-      if (!resourceCache.current || resourceCache.current.key !== key || resourceCache.current.expires < Date.now()) {
-        resourceCache.current = { key, expires: Date.now() + 30_000, promise: window.hearth.chat.action(props.threadId, { action: 'resources' }).then((result) => result.action === 'resources' ? result.resources : []) };
+      if (
+        !resourceCache.current ||
+        resourceCache.current.key !== key ||
+        resourceCache.current.expires < Date.now()
+      ) {
+        resourceCache.current = {
+          key,
+          expires: Date.now() + 30_000,
+          promise: window.hearth.chat
+            .action(props.threadId, { action: 'resources' })
+            .then((result) => (result.action === 'resources' ? result.resources : [])),
+        };
       }
       const resources = await resourceCache.current.promise;
       if (trigger.marker === '$') {
-        return resources.filter((resource) => resource.kind === 'skill').map((resource) => ({ ...resource, label: resource.name, kind: 'skill' as const })).filter((item) => item.label.toLowerCase().includes(trigger.query.toLowerCase())).slice(0, 30);
+        return resources
+          .filter((resource) => resource.kind === 'skill')
+          .map((resource) => ({ ...resource, label: resource.name, kind: 'skill' as const }))
+          .filter((item) => item.label.toLowerCase().includes(trigger.query.toLowerCase()))
+          .slice(0, 30);
       }
       const providerEntries = useAppStore.getState().providerEntries;
-      const selectedEntry = thread?.providerInstanceId ? providerEntries.find((entry) => entry.config.instanceId === thread.providerInstanceId) : undefined;
-      const selectedModel = selectedEntry?.snapshot?.models.find((model) => model.id === thread?.modelId);
-      const skills = resources.filter((resource) => resource.kind === 'skill').map((resource) => ({ ...resource, label: resource.name, kind: 'skill' as const, group: 'skills' as const }));
-      const allCommands = resources.filter((resource) => resource.kind === 'command').map((resource) => ({ ...resource, label: resource.name, kind: 'command' as const }));
+      const selectedEntry = thread?.providerInstanceId
+        ? providerEntries.find((entry) => entry.config.instanceId === thread.providerInstanceId)
+        : undefined;
+      const selectedModel = selectedEntry?.snapshot?.models.find(
+        (model) => model.id === thread?.modelId,
+      );
+      const skills = resources
+        .filter((resource) => resource.kind === 'skill')
+        .map((resource) => ({
+          ...resource,
+          label: resource.name,
+          kind: 'skill' as const,
+          group: 'skills' as const,
+        }));
+      const allCommands = resources
+        .filter((resource) => resource.kind === 'command')
+        .map((resource) => ({ ...resource, label: resource.name, kind: 'command' as const }));
       // Prefer the Provider's own native "init" command (e.g. OpenCode's built-in AGENTS.md setup)
       // over the hand-written fallback prompt when one is discovered; drop it from the trailing
       // native-commands bucket so it doesn't also show up as a second, duplicate "/init" entry.
-      const nativeInit = allCommands.find((command) => command.label.trim().toLowerCase() === 'init');
-      const commands = nativeInit ? allCommands.filter((command) => command !== nativeInit) : allCommands;
+      const nativeInit = allCommands.find(
+        (command) => command.label.trim().toLowerCase() === 'init',
+      );
+      const commands = nativeInit
+        ? allCommands.filter((command) => command !== nativeInit)
+        : allCommands;
       const builtins: ComposerMenuItem[] = [
-        { id: 'model', label: t('chat.model'), description: t('chatComposer.selectModel'), kind: 'action', icon: CpuIcon, group: 'primary' },
-        ...((snapshot?.turnFileChanges?.length ?? 0) > 0 ? [{ label: t('chatComposer.review'), description: t('chatComposer.reviewDescription'), kind: 'review', icon: DocumentValidationIcon, group: 'primary' } satisfies ComposerMenuItem] : []),
-        { id: 'init', label: t('chatComposer.init'), description: t('chatComposer.initDescription'), kind: 'command', icon: FileEditIcon, group: 'primary', nativeCommand: nativeInit?.label },
+        {
+          id: 'model',
+          label: t('chat.model'),
+          description: t('chatComposer.selectModel'),
+          kind: 'action',
+          icon: CpuIcon,
+          group: 'primary',
+        },
+        ...((snapshot?.turnFileChanges?.length ?? 0) > 0
+          ? [
+              {
+                label: t('chatComposer.review'),
+                description: t('chatComposer.reviewDescription'),
+                kind: 'review',
+                icon: DocumentValidationIcon,
+                group: 'primary',
+              } satisfies ComposerMenuItem,
+            ]
+          : []),
+        {
+          id: 'init',
+          label: t('chatComposer.init'),
+          description: t('chatComposer.initDescription'),
+          kind: 'command',
+          icon: FileEditIcon,
+          group: 'primary',
+          nativeCommand: nativeInit?.label,
+        },
         // Toggles interactionMode plan<->default — no separate "Build/default" entry; selecting this again cancels Plan mode.
-        { id: 'plan', label: t('chat.planMode'), description: t('chatComposer.planModeDescription'), kind: 'action', icon: Task01Icon, group: 'primary' },
-        ...(modelHasFastMode(selectedModel) ? [{ id: 'fastMode', label: t('chatComposer.fastMode'), description: t('chatComposer.fastModeDescription'), kind: 'action', icon: ZapIcon, group: 'primary' } satisfies ComposerMenuItem] : []),
-        ...(modelHasReasoningEffort(selectedModel) ? [{ id: 'reasoning', label: t('settings.reasoningEffort'), description: t('chatComposer.reasoningEffortDescription'), kind: 'action', icon: Brain01Icon, group: 'primary' } satisfies ComposerMenuItem] : []),
-        ...(snapshot?.capabilities?.mcp ? [{ id: 'mcp', label: t('chatComposer.mcp'), description: t('chatComposer.mcpDescription'), kind: 'action', icon: PlugIcon, group: 'primary' } satisfies ComposerMenuItem] : []),
-        { id: 'status', label: t('chatComposer.status'), description: t('chatComposer.statusDescription'), kind: 'action', icon: ChartHistogramIcon, group: 'primary' },
+        {
+          id: 'plan',
+          label: t('chat.planMode'),
+          description: t('chatComposer.planModeDescription'),
+          kind: 'action',
+          icon: Task01Icon,
+          group: 'primary',
+        },
+        ...(modelHasFastMode(selectedModel)
+          ? [
+              {
+                id: 'fastMode',
+                label: t('chatComposer.fastMode'),
+                description: t('chatComposer.fastModeDescription'),
+                kind: 'action',
+                icon: ZapIcon,
+                group: 'primary',
+              } satisfies ComposerMenuItem,
+            ]
+          : []),
+        ...(modelHasReasoningEffort(selectedModel)
+          ? [
+              {
+                id: 'reasoning',
+                label: t('settings.reasoningEffort'),
+                description: t('chatComposer.reasoningEffortDescription'),
+                kind: 'action',
+                icon: Brain01Icon,
+                group: 'primary',
+              } satisfies ComposerMenuItem,
+            ]
+          : []),
+        ...(snapshot?.capabilities?.mcp
+          ? [
+              {
+                id: 'mcp',
+                label: t('chatComposer.mcp'),
+                description: t('chatComposer.mcpDescription'),
+                kind: 'action',
+                icon: PlugIcon,
+                group: 'primary',
+              } satisfies ComposerMenuItem,
+            ]
+          : []),
+        {
+          id: 'status',
+          label: t('chatComposer.status'),
+          description: t('chatComposer.statusDescription'),
+          kind: 'action',
+          icon: ChartHistogramIcon,
+          group: 'primary',
+        },
       ];
       const results: ComposerMenuItem[] = [...builtins, ...skills, ...commands];
       const query = trigger.query.toLowerCase();
-      return results.filter((item) => item.label.toLowerCase().includes(query) || Boolean(item.id?.toLowerCase().includes(query))).slice(0, 30);
+      return results
+        .filter(
+          (item) =>
+            item.label.toLowerCase().includes(query) ||
+            Boolean(item.id?.toLowerCase().includes(query)),
+        )
+        .slice(0, 30);
     };
-    const timer = setTimeout(() => { void load().then((result) => { if (!cancelled) { setItems(result); setActiveId(result[0] ? composerMenuItemId(result[0]) : ''); setSearchStatus('ready'); } }).catch(() => { if (!cancelled) { setItems([]); setSearchStatus('error'); } }); }, 150);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [props.threadId, props.workspaceId, trigger?.marker, trigger?.query, state?.snapshot?.thread.providerInstanceId, state?.snapshot?.thread.modelId, t]);
+    const timer = setTimeout(() => {
+      void load()
+        .then((result) => {
+          if (!cancelled) {
+            setItems(result);
+            setActiveId(result[0] ? composerMenuItemId(result[0]) : '');
+            setSearchStatus('ready');
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setItems([]);
+            setSearchStatus('error');
+          }
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    props.threadId,
+    props.workspaceId,
+    trigger?.marker,
+    trigger?.query,
+    state?.snapshot?.thread.providerInstanceId,
+    state?.snapshot?.thread.modelId,
+    t,
+  ]);
 
   /** Toggles the selected model's fast-mode service tier directly, mirroring the Zap toggle inside
    * ProviderModelEffortPicker — `/fastMode` should flip it without opening that popover. */
   const toggleFastMode = () => {
     const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
     if (!thread?.providerInstanceId || !thread.modelId) return;
-    const selectedEntry = useAppStore.getState().providerEntries.find((entry) => entry.config.instanceId === thread.providerInstanceId);
-    const selectedModel = selectedEntry?.snapshot?.models.find((model) => model.id === thread.modelId);
+    const selectedEntry = useAppStore
+      .getState()
+      .providerEntries.find((entry) => entry.config.instanceId === thread.providerInstanceId);
+    const selectedModel = selectedEntry?.snapshot?.models.find(
+      (model) => model.id === thread.modelId,
+    );
     if (!selectedModel) return;
-    const current: ModelSelection = { instanceId: thread.providerInstanceId, model: thread.modelId, ...(Object.keys(thread.modelOptions).length > 0 ? { options: thread.modelOptions } : {}) };
-    void useAppStore.getState().configureChatThread(props.threadId, { field: 'fastMode', selection: toggleFastModeSelection(current, selectedModel) });
+    const current: ModelSelection = {
+      instanceId: thread.providerInstanceId,
+      model: thread.modelId,
+      ...(Object.keys(thread.modelOptions).length > 0 ? { options: thread.modelOptions } : {}),
+    };
+    void useAppStore.getState().configureChatThread(props.threadId, {
+      field: 'fastMode',
+      selection: toggleFastModeSelection(current, selectedModel),
+    });
   };
 
   /** Replaces the active trigger range without disturbing text after the cursor. */
@@ -197,18 +448,27 @@ function ComposerEditor(props: ChatComposerProps) {
     editor.update(() => {
       const currentSelection = $getSelection();
       if (!$isRangeSelection(currentSelection) || !currentSelection.isCollapsed()) return;
-      const current = detectComposerTrigger($getRoot().getTextContent(), composerPointOffset(currentSelection.anchor), readComposerReferences().ranges);
+      const current = detectComposerTrigger(
+        $getRoot().getTextContent(),
+        composerPointOffset(currentSelection.anchor),
+        readComposerReferences().ranges,
+      );
       if (!current || current.start !== trigger.start || current.query !== trigger.query) return;
       const selection = selectComposerRange(current.start, current.end);
       if (item.kind === 'action') {
         selection.insertText('');
-        if (item.id === 'model' || item.id === 'reasoning') wrapperRef.current?.querySelector<HTMLButtonElement>('[data-provider-model-trigger]')?.click();
+        if (item.id === 'model' || item.id === 'reasoning')
+          wrapperRef.current
+            ?.querySelector<HTMLButtonElement>('[data-provider-model-trigger]')
+            ?.click();
         else if (item.id === 'fastMode') toggleFastMode();
         else if (item.id === 'plan') {
           const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
-          void useAppStore.getState().configureChatThread(props.threadId, { field: 'interactionMode', value: thread?.interactionMode === 'plan' ? 'default' : 'plan' });
-        }
-        else if (item.id === 'mcp') setMcpStatusOpen(true);
+          void useAppStore.getState().configureChatThread(props.threadId, {
+            field: 'interactionMode',
+            value: thread?.interactionMode === 'plan' ? 'default' : 'plan',
+          });
+        } else if (item.id === 'mcp') setMcpStatusOpen(true);
         else if (item.id === 'status') setStatusOpen(true);
       } else if (item.kind === 'command') {
         // 'init' dispatches the Provider's own discovered command when the item carries one (e.g.
@@ -219,48 +479,85 @@ function ComposerEditor(props: ChatComposerProps) {
           const nativeCommandName = item.nativeCommand ?? item.label;
           selection.insertText(`/${nativeCommandName} `);
           const current = useAppStore.getState().chatThreads[props.threadId];
-          useAppStore.getState().setChatDraft(props.threadId, $getRoot().getTextContent(), { ...current?.draftDocument, version: 1, images: current?.draftDocument?.images ?? [], contexts: current?.draftDocument?.contexts ?? [], nativeCommand: nativeCommandName });
+          useAppStore.getState().setChatDraft(props.threadId, $getRoot().getTextContent(), {
+            ...current?.draftDocument,
+            version: 1,
+            images: current?.draftDocument?.images ?? [],
+            contexts: current?.draftDocument?.contexts ?? [],
+            nativeCommand: nativeCommandName,
+          });
         }
-      }
-      else {
-        const text = item.kind === 'file' ? `${item.pathKind === 'directory' ? 'Directory' : 'File'}: ${item.label}` : item.kind === 'review' ? t('chatComposer.reviewInstruction') : `Use skill: ${item.label}`;
-        const context: ChatContext = { id: crypto.randomUUID(), kind: item.kind, label: item.label, text, ...(item.pathKind ? { pathKind: item.pathKind } : {}) };
+      } else {
+        const text =
+          item.kind === 'file'
+            ? `${item.pathKind === 'directory' ? 'Directory' : 'File'}: ${item.label}`
+            : item.kind === 'review'
+              ? t('chatComposer.reviewInstruction')
+              : `Use skill: ${item.label}`;
+        const context: ChatContext = {
+          id: crypto.randomUUID(),
+          kind: item.kind,
+          label: item.label,
+          text,
+          ...(item.pathKind ? { pathKind: item.pathKind } : {}),
+        };
         inlineIds.current.add(context.id);
         selection.insertNodes([new ChatMentionNode(context), $createTextNode(' ')]);
-
       }
     });
     setTrigger(null);
     editor.focus();
   };
 
-  const canSend = !props.submitDisabled && !uploading && Boolean(props.value.trim() || doc?.images.length || doc?.contexts.length);
+  const canSend =
+    !props.submitDisabled &&
+    !uploading &&
+    Boolean(props.value.trim() || doc?.images.length || doc?.contexts.length);
   // Consume completion and send keys before Lexical inserts a paragraph or changes the active trigger.
   keyHandler.current = (event) => {
     if (event.isComposing || editor.isComposing()) return false;
     if (trigger && ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) {
       event.preventDefault();
-      if (event.key === 'Escape') { dismissedTrigger.current = JSON.stringify(trigger); setTrigger(null); }
-      else if (items.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) setActiveId((id) => {
-        const index = items.findIndex((item) => composerMenuItemId(item) === id);
-        return composerMenuItemId(items[(Math.max(0, index) + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]!);
-      });
+      if (event.key === 'Escape') {
+        dismissedTrigger.current = JSON.stringify(trigger);
+        setTrigger(null);
+      } else if (items.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp'))
+        setActiveId((id) => {
+          const index = items.findIndex((item) => composerMenuItemId(item) === id);
+          return composerMenuItemId(
+            items[
+              (Math.max(0, index) + (event.key === 'ArrowDown' ? 1 : -1) + items.length) %
+                items.length
+            ]!,
+          );
+        });
       else if (event.key === 'Enter' || event.key === 'Tab') {
         const item = items.find((candidate) => composerMenuItemId(candidate) === activeId);
         if (item) selectItem(item);
       }
       return true;
     }
-    if (['ArrowLeft', 'ArrowRight', 'Backspace', 'Delete'].includes(event.key) && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (
+      ['ArrowLeft', 'ArrowRight', 'Backspace', 'Delete'].includes(event.key) &&
+      !event.shiftKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey
+    ) {
       // Command handlers already run inside an editor update; a nested no-op update dirties native selection.
       const selection = $getSelection();
       if ($isRangeSelection(selection) && selection.isCollapsed()) {
         const offset = composerPointOffset(selection.anchor);
         const backward = event.key === 'ArrowLeft' || event.key === 'Backspace';
-        const target = composerLeaves().find(({ node, start, end }) => node instanceof ChatMentionNode && (backward ? end === offset : start === offset));
+        const target = composerLeaves().find(
+          ({ node, start, end }) =>
+            node instanceof ChatMentionNode && (backward ? end === offset : start === offset),
+        );
         if (target) {
           if (event.key === 'Backspace' || event.key === 'Delete') target.node.remove();
-          selectComposerRange(backward ? target.start : event.key === 'Delete' ? target.start : target.end);
+          selectComposerRange(
+            backward ? target.start : event.key === 'Delete' ? target.start : target.end,
+          );
           event.preventDefault();
           return true;
         }
@@ -273,84 +570,316 @@ function ComposerEditor(props: ChatComposerProps) {
     }
     return false;
   };
-  return <div ref={wrapperRef} className={cn('relative rounded-2xl border border-border bg-card', props.className)}
-    onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setTrigger(null); }}
-    onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
-    onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); void addImages(Array.from(event.dataTransfer.files)); } }}
-    onPaste={(event) => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); void addImages(files); } }}>
-    {doc?.images.length || doc?.contexts.some((context) => !inlineIds.current.has(context.id)) ? <div data-slot="chat-composer-attachments" className="app-scrollbar flex max-w-full flex-nowrap gap-2 overflow-x-auto px-3 pt-3">
-      {doc?.images.map((image) => <div key={image.id} className="relative shrink-0"><ChatImagePreview threadId={props.threadId} image={image} variant="composer" /><Button type="button" size="icon-xs" variant="secondary" className="absolute right-1 top-1 rounded-full" aria-label={t('chatComposer.remove')} disabled={props.readOnly} onClick={() => useAppStore.getState().setChatDraft(props.threadId, props.value, { ...doc, images: doc.images.filter(({ id }) => id !== image.id) })}><HugeiconsIcon icon={Cancel01Icon} /></Button></div>)}
-      {doc?.contexts.filter((context) => !inlineIds.current.has(context.id)).map((context) => <span key={context.id} className="flex h-7 max-w-72 shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/45 pl-2.5 pr-1 text-xs"><span className="truncate">{context.label}</span><Button type="button" size="icon-xs" variant="ghost" className="rounded-full" aria-label={t('chatComposer.remove')} disabled={props.readOnly} onClick={() => useAppStore.getState().setChatDraft(props.threadId, props.value, { ...doc, contexts: doc.contexts.filter(({ id }) => id !== context.id) })}><HugeiconsIcon icon={Cancel01Icon} /></Button></span>)}
-    </div> : null}
-    <div className="relative px-3 pt-3">
-      <RichTextPlugin contentEditable={<ContentEditable role="combobox" aria-autocomplete="list" aria-expanded={Boolean(trigger)} aria-label={props['aria-label']} className="app-scrollbar min-h-20 max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[length:var(--ui-font-size)] outline-none" />} placeholder={<span className="pointer-events-none absolute left-3 top-3 text-muted-foreground">{props.placeholder}</span>} ErrorBoundary={LexicalErrorBoundary} />
-      <HistoryPlugin />
-      <ComposerClipboardPlugin />
-      <OnChangePlugin ignoreSelectionChange={false} onChange={(editorState, _editor, tags) => {
-        if (tags.has('external-draft')) return;
-        editorState.read(() => {
-          const text = $getRoot().getTextContent();
-          const current = useAppStore.getState().chatThreads[props.threadId];
-          const { contexts: mentions, ranges } = readComposerReferences();
-          const contexts = [...(current?.draftDocument?.contexts.filter((context) => !inlineIds.current.has(context.id)) ?? []), ...mentions];
-          inlineIds.current = new Set(mentions.map(({ id }) => id));
-          const document = { ...current?.draftDocument, version: 1 as const, images: current?.draftDocument?.images ?? [], contexts: [...new Map(contexts.map((context) => [context.id, context])).values()], inlineReferences: { version: 1 as const, ranges } };
-          lastDocument.current = JSON.stringify([text, document.inlineReferences, document.contexts]);
-          if (text !== current?.draft || JSON.stringify(document) !== JSON.stringify(current?.draftDocument)) useAppStore.getState().setChatDraft(props.threadId, text, document);
-          const selection = $getSelection();
-          const next = $isRangeSelection(selection) && selection.isCollapsed() ? detectComposerTrigger(text, composerPointOffset(selection.anchor), ranges) : null;
-          const signature = JSON.stringify(next);
-          if (dismissedTrigger.current !== signature) dismissedTrigger.current = null;
-          setTrigger((previous) => JSON.stringify(previous) === signature ? previous : dismissedTrigger.current === signature ? null : next);
-          if ($isRangeSelection(selection)) {
-            const first = composerPointOffset(selection.anchor), last = composerPointOffset(selection.focus);
-            for (const element of wrapperRef.current?.querySelectorAll<HTMLElement>('[data-chat-reference]') ?? []) {
-              const selected = ranges.some((range) => range.contextId === element.dataset.chatReference && range.start < Math.max(first, last) && range.end > Math.min(first, last));
-              element.toggleAttribute('data-selected', selected);
-            }
+  return (
+    <div
+      ref={wrapperRef}
+      className={cn('relative rounded-2xl border border-border bg-card', props.className)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setTrigger(null);
+      }}
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (event.dataTransfer.files.length) {
+          event.preventDefault();
+          void addImages(Array.from(event.dataTransfer.files));
+        }
+      }}
+      onPaste={(event) => {
+        const files = Array.from(event.clipboardData.files);
+        if (files.length) {
+          event.preventDefault();
+          void addImages(files);
+        }
+      }}
+    >
+      {doc?.images.length || doc?.contexts.some((context) => !inlineIds.current.has(context.id)) ? (
+        <div
+          data-slot="chat-composer-attachments"
+          className="app-scrollbar flex max-w-full flex-nowrap gap-2 overflow-x-auto px-3 pt-3"
+        >
+          {doc?.images.map((image) => (
+            <div key={image.id} className="relative shrink-0">
+              <ChatImagePreview threadId={props.threadId} image={image} variant="composer" />
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="secondary"
+                className="absolute right-1 top-1 rounded-full"
+                aria-label={t('chatComposer.remove')}
+                disabled={props.readOnly}
+                onClick={() =>
+                  useAppStore.getState().setChatDraft(props.threadId, props.value, {
+                    ...doc,
+                    images: doc.images.filter(({ id }) => id !== image.id),
+                  })
+                }
+              >
+                <HugeiconsIcon icon={Cancel01Icon} />
+              </Button>
+            </div>
+          ))}
+          {doc?.contexts
+            .filter((context) => !inlineIds.current.has(context.id))
+            .map((context) => (
+              <span
+                key={context.id}
+                className="flex h-7 max-w-72 shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/45 pl-2.5 pr-1 text-xs"
+              >
+                <span className="truncate">{context.label}</span>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  className="rounded-full"
+                  aria-label={t('chatComposer.remove')}
+                  disabled={props.readOnly}
+                  onClick={() =>
+                    useAppStore.getState().setChatDraft(props.threadId, props.value, {
+                      ...doc,
+                      contexts: doc.contexts.filter(({ id }) => id !== context.id),
+                    })
+                  }
+                >
+                  <HugeiconsIcon icon={Cancel01Icon} />
+                </Button>
+              </span>
+            ))}
+        </div>
+      ) : null}
+      <div className="relative px-3 pt-3">
+        <RichTextPlugin
+          contentEditable={
+            <ContentEditable
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={Boolean(trigger)}
+              aria-label={props['aria-label']}
+              className="app-scrollbar min-h-20 max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[length:var(--ui-font-size)] outline-none"
+            />
           }
-        });
-      }} />
+          placeholder={
+            <span className="pointer-events-none absolute left-3 top-3 text-muted-foreground">
+              {props.placeholder}
+            </span>
+          }
+          ErrorBoundary={LexicalErrorBoundary}
+        />
+        <HistoryPlugin />
+        <ComposerClipboardPlugin />
+        <OnChangePlugin
+          ignoreSelectionChange={false}
+          onChange={(editorState, _editor, tags) => {
+            if (tags.has('external-draft')) return;
+            editorState.read(() => {
+              const text = $getRoot().getTextContent();
+              const current = useAppStore.getState().chatThreads[props.threadId];
+              const { contexts: mentions, ranges } = readComposerReferences();
+              const contexts = [
+                ...(current?.draftDocument?.contexts.filter(
+                  (context) => !inlineIds.current.has(context.id),
+                ) ?? []),
+                ...mentions,
+              ];
+              inlineIds.current = new Set(mentions.map(({ id }) => id));
+              const document = {
+                ...current?.draftDocument,
+                version: 1 as const,
+                images: current?.draftDocument?.images ?? [],
+                contexts: [...new Map(contexts.map((context) => [context.id, context])).values()],
+                inlineReferences: { version: 1 as const, ranges },
+              };
+              lastDocument.current = JSON.stringify([
+                text,
+                document.inlineReferences,
+                document.contexts,
+              ]);
+              if (
+                text !== current?.draft ||
+                JSON.stringify(document) !== JSON.stringify(current?.draftDocument)
+              )
+                useAppStore.getState().setChatDraft(props.threadId, text, document);
+              const selection = $getSelection();
+              const next =
+                $isRangeSelection(selection) && selection.isCollapsed()
+                  ? detectComposerTrigger(text, composerPointOffset(selection.anchor), ranges)
+                  : null;
+              const signature = JSON.stringify(next);
+              if (dismissedTrigger.current !== signature) dismissedTrigger.current = null;
+              setTrigger((previous) =>
+                JSON.stringify(previous) === signature
+                  ? previous
+                  : dismissedTrigger.current === signature
+                    ? null
+                    : next,
+              );
+              if ($isRangeSelection(selection)) {
+                const first = composerPointOffset(selection.anchor),
+                  last = composerPointOffset(selection.focus);
+                for (const element of wrapperRef.current?.querySelectorAll<HTMLElement>(
+                  '[data-chat-reference]',
+                ) ?? []) {
+                  const selected = ranges.some(
+                    (range) =>
+                      range.contextId === element.dataset.chatReference &&
+                      range.start < Math.max(first, last) &&
+                      range.end > Math.min(first, last),
+                  );
+                  element.toggleAttribute('data-selected', selected);
+                }
+              }
+            });
+          }}
+        />
+      </div>
+      {trigger ? (
+        <ComposerMenu
+          anchor={wrapperRef}
+          items={items}
+          activeId={activeId}
+          status={searchStatus}
+          onActive={setActiveId}
+          onSelect={selectItem}
+        />
+      ) : null}
+      {error ? (
+        <p role="alert" className="px-3 text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex items-center gap-1 p-2">
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          className="hidden"
+          onChange={(event) => {
+            void addImages(Array.from(event.target.files ?? []));
+            event.target.value = '';
+          }}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('chatComposer.attachImage')}
+          disabled={uploading || props.readOnly || state?.snapshot?.capabilities?.images === false}
+          onClick={() => inputRef.current?.click()}
+        >
+          <HugeiconsIcon icon={Attachment01Icon} />
+        </Button>
+        {props.leadingAction}
+        {props.trailingAction}
+        <MotionButton
+          type="button"
+          size="icon"
+          className=" size-8 shrink-0 rounded-full"
+          disabled={props.loading ? false : !canSend}
+          aria-label={props.loading ? props.stopLabel : props.submitLabel}
+          onClick={() => {
+            if (props.loading) props.onStop();
+            else props.onSubmit();
+            editor.focus();
+          }}
+        >
+          {/* Keep the action swap within its fixed slot and honor reduced motion. */}
+          <AnimatePresence initial={false} mode="popLayout">
+            <motion.span
+              key={props.loading ? 'stop' : 'send'}
+              initial={reduceMotion ? { opacity: 1 } : { opacity: 0, y: 3, scale: 0.8 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -3, scale: 0.8 }}
+              transition={reduceMotion ? { duration: 0 } : SPRING_SWAP}
+              className="grid place-items-center"
+            >
+              {props.loading ? <ComposerStopIcon /> : <ComposerSendIcon />}
+            </motion.span>
+          </AnimatePresence>
+        </MotionButton>
+      </div>
+      <McpStatusPopover
+        threadId={props.threadId}
+        open={mcpStatusOpen}
+        onOpenChange={setMcpStatusOpen}
+      />
+      <ChatStatusPopover
+        threadId={props.threadId}
+        usage={state?.snapshot?.thread.usage}
+        open={statusOpen}
+        onOpenChange={setStatusOpen}
+      />
     </div>
-    {trigger ? <ComposerMenu anchor={wrapperRef} items={items} activeId={activeId} status={searchStatus} onActive={setActiveId} onSelect={selectItem} /> : null}
-    {error ? <p role="alert" className="px-3 text-xs text-destructive">{error}</p> : null}
-    <div className="flex items-center gap-1 p-2">
-      <input ref={inputRef} type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp" className="hidden" onChange={(event) => { void addImages(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
-      <Button type="button" variant="ghost" size="icon-sm" aria-label={t('chatComposer.attachImage')} disabled={uploading || props.readOnly || state?.snapshot?.capabilities?.images === false} onClick={() => inputRef.current?.click()}><HugeiconsIcon icon={Attachment01Icon} /></Button>
-      {props.leadingAction}
-      {props.trailingAction}
-      <MotionButton type="button" size="icon" className=" size-8 shrink-0 rounded-full" disabled={props.loading ? false : !canSend} aria-label={props.loading ? props.stopLabel : props.submitLabel} onClick={() => { if (props.loading) props.onStop(); else props.onSubmit(); editor.focus(); }}>
-        {/* Keep the action swap within its fixed slot and honor reduced motion. */}
-        <AnimatePresence initial={false} mode="popLayout">
-          <motion.span
-            key={props.loading ? 'stop' : 'send'}
-            initial={reduceMotion ? { opacity: 1 } : { opacity: 0, y: 3, scale: 0.8 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -3, scale: 0.8 }}
-            transition={reduceMotion ? { duration: 0 } : SPRING_SWAP}
-            className="grid place-items-center"
-          >
-            {props.loading ? <ComposerStopIcon /> : <ComposerSendIcon />}
-          </motion.span>
-        </AnimatePresence>
-      </MotionButton>
-    </div>
-    <McpStatusPopover threadId={props.threadId} open={mcpStatusOpen} onOpenChange={setMcpStatusOpen} />
-    <ChatStatusPopover threadId={props.threadId} usage={state?.snapshot?.thread.usage} open={statusOpen} onOpenChange={setStatusOpen} />
-  </div>;
+  );
 }
 
 /** Reads owned image bytes on demand and exposes a full-size preview without external requests. */
-export function ChatImagePreview({ threadId, image, variant = 'composer' }: { threadId: ThreadId; image: ChatImage; variant?: 'composer' | 'message' }) {
+export function ChatImagePreview({
+  threadId,
+  image,
+  variant = 'composer',
+}: {
+  threadId: ThreadId;
+  image: ChatImage;
+  variant?: 'composer' | 'message';
+}) {
   const [url, setUrl] = useState('');
   const [expanded, setExpanded] = useState(false);
   const { t } = useTranslation();
   useEffect(() => {
     let active = true;
-    void window.hearth.chat.action(threadId, { action: 'image.read', id: image.id }).then((result) => { if (active && result.action === 'image.read') setUrl(`data:${result.image.mimeType};base64,${result.image.data}`); }).catch(() => undefined);
-    return () => { active = false; };
+    void window.hearth.chat
+      .action(threadId, { action: 'image.read', id: image.id })
+      .then((result) => {
+        if (active && result.action === 'image.read')
+          setUrl(`data:${result.image.mimeType};base64,${result.image.data}`);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
   }, [image.id, threadId]);
   const compact = variant === 'composer';
   const previewSize = compact ? 'max-h-16 max-w-28' : 'max-h-48 max-w-80';
-  return <><button type="button" onClick={() => setExpanded(true)} disabled={!url} className={cn('inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted/30', previewSize)}>{url ? <img src={url} alt={image.name} className={cn('block h-auto w-auto object-contain', previewSize)} /> : <span className={cn('truncate px-3 py-2 text-xs text-muted-foreground', compact ? 'max-w-28' : 'max-w-80')}>{image.name}</span>}</button><Dialog open={expanded} onOpenChange={setExpanded}><DialogContent closeLabel={t('chatComposer.close')} aria-describedby={undefined} className="max-h-[90vh] max-w-[90vw]"><DialogTitle>{image.name}</DialogTitle><img src={url} alt={image.name} className="max-h-[80vh] max-w-full object-contain" /></DialogContent></Dialog></>;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setExpanded(true)}
+        disabled={!url}
+        className={cn(
+          'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted/30',
+          previewSize,
+        )}
+      >
+        {url ? (
+          <img
+            src={url}
+            alt={image.name}
+            className={cn('block h-auto w-auto object-contain', previewSize)}
+          />
+        ) : (
+          <span
+            className={cn(
+              'truncate px-3 py-2 text-xs text-muted-foreground',
+              compact ? 'max-w-28' : 'max-w-80',
+            )}
+          >
+            {image.name}
+          </span>
+        )}
+      </button>
+      <Dialog open={expanded} onOpenChange={setExpanded}>
+        <DialogContent
+          closeLabel={t('chatComposer.close')}
+          aria-describedby={undefined}
+          className="max-h-[90vh] max-w-[90vw]"
+        >
+          <DialogTitle>{image.name}</DialogTitle>
+          <img src={url} alt={image.name} className="max-h-[80vh] max-w-full object-contain" />
+        </DialogContent>
+      </Dialog>
+    </>
+  );
 }

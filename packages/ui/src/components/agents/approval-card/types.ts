@@ -1,12 +1,7 @@
-import type { ReactNode } from "react";
+import type { ReactNode } from 'react';
 
 export type ApprovalCardStatus =
-  | "pending"
-  | "submitting"
-  | "approved"
-  | "rejected"
-  | "changes-requested"
-  | "answered";
+  'pending' | 'submitting' | 'approved' | 'rejected' | 'changes-requested' | 'answered';
 
 export interface ApprovalCardOption {
   value: string;

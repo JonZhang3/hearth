@@ -46,7 +46,10 @@ export class ChatContentBuffer {
     if (event.payload.delta.length === 0) return { events: [], pending: false };
     const delta = `${previous?.payload.delta ?? ''}${event.payload.delta}`;
     const buffered = { ...event, payload: { ...event.payload, delta } };
-    if (delta.length >= CHAT_CONTENT_PUBLISH_THRESHOLD || delta.length > CHAT_CONTENT_BUFFER_LIMIT) {
+    if (
+      delta.length >= CHAT_CONTENT_PUBLISH_THRESHOLD ||
+      delta.length > CHAT_CONTENT_BUFFER_LIMIT
+    ) {
       this.pending.delete(key);
       this.published.add(key);
       return { events: [buffered], pending: false };
@@ -58,7 +61,8 @@ export class ChatContentBuffer {
   drain(threadId?: string, turnId?: string): BufferedContentEvent[] {
     const result: BufferedContentEvent[] = [];
     for (const [key, event] of this.pending) {
-      if ((threadId && event.threadId !== threadId) || (turnId && event.turnId !== turnId)) continue;
+      if ((threadId && event.threadId !== threadId) || (turnId && event.turnId !== turnId))
+        continue;
       result.push(event);
       this.pending.delete(key);
     }
@@ -67,8 +71,12 @@ export class ChatContentBuffer {
 
   forget(threadId: string, turnId?: string): void {
     const prefix = `${threadId}\0${turnId ?? ''}`;
-    for (const key of this.pending.keys()) if (turnId ? key.startsWith(`${prefix}\0`) : key.startsWith(`${threadId}\0`)) this.pending.delete(key);
-    for (const key of this.published) if (turnId ? key.startsWith(`${prefix}\0`) : key.startsWith(`${threadId}\0`)) this.published.delete(key);
+    for (const key of this.pending.keys())
+      if (turnId ? key.startsWith(`${prefix}\0`) : key.startsWith(`${threadId}\0`))
+        this.pending.delete(key);
+    for (const key of this.published)
+      if (turnId ? key.startsWith(`${prefix}\0`) : key.startsWith(`${threadId}\0`))
+        this.published.delete(key);
     for (const key of this.seen.keys()) {
       const [thread, turn] = key.split('\0');
       if (thread === threadId && (!turnId || turn === turnId)) this.seen.delete(key);

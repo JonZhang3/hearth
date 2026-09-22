@@ -1,10 +1,18 @@
-import type { IBufferCellPosition, IBufferLine, ILink, ILinkProvider, Terminal } from '@xterm/xterm';
+import type {
+  IBufferCellPosition,
+  IBufferLine,
+  ILink,
+  ILinkProvider,
+  Terminal,
+} from '@xterm/xterm';
 import type { TerminalLinkClassification } from '@hearth/contracts';
 
 type AvailableTerminalLink = Exclude<TerminalLinkClassification, { status: 'unavailable' }>;
 
-const PATH_PATTERN = /(?:file:\/\/(?:\\[ \t]|[^\s"'<>])+|(?:~|\.{1,2})?[\\/](?:\\[ \t]|[^\s"'<>])+|[A-Za-z]:[\\/](?:\\[ \t]|[^\s"'<>])+|[\w.@+-]+[\\/](?:\\[ \t]|[^\s"'<>])+|[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,16})/g;
-const QUOTED_PATH_PATTERN = /(["'])((?:file:\/\/|(?:~|\.{1,2})?[\\/]|[A-Za-z]:[\\/]|[\w.@+-]+[\\/])[^"']+)\1/g;
+const PATH_PATTERN =
+  /(?:file:\/\/(?:\\[ \t]|[^\s"'<>])+|(?:~|\.{1,2})?[\\/](?:\\[ \t]|[^\s"'<>])+|[A-Za-z]:[\\/](?:\\[ \t]|[^\s"'<>])+|[\w.@+-]+[\\/](?:\\[ \t]|[^\s"'<>])+|[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,16})/g;
+const QUOTED_PATH_PATTERN =
+  /(["'])((?:file:\/\/|(?:~|\.{1,2})?[\\/]|[A-Za-z]:[\\/]|[\w.@+-]+[\\/])[^"']+)\1/g;
 const TRAILING_PUNCTUATION = /[),.;!?]+$/;
 const SOURCE_POSITION = /:(\d+)(?::(\d+))?$/;
 
@@ -32,12 +40,14 @@ function createFileLink(text: string, startIndex: number): TerminalFileLink | un
   const position = SOURCE_POSITION.exec(raw);
   const visiblePath = position ? raw.slice(0, position.index) : raw;
   const pathText = unescapeTerminalPath(visiblePath);
-  if (!pathText || pathText.includes('://') && !pathText.startsWith('file://')) return undefined;
+  if (!pathText || (pathText.includes('://') && !pathText.startsWith('file://'))) return undefined;
   return {
     text: raw,
     pathText,
     startIndex,
-    ...(position ? { line: Number(position[1]), ...(position[2] ? { column: Number(position[2]) } : {}) } : {}),
+    ...(position
+      ? { line: Number(position[1]), ...(position[2] ? { column: Number(position[2]) } : {}) }
+      : {}),
   };
 }
 
@@ -153,7 +163,9 @@ export function createTerminalFileLinkProvider(input: {
         const logicalLine = buffer.getLine(index);
         if (logicalLine) lines.push(logicalLine);
       }
-      const logicalText = lines.map((logicalLine) => terminalLineText(logicalLine, input.terminal.cols)).join('');
+      const logicalText = lines
+        .map((logicalLine) => terminalLineText(logicalLine, input.terminal.cols))
+        .join('');
       const candidates = findTerminalFileLinks(logicalText).map((candidate) => ({
         candidate,
         range: terminalLinkRange(
@@ -164,17 +176,21 @@ export function createTerminalFileLinkProvider(input: {
           input.terminal.cols,
         ),
       }));
-      void Promise.all(candidates.map(async ({ candidate, range }): Promise<ILink | undefined> => {
-        if (!range) return undefined;
-        const target = await input.resolve(candidate.pathText).catch(() => ({ status: 'unavailable' as const }));
-        if (target.status === 'unavailable') return undefined;
-        return {
-          text: candidate.text,
-          range,
-          decorations: { pointerCursor: input.pointerCursor(), underline: true },
-          activate: (event) => input.activate(event, candidate, target),
-        };
-      })).then((links) => callback(links.filter((link): link is ILink => Boolean(link))));
+      void Promise.all(
+        candidates.map(async ({ candidate, range }): Promise<ILink | undefined> => {
+          if (!range) return undefined;
+          const target = await input
+            .resolve(candidate.pathText)
+            .catch(() => ({ status: 'unavailable' as const }));
+          if (target.status === 'unavailable') return undefined;
+          return {
+            text: candidate.text,
+            range,
+            decorations: { pointerCursor: input.pointerCursor(), underline: true },
+            activate: (event) => input.activate(event, candidate, target),
+          };
+        }),
+      ).then((links) => callback(links.filter((link): link is ILink => Boolean(link))));
     },
   };
 }

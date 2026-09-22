@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
-import { nextSelectIndex, resolveSelectLayout, resolveSelectPlacement } from '@hearth/ui/components/motion/select';
+import {
+  nextSelectIndex,
+  resolveSelectLayout,
+  resolveSelectPlacement,
+} from '@hearth/ui/components/motion/select';
 
 describe('Select keyboard navigation', () => {
   test('moves cyclically through enabled options', () => {
@@ -24,7 +28,13 @@ describe('Select keyboard navigation', () => {
   });
 
   test('bounds a long menu to the selected side of the viewport', () => {
-    expect(resolveSelectLayout(600, 632, 900, 700)).toEqual({ placement: 'top', availableHeight: 584 });
-    expect(resolveSelectLayout(100, 132, 900, 700)).toEqual({ placement: 'bottom', availableHeight: 552 });
+    expect(resolveSelectLayout(600, 632, 900, 700)).toEqual({
+      placement: 'top',
+      availableHeight: 584,
+    });
+    expect(resolveSelectLayout(100, 132, 900, 700)).toEqual({
+      placement: 'bottom',
+      availableHeight: 552,
+    });
   });
 });

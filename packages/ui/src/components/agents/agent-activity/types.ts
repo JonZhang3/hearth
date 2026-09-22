@@ -1,11 +1,11 @@
-import type { ReactNode } from "react";
+import type { ReactNode } from 'react';
 
-export type AgentActivityStatus = "working" | "complete";
-export type AgentStepStatus = "pending" | "active" | "complete";
+export type AgentActivityStatus = 'working' | 'complete';
+export type AgentStepStatus = 'pending' | 'active' | 'complete';
 
 export interface AgentActivityStep {
   id: string;
-  type: "step";
+  type: 'step';
   label: ReactNode;
   status?: AgentStepStatus;
   meta?: ReactNode;
@@ -13,7 +13,7 @@ export interface AgentActivityStep {
 
 export interface AgentActivityText {
   id: string;
-  type: "text";
+  type: 'text';
   content: ReactNode;
 }
 
@@ -27,7 +27,7 @@ export interface AgentSearchResult {
 
 export interface AgentActivitySearch {
   id: string;
-  type: "search";
+  type: 'search';
   query: ReactNode;
   results?: AgentSearchResult[];
   moreCount?: number;
@@ -35,24 +35,18 @@ export interface AgentActivitySearch {
 
 export interface AgentActivityTool {
   id: string;
-  type: "tool";
-  action: "read" | "edit" | "run" | (string & {});
+  type: 'tool';
+  action: 'read' | 'edit' | 'run' | (string & {});
   target: ReactNode;
   additions?: number;
   deletions?: number;
 }
 
-export type AgentTraceKind =
-  | "thinking"
-  | "message"
-  | "write"
-  | "run"
-  | "read"
-  | (string & {});
+export type AgentTraceKind = 'thinking' | 'message' | 'write' | 'run' | 'read' | (string & {});
 
 export interface AgentActivityTrace {
   id: string;
-  type: "trace";
+  type: 'trace';
   kind: AgentTraceKind;
   label: ReactNode;
   detail?: ReactNode;
@@ -66,7 +60,7 @@ export type AgentActivityItem =
   | AgentActivityTool
   | AgentActivityTrace;
 
-export type AgentActivityContentType = AgentActivityItem["type"] | "mixed";
+export type AgentActivityContentType = AgentActivityItem['type'] | 'mixed';
 
 export interface AgentActivityProps {
   /** Chronological activity entries. Append or update items as events stream. */
@@ -90,15 +84,9 @@ export interface AgentActivityProps {
   /** Optional completed summary. Derived from the item types by default. */
   summary?: ReactNode;
   /** Optional renderer for the contents of the active status row. */
-  renderWorkingStatus?: (context: {
-    label: ReactNode;
-    duration: number;
-  }) => ReactNode;
+  renderWorkingStatus?: (context: { label: ReactNode; duration: number }) => ReactNode;
   /** Optional renderer for the contents before the built-in disclosure chevron. */
-  renderCompletedStatus?: (context: {
-    summary: ReactNode;
-    duration: number;
-  }) => ReactNode;
+  renderCompletedStatus?: (context: { summary: ReactNode; duration: number }) => ReactNode;
   /** Maximum visible activity height before the stream begins gliding. */
   maxHeight?: number;
   className?: string;

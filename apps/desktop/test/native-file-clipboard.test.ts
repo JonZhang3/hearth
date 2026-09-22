@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
-import { writeNativeFileClipboard, type NativeFileClipboardDependencies } from '../src/main/native-file-clipboard';
+import {
+  writeNativeFileClipboard,
+  type NativeFileClipboardDependencies,
+} from '../src/main/native-file-clipboard';
 
 interface ClipboardCall {
   type: 'buffer' | 'command';
@@ -10,7 +13,11 @@ interface ClipboardCall {
 }
 
 /** Creates observable clipboard dependencies without invoking platform processes. */
-function createDependencies(platform: NodeJS.Platform, commandFailures = 0, desktop?: string): { calls: ClipboardCall[]; dependencies: NativeFileClipboardDependencies } {
+function createDependencies(
+  platform: NodeJS.Platform,
+  commandFailures = 0,
+  desktop?: string,
+): { calls: ClipboardCall[]; dependencies: NativeFileClipboardDependencies } {
   const calls: ClipboardCall[] = [];
   let attempts = 0;
   return {
@@ -19,7 +26,12 @@ function createDependencies(platform: NodeJS.Platform, commandFailures = 0, desk
       platform,
       desktop,
       toFileUrl: (absolutePath) => `file://${absolutePath}`,
-      writeBuffer: (format, value) => calls.push({ type: 'buffer', formatOrCommand: format, argsOrValue: value.toString('utf8') }),
+      writeBuffer: (format, value) =>
+        calls.push({
+          type: 'buffer',
+          formatOrCommand: format,
+          argsOrValue: value.toString('utf8'),
+        }),
       runCommand: async (command, args, payload) => {
         calls.push({ type: 'command', formatOrCommand: command, argsOrValue: args, payload });
         attempts += 1;
@@ -33,7 +45,13 @@ describe('native file clipboard', () => {
   test('writes the macOS file URL clipboard type', async () => {
     const fixture = createDependencies('darwin');
     await writeNativeFileClipboard('/workspace/file.txt', fixture.dependencies);
-    expect(fixture.calls).toEqual([{ type: 'buffer', formatOrCommand: 'public.file-url', argsOrValue: 'file:///workspace/file.txt' }]);
+    expect(fixture.calls).toEqual([
+      {
+        type: 'buffer',
+        formatOrCommand: 'public.file-url',
+        argsOrValue: 'file:///workspace/file.txt',
+      },
+    ]);
   });
 
   test('writes a Windows file-drop list without interpreting the path as PowerShell source', async () => {
@@ -53,7 +71,11 @@ describe('native file clipboard', () => {
   test('falls back from Wayland and X11 helpers to the GNOME clipboard type', async () => {
     const fixture = createDependencies('linux', 2, 'GNOME');
     await writeNativeFileClipboard('/workspace/folder', fixture.dependencies);
-    expect(fixture.calls.map(({ formatOrCommand }) => formatOrCommand)).toEqual(['wl-copy', 'xclip', 'x-special/gnome-copied-files']);
+    expect(fixture.calls.map(({ formatOrCommand }) => formatOrCommand)).toEqual([
+      'wl-copy',
+      'xclip',
+      'x-special/gnome-copied-files',
+    ]);
     expect(fixture.calls[2]?.argsOrValue).toBe('copy\nfile:///workspace/folder\n');
   });
 

@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
-import { isAllowedBrowserGuestUrl, isAllowedBrowserPartition } from '../src/main/browser-guest-policy';
+import {
+  isAllowedBrowserGuestUrl,
+  isAllowedBrowserPartition,
+} from '../src/main/browser-guest-policy';
 
 describe('Browser guest policy', () => {
   test('accepts product-owned durable and private partitions only', () => {

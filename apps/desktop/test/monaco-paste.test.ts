@@ -6,11 +6,16 @@ function createEditor() {
   let focused = true;
   let content = '';
   const trigger = mock(() => undefined);
-  const executeEdits = mock((_source: string, edits: Array<{ range: { startColumn: number; endColumn: number }; text: string }>) => {
-    const edit = edits[0]!;
-    content = `${content.slice(0, edit.range.startColumn - 1)}${edit.text}${content.slice(edit.range.endColumn - 1)}`;
-    return true;
-  });
+  const executeEdits = mock(
+    (
+      _source: string,
+      edits: Array<{ range: { startColumn: number; endColumn: number }; text: string }>,
+    ) => {
+      const edit = edits[0]!;
+      content = `${content.slice(0, edit.range.startColumn - 1)}${edit.text}${content.slice(edit.range.endColumn - 1)}`;
+      return true;
+    },
+  );
   const pushUndoStop = mock(() => true);
   const model = {
     getOffsetAt: (position: { column: number }) => position.column - 1,
@@ -30,7 +35,9 @@ function createEditor() {
     editor: editor as never,
     executeEdits,
     pushUndoStop,
-    setFocused: (value: boolean) => { focused = value; },
+    setFocused: (value: boolean) => {
+      focused = value;
+    },
     trigger,
   };
 }
@@ -98,7 +105,9 @@ describe('Monaco Clipboard paste policy', () => {
       isCurrent: () => current,
       maxBytes: 8,
       metadata: null,
-      yieldToEventLoop: async () => { current = false; },
+      yieldToEventLoop: async () => {
+        current = false;
+      },
     });
 
     expect(result).toEqual({ status: 'rejected', reason: 'target-lost', chunksWritten: 1 });

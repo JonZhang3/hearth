@@ -19,7 +19,9 @@ describe('external application icons', () => {
     const dataUrl = await readMacApplicationIconDataUrl('/Applications/Zed.app', {
       makeTemporaryDirectory: async () => '/tmp/application-icon',
       readFile: async () => new Uint8Array([1, 2, 3]),
-      removeTemporaryDirectory: async (directory) => { removed.push(directory); },
+      removeTemporaryDirectory: async (directory) => {
+        removed.push(directory);
+      },
       runCommand: async (command, args) => {
         commands.push({ command, args });
         return command.endsWith('PlistBuddy') ? 'Zed.icns\n' : '';
@@ -35,9 +37,14 @@ describe('external application icons', () => {
       {
         command: '/usr/bin/sips',
         args: [
-          '--resampleHeightWidthMax', '64', '-s', 'format', 'png',
+          '--resampleHeightWidthMax',
+          '64',
+          '-s',
+          'format',
+          'png',
           '/Applications/Zed.app/Contents/Resources/Zed.icns',
-          '--out', '/tmp/application-icon/icon.png',
+          '--out',
+          '/tmp/application-icon/icon.png',
         ],
       },
     ]);
@@ -49,7 +56,9 @@ describe('external application icons', () => {
     const dataUrl = await readMacApplicationIconDataUrl('/Applications/Zed.app', {
       makeTemporaryDirectory: async () => '/tmp/application-icon',
       readFile: async () => new Uint8Array(),
-      removeTemporaryDirectory: async (directory) => { removed.push(directory); },
+      removeTemporaryDirectory: async (directory) => {
+        removed.push(directory);
+      },
       runCommand: async (command) => {
         if (command.endsWith('PlistBuddy')) return 'Zed.icns';
         throw new Error('conversion failed');

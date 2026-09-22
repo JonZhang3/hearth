@@ -23,11 +23,16 @@ export interface FileExplorerSessionState {
 
 const states = new Map<WorkspaceId, FileExplorerSessionState>();
 
-export function readFileExplorerSessionState(workspaceId: WorkspaceId): FileExplorerSessionState | undefined {
+export function readFileExplorerSessionState(
+  workspaceId: WorkspaceId,
+): FileExplorerSessionState | undefined {
   return states.get(workspaceId);
 }
 
-export function writeFileExplorerSessionState(workspaceId: WorkspaceId, state: FileExplorerSessionState): void {
+export function writeFileExplorerSessionState(
+  workspaceId: WorkspaceId,
+  state: FileExplorerSessionState,
+): void {
   states.delete(workspaceId);
   states.set(workspaceId, state);
   while (states.size > 12) states.delete(states.keys().next().value!);

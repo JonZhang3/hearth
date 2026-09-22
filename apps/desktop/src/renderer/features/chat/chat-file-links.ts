@@ -32,24 +32,80 @@ const INLINE_CODE_PATH_SEPARATOR_PATTERN = /[\\/]/;
 const INLINE_CODE_FILE_EXTENSION_PATTERN = /\.[A-Za-z0-9_-]+$/;
 const NUMERIC_DOTTED_PATTERN = /^\d+(?:\.\d+)+$/;
 const GENERIC_HOSTNAME_TLDS = new Set([
-  'ai', 'app', 'biz', 'cc', 'chat', 'cloud', 'co', 'com', 'dev', 'edu', 'gg', 'gov',
-  'info', 'io', 'link', 'me', 'mil', 'net', 'online', 'org', 'site', 'store', 'tech',
-  'tv', 'xyz',
+  'ai',
+  'app',
+  'biz',
+  'cc',
+  'chat',
+  'cloud',
+  'co',
+  'com',
+  'dev',
+  'edu',
+  'gg',
+  'gov',
+  'info',
+  'io',
+  'link',
+  'me',
+  'mil',
+  'net',
+  'online',
+  'org',
+  'site',
+  'store',
+  'tech',
+  'tv',
+  'xyz',
 ]);
 const COUNTRY_HOSTNAME_TLDS = new Set([
-  'at', 'au', 'be', 'br', 'ca', 'ch', 'cn', 'cz', 'de', 'dk', 'es', 'eu', 'fi',
-  'fr', 'hk', 'ie', 'it', 'jp', 'kr', 'mx', 'nl', 'no', 'nz', 'pl', 'pt', 'ru',
-  'se', 'sg', 'tr', 'uk', 'us',
+  'at',
+  'au',
+  'be',
+  'br',
+  'ca',
+  'ch',
+  'cn',
+  'cz',
+  'de',
+  'dk',
+  'es',
+  'eu',
+  'fi',
+  'fr',
+  'hk',
+  'ie',
+  'it',
+  'jp',
+  'kr',
+  'mx',
+  'nl',
+  'no',
+  'nz',
+  'pl',
+  'pt',
+  'ru',
+  'se',
+  'sg',
+  'tr',
+  'uk',
+  'us',
 ]);
 
 /** Resolves Markdown destinations and inline path text against the active Workspace. */
-export function resolveChatFileLink(value: string, workspacePath: string): ChatFileLink | undefined {
+export function resolveChatFileLink(
+  value: string,
+  workspacePath: string,
+): ChatFileLink | undefined {
   const decoded = decodeLinkValue(value);
   if (!decoded || /^(?:https?|mailto|tel|data|blob|javascript):/i.test(decoded)) return undefined;
   const fragmentMatch = /#L(\d+)(?:C(\d+))?$/i.exec(decoded);
-  const withoutFragment = (fragmentMatch ? decoded.slice(0, fragmentMatch.index) : decoded).split(/[?#]/, 1)[0] ?? '';
+  const withoutFragment =
+    (fragmentMatch ? decoded.slice(0, fragmentMatch.index) : decoded).split(/[?#]/, 1)[0] ?? '';
   const suffixMatch = /:(\d+)(?::(\d+))?$/.exec(withoutFragment);
-  const path = normalizePath(suffixMatch ? withoutFragment.slice(0, suffixMatch.index) : withoutFragment);
+  const path = normalizePath(
+    suffixMatch ? withoutFragment.slice(0, suffixMatch.index) : withoutFragment,
+  );
   if (!looksLikePath(path)) return undefined;
   const line = positiveInteger(fragmentMatch?.[1] ?? suffixMatch?.[1]);
   const column = positiveInteger(fragmentMatch?.[2] ?? suffixMatch?.[2]);
@@ -57,7 +113,8 @@ export function resolveChatFileLink(value: string, workspacePath: string): ChatF
   const absolute = isAbsolutePath(path) ? path : normalizeRelativePath(`${root}/${path}`);
   const comparableAbsolute = windowsPath(absolute) ? absolute.toLowerCase() : absolute;
   const comparableRoot = windowsPath(root) ? root.toLowerCase() : root;
-  const insideWorkspace = comparableAbsolute === comparableRoot || comparableAbsolute.startsWith(`${comparableRoot}/`);
+  const insideWorkspace =
+    comparableAbsolute === comparableRoot || comparableAbsolute.startsWith(`${comparableRoot}/`);
   const relativePath = insideWorkspace ? absolute.slice(root.length + 1) : undefined;
   return {
     path: isAbsolutePath(path) ? absolute : path,
@@ -70,13 +127,20 @@ export function resolveChatFileLink(value: string, workspacePath: string): ChatF
 }
 
 /** Resolves only inline code with enough syntax to be an intentional file reference. */
-export function resolveChatInlineCodeFileLink(value: string, workspacePath: string): ChatFileLink | undefined {
+export function resolveChatInlineCodeFileLink(
+  value: string,
+  workspacePath: string,
+): ChatFileLink | undefined {
   const candidate = inlineCodeFilePathCandidate(value);
   return candidate ? resolveChatFileLink(candidate, workspacePath) : undefined;
 }
 
 /** Applies one Runtime-confirmed Workspace path to a parsed file reference. */
-export function confirmChatFileLink(target: ChatFileLink, relativePath: string, workspacePath: string): ChatFileLink {
+export function confirmChatFileLink(
+  target: ChatFileLink,
+  relativePath: string,
+  workspacePath: string,
+): ChatFileLink {
   const normalizedRelativePath = normalizePath(relativePath);
   const root = normalizePath(workspacePath).replace(/\/$/, '');
   return {
@@ -101,7 +165,8 @@ export function extractChatFileLinks(content: string, workspacePath: string): Ch
   const visit = (node: MarkdownSyntaxNode, parent?: MarkdownSyntaxNode): void => {
     if (node.type === 'element' && node.tagName === 'a') {
       const href = node.properties?.href;
-      const target = typeof href === 'string' ? resolveChatFileLink(href, workspacePath) : undefined;
+      const target =
+        typeof href === 'string' ? resolveChatFileLink(href, workspacePath) : undefined;
       if (target) links.push(target);
     } else if (node.type === 'element' && node.tagName === 'code' && parent?.tagName !== 'pre') {
       const target = resolveChatInlineCodeFileLink(markdownNodeText(node), workspacePath);
@@ -136,14 +201,19 @@ export function buildChatFileParentSuffixes(filePaths: readonly string[]): Map<s
   const suffixes = new Map<string, string>();
   for (const paths of groups.values()) {
     if (paths.length < 2) continue;
-    const parentSegments = new Map(paths.map((path) => [path, path.split('/').filter(Boolean).slice(0, -1)]));
+    const parentSegments = new Map(
+      paths.map((path) => [path, path.split('/').filter(Boolean).slice(0, -1)]),
+    );
     for (const path of paths) {
       const segments = parentSegments.get(path) ?? [];
       let uniqueDepth = segments.length;
       for (let depth = 1; depth <= segments.length; depth += 1) {
         const candidate = segments.slice(-depth).join('/');
-        const collision = paths.some((otherPath) => otherPath !== path
-          && (parentSegments.get(otherPath) ?? []).slice(-depth).join('/') === candidate);
+        const collision = paths.some(
+          (otherPath) =>
+            otherPath !== path &&
+            (parentSegments.get(otherPath) ?? []).slice(-depth).join('/') === candidate,
+        );
         if (!collision) {
           uniqueDepth = depth;
           break;
@@ -159,7 +229,8 @@ export function buildChatFileParentSuffixes(filePaths: readonly string[]): Map<s
 }
 
 function decodeLinkValue(value: string): string {
-  const trimmed = value.trim()
+  const trimmed = value
+    .trim()
     .replace(/^<(.+)>$/, '$1')
     .replace(/^['"`]|['"`]$/g, '');
   try {
@@ -197,21 +268,28 @@ function windowsPath(value: string): boolean {
 }
 
 function looksLikePath(value: string): boolean {
-  return isAbsolutePath(value) || value.startsWith('./') || value.startsWith('../') || /(?:^|\/)[^/]+\.[A-Za-z0-9]{1,12}$/.test(value);
+  return (
+    isAbsolutePath(value) ||
+    value.startsWith('./') ||
+    value.startsWith('../') ||
+    /(?:^|\/)[^/]+\.[A-Za-z0-9]{1,12}$/.test(value)
+  );
 }
 
 function inlineCodeFilePathCandidate(value: string): string | undefined {
   const candidate = value.trim();
-  if (!candidate || /\s/.test(candidate) || candidate.includes('`') || /[*?[\]{}]/.test(candidate)) return undefined;
+  if (!candidate || /\s/.test(candidate) || candidate.includes('`') || /[*?[\]{}]/.test(candidate))
+    return undefined;
 
   const hasPosition = INLINE_CODE_POSITION_SUFFIX_PATTERN.test(candidate);
   if (!hasPosition && !INLINE_CODE_PATH_SEPARATOR_PATTERN.test(candidate)) return undefined;
 
-  const explicitPath = candidate.startsWith('/')
-    || candidate.startsWith('./')
-    || candidate.startsWith('../')
-    || /^[A-Za-z]:[\\/]/.test(candidate)
-    || candidate.startsWith('\\\\');
+  const explicitPath =
+    candidate.startsWith('/') ||
+    candidate.startsWith('./') ||
+    candidate.startsWith('../') ||
+    /^[A-Za-z]:[\\/]/.test(candidate) ||
+    candidate.startsWith('\\\\');
   if (explicitPath) return candidate;
 
   const withoutPosition = candidate.replace(INLINE_CODE_POSITION_SUFFIX_PATTERN, '');

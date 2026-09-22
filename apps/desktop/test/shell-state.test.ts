@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from 'bun:test';
 
 import {
   DEFAULT_SIDEBAR_WIDTH,
@@ -21,15 +21,15 @@ import {
   resizeSidebarFromKey,
   resizeWorkspaceSidebarFromKey,
   writeShellPreference,
-} from "../src/renderer/features/shell/shell-state";
-import { createTerminalTab, createWorkspaceSession, insertWorkspaceTab } from "@hearth/core";
-import { WorkspaceIdSchema } from "@hearth/contracts";
+} from '../src/renderer/features/shell/shell-state';
+import { createTerminalTab, createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';
+import { WorkspaceIdSchema } from '@hearth/contracts';
 import {
   reorderTabsById,
   prepareWorkspaceForWindowOpen,
   removeWorkspaceTab,
   workspaceSessionsEqual,
-} from "../src/renderer/features/workspace/workspace-state";
+} from '../src/renderer/features/workspace/workspace-state';
 
 function createStorage(initialValues: Record<string, string> = {}) {
   const values = new Map(Object.entries(initialValues));
@@ -39,76 +39,64 @@ function createStorage(initialValues: Record<string, string> = {}) {
   };
 }
 
-describe("desktop shell state", () => {
-  test("moves the macOS Sidebar control into the space vacated in full screen", () => {
-    expect(macSidebarTriggerPositionClass(false)).toBe("left-21");
-    expect(macSidebarTriggerPositionClass(true)).toBe("left-2");
-    expect(macTitlebarStartContentClass(false)).toBe("w-28");
-    expect(macTitlebarStartContentClass(true)).toBe("w-10");
+describe('desktop shell state', () => {
+  test('moves the macOS Sidebar control into the space vacated in full screen', () => {
+    expect(macSidebarTriggerPositionClass(false)).toBe('left-21');
+    expect(macSidebarTriggerPositionClass(true)).toBe('left-2');
+    expect(macTitlebarStartContentClass(false)).toBe('w-28');
+    expect(macTitlebarStartContentClass(true)).toBe('w-10');
   });
 
-  test("keeps Terminal layout retention separate from foreground visibility", () => {
+  test('keeps Terminal layout retention separate from foreground visibility', () => {
     expect(isTerminalForegroundActive(true, true)).toBeTrue();
     expect(isTerminalForegroundActive(true, false)).toBeFalse();
     expect(isTerminalForegroundActive(false, true)).toBeFalse();
   });
 
-  test("clamps stored and interactive widths to the supported range", () => {
+  test('clamps stored and interactive widths to the supported range', () => {
     expect(clampSidebarWidth(MIN_SIDEBAR_WIDTH - 1)).toBe(MIN_SIDEBAR_WIDTH);
     expect(clampSidebarWidth(MAX_SIDEBAR_WIDTH + 1)).toBe(MAX_SIDEBAR_WIDTH);
     expect(clampSidebarWidth(Number.NaN)).toBe(DEFAULT_SIDEBAR_WIDTH);
   });
 
-  test("reads valid preferences and rejects invalid values", () => {
-    expect(
-      readSidebarOpen(createStorage({ [SIDEBAR_OPEN_STORAGE_KEY]: "false" })),
-    ).toBeFalse();
-    expect(
-      readSidebarOpen(createStorage({ [SIDEBAR_OPEN_STORAGE_KEY]: "invalid" })),
-    ).toBeTrue();
-    expect(
-      readSidebarWidth(createStorage({ [SIDEBAR_WIDTH_STORAGE_KEY]: "360" })),
-    ).toBe(360);
-    expect(
-      readSidebarWidth(
-        createStorage({ [SIDEBAR_WIDTH_STORAGE_KEY]: "invalid" }),
-      ),
-    ).toBe(DEFAULT_SIDEBAR_WIDTH);
-    expect(
-      readSidebarWidth(createStorage({ [SIDEBAR_WIDTH_STORAGE_KEY]: "" })),
-    ).toBe(DEFAULT_SIDEBAR_WIDTH);
+  test('reads valid preferences and rejects invalid values', () => {
+    expect(readSidebarOpen(createStorage({ [SIDEBAR_OPEN_STORAGE_KEY]: 'false' }))).toBeFalse();
+    expect(readSidebarOpen(createStorage({ [SIDEBAR_OPEN_STORAGE_KEY]: 'invalid' }))).toBeTrue();
+    expect(readSidebarWidth(createStorage({ [SIDEBAR_WIDTH_STORAGE_KEY]: '360' }))).toBe(360);
+    expect(readSidebarWidth(createStorage({ [SIDEBAR_WIDTH_STORAGE_KEY]: 'invalid' }))).toBe(
+      DEFAULT_SIDEBAR_WIDTH,
+    );
+    expect(readSidebarWidth(createStorage({ [SIDEBAR_WIDTH_STORAGE_KEY]: '' }))).toBe(
+      DEFAULT_SIDEBAR_WIDTH,
+    );
   });
 
-  test("falls back when local storage access fails", () => {
+  test('falls back when local storage access fails', () => {
     const unavailableStorage = {
       getItem: () => {
-        throw new Error("storage unavailable");
+        throw new Error('storage unavailable');
       },
       setItem: () => {
-        throw new Error("storage unavailable");
+        throw new Error('storage unavailable');
       },
     };
 
     expect(readSidebarOpen(unavailableStorage)).toBeTrue();
     expect(readSidebarWidth(unavailableStorage)).toBe(DEFAULT_SIDEBAR_WIDTH);
     expect(() =>
-      writeShellPreference(
-        SIDEBAR_OPEN_STORAGE_KEY,
-        "false",
-        unavailableStorage,
-      ),
+      writeShellPreference(SIDEBAR_OPEN_STORAGE_KEY, 'false', unavailableStorage),
     ).not.toThrow();
   });
 
-  test("supports bounded keyboard resizing", () => {
-    expect(resizeSidebarFromKey(256, "ArrowLeft")).toBe(248);
-    expect(resizeSidebarFromKey(256, "ArrowRight")).toBe(264);
-    expect(resizeSidebarFromKey(256, "Home")).toBe(MIN_SIDEBAR_WIDTH);
-    expect(resizeSidebarFromKey(256, "End")).toBe(MAX_SIDEBAR_WIDTH);
-    expect(resizeSidebarFromKey(256, "Enter")).toBe(256);
+  test('supports bounded keyboard resizing', () => {
+    expect(resizeSidebarFromKey(256, 'ArrowLeft')).toBe(248);
+    expect(resizeSidebarFromKey(256, 'ArrowRight')).toBe(264);
+    expect(resizeSidebarFromKey(256, 'Home')).toBe(MIN_SIDEBAR_WIDTH);
+    expect(resizeSidebarFromKey(256, 'End')).toBe(MAX_SIDEBAR_WIDTH);
+    expect(resizeSidebarFromKey(256, 'Enter')).toBe(256);
   });
 
-  test("preserves the Workspace content minimum at the narrowest window width", () => {
+  test('preserves the Workspace content minimum at the narrowest window width', () => {
     const widths = resolveWorkspaceLayoutWidths({
       containerWidth: 840,
       shellSidebarOpen: true,
@@ -120,14 +108,11 @@ describe("desktop shell state", () => {
     expect(widths.shellSidebarWidth).toBe(232);
     expect(widths.workspaceSidebarWidth).toBe(MIN_WORKSPACE_SIDEBAR_WIDTH);
     expect(
-      840 -
-        WORKSPACE_SHELL_END_PADDING -
-        widths.shellSidebarWidth -
-        widths.workspaceSidebarWidth,
+      840 - WORKSPACE_SHELL_END_PADDING - widths.shellSidebarWidth - widths.workspaceSidebarWidth,
     ).toBe(MIN_WORKSPACE_MAIN_WIDTH);
   });
 
-  test("reserves both content insets when the shell Sidebar is closed", () => {
+  test('reserves both content insets when the shell Sidebar is closed', () => {
     const widths = resolveWorkspaceLayoutWidths({
       containerWidth: 840,
       shellSidebarOpen: false,
@@ -146,7 +131,7 @@ describe("desktop shell state", () => {
     ).toBe(MIN_WORKSPACE_MAIN_WIDTH);
   });
 
-  test("restores Sidebar preferences when the shell has enough space", () => {
+  test('restores Sidebar preferences when the shell has enough space', () => {
     const widths = resolveWorkspaceLayoutWidths({
       containerWidth: 1200,
       shellSidebarOpen: true,
@@ -159,7 +144,7 @@ describe("desktop shell state", () => {
     expect(widths.workspaceSidebarWidth).toBe(400);
   });
 
-  test("allows the Workspace Sidebar to exceed the former static maximum", () => {
+  test('allows the Workspace Sidebar to exceed the former static maximum', () => {
     const widths = resolveWorkspaceLayoutWidths({
       containerWidth: 1_600,
       shellSidebarOpen: true,
@@ -172,7 +157,7 @@ describe("desktop shell state", () => {
     expect(widths.maxWorkspaceSidebarWidth).toBe(912);
   });
 
-  test("limits left Sidebar dragging against the currently visible right width", () => {
+  test('limits left Sidebar dragging against the currently visible right width', () => {
     const widths = resolveWorkspaceLayoutWidths({
       containerWidth: 1100,
       shellSidebarOpen: true,
@@ -184,7 +169,7 @@ describe("desktop shell state", () => {
     expect(widths.maxShellSidebarWidth).toBe(412);
   });
 
-  test("releases right Sidebar space when Workspace tools are hidden", () => {
+  test('releases right Sidebar space when Workspace tools are hidden', () => {
     const widths = resolveWorkspaceLayoutWidths({
       containerWidth: 840,
       shellSidebarOpen: true,
@@ -197,20 +182,18 @@ describe("desktop shell state", () => {
     expect(widths.workspaceSidebarWidth).toBe(0);
   });
 
-  test("supports right-anchored keyboard resizing within the dynamic limit", () => {
-    expect(resizeWorkspaceSidebarFromKey(320, "ArrowLeft", 400)).toBe(328);
-    expect(resizeWorkspaceSidebarFromKey(320, "ArrowRight", 400)).toBe(312);
-    expect(resizeWorkspaceSidebarFromKey(320, "Home", 400)).toBe(
-      MIN_WORKSPACE_SIDEBAR_WIDTH,
-    );
-    expect(resizeWorkspaceSidebarFromKey(320, "End", 400)).toBe(400);
-    expect(resizeWorkspaceSidebarFromKey(320, "Enter", 400)).toBe(320);
+  test('supports right-anchored keyboard resizing within the dynamic limit', () => {
+    expect(resizeWorkspaceSidebarFromKey(320, 'ArrowLeft', 400)).toBe(328);
+    expect(resizeWorkspaceSidebarFromKey(320, 'ArrowRight', 400)).toBe(312);
+    expect(resizeWorkspaceSidebarFromKey(320, 'Home', 400)).toBe(MIN_WORKSPACE_SIDEBAR_WIDTH);
+    expect(resizeWorkspaceSidebarFromKey(320, 'End', 400)).toBe(400);
+    expect(resizeWorkspaceSidebarFromKey(320, 'Enter', 400)).toBe(320);
     expect(clampWorkspaceSidebarWidth(560, 360)).toBe(360);
   });
 });
 
-describe("workspace Renderer state", () => {
-  test("preserves an empty Workspace when opening a window", () => {
+describe('workspace Renderer state', () => {
+  test('preserves an empty Workspace when opening a window', () => {
     const empty = createWorkspaceSession(WorkspaceIdSchema.parse(crypto.randomUUID()));
     const prepared = prepareWorkspaceForWindowOpen(empty);
 
@@ -219,14 +202,14 @@ describe("workspace Renderer state", () => {
     expect(prepared.activeTabId).toBeNull();
   });
 
-  test("preserves existing Workspace layouts", () => {
+  test('preserves existing Workspace layouts', () => {
     const empty = createWorkspaceSession(WorkspaceIdSchema.parse(crypto.randomUUID()));
-    const terminal = createTerminalTab({ id: "terminal-existing", paneId: "pane-existing" });
+    const terminal = createTerminalTab({ id: 'terminal-existing', paneId: 'pane-existing' });
     const existing = insertWorkspaceTab(empty, terminal);
     expect(prepareWorkspaceForWindowOpen(existing)).toBe(existing);
   });
 
-  test("upgrades persisted Browser placeholders without changing tab identity", () => {
+  test('upgrades persisted Browser placeholders without changing tab identity', () => {
     const workspaceId = WorkspaceIdSchema.parse(crypto.randomUUID());
     const session = createWorkspaceSession(workspaceId);
     const legacy = insertWorkspaceTab(session, {
@@ -250,19 +233,22 @@ describe("workspace Renderer state", () => {
     expect(prepared.activeTabId).toBe('browser-existing');
   });
 
-  test("retains equivalent Runtime normalization results", () => {
+  test('retains equivalent Runtime normalization results', () => {
     const session = createWorkspaceSession(WorkspaceIdSchema.parse(crypto.randomUUID()));
     expect(workspaceSessionsEqual(session, structuredClone(session))).toBeTrue();
     expect(
-      workspaceSessionsEqual(session, { ...session, updatedAt: new Date(Date.now() + 1_000).toISOString() }),
+      workspaceSessionsEqual(session, {
+        ...session,
+        updatedAt: new Date(Date.now() + 1_000).toISOString(),
+      }),
     ).toBeFalse();
   });
 
-  test("rebases a completed close onto the latest tab snapshot", () => {
+  test('rebases a completed close onto the latest tab snapshot', () => {
     const workspaceId = WorkspaceIdSchema.parse(crypto.randomUUID());
     const base = createWorkspaceSession(workspaceId);
-    const closing = createTerminalTab({ id: "terminal-closing", paneId: "pane-closing" });
-    const added = createTerminalTab({ id: "terminal-added", paneId: "pane-added" });
+    const closing = createTerminalTab({ id: 'terminal-closing', paneId: 'pane-closing' });
+    const added = createTerminalTab({ id: 'terminal-added', paneId: 'pane-added' });
     const latest = insertWorkspaceTab(insertWorkspaceTab(base, closing), added);
 
     const result = removeWorkspaceTab(latest, closing.id);
@@ -272,20 +258,20 @@ describe("workspace Renderer state", () => {
   });
 });
 
-describe("workspace tab order", () => {
-  const tabs = [{ id: "chat" }, { id: "terminal" }, { id: "browser" }];
+describe('workspace tab order', () => {
+  const tabs = [{ id: 'chat' }, { id: 'terminal' }, { id: 'browser' }];
 
-  test("applies an explicit order containing every current tab once", () => {
-    expect(reorderTabsById(tabs, ["browser", "chat", "terminal"])).toEqual([
+  test('applies an explicit order containing every current tab once', () => {
+    expect(reorderTabsById(tabs, ['browser', 'chat', 'terminal'])).toEqual([
       tabs[2],
       tabs[0],
       tabs[1],
     ]);
   });
 
-  test("rejects incomplete, duplicate, and unknown tab ids", () => {
-    expect(reorderTabsById(tabs, ["chat", "terminal"])).toBeUndefined();
-    expect(reorderTabsById(tabs, ["chat", "chat", "browser"])).toBeUndefined();
-    expect(reorderTabsById(tabs, ["chat", "terminal", "file"])).toBeUndefined();
+  test('rejects incomplete, duplicate, and unknown tab ids', () => {
+    expect(reorderTabsById(tabs, ['chat', 'terminal'])).toBeUndefined();
+    expect(reorderTabsById(tabs, ['chat', 'chat', 'browser'])).toBeUndefined();
+    expect(reorderTabsById(tabs, ['chat', 'terminal', 'file'])).toBeUndefined();
   });
 });

@@ -5,7 +5,43 @@ import { lstat, open, readFile, readlink, realpath, stat } from 'node:fs/promise
 import { promisify } from 'node:util';
 import { resolve } from 'node:path';
 
-import { GitBranchDivergenceInputSchema, type GitBranchDivergenceInput, type GitBranchDivergence, FileRelativePathSchema, GitBranchSchema, GitCompareResultSchema, GitDecorationResultSchema, GitDiffResultSchema, GitHistoryAuthorsResultSchema, GitHistoryContextSchema, GitHistoryCountResultSchema, GitHistoryFilterSchema, GitHistoryPageSchema, GitHistoryScopeSchema, GitHistorySelectionSchema, GitMutationResultSchema, GitRemoteSchema, GitStatusResultSchema, type GitBranchActionInput, type GitChangeInput, type GitCommitInput, type GitDiffSource, type GitChangedOrigin, type GitFileArea, type GitFileChange, type GitFileStatus, type GitRecoveryInput, type GitHistoryFilter, type GitHistoryItem, type GitHistoryReference, type GitHistoryScope, type GitHistorySelection, type GitRemoteActionInput, type GitTagCreateInput, type WorkspaceId } from '@hearth/contracts';
+import {
+  GitBranchDivergenceInputSchema,
+  type GitBranchDivergenceInput,
+  type GitBranchDivergence,
+  FileRelativePathSchema,
+  GitBranchSchema,
+  GitCompareResultSchema,
+  GitDecorationResultSchema,
+  GitDiffResultSchema,
+  GitHistoryAuthorsResultSchema,
+  GitHistoryContextSchema,
+  GitHistoryCountResultSchema,
+  GitHistoryFilterSchema,
+  GitHistoryPageSchema,
+  GitHistoryScopeSchema,
+  GitHistorySelectionSchema,
+  GitMutationResultSchema,
+  GitRemoteSchema,
+  GitStatusResultSchema,
+  type GitBranchActionInput,
+  type GitChangeInput,
+  type GitCommitInput,
+  type GitDiffSource,
+  type GitChangedOrigin,
+  type GitFileArea,
+  type GitFileChange,
+  type GitFileStatus,
+  type GitRecoveryInput,
+  type GitHistoryFilter,
+  type GitHistoryItem,
+  type GitHistoryReference,
+  type GitHistoryScope,
+  type GitHistorySelection,
+  type GitRemoteActionInput,
+  type GitTagCreateInput,
+  type WorkspaceId,
+} from '@hearth/contracts';
 
 import { HearthRuntimeError } from './errors.ts';
 import type { RuntimeEventBus } from './event-bus.ts';
@@ -29,8 +65,10 @@ const GIT_CHANGE_DEBOUNCE_MS = 200;
 const COMMIT_CONTEXT_SUMMARY_LIMIT = 6 * 1024;
 const COMMIT_CONTEXT_PATCH_LIMIT = 40 * 1024;
 const COMMIT_CONTEXT_FILE_LIMIT = 2 * 1024 * 1024;
-const COMMIT_CONTEXT_PATCH_TRUNCATED = '\n\n[Patch truncated to fit the commit-message generation context.]';
-const COMMIT_CONTEXT_PATCH_OMITTED = '(Patch omitted because it exceeded the commit-message generation limit.)';
+const COMMIT_CONTEXT_PATCH_TRUNCATED =
+  '\n\n[Patch truncated to fit the commit-message generation context.]';
+const COMMIT_CONTEXT_PATCH_OMITTED =
+  '(Patch omitted because it exceeded the commit-message generation limit.)';
 const GIT_EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 interface GitCommandResult {
@@ -113,7 +151,10 @@ export class GitManager {
     const root = this.requireRoot(workspaceId);
     const parsed = await this.readStatus(workspaceId, root);
     this.updateWatchRefs(workspaceId, parsed.branch, parsed.upstream);
-    const [operation, entries] = await Promise.all([this.readOperation(root), this.attachStatusLineStats(root, parsed.entries)]);
+    const [operation, entries] = await Promise.all([
+      this.readOperation(root),
+      this.attachStatusLineStats(root, parsed.entries),
+    ]);
     return GitStatusResultSchema.parse({
       ...parsed,
       entries,
@@ -127,12 +168,14 @@ export class GitManager {
     const parsed = await this.readStatus(workspaceId, root);
     this.updateWatchRefs(workspaceId, parsed.branch, parsed.upstream);
     return GitDecorationResultSchema.parse({
-      entries: parsed.entries.slice(0, GIT_DECORATION_LIMIT).map(({ path, previousPath, area, status }) => ({
-        path,
-        ...(previousPath ? { previousPath } : {}),
-        area,
-        status,
-      })),
+      entries: parsed.entries
+        .slice(0, GIT_DECORATION_LIMIT)
+        .map(({ path, previousPath, area, status }) => ({
+          path,
+          ...(previousPath ? { previousPath } : {}),
+          area,
+          status,
+        })),
       didHitLimit: parsed.entries.length > GIT_DECORATION_LIMIT,
     });
   }
@@ -141,7 +184,13 @@ export class GitManager {
   private readStatus(workspaceId: WorkspaceId, root: string): Promise<ParsedGitStatus> {
     const active = this.statusReads.get(workspaceId);
     if (active) return active;
-    const request = this.git(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'])
+    const request = this.git(root, [
+      'status',
+      '--porcelain=v2',
+      '--branch',
+      '-z',
+      '--untracked-files=all',
+    ])
       .then((output) => this.parseStatus(output.stdout))
       .finally(() => {
         if (this.statusReads.get(workspaceId) === request) this.statusReads.delete(workspaceId);
@@ -151,7 +200,11 @@ export class GitManager {
   }
 
   /** Builds a bounded text-only change context for commit-message generation. */
-  async commitMessageContext(workspaceId: WorkspaceId, scope: 'auto' | 'staged' | 'working-tree' = 'auto', signal?: AbortSignal): Promise<{
+  async commitMessageContext(
+    workspaceId: WorkspaceId,
+    scope: 'auto' | 'staged' | 'working-tree' = 'auto',
+    signal?: AbortSignal,
+  ): Promise<{
     source: 'staged' | 'working-tree';
     branch: string | null;
     summary: string;
@@ -159,18 +212,26 @@ export class GitManager {
   }> {
     const root = this.requireRoot(workspaceId);
     signal?.throwIfAborted();
-    const statusOutput = await this.git(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'], GIT_TIMEOUT_MS, [], { signal });
+    const statusOutput = await this.git(
+      root,
+      ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'],
+      GIT_TIMEOUT_MS,
+      [],
+      { signal },
+    );
     const status = this.parseStatus(statusOutput.stdout);
     this.updateWatchRefs(workspaceId, status.branch, status.upstream);
     const hasStaged = status.entries.some(({ area }) => area === 'staged');
     const source = scope === 'auto' ? (hasStaged ? 'staged' : 'working-tree') : scope;
     const baseline = status.head ? 'HEAD' : GIT_EMPTY_TREE;
-    const diffArguments = source === 'staged'
-      ? ['diff', '--cached', '--no-ext-diff', '--no-color', '--unified=3', '--']
-      : ['diff', baseline, '--no-ext-diff', '--no-color', '--unified=3', '--'];
-    const statArguments = source === 'staged'
-      ? ['diff', '--cached', '--stat', '--no-color', '--']
-      : ['diff', baseline, '--stat', '--no-color', '--'];
+    const diffArguments =
+      source === 'staged'
+        ? ['diff', '--cached', '--no-ext-diff', '--no-color', '--unified=3', '--']
+        : ['diff', baseline, '--no-ext-diff', '--no-color', '--unified=3', '--'];
+    const statArguments =
+      source === 'staged'
+        ? ['diff', '--cached', '--stat', '--no-color', '--']
+        : ['diff', baseline, '--stat', '--no-color', '--'];
     const [diff, statResult] = await Promise.all([
       this.git(root, diffArguments, GIT_TIMEOUT_MS, [], {
         signal,
@@ -206,7 +267,11 @@ export class GitManager {
     }
     summary = truncateUtf8(summary.trim(), COMMIT_CONTEXT_SUMMARY_LIMIT);
     patch = boundCommitContextPatch(patch, diff.didHitOutputLimit === true);
-    if (!patch) throw new HearthRuntimeError('GIT_NO_TEXT_CHANGES', 'No text changes are available for commit-message generation.');
+    if (!patch)
+      throw new HearthRuntimeError(
+        'GIT_NO_TEXT_CHANGES',
+        'No text changes are available for commit-message generation.',
+      );
     return { source, branch: status.branch, summary, patch };
   }
 
@@ -225,8 +290,14 @@ export class GitManager {
     ]);
     const mergeBase = mergeBaseResult.stdout.trim() || null;
     const baseline = mergeBase ?? targetHead;
-    const untrackedPaths = status.entries.filter((entry) => entry.area === 'untracked').map((entry) => entry.path);
-    const [entries, stats, lineStats] = await Promise.all([this.readNameStatus(root, baseline, head, 'committed'), this.readNumstat(root, ['diff', '--numstat', '-z', '--find-renames', `${baseline}..${head}`]), this.readComparisonLineStats(root, baseline, untrackedPaths)]);
+    const untrackedPaths = status.entries
+      .filter((entry) => entry.area === 'untracked')
+      .map((entry) => entry.path);
+    const [entries, stats, lineStats] = await Promise.all([
+      this.readNameStatus(root, baseline, head, 'committed'),
+      this.readNumstat(root, ['diff', '--numstat', '-z', '--find-renames', `${baseline}..${head}`]),
+      this.readComparisonLineStats(root, baseline, untrackedPaths),
+    ]);
     const [behind = 0, ahead = 0] = counts.stdout.trim().split(/\s+/).map(Number);
     return GitCompareResultSchema.parse({
       target,
@@ -262,25 +333,48 @@ export class GitManager {
     }
 
     const branchName = await this.optionalGit(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
-    const current = branchName ? (refs.find((ref) => ref.fullName === `refs/heads/${branchName}`) ?? this.createHistoryReference(`refs/heads/${branchName}`, branchName, 'local', head)) : this.createHistoryReference(head, head.slice(0, 7), 'local', head);
-    const upstreamName = await this.optionalGit(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']);
+    const current = branchName
+      ? (refs.find((ref) => ref.fullName === `refs/heads/${branchName}`) ??
+        this.createHistoryReference(`refs/heads/${branchName}`, branchName, 'local', head))
+      : this.createHistoryReference(head, head.slice(0, 7), 'local', head);
+    const upstreamName = await this.optionalGit(root, [
+      'rev-parse',
+      '--abbrev-ref',
+      '--symbolic-full-name',
+      '@{upstream}',
+    ]);
     const upstream = upstreamName ? (this.findHistoryReference(refs, upstreamName) ?? null) : null;
-    const base = branchName ? await this.resolveHistoryBase(root, branchName, refs, current, upstream) : null;
-    const comparison = selection.mode === 'comparison' && selection.target ? await this.resolveHistoryReference(root, refs, selection.target) : null;
+    const base = branchName
+      ? await this.resolveHistoryBase(root, branchName, refs, current, upstream)
+      : null;
+    const comparison =
+      selection.mode === 'comparison' && selection.target
+        ? await this.resolveHistoryReference(root, refs, selection.target)
+        : null;
 
     let heads: GitHistoryReference[];
     let effectiveMode = selection.mode;
-    if (selection.mode === 'comparison') heads = this.dedupeHistoryReferences([current, comparison]);
-    else if (selection.mode === 'auto') heads = this.dedupeHistoryReferences([current, upstream, base]);
+    if (selection.mode === 'comparison')
+      heads = this.dedupeHistoryReferences([current, comparison]);
+    else if (selection.mode === 'auto')
+      heads = this.dedupeHistoryReferences([current, upstream, base]);
     else if (selection.mode === 'custom') {
-      heads = this.dedupeHistoryReferences(selection.refs.map((ref) => this.findHistoryReference(refs, ref) ?? null));
+      heads = this.dedupeHistoryReferences(
+        selection.refs.map((ref) => this.findHistoryReference(refs, ref) ?? null),
+      );
       if (heads.length === 0) {
         heads = this.dedupeHistoryReferences([current, upstream, base]);
         effectiveMode = 'auto';
       }
     } else heads = [];
 
-    const divergenceRef = effectiveMode === 'comparison' ? comparison : upstream && (effectiveMode === 'all' || heads.some((ref) => ref.fullName === upstream.fullName)) ? upstream : null;
+    const divergenceRef =
+      effectiveMode === 'comparison'
+        ? comparison
+        : upstream &&
+            (effectiveMode === 'all' || heads.some((ref) => ref.fullName === upstream.fullName))
+          ? upstream
+          : null;
     let divergence: {
       ref: GitHistoryReference;
       mergeBase: string | null;
@@ -288,7 +382,15 @@ export class GitManager {
       behind: number;
     } | null = null;
     if (divergenceRef && divergenceRef.revision !== current.revision) {
-      const [mergeBase, counts] = await Promise.all([this.optionalGit(root, ['merge-base', '--', divergenceRef.revision, current.revision]), this.git(root, ['rev-list', '--left-right', '--count', `${divergenceRef.revision}...${current.revision}`])]);
+      const [mergeBase, counts] = await Promise.all([
+        this.optionalGit(root, ['merge-base', '--', divergenceRef.revision, current.revision]),
+        this.git(root, [
+          'rev-list',
+          '--left-right',
+          '--count',
+          `${divergenceRef.revision}...${current.revision}`,
+        ]),
+      ]);
       const [behind = 0, ahead = 0] = counts.stdout.trim().split(/\s+/).map(Number);
       divergence = {
         ref: divergenceRef,
@@ -314,15 +416,26 @@ export class GitManager {
   }
 
   /** Loads one stable, bounded history page using filters bound to the opaque cursor. */
-  async history(workspaceId: WorkspaceId, inputScope: GitHistoryScope, inputFilter: GitHistoryFilter, cursor?: string) {
+  async history(
+    workspaceId: WorkspaceId,
+    inputScope: GitHistoryScope,
+    inputFilter: GitHistoryFilter,
+    cursor?: string,
+  ) {
     const root = this.requireRoot(workspaceId);
     const scope = await this.resolveHistoryScope(root, inputScope);
     const filter = GitHistoryFilterSchema.parse(inputFilter);
     const decoded = cursor ? this.decodeCursor(cursor) : undefined;
     const filterSignature = this.historyFilterSignature(filter);
     const scopeSignature = this.historyScopeSignature(scope);
-    if (decoded && (decoded.scopeSignature !== scopeSignature || decoded.filterSignature !== filterSignature)) {
-      throw new HearthRuntimeError('INVALID_GIT_CURSOR', 'The history cursor does not match this query.');
+    if (
+      decoded &&
+      (decoded.scopeSignature !== scopeSignature || decoded.filterSignature !== filterSignature)
+    ) {
+      throw new HearthRuntimeError(
+        'INVALID_GIT_CURSOR',
+        'The history cursor does not match this query.',
+      );
     }
     const offset = decoded?.offset ?? 0;
     const hashQuery = /^[0-9a-f]{4,40}$/i.test(filter.query) ? filter.query : undefined;
@@ -331,7 +444,18 @@ export class GitManager {
     const format = '%H%x00%P%x00%s%x00%B%x00%an%x00%ae%x00%aI%x00%cI%x00%D';
     const filterArgs = this.historyFilterArgs(filter);
     const scopeArgs = await this.historyScopeArgs(root, scope);
-    const output = await this.git(root, ['log', '--topo-order', `--skip=${offset}`, `--max-count=${GIT_HISTORY_PAGE_SIZE + 1}`, '-z', `--format=${format}`, '--decorate=full', ...filterArgs, ...scopeArgs, '--']);
+    const output = await this.git(root, [
+      'log',
+      '--topo-order',
+      `--skip=${offset}`,
+      `--max-count=${GIT_HISTORY_PAGE_SIZE + 1}`,
+      '-z',
+      `--format=${format}`,
+      '--decorate=full',
+      ...filterArgs,
+      ...scopeArgs,
+      '--',
+    ]);
     const parsed = this.parseHistoryItems(output.stdout);
     const hasMore = parsed.length > GIT_HISTORY_PAGE_SIZE;
     const items = parsed.slice(0, GIT_HISTORY_PAGE_SIZE);
@@ -352,7 +476,12 @@ export class GitManager {
   async historyAuthors(workspaceId: WorkspaceId, inputScope: GitHistoryScope) {
     const root = this.requireRoot(workspaceId);
     const scope = await this.resolveHistoryScope(root, inputScope);
-    const output = await this.git(root, ['shortlog', '-sne', ...(await this.historyScopeArgs(root, scope)), '--']);
+    const output = await this.git(root, [
+      'shortlog',
+      '-sne',
+      ...(await this.historyScopeArgs(root, scope)),
+      '--',
+    ]);
     const authors = output.stdout.split(/\r?\n/).flatMap((line) => {
       const match = /^\s*(\d+)\s+(.+?)(?:\s+<([^>]*)>)?\s*$/.exec(line);
       if (!match || !match[3]) return [];
@@ -375,7 +504,12 @@ export class GitManager {
   async historyCount(workspaceId: WorkspaceId, inputScope: GitHistoryScope) {
     const root = this.requireRoot(workspaceId);
     const scope = await this.resolveHistoryScope(root, inputScope);
-    const output = await this.git(root, ['rev-list', '--count', ...(await this.historyScopeArgs(root, scope)), '--']);
+    const output = await this.git(root, [
+      'rev-list',
+      '--count',
+      ...(await this.historyScopeArgs(root, scope)),
+      '--',
+    ]);
     return GitHistoryCountResultSchema.parse({
       snapshotScope: scope,
       count: Number(output.stdout.trim()),
@@ -387,30 +521,68 @@ export class GitManager {
     const root = this.requireRoot(workspaceId);
     const commitOid = await this.verifyRef(root, commit);
     const parentOid = await this.resolveFirstParent(root, commitOid);
-    const output = parentOid ? await this.git(root, ['diff', '--name-status', '--find-renames', '-r', '-z', parentOid, commitOid, '--']) : await this.git(root, ['diff-tree', '--root', '--no-commit-id', '--name-status', '--find-renames', '-r', '-z', commitOid, '--']);
-    return this.parseNameStatus(output.stdout)
-      .map((entry) => ({
-        path: entry.path,
-        ...(entry.previousPath ? { previousPath: entry.previousPath } : {}),
-        status: entry.status,
-      }));
+    const output = parentOid
+      ? await this.git(root, [
+          'diff',
+          '--name-status',
+          '--find-renames',
+          '-r',
+          '-z',
+          parentOid,
+          commitOid,
+          '--',
+        ])
+      : await this.git(root, [
+          'diff-tree',
+          '--root',
+          '--no-commit-id',
+          '--name-status',
+          '--find-renames',
+          '-r',
+          '-z',
+          commitOid,
+          '--',
+        ]);
+    return this.parseNameStatus(output.stdout).map((entry) => ({
+      path: entry.path,
+      ...(entry.previousPath ? { previousPath: entry.previousPath } : {}),
+      status: entry.status,
+    }));
   }
 
   /** Lists local and remote refs with upstream divergence and worktree occupancy. */
   async branches(workspaceId: WorkspaceId, includeDivergence = true) {
     const root = this.requireRoot(workspaceId);
-    const [refs, worktrees] = await Promise.all([this.git(root, ['for-each-ref', `--format=%(refname)%00%(refname:short)%00%(objectname)%00%(upstream:short)%00${includeDivergence ? '%(upstream:track,nobracket)' : ''}%00%(subject)%00%(HEAD)%1e`, 'refs/heads', 'refs/remotes']), this.git(root, ['worktree', 'list', '--porcelain'])]);
+    const [refs, worktrees] = await Promise.all([
+      this.git(root, [
+        'for-each-ref',
+        `--format=%(refname)%00%(refname:short)%00%(objectname)%00%(upstream:short)%00${includeDivergence ? '%(upstream:track,nobracket)' : ''}%00%(subject)%00%(HEAD)%1e`,
+        'refs/heads',
+        'refs/remotes',
+      ]),
+      this.git(root, ['worktree', 'list', '--porcelain']),
+    ]);
     const occupied = this.parseOccupiedBranches(worktrees.stdout);
     return refs.stdout
       .split('\x1e')
       .map((record) => record.trimStart())
       .filter((record) => record.includes('\0'))
       .map((record) => {
-        const [fullName = '', name = '', target = '', upstream = '', track = '', subject = '', head = ''] = record.split('\0');
+        const [
+          fullName = '',
+          name = '',
+          target = '',
+          upstream = '',
+          track = '',
+          subject = '',
+          head = '',
+        ] = record.split('\0');
         const ahead = Number(/ahead (\d+)/.exec(track)?.[1] ?? 0);
         const behind = Number(/behind (\d+)/.exec(track)?.[1] ?? 0);
         const occupiedPath = occupied.get(fullName);
-        const occupiedWorkspace = occupiedPath ? this.storage.findWorkspaceByPath(occupiedPath) : undefined;
+        const occupiedWorkspace = occupiedPath
+          ? this.storage.findWorkspaceByPath(occupiedPath)
+          : undefined;
         return GitBranchSchema.parse({
           name,
           fullName,
@@ -431,30 +603,63 @@ export class GitManager {
   async branchDivergence(input: GitBranchDivergenceInput): Promise<GitBranchDivergence[]> {
     const { workspaceId, refs } = GitBranchDivergenceInputSchema.parse(input);
     const root = this.requireRoot(workspaceId);
-    return Promise.all([...new Set(refs)].map(async (fullName) => {
-      if (this.divergenceWorkers >= 4) await new Promise<void>((resolve) => this.divergenceWaiters.push(resolve));
-      else this.divergenceWorkers += 1;
-      try {
-        const metadata = await this.git(root, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(upstream)', '--', fullName]);
-        const record = metadata.stdout.split('\n').map((line) => line.split('\0')).find(([ref]) => ref === fullName);
-        const target = record?.[1] || null;
-        const upstreamTarget = record?.[2] ? await this.optionalCommitRef(root, record[2]) : null;
-        if (!target || !upstreamTarget) return { fullName, target, upstreamTarget, ahead: null, behind: null, unavailable: true };
-        const result = await this.git(root, ['rev-list', '--left-right', '--count', `${target}...${upstreamTarget}`, '--']);
-        const [ahead = 0, behind = 0] = result.stdout.trim().split(/\s+/).map(Number);
-        return { fullName, target, upstreamTarget, ahead, behind, unavailable: false };
-      } finally {
-        const next = this.divergenceWaiters.shift();
-        if (next) next();
-        else this.divergenceWorkers -= 1;
-      }
-    }));
+    return Promise.all(
+      [...new Set(refs)].map(async (fullName) => {
+        if (this.divergenceWorkers >= 4)
+          await new Promise<void>((resolve) => this.divergenceWaiters.push(resolve));
+        else this.divergenceWorkers += 1;
+        try {
+          const metadata = await this.git(root, [
+            'for-each-ref',
+            '--format=%(refname)%00%(objectname)%00%(upstream)',
+            '--',
+            fullName,
+          ]);
+          const record = metadata.stdout
+            .split('\n')
+            .map((line) => line.split('\0'))
+            .find(([ref]) => ref === fullName);
+          const target = record?.[1] || null;
+          const upstreamTarget = record?.[2] ? await this.optionalCommitRef(root, record[2]) : null;
+          if (!target || !upstreamTarget)
+            return {
+              fullName,
+              target,
+              upstreamTarget,
+              ahead: null,
+              behind: null,
+              unavailable: true,
+            };
+          const result = await this.git(root, [
+            'rev-list',
+            '--left-right',
+            '--count',
+            `${target}...${upstreamTarget}`,
+            '--',
+          ]);
+          const [ahead = 0, behind = 0] = result.stdout.trim().split(/\s+/).map(Number);
+          return { fullName, target, upstreamTarget, ahead, behind, unavailable: false };
+        } finally {
+          const next = this.divergenceWaiters.shift();
+          if (next) next();
+          else this.divergenceWorkers -= 1;
+        }
+      }),
+    );
   }
 
   /** Lists remote URLs, symbolic HEADs and remote branches. */
   async remotes(workspaceId: WorkspaceId) {
     const root = this.requireRoot(workspaceId);
-    const [remoteNames, remoteUrls, remoteRefs] = await Promise.all([this.git(root, ['remote']), this.git(root, ['remote', '-v']), this.git(root, ['for-each-ref', '--format=%(refname:short)%00%(symref:short)', 'refs/remotes'])]);
+    const [remoteNames, remoteUrls, remoteRefs] = await Promise.all([
+      this.git(root, ['remote']),
+      this.git(root, ['remote', '-v']),
+      this.git(root, [
+        'for-each-ref',
+        '--format=%(refname:short)%00%(symref:short)',
+        'refs/remotes',
+      ]),
+    ]);
     const names = remoteNames.stdout
       .split(/\r?\n/)
       .map((name) => name.trim())
@@ -467,10 +672,14 @@ export class GitManager {
       current[match[3] === 'fetch' ? 'fetchUrl' : 'pushUrl'] = match[2];
       urls.set(match[1], current);
     }
-    const refs = remoteRefs.stdout.split(/\r?\n/).map((record) => record.split('\0') as [string, string?]);
+    const refs = remoteRefs.stdout
+      .split(/\r?\n/)
+      .map((record) => record.split('\0') as [string, string?]);
     return names.map((name) => {
       const prefix = `${name}/`;
-      const remoteBranches = refs.filter(([ref]) => ref.startsWith(prefix) && ref !== `${name}/HEAD`).map(([ref]) => ref.slice(prefix.length));
+      const remoteBranches = refs
+        .filter(([ref]) => ref.startsWith(prefix) && ref !== `${name}/HEAD`)
+        .map(([ref]) => ref.slice(prefix.length));
       const headRef = refs.find(([ref]) => ref === `${name}/HEAD`)?.[1];
       const remoteUrl = urls.get(name);
       return GitRemoteSchema.parse({
@@ -484,7 +693,10 @@ export class GitManager {
   }
 
   /** Reads two bounded textual snapshots for a typed Source Control diff. */
-  async diff(workspaceId: WorkspaceId, source: Exclude<GitDiffSource, { kind: 'chat-checkpoint' } | { kind: 'chat-activity' }>) {
+  async diff(
+    workspaceId: WorkspaceId,
+    source: Exclude<GitDiffSource, { kind: 'chat-checkpoint' } | { kind: 'chat-activity' }>,
+  ) {
     const root = this.requireRoot(workspaceId);
     const originalPath = source.previousPath ?? source.path;
     let original: DiffSnapshot;
@@ -497,19 +709,26 @@ export class GitManager {
         original = await this.readGitBlob(root, `:1:${source.path}`);
         modified = await this.readWorkingFile(root, source.path);
       } else {
-        original = source.area === 'untracked' ? { state: 'content', content: Buffer.alloc(0) } : await this.readGitBlob(root, `:${originalPath}`);
+        original =
+          source.area === 'untracked'
+            ? { state: 'content', content: Buffer.alloc(0) }
+            : await this.readGitBlob(root, `:${originalPath}`);
         modified = await this.readWorkingFile(root, source.path);
       }
     } else if (source.kind === 'committed') {
       await this.verifyRef(root, source.target);
-      const mergeBase = (await this.git(root, ['merge-base', '--', source.target, 'HEAD'], GIT_TIMEOUT_MS, [1])).stdout.trim();
+      const mergeBase = (
+        await this.git(root, ['merge-base', '--', source.target, 'HEAD'], GIT_TIMEOUT_MS, [1])
+      ).stdout.trim();
       const baseline = mergeBase || (await this.verifyRef(root, source.target));
       original = await this.readGitBlob(root, `${baseline}:${originalPath}`);
       modified = await this.readGitBlob(root, `HEAD:${source.path}`);
     } else {
       const commitOid = await this.verifyRef(root, source.commit);
       const parentOid = await this.resolveFirstParent(root, commitOid);
-      original = parentOid ? await this.readGitBlob(root, `${parentOid}:${originalPath}`) : { state: 'content', content: Buffer.alloc(0) };
+      original = parentOid
+        ? await this.readGitBlob(root, `${parentOid}:${originalPath}`)
+        : { state: 'content', content: Buffer.alloc(0) };
       modified = await this.readGitBlob(root, `${commitOid}:${source.path}`);
     }
     const includeWorkingBaseline = source.kind === 'status' && source.area === 'unstaged';
@@ -556,7 +775,9 @@ export class GitManager {
       }
       const commit = await this.verifyRef(root, input.commit);
       const annotation = input.message?.trim();
-      const args = annotation ? ['tag', '-a', '-m', annotation, '--', input.name, commit] : ['tag', '--', input.name, commit];
+      const args = annotation
+        ? ['tag', '-a', '-m', annotation, '--', input.name, commit]
+        : ['tag', '--', input.name, commit];
       await this.git(root, args);
     });
   }
@@ -565,10 +786,14 @@ export class GitManager {
   branch(input: GitBranchActionInput) {
     return this.mutate(input.workspaceId, async (root) => {
       if (input.action === 'switch') await this.git(root, ['switch', '--', input.branch]);
-      else if (input.action === 'create') await this.git(root, ['switch', '-c', input.branch, input.startPoint]);
-      else if (input.action === 'rename') await this.git(root, ['branch', '-m', input.branch, input.newName]);
-      else if (input.action === 'delete') await this.git(root, ['branch', '-d', '--', input.branch]);
-      else if (input.action === 'merge') await this.git(root, ['merge', '--no-edit', '--', input.branch]);
+      else if (input.action === 'create')
+        await this.git(root, ['switch', '-c', input.branch, input.startPoint]);
+      else if (input.action === 'rename')
+        await this.git(root, ['branch', '-m', input.branch, input.newName]);
+      else if (input.action === 'delete')
+        await this.git(root, ['branch', '-d', '--', input.branch]);
+      else if (input.action === 'merge')
+        await this.git(root, ['merge', '--no-edit', '--', input.branch]);
       else await this.git(root, ['rebase', '--', input.branch]);
     });
   }
@@ -577,9 +802,14 @@ export class GitManager {
   recover(input: GitRecoveryInput) {
     return this.mutate(input.workspaceId, async (root) => {
       const current = await this.readOperation(root);
-      if (current !== input.operation) throw new HearthRuntimeError('GIT_OPERATION_CHANGED', 'The active Git operation changed. Refresh and try again.');
+      if (current !== input.operation)
+        throw new HearthRuntimeError(
+          'GIT_OPERATION_CHANGED',
+          'The active Git operation changed. Refresh and try again.',
+        );
       const action = input.action === 'continue' ? '--continue' : '--abort';
-      if (input.operation === 'merge' && input.action === 'continue') await this.git(root, ['commit', '--no-edit']);
+      if (input.operation === 'merge' && input.action === 'continue')
+        await this.git(root, ['commit', '--no-edit']);
       else await this.git(root, [input.operation, action]);
     });
   }
@@ -588,7 +818,12 @@ export class GitManager {
   remote(input: GitRemoteActionInput) {
     return this.mutate(input.workspaceId, async (root) => {
       const target = input.remote && input.branch ? [input.remote, input.branch] : [];
-      if (input.action === 'fetch') await this.git(root, ['fetch', '--prune', ...(input.remote ? [input.remote] : [])], GIT_REMOTE_TIMEOUT_MS);
+      if (input.action === 'fetch')
+        await this.git(
+          root,
+          ['fetch', '--prune', ...(input.remote ? [input.remote] : [])],
+          GIT_REMOTE_TIMEOUT_MS,
+        );
       else if (input.action === 'pull') await this.pull(root, target, false);
       else if (input.action === 'fast-forward') await this.pull(root, target, true);
       else if (input.action === 'sync') {
@@ -603,7 +838,10 @@ export class GitManager {
   async watch(workspaceId: WorkspaceId): Promise<null> {
     if (this.watches.has(workspaceId)) return null;
     const root = await realpath(this.requireRoot(workspaceId));
-    const [gitDirOutput, commonDirOutput] = await Promise.all([this.git(root, ['rev-parse', '--path-format=absolute', '--git-dir']), this.git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])]);
+    const [gitDirOutput, commonDirOutput] = await Promise.all([
+      this.git(root, ['rev-parse', '--path-format=absolute', '--git-dir']),
+      this.git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+    ]);
     const state: GitWatchState = {
       commonDir: resolve(root, commonDirOutput.stdout.trim()),
       disposed: false,
@@ -646,34 +884,53 @@ export class GitManager {
 
   private requireRoot(workspaceId: WorkspaceId): string {
     const workspace = this.storage.getWorkspace(workspaceId);
-    if (!workspace || workspace.availability !== 'available') throw new HearthRuntimeError('WORKSPACE_NOT_FOUND', 'The Workspace is unavailable.');
+    if (!workspace || workspace.availability !== 'available')
+      throw new HearthRuntimeError('WORKSPACE_NOT_FOUND', 'The Workspace is unavailable.');
     const project = this.storage.getProject(workspace.projectId);
-    if (project?.vcs !== 'git') throw new HearthRuntimeError('NOT_GIT_REPOSITORY', 'Source Control requires a Git repository.');
+    if (project?.vcs !== 'git')
+      throw new HearthRuntimeError(
+        'NOT_GIT_REPOSITORY',
+        'Source Control requires a Git repository.',
+      );
     return workspace.path;
   }
 
   /** Removes only paths that are still untracked at the serialized Runtime boundary. */
   private async deleteUntrackedPaths(root: string, paths: readonly string[]): Promise<void> {
     const canonicalRoot = await realpath(root);
-    const [tracked, freshStatus] = await Promise.all([this.git(root, ['ls-files', '-z', '--', ...paths]), this.git(root, ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--', ...paths])]);
+    const [tracked, freshStatus] = await Promise.all([
+      this.git(root, ['ls-files', '-z', '--', ...paths]),
+      this.git(root, ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--', ...paths]),
+    ]);
     if (tracked.stdout) {
-      throw new HearthRuntimeError('GIT_CHANGE_STALE', 'One or more paths are no longer untracked. Refresh and try again.');
+      throw new HearthRuntimeError(
+        'GIT_CHANGE_STALE',
+        'One or more paths are no longer untracked. Refresh and try again.',
+      );
     }
     const entries = this.parseStatus(freshStatus.stdout).entries;
-    const includesPath = (entryPath: string, requestedPath: string): boolean => entryPath === requestedPath || entryPath.startsWith(`${requestedPath}/`);
+    const includesPath = (entryPath: string, requestedPath: string): boolean =>
+      entryPath === requestedPath || entryPath.startsWith(`${requestedPath}/`);
     const valid = paths.every((path) => {
       const matching = entries.filter((entry) => includesPath(entry.path, path));
       return matching.length > 0 && matching.every((entry) => entry.area === 'untracked');
     });
     if (!valid) {
-      throw new HearthRuntimeError('GIT_CHANGE_STALE', 'One or more paths are no longer untracked. Refresh and try again.');
+      throw new HearthRuntimeError(
+        'GIT_CHANGE_STALE',
+        'One or more paths are no longer untracked. Refresh and try again.',
+      );
     }
     await Promise.all(paths.map((path) => resolveContainedEntryPath(canonicalRoot, path)));
     await this.git(root, ['clean', '-f', '-d', '--', ...paths]);
   }
 
   /** Updates the exact mutable refs sampled by an active metadata poller. */
-  private updateWatchRefs(workspaceId: WorkspaceId, branch: string | null, upstream: string | null): void {
+  private updateWatchRefs(
+    workspaceId: WorkspaceId,
+    branch: string | null,
+    upstream: string | null,
+  ): void {
     const state = this.watches.get(workspaceId);
     if (!state) return;
     const resolveRef = (prefix: string, name: string | null): string | undefined => {
@@ -692,7 +949,23 @@ export class GitManager {
 
   /** Samples low-churn Git metadata without recursively traversing object storage. */
   private async readGitMetadataSignature(state: GitWatchState): Promise<string> {
-    const paths = [resolve(state.gitDir, 'HEAD'), resolve(state.gitDir, 'index'), resolve(state.gitDir, 'MERGE_HEAD'), resolve(state.gitDir, 'CHERRY_PICK_HEAD'), resolve(state.gitDir, 'REVERT_HEAD'), resolve(state.gitDir, 'rebase-merge'), resolve(state.gitDir, 'rebase-apply'), resolve(state.commonDir, 'packed-refs'), resolve(state.commonDir, 'config'), resolve(state.commonDir, 'logs/HEAD'), resolve(state.commonDir, 'refs/heads'), resolve(state.commonDir, 'refs/remotes'), resolve(state.commonDir, 'refs/tags'), state.currentRef, state.upstreamRef].filter((path): path is string => Boolean(path));
+    const paths = [
+      resolve(state.gitDir, 'HEAD'),
+      resolve(state.gitDir, 'index'),
+      resolve(state.gitDir, 'MERGE_HEAD'),
+      resolve(state.gitDir, 'CHERRY_PICK_HEAD'),
+      resolve(state.gitDir, 'REVERT_HEAD'),
+      resolve(state.gitDir, 'rebase-merge'),
+      resolve(state.gitDir, 'rebase-apply'),
+      resolve(state.commonDir, 'packed-refs'),
+      resolve(state.commonDir, 'config'),
+      resolve(state.commonDir, 'logs/HEAD'),
+      resolve(state.commonDir, 'refs/heads'),
+      resolve(state.commonDir, 'refs/remotes'),
+      resolve(state.commonDir, 'refs/tags'),
+      state.currentRef,
+      state.upstreamRef,
+    ].filter((path): path is string => Boolean(path));
     const signatures = await Promise.all(
       paths.map(async (path) => {
         try {
@@ -708,7 +981,13 @@ export class GitManager {
 
   /** Hashes ref names and object IDs so nested loose refs cannot remain stale indefinitely. */
   private async readGitRefsDigest(state: GitWatchState): Promise<string> {
-    const result = await this.git(state.root, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes', 'refs/tags']);
+    const result = await this.git(state.root, [
+      'for-each-ref',
+      '--format=%(objectname) %(refname)',
+      'refs/heads',
+      'refs/remotes',
+      'refs/tags',
+    ]);
     return createHash('sha256').update(result.stdout).digest('base64url');
   }
 
@@ -740,7 +1019,8 @@ export class GitManager {
     } catch {
       if (!state.disposed) this.scheduleChanged(workspaceId);
     } finally {
-      if (!state.disposed && this.watches.get(workspaceId) === state) this.scheduleWatchTick(workspaceId, state);
+      if (!state.disposed && this.watches.get(workspaceId) === state)
+        this.scheduleWatchTick(workspaceId, state);
     }
   }
 
@@ -799,7 +1079,13 @@ export class GitManager {
     }
   }
 
-  private async git(root: string, args: string[], timeout = GIT_TIMEOUT_MS, allowedExitCodes: readonly number[] = [], options: GitCommandOptions = {}): Promise<GitCommandResult> {
+  private async git(
+    root: string,
+    args: string[],
+    timeout = GIT_TIMEOUT_MS,
+    allowedExitCodes: readonly number[] = [],
+    options: GitCommandOptions = {},
+  ): Promise<GitCommandResult> {
     try {
       return await execFileAsync('git', ['-C', root, ...args], {
         encoding: 'utf8',
@@ -832,7 +1118,9 @@ export class GitManager {
         .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, '$1')
         .replaceAll(root, '[workspace]')
         .trim();
-      const safe = /reconcile divergent branches/i.test(sanitized) ? 'Git requires a strategy to reconcile divergent branches.' : sanitized.split(/\r?\n/).filter(Boolean).slice(-3).join('\n') || 'Git operation failed.';
+      const safe = /reconcile divergent branches/i.test(sanitized)
+        ? 'Git requires a strategy to reconcile divergent branches.'
+        : sanitized.split(/\r?\n/).filter(Boolean).slice(-3).join('\n') || 'Git operation failed.';
       throw new HearthRuntimeError('GIT_OPERATION_FAILED', safe.slice(0, 1_000));
     }
   }
@@ -846,15 +1134,27 @@ export class GitManager {
   }
 
   private async verifyRef(root: string, ref: string): Promise<string> {
-    if (!ref || ref.startsWith('-') || ref.includes('\0')) throw new HearthRuntimeError('INVALID_GIT_REF', 'The Git ref is invalid.');
-    const result = await this.git(root, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`]);
+    if (!ref || ref.startsWith('-') || ref.includes('\0'))
+      throw new HearthRuntimeError('INVALID_GIT_REF', 'The Git ref is invalid.');
+    const result = await this.git(root, [
+      'rev-parse',
+      '--verify',
+      '--end-of-options',
+      `${ref}^{commit}`,
+    ]);
     return result.stdout.trim();
   }
 
   /** Resolves an optional comparison ref without treating an absent commit as an operational failure. */
   private async optionalCommitRef(root: string, ref: string): Promise<string | null> {
-    if (!ref || ref.startsWith('-') || ref.includes('\0')) throw new HearthRuntimeError('INVALID_GIT_REF', 'The Git ref is invalid.');
-    const result = await this.git(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], GIT_TIMEOUT_MS, [1]);
+    if (!ref || ref.startsWith('-') || ref.includes('\0'))
+      throw new HearthRuntimeError('INVALID_GIT_REF', 'The Git ref is invalid.');
+    const result = await this.git(
+      root,
+      ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`],
+      GIT_TIMEOUT_MS,
+      [1],
+    );
     return result.stdout.trim() || null;
   }
 
@@ -874,25 +1174,32 @@ export class GitManager {
     for (let index = 0; index < records.length; index += 1) {
       const record = records[index];
       if (!record) continue;
-      if (record.startsWith('# branch.head ')) branch = record.slice(14) === '(detached)' ? null : record.slice(14);
-      else if (record.startsWith('# branch.oid ')) head = record.slice(13) === '(initial)' ? null : record.slice(13);
+      if (record.startsWith('# branch.head '))
+        branch = record.slice(14) === '(detached)' ? null : record.slice(14);
+      else if (record.startsWith('# branch.oid '))
+        head = record.slice(13) === '(initial)' ? null : record.slice(13);
       else if (record.startsWith('# branch.upstream ')) upstream = record.slice(18);
       else if (record.startsWith('# branch.ab ')) {
         const match = /\+(\d+) -(\d+)/.exec(record);
         ahead = Number(match?.[1] ?? 0);
         behind = Number(match?.[2] ?? 0);
-      } else if (record.startsWith('? ')) this.pushEntry(entries, 'untracked', record.slice(2), 'added');
-      else if (record.startsWith('u ')) this.pushEntry(entries, 'conflict', record.split(' ').slice(10).join(' '), 'unmerged');
+      } else if (record.startsWith('? '))
+        this.pushEntry(entries, 'untracked', record.slice(2), 'added');
+      else if (record.startsWith('u '))
+        this.pushEntry(entries, 'conflict', record.split(' ').slice(10).join(' '), 'unmerged');
       else if (record.startsWith('1 ') || record.startsWith('2 ')) {
         const parts = record.split(' ');
         const xy = parts[1] ?? '..';
         const pathIndex = record.startsWith('2 ') ? 9 : 8;
         const path = parts.slice(pathIndex).join(' ');
         const previousPath = record.startsWith('2 ') ? records[++index] : undefined;
-        if (this.isConflict(xy)) this.pushEntry(entries, 'conflict', path, 'unmerged', previousPath);
+        if (this.isConflict(xy))
+          this.pushEntry(entries, 'conflict', path, 'unmerged', previousPath);
         else {
-          if (xy[0] && xy[0] !== '.') this.pushEntry(entries, 'staged', path, this.mapStatus(xy[0]), previousPath);
-          if (xy[1] && xy[1] !== '.') this.pushEntry(entries, 'unstaged', path, this.mapStatus(xy[1]), previousPath);
+          if (xy[0] && xy[0] !== '.')
+            this.pushEntry(entries, 'staged', path, this.mapStatus(xy[0]), previousPath);
+          if (xy[1] && xy[1] !== '.')
+            this.pushEntry(entries, 'unstaged', path, this.mapStatus(xy[1]), previousPath);
         }
       }
     }
@@ -906,10 +1213,18 @@ export class GitManager {
     };
   }
 
-  private pushEntry(entries: GitFileChange[], area: GitFileArea, path: string, status: GitFileStatus, previousPath?: string): void {
+  private pushEntry(
+    entries: GitFileChange[],
+    area: GitFileArea,
+    path: string,
+    status: GitFileStatus,
+    previousPath?: string,
+  ): void {
     const parsedPath = FileRelativePathSchema.safeParse(path);
     if (!parsedPath.success || !parsedPath.data) return;
-    const parsedPrevious = previousPath ? FileRelativePathSchema.safeParse(previousPath) : undefined;
+    const parsedPrevious = previousPath
+      ? FileRelativePathSchema.safeParse(previousPath)
+      : undefined;
     entries.push({
       path: parsedPath.data,
       area,
@@ -936,14 +1251,34 @@ export class GitManager {
   }
 
   /** Enriches complete status entries with staged, unstaged, and untracked line statistics. */
-  private async attachStatusLineStats(root: string, entries: readonly GitFileChange[]): Promise<GitFileChange[]> {
+  private async attachStatusLineStats(
+    root: string,
+    entries: readonly GitFileChange[],
+  ): Promise<GitFileChange[]> {
     if (entries.length === 0) return [];
     const hasStaged = entries.some((entry) => entry.area === 'staged');
     const hasUnstaged = entries.some((entry) => entry.area === 'unstaged');
-    const untrackedPaths = entries.filter((entry) => entry.area === 'untracked').map((entry) => entry.path);
-    const [staged, unstaged, untracked] = await Promise.all([hasStaged ? this.readNumstat(root, ['diff', '--cached', '--numstat', '-z', '--find-renames', '--']) : Promise.resolve(new Map<string, GitLineStats>()), hasUnstaged ? this.readNumstat(root, ['diff', '--numstat', '-z', '--find-renames', '--']) : Promise.resolve(new Map<string, GitLineStats>()), this.readUntrackedLineStats(root, untrackedPaths)]);
+    const untrackedPaths = entries
+      .filter((entry) => entry.area === 'untracked')
+      .map((entry) => entry.path);
+    const [staged, unstaged, untracked] = await Promise.all([
+      hasStaged
+        ? this.readNumstat(root, ['diff', '--cached', '--numstat', '-z', '--find-renames', '--'])
+        : Promise.resolve(new Map<string, GitLineStats>()),
+      hasUnstaged
+        ? this.readNumstat(root, ['diff', '--numstat', '-z', '--find-renames', '--'])
+        : Promise.resolve(new Map<string, GitLineStats>()),
+      this.readUntrackedLineStats(root, untrackedPaths),
+    ]);
     return entries.map((entry) => {
-      const stats = entry.area === 'staged' ? staged.get(entry.path) : entry.area === 'unstaged' ? unstaged.get(entry.path) : entry.area === 'untracked' ? untracked.get(entry.path) : undefined;
+      const stats =
+        entry.area === 'staged'
+          ? staged.get(entry.path)
+          : entry.area === 'unstaged'
+            ? unstaged.get(entry.path)
+            : entry.area === 'untracked'
+              ? untracked.get(entry.path)
+              : undefined;
       return stats ? { ...entry, ...stats } : entry;
     });
   }
@@ -954,7 +1289,10 @@ export class GitManager {
   }
 
   /** Reads NUL-delimited numstat output while preserving failure for aggregate comparisons. */
-  private async tryReadNumstat(root: string, args: string[]): Promise<Map<string, GitLineStats> | undefined> {
+  private async tryReadNumstat(
+    root: string,
+    args: string[],
+  ): Promise<Map<string, GitLineStats> | undefined> {
     try {
       return this.parseNumstat((await this.git(root, args)).stdout);
     } catch {
@@ -982,17 +1320,30 @@ export class GitManager {
       const parsedPath = FileRelativePathSchema.safeParse(path);
       const additions = Number(additionsText);
       const deletions = Number(deletionsText);
-      if (!parsedPath.success || !parsedPath.data || !Number.isInteger(additions) || !Number.isInteger(deletions)) continue;
+      if (
+        !parsedPath.success ||
+        !parsedPath.data ||
+        !Number.isInteger(additions) ||
+        !Number.isInteger(deletions)
+      )
+        continue;
       result.set(parsedPath.data, { additions, deletions });
     }
     return result;
   }
 
   /** Counts small untracked text files with fixed per-refresh I/O and concurrency limits. */
-  private async readUntrackedLineStats(root: string, paths: readonly string[]): Promise<Map<string, GitLineStats>> {
+  private async readUntrackedLineStats(
+    root: string,
+    paths: readonly string[],
+  ): Promise<Map<string, GitLineStats>> {
     const result = new Map<string, GitLineStats>();
     let remainingBytes = GIT_UNTRACKED_STAT_TOTAL_LIMIT;
-    for (let offset = 0; offset < paths.length && remainingBytes > 0; offset += GIT_UNTRACKED_STAT_CONCURRENCY) {
+    for (
+      let offset = 0;
+      offset < paths.length && remainingBytes > 0;
+      offset += GIT_UNTRACKED_STAT_CONCURRENCY
+    ) {
       const chunk = paths.slice(offset, offset + GIT_UNTRACKED_STAT_CONCURRENCY);
       await Promise.all(
         chunk.map(async (path) => {
@@ -1000,12 +1351,22 @@ export class GitManager {
           try {
             handle = await open(resolve(root, path), 'r');
             const before = await handle.stat();
-            if (!before.isFile() || before.size > GIT_UNTRACKED_STAT_FILE_LIMIT || before.size > remainingBytes) return;
+            if (
+              !before.isFile() ||
+              before.size > GIT_UNTRACKED_STAT_FILE_LIMIT ||
+              before.size > remainingBytes
+            )
+              return;
             remainingBytes -= before.size;
             const content = Buffer.alloc(before.size);
             const { bytesRead } = await handle.read(content, 0, content.length, 0);
             const after = await handle.stat();
-            if (bytesRead !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs) return;
+            if (
+              bytesRead !== before.size ||
+              after.size !== before.size ||
+              after.mtimeMs !== before.mtimeMs
+            )
+              return;
             if (content.includes(0)) return;
             let additions = 0;
             for (const byte of content) if (byte === 10) additions += 1;
@@ -1023,10 +1384,17 @@ export class GitManager {
   }
 
   /** Counts the net text-line delta from the merge base through the current working tree. */
-  private async readComparisonLineStats(root: string, mergeBase: string, untrackedPaths?: readonly string[]): Promise<GitLineStats | undefined> {
+  private async readComparisonLineStats(
+    root: string,
+    mergeBase: string,
+    untrackedPaths?: readonly string[],
+  ): Promise<GitLineStats | undefined> {
     // Missing paths indicate that status was truncated, so a complete total cannot be represented.
     if (!untrackedPaths) return undefined;
-    const [tracked, untracked] = await Promise.all([this.tryReadNumstat(root, ['diff', '--numstat', '-z', '--find-renames', mergeBase, '--']), this.readUntrackedLineStats(root, untrackedPaths)]);
+    const [tracked, untracked] = await Promise.all([
+      this.tryReadNumstat(root, ['diff', '--numstat', '-z', '--find-renames', mergeBase, '--']),
+      this.readUntrackedLineStats(root, untrackedPaths),
+    ]);
     if (!tracked) return undefined;
     let additions = 0;
     let deletions = 0;
@@ -1042,15 +1410,29 @@ export class GitManager {
   }
 
   /** Joins line statistics onto file identities without changing their Git status ordering. */
-  private mergeLineStats(entries: readonly GitFileChange[], stats: ReadonlyMap<string, GitLineStats>): GitFileChange[] {
+  private mergeLineStats(
+    entries: readonly GitFileChange[],
+    stats: ReadonlyMap<string, GitLineStats>,
+  ): GitFileChange[] {
     return entries.map((entry) => {
       const lineStats = stats.get(entry.path);
       return lineStats ? { ...entry, ...lineStats } : entry;
     });
   }
 
-  private async readNameStatus(root: string, from: string, to: string, area: GitFileArea): Promise<GitFileChange[]> {
-    const output = await this.git(root, ['diff', '--name-status', '-z', '--find-renames', `${from}..${to}`]);
+  private async readNameStatus(
+    root: string,
+    from: string,
+    to: string,
+    area: GitFileArea,
+  ): Promise<GitFileChange[]> {
+    const output = await this.git(root, [
+      'diff',
+      '--name-status',
+      '-z',
+      '--find-renames',
+      `${from}..${to}`,
+    ]);
     return this.parseNameStatus(output.stdout).map((entry) => ({
       ...entry,
       area,
@@ -1063,7 +1445,8 @@ export class GitManager {
     for (let index = 0; index < records.length;) {
       const code = records[index++] ?? '';
       const status = this.mapStatus(code[0] ?? '');
-      const previousPath = code.startsWith('R') || code.startsWith('C') ? records[index++] : undefined;
+      const previousPath =
+        code.startsWith('R') || code.startsWith('C') ? records[index++] : undefined;
       const path = records[index++] ?? '';
       const parsed = FileRelativePathSchema.safeParse(path);
       if (parsed.success && parsed.data)
@@ -1087,14 +1470,22 @@ export class GitManager {
     return result;
   }
 
-  private async readOperation(root: string): Promise<'none' | 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'unknown'> {
+  private async readOperation(
+    root: string,
+  ): Promise<'none' | 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'unknown'> {
     if (await this.optionalGit(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])) return 'merge';
-    if (await this.optionalGit(root, ['rev-parse', '-q', '--verify', 'CHERRY_PICK_HEAD'])) return 'cherry-pick';
-    if (await this.optionalGit(root, ['rev-parse', '-q', '--verify', 'REVERT_HEAD'])) return 'revert';
+    if (await this.optionalGit(root, ['rev-parse', '-q', '--verify', 'CHERRY_PICK_HEAD']))
+      return 'cherry-pick';
+    if (await this.optionalGit(root, ['rev-parse', '-q', '--verify', 'REVERT_HEAD']))
+      return 'revert';
     const gitDir = await this.optionalGit(root, ['rev-parse', '--git-dir']);
     if (gitDir) {
       const absolute = resolve(root, gitDir);
-      if (existsSync(resolve(absolute, 'rebase-merge')) || existsSync(resolve(absolute, 'rebase-apply'))) return 'rebase';
+      if (
+        existsSync(resolve(absolute, 'rebase-merge')) ||
+        existsSync(resolve(absolute, 'rebase-apply'))
+      )
+        return 'rebase';
     }
     return 'none';
   }
@@ -1104,7 +1495,10 @@ export class GitManager {
     const output = await this.git(root, ['rev-list', '--parents', '-n', '1', commitOid, '--']);
     const [resolvedCommit, firstParent] = output.stdout.trim().split(/\s+/);
     if (resolvedCommit !== commitOid) {
-      throw new HearthRuntimeError('GIT_OPERATION_FAILED', 'Git returned an inconsistent commit parent record.');
+      throw new HearthRuntimeError(
+        'GIT_OPERATION_FAILED',
+        'Git returned an inconsistent commit parent record.',
+      );
     }
     return firstParent || null;
   }
@@ -1125,10 +1519,13 @@ export class GitManager {
         timeout: GIT_TIMEOUT_MS,
       });
       const content = result.stdout as Buffer;
-      return content.length > GIT_DIFF_LIMIT ? { state: 'too-large' } : { state: 'content', content };
+      return content.length > GIT_DIFF_LIMIT
+        ? { state: 'too-large' }
+        : { state: 'content', content };
     } catch (error) {
       if (this.isMaxBufferError(error)) return { state: 'too-large' };
-      if ((await this.optionalGit(root, ['cat-file', '-s', spec])) === undefined) return { state: 'missing' };
+      if ((await this.optionalGit(root, ['cat-file', '-s', spec])) === undefined)
+        return { state: 'missing' };
       throw new HearthRuntimeError('GIT_OPERATION_FAILED', 'The Git blob could not be read.');
     }
   }
@@ -1149,37 +1546,65 @@ export class GitManager {
       metadata = await lstat(filePath);
       if (metadata.isSymbolicLink()) {
         const target = await readlink(filePath, { encoding: 'buffer' });
-        return target.length > GIT_DIFF_LIMIT ? { state: 'too-large' } : { state: 'content', content: target };
+        return target.length > GIT_DIFF_LIMIT
+          ? { state: 'too-large' }
+          : { state: 'content', content: target };
       }
     } catch (error) {
       if (this.isMissingPathError(error)) return { state: 'missing' };
-      throw new HearthRuntimeError('GIT_OPERATION_FAILED', 'The working tree entry could not be read.');
+      throw new HearthRuntimeError(
+        'GIT_OPERATION_FAILED',
+        'The working tree entry could not be read.',
+      );
     }
     if (!metadata.isFile()) {
-      throw new HearthRuntimeError('GIT_OPERATION_FAILED', 'The working tree entry is not a regular file.');
+      throw new HearthRuntimeError(
+        'GIT_OPERATION_FAILED',
+        'The working tree entry is not a regular file.',
+      );
     }
     if (metadata.size > GIT_DIFF_LIMIT) return { state: 'too-large' };
 
     let handle: Awaited<ReturnType<typeof open>> | undefined;
     try {
-      const flags = process.platform === 'win32' ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW;
+      const flags =
+        process.platform === 'win32'
+          ? constants.O_RDONLY
+          : constants.O_RDONLY | constants.O_NOFOLLOW;
       handle = await open(filePath, flags);
       const opened = await handle.stat();
       const current = await lstat(filePath);
-      if (current.isSymbolicLink() || !opened.isFile() || opened.dev !== current.dev || opened.ino !== current.ino) {
+      if (
+        current.isSymbolicLink() ||
+        !opened.isFile() ||
+        opened.dev !== current.dev ||
+        opened.ino !== current.ino
+      ) {
         if (retry) return this.readWorkingFile(root, path, false);
-        throw new HearthRuntimeError('GIT_OPERATION_FAILED', 'The working tree file changed while it was being opened.');
+        throw new HearthRuntimeError(
+          'GIT_OPERATION_FAILED',
+          'The working tree file changed while it was being opened.',
+        );
       }
       assertContainedPath(canonicalRoot, await realpath(filePath));
       if (opened.size > GIT_DIFF_LIMIT) return { state: 'too-large' };
 
       const content = Buffer.allocUnsafe(opened.size);
-      const bytesRead = content.length === 0 ? 0 : (await handle.read(content, 0, content.length, 0)).bytesRead;
+      const bytesRead =
+        content.length === 0 ? 0 : (await handle.read(content, 0, content.length, 0)).bytesRead;
       const after = await handle.stat();
-      const changed = bytesRead !== opened.size || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.dev !== opened.dev || after.ino !== opened.ino;
+      const changed =
+        bytesRead !== opened.size ||
+        after.size !== opened.size ||
+        after.mtimeMs !== opened.mtimeMs ||
+        after.dev !== opened.dev ||
+        after.ino !== opened.ino;
       if (changed) {
         if (retry) return this.readWorkingFile(root, path, false);
-        throw new HearthRuntimeError('GIT_OPERATION_FAILED', 'The working tree file changed while it was being read.');
+        throw new HearthRuntimeError(
+          'GIT_OPERATION_FAILED',
+          'The working tree file changed while it was being read.',
+        );
       }
       return {
         state: 'content',
@@ -1193,15 +1618,24 @@ export class GitManager {
     } catch (error) {
       if (error instanceof HearthRuntimeError) throw error;
       if (this.isMissingPathError(error)) return { state: 'missing' };
-      if (retry && (error as NodeJS.ErrnoException)?.code === 'ELOOP') return this.readWorkingFile(root, path, false);
-      throw new HearthRuntimeError('GIT_OPERATION_FAILED', 'The working tree file could not be read.');
+      if (retry && (error as NodeJS.ErrnoException)?.code === 'ELOOP')
+        return this.readWorkingFile(root, path, false);
+      throw new HearthRuntimeError(
+        'GIT_OPERATION_FAILED',
+        'The working tree file could not be read.',
+      );
     } finally {
       await handle?.close().catch(() => undefined);
     }
   }
 
   /** Converts explicit snapshot states into the public bounded diff result. */
-  private createDiffResult(path: string, original: DiffSnapshot, modified: DiffSnapshot, includeWorkingBaseline = false) {
+  private createDiffResult(
+    path: string,
+    original: DiffSnapshot,
+    modified: DiffSnapshot,
+    includeWorkingBaseline = false,
+  ) {
     if (original.state === 'too-large' || modified.state === 'too-large') {
       return GitDiffResultSchema.parse({ path, state: 'too-large' });
     }
@@ -1210,9 +1644,17 @@ export class GitManager {
     }
     const left = original.state === 'content' ? original.content : Buffer.alloc(0);
     const right = modified.state === 'content' ? modified.content : Buffer.alloc(0);
-    if (left.length + right.length > GIT_DIFF_LIMIT) return GitDiffResultSchema.parse({ path, state: 'too-large' });
-    if (left.includes(0) || right.includes(0)) return GitDiffResultSchema.parse({ path, state: 'binary' });
-    const modifiedBaseline = includeWorkingBaseline ? (modified.state === 'missing' ? { kind: 'missing' as const } : modified.baseline ? { kind: 'existing' as const, ...modified.baseline } : undefined) : undefined;
+    if (left.length + right.length > GIT_DIFF_LIMIT)
+      return GitDiffResultSchema.parse({ path, state: 'too-large' });
+    if (left.includes(0) || right.includes(0))
+      return GitDiffResultSchema.parse({ path, state: 'binary' });
+    const modifiedBaseline = includeWorkingBaseline
+      ? modified.state === 'missing'
+        ? { kind: 'missing' as const }
+        : modified.baseline
+          ? { kind: 'existing' as const, ...modified.baseline }
+          : undefined
+      : undefined;
     return GitDiffResultSchema.parse({
       path,
       state: 'text',
@@ -1225,7 +1667,11 @@ export class GitManager {
   /** Identifies Node child-process output overflow without conflating other Git failures. */
   private isMaxBufferError(error: unknown): boolean {
     const value = error as { code?: unknown; message?: unknown };
-    return value.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' || value.code === 'ENOBUFS' || (typeof value.message === 'string' && /maxBuffer/i.test(value.message));
+    return (
+      value.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ||
+      value.code === 'ENOBUFS' ||
+      (typeof value.message === 'string' && /maxBuffer/i.test(value.message))
+    );
   }
 
   /** Recognizes only an absent path as a missing diff side. */
@@ -1235,65 +1681,145 @@ export class GitManager {
 
   /** Lists concrete commit refs while excluding symbolic aliases that duplicate remote branches. */
   private async listHistoryReferences(root: string): Promise<GitHistoryReference[]> {
-    const output = await this.git(root, ['for-each-ref', '--format=%(refname)%00%(refname:short)%00%(objectname)%00%(*objectname)%00%(symref)%1e', 'refs/heads', 'refs/remotes', 'refs/tags']);
+    const output = await this.git(root, [
+      'for-each-ref',
+      '--format=%(refname)%00%(refname:short)%00%(objectname)%00%(*objectname)%00%(symref)%1e',
+      'refs/heads',
+      'refs/remotes',
+      'refs/tags',
+    ]);
     const refs: GitHistoryReference[] = [];
     for (const record of output.stdout.split('\x1e')) {
       if (!record.trim()) continue;
-      const [fullName = '', name = '', objectName = '', peeledObjectName = '', symbolicTarget = ''] = record.trimStart().split('\0');
+      const [
+        fullName = '',
+        name = '',
+        objectName = '',
+        peeledObjectName = '',
+        symbolicTarget = '',
+      ] = record.trimStart().split('\0');
       if (!fullName || symbolicTarget) continue;
-      const kind = fullName.startsWith('refs/heads/') ? 'local' : fullName.startsWith('refs/remotes/') ? 'remote' : 'tag';
+      const kind = fullName.startsWith('refs/heads/')
+        ? 'local'
+        : fullName.startsWith('refs/remotes/')
+          ? 'remote'
+          : 'tag';
       const revision = peeledObjectName || objectName;
       if (!revision) continue;
       refs.push(this.createHistoryReference(fullName, name, kind, revision));
     }
     return refs.toSorted((left, right) => {
-      const rank = (ref: GitHistoryReference): number => (ref.kind === 'local' ? 0 : ref.kind === 'remote' ? 1 : 2);
+      const rank = (ref: GitHistoryReference): number =>
+        ref.kind === 'local' ? 0 : ref.kind === 'remote' ? 1 : 2;
       return rank(left) - rank(right) || left.fullName.localeCompare(right.fullName);
     });
   }
 
   /** Creates one normalized history reference without exposing mutable Git objects. */
-  private createHistoryReference(fullName: string, name: string, kind: GitHistoryReference['kind'], revision: string): GitHistoryReference {
+  private createHistoryReference(
+    fullName: string,
+    name: string,
+    kind: GitHistoryReference['kind'],
+    revision: string,
+  ): GitHistoryReference {
     return { fullName, name, kind, revision };
   }
 
   /** Finds a reference by canonical or display name. */
-  private findHistoryReference(refs: readonly GitHistoryReference[], value: string): GitHistoryReference | undefined {
+  private findHistoryReference(
+    refs: readonly GitHistoryReference[],
+    value: string,
+  ): GitHistoryReference | undefined {
     return refs.find((ref) => ref.fullName === value || ref.name === value);
   }
 
   /** Resolves a user-selected ref to a concrete commit even when it is not decorated. */
-  private async resolveHistoryReference(root: string, refs: readonly GitHistoryReference[], value: string): Promise<GitHistoryReference> {
+  private async resolveHistoryReference(
+    root: string,
+    refs: readonly GitHistoryReference[],
+    value: string,
+  ): Promise<GitHistoryReference> {
     const known = this.findHistoryReference(refs, value);
     if (known) return known;
     const revision = await this.verifyRef(root, value);
-    const kind = value.startsWith('refs/tags/') ? 'tag' : value.startsWith('refs/remotes/') ? 'remote' : 'local';
-    return this.createHistoryReference(value, value.replace(/^refs\/(?:heads|remotes|tags)\//, ''), kind, revision);
+    const kind = value.startsWith('refs/tags/')
+      ? 'tag'
+      : value.startsWith('refs/remotes/')
+        ? 'remote'
+        : 'local';
+    return this.createHistoryReference(
+      value,
+      value.replace(/^refs\/(?:heads|remotes|tags)\//, ''),
+      kind,
+      revision,
+    );
   }
 
   /** Infers the branch base from creation history and then the remote default branch. */
-  private async resolveHistoryBase(root: string, branchName: string, refs: readonly GitHistoryReference[], current: GitHistoryReference, upstream: GitHistoryReference | null): Promise<GitHistoryReference | null> {
-    const reflog = await this.optionalGit(root, ['reflog', 'show', '--format=%gs', '-n', '32', `refs/heads/${branchName}`]);
+  private async resolveHistoryBase(
+    root: string,
+    branchName: string,
+    refs: readonly GitHistoryReference[],
+    current: GitHistoryReference,
+    upstream: GitHistoryReference | null,
+  ): Promise<GitHistoryReference | null> {
+    const reflog = await this.optionalGit(root, [
+      'reflog',
+      'show',
+      '--format=%gs',
+      '-n',
+      '32',
+      `refs/heads/${branchName}`,
+    ]);
     const source = reflog
       ?.split(/\r?\n/)
       .map((line) => /^branch: Created from (.+)$/.exec(line)?.[1])
       .find(Boolean);
-    let candidate = source && source !== 'HEAD' ? this.findHistoryReference(refs, source) : undefined;
+    let candidate =
+      source && source !== 'HEAD' ? this.findHistoryReference(refs, source) : undefined;
     if (candidate?.kind === 'local') {
-      const candidateUpstream = await this.optionalGit(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', `${candidate.name}@{upstream}`]);
-      candidate = candidateUpstream ? this.findHistoryReference(refs, candidateUpstream) : candidate;
+      const candidateUpstream = await this.optionalGit(root, [
+        'rev-parse',
+        '--abbrev-ref',
+        '--symbolic-full-name',
+        `${candidate.name}@{upstream}`,
+      ]);
+      candidate = candidateUpstream
+        ? this.findHistoryReference(refs, candidateUpstream)
+        : candidate;
     }
     if (!candidate || candidate.kind === 'local') {
-      const originDefault = await this.optionalGit(root, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']);
-      const anyDefault = originDefault ?? (await this.optionalGit(root, ['for-each-ref', '--format=%(symref)', 'refs/remotes/*/HEAD']))?.split(/\r?\n/).find(Boolean);
+      const originDefault = await this.optionalGit(root, [
+        'symbolic-ref',
+        '--quiet',
+        'refs/remotes/origin/HEAD',
+      ]);
+      const anyDefault =
+        originDefault ??
+        (
+          await this.optionalGit(root, [
+            'for-each-ref',
+            '--format=%(symref)',
+            'refs/remotes/*/HEAD',
+          ])
+        )
+          ?.split(/\r?\n/)
+          .find(Boolean);
       candidate = anyDefault ? this.findHistoryReference(refs, anyDefault) : candidate;
     }
-    if (!candidate || candidate.revision === current.revision || candidate.fullName === upstream?.fullName) return null;
+    if (
+      !candidate ||
+      candidate.revision === current.revision ||
+      candidate.fullName === upstream?.fullName
+    )
+      return null;
     return candidate;
   }
 
   /** Removes missing and duplicate revisions while retaining semantic priority. */
-  private dedupeHistoryReferences(refs: readonly (GitHistoryReference | null)[]): GitHistoryReference[] {
+  private dedupeHistoryReferences(
+    refs: readonly (GitHistoryReference | null)[],
+  ): GitHistoryReference[] {
     const seen = new Set<string>();
     return refs.flatMap((ref) => {
       if (!ref || seen.has(ref.revision)) return [];
@@ -1313,7 +1839,11 @@ export class GitManager {
   private async assertHistoryRefsDigest(root: string, scope: GitHistoryScope): Promise<void> {
     const digest = this.historyRefsDigest(await this.listHistoryReferences(root));
     if (!scope.refsDigest || digest !== scope.refsDigest) {
-      throw new HearthRuntimeError('INVALID_GIT_HISTORY_SCOPE', 'The history range changed. Refresh and try again.', true);
+      throw new HearthRuntimeError(
+        'INVALID_GIT_HISTORY_SCOPE',
+        'The history range changed. Refresh and try again.',
+        true,
+      );
     }
   }
 
@@ -1322,7 +1852,17 @@ export class GitManager {
     const fields = value.split('\0');
     const items: GitHistoryItem[] = [];
     for (let index = 0; index + 8 < fields.length; index += 9) {
-      const [id = '', parents = '', subject = '', message = '', author = '', authorEmail = '', authoredAt = '', committedAt = '', decorations = ''] = fields.slice(index, index + 9);
+      const [
+        id = '',
+        parents = '',
+        subject = '',
+        message = '',
+        author = '',
+        authorEmail = '',
+        authoredAt = '',
+        committedAt = '',
+        decorations = '',
+      ] = fields.slice(index, index + 9);
       if (!id) continue;
       items.push({
         id,
@@ -1345,7 +1885,9 @@ export class GitManager {
     for (const rawDecoration of value.split(',')) {
       const decoration = rawDecoration.trim();
       const isHead = decoration.startsWith('HEAD -> ');
-      const fullName = isHead ? decoration.slice('HEAD -> '.length) : decoration.replace(/^tag:\s*/, '');
+      const fullName = isHead
+        ? decoration.slice('HEAD -> '.length)
+        : decoration.replace(/^tag:\s*/, '');
       if (GIT_REMOTE_HEAD_DECORATION.test(fullName)) continue;
       if (fullName.startsWith('refs/heads/')) {
         refs.push({
@@ -1376,7 +1918,8 @@ export class GitManager {
   /** Produces Git-native message, author, and commit-date filters without shell interpolation. */
   private historyFilterArgs(filter: GitHistoryFilter): string[] {
     const args: string[] = [];
-    if (filter.query) args.push('--regexp-ignore-case', '--fixed-strings', `--grep=${filter.query}`);
+    if (filter.query)
+      args.push('--regexp-ignore-case', '--fixed-strings', `--grep=${filter.query}`);
     for (const email of filter.authorEmails) args.push(`--author=<${email}>`);
     if (filter.after) args.push(`--since=${filter.after}`);
     if (filter.before) args.push(`--until=${filter.before}`);
@@ -1384,8 +1927,18 @@ export class GitManager {
   }
 
   /** Resolves a hash-prefix search only when the commit belongs to the requested snapshot history. */
-  private async readHashHistoryPage(root: string, scope: GitHistoryScope, query: string, filter: GitHistoryFilter) {
-    const commit = await this.optionalGit(root, ['rev-parse', '--verify', '--end-of-options', `${query}^{commit}`]);
+  private async readHashHistoryPage(
+    root: string,
+    scope: GitHistoryScope,
+    query: string,
+    filter: GitHistoryFilter,
+  ) {
+    const commit = await this.optionalGit(root, [
+      'rev-parse',
+      '--verify',
+      '--end-of-options',
+      `${query}^{commit}`,
+    ]);
     if (!commit)
       return GitHistoryPageSchema.parse({
         snapshotScope: scope,
@@ -1395,7 +1948,16 @@ export class GitManager {
     let belongsToScope = false;
     if (scope.mode === 'all') {
       await this.assertHistoryRefsDigest(root, scope);
-      belongsToScope = Boolean(await this.optionalGit(root, ['for-each-ref', `--contains=${commit}`, '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags']));
+      belongsToScope = Boolean(
+        await this.optionalGit(root, [
+          'for-each-ref',
+          `--contains=${commit}`,
+          '--format=%(refname)',
+          'refs/heads',
+          'refs/remotes',
+          'refs/tags',
+        ]),
+      );
     } else {
       for (const head of scope.heads) {
         try {
@@ -1414,11 +1976,25 @@ export class GitManager {
         nextCursor: null,
       });
     const format = '%H%x00%P%x00%s%x00%B%x00%an%x00%ae%x00%aI%x00%cI%x00%D';
-    const output = await this.git(root, ['show', '-s', '-z', `--format=${format}`, '--decorate=full', commit, '--']);
+    const output = await this.git(root, [
+      'show',
+      '-s',
+      '-z',
+      `--format=${format}`,
+      '--decorate=full',
+      commit,
+      '--',
+    ]);
     const item = this.parseHistoryItems(output.stdout)[0];
     const timestamp = item ? Date.parse(item.committedAt) : Number.NaN;
-    const authorMatches = !item || filter.authorEmails.length === 0 || filter.authorEmails.some((email) => email.toLowerCase() === item.authorEmail.toLowerCase());
-    const dateMatches = !item || ((!filter.after || timestamp >= Date.parse(filter.after)) && (!filter.before || timestamp < Date.parse(filter.before)));
+    const authorMatches =
+      !item ||
+      filter.authorEmails.length === 0 ||
+      filter.authorEmails.some((email) => email.toLowerCase() === item.authorEmail.toLowerCase());
+    const dateMatches =
+      !item ||
+      ((!filter.after || timestamp >= Date.parse(filter.after)) &&
+        (!filter.before || timestamp < Date.parse(filter.before)));
     return GitHistoryPageSchema.parse({
       snapshotScope: scope,
       items: item && authorMatches && dateMatches ? [item] : [],
@@ -1441,7 +2017,10 @@ export class GitManager {
   }
 
   /** Revalidates immutable commit revisions and the all-refs snapshot before reading history. */
-  private async resolveHistoryScope(root: string, input: GitHistoryScope): Promise<GitHistoryScope> {
+  private async resolveHistoryScope(
+    root: string,
+    input: GitHistoryScope,
+  ): Promise<GitHistoryScope> {
     const parsed = GitHistoryScopeSchema.parse(input);
     if (parsed.mode === 'all') {
       await this.assertHistoryRefsDigest(root, parsed);
@@ -1449,7 +2028,12 @@ export class GitManager {
     }
     for (const head of parsed.heads) {
       const revision = await this.verifyRef(root, head.revision);
-      if (revision !== head.revision) throw new HearthRuntimeError('INVALID_GIT_HISTORY_SCOPE', 'The history range changed. Refresh and try again.', true);
+      if (revision !== head.revision)
+        throw new HearthRuntimeError(
+          'INVALID_GIT_HISTORY_SCOPE',
+          'The history range changed. Refresh and try again.',
+          true,
+        );
     }
     return parsed;
   }
@@ -1474,8 +2058,16 @@ export class GitManager {
 
   private decodeCursor(value: string): HistoryCursor {
     try {
-      const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as Partial<HistoryCursor>;
-      if (typeof parsed.scopeSignature !== 'string' || typeof parsed.filterSignature !== 'string' || !Number.isInteger(parsed.offset) || (parsed.offset ?? -1) < 0) throw new Error();
+      const parsed = JSON.parse(
+        Buffer.from(value, 'base64url').toString('utf8'),
+      ) as Partial<HistoryCursor>;
+      if (
+        typeof parsed.scopeSignature !== 'string' ||
+        typeof parsed.filterSignature !== 'string' ||
+        !Number.isInteger(parsed.offset) ||
+        (parsed.offset ?? -1) < 0
+      )
+        throw new Error();
       return {
         scopeSignature: parsed.scopeSignature,
         offset: parsed.offset as number,
@@ -1491,7 +2083,11 @@ export class GitManager {
     try {
       await this.git(root, args, GIT_REMOTE_TIMEOUT_MS);
     } catch (error) {
-      if (!fastForward && error instanceof HearthRuntimeError && /reconcile divergent branches|requires a strategy/i.test(error.message)) {
+      if (
+        !fastForward &&
+        error instanceof HearthRuntimeError &&
+        /reconcile divergent branches|requires a strategy/i.test(error.message)
+      ) {
         await this.git(root, ['pull', '--no-rebase', ...target], GIT_REMOTE_TIMEOUT_MS);
       } else throw error;
     }
@@ -1499,8 +2095,10 @@ export class GitManager {
 
   private async push(root: string, input: GitRemoteActionInput, force: boolean): Promise<void> {
     const args = ['push', ...(force ? ['--force-with-lease'] : [])];
-    if (input.remote && input.branch) args.push('--set-upstream', input.remote, `HEAD:${input.branch}`);
-    else if (input.action === 'publish') args.push('--set-upstream', input.remote ?? 'origin', 'HEAD');
+    if (input.remote && input.branch)
+      args.push('--set-upstream', input.remote, `HEAD:${input.branch}`);
+    else if (input.action === 'publish')
+      args.push('--set-upstream', input.remote ?? 'origin', 'HEAD');
     await this.git(root, args, GIT_REMOTE_TIMEOUT_MS);
   }
 }
@@ -1520,6 +2118,7 @@ function boundCommitContextPatch(value: string, didHitOutputLimit: boolean): str
   const exceedsContextLimit = Buffer.byteLength(trimmed, 'utf8') > COMMIT_CONTEXT_PATCH_LIMIT;
   if (!didHitOutputLimit && !exceedsContextLimit) return trimmed;
   if (!trimmed) return COMMIT_CONTEXT_PATCH_OMITTED;
-  const prefixLimit = COMMIT_CONTEXT_PATCH_LIMIT - Buffer.byteLength(COMMIT_CONTEXT_PATCH_TRUNCATED, 'utf8');
+  const prefixLimit =
+    COMMIT_CONTEXT_PATCH_LIMIT - Buffer.byteLength(COMMIT_CONTEXT_PATCH_TRUNCATED, 'utf8');
   return `${truncateUtf8(trimmed, prefixLimit).trimEnd()}${COMMIT_CONTEXT_PATCH_TRUNCATED}`;
 }

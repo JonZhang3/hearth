@@ -3,7 +3,13 @@ import type { GitFileArea, GitFileChange } from '@hearth/contracts';
 import { projectSourceControlFileTree } from './source-control-file-tree';
 
 // Keep working changes before staged changes in both list and tree views.
-const AREA_ORDER: readonly GitFileArea[] = ['conflict', 'committed', 'unstaged', 'untracked', 'staged'];
+const AREA_ORDER: readonly GitFileArea[] = [
+  'conflict',
+  'committed',
+  'unstaged',
+  'untracked',
+  'staged',
+];
 
 export interface SourceControlActionPaths {
   discard: readonly string[];
@@ -28,19 +34,30 @@ export interface SourceControlTreeRow {
 }
 
 /** Returns the operations permitted for one area and a complete descendant set. */
-function createActionPaths(area: GitFileArea, changes: readonly GitFileChange[]): SourceControlActionPaths {
+function createActionPaths(
+  area: GitFileArea,
+  changes: readonly GitFileChange[],
+): SourceControlActionPaths {
   const paths = changes.map((change) => change.path);
   switch (area) {
-    case 'conflict': return { discard: [], stage: paths, unstage: [] };
-    case 'staged': return { discard: [], stage: [], unstage: paths };
+    case 'conflict':
+      return { discard: [], stage: paths, unstage: [] };
+    case 'staged':
+      return { discard: [], stage: [], unstage: paths };
     case 'unstaged':
-    case 'untracked': return { discard: paths, stage: paths, unstage: [] };
-    default: return { discard: [], stage: [], unstage: [] };
+    case 'untracked':
+      return { discard: paths, stage: paths, unstage: [] };
+    default:
+      return { discard: [], stage: [], unstage: [] };
   }
 }
 
 /** Creates a file row with an optional parent-directory label for list presentation. */
-function createFileRow(change: GitFileChange, depth: number, showParentPath: boolean): SourceControlTreeRow {
+function createFileRow(
+  change: GitFileChange,
+  depth: number,
+  showParentPath: boolean,
+): SourceControlTreeRow {
   const pathParts = change.path.split('/');
   const label = pathParts.pop() ?? change.path;
   return {
@@ -76,7 +93,9 @@ export function projectSourceControlRows(
 
   const rows: SourceControlTreeRow[] = [];
   for (const area of AREA_ORDER) {
-    const areaEntries = entriesByArea.get(area)?.toSorted((left, right) => left.path.localeCompare(right.path));
+    const areaEntries = entriesByArea
+      .get(area)
+      ?.toSorted((left, right) => left.path.localeCompare(right.path));
     if (!areaEntries?.length) continue;
     const expanded = !collapsedAreas.has(area);
     rows.push({
@@ -99,9 +118,8 @@ export function projectSourceControlRows(
       continue;
     }
 
-    for (const projected of projectSourceControlFileTree(
-      areaEntries,
-      (path) => collapsedPaths.has(`${area}:${path}`),
+    for (const projected of projectSourceControlFileTree(areaEntries, (path) =>
+      collapsedPaths.has(`${area}:${path}`),
     )) {
       if (projected.kind === 'file') {
         rows.push(createFileRow(projected.file, projected.depth, false));

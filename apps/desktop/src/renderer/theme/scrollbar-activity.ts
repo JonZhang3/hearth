@@ -18,7 +18,8 @@ export function createScrollbarActivity(clock: ScrollbarClock = window) {
         deadlines.delete(target);
       } else nextDeadline = Math.min(nextDeadline, deadline);
     }
-    if (Number.isFinite(nextDeadline)) timer = clock.setTimeout(expire, Math.max(0, nextDeadline - now));
+    if (Number.isFinite(nextDeadline))
+      timer = clock.setTimeout(expire, Math.max(0, nextDeadline - now));
   };
 
   return {
@@ -43,10 +44,19 @@ export function createScrollbarActivity(clock: ScrollbarClock = window) {
 export function installNativeScrollbarActivity(doc: Document = document): () => void {
   const activity = createScrollbarActivity();
   const onScroll = (event: Event): void => {
-    const target = event.target instanceof HTMLElement
-      ? event.target
-      : event.target === doc && doc.scrollingElement instanceof HTMLElement ? doc.scrollingElement : null;
-    if (!target || target.closest('.no-scrollbar, .scrollbar-hide, .terminal-host, .file-monaco-editor-host, .file-monaco-diff-host')) return;
+    const target =
+      event.target instanceof HTMLElement
+        ? event.target
+        : event.target === doc && doc.scrollingElement instanceof HTMLElement
+          ? doc.scrollingElement
+          : null;
+    if (
+      !target ||
+      target.closest(
+        '.no-scrollbar, .scrollbar-hide, .terminal-host, .file-monaco-editor-host, .file-monaco-diff-host',
+      )
+    )
+      return;
     activity.mark(target);
   };
   doc.addEventListener('scroll', onScroll, { capture: true, passive: true });

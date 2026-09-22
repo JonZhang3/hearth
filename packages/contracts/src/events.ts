@@ -1,26 +1,86 @@
 import { z } from 'zod';
-import { ProviderApplicationSettingsSchema, ProviderInstanceIdSchema, ProviderKindSchema, ProviderMaintenanceInfoSchema, ProviderSnapshotSchema, ThreadIdSchema, TurnIdSchema } from './provider.ts';
+import {
+  ProviderApplicationSettingsSchema,
+  ProviderInstanceIdSchema,
+  ProviderKindSchema,
+  ProviderMaintenanceInfoSchema,
+  ProviderSnapshotSchema,
+  ThreadIdSchema,
+  TurnIdSchema,
+} from './provider.ts';
 import { RuntimeInstanceIdSchema, TerminalRuntimeEventSchema } from './terminal.ts';
 import { ProjectCloneProgressEventSchema, WorkspaceIdSchema } from './workspace.ts';
 import { FileChangedEventSchema } from './files.ts';
 import { GitChangedEventSchema } from './git.ts';
-import { ChatActivitySchema, ChatMessageIdSchema, ChatMessageSchema, ChatThreadSchema, ChatTurnFileSummarySchema, AgentNavigationEventSchema } from './chat.ts';
+import {
+  ChatActivitySchema,
+  ChatMessageIdSchema,
+  ChatMessageSchema,
+  ChatThreadSchema,
+  ChatTurnFileSummarySchema,
+  AgentNavigationEventSchema,
+} from './chat.ts';
 
 export const RuntimeEventTypeSchema = z.enum([
-  'provider.changed', 'session.started', 'session.state.changed', 'session.exited',
-  'thread.recovery.failed', 'turn.started', 'turn.completed', 'turn.interrupted', 'turn.failed',
-  'content.delta', 'content.completed', 'plan.delta', 'plan.completed', 'item.started', 'item.updated', 'item.completed',
-  'approval.requested', 'approval.resolved', 'userInput.requested', 'userInput.resolved',
-  'thread.forked', 'thread.history.changed', 'turn.steer.accepted', 'turn.steer.rejected',
-  'runtime.warning', 'runtime.error', 'thread.metadata.updated',
-  'codex.plan.updated', 'codex.diff.updated', 'codex.command.updated', 'codex.fileChange.updated',
-  'codex.mcp.updated', 'codex.hook.updated', 'codex.usage.updated', 'codex.rateLimits.updated', 'codex.model.rerouted',
-  'claude.task.updated', 'claude.subagent.updated', 'claude.hook.updated', 'claude.files.updated', 'claude.usage.updated',
-  'claude.permission.denied', 'claude.commands.changed',
-  'opencode.message.updated', 'opencode.todo.updated', 'opencode.diff.updated', 'opencode.permission.updated',
-  'opencode.question.updated', 'opencode.session.status', 'opencode.usage.updated',
-  'pi.queue.updated', 'pi.compaction.updated', 'pi.retry.updated', 'pi.model.updated', 'pi.thinking.updated', 'pi.usage.updated',
-  'pi.resources.updated', 'pi.extensionUi.requested', 'pi.extensionUi.updated',
+  'provider.changed',
+  'session.started',
+  'session.state.changed',
+  'session.exited',
+  'thread.recovery.failed',
+  'turn.started',
+  'turn.completed',
+  'turn.interrupted',
+  'turn.failed',
+  'content.delta',
+  'content.completed',
+  'plan.delta',
+  'plan.completed',
+  'item.started',
+  'item.updated',
+  'item.completed',
+  'approval.requested',
+  'approval.resolved',
+  'userInput.requested',
+  'userInput.resolved',
+  'thread.forked',
+  'thread.history.changed',
+  'turn.steer.accepted',
+  'turn.steer.rejected',
+  'runtime.warning',
+  'runtime.error',
+  'thread.metadata.updated',
+  'codex.plan.updated',
+  'codex.diff.updated',
+  'codex.command.updated',
+  'codex.fileChange.updated',
+  'codex.mcp.updated',
+  'codex.hook.updated',
+  'codex.usage.updated',
+  'codex.rateLimits.updated',
+  'codex.model.rerouted',
+  'claude.task.updated',
+  'claude.subagent.updated',
+  'claude.hook.updated',
+  'claude.files.updated',
+  'claude.usage.updated',
+  'claude.permission.denied',
+  'claude.commands.changed',
+  'opencode.message.updated',
+  'opencode.todo.updated',
+  'opencode.diff.updated',
+  'opencode.permission.updated',
+  'opencode.question.updated',
+  'opencode.session.status',
+  'opencode.usage.updated',
+  'pi.queue.updated',
+  'pi.compaction.updated',
+  'pi.retry.updated',
+  'pi.model.updated',
+  'pi.thinking.updated',
+  'pi.usage.updated',
+  'pi.resources.updated',
+  'pi.extensionUi.requested',
+  'pi.extensionUi.updated',
 ]);
 export type RuntimeEventType = z.infer<typeof RuntimeEventTypeSchema>;
 
@@ -36,20 +96,41 @@ export type ProviderContentDeltaPayload = z.infer<typeof ProviderContentDeltaPay
 export const ProviderToolActivityPayloadSchema = z.object({
   toolName: z.string().trim().min(1),
   toolCallId: z.string().min(1).optional(),
-  itemType: z.enum([
-    'command', 'file-read', 'file-change', 'search', 'mcp', 'subagent',
-    'web-search', 'image-view', 'plan', 'compaction', 'tool',
-  ]).default('tool'),
+  itemType: z
+    .enum([
+      'command',
+      'file-read',
+      'file-change',
+      'search',
+      'mcp',
+      'subagent',
+      'web-search',
+      'image-view',
+      'plan',
+      'compaction',
+      'tool',
+    ])
+    .default('tool'),
   action: z.enum(['read', 'edit', 'run', 'search', 'tool']),
   title: z.string().trim().min(1).max(512).optional(),
   target: z.string().optional(),
   detail: z.string().optional(),
   input: z.unknown().optional(),
-  result: z.object({
-    structured: z.unknown().optional(),
-    images: z.array(z.object({ mimeType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), data: z.string().max(14 * 1024 * 1024) })).max(8).optional(),
-    links: z.array(z.object({ url: z.string(), label: z.string() })).optional(),
-  }).optional(),
+  result: z
+    .object({
+      structured: z.unknown().optional(),
+      images: z
+        .array(
+          z.object({
+            mimeType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']),
+            data: z.string().max(14 * 1024 * 1024),
+          }),
+        )
+        .max(8)
+        .optional(),
+      links: z.array(z.object({ url: z.string(), label: z.string() })).optional(),
+    })
+    .optional(),
   outputDelta: z.string().optional(),
   exitCode: z.number().int().optional(),
   changedFiles: z.array(z.string()).optional(),
@@ -59,10 +140,16 @@ export const ProviderToolActivityPayloadSchema = z.object({
 export type ProviderToolActivityPayload = z.infer<typeof ProviderToolActivityPayloadSchema>;
 
 export const ProviderRuntimeEventSchema = z.object({
-  eventId: z.string().min(1), type: RuntimeEventTypeSchema, createdAt: z.string().datetime(),
-  provider: ProviderKindSchema.optional(), providerInstanceId: ProviderInstanceIdSchema.optional(),
-  threadId: ThreadIdSchema.optional(), turnId: TurnIdSchema.optional(), itemId: z.string().optional(),
-  requestId: z.string().optional(), payload: z.record(z.string(), z.unknown()),
+  eventId: z.string().min(1),
+  type: RuntimeEventTypeSchema,
+  createdAt: z.string().datetime(),
+  provider: ProviderKindSchema.optional(),
+  providerInstanceId: ProviderInstanceIdSchema.optional(),
+  threadId: ThreadIdSchema.optional(),
+  turnId: TurnIdSchema.optional(),
+  itemId: z.string().optional(),
+  requestId: z.string().optional(),
+  payload: z.record(z.string(), z.unknown()),
   providerRefs: z.record(z.string(), z.string()).optional(),
 });
 export type ProviderRuntimeEvent = z.infer<typeof ProviderRuntimeEventSchema>;
@@ -95,10 +182,20 @@ export const ChatUpdatedEventSchema = z.object({
   summaryChange: z.enum(['immediate', 'response', 'none']).optional(),
 });
 export type ChatUpdatedEvent = z.infer<typeof ChatUpdatedEventSchema>;
-export const RuntimeEventSchema = z.union([ProviderRuntimeEventSchema, ChatUpdatedEventSchema, AgentNavigationEventSchema, TerminalRuntimeEventSchema, ProjectCloneProgressEventSchema, FileChangedEventSchema, GitChangedEventSchema]);
+export const RuntimeEventSchema = z.union([
+  ProviderRuntimeEventSchema,
+  ChatUpdatedEventSchema,
+  AgentNavigationEventSchema,
+  TerminalRuntimeEventSchema,
+  ProjectCloneProgressEventSchema,
+  FileChangedEventSchema,
+  GitChangedEventSchema,
+]);
 export type RuntimeEvent = z.infer<typeof RuntimeEventSchema>;
 export const RuntimeEventEnvelopeSchema = z.object({
-  kind: z.literal('event'), runtimeInstanceId: RuntimeInstanceIdSchema,
-  sequence: z.number().int().nonnegative(), event: RuntimeEventSchema,
+  kind: z.literal('event'),
+  runtimeInstanceId: RuntimeInstanceIdSchema,
+  sequence: z.number().int().nonnegative(),
+  event: RuntimeEventSchema,
 });
 export type RuntimeEventEnvelope = z.infer<typeof RuntimeEventEnvelopeSchema>;

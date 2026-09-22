@@ -27,7 +27,9 @@ describe('Runtime signal ownership', () => {
   test('keeps Runtime available when the development terminal broadcasts SIGINT', async () => {
     const signal = createSignalTarget();
     let shutdownCount = 0;
-    registerRuntimeSignalHandlers(signal.target, async () => { shutdownCount += 1; });
+    registerRuntimeSignalHandlers(signal.target, async () => {
+      shutdownCount += 1;
+    });
 
     signal.listeners.SIGINT?.();
     await Promise.resolve();
@@ -39,7 +41,9 @@ describe('Runtime signal ownership', () => {
   test('shuts Runtime down gracefully when Main sends SIGTERM', async () => {
     const signal = createSignalTarget();
     let shutdownCount = 0;
-    registerRuntimeSignalHandlers(signal.target, async () => { shutdownCount += 1; });
+    registerRuntimeSignalHandlers(signal.target, async () => {
+      shutdownCount += 1;
+    });
 
     signal.listeners.SIGTERM?.();
     await new Promise<void>((resolve) => setImmediate(resolve));

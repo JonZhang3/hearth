@@ -12,13 +12,18 @@ function isRemoteHeadRef(ref: GitHistoryRef, remoteNames: readonly string[]): bo
   if (SIMPLE_REMOTE_HEAD_REF.test(ref.fullName)) return true;
   return remoteNames.some((remoteName) => {
     const value = ref.fullName.slice(`refs/remotes/${remoteName}/`.length);
-    return ref.fullName.startsWith(`refs/remotes/${remoteName}/`)
-      && (value === 'HEAD' || value.startsWith('HEAD -> '));
+    return (
+      ref.fullName.startsWith(`refs/remotes/${remoteName}/`) &&
+      (value === 'HEAD' || value.startsWith('HEAD -> '))
+    );
   });
 }
 
 /** Resolves a remote branch name using configured remotes instead of guessing at slash boundaries. */
-function resolveRemoteBranchName(ref: GitHistoryRef, remoteNames: readonly string[]): string | undefined {
+function resolveRemoteBranchName(
+  ref: GitHistoryRef,
+  remoteNames: readonly string[],
+): string | undefined {
   if (ref.kind !== 'remote') return undefined;
   for (const remoteName of remoteNames) {
     const prefix = `refs/remotes/${remoteName}/`;
@@ -40,20 +45,28 @@ export function getDisplayHistoryRefs(
   );
   const matchingRemoteCounts = new Map<string, number>();
   for (const { ref, remoteBranchName } of candidates) {
-    if (ref.kind !== 'remote' || !remoteBranchName || !localBranchNames.has(remoteBranchName)) continue;
-    matchingRemoteCounts.set(remoteBranchName, (matchingRemoteCounts.get(remoteBranchName) ?? 0) + 1);
+    if (ref.kind !== 'remote' || !remoteBranchName || !localBranchNames.has(remoteBranchName))
+      continue;
+    matchingRemoteCounts.set(
+      remoteBranchName,
+      (matchingRemoteCounts.get(remoteBranchName) ?? 0) + 1,
+    );
   }
 
   return candidates
-    .filter(({ ref, remoteBranchName }) => (
-      ref.kind !== 'remote'
-      || !remoteBranchName
-      || !localBranchNames.has(remoteBranchName)
-      || matchingRemoteCounts.get(remoteBranchName) !== 1
-    ))
+    .filter(
+      ({ ref, remoteBranchName }) =>
+        ref.kind !== 'remote' ||
+        !remoteBranchName ||
+        !localBranchNames.has(remoteBranchName) ||
+        matchingRemoteCounts.get(remoteBranchName) !== 1,
+    )
     .toSorted((left, right) => {
-      const rank = (ref: GitHistoryRef): number => ref.isHead ? 0 : ref.kind === 'local' ? 1 : ref.kind === 'remote' ? 2 : 3;
-      return rank(left.ref) - rank(right.ref) || left.ref.fullName.localeCompare(right.ref.fullName);
+      const rank = (ref: GitHistoryRef): number =>
+        ref.isHead ? 0 : ref.kind === 'local' ? 1 : ref.kind === 'remote' ? 2 : 3;
+      return (
+        rank(left.ref) - rank(right.ref) || left.ref.fullName.localeCompare(right.ref.fullName)
+      );
     })
     .map(({ ref }) => ({ ref }));
 }

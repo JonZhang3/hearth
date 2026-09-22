@@ -14,10 +14,15 @@ export const SCROLLBAR_THUMB_SIZE = 6;
 type ScrollbarStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 /** Reads only supported scrollbar preferences and otherwise follows the system. */
-export function readStoredScrollbarPreference(storage?: Pick<ScrollbarStorage, 'getItem'>): ScrollbarPreference {
+export function readStoredScrollbarPreference(
+  storage?: Pick<ScrollbarStorage, 'getItem'>,
+): ScrollbarPreference {
   try {
-    const value = storage?.getItem(SCROLLBAR_PREFERENCE_STORAGE_KEY)
-      ?? (typeof window === 'undefined' ? null : window.localStorage.getItem(SCROLLBAR_PREFERENCE_STORAGE_KEY));
+    const value =
+      storage?.getItem(SCROLLBAR_PREFERENCE_STORAGE_KEY) ??
+      (typeof window === 'undefined'
+        ? null
+        : window.localStorage.getItem(SCROLLBAR_PREFERENCE_STORAGE_KEY));
     if (value === 'system' || value === 'always' || value === 'when-scrolling') return value;
   } catch {
     // System behavior remains the safe default when persistence is unavailable.

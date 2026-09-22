@@ -1,6 +1,6 @@
-"use client";
+'use client';
 
-import { motion, MotionConfig, useReducedMotion } from "motion/react";
+import { motion, MotionConfig, useReducedMotion } from 'motion/react';
 import {
   createContext,
   useCallback,
@@ -9,9 +9,9 @@ import {
   useMemo,
   useState,
   type ReactNode,
-} from "react";
-import { SPRING_LAYOUT, SPRING_PRESS } from "@hearth/ui/lib/ease";
-import { cn } from "@hearth/ui/lib/utils";
+} from 'react';
+import { SPRING_LAYOUT, SPRING_PRESS } from '@hearth/ui/lib/ease';
+import { cn } from '@hearth/ui/lib/utils';
 
 type RadioCtx = {
   value: string;
@@ -24,7 +24,7 @@ const RadioCtx = createContext<RadioCtx | null>(null);
 function useRadioGroup() {
   const ctx = useContext(RadioCtx);
   if (!ctx) {
-    throw new Error("RadioGroupItem must be used inside <RadioGroup>");
+    throw new Error('RadioGroupItem must be used inside <RadioGroup>');
   }
   return ctx;
 }
@@ -35,16 +35,16 @@ export interface RadioGroupProps {
   onValueChange?: (value: string) => void;
   children: ReactNode;
   className?: string;
-  orientation?: "vertical" | "horizontal";
+  orientation?: 'vertical' | 'horizontal';
 }
 
 export function RadioGroup({
   value,
-  defaultValue = "",
+  defaultValue = '',
   onValueChange,
   children,
   className,
-  orientation = "vertical",
+  orientation = 'vertical',
 }: RadioGroupProps) {
   const [internal, setInternal] = useState(defaultValue);
   const layoutId = useId();
@@ -69,8 +69,8 @@ export function RadioGroup({
         <div
           role="radiogroup"
           className={cn(
-            "flex gap-3",
-            orientation === "vertical" ? "flex-col" : "flex-row flex-wrap",
+            'flex gap-3',
+            orientation === 'vertical' ? 'flex-col' : 'flex-row flex-wrap',
             className,
           )}
         >
@@ -105,11 +105,7 @@ export function RadioGroupItem({
   return (
     <label
       htmlFor={id}
-      className={cn(
-        "inline-flex items-center gap-3",
-        disabled && "cursor-not-allowed",
-        className,
-      )}
+      className={cn('inline-flex items-center gap-3', disabled && 'cursor-not-allowed', className)}
     >
       <motion.button
         id={id}
@@ -120,14 +116,12 @@ export function RadioGroupItem({
         onClick={() => !disabled && setValue(value)}
         whileTap={reduce || disabled ? undefined : { scale: 0.92 }}
         transition={SPRING_PRESS}
-        data-state={selected ? "checked" : "unchecked"}
+        data-state={selected ? 'checked' : 'unchecked'}
         className={cn(
-          "relative inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 outline-none transition-colors duration-200",
-          "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-          "disabled:cursor-not-allowed disabled:opacity-60",
-          selected
-            ? "border-primary"
-            : "border-muted-foreground/50 hover:border-muted-foreground",
+          'relative inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 outline-none transition-colors duration-200',
+          'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+          'disabled:cursor-not-allowed disabled:opacity-60',
+          selected ? 'border-primary' : 'border-muted-foreground/50 hover:border-muted-foreground',
         )}
       >
         {selected ? (
@@ -139,7 +133,7 @@ export function RadioGroupItem({
         ) : null}
       </motion.button>
       {label ? (
-        <span className={cn("select-none text-sm text-foreground", disabled && "opacity-60")}>
+        <span className={cn('select-none text-sm text-foreground', disabled && 'opacity-60')}>
           {label}
         </span>
       ) : null}

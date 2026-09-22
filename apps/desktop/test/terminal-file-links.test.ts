@@ -1,6 +1,10 @@
 import { expect, test } from 'bun:test';
 import { Terminal } from '@xterm/headless';
-import { findTerminalFileLinks, isPrimaryTerminalLinkActivation, terminalLinkRange } from '../src/renderer/features/terminal/terminal-file-links';
+import {
+  findTerminalFileLinks,
+  isPrimaryTerminalLinkActivation,
+  terminalLinkRange,
+} from '../src/renderer/features/terminal/terminal-file-links';
 
 test('finds local paths and separates source positions', () => {
   expect(findTerminalFileLinks('at ./src/index.ts:12:4 and /tmp/output.log')).toEqual([
@@ -40,13 +44,15 @@ test('maps UTF-16 link offsets through wide and emoji terminal cells', async () 
     const [link] = findTerminalFileLinks(text);
     expect(line).toBeDefined();
     expect(link).toBeDefined();
-    expect(terminalLinkRange(
-      [line!],
-      0,
-      link!.startIndex,
-      link!.startIndex + link!.text.length - 1,
-      terminal.cols,
-    )).toEqual({ start: { x: 6, y: 1 }, end: { x: 14, y: 1 } });
+    expect(
+      terminalLinkRange(
+        [line!],
+        0,
+        link!.startIndex,
+        link!.startIndex + link!.text.length - 1,
+        terminal.cols,
+      ),
+    ).toEqual({ start: { x: 6, y: 1 }, end: { x: 14, y: 1 } });
   } finally {
     terminal.dispose();
   }
@@ -57,17 +63,21 @@ test('maps links across a wide-character wrap without inserting padding cells', 
   try {
     const text = '前 ./文件.ts';
     await new Promise<void>((resolve) => terminal.write(text, resolve));
-    const lines = [terminal.buffer.active.getLine(0), terminal.buffer.active.getLine(1)].filter((line) => line !== undefined);
+    const lines = [terminal.buffer.active.getLine(0), terminal.buffer.active.getLine(1)].filter(
+      (line) => line !== undefined,
+    );
     const [link] = findTerminalFileLinks(text);
     expect(lines[1]?.isWrapped).toBeTrue();
     expect(link).toBeDefined();
-    expect(terminalLinkRange(
-      lines,
-      0,
-      link!.startIndex,
-      link!.startIndex + link!.text.length - 1,
-      terminal.cols,
-    )).toEqual({ start: { x: 4, y: 1 }, end: { x: 5, y: 2 } });
+    expect(
+      terminalLinkRange(
+        lines,
+        0,
+        link!.startIndex,
+        link!.startIndex + link!.text.length - 1,
+        terminal.cols,
+      ),
+    ).toEqual({ start: { x: 4, y: 1 }, end: { x: 5, y: 2 } });
   } finally {
     terminal.dispose();
   }

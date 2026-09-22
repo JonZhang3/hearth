@@ -21,7 +21,12 @@ describe('Source Control commit file projection', () => {
       'apps/desktop/src/main.ts',
       'README.md',
     ]);
-    expect(rows[0]).toMatchObject({ kind: 'file', depth: 1, label: 'package.json', secondaryLabel: 'apps/desktop' });
+    expect(rows[0]).toMatchObject({
+      kind: 'file',
+      depth: 1,
+      label: 'package.json',
+      secondaryLabel: 'apps/desktop',
+    });
     expect(rows[2]).toMatchObject({ kind: 'file', label: 'README.md', secondaryLabel: '' });
     expect(rows[2]?.kind === 'file' ? rows[2].file.previousPath : undefined).toBe('README.old.md');
   });
@@ -49,19 +54,31 @@ describe('Source Control commit file projection', () => {
     const collapsedRows = projectHistoryFileRows(files, 'tree', 'commit-a', collapsed);
     const otherCommitRows = projectHistoryFileRows(files, 'tree', 'commit-b', collapsed);
 
-    expect(collapsedRows.find((row) => row.path === 'apps/desktop')).toMatchObject({ expanded: false });
+    expect(collapsedRows.find((row) => row.path === 'apps/desktop')).toMatchObject({
+      expanded: false,
+    });
     expect(collapsedRows.some((row) => row.path === 'apps/desktop/src')).toBeFalse();
-    expect(otherCommitRows.find((row) => row.path === 'apps/desktop')).toMatchObject({ expanded: true });
+    expect(otherCommitRows.find((row) => row.path === 'apps/desktop')).toMatchObject({
+      expanded: true,
+    });
   });
 
   test('retains worktree areas and separates duplicate paths for file actions', () => {
-    const rows = projectHistoryFileRows([
-      { path: 'src/main.ts', status: 'modified', area: 'staged' },
-      { path: 'src/main.ts', status: 'modified', area: 'unstaged' },
-    ], 'tree', 'worktree', new Set());
+    const rows = projectHistoryFileRows(
+      [
+        { path: 'src/main.ts', status: 'modified', area: 'staged' },
+        { path: 'src/main.ts', status: 'modified', area: 'unstaged' },
+      ],
+      'tree',
+      'worktree',
+      new Set(),
+    );
 
     expect(rows[0]).toMatchObject({ kind: 'directory', label: 'src', fileCount: 2 });
-    expect(rows.filter((row) => row.kind === 'file').map((row) => row.file.area)).toEqual(['staged', 'unstaged']);
+    expect(rows.filter((row) => row.kind === 'file').map((row) => row.file.area)).toEqual([
+      'staged',
+      'unstaged',
+    ]);
     expect(new Set(rows.filter((row) => row.kind === 'file').map((row) => row.id)).size).toBe(2);
   });
 });

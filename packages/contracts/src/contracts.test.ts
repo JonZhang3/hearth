@@ -1,67 +1,191 @@
 import { describe, expect, test } from 'bun:test';
-import { ApplicationSessionSchema, AvailableExternalApplicationSchema, BrowserGuestRegistrationSchema, BrowserPreviewFrameSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, OpenWithApplicationInputSchema, DirectoryEntrySchema, FileCreateOutcomeSchema, FileRenameOutcomeSchema, FileSearchInputSchema, FileSearchResultSchema, GenerateCommitMessageResultSchema, GitChangedEventSchema, GitChangeInputSchema, GitCompareInputSchema, GitCompareResultSchema, GitDiffSourceSchema, GitDiffTabSchema, GitHistoryAuthorsResultSchema, GitHistoryCountResultSchema, GitHistoryInputSchema, GitHistoryItemSchema, GitTagCreateInputSchema, PlaceholderTabSchema, ProjectAddResultSchema, ProjectCloneInputSchema, ProjectCloneProgressEventSchema, ProjectCreateInputSchema, parseProjectCloneRemoteUrl, parseRuntimeResult, ProviderApplicationSettingsPatchSchema, ProviderApplicationSettingsSchema, ProviderAuthSchema, ProviderCapabilitiesSchema, ProviderModelSchema, ProviderResumeCursorSchema, RUNTIME_PROTOCOL_VERSION, RuntimeReadyEventSchema, RuntimeRequestSchema, RuntimeResponseSchema, RuntimeWireMessageSchema, TerminalAgentProviderSessionSchema, TerminalLinkClassificationSchema, TerminalLinkTargetSchema, TerminalTabSchema, WorkspaceSessionSchema } from './index';
-import { ProjectIconPreferenceSchema, ProjectUpdateInputSchema, WorkspaceCreateInputSchema, WorkspaceIdSchema, WorkspaceReferenceSearchResultSchema, WorkspaceRemoveInputSchema, WorkspaceRemoveResultSchema, WorkspaceUpdateInputSchema } from './workspace';
-import { ChatEmptyTabMoveInputSchema, ChatTabCreateInputSchema, ChatTabOpenInputSchema } from './chat';
+import {
+  ApplicationSessionSchema,
+  AvailableExternalApplicationSchema,
+  BrowserGuestRegistrationSchema,
+  BrowserPreviewFrameSchema,
+  DEFAULT_COMMIT_MESSAGE_PROMPT,
+  OpenWithApplicationInputSchema,
+  DirectoryEntrySchema,
+  FileCreateOutcomeSchema,
+  FileRenameOutcomeSchema,
+  FileSearchInputSchema,
+  FileSearchResultSchema,
+  GenerateCommitMessageResultSchema,
+  GitChangedEventSchema,
+  GitChangeInputSchema,
+  GitCompareInputSchema,
+  GitCompareResultSchema,
+  GitDiffSourceSchema,
+  GitDiffTabSchema,
+  GitHistoryAuthorsResultSchema,
+  GitHistoryCountResultSchema,
+  GitHistoryInputSchema,
+  GitHistoryItemSchema,
+  GitTagCreateInputSchema,
+  PlaceholderTabSchema,
+  ProjectAddResultSchema,
+  ProjectCloneInputSchema,
+  ProjectCloneProgressEventSchema,
+  ProjectCreateInputSchema,
+  parseProjectCloneRemoteUrl,
+  parseRuntimeResult,
+  ProviderApplicationSettingsPatchSchema,
+  ProviderApplicationSettingsSchema,
+  ProviderAuthSchema,
+  ProviderCapabilitiesSchema,
+  ProviderModelSchema,
+  ProviderResumeCursorSchema,
+  RUNTIME_PROTOCOL_VERSION,
+  RuntimeReadyEventSchema,
+  RuntimeRequestSchema,
+  RuntimeResponseSchema,
+  RuntimeWireMessageSchema,
+  TerminalAgentProviderSessionSchema,
+  TerminalLinkClassificationSchema,
+  TerminalLinkTargetSchema,
+  TerminalTabSchema,
+  WorkspaceSessionSchema,
+} from './index';
+import {
+  ProjectIconPreferenceSchema,
+  ProjectUpdateInputSchema,
+  WorkspaceCreateInputSchema,
+  WorkspaceIdSchema,
+  WorkspaceReferenceSearchResultSchema,
+  WorkspaceRemoveInputSchema,
+  WorkspaceRemoveResultSchema,
+  WorkspaceUpdateInputSchema,
+} from './workspace';
+import {
+  ChatEmptyTabMoveInputSchema,
+  ChatTabCreateInputSchema,
+  ChatTabOpenInputSchema,
+} from './chat';
 
 describe('runtime contracts', () => {
   const operationId = '00000000-0000-4000-8000-000000000001';
 
   test('validates Project and Workspace management inputs', () => {
-    expect(ProjectUpdateInputSchema.parse({ projectId: 'project-1', name: 'Renamed' }).name).toBe('Renamed');
-    expect(WorkspaceCreateInputSchema.parse({ projectId: 'project-1' }).reuseExistingBranch).toBeFalse();
-    expect(WorkspaceUpdateInputSchema.safeParse({ workspaceId: 'workspace-1', displayName: 'x'.repeat(161) }).success).toBeFalse();
-    expect(WorkspaceRemoveInputSchema.parse({ workspaceId: 'workspace-1' }).deleteBranch).toBeFalse();
-    expect(WorkspaceReferenceSearchResultSchema.safeParse({ references: Array.from({ length: 101 }, (_, index) => ({ name: `branch-${index}`, fullName: `refs/heads/branch-${index}`, kind: 'local', checkedOut: false })), nextCursor: null }).success).toBeFalse();
-    expect(WorkspaceRemoveResultSchema.safeParse({ projects: [], deletedBranch: null, preservedBranch: { branchName: 'feature', head: 'abc' } }).success).toBeTrue();
+    expect(ProjectUpdateInputSchema.parse({ projectId: 'project-1', name: 'Renamed' }).name).toBe(
+      'Renamed',
+    );
+    expect(
+      WorkspaceCreateInputSchema.parse({ projectId: 'project-1' }).reuseExistingBranch,
+    ).toBeFalse();
+    expect(
+      WorkspaceUpdateInputSchema.safeParse({
+        workspaceId: 'workspace-1',
+        displayName: 'x'.repeat(161),
+      }).success,
+    ).toBeFalse();
+    expect(
+      WorkspaceRemoveInputSchema.parse({ workspaceId: 'workspace-1' }).deleteBranch,
+    ).toBeFalse();
+    expect(
+      WorkspaceReferenceSearchResultSchema.safeParse({
+        references: Array.from({ length: 101 }, (_, index) => ({
+          name: `branch-${index}`,
+          fullName: `refs/heads/branch-${index}`,
+          kind: 'local',
+          checkedOut: false,
+        })),
+        nextCursor: null,
+      }).success,
+    ).toBeFalse();
+    expect(
+      WorkspaceRemoveResultSchema.safeParse({
+        projects: [],
+        deletedBranch: null,
+        preservedBranch: { branchName: 'feature', head: 'abc' },
+      }).success,
+    ).toBeTrue();
   });
 
   test('bounds persisted Project icon preferences', () => {
     expect(ProjectIconPreferenceSchema.parse({ kind: 'automatic' })).toEqual({ kind: 'automatic' });
-    expect(ProjectIconPreferenceSchema.parse({ kind: 'emoji', value: '👩🏽‍💻' })).toEqual({ kind: 'emoji', value: '👩🏽‍💻' });
-    expect(ProjectIconPreferenceSchema.safeParse({ kind: 'emoji', value: '\u0000' }).success).toBeFalse();
-    expect(ProjectIconPreferenceSchema.safeParse({ kind: 'icon', name: 'code', color: 'blue' }).success).toBeTrue();
-    expect(ProjectIconPreferenceSchema.safeParse({ kind: 'icon', name: 'unknown', color: 'blue' }).success).toBeFalse();
+    expect(ProjectIconPreferenceSchema.parse({ kind: 'emoji', value: '👩🏽‍💻' })).toEqual({
+      kind: 'emoji',
+      value: '👩🏽‍💻',
+    });
+    expect(
+      ProjectIconPreferenceSchema.safeParse({ kind: 'emoji', value: '\u0000' }).success,
+    ).toBeFalse();
+    expect(
+      ProjectIconPreferenceSchema.safeParse({ kind: 'icon', name: 'code', color: 'blue' }).success,
+    ).toBeTrue();
+    expect(
+      ProjectIconPreferenceSchema.safeParse({ kind: 'icon', name: 'unknown', color: 'blue' })
+        .success,
+    ).toBeFalse();
   });
 
   test('defaults Chat tab placement to pinned and accepts explicit previews', () => {
     const create = ChatTabCreateInputSchema.parse({
-      workspaceId: 'workspace-1', tabId: 'chat-1', targetGroupId: 'group-1',
-      runtimeMode: 'approval-required', interactionMode: 'default',
+      workspaceId: 'workspace-1',
+      tabId: 'chat-1',
+      targetGroupId: 'group-1',
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
     });
     expect(create.openMode).toBe('pinned');
-    expect(ChatTabOpenInputSchema.parse({
-      workspaceId: 'workspace-1', threadId: 'thread-1', tabId: 'chat-2', targetGroupId: 'group-1', openMode: 'preview',
-    }).openMode).toBe('preview');
-    expect(ChatEmptyTabMoveInputSchema.parse({
-      threadId: 'thread-1', tabId: 'chat-1', targetWorkspaceId: 'workspace-2', targetGroupId: 'group-2',
-    }).targetWorkspaceId).toBe(WorkspaceIdSchema.parse('workspace-2'));
+    expect(
+      ChatTabOpenInputSchema.parse({
+        workspaceId: 'workspace-1',
+        threadId: 'thread-1',
+        tabId: 'chat-2',
+        targetGroupId: 'group-1',
+        openMode: 'preview',
+      }).openMode,
+    ).toBe('preview');
+    expect(
+      ChatEmptyTabMoveInputSchema.parse({
+        threadId: 'thread-1',
+        tabId: 'chat-1',
+        targetWorkspaceId: 'workspace-2',
+        targetGroupId: 'group-2',
+      }).targetWorkspaceId,
+    ).toBe(WorkspaceIdSchema.parse('workspace-2'));
   });
 
   test('validates Browser guest presentation defaults and preview frames', () => {
-    expect(BrowserGuestRegistrationSchema.parse({
-      tabId: 'browser-1',
-      workspaceId: 'workspace-1',
-      webContentsId: 42,
-      partition: 'persist:hearth-browser-default',
-      zoom: 1.25,
-      colorScheme: 'dark',
-    })).toMatchObject({ zoom: 1.25, colorScheme: 'dark' });
-    expect(BrowserPreviewFrameSchema.parse({
-      dataUrl: 'data:image/jpeg;base64,abc',
-      createdAt: new Date(0).toISOString(),
-    }).dataUrl).toStartWith('data:image/jpeg');
+    expect(
+      BrowserGuestRegistrationSchema.parse({
+        tabId: 'browser-1',
+        workspaceId: 'workspace-1',
+        webContentsId: 42,
+        partition: 'persist:hearth-browser-default',
+        zoom: 1.25,
+        colorScheme: 'dark',
+      }),
+    ).toMatchObject({ zoom: 1.25, colorScheme: 'dark' });
+    expect(
+      BrowserPreviewFrameSchema.parse({
+        dataUrl: 'data:image/jpeg;base64,abc',
+        createdAt: new Date(0).toISOString(),
+      }).dataUrl,
+    ).toStartWith('data:image/jpeg');
   });
 
   test('defaults commit-message settings and drops the removed text-generation field', () => {
-    expect(ProviderApplicationSettingsSchema.parse({ textGenerationModel: { instanceId: 'codex', model: 'gpt-5' } })).toEqual({
+    expect(
+      ProviderApplicationSettingsSchema.parse({
+        textGenerationModel: { instanceId: 'codex', model: 'gpt-5' },
+      }),
+    ).toEqual({
       agentStatusHooksEnabled: true,
       checkForUpdates: true,
       defaultChatModel: null,
       commitMessageModel: null,
       commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT,
     });
-    expect(ProviderApplicationSettingsPatchSchema.safeParse({ textGenerationModel: null }).success).toBeFalse();
-    expect(ProviderApplicationSettingsPatchSchema.safeParse({ commitMessagePrompt: 'x'.repeat(4_001) }).success).toBeFalse();
+    expect(
+      ProviderApplicationSettingsPatchSchema.safeParse({ textGenerationModel: null }).success,
+    ).toBeFalse();
+    expect(
+      ProviderApplicationSettingsPatchSchema.safeParse({ commitMessagePrompt: 'x'.repeat(4_001) })
+        .success,
+    ).toBeFalse();
   });
 
   test('defaults persisted Terminal custom titles without conflating the automatic title', () => {
@@ -323,27 +447,34 @@ describe('runtime contracts', () => {
         },
       },
     ];
-    for (const request of requests) expect(RuntimeRequestSchema.safeParse(request).success).toBeTrue();
+    for (const request of requests)
+      expect(RuntimeRequestSchema.safeParse(request).success).toBeTrue();
     expect(parseRuntimeResult('project.refreshAll', [])).toEqual([]);
-    expect(RuntimeRequestSchema.safeParse({
-      kind: 'request',
-      id: 'oversized-reference-page',
-      method: 'workspace.references.search',
-      params: { projectId: 'project-1', query: '', cursor: null, limit: 101 },
-    }).success).toBeFalse();
-    expect(RuntimeRequestSchema.safeParse({
-      kind: 'request',
-      id: 'too-many-file-references',
-      method: 'files.resolveReferences',
-      params: {
-        workspaceId: 'workspace-1',
-        relativePaths: Array.from({ length: 101 }, (_, index) => `src/file-${index}.ts`),
-      },
-    }).success).toBeFalse();
+    expect(
+      RuntimeRequestSchema.safeParse({
+        kind: 'request',
+        id: 'oversized-reference-page',
+        method: 'workspace.references.search',
+        params: { projectId: 'project-1', query: '', cursor: null, limit: 101 },
+      }).success,
+    ).toBeFalse();
+    expect(
+      RuntimeRequestSchema.safeParse({
+        kind: 'request',
+        id: 'too-many-file-references',
+        method: 'files.resolveReferences',
+        params: {
+          workspaceId: 'workspace-1',
+          relativePaths: Array.from({ length: 101 }, (_, index) => `src/file-${index}.ts`),
+        },
+      }).success,
+    ).toBeFalse();
   });
 
   test('limits desktop file mutation failures to safe reasons', () => {
-    expect(FileCreateOutcomeSchema.safeParse({ ok: false, reason: 'entry-exists' }).success).toBeTrue();
+    expect(
+      FileCreateOutcomeSchema.safeParse({ ok: false, reason: 'entry-exists' }).success,
+    ).toBeTrue();
     expect(FileRenameOutcomeSchema.safeParse({ ok: false, reason: 'failed' }).success).toBeTrue();
     expect(
       FileRenameOutcomeSchema.safeParse({
@@ -392,20 +523,26 @@ describe('runtime contracts', () => {
   });
 
   test('supports native stage-all while bounding path-scoped Git mutations', () => {
-    expect(GitChangeInputSchema.parse({
-      workspaceId: 'workspace-1',
-      action: 'stage-all',
-    }).action).toBe('stage-all');
-    expect(GitChangeInputSchema.safeParse({
-      workspaceId: 'workspace-1',
-      action: 'stage-all',
-      paths: ['unexpected.txt'],
-    }).success).toBeFalse();
-    expect(GitChangeInputSchema.safeParse({
-      workspaceId: 'workspace-1',
-      action: 'stage',
-      paths: Array.from({ length: 1_001 }, (_, index) => `file-${index}.txt`),
-    }).success).toBeFalse();
+    expect(
+      GitChangeInputSchema.parse({
+        workspaceId: 'workspace-1',
+        action: 'stage-all',
+      }).action,
+    ).toBe('stage-all');
+    expect(
+      GitChangeInputSchema.safeParse({
+        workspaceId: 'workspace-1',
+        action: 'stage-all',
+        paths: ['unexpected.txt'],
+      }).success,
+    ).toBeFalse();
+    expect(
+      GitChangeInputSchema.safeParse({
+        workspaceId: 'workspace-1',
+        action: 'stage',
+        paths: Array.from({ length: 1_001 }, (_, index) => `file-${index}.txt`),
+      }).success,
+    ).toBeFalse();
   });
 
   test('validates Git watch requests, invalidations, and rename-aware diff sources', () => {
@@ -445,12 +582,22 @@ describe('runtime contracts', () => {
         previousPath: 'src/old.ts',
       }).previousPath,
     ).toBe('src/old.ts');
-    expect(GitDiffSourceSchema.safeParse({
-      kind: 'chat-checkpoint', threadId: 'thread-1', messageId: 'message-1', path: 'src/file.ts',
-    }).success).toBeTrue();
-    expect(GitDiffSourceSchema.safeParse({
-      kind: 'chat-activity', threadId: 'thread-1', activityId: 'activity-1', path: 'src/file.ts',
-    }).success).toBeTrue();
+    expect(
+      GitDiffSourceSchema.safeParse({
+        kind: 'chat-checkpoint',
+        threadId: 'thread-1',
+        messageId: 'message-1',
+        path: 'src/file.ts',
+      }).success,
+    ).toBeTrue();
+    expect(
+      GitDiffSourceSchema.safeParse({
+        kind: 'chat-activity',
+        threadId: 'thread-1',
+        activityId: 'activity-1',
+        path: 'src/file.ts',
+      }).success,
+    ).toBeTrue();
   });
 
   test('recovers drafts only for writable unstaged Git diffs', () => {
@@ -695,7 +842,11 @@ describe('runtime contracts', () => {
   });
 
   test('rejects malformed Project add inputs and results', () => {
-    for (const params of [{ path: '', mode: 'detect' }, { path: '/project' }, { path: '/project', mode: 'unknown' }]) {
+    for (const params of [
+      { path: '', mode: 'detect' },
+      { path: '/project' },
+      { path: '/project', mode: 'unknown' },
+    ]) {
       expect(
         RuntimeRequestSchema.safeParse({
           kind: 'request',
@@ -705,7 +856,9 @@ describe('runtime contracts', () => {
         }).success,
       ).toBeFalse();
     }
-    expect(ProjectAddResultSchema.safeParse({ status: 'added', project: null }).success).toBeFalse();
+    expect(
+      ProjectAddResultSchema.safeParse({ status: 'added', project: null }).success,
+    ).toBeFalse();
     expect(
       ProjectAddResultSchema.safeParse({
         status: 'confirmation-required',
@@ -715,7 +868,15 @@ describe('runtime contracts', () => {
   });
 
   test('accepts safe Git clone transports and parent directories', () => {
-    for (const remoteUrl of ['https://github.com/openai/codex.git', 'ssh://git@github.com/openai/codex.git', 'git://github.com/openai/codex.git', 'file:///tmp/codex.git', 'git@github.com:openai/codex.git', 'github.com:openai/codex.git', 'git@[2001:db8::1]:openai/codex.git']) {
+    for (const remoteUrl of [
+      'https://github.com/openai/codex.git',
+      'ssh://git@github.com/openai/codex.git',
+      'git://github.com/openai/codex.git',
+      'file:///tmp/codex.git',
+      'git@github.com:openai/codex.git',
+      'github.com:openai/codex.git',
+      'git@[2001:db8::1]:openai/codex.git',
+    ]) {
       expect(
         ProjectCloneInputSchema.safeParse({
           operationId,
@@ -735,7 +896,17 @@ describe('runtime contracts', () => {
   });
 
   test('rejects Git helper, option, embedded password, and relative clone inputs', () => {
-    for (const remoteUrl of ['ext::sh -c exploit', 'hg::https://example.com/repository', '--upload-pack=malicious', 'https://user:secret@example.com/repository.git', 'ftp://example.com/repository.git', 'https://github.com/', 'https://github.com/acme/bad%ZZ.git', 'https://github.com/acme/CON.git', 'https://github.com/acme/trailing-dot..git']) {
+    for (const remoteUrl of [
+      'ext::sh -c exploit',
+      'hg::https://example.com/repository',
+      '--upload-pack=malicious',
+      'https://user:secret@example.com/repository.git',
+      'ftp://example.com/repository.git',
+      'https://github.com/',
+      'https://github.com/acme/bad%ZZ.git',
+      'https://github.com/acme/CON.git',
+      'https://github.com/acme/trailing-dot..git',
+    ]) {
       expect(
         ProjectCloneInputSchema.safeParse({
           operationId,
@@ -773,7 +944,22 @@ describe('runtime contracts', () => {
         parentPath: '~/Developer',
       }).success,
     ).toBeTrue();
-    for (const name of ['', '.', '..', 'nested/project', 'nested\\project', 'bad\0name', 'bad:name', 'bad*name', 'trailing.', 'trailing ', 'CON', 'nul.txt', 'COM1', 'LPT9.log']) {
+    for (const name of [
+      '',
+      '.',
+      '..',
+      'nested/project',
+      'nested\\project',
+      'bad\0name',
+      'bad:name',
+      'bad*name',
+      'trailing.',
+      'trailing ',
+      'CON',
+      'nul.txt',
+      'COM1',
+      'LPT9.log',
+    ]) {
       expect(ProjectCreateInputSchema.safeParse({ name, parentPath: '/tmp' }).success).toBeFalse();
     }
     expect(
@@ -853,7 +1039,9 @@ describe('runtime contracts', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
     };
     expect(PlaceholderTabSchema.parse({ ...base, kind: 'chat' }).kind).toBe('chat');
-    expect(PlaceholderTabSchema.parse({ ...base, kind: 'future-resource' }).kind).toBe('future-resource');
+    expect(PlaceholderTabSchema.parse({ ...base, kind: 'future-resource' }).kind).toBe(
+      'future-resource',
+    );
   });
 
   test('requires file explorer ignore state on directory entries', () => {
@@ -875,14 +1063,25 @@ describe('runtime contracts', () => {
   });
 
   test('bounds file search requests and results', () => {
-    const input = FileSearchInputSchema.parse({ workspaceId: 'workspace-1', query: ' app ', limit: 12 });
+    const input = FileSearchInputSchema.parse({
+      workspaceId: 'workspace-1',
+      query: ' app ',
+      limit: 12,
+    });
     expect(String(input.workspaceId)).toBe('workspace-1');
     expect(input.query).toBe('app');
     expect(input.limit).toBe(12);
-    expect(FileSearchInputSchema.safeParse({ workspaceId: 'workspace-1', query: '', limit: 12 }).success).toBeFalse();
-    expect(FileSearchInputSchema.safeParse({ workspaceId: 'workspace-1', query: 'app', limit: 51 }).success).toBeFalse();
-    expect(FileSearchResultSchema.parse({ matches: ['src/app.ts'], incomplete: false }))
-      .toEqual({ matches: ['src/app.ts'], incomplete: false });
+    expect(
+      FileSearchInputSchema.safeParse({ workspaceId: 'workspace-1', query: '', limit: 12 }).success,
+    ).toBeFalse();
+    expect(
+      FileSearchInputSchema.safeParse({ workspaceId: 'workspace-1', query: 'app', limit: 51 })
+        .success,
+    ).toBeFalse();
+    expect(FileSearchResultSchema.parse({ matches: ['src/app.ts'], incomplete: false })).toEqual({
+      matches: ['src/app.ts'],
+      incomplete: false,
+    });
   });
 
   test('validates recoverable snapshots', () => {
@@ -899,17 +1098,39 @@ describe('runtime contracts', () => {
     };
     expect(WorkspaceSessionSchema.safeParse(workspaceSession).success).toBeTrue();
     expect(WorkspaceSessionSchema.parse(workspaceSession).tabGroups[0]?.previewTabId).toBeNull();
-    expect(WorkspaceSessionSchema.safeParse({
-      ...workspaceSession,
-      tabs: [{
-        id: 'terminal-1', kind: 'terminal', title: 'Terminal', customTitle: null,
-        createdAt: '2026-01-01T00:00:00.000Z', activePaneId: 'pane-1',
-        layout: { kind: 'leaf', paneId: 'pane-1' },
-        panes: [{ id: 'pane-1', target: { kind: 'local' }, cwd: { kind: 'workspace' }, createdAt: '2026-01-01T00:00:00.000Z' }],
-      }],
-      activeTabId: 'terminal-1',
-      tabGroups: [{ id: 'workspace-1:root', tabIds: ['terminal-1'], activeTabId: 'terminal-1', previewTabId: 'terminal-1' }],
-    }).success).toBeFalse();
+    expect(
+      WorkspaceSessionSchema.safeParse({
+        ...workspaceSession,
+        tabs: [
+          {
+            id: 'terminal-1',
+            kind: 'terminal',
+            title: 'Terminal',
+            customTitle: null,
+            createdAt: '2026-01-01T00:00:00.000Z',
+            activePaneId: 'pane-1',
+            layout: { kind: 'leaf', paneId: 'pane-1' },
+            panes: [
+              {
+                id: 'pane-1',
+                target: { kind: 'local' },
+                cwd: { kind: 'workspace' },
+                createdAt: '2026-01-01T00:00:00.000Z',
+              },
+            ],
+          },
+        ],
+        activeTabId: 'terminal-1',
+        tabGroups: [
+          {
+            id: 'workspace-1:root',
+            tabIds: ['terminal-1'],
+            activeTabId: 'terminal-1',
+            previewTabId: 'terminal-1',
+          },
+        ],
+      }).success,
+    ).toBeFalse();
     const legacyBrowserHistory = WorkspaceSessionSchema.parse({
       ...workspaceSession,
       browser: { pendingReferences: [], recentUrls: ['https://example.com/'] },
@@ -1012,18 +1233,24 @@ describe('runtime contracts', () => {
   });
 
   test('limits Renderer-visible Provider authentication metadata to presentation fields', () => {
-    expect(ProviderAuthSchema.parse({
-      status: 'authenticated',
-      account: 'developer@example.com',
-      label: 'ChatGPT Pro 5x Subscription',
-      token: 'not-forwarded',
-    })).toEqual({
+    expect(
+      ProviderAuthSchema.parse({
+        status: 'authenticated',
+        account: 'developer@example.com',
+        label: 'ChatGPT Pro 5x Subscription',
+        token: 'not-forwarded',
+      }),
+    ).toEqual({
       status: 'authenticated',
       account: 'developer@example.com',
       label: 'ChatGPT Pro 5x Subscription',
     });
-    expect(ProviderAuthSchema.safeParse({ status: 'authenticated', account: 'x'.repeat(321) }).success).toBeFalse();
-    expect(ProviderAuthSchema.parse({ status: 'not_required' })).toEqual({ status: 'not_required' });
+    expect(
+      ProviderAuthSchema.safeParse({ status: 'authenticated', account: 'x'.repeat(321) }).success,
+    ).toBeFalse();
+    expect(ProviderAuthSchema.parse({ status: 'not_required' })).toEqual({
+      status: 'not_required',
+    });
   });
 
   test('keeps Provider-native operations separate from generic settings requests', () => {
@@ -1067,8 +1294,16 @@ describe('runtime contracts', () => {
   });
 
   test('treats cancelled commit-message generation as a normal result', () => {
-    expect(GenerateCommitMessageResultSchema.parse({ status: 'cancelled' })).toEqual({ status: 'cancelled' });
-    expect(GenerateCommitMessageResultSchema.parse({ status: 'completed', message: 'Update docs', source: 'staged' })).toEqual({
+    expect(GenerateCommitMessageResultSchema.parse({ status: 'cancelled' })).toEqual({
+      status: 'cancelled',
+    });
+    expect(
+      GenerateCommitMessageResultSchema.parse({
+        status: 'completed',
+        message: 'Update docs',
+        source: 'staged',
+      }),
+    ).toEqual({
       status: 'completed',
       message: 'Update docs',
       source: 'staged',
@@ -1143,7 +1378,8 @@ describe('runtime contracts', () => {
   });
 
   test('rejects agent identities that could be interpreted as argv or control data', () => {
-    const parse = (id: string) => TerminalAgentProviderSessionSchema.safeParse({ key: 'session_id', id }).success;
+    const parse = (id: string) =>
+      TerminalAgentProviderSessionSchema.safeParse({ key: 'session_id', id }).success;
     expect(parse('session-1')).toBeTrue();
     expect(parse('-resume')).toBeFalse();
     expect(parse('   ')).toBeFalse();

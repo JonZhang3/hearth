@@ -2,7 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ProviderInstanceIdSchema, ProviderInstanceConfigSchema, ProviderToolActivityPayloadSchema, ThreadIdSchema, type ProviderInstanceConfig, type ProviderSession } from '@hearth/contracts';
+import {
+  ProviderInstanceIdSchema,
+  ProviderInstanceConfigSchema,
+  ProviderToolActivityPayloadSchema,
+  ThreadIdSchema,
+  type ProviderInstanceConfig,
+  type ProviderSession,
+} from '@hearth/contracts';
 import { HearthRuntimeError } from '../errors';
 import { ClaudeAdapter, mapClaudeAuth, parseClaudeAuthStatus } from './claude';
 import { CodexAdapter, hasCodexRolloutOwner, mapCodexAuth } from './codex';
@@ -40,17 +47,37 @@ describe('provider regression coverage', () => {
   test('Codex history mirrors generated names and falls back to the native preview', async () => {
     const adapter = new CodexAdapter(config('codex')) as any;
     adapter.createClient = () => ({
-      request: async (method: string) => method === 'thread/list' ? { data: [
-        { id: 'generated', name: 'Generated title', preview: 'Original prompt', createdAt: 1, updatedAt: 2 },
-        { id: 'unnamed', name: null, preview: 'Hello from Codex', createdAt: 1, updatedAt: 2 },
-      ] } : {},
+      request: async (method: string) =>
+        method === 'thread/list'
+          ? {
+              data: [
+                {
+                  id: 'generated',
+                  name: 'Generated title',
+                  preview: 'Original prompt',
+                  createdAt: 1,
+                  updatedAt: 2,
+                },
+                {
+                  id: 'unnamed',
+                  name: null,
+                  preview: 'Hello from Codex',
+                  createdAt: 1,
+                  updatedAt: 2,
+                },
+              ],
+            }
+          : {},
       notify: () => undefined,
       close: async () => undefined,
     });
 
     const history = await adapter.listHistory('/tmp/hearth-provider-test');
 
-    expect(history.map((entry: { title: string }) => entry.title)).toEqual(['Generated title', 'Hello from Codex']);
+    expect(history.map((entry: { title: string }) => entry.title)).toEqual([
+      'Generated title',
+      'Hello from Codex',
+    ]);
   });
 
   test('Codex rollout ownership accepts only Codex process records', () => {
@@ -62,9 +89,18 @@ describe('provider regression coverage', () => {
 
   test('native session process matching requires both Provider and session identity', () => {
     const matcher = { processNames: ['claude'], sessionIdentities: ['session-123'] };
-    expect(hasNativeSessionProcess('123 claude /usr/local/bin/claude --resume session-123\n', matcher)).toBe(true);
-    expect(hasNativeSessionProcess('123 node /tmp/claude-helper --resume session-123\n', matcher)).toBe(false);
-    expect(hasNativeSessionProcess('123 claude /usr/local/bin/claude --resume another-session\n', matcher)).toBe(false);
+    expect(
+      hasNativeSessionProcess('123 claude /usr/local/bin/claude --resume session-123\n', matcher),
+    ).toBe(true);
+    expect(
+      hasNativeSessionProcess('123 node /tmp/claude-helper --resume session-123\n', matcher),
+    ).toBe(false);
+    expect(
+      hasNativeSessionProcess(
+        '123 claude /usr/local/bin/claude --resume another-session\n',
+        matcher,
+      ),
+    ).toBe(false);
   });
 
   test('Pi resolves the Workspace session directory without relying on a package-root export', () => {
@@ -78,23 +114,104 @@ describe('provider regression coverage', () => {
     const file = join(directory, 'session.jsonl');
     const timestamp = '2026-09-14T08:00:00.000Z';
     try {
-      writeFileSync(file, [
-        { type: 'session', version: 3, id: 'pi-history', timestamp, cwd: directory },
-        { type: 'message', id: 'user-1', parentId: null, timestamp, message: { role: 'user', content: [{ type: 'text', text: 'Inspect this image' }, { type: 'image', data: 'cG5n', mimeType: 'image/png' }], timestamp: Date.parse(timestamp) } },
-        { type: 'message', id: 'assistant-1', parentId: 'user-1', timestamp, message: { role: 'assistant', content: [{ type: 'toolCall', id: 'call-1', name: 'read', arguments: { path: 'src/index.ts' } }], provider: 'openai', model: 'gpt-5', timestamp: Date.parse(timestamp) } },
-        { type: 'message', id: 'result-1', parentId: 'assistant-1', timestamp, message: { role: 'toolResult', toolCallId: 'call-1', toolName: 'read', content: [{ type: 'text', text: 'file content' }], isError: false, timestamp: Date.parse(timestamp) } },
-        { type: 'message', id: 'assistant-2', parentId: 'result-1', timestamp, message: { role: 'assistant', content: [{ type: 'text', text: '<proposed_plan>\n# Final plan\n</proposed_plan>' }], provider: 'openai', model: 'gpt-5', timestamp: Date.parse(timestamp) } },
-      ].map((row) => JSON.stringify(row)).join('\n') + '\n');
+      writeFileSync(
+        file,
+        [
+          { type: 'session', version: 3, id: 'pi-history', timestamp, cwd: directory },
+          {
+            type: 'message',
+            id: 'user-1',
+            parentId: null,
+            timestamp,
+            message: {
+              role: 'user',
+              content: [
+                { type: 'text', text: 'Inspect this image' },
+                { type: 'image', data: 'cG5n', mimeType: 'image/png' },
+              ],
+              timestamp: Date.parse(timestamp),
+            },
+          },
+          {
+            type: 'message',
+            id: 'assistant-1',
+            parentId: 'user-1',
+            timestamp,
+            message: {
+              role: 'assistant',
+              content: [
+                {
+                  type: 'toolCall',
+                  id: 'call-1',
+                  name: 'read',
+                  arguments: { path: 'src/index.ts' },
+                },
+              ],
+              provider: 'openai',
+              model: 'gpt-5',
+              timestamp: Date.parse(timestamp),
+            },
+          },
+          {
+            type: 'message',
+            id: 'result-1',
+            parentId: 'assistant-1',
+            timestamp,
+            message: {
+              role: 'toolResult',
+              toolCallId: 'call-1',
+              toolName: 'read',
+              content: [{ type: 'text', text: 'file content' }],
+              isError: false,
+              timestamp: Date.parse(timestamp),
+            },
+          },
+          {
+            type: 'message',
+            id: 'assistant-2',
+            parentId: 'result-1',
+            timestamp,
+            message: {
+              role: 'assistant',
+              content: [{ type: 'text', text: '<proposed_plan>\n# Final plan\n</proposed_plan>' }],
+              provider: 'openai',
+              model: 'gpt-5',
+              timestamp: Date.parse(timestamp),
+            },
+          },
+        ]
+          .map((row) => JSON.stringify(row))
+          .join('\n') + '\n',
+      );
 
-      const transcript = await new PiAdapter(config('pi')).readHistory({
-        nativeSessionId: 'pi-history', locator: file, title: 'Pi history', createdAt: timestamp, updatedAt: timestamp, messageCount: 3,
-      }, directory);
+      const transcript = await new PiAdapter(config('pi')).readHistory(
+        {
+          nativeSessionId: 'pi-history',
+          locator: file,
+          title: 'Pi history',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          messageCount: 3,
+        },
+        directory,
+      );
 
       expect(transcript.messages[0]?.images).toEqual([{ name: 'Imported image', data: 'cG5n' }]);
       expect(transcript.messages.at(-1)?.content).toContain('<proposed_plan>');
       expect(transcript.activities).toEqual([
-        expect.objectContaining({ sourceOrdinal: 1, title: 'read', toolCallId: 'call-1', status: 'done' }),
-        expect.objectContaining({ sourceOrdinal: 2, title: 'read', toolCallId: 'call-1', detail: 'file content', status: 'done' }),
+        expect.objectContaining({
+          sourceOrdinal: 1,
+          title: 'read',
+          toolCallId: 'call-1',
+          status: 'done',
+        }),
+        expect.objectContaining({
+          sourceOrdinal: 2,
+          title: 'read',
+          toolCallId: 'call-1',
+          detail: 'file content',
+          status: 'done',
+        }),
       ]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
@@ -103,82 +220,222 @@ describe('provider regression coverage', () => {
 
   test('OpenCode history retains the latest native assistant model', async () => {
     const adapter = new OpenCodeAdapter(config('opencode')) as any;
-    adapter.serverOwner.acquire = async () => ({ server: { url: 'http://127.0.0.1' }, release: async () => undefined });
+    adapter.serverOwner.acquire = async () => ({
+      server: { url: 'http://127.0.0.1' },
+      release: async () => undefined,
+    });
     adapter.createClient = () => ({
       session: {
         messages: async () => ({
           data: [
-            { info: { id: 'assistant-1', role: 'assistant', providerID: 'anthropic', modelID: 'sonnet', time: { created: 1 } }, parts: [{ type: 'text', text: 'First' }] },
-            { info: { id: 'user-1', role: 'user', time: { created: 2 } }, parts: [{ type: 'text', text: 'Continue' }] },
-            { info: { id: 'assistant-2', role: 'assistant', providerID: 'openai', modelID: 'gpt-5', time: { created: 3 } }, parts: [{ type: 'text', text: '<proposed_plan>\n# Final plan\n</proposed_plan>' }] },
+            {
+              info: {
+                id: 'assistant-1',
+                role: 'assistant',
+                providerID: 'anthropic',
+                modelID: 'sonnet',
+                time: { created: 1 },
+              },
+              parts: [{ type: 'text', text: 'First' }],
+            },
+            {
+              info: { id: 'user-1', role: 'user', time: { created: 2 } },
+              parts: [{ type: 'text', text: 'Continue' }],
+            },
+            {
+              info: {
+                id: 'assistant-2',
+                role: 'assistant',
+                providerID: 'openai',
+                modelID: 'gpt-5',
+                time: { created: 3 },
+              },
+              parts: [{ type: 'text', text: '<proposed_plan>\n# Final plan\n</proposed_plan>' }],
+            },
           ],
         }),
         diff: async () => ({ data: [] }),
-        todo: async () => ({ data: [{ id: 'inspect', content: 'Inspect', status: 'in_progress' }, { id: 'verify', content: 'Verify', status: 'pending' }] }),
+        todo: async () => ({
+          data: [
+            { id: 'inspect', content: 'Inspect', status: 'in_progress' },
+            { id: 'verify', content: 'Verify', status: 'pending' },
+          ],
+        }),
       },
     });
 
-    const transcript = await adapter.readHistory({
-      nativeSessionId: 'open-history', title: 'OpenCode history', createdAt: '2026-09-14T00:00:00.000Z', updatedAt: '2026-09-14T00:00:03.000Z',
-    }, '/tmp/hearth-provider-test');
+    const transcript = await adapter.readHistory(
+      {
+        nativeSessionId: 'open-history',
+        title: 'OpenCode history',
+        createdAt: '2026-09-14T00:00:00.000Z',
+        updatedAt: '2026-09-14T00:00:03.000Z',
+      },
+      '/tmp/hearth-provider-test',
+    );
 
     expect(transcript.session.modelId).toBe('openai/gpt-5');
     expect(transcript.messages.at(-1)?.content).toContain('<proposed_plan>');
-    expect(transcript.activities).toEqual([expect.objectContaining({
-      kind: 'plan', title: 'Task plan',
-      steps: [{ id: 'inspect', title: 'Inspect', status: 'in-progress' }, { id: 'verify', title: 'Verify', status: 'pending' }],
-    })]);
+    expect(transcript.activities).toEqual([
+      expect.objectContaining({
+        kind: 'plan',
+        title: 'Task plan',
+        steps: [
+          { id: 'inspect', title: 'Inspect', status: 'in-progress' },
+          { id: 'verify', title: 'Verify', status: 'pending' },
+        ],
+      }),
+    ]);
     expect(transcript.activities[0]).not.toHaveProperty('detail');
   });
 
   test('Claude history retains the latest native assistant model', async () => {
     const rows = [
-      { uuid: 'assistant-1', type: 'assistant', message: { model: 'claude-haiku-4-5', content: [{ type: 'text', text: 'First' }] } },
+      {
+        uuid: 'assistant-1',
+        type: 'assistant',
+        message: { model: 'claude-haiku-4-5', content: [{ type: 'text', text: 'First' }] },
+      },
       { uuid: 'user-1', type: 'user', message: { content: [{ type: 'text', text: 'Continue' }] } },
-      { uuid: 'assistant-2', type: 'assistant', message: { model: 'claude-sonnet-5', content: [
-        { type: 'text', text: 'Plan ready.' },
-        { type: 'tool_use', id: 'plan-tool', name: 'ExitPlanMode', input: { plan: '# Final plan' } },
-      ] } },
-      { uuid: 'plan-result', type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'plan-tool', content: 'Plan mode exited' }] } },
+      {
+        uuid: 'assistant-2',
+        type: 'assistant',
+        message: {
+          model: 'claude-sonnet-5',
+          content: [
+            { type: 'text', text: 'Plan ready.' },
+            {
+              type: 'tool_use',
+              id: 'plan-tool',
+              name: 'ExitPlanMode',
+              input: { plan: '# Final plan' },
+            },
+          ],
+        },
+      },
+      {
+        uuid: 'plan-result',
+        type: 'user',
+        message: {
+          content: [{ type: 'tool_result', tool_use_id: 'plan-tool', content: 'Plan mode exited' }],
+        },
+      },
     ];
     const adapter = new ClaudeAdapter(config('claude'), (async () => rows) as any);
 
-    const transcript = await adapter.readHistory({
-      nativeSessionId: 'claude-history', title: 'Claude history', createdAt: '2026-09-14T00:00:00.000Z', updatedAt: '2026-09-14T00:00:03.000Z',
-    }, '/tmp/hearth-provider-test');
+    const transcript = await adapter.readHistory(
+      {
+        nativeSessionId: 'claude-history',
+        title: 'Claude history',
+        createdAt: '2026-09-14T00:00:00.000Z',
+        updatedAt: '2026-09-14T00:00:03.000Z',
+      },
+      '/tmp/hearth-provider-test',
+    );
 
     expect(transcript.session.modelId).toBe('claude-sonnet-5');
-    expect(transcript.messages.at(-1)).toEqual(expect.objectContaining({ content: '# Final plan', proposedPlan: true }));
+    expect(transcript.messages.at(-1)).toEqual(
+      expect.objectContaining({ content: '# Final plan', proposedPlan: true }),
+    );
     expect(transcript.activities).toEqual([]);
   });
 
   test('Claude history routes a background agent completion to its tool activity instead of a user message', async () => {
     const rows = [
-      { uuid: 'launch', type: 'assistant', message: { model: 'claude-sonnet-5', content: [{ type: 'tool_use', id: 'toolu_agent1', name: 'Agent', input: { description: 'Trivial done task' } }] } },
-      { uuid: 'launch-result', type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_agent1', content: 'Async agent launched successfully.' }] } },
-      { uuid: 'notification', type: 'user', message: { content: '<task-notification>\n<task-id>agent1</task-id>\n<tool-use-id>toolu_agent1</tool-use-id>\n<status>completed</status>\n<summary>Agent "Trivial done task" finished</summary>\n<result>done</result>\n</task-notification>' } },
-      { uuid: 'assistant-reply', type: 'assistant', message: { model: 'claude-sonnet-5', content: [{ type: 'text', text: 'The background agent finished.' }] } },
+      {
+        uuid: 'launch',
+        type: 'assistant',
+        message: {
+          model: 'claude-sonnet-5',
+          content: [
+            {
+              type: 'tool_use',
+              id: 'toolu_agent1',
+              name: 'Agent',
+              input: { description: 'Trivial done task' },
+            },
+          ],
+        },
+      },
+      {
+        uuid: 'launch-result',
+        type: 'user',
+        message: {
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'toolu_agent1',
+              content: 'Async agent launched successfully.',
+            },
+          ],
+        },
+      },
+      {
+        uuid: 'notification',
+        type: 'user',
+        message: {
+          content:
+            '<task-notification>\n<task-id>agent1</task-id>\n<tool-use-id>toolu_agent1</tool-use-id>\n<status>completed</status>\n<summary>Agent "Trivial done task" finished</summary>\n<result>done</result>\n</task-notification>',
+        },
+      },
+      {
+        uuid: 'assistant-reply',
+        type: 'assistant',
+        message: {
+          model: 'claude-sonnet-5',
+          content: [{ type: 'text', text: 'The background agent finished.' }],
+        },
+      },
     ];
     const adapter = new ClaudeAdapter(config('claude'), (async () => rows) as any);
 
-    const transcript = await adapter.readHistory({
-      nativeSessionId: 'claude-task-notification', title: 'Claude task notification', createdAt: '2026-09-14T00:00:00.000Z', updatedAt: '2026-09-14T00:00:03.000Z',
-    }, '/tmp/hearth-provider-test');
+    const transcript = await adapter.readHistory(
+      {
+        nativeSessionId: 'claude-task-notification',
+        title: 'Claude task notification',
+        createdAt: '2026-09-14T00:00:00.000Z',
+        updatedAt: '2026-09-14T00:00:03.000Z',
+      },
+      '/tmp/hearth-provider-test',
+    );
 
     expect(transcript.messages.every((message) => message.role !== 'user')).toBe(true);
-    const agentActivities = transcript.activities.filter((activity) => activity.toolCallId === 'toolu_agent1');
+    const agentActivities = transcript.activities.filter(
+      (activity) => activity.toolCallId === 'toolu_agent1',
+    );
     expect(agentActivities.length).toBeGreaterThan(0);
     const notificationActivity = agentActivities.at(-1);
-    expect(notificationActivity).toEqual(expect.objectContaining({ title: 'Agent "Trivial done task" finished', detail: 'done', status: 'done' }));
-    expect(ProviderToolActivityPayloadSchema.parse(notificationActivity?.payload)).toMatchObject({ itemType: 'subagent', status: 'completed' });
+    expect(notificationActivity).toEqual(
+      expect.objectContaining({
+        title: 'Agent "Trivial done task" finished',
+        detail: 'done',
+        status: 'done',
+      }),
+    );
+    expect(ProviderToolActivityPayloadSchema.parse(notificationActivity?.payload)).toMatchObject({
+      itemType: 'subagent',
+      status: 'completed',
+    });
   });
 
   test('Codex archives a loaded conversation through its owning client', async () => {
     const adapter = new CodexAdapter(config('codex')) as any;
     const requests: unknown[] = [];
-    const current = { ...session('codex'), resumeCursor: { provider: 'codex', threadId: 'native-thread' } };
-    adapter.sessions.set(threadId, { session: current, client: { request: async (...args: unknown[]) => { requests.push(args); } } });
-    adapter.createClient = () => { throw new Error('A second writer must not be created.'); };
+    const current = {
+      ...session('codex'),
+      resumeCursor: { provider: 'codex', threadId: 'native-thread' },
+    };
+    adapter.sessions.set(threadId, {
+      session: current,
+      client: {
+        request: async (...args: unknown[]) => {
+          requests.push(args);
+        },
+      },
+    });
+    adapter.createClient = () => {
+      throw new Error('A second writer must not be created.');
+    };
     await adapter.setSessionArchived(current, true);
     expect(requests).toEqual([['thread/archive', { threadId: 'native-thread' }]]);
   });
@@ -186,65 +443,161 @@ describe('provider regression coverage', () => {
   test('Codex history preserves native Turn timing on the final assistant message', async () => {
     const adapter = new CodexAdapter(config('codex')) as any;
     const client = {
-      request: async (method: string) => method === 'initialize' ? {} : {
-        thread: {
-          id: 'native-thread',
-          turns: [{
-            id: 'native-turn',
-            startedAt: 1_788_771_600,
-            durationMs: 128_000,
-            items: [
-              { id: 'user-1', type: 'userMessage', content: [{ type: 'text', text: 'Fix it' }] },
-              { id: 'review-start', type: 'enteredReviewMode' },
-              { id: 'tool-1', type: 'commandExecution', command: 'bun test', commandActions: [{ type: 'read', command: 'sed src/app.ts', name: 'app.ts', path: '/tmp/hearth-provider-test/src/app.ts' }], aggregatedOutput: '1 test failed', exitCode: 1, status: 'failed' },
-              { id: 'review-end', type: 'exitedReviewMode' },
-              { id: 'change-1', type: 'fileChange', changes: [{ path: 'src/app.ts', diff: '@@ -1 +1 @@\n-old\n+new' }], status: 'completed' },
-              { id: 'assistant-1', type: 'agentMessage', text: 'Done' },
-              { id: 'plan-1', type: 'plan', text: '# Proposed work' },
-            ],
-          }],
-        },
-      },
+      request: async (method: string) =>
+        method === 'initialize'
+          ? {}
+          : {
+              thread: {
+                id: 'native-thread',
+                turns: [
+                  {
+                    id: 'native-turn',
+                    startedAt: 1_788_771_600,
+                    durationMs: 128_000,
+                    items: [
+                      {
+                        id: 'user-1',
+                        type: 'userMessage',
+                        content: [{ type: 'text', text: 'Fix it' }],
+                      },
+                      { id: 'review-start', type: 'enteredReviewMode' },
+                      {
+                        id: 'tool-1',
+                        type: 'commandExecution',
+                        command: 'bun test',
+                        commandActions: [
+                          {
+                            type: 'read',
+                            command: 'sed src/app.ts',
+                            name: 'app.ts',
+                            path: '/tmp/hearth-provider-test/src/app.ts',
+                          },
+                        ],
+                        aggregatedOutput: '1 test failed',
+                        exitCode: 1,
+                        status: 'failed',
+                      },
+                      { id: 'review-end', type: 'exitedReviewMode' },
+                      {
+                        id: 'change-1',
+                        type: 'fileChange',
+                        changes: [{ path: 'src/app.ts', diff: '@@ -1 +1 @@\n-old\n+new' }],
+                        status: 'completed',
+                      },
+                      { id: 'assistant-1', type: 'agentMessage', text: 'Done' },
+                      { id: 'plan-1', type: 'plan', text: '# Proposed work' },
+                    ],
+                  },
+                ],
+              },
+            },
       notify: () => undefined,
       close: async () => undefined,
     };
     adapter.createClient = () => client;
 
-    const transcript = await adapter.readHistory({
-      nativeSessionId: 'native-thread', title: 'History',
-      createdAt: '2026-09-06T00:00:00.000Z', updatedAt: '2026-09-06T00:02:08.000Z',
-    }, '/tmp/hearth-provider-test');
+    const transcript = await adapter.readHistory(
+      {
+        nativeSessionId: 'native-thread',
+        title: 'History',
+        createdAt: '2026-09-06T00:00:00.000Z',
+        updatedAt: '2026-09-06T00:02:08.000Z',
+      },
+      '/tmp/hearth-provider-test',
+    );
 
     expect(transcript.messages[0]?.createdAt).toBe('2026-09-07T09:00:00.000Z');
-    expect(transcript.messages.at(-1)).toEqual(expect.objectContaining({
-      content: '# Proposed work', proposedPlan: true, updatedAt: '2026-09-07T09:02:08.000Z', nativeTurnId: 'native-turn',
-    }));
+    expect(transcript.messages.at(-1)).toEqual(
+      expect.objectContaining({
+        content: '# Proposed work',
+        proposedPlan: true,
+        updatedAt: '2026-09-07T09:02:08.000Z',
+        nativeTurnId: 'native-turn',
+      }),
+    );
     expect(transcript.activities).toHaveLength(2);
-    expect(transcript.activities[0]).toEqual(expect.objectContaining({ status: 'failed', nativeTurnId: 'native-turn' }));
-    expect(ProviderToolActivityPayloadSchema.parse(transcript.activities[0]?.payload)).toMatchObject({ itemType: 'command', target: 'bun test', detail: '1 test failed', exitCode: 1, data: { item: { commandActions: [{ type: 'read', name: 'app.ts' }] } } });
-    expect(ProviderToolActivityPayloadSchema.parse(transcript.activities[1]?.payload)).toMatchObject({ itemType: 'file-change', changedFiles: ['src/app.ts'], detail: '@@ -1 +1 @@\n-old\n+new' });
+    expect(transcript.activities[0]).toEqual(
+      expect.objectContaining({ status: 'failed', nativeTurnId: 'native-turn' }),
+    );
+    expect(
+      ProviderToolActivityPayloadSchema.parse(transcript.activities[0]?.payload),
+    ).toMatchObject({
+      itemType: 'command',
+      target: 'bun test',
+      detail: '1 test failed',
+      exitCode: 1,
+      data: { item: { commandActions: [{ type: 'read', name: 'app.ts' }] } },
+    });
+    expect(
+      ProviderToolActivityPayloadSchema.parse(transcript.activities[1]?.payload),
+    ).toMatchObject({
+      itemType: 'file-change',
+      changedFiles: ['src/app.ts'],
+      detail: '@@ -1 +1 @@\n-old\n+new',
+    });
   });
 
   test('all Chat adapters send images and apply planning semantics', async () => {
     const images = [{ mimeType: 'image/png' as const, data: 'aGVhcnRo' }];
     const codex = new CodexAdapter(config('codex')) as any;
     let codexRequest: any;
-    codex.sessions.set(threadId, { session: session('codex'), providerThreadId: 'native', client: { request: async (_method: string, input: unknown) => { codexRequest = input; return { turn: { id: 'native-turn' } }; } } });
-    await codex.sendTurn({ threadId, input: 'plan', images, interactionMode: 'plan', modelSelection: { instanceId: 'codex', model: 'test-model' } });
+    codex.sessions.set(threadId, {
+      session: session('codex'),
+      providerThreadId: 'native',
+      client: {
+        request: async (_method: string, input: unknown) => {
+          codexRequest = input;
+          return { turn: { id: 'native-turn' } };
+        },
+      },
+    });
+    await codex.sendTurn({
+      threadId,
+      input: 'plan',
+      images,
+      interactionMode: 'plan',
+      modelSelection: { instanceId: 'codex', model: 'test-model' },
+    });
     expect(codexRequest.input[1]).toEqual({ type: 'image', url: 'data:image/png;base64,aGVhcnRo' });
     expect(codexRequest.collaborationMode.mode).toBe('plan');
 
     const claude = new ClaudeAdapter(config('claude')) as any;
     let claudeRequest: any;
     let permission: string | undefined;
-    claude.sessions.set(threadId, { session: { ...session('claude'), resumeCursor: { provider: 'claude', sessionId: 'native' } }, queryRuntime: { setPermissionMode: async (mode: string) => { permission = mode; } }, promptQueue: { push: (input: unknown) => { claudeRequest = input; } } });
+    claude.sessions.set(threadId, {
+      session: { ...session('claude'), resumeCursor: { provider: 'claude', sessionId: 'native' } },
+      queryRuntime: {
+        setPermissionMode: async (mode: string) => {
+          permission = mode;
+        },
+      },
+      promptQueue: {
+        push: (input: unknown) => {
+          claudeRequest = input;
+        },
+      },
+    });
     await claude.sendTurn({ threadId, input: 'plan', images, interactionMode: 'plan' });
     expect(permission).toBe('plan');
-    expect(claudeRequest.message.content[1].source).toEqual({ type: 'base64', media_type: 'image/png', data: 'aGVhcnRo' });
+    expect(claudeRequest.message.content[1].source).toEqual({
+      type: 'base64',
+      media_type: 'image/png',
+      data: 'aGVhcnRo',
+    });
 
     const opencode = new OpenCodeAdapter(config('opencode')) as any;
     let openCodeRequest: any;
-    opencode.sessions.set(threadId, { session: session('opencode'), sessionId: 'native', client: { session: { promptAsync: async (input: unknown) => { openCodeRequest = input; } } } });
+    opencode.sessions.set(threadId, {
+      session: session('opencode'),
+      sessionId: 'native',
+      client: {
+        session: {
+          promptAsync: async (input: unknown) => {
+            openCodeRequest = input;
+          },
+        },
+      },
+    });
     await opencode.sendTurn({ threadId, input: 'plan', images, interactionMode: 'plan' });
     expect(openCodeRequest.agent).toBe('plan');
     expect(openCodeRequest.parts[1].mime).toBe('image/png');
@@ -253,8 +606,26 @@ describe('provider regression coverage', () => {
     let piPrompt = '';
     let piImages: unknown;
     let activeTools: string[] = [];
-    pi.sessions.set(threadId, { session: session('pi'), sdkSession: { sessionId: 'native', setActiveToolsByName: (tools: string[]) => { activeTools = tools; }, prompt: async (prompt: string, options: { images: unknown }) => { piPrompt = prompt; piImages = options.images; } } });
-    await pi.sendTurn({ threadId, input: 'plan', images, interactionMode: 'plan', runtimeMode: 'full-access' });
+    pi.sessions.set(threadId, {
+      session: session('pi'),
+      sdkSession: {
+        sessionId: 'native',
+        setActiveToolsByName: (tools: string[]) => {
+          activeTools = tools;
+        },
+        prompt: async (prompt: string, options: { images: unknown }) => {
+          piPrompt = prompt;
+          piImages = options.images;
+        },
+      },
+    });
+    await pi.sendTurn({
+      threadId,
+      input: 'plan',
+      images,
+      interactionMode: 'plan',
+      runtimeMode: 'full-access',
+    });
     expect(activeTools).toEqual(['read', 'grep', 'find', 'ls']);
     expect(piPrompt).toContain('without making changes');
     expect(piImages).toEqual([{ ...images[0], type: 'image' }]);
@@ -264,10 +635,20 @@ describe('provider regression coverage', () => {
     const adapter = new OpenCodeAdapter(config('opencode')) as any;
     const emitted: any[] = [];
     adapter.queue.push = (event: unknown) => emitted.push(event);
-    const context = { session: { ...session('opencode'), activeTurnId: 'failed-turn' }, sessionId: 'native', pendingPermissions: new Set(), pendingQuestions: new Set() };
-    adapter.handleEvent(context, { type: 'session.error', properties: { sessionID: 'native', error: { message: 'upstream unavailable' } } });
+    const context = {
+      session: { ...session('opencode'), activeTurnId: 'failed-turn' },
+      sessionId: 'native',
+      pendingPermissions: new Set(),
+      pendingQuestions: new Set(),
+    };
+    adapter.handleEvent(context, {
+      type: 'session.error',
+      properties: { sessionID: 'native', error: { message: 'upstream unavailable' } },
+    });
     adapter.handleEvent(context, { type: 'session.idle', properties: { sessionID: 'native' } });
-    expect(emitted.filter((event) => event.type.startsWith('turn.')).map((event) => event.type)).toEqual(['turn.failed']);
+    expect(
+      emitted.filter((event) => event.type.startsWith('turn.')).map((event) => event.type),
+    ).toEqual(['turn.failed']);
   });
 
   test('Provider adapters never project tool argument deltas as assistant content', () => {
@@ -276,25 +657,88 @@ describe('provider regression coverage', () => {
     const pi = new PiAdapter(config('pi')) as any;
     const piEvents: any[] = [];
     pi.queue.push = (event: any) => piEvents.push(event);
-    cases.push({ adapter: pi, context: {}, invoke: () => pi.handleEvent({ session: session('pi'), sdkSession: { sessionId: 'pi-session' } }, { type: 'message_update', assistantMessageEvent: { type: 'toolcall_delta', delta: '{"path":"secret.ts"}' } }) });
+    cases.push({
+      adapter: pi,
+      context: {},
+      invoke: () =>
+        pi.handleEvent(
+          { session: session('pi'), sdkSession: { sessionId: 'pi-session' } },
+          {
+            type: 'message_update',
+            assistantMessageEvent: { type: 'toolcall_delta', delta: '{"path":"secret.ts"}' },
+          },
+        ),
+    });
 
     const opencode = new OpenCodeAdapter(config('opencode')) as any;
     const openCodeEvents: any[] = [];
     opencode.queue.push = (event: any) => openCodeEvents.push(event);
-    cases.push({ adapter: opencode, context: {}, invoke: () => opencode.handleEvent({ session: session('opencode'), sessionId: 'native-session', pendingPermissions: new Set(), pendingQuestions: new Set() }, { type: 'message.part.updated', properties: { sessionID: 'native-session', delta: '{"path":"secret.ts"}', part: { id: 'tool-1', type: 'tool', tool: 'read', state: { status: 'pending', input: {} } } } }) });
+    cases.push({
+      adapter: opencode,
+      context: {},
+      invoke: () =>
+        opencode.handleEvent(
+          {
+            session: session('opencode'),
+            sessionId: 'native-session',
+            pendingPermissions: new Set(),
+            pendingQuestions: new Set(),
+          },
+          {
+            type: 'message.part.updated',
+            properties: {
+              sessionID: 'native-session',
+              delta: '{"path":"secret.ts"}',
+              part: {
+                id: 'tool-1',
+                type: 'tool',
+                tool: 'read',
+                state: { status: 'pending', input: {} },
+              },
+            },
+          },
+        ),
+    });
 
     const claude = new ClaudeAdapter(config('claude')) as any;
     const claudeEvents: any[] = [];
     claude.queue.push = (event: any) => claudeEvents.push(event);
-    cases.push({ adapter: claude, context: {}, invoke: () => claude.handleMessage({ session: session('claude'), activeTools: new Map() }, { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: '{"path":"secret.ts"}' } } }) });
+    cases.push({
+      adapter: claude,
+      context: {},
+      invoke: () =>
+        claude.handleMessage(
+          { session: session('claude'), activeTools: new Map() },
+          {
+            type: 'stream_event',
+            event: {
+              type: 'content_block_delta',
+              delta: { type: 'input_json_delta', partial_json: '{"path":"secret.ts"}' },
+            },
+          },
+        ),
+    });
 
     const codex = new CodexAdapter(config('codex')) as any;
     const codexEvents: any[] = [];
     codex.queue.push = (event: any) => codexEvents.push(event);
-    cases.push({ adapter: codex, context: {}, invoke: () => codex.handleNotification({ session: session('codex'), providerThreadId: 'native-thread' }, 'item/toolCall/delta', { delta: '{"path":"secret.ts"}' }) });
+    cases.push({
+      adapter: codex,
+      context: {},
+      invoke: () =>
+        codex.handleNotification(
+          { session: session('codex'), providerThreadId: 'native-thread' },
+          'item/toolCall/delta',
+          { delta: '{"path":"secret.ts"}' },
+        ),
+    });
 
     for (const candidate of cases) candidate.invoke();
-    expect([...piEvents, ...openCodeEvents, ...claudeEvents, ...codexEvents].filter(({ type }) => type === 'content.delta')).toEqual([]);
+    expect(
+      [...piEvents, ...openCodeEvents, ...claudeEvents, ...codexEvents].filter(
+        ({ type }) => type === 'content.delta',
+      ),
+    ).toEqual([]);
   });
 
   test('Pi keeps streamed content blocks distinct across tool calls', () => {
@@ -303,8 +747,14 @@ describe('provider regression coverage', () => {
     adapter.queue.push = (event: any) => emitted.push(event);
     const context = { session: session('pi'), sdkSession: { sessionId: 'pi-session' } };
 
-    adapter.handleEvent(context, { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'before' } });
-    adapter.handleEvent(context, { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 2, delta: 'after' } });
+    adapter.handleEvent(context, {
+      type: 'message_update',
+      assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'before' },
+    });
+    adapter.handleEvent(context, {
+      type: 'message_update',
+      assistantMessageEvent: { type: 'text_delta', contentIndex: 2, delta: 'after' },
+    });
 
     expect(emitted.map(({ payload }) => payload.blockId)).toEqual(['0', '2']);
   });
@@ -317,24 +767,107 @@ describe('provider regression coverage', () => {
       claude: new ClaudeAdapter(config('claude')) as any,
       codex: new CodexAdapter(config('codex')) as any,
     };
-    for (const adapter of Object.values(adapters)) adapter.queue.push = (event: any) => emitted.push(event);
+    for (const adapter of Object.values(adapters))
+      adapter.queue.push = (event: any) => emitted.push(event);
 
-    adapters.pi.handleEvent({ session: session('pi'), sdkSession: { sessionId: 'pi-session' } }, { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'pi' } });
-    adapters.pi.handleEvent({ session: session('pi'), sdkSession: { sessionId: 'pi-session' } }, { type: 'tool_execution_start', toolCallId: 'pi-tool', toolName: 'read', args: { path: 'pi.ts' } });
-    adapters.opencode.handleEvent({ session: session('opencode'), sessionId: 'native-session', pendingPermissions: new Set(), pendingQuestions: new Set() }, { type: 'message.part.updated', properties: { sessionID: 'native-session', delta: 'opencode', part: { id: 'text-1', type: 'text' } } });
-    adapters.opencode.handleEvent({ session: session('opencode'), sessionId: 'native-session', pendingPermissions: new Set(), pendingQuestions: new Set() }, { type: 'message.part.updated', properties: { sessionID: 'native-session', part: { id: 'open-tool', type: 'tool', tool: 'edit', state: { status: 'pending', input: { path: 'open.ts' } } } } });
+    adapters.pi.handleEvent(
+      { session: session('pi'), sdkSession: { sessionId: 'pi-session' } },
+      { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'pi' } },
+    );
+    adapters.pi.handleEvent(
+      { session: session('pi'), sdkSession: { sessionId: 'pi-session' } },
+      {
+        type: 'tool_execution_start',
+        toolCallId: 'pi-tool',
+        toolName: 'read',
+        args: { path: 'pi.ts' },
+      },
+    );
+    adapters.opencode.handleEvent(
+      {
+        session: session('opencode'),
+        sessionId: 'native-session',
+        pendingPermissions: new Set(),
+        pendingQuestions: new Set(),
+      },
+      {
+        type: 'message.part.updated',
+        properties: {
+          sessionID: 'native-session',
+          delta: 'opencode',
+          part: { id: 'text-1', type: 'text' },
+        },
+      },
+    );
+    adapters.opencode.handleEvent(
+      {
+        session: session('opencode'),
+        sessionId: 'native-session',
+        pendingPermissions: new Set(),
+        pendingQuestions: new Set(),
+      },
+      {
+        type: 'message.part.updated',
+        properties: {
+          sessionID: 'native-session',
+          part: {
+            id: 'open-tool',
+            type: 'tool',
+            tool: 'edit',
+            state: { status: 'pending', input: { path: 'open.ts' } },
+          },
+        },
+      },
+    );
     const claudeContext = { session: session('claude'), activeTools: new Map() };
-    adapters.claude.handleMessage(claudeContext, { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'claude' } } });
-    adapters.claude.handleMessage(claudeContext, { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'claude-tool', name: 'Read', input: { path: 'claude.ts' } }] } });
-    adapters.codex.handleNotification({ session: session('codex'), providerThreadId: 'native-thread' }, 'item/agentMessage/delta', { delta: 'codex' });
-    adapters.codex.handleNotification({ session: session('codex'), providerThreadId: 'native-thread' }, 'item/started', { item: { id: 'codex-tool', type: 'commandExecution', command: 'pwd' } });
+    adapters.claude.handleMessage(claudeContext, {
+      type: 'stream_event',
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'claude' } },
+    });
+    adapters.claude.handleMessage(claudeContext, {
+      type: 'assistant',
+      message: {
+        content: [
+          { type: 'tool_use', id: 'claude-tool', name: 'Read', input: { path: 'claude.ts' } },
+        ],
+      },
+    });
+    adapters.codex.handleNotification(
+      { session: session('codex'), providerThreadId: 'native-thread' },
+      'item/agentMessage/delta',
+      { delta: 'codex' },
+    );
+    adapters.codex.handleNotification(
+      { session: session('codex'), providerThreadId: 'native-thread' },
+      'item/started',
+      { item: { id: 'codex-tool', type: 'commandExecution', command: 'pwd' } },
+    );
 
-    expect(emitted.filter(({ type }) => type === 'content.delta').map(({ payload }) => payload.delta)).toEqual(['pi', 'opencode', 'claude', 'codex']);
-    const toolPayloads = emitted.filter(({ type }) => type === 'item.started').map(({ payload }) => ProviderToolActivityPayloadSchema.parse(payload));
+    expect(
+      emitted.filter(({ type }) => type === 'content.delta').map(({ payload }) => payload.delta),
+    ).toEqual(['pi', 'opencode', 'claude', 'codex']);
+    const toolPayloads = emitted
+      .filter(({ type }) => type === 'item.started')
+      .map(({ payload }) => ProviderToolActivityPayloadSchema.parse(payload));
     expect(toolPayloads).toHaveLength(4);
-    expect(toolPayloads.map(({ target }) => target)).toEqual(['pi.ts', 'open.ts', 'claude.ts', 'pwd']);
-    expect(toolPayloads.map(({ toolCallId }) => toolCallId)).toEqual(['pi-tool', 'open-tool', 'claude-tool', 'codex-tool']);
-    expect(toolPayloads.map(({ itemType }) => itemType)).toEqual(['file-read', 'file-change', 'file-read', 'command']);
+    expect(toolPayloads.map(({ target }) => target)).toEqual([
+      'pi.ts',
+      'open.ts',
+      'claude.ts',
+      'pwd',
+    ]);
+    expect(toolPayloads.map(({ toolCallId }) => toolCallId)).toEqual([
+      'pi-tool',
+      'open-tool',
+      'claude-tool',
+      'codex-tool',
+    ]);
+    expect(toolPayloads.map(({ itemType }) => itemType)).toEqual([
+      'file-read',
+      'file-change',
+      'file-read',
+      'command',
+    ]);
   });
 
   test('Codex ignores non-tool item lifecycle events', () => {
@@ -344,8 +877,12 @@ describe('provider regression coverage', () => {
     const context = { session: session('codex'), providerThreadId: 'native-thread' };
 
     for (const type of ['userMessage', 'agentMessage', 'reasoning', 'plan']) {
-      adapter.handleNotification(context, 'item/started', { item: { id: type, type, text: 'hello' } });
-      adapter.handleNotification(context, 'item/completed', { item: { id: type, type, text: 'hello' } });
+      adapter.handleNotification(context, 'item/started', {
+        item: { id: type, type, text: 'hello' },
+      });
+      adapter.handleNotification(context, 'item/completed', {
+        item: { id: type, type, text: 'hello' },
+      });
     }
 
     expect(emitted.filter(({ type }) => type.startsWith('item.'))).toEqual([]);
@@ -355,20 +892,28 @@ describe('provider regression coverage', () => {
     const adapter = new CodexAdapter(config('codex')) as any;
     const emitted: any[] = [];
     adapter.queue.push = (event: any) => emitted.push(event);
-    adapter.handleNotification({ session: session('codex'), providerThreadId: 'native-thread' }, 'item/fileChange/patchUpdated', {
-      itemId: 'change-1',
-      changes: [
-        { path: 'src/app.ts', diff: 'first patch' },
-        { path: 'src/app.ts', diff: 'second patch' },
-        { path: 'src/view.ts', diff: 'third patch' },
-      ],
-    });
+    adapter.handleNotification(
+      { session: session('codex'), providerThreadId: 'native-thread' },
+      'item/fileChange/patchUpdated',
+      {
+        itemId: 'change-1',
+        changes: [
+          { path: 'src/app.ts', diff: 'first patch' },
+          { path: 'src/app.ts', diff: 'second patch' },
+          { path: 'src/view.ts', diff: 'third patch' },
+        ],
+      },
+    );
 
     expect(emitted).toHaveLength(1);
     expect(emitted[0]?.type).toBe('item.updated');
     expect(ProviderToolActivityPayloadSchema.parse(emitted[0]?.payload)).toMatchObject({
-      toolCallId: 'change-1', itemType: 'file-change', action: 'edit', status: 'inProgress',
-      changedFiles: ['src/app.ts', 'src/view.ts'], detail: 'first patch\nsecond patch\nthird patch',
+      toolCallId: 'change-1',
+      itemType: 'file-change',
+      action: 'edit',
+      status: 'inProgress',
+      changedFiles: ['src/app.ts', 'src/view.ts'],
+      detail: 'first patch\nsecond patch\nthird patch',
     });
   });
 
@@ -378,14 +923,20 @@ describe('provider regression coverage', () => {
     adapter.queue.push = (event: any) => emitted.push(event);
     const context = { session: session('codex'), providerThreadId: 'native-thread' };
 
-    adapter.handleNotification(context, 'item/started', { item: { id: 'sleep-1', type: 'sleep', durationMs: 1_000 } });
-    adapter.handleNotification(context, 'item/completed', { item: { id: 'sleep-1', type: 'sleep', durationMs: 1_000 } });
+    adapter.handleNotification(context, 'item/started', {
+      item: { id: 'sleep-1', type: 'sleep', durationMs: 1_000 },
+    });
+    adapter.handleNotification(context, 'item/completed', {
+      item: { id: 'sleep-1', type: 'sleep', durationMs: 1_000 },
+    });
 
     const lifecycle = emitted.filter(({ type }) => type.startsWith('item.'));
     expect(lifecycle.map(({ type }) => type)).toEqual(['item.started', 'item.completed']);
     expect(lifecycle.map(({ itemId }) => itemId)).toEqual(['sleep-1', 'sleep-1']);
     expect(lifecycle.map(({ payload }) => payload.status)).toEqual(['inProgress', 'completed']);
-    expect(lifecycle.every(({ payload }) => payload.data.params.item.durationMs === 1_000)).toBe(true);
+    expect(lifecycle.every(({ payload }) => payload.data.params.item.durationMs === 1_000)).toBe(
+      true,
+    );
   });
 
   test('OpenCode keeps the native session on conservative permission rules', () => {
@@ -400,8 +951,10 @@ describe('provider regression coverage', () => {
 
   test('OpenCode auto-approves only permissions allowed by the current runtime mode', () => {
     const adapter = new OpenCodeAdapter(config('opencode'));
-    const shouldAutoApprove = (mode: ProviderSession['runtimeMode'], properties: Record<string, unknown>) =>
-      (adapter as any).shouldAutoApprovePermission(mode, properties);
+    const shouldAutoApprove = (
+      mode: ProviderSession['runtimeMode'],
+      properties: Record<string, unknown>,
+    ) => (adapter as any).shouldAutoApprovePermission(mode, properties);
 
     expect(shouldAutoApprove('approval-required', { permission: 'edit' })).toBe(false);
     expect(shouldAutoApprove('auto-accept-edits', { permission: 'edit' })).toBe(true);
@@ -411,11 +964,21 @@ describe('provider regression coverage', () => {
 
   test('Codex maps runtime modes to turn-level permission overrides', () => {
     const adapter = new CodexAdapter(config('codex'));
-    const overrides = (mode: ProviderSession['runtimeMode']) => (adapter as any).turnPermissionOverrides(mode);
+    const overrides = (mode: ProviderSession['runtimeMode']) =>
+      (adapter as any).turnPermissionOverrides(mode);
 
-    expect(overrides('approval-required')).toMatchObject({ approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly' } });
-    expect(overrides('auto-accept-edits')).toMatchObject({ approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite' } });
-    expect(overrides('full-access')).toEqual({ approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } });
+    expect(overrides('approval-required')).toMatchObject({
+      approvalPolicy: 'untrusted',
+      sandboxPolicy: { type: 'readOnly' },
+    });
+    expect(overrides('auto-accept-edits')).toMatchObject({
+      approvalPolicy: 'on-request',
+      sandboxPolicy: { type: 'workspaceWrite' },
+    });
+    expect(overrides('full-access')).toEqual({
+      approvalPolicy: 'never',
+      sandboxPolicy: { type: 'dangerFullAccess' },
+    });
   });
 
   test('OpenCode creates pending interactions only for asked events', () => {
@@ -467,7 +1030,13 @@ describe('provider regression coverage', () => {
       client: {
         async request(method: string, params: unknown) {
           requests.push({ method, params });
-          if (method === 'thread/revert') throw new HearthRuntimeError('CODEX_RPC_METHOD_NOT_FOUND', 'Method not found.', false, 'codex');
+          if (method === 'thread/revert')
+            throw new HearthRuntimeError(
+              'CODEX_RPC_METHOD_NOT_FOUND',
+              'Method not found.',
+              false,
+              'codex',
+            );
           if (method === 'thread/read')
             return {
               thread: {
@@ -484,7 +1053,11 @@ describe('provider regression coverage', () => {
 
     await adapter.revertThread({ threadId, beforeTurnId: 'turn-b' });
 
-    expect(requests.map((request) => request.method)).toEqual(['thread/revert', 'thread/read', 'thread/rollback']);
+    expect(requests.map((request) => request.method)).toEqual([
+      'thread/revert',
+      'thread/read',
+      'thread/rollback',
+    ]);
     expect(requests[2]?.params).toEqual({
       threadId: 'native-thread',
       numTurns: 2,
@@ -494,7 +1067,9 @@ describe('provider regression coverage', () => {
   test('Codex identifies JSON-RPC method-not-found responses for compatibility fallback', async () => {
     const client = Object.create(CodexAppServerClient.prototype) as any;
     const response = new Promise((resolve, reject) => {
-      client.pending = new Map([[1, { timeout: setTimeout(() => undefined, 1_000), resolve, reject }]]);
+      client.pending = new Map([
+        [1, { timeout: setTimeout(() => undefined, 1_000), resolve, reject }],
+      ]);
     });
 
     client.handleLine(
@@ -511,7 +1086,11 @@ describe('provider regression coverage', () => {
   });
 
   test('Codex close settles promptly after a spawn error has already occurred', async () => {
-    const client = new CodexAppServerClient('/path/that/does/not/exist/codex', process.cwd(), process.env);
+    const client = new CodexAppServerClient(
+      '/path/that/does/not/exist/codex',
+      process.cwd(),
+      process.env,
+    );
     await Bun.sleep(20);
     const startedAt = Date.now();
 
@@ -563,15 +1142,17 @@ describe('provider regression coverage', () => {
       async request() {
         requests += 1;
         return {
-          data: [{
-            model: `gpt-page-${requests}`,
-            displayName: `GPT Page ${requests}`,
-            isDefault: requests === 1,
-            supportedReasoningEfforts: [{ reasoningEffort: 'high' }],
-            defaultReasoningEffort: 'high',
-            serviceTiers: [{ id: 'fast' }],
-            defaultServiceTier: 'default',
-          }],
+          data: [
+            {
+              model: `gpt-page-${requests}`,
+              displayName: `GPT Page ${requests}`,
+              isDefault: requests === 1,
+              supportedReasoningEfforts: [{ reasoningEffort: 'high' }],
+              defaultReasoningEffort: 'high',
+              serviceTiers: [{ id: 'fast' }],
+              defaultServiceTier: 'default',
+            },
+          ],
           nextCursor: `cursor-${requests}`,
         };
       },
@@ -595,12 +1176,14 @@ describe('provider regression coverage', () => {
     const client = {
       async request() {
         return {
-          data: [{
-            model: 'gpt-current',
-            displayName: 'GPT Current',
-            serviceTiers: [{ id: 'priority' }],
-            defaultServiceTier: null,
-          }],
+          data: [
+            {
+              model: 'gpt-current',
+              displayName: 'GPT Current',
+              serviceTiers: [{ id: 'priority' }],
+              defaultServiceTier: null,
+            },
+          ],
           nextCursor: null,
         };
       },
@@ -618,10 +1201,17 @@ describe('provider regression coverage', () => {
   });
 
   test('Codex maps account plans without forwarding account payload fields', () => {
-    expect(mapCodexAuth({
-      account: { type: 'chatgpt', email: 'developer@example.com', planType: 'prolite', accessToken: 'secret' },
-      requiresOpenaiAuth: true,
-    })).toEqual({
+    expect(
+      mapCodexAuth({
+        account: {
+          type: 'chatgpt',
+          email: 'developer@example.com',
+          planType: 'prolite',
+          accessToken: 'secret',
+        },
+        requiresOpenaiAuth: true,
+      }),
+    ).toEqual({
       status: 'authenticated',
       account: 'developer@example.com',
       label: 'ChatGPT Pro 5x Subscription',
@@ -633,11 +1223,16 @@ describe('provider regression coverage', () => {
   });
 
   test('Claude maps subscription and external authentication metadata', () => {
-    expect(mapClaudeAuth({
-      email: 'developer@example.com',
-      subscriptionType: 'max5',
-      tokenSource: 'oauth',
-    }, { status: 'authenticated', authMethod: 'claude.ai' })).toEqual({
+    expect(
+      mapClaudeAuth(
+        {
+          email: 'developer@example.com',
+          subscriptionType: 'max5',
+          tokenSource: 'oauth',
+        },
+        { status: 'authenticated', authMethod: 'claude.ai' },
+      ),
+    ).toEqual({
       status: 'authenticated',
       account: 'developer@example.com',
       label: 'Claude Max 5x Subscription',
@@ -652,17 +1247,27 @@ describe('provider regression coverage', () => {
     // The SDK's initializationResult().account.subscriptionType reports names like
     // "Claude Pro" rather than the CLI's short codes ("pro"), and must still resolve
     // to a tier label instead of falling back to the generic "Claude Account".
-    expect(mapClaudeAuth({
-      email: 'developer@example.com',
-      subscriptionType: 'Claude Pro',
-    }, { status: 'authenticated', authMethod: 'claude.ai' })).toEqual({
+    expect(
+      mapClaudeAuth(
+        {
+          email: 'developer@example.com',
+          subscriptionType: 'Claude Pro',
+        },
+        { status: 'authenticated', authMethod: 'claude.ai' },
+      ),
+    ).toEqual({
       status: 'authenticated',
       account: 'developer@example.com',
       label: 'Claude Pro Subscription',
     });
-    expect(mapClaudeAuth({
-      subscriptionType: 'Claude Max',
-    }, { status: 'authenticated', authMethod: 'claude.ai' })).toEqual({
+    expect(
+      mapClaudeAuth(
+        {
+          subscriptionType: 'Claude Max',
+        },
+        { status: 'authenticated', authMethod: 'claude.ai' },
+      ),
+    ).toEqual({
       status: 'authenticated',
       label: 'Claude Max Subscription',
     });
@@ -681,7 +1286,11 @@ describe('provider regression coverage', () => {
     });
 
     const tokenAuth = parseClaudeAuthStatus({
-      stdout: JSON.stringify({ loggedIn: true, authMethod: 'oauth_token', apiProvider: 'firstParty' }),
+      stdout: JSON.stringify({
+        loggedIn: true,
+        authMethod: 'oauth_token',
+        apiProvider: 'firstParty',
+      }),
       stderr: '',
       exitCode: 0,
     });
@@ -689,7 +1298,12 @@ describe('provider regression coverage', () => {
       status: 'authenticated',
       label: 'Claude Auth Token',
     });
-    expect(mapClaudeAuth({ apiKeySource: 'ANTHROPIC_API_KEY' }, { status: 'authenticated', authMethod: 'api-key' })).toEqual({
+    expect(
+      mapClaudeAuth(
+        { apiKeySource: 'ANTHROPIC_API_KEY' },
+        { status: 'authenticated', authMethod: 'api-key' },
+      ),
+    ).toEqual({
       status: 'authenticated',
       label: 'Anthropic API Key',
     });
@@ -711,7 +1325,9 @@ describe('provider regression coverage', () => {
       account: 'developer@example.com',
       label: 'Claude Pro Subscription',
     });
-    expect(parseClaudeAuthStatus({ stdout: 'not-json', stderr: '', exitCode: 1 })).toEqual({ status: 'unknown' });
+    expect(parseClaudeAuthStatus({ stdout: 'not-json', stderr: '', exitCode: 1 })).toEqual({
+      status: 'unknown',
+    });
   });
 
   test('OpenCode uses structured connection state only to filter usable models', async () => {
@@ -782,7 +1398,9 @@ describe('provider regression coverage', () => {
     const models = (adapter as any).parseRpcModels(
       {
         data: {
-          models: [{ provider: 'anthropic', id: 'claude-sonnet', name: 'Claude Sonnet', reasoning: true }],
+          models: [
+            { provider: 'anthropic', id: 'claude-sonnet', name: 'Claude Sonnet', reasoning: true },
+          ],
         },
       },
       {
@@ -824,10 +1442,21 @@ test('Codex preserves structured approval decisions and retires answered request
   const replies: unknown[] = [];
   adapter.queue.push = (event: unknown) => emitted.push(event);
   const amendment = { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['rg', '--files'] } };
-  const context = { session: session('codex'), pending: new Map(), client: { respond: (...args: unknown[]) => replies.push(args) } };
+  const context = {
+    session: session('codex'),
+    pending: new Map(),
+    client: { respond: (...args: unknown[]) => replies.push(args) },
+  };
   adapter.sessions.set(threadId, context);
-  adapter.handleServerRequest(context, 10, 'item/commandExecution/requestApproval', { command: 'rg --files', availableDecisions: ['accept', amendment, 'cancel'] });
-  await adapter.respondApproval({ threadId, requestId: emitted[0].requestId, decision: 'option:1' });
+  adapter.handleServerRequest(context, 10, 'item/commandExecution/requestApproval', {
+    command: 'rg --files',
+    availableDecisions: ['accept', amendment, 'cancel'],
+  });
+  await adapter.respondApproval({
+    threadId,
+    requestId: emitted[0].requestId,
+    decision: 'option:1',
+  });
   expect(replies).toEqual([[10, { decision: amendment }]]);
   expect(context.pending.size).toBe(0);
   expect(emitted.at(-1).type).toBe('approval.resolved');
@@ -838,12 +1467,29 @@ test('Codex elicitation preserves scalar types and cancels unsupported nested fo
   const emitted: any[] = [];
   const replies: unknown[] = [];
   adapter.queue.push = (event: unknown) => emitted.push(event);
-  const context = { session: session('codex'), pending: new Map(), client: { respond: (...args: unknown[]) => replies.push(args) } };
+  const context = {
+    session: session('codex'),
+    pending: new Map(),
+    client: { respond: (...args: unknown[]) => replies.push(args) },
+  };
   adapter.sessions.set(threadId, context);
-  adapter.handleServerRequest(context, 11, 'mcpServer/elicitation/request', { mode: 'form', requestedSchema: { type: 'object', required: ['count'], properties: { count: { type: 'integer' }, enabled: { type: 'boolean' } } } });
-  await adapter.respondUserInput({ threadId, requestId: emitted[0].requestId, answers: { count: ['3'], enabled: ['false'] } });
+  adapter.handleServerRequest(context, 11, 'mcpServer/elicitation/request', {
+    mode: 'form',
+    requestedSchema: {
+      type: 'object',
+      required: ['count'],
+      properties: { count: { type: 'integer' }, enabled: { type: 'boolean' } },
+    },
+  });
+  await adapter.respondUserInput({
+    threadId,
+    requestId: emitted[0].requestId,
+    answers: { count: ['3'], enabled: ['false'] },
+  });
   expect(replies[0]).toEqual([11, { action: 'accept', content: { count: 3, enabled: false } }]);
-  adapter.handleServerRequest(context, 12, 'mcpServer/elicitation/request', { requestedSchema: { properties: { nested: { type: 'object' } } } });
+  adapter.handleServerRequest(context, 12, 'mcpServer/elicitation/request', {
+    requestedSchema: { properties: { nested: { type: 'object' } } },
+  });
   expect(replies[1]).toEqual([12, { action: 'cancel' }]);
   expect(context.pending.size).toBe(0);
   expect(emitted.at(-1).type).toBe('runtime.warning');
@@ -854,20 +1500,39 @@ test('Codex final text and native plans remain separate from tool calls', () => 
   const emitted: any[] = [];
   adapter.queue.push = (event: unknown) => emitted.push(event);
   const context = { session: session('codex'), pending: new Map() };
-  adapter.handleNotification(context, 'item/completed', { item: { id: 'answer', type: 'agentMessage', text: 'Complete answer', phase: 'final_answer' } });
-  adapter.handleNotification(context, 'item/completed', { item: { id: 'plan', type: 'plan', text: '# Proposed work' } });
-  expect(emitted.map(event => event.type)).toEqual(['content.completed', 'plan.completed']);
-  expect(emitted[0].payload).toMatchObject({ delta: 'Complete answer', blockId: 'answer', phase: 'final_answer' });
+  adapter.handleNotification(context, 'item/completed', {
+    item: { id: 'answer', type: 'agentMessage', text: 'Complete answer', phase: 'final_answer' },
+  });
+  adapter.handleNotification(context, 'item/completed', {
+    item: { id: 'plan', type: 'plan', text: '# Proposed work' },
+  });
+  expect(emitted.map((event) => event.type)).toEqual(['content.completed', 'plan.completed']);
+  expect(emitted[0].payload).toMatchObject({
+    delta: 'Complete answer',
+    blockId: 'answer',
+    phase: 'final_answer',
+  });
 });
 
 test('OpenCode retains failed interaction submissions for retry', async () => {
   const adapter = new OpenCodeAdapter(config('opencode')) as any;
   let fail = true;
-  const reply = async () => { if (fail) throw new Error('Connection unavailable'); };
-  const context = { session: session('opencode'), pendingPermissions: new Set(['permission']), pendingQuestions: new Set(['question']), client: { permission: { reply }, question: { reply } } };
+  const reply = async () => {
+    if (fail) throw new Error('Connection unavailable');
+  };
+  const context = {
+    session: session('opencode'),
+    pendingPermissions: new Set(['permission']),
+    pendingQuestions: new Set(['question']),
+    client: { permission: { reply }, question: { reply } },
+  };
   adapter.sessions.set(threadId, context);
-  await expect(adapter.respondPermission({ threadId, requestId: 'permission', decision: 'accept' })).rejects.toThrow('Connection unavailable');
-  await expect(adapter.respondQuestion({ threadId, requestId: 'question', answers: { q: ['Answer'] } })).rejects.toThrow('Connection unavailable');
+  await expect(
+    adapter.respondPermission({ threadId, requestId: 'permission', decision: 'accept' }),
+  ).rejects.toThrow('Connection unavailable');
+  await expect(
+    adapter.respondQuestion({ threadId, requestId: 'question', answers: { q: ['Answer'] } }),
+  ).rejects.toThrow('Connection unavailable');
   expect(context.pendingPermissions.has('permission')).toBe(true);
   expect(context.pendingQuestions.has('question')).toBe(true);
   fail = false;

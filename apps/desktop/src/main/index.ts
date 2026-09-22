@@ -1,4 +1,18 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, nativeImage, nativeTheme, powerMonitor, screen, shell, systemPreferences, utilityProcess } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  MessageChannelMain,
+  nativeImage,
+  nativeTheme,
+  powerMonitor,
+  screen,
+  shell,
+  systemPreferences,
+  utilityProcess,
+} from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import { AgentHistoryReadSchema } from '@hearth/contracts';
 import { ChatActionSchema } from '@hearth/contracts';
@@ -78,8 +92,15 @@ import {
   ChatSendInputSchema,
   ChatThreadConfigurationInputSchema,
   ChatThreadReadInputSchema,
-  TerminalAgentManageInputSchema, ChatManageInputSchema, ArchivedChatDeleteInputSchema,
-  ChatTabOpenInputSchema, ChatTabCreateInputSchema, ChatEmptyTabMoveInputSchema, ProviderHistoryImportInputSchema, ProviderHistoryListInputSchema, ProviderHistoryPreviewInputSchema,
+  TerminalAgentManageInputSchema,
+  ChatManageInputSchema,
+  ArchivedChatDeleteInputSchema,
+  ChatTabOpenInputSchema,
+  ChatTabCreateInputSchema,
+  ChatEmptyTabMoveInputSchema,
+  ProviderHistoryImportInputSchema,
+  ProviderHistoryListInputSchema,
+  ProviderHistoryPreviewInputSchema,
   ChatThreadStatesInputSchema,
   BrowserGuestCommandSchema,
   BrowserGuestRegistrationSchema,
@@ -93,16 +114,28 @@ import {
 import { RuntimeClient, RuntimeRequestError } from './runtime-client';
 import { changeMainLocale, initializeMainI18n, mainI18n } from '../i18n/main';
 import { NotificationService } from './notification-service';
-import { resolveDefaultProjectParentDirectory, resolveHearthDataRoot, resolveHearthWorkRoot } from './data-root';
+import {
+  resolveDefaultProjectParentDirectory,
+  resolveHearthDataRoot,
+  resolveHearthWorkRoot,
+} from './data-root';
 import { WorkspaceWatchRegistry } from './file-watch-registry';
 import { writeNativeFileClipboard } from './native-file-clipboard';
 import { installPrivilegedNavigationPolicy } from './privileged-navigation';
-import { CLIPBOARD_TEXT_MAX_BYTES, createClipboardReadResult, measureClipboardTextBytes } from '../clipboard-text';
+import {
+  CLIPBOARD_TEXT_MAX_BYTES,
+  createClipboardReadResult,
+  measureClipboardTextBytes,
+} from '../clipboard-text';
 import { readMacApplicationIconDataUrl } from './external-application-icons';
 import { ExternalApplicationHost } from './external-applications';
 import { RendererRecoveryPolicy, type RendererExitReason } from './renderer-recovery';
 import { describeTerminalApplication } from './terminal-application-identity';
-import { TerminalLinkAccessController, type TerminalLinkConfirmation, type TerminalLinkTargetMetadata } from './terminal-link-access';
+import {
+  TerminalLinkAccessController,
+  type TerminalLinkConfirmation,
+  type TerminalLinkTargetMetadata,
+} from './terminal-link-access';
 import { resolveTerminalLinkLocale, terminalLinkMessages } from './terminal-link-messages';
 import { readWindowState, writeWindowState, type WindowSize } from './window-size';
 import { resolveSystemScrollbarVisibility } from './system-scrollbar-visibility';
@@ -139,7 +172,8 @@ let rendererCloseApproved = false;
 let rendererReady = false;
 let rendererProcessGone = false;
 let closeRequestSequence = 0;
-let pendingCloseRequest: { requestId: number; isQuitting: boolean; acknowledged: boolean } | undefined;
+let pendingCloseRequest:
+  { requestId: number; isQuitting: boolean; acknowledged: boolean } | undefined;
 let quitRendererAckTimer: ReturnType<typeof setTimeout> | undefined;
 let activeRuntimeInstanceId: RuntimeInstanceId | undefined;
 let desktopLocale: DesktopLocale = 'en';
@@ -161,12 +195,14 @@ const RUNTIME_STABLE_AFTER_MS = 30_000;
 
 /** Sends current host constraints to the Runtime without coupling it to Electron. */
 function updateProviderHostPower(): void {
-  void runtimeClient?.request('provider.hostPower.update', {
-    suspended: hostSuspended,
-    locked: hostLocked,
-    lowPower: hostLowPower,
-    thermalState: hostThermalState,
-  }).catch(() => null);
+  void runtimeClient
+    ?.request('provider.hostPower.update', {
+      suspended: hostSuspended,
+      locked: hostLocked,
+      lowPower: hostLowPower,
+      thermalState: hostThermalState,
+    })
+    .catch(() => null);
 }
 // A second Renderer failure inside this window requires an explicit user decision.
 const RENDERER_RECOVERY_WINDOW_MS = 60_000;
@@ -217,7 +253,8 @@ const externalApplications = new ExternalApplicationHost({
   environment: process.env,
   homeDirectory: homedir(),
   runCommand: (command, args) => runExternalApplicationCommand(command, args),
-  readShortcutTarget: async (shortcutPath) => shell.readShortcutLink(shortcutPath).target || undefined,
+  readShortcutTarget: async (shortcutPath) =>
+    shell.readShortcutLink(shortcutPath).target || undefined,
   readIconDataUrl: async (targetPath) => {
     if (!targetPath) return null;
     if (process.platform === 'darwin' && targetPath.toLowerCase().endsWith('.app')) {
@@ -239,7 +276,9 @@ const externalApplications = new ExternalApplicationHost({
 });
 
 /** Resolves one native target to a canonical regular file or directory. */
-async function inspectTerminalLinkTarget(absolutePath: string): Promise<TerminalLinkTargetMetadata> {
+async function inspectTerminalLinkTarget(
+  absolutePath: string,
+): Promise<TerminalLinkTargetMetadata> {
   const canonicalPath = await realpath(absolutePath);
   const metadata = await stat(canonicalPath);
   const kind = metadata.isFile() ? 'file' : metadata.isDirectory() ? 'directory' : undefined;
@@ -266,7 +305,9 @@ async function readFilePrefix(filePath: string, byteLength: number): Promise<Uin
 }
 
 /** Reads the platform-owned application icon and falls back to bundle metadata on macOS. */
-async function readTerminalApplicationIcon(targetPath: string): Promise<Electron.NativeImage | undefined> {
+async function readTerminalApplicationIcon(
+  targetPath: string,
+): Promise<Electron.NativeImage | undefined> {
   const icon = await app.getFileIcon(targetPath, { size: 'large' });
   if (!icon.isEmpty()) return icon;
   if (process.platform !== 'darwin' || !targetPath.toLowerCase().endsWith('.app')) return undefined;
@@ -282,9 +323,13 @@ async function readTerminalApplicationIcon(targetPath: string): Promise<Electron
 }
 
 /** Presents the only user-controlled authorization boundary for external Terminal paths. */
-async function confirmTerminalLinkAccess(request: TerminalLinkConfirmation<Electron.NativeImage>): Promise<boolean> {
+async function confirmTerminalLinkAccess(
+  request: TerminalLinkConfirmation<Electron.NativeImage>,
+): Promise<boolean> {
   const messages = terminalLinkMessages(desktopLocale);
-  const directoryDetail = request.directoryPath ? `\n\n${messages.directoryGrant(displayNativePath(request.directoryPath))}` : '';
+  const directoryDetail = request.directoryPath
+    ? `\n\n${messages.directoryGrant(displayNativePath(request.directoryPath))}`
+    : '';
   const options: Electron.MessageBoxOptions =
     request.kind === 'authorize-directory'
       ? {
@@ -303,40 +348,59 @@ async function confirmTerminalLinkAccess(request: TerminalLinkConfirmation<Elect
             title: messages.openApplicationTitle(request.applicationName),
             message: messages.openApplicationTitle(request.applicationName),
             detail: `${messages.applicationRisk}\n\n${messages.applicationLabel}: ${displayNativePath(request.targetPath)}${directoryDetail}`,
-            buttons: [request.directoryPath ? messages.allowAndOpenOnce : messages.openOnce, messages.cancel],
+            buttons: [
+              request.directoryPath ? messages.allowAndOpenOnce : messages.openOnce,
+              messages.cancel,
+            ],
             defaultId: 0,
             cancelId: 1,
             noLink: true,
-            ...(request.applicationIcon?.isEmpty() === false ? { icon: request.applicationIcon } : {}),
+            ...(request.applicationIcon?.isEmpty() === false
+              ? { icon: request.applicationIcon }
+              : {}),
           }
         : {
             type: 'warning',
             title: messages.executableTitle,
             message: messages.executableRisk,
             detail: `${messages.targetLabel}: ${displayNativePath(request.targetPath)}${directoryDetail}`,
-            buttons: [request.directoryPath ? messages.allowAndOpenOnce : messages.openOnce, messages.cancel],
+            buttons: [
+              request.directoryPath ? messages.allowAndOpenOnce : messages.openOnce,
+              messages.cancel,
+            ],
             defaultId: 0,
             cancelId: 1,
             noLink: true,
           };
-  const result = mainWindow ? await dialog.showMessageBox(mainWindow, options) : await dialog.showMessageBox(options);
+  const result = mainWindow
+    ? await dialog.showMessageBox(mainWindow, options)
+    : await dialog.showMessageBox(options);
   return result.response === 0;
 }
 
 /** Escapes path controls that could visually reorder security-sensitive dialog text. */
 function displayNativePath(value: string): string {
-  return JSON.stringify(value).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, (character) => `\\u${character.codePointAt(0)!.toString(16).padStart(4, '0')}`);
+  return JSON.stringify(value).replace(
+    /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu,
+    (character) => `\\u${character.codePointAt(0)!.toString(16).padStart(4, '0')}`,
+  );
 }
 
 /** Builds a localized native confirmation whose default action uses the system accent color. */
-function providerMaintenanceDialog(action: 'install' | 'update', commandPreview: string): Electron.MessageBoxOptions {
+function providerMaintenanceDialog(
+  action: 'install' | 'update',
+  commandPreview: string,
+): Electron.MessageBoxOptions {
   const actionKey = `nativeDialogs.providerMaintenance.${action}` as const;
   return {
     type: 'warning',
     title: mainI18n.t(`${actionKey}.title`),
     message: mainI18n.t(`${actionKey}.message`),
     detail: `${mainI18n.t('nativeDialogs.providerMaintenance.commandIntroduction')}\n\n${commandPreview}`,
-    buttons: [mainI18n.t(`${actionKey}.confirm`), mainI18n.t('nativeDialogs.providerMaintenance.cancel')],
+    buttons: [
+      mainI18n.t(`${actionKey}.confirm`),
+      mainI18n.t('nativeDialogs.providerMaintenance.cancel'),
+    ],
     defaultId: 0,
     cancelId: 1,
     noLink: true,
@@ -345,7 +409,8 @@ function providerMaintenanceDialog(action: 'install' | 'update', commandPreview:
 
 const terminalLinkAccess = new TerminalLinkAccessController<Electron.NativeImage>({
   platform: process.platform,
-  resolveTarget: async (params) => (await requireRuntimeClient()).request('terminal.resolveLinkTarget', params),
+  resolveTarget: async (params) =>
+    (await requireRuntimeClient()).request('terminal.resolveLinkTarget', params),
   resolveWorkspaceTarget: async (workspaceId, relativePath) =>
     (await requireRuntimeClient()).request('files.resolveNativeTarget', {
       workspaceId,
@@ -358,7 +423,10 @@ const terminalLinkAccess = new TerminalLinkAccessController<Electron.NativeImage
       platform: process.platform,
       locale: app.getLocale(),
       runCommand: runExternalApplicationCommand,
-      readText: async (targetPath) => new TextDecoder().decode(await readFilePrefix(targetPath, TERMINAL_APPLICATION_METADATA_LIMIT)),
+      readText: async (targetPath) =>
+        new TextDecoder().decode(
+          await readFilePrefix(targetPath, TERMINAL_APPLICATION_METADATA_LIMIT),
+        ),
       readPrefix: readFilePrefix,
       readIcon: readTerminalApplicationIcon,
     }),
@@ -405,7 +473,9 @@ function spawnExternalApplication(command: string, args: readonly string[]): Pro
 
 /** Converts Runtime failures into the bounded error vocabulary exposed to the Renderer. */
 function fileOperationFailureReason(error: unknown): FileOperationFailureReason {
-  return error instanceof RuntimeRequestError && error.runtimeError.code === 'FILE_ENTRY_EXISTS' ? 'entry-exists' : 'failed';
+  return error instanceof RuntimeRequestError && error.runtimeError.code === 'FILE_ENTRY_EXISTS'
+    ? 'entry-exists'
+    : 'failed';
 }
 
 /** Resolves the platform-native runtime icon for the active light or dark appearance. */
@@ -462,8 +532,12 @@ function startRuntime(): void {
     },
   });
 
-  child.stdout?.on('data', (chunk: Buffer) => console.debug('[runtime]', chunk.toString().trimEnd()));
-  child.stderr?.on('data', (chunk: Buffer) => console.error('[runtime]', chunk.toString().trimEnd()));
+  child.stdout?.on('data', (chunk: Buffer) =>
+    console.debug('[runtime]', chunk.toString().trimEnd()),
+  );
+  child.stderr?.on('data', (chunk: Buffer) =>
+    console.error('[runtime]', chunk.toString().trimEnd()),
+  );
 
   child.on('message', (message: unknown) => {
     if (isRuntimeReadyEvent(message)) {
@@ -480,17 +554,29 @@ function startRuntime(): void {
       for (const resolve of runtimeWaiters) resolve(runtimeClient);
       runtimeWaiters.clear();
       runtimeClient.subscribe((event) => {
-        if (event.event.type === 'runtime.error') console.error('Hearth runtime error', event.event.payload);
-        if (event.event.type === 'terminal.exit') terminalLinkAccess.revokeSession(event.event.sessionId);
-        if (event.event.type.startsWith('terminal.')) mainWindow?.webContents.send('hearth:terminal:event', event.event);
-        if (event.event.type === 'project.clone.progress') mainWindow?.webContents.send('hearth:project:clone-progress', event.event);
-        if (event.event.type === 'files.changed') mainWindow?.webContents.send('hearth:files:changed', event.event);
-        if (event.event.type === 'git.changed') mainWindow?.webContents.send('hearth:git:changed', event.event);
-        if (event.event.type === 'provider.changed') mainWindow?.webContents.send('hearth:provider:changed', event.event);
-        if (event.event.type === 'chat.updated') mainWindow?.webContents.send('hearth:chat:updated', event.event);
-        if (event.event.type === 'agent.navigation.changed') mainWindow?.webContents.send('hearth:agent-navigation:changed', event);
+        if (event.event.type === 'runtime.error')
+          console.error('Hearth runtime error', event.event.payload);
+        if (event.event.type === 'terminal.exit')
+          terminalLinkAccess.revokeSession(event.event.sessionId);
+        if (event.event.type.startsWith('terminal.'))
+          mainWindow?.webContents.send('hearth:terminal:event', event.event);
+        if (event.event.type === 'project.clone.progress')
+          mainWindow?.webContents.send('hearth:project:clone-progress', event.event);
+        if (event.event.type === 'files.changed')
+          mainWindow?.webContents.send('hearth:files:changed', event.event);
+        if (event.event.type === 'git.changed')
+          mainWindow?.webContents.send('hearth:git:changed', event.event);
+        if (event.event.type === 'provider.changed')
+          mainWindow?.webContents.send('hearth:provider:changed', event.event);
+        if (event.event.type === 'chat.updated')
+          mainWindow?.webContents.send('hearth:chat:updated', event.event);
+        if (event.event.type === 'agent.navigation.changed')
+          mainWindow?.webContents.send('hearth:agent-navigation:changed', event);
       });
-      void Promise.all([restoreRuntimeFileWatches(runtimeClient, recovering), restoreRuntimeGitWatches(runtimeClient, recovering)]);
+      void Promise.all([
+        restoreRuntimeFileWatches(runtimeClient, recovering),
+        restoreRuntimeGitWatches(runtimeClient, recovering),
+      ]);
       if (runtimeStabilityTimer) clearTimeout(runtimeStabilityTimer);
       runtimeStabilityTimer = setTimeout(() => {
         if (runtimeProcess === child) restartAttempt = 0;
@@ -534,7 +620,10 @@ function startRuntime(): void {
 }
 
 /** Starts one Runtime watcher and deduplicates concurrent retain and recovery requests. */
-async function ensureRuntimeFileWatch(client: RuntimeClient, workspaceId: WorkspaceId): Promise<void> {
+async function ensureRuntimeFileWatch(
+  client: RuntimeClient,
+  workspaceId: WorkspaceId,
+): Promise<void> {
   if (runtimeFileWatchedWorkspaces.has(workspaceId)) return;
   const starting = runtimeFileWatchStarts.get(workspaceId);
   if (starting) return starting;
@@ -558,7 +647,10 @@ async function stopRuntimeFileWatch(workspaceId: WorkspaceId): Promise<void> {
 }
 
 /** Starts one Runtime Git metadata poller and deduplicates concurrent requests. */
-async function ensureRuntimeGitWatch(client: RuntimeClient, workspaceId: WorkspaceId): Promise<void> {
+async function ensureRuntimeGitWatch(
+  client: RuntimeClient,
+  workspaceId: WorkspaceId,
+): Promise<void> {
   if (runtimeGitWatchedWorkspaces.has(workspaceId)) return;
   const starting = runtimeGitWatchStarts.get(workspaceId);
   if (starting) return starting;
@@ -582,7 +674,10 @@ async function stopRuntimeGitWatch(workspaceId: WorkspaceId): Promise<void> {
 }
 
 /** Restores active watches and signals consumers to reconcile changes missed during downtime. */
-async function restoreRuntimeFileWatches(client: RuntimeClient, recovering: boolean): Promise<void> {
+async function restoreRuntimeFileWatches(
+  client: RuntimeClient,
+  recovering: boolean,
+): Promise<void> {
   await Promise.all(
     fileWatchRegistry.activeWorkspaces().map(async (workspaceId) => {
       try {
@@ -730,7 +825,13 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.on('hearth:lifecycle:close-ack', (event, requestId: unknown) => {
     const pending = pendingCloseRequest;
-    if (!mainWindow || event.sender !== mainWindow.webContents || !pending || !matchesPendingCloseRequest(pending, requestId)) return;
+    if (
+      !mainWindow ||
+      event.sender !== mainWindow.webContents ||
+      !pending ||
+      !matchesPendingCloseRequest(pending, requestId)
+    )
+      return;
     pending.acknowledged = true;
     if (quitRendererAckTimer) clearTimeout(quitRendererAckTimer);
     quitRendererAckTimer = undefined;
@@ -738,7 +839,13 @@ function registerDesktopHandlers(): void {
   ipcMain.on('hearth:lifecycle:close-response', (event, value: unknown) => {
     const response = value as { requestId?: unknown; proceed?: unknown };
     const pending = pendingCloseRequest;
-    if (!mainWindow || event.sender !== mainWindow.webContents || !pending || !matchesPendingCloseRequest(pending, response.requestId)) return;
+    if (
+      !mainWindow ||
+      event.sender !== mainWindow.webContents ||
+      !pending ||
+      !matchesPendingCloseRequest(pending, response.requestId)
+    )
+      return;
     const isQuitting = pending.isQuitting;
     clearPendingCloseRequest();
     if (response.proceed !== true) return;
@@ -771,7 +878,8 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:system:set-application-icon-theme', (event, input: unknown) => {
     assertTrustedSender(event);
-    if (input !== 'light' && input !== 'dark') throw new Error('Application icon theme is invalid.');
+    if (input !== 'light' && input !== 'dark')
+      throw new Error('Application icon theme is invalid.');
     applyApplicationIconTheme(input);
     return null;
   });
@@ -782,7 +890,10 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:clipboard:write-text', (event, input: unknown) => {
     assertTrustedSender(event);
-    if (typeof input !== 'string' || measureClipboardTextBytes(input, CLIPBOARD_TEXT_MAX_BYTES).exceededLimit) {
+    if (
+      typeof input !== 'string' ||
+      measureClipboardTextBytes(input, CLIPBOARD_TEXT_MAX_BYTES).exceededLimit
+    ) {
       throw new Error('Clipboard text exceeds 16 MiB.');
     }
     clipboard.writeText(input);
@@ -792,15 +903,37 @@ function registerDesktopHandlers(): void {
     const options: Electron.OpenDialogOptions = {
       properties: ['openDirectory'],
     };
-    const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+    const result = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options);
     return result.canceled ? null : (result.filePaths[0] ?? null);
   });
-  ipcMain.handle('hearth:project:default-parent-directory', () => resolveDefaultProjectParentDirectory(homedir()));
-  ipcMain.handle('hearth:project:list', async () => (await requireRuntimeClient()).request('project.list', {}));
-  ipcMain.handle('hearth:project:refresh-all', async () => (await requireRuntimeClient()).request('project.refreshAll', {}, 70_000));
-  ipcMain.handle('hearth:project:add', async (_event, input: unknown) => (await requireRuntimeClient()).request('project.add', ProjectAddInputSchema.parse(input)));
-  ipcMain.handle('hearth:project:clone', async (_event, input: unknown) => (await requireRuntimeClient()).request('project.clone', ProjectCloneInputSchema.parse(input), 130_000));
-  ipcMain.handle('hearth:project:create', async (_event, input: unknown) => (await requireRuntimeClient()).request('project.create', ProjectCreateInputSchema.parse(input), 70_000));
+  ipcMain.handle('hearth:project:default-parent-directory', () =>
+    resolveDefaultProjectParentDirectory(homedir()),
+  );
+  ipcMain.handle('hearth:project:list', async () =>
+    (await requireRuntimeClient()).request('project.list', {}),
+  );
+  ipcMain.handle('hearth:project:refresh-all', async () =>
+    (await requireRuntimeClient()).request('project.refreshAll', {}, 70_000),
+  );
+  ipcMain.handle('hearth:project:add', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('project.add', ProjectAddInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:project:clone', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'project.clone',
+      ProjectCloneInputSchema.parse(input),
+      130_000,
+    ),
+  );
+  ipcMain.handle('hearth:project:create', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'project.create',
+      ProjectCreateInputSchema.parse(input),
+      70_000,
+    ),
+  );
   ipcMain.handle('hearth:project:sync', async (_event, projectId: string) =>
     (await requireRuntimeClient()).request('project.sync', {
       projectId: ProjectIdSchema.parse(projectId),
@@ -810,31 +943,58 @@ function registerDesktopHandlers(): void {
     (await requireRuntimeClient()).request('project.update', ProjectUpdateInputSchema.parse(input)),
   );
   ipcMain.handle('hearth:project:icon-read', async (_event, input: unknown) =>
-    (await requireRuntimeClient()).request('project.icon.read', ProjectIconReadInputSchema.parse(input)),
+    (await requireRuntimeClient()).request(
+      'project.icon.read',
+      ProjectIconReadInputSchema.parse(input),
+    ),
   );
   ipcMain.handle('hearth:project:remove-inspect', async (_event, projectId: string) =>
-    (await requireRuntimeClient()).request('project.remove.inspect', { projectId: ProjectIdSchema.parse(projectId) }),
+    (await requireRuntimeClient()).request('project.remove.inspect', {
+      projectId: ProjectIdSchema.parse(projectId),
+    }),
   );
   ipcMain.handle('hearth:project:remove', async (_event, projectId: string) =>
-    (await requireRuntimeClient()).request('project.remove', { projectId: ProjectIdSchema.parse(projectId) }),
+    (await requireRuntimeClient()).request('project.remove', {
+      projectId: ProjectIdSchema.parse(projectId),
+    }),
   );
   ipcMain.handle('hearth:workspace:create-options', async (_event, projectId: string) =>
-    (await requireRuntimeClient()).request('workspace.createOptions', { projectId: ProjectIdSchema.parse(projectId) }, 70_000),
+    (await requireRuntimeClient()).request(
+      'workspace.createOptions',
+      { projectId: ProjectIdSchema.parse(projectId) },
+      70_000,
+    ),
   );
   ipcMain.handle('hearth:workspace:references-search', async (_event, input: unknown) =>
-    (await requireRuntimeClient()).request('workspace.references.search', WorkspaceReferenceSearchInputSchema.parse(input)),
+    (await requireRuntimeClient()).request(
+      'workspace.references.search',
+      WorkspaceReferenceSearchInputSchema.parse(input),
+    ),
   );
   ipcMain.handle('hearth:workspace:create', async (_event, input: unknown) =>
-    (await requireRuntimeClient()).request('workspace.create', WorkspaceCreateInputSchema.parse(input), 70_000),
+    (await requireRuntimeClient()).request(
+      'workspace.create',
+      WorkspaceCreateInputSchema.parse(input),
+      70_000,
+    ),
   );
   ipcMain.handle('hearth:workspace:update', async (_event, input: unknown) =>
-    (await requireRuntimeClient()).request('workspace.update', WorkspaceUpdateInputSchema.parse(input)),
+    (await requireRuntimeClient()).request(
+      'workspace.update',
+      WorkspaceUpdateInputSchema.parse(input),
+    ),
   );
   ipcMain.handle('hearth:workspace:remove-inspect', async (_event, workspaceId: string) =>
-    (await requireRuntimeClient()).request('workspace.remove.inspect', { workspaceId: WorkspaceIdSchema.parse(workspaceId) }),
+    (await requireRuntimeClient()).request('workspace.remove.inspect', {
+      workspaceId: WorkspaceIdSchema.parse(workspaceId),
+    }),
   );
   ipcMain.handle('hearth:workspace:remove', async (_event, input: unknown) =>
-    (await requireRuntimeClient()).request('workspace.remove', WorkspaceRemoveInputSchema.parse(input), 70_000),
+    (await requireRuntimeClient()).request(
+      'workspace.remove',
+      WorkspaceRemoveInputSchema.parse(input),
+      70_000,
+    ),
   );
   ipcMain.handle('hearth:workspace-session:get', async (_event, workspaceId: string) =>
     (await requireRuntimeClient()).request('workspaceSession.get', {
@@ -844,15 +1004,26 @@ function registerDesktopHandlers(): void {
   ipcMain.handle('hearth:workspace-session:list-agent-summaries', async () =>
     (await requireRuntimeClient()).request('workspaceSession.listAgentSummaries', {}),
   );
-  ipcMain.handle('hearth:workspace-session:list-dirty-drafts', async () => (await requireRuntimeClient()).request('workspaceSession.listDirtyDrafts', {}));
-  ipcMain.handle('hearth:agent-navigation:snapshot', async () => (await requireRuntimeClient()).request('workspaceSession.agentSnapshot', {}));
-  ipcMain.handle('hearth:agent-navigation:history', async (_event, input: unknown) => (await requireRuntimeClient()).request('workspaceSession.agentHistory', AgentHistoryReadSchema.parse(input)));
+  ipcMain.handle('hearth:workspace-session:list-dirty-drafts', async () =>
+    (await requireRuntimeClient()).request('workspaceSession.listDirtyDrafts', {}),
+  );
+  ipcMain.handle('hearth:agent-navigation:snapshot', async () =>
+    (await requireRuntimeClient()).request('workspaceSession.agentSnapshot', {}),
+  );
+  ipcMain.handle('hearth:agent-navigation:history', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'workspaceSession.agentHistory',
+      AgentHistoryReadSchema.parse(input),
+    ),
+  );
   ipcMain.handle('hearth:workspace-session:update', async (_event, session: unknown) =>
     (await requireRuntimeClient()).request('workspaceSession.update', {
       session: WorkspaceSessionSchema.parse(session),
     }),
   );
-  ipcMain.handle('hearth:application-session:get', async () => (await requireRuntimeClient()).request('applicationSession.get', {}));
+  ipcMain.handle('hearth:application-session:get', async () =>
+    (await requireRuntimeClient()).request('applicationSession.get', {}),
+  );
   ipcMain.handle('hearth:application-session:update', async (_event, session: unknown) =>
     (await requireRuntimeClient()).request('applicationSession.update', {
       session: ApplicationSessionSchema.parse(session),
@@ -876,7 +1047,11 @@ function registerDesktopHandlers(): void {
   ipcMain.handle('hearth:browser:capture', async (event, input: unknown) => {
     assertTrustedSender(event);
     const value = input as { tabId?: unknown; options?: unknown };
-    return browserGuests.capture(event.sender, BrowserTabIdSchema.parse(value.tabId), BrowserCaptureOptionsSchema.parse(value.options));
+    return browserGuests.capture(
+      event.sender,
+      BrowserTabIdSchema.parse(value.tabId),
+      BrowserCaptureOptionsSchema.parse(value.options),
+    );
   });
   ipcMain.handle('hearth:browser:capture-frame', async (event, tabId: unknown) => {
     assertTrustedSender(event);
@@ -898,9 +1073,13 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:browser:local-servers', async (event, workspaceId: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('browser.localServers.list', { workspaceId: WorkspaceIdSchema.parse(workspaceId) });
+    return (await requireRuntimeClient()).request('browser.localServers.list', {
+      workspaceId: WorkspaceIdSchema.parse(workspaceId),
+    });
   });
-  ipcMain.handle('hearth:provider:list', async () => (await requireRuntimeClient()).request('provider.list', {}));
+  ipcMain.handle('hearth:provider:list', async () =>
+    (await requireRuntimeClient()).request('provider.list', {}),
+  );
   ipcMain.handle('hearth:provider:update', async (_event, patch: unknown) =>
     (await requireRuntimeClient()).request('provider.update', {
       patch: ProviderSettingsPatchSchema.parse(patch),
@@ -913,15 +1092,26 @@ function registerDesktopHandlers(): void {
   );
   ipcMain.handle('hearth:provider:refresh', async (_event, instanceId?: unknown) =>
     (await requireRuntimeClient()).request('provider.refresh', {
-      ...(instanceId === undefined ? {} : { instanceId: ProviderInstanceIdSchema.parse(instanceId) }),
+      ...(instanceId === undefined
+        ? {}
+        : { instanceId: ProviderInstanceIdSchema.parse(instanceId) }),
     }),
   );
   ipcMain.handle('hearth:provider:background-activity', async (event, activity: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('provider.backgroundActivity.report', ProviderBackgroundActivitySchema.parse(activity));
+    return (await requireRuntimeClient()).request(
+      'provider.backgroundActivity.report',
+      ProviderBackgroundActivitySchema.parse(activity),
+    );
   });
-  ipcMain.handle('hearth:provider:application-settings:get', async () => (await requireRuntimeClient()).request('provider.applicationSettings.get', {}));
-  ipcMain.handle('hearth:provider:application-settings:update', async (_event, patch: unknown) => (await requireRuntimeClient()).request('provider.applicationSettings.update', { patch: ProviderApplicationSettingsPatchSchema.parse(patch) }));
+  ipcMain.handle('hearth:provider:application-settings:get', async () =>
+    (await requireRuntimeClient()).request('provider.applicationSettings.get', {}),
+  );
+  ipcMain.handle('hearth:provider:application-settings:update', async (_event, patch: unknown) =>
+    (await requireRuntimeClient()).request('provider.applicationSettings.update', {
+      patch: ProviderApplicationSettingsPatchSchema.parse(patch),
+    }),
+  );
   ipcMain.handle('hearth:provider:maintain', async (event, input: unknown) => {
     assertTrustedSender(event);
     const client = await requireRuntimeClient();
@@ -929,19 +1119,44 @@ function registerDesktopHandlers(): void {
       input: ProviderMaintenancePrepareInputSchema.parse(input),
     });
     if (!mainWindow || mainWindow.isDestroyed()) return null;
-    const result = await dialog.showMessageBox(mainWindow, providerMaintenanceDialog(preview.action, preview.commandPreview));
+    const result = await dialog.showMessageBox(
+      mainWindow,
+      providerMaintenanceDialog(preview.action, preview.commandPreview),
+    );
     if (result.response !== 0) return null;
-    return client.request('provider.maintenance.execute', { resolutionId: preview.resolutionId }, 610_000);
+    return client.request(
+      'provider.maintenance.execute',
+      { resolutionId: preview.resolutionId },
+      610_000,
+    );
   });
-  ipcMain.handle('hearth:provider:generate-commit-message', async (_event, input: unknown) => (await requireRuntimeClient()).request('provider.generateCommitMessage', GenerateCommitMessageInputSchema.parse(input), 70_000));
-  ipcMain.handle('hearth:provider:cancel-commit-message-generation', async (_event, workspaceId: unknown) => (await requireRuntimeClient()).request('provider.cancelCommitMessageGeneration', { workspaceId: WorkspaceIdSchema.parse(workspaceId) }));
+  ipcMain.handle('hearth:provider:generate-commit-message', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'provider.generateCommitMessage',
+      GenerateCommitMessageInputSchema.parse(input),
+      70_000,
+    ),
+  );
+  ipcMain.handle(
+    'hearth:provider:cancel-commit-message-generation',
+    async (_event, workspaceId: unknown) =>
+      (await requireRuntimeClient()).request('provider.cancelCommitMessageGeneration', {
+        workspaceId: WorkspaceIdSchema.parse(workspaceId),
+      }),
+  );
   ipcMain.handle('hearth:terminal:agent-manage', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('terminal.agent.manage', TerminalAgentManageInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'terminal.agent.manage',
+      TerminalAgentManageInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:chat:manage', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.manage', ChatManageInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'chat.manage',
+      ChatManageInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:chat:archived-list', async (event) => {
     assertTrustedSender(event);
@@ -949,71 +1164,123 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:chat:archived-delete', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.archived.delete', ArchivedChatDeleteInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'chat.archived.delete',
+      ArchivedChatDeleteInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:chat:tab-open', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.tab.open', ChatTabOpenInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'chat.tab.open',
+      ChatTabOpenInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:chat:tab-create', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.tab.create', ChatTabCreateInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'chat.tab.create',
+      ChatTabCreateInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:chat:tab-move-empty', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.tab.moveEmpty', ChatEmptyTabMoveInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'chat.tab.moveEmpty',
+      ChatEmptyTabMoveInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:chat:provider-history-list', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.providerHistory.list', ProviderHistoryListInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'chat.providerHistory.list',
+      ProviderHistoryListInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:chat:provider-history-preview', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.providerHistory.preview', ProviderHistoryPreviewInputSchema.parse(input), 70_000);
+    return (await requireRuntimeClient()).request(
+      'chat.providerHistory.preview',
+      ProviderHistoryPreviewInputSchema.parse(input),
+      70_000,
+    );
   });
   ipcMain.handle('hearth:chat:provider-history-import', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.providerHistory.import', ProviderHistoryImportInputSchema.parse(input), 70_000);
+    return (await requireRuntimeClient()).request(
+      'chat.providerHistory.import',
+      ProviderHistoryImportInputSchema.parse(input),
+      70_000,
+    );
   });
   ipcMain.handle('hearth:chat:session-access-inspect', async (event, threadId: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.sessionAccess.inspect', { threadId: ThreadIdSchema.parse(threadId) });
+    return (await requireRuntimeClient()).request('chat.sessionAccess.inspect', {
+      threadId: ThreadIdSchema.parse(threadId),
+    });
   });
   ipcMain.handle('hearth:chat:thread-states', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.thread.states', ChatThreadStatesInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'chat.thread.states',
+      ChatThreadStatesInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:chat:thread-get', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.thread.get', ChatThreadReadInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'chat.thread.get',
+      ChatThreadReadInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:chat:thread-update-configuration', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.thread.updateConfiguration', ChatThreadConfigurationInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'chat.thread.updateConfiguration',
+      ChatThreadConfigurationInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:chat:draft-update', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.draft.update', ChatDraftUpdateInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'chat.draft.update',
+      ChatDraftUpdateInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:chat:turn-start', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.turn.start', ChatSendInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'chat.turn.start',
+      ChatSendInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:chat:action', async (event, threadId: unknown, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.action', { threadId: ThreadIdSchema.parse(threadId), input: ChatActionSchema.parse(input) }, 70_000);
+    return (await requireRuntimeClient()).request(
+      'chat.action',
+      { threadId: ThreadIdSchema.parse(threadId), input: ChatActionSchema.parse(input) },
+      70_000,
+    );
   });
   ipcMain.handle('hearth:chat:turn-interrupt', async (event, threadId: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.turn.interrupt', { threadId: ThreadIdSchema.parse(threadId) });
+    return (await requireRuntimeClient()).request('chat.turn.interrupt', {
+      threadId: ThreadIdSchema.parse(threadId),
+    });
   });
   ipcMain.handle('hearth:chat:approval-respond', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.approval.respond', ApprovalResponseInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'chat.approval.respond',
+      ApprovalResponseInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:chat:user-input-respond', async (event, input: unknown) => {
     assertTrustedSender(event);
-    return (await requireRuntimeClient()).request('chat.userInput.respond', UserInputResponseSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'chat.userInput.respond',
+      UserInputResponseSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:git:status', async (_event, input: unknown) => {
     const value = input as { workspaceId?: unknown };
@@ -1032,7 +1299,10 @@ function registerDesktopHandlers(): void {
     return (await requireRuntimeClient()).request('git.compare', value);
   });
   ipcMain.handle('hearth:git:history-context', async (_event, input: unknown) => {
-    return (await requireRuntimeClient()).request('git.historyContext', GitHistoryContextInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'git.historyContext',
+      GitHistoryContextInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:git:history-count', async (_event, input: unknown) => {
     const value = input as { workspaceId?: unknown; scope?: unknown };
@@ -1042,7 +1312,10 @@ function registerDesktopHandlers(): void {
     });
   });
   ipcMain.handle('hearth:git:history', async (_event, input: unknown) => {
-    return (await requireRuntimeClient()).request('git.history', GitHistoryInputSchema.parse(input));
+    return (await requireRuntimeClient()).request(
+      'git.history',
+      GitHistoryInputSchema.parse(input),
+    );
   });
   ipcMain.handle('hearth:git:history-authors', async (_event, input: unknown) => {
     const value = input as { workspaceId?: unknown; scope?: unknown };
@@ -1059,9 +1332,14 @@ function registerDesktopHandlers(): void {
     });
   });
   ipcMain.handle('hearth:git:branches', async (_event, input: unknown) =>
-    (await requireRuntimeClient()).request('git.branches', GitBranchesInputSchema.parse(input)));
+    (await requireRuntimeClient()).request('git.branches', GitBranchesInputSchema.parse(input)),
+  );
   ipcMain.handle('hearth:git:branch-divergence', async (_event, input: unknown) =>
-    (await requireRuntimeClient()).request('git.branchDivergence', GitBranchDivergenceInputSchema.parse(input)));
+    (await requireRuntimeClient()).request(
+      'git.branchDivergence',
+      GitBranchDivergenceInputSchema.parse(input),
+    ),
+  );
   ipcMain.handle('hearth:git:remotes', async (_event, input: unknown) => {
     const value = input as { workspaceId?: unknown };
     return (await requireRuntimeClient()).request('git.remotes', {
@@ -1075,12 +1353,28 @@ function registerDesktopHandlers(): void {
       source: GitDiffSourceSchema.parse(value.source),
     });
   });
-  ipcMain.handle('hearth:git:change', async (_event, input: unknown) => (await requireRuntimeClient()).request('git.change', GitChangeInputSchema.parse(input)));
-  ipcMain.handle('hearth:git:commit', async (_event, input: unknown) => (await requireRuntimeClient()).request('git.commit', GitCommitInputSchema.parse(input)));
-  ipcMain.handle('hearth:git:create-tag', async (_event, input: unknown) => (await requireRuntimeClient()).request('git.createTag', GitTagCreateInputSchema.parse(input)));
-  ipcMain.handle('hearth:git:branch', async (_event, input: unknown) => (await requireRuntimeClient()).request('git.branch', GitBranchActionInputSchema.parse(input)));
-  ipcMain.handle('hearth:git:recover', async (_event, input: unknown) => (await requireRuntimeClient()).request('git.recover', GitRecoveryInputSchema.parse(input)));
-  ipcMain.handle('hearth:git:remote', async (_event, input: unknown) => (await requireRuntimeClient()).request('git.remote', GitRemoteActionInputSchema.parse(input), 130_000));
+  ipcMain.handle('hearth:git:change', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('git.change', GitChangeInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:git:commit', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('git.commit', GitCommitInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:git:create-tag', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('git.createTag', GitTagCreateInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:git:branch', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('git.branch', GitBranchActionInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:git:recover', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('git.recover', GitRecoveryInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:git:remote', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'git.remote',
+      GitRemoteActionInputSchema.parse(input),
+      130_000,
+    ),
+  );
   ipcMain.handle('hearth:files:list-directory', async (_event, input: unknown) => {
     const value = input as { workspaceId?: unknown; relativePath?: unknown };
     return (await requireRuntimeClient()).request('files.listDirectory', {
@@ -1089,7 +1383,8 @@ function registerDesktopHandlers(): void {
     });
   });
   ipcMain.handle('hearth:files:search', async (_event, input: unknown) =>
-    (await requireRuntimeClient()).request('files.search', FileSearchInputSchema.parse(input)));
+    (await requireRuntimeClient()).request('files.search', FileSearchInputSchema.parse(input)),
+  );
   ipcMain.handle('hearth:files:read', async (_event, input: unknown) => {
     const value = input as { workspaceId?: unknown; relativePath?: unknown };
     return (await requireRuntimeClient()).request('files.read', {
@@ -1140,7 +1435,8 @@ function registerDesktopHandlers(): void {
       kind?: unknown;
     };
     try {
-      if (value.kind !== 'file' && value.kind !== 'directory') throw new Error('File entry kind is invalid.');
+      if (value.kind !== 'file' && value.kind !== 'directory')
+        throw new Error('File entry kind is invalid.');
       const result = await (
         await requireRuntimeClient()
       ).request('files.createEntry', {
@@ -1182,7 +1478,9 @@ function registerDesktopHandlers(): void {
     return (await requireRuntimeClient()).request('files.copyEntry', {
       workspaceId: WorkspaceIdSchema.parse(value.workspaceId),
       sourceRelativePath: FileRelativePathSchema.parse(value.sourceRelativePath),
-      destinationDirectoryRelativePath: FileRelativePathSchema.parse(value.destinationDirectoryRelativePath),
+      destinationDirectoryRelativePath: FileRelativePathSchema.parse(
+        value.destinationDirectoryRelativePath,
+      ),
     });
   });
   ipcMain.handle('hearth:files:copy-native-entry', async (event, input: unknown) => {
@@ -1200,7 +1498,8 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:files:copy-text', (event, input: unknown) => {
     assertTrustedSender(event);
-    if (typeof input !== 'string' || input.length > 32_768) throw new Error('Clipboard text is invalid.');
+    if (typeof input !== 'string' || input.length > 32_768)
+      throw new Error('Clipboard text is invalid.');
     clipboard.writeText(input);
     return null;
   });
@@ -1312,7 +1611,11 @@ function registerDesktopHandlers(): void {
       code?: unknown;
       preamble?: unknown;
     };
-    if (typeof value.code !== 'string' || (value.preamble !== undefined && typeof value.preamble !== 'string')) throw new Error('Notebook source must be text.');
+    if (
+      typeof value.code !== 'string' ||
+      (value.preamble !== undefined && typeof value.preamble !== 'string')
+    )
+      throw new Error('Notebook source must be text.');
     return (await requireRuntimeClient()).request(
       'notebook.runPythonCell',
       {
@@ -1324,7 +1627,9 @@ function registerDesktopHandlers(): void {
       70_000,
     );
   });
-  ipcMain.handle('hearth:ssh-target:list', async () => (await requireRuntimeClient()).request('sshTarget.list', {}));
+  ipcMain.handle('hearth:ssh-target:list', async () =>
+    (await requireRuntimeClient()).request('sshTarget.list', {}),
+  );
   ipcMain.handle('hearth:ssh-target:add', async (_event, target: unknown) =>
     (await requireRuntimeClient()).request('sshTarget.add', {
       target: SshTargetCreateSchema.parse(target),
@@ -1358,21 +1663,93 @@ function registerDesktopHandlers(): void {
     }),
   );
 
-  ipcMain.handle('hearth:terminal:create', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.create', TerminalCreateParamsSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:create-provider-tab', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.providerTab.create', TerminalProviderTabCreateInputSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:write', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.write', TerminalWriteParamsSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:resize', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.resize', TerminalResizeParamsSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:signal', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.signal', TerminalSignalParamsSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:inspect-close', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.inspectClose', TerminalCloseGuardParamsSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:close', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.close', TerminalCloseParamsSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:close-tab', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.closeTab', TerminalCloseTabParamsSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:list', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.list', TerminalListParamsSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:get-snapshot', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.getSnapshot', TerminalGetSnapshotParamsSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:ack-data', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.ackData', TerminalAckDataParamsSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:ready', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.ready', TerminalReadyParamsSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:set-visibility', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.setVisibility', TerminalSetVisibilityParamsSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:clear', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.clear', TerminalClearParamsSchema.parse(input)));
-  ipcMain.handle('hearth:terminal:resolve-link-target', async (_event, input: unknown) => (await requireRuntimeClient()).request('terminal.classifyLinkTarget', TerminalClassifyLinkTargetParamsSchema.parse(input)));
+  ipcMain.handle('hearth:terminal:create', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.create',
+      TerminalCreateParamsSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:create-provider-tab', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.providerTab.create',
+      TerminalProviderTabCreateInputSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:write', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.write',
+      TerminalWriteParamsSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:resize', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.resize',
+      TerminalResizeParamsSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:signal', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.signal',
+      TerminalSignalParamsSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:inspect-close', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.inspectClose',
+      TerminalCloseGuardParamsSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:close', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.close',
+      TerminalCloseParamsSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:close-tab', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.closeTab',
+      TerminalCloseTabParamsSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:list', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('terminal.list', TerminalListParamsSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:terminal:get-snapshot', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.getSnapshot',
+      TerminalGetSnapshotParamsSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:ack-data', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.ackData',
+      TerminalAckDataParamsSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:ready', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.ready',
+      TerminalReadyParamsSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:set-visibility', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.setVisibility',
+      TerminalSetVisibilityParamsSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:clear', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.clear',
+      TerminalClearParamsSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:resolve-link-target', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.classifyLinkTarget',
+      TerminalClassifyLinkTargetParamsSchema.parse(input),
+    ),
+  );
   ipcMain.handle('hearth:terminal:open-link-target', async (event, input: unknown) => {
     assertTrustedSender(event);
     const params = TerminalResolveLinkTargetParamsSchema.parse(input);
@@ -1381,13 +1758,19 @@ function registerDesktopHandlers(): void {
   });
   ipcMain.handle('hearth:external:open', async (_event, input: unknown) => {
     const url = new URL(String(input));
-    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only HTTP and HTTPS links are supported.');
+    if (!['http:', 'https:'].includes(url.protocol))
+      throw new Error('Only HTTP and HTTPS links are supported.');
     await shell.openExternal(url.toString());
   });
 }
 
 function zodStringArray(value: unknown): string[] {
-  if (!Array.isArray(value) || value.length > 100 || value.some((entry) => typeof entry !== 'string' || !entry)) throw new Error('SSH aliases are invalid.');
+  if (
+    !Array.isArray(value) ||
+    value.length > 100 ||
+    value.some((entry) => typeof entry !== 'string' || !entry)
+  )
+    throw new Error('SSH aliases are invalid.');
   return value;
 }
 
@@ -1432,10 +1815,17 @@ function createWindow(): void {
   window.once('ready-to-show', () => {
     if (!window.isDestroyed()) window.show();
   });
-  installPrivilegedNavigationPolicy(window.webContents, (url) => shell.openExternal(url), MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  installPrivilegedNavigationPolicy(
+    window.webContents,
+    (url) => shell.openExternal(url),
+    MAIN_WINDOW_VITE_DEV_SERVER_URL,
+  );
   /** Restricts every guest before Chromium creates its renderer process. */
   window.webContents.on('will-attach-webview', (event, webPreferences, params) => {
-    if (!isAllowedBrowserPartition(params.partition ?? '') || !isAllowedBrowserGuestUrl(params.src)) {
+    if (
+      !isAllowedBrowserPartition(params.partition ?? '') ||
+      !isAllowedBrowserGuestUrl(params.src)
+    ) {
       event.preventDefault();
       return;
     }
@@ -1460,7 +1850,9 @@ function createWindow(): void {
     guest.on('will-redirect', (event, url) => {
       if (!isAllowedBrowserGuestUrl(url)) event.preventDefault();
     });
-    guest.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    guest.session.setPermissionRequestHandler((_contents, _permission, callback) =>
+      callback(false),
+    );
   });
   const webContentsId = window.webContents.id;
   const recoveryPolicy = new RendererRecoveryPolicy(RENDERER_RECOVERY_WINDOW_MS);

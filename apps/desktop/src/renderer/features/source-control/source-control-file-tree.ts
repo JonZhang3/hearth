@@ -19,8 +19,7 @@ export interface SourceControlFileProjection<TFile extends SourceControlPathFile
 }
 
 export type SourceControlPathProjection<TFile extends SourceControlPathFile> =
-  | SourceControlDirectoryProjection<TFile>
-  | SourceControlFileProjection<TFile>;
+  SourceControlDirectoryProjection<TFile> | SourceControlFileProjection<TFile>;
 
 interface SourceControlDirectoryNode<TFile extends SourceControlPathFile> {
   name: string;
@@ -88,10 +87,14 @@ function projectDirectory<TFile extends SourceControlPathFile>(
     expanded,
   });
   if (!expanded) return;
-  for (const child of [...compact.node.directories.values()].toSorted((left, right) => left.name.localeCompare(right.name))) {
+  for (const child of [...compact.node.directories.values()].toSorted((left, right) =>
+    left.name.localeCompare(right.name),
+  )) {
     projectDirectory(rows, child, depth + 1, isCollapsed);
   }
-  for (const file of compact.node.files.toSorted((left, right) => left.path.localeCompare(right.path))) {
+  for (const file of compact.node.files.toSorted((left, right) =>
+    left.path.localeCompare(right.path),
+  )) {
     rows.push({ kind: 'file', depth: depth + 1, file });
   }
 }
@@ -111,7 +114,9 @@ export function projectSourceControlFileTree<TFile extends SourceControlPathFile
   for (const file of files) insertFile(root, file);
 
   const rows: SourceControlPathProjection<TFile>[] = [];
-  for (const directory of [...root.directories.values()].toSorted((left, right) => left.name.localeCompare(right.name))) {
+  for (const directory of [...root.directories.values()].toSorted((left, right) =>
+    left.name.localeCompare(right.name),
+  )) {
     projectDirectory(rows, directory, 1, isCollapsed);
   }
   for (const file of root.files.toSorted((left, right) => left.path.localeCompare(right.path))) {

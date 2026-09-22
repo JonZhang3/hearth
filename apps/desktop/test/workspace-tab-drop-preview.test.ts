@@ -33,10 +33,30 @@ describe('workspace Tab drop preview', () => {
   });
 
   test('creates half-panel split bounds that include the Tab header', () => {
-    expect(resolveWorkspaceDropPreviewRect(panelRect, 'left')).toEqual({ left: 100, top: 50, width: 500, height: 700 });
-    expect(resolveWorkspaceDropPreviewRect(panelRect, 'right')).toEqual({ left: 600, top: 50, width: 500, height: 700 });
-    expect(resolveWorkspaceDropPreviewRect(panelRect, 'up')).toEqual({ left: 100, top: 50, width: 1000, height: 350 });
-    expect(resolveWorkspaceDropPreviewRect(panelRect, 'down')).toEqual({ left: 100, top: 400, width: 1000, height: 350 });
+    expect(resolveWorkspaceDropPreviewRect(panelRect, 'left')).toEqual({
+      left: 100,
+      top: 50,
+      width: 500,
+      height: 700,
+    });
+    expect(resolveWorkspaceDropPreviewRect(panelRect, 'right')).toEqual({
+      left: 600,
+      top: 50,
+      width: 500,
+      height: 700,
+    });
+    expect(resolveWorkspaceDropPreviewRect(panelRect, 'up')).toEqual({
+      left: 100,
+      top: 50,
+      width: 1000,
+      height: 350,
+    });
+    expect(resolveWorkspaceDropPreviewRect(panelRect, 'down')).toEqual({
+      left: 100,
+      top: 400,
+      width: 1000,
+      height: 350,
+    });
     expect(resolveWorkspaceDropPreviewRect(panelRect, 'center')).toEqual(panelRect);
   });
 
@@ -75,13 +95,13 @@ describe('workspace Tab drop preview', () => {
       { tabId: 'b', index: 1, rect: { left: 204, top: 50, width: 100, height: 40 } },
     ];
 
-    expect(resolveWorkspaceTabInsertionFromTabTarget(
-      tabs,
-      'b',
-      'a',
-      155,
-      { left: 100, top: 50, width: 120, height: 40 },
-    )).toMatchObject({ anchorTabId: 'a', index: 0, side: 'left' });
+    expect(
+      resolveWorkspaceTabInsertionFromTabTarget(tabs, 'b', 'a', 155, {
+        left: 100,
+        top: 50,
+        width: 120,
+        height: 40,
+      }),
+    ).toMatchObject({ anchorTabId: 'a', index: 0, side: 'left' });
   });
-
 });

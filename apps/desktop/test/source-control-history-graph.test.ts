@@ -18,9 +18,10 @@ function commit(id: string, parentIds: string[], isHead = false, refName?: strin
     authorEmail: 'author@example.invalid',
     authoredAt: '2026-01-01T00:00:00.000Z',
     committedAt: '2026-01-01T00:00:00.000Z',
-    refs: isHead || refName
-      ? [{ fullName: `refs/heads/${branchName}`, name: branchName, kind: 'local', isHead }]
-      : [],
+    refs:
+      isHead || refName
+        ? [{ fullName: `refs/heads/${branchName}`, name: branchName, kind: 'local', isHead }]
+        : [],
   };
 }
 
@@ -32,7 +33,9 @@ function remoteRef(name: string): GitHistoryItem['refs'][number] {
 describe('Source Control history graph', () => {
   test('keeps a linear branch in one stable lane', () => {
     const projected = projectHistoryGraphPage([
-      commit('c3', ['c2'], true), commit('c2', ['c1']), commit('c1', []),
+      commit('c3', ['c2'], true),
+      commit('c2', ['c1']),
+      commit('c1', []),
     ]);
     expect(projected.rows[0]?.inputLanes).toEqual([]);
     expect(projected.rows.map((row) => row.nodeLane)).toEqual([0, 0, 0]);
@@ -41,25 +44,30 @@ describe('Source Control history graph', () => {
 
   test('only continues above the first node when a leading row seeds HEAD', () => {
     const head = commit('c2', ['c1'], true);
-    const projected = projectHistoryGraphPage([head], { lanes: [{ id: head.id, color: 'current' }] });
+    const projected = projectHistoryGraphPage([head], {
+      lanes: [{ id: head.id, color: 'current' }],
+    });
     expect(projected.rows[0]?.inputLanes).toEqual([{ id: head.id, color: 'current' }]);
   });
 
   test('continues merge topology across page boundaries', () => {
     const first = projectHistoryGraphPage([commit('merge', ['main-parent', 'side-parent'], true)]);
     expect(first.state.lanes.map((lane) => lane.id)).toEqual(['main-parent', 'side-parent']);
-    const second = projectHistoryGraphPage([
-      commit('main-parent', ['base']), commit('side-parent', ['base']), commit('base', []),
-    ], first.state);
+    const second = projectHistoryGraphPage(
+      [commit('main-parent', ['base']), commit('side-parent', ['base']), commit('base', [])],
+      first.state,
+    );
     expect(second.rows[0]?.nodeLane).toBe(0);
     expect(second.rows[1]?.nodeLane).toBe(1);
     expect(second.rows[2]?.outputLanes).toEqual([]);
   });
 
   test('marks hidden topology instead of connecting unrelated filtered matches', () => {
-    const projected = projectHistoryGraphPage([
-      commit('c5', ['c4']), commit('c2', ['c1']),
-    ], EMPTY_HISTORY_GRAPH_STATE, true);
+    const projected = projectHistoryGraphPage(
+      [commit('c5', ['c4']), commit('c2', ['c1'])],
+      EMPTY_HISTORY_GRAPH_STATE,
+      true,
+    );
     expect(projected.rows[0]?.gapBefore).toBeFalse();
     expect(projected.rows[1]?.gapBefore).toBeTrue();
   });
@@ -82,20 +90,14 @@ describe('Source Control history graph', () => {
 
   test('keeps an unselected branch pointer on its existing topology lane', () => {
     const main = commit('main-tip', ['base'], false, 'main');
-    const first = projectHistoryGraphPage(
-      [main, commit('base', [])],
-      {
-        lanes: [{ id: main.id, color: 'lane-3' }],
-        previousItem: commit('newer', [main.id]),
-      },
-    );
-    const second = projectHistoryGraphPage(
-      [main, commit('base', [])],
-      {
-        lanes: [{ id: main.id, color: 'lane-3' }],
-        previousItem: commit('newer', [main.id]),
-      },
-    );
+    const first = projectHistoryGraphPage([main, commit('base', [])], {
+      lanes: [{ id: main.id, color: 'lane-3' }],
+      previousItem: commit('newer', [main.id]),
+    });
+    const second = projectHistoryGraphPage([main, commit('base', [])], {
+      lanes: [{ id: main.id, color: 'lane-3' }],
+      previousItem: commit('newer', [main.id]),
+    });
     expect(first.rows[0]?.referenceColors['refs/heads/main']).toBeUndefined();
     expect(first.rows.map((row) => row.nodeColor)).toEqual(['lane-3', 'lane-3']);
     expect(second.rows.map((row) => row.nodeColor)).toEqual(first.rows.map((row) => row.nodeColor));
@@ -106,12 +108,26 @@ describe('Source Control history graph', () => {
     const main = commit('main', ['remote-main'], false, 'main');
     const remoteMain = { ...commit('remote-main', ['base']), refs: [remoteRef('origin/main')] };
     const anchors = { currentHead: current.id, currentRef: 'refs/heads/new-chat' };
-    const first = projectHistoryGraphPage([current, main, remoteMain, commit('base', [])], EMPTY_HISTORY_GRAPH_STATE, false, anchors);
-    const second = projectHistoryGraphPage([current, main, remoteMain, commit('base', [])], EMPTY_HISTORY_GRAPH_STATE, false, anchors);
+    const first = projectHistoryGraphPage(
+      [current, main, remoteMain, commit('base', [])],
+      EMPTY_HISTORY_GRAPH_STATE,
+      false,
+      anchors,
+    );
+    const second = projectHistoryGraphPage(
+      [current, main, remoteMain, commit('base', [])],
+      EMPTY_HISTORY_GRAPH_STATE,
+      false,
+      anchors,
+    );
     expect(first.rows[0]?.referenceColors['refs/heads/new-chat']).toBe('current');
     expect(first.rows[1]?.referenceColors['refs/heads/main']).toBeUndefined();
     expect(first.rows[2]?.referenceColors['refs/remotes/origin/main']).toBeUndefined();
-    expect(first.rows.slice(0, 3).map((row) => row.nodeColor)).toEqual(['current', 'current', 'current']);
+    expect(first.rows.slice(0, 3).map((row) => row.nodeColor)).toEqual([
+      'current',
+      'current',
+      'current',
+    ]);
     expect(second.rows.map((row) => row.nodeColor)).toEqual(first.rows.map((row) => row.nodeColor));
   });
 
@@ -130,7 +146,11 @@ describe('Source Control history graph', () => {
       },
     );
 
-    expect(projected.rows.map((row) => row.nodeColor)).toEqual(['current', 'comparison', 'current']);
+    expect(projected.rows.map((row) => row.nodeColor)).toEqual([
+      'current',
+      'comparison',
+      'current',
+    ]);
     expect(projected.rows[0]?.referenceColors['refs/heads/main']).toBe('current');
     expect(projected.rows[1]?.referenceColors['refs/remotes/origin/main']).toBe('comparison');
     expect(projected.rows[1]?.outputLanes).toEqual([
@@ -143,12 +163,15 @@ describe('Source Control history graph', () => {
 
   test('preserves deterministic colors across page boundaries', () => {
     const firstPage = projectHistoryGraphPage([commit('merge', ['main', 'side'], true)]);
-    const secondPage = projectHistoryGraphPage([
-      commit('main', ['base']), commit('side', ['base']), commit('base', []),
-    ], firstPage.state);
+    const secondPage = projectHistoryGraphPage(
+      [commit('main', ['base']), commit('side', ['base']), commit('base', [])],
+      firstPage.state,
+    );
     const complete = projectHistoryGraphPage([
       commit('merge', ['main', 'side'], true),
-      commit('main', ['base']), commit('side', ['base']), commit('base', []),
+      commit('main', ['base']),
+      commit('side', ['base']),
+      commit('base', []),
     ]);
     expect(secondPage.rows.map((row) => row.nodeColor)).toEqual(
       complete.rows.slice(1).map((row) => row.nodeColor),

@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
-import { fileNameForLanguage, resolveFileTypeIcon } from '../src/renderer/components/file-type-icon';
+import {
+  fileNameForLanguage,
+  resolveFileTypeIcon,
+} from '../src/renderer/components/file-type-icon';
 
 describe('File type icon resolver', () => {
   test('prefers exact configuration names before extensions', () => {

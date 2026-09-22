@@ -59,7 +59,11 @@ export function prepareLocalShellLaunch(
     const integrationPath = join(integrationRoot, 'fish', 'init.fish');
     return {
       kind,
-      args: ['-l', '-C', 'source "$HEARTH_FISH_INTEGRATION_PATH"; set -e HEARTH_FISH_INTEGRATION_PATH'],
+      args: [
+        '-l',
+        '-C',
+        'source "$HEARTH_FISH_INTEGRATION_PATH"; set -e HEARTH_FISH_INTEGRATION_PATH',
+      ],
       environment: { HEARTH_FISH_INTEGRATION_PATH: integrationPath },
       commandMarkers: true,
       integrationRoot,
@@ -95,7 +99,11 @@ export function prepareLocalShellLaunch(
   return plainShellLaunch(kind, integrationRoot, platform);
 }
 
-function plainShellLaunch(kind: LocalShellKind, integrationRoot: string, platform: NodeJS.Platform): LocalShellLaunch {
+function plainShellLaunch(
+  kind: LocalShellKind,
+  integrationRoot: string,
+  platform: NodeJS.Platform,
+): LocalShellLaunch {
   return {
     kind,
     args: platform === 'win32' ? [] : ['-l'],
@@ -111,23 +119,28 @@ function localShellKind(name: string): LocalShellKind {
   if (name === 'zsh') return 'zsh';
   if (name === 'bash') return 'bash';
   if (name === 'fish') return 'fish';
-  if (name === 'powershell.exe' || name === 'pwsh.exe' || name === 'powershell' || name === 'pwsh') return 'powershell';
+  if (name === 'powershell.exe' || name === 'pwsh.exe' || name === 'powershell' || name === 'pwsh')
+    return 'powershell';
   if (name === 'cmd.exe' || name === 'cmd') return 'cmd';
   return 'unknown';
 }
 
 /** Materializes stable shell startup files without touching any user-owned configuration. */
 function ensureIntegrationFiles(root: string, kind: LocalShellKind): void {
-  const files = kind === 'zsh'
-    ? [
-        { path: join(root, 'zsh', '.hearth-shell-wrapper'), content: 'Hearth-managed zsh startup wrapper.\n' },
-        { path: join(root, 'zsh', '.zshenv'), content: ZSH_INTEGRATION },
-      ]
-    : kind === 'bash'
-      ? [{ path: join(root, 'bash', 'rcfile'), content: BASH_INTEGRATION }]
-      : kind === 'fish'
-        ? [{ path: join(root, 'fish', 'init.fish'), content: FISH_INTEGRATION }]
-        : [];
+  const files =
+    kind === 'zsh'
+      ? [
+          {
+            path: join(root, 'zsh', '.hearth-shell-wrapper'),
+            content: 'Hearth-managed zsh startup wrapper.\n',
+          },
+          { path: join(root, 'zsh', '.zshenv'), content: ZSH_INTEGRATION },
+        ]
+      : kind === 'bash'
+        ? [{ path: join(root, 'bash', 'rcfile'), content: BASH_INTEGRATION }]
+        : kind === 'fish'
+          ? [{ path: join(root, 'fish', 'init.fish'), content: FISH_INTEGRATION }]
+          : [];
   for (const file of files) {
     mkdirSync(dirname(file.path), { recursive: true });
     if (!existsSync(file.path) || readFileSync(file.path, 'utf8') !== file.content) {

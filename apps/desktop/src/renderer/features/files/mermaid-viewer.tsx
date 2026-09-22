@@ -3,7 +3,10 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type mermaidType from 'mermaid';
 
 import { useTheme } from '../../theme/theme-provider';
-import { readFileScrollSessionState, writeFileScrollSessionState } from './file-viewer-session-state';
+import {
+  readFileScrollSessionState,
+  writeFileScrollSessionState,
+} from './file-viewer-session-state';
 
 let mermaidPromise: Promise<typeof mermaidType> | undefined;
 let renderQueue = Promise.resolve();
@@ -26,7 +29,13 @@ export function MermaidViewer({ content, stateKey }: { content: string; stateKey
       try {
         const mermaid = await loadMermaid();
         if (cancelled) return;
-        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: resolvedTheme === 'dark' ? 'dark' : 'default', htmlLabels: false });
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'strict',
+          suppressErrorRendering: true,
+          theme: resolvedTheme === 'dark' ? 'dark' : 'default',
+          htmlLabels: false,
+        });
         const result = await mermaid.render(`hearth-mermaid-${id}`, content);
         if (!cancelled && ref.current) {
           ref.current.innerHTML = DOMPurify.sanitize(result.svg, { USE_PROFILES: { svg: true } });
@@ -41,13 +50,25 @@ export function MermaidViewer({ content, stateKey }: { content: string; stateKey
     renderQueue = renderQueue.then(render, render).then(() => undefined);
     return () => {
       cancelled = true;
-      if (stateKey) writeFileScrollSessionState(stateKey, {
-        left: ref.current?.scrollLeft ?? 0,
-        top: ref.current?.scrollTop ?? 0,
-      });
+      if (stateKey)
+        writeFileScrollSessionState(stateKey, {
+          left: ref.current?.scrollLeft ?? 0,
+          top: ref.current?.scrollTop ?? 0,
+        });
     };
   }, [content, id, resolvedTheme, stateKey]);
 
-  if (error) return <div className="file-scroll-surface flex h-full flex-col gap-3 overflow-auto bg-background p-4 text-foreground"><p className="text-sm text-destructive">Diagram error: {error}</p><pre className="code-font-size whitespace-pre-wrap">{content}</pre></div>;
-  return <div className="file-scroll-surface h-full overflow-auto bg-background p-6 text-foreground" ref={ref} />;
+  if (error)
+    return (
+      <div className="file-scroll-surface flex h-full flex-col gap-3 overflow-auto bg-background p-4 text-foreground">
+        <p className="text-sm text-destructive">Diagram error: {error}</p>
+        <pre className="code-font-size whitespace-pre-wrap">{content}</pre>
+      </div>
+    );
+  return (
+    <div
+      className="file-scroll-surface h-full overflow-auto bg-background p-6 text-foreground"
+      ref={ref}
+    />
+  );
 }

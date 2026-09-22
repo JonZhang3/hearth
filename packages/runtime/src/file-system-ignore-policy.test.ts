@@ -21,11 +21,21 @@ describe('file system ignore policy', () => {
 
   test('keeps the watcher denylist narrower than automatic expansion limits', () => {
     const expectedNames = [
-      '.git', '.cache', '__pycache__', 'node_modules', 'dist', 'build', '.next', 'target', '.venv', '.wrangler',
+      '.git',
+      '.cache',
+      '__pycache__',
+      'node_modules',
+      'dist',
+      'build',
+      '.next',
+      'target',
+      '.venv',
+      '.wrangler',
     ];
-    expect(FILE_WATCHER_IGNORE_PATTERNS).toEqual(
-      [...expectedNames.map((name) => `**/${name}/**`), '**/.hearth-write-*.tmp'],
-    );
+    expect(FILE_WATCHER_IGNORE_PATTERNS).toEqual([
+      ...expectedNames.map((name) => `**/${name}/**`),
+      '**/.hearth-write-*.tmp',
+    ]);
     for (const name of expectedNames) expect(shouldExcludeFromFileWatch(name)).toBeTrue();
     expect(shouldExcludeFromFileWatch('.hearth-write-1.tmp')).toBeTrue();
     for (const name of ['vendor', 'Pods', 'venv', '.gradle', '.dart_tool', 'DerivedData']) {

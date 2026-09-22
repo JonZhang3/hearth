@@ -9,7 +9,13 @@ import { useAppStore } from '../../store/app-store';
 import { ChatComposerBanner } from './chat-composer-banner';
 
 /** Presents the mutually exclusive follow-up choices for one completed Plan. */
-export function ChatPlanActions({ threadId, messageId, content, modelControls, onDismiss }: {
+export function ChatPlanActions({
+  threadId,
+  messageId,
+  content,
+  modelControls,
+  onDismiss,
+}: {
   threadId: ThreadId;
   messageId: ChatMessageId;
   content: string;
@@ -23,10 +29,15 @@ export function ChatPlanActions({ threadId, messageId, content, modelControls, o
   /** Starts implementation in the selected destination while keeping failures inside the decision panel. */
   const run = async (newChat: boolean) => {
     if (busy) return;
-    setBusy(true); setError('');
-    try { await useAppStore.getState().implementChatPlan(threadId, messageId, content, newChat); }
-    catch (reason) { setError(String(reason)); }
-    finally { setBusy(false); }
+    setBusy(true);
+    setError('');
+    try {
+      await useAppStore.getState().implementChatPlan(threadId, messageId, content, newChat);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
   };
   const disabled = busy || Boolean(state?.mutation) || state?.status === 'running';
   const feedback = state?.draft ?? '';
@@ -40,42 +51,83 @@ export function ChatPlanActions({ threadId, messageId, content, modelControls, o
     event.preventDefault();
     sendFeedback();
   };
-  return <div className="text-[length:var(--ui-font-size)]">
-    <div aria-label={t('chatResponse.planFollowUp')} className="rounded-[22px] border border-border/80 bg-card px-3 pb-2 pt-3 shadow-sm dark:shadow-none">
-      <div className="flex items-center justify-between gap-3 px-1">
-        <h3 className="font-normal text-foreground">{t('planUi.implementQuestion')}</h3>
-        <ChatComposerBanner.Dismiss disabled={disabled} aria-label={t('planUi.skip')} onClick={onDismiss} />
+  return (
+    <div className="text-[length:var(--ui-font-size)]">
+      <div
+        aria-label={t('chatResponse.planFollowUp')}
+        className="rounded-[22px] border border-border/80 bg-card px-3 pb-2 pt-3 shadow-sm dark:shadow-none"
+      >
+        <div className="flex items-center justify-between gap-3 px-1">
+          <h3 className="font-normal text-foreground">{t('planUi.implementQuestion')}</h3>
+          <ChatComposerBanner.Dismiss
+            disabled={disabled}
+            aria-label={t('planUi.skip')}
+            onClick={onDismiss}
+          />
+        </div>
+        <div className="mt-3 grid gap-1.5">
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={disabled}
+            className="h-auto min-h-11 justify-start gap-3 rounded-xl px-2.5 py-2 text-left font-normal"
+            onClick={() => void run(false)}
+          >
+            <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border text-xs text-muted-foreground">
+              1
+            </span>
+            <span>{t('planUi.implementCurrent')}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={disabled}
+            className="h-auto min-h-11 justify-start gap-3 rounded-xl px-2.5 py-2 text-left font-normal"
+            onClick={() => void run(true)}
+          >
+            <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border text-xs text-muted-foreground">
+              2
+            </span>
+            <span>{t('planUi.implementNew')}</span>
+          </Button>
+        </div>
+        <div className="mt-2 flex items-end gap-2 rounded-xl bg-muted/45 px-2 py-1.5">
+          <span
+            className="mb-1 grid size-8 shrink-0 place-items-center rounded-full border border-border text-muted-foreground"
+            aria-hidden="true"
+          >
+            <HugeiconsIcon icon={Edit02Icon} className="size-4" />
+          </span>
+          <Textarea
+            value={feedback}
+            rows={1}
+            disabled={disabled}
+            aria-label={t('planUi.feedbackPlaceholder')}
+            placeholder={t('planUi.feedbackPlaceholder')}
+            className="max-h-28 min-h-9 flex-1 resize-none border-0 bg-transparent px-1 py-2 shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
+            onChange={(event) => useAppStore.getState().setChatDraft(threadId, event.target.value)}
+            onKeyDown={handleFeedbackKeyDown}
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="mb-0.5 shrink-0 font-normal"
+            disabled={feedback.trim() ? disabled : false}
+            onClick={feedback.trim() ? sendFeedback : onDismiss}
+          >
+            {t(feedback.trim() ? 'chat.send' : 'planUi.skip')}
+          </Button>
+        </div>
+        {error ? (
+          <p role="alert" className="px-1 pt-2 text-xs text-destructive">
+            {error}
+          </p>
+        ) : null}
       </div>
-      <div className="mt-3 grid gap-1.5">
-        <Button type="button" variant="ghost" disabled={disabled} className="h-auto min-h-11 justify-start gap-3 rounded-xl px-2.5 py-2 text-left font-normal" onClick={() => void run(false)}>
-          <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border text-xs text-muted-foreground">1</span>
-          <span>{t('planUi.implementCurrent')}</span>
-        </Button>
-        <Button type="button" variant="ghost" disabled={disabled} className="h-auto min-h-11 justify-start gap-3 rounded-xl px-2.5 py-2 text-left font-normal" onClick={() => void run(true)}>
-          <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border text-xs text-muted-foreground">2</span>
-          <span>{t('planUi.implementNew')}</span>
-        </Button>
-      </div>
-      <div className="mt-2 flex items-end gap-2 rounded-xl bg-muted/45 px-2 py-1.5">
-        <span className="mb-1 grid size-8 shrink-0 place-items-center rounded-full border border-border text-muted-foreground" aria-hidden="true">
-          <HugeiconsIcon icon={Edit02Icon} className="size-4" />
-        </span>
-        <Textarea
-          value={feedback}
-          rows={1}
-          disabled={disabled}
-          aria-label={t('planUi.feedbackPlaceholder')}
-          placeholder={t('planUi.feedbackPlaceholder')}
-          className="max-h-28 min-h-9 flex-1 resize-none border-0 bg-transparent px-1 py-2 shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
-          onChange={(event) => useAppStore.getState().setChatDraft(threadId, event.target.value)}
-          onKeyDown={handleFeedbackKeyDown}
-        />
-        <Button type="button" variant="ghost" size="sm" className="mb-0.5 shrink-0 font-normal" disabled={feedback.trim() ? disabled : false} onClick={feedback.trim() ? sendFeedback : onDismiss}>
-          {t(feedback.trim() ? 'chat.send' : 'planUi.skip')}
-        </Button>
-      </div>
-      {error ? <p role="alert" className="px-1 pt-2 text-xs text-destructive">{error}</p> : null}
+      {modelControls ? (
+        <div className="mt-1.5 flex min-w-0 items-center px-1">{modelControls}</div>
+      ) : null}
     </div>
-    {modelControls ? <div className="mt-1.5 flex min-w-0 items-center px-1">{modelControls}</div> : null}
-  </div>;
+  );
 }

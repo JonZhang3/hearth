@@ -1,9 +1,30 @@
-import { BrowserWindow, clipboard, nativeImage, session, webContents, type WebContents } from 'electron';
+import {
+  BrowserWindow,
+  clipboard,
+  nativeImage,
+  session,
+  webContents,
+  type WebContents,
+} from 'electron';
 import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { BrowserAnnotationSchema, type BrowserAnnotationResult, type BrowserCaptureArtifact, type BrowserCaptureOptions, type BrowserGuestCommand, type BrowserGuestRegistration, type BrowserPickInput, type BrowserPreviewFrame } from '@hearth/contracts';
+import {
+  BrowserAnnotationSchema,
+  type BrowserAnnotationResult,
+  type BrowserCaptureArtifact,
+  type BrowserCaptureOptions,
+  type BrowserGuestCommand,
+  type BrowserGuestRegistration,
+  type BrowserPickInput,
+  type BrowserPreviewFrame,
+} from '@hearth/contracts';
 import { isAllowedBrowserGuestUrl, isAllowedBrowserPartition } from './browser-guest-policy';
-import { BROWSER_ANNOTATION_CHANNELS, BROWSER_ANNOTATION_PROTOCOL_VERSION, isBrowserAnnotationSessionMessage, stopBrowserAnnotationSession } from '../preload/browser-annotation-protocol';
+import {
+  BROWSER_ANNOTATION_CHANNELS,
+  BROWSER_ANNOTATION_PROTOCOL_VERSION,
+  isBrowserAnnotationSessionMessage,
+  stopBrowserAnnotationSession,
+} from '../preload/browser-annotation-protocol';
 
 const MAX_SCREENSHOTS = 200;
 const MAX_SCREENSHOT_BYTES = 200 * 1024 * 1024;
@@ -38,12 +59,25 @@ export class BrowserGuestManager {
 
   async register(owner: WebContents, input: BrowserGuestRegistration): Promise<void> {
     await this.enqueueLifecycle(input.tabId, async () => {
-      if (this.shuttingDown || this.closedTabIds.has(input.tabId)) throw new Error('Browser tab is closed.');
-      if (!isAllowedBrowserPartition(input.partition)) throw new Error('Browser partition is not allowed.');
+      if (this.shuttingDown || this.closedTabIds.has(input.tabId))
+        throw new Error('Browser tab is closed.');
+      if (!isAllowedBrowserPartition(input.partition))
+        throw new Error('Browser partition is not allowed.');
       const guest = webContents.fromId(input.webContentsId);
-      if (!guest || guest.isDestroyed() || guest.getType() !== 'webview' || guest.hostWebContents !== owner) throw new Error('Browser guest is not owned by this window.');
+      if (
+        !guest ||
+        guest.isDestroyed() ||
+        guest.getType() !== 'webview' ||
+        guest.hostWebContents !== owner
+      )
+        throw new Error('Browser guest is not owned by this window.');
       const current = this.guests.get(input.tabId);
-      if (current?.owner === owner && current.guest === guest && current.partition === input.partition) return;
+      if (
+        current?.owner === owner &&
+        current.guest === guest &&
+        current.partition === input.partition
+      )
+        return;
       if (current) this.disposeRegistration(input.tabId, current);
       const registered: RegisteredGuest = {
         owner,
@@ -70,9 +104,11 @@ export class BrowserGuestManager {
       try {
         guest.setZoomFactor(input.zoom);
         await this.applyColorScheme(registered);
-        if (this.guests.get(input.tabId) !== registered || guest.isDestroyed()) throw new Error('Browser guest changed during registration.');
+        if (this.guests.get(input.tabId) !== registered || guest.isDestroyed())
+          throw new Error('Browser guest changed during registration.');
       } catch (error) {
-        if (this.guests.get(input.tabId) === registered) this.disposeRegistration(input.tabId, registered);
+        if (this.guests.get(input.tabId) === registered)
+          this.disposeRegistration(input.tabId, registered);
         throw error;
       }
     });
@@ -113,10 +149,12 @@ export class BrowserGuestManager {
         await ignoreAbortedNavigation(registered.guest.loadURL(command.url));
         return;
       case 'back':
-        if (registered.guest.navigationHistory.canGoBack()) registered.guest.navigationHistory.goBack();
+        if (registered.guest.navigationHistory.canGoBack())
+          registered.guest.navigationHistory.goBack();
         return;
       case 'forward':
-        if (registered.guest.navigationHistory.canGoForward()) registered.guest.navigationHistory.goForward();
+        if (registered.guest.navigationHistory.canGoForward())
+          registered.guest.navigationHistory.goForward();
         return;
       case 'reload':
         registered.guest.reload();
@@ -132,20 +170,29 @@ export class BrowserGuestManager {
         return;
       case 'clear-cookies':
         await session.fromPartition(registered.partition).cookies.flushStore();
-        await session.fromPartition(registered.partition).clearStorageData({ storages: ['cookies'] });
+        await session
+          .fromPartition(registered.partition)
+          .clearStorageData({ storages: ['cookies'] });
         return;
       case 'clear-cache':
         await session.fromPartition(registered.partition).clearCache();
     }
   }
 
-  async capture(owner: WebContents, tabId: string, options: BrowserCaptureOptions): Promise<BrowserCaptureArtifact> {
+  async capture(
+    owner: WebContents,
+    tabId: string,
+    options: BrowserCaptureOptions,
+  ): Promise<BrowserCaptureArtifact> {
     const { guest } = this.requireGuest(owner, tabId);
     const image = await guest.capturePage();
     const png = image.toPNG();
     const createdAt = new Date().toISOString();
     await mkdir(this.artifactDirectory, { recursive: true });
-    const path = join(this.artifactDirectory, `${createdAt.replaceAll(/[:.]/gu, '-')}-${tabId.replaceAll(/[^A-Za-z0-9_-]/gu, '_')}.png`);
+    const path = join(
+      this.artifactDirectory,
+      `${createdAt.replaceAll(/[:.]/gu, '-')}-${tabId.replaceAll(/[^A-Za-z0-9_-]/gu, '_')}.png`,
+    );
     if (options.persist) {
       await writeFile(path, png);
       await pruneArtifacts(this.artifactDirectory);
@@ -158,14 +205,20 @@ export class BrowserGuestManager {
         clipboardCopied = true;
       }
     }
-    return { path, dataUrl: nativeImage.createFromBuffer(png).toDataURL(), createdAt, clipboardCopied };
+    return {
+      path,
+      dataUrl: nativeImage.createFromBuffer(png).toDataURL(),
+      createdAt,
+      clipboardCopied,
+    };
   }
 
   /** Captures a lightweight in-memory frame for the visible floating preview. */
   async captureFrame(owner: WebContents, tabId: string): Promise<BrowserPreviewFrame> {
     const registered = this.requireGuest(owner, tabId);
     const image = await registered.guest.capturePage();
-    if (this.guests.get(tabId) !== registered || registered.guest.isDestroyed()) throw new Error('Browser guest changed during capture.');
+    if (this.guests.get(tabId) !== registered || registered.guest.isDestroyed())
+      throw new Error('Browser guest changed during capture.');
     const jpeg = image.toJPEG(80);
     return {
       dataUrl: `data:image/jpeg;base64,${jpeg.toString('base64')}`,
@@ -173,7 +226,10 @@ export class BrowserGuestManager {
     };
   }
 
-  async pickElement(owner: WebContents, input: BrowserPickInput): Promise<BrowserAnnotationResult | null> {
+  async pickElement(
+    owner: WebContents,
+    input: BrowserPickInput,
+  ): Promise<BrowserAnnotationResult | null> {
     const registered = this.requireGuest(owner, input.tabId);
     await this.cancelPick(owner, input.tabId);
     const { guest } = registered;
@@ -192,8 +248,10 @@ export class BrowserGuestManager {
         guest.ipc.off(BROWSER_ANNOTATION_CHANNELS.cancelled, onCancelled);
         guest.off('destroyed', onUnavailable);
         guest.off('did-start-navigation', onNavigation);
-        if (this.pickSessions.get(input.tabId) === pickSession) this.pickSessions.delete(input.tabId);
-        if (error) reject(error); else resolve(result);
+        if (this.pickSessions.get(input.tabId) === pickSession)
+          this.pickSessions.delete(input.tabId);
+        if (error) reject(error);
+        else resolve(result);
       };
       const failAfter = (milliseconds: number, message: string): void => {
         if (timer) clearTimeout(timer);
@@ -201,7 +259,8 @@ export class BrowserGuestManager {
       };
       const onBootstrapReady = (_event: Electron.IpcMainEvent, message: unknown): void => {
         if (!isBrowserAnnotationSessionMessage(message) || message.sessionId !== sessionId) return;
-        if ((message as { version?: unknown }).version !== BROWSER_ANNOTATION_PROTOCOL_VERSION) return finish(null, new Error('Browser annotation preload is incompatible.'));
+        if ((message as { version?: unknown }).version !== BROWSER_ANNOTATION_PROTOCOL_VERSION)
+          return finish(null, new Error('Browser annotation preload is incompatible.'));
         guest.send(BROWSER_ANNOTATION_CHANNELS.start, { ...input, sessionId });
         failAfter(5_000, 'Browser annotation editor did not start.');
       };
@@ -211,31 +270,61 @@ export class BrowserGuestManager {
       };
       const onFailed = (_event: Electron.IpcMainEvent, message: unknown): void => {
         if (!isBrowserAnnotationSessionMessage(message) || message.sessionId !== sessionId) return;
-        const failureMessage = 'message' in message && typeof message.message === 'string' ? message.message : 'Browser annotation editor failed.';
+        const failureMessage =
+          'message' in message && typeof message.message === 'string'
+            ? message.message
+            : 'Browser annotation editor failed.';
         finish(null, new Error(failureMessage));
       };
       const onCancelled = (_event: Electron.IpcMainEvent, message: unknown): void => {
-        if (isBrowserAnnotationSessionMessage(message) && message.sessionId === sessionId) finish(null);
+        if (isBrowserAnnotationSessionMessage(message) && message.sessionId === sessionId)
+          finish(null);
       };
       const onUnavailable = (): void => finish(null);
-      const onNavigation = (_event: Electron.Event, _url: string, _inPlace: boolean, isMainFrame: boolean): void => { if (isMainFrame) finish(null); };
+      const onNavigation = (
+        _event: Electron.Event,
+        _url: string,
+        _inPlace: boolean,
+        isMainFrame: boolean,
+      ): void => {
+        if (isMainFrame) finish(null);
+      };
       const onSubmit = (_event: Electron.IpcMainEvent, message: unknown): void => {
-        if (!isBrowserAnnotationSessionMessage(message) || message.sessionId !== sessionId || this.pickSessions.get(input.tabId) !== pickSession) return;
-        const parsed = BrowserAnnotationSchema.safeParse((message as { annotation?: unknown }).annotation);
-        if (!parsed.success) return finish(null, new Error('Browser annotation payload is invalid.'));
+        if (
+          !isBrowserAnnotationSessionMessage(message) ||
+          message.sessionId !== sessionId ||
+          this.pickSessions.get(input.tabId) !== pickSession
+        )
+          return;
+        const parsed = BrowserAnnotationSchema.safeParse(
+          (message as { annotation?: unknown }).annotation,
+        );
+        if (!parsed.success)
+          return finish(null, new Error('Browser annotation payload is invalid.'));
         const cropRect = normalizeCaptureRect((message as { cropRect?: unknown }).cropRect);
-        void captureAnnotationScreenshot(guest, cropRect).then((screenshot) => {
-          if (this.pickSessions.get(input.tabId) !== pickSession || guest.isDestroyed()) return;
-          try { guest.send(BROWSER_ANNOTATION_CHANNELS.captured, { sessionId }); } catch { /* Guest teardown won the race. */ }
-          finish({ annotation: { ...parsed.data, screenshot }, ...(screenshot ? {} : { screenshotFailed: true }) });
-        }).catch(() => {
-          if (this.pickSessions.get(input.tabId) !== pickSession) return;
-          stopBrowserAnnotationSession(guest, sessionId);
-          finish({ annotation: parsed.data, screenshotFailed: true });
-        });
+        void captureAnnotationScreenshot(guest, cropRect)
+          .then((screenshot) => {
+            if (this.pickSessions.get(input.tabId) !== pickSession || guest.isDestroyed()) return;
+            try {
+              guest.send(BROWSER_ANNOTATION_CHANNELS.captured, { sessionId });
+            } catch {
+              /* Guest teardown won the race. */
+            }
+            finish({
+              annotation: { ...parsed.data, screenshot },
+              ...(screenshot ? {} : { screenshotFailed: true }),
+            });
+          })
+          .catch(() => {
+            if (this.pickSessions.get(input.tabId) !== pickSession) return;
+            stopBrowserAnnotationSession(guest, sessionId);
+            finish({ annotation: parsed.data, screenshotFailed: true });
+          });
       };
       const pickSession: PickSession = {
-        owner, registered, sessionId,
+        owner,
+        registered,
+        sessionId,
         cancel: () => {
           stopBrowserAnnotationSession(guest, sessionId);
           finish(null);
@@ -258,7 +347,8 @@ export class BrowserGuestManager {
   async cancelPick(owner: WebContents, tabId: string): Promise<void> {
     const current = this.pickSessions.get(tabId);
     if (!current) return;
-    if (current.owner !== owner) throw new Error('Browser annotation session is not owned by this window.');
+    if (current.owner !== owner)
+      throw new Error('Browser annotation session is not owned by this window.');
     current.cancel();
   }
 
@@ -322,15 +412,21 @@ export class BrowserGuestManager {
     if (guest.isDestroyed()) return;
     if (registered.debuggerOwned && !guest.debugger.isAttached()) registered.debuggerOwned = false;
     if (!registered.debuggerOwned) {
-      if (guest.debugger.isAttached()) throw new Error('Browser appearance is unavailable while another debugger is attached.');
+      if (guest.debugger.isAttached())
+        throw new Error('Browser appearance is unavailable while another debugger is attached.');
       guest.debugger.attach('1.3');
       registered.debuggerOwned = true;
     }
     try {
       await guest.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-color-scheme', value: colorScheme === 'system' ? '' : colorScheme }],
+        features: [
+          { name: 'prefers-color-scheme', value: colorScheme === 'system' ? '' : colorScheme },
+        ],
       });
-      await guest.executeJavaScript(`document.documentElement.style.colorScheme = ${JSON.stringify(colorScheme === 'system' ? '' : colorScheme)}`, true);
+      await guest.executeJavaScript(
+        `document.documentElement.style.colorScheme = ${JSON.stringify(colorScheme === 'system' ? '' : colorScheme)}`,
+        true,
+      );
     } catch (error) {
       if (guest.isDestroyed()) {
         registered.debuggerOwned = false;
@@ -350,7 +446,8 @@ export class BrowserGuestManager {
     if (!registered.debuggerOwned) return;
     registered.debuggerOwned = false;
     try {
-      if (!registered.guest.isDestroyed() && registered.guest.debugger.isAttached()) registered.guest.debugger.detach();
+      if (!registered.guest.isDestroyed() && registered.guest.debugger.isAttached())
+        registered.guest.debugger.detach();
     } catch {
       // WebContents teardown may win the race after the liveness check.
     }
@@ -377,7 +474,8 @@ export class BrowserGuestManager {
 
   private requireGuest(owner: WebContents, tabId: string): RegisteredGuest {
     const registered = this.guests.get(tabId);
-    if (!registered || registered.owner !== owner || registered.guest.isDestroyed()) throw new Error('Browser guest is not available.');
+    if (!registered || registered.owner !== owner || registered.guest.isDestroyed())
+      throw new Error('Browser guest is not available.');
     return registered;
   }
 
@@ -397,7 +495,10 @@ export class BrowserGuestManager {
     const result = previous
       ? previous.catch(() => undefined).then(operation)
       : Promise.resolve().then(operation);
-    const tail = result.then(() => undefined, () => undefined);
+    const tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
     this.lifecycleOperations.set(tabId, tail);
     try {
       return await result;
@@ -417,24 +518,33 @@ export async function ignoreAbortedNavigation(navigation: Promise<unknown>): Pro
 }
 
 async function pruneArtifacts(directory: string): Promise<void> {
-  const files = await Promise.all((await readdir(directory)).map(async (name) => {
-    const path = join(directory, name);
-    const metadata = await stat(path);
-    return { path, size: metadata.size, modifiedAt: metadata.mtimeMs };
-  }));
+  const files = await Promise.all(
+    (await readdir(directory)).map(async (name) => {
+      const path = join(directory, name);
+      const metadata = await stat(path);
+      return { path, size: metadata.size, modifiedAt: metadata.mtimeMs };
+    }),
+  );
   files.sort((left, right) => right.modifiedAt - left.modifiedAt);
   let bytes = 0;
-  await Promise.all(files.map(async (file, index) => {
-    bytes += file.size;
-    if (index >= MAX_SCREENSHOTS || bytes > MAX_SCREENSHOT_BYTES) await unlink(file.path);
-  }));
+  await Promise.all(
+    files.map(async (file, index) => {
+      bytes += file.size;
+      if (index >= MAX_SCREENSHOTS || bytes > MAX_SCREENSHOT_BYTES) await unlink(file.path);
+    }),
+  );
 }
 
 /** Rejects unbounded or off-viewport crop rectangles from an inspected page. */
 function normalizeCaptureRect(value: unknown): Electron.Rectangle | null {
   if (!value || typeof value !== 'object') return null;
   const rect = value as Record<string, unknown>;
-  if (![rect.x, rect.y, rect.width, rect.height].every((entry) => typeof entry === 'number' && Number.isFinite(entry))) return null;
+  if (
+    ![rect.x, rect.y, rect.width, rect.height].every(
+      (entry) => typeof entry === 'number' && Number.isFinite(entry),
+    )
+  )
+    return null;
   const x = Math.max(0, Math.floor(rect.x as number));
   const y = Math.max(0, Math.floor(rect.y as number));
   const width = Math.min(16_384, Math.max(1, Math.ceil(rect.width as number)));
@@ -443,7 +553,10 @@ function normalizeCaptureRect(value: unknown): Electron.Rectangle | null {
 }
 
 /** Captures an annotation crop without allowing a wedged compositor to strand the picker. */
-async function captureAnnotationScreenshot(guest: WebContents, cropRect: Electron.Rectangle | null) {
+async function captureAnnotationScreenshot(
+  guest: WebContents,
+  cropRect: Electron.Rectangle | null,
+) {
   if (!cropRect) return null;
   const image = await Promise.race([
     guest.capturePage(cropRect),

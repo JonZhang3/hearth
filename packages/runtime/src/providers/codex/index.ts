@@ -1,25 +1,82 @@
-import type { ApprovalResponseInput, ChatResource, ProviderAuth, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, SendTurnInput, StartSessionInput, ThreadId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
+import type {
+  ApprovalResponseInput,
+  ChatResource,
+  ProviderAuth,
+  ProviderCapabilities,
+  ProviderInstanceConfig,
+  ProviderModel,
+  ProviderRuntimeEvent,
+  ProviderSession,
+  ProviderSnapshot,
+  SendTurnInput,
+  StartSessionInput,
+  ThreadId,
+  TurnStartResult,
+  UserInputResponse,
+} from '@hearth/contracts';
 import { getFastMode, getReasoningEffort } from '@hearth/core';
 import { ProviderToolActivityPayloadSchema, ThreadIdSchema, TurnIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import type { ProviderAdapter, RecoverSessionInput, InterruptTurnInput, NativeHistorySession, NativeHistoryTranscript } from '../../provider-adapter';
-import { historyText, historyTimestamp, historyToolActivity, normalizeHistoryMessage } from '../../provider-history-normalizer.ts';
+import type {
+  ProviderAdapter,
+  RecoverSessionInput,
+  InterruptTurnInput,
+  NativeHistorySession,
+  NativeHistoryTranscript,
+} from '../../provider-adapter';
+import {
+  historyText,
+  historyTimestamp,
+  historyToolActivity,
+  normalizeHistoryMessage,
+} from '../../provider-history-normalizer.ts';
 import { HearthRuntimeError } from '../../errors';
-import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runCommandResult, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from '../shared';
+import {
+  asRecord,
+  contentDeltaEvent,
+  id,
+  makeEventQueue,
+  now,
+  providerEnvironment,
+  readString,
+  runCommand,
+  runCommandResult,
+  runtimeEvent,
+  toolActivityEvent,
+  toolItemType,
+  toolPresentation,
+} from '../shared';
 import { collectNamedRecords } from '../../record-walker.ts';
 import { CodexAppServerClient } from './client';
 import type { InternalProcessRegistry } from '../../internal-process-registry.ts';
-import { CodexAccountReadResultSchema, CodexModelListResultSchema, CodexObjectResultSchema, CodexThreadResultSchema, CodexThreadWithTurnsResultSchema, CodexTurnResultSchema } from './protocol';
+import {
+  CodexAccountReadResultSchema,
+  CodexModelListResultSchema,
+  CodexObjectResultSchema,
+  CodexThreadResultSchema,
+  CodexThreadWithTurnsResultSchema,
+  CodexTurnResultSchema,
+} from './protocol';
 
 interface CodexContext {
   session: ProviderSession;
   client: CodexAppServerClient;
   providerThreadId: string;
   providerTurnId?: string;
-  pending: Map<string, { rpcId: string | number; kind: 'approval' | 'userInput'; decisions?: unknown[]; method?: string; schema?: Record<string, unknown>; itemId?: string }>;
+  pending: Map<
+    string,
+    {
+      rpcId: string | number;
+      kind: 'approval' | 'userInput';
+      decisions?: unknown[];
+      method?: string;
+      schema?: Record<string, unknown>;
+      itemId?: string;
+    }
+  >;
 }
 
 const MAX_MODEL_LIST_PAGES = 32;
@@ -37,12 +94,24 @@ function findCodexRolloutPath(homePath: string, threadId: string): string | unde
     }
   };
   const compactId = threadId.replaceAll('-', '');
-  const timestamp = /^[0-9a-f]{32}$/i.test(compactId) ? Number.parseInt(compactId.slice(0, 12), 16) : Number.NaN;
+  const timestamp = /^[0-9a-f]{32}$/i.test(compactId)
+    ? Number.parseInt(compactId.slice(0, 12), 16)
+    : Number.NaN;
   if (Number.isFinite(timestamp)) {
     const date = new Date(timestamp);
     const dateDirectories = new Set([
-      join(sessionsPath, String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')),
-      join(sessionsPath, String(date.getUTCFullYear()), String(date.getUTCMonth() + 1).padStart(2, '0'), String(date.getUTCDate()).padStart(2, '0')),
+      join(
+        sessionsPath,
+        String(date.getFullYear()),
+        String(date.getMonth() + 1).padStart(2, '0'),
+        String(date.getDate()).padStart(2, '0'),
+      ),
+      join(
+        sessionsPath,
+        String(date.getUTCFullYear()),
+        String(date.getUTCMonth() + 1).padStart(2, '0'),
+        String(date.getUTCDate()).padStart(2, '0'),
+      ),
     ]);
     for (const directory of dateDirectories) {
       const path = matchInDirectory(directory);
@@ -68,7 +137,9 @@ function findCodexRolloutPath(homePath: string, threadId: string): string | unde
 
 /** Recognizes a Codex process holding the exact rollout file open. */
 export function hasCodexRolloutOwner(output: string): boolean {
-  return output.split('\n').some((line) => line.startsWith('c') && line.slice(1).toLowerCase().includes('codex'));
+  return output
+    .split('\n')
+    .some((line) => line.startsWith('c') && line.slice(1).toLowerCase().includes('codex'));
 }
 
 const CODEX_PLAN_LABELS: Readonly<Record<string, string>> = {
@@ -87,7 +158,9 @@ const CODEX_PLAN_LABELS: Readonly<Record<string, string>> = {
 };
 
 /** Converts app-server account metadata into Renderer-safe authentication details. */
-export function mapCodexAuth(accountResult: ReturnType<typeof CodexAccountReadResultSchema.parse>): ProviderAuth {
+export function mapCodexAuth(
+  accountResult: ReturnType<typeof CodexAccountReadResultSchema.parse>,
+): ProviderAuth {
   const account = accountResult.account;
   if (!account) {
     return accountResult.requiresOpenaiAuth === true
@@ -109,31 +182,59 @@ export function mapCodexAuth(accountResult: ReturnType<typeof CodexAccountReadRe
 }
 
 /** Mirrors Codex's display-title priority for generated names and unnamed threads. */
-function codexHistoryTitle(thread: Record<string, unknown> | undefined, fallback = 'Codex session'): string {
-  return readString(thread, 'name') ?? readString(thread, 'title') ?? readString(thread, 'preview') ?? fallback;
+function codexHistoryTitle(
+  thread: Record<string, unknown> | undefined,
+  fallback = 'Codex session',
+): string {
+  return (
+    readString(thread, 'name') ??
+    readString(thread, 'title') ??
+    readString(thread, 'preview') ??
+    fallback
+  );
 }
 
 export class CodexAdapter implements ProviderAdapter {
   readonly kind = 'codex' as const;
-  readonly capabilities: ProviderCapabilities = { provider: 'codex', resume: true, features: [
-    'turn.steer', 'thread.read', 'thread.fork', 'thread.revert', 'model.list', 'skills.list',
-    'mcp.status', 'mcp.oauth', 'account.usage', 'account.rateLimits', 'approval', 'userInput',
-  ] };
+  readonly capabilities: ProviderCapabilities = {
+    provider: 'codex',
+    resume: true,
+    features: [
+      'turn.steer',
+      'thread.read',
+      'thread.fork',
+      'thread.revert',
+      'model.list',
+      'skills.list',
+      'mcp.status',
+      'mcp.oauth',
+      'account.usage',
+      'account.rateLimits',
+      'approval',
+      'userInput',
+    ],
+  };
   private readonly queue = makeEventQueue();
   readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
   private readonly sessions = new Map<ThreadId, CodexContext>();
 
-  constructor(readonly config: ProviderInstanceConfig, private readonly processRegistry?: InternalProcessRegistry) {}
+  constructor(
+    readonly config: ProviderInstanceConfig,
+    private readonly processRegistry?: InternalProcessRegistry,
+  ) {}
 
   hasSession(threadId: ThreadId): boolean {
     return this.sessions.has(threadId);
   }
 
   /** Checks the rollout's native file owner without resuming or subscribing to the Thread. */
-  async inspectSessionAccess(session: ProviderSession): Promise<{ status: 'available' | 'occupied' | 'unknown'; checkedAt: string }> {
+  async inspectSessionAccess(
+    session: ProviderSession,
+  ): Promise<{ status: 'available' | 'occupied' | 'unknown'; checkedAt: string }> {
     const checkedAt = now();
     if (session.resumeCursor?.provider !== 'codex') return { status: 'unknown', checkedAt };
-    if (process.platform !== 'darwin' && process.platform !== 'linux') return { status: 'unknown', checkedAt };
+    if (process.platform !== 'darwin' && process.platform !== 'linux')
+      return { status: 'unknown', checkedAt };
     const configuredHome = this.config.homePath;
     const homePath = !configuredHome
       ? join(homedir(), '.codex')
@@ -141,13 +242,24 @@ export class CodexAdapter implements ProviderAdapter {
         ? homedir()
         : configuredHome.startsWith('~/')
           ? join(homedir(), configuredHome.slice(2))
-          : isAbsolute(configuredHome) ? configuredHome : resolve(configuredHome);
+          : isAbsolute(configuredHome)
+            ? configuredHome
+            : resolve(configuredHome);
     const rolloutPath = findCodexRolloutPath(homePath, session.resumeCursor.threadId);
     if (!rolloutPath) return { status: 'unknown', checkedAt };
     try {
       const lsofPath = process.platform === 'darwin' ? '/usr/sbin/lsof' : 'lsof';
-      const result = await runCommandResult(lsofPath, ['-n', '-Fpc', '--', rolloutPath], this.config, new AbortController().signal);
-      if (result.exitCode === 0) return { status: hasCodexRolloutOwner(result.stdout) ? 'occupied' : 'available', checkedAt };
+      const result = await runCommandResult(
+        lsofPath,
+        ['-n', '-Fpc', '--', rolloutPath],
+        this.config,
+        new AbortController().signal,
+      );
+      if (result.exitCode === 0)
+        return {
+          status: hasCodexRolloutOwner(result.stdout) ? 'occupied' : 'available',
+          checkedAt,
+        };
       if (result.exitCode === 1 && !result.stdout.trim()) return { status: 'available', checkedAt };
       return { status: 'unknown', checkedAt };
     } catch {
@@ -160,16 +272,36 @@ export class CodexAdapter implements ProviderAdapter {
     const client = this.createClient(cwd);
     try {
       await this.initialize(client);
-      const response = asRecord(await client.request('thread/list', { cwd, limit: 200, archived: false, sortKey: 'updated_at' }));
+      const response = asRecord(
+        await client.request('thread/list', {
+          cwd,
+          limit: 200,
+          archived: false,
+          sortKey: 'updated_at',
+        }),
+      );
       const rows = Array.isArray(response?.data) ? response.data : [];
       return rows.flatMap((value): NativeHistorySession[] => {
         const thread = asRecord(value);
         const nativeSessionId = readString(thread, 'id');
         if (!nativeSessionId || !thread) return [];
-        const updatedAt = historyTimestamp(thread.updatedAt ?? thread.updated_at ?? thread.createdAt ?? thread.created_at);
-        return [{ nativeSessionId, title: codexHistoryTitle(thread), createdAt: historyTimestamp(thread.createdAt ?? thread.created_at, updatedAt), updatedAt, ...(typeof thread.turnCount === 'number' ? { messageCount: thread.turnCount } : {}), modelId: readString(thread, 'model') }];
+        const updatedAt = historyTimestamp(
+          thread.updatedAt ?? thread.updated_at ?? thread.createdAt ?? thread.created_at,
+        );
+        return [
+          {
+            nativeSessionId,
+            title: codexHistoryTitle(thread),
+            createdAt: historyTimestamp(thread.createdAt ?? thread.created_at, updatedAt),
+            updatedAt,
+            ...(typeof thread.turnCount === 'number' ? { messageCount: thread.turnCount } : {}),
+            modelId: readString(thread, 'model'),
+          },
+        ];
       });
-    } finally { await client.close(); }
+    } finally {
+      await client.close();
+    }
   }
 
   /** Reads all available turns from the selected native thread. */
@@ -177,7 +309,12 @@ export class CodexAdapter implements ProviderAdapter {
     const client = this.createClient(cwd);
     try {
       await this.initialize(client);
-      const response = asRecord(await client.request('thread/read', { threadId: session.nativeSessionId, includeTurns: true }));
+      const response = asRecord(
+        await client.request('thread/read', {
+          threadId: session.nativeSessionId,
+          includeTurns: true,
+        }),
+      );
       const thread = asRecord(response?.thread);
       const turns = Array.isArray(thread?.turns) ? thread.turns : [];
       const messages: NativeHistoryTranscript['messages'] = [];
@@ -187,18 +324,31 @@ export class CodexAdapter implements ProviderAdapter {
         const turn = asRecord(turnValue);
         const nativeTurnId = readString(turn, 'id');
         const items = Array.isArray(turn?.items) ? turn.items : [];
-        const fallbackStartedAt = new Date(new Date(session.createdAt).getTime() + turnIndex * 1_000).toISOString();
+        const fallbackStartedAt = new Date(
+          new Date(session.createdAt).getTime() + turnIndex * 1_000,
+        ).toISOString();
         const durationValue = turn?.durationMs ?? turn?.duration_ms;
-        const durationMs = typeof durationValue === 'number' && Number.isFinite(durationValue) && durationValue >= 0 ? durationValue : undefined;
+        const durationMs =
+          typeof durationValue === 'number' && Number.isFinite(durationValue) && durationValue >= 0
+            ? durationValue
+            : undefined;
         const completedValue = turn?.completedAt ?? turn?.completed_at;
-        const completedAt = completedValue === undefined || completedValue === null ? undefined : historyTimestamp(completedValue);
+        const completedAt =
+          completedValue === undefined || completedValue === null
+            ? undefined
+            : historyTimestamp(completedValue);
         const startedValue = turn?.startedAt ?? turn?.started_at;
-        const startedAt = startedValue === undefined || startedValue === null
-          ? completedAt && durationMs !== undefined
-            ? new Date(Date.parse(completedAt) - durationMs).toISOString()
-            : fallbackStartedAt
-          : historyTimestamp(startedValue, fallbackStartedAt);
-        const turnCompletedAt = completedAt ?? (durationMs === undefined ? undefined : new Date(Date.parse(startedAt) + durationMs).toISOString());
+        const startedAt =
+          startedValue === undefined || startedValue === null
+            ? completedAt && durationMs !== undefined
+              ? new Date(Date.parse(completedAt) - durationMs).toISOString()
+              : fallbackStartedAt
+            : historyTimestamp(startedValue, fallbackStartedAt);
+        const turnCompletedAt =
+          completedAt ??
+          (durationMs === undefined
+            ? undefined
+            : new Date(Date.parse(startedAt) + durationMs).toISOString());
         // A native Plan is the Turn's final assistant response, not tool progress.
         const lastAssistantResponseIndex = items.findLastIndex((value) => {
           const type = readString(asRecord(value), 'type');
@@ -207,9 +357,13 @@ export class CodexAdapter implements ProviderAdapter {
         items.forEach((itemValue, itemIndex) => {
           const item = asRecord(itemValue);
           if (!item) return;
-          const key = readString(item, 'id') ?? `${readString(turn, 'id') ?? turnIndex}:${itemIndex}`;
+          const key =
+            readString(item, 'id') ?? `${readString(turn, 'id') ?? turnIndex}:${itemIndex}`;
           const type = readString(item, 'type') ?? '';
-          const timestamp = historyTimestamp(item.createdAt ?? item.created_at, new Date(Date.parse(startedAt) + itemIndex).toISOString());
+          const timestamp = historyTimestamp(
+            item.createdAt ?? item.created_at,
+            new Date(Date.parse(startedAt) + itemIndex).toISOString(),
+          );
           if (type === 'enteredReviewMode' || type === 'exitedReviewMode') return;
           if (type === 'plan') {
             const content = historyText(item);
@@ -217,60 +371,128 @@ export class CodexAdapter implements ProviderAdapter {
             messages.push({
               key,
               ...(nativeTurnId ? { nativeTurnId } : {}),
-              providerRefs: { threadId: session.nativeSessionId, ...(nativeTurnId ? { turnId: nativeTurnId } : {}), itemId: key },
+              providerRefs: {
+                threadId: session.nativeSessionId,
+                ...(nativeTurnId ? { turnId: nativeTurnId } : {}),
+                itemId: key,
+              },
               sourceOrdinal: sourceOrdinal++,
               role: 'assistant',
               proposedPlan: true,
               content,
               createdAt: timestamp,
-              ...(itemIndex === lastAssistantResponseIndex && turnCompletedAt ? { updatedAt: turnCompletedAt } : {}),
+              ...(itemIndex === lastAssistantResponseIndex && turnCompletedAt
+                ? { updatedAt: turnCompletedAt }
+                : {}),
             });
           } else if (type === 'userMessage' || type === 'agentMessage' || type === 'reasoning') {
-            const normalized = normalizeHistoryMessage(key, type === 'userMessage' ? 'user' : 'assistant', type === 'reasoning' ? [{ type: 'reasoning', text: historyText(item) }] : item.content ?? item.text, timestamp, sourceOrdinal);
+            const normalized = normalizeHistoryMessage(
+              key,
+              type === 'userMessage' ? 'user' : 'assistant',
+              type === 'reasoning'
+                ? [{ type: 'reasoning', text: historyText(item) }]
+                : (item.content ?? item.text),
+              timestamp,
+              sourceOrdinal,
+            );
             for (const message of normalized.messages) {
               message.nativeTurnId = nativeTurnId;
-              if (type === 'agentMessage' && itemIndex === lastAssistantResponseIndex && turnCompletedAt) message.updatedAt = turnCompletedAt;
-              message.providerRefs = { threadId: session.nativeSessionId, ...(nativeTurnId ? { turnId: nativeTurnId } : {}), itemId: key, ...(message.key !== key ? { blockId: message.key } : {}) };
+              if (
+                type === 'agentMessage' &&
+                itemIndex === lastAssistantResponseIndex &&
+                turnCompletedAt
+              )
+                message.updatedAt = turnCompletedAt;
+              message.providerRefs = {
+                threadId: session.nativeSessionId,
+                ...(nativeTurnId ? { turnId: nativeTurnId } : {}),
+                itemId: key,
+                ...(message.key !== key ? { blockId: message.key } : {}),
+              };
             }
-            for (const activity of normalized.activities) { activity.nativeTurnId = nativeTurnId; activity.providerRefs = { threadId: session.nativeSessionId, ...(nativeTurnId ? { turnId: nativeTurnId } : {}), itemId: key }; }
-            messages.push(...normalized.messages); activities.push(...normalized.activities);
+            for (const activity of normalized.activities) {
+              activity.nativeTurnId = nativeTurnId;
+              activity.providerRefs = {
+                threadId: session.nativeSessionId,
+                ...(nativeTurnId ? { turnId: nativeTurnId } : {}),
+                itemId: key,
+              };
+            }
+            messages.push(...normalized.messages);
+            activities.push(...normalized.activities);
             sourceOrdinal = normalized.nextSourceOrdinal;
           } else {
             const presentation = codexToolPresentation(item);
             const failed = codexItemFailed(item);
-            const payload = presentation ? ProviderToolActivityPayloadSchema.parse({
-              ...presentation,
-              toolCallId: key,
-              status: failed ? 'failed' : item.status === 'declined' ? 'declined' : item.status === 'interrupted' ? 'stopped' : 'completed',
-              data: { item },
-            }) : undefined;
-            const activity: NativeHistoryTranscript['activities'][number] = payload ? {
-              key,
-              providerRefs: { itemId: key },
-              sourceOrdinal: sourceOrdinal++,
-              kind: payload.itemType === 'file-change' ? 'diff' as const : payload.itemType === 'plan' ? 'plan' as const : 'tool' as const,
-              title: payload.title ?? payload.toolName,
-              detail: payload.detail,
-              status: failed ? 'failed' as const : 'done' as const,
-              toolCallId: key,
-              createdAt: timestamp,
-              payload,
-            } : historyToolActivity(key, type, item, timestamp, sourceOrdinal++);
+            const payload = presentation
+              ? ProviderToolActivityPayloadSchema.parse({
+                  ...presentation,
+                  toolCallId: key,
+                  status: failed
+                    ? 'failed'
+                    : item.status === 'declined'
+                      ? 'declined'
+                      : item.status === 'interrupted'
+                        ? 'stopped'
+                        : 'completed',
+                  data: { item },
+                })
+              : undefined;
+            const activity: NativeHistoryTranscript['activities'][number] = payload
+              ? {
+                  key,
+                  providerRefs: { itemId: key },
+                  sourceOrdinal: sourceOrdinal++,
+                  kind:
+                    payload.itemType === 'file-change'
+                      ? ('diff' as const)
+                      : payload.itemType === 'plan'
+                        ? ('plan' as const)
+                        : ('tool' as const),
+                  title: payload.title ?? payload.toolName,
+                  detail: payload.detail,
+                  status: failed ? ('failed' as const) : ('done' as const),
+                  toolCallId: key,
+                  createdAt: timestamp,
+                  payload,
+                }
+              : historyToolActivity(key, type, item, timestamp, sourceOrdinal++);
             activity.nativeTurnId = nativeTurnId;
-            activity.providerRefs = { threadId: session.nativeSessionId, ...(nativeTurnId ? { turnId: nativeTurnId } : {}), itemId: key };
+            activity.providerRefs = {
+              threadId: session.nativeSessionId,
+              ...(nativeTurnId ? { turnId: nativeTurnId } : {}),
+              itemId: key,
+            };
             activities.push(activity);
           }
         });
       });
-      return { session: { ...session, title: codexHistoryTitle(thread, session.title), messageCount: messages.length, modelId: readString(thread, 'model') ?? session.modelId }, resumeCursor: { provider: 'codex', threadId: session.nativeSessionId }, messages, activities };
-    } finally { await client.close(); }
+      return {
+        session: {
+          ...session,
+          title: codexHistoryTitle(thread, session.title),
+          messageCount: messages.length,
+          modelId: readString(thread, 'model') ?? session.modelId,
+        },
+        resumeCursor: { provider: 'codex', threadId: session.nativeSessionId },
+        messages,
+        activities,
+      };
+    } finally {
+      await client.close();
+    }
   }
 
   async probe(signal: AbortSignal): Promise<ProviderSnapshot> {
     const checkedAt = now();
     let installed = false;
     try {
-      const versionResult = await runCommand(this.config.binaryPath, ['--version'], this.config, signal);
+      const versionResult = await runCommand(
+        this.config.binaryPath,
+        ['--version'],
+        this.config,
+        signal,
+      );
       installed = true;
       const client = this.createClient(process.cwd());
       const handleAbort = (): void => {
@@ -279,21 +501,41 @@ export class CodexAdapter implements ProviderAdapter {
       signal.addEventListener('abort', handleAbort, { once: true });
       try {
         await this.initialize(client);
-        const account = CodexAccountReadResultSchema.parse(await client.request('account/read', {}));
+        const account = CodexAccountReadResultSchema.parse(
+          await client.request('account/read', {}),
+        );
         const models = await this.listModelsWithClient(client);
         const auth = mapCodexAuth(account);
-        return { instanceId: this.config.instanceId, kind: 'codex', displayName: this.config.displayName,
-          status: auth.status === 'unauthenticated' ? 'unauthenticated' : 'ready', installed: true, auth,
-          version: versionResult.stdout.trim() || versionResult.stderr.trim() || null, models,
-          capabilities: this.capabilities, checkedAt };
+        return {
+          instanceId: this.config.instanceId,
+          kind: 'codex',
+          displayName: this.config.displayName,
+          status: auth.status === 'unauthenticated' ? 'unauthenticated' : 'ready',
+          installed: true,
+          auth,
+          version: versionResult.stdout.trim() || versionResult.stderr.trim() || null,
+          models,
+          capabilities: this.capabilities,
+          checkedAt,
+        };
       } finally {
         signal.removeEventListener('abort', handleAbort);
         await client.close();
       }
     } catch (error) {
-      return { instanceId: this.config.instanceId, kind: 'codex', displayName: this.config.displayName,
-        status: installed ? 'incompatible' : 'unavailable', installed, auth: { status: 'unknown' }, version: null, models: [],
-        capabilities: this.capabilities, checkedAt, message: error instanceof Error ? error.message : String(error) };
+      return {
+        instanceId: this.config.instanceId,
+        kind: 'codex',
+        displayName: this.config.displayName,
+        status: installed ? 'incompatible' : 'unavailable',
+        installed,
+        auth: { status: 'unknown' },
+        version: null,
+        models: [],
+        capabilities: this.capabilities,
+        checkedAt,
+        message: error instanceof Error ? error.message : String(error),
+      };
     }
   }
 
@@ -307,49 +549,113 @@ export class CodexAdapter implements ProviderAdapter {
     // A loaded thread must be archived through the client that owns its native writer.
     const active = this.sessions.get(session.threadId);
     if (active) {
-      await active.client.request(archived ? 'thread/archive' : 'thread/unarchive', { threadId: session.resumeCursor.threadId });
+      await active.client.request(archived ? 'thread/archive' : 'thread/unarchive', {
+        threadId: session.resumeCursor.threadId,
+      });
       return;
     }
     const client = this.createClient(session.cwd);
     try {
       await this.initialize(client);
-      await client.request(archived ? 'thread/archive' : 'thread/unarchive', { threadId: session.resumeCursor.threadId });
-    } finally { await client.close(); }
+      await client.request(archived ? 'thread/archive' : 'thread/unarchive', {
+        threadId: session.resumeCursor.threadId,
+      });
+    } finally {
+      await client.close();
+    }
   }
 
   async recoverSession({ session }: RecoverSessionInput): Promise<ProviderSession> {
-    if (session.resumeCursor?.provider !== 'codex') throw new HearthRuntimeError('RECOVERY_CURSOR_INVALID', 'Codex recovery cursor is missing.', false, 'codex');
-    return this.openSession({ threadId: session.threadId, providerInstanceId: session.providerInstanceId, cwd: session.cwd, runtimeMode: session.runtimeMode, modelSelection: session.modelSelection }, session.resumeCursor.threadId);
+    if (session.resumeCursor?.provider !== 'codex')
+      throw new HearthRuntimeError(
+        'RECOVERY_CURSOR_INVALID',
+        'Codex recovery cursor is missing.',
+        false,
+        'codex',
+      );
+    return this.openSession(
+      {
+        threadId: session.threadId,
+        providerInstanceId: session.providerInstanceId,
+        cwd: session.cwd,
+        runtimeMode: session.runtimeMode,
+        modelSelection: session.modelSelection,
+      },
+      session.resumeCursor.threadId,
+    );
   }
 
-  private async openSession(input: StartSessionInput & { threadId: ThreadId }, resumeThreadId?: string): Promise<ProviderSession> {
+  private async openSession(
+    input: StartSessionInput & { threadId: ThreadId },
+    resumeThreadId?: string,
+  ): Promise<ProviderSession> {
     await this.stopSession(input.threadId).catch(() => undefined);
     const client = this.createClient(input.cwd);
     try {
       await this.initialize(client);
       const effort = getReasoningEffort(input.modelSelection);
       const serviceTier = getFastMode(input.modelSelection);
-      const openResult = CodexThreadResultSchema.parse(await client.request(resumeThreadId ? 'thread/resume' : 'thread/start', {
-        ...(resumeThreadId ? { threadId: resumeThreadId } : {}), cwd: input.cwd,
-        approvalPolicy: input.runtimeMode === 'full-access' ? 'never' : input.runtimeMode === 'auto-accept-edits' ? 'on-request' : 'untrusted',
-        sandbox: input.runtimeMode === 'full-access' ? 'danger-full-access' : input.runtimeMode === 'auto-accept-edits' ? 'workspace-write' : 'read-only',
-        ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
-        ...(effort ? { effort } : {}),
-        ...(serviceTier ? { serviceTier } : {}),
-      }));
+      const openResult = CodexThreadResultSchema.parse(
+        await client.request(resumeThreadId ? 'thread/resume' : 'thread/start', {
+          ...(resumeThreadId ? { threadId: resumeThreadId } : {}),
+          cwd: input.cwd,
+          approvalPolicy:
+            input.runtimeMode === 'full-access'
+              ? 'never'
+              : input.runtimeMode === 'auto-accept-edits'
+                ? 'on-request'
+                : 'untrusted',
+          sandbox:
+            input.runtimeMode === 'full-access'
+              ? 'danger-full-access'
+              : input.runtimeMode === 'auto-accept-edits'
+                ? 'workspace-write'
+                : 'read-only',
+          ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
+          ...(effort ? { effort } : {}),
+          ...(serviceTier ? { serviceTier } : {}),
+        }),
+      );
       const providerThreadId = openResult.thread.id;
       const timestamp = now();
-      const session: ProviderSession = { threadId: input.threadId, providerInstanceId: this.config.instanceId,
-        provider: 'codex', status: 'ready', cwd: input.cwd, runtimeMode: input.runtimeMode,
+      const session: ProviderSession = {
+        threadId: input.threadId,
+        providerInstanceId: this.config.instanceId,
+        provider: 'codex',
+        status: 'ready',
+        cwd: input.cwd,
+        runtimeMode: input.runtimeMode,
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
-        resumeCursor: { provider: 'codex', threadId: providerThreadId }, createdAt: timestamp, updatedAt: timestamp };
+        resumeCursor: { provider: 'codex', threadId: providerThreadId },
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
       const context: CodexContext = { session, client, providerThreadId, pending: new Map() };
       this.sessions.set(input.threadId, context);
       client.onNotification((method, params) => this.handleNotification(context, method, params));
-      client.onServerRequest((rpcId, method, params) => this.handleServerRequest(context, rpcId, method, params));
+      client.onServerRequest((rpcId, method, params) =>
+        this.handleServerRequest(context, rpcId, method, params),
+      );
       client.onExit((error) => this.handleProcessExit(context, error));
-      this.queue.push(runtimeEvent(this.config, 'thread.metadata.updated', { title: (openResult.thread as Record<string, unknown>).name, modelId: (openResult as Record<string, unknown>).model }, { threadId: input.threadId }));
-      this.queue.push(runtimeEvent(this.config, 'session.started', { resume: session.resumeCursor }, { threadId: input.threadId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'thread.metadata.updated',
+          {
+            title: (openResult.thread as Record<string, unknown>).name,
+            modelId: (openResult as Record<string, unknown>).model,
+          },
+          { threadId: input.threadId },
+        ),
+      );
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'session.started',
+          { resume: session.resumeCursor },
+          { threadId: input.threadId },
+        ),
+      );
       return session;
     } catch (error) {
       await client.close();
@@ -363,26 +669,63 @@ export class CodexAdapter implements ProviderAdapter {
     const permissionOverrides = this.turnPermissionOverrides(runtimeMode);
     const effort = getReasoningEffort(input.modelSelection);
     const serviceTier = getFastMode(input.modelSelection);
-    const response = CodexTurnResultSchema.parse(await context.client.request('turn/start', {
-      threadId: context.providerThreadId,
-      input: [...(input.input ? [{ type: 'text', text: input.input }] : []), ...(input.images ?? []).map((image) => ({ type: 'image', url: `data:${image.mimeType};base64,${image.data}` }))],
-      ...(input.interactionMode ? { collaborationMode: { mode: input.interactionMode, settings: { model: input.modelSelection?.model ?? context.session.modelSelection?.model, reasoning_effort: effort ?? null, developer_instructions: null } } } : {}),
-      ...permissionOverrides,
-      ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
-      ...(effort ? { effort } : {}),
-      ...(serviceTier ? { serviceTier } : {}),
-    }));
+    const response = CodexTurnResultSchema.parse(
+      await context.client.request('turn/start', {
+        threadId: context.providerThreadId,
+        input: [
+          ...(input.input ? [{ type: 'text', text: input.input }] : []),
+          ...(input.images ?? []).map((image) => ({
+            type: 'image',
+            url: `data:${image.mimeType};base64,${image.data}`,
+          })),
+        ],
+        ...(input.interactionMode
+          ? {
+              collaborationMode: {
+                mode: input.interactionMode,
+                settings: {
+                  model: input.modelSelection?.model ?? context.session.modelSelection?.model,
+                  reasoning_effort: effort ?? null,
+                  developer_instructions: null,
+                },
+              },
+            }
+          : {}),
+        ...permissionOverrides,
+        ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
+        ...(effort ? { effort } : {}),
+        ...(serviceTier ? { serviceTier } : {}),
+      }),
+    );
     const providerTurnId = response.turn.id;
     const turnId = TurnIdSchema.parse(id());
     context.providerTurnId = providerTurnId;
-    context.session = { ...context.session, status: 'running', activeTurnId: turnId, runtimeMode, updatedAt: now() };
-    this.queue.push(runtimeEvent(this.config, 'turn.started', {}, { threadId: input.threadId, turnId,
-      providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } }));
+    context.session = {
+      ...context.session,
+      status: 'running',
+      activeTurnId: turnId,
+      runtimeMode,
+      updatedAt: now(),
+    };
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'turn.started',
+        {},
+        {
+          threadId: input.threadId,
+          turnId,
+          providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId },
+        },
+      ),
+    );
     return { threadId: input.threadId, turnId, resumeCursor: context.session.resumeCursor };
   }
 
   /** Maps the shared access mode to Codex turn-level approval and sandbox overrides. */
-  private turnPermissionOverrides(runtimeMode: ProviderSession['runtimeMode']): Record<string, unknown> {
+  private turnPermissionOverrides(
+    runtimeMode: ProviderSession['runtimeMode'],
+  ): Record<string, unknown> {
     if (runtimeMode === 'full-access') {
       return { approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } };
     }
@@ -398,19 +741,34 @@ export class CodexAdapter implements ProviderAdapter {
         },
       };
     }
-    return { approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly', networkAccess: false } };
+    return {
+      approvalPolicy: 'untrusted',
+      sandboxPolicy: { type: 'readOnly', networkAccess: false },
+    };
   }
 
   async interruptTurn(input: InterruptTurnInput): Promise<void> {
     const context = this.requireSession(input.threadId);
     if (!context.session.activeTurnId || !context.providerTurnId) return;
-    await context.client.request('turn/interrupt', { threadId: context.providerThreadId, turnId: context.providerTurnId });
+    await context.client.request('turn/interrupt', {
+      threadId: context.providerThreadId,
+      turnId: context.providerTurnId,
+    });
   }
 
-  async steerTurn(input: { threadId: ThreadId; turnId: TurnStartResult['turnId']; input: string }): Promise<void> {
+  async steerTurn(input: {
+    threadId: ThreadId;
+    turnId: TurnStartResult['turnId'];
+    input: string;
+  }): Promise<void> {
     const context = this.requireSession(input.threadId);
     if (context.session.activeTurnId !== input.turnId || !context.providerTurnId) {
-      throw new HearthRuntimeError('TURN_NOT_ACTIVE', `Turn ${input.turnId} is not the active Codex turn.`, false, 'codex');
+      throw new HearthRuntimeError(
+        'TURN_NOT_ACTIVE',
+        `Turn ${input.turnId} is not the active Codex turn.`,
+        false,
+        'codex',
+      );
     }
     try {
       await context.client.request('turn/steer', {
@@ -418,49 +776,105 @@ export class CodexAdapter implements ProviderAdapter {
         expectedTurnId: context.providerTurnId,
         input: [{ type: 'text', text: input.input }],
       });
-      this.queue.push(runtimeEvent(this.config, 'turn.steer.accepted', { input: input.input }, { threadId: input.threadId, turnId: input.turnId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'turn.steer.accepted',
+          { input: input.input },
+          { threadId: input.threadId, turnId: input.turnId },
+        ),
+      );
     } catch (error) {
-      this.queue.push(runtimeEvent(this.config, 'turn.steer.rejected', { input: input.input, message: error instanceof Error ? error.message : String(error) }, { threadId: input.threadId, turnId: input.turnId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'turn.steer.rejected',
+          { input: input.input, message: error instanceof Error ? error.message : String(error) },
+          { threadId: input.threadId, turnId: input.turnId },
+        ),
+      );
       throw error;
     }
   }
 
   async readThread(threadId: ThreadId): Promise<unknown> {
     const context = this.requireSession(threadId);
-    return CodexObjectResultSchema.parse(await context.client.request('thread/read', { threadId: context.providerThreadId, includeTurns: true }));
+    return CodexObjectResultSchema.parse(
+      await context.client.request('thread/read', {
+        threadId: context.providerThreadId,
+        includeTurns: true,
+      }),
+    );
   }
 
   async forkThread(input: { threadId: ThreadId; lastTurnId?: string }): Promise<ProviderSession> {
     const source = this.requireSession(input.threadId);
-    if (source.session.activeTurnId) throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Cannot fork a running Codex turn.', false, 'codex');
-    const result = CodexThreadResultSchema.parse(await source.client.request('thread/fork', {
-      threadId: source.providerThreadId,
-      ...(input.lastTurnId ? { lastTurnId: input.lastTurnId } : {}),
-      cwd: source.session.cwd,
-    }));
+    if (source.session.activeTurnId)
+      throw new HearthRuntimeError(
+        'TURN_ALREADY_ACTIVE',
+        'Cannot fork a running Codex turn.',
+        false,
+        'codex',
+      );
+    const result = CodexThreadResultSchema.parse(
+      await source.client.request('thread/fork', {
+        threadId: source.providerThreadId,
+        ...(input.lastTurnId ? { lastTurnId: input.lastTurnId } : {}),
+        cwd: source.session.cwd,
+      }),
+    );
     const childThreadId = ThreadIdSchema.parse(randomUUID());
-    const child = await this.openSession({
-      threadId: childThreadId,
-      providerInstanceId: source.session.providerInstanceId,
-      cwd: source.session.cwd,
-      runtimeMode: source.session.runtimeMode,
-      modelSelection: source.session.modelSelection,
-    }, result.thread.id);
-    this.queue.push(runtimeEvent(this.config, 'thread.forked', { sourceThreadId: input.threadId, forkPoint: input.lastTurnId }, { threadId: childThreadId }));
+    const child = await this.openSession(
+      {
+        threadId: childThreadId,
+        providerInstanceId: source.session.providerInstanceId,
+        cwd: source.session.cwd,
+        runtimeMode: source.session.runtimeMode,
+        modelSelection: source.session.modelSelection,
+      },
+      result.thread.id,
+    );
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'thread.forked',
+        { sourceThreadId: input.threadId, forkPoint: input.lastTurnId },
+        { threadId: childThreadId },
+      ),
+    );
     return child;
   }
 
   async revertThread(input: { threadId: ThreadId; beforeTurnId: string }): Promise<unknown> {
     const context = this.requireSession(input.threadId);
-    if (context.session.activeTurnId) throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Cannot revert a running Codex turn.', false, 'codex');
+    if (context.session.activeTurnId)
+      throw new HearthRuntimeError(
+        'TURN_ALREADY_ACTIVE',
+        'Cannot revert a running Codex turn.',
+        false,
+        'codex',
+      );
     let result: unknown;
     try {
-      result = CodexObjectResultSchema.parse(await context.client.request('thread/revert', { threadId: context.providerThreadId, beforeTurnId: input.beforeTurnId }));
+      result = CodexObjectResultSchema.parse(
+        await context.client.request('thread/revert', {
+          threadId: context.providerThreadId,
+          beforeTurnId: input.beforeTurnId,
+        }),
+      );
     } catch (error) {
-      if (!(error instanceof HearthRuntimeError) || error.code !== 'CODEX_RPC_METHOD_NOT_FOUND') throw error;
+      if (!(error instanceof HearthRuntimeError) || error.code !== 'CODEX_RPC_METHOD_NOT_FOUND')
+        throw error;
       result = await this.rollbackBeforeTurn(context, input.beforeTurnId);
     }
-    this.queue.push(runtimeEvent(this.config, 'thread.history.changed', { operation: 'revert', beforeTurnId: input.beforeTurnId }, { threadId: input.threadId }));
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'thread.history.changed',
+        { operation: 'revert', beforeTurnId: input.beforeTurnId },
+        { threadId: input.threadId },
+      ),
+    );
     return result;
   }
 
@@ -471,29 +885,51 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   /** Uses the persisted native boundary without depending on optional history-listing support. */
-  async restoreHistory(threadId: ThreadId, point: Record<string, unknown>): Promise<ProviderSession> {
-    if (typeof point.beforeTurnId !== 'string') throw new HearthRuntimeError('CHAT_CHECKPOINT_UNAVAILABLE', 'The native Turn boundary is missing.');
+  async restoreHistory(
+    threadId: ThreadId,
+    point: Record<string, unknown>,
+  ): Promise<ProviderSession> {
+    if (typeof point.beforeTurnId !== 'string')
+      throw new HearthRuntimeError(
+        'CHAT_CHECKPOINT_UNAVAILABLE',
+        'The native Turn boundary is missing.',
+      );
     await this.revertThread({ threadId, beforeTurnId: point.beforeTurnId });
     return this.requireSession(threadId).session;
   }
 
   /** Uses the deprecated rollback RPC only when an older app-server has no revert method. */
   private async rollbackBeforeTurn(context: CodexContext, beforeTurnId: string): Promise<unknown> {
-    const current = CodexThreadWithTurnsResultSchema.parse(await context.client.request('thread/read', {
-      threadId: context.providerThreadId,
-      includeTurns: true,
-    }));
+    const current = CodexThreadWithTurnsResultSchema.parse(
+      await context.client.request('thread/read', {
+        threadId: context.providerThreadId,
+        includeTurns: true,
+      }),
+    );
     const turnIndex = current.thread.turns.findIndex((turn) => turn.id === beforeTurnId);
-    if (turnIndex < 0) throw new HearthRuntimeError('CODEX_TURN_NOT_FOUND', `Codex turn ${beforeTurnId} does not exist.`, false, 'codex');
+    if (turnIndex < 0)
+      throw new HearthRuntimeError(
+        'CODEX_TURN_NOT_FOUND',
+        `Codex turn ${beforeTurnId} does not exist.`,
+        false,
+        'codex',
+      );
     const numTurns = current.thread.turns.length - turnIndex;
     try {
-      return CodexThreadResultSchema.parse(await context.client.request('thread/rollback', {
-        threadId: context.providerThreadId,
-        numTurns,
-      }));
+      return CodexThreadResultSchema.parse(
+        await context.client.request('thread/rollback', {
+          threadId: context.providerThreadId,
+          numTurns,
+        }),
+      );
     } catch (error) {
       if (error instanceof HearthRuntimeError && error.code === 'CODEX_RPC_METHOD_NOT_FOUND') {
-        throw new HearthRuntimeError('CODEX_REVERT_UNSUPPORTED', 'This Codex app-server supports neither thread/revert nor thread/rollback.', false, 'codex');
+        throw new HearthRuntimeError(
+          'CODEX_REVERT_UNSUPPORTED',
+          'This Codex app-server supports neither thread/revert nor thread/rollback.',
+          false,
+          'codex',
+        );
       }
       throw error;
     }
@@ -501,18 +937,31 @@ export class CodexAdapter implements ProviderAdapter {
 
   async listSkills(input: { threadId: ThreadId; forceReload?: boolean }): Promise<unknown> {
     const context = this.requireSession(input.threadId);
-    return CodexObjectResultSchema.parse(await context.client.request('skills/list', { cwds: [context.session.cwd], forceReload: input.forceReload ?? false }));
+    return CodexObjectResultSchema.parse(
+      await context.client.request('skills/list', {
+        cwds: [context.session.cwd],
+        forceReload: input.forceReload ?? false,
+      }),
+    );
   }
 
   /** Lists skills through a temporary connection without loading a conversation writer. */
   async discoverResources(cwd: string, signal: AbortSignal): Promise<ChatResource[]> {
     const client = this.createClient(cwd);
-    const handleAbort = (): void => { void client.close(); };
+    const handleAbort = (): void => {
+      void client.close();
+    };
     signal.addEventListener('abort', handleAbort, { once: true });
     try {
       await this.initialize(client);
-      const value = CodexObjectResultSchema.parse(await client.request('skills/list', { cwds: [cwd], forceReload: false }));
-      return collectNamedRecords<ChatResource>(value, (name, record) => ({ kind: 'skill', name, description: typeof record.description === 'string' ? record.description : '' }));
+      const value = CodexObjectResultSchema.parse(
+        await client.request('skills/list', { cwds: [cwd], forceReload: false }),
+      );
+      return collectNamedRecords<ChatResource>(value, (name, record) => ({
+        kind: 'skill',
+        name,
+        description: typeof record.description === 'string' ? record.description : '',
+      }));
     } finally {
       signal.removeEventListener('abort', handleAbort);
       await client.close();
@@ -520,24 +969,42 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   async mcpStatus(threadId: ThreadId): Promise<unknown> {
-    return CodexObjectResultSchema.parse(await this.requireSession(threadId).client.request('mcpServerStatus/list', {}));
+    return CodexObjectResultSchema.parse(
+      await this.requireSession(threadId).client.request('mcpServerStatus/list', {}),
+    );
   }
 
   async startMcpOAuth(input: { threadId: ThreadId; serverName: string }): Promise<unknown> {
-    return CodexObjectResultSchema.parse(await this.requireSession(input.threadId).client.request('mcpServer/oauth/login', { name: input.serverName }));
+    return CodexObjectResultSchema.parse(
+      await this.requireSession(input.threadId).client.request('mcpServer/oauth/login', {
+        name: input.serverName,
+      }),
+    );
   }
 
-  async accountUsage(): Promise<unknown> { return this.withClient(async (client) => CodexObjectResultSchema.parse(await client.request('account/usage/read', {}))); }
-  async accountRateLimits(): Promise<unknown> { return this.withClient(async (client) => CodexObjectResultSchema.parse(await client.request('account/rateLimits/read', undefined))); }
+  async accountUsage(): Promise<unknown> {
+    return this.withClient(async (client) =>
+      CodexObjectResultSchema.parse(await client.request('account/usage/read', {})),
+    );
+  }
+  async accountRateLimits(): Promise<unknown> {
+    return this.withClient(async (client) =>
+      CodexObjectResultSchema.parse(await client.request('account/rateLimits/read', undefined)),
+    );
+  }
 
   async modelDetails(includeHidden = false): Promise<unknown> {
     return this.withClient(async (client) => {
       const models: unknown[] = [];
       let cursor: string | undefined;
       do {
-        const page = CodexModelListResultSchema.parse(await client.request('model/list', {
-          includeHidden, ...(cursor ? { cursor } : {}), limit: 100,
-        }));
+        const page = CodexModelListResultSchema.parse(
+          await client.request('model/list', {
+            includeHidden,
+            ...(cursor ? { cursor } : {}),
+            limit: 100,
+          }),
+        );
         models.push(...(page.data ?? page.models ?? []));
         cursor = page.nextCursor ?? undefined;
       } while (cursor);
@@ -548,18 +1015,56 @@ export class CodexAdapter implements ProviderAdapter {
   async respondApproval(input: ApprovalResponseInput): Promise<void> {
     const context = this.requireSession(input.threadId);
     const pending = context.pending.get(input.requestId);
-    if (!pending || pending.kind !== 'approval') throw new HearthRuntimeError('APPROVAL_NOT_FOUND', `Unknown Codex approval ${input.requestId}.`, false, 'codex');
-    const decision = input.decision.startsWith('option:') ? pending.decisions?.[Number(input.decision.slice(7))] : input.decision;
-    if (decision === undefined || (pending.decisions && !pending.decisions.some((value) => JSON.stringify(value) === JSON.stringify(decision)))) throw new HearthRuntimeError('APPROVAL_DECISION_INVALID', 'This approval option is unavailable.');
-    context.client.respond(pending.rpcId, pending.method === 'mcpServer/elicitation/request' ? { action: decision === 'accept' ? 'accept' : decision === 'decline' ? 'decline' : 'cancel', ...(decision === 'accept' ? { content: {} } : {}) } : { decision });
+    if (!pending || pending.kind !== 'approval')
+      throw new HearthRuntimeError(
+        'APPROVAL_NOT_FOUND',
+        `Unknown Codex approval ${input.requestId}.`,
+        false,
+        'codex',
+      );
+    const decision = input.decision.startsWith('option:')
+      ? pending.decisions?.[Number(input.decision.slice(7))]
+      : input.decision;
+    if (
+      decision === undefined ||
+      (pending.decisions &&
+        !pending.decisions.some((value) => JSON.stringify(value) === JSON.stringify(decision)))
+    )
+      throw new HearthRuntimeError(
+        'APPROVAL_DECISION_INVALID',
+        'This approval option is unavailable.',
+      );
+    context.client.respond(
+      pending.rpcId,
+      pending.method === 'mcpServer/elicitation/request'
+        ? {
+            action:
+              decision === 'accept' ? 'accept' : decision === 'decline' ? 'decline' : 'cancel',
+            ...(decision === 'accept' ? { content: {} } : {}),
+          }
+        : { decision },
+    );
     context.pending.delete(input.requestId);
-    this.queue.push(runtimeEvent(this.config, 'approval.resolved', { decision: input.decision }, { threadId: input.threadId, requestId: input.requestId }));
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'approval.resolved',
+        { decision: input.decision },
+        { threadId: input.threadId, requestId: input.requestId },
+      ),
+    );
   }
 
   async respondUserInput(input: UserInputResponse): Promise<void> {
     const context = this.requireSession(input.threadId);
     const pending = context.pending.get(input.requestId);
-    if (!pending || pending.kind !== 'userInput') throw new HearthRuntimeError('USER_INPUT_NOT_FOUND', `Unknown Codex user input ${input.requestId}.`, false, 'codex');
+    if (!pending || pending.kind !== 'userInput')
+      throw new HearthRuntimeError(
+        'USER_INPUT_NOT_FOUND',
+        `Unknown Codex user input ${input.requestId}.`,
+        false,
+        'codex',
+      );
     if (pending.method === 'mcpServer/elicitation/request') {
       const properties = asRecord(pending.schema?.properties) ?? {};
       const content: Record<string, unknown> = {};
@@ -567,19 +1072,56 @@ export class CodexAdapter implements ProviderAdapter {
         const field = asRecord(properties[key]);
         const value = values[0];
         if (value === undefined || !field) continue;
-        const parsed = field.type === 'boolean' ? value === 'true' : field.type === 'number' || field.type === 'integer' ? Number(value) : value;
-        if ((typeof parsed === 'number' && (!Number.isFinite(parsed) || field.type === 'integer' && !Number.isInteger(parsed))) || (field.type === 'boolean' && value !== 'true' && value !== 'false') || (Array.isArray(field.enum) && !field.enum.includes(parsed))) throw new HearthRuntimeError('CHAT_ANSWER_INVALID', 'The response does not match the requested value type.');
+        const parsed =
+          field.type === 'boolean'
+            ? value === 'true'
+            : field.type === 'number' || field.type === 'integer'
+              ? Number(value)
+              : value;
+        if (
+          (typeof parsed === 'number' &&
+            (!Number.isFinite(parsed) ||
+              (field.type === 'integer' && !Number.isInteger(parsed)))) ||
+          (field.type === 'boolean' && value !== 'true' && value !== 'false') ||
+          (Array.isArray(field.enum) && !field.enum.includes(parsed))
+        )
+          throw new HearthRuntimeError(
+            'CHAT_ANSWER_INVALID',
+            'The response does not match the requested value type.',
+          );
         content[key] = parsed;
       }
-      if (Array.isArray(pending.schema?.required) && pending.schema.required.some((key) => typeof key !== 'string' || !(key in content))) throw new HearthRuntimeError('CHAT_ANSWER_INVALID', 'Answer every required field.');
+      if (
+        Array.isArray(pending.schema?.required) &&
+        pending.schema.required.some((key) => typeof key !== 'string' || !(key in content))
+      )
+        throw new HearthRuntimeError('CHAT_ANSWER_INVALID', 'Answer every required field.');
       context.client.respond(pending.rpcId, { action: 'accept', content });
       context.pending.delete(input.requestId);
-      this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { answers: input.answers }, { threadId: input.threadId, requestId: input.requestId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'userInput.resolved',
+          { answers: input.answers },
+          { threadId: input.threadId, requestId: input.requestId },
+        ),
+      );
       return;
     }
-    context.client.respond(pending.rpcId, { answers: Object.fromEntries(Object.entries(input.answers).map(([key, answers]) => [key, { answers }])) });
+    context.client.respond(pending.rpcId, {
+      answers: Object.fromEntries(
+        Object.entries(input.answers).map(([key, answers]) => [key, { answers }]),
+      ),
+    });
     context.pending.delete(input.requestId);
-    this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { answers: input.answers }, { threadId: input.threadId, requestId: input.requestId }));
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'userInput.resolved',
+        { answers: input.answers },
+        { threadId: input.threadId, requestId: input.requestId },
+      ),
+    );
   }
 
   async stopSession(threadId: ThreadId): Promise<void> {
@@ -587,7 +1129,9 @@ export class CodexAdapter implements ProviderAdapter {
     if (!context) return;
     await context.client.close();
     this.sessions.delete(threadId);
-    this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }));
+    this.queue.push(
+      runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }),
+    );
   }
 
   async dispose(): Promise<void> {
@@ -597,21 +1141,35 @@ export class CodexAdapter implements ProviderAdapter {
 
   private createClient(cwd: string): CodexAppServerClient {
     const home = this.config.homePath ? { CODEX_HOME: this.config.homePath } : {};
-    return new CodexAppServerClient(this.config.binaryPath, cwd, { ...providerEnvironment(this.config), ...home }, this.processRegistry);
+    return new CodexAppServerClient(
+      this.config.binaryPath,
+      cwd,
+      { ...providerEnvironment(this.config), ...home },
+      this.processRegistry,
+    );
   }
 
   private async initialize(client: CodexAppServerClient): Promise<void> {
-    await client.request('initialize', { clientInfo: { name: 'hearth', title: 'Hearth', version: '1.0.0' }, capabilities: { experimentalApi: true } });
+    await client.request('initialize', {
+      clientInfo: { name: 'hearth', title: 'Hearth', version: '1.0.0' },
+      capabilities: { experimentalApi: true },
+    });
     client.notify('initialized', {});
   }
 
   private parseModels(value: { data?: unknown[]; models?: unknown[] }): ProviderModel[] {
-    const data = Array.isArray(value?.data) ? value.data : Array.isArray(value?.models) ? value.models : [];
+    const data = Array.isArray(value?.data)
+      ? value.data
+      : Array.isArray(value?.models)
+        ? value.models
+        : [];
     return data.flatMap((model) => {
       const record = asRecord(model);
       const modelId = readString(record, 'id') ?? readString(record, 'model');
       if (!modelId) return [];
-      const reasoningEfforts = (Array.isArray(record?.supportedReasoningEfforts) ? record.supportedReasoningEfforts : []).flatMap((option) => {
+      const reasoningEfforts = (
+        Array.isArray(record?.supportedReasoningEfforts) ? record.supportedReasoningEfforts : []
+      ).flatMap((option) => {
         if (typeof option === 'string') return [option];
         const value = asRecord(option);
         return readString(value, 'reasoningEffort') ? [readString(value, 'reasoningEffort')!] : [];
@@ -628,18 +1186,20 @@ export class CodexAdapter implements ProviderAdapter {
         const value = asRecord(option);
         return readString(value, 'id') ? [readString(value, 'id')!] : [];
       });
-      return [{
-        id: modelId,
-        name: readString(record, 'displayName') ?? modelId,
-        reasoning: reasoningEfforts.length > 0,
-        isDefault: record?.isDefault === true,
-        reasoningEfforts,
-        defaultReasoningEffort: readString(record, 'defaultReasoningEffort'),
-        supportsAutoReasoning: false,
-        serviceTiers,
-        defaultServiceTier: readString(record, 'defaultServiceTier'),
-        availability: 'available' as const,
-      }];
+      return [
+        {
+          id: modelId,
+          name: readString(record, 'displayName') ?? modelId,
+          reasoning: reasoningEfforts.length > 0,
+          isDefault: record?.isDefault === true,
+          reasoningEfforts,
+          defaultReasoningEffort: readString(record, 'defaultReasoningEffort'),
+          supportsAutoReasoning: false,
+          serviceTiers,
+          defaultServiceTier: readString(record, 'defaultServiceTier'),
+          availability: 'available' as const,
+        },
+      ];
     });
   }
 
@@ -648,7 +1208,9 @@ export class CodexAdapter implements ProviderAdapter {
     let cursor: string | undefined;
     const visitedCursors = new Set<string>();
     for (let pageIndex = 0; pageIndex < MAX_MODEL_LIST_PAGES; pageIndex += 1) {
-      const page = CodexModelListResultSchema.parse(await client.request('model/list', { ...(cursor ? { cursor } : {}), limit: 100 }));
+      const page = CodexModelListResultSchema.parse(
+        await client.request('model/list', { ...(cursor ? { cursor } : {}), limit: 100 }),
+      );
       models.push(...this.parseModels(page));
       const nextCursor = page.nextCursor ?? undefined;
       if (!nextCursor || visitedCursors.has(nextCursor)) break;
@@ -660,98 +1222,284 @@ export class CodexAdapter implements ProviderAdapter {
 
   private async withClient<T>(operation: (client: CodexAppServerClient) => Promise<T>): Promise<T> {
     const client = this.createClient(process.cwd());
-    try { await this.initialize(client); return await operation(client); }
-    finally { await client.close(); }
+    try {
+      await this.initialize(client);
+      return await operation(client);
+    } finally {
+      await client.close();
+    }
   }
 
-  private handleServerRequest(context: CodexContext, rpcId: string | number, method: string, params: unknown): void {
+  private handleServerRequest(
+    context: CodexContext,
+    rpcId: string | number,
+    method: string,
+    params: unknown,
+  ): void {
     const requestId = id();
     const request = asRecord(params);
     const schema = asRecord(request?.requestedSchema);
     const fields = asRecord(schema?.properties);
-    const elicitationForm = method === 'mcpServer/elicitation/request' && request?.mode !== 'url' && fields && Object.keys(fields).length > 0;
+    const elicitationForm =
+      method === 'mcpServer/elicitation/request' &&
+      request?.mode !== 'url' &&
+      fields &&
+      Object.keys(fields).length > 0;
     // Reject unsupported form shapes immediately instead of presenting an unanswerable request.
-    if (elicitationForm && Object.values(fields).some((value) => {
-      const field = asRecord(value);
-      return !field || !['string', 'number', 'integer', 'boolean'].includes(String(field.type)) || Array.isArray(field.enum) && field.enum.some((entry) => !['string', 'number', 'boolean'].includes(typeof entry));
-    })) {
+    if (
+      elicitationForm &&
+      Object.values(fields).some((value) => {
+        const field = asRecord(value);
+        return (
+          !field ||
+          !['string', 'number', 'integer', 'boolean'].includes(String(field.type)) ||
+          (Array.isArray(field.enum) &&
+            field.enum.some((entry) => !['string', 'number', 'boolean'].includes(typeof entry)))
+        );
+      })
+    ) {
       context.client.respond(rpcId, { action: 'cancel' });
-      this.queue.push(runtimeEvent(this.config, 'runtime.warning', { message: 'This input form contains unsupported field types and was cancelled.' }, { threadId: context.session.threadId, turnId: context.session.activeTurnId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'runtime.warning',
+          { message: 'This input form contains unsupported field types and was cancelled.' },
+          { threadId: context.session.threadId, turnId: context.session.activeTurnId },
+        ),
+      );
       return;
     }
-    const kind = method === 'item/tool/requestUserInput' || elicitationForm ? 'userInput' : (method.includes('requestApproval') || method === 'mcpServer/elicitation/request') ? 'approval' : undefined;
-    if (!kind) { context.client.respondError(rpcId, -32601, `Unsupported method ${method}`); return; }
+    const kind =
+      method === 'item/tool/requestUserInput' || elicitationForm
+        ? 'userInput'
+        : method.includes('requestApproval') || method === 'mcpServer/elicitation/request'
+          ? 'approval'
+          : undefined;
+    if (!kind) {
+      context.client.respondError(rpcId, -32601, `Unsupported method ${method}`);
+      return;
+    }
     const parsed = CodexObjectResultSchema.safeParse(params);
-    if (!parsed.success) { context.client.respondError(rpcId, -32602, `Invalid params for ${method}`); return; }
+    if (!parsed.success) {
+      context.client.respondError(rpcId, -32602, `Invalid params for ${method}`);
+      return;
+    }
     const record = parsed.data;
-    context.pending.set(requestId, { rpcId, kind, method, itemId: readString(record, 'itemId'), ...(schema ? { schema } : {}), ...(Array.isArray(record.availableDecisions) ? { decisions: record.availableDecisions } : method === 'mcpServer/elicitation/request' ? { decisions: request?.mode === 'url' ? ['decline', 'cancel'] : ['accept', 'decline', 'cancel'] } : {}) });
+    context.pending.set(requestId, {
+      rpcId,
+      kind,
+      method,
+      itemId: readString(record, 'itemId'),
+      ...(schema ? { schema } : {}),
+      ...(Array.isArray(record.availableDecisions)
+        ? { decisions: record.availableDecisions }
+        : method === 'mcpServer/elicitation/request'
+          ? {
+              decisions:
+                request?.mode === 'url' ? ['decline', 'cancel'] : ['accept', 'decline', 'cancel'],
+            }
+          : {}),
+    });
     const providerTurnId = readString(record, 'turnId') ?? context.providerTurnId;
-    const refs = { threadId: context.session.threadId, turnId: context.session.activeTurnId,
-      itemId: readString(record, 'itemId'), requestId,
-      ...(providerTurnId ? { providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } } : {}) };
+    const refs = {
+      threadId: context.session.threadId,
+      turnId: context.session.activeTurnId,
+      itemId: readString(record, 'itemId'),
+      requestId,
+      ...(providerTurnId
+        ? { providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } }
+        : {}),
+    };
     const required = Array.isArray(schema?.required) ? schema.required : [];
-    const questions = elicitationForm ? Object.entries(fields).map(([key, value]) => {
-      const field = asRecord(value);
-      const values = Array.isArray(field?.enum) ? field.enum : field?.type === 'boolean' ? [true, false] : undefined;
-      return { id: key, title: readString(field, 'title') ?? key, header: readString(field, 'description'), required: required.includes(key), allowCustom: !values, options: values?.map((value) => ({ value: String(value), label: String(value) })) };
-    }) : undefined;
-    this.queue.push(runtimeEvent(this.config, kind === 'approval' ? 'approval.requested' : 'userInput.requested', { method, params: questions ? { questions } : params, ...(method === 'mcpServer/elicitation/request' && !questions ? { options: request?.mode === 'url' ? ['decline', 'cancel'] : ['accept', 'decline', 'cancel'] } : {}) }, refs));
+    const questions = elicitationForm
+      ? Object.entries(fields).map(([key, value]) => {
+          const field = asRecord(value);
+          const values = Array.isArray(field?.enum)
+            ? field.enum
+            : field?.type === 'boolean'
+              ? [true, false]
+              : undefined;
+          return {
+            id: key,
+            title: readString(field, 'title') ?? key,
+            header: readString(field, 'description'),
+            required: required.includes(key),
+            allowCustom: !values,
+            options: values?.map((value) => ({ value: String(value), label: String(value) })),
+          };
+        })
+      : undefined;
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        kind === 'approval' ? 'approval.requested' : 'userInput.requested',
+        {
+          method,
+          params: questions ? { questions } : params,
+          ...(method === 'mcpServer/elicitation/request' && !questions
+            ? {
+                options:
+                  request?.mode === 'url' ? ['decline', 'cancel'] : ['accept', 'decline', 'cancel'],
+              }
+            : {}),
+        },
+        refs,
+      ),
+    );
   }
 
   private handleNotification(context: CodexContext, method: string, params: unknown): void {
     const parsed = CodexObjectResultSchema.safeParse(params);
     if (!parsed.success) {
-      this.queue.push(runtimeEvent(this.config, 'runtime.warning', { method, message: 'Codex sent malformed notification params.' }, { threadId: context.session.threadId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'runtime.warning',
+          { method, message: 'Codex sent malformed notification params.' },
+          { threadId: context.session.threadId },
+        ),
+      );
       return;
     }
     const record = parsed.data;
     const itemId = readString(record, 'itemId') ?? readString(asRecord(record?.item), 'id');
-    const providerTurnId = readString(record, 'turnId') ?? readString(asRecord(record?.turn), 'id') ?? context.providerTurnId;
+    const providerTurnId =
+      readString(record, 'turnId') ??
+      readString(asRecord(record?.turn), 'id') ??
+      context.providerTurnId;
     const turnId = context.session.activeTurnId;
-    const refs = { threadId: context.session.threadId, ...(turnId ? { turnId } : {}), ...(itemId ? { itemId } : {}),
-      ...(providerTurnId ? { providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } } : {}) };
+    const refs = {
+      threadId: context.session.threadId,
+      ...(turnId ? { turnId } : {}),
+      ...(itemId ? { itemId } : {}),
+      ...(providerTurnId
+        ? { providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } }
+        : {}),
+    };
     if (method === 'thread/name/updated') {
       if (record.threadId !== context.providerThreadId) return;
-      this.queue.push(runtimeEvent(this.config, 'thread.metadata.updated', { title: record.threadName }, refs));
+      this.queue.push(
+        runtimeEvent(this.config, 'thread.metadata.updated', { title: record.threadName }, refs),
+      );
     } else if (method === 'item/tool/requestUserInput/answered') {
       for (const [requestId, pending] of context.pending ?? []) {
-        if (pending.kind === 'userInput' && (pending.rpcId === record.requestId || pending.itemId && pending.itemId === record.itemId)) {
+        if (
+          pending.kind === 'userInput' &&
+          (pending.rpcId === record.requestId ||
+            (pending.itemId && pending.itemId === record.itemId))
+        ) {
           context.pending.delete(requestId);
-          this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { answers: record.answers }, { ...refs, requestId }));
+          this.queue.push(
+            runtimeEvent(
+              this.config,
+              'userInput.resolved',
+              { answers: record.answers },
+              { ...refs, requestId },
+            ),
+          );
         }
       }
     } else if (method === 'turn/completed') {
       context.pending?.clear();
-      const providerStatus = readString(record, 'status') ?? readString(asRecord(record?.turn), 'status');
-      const eventType = providerStatus === 'interrupted' ? 'turn.interrupted' : providerStatus === 'failed' ? 'turn.failed' : 'turn.completed';
-      context.session = { ...context.session, status: eventType === 'turn.failed' ? 'error' : eventType === 'turn.interrupted' ? 'interrupted' : 'ready',
-        activeTurnId: undefined, updatedAt: now() };
-      this.queue.push(runtimeEvent(this.config, eventType, eventType === 'turn.failed' ? { message: readString(asRecord(asRecord(record.turn)?.error), 'message') ?? 'Codex turn failed.', params } : { params }, refs));
+      const providerStatus =
+        readString(record, 'status') ?? readString(asRecord(record?.turn), 'status');
+      const eventType =
+        providerStatus === 'interrupted'
+          ? 'turn.interrupted'
+          : providerStatus === 'failed'
+            ? 'turn.failed'
+            : 'turn.completed';
+      context.session = {
+        ...context.session,
+        status:
+          eventType === 'turn.failed'
+            ? 'error'
+            : eventType === 'turn.interrupted'
+              ? 'interrupted'
+              : 'ready',
+        activeTurnId: undefined,
+        updatedAt: now(),
+      };
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          eventType,
+          eventType === 'turn.failed'
+            ? {
+                message:
+                  readString(asRecord(asRecord(record.turn)?.error), 'message') ??
+                  'Codex turn failed.',
+                params,
+              }
+            : { params },
+          refs,
+        ),
+      );
       context.providerTurnId = undefined;
-    } else if (method === 'item/agentMessage/delta' || method === 'item/reasoning/textDelta' || method === 'item/reasoning/summaryTextDelta') {
+    } else if (
+      method === 'item/agentMessage/delta' ||
+      method === 'item/reasoning/textDelta' ||
+      method === 'item/reasoning/summaryTextDelta'
+    ) {
       const delta = readString(record, 'delta');
-      if (delta) this.queue.push(contentDeltaEvent(this.config, {
-        delta,
-        stream: method.includes('reasoning') ? 'reasoning' : 'assistant',
-        ...(itemId ? { blockId: itemId } : {}),
-      }, refs));
+      if (delta)
+        this.queue.push(
+          contentDeltaEvent(
+            this.config,
+            {
+              delta,
+              stream: method.includes('reasoning') ? 'reasoning' : 'assistant',
+              ...(itemId ? { blockId: itemId } : {}),
+            },
+            refs,
+          ),
+        );
     } else if (method === 'item/plan/delta') {
       const delta = readString(record, 'delta');
-      if (delta) this.queue.push(runtimeEvent(this.config, 'plan.delta', { delta, blockId: itemId ?? 'proposed-plan' }, refs));
+      if (delta)
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'plan.delta',
+            { delta, blockId: itemId ?? 'proposed-plan' },
+            refs,
+          ),
+        );
     } else if (method === 'turn/plan/updated') {
       this.queue.push(runtimeEvent(this.config, 'codex.plan.updated', { params }, refs));
     } else if (method === 'turn/diff/updated') {
       this.queue.push(runtimeEvent(this.config, 'codex.diff.updated', { params }, refs));
     } else if (method === 'item/commandExecution/outputDelta') {
       const delta = readString(record, 'delta');
-      if (delta) this.queue.push(toolActivityEvent(this.config, 'item.updated', { toolName: 'commandExecution', toolCallId: itemId, itemType: 'command', action: 'run', status: 'inProgress', outputDelta: delta }, refs));
-    } else if (method.includes('commandExecution') || method.startsWith('command/') || method.startsWith('process/')) {
+      if (delta)
+        this.queue.push(
+          toolActivityEvent(
+            this.config,
+            'item.updated',
+            {
+              toolName: 'commandExecution',
+              toolCallId: itemId,
+              itemType: 'command',
+              action: 'run',
+              status: 'inProgress',
+              outputDelta: delta,
+            },
+            refs,
+          ),
+        );
+    } else if (
+      method.includes('commandExecution') ||
+      method.startsWith('command/') ||
+      method.startsWith('process/')
+    ) {
       this.queue.push(runtimeEvent(this.config, 'codex.command.updated', { method, params }, refs));
     } else if (method.includes('fileChange')) {
-      const changes = Array.isArray(record.changes) ? record.changes.flatMap((value) => {
-        const change = asRecord(value);
-        return change ? [change] : [];
-      }) : [];
+      const changes = Array.isArray(record.changes)
+        ? record.changes.flatMap((value) => {
+            const change = asRecord(value);
+            return change ? [change] : [];
+          })
+        : [];
       const changedFiles = changes.flatMap((change) => {
         const path = readString(change, 'path');
         return path ? [path] : [];
@@ -761,16 +1509,27 @@ export class CodexAdapter implements ProviderAdapter {
         return diff ? [diff] : [];
       });
       const delta = readString(record, 'delta');
-      this.queue.push(toolActivityEvent(this.config, 'item.updated', {
-        toolName: 'fileChange',
-        ...(itemId ? { toolCallId: itemId } : {}),
-        itemType: 'file-change',
-        action: 'edit',
-        status: 'inProgress',
-        ...(changedFiles.length > 0 ? { changedFiles: [...new Set(changedFiles)] } : {}),
-        ...(delta ? { outputDelta: delta } : patches.length > 0 ? { detail: patches.join('\n') } : {}),
-        data: { method, params },
-      }, refs));
+      this.queue.push(
+        toolActivityEvent(
+          this.config,
+          'item.updated',
+          {
+            toolName: 'fileChange',
+            ...(itemId ? { toolCallId: itemId } : {}),
+            itemType: 'file-change',
+            action: 'edit',
+            status: 'inProgress',
+            ...(changedFiles.length > 0 ? { changedFiles: [...new Set(changedFiles)] } : {}),
+            ...(delta
+              ? { outputDelta: delta }
+              : patches.length > 0
+                ? { detail: patches.join('\n') }
+                : {}),
+            data: { method, params },
+          },
+          refs,
+        ),
+      );
     } else if (method.includes('mcp')) {
       this.queue.push(runtimeEvent(this.config, 'codex.mcp.updated', { method, params }, refs));
     } else if (method.startsWith('hook/')) {
@@ -781,33 +1540,66 @@ export class CodexAdapter implements ProviderAdapter {
       this.queue.push(runtimeEvent(this.config, 'codex.rateLimits.updated', { params }, refs));
     } else if (method === 'model/rerouted') {
       this.queue.push(runtimeEvent(this.config, 'codex.model.rerouted', { params }, refs));
-    } else if (method === 'warning' || method === 'configWarning' || method === 'deprecationNotice') {
+    } else if (
+      method === 'warning' ||
+      method === 'configWarning' ||
+      method === 'deprecationNotice'
+    ) {
       this.queue.push(runtimeEvent(this.config, 'runtime.warning', { method, params }, refs));
     } else if (method === 'item/started' || method === 'item/completed') {
       const item = asRecord(record.item);
       const itemId = readString(item, 'id') ?? readString(record, 'itemId');
-      if (method === 'item/completed' && item?.type === 'agentMessage' && typeof item.text === 'string') {
-        this.queue.push(runtimeEvent(this.config, 'content.completed', { delta: item.text, blockId: itemId, phase: item.phase }, refs));
+      if (
+        method === 'item/completed' &&
+        item?.type === 'agentMessage' &&
+        typeof item.text === 'string'
+      ) {
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'content.completed',
+            { delta: item.text, blockId: itemId, phase: item.phase },
+            refs,
+          ),
+        );
         return;
       }
       if (method === 'item/completed' && item?.type === 'plan' && typeof item.text === 'string') {
-        this.queue.push(runtimeEvent(this.config, 'plan.completed', { delta: item.text, blockId: itemId ?? 'proposed-plan' }, refs));
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'plan.completed',
+            { delta: item.text, blockId: itemId ?? 'proposed-plan' },
+            refs,
+          ),
+        );
         return;
       }
       const presentation = codexToolPresentation(item);
       if (presentation) {
-        this.queue.push(toolActivityEvent(
-          this.config,
-          method === 'item/started' ? 'item.started' : 'item.completed',
-          {
-            ...presentation,
-            ...(itemId ? { toolCallId: itemId } : {}),
-            itemType: presentation.itemType,
-            status: method === 'item/started' ? 'inProgress' : item?.status === 'declined' ? 'declined' : item?.status === 'interrupted' ? 'stopped' : codexItemFailed(item) ? 'failed' : 'completed',
-            data: { params },
-          },
-          { ...refs, ...(itemId ? { itemId } : {}) },
-        ));
+        this.queue.push(
+          toolActivityEvent(
+            this.config,
+            method === 'item/started' ? 'item.started' : 'item.completed',
+            {
+              ...presentation,
+              ...(itemId ? { toolCallId: itemId } : {}),
+              itemType: presentation.itemType,
+              status:
+                method === 'item/started'
+                  ? 'inProgress'
+                  : item?.status === 'declined'
+                    ? 'declined'
+                    : item?.status === 'interrupted'
+                      ? 'stopped'
+                      : codexItemFailed(item)
+                        ? 'failed'
+                        : 'completed',
+              data: { params },
+            },
+            { ...refs, ...(itemId ? { itemId } : {}) },
+          ),
+        );
       }
     } else if (method === 'error') {
       this.queue.push(runtimeEvent(this.config, 'runtime.error', { params }, refs));
@@ -817,15 +1609,42 @@ export class CodexAdapter implements ProviderAdapter {
   private handleProcessExit(context: CodexContext, error: Error): void {
     if (!this.sessions.has(context.session.threadId)) return;
     const turnId = context.session.activeTurnId;
-    if (turnId) this.queue.push(runtimeEvent(this.config, 'turn.interrupted', { message: error.message, unexpectedExit: true }, { threadId: context.session.threadId, turnId }));
-    this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'crashed', message: error.message }, { threadId: context.session.threadId }));
-    context.session = { ...context.session, status: 'interrupted', activeTurnId: undefined, lastError: error.message, updatedAt: now() };
+    if (turnId)
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'turn.interrupted',
+          { message: error.message, unexpectedExit: true },
+          { threadId: context.session.threadId, turnId },
+        ),
+      );
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'session.exited',
+        { reason: 'crashed', message: error.message },
+        { threadId: context.session.threadId },
+      ),
+    );
+    context.session = {
+      ...context.session,
+      status: 'interrupted',
+      activeTurnId: undefined,
+      lastError: error.message,
+      updatedAt: now(),
+    };
     this.sessions.delete(context.session.threadId);
   }
 
   private requireSession(threadId: ThreadId): CodexContext {
     const context = this.sessions.get(threadId);
-    if (!context) throw new HearthRuntimeError('SESSION_NOT_FOUND', `No Codex session for ${threadId}.`, false, 'codex');
+    if (!context)
+      throw new HearthRuntimeError(
+        'SESSION_NOT_FOUND',
+        `No Codex session for ${threadId}.`,
+        false,
+        'codex',
+      );
     return context;
   }
 }
@@ -851,18 +1670,57 @@ function codexToolPresentation(item: Record<string, unknown> | undefined) {
   const toolName = readString(item, 'name') ?? readString(item, 'tool') ?? (itemType || 'Tool');
   const input = item.input ?? item.arguments;
   const base = toolPresentation(toolName, input);
-  const target = base.target
-    ?? readString(item, 'command')
-    ?? readString(item, 'path')
-    ?? readString(item, 'server');
-  const detail = readString(item, 'aggregatedOutput') ?? readString(item, 'output') ?? readString(item, 'error') ?? (Array.isArray(item.changes) ? item.changes.flatMap((value) => { const diff = readString(asRecord(value), 'diff'); return diff ? [diff] : []; }).join('\n') || undefined : undefined);
-  const canonicalType = itemType === 'webSearch' ? 'web-search' : itemType === 'imageView' ? 'image-view' : itemType === 'mcpToolCall' ? 'mcp' : itemType === 'fileChange' ? 'file-change' : toolItemType(toolName);
-  const changedFiles = Array.isArray(item.changes) ? item.changes.flatMap((value) => { const path = readString(asRecord(value), 'path'); return path ? [path] : []; }) : undefined;
-  return { toolName, itemType: canonicalType as ReturnType<typeof toolItemType>, ...base, ...(typeof item.exitCode === 'number' ? { exitCode: item.exitCode } : {}), ...(changedFiles ? { changedFiles } : {}), ...(target ? { target } : {}), ...(detail ? { detail } : {}) };
+  const target =
+    base.target ??
+    readString(item, 'command') ??
+    readString(item, 'path') ??
+    readString(item, 'server');
+  const detail =
+    readString(item, 'aggregatedOutput') ??
+    readString(item, 'output') ??
+    readString(item, 'error') ??
+    (Array.isArray(item.changes)
+      ? item.changes
+          .flatMap((value) => {
+            const diff = readString(asRecord(value), 'diff');
+            return diff ? [diff] : [];
+          })
+          .join('\n') || undefined
+      : undefined);
+  const canonicalType =
+    itemType === 'webSearch'
+      ? 'web-search'
+      : itemType === 'imageView'
+        ? 'image-view'
+        : itemType === 'mcpToolCall'
+          ? 'mcp'
+          : itemType === 'fileChange'
+            ? 'file-change'
+            : toolItemType(toolName);
+  const changedFiles = Array.isArray(item.changes)
+    ? item.changes.flatMap((value) => {
+        const path = readString(asRecord(value), 'path');
+        return path ? [path] : [];
+      })
+    : undefined;
+  return {
+    toolName,
+    itemType: canonicalType as ReturnType<typeof toolItemType>,
+    ...base,
+    ...(typeof item.exitCode === 'number' ? { exitCode: item.exitCode } : {}),
+    ...(changedFiles ? { changedFiles } : {}),
+    ...(target ? { target } : {}),
+    ...(detail ? { detail } : {}),
+  };
 }
 
 /** Detects failure markers shared by Codex item completion variants. */
 function codexItemFailed(item: Record<string, unknown> | undefined): boolean {
   const status = readString(item, 'status');
-  return status === 'failed' || status === 'error' || item?.isError === true || (typeof item?.exitCode === 'number' && item.exitCode !== 0);
+  return (
+    status === 'failed' ||
+    status === 'error' ||
+    item?.isError === true ||
+    (typeof item?.exitCode === 'number' && item.exitCode !== 0)
+  );
 }

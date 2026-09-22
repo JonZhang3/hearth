@@ -3,7 +3,56 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ApplicationSessionSchema, CHAT_SNAPSHOT_ACTIVITY_LIMIT, CHAT_SNAPSHOT_MESSAGE_LIMIT, ChatActivitySchema, ChatCommandIdSchema, ChatMessageIdSchema, ChatMessageSchema, ChatThreadSchema, DEFAULT_COMMIT_MESSAGE_PROMPT, ProjectAutomaticIconSchema, ProjectIconPreferenceSchema, ProjectIdSchema, ProjectSchema, ProviderApplicationSettingsSchema, ProviderInstanceConfigSchema, ProviderModelCatalogSchema, ProviderSessionSchema, ProviderSnapshotCacheSchema, SshConnectionProfileIdSchema, SshTargetSchema, ThreadIdSchema, WorkspaceIdSchema, WorkspaceSchema, WorkspaceSessionSchema, type ApplicationSession, type ChatActivity, type ChatCommandId, type ChatMessage, type ChatThread, type ChatThreadSnapshot, type Project, type ProjectAutomaticIcon, type ProjectIconPreference, type ProjectId, type ProjectWithWorkspaces, type ProviderInstanceConfig, type ProviderApplicationSettings, type ProviderModelCatalog, type ProviderSession, type ProviderSnapshotCache, type SshConnectionProfileId, type SshTarget, type ThreadId, type TurnId, type Workspace, type WorkspaceId, type WorkspaceSession, type TerminalAgentKind } from '@hearth/contracts';
+import {
+  ApplicationSessionSchema,
+  CHAT_SNAPSHOT_ACTIVITY_LIMIT,
+  CHAT_SNAPSHOT_MESSAGE_LIMIT,
+  ChatActivitySchema,
+  ChatCommandIdSchema,
+  ChatMessageIdSchema,
+  ChatMessageSchema,
+  ChatThreadSchema,
+  DEFAULT_COMMIT_MESSAGE_PROMPT,
+  ProjectAutomaticIconSchema,
+  ProjectIconPreferenceSchema,
+  ProjectIdSchema,
+  ProjectSchema,
+  ProviderApplicationSettingsSchema,
+  ProviderInstanceConfigSchema,
+  ProviderModelCatalogSchema,
+  ProviderSessionSchema,
+  ProviderSnapshotCacheSchema,
+  SshConnectionProfileIdSchema,
+  SshTargetSchema,
+  ThreadIdSchema,
+  WorkspaceIdSchema,
+  WorkspaceSchema,
+  WorkspaceSessionSchema,
+  type ApplicationSession,
+  type ChatActivity,
+  type ChatCommandId,
+  type ChatMessage,
+  type ChatThread,
+  type ChatThreadSnapshot,
+  type Project,
+  type ProjectAutomaticIcon,
+  type ProjectIconPreference,
+  type ProjectId,
+  type ProjectWithWorkspaces,
+  type ProviderInstanceConfig,
+  type ProviderApplicationSettings,
+  type ProviderModelCatalog,
+  type ProviderSession,
+  type ProviderSnapshotCache,
+  type SshConnectionProfileId,
+  type SshTarget,
+  type ThreadId,
+  type TurnId,
+  type Workspace,
+  type WorkspaceId,
+  type WorkspaceSession,
+  type TerminalAgentKind,
+} from '@hearth/contracts';
 import { HearthRuntimeError } from './errors.ts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
 import type { ChatCheckpoint } from './chat-checkpoints.ts';
@@ -20,7 +69,13 @@ export interface TerminalAgentRecoveryRecord {
   tabId: string;
   paneId: string;
   agentKind: TerminalAgentKind;
-  metadata?: { customTitle?: string; title?: string; titleSource?: 'native' | 'prompt'; modelId?: string; lastResponseAt?: string };
+  metadata?: {
+    customTitle?: string;
+    title?: string;
+    titleSource?: 'native' | 'prompt';
+    modelId?: string;
+    lastResponseAt?: string;
+  };
   providerSessionId: string;
   sessionFile?: string;
   cwd: string;
@@ -78,7 +133,9 @@ export class RuntimeStorage {
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.database = new DatabaseSync(path);
-    this.database.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+    this.database.exec(
+      'PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;',
+    );
     this.migrate();
     this.pruneClosedEmptyChatThreads();
     this.navigation = new ChatNavigationStorage(this.database);
@@ -95,10 +152,16 @@ export class RuntimeStorage {
         );
       `);
 
-      const appliedVersions = this.database.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>;
-      const unsupportedVersions = appliedVersions.map(({ version }) => version).filter((version) => version !== 1);
+      const appliedVersions = this.database
+        .prepare('SELECT version FROM schema_migrations ORDER BY version')
+        .all() as Array<{ version: number }>;
+      const unsupportedVersions = appliedVersions
+        .map(({ version }) => version)
+        .filter((version) => version !== 1);
       if (unsupportedVersions.length > 0) {
-        throw new Error(`Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`);
+        throw new Error(
+          `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
+        );
       }
 
       if (appliedVersions.length === 0) {
@@ -281,7 +344,14 @@ export class RuntimeStorage {
         enabled=excluded.enabled, config_json=excluded.config_json, updated_at=excluded.updated_at
     `,
       )
-      .run(config.instanceId, config.kind, config.displayName, config.enabled ? 1 : 0, JSON.stringify(config), new Date().toISOString());
+      .run(
+        config.instanceId,
+        config.kind,
+        config.displayName,
+        config.enabled ? 1 : 0,
+        JSON.stringify(config),
+        new Date().toISOString(),
+      );
   }
 
   /** Inserts a default Provider without replacing an existing user configuration. */
@@ -293,23 +363,39 @@ export class RuntimeStorage {
       VALUES (?, ?, ?, ?, ?, ?)
     `,
       )
-      .run(config.instanceId, config.kind, config.displayName, config.enabled ? 1 : 0, JSON.stringify(config), new Date().toISOString());
+      .run(
+        config.instanceId,
+        config.kind,
+        config.displayName,
+        config.enabled ? 1 : 0,
+        JSON.stringify(config),
+        new Date().toISOString(),
+      );
   }
 
   listProviders(): ProviderInstanceConfig[] {
-    const rows = this.database.prepare('SELECT config_json FROM provider_instances ORDER BY instance_id').all() as Array<{ config_json: string }>;
+    const rows = this.database
+      .prepare('SELECT config_json FROM provider_instances ORDER BY instance_id')
+      .all() as Array<{ config_json: string }>;
     return rows.map((row) => ProviderInstanceConfigSchema.parse(JSON.parse(row.config_json)));
   }
 
   deleteProvider(instanceId: string): boolean {
-    return this.database.prepare('DELETE FROM provider_instances WHERE instance_id = ?').run(instanceId).changes > 0;
+    return (
+      this.database.prepare('DELETE FROM provider_instances WHERE instance_id = ?').run(instanceId)
+        .changes > 0
+    );
   }
 
   /** Returns a validated cached model catalog and ignores malformed durable data. */
   getProviderModelCatalog(instanceId: string): ProviderModelCatalog | undefined {
     const row = this.database
-      .prepare('SELECT kind, config_fingerprint, models_json, discovered_at FROM provider_model_catalogs WHERE instance_id = ?')
-      .get(instanceId) as { kind: string; config_fingerprint: string; models_json: string; discovered_at: string } | undefined;
+      .prepare(
+        'SELECT kind, config_fingerprint, models_json, discovered_at FROM provider_model_catalogs WHERE instance_id = ?',
+      )
+      .get(instanceId) as
+      | { kind: string; config_fingerprint: string; models_json: string; discovered_at: string }
+      | undefined;
     if (!row) return undefined;
     try {
       const parsed = ProviderModelCatalogSchema.safeParse({
@@ -329,22 +415,34 @@ export class RuntimeStorage {
   saveProviderModelCatalog(catalog: ProviderModelCatalog): ProviderModelCatalog {
     const value = ProviderModelCatalogSchema.parse(catalog);
     this.database
-      .prepare(`
+      .prepare(
+        `
         INSERT INTO provider_model_catalogs(instance_id, kind, config_fingerprint, models_json, discovered_at)
         VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(instance_id) DO UPDATE SET kind=excluded.kind,
           config_fingerprint=excluded.config_fingerprint, models_json=excluded.models_json,
           discovered_at=excluded.discovered_at
-      `)
-      .run(value.instanceId, value.kind, value.configFingerprint, JSON.stringify(value.models), value.discoveredAt);
+      `,
+      )
+      .run(
+        value.instanceId,
+        value.kind,
+        value.configFingerprint,
+        JSON.stringify(value.models),
+        value.discoveredAt,
+      );
     return value;
   }
 
   /** Returns a validated full Provider snapshot and ignores malformed durable data. */
   getProviderSnapshotCache(instanceId: string): ProviderSnapshotCache | undefined {
     const row = this.database
-      .prepare('SELECT kind, config_fingerprint, snapshot_json, checked_at FROM provider_snapshot_cache WHERE instance_id = ?')
-      .get(instanceId) as { kind: string; config_fingerprint: string; snapshot_json: string; checked_at: string } | undefined;
+      .prepare(
+        'SELECT kind, config_fingerprint, snapshot_json, checked_at FROM provider_snapshot_cache WHERE instance_id = ?',
+      )
+      .get(instanceId) as
+      | { kind: string; config_fingerprint: string; snapshot_json: string; checked_at: string }
+      | undefined;
     if (!row) return undefined;
     try {
       const parsed = ProviderSnapshotCacheSchema.safeParse({
@@ -363,19 +461,31 @@ export class RuntimeStorage {
   /** Atomically replaces one cached full Provider snapshot. */
   saveProviderSnapshotCache(cache: ProviderSnapshotCache): ProviderSnapshotCache {
     const value = ProviderSnapshotCacheSchema.parse(cache);
-    this.database.prepare(`
+    this.database
+      .prepare(
+        `
       INSERT INTO provider_snapshot_cache(instance_id, kind, config_fingerprint, snapshot_json, checked_at)
       VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(instance_id) DO UPDATE SET kind=excluded.kind,
         config_fingerprint=excluded.config_fingerprint, snapshot_json=excluded.snapshot_json,
         checked_at=excluded.checked_at
-    `).run(value.instanceId, value.kind, value.configFingerprint, JSON.stringify(value.snapshot), value.checkedAt);
+    `,
+      )
+      .run(
+        value.instanceId,
+        value.kind,
+        value.configFingerprint,
+        JSON.stringify(value.snapshot),
+        value.checkedAt,
+      );
     return value;
   }
 
   /** Returns application-wide Provider settings with schema defaults for new profiles. */
   getProviderApplicationSettings(): ProviderApplicationSettings {
-    const row = this.database.prepare('SELECT settings_json FROM provider_application_settings WHERE singleton_id = 1').get() as { settings_json: string } | undefined;
+    const row = this.database
+      .prepare('SELECT settings_json FROM provider_application_settings WHERE singleton_id = 1')
+      .get() as { settings_json: string } | undefined;
     if (!row) return ProviderApplicationSettingsSchema.parse({});
     try {
       const settings = ProviderApplicationSettingsSchema.parse(JSON.parse(row.settings_json));
@@ -392,7 +502,9 @@ export class RuntimeStorage {
   }
 
   /** Persists the validated singleton Provider settings document. */
-  saveProviderApplicationSettings(settings: ProviderApplicationSettings): ProviderApplicationSettings {
+  saveProviderApplicationSettings(
+    settings: ProviderApplicationSettings,
+  ): ProviderApplicationSettings {
     const value = ProviderApplicationSettingsSchema.parse(settings);
     this.database
       .prepare(
@@ -406,11 +518,16 @@ export class RuntimeStorage {
   }
 
   findProjectByRootPath(rootPath: string): Project | undefined {
-    const row = this.database.prepare('SELECT * FROM projects WHERE root_path = ?').get(rootPath) as ProjectRow | undefined;
+    const row = this.database
+      .prepare('SELECT * FROM projects WHERE root_path = ?')
+      .get(rootPath) as ProjectRow | undefined;
     return row ? this.decodeProject(row) : undefined;
   }
 
-  saveProject(project: Omit<Project, 'iconPreference' | 'automaticIcon'> & Partial<Pick<Project, 'iconPreference' | 'automaticIcon'>>): void {
+  saveProject(
+    project: Omit<Project, 'iconPreference' | 'automaticIcon'> &
+      Partial<Pick<Project, 'iconPreference' | 'automaticIcon'>>,
+  ): void {
     const value = ProjectSchema.parse(project);
     this.database
       .prepare(
@@ -421,63 +538,99 @@ export class RuntimeStorage {
         automatic_icon_json=excluded.automatic_icon_json, updated_at=excluded.updated_at
     `,
       )
-      .run(value.id, value.name, value.rootPath, value.vcs, JSON.stringify(value.iconPreference), value.automaticIcon ? JSON.stringify(value.automaticIcon) : null, value.createdAt, value.updatedAt);
+      .run(
+        value.id,
+        value.name,
+        value.rootPath,
+        value.vcs,
+        JSON.stringify(value.iconPreference),
+        value.automaticIcon ? JSON.stringify(value.automaticIcon) : null,
+        value.createdAt,
+        value.updatedAt,
+      );
   }
 
   /** Updates repository facts without replacing user-owned Project metadata or creating a missing row. */
-  updateProjectRepositoryMetadata(input: Pick<Project, 'id' | 'rootPath' | 'vcs' | 'updatedAt'>): Project {
+  updateProjectRepositoryMetadata(
+    input: Pick<Project, 'id' | 'rootPath' | 'vcs' | 'updatedAt'>,
+  ): Project {
     const projectId = ProjectIdSchema.parse(input.id);
     const current = this.getProject(projectId);
-    if (!current) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    if (!current)
+      throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
     const value = ProjectSchema.parse({ ...current, ...input, id: projectId });
     const result = this.database
       .prepare('UPDATE projects SET root_path = ?, vcs = ?, updated_at = ? WHERE id = ?')
       .run(value.rootPath, value.vcs, value.updatedAt, projectId);
-    if (result.changes === 0) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    if (result.changes === 0)
+      throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
     return this.getProject(projectId)!;
   }
 
   /** Updates only the user-facing Project name without changing its filesystem identity. */
   updateProjectName(projectId: ProjectId, name: string): Project {
     const now = new Date().toISOString();
-    const result = this.database.prepare('UPDATE projects SET name = ?, updated_at = ? WHERE id = ?').run(name, now, projectId);
-    if (result.changes === 0) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    const result = this.database
+      .prepare('UPDATE projects SET name = ?, updated_at = ? WHERE id = ?')
+      .run(name, now, projectId);
+    if (result.changes === 0)
+      throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
     return this.getProject(projectId)!;
   }
 
   /** Updates user-owned Project presentation without touching repository identity. */
-  updateProjectPresentation(projectId: ProjectId, name: string, iconPreference: ProjectIconPreference): Project {
+  updateProjectPresentation(
+    projectId: ProjectId,
+    name: string,
+    iconPreference: ProjectIconPreference,
+  ): Project {
     const preference = ProjectIconPreferenceSchema.parse(iconPreference);
     const now = new Date().toISOString();
-    const result = this.database.prepare('UPDATE projects SET name = ?, icon_preference_json = ?, updated_at = ? WHERE id = ?')
+    const result = this.database
+      .prepare(
+        'UPDATE projects SET name = ?, icon_preference_json = ?, updated_at = ? WHERE id = ?',
+      )
       .run(name, JSON.stringify(preference), now, projectId);
-    if (result.changes === 0) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    if (result.changes === 0)
+      throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
     return this.getProject(projectId)!;
   }
 
   /** Records the immutable automatic icon snapshot captured when a Project is first added. */
-  updateProjectAutomaticIcon(projectId: ProjectId, automaticIcon: ProjectAutomaticIcon | null): Project {
+  updateProjectAutomaticIcon(
+    projectId: ProjectId,
+    automaticIcon: ProjectAutomaticIcon | null,
+  ): Project {
     const value = automaticIcon ? ProjectAutomaticIconSchema.parse(automaticIcon) : null;
-    const result = this.database.prepare('UPDATE projects SET automatic_icon_json = ? WHERE id = ?')
+    const result = this.database
+      .prepare('UPDATE projects SET automatic_icon_json = ? WHERE id = ?')
       .run(value ? JSON.stringify(value) : null, projectId);
-    if (result.changes === 0) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    if (result.changes === 0)
+      throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
     return this.getProject(projectId)!;
   }
 
   /** Reserves one stable directory segment for all managed worktrees in a Project. */
   setProjectWorkRootName(projectId: ProjectId, name: string): void {
-    const result = this.database.prepare('UPDATE projects SET work_root_name = ? WHERE id = ?').run(name, projectId);
-    if (result.changes === 0) throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
+    const result = this.database
+      .prepare('UPDATE projects SET work_root_name = ? WHERE id = ?')
+      .run(name, projectId);
+    if (result.changes === 0)
+      throw new HearthRuntimeError('PROJECT_NOT_FOUND', `Project ${projectId} does not exist.`);
   }
 
   getProjectWorkRootName(projectId: ProjectId): string | undefined {
-    const row = this.database.prepare('SELECT work_root_name FROM projects WHERE id = ?').get(projectId) as { work_root_name: string | null } | undefined;
+    const row = this.database
+      .prepare('SELECT work_root_name FROM projects WHERE id = ?')
+      .get(projectId) as { work_root_name: string | null } | undefined;
     return row?.work_root_name ?? undefined;
   }
 
   projectWorkRootNameExists(name: string, exceptProjectId?: ProjectId): boolean {
     const row = exceptProjectId
-      ? this.database.prepare('SELECT 1 FROM projects WHERE work_root_name = ? AND id <> ?').get(name, exceptProjectId)
+      ? this.database
+          .prepare('SELECT 1 FROM projects WHERE work_root_name = ? AND id <> ?')
+          .get(name, exceptProjectId)
       : this.database.prepare('SELECT 1 FROM projects WHERE work_root_name = ?').get(name);
     return Boolean(row);
   }
@@ -488,13 +641,16 @@ export class RuntimeStorage {
   }
 
   getProject(projectId: ProjectId): Project | undefined {
-    const row = this.database.prepare('SELECT * FROM projects WHERE id = ?').get(projectId) as ProjectRow | undefined;
+    const row = this.database.prepare('SELECT * FROM projects WHERE id = ?').get(projectId) as
+      ProjectRow | undefined;
     return row ? this.decodeProject(row) : undefined;
   }
 
   /** Lists Projects oldest-first, retaining insertion order for equal creation timestamps. */
   listProjects(): ProjectWithWorkspaces[] {
-    const rows = this.database.prepare('SELECT * FROM projects ORDER BY created_at ASC, rowid ASC').all() as unknown as ProjectRow[];
+    const rows = this.database
+      .prepare('SELECT * FROM projects ORDER BY created_at ASC, rowid ASC')
+      .all() as unknown as ProjectRow[];
     return rows.map((row) => ({
       project: this.decodeProject(row),
       workspaces: this.listWorkspaces(ProjectIdSchema.parse(row.id)),
@@ -502,17 +658,21 @@ export class RuntimeStorage {
   }
 
   listWorkspaces(projectId: ProjectId): Workspace[] {
-    const rows = this.database.prepare('SELECT * FROM workspaces WHERE project_id = ? ORDER BY is_main_worktree DESC, path').all(projectId) as unknown as WorkspaceRow[];
+    const rows = this.database
+      .prepare('SELECT * FROM workspaces WHERE project_id = ? ORDER BY is_main_worktree DESC, path')
+      .all(projectId) as unknown as WorkspaceRow[];
     return rows.map((row) => this.decodeWorkspace(row));
   }
 
   getWorkspace(workspaceId: WorkspaceId): Workspace | undefined {
-    const row = this.database.prepare('SELECT * FROM workspaces WHERE id = ?').get(workspaceId) as WorkspaceRow | undefined;
+    const row = this.database.prepare('SELECT * FROM workspaces WHERE id = ?').get(workspaceId) as
+      WorkspaceRow | undefined;
     return row ? this.decodeWorkspace(row) : undefined;
   }
 
   findWorkspaceByPath(path: string): Workspace | undefined {
-    const row = this.database.prepare('SELECT * FROM workspaces WHERE path = ?').get(path) as WorkspaceRow | undefined;
+    const row = this.database.prepare('SELECT * FROM workspaces WHERE path = ?').get(path) as
+      WorkspaceRow | undefined;
     return row ? this.decodeWorkspace(row) : undefined;
   }
 
@@ -520,7 +680,9 @@ export class RuntimeStorage {
   syncWorkspaces(projectId: ProjectId, workspaces: readonly Workspace[]): void {
     this.database.exec('BEGIN IMMEDIATE');
     try {
-      this.database.prepare("UPDATE workspaces SET availability = 'unavailable' WHERE project_id = ?").run(projectId);
+      this.database
+        .prepare("UPDATE workspaces SET availability = 'unavailable' WHERE project_id = ?")
+        .run(projectId);
       const statement = this.database.prepare(`
         INSERT INTO workspaces(id, project_id, path, branch, head, is_main_worktree, availability, display_name)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -529,7 +691,16 @@ export class RuntimeStorage {
       `);
       for (const workspace of workspaces) {
         const value = WorkspaceSchema.parse(workspace);
-        statement.run(value.id, value.projectId, value.path, value.branch, value.head, value.isMainWorktree ? 1 : 0, value.availability, value.displayName ?? null);
+        statement.run(
+          value.id,
+          value.projectId,
+          value.path,
+          value.branch,
+          value.head,
+          value.isMainWorktree ? 1 : 0,
+          value.availability,
+          value.displayName ?? null,
+        );
       }
       this.database.exec('COMMIT');
     } catch (error) {
@@ -540,17 +711,27 @@ export class RuntimeStorage {
 
   /** Changes only the user-facing Workspace label retained across Git synchronization. */
   updateWorkspaceDisplayName(workspaceId: WorkspaceId, displayName: string): Workspace {
-    const result = this.database.prepare('UPDATE workspaces SET display_name = ? WHERE id = ?').run(displayName, workspaceId);
-    if (result.changes === 0) throw new HearthRuntimeError('WORKSPACE_NOT_FOUND', `Workspace ${workspaceId} does not exist.`);
+    const result = this.database
+      .prepare('UPDATE workspaces SET display_name = ? WHERE id = ?')
+      .run(displayName, workspaceId);
+    if (result.changes === 0)
+      throw new HearthRuntimeError(
+        'WORKSPACE_NOT_FOUND',
+        `Workspace ${workspaceId} does not exist.`,
+      );
     return this.getWorkspace(workspaceId)!;
   }
 
   deleteWorkspace(workspaceId: WorkspaceId): boolean {
-    return this.database.prepare('DELETE FROM workspaces WHERE id = ?').run(workspaceId).changes > 0;
+    return (
+      this.database.prepare('DELETE FROM workspaces WHERE id = ?').run(workspaceId).changes > 0
+    );
   }
 
   getWorkspaceSession(workspaceId: WorkspaceId): WorkspaceSession | undefined {
-    const row = this.database.prepare('SELECT snapshot_json FROM workspace_sessions WHERE workspace_id = ?').get(workspaceId) as { snapshot_json: string } | undefined;
+    const row = this.database
+      .prepare('SELECT snapshot_json FROM workspace_sessions WHERE workspace_id = ?')
+      .get(workspaceId) as { snapshot_json: string } | undefined;
     if (!row) return undefined;
     try {
       return WorkspaceSessionSchema.parse(JSON.parse(row.snapshot_json));
@@ -563,7 +744,9 @@ export class RuntimeStorage {
 
   /** Lists valid durable Workspace snapshots for bounded shutdown cleanup. */
   listWorkspaceSessions(): WorkspaceSession[] {
-    const rows = this.database.prepare('SELECT snapshot_json FROM workspace_sessions').all() as Array<{ snapshot_json: string }>;
+    const rows = this.database
+      .prepare('SELECT snapshot_json FROM workspace_sessions')
+      .all() as Array<{ snapshot_json: string }>;
     return rows.flatMap((row) => {
       try {
         const parsed = WorkspaceSessionSchema.safeParse(JSON.parse(row.snapshot_json));
@@ -585,7 +768,12 @@ export class RuntimeStorage {
       `);
       for (const session of sessions) {
         const value = WorkspaceSessionSchema.parse(session);
-        statement.run(value.workspaceId, value.schemaVersion, JSON.stringify(value), value.updatedAt);
+        statement.run(
+          value.workspaceId,
+          value.schemaVersion,
+          JSON.stringify(value),
+          value.updatedAt,
+        );
       }
       this.pruneClosedEmptyChatThreads();
       this.database.exec('COMMIT');
@@ -614,7 +802,9 @@ export class RuntimeStorage {
   }
 
   getApplicationSession(): ApplicationSession | undefined {
-    const row = this.database.prepare('SELECT snapshot_json FROM application_session WHERE singleton_id = 1').get() as { snapshot_json: string } | undefined;
+    const row = this.database
+      .prepare('SELECT snapshot_json FROM application_session WHERE singleton_id = 1')
+      .get() as { snapshot_json: string } | undefined;
     if (!row) return undefined;
     try {
       return ApplicationSessionSchema.parse(JSON.parse(row.snapshot_json));
@@ -640,7 +830,9 @@ export class RuntimeStorage {
   createChatThread(thread: ChatThread): ChatThread {
     const value = ChatThreadSchema.parse(thread);
     this.database
-      .prepare('INSERT INTO chat_threads(thread_id, workspace_id, snapshot_json, updated_at) VALUES (?, ?, ?, ?)')
+      .prepare(
+        'INSERT INTO chat_threads(thread_id, workspace_id, snapshot_json, updated_at) VALUES (?, ?, ?, ?)',
+      )
       .run(value.id, value.workspaceId, JSON.stringify(value), value.updatedAt);
     this.writeChatEvent(randomUUID(), value.id, 'thread.created', {}, value.createdAt);
     return value;
@@ -651,19 +843,44 @@ export class RuntimeStorage {
     const threadValue = ChatThreadSchema.parse(thread);
     const sessionValue = WorkspaceSessionSchema.parse(session);
     if (threadValue.workspaceId !== sessionValue.workspaceId) {
-      throw new HearthRuntimeError('CHAT_THREAD_WORKSPACE_MISMATCH', 'A Chat Thread and its Tab must belong to the same Workspace.');
+      throw new HearthRuntimeError(
+        'CHAT_THREAD_WORKSPACE_MISMATCH',
+        'A Chat Thread and its Tab must belong to the same Workspace.',
+      );
     }
     this.database.exec('BEGIN IMMEDIATE');
     try {
       this.database
-        .prepare('INSERT INTO chat_threads(thread_id, workspace_id, snapshot_json, updated_at) VALUES (?, ?, ?, ?)')
-        .run(threadValue.id, threadValue.workspaceId, JSON.stringify(threadValue), threadValue.updatedAt);
-      this.writeChatEvent(randomUUID(), threadValue.id, 'thread.created', {}, threadValue.createdAt);
-      this.database.prepare(`
+        .prepare(
+          'INSERT INTO chat_threads(thread_id, workspace_id, snapshot_json, updated_at) VALUES (?, ?, ?, ?)',
+        )
+        .run(
+          threadValue.id,
+          threadValue.workspaceId,
+          JSON.stringify(threadValue),
+          threadValue.updatedAt,
+        );
+      this.writeChatEvent(
+        randomUUID(),
+        threadValue.id,
+        'thread.created',
+        {},
+        threadValue.createdAt,
+      );
+      this.database
+        .prepare(
+          `
         INSERT INTO workspace_sessions(workspace_id, schema_version, snapshot_json, updated_at) VALUES (?, ?, ?, ?)
         ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,
           snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
-      `).run(sessionValue.workspaceId, sessionValue.schemaVersion, JSON.stringify(sessionValue), sessionValue.updatedAt);
+      `,
+        )
+        .run(
+          sessionValue.workspaceId,
+          sessionValue.schemaVersion,
+          JSON.stringify(sessionValue),
+          sessionValue.updatedAt,
+        );
       this.pruneClosedEmptyChatThreads();
       this.database.exec('COMMIT');
     } catch (error) {
@@ -681,25 +898,58 @@ export class RuntimeStorage {
     const threadValue = ChatThreadSchema.parse(thread);
     const sourceValue = WorkspaceSessionSchema.parse(sourceSession);
     const targetValue = WorkspaceSessionSchema.parse(targetSession);
-    if (sourceValue.workspaceId === targetValue.workspaceId || threadValue.workspaceId !== targetValue.workspaceId) {
-      throw new HearthRuntimeError('CHAT_MOVE_WORKSPACE_MISMATCH', 'The moved Chat and target Workspace must match.');
+    if (
+      sourceValue.workspaceId === targetValue.workspaceId ||
+      threadValue.workspaceId !== targetValue.workspaceId
+    ) {
+      throw new HearthRuntimeError(
+        'CHAT_MOVE_WORKSPACE_MISMATCH',
+        'The moved Chat and target Workspace must match.',
+      );
     }
     this.database.exec('BEGIN IMMEDIATE');
     try {
       const current = this.requireChatThread(threadValue.id);
       if (current.workspaceId !== sourceValue.workspaceId) {
-        throw new HearthRuntimeError('CHAT_MOVE_SOURCE_MISMATCH', 'The Chat no longer belongs to the source Workspace.');
+        throw new HearthRuntimeError(
+          'CHAT_MOVE_SOURCE_MISMATCH',
+          'The Chat no longer belongs to the source Workspace.',
+        );
       }
-      this.database.prepare('UPDATE chat_threads SET workspace_id = ?, snapshot_json = ?, updated_at = ? WHERE thread_id = ?')
-        .run(threadValue.workspaceId, JSON.stringify(threadValue), threadValue.updatedAt, threadValue.id);
-      this.writeChatEvent(randomUUID(), threadValue.id, 'thread.workspace-moved', { sourceWorkspaceId: sourceValue.workspaceId }, threadValue.updatedAt);
+      this.database
+        .prepare(
+          'UPDATE chat_threads SET workspace_id = ?, snapshot_json = ?, updated_at = ? WHERE thread_id = ?',
+        )
+        .run(
+          threadValue.workspaceId,
+          JSON.stringify(threadValue),
+          threadValue.updatedAt,
+          threadValue.id,
+        );
+      this.writeChatEvent(
+        randomUUID(),
+        threadValue.id,
+        'thread.workspace-moved',
+        { sourceWorkspaceId: sourceValue.workspaceId },
+        threadValue.updatedAt,
+      );
       const saveSession = this.database.prepare(`
         INSERT INTO workspace_sessions(workspace_id, schema_version, snapshot_json, updated_at) VALUES (?, ?, ?, ?)
         ON CONFLICT(workspace_id) DO UPDATE SET schema_version=excluded.schema_version,
           snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
       `);
-      saveSession.run(sourceValue.workspaceId, sourceValue.schemaVersion, JSON.stringify(sourceValue), sourceValue.updatedAt);
-      saveSession.run(targetValue.workspaceId, targetValue.schemaVersion, JSON.stringify(targetValue), targetValue.updatedAt);
+      saveSession.run(
+        sourceValue.workspaceId,
+        sourceValue.schemaVersion,
+        JSON.stringify(sourceValue),
+        sourceValue.updatedAt,
+      );
+      saveSession.run(
+        targetValue.workspaceId,
+        targetValue.schemaVersion,
+        JSON.stringify(targetValue),
+        targetValue.updatedAt,
+      );
       this.pruneClosedEmptyChatThreads();
       this.database.exec('COMMIT');
     } catch (error) {
@@ -709,45 +959,71 @@ export class RuntimeStorage {
   }
 
   /** Returns the Hearth Thread already bound to one native Provider session. */
-  getProviderHistoryThread(providerInstanceId: string, nativeSessionId: string): ThreadId | undefined {
-    const row = this.database.prepare('SELECT thread_id FROM provider_history_imports WHERE provider_instance_id = ? AND native_session_id = ?').get(providerInstanceId, nativeSessionId) as { thread_id: ThreadId } | undefined;
+  getProviderHistoryThread(
+    providerInstanceId: string,
+    nativeSessionId: string,
+  ): ThreadId | undefined {
+    const row = this.database
+      .prepare(
+        'SELECT thread_id FROM provider_history_imports WHERE provider_instance_id = ? AND native_session_id = ?',
+      )
+      .get(providerInstanceId, nativeSessionId) as { thread_id: ThreadId } | undefined;
     return row?.thread_id;
   }
 
   /** Returns the native conversation bound to one Hearth Thread. */
   getProviderHistoryBinding(threadId: ThreadId): ProviderHistoryBinding | undefined {
-    const row = this.database.prepare(`
+    const row = this.database
+      .prepare(
+        `
       SELECT provider_instance_id AS providerInstanceId, native_session_id AS nativeSessionId,
         thread_id AS threadId, synchronized_at AS synchronizedAt, activated_at AS activatedAt,
         native_updated_at AS nativeUpdatedAt, last_sync_error AS lastSyncError
       FROM provider_history_imports WHERE thread_id = ?
-    `).get(threadId) as ProviderHistoryBinding | undefined;
+    `,
+      )
+      .get(threadId) as ProviderHistoryBinding | undefined;
     return row;
   }
 
   /** Resolves an existing local projection for one stable native transcript item. */
-  getProviderHistoryProjection(providerInstanceId: string, nativeSessionId: string, nativeItemKey: string, kind: 'message' | 'activity'): string | undefined {
-    const row = this.database.prepare(`SELECT projection_id AS projectionId FROM provider_history_items
-      WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ? AND projection_kind = ?`
-    ).get(providerInstanceId, nativeSessionId, nativeItemKey, kind) as { projectionId: string } | undefined;
+  getProviderHistoryProjection(
+    providerInstanceId: string,
+    nativeSessionId: string,
+    nativeItemKey: string,
+    kind: 'message' | 'activity',
+  ): string | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT projection_id AS projectionId FROM provider_history_items
+      WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ? AND projection_kind = ?`,
+      )
+      .get(providerInstanceId, nativeSessionId, nativeItemKey, kind) as
+      { projectionId: string } | undefined;
     return row?.projectionId;
   }
 
   /** Resolves the Hearth Turn that previously recorded one Provider-native Turn identity. */
   getProviderTurnIdByNativeTurn(threadId: ThreadId, nativeTurnId: string): TurnId | undefined {
-    const row = this.database.prepare(`
+    const row = this.database
+      .prepare(
+        `
       SELECT turn_id AS turnId
       FROM provider_turns
       WHERE thread_id = ? AND json_extract(native_refs_json, '$.turnId') = ?
       ORDER BY created_at DESC
       LIMIT 1
-    `).get(threadId, nativeTurnId) as { turnId: TurnId } | undefined;
+    `,
+      )
+      .get(threadId, nativeTurnId) as { turnId: TurnId } | undefined;
     return row?.turnId;
   }
 
   /** Persists a failed read without changing the last known-good transcript projection. */
   recordProviderHistorySyncFailure(threadId: ThreadId, message: string): void {
-    this.database.prepare('UPDATE provider_history_imports SET last_sync_error = ? WHERE thread_id = ?').run(message.slice(0, 2_000), threadId);
+    this.database
+      .prepare('UPDATE provider_history_imports SET last_sync_error = ? WHERE thread_id = ?')
+      .run(message.slice(0, 2_000), threadId);
   }
 
   /** Atomically upserts a normalized native transcript and its continuation cursor. */
@@ -765,124 +1041,251 @@ export class RuntimeStorage {
     // Native history membership is authoritative only for previously mapped projections.
     const currentItems = new Map<string, 'message' | 'activity'>([
       ...messages.map(({ nativeKey }) => [nativeKey, 'message'] as const),
-      ...activities.flatMap(({ nativeKeys }) => nativeKeys.map((nativeKey) => [nativeKey, 'activity'] as const)),
+      ...activities.flatMap(({ nativeKeys }) =>
+        nativeKeys.map((nativeKey) => [nativeKey, 'activity'] as const),
+      ),
     ]);
     this.database.exec('BEGIN IMMEDIATE');
     try {
       const existingThreadId = this.getProviderHistoryThread(providerInstanceId, nativeSessionId);
-      if (existingThreadId && existingThreadId !== threadValue.id) throw new HearthRuntimeError('PROVIDER_HISTORY_ALREADY_IMPORTED', 'The native session is already bound to another Thread.');
+      if (existingThreadId && existingThreadId !== threadValue.id)
+        throw new HearthRuntimeError(
+          'PROVIDER_HISTORY_ALREADY_IMPORTED',
+          'The native session is already bound to another Thread.',
+        );
       const existing = this.getChatThread(threadValue.id);
       if (existing) this.writeChatThread(threadValue);
-      else this.database.prepare('INSERT INTO chat_threads(thread_id, workspace_id, snapshot_json, updated_at) VALUES (?, ?, ?, ?)').run(threadValue.id, threadValue.workspaceId, JSON.stringify(threadValue), threadValue.updatedAt);
-      this.database.prepare(`INSERT INTO provider_history_imports(provider_instance_id, native_session_id, thread_id, synchronized_at, native_updated_at, last_sync_error) VALUES (?, ?, ?, ?, ?, NULL)
+      else
+        this.database
+          .prepare(
+            'INSERT INTO chat_threads(thread_id, workspace_id, snapshot_json, updated_at) VALUES (?, ?, ?, ?)',
+          )
+          .run(
+            threadValue.id,
+            threadValue.workspaceId,
+            JSON.stringify(threadValue),
+            threadValue.updatedAt,
+          );
+      this.database
+        .prepare(
+          `INSERT INTO provider_history_imports(provider_instance_id, native_session_id, thread_id, synchronized_at, native_updated_at, last_sync_error) VALUES (?, ?, ?, ?, ?, NULL)
         ON CONFLICT(provider_instance_id, native_session_id) DO UPDATE SET synchronized_at=excluded.synchronized_at,
-          native_updated_at=excluded.native_updated_at, last_sync_error=NULL`).run(providerInstanceId, nativeSessionId, threadValue.id, threadValue.updatedAt, nativeUpdatedAt ?? null);
-      const priorItems = this.database.prepare(`SELECT native_item_key AS nativeKey, projection_kind AS projectionKind, projection_id AS projectionId
-        FROM provider_history_items WHERE provider_instance_id = ? AND native_session_id = ?`
-      ).all(providerInstanceId, nativeSessionId) as Array<{ nativeKey: string; projectionKind: 'message' | 'activity'; projectionId: string }>;
-      const retainedProjectionIds = new Set(priorItems.filter((item) => currentItems.get(item.nativeKey) === item.projectionKind).map(({ projectionId }) => projectionId));
+          native_updated_at=excluded.native_updated_at, last_sync_error=NULL`,
+        )
+        .run(
+          providerInstanceId,
+          nativeSessionId,
+          threadValue.id,
+          threadValue.updatedAt,
+          nativeUpdatedAt ?? null,
+        );
+      const priorItems = this.database
+        .prepare(
+          `SELECT native_item_key AS nativeKey, projection_kind AS projectionKind, projection_id AS projectionId
+        FROM provider_history_items WHERE provider_instance_id = ? AND native_session_id = ?`,
+        )
+        .all(providerInstanceId, nativeSessionId) as Array<{
+        nativeKey: string;
+        projectionKind: 'message' | 'activity';
+        projectionId: string;
+      }>;
+      const retainedProjectionIds = new Set(
+        priorItems
+          .filter((item) => currentItems.get(item.nativeKey) === item.projectionKind)
+          .map(({ projectionId }) => projectionId),
+      );
       // Remove stale mapped rows without touching locally observed messages that have no native mapping.
       for (const item of priorItems) {
         if (currentItems.get(item.nativeKey) === item.projectionKind) continue;
         if (!retainedProjectionIds.has(item.projectionId)) {
           const table = item.projectionKind === 'message' ? 'chat_messages' : 'chat_activities';
           const idColumn = item.projectionKind === 'message' ? 'message_id' : 'activity_id';
-          this.database.prepare(`DELETE FROM ${table} WHERE ${idColumn} = ? AND thread_id = ?`).run(item.projectionId, threadValue.id);
+          this.database
+            .prepare(`DELETE FROM ${table} WHERE ${idColumn} = ? AND thread_id = ?`)
+            .run(item.projectionId, threadValue.id);
         }
-        this.database.prepare(`DELETE FROM provider_history_items
-          WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ?`
-        ).run(providerInstanceId, nativeSessionId, item.nativeKey);
+        this.database
+          .prepare(
+            `DELETE FROM provider_history_items
+          WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ?`,
+          )
+          .run(providerInstanceId, nativeSessionId, item.nativeKey);
       }
       for (const entry of messages) {
-        const mapped = this.database.prepare(`SELECT projection_id AS projectionId FROM provider_history_items
-          WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ? AND projection_kind = 'message'`).get(providerInstanceId, nativeSessionId, entry.nativeKey) as { projectionId: string } | undefined;
+        const mapped = this.database
+          .prepare(
+            `SELECT projection_id AS projectionId FROM provider_history_items
+          WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ? AND projection_kind = 'message'`,
+          )
+          .get(providerInstanceId, nativeSessionId, entry.nativeKey) as
+          { projectionId: string } | undefined;
         const mappedMessage = mapped
           ? this.getChatMessage(ChatMessageIdSchema.parse(mapped.projectionId))
           : undefined;
         const needsTurnCandidate = entry.value.role === 'user' && Boolean(entry.value.turnId);
-        const candidates = mapped && !needsTurnCandidate ? [] : this.database.prepare(`SELECT snapshot_json FROM chat_messages AS message
+        const candidates =
+          mapped && !needsTurnCandidate
+            ? []
+            : (this.database
+                .prepare(
+                  `SELECT snapshot_json FROM chat_messages AS message
           WHERE thread_id = ? AND NOT EXISTS (
             SELECT 1 FROM provider_history_items AS item WHERE item.provider_instance_id = ? AND item.native_session_id = ?
               AND item.projection_kind = 'message' AND item.projection_id = message.message_id
-          ) ORDER BY created_at, message_id`).all(threadValue.id, providerInstanceId, nativeSessionId) as Array<{ snapshot_json: string }>;
-        const parsedCandidates = candidates.map(({ snapshot_json }) => ChatMessageSchema.parse(JSON.parse(snapshot_json)));
-        const turnCandidate = parsedCandidates.find((message) =>
-          entry.value.role === 'user'
-          && message.role === 'user'
-          && Boolean(entry.value.turnId)
-          && message.turnId === entry.value.turnId,
+          ) ORDER BY created_at, message_id`,
+                )
+                .all(threadValue.id, providerInstanceId, nativeSessionId) as Array<{
+                snapshot_json: string;
+              }>);
+        const parsedCandidates = candidates.map(({ snapshot_json }) =>
+          ChatMessageSchema.parse(JSON.parse(snapshot_json)),
         );
-        const candidate = turnCandidate ?? (!mapped ? parsedCandidates.find((message) =>
-          Boolean(entry.value.blockId && message.blockId === entry.value.blockId)
-          || Boolean(entry.value.itemId && message.itemId === entry.value.itemId && message.stream === entry.value.stream)
-          || message.role === entry.value.role && message.stream === entry.value.stream && message.content === entry.value.content,
-        ) : undefined);
+        const turnCandidate = parsedCandidates.find(
+          (message) =>
+            entry.value.role === 'user' &&
+            message.role === 'user' &&
+            Boolean(entry.value.turnId) &&
+            message.turnId === entry.value.turnId,
+        );
+        const candidate =
+          turnCandidate ??
+          (!mapped
+            ? parsedCandidates.find(
+                (message) =>
+                  Boolean(entry.value.blockId && message.blockId === entry.value.blockId) ||
+                  Boolean(
+                    entry.value.itemId &&
+                    message.itemId === entry.value.itemId &&
+                    message.stream === entry.value.stream,
+                  ) ||
+                  (message.role === entry.value.role &&
+                    message.stream === entry.value.stream &&
+                    message.content === entry.value.content),
+              )
+            : undefined);
         const local = candidate ?? mappedMessage;
         const preserveLocalUser = Boolean(
-          local
-          && local.role === 'user'
-          && entry.value.role === 'user'
-          && local.turnId
-          && local.turnId === entry.value.turnId,
+          local &&
+          local.role === 'user' &&
+          entry.value.role === 'user' &&
+          local.turnId &&
+          local.turnId === entry.value.turnId,
         );
-        const value = ChatMessageSchema.parse(local ? {
-          ...local,
-          ...entry.value,
-          id: local.id,
-          turnId: local.turnId ?? entry.value.turnId,
-          document: local.document ?? entry.value.document,
-          ...(preserveLocalUser ? {
-            content: local.content,
-            document: local.document,
-            interactionMode: local.interactionMode,
-            createdAt: local.createdAt,
-          } : {}),
-        } : { ...entry.value, ...(mapped ? { id: mapped.projectionId } : {}) });
+        const value = ChatMessageSchema.parse(
+          local
+            ? {
+                ...local,
+                ...entry.value,
+                id: local.id,
+                turnId: local.turnId ?? entry.value.turnId,
+                document: local.document ?? entry.value.document,
+                ...(preserveLocalUser
+                  ? {
+                      content: local.content,
+                      document: local.document,
+                      interactionMode: local.interactionMode,
+                      createdAt: local.createdAt,
+                    }
+                  : {}),
+              }
+            : { ...entry.value, ...(mapped ? { id: mapped.projectionId } : {}) },
+        );
         this.writeChatMessage(value);
-        this.database.prepare(`INSERT INTO provider_history_items VALUES (?, ?, ?, 'message', ?)
-          ON CONFLICT(provider_instance_id, native_session_id, native_item_key) DO UPDATE SET projection_kind='message', projection_id=excluded.projection_id`).run(providerInstanceId, nativeSessionId, entry.nativeKey, value.id);
+        this.database
+          .prepare(
+            `INSERT INTO provider_history_items VALUES (?, ?, ?, 'message', ?)
+          ON CONFLICT(provider_instance_id, native_session_id, native_item_key) DO UPDATE SET projection_kind='message', projection_id=excluded.projection_id`,
+          )
+          .run(providerInstanceId, nativeSessionId, entry.nativeKey, value.id);
         if (candidate && mappedMessage && mappedMessage.id !== candidate.id) {
-          this.database.prepare('DELETE FROM chat_messages WHERE message_id = ? AND thread_id = ?').run(mappedMessage.id, threadValue.id);
+          this.database
+            .prepare('DELETE FROM chat_messages WHERE message_id = ? AND thread_id = ?')
+            .run(mappedMessage.id, threadValue.id);
         }
       }
       for (const entry of activities) {
         const mapped = entry.nativeKeys.flatMap((nativeKey) => {
-          const row = this.database.prepare(`SELECT projection_id AS projectionId FROM provider_history_items
-            WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ? AND projection_kind = 'activity'`).get(providerInstanceId, nativeSessionId, nativeKey) as { projectionId: string } | undefined;
+          const row = this.database
+            .prepare(
+              `SELECT projection_id AS projectionId FROM provider_history_items
+            WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ? AND projection_kind = 'activity'`,
+            )
+            .get(providerInstanceId, nativeSessionId, nativeKey) as
+            { projectionId: string } | undefined;
           return row ? [row] : [];
         })[0];
-        const candidates = mapped ? [] : this.database.prepare(`SELECT snapshot_json FROM chat_activities AS activity
+        const candidates = mapped
+          ? []
+          : (this.database
+              .prepare(
+                `SELECT snapshot_json FROM chat_activities AS activity
           WHERE thread_id = ? AND NOT EXISTS (
             SELECT 1 FROM provider_history_items AS item WHERE item.provider_instance_id = ? AND item.native_session_id = ?
               AND item.projection_kind = 'activity' AND item.projection_id = activity.activity_id
-          ) ORDER BY created_at, activity_id`).all(threadValue.id, providerInstanceId, nativeSessionId) as Array<{ snapshot_json: string }>;
-        const candidate = candidates.map(({ snapshot_json }) => ChatActivitySchema.parse(JSON.parse(snapshot_json))).find((activity) =>
-          Boolean(entry.value.toolCallId && activity.toolCallId === entry.value.toolCallId)
-          || Boolean(entry.value.itemId && activity.itemId === entry.value.itemId)
-          || activity.kind === entry.value.kind && activity.title === entry.value.title && activity.detail === entry.value.detail,
+          ) ORDER BY created_at, activity_id`,
+              )
+              .all(threadValue.id, providerInstanceId, nativeSessionId) as Array<{
+              snapshot_json: string;
+            }>);
+        const candidate = candidates
+          .map(({ snapshot_json }) => ChatActivitySchema.parse(JSON.parse(snapshot_json)))
+          .find(
+            (activity) =>
+              Boolean(entry.value.toolCallId && activity.toolCallId === entry.value.toolCallId) ||
+              Boolean(entry.value.itemId && activity.itemId === entry.value.itemId) ||
+              (activity.kind === entry.value.kind &&
+                activity.title === entry.value.title &&
+                activity.detail === entry.value.detail),
+          );
+        const value = ChatActivitySchema.parse(
+          candidate
+            ? {
+                ...candidate,
+                ...entry.value,
+                id: candidate.id,
+                turnId: candidate.turnId ?? entry.value.turnId,
+                interaction: candidate.interaction ?? entry.value.interaction,
+                answerDetails: candidate.answerDetails ?? entry.value.answerDetails,
+              }
+            : { ...entry.value, ...(mapped ? { id: mapped.projectionId } : {}) },
         );
-        const value = ChatActivitySchema.parse(candidate ? {
-          ...candidate,
-          ...entry.value,
-          id: candidate.id,
-          turnId: candidate.turnId ?? entry.value.turnId,
-          interaction: candidate.interaction ?? entry.value.interaction,
-          answerDetails: candidate.answerDetails ?? entry.value.answerDetails,
-        } : { ...entry.value, ...(mapped ? { id: mapped.projectionId } : {}) });
-        this.database.prepare(`INSERT INTO chat_activities(activity_id, thread_id, snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
-          ON CONFLICT(activity_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at`).run(value.id, value.threadId, JSON.stringify(value), value.createdAt, value.updatedAt);
-        for (const nativeKey of entry.nativeKeys) this.database.prepare(`INSERT INTO provider_history_items VALUES (?, ?, ?, 'activity', ?)
-          ON CONFLICT(provider_instance_id, native_session_id, native_item_key) DO UPDATE SET projection_kind='activity', projection_id=excluded.projection_id`).run(providerInstanceId, nativeSessionId, nativeKey, value.id);
+        this.database
+          .prepare(
+            `INSERT INTO chat_activities(activity_id, thread_id, snapshot_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(activity_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at`,
+          )
+          .run(value.id, value.threadId, JSON.stringify(value), value.createdAt, value.updatedAt);
+        for (const nativeKey of entry.nativeKeys)
+          this.database
+            .prepare(
+              `INSERT INTO provider_history_items VALUES (?, ?, ?, 'activity', ?)
+          ON CONFLICT(provider_instance_id, native_session_id, native_item_key) DO UPDATE SET projection_kind='activity', projection_id=excluded.projection_id`,
+            )
+            .run(providerInstanceId, nativeSessionId, nativeKey, value.id);
       }
-      this.database.prepare(`INSERT INTO provider_sessions(thread_id, snapshot_json, updated_at) VALUES (?, ?, ?)
-        ON CONFLICT(thread_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at`).run(sessionValue.threadId, JSON.stringify(sessionValue), sessionValue.updatedAt);
-      const count = this.database.prepare('SELECT count(*) AS count FROM chat_messages WHERE thread_id = ?').get(threadValue.id) as { count: number };
-      const projection = this.database.prepare(`SELECT COALESCE(max(ordinal), -1) AS ordinal FROM (
+      this.database
+        .prepare(
+          `INSERT INTO provider_sessions(thread_id, snapshot_json, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(thread_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at`,
+        )
+        .run(sessionValue.threadId, JSON.stringify(sessionValue), sessionValue.updatedAt);
+      const count = this.database
+        .prepare('SELECT count(*) AS count FROM chat_messages WHERE thread_id = ?')
+        .get(threadValue.id) as { count: number };
+      const projection = this.database
+        .prepare(
+          `SELECT COALESCE(max(ordinal), -1) AS ordinal FROM (
         SELECT CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) AS ordinal FROM chat_messages WHERE thread_id = ?
         UNION ALL
         SELECT CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) AS ordinal FROM chat_activities WHERE thread_id = ?
-      )`).get(threadValue.id, threadValue.id) as { ordinal: number };
-      const next = ChatThreadSchema.parse({ ...threadValue, messageCount: count.count, nextOrdinal: projection.ordinal + 1 });
+      )`,
+        )
+        .get(threadValue.id, threadValue.id) as { ordinal: number };
+      const next = ChatThreadSchema.parse({
+        ...threadValue,
+        messageCount: count.count,
+        nextOrdinal: projection.ordinal + 1,
+      });
       this.writeChatThread(next);
       this.writeChatEvent(randomUUID(), next.id, 'thread.history-imported', {}, next.updatedAt);
       this.database.exec('COMMIT');
@@ -895,42 +1298,67 @@ export class RuntimeStorage {
 
   /** Returns a validated Thread projection and ignores no persisted fields. */
   getChatThread(threadId: ThreadId): ChatThread | undefined {
-    const row = this.database.prepare('SELECT snapshot_json FROM chat_threads WHERE thread_id = ?').get(threadId) as { snapshot_json: string } | undefined;
+    const row = this.database
+      .prepare('SELECT snapshot_json FROM chat_threads WHERE thread_id = ?')
+      .get(threadId) as { snapshot_json: string } | undefined;
     return row ? ChatThreadSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
   }
 
   /** Enumerates image ownership across complete histories and drafts, including archived threads. */
   listChatImageReferences(): Array<{ threadId: ThreadId; imageIds: string[] }> {
-    const rows = this.database.prepare('SELECT thread_id, snapshot_json FROM chat_threads UNION ALL SELECT thread_id, snapshot_json FROM chat_messages').all() as Array<{ thread_id: ThreadId; snapshot_json: string }>;
+    const rows = this.database
+      .prepare(
+        'SELECT thread_id, snapshot_json FROM chat_threads UNION ALL SELECT thread_id, snapshot_json FROM chat_messages',
+      )
+      .all() as Array<{ thread_id: ThreadId; snapshot_json: string }>;
     return rows.map((row) => {
       const snapshot = JSON.parse(row.snapshot_json);
-      return { threadId: row.thread_id, imageIds: (snapshot.document?.images ?? snapshot.draftDocument?.images ?? []).map((image: { id: string }) => image.id) };
+      return {
+        threadId: row.thread_id,
+        imageIds: (snapshot.document?.images ?? snapshot.draftDocument?.images ?? []).map(
+          (image: { id: string }) => image.id,
+        ),
+      };
     });
   }
 
   /** Persists a checkpoint or recovery phase before any externally visible destructive operation. */
   saveChatCheckpoint(checkpoint: ChatCheckpoint): void {
-    this.database.prepare('INSERT INTO chat_checkpoints VALUES (?, ?, ?) ON CONFLICT(message_id) DO UPDATE SET snapshot_json = excluded.snapshot_json').run(checkpoint.messageId, checkpoint.threadId, JSON.stringify(checkpoint));
+    this.database
+      .prepare(
+        'INSERT INTO chat_checkpoints VALUES (?, ?, ?) ON CONFLICT(message_id) DO UPDATE SET snapshot_json = excluded.snapshot_json',
+      )
+      .run(checkpoint.messageId, checkpoint.threadId, JSON.stringify(checkpoint));
   }
 
   /** Reads an application-owned checkpoint by its stable user message identity. */
   getChatCheckpoint(messageId: string): ChatCheckpoint | undefined {
-    const row = this.database.prepare('SELECT snapshot_json FROM chat_checkpoints WHERE message_id = ?').get(messageId) as { snapshot_json: string } | undefined;
-    return row ? JSON.parse(row.snapshot_json) as ChatCheckpoint : undefined;
+    const row = this.database
+      .prepare('SELECT snapshot_json FROM chat_checkpoints WHERE message_id = ?')
+      .get(messageId) as { snapshot_json: string } | undefined;
+    return row ? (JSON.parse(row.snapshot_json) as ChatCheckpoint) : undefined;
   }
 
   /** Finds the newest user turn that cannot safely participate in an aggregate rollback. */
   latestIncompleteChatCheckpointOrdinal(threadId: ThreadId): number {
-    const row = this.database.prepare(`SELECT max(CAST(json_extract(m.snapshot_json, '$.ordinal') AS INTEGER)) AS ordinal
+    const row = this.database
+      .prepare(
+        `SELECT max(CAST(json_extract(m.snapshot_json, '$.ordinal') AS INTEGER)) AS ordinal
       FROM chat_messages m LEFT JOIN chat_checkpoints c ON c.message_id = m.message_id
       WHERE m.thread_id = ? AND json_extract(m.snapshot_json, '$.role') = 'user'
-      AND (c.message_id IS NULL OR json_extract(c.snapshot_json, '$.after') IS NULL OR json_extract(c.snapshot_json, '$.overlapped') = 1)`).get(threadId) as { ordinal: number | null };
+      AND (c.message_id IS NULL OR json_extract(c.snapshot_json, '$.after') IS NULL OR json_extract(c.snapshot_json, '$.overlapped') = 1)`,
+      )
+      .get(threadId) as { ordinal: number | null };
     return row.ordinal ?? -1;
   }
 
   /** Lists checkpoints in message order for aggregate rollback and startup recovery. */
   listChatCheckpoints(threadId?: ThreadId): ChatCheckpoint[] {
-    const rows = this.database.prepare('SELECT snapshot_json FROM chat_checkpoints WHERE (? IS NULL OR thread_id = ?) ORDER BY CAST(json_extract(snapshot_json, \'$.ordinal\') AS INTEGER)').all(threadId ?? null, threadId ?? null) as Array<{ snapshot_json: string }>;
+    const rows = this.database
+      .prepare(
+        "SELECT snapshot_json FROM chat_checkpoints WHERE (? IS NULL OR thread_id = ?) ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER)",
+      )
+      .all(threadId ?? null, threadId ?? null) as Array<{ snapshot_json: string }>;
     return rows.map((row) => JSON.parse(row.snapshot_json) as ChatCheckpoint);
   }
 
@@ -939,50 +1367,113 @@ export class RuntimeStorage {
     this.database.exec('BEGIN IMMEDIATE');
     try {
       const current = this.requireChatThread(checkpoint.threadId);
-      const retiredTurnIds = [...new Set([...(current.retiredTurnIds ?? []), ...(this.getChatSnapshot(checkpoint.threadId)?.messages.filter((message) => message.ordinal >= checkpoint.ordinal).flatMap((message) => message.turnId ? [message.turnId] : []) ?? [])])];
-      for (const table of ['chat_messages', 'chat_activities']) this.database.prepare(`DELETE FROM ${table} WHERE thread_id = ? AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?`).run(checkpoint.threadId, checkpoint.ordinal);
-      this.database.prepare("DELETE FROM chat_checkpoints WHERE thread_id = ? AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?").run(checkpoint.threadId, checkpoint.ordinal);
-      const count = this.database.prepare("SELECT count(*) AS count FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'").get(checkpoint.threadId) as { count: number };
-      const next = ChatThreadSchema.parse({ ...current, retiredTurnIds, messageCount: count.count, latestTurn: null, activeTurnId: null, status: 'idle', updatedAt: new Date().toISOString() });
+      const retiredTurnIds = [
+        ...new Set([
+          ...(current.retiredTurnIds ?? []),
+          ...(this.getChatSnapshot(checkpoint.threadId)
+            ?.messages.filter((message) => message.ordinal >= checkpoint.ordinal)
+            .flatMap((message) => (message.turnId ? [message.turnId] : [])) ?? []),
+        ]),
+      ];
+      for (const table of ['chat_messages', 'chat_activities'])
+        this.database
+          .prepare(
+            `DELETE FROM ${table} WHERE thread_id = ? AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?`,
+          )
+          .run(checkpoint.threadId, checkpoint.ordinal);
+      this.database
+        .prepare(
+          "DELETE FROM chat_checkpoints WHERE thread_id = ? AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?",
+        )
+        .run(checkpoint.threadId, checkpoint.ordinal);
+      const count = this.database
+        .prepare(
+          "SELECT count(*) AS count FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'",
+        )
+        .get(checkpoint.threadId) as { count: number };
+      const next = ChatThreadSchema.parse({
+        ...current,
+        retiredTurnIds,
+        messageCount: count.count,
+        latestTurn: null,
+        activeTurnId: null,
+        status: 'idle',
+        updatedAt: new Date().toISOString(),
+      });
       this.writeChatThread(next);
-      this.writeChatEvent(randomUUID(), next.id, 'thread.reverted', { messageId: checkpoint.messageId }, next.updatedAt);
+      this.writeChatEvent(
+        randomUUID(),
+        next.id,
+        'thread.reverted',
+        { messageId: checkpoint.messageId },
+        next.updatedAt,
+      );
       this.database.exec('COMMIT');
       return next;
-    } catch (error) { this.database.exec('ROLLBACK'); throw error; }
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   /** Loads the newest bounded Timeline window and restores chronological order. */
-  getChatSnapshot(threadId: ThreadId, page?: { turnLimit?: number; beforeCursor?: string; beforeActivityCursor?: string }): ChatThreadSnapshot | undefined {
+  getChatSnapshot(
+    threadId: ThreadId,
+    page?: { turnLimit?: number; beforeCursor?: string; beforeActivityCursor?: string },
+  ): ChatThreadSnapshot | undefined {
     const thread = this.getChatThread(threadId);
     if (!thread) return undefined;
     const snapshotSequence = this.getChatThreadSequence(threadId);
     if (page) {
       const turnLimit = Math.max(1, Math.min(100, page.turnLimit ?? 25));
-      const beforeOrdinal = page.beforeCursor === undefined ? null : Number.parseInt(page.beforeCursor, 10);
-      const boundaries = this.database.prepare(`
+      const beforeOrdinal =
+        page.beforeCursor === undefined ? null : Number.parseInt(page.beforeCursor, 10);
+      const boundaries = this.database
+        .prepare(
+          `
         SELECT CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) AS ordinal
         FROM chat_messages
         WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'
           AND (? IS NULL OR CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?)
         ORDER BY ordinal DESC
         LIMIT ?
-      `).all(threadId, beforeOrdinal, beforeOrdinal, turnLimit) as Array<{ ordinal: number }>;
+      `,
+        )
+        .all(threadId, beforeOrdinal, beforeOrdinal, turnLimit) as Array<{ ordinal: number }>;
       const lowerOrdinal = boundaries.at(-1)?.ordinal ?? 0;
-      const hasMore = Boolean(this.database.prepare(`
+      const hasMore = Boolean(
+        this.database
+          .prepare(
+            `
         SELECT 1 FROM chat_messages
         WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'
           AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?
         LIMIT 1
-      `).get(threadId, lowerOrdinal));
-      const messages = this.database.prepare(`
+      `,
+          )
+          .get(threadId, lowerOrdinal),
+      );
+      const messages = this.database
+        .prepare(
+          `
         SELECT snapshot_json FROM chat_messages
         WHERE thread_id = ?
           AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?
           AND (? IS NULL OR CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?)
         ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, message_id
         LIMIT ?
-      `).all(threadId, lowerOrdinal, beforeOrdinal, beforeOrdinal, CHAT_SNAPSHOT_MESSAGE_LIMIT) as Array<{ snapshot_json: string }>;
-      const activities = this.database.prepare(`
+      `,
+        )
+        .all(
+          threadId,
+          lowerOrdinal,
+          beforeOrdinal,
+          beforeOrdinal,
+          CHAT_SNAPSHOT_MESSAGE_LIMIT,
+        ) as Array<{ snapshot_json: string }>;
+      const activities = this.database
+        .prepare(
+          `
         SELECT snapshot_json FROM chat_activities
         WHERE thread_id = ?
           AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?
@@ -990,19 +1481,41 @@ export class RuntimeStorage {
           AND (? IS NULL OR CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?)
         ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) DESC, created_at DESC, activity_id DESC
         LIMIT ?
-      `).all(threadId, lowerOrdinal, beforeOrdinal, beforeOrdinal, page.beforeActivityCursor ?? null, page.beforeActivityCursor ?? null, CHAT_SNAPSHOT_ACTIVITY_LIMIT + 1) as Array<{ snapshot_json: string }>;
+      `,
+        )
+        .all(
+          threadId,
+          lowerOrdinal,
+          beforeOrdinal,
+          beforeOrdinal,
+          page.beforeActivityCursor ?? null,
+          page.beforeActivityCursor ?? null,
+          CHAT_SNAPSHOT_ACTIVITY_LIMIT + 1,
+        ) as Array<{ snapshot_json: string }>;
       const moreActivities = activities.length > CHAT_SNAPSHOT_ACTIVITY_LIMIT;
-      const visibleActivities = activities.slice(0, CHAT_SNAPSHOT_ACTIVITY_LIMIT).reverse().map(({ snapshot_json }) => ChatActivitySchema.parse(JSON.parse(snapshot_json)));
+      const visibleActivities = activities
+        .slice(0, CHAT_SNAPSHOT_ACTIVITY_LIMIT)
+        .reverse()
+        .map(({ snapshot_json }) => ChatActivitySchema.parse(JSON.parse(snapshot_json)));
       return {
         snapshotSequence,
         thread,
-        messages: messages.map(({ snapshot_json }) => ChatMessageSchema.parse(JSON.parse(snapshot_json))),
+        messages: messages.map(({ snapshot_json }) =>
+          ChatMessageSchema.parse(JSON.parse(snapshot_json)),
+        ),
         activities: visibleActivities,
-        page: { beforeCursor: hasMore ? String(lowerOrdinal) : null, hasMore, beforeActivityCursor: moreActivities ? String(visibleActivities[0]!.ordinal) : null, activityPageBeforeCursor: page.beforeCursor ?? null, threadSequence: snapshotSequence },
+        page: {
+          beforeCursor: hasMore ? String(lowerOrdinal) : null,
+          hasMore,
+          beforeActivityCursor: moreActivities ? String(visibleActivities[0]!.ordinal) : null,
+          activityPageBeforeCursor: page.beforeCursor ?? null,
+          threadSequence: snapshotSequence,
+        },
       };
     }
     const messages = this.database
-      .prepare(`
+      .prepare(
+        `
         SELECT snapshot_json
         FROM (
           SELECT snapshot_json, created_at, message_id
@@ -1012,10 +1525,12 @@ export class RuntimeStorage {
           LIMIT ?
         )
         ORDER BY created_at ASC, message_id ASC
-      `)
+      `,
+      )
       .all(threadId, CHAT_SNAPSHOT_MESSAGE_LIMIT) as Array<{ snapshot_json: string }>;
     const activities = this.database
-      .prepare(`
+      .prepare(
+        `
         SELECT snapshot_json
         FROM (
           SELECT snapshot_json, created_at, activity_id
@@ -1025,43 +1540,62 @@ export class RuntimeStorage {
           LIMIT ?
         )
         ORDER BY created_at ASC, activity_id ASC
-      `)
+      `,
+      )
       .all(threadId, CHAT_SNAPSHOT_ACTIVITY_LIMIT) as Array<{ snapshot_json: string }>;
     return {
       snapshotSequence,
       thread,
-      messages: messages.map(({ snapshot_json }) => ChatMessageSchema.parse(JSON.parse(snapshot_json))),
-      activities: activities.map(({ snapshot_json }) => ChatActivitySchema.parse(JSON.parse(snapshot_json))),
+      messages: messages.map(({ snapshot_json }) =>
+        ChatMessageSchema.parse(JSON.parse(snapshot_json)),
+      ),
+      activities: activities.map(({ snapshot_json }) =>
+        ChatActivitySchema.parse(JSON.parse(snapshot_json)),
+      ),
     };
   }
 
   /** Returns the latest durable event cursor for one Thread. */
   getChatThreadSequence(threadId: ThreadId): number {
-    const row = this.database.prepare('SELECT COALESCE(MAX(sequence), 0) AS sequence FROM chat_events WHERE thread_id = ?').get(threadId) as { sequence: number };
+    const row = this.database
+      .prepare('SELECT COALESCE(MAX(sequence), 0) AS sequence FROM chat_events WHERE thread_id = ?')
+      .get(threadId) as { sequence: number };
     return row.sequence;
   }
 
   /** Lists durable conversations independently from their open views. */
   listChatThreads(workspaceId: WorkspaceId): ChatThread[] {
-    const rows = this.database.prepare("SELECT snapshot_json FROM chat_threads WHERE workspace_id = ? ORDER BY json_extract(snapshot_json, '$.createdAt'), thread_id").all(workspaceId) as Array<{ snapshot_json: string }>;
+    const rows = this.database
+      .prepare(
+        "SELECT snapshot_json FROM chat_threads WHERE workspace_id = ? ORDER BY json_extract(snapshot_json, '$.createdAt'), thread_id",
+      )
+      .all(workspaceId) as Array<{ snapshot_json: string }>;
     return rows.map((row) => ChatThreadSchema.parse(JSON.parse(row.snapshot_json)));
   }
 
   /** Reads one Message independently from the bounded Timeline window. */
   getChatMessage(messageId: ChatMessage['id']): ChatMessage | undefined {
-    const row = this.database.prepare('SELECT snapshot_json FROM chat_messages WHERE message_id = ?').get(messageId) as { snapshot_json: string } | undefined;
+    const row = this.database
+      .prepare('SELECT snapshot_json FROM chat_messages WHERE message_id = ?')
+      .get(messageId) as { snapshot_json: string } | undefined;
     return row ? ChatMessageSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
   }
 
   /** Reads the user-send timestamp shared by conversation navigation projections. */
   getLatestChatUserMessageAt(threadId: ThreadId): string | undefined {
-    const row = this.database.prepare("SELECT MAX(created_at) AS sent_at FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'").get(threadId) as { sent_at: string | null };
+    const row = this.database
+      .prepare(
+        "SELECT MAX(created_at) AS sent_at FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'",
+      )
+      .get(threadId) as { sent_at: string | null };
     return row.sent_at ?? undefined;
   }
 
   /** Reads the newest assistant body response timestamp without hydrating the Chat timeline. */
   getLatestChatAssistantResponseAt(threadId: ThreadId): string | undefined {
-    const row = this.database.prepare(`
+    const row = this.database
+      .prepare(
+        `
       SELECT COALESCE(json_extract(snapshot_json, '$.lastContentAt'), created_at) AS response_at
       FROM chat_messages
       WHERE thread_id = ?
@@ -1070,66 +1604,103 @@ export class RuntimeStorage {
         AND length(trim(COALESCE(json_extract(snapshot_json, '$.content'), ''))) > 0
       ORDER BY created_at DESC, message_id DESC
       LIMIT 1
-    `).get(threadId) as { response_at: string } | undefined;
+    `,
+      )
+      .get(threadId) as { response_at: string } | undefined;
     return row?.response_at;
   }
 
   /** Returns whether the specified Turn produced a settled structured plan. */
   hasCompletedChatPlan(threadId: ThreadId, turnId: TurnId): boolean {
-    return Boolean(this.database.prepare(`
+    return Boolean(
+      this.database
+        .prepare(
+          `
       SELECT 1 FROM chat_activities
       WHERE thread_id = ?
         AND json_extract(snapshot_json, '$.turnId') = ?
         AND json_extract(snapshot_json, '$.kind') = 'plan'
         AND json_extract(snapshot_json, '$.status') IN ('done', 'resolved')
       LIMIT 1
-    `).get(threadId, turnId));
+    `,
+        )
+        .get(threadId, turnId),
+    );
   }
 
   /** Reads one Activity independently from the bounded Timeline window. */
   getChatActivity(activityId: string): ChatActivity | undefined {
-    const row = this.database.prepare('SELECT snapshot_json FROM chat_activities WHERE activity_id = ?').get(activityId) as { snapshot_json: string } | undefined;
+    const row = this.database
+      .prepare('SELECT snapshot_json FROM chat_activities WHERE activity_id = ?')
+      .get(activityId) as { snapshot_json: string } | undefined;
     return row ? ChatActivitySchema.parse(JSON.parse(row.snapshot_json)) : undefined;
   }
 
   /** Lists every durable Activity for one Turn in presentation order. */
   listChatTurnActivities(threadId: ThreadId, turnId: TurnId): ChatActivity[] {
-    const rows = this.database.prepare(`
+    const rows = this.database
+      .prepare(
+        `
       SELECT snapshot_json FROM chat_activities
       WHERE thread_id = ? AND json_extract(snapshot_json, '$.turnId') = ?
       ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, activity_id
-    `).all(threadId, turnId) as Array<{ snapshot_json: string }>;
+    `,
+      )
+      .all(threadId, turnId) as Array<{ snapshot_json: string }>;
     return rows.map(({ snapshot_json }) => ChatActivitySchema.parse(JSON.parse(snapshot_json)));
   }
 
   /** Lists unresolved Activities that must be settled when a native Session exits. */
   listPendingChatActivities(threadId: ThreadId, turnId?: TurnId): ChatActivity[] {
     const rows = turnId
-      ? this.database.prepare(`
+      ? this.database
+          .prepare(
+            `
           SELECT snapshot_json FROM chat_activities
           WHERE thread_id = ? AND json_extract(snapshot_json, '$.turnId') = ?
             AND json_extract(snapshot_json, '$.status') IN ('pending', 'running')
           ORDER BY created_at, activity_id
-        `).all(threadId, turnId)
-      : this.database.prepare(`
+        `,
+          )
+          .all(threadId, turnId)
+      : this.database
+          .prepare(
+            `
           SELECT snapshot_json FROM chat_activities
           WHERE thread_id = ? AND json_extract(snapshot_json, '$.status') IN ('pending', 'running')
           ORDER BY created_at, activity_id
-        `).all(threadId);
-    return (rows as Array<{ snapshot_json: string }>).map(({ snapshot_json }) => ChatActivitySchema.parse(JSON.parse(snapshot_json)));
+        `,
+          )
+          .all(threadId);
+    return (rows as Array<{ snapshot_json: string }>).map(({ snapshot_json }) =>
+      ChatActivitySchema.parse(JSON.parse(snapshot_json)),
+    );
   }
 
   /** Updates turn settings while preserving the Provider instance bound to an existing session. */
   updateChatThreadConfiguration(
     threadId: ThreadId,
-    patch: Pick<ChatThread, 'providerInstanceId' | 'modelId' | 'modelOptions' | 'runtimeMode' | 'interactionMode'>,
+    patch: Pick<
+      ChatThread,
+      'providerInstanceId' | 'modelId' | 'modelOptions' | 'runtimeMode' | 'interactionMode'
+    >,
   ): ChatThread {
     this.database.exec('BEGIN IMMEDIATE');
     try {
       const current = this.requireChatThread(threadId);
-      if (current.status === 'running') throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Stop the current turn before changing its settings.');
-      if ((current.configurationLocked || current.messageCount > 0) && current.providerInstanceId !== patch.providerInstanceId) {
-        throw new HearthRuntimeError('CHAT_THREAD_CONFIGURATION_LOCKED', 'Start a new conversation to change Provider instances.');
+      if (current.status === 'running')
+        throw new HearthRuntimeError(
+          'TURN_ALREADY_ACTIVE',
+          'Stop the current turn before changing its settings.',
+        );
+      if (
+        (current.configurationLocked || current.messageCount > 0) &&
+        current.providerInstanceId !== patch.providerInstanceId
+      ) {
+        throw new HearthRuntimeError(
+          'CHAT_THREAD_CONFIGURATION_LOCKED',
+          'Start a new conversation to change Provider instances.',
+        );
       }
       const updatedAt = new Date().toISOString();
       const next = ChatThreadSchema.parse({ ...current, ...patch, updatedAt });
@@ -1144,9 +1715,19 @@ export class RuntimeStorage {
   }
 
   /** Persists a draft without locking Provider or model selection. */
-  updateChatDraft(threadId: ThreadId, expectedDraftRevision: number, draft: string, draftDocument?: ChatThread['draftDocument']): ChatThread {
+  updateChatDraft(
+    threadId: ThreadId,
+    expectedDraftRevision: number,
+    draft: string,
+    draftDocument?: ChatThread['draftDocument'],
+  ): ChatThread {
     const current = this.requireChatThread(threadId);
-    if (current.draftRevision !== expectedDraftRevision) throw new HearthRuntimeError('CHAT_DRAFT_REVISION_CONFLICT', 'The draft changed before it could be saved.', true);
+    if (current.draftRevision !== expectedDraftRevision)
+      throw new HearthRuntimeError(
+        'CHAT_DRAFT_REVISION_CONFLICT',
+        'The draft changed before it could be saved.',
+        true,
+      );
     const next = ChatThreadSchema.parse({
       ...current,
       draft,
@@ -1161,16 +1742,24 @@ export class RuntimeStorage {
 
   /** Returns the durable result of an already accepted command. */
   getChatCommandReceipt(commandId: ChatCommandId): ChatCommandReceipt | undefined {
-    const row = this.database.prepare(`
+    const row = this.database
+      .prepare(
+        `
       SELECT command_id, thread_id, result_sequence, accepted_at
       FROM chat_command_receipts WHERE command_id = ?
-    `).get(commandId) as { command_id: string; thread_id: string; result_sequence: number; accepted_at: string } | undefined;
-    return row ? {
-      commandId: ChatCommandIdSchema.parse(row.command_id),
-      threadId: ThreadIdSchema.parse(row.thread_id),
-      sequence: row.result_sequence,
-      acceptedAt: row.accepted_at,
-    } : undefined;
+    `,
+      )
+      .get(commandId) as
+      | { command_id: string; thread_id: string; result_sequence: number; accepted_at: string }
+      | undefined;
+    return row
+      ? {
+          commandId: ChatCommandIdSchema.parse(row.command_id),
+          threadId: ThreadIdSchema.parse(row.thread_id),
+          sequence: row.result_sequence,
+          acceptedAt: row.accepted_at,
+        }
+      : undefined;
   }
 
   /** Atomically accepts one turn command and records its idempotency receipt. */
@@ -1184,25 +1773,50 @@ export class RuntimeStorage {
     try {
       const existing = this.getChatCommandReceipt(input.commandId);
       if (existing) {
-        if (existing.threadId !== input.message.threadId) throw new HearthRuntimeError('CHAT_COMMAND_ID_CONFLICT', 'The command identifier is already owned by another Thread.');
+        if (existing.threadId !== input.message.threadId)
+          throw new HearthRuntimeError(
+            'CHAT_COMMAND_ID_CONFLICT',
+            'The command identifier is already owned by another Thread.',
+          );
         const thread = this.requireChatThread(input.message.threadId);
         this.database.exec('COMMIT');
         return { receipt: existing, thread, replayed: true };
       }
 
       const current = this.requireChatThread(input.message.threadId);
-      if (current.archivedAt || current.archiveOperation) throw new HearthRuntimeError('CHAT_ARCHIVED', 'Restore this conversation before sending messages.');
-      if (current.status === 'running') throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Wait for the current turn or stop it before sending another message.');
-      if (!current.providerInstanceId || !current.modelId) throw new HearthRuntimeError('CHAT_THREAD_CONFIGURATION_REQUIRED', 'Select a Provider and model before sending.');
-      const duplicate = this.database.prepare('SELECT thread_id FROM chat_messages WHERE message_id = ?').get(input.message.id) as { thread_id: string } | undefined;
-      if (duplicate) throw new HearthRuntimeError('CHAT_MESSAGE_ALREADY_EXISTS', `Message ${input.message.id} already exists.`);
+      if (current.archivedAt || current.archiveOperation)
+        throw new HearthRuntimeError(
+          'CHAT_ARCHIVED',
+          'Restore this conversation before sending messages.',
+        );
+      if (current.status === 'running')
+        throw new HearthRuntimeError(
+          'TURN_ALREADY_ACTIVE',
+          'Wait for the current turn or stop it before sending another message.',
+        );
+      if (!current.providerInstanceId || !current.modelId)
+        throw new HearthRuntimeError(
+          'CHAT_THREAD_CONFIGURATION_REQUIRED',
+          'Select a Provider and model before sending.',
+        );
+      const duplicate = this.database
+        .prepare('SELECT thread_id FROM chat_messages WHERE message_id = ?')
+        .get(input.message.id) as { thread_id: string } | undefined;
+      if (duplicate)
+        throw new HearthRuntimeError(
+          'CHAT_MESSAGE_ALREADY_EXISTS',
+          `Message ${input.message.id} already exists.`,
+        );
 
       this.writeChatMessage(input.message);
       const next = ChatThreadSchema.parse({
         ...current,
-        title: !current.manualTitle && current.messageCount === 0 && current.title === 'New Chat'
-          ? Array.from(input.message.content.replace(/\s+/gu, ' ').trim()).slice(0, 80).join('') || current.title
-          : current.title,
+        title:
+          !current.manualTitle && current.messageCount === 0 && current.title === 'New Chat'
+            ? Array.from(input.message.content.replace(/\s+/gu, ' ').trim())
+                .slice(0, 80)
+                .join('') || current.title
+            : current.title,
         messageCount: current.messageCount + 1,
         nextOrdinal: Math.max(current.nextOrdinal, input.message.ordinal + 1),
         configurationLocked: true,
@@ -1213,28 +1827,63 @@ export class RuntimeStorage {
         updatedAt: input.message.updatedAt,
       });
       this.writeChatThread(next);
-      this.database.prepare(`
+      this.database
+        .prepare(
+          `
         INSERT INTO chat_events(event_id, thread_id, event_type, payload_json, created_at, command_id)
         VALUES (?, ?, ?, ?, ?, ?)
-      `).run(input.messageEventId, next.id, 'thread.message-sent', JSON.stringify({ messageId: input.message.id }), input.message.createdAt, input.commandId);
-      const eventResult = this.database.prepare(`
+      `,
+        )
+        .run(
+          input.messageEventId,
+          next.id,
+          'thread.message-sent',
+          JSON.stringify({ messageId: input.message.id }),
+          input.message.createdAt,
+          input.commandId,
+        );
+      const eventResult = this.database
+        .prepare(
+          `
         INSERT INTO chat_events(event_id, thread_id, event_type, payload_json, created_at, command_id)
         VALUES (?, ?, ?, ?, ?, ?)
-      `).run(input.requestEventId, next.id, 'thread.turn-start-requested', JSON.stringify({ messageId: input.message.id }), input.message.createdAt, input.commandId);
+      `,
+        )
+        .run(
+          input.requestEventId,
+          next.id,
+          'thread.turn-start-requested',
+          JSON.stringify({ messageId: input.message.id }),
+          input.message.createdAt,
+          input.commandId,
+        );
       const sequence = Number(eventResult.lastInsertRowid);
-      this.database.prepare(`
+      this.database
+        .prepare(
+          `
         INSERT INTO chat_command_receipts(command_id, thread_id, result_sequence, accepted_at)
         VALUES (?, ?, ?, ?)
-      `).run(input.commandId, next.id, sequence, input.message.createdAt);
+      `,
+        )
+        .run(input.commandId, next.id, sequence, input.message.createdAt);
       // Accepting the first local message permanently transfers history ownership to Hearth.
-      this.database.prepare(`
+      this.database
+        .prepare(
+          `
         UPDATE provider_history_imports
         SET activated_at = COALESCE(activated_at, ?)
         WHERE thread_id = ?
-      `).run(input.message.createdAt, next.id);
+      `,
+        )
+        .run(input.message.createdAt, next.id);
       this.database.exec('COMMIT');
       return {
-        receipt: { commandId: input.commandId, threadId: next.id, sequence, acceptedAt: input.message.createdAt },
+        receipt: {
+          commandId: input.commandId,
+          threadId: next.id,
+          sequence,
+          acceptedAt: input.message.createdAt,
+        },
         thread: next,
         replayed: false,
       };
@@ -1245,16 +1894,31 @@ export class RuntimeStorage {
   }
 
   /** Replaces one Message projection and the associated Thread projection atomically. */
-  saveChatMessageProjection(thread: ChatThread, message: ChatMessage, eventId: string, eventType: string): void {
+  saveChatMessageProjection(
+    thread: ChatThread,
+    message: ChatMessage,
+    eventId: string,
+    eventType: string,
+  ): void {
     const threadValue = ChatThreadSchema.parse(thread);
     const messageValue = ChatMessageSchema.parse(message);
     this.database.exec('BEGIN IMMEDIATE');
     try {
-      const existing = this.database.prepare('SELECT 1 FROM chat_messages WHERE message_id = ?').get(messageValue.id);
+      const existing = this.database
+        .prepare('SELECT 1 FROM chat_messages WHERE message_id = ?')
+        .get(messageValue.id);
       this.writeChatMessage(messageValue);
-      const next = existing ? threadValue : ChatThreadSchema.parse({ ...threadValue, messageCount: threadValue.messageCount + 1 });
+      const next = existing
+        ? threadValue
+        : ChatThreadSchema.parse({ ...threadValue, messageCount: threadValue.messageCount + 1 });
       this.writeChatThread(next);
-      this.writeChatEvent(eventId, threadValue.id, eventType, { messageId: messageValue.id }, messageValue.updatedAt);
+      this.writeChatEvent(
+        eventId,
+        threadValue.id,
+        eventType,
+        { messageId: messageValue.id },
+        messageValue.updatedAt,
+      );
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
@@ -1268,13 +1932,29 @@ export class RuntimeStorage {
     const activityValue = ChatActivitySchema.parse(activity);
     this.database.exec('BEGIN IMMEDIATE');
     try {
-      this.database.prepare(`
+      this.database
+        .prepare(
+          `
         INSERT INTO chat_activities(activity_id, thread_id, snapshot_json, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(activity_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
-      `).run(activityValue.id, activityValue.threadId, JSON.stringify(activityValue), activityValue.createdAt, activityValue.updatedAt);
+      `,
+        )
+        .run(
+          activityValue.id,
+          activityValue.threadId,
+          JSON.stringify(activityValue),
+          activityValue.createdAt,
+          activityValue.updatedAt,
+        );
       this.writeChatThread(threadValue);
-      this.writeChatEvent(eventId, threadValue.id, activityValue.eventType, { activityId: activityValue.id }, activityValue.updatedAt);
+      this.writeChatEvent(
+        eventId,
+        threadValue.id,
+        activityValue.eventType,
+        { activityId: activityValue.id },
+        activityValue.updatedAt,
+      );
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
@@ -1284,7 +1964,11 @@ export class RuntimeStorage {
 
   /** Lists durable archive entries and interrupted archive operations without loading messages. */
   listArchivedChatThreads(includeOperations = false): ChatThread[] {
-    const rows = this.database.prepare(`SELECT snapshot_json FROM chat_threads WHERE json_extract(snapshot_json, '$.archivedAt') IS NOT NULL ${includeOperations ? "OR json_extract(snapshot_json, '$.archiveOperation') IS NOT NULL" : ''} ORDER BY json_extract(snapshot_json, '$.archivedAt') DESC`).all() as Array<{ snapshot_json: string }>;
+    const rows = this.database
+      .prepare(
+        `SELECT snapshot_json FROM chat_threads WHERE json_extract(snapshot_json, '$.archivedAt') IS NOT NULL ${includeOperations ? "OR json_extract(snapshot_json, '$.archiveOperation') IS NOT NULL" : ''} ORDER BY json_extract(snapshot_json, '$.archivedAt') DESC`,
+      )
+      .all() as Array<{ snapshot_json: string }>;
     return rows.map((row) => ChatThreadSchema.parse(JSON.parse(row.snapshot_json)));
   }
 
@@ -1293,63 +1977,17 @@ export class RuntimeStorage {
     this.database.exec('BEGIN IMMEDIATE');
     try {
       this.saveChatThread(thread);
-      if (session) this.database.prepare('INSERT INTO workspace_sessions(workspace_id, schema_version, snapshot_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at, schema_version=excluded.schema_version').run(session.workspaceId, session.schemaVersion, JSON.stringify(WorkspaceSessionSchema.parse(session)), session.updatedAt);
-      this.database.exec('COMMIT');
-    } catch (error) { this.database.exec('ROLLBACK'); throw error; }
-  }
-
-  /** Permanently deletes only an archived local conversation and its cascading child records. */
-  deleteArchivedChat(threadId: ThreadId): void {
-    const result = this.database.prepare("DELETE FROM chat_threads WHERE thread_id = ? AND json_extract(snapshot_json, '$.archivedAt') IS NOT NULL AND json_extract(snapshot_json, '$.archiveOperation') IS NULL").run(threadId);
-    if (!result.changes) throw new HearthRuntimeError('CHAT_DELETE_NOT_ARCHIVED', 'Only settled archived conversations can be deleted.');
-  }
-
-  /** Persists an updated Thread state without mutating its fixed identity. */
-  saveChatThread(thread: ChatThread): ChatThread {
-    const value = ChatThreadSchema.parse(thread);
-    const current = this.requireChatThread(value.id);
-    if (current.workspaceId !== value.workspaceId) throw new HearthRuntimeError('CHAT_THREAD_WORKSPACE_IMMUTABLE', 'A Thread cannot move to another Workspace.');
-    this.writeChatThread(value);
-    this.writeChatEvent(randomUUID(), value.id, 'thread.updated', {}, value.updatedAt);
-    return value;
-  }
-
-  getSession(threadId: ThreadId): ProviderSession | undefined {
-    const row = this.database.prepare('SELECT snapshot_json FROM provider_sessions WHERE thread_id = ?').get(threadId) as { snapshot_json: string } | undefined;
-    return row ? ProviderSessionSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
-  }
-
-  saveSession(session: ProviderSession): void {
-    const value = ProviderSessionSchema.parse(session);
-    const nativeSessionId = value.resumeCursor?.provider === 'codex'
-      ? value.resumeCursor.threadId
-      : value.resumeCursor?.sessionId;
-    this.database.exec('BEGIN IMMEDIATE');
-    try {
-      const binding = this.getProviderHistoryBinding(value.threadId);
-      const bindingChanged = Boolean(nativeSessionId && binding && (
-        binding.providerInstanceId !== value.providerInstanceId
-        || binding.nativeSessionId !== nativeSessionId
-      ));
-      if (nativeSessionId) {
-        const owner = this.getProviderHistoryThread(value.providerInstanceId, nativeSessionId);
-        if (owner && owner !== value.threadId) throw new HearthRuntimeError('PROVIDER_HISTORY_ALREADY_IMPORTED', 'The native session is already bound to another Thread.');
-      }
-      if (bindingChanged) {
-        // Native item keys are scoped to one session identity. A restored fork must rebuild them from its own transcript.
-        this.database.prepare('DELETE FROM provider_history_imports WHERE thread_id = ?').run(value.threadId);
-      }
-      this.database.prepare(`
-        INSERT INTO provider_sessions(thread_id, snapshot_json, updated_at) VALUES (?, ?, ?)
-        ON CONFLICT(thread_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
-      `).run(value.threadId, JSON.stringify(value), value.updatedAt);
-      if (nativeSessionId && (!binding || bindingChanged)) this.database.prepare(`
-        INSERT INTO provider_history_imports(
-          provider_instance_id, native_session_id, thread_id, synchronized_at,
-          activated_at, native_updated_at, last_sync_error
-        ) VALUES (?, ?, ?, '1970-01-01T00:00:00.000Z', ?, NULL, NULL)
-      `).run(value.providerInstanceId, nativeSessionId, value.threadId, value.updatedAt);
-      if (value.status === 'ready' || value.status === 'running') this.database.prepare('UPDATE provider_history_imports SET activated_at = COALESCE(activated_at, ?) WHERE thread_id = ?').run(value.updatedAt, value.threadId);
+      if (session)
+        this.database
+          .prepare(
+            'INSERT INTO workspace_sessions(workspace_id, schema_version, snapshot_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at, schema_version=excluded.schema_version',
+          )
+          .run(
+            session.workspaceId,
+            session.schemaVersion,
+            JSON.stringify(WorkspaceSessionSchema.parse(session)),
+            session.updatedAt,
+          );
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
@@ -1357,11 +1995,117 @@ export class RuntimeStorage {
     }
   }
 
-  saveTurn(threadId: ThreadId, turnId: TurnId, status: string, createdAt: string, nativeRefs?: Record<string, string>): void {
-    this.database.prepare(`
+  /** Permanently deletes only an archived local conversation and its cascading child records. */
+  deleteArchivedChat(threadId: ThreadId): void {
+    const result = this.database
+      .prepare(
+        "DELETE FROM chat_threads WHERE thread_id = ? AND json_extract(snapshot_json, '$.archivedAt') IS NOT NULL AND json_extract(snapshot_json, '$.archiveOperation') IS NULL",
+      )
+      .run(threadId);
+    if (!result.changes)
+      throw new HearthRuntimeError(
+        'CHAT_DELETE_NOT_ARCHIVED',
+        'Only settled archived conversations can be deleted.',
+      );
+  }
+
+  /** Persists an updated Thread state without mutating its fixed identity. */
+  saveChatThread(thread: ChatThread): ChatThread {
+    const value = ChatThreadSchema.parse(thread);
+    const current = this.requireChatThread(value.id);
+    if (current.workspaceId !== value.workspaceId)
+      throw new HearthRuntimeError(
+        'CHAT_THREAD_WORKSPACE_IMMUTABLE',
+        'A Thread cannot move to another Workspace.',
+      );
+    this.writeChatThread(value);
+    this.writeChatEvent(randomUUID(), value.id, 'thread.updated', {}, value.updatedAt);
+    return value;
+  }
+
+  getSession(threadId: ThreadId): ProviderSession | undefined {
+    const row = this.database
+      .prepare('SELECT snapshot_json FROM provider_sessions WHERE thread_id = ?')
+      .get(threadId) as { snapshot_json: string } | undefined;
+    return row ? ProviderSessionSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
+  }
+
+  saveSession(session: ProviderSession): void {
+    const value = ProviderSessionSchema.parse(session);
+    const nativeSessionId =
+      value.resumeCursor?.provider === 'codex'
+        ? value.resumeCursor.threadId
+        : value.resumeCursor?.sessionId;
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      const binding = this.getProviderHistoryBinding(value.threadId);
+      const bindingChanged = Boolean(
+        nativeSessionId &&
+        binding &&
+        (binding.providerInstanceId !== value.providerInstanceId ||
+          binding.nativeSessionId !== nativeSessionId),
+      );
+      if (nativeSessionId) {
+        const owner = this.getProviderHistoryThread(value.providerInstanceId, nativeSessionId);
+        if (owner && owner !== value.threadId)
+          throw new HearthRuntimeError(
+            'PROVIDER_HISTORY_ALREADY_IMPORTED',
+            'The native session is already bound to another Thread.',
+          );
+      }
+      if (bindingChanged) {
+        // Native item keys are scoped to one session identity. A restored fork must rebuild them from its own transcript.
+        this.database
+          .prepare('DELETE FROM provider_history_imports WHERE thread_id = ?')
+          .run(value.threadId);
+      }
+      this.database
+        .prepare(
+          `
+        INSERT INTO provider_sessions(thread_id, snapshot_json, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(thread_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
+      `,
+        )
+        .run(value.threadId, JSON.stringify(value), value.updatedAt);
+      if (nativeSessionId && (!binding || bindingChanged))
+        this.database
+          .prepare(
+            `
+        INSERT INTO provider_history_imports(
+          provider_instance_id, native_session_id, thread_id, synchronized_at,
+          activated_at, native_updated_at, last_sync_error
+        ) VALUES (?, ?, ?, '1970-01-01T00:00:00.000Z', ?, NULL, NULL)
+      `,
+          )
+          .run(value.providerInstanceId, nativeSessionId, value.threadId, value.updatedAt);
+      if (value.status === 'ready' || value.status === 'running')
+        this.database
+          .prepare(
+            'UPDATE provider_history_imports SET activated_at = COALESCE(activated_at, ?) WHERE thread_id = ?',
+          )
+          .run(value.updatedAt, value.threadId);
+      this.database.exec('COMMIT');
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  saveTurn(
+    threadId: ThreadId,
+    turnId: TurnId,
+    status: string,
+    createdAt: string,
+    nativeRefs?: Record<string, string>,
+  ): void {
+    this.database
+      .prepare(
+        `
       INSERT INTO provider_turns(thread_id, turn_id, status, native_refs_json, created_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(thread_id, turn_id) DO UPDATE SET status=excluded.status, native_refs_json=COALESCE(excluded.native_refs_json, provider_turns.native_refs_json)
-    `).run(threadId, turnId, status, nativeRefs ? JSON.stringify(nativeRefs) : null, createdAt);
+    `,
+      )
+      .run(threadId, turnId, status, nativeRefs ? JSON.stringify(nativeRefs) : null, createdAt);
   }
 
   /** Returns the latest normalized state for one Provider turn. */
@@ -1375,23 +2119,35 @@ export class RuntimeStorage {
   listRecoverableSessions(): ProviderSession[] {
     return this.listSessions().filter(({ status, threadId }) => {
       const thread = this.getChatThread(threadId);
-      const dormantImport = this.database.prepare('SELECT 1 FROM provider_history_imports WHERE thread_id = ? AND activated_at IS NULL').get(threadId);
-      return status !== 'stopped' && !dormantImport && !thread?.archivedAt && !thread?.archiveOperation;
+      const dormantImport = this.database
+        .prepare(
+          'SELECT 1 FROM provider_history_imports WHERE thread_id = ? AND activated_at IS NULL',
+        )
+        .get(threadId);
+      return (
+        status !== 'stopped' && !dormantImport && !thread?.archivedAt && !thread?.archiveOperation
+      );
     });
   }
 
   listSessions(): ProviderSession[] {
-    const rows = this.database.prepare('SELECT snapshot_json FROM provider_sessions ORDER BY updated_at').all() as Array<{ snapshot_json: string }>;
+    const rows = this.database
+      .prepare('SELECT snapshot_json FROM provider_sessions ORDER BY updated_at')
+      .all() as Array<{ snapshot_json: string }>;
     return rows.map(({ snapshot_json }) => ProviderSessionSchema.parse(JSON.parse(snapshot_json)));
   }
 
   listSshTargets(): SshTarget[] {
-    const rows = this.database.prepare('SELECT config_json FROM ssh_targets ORDER BY updated_at DESC, id').all() as Array<{ config_json: string }>;
+    const rows = this.database
+      .prepare('SELECT config_json FROM ssh_targets ORDER BY updated_at DESC, id')
+      .all() as Array<{ config_json: string }>;
     return rows.map((row) => SshTargetSchema.parse(JSON.parse(row.config_json)));
   }
 
   getSshTarget(id: SshConnectionProfileId): SshTarget | undefined {
-    const row = this.database.prepare('SELECT config_json FROM ssh_targets WHERE id = ?').get(id) as { config_json: string } | undefined;
+    const row = this.database
+      .prepare('SELECT config_json FROM ssh_targets WHERE id = ?')
+      .get(id) as { config_json: string } | undefined;
     return row ? SshTargetSchema.parse(JSON.parse(row.config_json)) : undefined;
   }
 
@@ -1413,7 +2169,11 @@ export class RuntimeStorage {
     return this.database.prepare('DELETE FROM ssh_targets WHERE id = ?').run(value).changes > 0;
   }
 
-  getTerminalAgentRecovery(workspaceId: string, tabId: string, paneId: string): TerminalAgentRecoveryRecord | undefined {
+  getTerminalAgentRecovery(
+    workspaceId: string,
+    tabId: string,
+    paneId: string,
+  ): TerminalAgentRecoveryRecord | undefined {
     const row = this.database
       .prepare(
         `
@@ -1439,7 +2199,20 @@ export class RuntimeStorage {
         metadata_json=CASE WHEN provider_session_id=excluded.provider_session_id AND agent_kind=excluded.agent_kind THEN COALESCE(excluded.metadata_json, metadata_json) ELSE excluded.metadata_json END
     `,
       )
-      .run(record.workspaceId, record.tabId, record.paneId, record.agentKind, record.providerSessionId, record.sessionFile ?? null, record.cwd, JSON.stringify(record.config), record.status, record.capturedAt, record.updatedAt, record.metadata ? JSON.stringify(record.metadata) : null);
+      .run(
+        record.workspaceId,
+        record.tabId,
+        record.paneId,
+        record.agentKind,
+        record.providerSessionId,
+        record.sessionFile ?? null,
+        record.cwd,
+        JSON.stringify(record.config),
+        record.status,
+        record.capturedAt,
+        record.updatedAt,
+        record.metadata ? JSON.stringify(record.metadata) : null,
+      );
   }
 
   deleteTerminalAgentRecovery(workspaceId: string, tabId: string, paneId?: string): void {
@@ -1464,28 +2237,45 @@ export class RuntimeStorage {
 
   private requireChatThread(threadId: ThreadId): ChatThread {
     const thread = this.getChatThread(threadId);
-    if (!thread) throw new HearthRuntimeError('CHAT_THREAD_NOT_FOUND', `Thread ${threadId} does not exist.`);
+    if (!thread)
+      throw new HearthRuntimeError('CHAT_THREAD_NOT_FOUND', `Thread ${threadId} does not exist.`);
     return thread;
   }
 
   private writeChatThread(thread: ChatThread): void {
-    this.database.prepare(`
+    this.database
+      .prepare(
+        `
       UPDATE chat_threads SET snapshot_json = ?, updated_at = ? WHERE thread_id = ?
-    `).run(JSON.stringify(thread), thread.updatedAt, thread.id);
+    `,
+      )
+      .run(JSON.stringify(thread), thread.updatedAt, thread.id);
   }
 
   private writeChatMessage(message: ChatMessage): void {
-    this.database.prepare(`
+    this.database
+      .prepare(
+        `
       INSERT INTO chat_messages(message_id, thread_id, snapshot_json, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(message_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
-    `).run(message.id, message.threadId, JSON.stringify(message), message.createdAt, message.updatedAt);
+    `,
+      )
+      .run(
+        message.id,
+        message.threadId,
+        JSON.stringify(message),
+        message.createdAt,
+        message.updatedAt,
+      );
   }
 
   /** Finds the latest valid plan independently of the loaded Timeline page. */
   getChatPlan(threadId: ThreadId): ChatMessage | undefined {
     const dismissed = new Set(this.getChatThread(threadId)?.dismissedPlanMessageIds ?? []);
-    const rows = this.database.prepare(`SELECT plan.snapshot_json FROM chat_messages AS plan
+    const rows = this.database
+      .prepare(
+        `SELECT plan.snapshot_json FROM chat_messages AS plan
       WHERE plan.thread_id = ?
         AND json_extract(plan.snapshot_json, '$.role') = 'assistant'
         AND (json_extract(plan.snapshot_json, '$.proposedPlan') = 1 OR instr(json_extract(plan.snapshot_json, '$.content'), '<proposed_plan>') > 0)
@@ -1495,10 +2285,16 @@ export class RuntimeStorage {
             AND json_extract(newer.snapshot_json, '$.role') = 'user'
             AND CAST(json_extract(newer.snapshot_json, '$.ordinal') AS INTEGER) > CAST(json_extract(plan.snapshot_json, '$.ordinal') AS INTEGER)
         )
-      ORDER BY CAST(json_extract(plan.snapshot_json, '$.ordinal') AS INTEGER) DESC`).all(threadId);
+      ORDER BY CAST(json_extract(plan.snapshot_json, '$.ordinal') AS INTEGER) DESC`,
+      )
+      .all(threadId);
     for (const row of rows) {
       const message = ChatMessageSchema.parse(JSON.parse(String(row.snapshot_json)));
-      if (message.status === 'done' && !message.interrupted && (message.proposedPlan ? message.content.trim() : extractProposedPlan(message.content))) {
+      if (
+        message.status === 'done' &&
+        !message.interrupted &&
+        (message.proposedPlan ? message.content.trim() : extractProposedPlan(message.content))
+      ) {
         return dismissed.has(message.id) ? undefined : message;
       }
     }
@@ -1507,13 +2303,25 @@ export class RuntimeStorage {
 
   /** Rejects replayed projection events before applying their text or output deltas. */
   hasChatEvent(eventId: string): boolean {
-    return Boolean(this.database.prepare('SELECT 1 FROM chat_events WHERE event_id = ?').get(eventId));
+    return Boolean(
+      this.database.prepare('SELECT 1 FROM chat_events WHERE event_id = ?').get(eventId),
+    );
   }
 
-  private writeChatEvent(eventId: string, threadId: ThreadId, eventType: string, payload: Record<string, unknown>, createdAt: string): void {
-    this.database.prepare(`
+  private writeChatEvent(
+    eventId: string,
+    threadId: ThreadId,
+    eventType: string,
+    payload: Record<string, unknown>,
+    createdAt: string,
+  ): void {
+    this.database
+      .prepare(
+        `
       INSERT OR IGNORE INTO chat_events(event_id, thread_id, event_type, payload_json, created_at) VALUES (?, ?, ?, ?, ?)
-    `).run(eventId, threadId, eventType, JSON.stringify(payload), createdAt);
+    `,
+      )
+      .run(eventId, threadId, eventType, JSON.stringify(payload), createdAt);
   }
 
   private decodeTerminalAgentRecovery(row: Record<string, unknown>): TerminalAgentRecoveryRecord {

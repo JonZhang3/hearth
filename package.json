@@ -6,7 +6,9 @@
     "desktop:dev": "node scripts/run-desktop-dev.cjs",
     "desktop:make": "bun run --cwd apps/desktop make",
     "test": "bun test packages/core packages/contracts packages/runtime apps/desktop/test && node --test packages/runtime/src/storage.node-test.ts packages/runtime/src/chat-checkpoints.node-test.ts packages/runtime/src/worktree-manager.node-test.ts packages/runtime/src/git-manager.node-test.ts packages/runtime/src/keyed-operation-queue.node-test.ts packages/runtime/src/terminal-local.node-test.mjs",
-    "typecheck": "bun run --filter '*' typecheck"
+    "typecheck": "bun run --filter '*' typecheck",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "workspaces": [
     "apps/*",
@@ -22,6 +24,7 @@
     "@radix-ui/react-context-menu@2.3.7": "patches/@radix-ui%2Freact-context-menu@2.3.7.patch"
   },
   "devDependencies": {
-    "@types/bun": "1.3.14"
+    "@types/bun": "1.3.14",
+    "prettier": "^3.9.8"
   }
 }

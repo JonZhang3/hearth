@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
 import { SUPPORTED_LOCALES } from '../src/renderer/i18n';
-import { formatSourceControlCompactNumber, formatSourceControlNumber } from '../src/renderer/features/source-control/source-control-number-format';
+import {
+  formatSourceControlCompactNumber,
+  formatSourceControlNumber,
+} from '../src/renderer/features/source-control/source-control-number-format';
 
 describe('Source Control number formatting', () => {
   test('groups every three integer digits for every supported locale', () => {

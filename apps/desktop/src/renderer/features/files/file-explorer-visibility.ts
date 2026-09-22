@@ -23,7 +23,9 @@ export function readFileExplorerVisibility(
   storage?: FileExplorerVisibilityStorage,
 ): FileExplorerVisibility {
   try {
-    const storedValue = (storage ?? window.localStorage).getItem(fileExplorerVisibilityStorageKey(workspaceId));
+    const storedValue = (storage ?? window.localStorage).getItem(
+      fileExplorerVisibilityStorageKey(workspaceId),
+    );
     if (!storedValue) return { ...DEFAULT_FILE_EXPLORER_VISIBILITY };
     const parsed = JSON.parse(storedValue) as Partial<FileExplorerVisibility>;
     if (typeof parsed.showDotfiles !== 'boolean' || typeof parsed.showIgnoredFiles !== 'boolean') {

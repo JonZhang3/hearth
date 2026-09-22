@@ -4,10 +4,14 @@ import { preserveEditedCommitMessage } from '../src/renderer/features/source-con
 
 describe('Source Control commit-message generation', () => {
   test('applies a generated message when the draft is unchanged', () => {
-    expect(preserveEditedCommitMessage('Existing draft', 'Existing draft', 'Generated message')).toBe('Generated message');
+    expect(
+      preserveEditedCommitMessage('Existing draft', 'Existing draft', 'Generated message'),
+    ).toBe('Generated message');
   });
 
   test('preserves user edits made while generation is running', () => {
-    expect(preserveEditedCommitMessage('User edit', 'Existing draft', 'Generated message')).toBe('User edit');
+    expect(preserveEditedCommitMessage('User edit', 'Existing draft', 'Generated message')).toBe(
+      'User edit',
+    );
   });
 });

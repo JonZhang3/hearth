@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { TerminalSessionIdSchema, type TerminalDataEvent, type TerminalSnapshotRequiredEvent } from '@hearth/contracts';
+import {
+  TerminalSessionIdSchema,
+  type TerminalDataEvent,
+  type TerminalSnapshotRequiredEvent,
+} from '@hearth/contracts';
 import { TerminalOutputFlow } from './terminal-output-flow';
 
 describe('terminal output flow', () => {
@@ -8,7 +12,9 @@ describe('terminal output flow', () => {
     const flow = new TerminalOutputFlow({
       sessionId: TerminalSessionIdSchema.parse('session-1'),
       publishData: (event) => published.push(event),
-      requireSnapshot: () => {}, pauseProducer: () => {}, resumeProducer: () => {},
+      requireSnapshot: () => {},
+      pauseProducer: () => {},
+      resumeProducer: () => {},
     });
     flow.ingest('a'.repeat(5 * 64 * 1024));
     expect(published).toHaveLength(4);
@@ -24,7 +30,8 @@ describe('terminal output flow', () => {
       sessionId: TerminalSessionIdSchema.parse('session-1'),
       publishData: (event) => published.push(event),
       requireSnapshot: (event) => snapshots.push(event),
-      pauseProducer: () => {}, resumeProducer: () => {},
+      pauseProducer: () => {},
+      resumeProducer: () => {},
     });
     flow.setVisibility(false);
     flow.ingest('hidden');
@@ -41,7 +48,8 @@ describe('terminal output flow', () => {
       sessionId: TerminalSessionIdSchema.parse('session-1'),
       publishData: (event) => published.push(event),
       requireSnapshot: (event) => snapshots.push(event),
-      pauseProducer: () => {}, resumeProducer: () => {},
+      pauseProducer: () => {},
+      resumeProducer: () => {},
     });
     flow.ingest('a'.repeat(5 * 64 * 1024));
     expect(published).toHaveLength(4);
@@ -59,7 +67,9 @@ describe('terminal output flow', () => {
     const flow = new TerminalOutputFlow({
       sessionId: TerminalSessionIdSchema.parse('session-1'),
       publishData: (event) => published.push(event),
-      requireSnapshot: () => {}, pauseProducer: () => {}, resumeProducer: () => {},
+      requireSnapshot: () => {},
+      pauseProducer: () => {},
+      resumeProducer: () => {},
     });
     flow.ingest('a'.repeat(6 * 64 * 1024));
     expect(published).toHaveLength(4);
@@ -73,7 +83,9 @@ describe('terminal output flow', () => {
     const flow = new TerminalOutputFlow({
       sessionId: TerminalSessionIdSchema.parse('session-1'),
       publishData: (event) => published.push(event),
-      requireSnapshot: () => {}, pauseProducer: () => {}, resumeProducer: () => {},
+      requireSnapshot: () => {},
+      pauseProducer: () => {},
+      resumeProducer: () => {},
     });
     flow.ingest('before');
     expect(flow.clear()).toBe(1);
@@ -86,9 +98,14 @@ describe('terminal output flow', () => {
     let resumes = 0;
     const flow = new TerminalOutputFlow({
       sessionId: TerminalSessionIdSchema.parse('session-1'),
-      publishData: () => {}, requireSnapshot: () => {},
-      pauseProducer: () => { pauses += 1; },
-      resumeProducer: () => { resumes += 1; },
+      publishData: () => {},
+      requireSnapshot: () => {},
+      pauseProducer: () => {
+        pauses += 1;
+      },
+      resumeProducer: () => {
+        resumes += 1;
+      },
     });
     const reservation = flow.reserve('a'.repeat(1024 * 1024));
 
@@ -103,13 +120,17 @@ describe('terminal output flow', () => {
     const published: TerminalDataEvent[] = [];
     const flow = new TerminalOutputFlow({
       sessionId: TerminalSessionIdSchema.parse('session-1'),
-      publishData: (event) => published.push(event), requireSnapshot: () => {},
-      pauseProducer: () => {}, resumeProducer: () => {},
+      publishData: (event) => published.push(event),
+      requireSnapshot: () => {},
+      pauseProducer: () => {},
+      resumeProducer: () => {},
     });
     const reservation = flow.reserve('queued');
     expect(published).toEqual([]);
 
     flow.commit('queued', reservation);
-    expect(published.map(({ data, sequence }) => ({ data, sequence }))).toEqual([{ data: 'queued', sequence: 1 }]);
+    expect(published.map(({ data, sequence }) => ({ data, sequence }))).toEqual([
+      { data: 'queued', sequence: 1 },
+    ]);
   });
 });

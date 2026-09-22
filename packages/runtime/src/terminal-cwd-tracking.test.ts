@@ -4,7 +4,11 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { parseLocalFileUrl, parseMacProcessCwd, resolveLocalProcessCwd } from './terminal-execution-target';
+import {
+  parseLocalFileUrl,
+  parseMacProcessCwd,
+  resolveLocalProcessCwd,
+} from './terminal-execution-target';
 
 test('parses the cwd field from macOS process inspection output', () => {
   expect(parseMacProcessCwd('p123\nfcwd\nn/Users/jon/project\n')).toBe('/Users/jon/project');
@@ -18,7 +22,9 @@ test('accepts local OSC 7 paths and rejects remote POSIX hosts', () => {
 
 test('normalizes Windows drive and known UNC paths', () => {
   expect(parseLocalFileUrl('file:///C:/Users/Jon/project', 'win32')).toBe('C:/Users/Jon/project');
-  expect(parseLocalFileUrl('file://server/share/project', 'win32', '\\\\server\\share\\old')).toBe('\\\\server\\share\\project');
+  expect(parseLocalFileUrl('file://server/share/project', 'win32', '\\\\server\\share\\old')).toBe(
+    '\\\\server\\share\\project',
+  );
 });
 
 test('reads the owned process CWD on supported POSIX platforms', async () => {
@@ -26,7 +32,9 @@ test('reads the owned process CWD on supported POSIX platforms', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'hearth-terminal-cwd-'));
   const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10_000)'], { cwd: directory });
   try {
-    expect(await resolveLocalProcessCwd(child.pid!, process.platform)).toBe(await realpath(directory));
+    expect(await resolveLocalProcessCwd(child.pid!, process.platform)).toBe(
+      await realpath(directory),
+    );
   } finally {
     child.kill();
     await rm(directory, { recursive: true, force: true });

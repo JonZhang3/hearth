@@ -1,5 +1,16 @@
-import { ApplicationSessionSchema, WorkspaceSessionSchema, type ApplicationSession, type WorkspaceDirtyDraftRef, type WorkspaceId, type WorkspaceSession } from '@hearth/contracts';
-import { createApplicationSession, createWorkspaceSession, normalizeWorkspaceSession } from '@hearth/core';
+import {
+  ApplicationSessionSchema,
+  WorkspaceSessionSchema,
+  type ApplicationSession,
+  type WorkspaceDirtyDraftRef,
+  type WorkspaceId,
+  type WorkspaceSession,
+} from '@hearth/contracts';
+import {
+  createApplicationSession,
+  createWorkspaceSession,
+  normalizeWorkspaceSession,
+} from '@hearth/core';
 import type { RuntimeStorage } from './storage';
 import { HearthRuntimeError } from './errors.ts';
 
@@ -31,7 +42,9 @@ export class SessionSnapshotStore {
     const cached = this.workspaceSessions.get(workspaceId);
     if (cached) return cached;
     const persisted = this.storage.getWorkspaceSession(workspaceId);
-    const session = persisted ? normalizeWorkspaceSession(persisted) : createWorkspaceSession(workspaceId);
+    const session = persisted
+      ? normalizeWorkspaceSession(persisted)
+      : createWorkspaceSession(workspaceId);
     this.workspaceSessions.set(workspaceId, session);
     // Persist only when structural migration or reference repair changed the durable snapshot.
     if (persisted && JSON.stringify(session) !== JSON.stringify(persisted)) {
@@ -58,8 +71,18 @@ export class SessionSnapshotStore {
     for (const tab of previous.tabs) {
       if (tab.kind !== 'chat' || tab.status !== 'ready' || !('threadId' in tab)) continue;
       const next = session.tabs.find((candidate) => candidate.id === tab.id);
-      if (next && (next.kind !== 'chat' || next.status !== 'ready' || !('threadId' in next) || next.threadId !== tab.threadId || next.workspaceId !== tab.workspaceId)) {
-        throw new HearthRuntimeError('CHAT_TAB_BINDING_IMMUTABLE', 'A Chat tab cannot be rebound to another Thread.');
+      if (
+        next &&
+        (next.kind !== 'chat' ||
+          next.status !== 'ready' ||
+          !('threadId' in next) ||
+          next.threadId !== tab.threadId ||
+          next.workspaceId !== tab.workspaceId)
+      ) {
+        throw new HearthRuntimeError(
+          'CHAT_TAB_BINDING_IMMUTABLE',
+          'A Chat tab cannot be rebound to another Thread.',
+        );
       }
     }
     this.workspaceSessions.set(session.workspaceId, session);
@@ -107,11 +130,11 @@ export class SessionSnapshotStore {
             diskBaseline: tab.diskBaseline,
           });
         } else if (
-          tab.kind === 'git-diff'
-          && tab.status === 'ready'
-          && tab.dirtyDraftContent !== undefined
-          && tab.source.kind === 'status'
-          && tab.source.area === 'unstaged'
+          tab.kind === 'git-diff' &&
+          tab.status === 'ready' &&
+          tab.dirtyDraftContent !== undefined &&
+          tab.source.kind === 'status' &&
+          tab.source.area === 'unstaged'
         ) {
           result.push({
             workspaceId: session.workspaceId,
@@ -127,7 +150,8 @@ export class SessionSnapshotStore {
   }
 
   getApplication(): ApplicationSession {
-    if (!this.applicationSession) this.applicationSession = this.storage.getApplicationSession() ?? createApplicationSession();
+    if (!this.applicationSession)
+      this.applicationSession = this.storage.getApplicationSession() ?? createApplicationSession();
     return this.applicationSession;
   }
 
@@ -142,9 +166,12 @@ export class SessionSnapshotStore {
   /** Persists all current dirty snapshots in bounded transactions. */
   flush(): void {
     this.clearTimers();
-    const workspaceSessions = [...this.dirtyWorkspaceIds].map((workspaceId) => this.workspaceSessions.get(workspaceId)).filter((session): session is WorkspaceSession => Boolean(session));
+    const workspaceSessions = [...this.dirtyWorkspaceIds]
+      .map((workspaceId) => this.workspaceSessions.get(workspaceId))
+      .filter((session): session is WorkspaceSession => Boolean(session));
     if (workspaceSessions.length > 0) this.storage.saveWorkspaceSessions(workspaceSessions);
-    if (this.applicationDirty && this.applicationSession) this.storage.saveApplicationSession(this.applicationSession);
+    if (this.applicationDirty && this.applicationSession)
+      this.storage.saveApplicationSession(this.applicationSession);
     this.dirtyWorkspaceIds.clear();
     this.applicationDirty = false;
   }

@@ -6,20 +6,27 @@ import { installNativeScrollbarActivity } from './scrollbar-activity';
 
 /** Synchronizes native preference changes and transient DOM scrollbar activity. */
 export function ScrollbarProvider({ children }: { children: ReactNode }) {
-  const { resolvedScrollbarVisibility, scrollbarPreference, syncSystemScrollbarVisibility } = useAppStore(useShallow((state) => ({
-    resolvedScrollbarVisibility: state.resolvedScrollbarVisibility,
-    scrollbarPreference: state.scrollbarPreference,
-    syncSystemScrollbarVisibility: state.syncSystemScrollbarVisibility,
-  })));
+  const { resolvedScrollbarVisibility, scrollbarPreference, syncSystemScrollbarVisibility } =
+    useAppStore(
+      useShallow((state) => ({
+        resolvedScrollbarVisibility: state.resolvedScrollbarVisibility,
+        scrollbarPreference: state.scrollbarPreference,
+        syncSystemScrollbarVisibility: state.syncSystemScrollbarVisibility,
+      })),
+    );
 
   useEffect(() => {
     if (scrollbarPreference !== 'system') return undefined;
     let active = true;
     const refresh = async (): Promise<void> => {
-      const visibility = await window.hearth.system.getScrollbarVisibility().catch(() => 'transient' as const);
+      const visibility = await window.hearth.system
+        .getScrollbarVisibility()
+        .catch(() => 'transient' as const);
       if (active) syncSystemScrollbarVisibility(visibility);
     };
-    const onFocus = (): void => { void refresh(); };
+    const onFocus = (): void => {
+      void refresh();
+    };
     const removeResumeListener = window.hearth.system.onResume(onFocus);
     window.addEventListener('focus', onFocus);
     return () => {

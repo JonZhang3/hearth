@@ -1,22 +1,11 @@
-"use client";
+'use client';
 
-import {
-  type CSSProperties,
-  Fragment,
-  useEffect,
-  useState,
-} from "react";
-import { createHighlighter, type Highlighter } from "shiki";
-import { cn } from "@hearth/ui/lib/utils";
+import { type CSSProperties, Fragment, useEffect, useState } from 'react';
+import { createHighlighter, type Highlighter } from 'shiki';
+import { cn } from '@hearth/ui/lib/utils';
 
 export type AgentCodeLanguage =
-  | "bash"
-  | "diff"
-  | "json"
-  | "markdown"
-  | "text"
-  | "tsx"
-  | "typescript";
+  'bash' | 'diff' | 'json' | 'markdown' | 'text' | 'tsx' | 'typescript';
 
 export interface AgentCodeToken {
   content: string;
@@ -39,8 +28,8 @@ export interface AgentCodeLineProps {
   className?: string;
 }
 
-const LIGHT_THEME = "github-light-high-contrast";
-const DARK_THEME = "github-dark-high-contrast";
+const LIGHT_THEME = 'github-light-high-contrast';
+const DARK_THEME = 'github-dark-high-contrast';
 const TOKEN_CACHE_LIMIT = 160;
 let agentCodeHighlighter: Promise<Highlighter> | null = null;
 const tokenCache = new Map<string, AgentCodeTokenLines>();
@@ -49,7 +38,7 @@ function getAgentCodeHighlighter() {
   if (!agentCodeHighlighter) {
     agentCodeHighlighter = createHighlighter({
       themes: [LIGHT_THEME, DARK_THEME],
-      langs: ["bash", "diff", "json", "markdown", "tsx", "typescript"],
+      langs: ['bash', 'diff', 'json', 'markdown', 'tsx', 'typescript'],
     });
   }
   return agentCodeHighlighter;
@@ -77,11 +66,7 @@ function writeTokenCache(key: string, value: AgentCodeTokenLines) {
   }
 }
 
-export function useAgentCodeTokens(
-  code: string,
-  language: AgentCodeLanguage,
-  refresh = true,
-) {
+export function useAgentCodeTokens(code: string, language: AgentCodeLanguage, refresh = true) {
   const key = tokenCacheKey(code, language);
   const cached = tokenCache.get(key);
   const [result, setResult] = useState<{
@@ -117,7 +102,7 @@ export function useAgentCodeTokens(
             light: token.variants.light?.color,
             dark: token.variants.dark?.color,
           })),
-      );
+        );
       writeTokenCache(key, lines);
       setResult({ key, code, language, lines });
     });
@@ -133,11 +118,7 @@ export function useAgentCodeTokens(
   return null;
 }
 
-export function AgentCodeLine({
-  code,
-  tokens,
-  className,
-}: AgentCodeLineProps) {
+export function AgentCodeLine({ code, tokens, className }: AgentCodeLineProps) {
   return (
     <span className={className}>
       {tokens
@@ -146,8 +127,8 @@ export function AgentCodeLine({
               key={`${token.offset}-${token.content}`}
               style={
                 {
-                  "--agent-code-light": token.light ?? "currentColor",
-                  "--agent-code-dark": token.dark ?? token.light ?? "currentColor",
+                  '--agent-code-light': token.light ?? 'currentColor',
+                  '--agent-code-dark': token.dark ?? token.light ?? 'currentColor',
                 } as CSSProperties
               }
               className="text-[var(--agent-code-light)] dark:text-[var(--agent-code-dark)]"
@@ -160,14 +141,10 @@ export function AgentCodeLine({
   );
 }
 
-export function AgentCode({
-  code,
-  language = "bash",
-  className,
-}: AgentCodeProps) {
+export function AgentCode({ code, language = 'bash', className }: AgentCodeProps) {
   const tokens = useAgentCodeTokens(code, language);
   let offset = 0;
-  const lines = code.split("\n").map((content) => {
+  const lines = code.split('\n').map((content) => {
     const line = { content, offset };
     offset += content.length + 1;
     return line;
@@ -176,7 +153,7 @@ export function AgentCode({
   return (
     <pre
       className={cn(
-        "code-font-size m-0 overflow-x-auto whitespace-pre font-mono text-foreground/85",
+        'code-font-size m-0 overflow-x-auto whitespace-pre font-mono text-foreground/85',
         className,
       )}
     >
@@ -184,7 +161,7 @@ export function AgentCode({
         {lines.map((line, index) => (
           <Fragment key={line.offset}>
             <AgentCodeLine code={line.content} tokens={tokens?.[index]} />
-            {index < lines.length - 1 ? "\n" : null}
+            {index < lines.length - 1 ? '\n' : null}
           </Fragment>
         ))}
       </code>

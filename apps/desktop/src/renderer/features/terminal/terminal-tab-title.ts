@@ -1,6 +1,6 @@
 /** Returns the final directory component for POSIX and Windows paths. */
 export function terminalDirectoryName(cwd: string): string {
-  const trimmed = cwd.replace(/[\\/]+$/u, "");
+  const trimmed = cwd.replace(/[\\/]+$/u, '');
   if (!trimmed) return cwd;
   return trimmed.split(/[\\/]/u).at(-1) ?? cwd;
 }

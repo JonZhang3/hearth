@@ -18,14 +18,33 @@ describe('model selection', () => {
   });
 
   test('keeps supported effort and replaces unsupported effort', () => {
-    expect(getReasoningEffort(normalizeModelSelection({ instanceId, model: model.id, options: { reasoningEffort: 'high' } }, model))).toBe('high');
-    expect(getReasoningEffort(normalizeModelSelection({ instanceId, model: model.id, options: { reasoningEffort: 'max' } }, model))).toBe('medium');
+    expect(
+      getReasoningEffort(
+        normalizeModelSelection(
+          { instanceId, model: model.id, options: { reasoningEffort: 'high' } },
+          model,
+        ),
+      ),
+    ).toBe('high');
+    expect(
+      getReasoningEffort(
+        normalizeModelSelection(
+          { instanceId, model: model.id, options: { reasoningEffort: 'max' } },
+          model,
+        ),
+      ),
+    ).toBe('medium');
   });
 
   test('removes effort for models that do not support it', () => {
     const selection = normalizeModelSelection(
       { instanceId, model: 'model-b', options: { reasoningEffort: 'high' } },
-      ProviderModelSchema.parse({ id: 'model-b', name: 'Model B', reasoningEfforts: [], serviceTiers: [] }),
+      ProviderModelSchema.parse({
+        id: 'model-b',
+        name: 'Model B',
+        reasoningEfforts: [],
+        serviceTiers: [],
+      }),
     );
     expect(selection.options).toBeUndefined();
   });

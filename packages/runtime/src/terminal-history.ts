@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 const PANE_LIMIT_BYTES = 5 * 1024 * 1024;
@@ -28,7 +36,10 @@ export class TerminalHistoryStore {
   private readonly globalLimitBytes: number;
   private readonly flushDelayMs: number;
 
-  constructor(private readonly rootPath: string, options: TerminalHistoryStoreOptions = {}) {
+  constructor(
+    private readonly rootPath: string,
+    options: TerminalHistoryStoreOptions = {},
+  ) {
     this.paneLimitBytes = options.paneLimitBytes ?? PANE_LIMIT_BYTES;
     this.globalLimitBytes = options.globalLimitBytes ?? GLOBAL_LIMIT_BYTES;
     this.flushDelayMs = options.flushDelayMs ?? FLUSH_DELAY_MS;
@@ -55,7 +66,11 @@ export class TerminalHistoryStore {
     const entry = this.entries.get(key);
     if (entry?.timer) clearTimeout(entry.timer);
     this.entries.delete(key);
-    try { unlinkSync(this.path(key)); } catch { /* Deletion is idempotent. */ }
+    try {
+      unlinkSync(this.path(key));
+    } catch {
+      /* Deletion is idempotent. */
+    }
   }
 
   setActive(workspaceId: string, paneId: string, active: boolean): void {
@@ -97,7 +112,9 @@ export class TerminalHistoryStore {
       try {
         unlinkSync(join(this.rootPath, file.name));
         total -= file.stats.size;
-      } catch { /* A concurrently opened history remains for the next quota pass. */ }
+      } catch {
+        /* A concurrently opened history remains for the next quota pass. */
+      }
     }
   }
 
@@ -111,8 +128,11 @@ export class TerminalHistoryStore {
   }
 
   private readEntryData(key: string): Buffer {
-    try { return this.clampTail(readFileSync(this.path(key))); }
-    catch { return Buffer.alloc(0); }
+    try {
+      return this.clampTail(readFileSync(this.path(key)));
+    } catch {
+      return Buffer.alloc(0);
+    }
   }
 
   /** Appends one chunk and evicts only the oldest bytes required by the pane quota. */

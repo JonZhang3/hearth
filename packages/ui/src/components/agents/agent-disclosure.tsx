@@ -1,20 +1,19 @@
-"use client";
+'use client';
 
-import { motion, type HTMLMotionProps, useReducedMotion } from "motion/react";
-import type { CSSProperties } from "react";
-import { EASE_OUT } from "@hearth/ui/lib/ease";
-import { cn } from "@hearth/ui/lib/utils";
+import { motion, type HTMLMotionProps, useReducedMotion } from 'motion/react';
+import type { CSSProperties } from 'react';
+import { EASE_OUT } from '@hearth/ui/lib/ease';
+import { cn } from '@hearth/ui/lib/utils';
 
-export interface AgentDisclosureProps
-  extends Omit<HTMLMotionProps<"div">, "animate" | "initial"> {
+export interface AgentDisclosureProps extends Omit<HTMLMotionProps<'div'>, 'animate' | 'initial'> {
   open: boolean;
-  openHeight?: CSSProperties["height"];
+  openHeight?: CSSProperties['height'];
 }
 
 /** Shared transform-only reveal for collapsible agent content. */
 export function AgentDisclosure({
   open,
-  openHeight = "auto",
+  openHeight = 'auto',
   className,
   style,
   transition,
@@ -33,7 +32,7 @@ export function AgentDisclosure({
           ? { opacity: open ? 1 : 0 }
           : {
               opacity: open ? 1 : 0,
-              clipPath: open ? "inset(0 0 0% 0)" : "inset(0 0 100% 0)",
+              clipPath: open ? 'inset(0 0 0% 0)' : 'inset(0 0 100% 0)',
               y: open ? 0 : -4,
             }
       }
@@ -43,12 +42,12 @@ export function AgentDisclosure({
           ease: EASE_OUT,
         }
       }
-      className={cn("overflow-hidden", className)}
+      className={cn('overflow-hidden', className)}
       style={{
         ...style,
         height: open ? openHeight : 0,
-        pointerEvents: open ? undefined : "none",
-        transformOrigin: "top",
+        pointerEvents: open ? undefined : 'none',
+        transformOrigin: 'top',
       }}
     />
   );

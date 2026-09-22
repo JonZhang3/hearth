@@ -17,8 +17,12 @@ export function reconcileFileExplorerChanges(
   event: FileChangedEvent,
   loadedDirectories: ReadonlyMap<string, readonly DirectoryEntry[]>,
 ): FileExplorerWatchAction {
-  if (event.overflow || event.changes.some(({ relativePath }) =>
-    relativePath === '.gitignore' || relativePath.endsWith('/.gitignore'))) {
+  if (
+    event.overflow ||
+    event.changes.some(
+      ({ relativePath }) => relativePath === '.gitignore' || relativePath.endsWith('/.gitignore'),
+    )
+  ) {
     return { fullRefresh: true, purgeSubtrees: [], refreshDirectories: [] };
   }
 
@@ -28,7 +32,9 @@ export function reconcileFileExplorerChanges(
   for (const change of event.changes) {
     const parentPath = parentRelativePath(change.relativePath);
     const parentEntries = loadedDirectories.get(parentPath);
-    const knownEntry = parentEntries?.find(({ relativePath }) => relativePath === change.relativePath);
+    const knownEntry = parentEntries?.find(
+      ({ relativePath }) => relativePath === change.relativePath,
+    );
 
     if (change.change === 'created') {
       if (parentEntries) refreshDirectories.add(parentPath);
@@ -36,7 +42,8 @@ export function reconcileFileExplorerChanges(
     }
 
     if (change.change === 'deleted') {
-      if (knownEntry?.kind === 'directory' || change.isDirectory) purgeSubtrees.add(change.relativePath);
+      if (knownEntry?.kind === 'directory' || change.isDirectory)
+        purgeSubtrees.add(change.relativePath);
       if (parentEntries) refreshDirectories.add(parentPath);
       continue;
     }

@@ -10,39 +10,50 @@ export const CodexJsonRpcMessageSchema = z.looseObject({
 });
 
 export const CodexAccountReadResultSchema = z.looseObject({
-  account: z.looseObject({
-    type: z.string().optional(),
-    email: z.string().optional(),
-    planType: z.string().optional(),
-  }).nullable().optional(),
+  account: z
+    .looseObject({
+      type: z.string().optional(),
+      email: z.string().optional(),
+      planType: z.string().optional(),
+    })
+    .nullable()
+    .optional(),
   requiresOpenaiAuth: z.boolean().optional(),
 });
 
 export const CodexModelListResultSchema = z.looseObject({
-  data: z.array(z.looseObject({
-    id: z.string().optional(),
-    model: z.string().optional(),
-    displayName: z.string().optional(),
-    isDefault: z.boolean().optional(),
-    defaultReasoningEffort: z.string().optional(),
-    supportedReasoningEfforts: z.array(z.unknown()).optional(),
-    serviceTiers: z.array(z.unknown()).optional(),
-    additionalSpeedTiers: z.array(z.string()).optional(),
-    supportedServiceTiers: z.array(z.unknown()).optional(),
-    defaultServiceTier: z.string().nullable().optional(),
-  })).optional(),
-  models: z.array(z.looseObject({
-    id: z.string().optional(),
-    model: z.string().optional(),
-    displayName: z.string().optional(),
-    isDefault: z.boolean().optional(),
-    defaultReasoningEffort: z.string().optional(),
-    supportedReasoningEfforts: z.array(z.unknown()).optional(),
-    serviceTiers: z.array(z.unknown()).optional(),
-    additionalSpeedTiers: z.array(z.string()).optional(),
-    supportedServiceTiers: z.array(z.unknown()).optional(),
-    defaultServiceTier: z.string().nullable().optional(),
-  })).optional(),
+  data: z
+    .array(
+      z.looseObject({
+        id: z.string().optional(),
+        model: z.string().optional(),
+        displayName: z.string().optional(),
+        isDefault: z.boolean().optional(),
+        defaultReasoningEffort: z.string().optional(),
+        supportedReasoningEfforts: z.array(z.unknown()).optional(),
+        serviceTiers: z.array(z.unknown()).optional(),
+        additionalSpeedTiers: z.array(z.string()).optional(),
+        supportedServiceTiers: z.array(z.unknown()).optional(),
+        defaultServiceTier: z.string().nullable().optional(),
+      }),
+    )
+    .optional(),
+  models: z
+    .array(
+      z.looseObject({
+        id: z.string().optional(),
+        model: z.string().optional(),
+        displayName: z.string().optional(),
+        isDefault: z.boolean().optional(),
+        defaultReasoningEffort: z.string().optional(),
+        supportedReasoningEfforts: z.array(z.unknown()).optional(),
+        serviceTiers: z.array(z.unknown()).optional(),
+        additionalSpeedTiers: z.array(z.string()).optional(),
+        supportedServiceTiers: z.array(z.unknown()).optional(),
+        defaultServiceTier: z.string().nullable().optional(),
+      }),
+    )
+    .optional(),
   nextCursor: z.string().nullable().optional(),
 });
 

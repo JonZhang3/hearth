@@ -22,7 +22,8 @@
  * Animates `top` rather than `transform`: rows carry the Plan card's sticky collapse trigger,
  * and a transformed ancestor disables `position: sticky` throughout its subtree. */
 .chat-timeline-row-motion {
-  transition: top var(--chat-disclosure-duration, var(--chat-disclosure-enter)) var(--chat-disclosure-ease);
+  transition: top var(--chat-disclosure-duration, var(--chat-disclosure-enter))
+    var(--chat-disclosure-ease);
   will-change: top;
 }
 
@@ -100,28 +101,40 @@ body,
 }
 
 @layer base {
-  :where(html[data-pointer-cursor="enabled"] :is(
-    a[href],
-    area[href],
-    button:not(:disabled),
-    input:not(:disabled):is([type="button"], [type="checkbox"], [type="color"], [type="file"], [type="radio"], [type="range"], [type="reset"], [type="submit"]),
-    label:has(:is(button, input, select):not(:disabled)),
-    select:not(:disabled),
-    summary,
-    [role="button"],
-    [role="checkbox"],
-    [role="link"],
-    [role="menuitem"],
-    [role="menuitemcheckbox"],
-    [role="menuitemradio"],
-    [role="option"],
-    [role="radio"],
-    [role="scrollbar"],
-    [role="slider"],
-    [role="switch"],
-    [role="tab"],
-    [role="treeitem"]
-  ):not(:disabled):not([aria-disabled="true"]):not([data-disabled])) {
+  :where(
+    html[data-pointer-cursor="enabled"]
+      :is(
+        a[href],
+        area[href],
+        button:not(:disabled),
+        input:not(:disabled):is(
+            [type="button"],
+            [type="checkbox"],
+            [type="color"],
+            [type="file"],
+            [type="radio"],
+            [type="range"],
+            [type="reset"],
+            [type="submit"]
+          ),
+        label:has(:is(button, input, select):not(:disabled)),
+        select:not(:disabled),
+        summary,
+        [role="button"],
+        [role="checkbox"],
+        [role="link"],
+        [role="menuitem"],
+        [role="menuitemcheckbox"],
+        [role="menuitemradio"],
+        [role="option"],
+        [role="radio"],
+        [role="scrollbar"],
+        [role="slider"],
+        [role="switch"],
+        [role="tab"],
+        [role="treeitem"]
+      ):not(:disabled):not([aria-disabled="true"]):not([data-disabled])
+  ) {
     cursor: pointer;
   }
 }
@@ -222,10 +235,8 @@ body,
 
 .sidebar-resize-handle:active::after,
 .workspace-split-resize-handle[data-resizing]::after,
-body[data-sidebar-resizing="left"]
-  .sidebar-resize-handle[data-resize-side="left"]::after,
-body[data-sidebar-resizing="right"]
-  .sidebar-resize-handle[data-resize-side="right"]::after {
+body[data-sidebar-resizing="left"] .sidebar-resize-handle[data-resize-side="left"]::after,
+body[data-sidebar-resizing="right"] .sidebar-resize-handle[data-resize-side="right"]::after {
   opacity: 1;
   background: linear-gradient(
     var(--resize-highlight-direction, to bottom),
@@ -288,14 +299,11 @@ body[data-sidebar-resizing] {
 }
 
 [data-source-control-section]:has(
-    > .source-control-section-resize-handle:is(:hover, :focus-visible, :active)
-  ),
-body[data-source-control-resizing="commits"]
-  [data-source-control-section="commits"],
-body[data-source-control-resizing="branches"]
-  [data-source-control-section="branches"],
-body[data-source-control-resizing="remotes"]
-  [data-source-control-section="remotes"] {
+  > .source-control-section-resize-handle:is(:hover, :focus-visible, :active)
+),
+body[data-source-control-resizing="commits"] [data-source-control-section="commits"],
+body[data-source-control-resizing="branches"] [data-source-control-section="branches"],
+body[data-source-control-resizing="remotes"] [data-source-control-section="remotes"] {
   overflow: visible;
   border-top-color: transparent;
 }
@@ -308,12 +316,7 @@ body[data-source-control-resizing="branches"]
 body[data-source-control-resizing="remotes"]
   .source-control-section-resize-handle[data-resize-section="remotes"]::after {
   opacity: 1;
-  background: linear-gradient(
-    to right,
-    transparent,
-    var(--primary),
-    transparent
-  );
+  background: linear-gradient(to right, transparent, var(--primary), transparent);
 }
 
 .source-control-section-resize-handle[data-disabled="true"] {
@@ -361,20 +364,14 @@ body[data-sidebar-resizing="right"] .workspace-tools-sidebar {
   width: var(--scrollbar-track-size) !important;
 }
 
-.terminal-host
-  .xterm
-  .xterm-scrollable-element
-  > :is(.xterm-visible, .visible) {
+.terminal-host .xterm .xterm-scrollable-element > :is(.xterm-visible, .visible) {
   z-index: 11;
   opacity: 1;
   background: transparent;
   transition: opacity 100ms linear;
 }
 
-.terminal-host
-  .xterm
-  .xterm-scrollable-element
-  > :is(.xterm-invisible, .invisible) {
+.terminal-host .xterm .xterm-scrollable-element > :is(.xterm-invisible, .invisible) {
   opacity: 0;
   pointer-events: none;
 }
@@ -397,7 +394,10 @@ html[data-scrollbar-visibility="always"]
 }
 
 /* Ignore xterm's internal fade clock; the shared activity deadline owns visibility. */
-html[data-scrollbar-visibility="transient"] .terminal-host .xterm .xterm-scrollable-element
+html[data-scrollbar-visibility="transient"]
+  .terminal-host
+  .xterm
+  .xterm-scrollable-element
   > :is(.xterm-visible, .visible, .xterm-invisible, .invisible) {
   opacity: 0;
   pointer-events: none;
@@ -405,8 +405,13 @@ html[data-scrollbar-visibility="transient"] .terminal-host .xterm .xterm-scrolla
 }
 
 html[data-scrollbar-visibility="transient"]
-  .terminal-host[data-scrollbar-overflow="true"]:is(:hover, [data-scrollbar-active], [data-scrollbar-dragging])
-  .xterm .xterm-scrollable-element
+  .terminal-host[data-scrollbar-overflow="true"]:is(
+    :hover,
+    [data-scrollbar-active],
+    [data-scrollbar-dragging]
+  )
+  .xterm
+  .xterm-scrollable-element
   > :is(.xterm-visible, .visible, .xterm-invisible, .invisible) {
   z-index: 11;
   opacity: 1;
@@ -431,7 +436,9 @@ html[data-scrollbar-visibility="transient"]
   .xterm-scrollable-element
   > :is(.xterm-scrollbar.xterm-vertical, .scrollbar.vertical)
   > :is(.xterm-slider, .slider):hover,
-.terminal-host:hover .xterm .xterm-scrollable-element
+.terminal-host:hover
+  .xterm
+  .xterm-scrollable-element
   > :is(.xterm-scrollbar.xterm-vertical, .scrollbar.vertical)
   > :is(.xterm-slider, .slider) {
   background-color: var(--scrollbar-thumb-hover) !important;
@@ -479,27 +486,52 @@ html[data-scrollbar-visibility="transient"] :where(*):hover {
   background: var(--scrollbar-track);
 }
 
-:is(.file-monaco-editor-host, .file-monaco-diff-host) .monaco-scrollable-element > .scrollbar > .slider {
+:is(.file-monaco-editor-host, .file-monaco-diff-host)
+  .monaco-scrollable-element
+  > .scrollbar
+  > .slider {
   border-radius: var(--scrollbar-thumb-radius);
   background: var(--scrollbar-thumb);
 }
 
-:is(.file-monaco-editor-host, .file-monaco-diff-host):hover .monaco-scrollable-element > .scrollbar > .slider {
+:is(.file-monaco-editor-host, .file-monaco-diff-host):hover
+  .monaco-scrollable-element
+  > .scrollbar
+  > .slider {
   background: var(--scrollbar-thumb-hover);
 }
 
-:is(.file-monaco-editor-host, .file-monaco-diff-host) .monaco-scrollable-element > .scrollbar > .slider.active {
+:is(.file-monaco-editor-host, .file-monaco-diff-host)
+  .monaco-scrollable-element
+  > .scrollbar
+  > .slider.active {
   background: var(--scrollbar-thumb-active);
 }
 
-html[data-scrollbar-visibility="transient"] .file-monaco-editor-host .monaco-scrollable-element > .scrollbar,
-html[data-scrollbar-visibility="transient"] .file-monaco-diff-host .monaco-scrollable-element > .scrollbar {
+html[data-scrollbar-visibility="transient"]
+  .file-monaco-editor-host
+  .monaco-scrollable-element
+  > .scrollbar,
+html[data-scrollbar-visibility="transient"]
+  .file-monaco-diff-host
+  .monaco-scrollable-element
+  > .scrollbar {
   opacity: 0;
   pointer-events: none;
 }
 
-html[data-scrollbar-visibility="always"] :is(.file-monaco-editor-host, .file-monaco-diff-host) .monaco-scrollable-element > .scrollbar.visible,
-html[data-scrollbar-visibility="transient"] :is(.file-monaco-editor-host, .file-monaco-diff-host):is(:hover, [data-scrollbar-active], [data-scrollbar-dragging]) .monaco-scrollable-element > .scrollbar.visible {
+html[data-scrollbar-visibility="always"]
+  :is(.file-monaco-editor-host, .file-monaco-diff-host)
+  .monaco-scrollable-element
+  > .scrollbar.visible,
+html[data-scrollbar-visibility="transient"]
+  :is(.file-monaco-editor-host, .file-monaco-diff-host):is(
+    :hover,
+    [data-scrollbar-active],
+    [data-scrollbar-dragging]
+  )
+  .monaco-scrollable-element
+  > .scrollbar.visible {
   z-index: 11;
   opacity: 1;
   pointer-events: auto;
@@ -536,7 +568,8 @@ html[data-scrollbar-visibility="transient"] .file-monaco-diff-host .diffViewport
 }
 
 html[data-scrollbar-visibility="transient"]
-  .file-monaco-diff-host:is(:hover, [data-scrollbar-active], [data-scrollbar-dragging]) .diffViewport::before {
+  .file-monaco-diff-host:is(:hover, [data-scrollbar-active], [data-scrollbar-dragging])
+  .diffViewport::before {
   opacity: 1;
 }
 
@@ -549,7 +582,10 @@ html[data-scrollbar-visibility="transient"]
   .file-monaco-editor-host .monaco-scrollable-element > .scrollbar,
   .file-monaco-diff-host .monaco-scrollable-element > .scrollbar,
   .file-monaco-diff-host .diffViewport::before,
-  .terminal-host .xterm .xterm-scrollable-element > :is(.xterm-visible, .visible, .xterm-invisible, .invisible) {
+  .terminal-host
+    .xterm
+    .xterm-scrollable-element
+    > :is(.xterm-visible, .visible, .xterm-invisible, .invisible) {
     transition: none;
   }
 }

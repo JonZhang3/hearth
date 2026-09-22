@@ -76,15 +76,16 @@ export function projectHistoryFileRows(
   }
 
   const rows: CommitFileDisplayRow[] = [];
-  for (const projected of projectSourceControlFileTree(
-    files,
-    (path) => collapsedPaths.has(getHistoryDirectoryExpansionKey(scope, path)),
+  for (const projected of projectSourceControlFileTree(files, (path) =>
+    collapsedPaths.has(getHistoryDirectoryExpansionKey(scope, path)),
   )) {
     if (projected.kind === 'file') {
       rows.push(createFileRow(scope, projected.file, projected.depth, false));
       continue;
     }
-    const collapseKeys = projected.compactPaths.map((path) => getHistoryDirectoryExpansionKey(scope, path));
+    const collapseKeys = projected.compactPaths.map((path) =>
+      getHistoryDirectoryExpansionKey(scope, path),
+    );
     rows.push({
       id: `history-directory:${scope}:${projected.path}`,
       kind: 'directory',

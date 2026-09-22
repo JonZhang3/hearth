@@ -24,13 +24,19 @@ let preferencesCache: StoredPreferences | undefined;
 function storedPreferences(): StoredPreferences {
   if (preferencesCache) return preferencesCache;
   try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Record<string, Partial<Record<keyof ProviderModelPreferences, unknown>>>;
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Record<
+      string,
+      Partial<Record<keyof ProviderModelPreferences, unknown>>
+    >;
     preferencesCache = Object.fromEntries(
-      Object.entries(parsed).map(([instanceId, value]) => [instanceId, {
-        favoriteIds: stringArray(value.favoriteIds),
-        orderedIds: stringArray(value.orderedIds),
-        hiddenIds: stringArray(value.hiddenIds),
-      }]),
+      Object.entries(parsed).map(([instanceId, value]) => [
+        instanceId,
+        {
+          favoriteIds: stringArray(value.favoriteIds),
+          orderedIds: stringArray(value.orderedIds),
+          hiddenIds: stringArray(value.hiddenIds),
+        },
+      ]),
     );
   } catch {
     preferencesCache = {};
@@ -39,15 +45,24 @@ function storedPreferences(): StoredPreferences {
 }
 
 /** Reads one Provider instance's model presentation preferences defensively. */
-export function readProviderModelPreferences(instanceId: ProviderInstanceId): ProviderModelPreferences {
+export function readProviderModelPreferences(
+  instanceId: ProviderInstanceId,
+): ProviderModelPreferences {
   const value = storedPreferences()[instanceId];
   return value
-    ? { favoriteIds: [...value.favoriteIds], orderedIds: [...value.orderedIds], hiddenIds: [...value.hiddenIds] }
+    ? {
+        favoriteIds: [...value.favoriteIds],
+        orderedIds: [...value.orderedIds],
+        hiddenIds: [...value.hiddenIds],
+      }
     : { ...EMPTY_PREFERENCES };
 }
 
 /** Merges and persists one preference patch without erasing unrelated presentation choices. */
-export function writeProviderModelPreferences(instanceId: ProviderInstanceId, patch: Partial<ProviderModelPreferences>): void {
+export function writeProviderModelPreferences(
+  instanceId: ProviderInstanceId,
+  patch: Partial<ProviderModelPreferences>,
+): void {
   const stored = storedPreferences();
   const current = stored[instanceId] ?? EMPTY_PREFERENCES;
   stored[instanceId] = {
@@ -56,11 +71,16 @@ export function writeProviderModelPreferences(instanceId: ProviderInstanceId, pa
     hiddenIds: uniqueStrings(patch.hiddenIds ?? current.hiddenIds),
   };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
-  window.dispatchEvent(new CustomEvent(PROVIDER_MODEL_PREFERENCES_CHANGED, { detail: { instanceId } }));
+  window.dispatchEvent(
+    new CustomEvent(PROVIDER_MODEL_PREFERENCES_CHANGED, { detail: { instanceId } }),
+  );
 }
 
 /** Applies the persisted presentation order without giving favorites sorting priority. */
-export function orderProviderModels<T extends { id: string }>(models: readonly T[], preferences: ProviderModelPreferences): T[] {
+export function orderProviderModels<T extends { id: string }>(
+  models: readonly T[],
+  preferences: ProviderModelPreferences,
+): T[] {
   const ranks = new Map(preferences.orderedIds.map((id, index) => [id, index]));
   return models
     .map((model, discoveryIndex) => ({ model, discoveryIndex }))
@@ -78,18 +98,32 @@ export function orderProviderModels<T extends { id: string }>(models: readonly T
 }
 
 /** Returns available models in the shared presentation order. */
-export function availableProviderModels<T extends { id: string; availability?: string }>(models: readonly T[], preferences: ProviderModelPreferences): T[] {
-  return orderProviderModels(models.filter(({ availability }) => availability !== 'unavailable'), preferences);
+export function availableProviderModels<T extends { id: string; availability?: string }>(
+  models: readonly T[],
+  preferences: ProviderModelPreferences,
+): T[] {
+  return orderProviderModels(
+    models.filter(({ availability }) => availability !== 'unavailable'),
+    preferences,
+  );
 }
 
 /** Returns the ordered models that presentation surfaces may offer for selection. */
-export function selectableProviderModels<T extends { id: string; availability?: string }>(models: readonly T[], preferences: ProviderModelPreferences): T[] {
+export function selectableProviderModels<T extends { id: string; availability?: string }>(
+  models: readonly T[],
+  preferences: ProviderModelPreferences,
+): T[] {
   const hidden = new Set(preferences.hiddenIds);
   return availableProviderModels(models, preferences).filter(({ id }) => !hidden.has(id));
 }
 
 /** Reorders one visible model onto another visible model without mutating the catalog. */
-export function reorderProviderModels<T extends { id: string }>(models: readonly T[], preferences: ProviderModelPreferences, activeId: string, overId: string): string[] {
+export function reorderProviderModels<T extends { id: string }>(
+  models: readonly T[],
+  preferences: ProviderModelPreferences,
+  activeId: string,
+  overId: string,
+): string[] {
   const ordered = orderProviderModels(models, preferences);
   const ids = ordered.map(({ id }) => id);
   const activeIndex = ids.indexOf(activeId);
@@ -101,7 +135,11 @@ export function reorderProviderModels<T extends { id: string }>(models: readonly
 }
 
 /** Restores a hidden model after all currently visible models while preserving stale preference IDs. */
-export function restoreProviderModelOrder(visibleIds: readonly string[], orderedIds: readonly string[], restoredId: string): string[] {
+export function restoreProviderModelOrder(
+  visibleIds: readonly string[],
+  orderedIds: readonly string[],
+  restoredId: string,
+): string[] {
   const restoredOrder = [...visibleIds.filter((id) => id !== restoredId), restoredId];
   const restoredIds = new Set(restoredOrder);
   return [...restoredOrder, ...orderedIds.filter((id) => !restoredIds.has(id))];
@@ -112,5 +150,7 @@ function uniqueStrings(values: readonly string[]): string[] {
 }
 
 function stringArray(value: unknown): string[] {
-  return Array.isArray(value) ? uniqueStrings(value.filter((entry): entry is string => typeof entry === 'string')) : [];
+  return Array.isArray(value)
+    ? uniqueStrings(value.filter((entry): entry is string => typeof entry === 'string'))
+    : [];
 }

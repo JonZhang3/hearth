@@ -45,7 +45,9 @@ export interface SourceControlActionPolicy {
 const UNSTAGED_AREAS = new Set<GitFileArea>(['conflict', 'unstaged', 'untracked']);
 
 /** Derives every Changes composer action from one immutable Git status snapshot. */
-export function getSourceControlActionPolicy(input: SourceControlActionPolicyInput): SourceControlActionPolicy {
+export function getSourceControlActionPolicy(
+  input: SourceControlActionPolicyInput,
+): SourceControlActionPolicy {
   const hasStaged = input.areas.includes('staged');
   const hasUnstaged = input.areas.some((area) => UNSTAGED_AREAS.has(area));
   const hasUncommitted = hasStaged || hasUnstaged;
@@ -75,7 +77,12 @@ export function getSourceControlActionPolicy(input: SourceControlActionPolicyInp
     primary,
     menu: {
       commitAll: !mutationBlocked && input.hasMessage && hasUncommitted,
-      commitPush: !mutationBlocked && input.hasMessage && hasStaged && input.hasUpstream && input.behind === 0,
+      commitPush:
+        !mutationBlocked &&
+        input.hasMessage &&
+        hasStaged &&
+        input.hasUpstream &&
+        input.behind === 0,
       commitSync: !mutationBlocked && input.hasMessage && hasStaged && input.hasUpstream,
       amend: !input.busy && !operationActive && input.hasHead,
       signoff: !input.busy && !operationActive,
@@ -86,7 +93,12 @@ export function getSourceControlActionPolicy(input: SourceControlActionPolicyInp
       sync: !mutationBlocked && input.hasUpstream && (input.ahead > 0 || input.behind > 0),
       rebase: !mutationBlocked && input.hasTarget && !hasUncommitted,
       fetch: !mutationBlocked && input.hasRemote,
-      publish: !mutationBlocked && input.hasRemote && input.hasBranch && input.hasHead && !input.hasUpstream,
+      publish:
+        !mutationBlocked &&
+        input.hasRemote &&
+        input.hasBranch &&
+        input.hasHead &&
+        !input.hasUpstream,
     },
   };
 }

@@ -3,10 +3,19 @@ import { z } from 'zod';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { WorkspaceIdSchema } from './workspace.ts';
 
-export const FileRelativePathSchema = z.string().max(4096).refine(
-  (value) => value === '' || (!value.startsWith('/') && !value.startsWith('\\') && !/^[A-Za-z]:/.test(value) && !value.split(/[\\/]/).includes('..') && !value.includes('\0')),
-  { message: 'File path must stay relative to its Workspace.' },
-);
+export const FileRelativePathSchema = z
+  .string()
+  .max(4096)
+  .refine(
+    (value) =>
+      value === '' ||
+      (!value.startsWith('/') &&
+        !value.startsWith('\\') &&
+        !/^[A-Za-z]:/.test(value) &&
+        !value.split(/[\\/]/).includes('..') &&
+        !value.includes('\0')),
+    { message: 'File path must stay relative to its Workspace.' },
+  );
 export type FileRelativePath = z.infer<typeof FileRelativePathSchema>;
 
 export const FileReferenceResolutionSchema = z.object({
@@ -15,10 +24,19 @@ export const FileReferenceResolutionSchema = z.object({
 });
 export type FileReferenceResolution = z.infer<typeof FileReferenceResolutionSchema>;
 
-export const FileEntryNameSchema = z.string().min(1).max(255).refine(
-  (value) => value !== '.' && value !== '..' && !value.includes('/') && !value.includes('\\') && !value.includes('\0'),
-  { message: 'File name must be one direct path segment.' },
-);
+export const FileEntryNameSchema = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine(
+    (value) =>
+      value !== '.' &&
+      value !== '..' &&
+      !value.includes('/') &&
+      !value.includes('\\') &&
+      !value.includes('\0'),
+    { message: 'File name must be one direct path segment.' },
+  );
 export type FileEntryName = z.infer<typeof FileEntryNameSchema>;
 
 export const FileEntryKindSchema = z.enum(['directory', 'file', 'symlink']);
@@ -125,11 +143,15 @@ export const FileChangedEventSchema = z.object({
   workspaceId: WorkspaceIdSchema,
   origin: z.enum(['watch', 'lifecycle']).optional(),
   overflow: z.boolean(),
-  changes: z.array(z.object({
-    relativePath: FileRelativePathSchema,
-    change: z.enum(['created', 'changed', 'deleted']),
-    isDirectory: z.boolean().optional(),
-  })).max(5_000),
+  changes: z
+    .array(
+      z.object({
+        relativePath: FileRelativePathSchema,
+        change: z.enum(['created', 'changed', 'deleted']),
+        isDirectory: z.boolean().optional(),
+      }),
+    )
+    .max(5_000),
 });
 export type FileChangedEvent = z.infer<typeof FileChangedEventSchema>;
 

@@ -10,7 +10,11 @@ const config = ProviderInstanceConfigSchema.parse({
   binaryPath: 'opencode',
 });
 
-function stubOwner(idleTimeoutMs = 5): { owner: OpenCodeServerOwner; internal: any; counts: { starts: number; stops: number } } {
+function stubOwner(idleTimeoutMs = 5): {
+  owner: OpenCodeServerOwner;
+  internal: any;
+  counts: { starts: number; stops: number };
+} {
   const owner = new OpenCodeServerOwner(config, undefined, idleTimeoutMs);
   const internal = owner as any;
   const counts = { starts: 0, stops: 0 };
@@ -57,9 +61,11 @@ describe('OpenCode server lifecycle', () => {
   test('stops an unreferenced owned server immediately after a failed operation', async () => {
     const { owner, internal, counts } = stubOwner();
     internal.server = { url: 'http://localhost:1234' };
-    await expect(owner.withServer(new AbortController().signal, async () => {
-      throw new Error('inventory failed');
-    })).rejects.toThrow('inventory failed');
+    await expect(
+      owner.withServer(new AbortController().signal, async () => {
+        throw new Error('inventory failed');
+      }),
+    ).rejects.toThrow('inventory failed');
     expect(counts.stops).toBe(1);
   });
 

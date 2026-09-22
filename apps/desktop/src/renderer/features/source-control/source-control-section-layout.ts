@@ -77,7 +77,8 @@ export function resizeSourceControlSectionPairFromKey(
   if (key === 'ArrowUp') desiredCurrentHeight += SOURCE_CONTROL_SECTION_KEYBOARD_STEP;
   else if (key === 'ArrowDown') desiredCurrentHeight -= SOURCE_CONTROL_SECTION_KEYBOARD_STEP;
   else if (key === 'Home') desiredCurrentHeight = SOURCE_CONTROL_SECTION_MIN_HEIGHTS[currentId];
-  else if (key === 'End') desiredCurrentHeight = pairHeight - SOURCE_CONTROL_SECTION_MIN_HEIGHTS[previousId];
+  else if (key === 'End')
+    desiredCurrentHeight = pairHeight - SOURCE_CONTROL_SECTION_MIN_HEIGHTS[previousId];
   else return pair;
 
   return resizeSourceControlSectionPair({

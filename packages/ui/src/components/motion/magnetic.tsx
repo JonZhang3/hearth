@@ -1,10 +1,10 @@
-"use client";
+'use client';
 
-import { motion, useMotionValue, useReducedMotion, useSpring } from "motion/react";
-import { useRef, type ReactNode } from "react";
-import { SPRING_MOUSE } from "@hearth/ui/lib/ease";
-import { useHoverCapable } from "@hearth/ui/lib/hooks/use-hover-capable";
-import { cn } from "@hearth/ui/lib/utils";
+import { motion, useMotionValue, useReducedMotion, useSpring } from 'motion/react';
+import { useRef, type ReactNode } from 'react';
+import { SPRING_MOUSE } from '@hearth/ui/lib/ease';
+import { useHoverCapable } from '@hearth/ui/lib/hooks/use-hover-capable';
+import { cn } from '@hearth/ui/lib/utils';
 
 export interface MagneticProps {
   children: ReactNode;
@@ -42,7 +42,7 @@ export function Magnetic({ children, strength = 0.35, className }: MagneticProps
       onMouseMove={onMove}
       onMouseLeave={onLeave}
       style={{ x: sx, y: sy }}
-      className={cn("inline-block", className)}
+      className={cn('inline-block', className)}
     >
       {children}
     </motion.div>

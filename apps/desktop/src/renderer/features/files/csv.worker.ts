@@ -1,5 +1,11 @@
 type ParseMessage = { type: 'parse'; generation: number; content: string; delimiter: string };
-type RowsMessage = { type: 'rows'; generation: number; requestId: number; start: number; end: number };
+type RowsMessage = {
+  type: 'rows';
+  generation: number;
+  requestId: number;
+  start: number;
+  end: number;
+};
 
 let activeGeneration = 0;
 let rows: string[][] = [];
@@ -25,12 +31,24 @@ function parseCsv(source: string, delimiter: string): { rows: string[][]; maxCol
     const char = source[index]!;
     if (inQuotes) {
       if (char === '"') {
-        if (source[index + 1] === '"') { field += '"'; index += 1; } else inQuotes = false;
+        if (source[index + 1] === '"') {
+          field += '"';
+          index += 1;
+        } else inQuotes = false;
       } else field += char;
       continue;
     }
-    if (char === '"' && field === '') { inQuotes = true; hasContent = true; continue; }
-    if (char === delimiter) { row.push(field); field = ''; hasContent = true; continue; }
+    if (char === '"' && field === '') {
+      inQuotes = true;
+      hasContent = true;
+      continue;
+    }
+    if (char === delimiter) {
+      row.push(field);
+      field = '';
+      hasContent = true;
+      continue;
+    }
     if (char === '\r' || char === '\n') {
       if (char === '\r' && source[index + 1] === '\n') index += 1;
       pushRow();
@@ -53,17 +71,35 @@ self.onmessage = (event: MessageEvent<ParseMessage | RowsMessage>): void => {
       const header = rows[0] ?? [];
       const widths = Array.from({ length: parsed.maxColumns }, (_, column) => {
         let maxLength = header[column]?.length ?? 0;
-        for (let index = 1; index < Math.min(rows.length, 201); index += 1) maxLength = Math.max(maxLength, rows[index]?.[column]?.length ?? 0);
+        for (let index = 1; index < Math.min(rows.length, 201); index += 1)
+          maxLength = Math.max(maxLength, rows[index]?.[column]?.length ?? 0);
         return Math.min(320, Math.max(80, maxLength * 7 + 24));
       });
-      self.postMessage({ type: 'ready', generation: message.generation, rowCount: Math.max(0, rows.length - 1), columnCount: parsed.maxColumns, header, widths });
+      self.postMessage({
+        type: 'ready',
+        generation: message.generation,
+        rowCount: Math.max(0, rows.length - 1),
+        columnCount: parsed.maxColumns,
+        header,
+        widths,
+      });
     } catch (error) {
-      self.postMessage({ type: 'error', generation: message.generation, message: error instanceof Error ? error.message : String(error) });
+      self.postMessage({
+        type: 'error',
+        generation: message.generation,
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
     return;
   }
   if (message.generation !== activeGeneration) return;
-  self.postMessage({ type: 'rows', generation: message.generation, requestId: message.requestId, start: message.start, rows: rows.slice(message.start + 1, message.end + 1) });
+  self.postMessage({
+    type: 'rows',
+    generation: message.generation,
+    requestId: message.requestId,
+    start: message.start,
+    rows: rows.slice(message.start + 1, message.end + 1),
+  });
 };
 
 export {};

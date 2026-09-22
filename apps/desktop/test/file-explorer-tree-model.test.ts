@@ -27,11 +27,14 @@ const ignoredFile = (name: string, relativePath: string): DirectoryEntry => ({
 
 describe('file explorer visible rows', () => {
   test('projects only loaded expanded descendants with stable levels', () => {
-    const rows = projectFileExplorerRows(new Map([
-      ['', [directory('src', 'src'), file('README.md', 'README.md')]],
-      ['src', [directory('features', 'src/features'), file('index.ts', 'src/index.ts')]],
-      ['src/features', [file('tree.ts', 'src/features/tree.ts')]],
-    ]), new Set(['src', 'src/features']));
+    const rows = projectFileExplorerRows(
+      new Map([
+        ['', [directory('src', 'src'), file('README.md', 'README.md')]],
+        ['src', [directory('features', 'src/features'), file('index.ts', 'src/index.ts')]],
+        ['src/features', [file('tree.ts', 'src/features/tree.ts')]],
+      ]),
+      new Set(['src', 'src/features']),
+    );
 
     expect(rows.map((row) => [row.key, row.level])).toEqual([
       ['src', 0],
@@ -45,7 +48,10 @@ describe('file explorer visible rows', () => {
 
   test('inserts creation rows immediately below their visible parent', () => {
     const rows = projectFileExplorerRows(
-      new Map([['', [directory('src', 'src')]], ['src', [file('index.ts', 'src/index.ts')]]]),
+      new Map([
+        ['', [directory('src', 'src')]],
+        ['src', [file('index.ts', 'src/index.ts')]],
+      ]),
       new Set(['src']),
       { parentRelativePath: 'src', kind: 'file' },
     );
@@ -55,42 +61,55 @@ describe('file explorer visible rows', () => {
   });
 
   test('filters dotfiles and Git ignored entries independently', () => {
-    const directories = new Map<string, readonly DirectoryEntry[]>([[
-      '',
+    const directories = new Map<string, readonly DirectoryEntry[]>([
       [
-        file('.env', '.env'),
-        ignoredFile('.cache', '.cache'),
-        ignoredFile('debug.log', 'debug.log'),
-        file('README.md', 'README.md'),
+        '',
+        [
+          file('.env', '.env'),
+          ignoredFile('.cache', '.cache'),
+          ignoredFile('debug.log', 'debug.log'),
+          file('README.md', 'README.md'),
+        ],
       ],
-    ]]);
+    ]);
 
-    expect(projectFileExplorerRows(directories, new Set(), undefined, {
-      showDotfiles: false,
-      showIgnoredFiles: true,
-    }).map(({ key }) => key)).toEqual(['debug.log', 'README.md']);
-    expect(projectFileExplorerRows(directories, new Set(), undefined, {
-      showDotfiles: true,
-      showIgnoredFiles: false,
-    }).map(({ key }) => key)).toEqual(['.env', 'README.md']);
-    expect(projectFileExplorerRows(directories, new Set(), undefined, {
-      showDotfiles: false,
-      showIgnoredFiles: false,
-    }).map(({ key }) => key)).toEqual(['README.md']);
+    expect(
+      projectFileExplorerRows(directories, new Set(), undefined, {
+        showDotfiles: false,
+        showIgnoredFiles: true,
+      }).map(({ key }) => key),
+    ).toEqual(['debug.log', 'README.md']);
+    expect(
+      projectFileExplorerRows(directories, new Set(), undefined, {
+        showDotfiles: true,
+        showIgnoredFiles: false,
+      }).map(({ key }) => key),
+    ).toEqual(['.env', 'README.md']);
+    expect(
+      projectFileExplorerRows(directories, new Set(), undefined, {
+        showDotfiles: false,
+        showIgnoredFiles: false,
+      }).map(({ key }) => key),
+    ).toEqual(['README.md']);
   });
 
   test('does not project descendants of a hidden directory', () => {
     const hiddenDirectory = directory('.config', '.config');
     const ignoredDirectory = { ...directory('build', 'build'), ignored: true };
-    const rows = projectFileExplorerRows(new Map([
-      ['', [hiddenDirectory, ignoredDirectory, directory('src', 'src')]],
-      ['.config', [file('settings.json', '.config/settings.json')]],
-      ['build', [file('artifact.js', 'build/artifact.js')]],
-      ['src', [file('index.ts', 'src/index.ts')]],
-    ]), new Set(['.config', 'build', 'src']), undefined, {
-      showDotfiles: false,
-      showIgnoredFiles: false,
-    });
+    const rows = projectFileExplorerRows(
+      new Map([
+        ['', [hiddenDirectory, ignoredDirectory, directory('src', 'src')]],
+        ['.config', [file('settings.json', '.config/settings.json')]],
+        ['build', [file('artifact.js', 'build/artifact.js')]],
+        ['src', [file('index.ts', 'src/index.ts')]],
+      ]),
+      new Set(['.config', 'build', 'src']),
+      undefined,
+      {
+        showDotfiles: false,
+        showIgnoredFiles: false,
+      },
+    );
 
     expect(rows.map(({ key }) => key)).toEqual(['src', 'src/index.ts']);
   });

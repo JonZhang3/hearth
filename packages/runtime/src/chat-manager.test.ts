@@ -1,8 +1,30 @@
 import { describe, expect, test } from 'bun:test';
-import { CHAT_ACTIVITY_DETAIL_MAX_LENGTH, ChatActivitySchema, ChatMessageSchema, ChatThreadSchema, ProjectIdSchema, ProviderInstanceIdSchema, ProviderSessionSchema, RuntimeInstanceIdSchema, ThreadIdSchema, TurnIdSchema, WorkspaceIdSchema, WorkspaceSessionSchema, type ChatMessage, type ChatThread, type ProviderSession, type ThreadId, type TurnId } from '@hearth/contracts';
+import {
+  CHAT_ACTIVITY_DETAIL_MAX_LENGTH,
+  ChatActivitySchema,
+  ChatMessageSchema,
+  ChatThreadSchema,
+  ProjectIdSchema,
+  ProviderInstanceIdSchema,
+  ProviderSessionSchema,
+  RuntimeInstanceIdSchema,
+  ThreadIdSchema,
+  TurnIdSchema,
+  WorkspaceIdSchema,
+  WorkspaceSessionSchema,
+  type ChatMessage,
+  type ChatThread,
+  type ProviderSession,
+  type ThreadId,
+  type TurnId,
+} from '@hearth/contracts';
 import { createWorkspaceSession, insertWorkspacePreviewTab } from '@hearth/core';
 
-import { ChatManager, formatBoundedActivityDetail, normalizeProviderChangedFilePath } from './chat-manager';
+import {
+  ChatManager,
+  formatBoundedActivityDetail,
+  normalizeProviderChangedFilePath,
+} from './chat-manager';
 import { RuntimeEventBus } from './event-bus';
 
 describe('Chat manager recovery', () => {
@@ -13,22 +35,52 @@ describe('Chat manager recovery', () => {
     const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
     const createdAt = '2026-01-01T00:00:00.000Z';
     let thread: ChatThread = ChatThreadSchema.parse({
-      id: threadId, workspaceId, title: 'Recovery', providerInstanceId, modelId: 'gpt-5.6', runtimeMode: 'approval-required', interactionMode: 'default',
-      messageCount: 0, configurationLocked: true, status: 'running', activeTurnId: turnId, draft: '', createdAt, updatedAt: createdAt,
+      id: threadId,
+      workspaceId,
+      title: 'Recovery',
+      providerInstanceId,
+      modelId: 'gpt-5.6',
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+      messageCount: 0,
+      configurationLocked: true,
+      status: 'running',
+      activeTurnId: turnId,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
     });
     let message: ChatMessage = ChatMessageSchema.parse({
-      id: `${turnId}:assistant`, threadId, turnId, role: 'assistant', stream: 'assistant', content: 'partial', status: 'streaming', createdAt, updatedAt: createdAt,
+      id: `${turnId}:assistant`,
+      threadId,
+      turnId,
+      role: 'assistant',
+      stream: 'assistant',
+      content: 'partial',
+      status: 'streaming',
+      createdAt,
+      updatedAt: createdAt,
     });
     let session: ProviderSession = ProviderSessionSchema.parse({
-      threadId, providerInstanceId, provider: 'codex', status: 'running', cwd: '/workspace', runtimeMode: 'approval-required',
-      resumeCursor: { provider: 'codex', threadId: 'native-thread' }, activeTurnId: turnId, createdAt, updatedAt: createdAt,
+      threadId,
+      providerInstanceId,
+      provider: 'codex',
+      status: 'running',
+      cwd: '/workspace',
+      runtimeMode: 'approval-required',
+      resumeCursor: { provider: 'codex', threadId: 'native-thread' },
+      activeTurnId: turnId,
+      createdAt,
+      updatedAt: createdAt,
     });
     const storage = {
       getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
       listRecoverableSessions: () => [session],
       saveTurn: () => undefined,
-      saveSession: (next: ProviderSession) => { session = next; },
+      saveSession: (next: ProviderSession) => {
+        session = next;
+      },
       getChatThread: () => thread,
       getChatActivity: () => undefined,
       getChatSnapshot: () => ({ thread, messages: [message], activities: [] }),
@@ -36,12 +88,22 @@ describe('Chat manager recovery', () => {
         thread = nextThread;
         message = ChatMessageSchema.parse(nextMessage);
       },
-      saveChatThread: (next: ChatThread) => { thread = next; return next; },
-      saveChatActivityProjection: (next: ChatThread) => { thread = next; },
+      saveChatThread: (next: ChatThread) => {
+        thread = next;
+        return next;
+      },
+      saveChatActivityProjection: (next: ChatThread) => {
+        thread = next;
+      },
     };
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-test'));
     let recoverCalls = 0;
-    const adapter = { recoverSession: async () => { recoverCalls += 1; return session; } };
+    const adapter = {
+      recoverSession: async () => {
+        recoverCalls += 1;
+        return session;
+      },
+    };
     const manager = new ChatManager(storage as never, { get: () => adapter } as never, eventBus);
 
     await manager.start();
@@ -55,8 +117,13 @@ describe('Chat manager recovery', () => {
     thread = ChatThreadSchema.parse({ ...thread, status: 'running', activeTurnId: turnId });
     message = ChatMessageSchema.parse({ ...message, status: 'streaming' });
     eventBus.publish({
-      eventId: 'session-exited', type: 'session.exited', createdAt: '2026-01-01T00:00:02.000Z',
-      provider: 'codex', providerInstanceId, threadId, payload: { reason: 'stopped' },
+      eventId: 'session-exited',
+      type: 'session.exited',
+      createdAt: '2026-01-01T00:00:02.000Z',
+      provider: 'codex',
+      providerInstanceId,
+      threadId,
+      payload: { reason: 'stopped' },
     });
     expect(thread.status).toBe('interrupted');
     expect(thread.activeTurnId).toBeNull();
@@ -74,26 +141,71 @@ describe('Chat manager recovery', () => {
     let historyReads = 0;
     let recoverCalls = 0;
     let thread: ChatThread = ChatThreadSchema.parse({
-      id: threadId, workspaceId, title: 'Recovery', providerInstanceId, modelId: 'gpt-5.6', runtimeMode: 'approval-required', interactionMode: 'default',
-      messageCount: 1, configurationLocked: true, status: 'running', activeTurnId: turnId, draft: '', createdAt, updatedAt: createdAt,
-      latestTurn: { turnId, state: 'running', requestedAt: createdAt, startedAt: createdAt, completedAt: null, assistantMessageId: `${turnId}:assistant` },
+      id: threadId,
+      workspaceId,
+      title: 'Recovery',
+      providerInstanceId,
+      modelId: 'gpt-5.6',
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'running',
+      activeTurnId: turnId,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+      latestTurn: {
+        turnId,
+        state: 'running',
+        requestedAt: createdAt,
+        startedAt: createdAt,
+        completedAt: null,
+        assistantMessageId: `${turnId}:assistant`,
+      },
     });
     let message: ChatMessage = ChatMessageSchema.parse({
-      id: `${turnId}:assistant`, threadId, turnId, role: 'assistant', stream: 'assistant', content: 'partial', status: 'streaming', createdAt, updatedAt: createdAt,
+      id: `${turnId}:assistant`,
+      threadId,
+      turnId,
+      role: 'assistant',
+      stream: 'assistant',
+      content: 'partial',
+      status: 'streaming',
+      createdAt,
+      updatedAt: createdAt,
     });
     let session: ProviderSession = ProviderSessionSchema.parse({
-      threadId, providerInstanceId, provider: 'codex', status: 'running', cwd: '/workspace', runtimeMode: 'approval-required',
-      resumeCursor: { provider: 'codex', threadId: 'native-thread' }, activeTurnId: turnId, createdAt, updatedAt: createdAt,
+      threadId,
+      providerInstanceId,
+      provider: 'codex',
+      status: 'running',
+      cwd: '/workspace',
+      runtimeMode: 'approval-required',
+      resumeCursor: { provider: 'codex', threadId: 'native-thread' },
+      activeTurnId: turnId,
+      createdAt,
+      updatedAt: createdAt,
     });
     const storage = {
       getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
       listRecoverableSessions: () => [session],
       saveTurn: () => undefined,
-      saveSession: (next: ProviderSession) => { session = next; },
+      saveSession: (next: ProviderSession) => {
+        session = next;
+      },
       getSession: () => session,
       getWorkspace: () => ({ id: workspaceId, path: '/workspace', availability: 'available' }),
-      getProviderHistoryBinding: () => ({ providerInstanceId, nativeSessionId: 'native-thread', threadId, synchronizedAt: createdAt, activatedAt: createdAt, nativeUpdatedAt: null, lastSyncError: null }),
+      getProviderHistoryBinding: () => ({
+        providerInstanceId,
+        nativeSessionId: 'native-thread',
+        threadId,
+        synchronizedAt: createdAt,
+        activatedAt: createdAt,
+        nativeUpdatedAt: null,
+        lastSyncError: null,
+      }),
       getChatThread: () => thread,
       getChatActivity: () => undefined,
       getChatSnapshot: () => ({ thread, messages: [message], activities: [] }),
@@ -101,17 +213,39 @@ describe('Chat manager recovery', () => {
         thread = nextThread;
         message = ChatMessageSchema.parse(nextMessage);
       },
-      saveChatThread: (next: ChatThread) => { thread = next; return next; },
-      saveChatActivityProjection: (next: ChatThread) => { thread = next; },
+      saveChatThread: (next: ChatThread) => {
+        thread = next;
+        return next;
+      },
+      saveChatActivityProjection: (next: ChatThread) => {
+        thread = next;
+      },
       recordProviderHistorySyncFailure: () => undefined,
     };
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-import-recovery'));
     const adapter = {
       kind: 'codex' as const,
       config: { instanceId: providerInstanceId, displayName: 'Codex' },
-      listHistory: async () => { historyReads += 1; return [{ nativeSessionId: 'native-thread', title: 'Imported', createdAt, updatedAt: createdAt, messageCount: 1 }]; },
-      readHistory: async () => { historyReads += 1; throw new Error('native history unavailable'); },
-      recoverSession: async () => { recoverCalls += 1; return { ...session, status: 'ready' as const }; },
+      listHistory: async () => {
+        historyReads += 1;
+        return [
+          {
+            nativeSessionId: 'native-thread',
+            title: 'Imported',
+            createdAt,
+            updatedAt: createdAt,
+            messageCount: 1,
+          },
+        ];
+      },
+      readHistory: async () => {
+        historyReads += 1;
+        throw new Error('native history unavailable');
+      },
+      recoverSession: async () => {
+        recoverCalls += 1;
+        return { ...session, status: 'ready' as const };
+      },
     };
     const manager = new ChatManager(storage as never, { get: () => adapter } as never, eventBus);
 
@@ -135,14 +269,31 @@ describe('Chat command acceptance', () => {
     const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
     const createdAt = '2026-01-01T00:00:00.000Z';
     let thread = ChatThreadSchema.parse({
-      id: threadId, workspaceId, title: 'New Chat', providerInstanceId, modelId: 'gpt-5.6',
-      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0, nextOrdinal: 0,
-      configurationLocked: false, status: 'idle', activeTurnId: null, draft: 'hello',
-      createdAt, updatedAt: createdAt,
+      id: threadId,
+      workspaceId,
+      title: 'New Chat',
+      providerInstanceId,
+      modelId: 'gpt-5.6',
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+      messageCount: 0,
+      nextOrdinal: 0,
+      configurationLocked: false,
+      status: 'idle',
+      activeTurnId: null,
+      draft: 'hello',
+      createdAt,
+      updatedAt: createdAt,
     });
     const session = ProviderSessionSchema.parse({
-      threadId, providerInstanceId, provider: 'codex', status: 'ready', cwd: '/workspace',
-      runtimeMode: 'approval-required', createdAt, updatedAt: createdAt,
+      threadId,
+      providerInstanceId,
+      provider: 'codex',
+      status: 'ready',
+      cwd: '/workspace',
+      runtimeMode: 'approval-required',
+      createdAt,
+      updatedAt: createdAt,
     });
     let sendTurnCalled = false;
     let historyReads = 0;
@@ -151,10 +302,19 @@ describe('Chat command acceptance', () => {
       kind: 'codex' as const,
       config: { instanceId: providerInstanceId, displayName: 'Codex' },
       hasSession: () => true,
-      listHistory: async () => { historyReads += 1; return []; },
-      readHistory: async () => { historyReads += 1; throw new Error('unexpected history replay'); },
+      listHistory: async () => {
+        historyReads += 1;
+        return [];
+      },
+      readHistory: async () => {
+        historyReads += 1;
+        throw new Error('unexpected history replay');
+      },
       captureHistory: async () => ({}),
-      sendTurn: async () => { sendTurnCalled = true; return never; },
+      sendTurn: async () => {
+        sendTurnCalled = true;
+        return never;
+      },
     };
     const storage = {
       getChatThreadSequence: () => 1,
@@ -167,26 +327,62 @@ describe('Chat command acceptance', () => {
       getWorkspace: () => ({ id: workspaceId, path: '/workspace', availability: 'available' }),
       getSession: () => session,
       getProviderHistoryBinding: () => ({
-        providerInstanceId, nativeSessionId: 'native-thread', threadId,
-        synchronizedAt: createdAt, activatedAt: createdAt, nativeUpdatedAt: null, lastSyncError: null,
+        providerInstanceId,
+        nativeSessionId: 'native-thread',
+        threadId,
+        synchronizedAt: createdAt,
+        activatedAt: createdAt,
+        nativeUpdatedAt: null,
+        lastSyncError: null,
       }),
       getTurnStatus: () => undefined,
       saveSession: () => undefined,
-      acceptChatTurnCommand: ({ commandId, message }: { commandId: string; message: ChatMessage }) => {
+      acceptChatTurnCommand: ({
+        commandId,
+        message,
+      }: {
+        commandId: string;
+        message: ChatMessage;
+      }) => {
         thread = ChatThreadSchema.parse({
-          ...thread, status: 'running', configurationLocked: true, messageCount: 1, nextOrdinal: 1,
-          draft: '', draftRevision: thread.draftRevision + 1, updatedAt: message.createdAt,
+          ...thread,
+          status: 'running',
+          configurationLocked: true,
+          messageCount: 1,
+          nextOrdinal: 1,
+          draft: '',
+          draftRevision: thread.draftRevision + 1,
+          updatedAt: message.createdAt,
         });
-        return { receipt: { commandId, threadId, sequence: 1, acceptedAt: message.createdAt }, thread, replayed: false };
+        return {
+          receipt: { commandId, threadId, sequence: 1, acceptedAt: message.createdAt },
+          thread,
+          replayed: false,
+        };
       },
     };
     const providers = {
       get: () => adapter,
-      list: () => [{ instanceId: providerInstanceId, models: [{ id: 'gpt-5.6', name: 'GPT-5.6', availability: 'available', reasoningEfforts: [] }] }],
+      list: () => [
+        {
+          instanceId: providerInstanceId,
+          models: [
+            { id: 'gpt-5.6', name: 'GPT-5.6', availability: 'available', reasoningEfforts: [] },
+          ],
+        },
+      ],
     };
     const checkpoints = { begin: () => never, finish: async () => undefined };
-    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-command-acceptance'));
-    const manager = new ChatManager(storage as never, providers as never, eventBus, undefined, checkpoints as never);
+    const eventBus = new RuntimeEventBus(
+      RuntimeInstanceIdSchema.parse('runtime-command-acceptance'),
+    );
+    const manager = new ChatManager(
+      storage as never,
+      providers as never,
+      eventBus,
+      undefined,
+      checkpoints as never,
+    );
 
     const result = await manager.send({
       commandId: 'command-acceptance' as never,
@@ -213,19 +409,40 @@ describe('Chat session ownership', () => {
     const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
     const createdAt = '2026-01-01T00:00:00.000Z';
     const thread = ChatThreadSchema.parse({
-      id: threadId, workspaceId, title: 'Persisted', providerInstanceId, modelId: 'gpt-5.6',
-      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1,
-      configurationLocked: true, status: 'idle', activeTurnId: null, draft: '', createdAt, updatedAt: createdAt,
+      id: threadId,
+      workspaceId,
+      title: 'Persisted',
+      providerInstanceId,
+      modelId: 'gpt-5.6',
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
     });
     const session = ProviderSessionSchema.parse({
-      threadId, providerInstanceId, provider: 'codex', status: 'interrupted', cwd: '/workspace',
-      runtimeMode: 'approval-required', resumeCursor: { provider: 'codex', threadId: 'native-thread' }, createdAt, updatedAt: createdAt,
+      threadId,
+      providerInstanceId,
+      provider: 'codex',
+      status: 'interrupted',
+      cwd: '/workspace',
+      runtimeMode: 'approval-required',
+      resumeCursor: { provider: 'codex', threadId: 'native-thread' },
+      createdAt,
+      updatedAt: createdAt,
     });
     let recoveries = 0;
     const adapter = {
       hasSession: () => false,
       inspectSessionAccess: async () => ({ status: 'occupied' as const, checkedAt: createdAt }),
-      recoverSession: async () => { recoveries += 1; return session; },
+      recoverSession: async () => {
+        recoveries += 1;
+        return session;
+      },
     };
     const storage = {
       getChatThread: () => thread,
@@ -233,10 +450,15 @@ describe('Chat session ownership', () => {
       listPendingChatActivities: () => [],
       getSession: () => session,
     };
-    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-session-inspection'));
+    const eventBus = new RuntimeEventBus(
+      RuntimeInstanceIdSchema.parse('runtime-session-inspection'),
+    );
     const manager = new ChatManager(storage as never, { get: () => adapter } as never, eventBus);
 
-    expect(await manager.inspectSessionAccess(threadId)).toEqual({ status: 'occupied', checkedAt: createdAt });
+    expect(await manager.inspectSessionAccess(threadId)).toEqual({
+      status: 'occupied',
+      checkedAt: createdAt,
+    });
     expect(recoveries).toBe(0);
     manager.close();
     eventBus.close();
@@ -248,16 +470,32 @@ describe('Chat session ownership', () => {
     const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
     const createdAt = '2026-01-01T00:00:00.000Z';
     const thread = ChatThreadSchema.parse({
-      id: threadId, workspaceId, title: 'Resources', providerInstanceId, modelId: 'gpt-5.6',
-      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0,
-      configurationLocked: false, status: 'idle', activeTurnId: null, draft: '', createdAt, updatedAt: createdAt,
+      id: threadId,
+      workspaceId,
+      title: 'Resources',
+      providerInstanceId,
+      modelId: 'gpt-5.6',
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+      messageCount: 0,
+      configurationLocked: false,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
     });
     let starts = 0;
     const adapter = {
       kind: 'codex' as const,
       hasSession: () => false,
-      discoverResources: async () => [{ kind: 'skill' as const, name: 'review', description: 'Review changes' }],
-      startSession: async () => { starts += 1; throw new Error('unexpected writer acquisition'); },
+      discoverResources: async () => [
+        { kind: 'skill' as const, name: 'review', description: 'Review changes' },
+      ],
+      startSession: async () => {
+        starts += 1;
+        throw new Error('unexpected writer acquisition');
+      },
     };
     const storage = {
       getChatThread: () => thread,
@@ -265,7 +503,9 @@ describe('Chat session ownership', () => {
       listPendingChatActivities: () => [],
       getWorkspace: () => ({ id: workspaceId, path: '/workspace', availability: 'available' }),
     };
-    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-session-resources'));
+    const eventBus = new RuntimeEventBus(
+      RuntimeInstanceIdSchema.parse('runtime-session-resources'),
+    );
     const manager = new ChatManager(storage as never, { get: () => adapter } as never, eventBus);
 
     expect(await manager.action(threadId, { action: 'resources' })).toEqual({
@@ -283,21 +523,49 @@ describe('Chat session ownership', () => {
     const providerInstanceId = ProviderInstanceIdSchema.parse('pi');
     const createdAt = '2026-01-01T00:00:00.000Z';
     const thread = ChatThreadSchema.parse({
-      id: threadId, workspaceId, title: 'Local conversation', providerInstanceId, modelId: 'pi-model',
-      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 2,
-      configurationLocked: true, status: 'idle', activeTurnId: null, draft: '', createdAt, updatedAt: createdAt,
+      id: threadId,
+      workspaceId,
+      title: 'Local conversation',
+      providerInstanceId,
+      modelId: 'pi-model',
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+      messageCount: 2,
+      configurationLocked: true,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
     });
     let session = ProviderSessionSchema.parse({
-      threadId, providerInstanceId, provider: 'pi', status: 'interrupted', cwd: '/workspace',
-      runtimeMode: 'approval-required', resumeCursor: { provider: 'pi', sessionId: 'native-session', sessionFile: '/workspace/native-session.jsonl' }, createdAt, updatedAt: createdAt,
+      threadId,
+      providerInstanceId,
+      provider: 'pi',
+      status: 'interrupted',
+      cwd: '/workspace',
+      runtimeMode: 'approval-required',
+      resumeCursor: {
+        provider: 'pi',
+        sessionId: 'native-session',
+        sessionFile: '/workspace/native-session.jsonl',
+      },
+      createdAt,
+      updatedAt: createdAt,
     });
     let historyReads = 0;
     let recoveries = 0;
     const adapter = {
       kind: 'pi' as const,
       hasSession: () => false,
-      listHistory: async () => { historyReads += 1; return []; },
-      readHistory: async () => { historyReads += 1; throw new Error('unexpected history replay'); },
+      listHistory: async () => {
+        historyReads += 1;
+        return [];
+      },
+      readHistory: async () => {
+        historyReads += 1;
+        throw new Error('unexpected history replay');
+      },
       recoverSession: async () => {
         recoveries += 1;
         return { ...session, status: 'ready' as const };
@@ -305,18 +573,35 @@ describe('Chat session ownership', () => {
     };
     const storage = {
       getSession: () => session,
-      saveSession: (next: ProviderSession) => { session = next; },
+      saveSession: (next: ProviderSession) => {
+        session = next;
+      },
       getProviderHistoryBinding: () => ({
-        providerInstanceId, nativeSessionId: 'native-session', threadId,
-        synchronizedAt: createdAt, activatedAt: createdAt, nativeUpdatedAt: null, lastSyncError: null,
+        providerInstanceId,
+        nativeSessionId: 'native-session',
+        threadId,
+        synchronizedAt: createdAt,
+        activatedAt: createdAt,
+        nativeUpdatedAt: null,
+        lastSyncError: null,
       }),
     };
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-session-resume'));
     const manager = new ChatManager(storage as never, { get: () => adapter } as never, eventBus);
 
-    const recovered = await (manager as unknown as {
-      ensureProviderSession(value: ChatThread, cwd: string, selection: ProviderSession['modelSelection']): Promise<ProviderSession>;
-    }).ensureProviderSession(thread, '/workspace', { instanceId: providerInstanceId, model: 'pi-model', options: {} });
+    const recovered = await (
+      manager as unknown as {
+        ensureProviderSession(
+          value: ChatThread,
+          cwd: string,
+          selection: ProviderSession['modelSelection'],
+        ): Promise<ProviderSession>;
+      }
+    ).ensureProviderSession(thread, '/workspace', {
+      instanceId: providerInstanceId,
+      model: 'pi-model',
+      options: {},
+    });
 
     expect(recovered.status).toBe('ready');
     expect(recoveries).toBe(1);
@@ -330,13 +615,18 @@ describe('Chat defaults', () => {
   test('applies the application model and effort when creating a new Chat', () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-default-chat');
     const createdAt = '2026-01-01T00:00:00.000Z';
-    const currentSession = WorkspaceSessionSchema.parse({ ...createWorkspaceSession(workspaceId), updatedAt: createdAt });
+    const currentSession = WorkspaceSessionSchema.parse({
+      ...createWorkspaceSession(workspaceId),
+      updatedAt: createdAt,
+    });
     let savedThread: ChatThread | undefined;
     const storage = {
       getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
       getWorkspace: () => ({ availability: 'available' }),
-      createChatThreadWithWorkspaceSession: (thread: ChatThread) => { savedThread = thread; },
+      createChatThreadWithWorkspaceSession: (thread: ChatThread) => {
+        savedThread = thread;
+      },
     };
     const providers = {
       resolveDefaultChatSelection: () => ({
@@ -352,14 +642,17 @@ describe('Chat defaults', () => {
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-default-chat'));
     const manager = new ChatManager(storage as never, providers as never, eventBus);
 
-    const result = manager.createTab({
-      workspaceId,
-      tabId: 'tab-default-chat',
-      targetGroupId: currentSession.focusedGroupId,
-      openMode: 'preview',
-      runtimeMode: 'approval-required',
-      interactionMode: 'default',
-    }, sessions as never);
+    const result = manager.createTab(
+      {
+        workspaceId,
+        tabId: 'tab-default-chat',
+        targetGroupId: currentSession.focusedGroupId,
+        openMode: 'preview',
+        runtimeMode: 'approval-required',
+        interactionMode: 'default',
+      },
+      sessions as never,
+    );
 
     expect(result.snapshot.thread).toMatchObject({
       providerInstanceId: 'codex',
@@ -394,13 +687,35 @@ describe('empty Chat Workspace moves', () => {
       draft: 'Change the world',
       draftDocument: {
         version: 1,
-        contexts: [{ id: '00000000-0000-4000-8000-000000000001', kind: 'file', label: 'old.ts', text: 'old' }],
-        images: [{ id: '00000000-0000-4000-8000-000000000002', name: 'idea.png', mimeType: 'image/png', sizeBytes: 12 }],
+        contexts: [
+          {
+            id: '00000000-0000-4000-8000-000000000001',
+            kind: 'file',
+            label: 'old.ts',
+            text: 'old',
+          },
+        ],
+        images: [
+          {
+            id: '00000000-0000-4000-8000-000000000002',
+            name: 'idea.png',
+            mimeType: 'image/png',
+            sizeBytes: 12,
+          },
+        ],
       },
       createdAt: now,
       updatedAt: now,
     });
-    const tab = { id: 'tab-move-empty', kind: 'chat' as const, title: thread.title, status: 'ready' as const, workspaceId: sourceWorkspaceId, threadId, createdAt: now };
+    const tab = {
+      id: 'tab-move-empty',
+      kind: 'chat' as const,
+      title: thread.title,
+      status: 'ready' as const,
+      workspaceId: sourceWorkspaceId,
+      threadId,
+      createdAt: now,
+    };
     let sourceSession = insertWorkspacePreviewTab(createWorkspaceSession(sourceWorkspaceId), tab);
     let targetSession = createWorkspaceSession(targetWorkspaceId);
     const storage = {
@@ -409,15 +724,24 @@ describe('empty Chat Workspace moves', () => {
       listPendingChatActivities: () => [],
       listChatCheckpoints: () => [],
       getSession: () => undefined,
-      getWorkspace: (workspaceId: typeof sourceWorkspaceId) => ({ id: workspaceId, path: `/tmp/${workspaceId}`, availability: 'available' }),
-      moveEmptyChatThreadWithWorkspaceSessions: (nextThread: ChatThread, nextSource: typeof sourceSession, nextTarget: typeof targetSession) => {
+      getWorkspace: (workspaceId: typeof sourceWorkspaceId) => ({
+        id: workspaceId,
+        path: `/tmp/${workspaceId}`,
+        availability: 'available',
+      }),
+      moveEmptyChatThreadWithWorkspaceSessions: (
+        nextThread: ChatThread,
+        nextSource: typeof sourceSession,
+        nextTarget: typeof targetSession,
+      ) => {
         thread = nextThread;
         sourceSession = nextSource;
         targetSession = nextTarget;
       },
     };
     const sessions = {
-      getWorkspace: (workspaceId: typeof sourceWorkspaceId) => workspaceId === sourceWorkspaceId ? sourceSession : targetSession,
+      getWorkspace: (workspaceId: typeof sourceWorkspaceId) =>
+        workspaceId === sourceWorkspaceId ? sourceSession : targetSession,
       adoptPersistedWorkspace: (session: typeof sourceSession) => {
         if (session.workspaceId === sourceWorkspaceId) sourceSession = session;
         else targetSession = session;
@@ -425,16 +749,33 @@ describe('empty Chat Workspace moves', () => {
     };
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-move-empty'));
     const manager = new ChatManager(storage as never, {} as never, eventBus);
-    const input = { threadId, tabId: tab.id, targetWorkspaceId, targetGroupId: targetSession.focusedGroupId };
+    const input = {
+      threadId,
+      tabId: tab.id,
+      targetWorkspaceId,
+      targetGroupId: targetSession.focusedGroupId,
+    };
 
-    await expect(manager.moveEmptyTab(input, sessions as never)).rejects.toThrow('Remove Workspace context');
-    thread = ChatThreadSchema.parse({ ...thread, draftDocument: { ...thread.draftDocument!, contexts: [] } });
+    await expect(manager.moveEmptyTab(input, sessions as never)).rejects.toThrow(
+      'Remove Workspace context',
+    );
+    thread = ChatThreadSchema.parse({
+      ...thread,
+      draftDocument: { ...thread.draftDocument!, contexts: [] },
+    });
     const result = await manager.moveEmptyTab(input, sessions as never);
 
-    expect(result.snapshot.thread).toMatchObject({ workspaceId: targetWorkspaceId, draft: 'Change the world' });
+    expect(result.snapshot.thread).toMatchObject({
+      workspaceId: targetWorkspaceId,
+      draft: 'Change the world',
+    });
     expect(result.snapshot.thread.draftDocument?.images[0]?.name).toBe('idea.png');
     expect(result.sourceWorkspaceSession.tabs).toHaveLength(0);
-    expect(result.targetWorkspaceSession.tabs[0]).toMatchObject({ id: tab.id, workspaceId: targetWorkspaceId, threadId });
+    expect(result.targetWorkspaceSession.tabs[0]).toMatchObject({
+      id: tab.id,
+      workspaceId: targetWorkspaceId,
+      threadId,
+    });
     expect(result.targetWorkspaceSession.tabGroups[0]?.previewTabId).toBe(tab.id);
     manager.close();
     eventBus.close();
@@ -447,19 +788,41 @@ describe('Chat Plan dismissal', () => {
     const threadId = ThreadIdSchema.parse('thread-plan-dismiss');
     const now = new Date(0).toISOString();
     const plan = ChatMessageSchema.parse({
-      id: 'plan-message', threadId, role: 'assistant', stream: 'assistant', content: '# Plan', proposedPlan: true,
-      status: 'done', ordinal: 1, createdAt: now, updatedAt: now,
+      id: 'plan-message',
+      threadId,
+      role: 'assistant',
+      stream: 'assistant',
+      content: '# Plan',
+      proposedPlan: true,
+      status: 'done',
+      ordinal: 1,
+      createdAt: now,
+      updatedAt: now,
     });
     let thread = ChatThreadSchema.parse({
-      id: threadId, workspaceId, title: 'Plan', providerInstanceId: 'codex', modelId: 'gpt-5',
-      runtimeMode: 'approval-required', interactionMode: 'plan', messageCount: 1,
-      configurationLocked: true, status: 'idle', activeTurnId: null, draft: '', createdAt: now, updatedAt: now,
+      id: threadId,
+      workspaceId,
+      title: 'Plan',
+      providerInstanceId: 'codex',
+      modelId: 'gpt-5',
+      runtimeMode: 'approval-required',
+      interactionMode: 'plan',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt: now,
+      updatedAt: now,
     });
     const storage = {
       getChatThread: () => thread,
       getChatSnapshot: () => ({ thread, messages: [plan], activities: [] }),
-      getChatPlan: () => thread.dismissedPlanMessageIds?.includes(plan.id) ? undefined : plan,
-      saveChatThread: (next: ChatThread) => { thread = ChatThreadSchema.parse(next); return thread; },
+      getChatPlan: () => (thread.dismissedPlanMessageIds?.includes(plan.id) ? undefined : plan),
+      saveChatThread: (next: ChatThread) => {
+        thread = ChatThreadSchema.parse(next);
+        return thread;
+      },
       getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
       getSession: () => undefined,
@@ -478,24 +841,57 @@ describe('Chat Plan dismissal', () => {
 });
 
 describe('Chat Plan implementation', () => {
-  function buildHarness(input: { sourceThreadId: ThreadId; targetThreadId: ThreadId; workspaceId: ReturnType<typeof WorkspaceIdSchema.parse> }) {
+  function buildHarness(input: {
+    sourceThreadId: ThreadId;
+    targetThreadId: ThreadId;
+    workspaceId: ReturnType<typeof WorkspaceIdSchema.parse>;
+  }) {
     const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
     const createdAt = '2026-01-01T00:00:00.000Z';
     const plan = ChatMessageSchema.parse({
-      id: 'plan-message', threadId: input.sourceThreadId, role: 'assistant', stream: 'assistant', content: '# Plan\n\nDo the thing.', proposedPlan: true,
-      status: 'done', ordinal: 1, createdAt, updatedAt: createdAt,
+      id: 'plan-message',
+      threadId: input.sourceThreadId,
+      role: 'assistant',
+      stream: 'assistant',
+      content: '# Plan\n\nDo the thing.',
+      proposedPlan: true,
+      status: 'done',
+      ordinal: 1,
+      createdAt,
+      updatedAt: createdAt,
     });
     const threads = new Map<ThreadId, ChatThread>();
     for (const threadId of [input.sourceThreadId, input.targetThreadId]) {
-      threads.set(threadId, ChatThreadSchema.parse({
-        id: threadId, workspaceId: input.workspaceId, title: 'Plan', providerInstanceId, modelId: 'gpt-5.6',
-        runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, nextOrdinal: 1,
-        configurationLocked: false, status: 'idle', activeTurnId: null, draft: '', createdAt, updatedAt: createdAt,
-      }));
+      threads.set(
+        threadId,
+        ChatThreadSchema.parse({
+          id: threadId,
+          workspaceId: input.workspaceId,
+          title: 'Plan',
+          providerInstanceId,
+          modelId: 'gpt-5.6',
+          runtimeMode: 'approval-required',
+          interactionMode: 'default',
+          messageCount: 1,
+          nextOrdinal: 1,
+          configurationLocked: false,
+          status: 'idle',
+          activeTurnId: null,
+          draft: '',
+          createdAt,
+          updatedAt: createdAt,
+        }),
+      );
     }
     const session = ProviderSessionSchema.parse({
-      threadId: input.targetThreadId, providerInstanceId, provider: 'codex', status: 'ready', cwd: '/workspace',
-      runtimeMode: 'approval-required', createdAt, updatedAt: createdAt,
+      threadId: input.targetThreadId,
+      providerInstanceId,
+      provider: 'codex',
+      status: 'ready',
+      cwd: '/workspace',
+      runtimeMode: 'approval-required',
+      createdAt,
+      updatedAt: createdAt,
     });
     let sentInput: string | undefined;
     const never = new Promise<never>(() => undefined);
@@ -504,7 +900,10 @@ describe('Chat Plan implementation', () => {
       config: { instanceId: providerInstanceId, displayName: 'Codex' },
       hasSession: () => true,
       captureHistory: async () => ({}),
-      sendTurn: async (turn: { input: string }) => { sentInput = turn.input; return never; },
+      sendTurn: async (turn: { input: string }) => {
+        sentInput = turn.input;
+        return never;
+      },
     };
     const storage = {
       getChatThreadSequence: () => 1,
@@ -512,49 +911,103 @@ describe('Chat Plan implementation', () => {
       getChatThread: (id: ThreadId) => threads.get(id),
       getChatMessage: (id: string) => (id === plan.id ? plan : undefined),
       getChatPlan: (threadId: ThreadId) => (threadId === input.sourceThreadId ? plan : undefined),
-      getChatSnapshot: () => ({ thread: threads.get(input.targetThreadId)!, messages: [], activities: [] }),
+      getChatSnapshot: () => ({
+        thread: threads.get(input.targetThreadId)!,
+        messages: [],
+        activities: [],
+      }),
       listPendingChatActivities: () => [],
       listChatCheckpoints: () => [],
       listChatThreads: () => [...threads.values()],
-      getWorkspace: () => ({ id: input.workspaceId, path: '/workspace', availability: 'available' }),
+      getWorkspace: () => ({
+        id: input.workspaceId,
+        path: '/workspace',
+        availability: 'available',
+      }),
       getSession: () => session,
       getProviderHistoryBinding: () => undefined,
       getTurnStatus: () => undefined,
       saveSession: () => undefined,
-      acceptChatTurnCommand: ({ commandId, message }: { commandId: string; message: ChatMessage }) => {
+      acceptChatTurnCommand: ({
+        commandId,
+        message,
+      }: {
+        commandId: string;
+        message: ChatMessage;
+      }) => {
         const current = threads.get(input.targetThreadId)!;
         const next = ChatThreadSchema.parse({
-          ...current, status: 'running', configurationLocked: true, messageCount: current.messageCount + 1, nextOrdinal: current.nextOrdinal + 1,
-          draft: '', draftRevision: current.draftRevision + 1, updatedAt: message.createdAt,
+          ...current,
+          status: 'running',
+          configurationLocked: true,
+          messageCount: current.messageCount + 1,
+          nextOrdinal: current.nextOrdinal + 1,
+          draft: '',
+          draftRevision: current.draftRevision + 1,
+          updatedAt: message.createdAt,
         });
         threads.set(input.targetThreadId, next);
-        return { receipt: { commandId, threadId: input.targetThreadId, sequence: 1, acceptedAt: message.createdAt }, thread: next, replayed: false };
+        return {
+          receipt: {
+            commandId,
+            threadId: input.targetThreadId,
+            sequence: 1,
+            acceptedAt: message.createdAt,
+          },
+          thread: next,
+          replayed: false,
+        };
       },
     };
     const providers = {
       get: () => adapter,
-      list: () => [{ instanceId: providerInstanceId, models: [{ id: 'gpt-5.6', name: 'GPT-5.6', availability: 'available', reasoningEfforts: [] }] }],
+      list: () => [
+        {
+          instanceId: providerInstanceId,
+          models: [
+            { id: 'gpt-5.6', name: 'GPT-5.6', availability: 'available', reasoningEfforts: [] },
+          ],
+        },
+      ],
     };
     const checkpoints = { begin: () => never, finish: async () => undefined };
-    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse(`runtime-plan-implement-${input.targetThreadId}`));
-    const manager = new ChatManager(storage as never, providers as never, eventBus, undefined, checkpoints as never);
+    const eventBus = new RuntimeEventBus(
+      RuntimeInstanceIdSchema.parse(`runtime-plan-implement-${input.targetThreadId}`),
+    );
+    const manager = new ChatManager(
+      storage as never,
+      providers as never,
+      eventBus,
+      undefined,
+      checkpoints as never,
+    );
     return { manager, eventBus, plan, getSentInput: () => sentInput };
   }
 
   test('sends a short instruction when implementing the Plan in the Thread that proposed it', async () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-plan-implement-same');
     const threadId = ThreadIdSchema.parse('thread-plan-implement-same');
-    const { manager, eventBus, plan, getSentInput } = buildHarness({ sourceThreadId: threadId, targetThreadId: threadId, workspaceId });
+    const { manager, eventBus, plan, getSentInput } = buildHarness({
+      sourceThreadId: threadId,
+      targetThreadId: threadId,
+      workspaceId,
+    });
 
     await manager.send({
       commandId: 'command-plan-implement-same' as never,
       threadId,
       messageId: 'message-plan-implement-same' as never,
       content: `Implement the following plan:\n\n${plan.content}`,
-      document: { version: 1, contexts: [], images: [], sourcePlan: { threadId, messageId: plan.id } },
+      document: {
+        version: 1,
+        contexts: [],
+        images: [],
+        sourcePlan: { threadId, messageId: plan.id },
+      },
       createdAt: '2026-01-01T00:01:00.000Z',
     });
-    for (let index = 0; index < 10 && getSentInput() === undefined; index += 1) await Promise.resolve();
+    for (let index = 0; index < 10 && getSentInput() === undefined; index += 1)
+      await Promise.resolve();
 
     expect(getSentInput()).toBe('Proceed with the plan above.');
     manager.close();
@@ -565,17 +1018,27 @@ describe('Chat Plan implementation', () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-plan-implement-new');
     const sourceThreadId = ThreadIdSchema.parse('thread-plan-implement-source');
     const targetThreadId = ThreadIdSchema.parse('thread-plan-implement-target');
-    const { manager, eventBus, plan, getSentInput } = buildHarness({ sourceThreadId, targetThreadId, workspaceId });
+    const { manager, eventBus, plan, getSentInput } = buildHarness({
+      sourceThreadId,
+      targetThreadId,
+      workspaceId,
+    });
 
     await manager.send({
       commandId: 'command-plan-implement-new' as never,
       threadId: targetThreadId,
       messageId: 'message-plan-implement-new' as never,
       content: `Implement the following plan:\n\n${plan.content}`,
-      document: { version: 1, contexts: [], images: [], sourcePlan: { threadId: sourceThreadId, messageId: plan.id } },
+      document: {
+        version: 1,
+        contexts: [],
+        images: [],
+        sourcePlan: { threadId: sourceThreadId, messageId: plan.id },
+      },
       createdAt: '2026-01-01T00:01:00.000Z',
     });
-    for (let index = 0; index < 10 && getSentInput() === undefined; index += 1) await Promise.resolve();
+    for (let index = 0; index < 10 && getSentInput() === undefined; index += 1)
+      await Promise.resolve();
 
     expect(getSentInput()).toBe(`Implement the following plan:\n\n${plan.content}`);
     manager.close();
@@ -601,59 +1064,187 @@ describe('Agent history import', () => {
     let workspaceSession = WorkspaceSessionSchema.parse(createWorkspaceSession(workspaceId));
     const storage = {
       getChatThreadSequence: () => durableSequence,
-      getWorkspace: () => ({ id: workspaceId, projectId, path: '/tmp/history-import', availability: 'available' }),
+      getWorkspace: () => ({
+        id: workspaceId,
+        projectId,
+        path: '/tmp/history-import',
+        availability: 'available',
+      }),
       getProviderHistoryThread: () => undefined,
       getProviderTurnIdByNativeTurn: () => undefined,
-      getProviderHistoryBinding: () => importedThread ? {
-        providerInstanceId, nativeSessionId: 'native-history', threadId: importedThread.id,
-        synchronizedAt: createdAt, activatedAt: null, nativeUpdatedAt: createdAt, lastSyncError: null,
-      } : undefined,
+      getProviderHistoryBinding: () =>
+        importedThread
+          ? {
+              providerInstanceId,
+              nativeSessionId: 'native-history',
+              threadId: importedThread.id,
+              synchronizedAt: createdAt,
+              activatedAt: null,
+              nativeUpdatedAt: createdAt,
+              lastSyncError: null,
+            }
+          : undefined,
       getChatThread: () => importedThread,
       getSession: () => importedSession,
-      getChatSnapshot: () => importedThread ? { snapshotSequence: durableSequence, thread: importedThread, messages: importedMessages, activities: importedActivities } : undefined,
+      getChatSnapshot: () =>
+        importedThread
+          ? {
+              snapshotSequence: durableSequence,
+              thread: importedThread,
+              messages: importedMessages,
+              activities: importedActivities,
+            }
+          : undefined,
       getChatPlan: () => undefined,
       listPendingChatActivities: () => [],
-      importProviderHistory: (_instanceId: string, _nativeSessionId: string, thread: ChatThread, session: ProviderSession, messages: Array<{ value: ChatMessage }>, activities: Array<{ value: { ordinal: number; turnId?: TurnId } }>) => {
+      importProviderHistory: (
+        _instanceId: string,
+        _nativeSessionId: string,
+        thread: ChatThread,
+        session: ProviderSession,
+        messages: Array<{ value: ChatMessage }>,
+        activities: Array<{ value: { ordinal: number; turnId?: TurnId } }>,
+      ) => {
         importCount += 1;
         durableSequence += 1;
         importedMessages = messages.map(({ value }) => value);
         importedActivities = activities.map(({ value }) => value);
-        const maxOrdinal = Math.max(-1, ...importedMessages.map(({ ordinal }) => ordinal), ...importedActivities.map(({ ordinal }) => ordinal));
-        importedThread = ChatThreadSchema.parse({ ...thread, messageCount: importedMessages.length, nextOrdinal: maxOrdinal + 1 });
+        const maxOrdinal = Math.max(
+          -1,
+          ...importedMessages.map(({ ordinal }) => ordinal),
+          ...importedActivities.map(({ ordinal }) => ordinal),
+        );
+        importedThread = ChatThreadSchema.parse({
+          ...thread,
+          messageCount: importedMessages.length,
+          nextOrdinal: maxOrdinal + 1,
+        });
         importedSession = session;
         return importedThread;
       },
     };
     const snapshots = {
       getWorkspace: () => workspaceSession,
-      updateWorkspace: (next: typeof workspaceSession) => { workspaceSession = next; return next; },
+      updateWorkspace: (next: typeof workspaceSession) => {
+        workspaceSession = next;
+        return next;
+      },
     };
     const adapter = {
       kind: 'codex' as const,
       config: { instanceId: providerInstanceId, displayName: 'Codex' },
-      listHistory: async () => [{ nativeSessionId: 'native-history', title: '🙂'.repeat(100), createdAt, updatedAt: createdAt, messageCount: 2, modelId: 'retired-model' }],
+      listHistory: async () => [
+        {
+          nativeSessionId: 'native-history',
+          title: '🙂'.repeat(100),
+          createdAt,
+          updatedAt: createdAt,
+          messageCount: 2,
+          modelId: 'retired-model',
+        },
+      ],
       readHistory: async () => {
         historyReadStarted += 1;
         await historyReadBarrier;
-        return ({
-        session: { nativeSessionId: 'native-history', title: '🙂'.repeat(100), createdAt, updatedAt: createdAt, messageCount: 5, modelId: 'retired-model' },
-        resumeCursor: { provider: 'codex' as const, threadId: 'native-history' },
-        messages: [
-          { key: 'message-1', nativeTurnId: 'native-turn-1', sourceOrdinal: 0, role: 'user' as const, content: 'Continue this work', createdAt },
-          { key: 'reasoning-1', nativeTurnId: 'native-turn-1', sourceOrdinal: 1, role: 'assistant' as const, stream: 'reasoning' as const, content: 'Private reasoning', createdAt },
-          { key: 'message-2', nativeTurnId: 'native-turn-1', sourceOrdinal: 3, role: 'assistant' as const, content: `Done ${'🙂'.repeat(1_100)}`, createdAt },
-          { key: 'plan-1', nativeTurnId: 'native-turn-1', sourceOrdinal: 4, role: 'assistant' as const, proposedPlan: true, content: '# Proposed work', createdAt },
-          { key: 'message-3', nativeTurnId: 'native-turn-2', sourceOrdinal: 5, role: 'user' as const, content: '   ', createdAt },
-          ...(transcriptVersion > 0 ? [{ key: 'message-4', nativeTurnId: 'native-turn-2', sourceOrdinal: 6, role: 'assistant' as const, content: 'External Provider response', createdAt }] : []),
-        ],
-        activities: [{ key: 'activity-1', nativeTurnId: 'native-turn-1', sourceOrdinal: 2, kind: 'tool' as const, title: 'Read', status: 'done' as const, createdAt }],
-      }); },
+        return {
+          session: {
+            nativeSessionId: 'native-history',
+            title: '🙂'.repeat(100),
+            createdAt,
+            updatedAt: createdAt,
+            messageCount: 5,
+            modelId: 'retired-model',
+          },
+          resumeCursor: { provider: 'codex' as const, threadId: 'native-history' },
+          messages: [
+            {
+              key: 'message-1',
+              nativeTurnId: 'native-turn-1',
+              sourceOrdinal: 0,
+              role: 'user' as const,
+              content: 'Continue this work',
+              createdAt,
+            },
+            {
+              key: 'reasoning-1',
+              nativeTurnId: 'native-turn-1',
+              sourceOrdinal: 1,
+              role: 'assistant' as const,
+              stream: 'reasoning' as const,
+              content: 'Private reasoning',
+              createdAt,
+            },
+            {
+              key: 'message-2',
+              nativeTurnId: 'native-turn-1',
+              sourceOrdinal: 3,
+              role: 'assistant' as const,
+              content: `Done ${'🙂'.repeat(1_100)}`,
+              createdAt,
+            },
+            {
+              key: 'plan-1',
+              nativeTurnId: 'native-turn-1',
+              sourceOrdinal: 4,
+              role: 'assistant' as const,
+              proposedPlan: true,
+              content: '# Proposed work',
+              createdAt,
+            },
+            {
+              key: 'message-3',
+              nativeTurnId: 'native-turn-2',
+              sourceOrdinal: 5,
+              role: 'user' as const,
+              content: '   ',
+              createdAt,
+            },
+            ...(transcriptVersion > 0
+              ? [
+                  {
+                    key: 'message-4',
+                    nativeTurnId: 'native-turn-2',
+                    sourceOrdinal: 6,
+                    role: 'assistant' as const,
+                    content: 'External Provider response',
+                    createdAt,
+                  },
+                ]
+              : []),
+          ],
+          activities: [
+            {
+              key: 'activity-1',
+              nativeTurnId: 'native-turn-1',
+              sourceOrdinal: 2,
+              kind: 'tool' as const,
+              title: 'Read',
+              status: 'done' as const,
+              createdAt,
+            },
+          ],
+        };
+      },
     };
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-history-import'));
-    const manager = new ChatManager(storage as never, { get: () => adapter, listSettings: () => [{ config: adapter.config, snapshot: { models: [
-      { id: 'retired-model', isDefault: false, availability: 'unavailable' },
-      { id: 'current-model', isDefault: true, availability: 'available' },
-    ] } }] } as never, eventBus);
+    const manager = new ChatManager(
+      storage as never,
+      {
+        get: () => adapter,
+        listSettings: () => [
+          {
+            config: adapter.config,
+            snapshot: {
+              models: [
+                { id: 'retired-model', isDefault: false, availability: 'unavailable' },
+                { id: 'current-model', isDefault: true, availability: 'available' },
+              ],
+            },
+          },
+        ],
+      } as never,
+      eventBus,
+    );
     let historyInvalidated = false;
     eventBus.on(({ event }) => {
       if (event.type === 'chat.updated' && event.invalidate) historyInvalidated = true;
@@ -665,19 +1256,26 @@ describe('Agent history import', () => {
       sessionKey: Buffer.from(JSON.stringify({ id: 'native-history' })).toString('base64url'),
     });
     expect(preview.firstPrompt?.content).toBe('Continue this work');
-    expect(preview.recentMessages.map(({ role }) => role)).toEqual(['user', 'assistant', 'assistant']);
+    expect(preview.recentMessages.map(({ role }) => role)).toEqual([
+      'user',
+      'assistant',
+      'assistant',
+    ]);
     expect(preview.recentMessages[1]?.content.length).toBe(1_999);
     expect(preview.recentMessages[1]?.content.endsWith('\ud83d')).toBe(false);
     expect(preview.messageCount).toBe(5);
     expect(preview.modelId).toBe('retired-model');
 
-    const result = await manager.importProviderHistory({
-      workspaceId,
-      providerInstanceId,
-      sessionKey: Buffer.from(JSON.stringify({ id: 'native-history' })).toString('base64url'),
-      tabId: 'history-tab',
-      targetGroupId: workspaceSession.focusedGroupId,
-    }, snapshots as never);
+    const result = await manager.importProviderHistory(
+      {
+        workspaceId,
+        providerInstanceId,
+        sessionKey: Buffer.from(JSON.stringify({ id: 'native-history' })).toString('base64url'),
+        tabId: 'history-tab',
+        targetGroupId: workspaceSession.focusedGroupId,
+      },
+      snapshots as never,
+    );
 
     expect(result.snapshot.thread.status).toBe('idle');
     expect(result.snapshot.thread.activeTurnId).toBeNull();
@@ -685,9 +1283,19 @@ describe('Agent history import', () => {
     expect(result.snapshot.thread.title.endsWith('\ud83d')).toBe(false);
     expect(result.snapshot.thread.modelId).toBe('current-model');
     expect(importedMessages.map(({ ordinal }) => ordinal)).toEqual([0, 1, 3, 4, 5]);
-    expect(importedMessages[3]).toEqual(expect.objectContaining({ proposedPlan: true, interactionMode: 'plan', content: '# Proposed work' }));
+    expect(importedMessages[3]).toEqual(
+      expect.objectContaining({
+        proposedPlan: true,
+        interactionMode: 'plan',
+        content: '# Proposed work',
+      }),
+    );
     expect(importedActivities.map(({ ordinal }) => ordinal)).toEqual([2]);
-    expect(importedMessages.slice(0, 3).map(({ turnId }) => turnId)).toEqual([importedMessages[0]!.turnId, importedMessages[0]!.turnId, importedMessages[0]!.turnId]);
+    expect(importedMessages.slice(0, 3).map(({ turnId }) => turnId)).toEqual([
+      importedMessages[0]!.turnId,
+      importedMessages[0]!.turnId,
+      importedMessages[0]!.turnId,
+    ]);
     expect(importedActivities[0]?.turnId).toBe(importedMessages[0]?.turnId);
     expect(result.snapshot.thread.nextOrdinal).toBe(6);
     expect(importedSession?.status).toBe('interrupted');
@@ -696,17 +1304,33 @@ describe('Agent history import', () => {
     transcriptVersion = 1;
     const barrier = Promise.withResolvers<void>();
     historyReadBarrier = barrier.promise;
-    const synchronization = (manager as unknown as {
-      synchronizeImportedProviderHistory(id: ThreadId, required: boolean, allowPendingTurn?: boolean): Promise<unknown>;
-    }).synchronizeImportedProviderHistory(importedThread!.id, true);
+    const synchronization = (
+      manager as unknown as {
+        synchronizeImportedProviderHistory(
+          id: ThreadId,
+          required: boolean,
+          allowPendingTurn?: boolean,
+        ): Promise<unknown>;
+      }
+    ).synchronizeImportedProviderHistory(importedThread!.id, true);
     while (historyReadStarted < 3) await Promise.resolve();
-    importedThread = ChatThreadSchema.parse({ ...importedThread!, title: 'Chosen title', manualTitle: true, usage: { usedTokens: 10 }, updatedAt: importedThread!.updatedAt });
+    importedThread = ChatThreadSchema.parse({
+      ...importedThread!,
+      title: 'Chosen title',
+      manualTitle: true,
+      usage: { usedTokens: 10 },
+      updatedAt: importedThread!.updatedAt,
+    });
     durableSequence += 1;
     barrier.resolve();
     await expect(synchronization).rejects.toThrow('conversation changed');
 
     expect(importCount).toBe(1);
-    expect(importedThread).toMatchObject({ title: 'Chosen title', manualTitle: true, usage: { usedTokens: 10 } });
+    expect(importedThread).toMatchObject({
+      title: 'Chosen title',
+      manualTitle: true,
+      usage: { usedTokens: 10 },
+    });
 
     manager.close();
     eventBus.close();
@@ -720,13 +1344,33 @@ describe('Chat Sidebar summaries', () => {
     const turnId = TurnIdSchema.parse('turn-sidebar-chat');
     const createdAt = '2026-01-01T00:00:00.000Z';
     const thread = ChatThreadSchema.parse({
-      id: threadId, workspaceId, title: 'Thread title', providerInstanceId: null, modelId: null,
-      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1,
-      configurationLocked: true, status: 'running', activeTurnId: turnId,
-      draft: '', createdAt, updatedAt: createdAt,
+      id: threadId,
+      workspaceId,
+      title: 'Thread title',
+      providerInstanceId: null,
+      modelId: null,
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'running',
+      activeTurnId: turnId,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
     });
     const workspace = createWorkspaceSession(workspaceId);
-    workspace.tabs = [{ id: 'chat-tab', kind: 'chat', title: 'Review changes', status: 'ready', workspaceId, threadId, createdAt }];
+    workspace.tabs = [
+      {
+        id: 'chat-tab',
+        kind: 'chat',
+        title: 'Review changes',
+        status: 'ready',
+        workspaceId,
+        threadId,
+        createdAt,
+      },
+    ];
     const storage = {
       getChatThread: () => thread,
       listChatThreads: () => [thread],
@@ -735,21 +1379,55 @@ describe('Chat Sidebar summaries', () => {
       getLatestChatAssistantResponseAt: () => createdAt,
       getChatThreadSequence: () => 3,
       hasCompletedChatPlan: () => false,
-      listPendingChatActivities: () => [ChatActivitySchema.parse({
-        id: 'approval', threadId, turnId, kind: 'approval', eventType: 'approval.requested',
-        status: 'pending', title: 'Permission required', payload: {}, createdAt, updatedAt: createdAt,
-      })],
+      listPendingChatActivities: () => [
+        ChatActivitySchema.parse({
+          id: 'approval',
+          threadId,
+          turnId,
+          kind: 'approval',
+          eventType: 'approval.requested',
+          status: 'pending',
+          title: 'Permission required',
+          payload: {},
+          createdAt,
+          updatedAt: createdAt,
+        }),
+      ],
     };
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-sidebar-chat'));
-    const manager = new ChatManager(storage as never, { listSettings: () => [] } as never, eventBus);
+    const manager = new ChatManager(
+      storage as never,
+      { listSettings: () => [] } as never,
+      eventBus,
+    );
 
-    expect(manager.listAgentSummaries([workspace])).toEqual([{
-      kind: 'chat', sortAt: createdAt, canArchive: false, workspaceId, tabId: 'chat-tab', threadId, title: 'Thread title', modelId: null,
-      providerKind: null, providerInstanceId: null, activity: 'waiting-permission', sequence: 3,
-      createdAt, updatedAt: createdAt, lastResponseAt: createdAt, completionId: null,
-    }]);
+    expect(manager.listAgentSummaries([workspace])).toEqual([
+      {
+        kind: 'chat',
+        sortAt: createdAt,
+        canArchive: false,
+        workspaceId,
+        tabId: 'chat-tab',
+        threadId,
+        title: 'Thread title',
+        modelId: null,
+        providerKind: null,
+        providerInstanceId: null,
+        activity: 'waiting-permission',
+        sequence: 3,
+        createdAt,
+        updatedAt: createdAt,
+        lastResponseAt: createdAt,
+        completionId: null,
+      },
+    ]);
     workspace.tabs = [];
-    expect(manager.listAgentSummaries([workspace])[0]).toMatchObject({ threadId, tabId: null, title: 'Thread title', activity: 'waiting-permission' });
+    expect(manager.listAgentSummaries([workspace])[0]).toMatchObject({
+      threadId,
+      tabId: null,
+      title: 'Thread title',
+      activity: 'waiting-permission',
+    });
     thread.messageCount = 0;
     expect(manager.listAgentSummaries([workspace])).toEqual([]);
     manager.close();
@@ -764,14 +1442,41 @@ describe('Chat Sidebar summaries', () => {
     const createdAt = '2026-01-01T00:00:00.000Z';
     const completedAt = '2026-01-01T00:02:00.000Z';
     const thread = ChatThreadSchema.parse({
-      id: threadId, workspaceId, title: 'Plan', providerInstanceId, modelId: 'claude-sonnet',
-      runtimeMode: 'approval-required', interactionMode: 'plan', messageCount: 2,
-      configurationLocked: true, status: 'idle', activeTurnId: null,
-      latestTurn: { turnId, state: 'done', requestedAt: createdAt, startedAt: createdAt, completedAt, assistantMessageId: `${turnId}:assistant` },
-      draft: '', createdAt, updatedAt: completedAt,
+      id: threadId,
+      workspaceId,
+      title: 'Plan',
+      providerInstanceId,
+      modelId: 'claude-sonnet',
+      runtimeMode: 'approval-required',
+      interactionMode: 'plan',
+      messageCount: 2,
+      configurationLocked: true,
+      status: 'idle',
+      activeTurnId: null,
+      latestTurn: {
+        turnId,
+        state: 'done',
+        requestedAt: createdAt,
+        startedAt: createdAt,
+        completedAt,
+        assistantMessageId: `${turnId}:assistant`,
+      },
+      draft: '',
+      createdAt,
+      updatedAt: completedAt,
     });
     const workspace = createWorkspaceSession(workspaceId);
-    workspace.tabs = [{ id: 'chat-plan', kind: 'chat', title: 'Plan', status: 'ready', workspaceId, threadId, createdAt }];
+    workspace.tabs = [
+      {
+        id: 'chat-plan',
+        kind: 'chat',
+        title: 'Plan',
+        status: 'ready',
+        workspaceId,
+        threadId,
+        createdAt,
+      },
+    ];
     const storage = {
       getChatThreadSequence: () => 4,
       getChatThread: () => thread,
@@ -788,10 +1493,17 @@ describe('Chat Sidebar summaries', () => {
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-sidebar-plan'));
     const manager = new ChatManager(storage as never, providers as never, eventBus);
 
-    expect(manager.listAgentSummaries([workspace])).toEqual([expect.objectContaining({
-      kind: 'chat', title: 'Plan', providerKind: 'claude', providerInstanceId,
-      activity: 'plan-ready', completionId: null, lastResponseAt: createdAt,
-    })]);
+    expect(manager.listAgentSummaries([workspace])).toEqual([
+      expect.objectContaining({
+        kind: 'chat',
+        title: 'Plan',
+        providerKind: 'claude',
+        providerInstanceId,
+        activity: 'plan-ready',
+        completionId: null,
+        lastResponseAt: createdAt,
+      }),
+    ]);
     manager.close();
     eventBus.close();
   });
@@ -833,13 +1545,26 @@ describe('Chat configuration', () => {
     const providers = {
       list: () => {
         providerListCalls += 1;
-        return [{
-          instanceId: providerInstanceId,
-          models: [{ id: 'gpt-5.6', name: 'GPT-5.6', isDefault: true, reasoningEfforts: ['low'], serviceTiers: [], availability: 'available' }],
-        }];
+        return [
+          {
+            instanceId: providerInstanceId,
+            models: [
+              {
+                id: 'gpt-5.6',
+                name: 'GPT-5.6',
+                isDefault: true,
+                reasoningEfforts: ['low'],
+                serviceTiers: [],
+                availability: 'available',
+              },
+            ],
+          },
+        ];
       },
     };
-    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-chat-configuration'));
+    const eventBus = new RuntimeEventBus(
+      RuntimeInstanceIdSchema.parse('runtime-chat-configuration'),
+    );
     const manager = new ChatManager(storage as never, providers as never, eventBus);
 
     manager.updateConfiguration({
@@ -860,12 +1585,14 @@ describe('Chat configuration', () => {
     expect(thread.interactionMode).toBe('plan');
     expect(thread.modelOptions).toEqual({ serviceTier: 'fast', reasoningEffort: 'ultra' });
     expect(providerListCalls).toBe(0);
-    expect(() => manager.updateConfiguration({
-      threadId,
-      providerInstanceId,
-      modelId: 'gpt-5.6',
-      modelOptions: { serviceTier: 'fast', reasoningEffort: 'max' },
-    })).toThrow('Reasoning effort max is unavailable');
+    expect(() =>
+      manager.updateConfiguration({
+        threadId,
+        providerInstanceId,
+        modelId: 'gpt-5.6',
+        modelOptions: { serviceTier: 'fast', reasoningEffort: 'max' },
+      }),
+    ).toThrow('Reasoning effort max is unavailable');
     expect(providerListCalls).toBe(1);
     manager.close();
     eventBus.close();
@@ -874,11 +1601,15 @@ describe('Chat configuration', () => {
 
 describe('Chat activity detail bounds', () => {
   test('keeps exact limits and reserves room for the truncation marker', () => {
-    const exact = formatBoundedActivityDetail({ value: 'x'.repeat(CHAT_ACTIVITY_DETAIL_MAX_LENGTH - 17) });
+    const exact = formatBoundedActivityDetail({
+      value: 'x'.repeat(CHAT_ACTIVITY_DETAIL_MAX_LENGTH - 17),
+    });
     expect(exact?.length).toBe(CHAT_ACTIVITY_DETAIL_MAX_LENGTH);
     expect(exact?.endsWith('\n…')).toBe(false);
 
-    const detail = formatBoundedActivityDetail({ value: `🙂${'x'.repeat(CHAT_ACTIVITY_DETAIL_MAX_LENGTH)}` });
+    const detail = formatBoundedActivityDetail({
+      value: `🙂${'x'.repeat(CHAT_ACTIVITY_DETAIL_MAX_LENGTH)}`,
+    });
     expect(detail?.length).toBe(CHAT_ACTIVITY_DETAIL_MAX_LENGTH);
     expect(detail?.endsWith('\n…')).toBe(true);
     expect(() => ChatActivitySchema.shape.detail.unwrap().parse(detail)).not.toThrow();
@@ -891,21 +1622,43 @@ describe('Chat snapshot pagination', () => {
     const threadId = ThreadIdSchema.parse('thread-pagination');
     const createdAt = '2026-01-01T00:00:00.000Z';
     let thread = ChatThreadSchema.parse({
-      id: threadId, workspaceId, title: 'Pagination', providerInstanceId: null, modelId: null,
-      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 100,
-      configurationLocked: false, status: 'idle', activeTurnId: null,
-      draft: '', createdAt, updatedAt: createdAt,
+      id: threadId,
+      workspaceId,
+      title: 'Pagination',
+      providerInstanceId: null,
+      modelId: null,
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+      messageCount: 100,
+      configurationLocked: false,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
     });
     const pages: Array<{ turnLimit?: number; beforeCursor?: string } | undefined> = [];
     const storage = {
       getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
-      getChatSnapshot: (_threadId: ThreadId, page?: { turnLimit?: number; beforeCursor?: string }) => {
+      getChatSnapshot: (
+        _threadId: ThreadId,
+        page?: { turnLimit?: number; beforeCursor?: string },
+      ) => {
         pages.push(page);
-        return { thread, messages: [], activities: [], page: { beforeCursor: null, hasMore: false } };
+        return {
+          thread,
+          messages: [],
+          activities: [],
+          page: { beforeCursor: null, hasMore: false },
+        };
       },
       updateChatDraft: (_threadId: ThreadId, _expectedDraftRevision: number, draft: string) => {
-        thread = ChatThreadSchema.parse({ ...thread, draft, draftRevision: thread.draftRevision + 1 });
+        thread = ChatThreadSchema.parse({
+          ...thread,
+          draft,
+          draftRevision: thread.draftRevision + 1,
+        });
         return thread;
       },
     };
@@ -926,7 +1679,10 @@ describe('Chat snapshot pagination', () => {
     const storage = {
       getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
-      getChatSnapshot: (_threadId: ThreadId, page?: { turnLimit?: number; beforeCursor?: string }) => {
+      getChatSnapshot: (
+        _threadId: ThreadId,
+        page?: { turnLimit?: number; beforeCursor?: string },
+      ) => {
         pages.push(page);
         return { thread: {} };
       },
@@ -943,9 +1699,18 @@ describe('Chat snapshot pagination', () => {
 
 describe('Chat Provider file summaries', () => {
   test('normalizes Workspace-contained absolute paths and rejects paths outside the Workspace', () => {
-    expect(normalizeProviderChangedFilePath('/workspace/project', '/workspace/project/src/app.ts')).toBe('src/app.ts');
-    expect(normalizeProviderChangedFilePath('/workspace/project', '/workspace/other/secret.ts')).toBeNull();
-    expect(normalizeProviderChangedFilePath('C:\\workspace\\project', 'C:\\workspace\\project\\src\\app.ts')).toBe('src/app.ts');
+    expect(
+      normalizeProviderChangedFilePath('/workspace/project', '/workspace/project/src/app.ts'),
+    ).toBe('src/app.ts');
+    expect(
+      normalizeProviderChangedFilePath('/workspace/project', '/workspace/other/secret.ts'),
+    ).toBeNull();
+    expect(
+      normalizeProviderChangedFilePath(
+        'C:\\workspace\\project',
+        'C:\\workspace\\project\\src\\app.ts',
+      ),
+    ).toBe('src/app.ts');
   });
 
   test('projects only valid changed files and accumulates repeated edits within one Turn', () => {
@@ -954,15 +1719,39 @@ describe('Chat Provider file summaries', () => {
     const turnId = TurnIdSchema.parse('turn-file-summary');
     const createdAt = '2026-01-01T00:00:00.000Z';
     const thread = ChatThreadSchema.parse({
-      id: threadId, workspaceId, title: 'File summary', providerInstanceId: null, modelId: null,
-      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0,
-      configurationLocked: false, status: 'idle', activeTurnId: null,
-      draft: '', createdAt, updatedAt: createdAt,
+      id: threadId,
+      workspaceId,
+      title: 'File summary',
+      providerInstanceId: null,
+      modelId: null,
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+      messageCount: 0,
+      configurationLocked: false,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
     });
     const outsideActivity = ChatActivitySchema.parse({
-      id: 'outside-file-change', threadId, turnId, ordinal: 0, kind: 'tool', eventType: 'item.completed', status: 'done',
-      title: 'Edit file', payload: { toolName: 'edit', itemType: 'file-change', action: 'edit', status: 'completed', changedFiles: ['/outside/secret.ts'] },
-      createdAt, updatedAt: createdAt,
+      id: 'outside-file-change',
+      threadId,
+      turnId,
+      ordinal: 0,
+      kind: 'tool',
+      eventType: 'item.completed',
+      status: 'done',
+      title: 'Edit file',
+      payload: {
+        toolName: 'edit',
+        itemType: 'file-change',
+        action: 'edit',
+        status: 'completed',
+        changedFiles: ['/outside/secret.ts'],
+      },
+      createdAt,
+      updatedAt: createdAt,
     });
     const workspaceActivity = ChatActivitySchema.parse({
       ...outsideActivity,
@@ -970,7 +1759,11 @@ describe('Chat Provider file summaries', () => {
       payload: {
         ...outsideActivity.payload,
         changedFiles: ['/workspace/project/src/app.ts', '/outside/secret.ts'],
-        data: { item: { changes: [{ path: '/workspace/project/src/app.ts', diff: '@@ -1 +1 @@\n-old\n+new' }] } },
+        data: {
+          item: {
+            changes: [{ path: '/workspace/project/src/app.ts', diff: '@@ -1 +1 @@\n-old\n+new' }],
+          },
+        },
       },
     });
     const followupActivity = ChatActivitySchema.parse({
@@ -980,7 +1773,16 @@ describe('Chat Provider file summaries', () => {
       payload: {
         ...workspaceActivity.payload,
         changedFiles: ['/workspace/project/src/app.ts'],
-        data: { item: { changes: [{ path: '/workspace/project/src/app.ts', diff: '@@ -4 +4,2 @@\n-old followup\n+new followup\n+another line' }] } },
+        data: {
+          item: {
+            changes: [
+              {
+                path: '/workspace/project/src/app.ts',
+                diff: '@@ -4 +4,2 @@\n-old followup\n+new followup\n+another line',
+              },
+            ],
+          },
+        },
       },
     });
     let activities = [outsideActivity];
@@ -989,7 +1791,8 @@ describe('Chat Provider file summaries', () => {
       getWorkspace: () => ({ path: '/workspace/project' }),
       getChatThread: () => thread,
       getChatActivity: (activityId: string) => activities.find(({ id }) => id === activityId),
-      listChatTurnActivities: (_threadId: string, requestedTurnId: string) => activities.filter((activity) => activity.turnId === requestedTurnId),
+      listChatTurnActivities: (_threadId: string, requestedTurnId: string) =>
+        activities.filter((activity) => activity.turnId === requestedTurnId),
       getChatSnapshot: () => ({ thread, messages: [], activities }),
       listPendingChatActivities: () => [],
     };
@@ -998,23 +1801,53 @@ describe('Chat Provider file summaries', () => {
 
     expect(manager.get(threadId).turnFileChanges).toBeUndefined();
     activities = [workspaceActivity];
-    expect(manager.get(threadId).turnFileChanges).toEqual([{
-      turnId,
-      source: 'provider',
-      files: [{ path: 'src/app.ts', kind: 'modified', additions: 1, deletions: 1, activityId: 'workspace-file-change' }],
-    }]);
-    expect(manager.activityDiff(workspaceId, {
-      kind: 'chat-activity', threadId, activityId: workspaceActivity.id, path: 'src/app.ts',
-    })).toMatchObject({ state: 'patch', patch: '@@ -1 +1 @@\n-old\n+new' });
+    expect(manager.get(threadId).turnFileChanges).toEqual([
+      {
+        turnId,
+        source: 'provider',
+        files: [
+          {
+            path: 'src/app.ts',
+            kind: 'modified',
+            additions: 1,
+            deletions: 1,
+            activityId: 'workspace-file-change',
+          },
+        ],
+      },
+    ]);
+    expect(
+      manager.activityDiff(workspaceId, {
+        kind: 'chat-activity',
+        threadId,
+        activityId: workspaceActivity.id,
+        path: 'src/app.ts',
+      }),
+    ).toMatchObject({ state: 'patch', patch: '@@ -1 +1 @@\n-old\n+new' });
     activities = [workspaceActivity, followupActivity];
-    expect(manager.get(threadId).turnFileChanges).toEqual([{
-      turnId,
-      source: 'provider',
-      files: [{ path: 'src/app.ts', kind: 'modified', additions: 3, deletions: 2, activityId: 'workspace-file-change' }],
-    }]);
-    expect(manager.activityDiff(workspaceId, {
-      kind: 'chat-activity', threadId, activityId: workspaceActivity.id, path: 'src/app.ts',
-    })).toMatchObject({
+    expect(manager.get(threadId).turnFileChanges).toEqual([
+      {
+        turnId,
+        source: 'provider',
+        files: [
+          {
+            path: 'src/app.ts',
+            kind: 'modified',
+            additions: 3,
+            deletions: 2,
+            activityId: 'workspace-file-change',
+          },
+        ],
+      },
+    ]);
+    expect(
+      manager.activityDiff(workspaceId, {
+        kind: 'chat-activity',
+        threadId,
+        activityId: workspaceActivity.id,
+        path: 'src/app.ts',
+      }),
+    ).toMatchObject({
       state: 'patch',
       patch: '@@ -1 +1 @@\n-old\n+new\n@@ -4 +4,2 @@\n-old followup\n+new followup\n+another line',
     });
@@ -1032,10 +1865,20 @@ describe('Chat provider projections', () => {
     const providerInstanceId = ProviderInstanceIdSchema.parse('pi');
     const createdAt = '2026-01-01T00:00:00.000Z';
     let thread = ChatThreadSchema.parse({
-      id: threadId, workspaceId, title: 'Projection', providerInstanceId, modelId: 'model',
-      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 0,
-      configurationLocked: true, status: 'running', activeTurnId: turnId,
-      draft: '', createdAt, updatedAt: createdAt,
+      id: threadId,
+      workspaceId,
+      title: 'Projection',
+      providerInstanceId,
+      modelId: 'model',
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+      messageCount: 0,
+      configurationLocked: true,
+      status: 'running',
+      activeTurnId: turnId,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
     });
     const messages = new Map<string, ChatMessage>();
     const activities = new Map<string, ReturnType<typeof ChatActivitySchema.parse>>();
@@ -1045,29 +1888,95 @@ describe('Chat provider projections', () => {
       getChatThread: () => thread,
       getChatMessage: (id: string) => messages.get(id),
       getChatActivity: (id: string) => activities.get(id),
-      getChatSnapshot: () => ({ thread, messages: [...messages.values()], activities: [...activities.values()] }),
-      saveChatMessageProjection: (next: ChatThread, message: ChatMessage) => { thread = next; messages.set(message.id, message); },
-      saveChatActivityProjection: (next: ChatThread, activity: ReturnType<typeof ChatActivitySchema.parse>) => { thread = next; activities.set(activity.id, activity); },
+      getChatSnapshot: () => ({
+        thread,
+        messages: [...messages.values()],
+        activities: [...activities.values()],
+      }),
+      saveChatMessageProjection: (next: ChatThread, message: ChatMessage) => {
+        thread = next;
+        messages.set(message.id, message);
+      },
+      saveChatActivityProjection: (
+        next: ChatThread,
+        activity: ReturnType<typeof ChatActivitySchema.parse>,
+      ) => {
+        thread = next;
+        activities.set(activity.id, activity);
+      },
     };
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-projection'));
     const manager = new ChatManager(storage as never, {} as never, eventBus);
     const summaryChanges: Array<string | undefined> = [];
-    eventBus.on(({ event }) => { if (event.type === 'chat.updated') summaryChanges.push(event.summaryChange); });
-    const publish = (eventId: string, type: 'content.delta' | 'content.completed' | 'item.started' | 'item.completed', payload: Record<string, unknown>, itemId?: string, eventAt = createdAt) => eventBus.publish({
-      eventId, type, createdAt: eventAt, provider: 'pi', providerInstanceId, threadId, turnId,
-      ...(itemId ? { itemId } : {}), payload,
+    eventBus.on(({ event }) => {
+      if (event.type === 'chat.updated') summaryChanges.push(event.summaryChange);
     });
+    const publish = (
+      eventId: string,
+      type: 'content.delta' | 'content.completed' | 'item.started' | 'item.completed',
+      payload: Record<string, unknown>,
+      itemId?: string,
+      eventAt = createdAt,
+    ) =>
+      eventBus.publish({
+        eventId,
+        type,
+        createdAt: eventAt,
+        provider: 'pi',
+        providerInstanceId,
+        threadId,
+        turnId,
+        ...(itemId ? { itemId } : {}),
+        payload,
+      });
 
     publish('content-1', 'content.delta', { stream: 'assistant', blockId: '0', delta: 'before' });
-    publish('tool-1-start', 'item.started', { toolName: 'read', toolCallId: 'call-1', itemType: 'file-read', action: 'read', target: 'a.ts', status: 'inProgress' }, 'call-1');
-    publish('tool-1-end', 'item.completed', { toolName: 'read', toolCallId: 'call-1', itemType: 'file-read', action: 'read', target: 'a.ts', status: 'completed' }, 'call-1');
+    publish(
+      'tool-1-start',
+      'item.started',
+      {
+        toolName: 'read',
+        toolCallId: 'call-1',
+        itemType: 'file-read',
+        action: 'read',
+        target: 'a.ts',
+        status: 'inProgress',
+      },
+      'call-1',
+    );
+    publish(
+      'tool-1-end',
+      'item.completed',
+      {
+        toolName: 'read',
+        toolCallId: 'call-1',
+        itemType: 'file-read',
+        action: 'read',
+        target: 'a.ts',
+        status: 'completed',
+      },
+      'call-1',
+    );
     const lastResponseAt = '2026-01-01T00:00:04.000Z';
-    publish('content-2', 'content.completed', { stream: 'assistant', blockId: '2', delta: 'after' }, undefined, lastResponseAt);
+    publish(
+      'content-2',
+      'content.completed',
+      { stream: 'assistant', blockId: '2', delta: 'after' },
+      undefined,
+      lastResponseAt,
+    );
 
-    expect([...messages.values()].map(({ content, ordinal }) => [content, ordinal])).toEqual([['before', 0], ['after', 2]]);
+    expect([...messages.values()].map(({ content, ordinal }) => [content, ordinal])).toEqual([
+      ['before', 0],
+      ['after', 2],
+    ]);
     expect([...messages.values()].at(-1)?.lastContentAt).toBe(lastResponseAt);
     expect([...activities.values()]).toHaveLength(1);
-    expect(activities.get(`${threadId}:${turnId}:call-1`)).toMatchObject({ status: 'done', ordinal: 1, title: 'Read file' });
+    expect(activities.get(`${threadId}:${turnId}:call-1`)).toMatchObject({
+      status: 'done',
+      ordinal: 1,
+      title: 'Read file',
+    });
     expect(thread.nextOrdinal).toBe(3);
     expect(summaryChanges).toEqual(['response', 'none', 'none', 'response']);
     manager.close();
@@ -1081,9 +1990,20 @@ describe('durable Chat views and metadata', () => {
     const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
     const createdAt = '2026-01-01T00:00:00.000Z';
     let thread = ChatThreadSchema.parse({
-      id: 'thread-durable-chat', workspaceId, title: 'First prompt', providerInstanceId, modelId: 'initial-model',
-      runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true,
-      status: 'idle', activeTurnId: null, draft: '', createdAt, updatedAt: createdAt,
+      id: 'thread-durable-chat',
+      workspaceId,
+      title: 'First prompt',
+      providerInstanceId,
+      modelId: 'initial-model',
+      runtimeMode: 'approval-required',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
     });
     let workspaceSession = WorkspaceSessionSchema.parse(createWorkspaceSession(workspaceId));
     let writes = 0;
@@ -1092,41 +2012,92 @@ describe('durable Chat views and metadata', () => {
       listPendingChatActivities: () => [],
       getChatThread: () => thread,
       getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
-      saveChatThread: (next: ChatThread) => { thread = next; return next; },
+      saveChatThread: (next: ChatThread) => {
+        thread = next;
+        return next;
+      },
     };
     const sessions = {
       getWorkspace: () => workspaceSession,
-      updateWorkspace: (next: typeof workspaceSession) => { workspaceSession = next; writes += 1; },
+      updateWorkspace: (next: typeof workspaceSession) => {
+        workspaceSession = next;
+        writes += 1;
+      },
     };
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-durable-chat'));
     const manager = new ChatManager(storage as never, {} as never, eventBus);
-    eventBus.publish({ eventId: 'native-metadata', type: 'thread.metadata.updated', createdAt: '2026-01-02T00:00:00.000Z', provider: 'codex', providerInstanceId, threadId: thread.id, payload: { title: 'Native title', modelId: 'new-model' } });
+    eventBus.publish({
+      eventId: 'native-metadata',
+      type: 'thread.metadata.updated',
+      createdAt: '2026-01-02T00:00:00.000Z',
+      provider: 'codex',
+      providerInstanceId,
+      threadId: thread.id,
+      payload: { title: 'Native title', modelId: 'new-model' },
+    });
     expect(thread.title).toBe('Native title');
     expect(thread.modelId).toBe('new-model');
     expect(thread.updatedAt).toBe(createdAt);
-    const input = { workspaceId, threadId: thread.id, tabId: 'reopened-chat', targetGroupId: workspaceSession.focusedGroupId };
+    const input = {
+      workspaceId,
+      threadId: thread.id,
+      tabId: 'reopened-chat',
+      targetGroupId: workspaceSession.focusedGroupId,
+    };
     const opened = await manager.openTab(input, sessions as never);
     expect(opened.workspaceSession.tabs[0]?.title).toBe('Native title');
     const reused = await manager.openTab({ ...input, tabId: 'duplicate-view' }, sessions as never);
     expect(reused.workspaceSession.tabs).toHaveLength(1);
     expect(writes).toBe(1);
-    await expect(manager.openTab({ ...input, workspaceId: WorkspaceIdSchema.parse('another-workspace') }, sessions as never)).rejects.toThrow('another Workspace');
+    await expect(
+      manager.openTab(
+        { ...input, workspaceId: WorkspaceIdSchema.parse('another-workspace') },
+        sessions as never,
+      ),
+    ).rejects.toThrow('another Workspace');
     manager.close();
     eventBus.close();
   });
 });
 
-
 test('exposes only completions observed by the current Runtime', () => {
   const workspaceId = WorkspaceIdSchema.parse('workspace-completion-memory');
   const now = '2026-01-01T00:00:00.000Z';
-  let thread = ChatThreadSchema.parse({ id: 'thread-completion-memory', workspaceId, title: 'Task', providerInstanceId: 'codex', modelId: 'model', runtimeMode: 'approval-required', interactionMode: 'default', messageCount: 1, configurationLocked: true, status: 'idle', activeTurnId: null, draft: '', createdAt: now, updatedAt: now, latestTurn: { turnId: 'turn-old', state: 'done', requestedAt: now, startedAt: now, completedAt: now, assistantMessageId: null } });
+  let thread = ChatThreadSchema.parse({
+    id: 'thread-completion-memory',
+    workspaceId,
+    title: 'Task',
+    providerInstanceId: 'codex',
+    modelId: 'model',
+    runtimeMode: 'approval-required',
+    interactionMode: 'default',
+    messageCount: 1,
+    configurationLocked: true,
+    status: 'idle',
+    activeTurnId: null,
+    draft: '',
+    createdAt: now,
+    updatedAt: now,
+    latestTurn: {
+      turnId: 'turn-old',
+      state: 'done',
+      requestedAt: now,
+      startedAt: now,
+      completedAt: now,
+      assistantMessageId: null,
+    },
+  });
   const storage = {
     getChatThreadSequence: () => 1,
-    getChatThread: () => thread, listChatThreads: () => [thread],
+    getChatThread: () => thread,
+    listChatThreads: () => [thread],
     getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
-    saveChatThread: (next: ChatThread) => { thread = next; return next; },
-    listPendingChatActivities: () => [], getSession: () => undefined,
+    saveChatThread: (next: ChatThread) => {
+      thread = next;
+      return next;
+    },
+    listPendingChatActivities: () => [],
+    getSession: () => undefined,
     getLatestChatUserMessageAt: () => undefined,
     getLatestChatAssistantResponseAt: () => now,
   };
@@ -1134,12 +2105,30 @@ test('exposes only completions observed by the current Runtime', () => {
   const providers = { listSettings: () => [] };
   const manager = new ChatManager(storage as never, providers as never, bus);
   const workspaces = [createWorkspaceSession(workspaceId)];
-  expect(manager.listAgentSummaries(workspaces)[0]).toMatchObject({ activity: 'idle', completionId: null });
-  bus.publish({ eventId: 'new-completion', type: 'turn.completed', provider: 'codex', providerInstanceId: ProviderInstanceIdSchema.parse('codex'), threadId: thread.id, turnId: TurnIdSchema.parse('turn-new'), createdAt: now, payload: {} });
-  expect(manager.listAgentSummaries(workspaces)[0]).toMatchObject({ activity: 'done', completionId: `turn-new:${now}` });
+  expect(manager.listAgentSummaries(workspaces)[0]).toMatchObject({
+    activity: 'idle',
+    completionId: null,
+  });
+  bus.publish({
+    eventId: 'new-completion',
+    type: 'turn.completed',
+    provider: 'codex',
+    providerInstanceId: ProviderInstanceIdSchema.parse('codex'),
+    threadId: thread.id,
+    turnId: TurnIdSchema.parse('turn-new'),
+    createdAt: now,
+    payload: {},
+  });
+  expect(manager.listAgentSummaries(workspaces)[0]).toMatchObject({
+    activity: 'done',
+    completionId: `turn-new:${now}`,
+  });
   manager.close();
   const restarted = new ChatManager(storage as never, providers as never, bus);
-  expect(restarted.listAgentSummaries(workspaces)[0]).toMatchObject({ activity: 'idle', completionId: null });
+  expect(restarted.listAgentSummaries(workspaces)[0]).toMatchObject({
+    activity: 'idle',
+    completionId: null,
+  });
   expect(thread.latestTurn?.state).toBe('done');
   restarted.close();
   bus.close();

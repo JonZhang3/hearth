@@ -9,7 +9,7 @@ import {
   type ComponentProps,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
-} from "react";
+} from 'react';
 import {
   Add01Icon,
   Chat01Icon,
@@ -18,14 +18,26 @@ import {
   GitMergeIcon,
   Globe02Icon,
   SidebarRightIcon,
-} from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
-import { TerminalTabSchema, type BrowserTab, type ChatTab, type FileTab, type GitDiffTab, type ProjectId, type ProjectWithWorkspaces, type ProviderInstanceId, type ProviderSettingsEntry, type TerminalTab, type Workspace, type WorkspaceId, type WorkspaceTab, type WorkspaceTabGroupId } from "@hearth/contracts";
-import type {
-  PlaceholderTabKind,
-  WorkspaceSidebarTool,
-} from "@hearth/contracts";
-import { Button } from "@hearth/ui/components/button";
+} from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import {
+  TerminalTabSchema,
+  type BrowserTab,
+  type ChatTab,
+  type FileTab,
+  type GitDiffTab,
+  type ProjectId,
+  type ProjectWithWorkspaces,
+  type ProviderInstanceId,
+  type ProviderSettingsEntry,
+  type TerminalTab,
+  type Workspace,
+  type WorkspaceId,
+  type WorkspaceTab,
+  type WorkspaceTabGroupId,
+} from '@hearth/contracts';
+import type { PlaceholderTabKind, WorkspaceSidebarTool } from '@hearth/contracts';
+import { Button } from '@hearth/ui/components/button';
 import {
   Dialog,
   DialogClose,
@@ -34,7 +46,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@hearth/ui/components/dialog";
+} from '@hearth/ui/components/dialog';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -42,45 +54,45 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
-} from "@hearth/ui/components/context-menu";
+} from '@hearth/ui/components/context-menu';
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@hearth/ui/components/empty";
+} from '@hearth/ui/components/empty';
 import {
   SidebarInset,
   SidebarProvider,
   SidebarTrigger,
   useSidebar,
-} from "@hearth/ui/components/sidebar";
-import { cn } from "@hearth/ui/lib/utils";
-import type { TFunction } from "i18next";
-import { useTranslation } from "react-i18next";
-import { notifySyncTerminalFit } from "../../terminal-fit-events";
-import { useWorkspaceModel } from "../workspace/use-workspace-model";
-import { useAppStore } from "../../store/app-store";
-import { getTabDisplayTitle, TAB_TITLE_KEYS } from "../workspace/tab-titles";
-import { WorkspaceTitle } from "../workspace/workspace-title";
-import { RetainedTerminalLayer } from "../terminal/retained-terminal-layer";
-import { FileExplorer } from "../files/file-explorer";
-import { FileEditor } from "../files/file-editor";
-import { GitDiffView } from "../files/git-diff-view";
-import { ChatView } from "../chat/chat-view";
+} from '@hearth/ui/components/sidebar';
+import { cn } from '@hearth/ui/lib/utils';
+import type { TFunction } from 'i18next';
+import { useTranslation } from 'react-i18next';
+import { notifySyncTerminalFit } from '../../terminal-fit-events';
+import { useWorkspaceModel } from '../workspace/use-workspace-model';
+import { useAppStore } from '../../store/app-store';
+import { getTabDisplayTitle, TAB_TITLE_KEYS } from '../workspace/tab-titles';
+import { WorkspaceTitle } from '../workspace/workspace-title';
+import { RetainedTerminalLayer } from '../terminal/retained-terminal-layer';
+import { FileExplorer } from '../files/file-explorer';
+import { FileEditor } from '../files/file-editor';
+import { GitDiffView } from '../files/git-diff-view';
+import { ChatView } from '../chat/chat-view';
 import { ProviderHistoryDialog } from '../chat/provider-history-dialog';
-import { RetainedBrowserLayer } from "../browser/retained-browser-layer";
+import { RetainedBrowserLayer } from '../browser/retained-browser-layer';
 import { BrowserAnnotationTray } from '../browser/browser-annotation-tray';
 import { BrowserFloatingPreview } from '../browser/browser-floating-preview';
 import { useBrowserWorkspaceState } from '../browser/browser-workspace-state';
-import { SourceControlPanel } from "../source-control/source-control-panel";
-import { SourceControlStatusBar } from "../source-control/source-control-status-bar";
-import { workspaceNeedsFileWatch, workspaceNeedsGitWatch } from "../files/file-watch-policy";
-import { useWorkspaceFileWatch } from "../files/use-workspace-file-watch";
-import { useWorkspaceGitWatch } from "../files/use-workspace-git-watch";
-import { AddProjectPalette } from "../projects/add-project-palette";
-import { matchesKeyboardShortcut } from "../shortcuts/shortcut-registry";
+import { SourceControlPanel } from '../source-control/source-control-panel';
+import { SourceControlStatusBar } from '../source-control/source-control-status-bar';
+import { workspaceNeedsFileWatch, workspaceNeedsGitWatch } from '../files/file-watch-policy';
+import { useWorkspaceFileWatch } from '../files/use-workspace-file-watch';
+import { useWorkspaceGitWatch } from '../files/use-workspace-git-watch';
+import { AddProjectPalette } from '../projects/add-project-palette';
+import { matchesKeyboardShortcut } from '../shortcuts/shortcut-registry';
 import {
   MIN_WORKSPACE_MAIN_WIDTH,
   clampSidebarWidth,
@@ -88,46 +100,51 @@ import {
   macSidebarTriggerPositionClass,
   macTitlebarStartContentClass,
   resolveWorkspaceLayoutWidths,
-} from "./shell-state";
-import { SidebarResizeHandle } from "./sidebar-resize-handle";
-import { WorkspaceSidebar } from "./workspace-sidebar";
-import { WorkspaceToolsResizeHandle } from "./workspace-tools-resize-handle";
-import { WorkspaceTabLayout } from "./workspace-tab-layout";
-import { visibleWorkspaceTabIds } from "./workspace-tab-surfaces";
+} from './shell-state';
+import { SidebarResizeHandle } from './sidebar-resize-handle';
+import { WorkspaceSidebar } from './workspace-sidebar';
+import { WorkspaceToolsResizeHandle } from './workspace-tools-resize-handle';
+import { WorkspaceTabLayout } from './workspace-tab-layout';
+import { visibleWorkspaceTabIds } from './workspace-tab-surfaces';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { ProviderIcon } from '../providers/provider-icons';
-import { providerDisplayName, terminalSessionDisplayTitle } from '../providers/provider-presentation';
+import {
+  providerDisplayName,
+  terminalSessionDisplayTitle,
+} from '../providers/provider-presentation';
 
 const RESOURCE_ACTIONS: ReadonlyArray<{
-  kind: Exclude<PlaceholderTabKind, "file">;
+  kind: Exclude<PlaceholderTabKind, 'file'>;
   icon: typeof Chat01Icon;
 }> = [
-  { kind: "chat", icon: Chat01Icon },
-  { kind: "terminal", icon: ComputerTerminal01Icon },
-  { kind: "browser", icon: Globe02Icon },
+  { kind: 'chat', icon: Chat01Icon },
+  { kind: 'terminal', icon: ComputerTerminal01Icon },
+  { kind: 'browser', icon: Globe02Icon },
 ];
 
 const RIGHT_TOOLS = [
-  { id: "file-explorer", labelKey: "workspace.files", icon: Files01Icon },
-  { id: "source-control", labelKey: "workspace.sourceControl", icon: GitMergeIcon },
+  { id: 'file-explorer', labelKey: 'workspace.files', icon: Files01Icon },
+  { id: 'source-control', labelKey: 'workspace.sourceControl', icon: GitMergeIcon },
 ] as const satisfies ReadonlyArray<{
   id: WorkspaceSidebarTool;
-  labelKey: "workspace.files" | "workspace.sourceControl";
+  labelKey: 'workspace.files' | 'workspace.sourceControl';
   icon: typeof Files01Icon;
 }>;
 
 const TOOLBAR_ICON_BUTTON_CLASS =
-  "text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-xs aria-expanded:bg-background aria-expanded:text-foreground aria-expanded:shadow-xs active:bg-background/80 focus-visible:bg-background";
+  'text-muted-foreground hover:bg-background hover:text-foreground hover:shadow-xs aria-expanded:bg-background aria-expanded:text-foreground aria-expanded:shadow-xs active:bg-background/80 focus-visible:bg-background';
 
 /** Opens the shared Context Menu below a button for ordinary click and keyboard activation. */
 function openCreateResourceMenu(event: ReactMouseEvent<HTMLButtonElement>): void {
   const bounds = event.currentTarget.getBoundingClientRect();
-  event.currentTarget.dispatchEvent(new MouseEvent("contextmenu", {
-    bubbles: true,
-    cancelable: true,
-    clientX: bounds.left,
-    clientY: bounds.bottom,
-  }));
+  event.currentTarget.dispatchEvent(
+    new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: bounds.left,
+      clientY: bounds.bottom,
+    }),
+  );
 }
 
 /** Owns one Group-local resource menu so multiple split headers do not share open state. */
@@ -140,7 +157,10 @@ function CreateResourceControl({
 }: {
   groupId: WorkspaceTabGroupId;
   onCreate: (kind: Exclude<PlaceholderTabKind, 'file'>, groupId: WorkspaceTabGroupId) => void;
-  onCreateProviderTerminal: (providerInstanceId: ProviderInstanceId, groupId: WorkspaceTabGroupId) => void;
+  onCreateProviderTerminal: (
+    providerInstanceId: ProviderInstanceId,
+    groupId: WorkspaceTabGroupId,
+  ) => void;
   onOpenProviderHistory: (groupId: WorkspaceTabGroupId) => void;
   providers: readonly ProviderSettingsEntry[];
 }) {
@@ -177,18 +197,27 @@ function CreateResourceControl({
             <ContextMenuGroup>
               {providers.map((entry) => {
                 const launchable = entry.terminalLaunchable === true;
-                const status = !launchable && entry.snapshot?.status === 'ready'
-                  ? 'checking'
-                  : entry.snapshot?.status ?? 'checking';
+                const status =
+                  !launchable && entry.snapshot?.status === 'ready'
+                    ? 'checking'
+                    : (entry.snapshot?.status ?? 'checking');
                 return (
                   <ContextMenuItem
                     key={entry.config.instanceId}
                     disabled={!launchable}
                     onSelect={() => onCreateProviderTerminal(entry.config.instanceId, groupId)}
                   >
-                    <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-3.5" />
+                    <ProviderIcon
+                      kind={entry.config.kind}
+                      displayName={entry.config.displayName}
+                      className="size-3.5"
+                    />
                     <span className="min-w-0 flex-1 truncate">{entry.config.displayName}</span>
-                    {status !== 'ready' ? <span className="text-muted-foreground">{t(`settings.providers.status.${status}`)}</span> : null}
+                    {status !== 'ready' ? (
+                      <span className="text-muted-foreground">
+                        {t(`settings.providers.status.${status}`)}
+                      </span>
+                    ) : null}
                   </ContextMenuItem>
                 );
               })}
@@ -226,17 +255,29 @@ function WorkspaceSidebarShortcut() {
 }
 
 /** Pauses Source Control refresh work without invalidating the retained Workspace tree. */
-function ActiveSourceControlPanel({ workspaceId, projectId }: { workspaceId: WorkspaceId; projectId: ProjectId }) {
+function ActiveSourceControlPanel({
+  workspaceId,
+  projectId,
+}: {
+  workspaceId: WorkspaceId;
+  projectId: ProjectId;
+}) {
   const active = useAppStore((state) => state.activeView === 'workbench');
   return <SourceControlPanel workspaceId={workspaceId} projectId={projectId} active={active} />;
 }
 
-type ActiveRetainedTerminalLayerProps = Omit<ComponentProps<typeof RetainedTerminalLayer>, 'foregroundActive' | 'workbenchVisible'> & {
+type ActiveRetainedTerminalLayerProps = Omit<
+  ComponentProps<typeof RetainedTerminalLayer>,
+  'foregroundActive' | 'workbenchVisible'
+> & {
   layoutVisible: boolean;
 };
 
 /** Pauses Terminal output delivery in Settings without collapsing its retained layout anchor. */
-function ActiveRetainedTerminalLayer({ layoutVisible, ...props }: ActiveRetainedTerminalLayerProps) {
+function ActiveRetainedTerminalLayer({
+  layoutVisible,
+  ...props
+}: ActiveRetainedTerminalLayerProps) {
   const workbenchActive = useAppStore((state) => state.activeView === 'workbench');
   return (
     <RetainedTerminalLayer
@@ -269,16 +310,19 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   const openSettings = useAppStore((state) => state.openSettings);
   const model = useWorkspaceModel();
   const [providerHistoryGroupId, setProviderHistoryGroupId] = useState<WorkspaceTabGroupId>();
-  const isMac = window.hearth.getPlatform() === "darwin";
+  const isMac = window.hearth.getPlatform() === 'darwin';
   const [windowFullScreen, setWindowFullScreen] = useState(false);
-  const standalone = model.application?.currentView === "standalone-chat";
+  const standalone = model.application?.currentView === 'standalone-chat';
   const fileWatchNeeded = workspaceNeedsFileWatch(model.workspaceSession);
   const gitWatchNeeded = workspaceNeedsGitWatch(model.workspaceSession);
   const gitEnabled = model.currentProject?.vcs === 'git';
   const statusBarGitActive = Boolean(model.workspaceSession && gitEnabled && !standalone);
 
   useWorkspaceFileWatch(model.workspaceSession?.workspaceId, fileWatchNeeded || statusBarGitActive);
-  useWorkspaceGitWatch(model.workspaceSession?.workspaceId, (gitWatchNeeded && gitEnabled) || statusBarGitActive);
+  useWorkspaceGitWatch(
+    model.workspaceSession?.workspaceId,
+    (gitWatchNeeded && gitEnabled) || statusBarGitActive,
+  );
 
   useEffect(() => {
     if (!isMac) return;
@@ -287,9 +331,12 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
       receivedTransition = true;
       setWindowFullScreen(fullScreen);
     });
-    void window.hearth.system.getWindowFullScreen().then((fullScreen) => {
-      if (!receivedTransition) setWindowFullScreen(fullScreen);
-    }).catch(() => undefined);
+    void window.hearth.system
+      .getWindowFullScreen()
+      .then((fullScreen) => {
+        if (!receivedTransition) setWindowFullScreen(fullScreen);
+      })
+      .catch(() => undefined);
     return removeListener;
   }, [isMac]);
 
@@ -321,14 +368,17 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
     notifySyncTerminalFit();
   }, [sidebarOpen, model.workspaceSession?.sidebar.visible]);
 
-  const handleSidebarOpenChange = useCallback((open: boolean) => {
-    setSidebarOpen(open);
-  }, [setSidebarOpen]);
+  const handleSidebarOpenChange = useCallback(
+    (open: boolean) => {
+      setSidebarOpen(open);
+    },
+    [setSidebarOpen],
+  );
 
   const workspaceSidebarVisible = Boolean(
     model.currentWorkspace &&
-      model.application?.currentView !== "standalone-chat" &&
-      model.workspaceSession?.sidebar.visible,
+    model.application?.currentView !== 'standalone-chat' &&
+    model.workspaceSession?.sidebar.visible,
   );
   const layoutWidths = resolveWorkspaceLayoutWidths({
     containerWidth: shellWidth,
@@ -340,38 +390,48 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
 
   const handleSidebarWidthCommit = useCallback(
     (width: number) => {
-      setSidebarWidth(
-        clampSidebarWidth(width, layoutWidths.maxShellSidebarWidth),
-      );
+      setSidebarWidth(clampSidebarWidth(width, layoutWidths.maxShellSidebarWidth));
     },
     [layoutWidths.maxShellSidebarWidth, setSidebarWidth],
   );
 
-  const handleWorkspaceSidebarWidthCommit = useCallback((width: number) => {
-    void model.setSidebarWidth(Math.round(width));
-  }, [model.setSidebarWidth]);
+  const handleWorkspaceSidebarWidthCommit = useCallback(
+    (width: number) => {
+      void model.setSidebarWidth(Math.round(width));
+    },
+    [model.setSidebarWidth],
+  );
 
   const sidebarStyle = {
     // Offcanvas collapse needs the retained width to move the fixed Sidebar fully out of view.
-    "--sidebar-width": `${sidebarOpen ? layoutWidths.shellSidebarWidth : sidebarWidth}px`,
+    '--sidebar-width': `${sidebarOpen ? layoutWidths.shellSidebarWidth : sidebarWidth}px`,
   } as CSSProperties;
   const terminalLayoutVisible = Boolean(!standalone && model.workspaceSession);
   const workspaceId = model.workspaceSession?.workspaceId;
-  const hiddenTabIds = useMemo(() => new Set(Object.keys(pendingTabClosures)), [pendingTabClosures]);
-  const floatingPreview = useBrowserWorkspaceState((state) => workspaceId ? state.floatingByWorkspace[workspaceId] : undefined);
+  const hiddenTabIds = useMemo(
+    () => new Set(Object.keys(pendingTabClosures)),
+    [pendingTabClosures],
+  );
+  const floatingPreview = useBrowserWorkspaceState((state) =>
+    workspaceId ? state.floatingByWorkspace[workspaceId] : undefined,
+  );
   const workspacePath = model.currentWorkspace?.path;
   const projectId = model.currentProject?.id;
   const currentProjectEntry = model.projects.find(({ project }) => project.id === projectId);
   const sourceControlUnavailable = model.currentProject?.vcs === 'none';
   /** Reveals the active File tab only while File Explorer is the visible Sidebar surface. */
-  const activeFileTab = model.workspaceSession?.tabs.find((tab): tab is FileTab => (
-    tab.id === model.workspaceSession?.activeTabId && tab.kind === 'file' && tab.status === 'ready'
-  ));
-  const fileExplorerRevealPath = workspaceSidebarVisible
-    && model.workspaceSession?.sidebar.activeTool === 'file-explorer'
-    && !model.workspaceSession.sidebar.activeTabId
-    ? activeFileTab?.relativePath
-    : undefined;
+  const activeFileTab = model.workspaceSession?.tabs.find(
+    (tab): tab is FileTab =>
+      tab.id === model.workspaceSession?.activeTabId &&
+      tab.kind === 'file' &&
+      tab.status === 'ready',
+  );
+  const fileExplorerRevealPath =
+    workspaceSidebarVisible &&
+    model.workspaceSession?.sidebar.activeTool === 'file-explorer' &&
+    !model.workspaceSession.sidebar.activeTabId
+      ? activeFileTab?.relativePath
+      : undefined;
 
   const sidebarTools = useMemo(() => {
     if (!workspaceId || !workspacePath || !projectId) return [];
@@ -383,164 +443,303 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         label,
         title: unavailable ? t('workspace.sourceControlUnavailableReason') : label,
         disabled: unavailable,
-        icon: <HugeiconsIcon icon={tool.icon} className="size-4" aria-hidden="true" strokeWidth={1.75} />,
-        content: tool.id === 'file-explorer' ? (
-          <FileExplorer
-            key={workspaceId}
-            gitEnabled={gitEnabled}
-            rootName={terminalLocationName(workspacePath)}
-            workspacePath={workspacePath}
-            workspaceId={workspaceId}
-            revealRelativePath={fileExplorerRevealPath}
+        icon: (
+          <HugeiconsIcon
+            icon={tool.icon}
+            className="size-4"
+            aria-hidden="true"
+            strokeWidth={1.75}
           />
-        ) : unavailable ? (
-          <PlaceholderContent
-            compact
-            title={t('workspace.sourceControlUnavailable')}
-            description={t('workspace.sourceControlUnavailableDescription')}
-          />
-        ) : (
-          <ActiveSourceControlPanel key={workspaceId} workspaceId={workspaceId} projectId={projectId} />
         ),
+        content:
+          tool.id === 'file-explorer' ? (
+            <FileExplorer
+              key={workspaceId}
+              gitEnabled={gitEnabled}
+              rootName={terminalLocationName(workspacePath)}
+              workspacePath={workspacePath}
+              workspaceId={workspaceId}
+              revealRelativePath={fileExplorerRevealPath}
+            />
+          ) : unavailable ? (
+            <PlaceholderContent
+              compact
+              title={t('workspace.sourceControlUnavailable')}
+              description={t('workspace.sourceControlUnavailableDescription')}
+            />
+          ) : (
+            <ActiveSourceControlPanel
+              key={workspaceId}
+              workspaceId={workspaceId}
+              projectId={projectId}
+            />
+          ),
       };
     });
-  }, [fileExplorerRevealPath, gitEnabled, projectId, sourceControlUnavailable, t, workspaceId, workspacePath]);
+  }, [
+    fileExplorerRevealPath,
+    gitEnabled,
+    projectId,
+    sourceControlUnavailable,
+    t,
+    workspaceId,
+    workspacePath,
+  ]);
 
-  const startContent = useMemo(() => isMac ? (
-    !sidebarOpen ? <div className={macTitlebarStartContentClass(windowFullScreen)} aria-hidden="true" /> : null
-  ) : (
-    <div className="window-no-drag px-1">
-      <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />
-    </div>
-  ), [isMac, sidebarOpen, t, windowFullScreen]);
-  const endContent = useMemo(() => (
-    <div className="window-no-drag flex items-center px-2">
-      <Button
-        className={TOOLBAR_ICON_BUTTON_CLASS}
-        aria-label={model.workspaceSession?.sidebar.visible ? t('workspace.hideTools') : t('workspace.showTools')}
-        title={model.workspaceSession?.sidebar.visible ? t('workspace.hideTools') : t('workspace.showTools')}
-        variant="ghost"
-        size="icon-sm"
-        onClick={() => void model.setSidebarVisible(!model.workspaceSession?.sidebar.visible)}
-      >
-        <HugeiconsIcon icon={SidebarRightIcon} data-icon="inline-start" strokeWidth={1.75} />
-      </Button>
-    </div>
-  ), [model.setSidebarVisible, model.workspaceSession?.sidebar.visible, t]);
-  const emptyContent = useMemo(() => (
-    <WorkspaceEmptyActions
-      showWorkspaceActions
-      projects={model.projects}
-      project={currentProjectEntry}
-      workspace={model.currentWorkspace}
-      onSelectWorkspace={(workspace) => void model.selectWorkspace(workspace)}
-      onAddProject={() => setAddProjectOpen(true)}
-      onCreate={model.createTab}
-    />
-  ), [currentProjectEntry, model.createTab, model.currentWorkspace, model.projects, model.selectWorkspace, setAddProjectOpen]);
-  const createControl = useCallback((groupId: WorkspaceTabGroupId) => (
-    <CreateResourceControl
-      groupId={groupId}
-      onCreate={model.createTab}
-      onCreateProviderTerminal={model.createProviderTerminal}
-      onOpenProviderHistory={setProviderHistoryGroupId}
-      providers={providerEntries.filter(({ config }) => config.enabled)}
-    />
-  ), [model.createProviderTerminal, model.createTab, providerEntries]);
+  const startContent = useMemo(
+    () =>
+      isMac ? (
+        !sidebarOpen ? (
+          <div className={macTitlebarStartContentClass(windowFullScreen)} aria-hidden="true" />
+        ) : null
+      ) : (
+        <div className="window-no-drag px-1">
+          <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />
+        </div>
+      ),
+    [isMac, sidebarOpen, t, windowFullScreen],
+  );
+  const endContent = useMemo(
+    () => (
+      <div className="window-no-drag flex items-center px-2">
+        <Button
+          className={TOOLBAR_ICON_BUTTON_CLASS}
+          aria-label={
+            model.workspaceSession?.sidebar.visible
+              ? t('workspace.hideTools')
+              : t('workspace.showTools')
+          }
+          title={
+            model.workspaceSession?.sidebar.visible
+              ? t('workspace.hideTools')
+              : t('workspace.showTools')
+          }
+          variant="ghost"
+          size="icon-sm"
+          onClick={() => void model.setSidebarVisible(!model.workspaceSession?.sidebar.visible)}
+        >
+          <HugeiconsIcon icon={SidebarRightIcon} data-icon="inline-start" strokeWidth={1.75} />
+        </Button>
+      </div>
+    ),
+    [model.setSidebarVisible, model.workspaceSession?.sidebar.visible, t],
+  );
+  const emptyContent = useMemo(
+    () => (
+      <WorkspaceEmptyActions
+        showWorkspaceActions
+        projects={model.projects}
+        project={currentProjectEntry}
+        workspace={model.currentWorkspace}
+        onSelectWorkspace={(workspace) => void model.selectWorkspace(workspace)}
+        onAddProject={() => setAddProjectOpen(true)}
+        onCreate={model.createTab}
+      />
+    ),
+    [
+      currentProjectEntry,
+      model.createTab,
+      model.currentWorkspace,
+      model.projects,
+      model.selectWorkspace,
+      setAddProjectOpen,
+    ],
+  );
+  const createControl = useCallback(
+    (groupId: WorkspaceTabGroupId) => (
+      <CreateResourceControl
+        groupId={groupId}
+        onCreate={model.createTab}
+        onCreateProviderTerminal={model.createProviderTerminal}
+        onOpenProviderHistory={setProviderHistoryGroupId}
+        providers={providerEntries.filter(({ config }) => config.enabled)}
+      />
+    ),
+    [model.createProviderTerminal, model.createTab, providerEntries],
+  );
   const renderWorkspaceTabContent = useCallback(
-    (tab: WorkspaceTab) => workspacePath ? renderTabContent(workspacePath, tab, t, !standalone) : null,
+    (tab: WorkspaceTab) =>
+      workspacePath ? renderTabContent(workspacePath, tab, t, !standalone) : null,
     [standalone, t, workspacePath],
   );
-  const getWorkspaceTabTitle = useCallback((tab: WorkspaceTab) => {
-    if (isReadyChatTab(tab)) {
-      const summary = agentSummaries.find((agent) => agent.kind === 'chat' && agent.threadId === tab.threadId);
-      if (summary) return getTabDisplayTitle({ ...tab, title: summary.title }, t);
-    }
-    if (tab.kind === 'terminal') {
-      const session = Object.values(terminalSessions).find((candidate) => candidate.tabId === tab.id && candidate.paneId === tab.activePaneId);
-      const sessionTitle = session ? terminalSessionDisplayTitle(session.agent, session.terminalTitle, typeof tab.customTitle === 'string' ? tab.customTitle : null) : undefined;
-      if (sessionTitle) return sessionTitle;
-    }
-    return getTabDisplayTitle(tab, t);
-  }, [t, terminalSessions, agentSummaries]);
-  const handleActivateTab = useCallback((tabId: string) => { void model.activateTab(tabId); }, [model.activateTab]);
-  const handlePinTab = useCallback((tabId: string) => { void model.pinTab(tabId); }, [model.pinTab]);
-  const handleActivateTool = useCallback((toolId: WorkspaceSidebarTool) => { void model.setSidebarTool(toolId); }, [model.setSidebarTool]);
+  const getWorkspaceTabTitle = useCallback(
+    (tab: WorkspaceTab) => {
+      if (isReadyChatTab(tab)) {
+        const summary = agentSummaries.find(
+          (agent) => agent.kind === 'chat' && agent.threadId === tab.threadId,
+        );
+        if (summary) return getTabDisplayTitle({ ...tab, title: summary.title }, t);
+      }
+      if (tab.kind === 'terminal') {
+        const session = Object.values(terminalSessions).find(
+          (candidate) => candidate.tabId === tab.id && candidate.paneId === tab.activePaneId,
+        );
+        const sessionTitle = session
+          ? terminalSessionDisplayTitle(
+              session.agent,
+              session.terminalTitle,
+              typeof tab.customTitle === 'string' ? tab.customTitle : null,
+            )
+          : undefined;
+        if (sessionTitle) return sessionTitle;
+      }
+      return getTabDisplayTitle(tab, t);
+    },
+    [t, terminalSessions, agentSummaries],
+  );
+  const handleActivateTab = useCallback(
+    (tabId: string) => {
+      void model.activateTab(tabId);
+    },
+    [model.activateTab],
+  );
+  const handlePinTab = useCallback(
+    (tabId: string) => {
+      void model.pinTab(tabId);
+    },
+    [model.pinTab],
+  );
+  const handleActivateTool = useCallback(
+    (toolId: WorkspaceSidebarTool) => {
+      void model.setSidebarTool(toolId);
+    },
+    [model.setSidebarTool],
+  );
   const openSourceControl = useCallback(() => {
     void (async () => {
       await model.setSidebarTool('source-control');
       await model.setSidebarVisible(true);
     })();
   }, [model.setSidebarTool, model.setSidebarVisible]);
-  const handleCloseTab = useCallback((tabId: string) => {
-    if (workspaceId) useBrowserWorkspaceState.getState().removeTab(workspaceId, tabId);
-    void model.closeTab(tabId);
-  }, [model.closeTab, workspaceId]);
-  const handleMoveTab = useCallback((tabId: string, target: Parameters<typeof model.moveTab>[1]) => { void model.moveTab(tabId, target); }, [model.moveTab]);
-  const handleReorderTabs = useCallback((groupId: WorkspaceTabGroupId, orderedIds: string[], movedTabId: string) => { void model.reorderTabs(groupId, orderedIds, movedTabId); }, [model.reorderTabs]);
-  const handleReorderSidebarTabs = useCallback((orderedIds: string[]) => { void model.reorderSidebarTabs(orderedIds); }, [model.reorderSidebarTabs]);
-  const handleResizeSplit = useCallback((path: readonly ('first' | 'second')[], ratio: number) => { void model.setWorkspaceSplitRatio(path, ratio); }, [model.setWorkspaceSplitRatio]);
+  const handleCloseTab = useCallback(
+    (tabId: string) => {
+      if (workspaceId) useBrowserWorkspaceState.getState().removeTab(workspaceId, tabId);
+      void model.closeTab(tabId);
+    },
+    [model.closeTab, workspaceId],
+  );
+  const handleMoveTab = useCallback(
+    (tabId: string, target: Parameters<typeof model.moveTab>[1]) => {
+      void model.moveTab(tabId, target);
+    },
+    [model.moveTab],
+  );
+  const handleReorderTabs = useCallback(
+    (groupId: WorkspaceTabGroupId, orderedIds: string[], movedTabId: string) => {
+      void model.reorderTabs(groupId, orderedIds, movedTabId);
+    },
+    [model.reorderTabs],
+  );
+  const handleReorderSidebarTabs = useCallback(
+    (orderedIds: string[]) => {
+      void model.reorderSidebarTabs(orderedIds);
+    },
+    [model.reorderSidebarTabs],
+  );
+  const handleResizeSplit = useCallback(
+    (path: readonly ('first' | 'second')[], ratio: number) => {
+      void model.setWorkspaceSplitRatio(path, ratio);
+    },
+    [model.setWorkspaceSplitRatio],
+  );
   const surfaceTabIds = useMemo(() => {
     if (!model.workspaceSession) return [];
     const tabsById = new Map(model.workspaceSession.tabs.map((tab) => [tab.id, tab]));
-    const visible = visibleWorkspaceTabIds(model.workspaceSession, !standalone, hiddenTabIds).filter((tabId) => {
+    const visible = visibleWorkspaceTabIds(
+      model.workspaceSession,
+      !standalone,
+      hiddenTabIds,
+    ).filter((tabId) => {
       const tab = tabsById.get(tabId);
       return tab?.kind === 'browser' || (tab?.kind === 'terminal' && terminalLayoutVisible);
     });
     const floatingTab = floatingPreview ? tabsById.get(floatingPreview.tabId) : undefined;
     if (floatingTab && isReadyBrowserTab(floatingTab)) visible.push(floatingTab.id);
     return [...new Set(visible)];
-  }, [floatingPreview, hiddenTabIds, model.workspaceSession?.sidebar.activeTabId, model.workspaceSession?.sidebar.visible, model.workspaceSession?.tabGroups, model.workspaceSession?.tabs, standalone, terminalLayoutVisible]);
-  const floatingBrowserTab = useMemo(() => {
-    if (!floatingPreview) return undefined;
-    const tab = model.workspaceSession?.tabs.find((candidate) => candidate.id === floatingPreview.tabId);
-    return tab && isReadyBrowserTab(tab) ? tab : undefined;
-  }, [floatingPreview, model.workspaceSession?.tabs]);
-  const retainedContent = useMemo(() => (
-    <>
-      <ActiveRetainedTerminalLayer
-        projects={model.projects}
-        currentSession={model.workspaceSession}
-        hiddenTabIds={hiddenTabIds}
-        layoutVisible={terminalLayoutVisible}
-        onDefaultTitleResolved={model.resolveDefaultTerminalTitle}
-        onTitleChange={model.setTerminalTitle}
-      />
-      <RetainedBrowserLayer projects={model.projects} currentSession={model.workspaceSession} hiddenTabIds={hiddenTabIds} workbenchVisible={!standalone} floatingTabId={floatingBrowserTab?.id} />
-    </>
-  ), [
-    model.projects,
+  }, [
+    floatingPreview,
     hiddenTabIds,
-    model.resolveDefaultTerminalTitle,
-    model.setTerminalTitle,
-    model.workspaceSession?.activeTabId,
-    model.workspaceSession?.browser.recentEntries,
     model.workspaceSession?.sidebar.activeTabId,
     model.workspaceSession?.sidebar.visible,
     model.workspaceSession?.tabGroups,
     model.workspaceSession?.tabs,
-    model.workspaceSession?.workspaceId,
     standalone,
     terminalLayoutVisible,
-    floatingBrowserTab?.id,
   ]);
-  const browserFloatingOverlay = useMemo(() => workspaceId && floatingBrowserTab ? (
-    <BrowserFloatingPreview
-      workspaceId={workspaceId}
-      tab={floatingBrowserTab}
-      onRestore={() => {
-        useBrowserWorkspaceState.getState().closeFloating(workspaceId);
-        void model.activateTab(floatingBrowserTab.id);
-      }}
-    />
-  ) : undefined, [floatingBrowserTab, model.activateTab, workspaceId]);
-  const workspaceSidebarResizeHandle = useMemo(() => workspaceSidebarVisible ? (
-    <WorkspaceToolsResizeHandle
-      maxWidth={layoutWidths.maxWorkspaceSidebarWidth}
-      width={layoutWidths.workspaceSidebarWidth}
-      onWidthCommit={handleWorkspaceSidebarWidthCommit}
-    />
-  ) : null, [handleWorkspaceSidebarWidthCommit, layoutWidths.maxWorkspaceSidebarWidth, layoutWidths.workspaceSidebarWidth, workspaceSidebarVisible]);
+  const floatingBrowserTab = useMemo(() => {
+    if (!floatingPreview) return undefined;
+    const tab = model.workspaceSession?.tabs.find(
+      (candidate) => candidate.id === floatingPreview.tabId,
+    );
+    return tab && isReadyBrowserTab(tab) ? tab : undefined;
+  }, [floatingPreview, model.workspaceSession?.tabs]);
+  const retainedContent = useMemo(
+    () => (
+      <>
+        <ActiveRetainedTerminalLayer
+          projects={model.projects}
+          currentSession={model.workspaceSession}
+          hiddenTabIds={hiddenTabIds}
+          layoutVisible={terminalLayoutVisible}
+          onDefaultTitleResolved={model.resolveDefaultTerminalTitle}
+          onTitleChange={model.setTerminalTitle}
+        />
+        <RetainedBrowserLayer
+          projects={model.projects}
+          currentSession={model.workspaceSession}
+          hiddenTabIds={hiddenTabIds}
+          workbenchVisible={!standalone}
+          floatingTabId={floatingBrowserTab?.id}
+        />
+      </>
+    ),
+    [
+      model.projects,
+      hiddenTabIds,
+      model.resolveDefaultTerminalTitle,
+      model.setTerminalTitle,
+      model.workspaceSession?.activeTabId,
+      model.workspaceSession?.browser.recentEntries,
+      model.workspaceSession?.sidebar.activeTabId,
+      model.workspaceSession?.sidebar.visible,
+      model.workspaceSession?.tabGroups,
+      model.workspaceSession?.tabs,
+      model.workspaceSession?.workspaceId,
+      standalone,
+      terminalLayoutVisible,
+      floatingBrowserTab?.id,
+    ],
+  );
+  const browserFloatingOverlay = useMemo(
+    () =>
+      workspaceId && floatingBrowserTab ? (
+        <BrowserFloatingPreview
+          workspaceId={workspaceId}
+          tab={floatingBrowserTab}
+          onRestore={() => {
+            useBrowserWorkspaceState.getState().closeFloating(workspaceId);
+            void model.activateTab(floatingBrowserTab.id);
+          }}
+        />
+      ) : undefined,
+    [floatingBrowserTab, model.activateTab, workspaceId],
+  );
+  const workspaceSidebarResizeHandle = useMemo(
+    () =>
+      workspaceSidebarVisible ? (
+        <WorkspaceToolsResizeHandle
+          maxWidth={layoutWidths.maxWorkspaceSidebarWidth}
+          width={layoutWidths.workspaceSidebarWidth}
+          onWidthCommit={handleWorkspaceSidebarWidthCommit}
+        />
+      ) : null,
+    [
+      handleWorkspaceSidebarWidthCommit,
+      layoutWidths.maxWorkspaceSidebarWidth,
+      layoutWidths.workspaceSidebarWidth,
+      workspaceSidebarVisible,
+    ],
+  );
 
   return (
     <SidebarProvider
@@ -586,93 +785,93 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
       >
         <div
           className={cn(
-            "relative flex min-h-0 min-w-0 flex-1 transition-[padding-left] duration-200 ease-linear md:pt-2 md:pr-2",
-            !sidebarOpen && "md:pl-2",
+            'relative flex min-h-0 min-w-0 flex-1 transition-[padding-left] duration-200 ease-linear md:pt-2 md:pr-2',
+            !sidebarOpen && 'md:pl-2',
           )}
         >
           <SidebarInset className="z-10 h-full min-h-0 overflow-hidden md:rounded-2xl md:shadow-sm">
-          {(!model.currentWorkspace || standalone) && (
-            <div className="window-drag-region pointer-events-none absolute inset-x-0 top-0 z-20 flex h-10 items-center px-1">
-              {!isMac && (
-                <div className="window-no-drag pointer-events-auto">
-                  <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />
-                </div>
-              )}
-            </div>
-          )}
-          {model.error && (
-            <div className="border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              {model.error}
-            </div>
-          )}
-
-          {model.currentWorkspace && model.workspaceSession ? (
-            <>
-              <div
-                className={cn(
-                  "flex min-h-0 min-w-0 flex-1",
-                  standalone && "hidden",
+            {(!model.currentWorkspace || standalone) && (
+              <div className="window-drag-region pointer-events-none absolute inset-x-0 top-0 z-20 flex h-10 items-center px-1">
+                {!isMac && (
+                  <div className="window-no-drag pointer-events-auto">
+                    <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />
+                  </div>
                 )}
-                aria-hidden={standalone}
-                inert={standalone}
-              >
-                <WorkspaceTabLayout
-                  session={model.workspaceSession}
-                  mainMinWidth={MIN_WORKSPACE_MAIN_WIDTH}
-                  mainAriaLabel={t('workspace.tabs')}
-                  sidebarAriaLabel={t('workspace.tools')}
-                  sidebarVisible={workspaceSidebarVisible}
-                  sidebarWidth={layoutWidths.workspaceSidebarWidth}
-                  sidebarResizeHandle={workspaceSidebarResizeHandle}
-                  sidebarTools={sidebarTools}
-                  startContent={startContent}
-                  endContent={endContent}
-                  emptyContent={emptyContent}
-                  createControl={createControl}
-                  renderTabContent={renderWorkspaceTabContent}
-                  renderTabIcon={workspaceTabIcon}
-                  getTabTitle={getWorkspaceTabTitle}
-                  surfaceTabIds={surfaceTabIds}
-                  retainedContent={retainedContent}
-                  overlayContent={browserFloatingOverlay}
-                  surfaceAnchorRevision={floatingBrowserTab?.id}
-                  onActivateTab={handleActivateTab}
-                  onPinTab={handlePinTab}
-                  onActivateTool={handleActivateTool}
-                  onCloseTab={handleCloseTab}
-                  onMoveTab={handleMoveTab}
-                  onReorderTabs={handleReorderTabs}
-                  onReorderSidebarTabs={handleReorderSidebarTabs}
-                  onResizeSplit={handleResizeSplit}
-                />
-                {workspaceId ? <BrowserAnnotationTray workspaceId={workspaceId} /> : null}
               </div>
-              {standalone ? (
-                <PlaceholderContent
-                  title={t('navigation.standaloneChat')}
-                  description={t('workspace.standaloneDescription')}
-                />
-              ) : null}
-            </>
-          ) : standalone ? (
-            <PlaceholderContent
-              title={t('navigation.standaloneChat')}
-              description={t('workspace.standaloneDescription')}
-            />
-          ) : model.loading ? (
-            <PlaceholderContent
-              title={t('workspace.loadingTitle')}
-              description={t('workspace.loadingDescription')}
-            />
-          ) : (
-            <WorkspaceEmptyActions
-              onAddProject={() => setAddProjectOpen(true)}
-              onCreate={model.createTab}
-            />
-          )}
+            )}
+            {model.error && (
+              <div className="border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {model.error}
+              </div>
+            )}
+
+            {model.currentWorkspace && model.workspaceSession ? (
+              <>
+                <div
+                  className={cn('flex min-h-0 min-w-0 flex-1', standalone && 'hidden')}
+                  aria-hidden={standalone}
+                  inert={standalone}
+                >
+                  <WorkspaceTabLayout
+                    session={model.workspaceSession}
+                    mainMinWidth={MIN_WORKSPACE_MAIN_WIDTH}
+                    mainAriaLabel={t('workspace.tabs')}
+                    sidebarAriaLabel={t('workspace.tools')}
+                    sidebarVisible={workspaceSidebarVisible}
+                    sidebarWidth={layoutWidths.workspaceSidebarWidth}
+                    sidebarResizeHandle={workspaceSidebarResizeHandle}
+                    sidebarTools={sidebarTools}
+                    startContent={startContent}
+                    endContent={endContent}
+                    emptyContent={emptyContent}
+                    createControl={createControl}
+                    renderTabContent={renderWorkspaceTabContent}
+                    renderTabIcon={workspaceTabIcon}
+                    getTabTitle={getWorkspaceTabTitle}
+                    surfaceTabIds={surfaceTabIds}
+                    retainedContent={retainedContent}
+                    overlayContent={browserFloatingOverlay}
+                    surfaceAnchorRevision={floatingBrowserTab?.id}
+                    onActivateTab={handleActivateTab}
+                    onPinTab={handlePinTab}
+                    onActivateTool={handleActivateTool}
+                    onCloseTab={handleCloseTab}
+                    onMoveTab={handleMoveTab}
+                    onReorderTabs={handleReorderTabs}
+                    onReorderSidebarTabs={handleReorderSidebarTabs}
+                    onResizeSplit={handleResizeSplit}
+                  />
+                  {workspaceId ? <BrowserAnnotationTray workspaceId={workspaceId} /> : null}
+                </div>
+                {standalone ? (
+                  <PlaceholderContent
+                    title={t('navigation.standaloneChat')}
+                    description={t('workspace.standaloneDescription')}
+                  />
+                ) : null}
+              </>
+            ) : standalone ? (
+              <PlaceholderContent
+                title={t('navigation.standaloneChat')}
+                description={t('workspace.standaloneDescription')}
+              />
+            ) : model.loading ? (
+              <PlaceholderContent
+                title={t('workspace.loadingTitle')}
+                description={t('workspace.loadingDescription')}
+              />
+            ) : (
+              <WorkspaceEmptyActions
+                onAddProject={() => setAddProjectOpen(true)}
+                onCreate={model.createTab}
+              />
+            )}
           </SidebarInset>
         </div>
-        <footer className="flex h-8 w-full shrink-0 items-center justify-end" data-workbench-status-bar>
+        <footer
+          className="flex h-8 w-full shrink-0 items-center justify-end"
+          data-workbench-status-bar
+        >
           {statusBarGitActive && workspaceId && model.workspaceSession ? (
             <SourceControlStatusBar
               workspaceId={workspaceId}
@@ -686,13 +885,27 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         open={Boolean(providerHistoryGroupId)}
         workspaceId={model.currentWorkspace?.id}
         targetGroupId={providerHistoryGroupId}
-        onOpenChange={(open) => { if (!open) setProviderHistoryGroupId(undefined); }}
-        onImport={(providerInstanceId, sessionKey, targetGroupId) => model.currentWorkspace
-          ? importProviderHistory(model.currentWorkspace.id, providerInstanceId, sessionKey, targetGroupId)
-          : Promise.resolve()}
+        onOpenChange={(open) => {
+          if (!open) setProviderHistoryGroupId(undefined);
+        }}
+        onImport={(providerInstanceId, sessionKey, targetGroupId) =>
+          model.currentWorkspace
+            ? importProviderHistory(
+                model.currentWorkspace.id,
+                providerInstanceId,
+                sessionKey,
+                targetGroupId,
+              )
+            : Promise.resolve()
+        }
       />
       {isMac && (
-        <div className={cn("window-no-drag pointer-events-auto fixed top-2 z-30 flex h-10 items-center", macSidebarTriggerPositionClass(windowFullScreen))}>
+        <div
+          className={cn(
+            'window-no-drag pointer-events-auto fixed top-2 z-30 flex h-10 items-center',
+            macSidebarTriggerPositionClass(windowFullScreen),
+          )}
+        >
           <SidebarTrigger aria-label={t('navigation.toggleSidebar')} />
         </div>
       )}
@@ -705,9 +918,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         <DialogContent closeLabel={t('common.close')}>
           <DialogHeader>
             <DialogTitle>{t('workspace.unsavedTitle')}</DialogTitle>
-            <DialogDescription>
-              {t('workspace.unsavedTabDescription')}
-            </DialogDescription>
+            <DialogDescription>{t('workspace.unsavedTabDescription')}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <DialogClose asChild>
@@ -732,9 +943,15 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
             <DialogDescription>{t('workspace.unsavedApplicationDescription')}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={model.cancelApplicationClose}>{t('common.cancel')}</Button>
-            <Button variant="destructive" onClick={() => void model.confirmApplicationClose(false)}>{t('workspace.discard')}</Button>
-            <Button onClick={() => void model.confirmApplicationClose(true)}>{t('workspace.save')}</Button>
+            <Button variant="outline" onClick={model.cancelApplicationClose}>
+              {t('common.cancel')}
+            </Button>
+            <Button variant="destructive" onClick={() => void model.confirmApplicationClose(false)}>
+              {t('workspace.discard')}
+            </Button>
+            <Button onClick={() => void model.confirmApplicationClose(true)}>
+              {t('workspace.save')}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -747,9 +964,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         <DialogContent closeLabel={t('common.close')}>
           <DialogHeader>
             <DialogTitle>{t('terminal.closeTitle')}</DialogTitle>
-            <DialogDescription>
-              {t('terminal.closeDescription')}
-            </DialogDescription>
+            <DialogDescription>{t('terminal.closeDescription')}</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-2">
             {model.terminalCloseConfirmation?.processes.map((process) => (
@@ -779,12 +994,32 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
       >
         <DialogContent closeLabel={t('common.close')}>
           <DialogHeader>
-            <DialogTitle>{t(model.chatCloseConfirmation?.reason === 'status-unavailable' ? 'chatCloseUnavailable.title' : 'chat.closeTitle')}</DialogTitle>
-            <DialogDescription>{t(model.chatCloseConfirmation?.reason === 'status-unavailable' ? 'chatCloseUnavailable.description' : 'chat.closeDescription')}</DialogDescription>
+            <DialogTitle>
+              {t(
+                model.chatCloseConfirmation?.reason === 'status-unavailable'
+                  ? 'chatCloseUnavailable.title'
+                  : 'chat.closeTitle',
+              )}
+            </DialogTitle>
+            <DialogDescription>
+              {t(
+                model.chatCloseConfirmation?.reason === 'status-unavailable'
+                  ? 'chatCloseUnavailable.description'
+                  : 'chat.closeDescription',
+              )}
+            </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <DialogClose asChild><Button variant="outline">{t('common.cancel')}</Button></DialogClose>
-            <Button variant="destructive" onClick={() => void model.confirmChatClose()}>{t(model.chatCloseConfirmation?.reason === 'status-unavailable' ? 'chatCloseUnavailable.action' : 'chat.stopAndClose')}</Button>
+            <DialogClose asChild>
+              <Button variant="outline">{t('common.cancel')}</Button>
+            </DialogClose>
+            <Button variant="destructive" onClick={() => void model.confirmChatClose()}>
+              {t(
+                model.chatCloseConfirmation?.reason === 'status-unavailable'
+                  ? 'chatCloseUnavailable.action'
+                  : 'chat.stopAndClose',
+              )}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -794,7 +1029,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
 
 /** Returns a compact directory label without exposing Node path utilities to Renderer. */
 function terminalLocationName(cwd: string): string {
-  const segments = cwd.replaceAll("\\", "/").split("/").filter(Boolean);
+  const segments = cwd.replaceAll('\\', '/').split('/').filter(Boolean);
   return segments.at(-1) ?? cwd;
 }
 
@@ -810,8 +1045,8 @@ function PlaceholderContent({
   return (
     <section
       className={cn(
-        "flex min-h-0 flex-1 select-none items-center justify-center",
-        compact ? "p-4" : "p-6",
+        'flex min-h-0 flex-1 select-none items-center justify-center',
+        compact ? 'p-4' : 'p-6',
       )}
     >
       <Empty>
@@ -842,12 +1077,17 @@ function WorkspaceEmptyActions({
   workspace?: Workspace;
   onSelectWorkspace?(workspace: Workspace): void;
   onAddProject(): void;
-  onCreate(kind: Exclude<PlaceholderTabKind, "file">): void;
+  onCreate(kind: Exclude<PlaceholderTabKind, 'file'>): void;
 }) {
   const { t } = useTranslation();
   const actions = showWorkspaceActions
     ? [
-        { id: "add-project", icon: Add01Icon, label: t('navigation.addProject'), onSelect: onAddProject },
+        {
+          id: 'add-project',
+          icon: Add01Icon,
+          label: t('navigation.addProject'),
+          onSelect: onAddProject,
+        },
         ...RESOURCE_ACTIONS.map((action) => ({
           id: action.kind,
           icon: action.icon,
@@ -855,13 +1095,25 @@ function WorkspaceEmptyActions({
           onSelect: () => onCreate(action.kind),
         })),
       ]
-    : [{ id: "add-project", icon: Add01Icon, label: t('navigation.addProject'), onSelect: onAddProject }];
+    : [
+        {
+          id: 'add-project',
+          icon: Add01Icon,
+          label: t('navigation.addProject'),
+          onSelect: onAddProject,
+        },
+      ];
 
   return (
     <section className="flex min-h-0 flex-1 select-none items-center justify-center p-6">
       <div className="flex w-full flex-col items-center gap-8">
         <div className="flex flex-col items-center gap-4">
-          <img src="./assets/logo-animated.svg" alt="" draggable={false} className="h-auto w-[72px]" />
+          <img
+            src="./assets/logo-animated.svg"
+            alt=""
+            draggable={false}
+            className="h-auto w-[72px]"
+          />
           {showWorkspaceActions && projects && project && workspace && onSelectWorkspace ? (
             <WorkspaceTitle
               projects={projects}
@@ -870,20 +1122,26 @@ function WorkspaceEmptyActions({
               interactive
               disabled={false}
               onMove={(workspaceId) => {
-                const target = projects.flatMap((entry) => entry.workspaces).find((candidate) => candidate.id === workspaceId);
+                const target = projects
+                  .flatMap((entry) => entry.workspaces)
+                  .find((candidate) => candidate.id === workspaceId);
                 if (target) onSelectWorkspace(target);
               }}
             />
           ) : (
             <p className="text-[length:calc(var(--ui-font-size)*1.125)] text-muted-foreground">
-              {t(showWorkspaceActions ? 'workspace.emptyActionPrompt' : 'workspace.noActiveActionPrompt')}
+              {t(
+                showWorkspaceActions
+                  ? 'workspace.emptyActionPrompt'
+                  : 'workspace.noActiveActionPrompt',
+              )}
             </p>
           )}
         </div>
         <div
           className={cn(
-            "grid w-full gap-3",
-            showWorkspaceActions ? "max-w-[440px] grid-cols-2" : "max-w-[212px] grid-cols-1",
+            'grid w-full gap-3',
+            showWorkspaceActions ? 'max-w-[440px] grid-cols-2' : 'max-w-[212px] grid-cols-1',
           )}
         >
           {actions.map((action) => (
@@ -910,13 +1168,13 @@ function WorkspaceEmptyActions({
 
 function resourceName(kind: string, t: TFunction): string {
   switch (kind) {
-    case "chat":
+    case 'chat':
       return t('workspace.chat');
-    case "terminal":
+    case 'terminal':
       return t('terminal.name');
-    case "browser":
+    case 'browser':
       return t('workspace.browser');
-    case "file":
+    case 'file':
       return t('workspace.fileEditing');
     default:
       return kind;
@@ -947,7 +1205,8 @@ function isReadyBrowserTab(tab: WorkspaceTab): tab is BrowserTab {
 function workspaceTabIcon(tab: WorkspaceTab) {
   if (isReadyFileTab(tab)) return <WorkspaceFileTabIcon tab={tab} />;
   if (isReadyGitDiffTab(tab)) return <WorkspaceGitDiffTabIcon tab={tab} />;
-  if (isReadyBrowserTab(tab)) return <HugeiconsIcon icon={Globe02Icon} className="size-4" strokeWidth={1.6} />;
+  if (isReadyBrowserTab(tab))
+    return <HugeiconsIcon icon={Globe02Icon} className="size-4" strokeWidth={1.6} />;
   if (isReadyChatTab(tab)) return <ChatProviderTabIcon tab={tab} />;
   const terminal = TerminalTabSchema.safeParse(tab);
   if (terminal.success) return <TerminalAgentTabIcon tab={terminal.data} />;
@@ -956,30 +1215,57 @@ function workspaceTabIcon(tab: WorkspaceTab) {
 
 /** Displays the selected Provider for the conversation even before its first response. */
 function ChatProviderTabIcon({ tab }: { tab: ChatTab }) {
-  const summary = useAppStore((state) => state.workspaceAgentSummaries.find((agent) => agent.kind === 'chat' && agent.threadId === tab.threadId));
-  return summary?.providerKind
-    ? <ProviderIcon kind={summary.providerKind} displayName={providerDisplayName(summary.providerKind)} showTitle={false} className="size-3.5" />
-    : <HugeiconsIcon icon={Chat01Icon} className="size-3.5" aria-hidden="true" />;
+  const summary = useAppStore((state) =>
+    state.workspaceAgentSummaries.find(
+      (agent) => agent.kind === 'chat' && agent.threadId === tab.threadId,
+    ),
+  );
+  return summary?.providerKind ? (
+    <ProviderIcon
+      kind={summary.providerKind}
+      displayName={providerDisplayName(summary.providerKind)}
+      showTitle={false}
+      className="size-3.5"
+    />
+  ) : (
+    <HugeiconsIcon icon={Chat01Icon} className="size-3.5" aria-hidden="true" />
+  );
 }
 
 /** Displays live Provider identity and activity for the active pane in a Terminal tab. */
 function TerminalAgentTabIcon({ tab }: { tab: TerminalTab }) {
-  const session = useAppStore((state) => Object.values(state.terminalSessions).find(
-    (candidate) => candidate.tabId === tab.id && candidate.paneId === tab.activePaneId,
-  ));
+  const session = useAppStore((state) =>
+    Object.values(state.terminalSessions).find(
+      (candidate) => candidate.tabId === tab.id && candidate.paneId === tab.activePaneId,
+    ),
+  );
   if (!session?.agent) {
     return (
       <span className="grid size-4 shrink-0 place-items-center">
-        <HugeiconsIcon icon={ComputerTerminal01Icon} className="size-4" strokeWidth={1.6} aria-hidden="true" />
+        <HugeiconsIcon
+          icon={ComputerTerminal01Icon}
+          className="size-4"
+          strokeWidth={1.6}
+          aria-hidden="true"
+        />
       </span>
     );
   }
-  const waiting = session.agent.activity === 'waiting-input' || session.agent.activity === 'waiting-permission';
+  const waiting =
+    session.agent.activity === 'waiting-input' || session.agent.activity === 'waiting-permission';
   return (
     <span className="relative grid size-4 shrink-0 place-items-center">
-      <ProviderIcon kind={session.agent.kind} displayName={providerDisplayName(session.agent.kind)} className="size-3.5" />
-      {session.agent.activity === 'working' ? <span className="absolute -top-0.5 -right-0.5 size-1.5 animate-pulse rounded-full bg-primary ring-2 ring-background" /> : null}
-      {waiting ? <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-amber-500 ring-2 ring-background" /> : null}
+      <ProviderIcon
+        kind={session.agent.kind}
+        displayName={providerDisplayName(session.agent.kind)}
+        className="size-3.5"
+      />
+      {session.agent.activity === 'working' ? (
+        <span className="absolute -top-0.5 -right-0.5 size-1.5 animate-pulse rounded-full bg-primary ring-2 ring-background" />
+      ) : null}
+      {waiting ? (
+        <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-amber-500 ring-2 ring-background" />
+      ) : null}
     </span>
   );
 }
@@ -988,24 +1274,36 @@ function TerminalAgentTabIcon({ tab }: { tab: TerminalTab }) {
 function WorkspaceGitDiffTabIcon({ tab }: { tab: GitDiffTab }) {
   const dirty = useAppStore((state) => {
     const workingCopy = state.fileWorkingCopies[tab.id];
-    return workingCopy ? workingCopy.content !== workingCopy.savedContent : tab.dirtyDraftContent !== undefined;
+    return workingCopy
+      ? workingCopy.content !== workingCopy.savedContent
+      : tab.dirtyDraftContent !== undefined;
   });
-  return <span className="relative grid size-4 place-items-center">
-    <HugeiconsIcon icon={GitMergeIcon} className="size-4" strokeWidth={1.6} />
-    {dirty ? <span className="absolute -top-0.5 -left-0.5 size-1.5 rounded-full bg-primary ring-2 ring-background" /> : null}
-  </span>;
+  return (
+    <span className="relative grid size-4 place-items-center">
+      <HugeiconsIcon icon={GitMergeIcon} className="size-4" strokeWidth={1.6} />
+      {dirty ? (
+        <span className="absolute -top-0.5 -left-0.5 size-1.5 rounded-full bg-primary ring-2 ring-background" />
+      ) : null}
+    </span>
+  );
 }
 
 /** Subscribes one file tab icon to its own transient dirty state without rerendering the shell for each edit. */
 function WorkspaceFileTabIcon({ tab }: { tab: FileTab }) {
   const dirty = useAppStore((state) => {
     const workingCopy = state.fileWorkingCopies[tab.id];
-    return workingCopy ? workingCopy.content !== workingCopy.savedContent : tab.dirtyDraftContent !== undefined;
+    return workingCopy
+      ? workingCopy.content !== workingCopy.savedContent
+      : tab.dirtyDraftContent !== undefined;
   });
-  return <span className="relative grid size-4 place-items-center">
-    <FileTypeIcon path={tab.relativePath} />
-    {dirty ? <span className="absolute -top-0.5 -left-0.5 size-1.5 rounded-full bg-primary ring-2 ring-background" /> : null}
-  </span>;
+  return (
+    <span className="relative grid size-4 place-items-center">
+      <FileTypeIcon path={tab.relativePath} />
+      {dirty ? (
+        <span className="absolute -top-0.5 -left-0.5 size-1.5 rounded-full bg-primary ring-2 ring-background" />
+      ) : null}
+    </span>
+  );
 }
 
 function renderTabContent(
@@ -1026,7 +1324,9 @@ function renderTabContent(
   return (
     <PlaceholderContent
       title={getTabDisplayTitle(placeholder, t)}
-      description={t('workspace.placeholderDescription', { resource: resourceName(placeholder.kind, t) })}
+      description={t('workspace.placeholderDescription', {
+        resource: resourceName(placeholder.kind, t),
+      })}
     />
   );
 }

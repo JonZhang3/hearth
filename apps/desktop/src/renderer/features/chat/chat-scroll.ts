@@ -12,7 +12,11 @@ export function chatFollowStep(current: number, target: number, elapsedMs: numbe
 export const CHAT_FOLLOW_OUTPUT_THRESHOLD = 96;
 
 /** Reports whether the viewport is close enough to the end to keep following output. */
-export function chatShouldFollowOutput(scrollHeight: number, scrollTop: number, clientHeight: number): boolean {
+export function chatShouldFollowOutput(
+  scrollHeight: number,
+  scrollTop: number,
+  clientHeight: number,
+): boolean {
   return scrollHeight - scrollTop - clientHeight < CHAT_FOLLOW_OUTPUT_THRESHOLD;
 }
 
@@ -36,9 +40,17 @@ export function chatFollowOutputAfterScroll(
 }
 
 /** Provides temporary trailing space within the viewport area not covered by the Composer. */
-export function chatEndPadding(availableHeight: number, anchorStart: number, contentEnd: number, anchorActive = true): number {
+export function chatEndPadding(
+  availableHeight: number,
+  anchorStart: number,
+  contentEnd: number,
+  anchorActive = true,
+): number {
   if (!anchorActive) return CHAT_ANCHOR_OFFSET;
-  return Math.max(CHAT_ANCHOR_OFFSET, availableHeight - CHAT_ANCHOR_OFFSET - (contentEnd - anchorStart));
+  return Math.max(
+    CHAT_ANCHOR_OFFSET,
+    availableHeight - CHAT_ANCHOR_OFFSET - (contentEnd - anchorStart),
+  );
 }
 
 /** Resolves a measured row to the same offset used when restoring its saved position. */
@@ -48,9 +60,7 @@ export function chatAnchorScrollTop(start: number): number {
 
 /** Describes how a disclosure collapse should reconcile the viewport with the shrinking row. */
 export type ChatDisclosureAnchorPlan =
-  | { kind: 'none' }
-  | { kind: 'glide'; offset: number }
-  | { kind: 'jump'; offset: number };
+  { kind: 'none' } | { kind: 'glide'; offset: number } | { kind: 'jump'; offset: number };
 
 /** Resolves the reading position a collapse must land on, given the row's live geometry.
  *
@@ -59,7 +69,13 @@ export type ChatDisclosureAnchorPlan =
  * jump back to the heading followed by the collapse. Splitting on the distance keeps a short
  * correction synchronised with the height animation and turns a long one into a deliberate
  * landing instead of an uninformative blur. */
-export function chatDisclosureAnchorPlan({ rowStart, rowEnd, scrollTop, clientHeight, savedOffset }: {
+export function chatDisclosureAnchorPlan({
+  rowStart,
+  rowEnd,
+  scrollTop,
+  clientHeight,
+  savedOffset,
+}: {
   rowStart: number;
   rowEnd: number;
   scrollTop: number;
@@ -77,7 +93,11 @@ export function chatDisclosureAnchorPlan({ rowStart, rowEnd, scrollTop, clientHe
 }
 
 /** Keeps a resolved anchor inside the scroll range the collapsed content leaves behind. */
-export function chatClampScrollTop(scrollTop: number, scrollHeight: number, clientHeight: number): number {
+export function chatClampScrollTop(
+  scrollTop: number,
+  scrollHeight: number,
+  clientHeight: number,
+): number {
   return Math.max(0, Math.min(scrollTop, scrollHeight - clientHeight));
 }
 
@@ -94,7 +114,7 @@ export function chatMinimapScrollTop(
   const scrollRange = Math.max(0, scrollHeight - clientHeight);
   if (trackRange === 0 || scrollRange === 0) return 0;
   const thumbTop = Math.max(0, Math.min(trackRange, pointerOffset - grabOffset));
-  return thumbTop / trackRange * scrollRange;
+  return (thumbTop / trackRange) * scrollRange;
 }
 
 /** Resolves standard scrollbar keys without coupling keyboard handling to React. */
@@ -106,12 +126,19 @@ export function chatMinimapKeyboardScrollTop(
 ): number | undefined {
   const maximum = Math.max(0, scrollHeight - clientHeight);
   const page = clientHeight * 0.9;
-  const target = key === 'ArrowUp' ? scrollTop - 40
-    : key === 'ArrowDown' ? scrollTop + 40
-      : key === 'PageUp' ? scrollTop - page
-        : key === 'PageDown' ? scrollTop + page
-          : key === 'Home' ? 0
-            : key === 'End' ? maximum
-              : undefined;
+  const target =
+    key === 'ArrowUp'
+      ? scrollTop - 40
+      : key === 'ArrowDown'
+        ? scrollTop + 40
+        : key === 'PageUp'
+          ? scrollTop - page
+          : key === 'PageDown'
+            ? scrollTop + page
+            : key === 'Home'
+              ? 0
+              : key === 'End'
+                ? maximum
+                : undefined;
   return target === undefined ? undefined : Math.max(0, Math.min(maximum, target));
 }

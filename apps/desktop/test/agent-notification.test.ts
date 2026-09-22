@@ -1,11 +1,23 @@
 import { describe, expect, test } from 'bun:test';
 import type { TerminalAgentState } from '@hearth/contracts';
-import { buildAgentNotification, buildAgentNotificationId, resolveNotificationWorkspaceName } from '../src/renderer/features/agent-notification';
+import {
+  buildAgentNotification,
+  buildAgentNotificationId,
+  resolveNotificationWorkspaceName,
+} from '../src/renderer/features/agent-notification';
 
 const labels = {
-  actions: { done: 'finished', 'waiting-input': 'needs input', 'waiting-permission': 'needs permission' },
+  actions: {
+    done: 'finished',
+    'waiting-input': 'needs input',
+    'waiting-permission': 'needs permission',
+  },
   conversation: (title: string) => `Conversation: ${title}`,
-  fallbacks: { done: 'Turn finished.', 'waiting-input': 'Input required.', 'waiting-permission': 'Permission required.' },
+  fallbacks: {
+    done: 'Turn finished.',
+    'waiting-input': 'Input required.',
+    'waiting-permission': 'Permission required.',
+  },
 };
 const baseAgent: TerminalAgentState = {
   kind: 'codex',
@@ -17,32 +29,54 @@ const baseAgent: TerminalAgentState = {
 
 describe('Agent system notification formatting', () => {
   test('combines Project, Workspace, Provider, action, and the final assistant message', () => {
-    expect(buildAgentNotification({
-      agent: { ...baseAgent, lastAssistantMessage: '# Completed\nFixed `Electron` loading.' },
-      projectName: 'Hearth',
-      workspaceName: 'master',
-      labels,
-    })).toEqual({
+    expect(
+      buildAgentNotification({
+        agent: { ...baseAgent, lastAssistantMessage: '# Completed\nFixed `Electron` loading.' },
+        projectName: 'Hearth',
+        workspaceName: 'master',
+        labels,
+      }),
+    ).toEqual({
       title: 'Hearth / master - Codex finished',
       body: 'Completed Fixed Electron loading.',
     });
   });
 
   test('uses concrete questions and permission tool previews', () => {
-    expect(buildAgentNotification({
-      agent: { ...baseAgent, kind: 'claude', activity: 'waiting-input', interactionMessage: 'Which environment?' },
-      projectName: 'Hearth', workspaceName: 'feature', labels,
-    })?.body).toBe('Which environment?');
-    expect(buildAgentNotification({
-      agent: { ...baseAgent, activity: 'waiting-permission', toolName: 'shell_command', toolInput: 'bun test' },
-      projectName: 'Hearth', workspaceName: 'feature', labels,
-    })?.body).toBe('shell_command: bun test');
+    expect(
+      buildAgentNotification({
+        agent: {
+          ...baseAgent,
+          kind: 'claude',
+          activity: 'waiting-input',
+          interactionMessage: 'Which environment?',
+        },
+        projectName: 'Hearth',
+        workspaceName: 'feature',
+        labels,
+      })?.body,
+    ).toBe('Which environment?');
+    expect(
+      buildAgentNotification({
+        agent: {
+          ...baseAgent,
+          activity: 'waiting-permission',
+          toolName: 'shell_command',
+          toolInput: 'bun test',
+        },
+        projectName: 'Hearth',
+        workspaceName: 'feature',
+        labels,
+      })?.body,
+    ).toBe('shell_command: bun test');
   });
 
   test('truncates Unicode safely and derives a non-Git Workspace name', () => {
     const body = buildAgentNotification({
       agent: { ...baseAgent, lastAssistantMessage: '😀'.repeat(200) },
-      projectName: 'Hearth', workspaceName: 'main', labels,
+      projectName: 'Hearth',
+      workspaceName: 'main',
+      labels,
     })?.body;
     expect(Array.from(body ?? '')).toHaveLength(180);
     expect(body?.endsWith('…')).toBe(true);
@@ -60,27 +94,44 @@ describe('Agent system notification formatting', () => {
         ...baseAgent,
         lastAssistantMessage: '```typescript\nconst answer = 42;\n```\nThis is the explanation.',
       },
-      projectName: 'Hearth', workspaceName: 'main', labels,
+      projectName: 'Hearth',
+      workspaceName: 'main',
+      labels,
     })?.body;
     expect(body).toContain('const answer = 42;');
     expect(body).toContain('This is the explanation.');
   });
 
   test('keeps collapsed and unclosed fenced content instead of swallowing it', () => {
-    expect(buildAgentNotification({
-      agent: { ...baseAgent, lastAssistantMessage: '```typescript const x = 1 Here is the explanation' },
-      projectName: 'Hearth', workspaceName: 'main', labels,
-    })?.body).toBe('typescript const x = 1 Here is the explanation');
+    expect(
+      buildAgentNotification({
+        agent: {
+          ...baseAgent,
+          lastAssistantMessage: '```typescript const x = 1 Here is the explanation',
+        },
+        projectName: 'Hearth',
+        workspaceName: 'main',
+        labels,
+      })?.body,
+    ).toBe('typescript const x = 1 Here is the explanation');
   });
 
   test('falls back after Markdown cleanup produces an empty body', () => {
-    expect(buildAgentNotification({
-      agent: { ...baseAgent, lastAssistantMessage: '```', chatTitle: 'Current work' },
-      projectName: 'Hearth', workspaceName: 'main', labels,
-    })?.body).toBe('Conversation: Current work');
-    expect(buildAgentNotification({
-      agent: { ...baseAgent, lastAssistantMessage: '```' },
-      projectName: 'Hearth', workspaceName: 'main', labels,
-    })?.body).toBe('Turn finished.');
+    expect(
+      buildAgentNotification({
+        agent: { ...baseAgent, lastAssistantMessage: '```', chatTitle: 'Current work' },
+        projectName: 'Hearth',
+        workspaceName: 'main',
+        labels,
+      })?.body,
+    ).toBe('Conversation: Current work');
+    expect(
+      buildAgentNotification({
+        agent: { ...baseAgent, lastAssistantMessage: '```' },
+        projectName: 'Hearth',
+        workspaceName: 'main',
+        labels,
+      })?.body,
+    ).toBe('Turn finished.');
   });
 });

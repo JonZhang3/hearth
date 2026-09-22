@@ -55,14 +55,24 @@ export type TerminalAgentState = z.infer<typeof TerminalAgentStateSchema>;
 
 export const TerminalAgentProviderSessionSchema = z.object({
   key: z.literal('session_id'),
-  id: z.string().min(1).max(512).refine(
-    (value) => value.trim().length > 0 && !value.startsWith('-') && !/[\u0000-\u001f\u007f]/u.test(value),
-    'Agent session id contains unsafe characters.',
-  ),
-  sessionFile: z.string().min(1).max(4_096).refine(
-    (value) => !/[\u0000-\u001f\u007f]/u.test(value),
-    'Agent session file contains unsafe characters.',
-  ).optional(),
+  id: z
+    .string()
+    .min(1)
+    .max(512)
+    .refine(
+      (value) =>
+        value.trim().length > 0 && !value.startsWith('-') && !/[\u0000-\u001f\u007f]/u.test(value),
+      'Agent session id contains unsafe characters.',
+    ),
+  sessionFile: z
+    .string()
+    .min(1)
+    .max(4_096)
+    .refine(
+      (value) => !/[\u0000-\u001f\u007f]/u.test(value),
+      'Agent session file contains unsafe characters.',
+    )
+    .optional(),
 });
 export type TerminalAgentProviderSession = z.infer<typeof TerminalAgentProviderSessionSchema>;
 
@@ -104,7 +114,13 @@ export type TerminalPaneConfig = z.infer<typeof TerminalPaneConfigSchema>;
 
 export type TerminalLayoutNode =
   | { kind: 'leaf'; paneId: TerminalPaneId }
-  | { kind: 'split'; direction: 'horizontal' | 'vertical'; ratio: number; first: TerminalLayoutNode; second: TerminalLayoutNode };
+  | {
+      kind: 'split';
+      direction: 'horizontal' | 'vertical';
+      ratio: number;
+      first: TerminalLayoutNode;
+      second: TerminalLayoutNode;
+    };
 
 export const TerminalLayoutNodeSchema: z.ZodType<TerminalLayoutNode> = z.lazy(() =>
   z.discriminatedUnion('kind', [
@@ -131,7 +147,13 @@ export const TerminalTabSchema = z.object({
 });
 export type TerminalTab = z.infer<typeof TerminalTabSchema>;
 
-export const TerminalSessionStateSchema = z.enum(['creating', 'running', 'closing', 'exited', 'failed']);
+export const TerminalSessionStateSchema = z.enum([
+  'creating',
+  'running',
+  'closing',
+  'exited',
+  'failed',
+]);
 export type TerminalSessionState = z.infer<typeof TerminalSessionStateSchema>;
 export const TerminalRemoteVerdictSchema = z.enum(['live', 'unverifiable', 'exited']);
 export type TerminalRemoteVerdict = z.infer<typeof TerminalRemoteVerdictSchema>;
@@ -139,7 +161,14 @@ export type TerminalRemoteVerdict = z.infer<typeof TerminalRemoteVerdictSchema>;
 export const TerminalExitSchema = z.object({
   code: z.number().int().optional(),
   signal: z.string().optional(),
-  reason: z.enum(['process-exited', 'user-closed', 'application-shutdown', 'runtime-lost', 'transport-lost', 'spawn-failed']),
+  reason: z.enum([
+    'process-exited',
+    'user-closed',
+    'application-shutdown',
+    'runtime-lost',
+    'transport-lost',
+    'spawn-failed',
+  ]),
   remoteVerdict: TerminalRemoteVerdictSchema.optional(),
 });
 export type TerminalExit = z.infer<typeof TerminalExitSchema>;
@@ -187,14 +216,26 @@ export type TerminalCreateResult = z.infer<typeof TerminalCreateResultSchema>;
 
 export const TerminalWriteParamsSchema = z.object({
   sessionId: TerminalSessionIdSchema,
-  data: z.string().refine((value) => utf8Encoder.encode(value).byteLength <= 64 * 1024, 'Terminal input exceeds 64 KiB.'),
+  data: z
+    .string()
+    .refine(
+      (value) => utf8Encoder.encode(value).byteLength <= 64 * 1024,
+      'Terminal input exceeds 64 KiB.',
+    ),
 });
 export type TerminalWriteParams = z.infer<typeof TerminalWriteParamsSchema>;
 export const TerminalWriteResultSchema = z.object({ accepted: z.boolean() });
 export type TerminalWriteResult = z.infer<typeof TerminalWriteResultSchema>;
-export const TerminalResizeParamsSchema = z.object({ sessionId: TerminalSessionIdSchema, cols: z.number().int().positive().max(1000), rows: z.number().int().positive().max(1000) });
+export const TerminalResizeParamsSchema = z.object({
+  sessionId: TerminalSessionIdSchema,
+  cols: z.number().int().positive().max(1000),
+  rows: z.number().int().positive().max(1000),
+});
 export type TerminalResizeParams = z.infer<typeof TerminalResizeParamsSchema>;
-export const TerminalSignalParamsSchema = z.object({ sessionId: TerminalSessionIdSchema, signal: z.enum(['SIGINT', 'SIGTERM', 'SIGKILL', 'SIGWINCH']) });
+export const TerminalSignalParamsSchema = z.object({
+  sessionId: TerminalSessionIdSchema,
+  signal: z.enum(['SIGINT', 'SIGTERM', 'SIGKILL', 'SIGWINCH']),
+});
 export type TerminalSignalParams = z.infer<typeof TerminalSignalParamsSchema>;
 export const TerminalCloseParamsSchema = z.object({
   sessionId: TerminalSessionIdSchema,
@@ -202,7 +243,11 @@ export const TerminalCloseParamsSchema = z.object({
   confirmedRunningProcess: z.boolean().optional(),
 });
 export type TerminalCloseParams = z.infer<typeof TerminalCloseParamsSchema>;
-export const TerminalCloseResultSchema = z.object({ sessionId: TerminalSessionIdSchema, state: z.literal('exited'), forced: z.boolean() });
+export const TerminalCloseResultSchema = z.object({
+  sessionId: TerminalSessionIdSchema,
+  state: z.literal('exited'),
+  forced: z.boolean(),
+});
 export type TerminalCloseResult = z.infer<typeof TerminalCloseResultSchema>;
 export const TerminalCloseGuardParamsSchema = z.object({ sessionId: TerminalSessionIdSchema });
 export type TerminalCloseGuardParams = z.infer<typeof TerminalCloseGuardParamsSchema>;
@@ -231,11 +276,17 @@ export const TerminalCloseTabResultSchema = z.discriminatedUnion('status', [
   }),
 ]);
 export type TerminalCloseTabResult = z.infer<typeof TerminalCloseTabResultSchema>;
-export const TerminalListParamsSchema = z.object({ workspaceId: TerminalWorkspaceIdSchema.optional(), tabId: TerminalTabIdSchema.optional() });
+export const TerminalListParamsSchema = z.object({
+  workspaceId: TerminalWorkspaceIdSchema.optional(),
+  tabId: TerminalTabIdSchema.optional(),
+});
 export type TerminalListParams = z.infer<typeof TerminalListParamsSchema>;
 export const TerminalListResultSchema = z.object({ sessions: z.array(TerminalSessionSchema) });
 export type TerminalListResult = z.infer<typeof TerminalListResultSchema>;
-export const TerminalGetSnapshotParamsSchema = z.object({ sessionId: TerminalSessionIdSchema, scrollbackRows: z.number().int().min(0).max(100_000).optional() });
+export const TerminalGetSnapshotParamsSchema = z.object({
+  sessionId: TerminalSessionIdSchema,
+  scrollbackRows: z.number().int().min(0).max(100_000).optional(),
+});
 export type TerminalGetSnapshotParams = z.infer<typeof TerminalGetSnapshotParamsSchema>;
 export const TerminalSnapshotSchema = z.object({
   sessionId: TerminalSessionIdSchema,
@@ -249,40 +300,55 @@ export const TerminalSnapshotSchema = z.object({
   restoreAnsi: z.string().optional(),
 });
 export type TerminalSnapshot = z.infer<typeof TerminalSnapshotSchema>;
-export const TerminalAckDataParamsSchema = z.object({ sessionId: TerminalSessionIdSchema, throughSequence: z.number().int().nonnegative(), processedBytes: z.number().int().nonnegative() });
+export const TerminalAckDataParamsSchema = z.object({
+  sessionId: TerminalSessionIdSchema,
+  throughSequence: z.number().int().nonnegative(),
+  processedBytes: z.number().int().nonnegative(),
+});
 export type TerminalAckDataParams = z.infer<typeof TerminalAckDataParamsSchema>;
 export const TerminalReadyParamsSchema = z.object({ sessionId: TerminalSessionIdSchema });
 export type TerminalReadyParams = z.infer<typeof TerminalReadyParamsSchema>;
-export const TerminalSetVisibilityParamsSchema = z.object({ sessionId: TerminalSessionIdSchema, visible: z.boolean() });
+export const TerminalSetVisibilityParamsSchema = z.object({
+  sessionId: TerminalSessionIdSchema,
+  visible: z.boolean(),
+});
 export type TerminalSetVisibilityParams = z.infer<typeof TerminalSetVisibilityParamsSchema>;
 export const TerminalClearParamsSchema = z.object({ sessionId: TerminalSessionIdSchema });
 export type TerminalClearParams = z.infer<typeof TerminalClearParamsSchema>;
-export const TerminalClearResultSchema = z.object({ throughSequence: z.number().int().nonnegative() });
+export const TerminalClearResultSchema = z.object({
+  throughSequence: z.number().int().nonnegative(),
+});
 export type TerminalClearResult = z.infer<typeof TerminalClearResultSchema>;
 export const TerminalClassifyLinkTargetParamsSchema = z.object({
   sessionId: TerminalSessionIdSchema,
   pathText: z.string().min(1).max(4_096),
 });
-export type TerminalClassifyLinkTargetParams = z.infer<typeof TerminalClassifyLinkTargetParamsSchema>;
+export type TerminalClassifyLinkTargetParams = z.infer<
+  typeof TerminalClassifyLinkTargetParamsSchema
+>;
 export const TerminalResolveLinkTargetParamsSchema = TerminalClassifyLinkTargetParamsSchema.extend({
   resolutionId: TerminalLinkResolutionIdSchema,
 });
 export type TerminalResolveLinkTargetParams = z.infer<typeof TerminalResolveLinkTargetParamsSchema>;
 export const TerminalLinkClassificationSchema = z.union([
   z.object({ status: z.literal('unavailable') }).strict(),
-  z.object({
-    status: z.literal('external-candidate'),
-    scope: z.literal('external'),
-    resolutionId: TerminalLinkResolutionIdSchema,
-  }).strict(),
-  z.object({
-    status: z.literal('resolved'),
-    kind: z.enum(['workspace', 'file', 'directory']),
-    scope: z.literal('workspace'),
-    resolutionId: TerminalLinkResolutionIdSchema,
-    workspaceId: TerminalWorkspaceIdSchema,
-    relativePath: z.string().optional(),
-  }).strict(),
+  z
+    .object({
+      status: z.literal('external-candidate'),
+      scope: z.literal('external'),
+      resolutionId: TerminalLinkResolutionIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal('resolved'),
+      kind: z.enum(['workspace', 'file', 'directory']),
+      scope: z.literal('workspace'),
+      resolutionId: TerminalLinkResolutionIdSchema,
+      workspaceId: TerminalWorkspaceIdSchema,
+      relativePath: z.string().optional(),
+    })
+    .strict(),
 ]);
 export type TerminalLinkClassification = z.infer<typeof TerminalLinkClassificationSchema>;
 export const TerminalLinkTargetSchema = z.union([
@@ -303,21 +369,60 @@ export const TerminalLinkTargetSchema = z.union([
   }),
 ]);
 export type TerminalLinkTarget = z.infer<typeof TerminalLinkTargetSchema>;
-export const TerminalShutdownAllResultSchema = z.object({ sessions: z.array(z.object({ sessionId: TerminalSessionIdSchema, state: z.enum(['exited', 'closing']), forced: z.boolean() })) });
+export const TerminalShutdownAllResultSchema = z.object({
+  sessions: z.array(
+    z.object({
+      sessionId: TerminalSessionIdSchema,
+      state: z.enum(['exited', 'closing']),
+      forced: z.boolean(),
+    }),
+  ),
+});
 export type TerminalShutdownAllResult = z.infer<typeof TerminalShutdownAllResultSchema>;
 
-const TerminalEventBaseSchema = z.object({ eventId: z.string().min(1), createdAt: z.string().datetime() });
-export const TerminalDataEventSchema = TerminalEventBaseSchema.extend({ type: z.literal('terminal.data'), sessionId: TerminalSessionIdSchema, sequence: z.number().int().positive(), data: z.string(), byteLength: z.number().int().nonnegative() });
+const TerminalEventBaseSchema = z.object({
+  eventId: z.string().min(1),
+  createdAt: z.string().datetime(),
+});
+export const TerminalDataEventSchema = TerminalEventBaseSchema.extend({
+  type: z.literal('terminal.data'),
+  sessionId: TerminalSessionIdSchema,
+  sequence: z.number().int().positive(),
+  data: z.string(),
+  byteLength: z.number().int().nonnegative(),
+});
 export type TerminalDataEvent = z.infer<typeof TerminalDataEventSchema>;
-export const TerminalExitEventSchema = TerminalEventBaseSchema.extend({ type: z.literal('terminal.exit'), sessionId: TerminalSessionIdSchema, lastSequence: z.number().int().nonnegative(), exit: TerminalExitSchema });
+export const TerminalExitEventSchema = TerminalEventBaseSchema.extend({
+  type: z.literal('terminal.exit'),
+  sessionId: TerminalSessionIdSchema,
+  lastSequence: z.number().int().nonnegative(),
+  exit: TerminalExitSchema,
+});
 export type TerminalExitEvent = z.infer<typeof TerminalExitEventSchema>;
-export const TerminalSnapshotRequiredEventSchema = TerminalEventBaseSchema.extend({ type: z.literal('terminal.snapshotRequired'), sessionId: TerminalSessionIdSchema, reason: z.enum(['renderer-attached', 'became-visible', 'output-gap', 'queue-overflow']), latestSequence: z.number().int().nonnegative() });
+export const TerminalSnapshotRequiredEventSchema = TerminalEventBaseSchema.extend({
+  type: z.literal('terminal.snapshotRequired'),
+  sessionId: TerminalSessionIdSchema,
+  reason: z.enum(['renderer-attached', 'became-visible', 'output-gap', 'queue-overflow']),
+  latestSequence: z.number().int().nonnegative(),
+});
 export type TerminalSnapshotRequiredEvent = z.infer<typeof TerminalSnapshotRequiredEventSchema>;
-export const TerminalSessionChangedEventSchema = TerminalEventBaseSchema.extend({ type: z.literal('terminal.sessionChanged'), session: TerminalSessionSchema });
+export const TerminalSessionChangedEventSchema = TerminalEventBaseSchema.extend({
+  type: z.literal('terminal.sessionChanged'),
+  session: TerminalSessionSchema,
+});
 export type TerminalSessionChangedEvent = z.infer<typeof TerminalSessionChangedEventSchema>;
-export const TerminalRuntimeLostEventSchema = TerminalEventBaseSchema.extend({ type: z.literal('terminal.runtimeLost'), runtimeInstanceId: RuntimeInstanceIdSchema });
+export const TerminalRuntimeLostEventSchema = TerminalEventBaseSchema.extend({
+  type: z.literal('terminal.runtimeLost'),
+  runtimeInstanceId: RuntimeInstanceIdSchema,
+});
 export type TerminalRuntimeLostEvent = z.infer<typeof TerminalRuntimeLostEventSchema>;
-export const TerminalRuntimeEventSchema = z.discriminatedUnion('type', [TerminalDataEventSchema, TerminalExitEventSchema, TerminalSnapshotRequiredEventSchema, TerminalSessionChangedEventSchema, TerminalRuntimeLostEventSchema]);
+export const TerminalRuntimeEventSchema = z.discriminatedUnion('type', [
+  TerminalDataEventSchema,
+  TerminalExitEventSchema,
+  TerminalSnapshotRequiredEventSchema,
+  TerminalSessionChangedEventSchema,
+  TerminalRuntimeLostEventSchema,
+]);
 export type TerminalRuntimeEvent = z.infer<typeof TerminalRuntimeEventSchema>;
 
 export const ResourceOwnershipRecordSchema = z.object({
@@ -330,7 +435,13 @@ export const ResourceOwnershipRecordSchema = z.object({
   ownershipScope: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('process-group'), id: z.number().int() }),
     z.object({ kind: z.literal('windows-job'), id: z.string().min(1) }),
-    z.object({ kind: z.literal('wsl-scope'), distro: z.string().min(1), rootPid: z.number().int().positive(), incarnation: z.string().min(1), leaseId: z.string().min(1) }),
+    z.object({
+      kind: z.literal('wsl-scope'),
+      distro: z.string().min(1),
+      rootPid: z.number().int().positive(),
+      incarnation: z.string().min(1),
+      leaseId: z.string().min(1),
+    }),
     z.object({ kind: z.literal('ssh-transport'), localProcess: ProcessIdentitySchema }),
   ]),
   state: TerminalSessionStateSchema,
@@ -338,6 +449,10 @@ export const ResourceOwnershipRecordSchema = z.object({
 });
 export type ResourceOwnershipRecord = z.infer<typeof ResourceOwnershipRecordSchema>;
 
-
-export const TerminalAgentManageInputSchema = z.object({ sessionId: TerminalSessionIdSchema, providerSessionId: z.string().optional(), action: z.enum(['rename', 'close']), title: z.string().trim().min(1).max(80).optional() });
+export const TerminalAgentManageInputSchema = z.object({
+  sessionId: TerminalSessionIdSchema,
+  providerSessionId: z.string().optional(),
+  action: z.enum(['rename', 'close']),
+  title: z.string().trim().min(1).max(80).optional(),
+});
 export type TerminalAgentManageInput = z.infer<typeof TerminalAgentManageInputSchema>;

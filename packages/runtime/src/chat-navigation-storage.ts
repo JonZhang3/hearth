@@ -1,5 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { ChatThreadSchema, ProviderSessionSchema, ProviderKindSchema, type ProviderKind, type ChatThread, type ProviderSession, type WorkspaceId } from '@hearth/contracts';
+import {
+  ChatThreadSchema,
+  ProviderSessionSchema,
+  ProviderKindSchema,
+  type ProviderKind,
+  type ChatThread,
+  type ProviderSession,
+  type WorkspaceId,
+} from '@hearth/contracts';
 
 export interface ChatNavigationRow {
   thread: ChatThread;
@@ -13,10 +21,14 @@ export interface ChatNavigationRow {
 }
 
 const pending = "json_extract(snapshot_json, '$.status') IN ('pending', 'running')";
-const assistant = "json_extract(snapshot_json, '$.role') = 'assistant' AND COALESCE(json_extract(snapshot_json, '$.stream'), 'assistant') = 'assistant' AND length(trim(COALESCE(json_extract(snapshot_json, '$.content'), ''))) > 0";
+const assistant =
+  "json_extract(snapshot_json, '$.role') = 'assistant' AND COALESCE(json_extract(snapshot_json, '$.stream'), 'assistant') = 'assistant' AND length(trim(COALESCE(json_extract(snapshot_json, '$.content'), ''))) > 0";
 // Conversation ranking follows user sends; response timestamps remain presentation metadata.
 const userMessage = "json_extract(snapshot_json, '$.role') = 'user'";
-const userSortAt = "COALESCE((SELECT MAX(created_at) FROM chat_messages WHERE thread_id = chat_navigation.thread_id AND " + userMessage + "), (SELECT COALESCE(json_extract(snapshot_json, '$.updatedAt'), json_extract(snapshot_json, '$.createdAt')) FROM chat_threads WHERE thread_id = chat_navigation.thread_id))";
+const userSortAt =
+  'COALESCE((SELECT MAX(created_at) FROM chat_messages WHERE thread_id = chat_navigation.thread_id AND ' +
+  userMessage +
+  "), (SELECT COALESCE(json_extract(snapshot_json, '$.updatedAt'), json_extract(snapshot_json, '$.createdAt')) FROM chat_threads WHERE thread_id = chat_navigation.thread_id))";
 const attention = `EXISTS(SELECT 1 FROM chat_activities a JOIN chat_threads t USING(thread_id)
   WHERE a.thread_id = chat_navigation.thread_id AND (
     (${pending.replaceAll('snapshot_json', 'a.snapshot_json')} AND json_extract(a.snapshot_json, '$.kind') IN ('approval', 'user-input')
@@ -119,7 +131,8 @@ export class ChatNavigationStorage {
       SET workspace_id = (SELECT workspace_id FROM chat_threads WHERE chat_threads.thread_id = chat_navigation.thread_id)
       WHERE workspace_id IS NOT (SELECT workspace_id FROM chat_threads WHERE chat_threads.thread_id = chat_navigation.thread_id);`);
     // Response projection is independent of the user-message ordering key.
-    for (const operation of ['INSERT', 'UPDATE']) db.exec(`CREATE TRIGGER IF NOT EXISTS chat_navigation_response_${operation} AFTER ${operation} ON chat_messages
+    for (const operation of ['INSERT', 'UPDATE'])
+      db.exec(`CREATE TRIGGER IF NOT EXISTS chat_navigation_response_${operation} AFTER ${operation} ON chat_messages
       WHEN ${assistant.replaceAll('snapshot_json', 'NEW.snapshot_json')} AND ${operation === 'INSERT' ? '1' : "length(trim(COALESCE(json_extract(OLD.snapshot_json, '$.content'), ''))) = 0"}
       BEGIN UPDATE chat_navigation SET response_at = COALESCE(json_extract(NEW.snapshot_json, '$.lastContentAt'), NEW.created_at) WHERE thread_id = NEW.thread_id; END;`);
     for (const operation of ['INSERT', 'UPDATE', 'DELETE']) {
@@ -130,7 +143,9 @@ export class ChatNavigationStorage {
         END;`);
     }
     // Bounded batches are also the migration checkpoint: committed rows are never rehydrated.
-    const missing = db.prepare('SELECT t.thread_id FROM chat_threads t LEFT JOIN chat_navigation n USING(thread_id) WHERE t.thread_id > ? AND n.thread_id IS NULL ORDER BY t.thread_id LIMIT 250');
+    const missing = db.prepare(
+      'SELECT t.thread_id FROM chat_threads t LEFT JOIN chat_navigation n USING(thread_id) WHERE t.thread_id > ? AND n.thread_id IS NULL ORDER BY t.thread_id LIMIT 250',
+    );
     let checkpoint = '';
     for (;;) {
       const batch = missing.all(checkpoint) as { thread_id: string }[];
@@ -138,40 +153,56 @@ export class ChatNavigationStorage {
       db.exec('BEGIN IMMEDIATE');
       try {
         for (const { thread_id } of batch) {
-          db.prepare(`INSERT INTO chat_navigation(thread_id, workspace_id, archived, has_messages, working, sort_at)
+          db.prepare(
+            `INSERT INTO chat_navigation(thread_id, workspace_id, archived, has_messages, working, sort_at)
             SELECT thread_id, workspace_id, json_extract(snapshot_json, '$.archivedAt') IS NOT NULL,
-              json_extract(snapshot_json, '$.messageCount') > 0, json_extract(snapshot_json, '$.status') = 'running', json_extract(snapshot_json, '$.createdAt') FROM chat_threads WHERE thread_id = ?`).run(thread_id);
+              json_extract(snapshot_json, '$.messageCount') > 0, json_extract(snapshot_json, '$.status') = 'running', json_extract(snapshot_json, '$.createdAt') FROM chat_threads WHERE thread_id = ?`,
+          ).run(thread_id);
           this.refreshFacts(thread_id);
           this.refreshResponse(thread_id, true);
-          db.prepare(`UPDATE chat_navigation SET sort_at = ${userSortAt} WHERE thread_id = ?`).run(thread_id);
+          db.prepare(`UPDATE chat_navigation SET sort_at = ${userSortAt} WHERE thread_id = ?`).run(
+            thread_id,
+          );
         }
         db.exec('COMMIT');
         checkpoint = batch.at(-1)!.thread_id;
-      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
     }
 
     // Upgrade existing projections atomically once; source conversations are never rewritten.
     if (!db.prepare('SELECT version FROM chat_navigation_schema WHERE version = 1').get()) {
       db.exec('BEGIN IMMEDIATE');
       try {
-        db.exec(`DROP INDEX IF EXISTS chat_navigation_history; UPDATE chat_navigation SET sort_at = ${userSortAt}; INSERT INTO chat_navigation_schema VALUES (1);`);
+        db.exec(
+          `DROP INDEX IF EXISTS chat_navigation_history; UPDATE chat_navigation SET sort_at = ${userSortAt}; INSERT INTO chat_navigation_schema VALUES (1);`,
+        );
         db.exec('COMMIT');
-      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
     }
   }
 
   /** Updates status membership only on semantic events, not text deltas. */
   refreshFacts(threadId: string): void {
-    this.statement(`UPDATE chat_navigation SET
+    this.statement(
+      `UPDATE chat_navigation SET
       attention = ${attention},
       starting = EXISTS(SELECT 1 FROM provider_sessions WHERE thread_id = ? AND json_extract(snapshot_json, '$.status') = 'starting')
-      WHERE thread_id = ?`).run(threadId, threadId);
+      WHERE thread_id = ?`,
+    ).run(threadId, threadId);
   }
 
   /** Coalesces response metadata without changing conversation ordering. */
   refreshResponse(threadId: string, _settle: boolean): void {
-    this.statement(`UPDATE chat_navigation SET response_at = (SELECT COALESCE(json_extract(snapshot_json, '$.lastContentAt'), created_at)
-      FROM chat_messages WHERE thread_id = ? AND ${assistant} ORDER BY created_at DESC, message_id DESC LIMIT 1) WHERE thread_id = ?`).run(threadId, threadId);
+    this.statement(
+      `UPDATE chat_navigation SET response_at = (SELECT COALESCE(json_extract(snapshot_json, '$.lastContentAt'), created_at)
+      FROM chat_messages WHERE thread_id = ? AND ${assistant} ORDER BY created_at DESC, message_id DESC LIMIT 1) WHERE thread_id = ?`,
+    ).run(threadId, threadId);
   }
 
   /** Replaces the small set of open bindings without persisting view state in history. */
@@ -179,12 +210,20 @@ export class ChatNavigationStorage {
     this.statement('DELETE FROM chat_navigation_open WHERE workspace_id = ?').run(workspaceId);
     const insert = this.statement('INSERT OR REPLACE INTO chat_navigation_open VALUES (?, ?)');
     for (const id of threadIds) insert.run(id, workspaceId);
-    this.statement('INSERT INTO chat_navigation_versions VALUES (?, 1) ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1').run(workspaceId);
+    this.statement(
+      'INSERT INTO chat_navigation_versions VALUES (?, 1) ON CONFLICT(workspace_id) DO UPDATE SET version = version + 1',
+    ).run(workspaceId);
   }
 
   /** Reads the generation used to notify Renderer projections of ordering changes. */
   version(workspaceId: WorkspaceId): number {
-    return (this.statement('SELECT version FROM chat_navigation_versions WHERE workspace_id = ?').get(workspaceId) as { version: number } | undefined)?.version ?? 0;
+    return (
+      (
+        this.statement('SELECT version FROM chat_navigation_versions WHERE workspace_id = ?').get(
+          workspaceId,
+        ) as { version: number } | undefined
+      )?.version ?? 0
+    );
   }
 
   /** Reuses the fixed SQL shapes to avoid compiling and collecting a statement per update. */
@@ -200,7 +239,8 @@ export class ChatNavigationStorage {
 
   /** Hydrates one Workspace's Chat summaries in one ordered query. */
   private read(where: string, args: (string | number)[], limit?: number): ChatNavigationRow[] {
-    const rows = this.statement(`SELECT t.snapshot_json AS thread, s.snapshot_json AS session, p.kind AS provider_kind, n.sort_at, n.response_at,
+    const rows = this.statement(
+      `SELECT t.snapshot_json AS thread, s.snapshot_json AS session, p.kind AS provider_kind, n.sort_at, n.response_at,
       EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id = t.thread_id AND ${pending} AND json_extract(a.snapshot_json, '$.kind') = 'approval' AND (json_extract(t.snapshot_json, '$.activeTurnId') IS NULL OR json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.activeTurnId'))) AS permission,
       EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id = t.thread_id AND ${pending} AND json_extract(a.snapshot_json, '$.kind') = 'user-input' AND (json_extract(t.snapshot_json, '$.activeTurnId') IS NULL OR json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.activeTurnId'))) AS input,
       EXISTS(SELECT 1 FROM chat_activities a WHERE a.thread_id = t.thread_id AND json_extract(a.snapshot_json, '$.kind') = 'plan' AND json_extract(a.snapshot_json, '$.status') IN ('done', 'resolved') AND json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.latestTurn.turnId')) AS plan
@@ -208,16 +248,40 @@ export class ChatNavigationStorage {
       LEFT JOIN chat_navigation_open o ON o.thread_id = n.thread_id AND o.workspace_id = n.workspace_id
       LEFT JOIN provider_instances p ON p.instance_id = json_extract(t.snapshot_json, '$.providerInstanceId')
       WHERE n.archived = 0 AND (n.has_messages = 1 OR o.thread_id IS NOT NULL) AND ${where}
-      ORDER BY n.sort_at DESC, n.thread_id DESC ${limit === undefined ? '' : 'LIMIT ?'}`).all(...args, ...(limit === undefined ? [] : [limit])) as { thread: string; session: string | null; provider_kind: string | null; sort_at: string; response_at: string | null; permission: number; input: number; plan: number }[];
-    return rows.map((row) => ({ thread: ChatThreadSchema.parse(JSON.parse(row.thread)), session: row.session ? ProviderSessionSchema.parse(JSON.parse(row.session)) : undefined, providerKind: row.provider_kind ? ProviderKindSchema.parse(row.provider_kind) : null, permission: Boolean(row.permission), input: Boolean(row.input), planReady: Boolean(row.plan), lastResponseAt: row.response_at, sortAt: row.sort_at }));
+      ORDER BY n.sort_at DESC, n.thread_id DESC ${limit === undefined ? '' : 'LIMIT ?'}`,
+    ).all(...args, ...(limit === undefined ? [] : [limit])) as {
+      thread: string;
+      session: string | null;
+      provider_kind: string | null;
+      sort_at: string;
+      response_at: string | null;
+      permission: number;
+      input: number;
+      plan: number;
+    }[];
+    return rows.map((row) => ({
+      thread: ChatThreadSchema.parse(JSON.parse(row.thread)),
+      session: row.session ? ProviderSessionSchema.parse(JSON.parse(row.session)) : undefined,
+      providerKind: row.provider_kind ? ProviderKindSchema.parse(row.provider_kind) : null,
+      permission: Boolean(row.permission),
+      input: Boolean(row.input),
+      planReady: Boolean(row.plan),
+      lastResponseAt: row.response_at,
+      sortAt: row.sort_at,
+    }));
   }
 
   /** Hydrates one changed Thread without enumerating its Workspace. */
-  get(threadId: string): ChatNavigationRow | undefined { return this.read('n.thread_id = ?', [threadId], 1)[0]; }
+  get(threadId: string): ChatNavigationRow | undefined {
+    return this.read('n.thread_id = ?', [threadId], 1)[0];
+  }
 
   /** The indexed candidate union avoids scanning settled history to discover active sessions. */
   listActive(): ChatNavigationRow[] {
-    return this.read(`n.thread_id IN (SELECT thread_id FROM chat_navigation WHERE working = 1 UNION SELECT thread_id FROM chat_navigation WHERE attention = 1 UNION SELECT thread_id FROM chat_navigation WHERE starting = 1 UNION SELECT thread_id FROM chat_navigation_open)`, []);
+    return this.read(
+      `n.thread_id IN (SELECT thread_id FROM chat_navigation WHERE working = 1 UNION SELECT thread_id FROM chat_navigation WHERE attention = 1 UNION SELECT thread_id FROM chat_navigation WHERE starting = 1 UNION SELECT thread_id FROM chat_navigation_open)`,
+      [],
+    );
   }
 
   /** Reads every eligible Chat for one Workspace in the same order used by the Sidebar. */

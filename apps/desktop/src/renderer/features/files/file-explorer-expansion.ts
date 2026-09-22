@@ -49,10 +49,12 @@ export async function loadFileExplorerRevealPath(
 ): Promise<FileExplorerRevealResult> {
   const segments = options.relativePath.replace(/\\/g, '/').split('/').filter(Boolean);
   const loadedDirectories = new Map<string, readonly DirectoryEntry[]>();
-  if (segments.length === 0) return { cancelled: false, directories: loadedDirectories, found: false };
+  if (segments.length === 0)
+    return { cancelled: false, directories: loadedDirectories, found: false };
 
   for (let depth = 0; depth < segments.length; depth += 1) {
-    if (options.isCancelled()) return { cancelled: true, directories: loadedDirectories, found: false };
+    if (options.isCancelled())
+      return { cancelled: true, directories: loadedDirectories, found: false };
     const parentPath = segments.slice(0, depth).join('/');
     let entries = options.directories.get(parentPath);
     if (!entries) {
@@ -61,7 +63,8 @@ export async function loadFileExplorerRevealPath(
       } catch {
         return { cancelled: options.isCancelled(), directories: loadedDirectories, found: false };
       }
-      if (options.isCancelled()) return { cancelled: true, directories: loadedDirectories, found: false };
+      if (options.isCancelled())
+        return { cancelled: true, directories: loadedDirectories, found: false };
       if (!entries) return { cancelled: false, directories: loadedDirectories, found: false };
       loadedDirectories.set(parentPath, entries);
     }
@@ -69,7 +72,11 @@ export async function loadFileExplorerRevealPath(
     const expectedPath = segments.slice(0, depth + 1).join('/');
     const entry = entries.find((candidate) => candidate.relativePath === expectedPath);
     const isTarget = depth === segments.length - 1;
-    if (!entry || !options.isEntryVisible(entry) || (isTarget ? entry.kind === 'directory' : entry.kind !== 'directory')) {
+    if (
+      !entry ||
+      !options.isEntryVisible(entry) ||
+      (isTarget ? entry.kind === 'directory' : entry.kind !== 'directory')
+    ) {
       return { cancelled: false, directories: loadedDirectories, found: false };
     }
   }
@@ -87,9 +94,10 @@ export function createFileExplorerExpansionPolicy(
     .split('/')
     .filter(Boolean)
     .some(isHighCostDirectoryName);
-  return (entry) => !rootInsideHighCostDirectory
-    && isFileExplorerEntryVisible(entry, visibility)
-    && !isHighCostDirectoryName(entry.name);
+  return (entry) =>
+    !rootInsideHighCostDirectory &&
+    isFileExplorerEntryVisible(entry, visibility) &&
+    !isHighCostDirectoryName(entry.name);
 }
 
 /** Merges one expansion batch while collapsing subtrees blocked by the active recursion policy. */
@@ -113,13 +121,7 @@ export function mergeFileExplorerExpansionPaths(
 export async function loadFileExplorerSubtree(
   options: LoadFileExplorerSubtreeOptions,
 ): Promise<FileExplorerExpansionResult> {
-  const {
-    rootRelativePath,
-    listDirectory,
-    shouldRecurseInto,
-    isCancelled,
-    onBatch,
-  } = options;
+  const { rootRelativePath, listDirectory, shouldRecurseInto, isCancelled, onBatch } = options;
   let failed = false;
   let pendingPaths = [rootRelativePath];
 
@@ -143,7 +145,8 @@ export async function loadFileExplorerSubtree(
           directories.set(relativePath, entries);
           if (relativePath) expandedPaths.add(relativePath);
           for (const entry of entries) {
-            if (entry.kind === 'directory' && shouldRecurseInto(entry)) childPaths.push(entry.relativePath);
+            if (entry.kind === 'directory' && shouldRecurseInto(entry))
+              childPaths.push(entry.relativePath);
           }
         } catch {
           failed = true;
@@ -151,10 +154,12 @@ export async function loadFileExplorerSubtree(
       }
     };
 
-    await Promise.all(Array.from(
-      { length: Math.min(DIRECTORY_EXPANSION_CONCURRENCY, pendingPaths.length) },
-      worker,
-    ));
+    await Promise.all(
+      Array.from(
+        { length: Math.min(DIRECTORY_EXPANSION_CONCURRENCY, pendingPaths.length) },
+        worker,
+      ),
+    );
     if (isCancelled()) break;
     onBatch({ directories, expandedPaths });
     pendingPaths = childPaths;
@@ -170,7 +175,10 @@ export function collapseFileExplorerSubtree(
 ): ReadonlySet<string> {
   if (!rootRelativePath) return new Set();
   const descendantPrefix = `${rootRelativePath}/`;
-  return new Set([...expandedPaths].filter(
-    (relativePath) => relativePath !== rootRelativePath && !relativePath.startsWith(descendantPrefix),
-  ));
+  return new Set(
+    [...expandedPaths].filter(
+      (relativePath) =>
+        relativePath !== rootRelativePath && !relativePath.startsWith(descendantPrefix),
+    ),
+  );
 }

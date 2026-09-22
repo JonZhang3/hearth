@@ -36,7 +36,10 @@ function retainText(key: string, result: Extract<FileReadResult, { kind: 'text' 
 }
 
 /** Starts or reuses one Workspace file read and only retains bounded text results. */
-export function prefetchFileRead(workspaceId: WorkspaceId, relativePath: string): Promise<FileReadResult> {
+export function prefetchFileRead(
+  workspaceId: WorkspaceId,
+  relativePath: string,
+): Promise<FileReadResult> {
   const key = cacheKey(workspaceId, relativePath);
   const cached = textFiles.get(key);
   if (cached) {
@@ -47,9 +50,11 @@ export function prefetchFileRead(workspaceId: WorkspaceId, relativePath: string)
   const inflight = inflightReads.get(key);
   if (inflight) return inflight;
   const version = resourceVersions.get(key) ?? 0;
-  const reading = window.hearth.files.read(workspaceId, relativePath)
+  const reading = window.hearth.files
+    .read(workspaceId, relativePath)
     .then((result) => {
-      if (result.kind === 'text' && (resourceVersions.get(key) ?? 0) === version) retainText(key, result);
+      if (result.kind === 'text' && (resourceVersions.get(key) ?? 0) === version)
+        retainText(key, result);
       return result;
     })
     .finally(() => {
@@ -60,12 +65,20 @@ export function prefetchFileRead(workspaceId: WorkspaceId, relativePath: string)
 }
 
 /** Consumes the same deduplicated resource used by open-file intent prefetching. */
-export function consumeFileRead(workspaceId: WorkspaceId, relativePath: string): Promise<FileReadResult> {
+export function consumeFileRead(
+  workspaceId: WorkspaceId,
+  relativePath: string,
+): Promise<FileReadResult> {
   return prefetchFileRead(workspaceId, relativePath);
 }
 
 /** Updates the retained disk snapshot after a successful text save. */
-export function cacheSavedText(workspaceId: WorkspaceId, relativePath: string, content: string, write: FileWriteResult): void {
+export function cacheSavedText(
+  workspaceId: WorkspaceId,
+  relativePath: string,
+  content: string,
+  write: FileWriteResult,
+): void {
   retainText(cacheKey(workspaceId, relativePath), {
     kind: 'text',
     relativePath,
@@ -82,18 +95,27 @@ export function invalidateFileResource(workspaceId: WorkspaceId, relativePath?: 
   const prefix = `${workspaceId}\0`;
   const invalidatedKeys = new Set<string>();
   for (const [key, cached] of [...textFiles]) {
-    if (relativePath === undefined ? key.startsWith(prefix) : key === cacheKey(workspaceId, relativePath)) {
+    if (
+      relativePath === undefined
+        ? key.startsWith(prefix)
+        : key === cacheKey(workspaceId, relativePath)
+    ) {
       retainedBytes -= cached.bytes;
       textFiles.delete(key);
       invalidatedKeys.add(key);
     }
   }
   for (const key of [...inflightReads.keys()]) {
-    if (relativePath === undefined ? key.startsWith(prefix) : key === cacheKey(workspaceId, relativePath)) {
+    if (
+      relativePath === undefined
+        ? key.startsWith(prefix)
+        : key === cacheKey(workspaceId, relativePath)
+    ) {
       inflightReads.delete(key);
       invalidatedKeys.add(key);
     }
   }
   if (relativePath !== undefined) invalidatedKeys.add(cacheKey(workspaceId, relativePath));
-  for (const key of invalidatedKeys) resourceVersions.set(key, (resourceVersions.get(key) ?? 0) + 1);
+  for (const key of invalidatedKeys)
+    resourceVersions.set(key, (resourceVersions.get(key) ?? 0) + 1);
 }

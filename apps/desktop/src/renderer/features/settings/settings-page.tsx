@@ -1,25 +1,102 @@
 import { ArchivedChatsSettings } from './archived-chats-settings';
 import { Archive02Icon } from '@hugeicons/core-free-icons';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Add01Icon, AlertCircleIcon, ArrowDown01Icon, ArrowLeft01Icon, ArrowRight02Icon, BotIcon, CancelCircleIcon, CheckmarkCircle02Icon, Copy01Icon, Delete01Icon, GitCompareArrowsIcon, InformationCircleIcon, LayoutTwoColumnIcon, LayoutTwoRowIcon, Loading03Icon, Notification01Icon, PaintBoardIcon, Refresh01Icon, Search01Icon, Settings02Icon, UploadCircle01Icon } from '@hugeicons/core-free-icons';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import {
+  Add01Icon,
+  AlertCircleIcon,
+  ArrowDown01Icon,
+  ArrowLeft01Icon,
+  ArrowRight02Icon,
+  BotIcon,
+  CancelCircleIcon,
+  CheckmarkCircle02Icon,
+  Copy01Icon,
+  Delete01Icon,
+  GitCompareArrowsIcon,
+  InformationCircleIcon,
+  LayoutTwoColumnIcon,
+  LayoutTwoRowIcon,
+  Loading03Icon,
+  Notification01Icon,
+  PaintBoardIcon,
+  Refresh01Icon,
+  Search01Icon,
+  Settings02Icon,
+  UploadCircle01Icon,
+} from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { MAX_COMMIT_MESSAGE_PROMPT_LENGTH, type AvailableExternalApplication, type ExternalApplicationId, type NotificationPermissionStatus, type NotificationTiming, type ProviderSettingsEntry, type ProviderSettingsPatch, type ProviderKind, type ProviderEnvironmentBinding } from '@hearth/contracts';
+import {
+  MAX_COMMIT_MESSAGE_PROMPT_LENGTH,
+  type AvailableExternalApplication,
+  type ExternalApplicationId,
+  type NotificationPermissionStatus,
+  type NotificationTiming,
+  type ProviderSettingsEntry,
+  type ProviderSettingsPatch,
+  type ProviderKind,
+  type ProviderEnvironmentBinding,
+} from '@hearth/contracts';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@hearth/ui/components/alert';
 import { Button } from '@hearth/ui/components/button';
-import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from '@hearth/ui/components/command';
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandItem,
+  CommandList,
+} from '@hearth/ui/components/command';
 import { Field, FieldError, FieldLabel } from '@hearth/ui/components/field';
 import { Input } from '@hearth/ui/components/input';
 import { Textarea } from '@hearth/ui/components/textarea';
 import { Spinner } from '@hearth/ui/components/spinner';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@hearth/ui/components/input-group';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@hearth/ui/components/motion/select';
-import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider } from '@hearth/ui/components/sidebar';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@hearth/ui/components/motion/select';
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+} from '@hearth/ui/components/sidebar';
 import { Skeleton } from '@hearth/ui/components/skeleton';
 import { Slider } from '@hearth/ui/components/slider';
 import { toast } from '@hearth/ui/components/sonner';
 import { Switch } from '@hearth/ui/components/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@hearth/ui/components/alert-dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@hearth/ui/components/alert-dialog';
 import { cn } from '@hearth/ui/lib/utils';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -28,20 +105,38 @@ import { useShallow } from 'zustand/react/shallow';
 import { useAppStore, type LanguagePreference, type SettingsSection } from '../../store/app-store';
 import type { Theme } from '../../theme/theme-state';
 import type { ScrollbarPreference } from '../../theme/scrollbar-state';
-import { MAX_CODE_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, clampFontSize } from '../../theme/typography-state';
+import {
+  MAX_CODE_FONT_SIZE,
+  MAX_UI_FONT_SIZE,
+  MIN_CODE_FONT_SIZE,
+  MIN_UI_FONT_SIZE,
+  clampFontSize,
+} from '../../theme/typography-state';
 import { ExternalApplicationIcon } from '../external-applications/external-application-icon';
 import { resolveDefaultExternalApplication } from '../external-applications/external-application-preference';
 import type { DiffLayoutPreference } from '../files/git-diff-preferences';
-import { MAX_AUTO_SAVE_DELAY_MS, MIN_AUTO_SAVE_DELAY_MS, type AutoSaveMode } from '../files/auto-save-preferences';
+import {
+  MAX_AUTO_SAVE_DELAY_MS,
+  MIN_AUTO_SAVE_DELAY_MS,
+  type AutoSaveMode,
+} from '../files/auto-save-preferences';
 import { SETTINGS_NAVIGATION_GROUPS } from './settings-navigation';
 import { filterSettingsSearchItems, type SettingsSearchItem } from './settings-search';
 import { ProviderIcon } from '../providers/provider-icons';
 import { ProviderModelList } from './provider-model-list';
 import { ProviderModelPicker } from '../providers/provider-model-picker';
 import { ProviderReasoningEffortSelect } from '../providers/provider-reasoning-effort-select';
-import { getProviderStatusPresentation, getProviderVersionPresentation, type ProviderStatusIconKind, type ProviderStatusTone } from './provider-presentation';
+import {
+  getProviderStatusPresentation,
+  getProviderVersionPresentation,
+  type ProviderStatusIconKind,
+  type ProviderStatusTone,
+} from './provider-presentation';
 import { RedactedSensitiveText } from './redacted-sensitive-text';
-import { resolveNotificationPermissionPresentation, type NotificationPermissionPresentation } from './notification-permission-presentation';
+import {
+  resolveNotificationPermissionPresentation,
+  type NotificationPermissionPresentation,
+} from './notification-permission-presentation';
 import { NOTIFICATION_SOUND_OPTIONS, playNotificationSound } from '../notification-sound';
 import type { NotificationSoundId } from './notification-preferences';
 import {
@@ -95,7 +190,11 @@ const LANGUAGES: ReadonlyArray<{ value: LanguagePreference; label: string }> = [
 ];
 
 const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
-const SCROLLBAR_PREFERENCES: readonly ScrollbarPreference[] = ['system', 'always', 'when-scrolling'];
+const SCROLLBAR_PREFERENCES: readonly ScrollbarPreference[] = [
+  'system',
+  'always',
+  'when-scrolling',
+];
 const DIFF_LAYOUTS: readonly DiffLayoutPreference[] = ['side-by-side', 'inline'];
 /** Maps each diff layout to the same visual language used by the diff editor. */
 const DIFF_LAYOUT_ICONS = {
@@ -122,8 +221,14 @@ export function SettingsPage() {
     })),
   );
 
-  const searchItems = useMemo(() => buildSettingsSearchItems(t, entries, externalApplications), [entries, externalApplications, t]);
-  const searchResults = useMemo(() => filterSettingsSearchItems(searchItems, query), [query, searchItems]);
+  const searchItems = useMemo(
+    () => buildSettingsSearchItems(t, entries, externalApplications),
+    [entries, externalApplications, t],
+  );
+  const searchResults = useMemo(
+    () => filterSettingsSearchItems(searchItems, query),
+    [query, searchItems],
+  );
   useLayoutEffect(() => {
     mainRef.current?.scrollTo({ top: readSettingsScrollTop(section) });
     return () => writeSettingsScrollTop(section, mainRef.current?.scrollTop ?? 0);
@@ -144,7 +249,12 @@ export function SettingsPage() {
   };
 
   return (
-    <SidebarProvider className="settings-ui-font-size h-svh min-h-0 bg-sidebar" style={{ '--sidebar-width': '16rem' } as React.CSSProperties} open onOpenChange={() => undefined}>
+    <SidebarProvider
+      className="settings-ui-font-size h-svh min-h-0 bg-sidebar"
+      style={{ '--sidebar-width': '16rem' } as React.CSSProperties}
+      open
+      onOpenChange={() => undefined}
+    >
       <SettingsSidebar
         activeSection={section}
         query={query}
@@ -162,7 +272,10 @@ export function SettingsPage() {
         <SidebarInset className="z-10 flex h-full min-h-0 flex-col overflow-hidden md:rounded-2xl md:shadow-sm">
           <div className="window-drag-region h-13 shrink-0" />
 
-          <main ref={mainRef} className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-6 pb-20 sm:p-8 sm:pb-20">
+          <main
+            ref={mainRef}
+            className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-6 pb-20 sm:p-8 sm:pb-20"
+          >
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
               {section === 'archived-chats' ? <ArchivedChatsSettings /> : null}
               {section === 'general' ? <GeneralSettings /> : null}
@@ -189,7 +302,15 @@ interface SettingsSidebarProps {
 }
 
 /** Renders fixed Settings navigation and cross-section search. */
-function SettingsSidebar({ activeSection, query, results, onBack, onQueryChange, onSectionChange, onResultSelect }: SettingsSidebarProps) {
+function SettingsSidebar({
+  activeSection,
+  query,
+  results,
+  onBack,
+  onQueryChange,
+  onSectionChange,
+  onResultSelect,
+}: SettingsSidebarProps) {
   const { t } = useTranslation();
 
   return (
@@ -197,7 +318,12 @@ function SettingsSidebar({ activeSection, query, results, onBack, onQueryChange,
       <SidebarHeader className="shrink-0 gap-2 p-0">
         <div className="window-drag-region h-13 shrink-0" />
         <div className="px-2">
-          <Button className="window-no-drag w-full justify-start font-normal text-muted-foreground" variant="ghost" size="default" onClick={onBack}>
+          <Button
+            className="window-no-drag w-full justify-start font-normal text-muted-foreground"
+            variant="ghost"
+            size="default"
+            onClick={onBack}
+          >
             <HugeiconsIcon icon={ArrowLeft01Icon} data-icon="inline-start" aria-hidden="true" />
             {t('common.back')}
           </Button>
@@ -207,7 +333,13 @@ function SettingsSidebar({ activeSection, query, results, onBack, onQueryChange,
             <InputGroupAddon>
               <HugeiconsIcon icon={Search01Icon} aria-hidden="true" strokeWidth={1.75} />
             </InputGroupAddon>
-            <InputGroupInput type="search" value={query} placeholder={t('settings.search.placeholder')} aria-label={t('settings.search.placeholder')} onChange={(event) => onQueryChange(event.target.value)} />
+            <InputGroupInput
+              type="search"
+              value={query}
+              placeholder={t('settings.search.placeholder')}
+              aria-label={t('settings.search.placeholder')}
+              onChange={(event) => onQueryChange(event.target.value)}
+            />
           </InputGroup>
           {query.trim() ? (
             <CommandList className="max-h-80 pt-2">
@@ -215,13 +347,21 @@ function SettingsSidebar({ activeSection, query, results, onBack, onQueryChange,
               {results.length > 0 ? (
                 <CommandGroup>
                   {results.map((item) => {
-                    const icon = SECTIONS.find((candidate) => candidate.id === item.section)?.icon ?? Settings02Icon;
+                    const icon =
+                      SECTIONS.find((candidate) => candidate.id === item.section)?.icon ??
+                      Settings02Icon;
                     return (
-                      <CommandItem key={item.id} value={item.id} onSelect={() => onResultSelect(item)}>
+                      <CommandItem
+                        key={item.id}
+                        value={item.id}
+                        onSelect={() => onResultSelect(item)}
+                      >
                         <HugeiconsIcon icon={icon} aria-hidden="true" />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate">{item.label}</span>
-                          <span className="block truncate text-muted-foreground">{item.sectionLabel}</span>
+                          <span className="block truncate text-muted-foreground">
+                            {item.sectionLabel}
+                          </span>
                         </span>
                       </CommandItem>
                     );
@@ -237,14 +377,20 @@ function SettingsSidebar({ activeSection, query, results, onBack, onQueryChange,
         <SidebarContent>
           {SETTINGS_NAVIGATION_GROUPS.map((group) => (
             <SidebarGroup className="py-1.5" key={group.labelKey}>
-              <SidebarGroupLabel className="h-6 px-2 font-normal tracking-normal text-muted-foreground/60">{t(group.labelKey)}</SidebarGroupLabel>
+              <SidebarGroupLabel className="h-6 px-2 font-normal tracking-normal text-muted-foreground/60">
+                {t(group.labelKey)}
+              </SidebarGroupLabel>
               <SidebarGroupContent>
                 <SidebarMenu>
                   {group.sections.map((section) => {
                     const item = SECTIONS.find((candidate) => candidate.id === section)!;
                     return (
                       <SidebarMenuItem key={item.id}>
-                        <SidebarMenuButton className="gap-2.5 font-normal data-[active=true]:font-normal" isActive={activeSection === item.id} onClick={() => onSectionChange(item.id)}>
+                        <SidebarMenuButton
+                          className="gap-2.5 font-normal data-[active=true]:font-normal"
+                          isActive={activeSection === item.id}
+                          onClick={() => onSectionChange(item.id)}
+                        >
                           <HugeiconsIcon icon={item.icon} aria-hidden="true" strokeWidth={1.75} />
                           <span>{t(`settings.sections.${item.id}`)}</span>
                         </SidebarMenuButton>
@@ -264,7 +410,20 @@ function SettingsSidebar({ activeSection, query, results, onBack, onQueryChange,
 /** Configures general application preferences. */
 function GeneralSettings() {
   const { t } = useTranslation();
-  const { languagePreference, availableExternalApplications, externalApplicationsLoading, externalApplicationsError, defaultExternalApplicationId, autoSaveMode, autoSaveDelayMs, setLanguagePreference, loadExternalApplications, setDefaultExternalApplication, setAutoSaveMode, setAutoSaveDelayMs } = useAppStore(
+  const {
+    languagePreference,
+    availableExternalApplications,
+    externalApplicationsLoading,
+    externalApplicationsError,
+    defaultExternalApplicationId,
+    autoSaveMode,
+    autoSaveDelayMs,
+    setLanguagePreference,
+    loadExternalApplications,
+    setDefaultExternalApplication,
+    setAutoSaveMode,
+    setAutoSaveDelayMs,
+  } = useAppStore(
     useShallow((state) => ({
       languagePreference: state.languagePreference,
       availableExternalApplications: state.availableExternalApplications,
@@ -280,7 +439,10 @@ function GeneralSettings() {
       setAutoSaveDelayMs: state.setAutoSaveDelayMs,
     })),
   );
-  const effectiveExternalApplicationId = resolveDefaultExternalApplication(defaultExternalApplicationId, availableExternalApplications);
+  const effectiveExternalApplicationId = resolveDefaultExternalApplication(
+    defaultExternalApplicationId,
+    availableExternalApplications,
+  );
 
   useEffect(() => {
     void loadExternalApplications();
@@ -289,8 +451,16 @@ function GeneralSettings() {
   return (
     <>
       <SettingsSection title={t('settings.sections.general')}>
-        <SettingsRow id="general-language" label={t('settings.language.title')} description={t('settings.language.description')}>
-          <Select className="w-full sm:w-48" value={languagePreference} onValueChange={(value) => void setLanguagePreference(value as LanguagePreference)}>
+        <SettingsRow
+          id="general-language"
+          label={t('settings.language.title')}
+          description={t('settings.language.description')}
+        >
+          <Select
+            className="w-full sm:w-48"
+            value={languagePreference}
+            onValueChange={(value) => void setLanguagePreference(value as LanguagePreference)}
+          >
             <SelectTrigger className="w-full" aria-label={t('settings.language.label')}>
               <SelectValue />
             </SelectTrigger>
@@ -305,36 +475,93 @@ function GeneralSettings() {
             </SelectContent>
           </Select>
         </SettingsRow>
-        <SettingsRow id="general-auto-save" label={t('settings.autoSave.title')} description={t('settings.autoSave.description')}>
-          <Select className="w-full sm:w-52" value={autoSaveMode} onValueChange={(value) => setAutoSaveMode(value as AutoSaveMode)}>
+        <SettingsRow
+          id="general-auto-save"
+          label={t('settings.autoSave.title')}
+          description={t('settings.autoSave.description')}
+        >
+          <Select
+            className="w-full sm:w-52"
+            value={autoSaveMode}
+            onValueChange={(value) => setAutoSaveMode(value as AutoSaveMode)}
+          >
             <SelectTrigger className="w-full" aria-label={t('settings.autoSave.title')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent className="w-full settings-ui-font-size">
               <SelectGroup>
-                {(['off', 'after-delay', 'on-focus-change', 'on-window-change'] as const).map((mode) => (
-                  <SelectItem key={mode} value={mode}>
-                    {t(`settings.autoSave.${mode}`)}
-                  </SelectItem>
-                ))}
+                {(['off', 'after-delay', 'on-focus-change', 'on-window-change'] as const).map(
+                  (mode) => (
+                    <SelectItem key={mode} value={mode}>
+                      {t(`settings.autoSave.${mode}`)}
+                    </SelectItem>
+                  ),
+                )}
               </SelectGroup>
             </SelectContent>
           </Select>
         </SettingsRow>
         {autoSaveMode === 'after-delay' ? (
-          <SettingsRow id="general-auto-save-delay" label={t('settings.autoSave.delayTitle')} description={t('settings.autoSave.delayDescription')}>
-            <Input className="w-full sm:w-32" type="number" min={MIN_AUTO_SAVE_DELAY_MS} max={MAX_AUTO_SAVE_DELAY_MS} step={100} value={autoSaveDelayMs} onChange={(event) => setAutoSaveDelayMs(Number(event.target.value))} aria-label={t('settings.autoSave.delayTitle')} />
+          <SettingsRow
+            id="general-auto-save-delay"
+            label={t('settings.autoSave.delayTitle')}
+            description={t('settings.autoSave.delayDescription')}
+          >
+            <Input
+              className="w-full sm:w-32"
+              type="number"
+              min={MIN_AUTO_SAVE_DELAY_MS}
+              max={MAX_AUTO_SAVE_DELAY_MS}
+              step={100}
+              value={autoSaveDelayMs}
+              onChange={(event) => setAutoSaveDelayMs(Number(event.target.value))}
+              aria-label={t('settings.autoSave.delayTitle')}
+            />
           </SettingsRow>
         ) : null}
-        <SettingsRow id="general-default-open-application" label={t('settings.defaultOpenApplication.title')} description={externalApplicationsError ? <span className="text-destructive">{t('settings.defaultOpenApplication.error')}</span> : t('settings.defaultOpenApplication.description')}>
-          <Select className="w-full sm:w-56" value={effectiveExternalApplicationId ?? undefined} disabled={externalApplicationsLoading || availableExternalApplications.length === 0} onValueChange={(value) => setDefaultExternalApplication(value as ExternalApplicationId)}>
-            <SelectTrigger className="w-full" aria-label={t('settings.defaultOpenApplication.label')}>
-              <SelectValue placeholder={t(externalApplicationsLoading ? 'settings.defaultOpenApplication.loading' : 'settings.defaultOpenApplication.empty')} />
+        <SettingsRow
+          id="general-default-open-application"
+          label={t('settings.defaultOpenApplication.title')}
+          description={
+            externalApplicationsError ? (
+              <span className="text-destructive">{t('settings.defaultOpenApplication.error')}</span>
+            ) : (
+              t('settings.defaultOpenApplication.description')
+            )
+          }
+        >
+          <Select
+            className="w-full sm:w-56"
+            value={effectiveExternalApplicationId ?? undefined}
+            disabled={externalApplicationsLoading || availableExternalApplications.length === 0}
+            onValueChange={(value) => setDefaultExternalApplication(value as ExternalApplicationId)}
+          >
+            <SelectTrigger
+              className="w-full"
+              aria-label={t('settings.defaultOpenApplication.label')}
+            >
+              <SelectValue
+                placeholder={t(
+                  externalApplicationsLoading
+                    ? 'settings.defaultOpenApplication.loading'
+                    : 'settings.defaultOpenApplication.empty',
+                )}
+              />
             </SelectTrigger>
             <SelectContent className="w-full settings-ui-font-size">
               <SelectGroup>
                 {availableExternalApplications.map((application) => (
-                  <SelectItem key={application.id} value={application.id} textValue={application.label} label={<><ExternalApplicationIcon application={application} /><span>{application.label}</span></>}>
+                  <SelectItem
+                    key={application.id}
+                    value={application.id}
+                    textValue={application.label}
+                    label={
+                      <>
+                        <ExternalApplicationIcon application={application} />
+                        <span>{application.label}</span>
+                      </>
+                    }
+                  >
                     <ExternalApplicationIcon application={application} />
                     <span>{application.label}</span>
                   </SelectItem>
@@ -351,18 +578,23 @@ function GeneralSettings() {
 /** Configures generic native notification delivery and Agent interaction categories. */
 function NotificationSettings() {
   const { t } = useTranslation();
-  const { preferences, setPreference } = useAppStore(useShallow((state) => ({
-    preferences: state.notificationPreferences,
-    setPreference: state.setNotificationPreference,
-  })));
+  const { preferences, setPreference } = useAppStore(
+    useShallow((state) => ({
+      preferences: state.notificationPreferences,
+      setPreference: state.setNotificationPreference,
+    })),
+  );
   const disabled = preferences.timing === 'never';
   const [soundVolumeDraft, setSoundVolumeDraft] = useState(preferences.soundVolume);
   const [systemStatus, setSystemStatus] = useState<NotificationPermissionStatus>();
   const [checking, setChecking] = useState(false);
   const refreshStatus = useCallback(async () => {
     setChecking(true);
-    try { setSystemStatus(await window.hearth.notifications.getPermissionStatus()); }
-    finally { setChecking(false); }
+    try {
+      setSystemStatus(await window.hearth.notifications.getPermissionStatus());
+    } finally {
+      setChecking(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -379,9 +611,14 @@ function NotificationSettings() {
     try {
       setSystemStatus(await window.hearth.notifications.requestPermission());
       setSystemStatus(await window.hearth.notifications.getPermissionStatus());
-    } finally { setChecking(false); }
+    } finally {
+      setChecking(false);
+    }
   };
-  const permissionPresentation = resolveNotificationPermissionPresentation(systemStatus, preferences.timing);
+  const permissionPresentation = resolveNotificationPermissionPresentation(
+    systemStatus,
+    preferences.timing,
+  );
 
   /** Opens the operating-system notification pane. */
   const openNotificationSettings = () => {
@@ -391,7 +628,7 @@ function NotificationSettings() {
   /** Persists a sound choice and previews bundled sounds from the start. */
   const selectNotificationSound = async (sound: NotificationSoundId) => {
     setPreference('sound', sound);
-    if (sound !== 'system' && !await playNotificationSound(sound, soundVolumeDraft)) {
+    if (sound !== 'system' && !(await playNotificationSound(sound, soundVolumeDraft))) {
       toast.error(t('settings.notifications.soundPlaybackFailed'));
     }
   };
@@ -400,7 +637,7 @@ function NotificationSettings() {
     <SettingsSection
       id="notifications-system-permission"
       title={t('settings.sections.notifications')}
-      notice={(
+      notice={
         <NotificationPermissionNotice
           presentation={permissionPresentation}
           checking={checking}
@@ -408,27 +645,64 @@ function NotificationSettings() {
           onOpenSettings={openNotificationSettings}
           onRefresh={() => void refreshStatus()}
         />
-      )}
+      }
     >
-      <SettingsRow id="notifications-timing" label={t('settings.notifications.timing')} description={t('settings.notifications.timingDescription')}>
-        <Select className="w-full sm:w-48" value={preferences.timing} onValueChange={(value) => setPreference('timing', value as NotificationTiming)}>
-          <SelectTrigger className="w-full" aria-label={t('settings.notifications.timing')}><SelectValue /></SelectTrigger>
-          <SelectContent className="w-full settings-ui-font-size"><SelectGroup>
-            {(['never', 'when-unfocused', 'always'] as const).map((timing) => <SelectItem key={timing} value={timing}>{t(`settings.notifications.${timing}`)}</SelectItem>)}
-          </SelectGroup></SelectContent>
+      <SettingsRow
+        id="notifications-timing"
+        label={t('settings.notifications.timing')}
+        description={t('settings.notifications.timingDescription')}
+      >
+        <Select
+          className="w-full sm:w-48"
+          value={preferences.timing}
+          onValueChange={(value) => setPreference('timing', value as NotificationTiming)}
+        >
+          <SelectTrigger className="w-full" aria-label={t('settings.notifications.timing')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="w-full settings-ui-font-size">
+            <SelectGroup>
+              {(['never', 'when-unfocused', 'always'] as const).map((timing) => (
+                <SelectItem key={timing} value={timing}>
+                  {t(`settings.notifications.${timing}`)}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
         </Select>
       </SettingsRow>
-      <SettingsRow id="notifications-sound" label={t('settings.notifications.sound')} description={t('settings.notifications.soundDescription')}>
-        <Select className="w-full sm:w-72" value={preferences.sound} disabled={disabled} onValueChange={(value) => void selectNotificationSound(value as NotificationSoundId)}>
-          <SelectTrigger className="w-full" aria-label={t('settings.notifications.sound')}><SelectValue /></SelectTrigger>
-          <SelectContent className="w-full settings-ui-font-size"><SelectGroup>
-            <SelectItem value="system">{t('settings.notifications.systemSound')}</SelectItem>
-            {NOTIFICATION_SOUND_OPTIONS.map((sound) => <SelectItem key={sound.id} value={sound.id}>{sound.title}</SelectItem>)}
-          </SelectGroup></SelectContent>
+      <SettingsRow
+        id="notifications-sound"
+        label={t('settings.notifications.sound')}
+        description={t('settings.notifications.soundDescription')}
+      >
+        <Select
+          className="w-full sm:w-72"
+          value={preferences.sound}
+          disabled={disabled}
+          onValueChange={(value) => void selectNotificationSound(value as NotificationSoundId)}
+        >
+          <SelectTrigger className="w-full" aria-label={t('settings.notifications.sound')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="w-full settings-ui-font-size">
+            <SelectGroup>
+              <SelectItem value="system">{t('settings.notifications.systemSound')}</SelectItem>
+              {NOTIFICATION_SOUND_OPTIONS.map((sound) => (
+                <SelectItem key={sound.id} value={sound.id}>
+                  {sound.title}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
         </Select>
       </SettingsRow>
       {preferences.sound !== 'system' ? (
-        <SettingsRow id="notifications-sound-volume" label={t('settings.notifications.soundVolume')} description={t('settings.notifications.soundVolumeDescription')}>
+        <SettingsRow
+          id="notifications-sound-volume"
+          label={t('settings.notifications.soundVolume')}
+          description={t('settings.notifications.soundVolumeDescription')}
+        >
           <div className="flex w-full items-center gap-3 sm:w-96">
             <Slider
               value={[soundVolumeDraft]}
@@ -440,15 +714,35 @@ function NotificationSettings() {
               onValueCommit={([value]) => setPreference('soundVolume', value)}
               aria-label={t('settings.notifications.soundVolume')}
             />
-            <span className="w-10 shrink-0 text-right font-mono text-muted-foreground tabular-nums">{soundVolumeDraft}%</span>
+            <span className="w-10 shrink-0 text-right font-mono text-muted-foreground tabular-nums">
+              {soundVolumeDraft}%
+            </span>
           </div>
         </SettingsRow>
       ) : null}
-      <SettingsRow id="notifications-permission" label={t('settings.notifications.permission')} description={t('settings.notifications.permissionDescription')}>
-        <Switch checked={preferences.permissionEnabled} disabled={disabled} onCheckedChange={(value) => setPreference('permissionEnabled', value)} aria-label={t('settings.notifications.permission')} />
+      <SettingsRow
+        id="notifications-permission"
+        label={t('settings.notifications.permission')}
+        description={t('settings.notifications.permissionDescription')}
+      >
+        <Switch
+          checked={preferences.permissionEnabled}
+          disabled={disabled}
+          onCheckedChange={(value) => setPreference('permissionEnabled', value)}
+          aria-label={t('settings.notifications.permission')}
+        />
       </SettingsRow>
-      <SettingsRow id="notifications-question" label={t('settings.notifications.question')} description={t('settings.notifications.questionDescription')}>
-        <Switch checked={preferences.questionEnabled} disabled={disabled} onCheckedChange={(value) => setPreference('questionEnabled', value)} aria-label={t('settings.notifications.question')} />
+      <SettingsRow
+        id="notifications-question"
+        label={t('settings.notifications.question')}
+        description={t('settings.notifications.questionDescription')}
+      >
+        <Switch
+          checked={preferences.questionEnabled}
+          disabled={disabled}
+          onCheckedChange={(value) => setPreference('questionEnabled', value)}
+          aria-label={t('settings.notifications.question')}
+        />
       </SettingsRow>
     </SettingsSection>
   );
@@ -473,17 +767,36 @@ function NotificationPermissionNotice({
   const blocked = presentation === 'blocked';
   const request = presentation === 'request';
   const titleKey = request ? 'requestTitle' : blocked ? 'blockedTitle' : 'unknownTitle';
-  const descriptionKey = request ? 'requestDescription' : blocked ? 'blockedDescription' : 'unknownDescription';
+  const descriptionKey = request
+    ? 'requestDescription'
+    : blocked
+      ? 'blockedDescription'
+      : 'unknownDescription';
   const action = request ? onRequest : blocked ? onOpenSettings : onRefresh;
   return (
-    <Alert variant={blocked ? 'warning' : 'default'} className="rounded-2xl px-4 py-3.5 sm:min-h-20 sm:pr-52">
+    <Alert
+      variant={blocked ? 'warning' : 'default'}
+      className="rounded-2xl px-4 py-3.5 sm:min-h-20 sm:pr-52"
+    >
       <HugeiconsIcon icon={blocked ? AlertCircleIcon : InformationCircleIcon} />
       <AlertTitle>{t(`notifications.permissionAlert.${titleKey}`)}</AlertTitle>
       <AlertDescription>{t(`notifications.permissionAlert.${descriptionKey}`)}</AlertDescription>
       <AlertAction className="static col-span-full mt-2 justify-self-start sm:absolute sm:top-1/2 sm:right-4 sm:col-span-1 sm:mt-0 sm:-translate-y-1/2 sm:justify-self-auto">
-        <Button type="button" size="sm" variant={blocked ? 'default' : 'outline'} disabled={checking} onClick={action}>
+        <Button
+          type="button"
+          size="sm"
+          variant={blocked ? 'default' : 'outline'}
+          disabled={checking}
+          onClick={action}
+        >
           {blocked ? <HugeiconsIcon icon={Settings02Icon} data-icon="inline-start" /> : null}
-          {t(request ? 'notifications.requestPermission' : blocked ? 'notifications.openSystemSettings' : 'notifications.checkAgain')}
+          {t(
+            request
+              ? 'notifications.requestPermission'
+              : blocked
+                ? 'notifications.openSystemSettings'
+                : 'notifications.checkAgain',
+          )}
         </Button>
       </AlertAction>
     </Alert>
@@ -493,7 +806,18 @@ function NotificationPermissionNotice({
 /** Applies the selected appearance immediately through the shared preference store. */
 function AppearanceSettings() {
   const { t } = useTranslation();
-  const { theme, scrollbarPreference, pointerCursorEnabled, uiFontSize, codeFontSize, setTheme, setScrollbarPreference, setPointerCursorEnabled, setUiFontSize, setCodeFontSize } = useAppStore(
+  const {
+    theme,
+    scrollbarPreference,
+    pointerCursorEnabled,
+    uiFontSize,
+    codeFontSize,
+    setTheme,
+    setScrollbarPreference,
+    setPointerCursorEnabled,
+    setUiFontSize,
+    setCodeFontSize,
+  } = useAppStore(
     useShallow((state) => ({
       theme: state.theme,
       scrollbarPreference: state.scrollbarPreference,
@@ -510,8 +834,16 @@ function AppearanceSettings() {
 
   return (
     <SettingsSection title={t('settings.sections.appearance')}>
-      <SettingsRow id="appearance-theme" label={t('settings.theme.title')} description={t('settings.theme.description')}>
-        <Select className="w-full sm:w-40" value={theme} onValueChange={(value) => setTheme(value as Theme)}>
+      <SettingsRow
+        id="appearance-theme"
+        label={t('settings.theme.title')}
+        description={t('settings.theme.description')}
+      >
+        <Select
+          className="w-full sm:w-40"
+          value={theme}
+          onValueChange={(value) => setTheme(value as Theme)}
+        >
           <SelectTrigger className="w-full" aria-label={t('settings.theme.title')}>
             <SelectValue />
           </SelectTrigger>
@@ -526,8 +858,16 @@ function AppearanceSettings() {
           </SelectContent>
         </Select>
       </SettingsRow>
-      <SettingsRow id="appearance-scrollbars" label={t('settings.scrollbars.title')} description={t('settings.scrollbars.description')}>
-        <Select className="w-full sm:w-40" value={scrollbarPreference} onValueChange={(value) => setScrollbarPreference(value as ScrollbarPreference)}>
+      <SettingsRow
+        id="appearance-scrollbars"
+        label={t('settings.scrollbars.title')}
+        description={t('settings.scrollbars.description')}
+      >
+        <Select
+          className="w-full sm:w-40"
+          value={scrollbarPreference}
+          onValueChange={(value) => setScrollbarPreference(value as ScrollbarPreference)}
+        >
           <SelectTrigger className="w-full" aria-label={t('settings.scrollbars.title')}>
             <SelectValue />
           </SelectTrigger>
@@ -542,14 +882,42 @@ function AppearanceSettings() {
           </SelectContent>
         </Select>
       </SettingsRow>
-      <SettingsRow id="appearance-pointer-cursor" label={t('settings.pointerCursor.title')} description={t('settings.pointerCursor.description')}>
-        <Switch checked={pointerCursorEnabled} onCheckedChange={setPointerCursorEnabled} aria-label={t('settings.pointerCursor.title')} />
+      <SettingsRow
+        id="appearance-pointer-cursor"
+        label={t('settings.pointerCursor.title')}
+        description={t('settings.pointerCursor.description')}
+      >
+        <Switch
+          checked={pointerCursorEnabled}
+          onCheckedChange={setPointerCursorEnabled}
+          aria-label={t('settings.pointerCursor.title')}
+        />
       </SettingsRow>
-      <SettingsRow id="appearance-ui-font-size" label={t('settings.uiFontSize.title')} description={t('settings.uiFontSize.description')}>
-        <FontSizeInput value={uiFontSize} minimum={MIN_UI_FONT_SIZE} maximum={MAX_UI_FONT_SIZE} label={t('settings.uiFontSize.title')} onChange={setUiFontSize} />
+      <SettingsRow
+        id="appearance-ui-font-size"
+        label={t('settings.uiFontSize.title')}
+        description={t('settings.uiFontSize.description')}
+      >
+        <FontSizeInput
+          value={uiFontSize}
+          minimum={MIN_UI_FONT_SIZE}
+          maximum={MAX_UI_FONT_SIZE}
+          label={t('settings.uiFontSize.title')}
+          onChange={setUiFontSize}
+        />
       </SettingsRow>
-      <SettingsRow id="appearance-code-font-size" label={t('settings.codeFontSize.title')} description={t('settings.codeFontSize.description')}>
-        <FontSizeInput value={codeFontSize} minimum={MIN_CODE_FONT_SIZE} maximum={MAX_CODE_FONT_SIZE} label={t('settings.codeFontSize.title')} onChange={setCodeFontSize} />
+      <SettingsRow
+        id="appearance-code-font-size"
+        label={t('settings.codeFontSize.title')}
+        description={t('settings.codeFontSize.description')}
+      >
+        <FontSizeInput
+          value={codeFontSize}
+          minimum={MIN_CODE_FONT_SIZE}
+          maximum={MAX_CODE_FONT_SIZE}
+          label={t('settings.codeFontSize.title')}
+          onChange={setCodeFontSize}
+        />
       </SettingsRow>
     </SettingsSection>
   );
@@ -558,7 +926,13 @@ function AppearanceSettings() {
 /** Configures Git diff defaults and application-wide commit-message generation. */
 function GitSourceControlSettings() {
   const { t } = useTranslation();
-  const { defaultDiffLayout, entries, applicationSettings, setDefaultDiffLayout, updateApplicationSettings } = useAppStore(
+  const {
+    defaultDiffLayout,
+    entries,
+    applicationSettings,
+    setDefaultDiffLayout,
+    updateApplicationSettings,
+  } = useAppStore(
     useShallow((state) => ({
       defaultDiffLayout: state.defaultDiffLayout,
       entries: state.providerEntries,
@@ -568,22 +942,58 @@ function GitSourceControlSettings() {
     })),
   );
   const selectableModelCount = entries.reduce(
-    (count, entry) => count + (entry.config.enabled ? (entry.snapshot?.models.filter(({ availability }) => availability !== 'unavailable').length ?? 0) : 0),
+    (count, entry) =>
+      count +
+      (entry.config.enabled
+        ? (entry.snapshot?.models.filter(({ availability }) => availability !== 'unavailable')
+            .length ?? 0)
+        : 0),
     0,
   );
 
   return (
     <SettingsSection title={t('settings.sections.git-source-control')}>
-      <SettingsRow id="git-source-control-default-layout" label={t('settings.gitSourceControl.defaultDiffLayoutTitle')} description={t('settings.gitSourceControl.defaultDiffLayoutDescription')}>
-        <Select className="w-full sm:w-44" value={defaultDiffLayout} onValueChange={(value) => setDefaultDiffLayout(value as DiffLayoutPreference)}>
-          <SelectTrigger className="w-full" aria-label={t('settings.gitSourceControl.defaultDiffLayoutTitle')}>
+      <SettingsRow
+        id="git-source-control-default-layout"
+        label={t('settings.gitSourceControl.defaultDiffLayoutTitle')}
+        description={t('settings.gitSourceControl.defaultDiffLayoutDescription')}
+      >
+        <Select
+          className="w-full sm:w-44"
+          value={defaultDiffLayout}
+          onValueChange={(value) => setDefaultDiffLayout(value as DiffLayoutPreference)}
+        >
+          <SelectTrigger
+            className="w-full"
+            aria-label={t('settings.gitSourceControl.defaultDiffLayoutTitle')}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="w-full settings-ui-font-size">
             <SelectGroup>
               {DIFF_LAYOUTS.map((layout) => (
-                <SelectItem key={layout} value={layout} textValue={t(`settings.gitSourceControl.${layout}`)} label={<><HugeiconsIcon icon={DIFF_LAYOUT_ICONS[layout]} className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />{t(`settings.gitSourceControl.${layout}`)}</>}>
-                  <HugeiconsIcon icon={DIFF_LAYOUT_ICONS[layout]} className="size-4 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+                <SelectItem
+                  key={layout}
+                  value={layout}
+                  textValue={t(`settings.gitSourceControl.${layout}`)}
+                  label={
+                    <>
+                      <HugeiconsIcon
+                        icon={DIFF_LAYOUT_ICONS[layout]}
+                        className="size-4 shrink-0"
+                        strokeWidth={1.7}
+                        aria-hidden="true"
+                      />
+                      {t(`settings.gitSourceControl.${layout}`)}
+                    </>
+                  }
+                >
+                  <HugeiconsIcon
+                    icon={DIFF_LAYOUT_ICONS[layout]}
+                    className="size-4 shrink-0"
+                    strokeWidth={1.7}
+                    aria-hidden="true"
+                  />
                   {t(`settings.gitSourceControl.${layout}`)}
                 </SelectItem>
               ))}
@@ -591,21 +1001,29 @@ function GitSourceControlSettings() {
           </SelectContent>
         </Select>
       </SettingsRow>
-      <SettingsRow id="git-source-control-commit-message-model" label={t('settings.gitSourceControl.commitMessageModel')} description={t('settings.gitSourceControl.commitMessageModelDescription')}>
+      <SettingsRow
+        id="git-source-control-commit-message-model"
+        label={t('settings.gitSourceControl.commitMessageModel')}
+        description={t('settings.gitSourceControl.commitMessageModelDescription')}
+      >
         <div className="flex w-full flex-wrap items-center justify-end gap-1.5">
           <ProviderModelPicker
             entries={entries}
             value={applicationSettings?.commitMessageModel ?? null}
             ariaLabel={t('settings.gitSourceControl.commitMessageModel')}
             disabled={!applicationSettings || selectableModelCount === 0}
-            onChange={(commitMessageModel) => void updateApplicationSettings({ commitMessageModel })}
+            onChange={(commitMessageModel) =>
+              void updateApplicationSettings({ commitMessageModel })
+            }
           />
           <ProviderReasoningEffortSelect
             entries={entries}
             value={applicationSettings?.commitMessageModel ?? null}
             ariaLabel={t('settings.reasoningEffort')}
             disabled={!applicationSettings}
-            onChange={(commitMessageModel) => void updateApplicationSettings({ commitMessageModel })}
+            onChange={(commitMessageModel) =>
+              void updateApplicationSettings({ commitMessageModel })
+            }
           />
         </div>
       </SettingsRow>
@@ -674,7 +1092,13 @@ function FontSizeInput({ value, minimum, maximum, label, onChange }: FontSizeInp
           const nextDraft = event.target.value;
           setDraft(nextDraft);
           const parsed = Number(nextDraft);
-          if (nextDraft !== '' && Number.isInteger(parsed) && parsed >= minimum && parsed <= maximum) onChange(parsed);
+          if (
+            nextDraft !== '' &&
+            Number.isInteger(parsed) &&
+            parsed >= minimum &&
+            parsed <= maximum
+          )
+            onChange(parsed);
         }}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
@@ -695,7 +1119,17 @@ function FontSizeInput({ value, minimum, maximum, label, onChange }: FontSizeInp
 /** Coordinates update preferences and Provider instance management. */
 function ProviderSettings() {
   const { t } = useTranslation();
-  const { entries, applicationSettings, applicationSettingsSaving, loading, refreshingAll, refreshingOne, error, refreshProviders, updateApplicationSettings } = useAppStore(
+  const {
+    entries,
+    applicationSettings,
+    applicationSettingsSaving,
+    loading,
+    refreshingAll,
+    refreshingOne,
+    error,
+    refreshProviders,
+    updateApplicationSettings,
+  } = useAppStore(
     useShallow((state) => ({
       entries: state.providerEntries,
       applicationSettings: state.providerApplicationSettings,
@@ -714,7 +1148,12 @@ function ProviderSettings() {
     .sort()
     .at(-1);
   const selectableModelCount = entries.reduce(
-    (count, entry) => count + (entry.config.enabled ? (entry.snapshot?.models.filter(({ availability }) => availability !== 'unavailable').length ?? 0) : 0),
+    (count, entry) =>
+      count +
+      (entry.config.enabled
+        ? (entry.snapshot?.models.filter(({ availability }) => availability !== 'unavailable')
+            .length ?? 0)
+        : 0),
     0,
   );
 
@@ -727,7 +1166,11 @@ function ProviderSettings() {
       ) : null}
 
       <SettingsSection title={t('settings.providers.general')}>
-        <SettingsRow id="provider-default-chat-model" label={t('settings.providers.defaultChatModel')} description={t('settings.providers.defaultChatModelDescription')}>
+        <SettingsRow
+          id="provider-default-chat-model"
+          label={t('settings.providers.defaultChatModel')}
+          description={t('settings.providers.defaultChatModelDescription')}
+        >
           <div className="flex w-full flex-wrap items-center justify-end gap-1.5">
             <ProviderModelPicker
               entries={entries}
@@ -745,16 +1188,33 @@ function ProviderSettings() {
             />
           </div>
         </SettingsRow>
-        <SettingsRow id="provider-agent-status-hooks" label={t('settings.agentStatusHooks.title')} description={t('settings.agentStatusHooks.description')}>
+        <SettingsRow
+          id="provider-agent-status-hooks"
+          label={t('settings.agentStatusHooks.title')}
+          description={t('settings.agentStatusHooks.description')}
+        >
           <Switch
             checked={applicationSettings?.agentStatusHooksEnabled ?? true}
             aria-label={t('settings.agentStatusHooks.title')}
             disabled={!applicationSettings || applicationSettingsSaving}
-            onCheckedChange={(agentStatusHooksEnabled) => void updateApplicationSettings({ agentStatusHooksEnabled }).catch(() => undefined)}
+            onCheckedChange={(agentStatusHooksEnabled) =>
+              void updateApplicationSettings({ agentStatusHooksEnabled }).catch(() => undefined)
+            }
           />
         </SettingsRow>
-        <SettingsRow id="provider-update-checks" label={t('settings.providers.updateChecks')} description={t('settings.providers.updateChecksDescription')}>
-          <Switch checked={applicationSettings?.checkForUpdates ?? true} aria-label={t('settings.providers.updateChecks')} disabled={!applicationSettings || applicationSettingsSaving} onCheckedChange={(checkForUpdates) => void updateApplicationSettings({ checkForUpdates }).catch(() => undefined)} />
+        <SettingsRow
+          id="provider-update-checks"
+          label={t('settings.providers.updateChecks')}
+          description={t('settings.providers.updateChecksDescription')}
+        >
+          <Switch
+            checked={applicationSettings?.checkForUpdates ?? true}
+            aria-label={t('settings.providers.updateChecks')}
+            disabled={!applicationSettings || applicationSettingsSaving}
+            onCheckedChange={(checkForUpdates) =>
+              void updateApplicationSettings({ checkForUpdates }).catch(() => undefined)
+            }
+          />
         </SettingsRow>
       </SettingsSection>
 
@@ -774,11 +1234,25 @@ function ProviderSettings() {
             ) : null}
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon-sm" disabled={refreshingAll || refreshingOne} aria-label={t('settings.providers.refreshAll')} onClick={() => void refreshProviders()}>
-                  <HugeiconsIcon icon={Refresh01Icon} className={cn(refreshingAll && 'animate-spin')} aria-hidden="true" />
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={refreshingAll || refreshingOne}
+                  aria-label={t('settings.providers.refreshAll')}
+                  onClick={() => void refreshProviders()}
+                >
+                  <HugeiconsIcon
+                    icon={Refresh01Icon}
+                    className={cn(refreshingAll && 'animate-spin')}
+                    aria-hidden="true"
+                  />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent className="settings-ui-font-size pointer-events-none" side="bottom" sideOffset={6}>
+              <TooltipContent
+                className="settings-ui-font-size pointer-events-none"
+                side="bottom"
+                sideOffset={6}
+              >
                 {t('settings.providers.refreshAll')}
               </TooltipContent>
             </Tooltip>
@@ -797,7 +1271,6 @@ function ProviderSettings() {
           <p className="p-5 text-muted-foreground">{t('settings.providers.empty')}</p>
         )}
       </SettingsSection>
-
     </div>
   );
 }
@@ -813,43 +1286,58 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
       maintainProvider: state.maintainProvider,
     })),
   );
-  const refreshing = useAppStore((state) => state.providersRefreshingAll || state.providerRefreshingIds.includes(entry.config.instanceId));
-  const [expanded, setExpandedState] = useState(() => readProviderExpanded(entry.config.instanceId));
-  const setExpanded = useCallback((value: boolean | ((current: boolean) => boolean)) => {
-    setExpandedState((current) => {
-      const next = typeof value === 'function' ? value(current) : value;
-      writeProviderExpanded(entry.config.instanceId, next);
-      return next;
-    });
-  }, [entry.config.instanceId]);
+  const refreshing = useAppStore(
+    (state) =>
+      state.providersRefreshingAll || state.providerRefreshingIds.includes(entry.config.instanceId),
+  );
+  const [expanded, setExpandedState] = useState(() =>
+    readProviderExpanded(entry.config.instanceId),
+  );
+  const setExpanded = useCallback(
+    (value: boolean | ((current: boolean) => boolean)) => {
+      setExpandedState((current) => {
+        const next = typeof value === 'function' ? value(current) : value;
+        writeProviderExpanded(entry.config.instanceId, next);
+        return next;
+      });
+    },
+    [entry.config.instanceId],
+  );
   const [saveError, setSaveError] = useState<string>();
-  const maintenanceBusy = useAppStore((state) => state.providerMaintainingIds.includes(entry.config.instanceId));
+  const maintenanceBusy = useAppStore((state) =>
+    state.providerMaintainingIds.includes(entry.config.instanceId),
+  );
   const saving = useAppStore((state) => state.providerSavingIds.includes(entry.config.instanceId));
   const statusPresentation = getProviderStatusPresentation(entry);
   const StatusIcon = PROVIDER_STATUS_ICONS[statusPresentation.iconKind];
   const versionPresentation = getProviderVersionPresentation(entry);
-  const maintenanceAction = !entry.config.enabled || !entry.snapshot
-    ? undefined
-    : !entry.snapshot.installed
-      ? ('install' as const)
-      : entry.maintenance.updateAvailable
-        ? ('update' as const)
-        : undefined;
-  const maintenanceMethod = maintenanceAction ? entry.maintenance.methods.find(({ actions }) => actions.includes(maintenanceAction)) : undefined;
+  const maintenanceAction =
+    !entry.config.enabled || !entry.snapshot
+      ? undefined
+      : !entry.snapshot.installed
+        ? ('install' as const)
+        : entry.maintenance.updateAvailable
+          ? ('update' as const)
+          : undefined;
+  const maintenanceMethod = maintenanceAction
+    ? entry.maintenance.methods.find(({ actions }) => actions.includes(maintenanceAction))
+    : undefined;
   const auth = entry.snapshot?.auth;
   const showAuthMetadata = statusPresentation.labelKey === 'settings.providerStatus.authenticated';
-  const statusDetail = statusPresentation.detail === 'unknown-auth'
-    ? t('settings.providerStatus.details.unknownAuth')
-    : statusPresentation.detail === 'login' && auth?.loginCommand
-      ? t('settings.providerStatus.details.login', { command: auth.loginCommand })
-      : statusPresentation.detail === 'message'
-        ? entry.snapshot?.message
-        : undefined;
+  const statusDetail =
+    statusPresentation.detail === 'unknown-auth'
+      ? t('settings.providerStatus.details.unknownAuth')
+      : statusPresentation.detail === 'login' && auth?.loginCommand
+        ? t('settings.providerStatus.details.login', { command: auth.loginCommand })
+        : statusPresentation.detail === 'message'
+          ? entry.snapshot?.message
+          : undefined;
 
   useEffect(() => {
     const reveal = (event: Event) => {
       const id = (event as CustomEvent<unknown>).detail;
-      if (typeof id === 'string' && id.startsWith(`provider-${entry.config.instanceId}-`)) setExpanded(true);
+      if (typeof id === 'string' && id.startsWith(`provider-${entry.config.instanceId}-`))
+        setExpanded(true);
     };
     window.addEventListener('hearth:settings:reveal', reveal);
     return () => window.removeEventListener('hearth:settings:reveal', reveal);
@@ -887,26 +1375,51 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
 
   return (
     <div className="border-t border-border/60 first:border-t-0">
-      <div id={`provider-${entry.config.instanceId}-status`} tabIndex={-1} className="flex min-w-0 items-start gap-3 px-4 py-3.5 outline-none sm:px-5">
+      <div
+        id={`provider-${entry.config.instanceId}-status`}
+        tabIndex={-1}
+        className="flex min-w-0 items-start gap-3 px-4 py-3.5 outline-none sm:px-5"
+      >
         <span className="inline-flex h-5 w-3 shrink-0 items-center" aria-hidden="true">
-          <span className={cn('size-2 rounded-full', PROVIDER_STATUS_DOT_CLASSES[statusPresentation.tone])} />
+          <span
+            className={cn(
+              'size-2 rounded-full',
+              PROVIDER_STATUS_DOT_CLASSES[statusPresentation.tone],
+            )}
+          />
         </span>
         <span className="inline-flex h-5 w-4 shrink-0 items-center justify-center">
-          <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-4" />
+          <ProviderIcon
+            kind={entry.config.kind}
+            displayName={entry.config.displayName}
+            className="size-4"
+          />
         </span>
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <button type="button" className="min-w-0 truncate text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>
+            <button
+              type="button"
+              className="min-w-0 truncate text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              onClick={() => setExpanded((value) => !value)}
+              aria-expanded={expanded}
+            >
               {entry.config.displayName}
             </button>
             {versionPresentation.kind === 'update' ? (
               <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
                 <span>{versionPresentation.current}</span>
-                <HugeiconsIcon icon={ArrowRight02Icon} className="size-3 text-muted-foreground/50" strokeWidth={1.75} aria-hidden="true" />
+                <HugeiconsIcon
+                  icon={ArrowRight02Icon}
+                  className="size-3 text-muted-foreground/50"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
                 <span>{versionPresentation.latest}</span>
               </span>
             ) : (
-              <span className="truncate text-muted-foreground">{versionPresentation.current ?? t('settings.providers.noVersion')}</span>
+              <span className="truncate text-muted-foreground">
+                {versionPresentation.current ?? t('settings.providers.noVersion')}
+              </span>
             )}
             {maintenanceAction === 'update' && maintenanceMethod ? (
               <Button
@@ -915,17 +1428,52 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
                 size="icon-xs"
                 className="provider-update-attention size-5 rounded-sm text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
                 disabled={maintenanceBusy}
-                aria-label={t('settings.providerStatus.updateTo', { version: versionPresentation.kind === 'update' ? versionPresentation.latest : entry.maintenance.latestVersion })}
-                title={maintenanceMethod.direct ? t('settings.providerStatus.updateTo', { version: versionPresentation.kind === 'update' ? versionPresentation.latest : entry.maintenance.latestVersion }) : t('settings.providers.manualUpdate')}
+                aria-label={t('settings.providerStatus.updateTo', {
+                  version:
+                    versionPresentation.kind === 'update'
+                      ? versionPresentation.latest
+                      : entry.maintenance.latestVersion,
+                })}
+                title={
+                  maintenanceMethod.direct
+                    ? t('settings.providerStatus.updateTo', {
+                        version:
+                          versionPresentation.kind === 'update'
+                            ? versionPresentation.latest
+                            : entry.maintenance.latestVersion,
+                      })
+                    : t('settings.providers.manualUpdate')
+                }
                 onClick={() => void (maintenanceMethod.direct ? maintain() : copyManualUpdate())}
               >
-                <HugeiconsIcon icon={maintenanceBusy ? Loading03Icon : maintenanceMethod.direct ? UploadCircle01Icon : Copy01Icon} className={cn('size-3.5', maintenanceBusy && 'animate-spin')} strokeWidth={1.75} aria-hidden="true" />
+                <HugeiconsIcon
+                  icon={
+                    maintenanceBusy
+                      ? Loading03Icon
+                      : maintenanceMethod.direct
+                        ? UploadCircle01Icon
+                        : Copy01Icon
+                  }
+                  className={cn('size-3.5', maintenanceBusy && 'animate-spin')}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
               </Button>
             ) : null}
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <span className={cn('inline-flex shrink-0 items-center gap-1.5', PROVIDER_STATUS_TEXT_CLASSES[statusPresentation.tone])}>
-              <HugeiconsIcon icon={StatusIcon} className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1.5',
+                PROVIDER_STATUS_TEXT_CLASSES[statusPresentation.tone],
+              )}
+            >
+              <HugeiconsIcon
+                icon={StatusIcon}
+                className="size-3.5 shrink-0"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
               <span>{t(statusPresentation.labelKey)}</span>
             </span>
             {showAuthMetadata && auth?.account ? (
@@ -933,7 +1481,11 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
                 <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
                 <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground/80">
                   <span className="shrink-0">{t('settings.providerStatus.connectedAs')}</span>
-                  <RedactedSensitiveText value={auth.account} revealLabel={t('settings.providerStatus.revealAccount')} hideLabel={t('settings.providerStatus.hideAccount')} />
+                  <RedactedSensitiveText
+                    value={auth.account}
+                    revealLabel={t('settings.providerStatus.revealAccount')}
+                    hideLabel={t('settings.providerStatus.hideAccount')}
+                  />
                 </span>
               </>
             ) : null}
@@ -946,49 +1498,115 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
             {statusDetail ? (
               <>
                 <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
-                <span className="min-w-0 text-muted-foreground/80 wrap-anywhere">{statusDetail}</span>
+                <span className="min-w-0 text-muted-foreground/80 wrap-anywhere">
+                  {statusDetail}
+                </span>
               </>
             ) : null}
           </div>
         </div>
         {maintenanceAction === 'install' && maintenanceMethod ? (
-          <Button className="self-center" variant="outline" size="xs" disabled={maintenanceBusy} onClick={() => void maintain()}>
+          <Button
+            className="self-center"
+            variant="outline"
+            size="xs"
+            disabled={maintenanceBusy}
+            onClick={() => void maintain()}
+          >
             {maintenanceBusy ? <Spinner data-icon="inline-start" /> : null}
             {t('settings.providers.install')}
           </Button>
         ) : null}
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button className="self-center" variant="ghost" size="icon-sm" disabled={!entry.config.enabled || refreshing} aria-label={t('settings.providers.refresh')} onClick={() => void refreshProvider(entry.config.instanceId)}>
-              <HugeiconsIcon icon={Refresh01Icon} className={cn(refreshing && 'animate-spin')} aria-hidden="true" />
+            <Button
+              className="self-center"
+              variant="ghost"
+              size="icon-sm"
+              disabled={!entry.config.enabled || refreshing}
+              aria-label={t('settings.providers.refresh')}
+              onClick={() => void refreshProvider(entry.config.instanceId)}
+            >
+              <HugeiconsIcon
+                icon={Refresh01Icon}
+                className={cn(refreshing && 'animate-spin')}
+                aria-hidden="true"
+              />
             </Button>
           </TooltipTrigger>
-          <TooltipContent className="settings-ui-font-size pointer-events-none" side="bottom" sideOffset={6}>
+          <TooltipContent
+            className="settings-ui-font-size pointer-events-none"
+            side="bottom"
+            sideOffset={6}
+          >
             {t('settings.providers.refresh')}
           </TooltipContent>
         </Tooltip>
-        <Switch className="self-center" checked={entry.config.enabled} disabled={saving} aria-label={t('settings.providers.enabled')} onCheckedChange={(enabled) => void commit({ enabled })} />
-        <Button className="self-center" variant="ghost" size="icon-sm" aria-label={expanded ? t('settings.providers.collapse') : t('settings.providers.expand')} onClick={() => setExpanded((value) => !value)}>
-          <HugeiconsIcon icon={ArrowDown01Icon} className={cn('transition-transform duration-200', expanded && 'rotate-180')} aria-hidden="true" />
+        <Switch
+          className="self-center"
+          checked={entry.config.enabled}
+          disabled={saving}
+          aria-label={t('settings.providers.enabled')}
+          onCheckedChange={(enabled) => void commit({ enabled })}
+        />
+        <Button
+          className="self-center"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={expanded ? t('settings.providers.collapse') : t('settings.providers.expand')}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          <HugeiconsIcon
+            icon={ArrowDown01Icon}
+            className={cn('transition-transform duration-200', expanded && 'rotate-180')}
+            aria-hidden="true"
+          />
         </Button>
       </div>
 
       {expanded ? (
         <div className="relative border-t border-border/60 bg-muted/25 px-4 py-2 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-2 before:bg-linear-to-b before:from-border/40 before:to-transparent before:content-[''] after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-2 after:bg-linear-to-t after:from-border/40 after:to-transparent after:content-[''] motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200 sm:px-6">
-          <AutoSaveInputRow id={`provider-${entry.config.instanceId}-name`} label={t('settings.providers.displayName')} value={entry.config.displayName} required onCommit={(displayName) => commit({ displayName })} />
-          <AutoSaveInputRow id={`provider-${entry.config.instanceId}-binary`} label={t('settings.providers.binaryPath')} description={t('settings.providers.binaryPathDescription')} value={entry.config.binaryPath} required onCommit={(binaryPath) => commit({ binaryPath })} />
+          <AutoSaveInputRow
+            id={`provider-${entry.config.instanceId}-name`}
+            label={t('settings.providers.displayName')}
+            value={entry.config.displayName}
+            required
+            onCommit={(displayName) => commit({ displayName })}
+          />
+          <AutoSaveInputRow
+            id={`provider-${entry.config.instanceId}-binary`}
+            label={t('settings.providers.binaryPath')}
+            description={t('settings.providers.binaryPathDescription')}
+            value={entry.config.binaryPath}
+            required
+            onCommit={(binaryPath) => commit({ binaryPath })}
+          />
           <ProviderSpecificFields entry={entry} commit={commit} />
           <EnvironmentBindingsEditor entry={entry} commit={commit} />
           <ProviderModelList entry={entry} />
-          {maintenanceAction === 'update' && maintenanceMethod && !maintenanceMethod.direct && maintenanceMethod.commandPreview ? (
+          {maintenanceAction === 'update' &&
+          maintenanceMethod &&
+          !maintenanceMethod.direct &&
+          maintenanceMethod.commandPreview ? (
             <div className="border-t border-border/60 p-4 sm:px-5">
               <Alert>
                 <AlertTitle>{t('settings.providers.manualUpdate')}</AlertTitle>
                 <AlertDescription className="space-y-2">
-                  <p>{maintenanceMethod.unavailableReason ?? t('settings.providers.manualUpdateDescription')}</p>
+                  <p>
+                    {maintenanceMethod.unavailableReason ??
+                      t('settings.providers.manualUpdateDescription')}
+                  </p>
                   <div className="flex items-center gap-2">
-                    <code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-[length:var(--code-font-size)]">{maintenanceMethod.commandPreview}</code>
-                    <Button type="button" variant="outline" size="icon-xs" aria-label={t('chatResponse.copy')} onClick={() => void copyManualUpdate()}>
+                    <code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-[length:var(--code-font-size)]">
+                      {maintenanceMethod.commandPreview}
+                    </code>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-xs"
+                      aria-label={t('chatResponse.copy')}
+                      onClick={() => void copyManualUpdate()}
+                    >
                       <HugeiconsIcon icon={Copy01Icon} className="size-3.5" aria-hidden="true" />
                     </Button>
                   </div>
@@ -1023,7 +1641,10 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
                   </AlertDialogHeader>
                   <AlertDialogFooter>
                     <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-                    <AlertDialogAction variant="destructive" onClick={() => void deleteProvider(entry.config.instanceId)}>
+                    <AlertDialogAction
+                      variant="destructive"
+                      onClick={() => void deleteProvider(entry.config.instanceId)}
+                    >
                       {t('common.delete')}
                     </AlertDialogAction>
                   </AlertDialogFooter>
@@ -1037,20 +1658,45 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
   );
 });
 
-function ProviderSpecificFields({ entry, commit }: { entry: ProviderSettingsEntry; commit(patch: Omit<ProviderSettingsPatch, 'instanceId'>): Promise<void> }) {
+function ProviderSpecificFields({
+  entry,
+  commit,
+}: {
+  entry: ProviderSettingsEntry;
+  commit(patch: Omit<ProviderSettingsPatch, 'instanceId'>): Promise<void>;
+}) {
   const { t } = useTranslation();
   const id = `provider-${entry.config.instanceId}`;
   if (entry.config.kind === 'codex')
     return (
       <>
-        <AutoSaveInputRow id={`${id}-homePath`} label={t('settings.providers.homePath')} value={entry.config.homePath ?? ''} placeholder="~/.codex" onCommit={(value) => commit({ homePath: value || null })} />
-        <AutoSaveInputRow id={`${id}-shadowHomePath`} label={t('settings.providers.shadowHomePath')} description={t('settings.providers.shadowHomePathDescription')} value={entry.config.shadowHomePath ?? ''} placeholder="~/.codex-hearth/personal" onCommit={(value) => commit({ shadowHomePath: value || null })} />
+        <AutoSaveInputRow
+          id={`${id}-homePath`}
+          label={t('settings.providers.homePath')}
+          value={entry.config.homePath ?? ''}
+          placeholder="~/.codex"
+          onCommit={(value) => commit({ homePath: value || null })}
+        />
+        <AutoSaveInputRow
+          id={`${id}-shadowHomePath`}
+          label={t('settings.providers.shadowHomePath')}
+          description={t('settings.providers.shadowHomePathDescription')}
+          value={entry.config.shadowHomePath ?? ''}
+          placeholder="~/.codex-hearth/personal"
+          onCommit={(value) => commit({ shadowHomePath: value || null })}
+        />
       </>
     );
   if (entry.config.kind === 'claude')
     return (
       <>
-        <AutoSaveInputRow id={`${id}-homePath`} label={t('settings.providers.homePath')} value={entry.config.homePath ?? ''} placeholder="~" onCommit={(value) => commit({ homePath: value || null })} />
+        <AutoSaveInputRow
+          id={`${id}-homePath`}
+          label={t('settings.providers.homePath')}
+          value={entry.config.homePath ?? ''}
+          placeholder="~"
+          onCommit={(value) => commit({ homePath: value || null })}
+        />
         <AutoSaveTextareaRow
           id={`${id}-launchArgs`}
           label={t('settings.providers.launchArgs')}
@@ -1068,24 +1714,66 @@ function ProviderSpecificFields({ entry, commit }: { entry: ProviderSettingsEntr
         />
       </>
     );
-  if (entry.config.kind === 'opencode') return <AutoSaveInputRow id={`${id}-serverUrl`} label={t('settings.providers.serverUrl')} description={t('settings.providers.serverUrlDescription')} value={entry.config.serverUrl ?? ''} placeholder="http://127.0.0.1:4096" validate={(value) => !value || isValidUrl(value)} onCommit={(value) => commit({ serverUrl: value || null })} />;
-  return <AutoSaveInputRow id={`${id}-agentDir`} label={t('settings.providers.agentDir')} value={entry.config.agentDir ?? ''} placeholder="~/.pi/agent" onCommit={(value) => commit({ agentDir: value || null })} />;
+  if (entry.config.kind === 'opencode')
+    return (
+      <AutoSaveInputRow
+        id={`${id}-serverUrl`}
+        label={t('settings.providers.serverUrl')}
+        description={t('settings.providers.serverUrlDescription')}
+        value={entry.config.serverUrl ?? ''}
+        placeholder="http://127.0.0.1:4096"
+        validate={(value) => !value || isValidUrl(value)}
+        onCommit={(value) => commit({ serverUrl: value || null })}
+      />
+    );
+  return (
+    <AutoSaveInputRow
+      id={`${id}-agentDir`}
+      label={t('settings.providers.agentDir')}
+      value={entry.config.agentDir ?? ''}
+      placeholder="~/.pi/agent"
+      onCommit={(value) => commit({ agentDir: value || null })}
+    />
+  );
 }
 
-function EnvironmentBindingsEditor({ entry, commit }: { entry: ProviderSettingsEntry; commit(patch: Omit<ProviderSettingsPatch, 'instanceId'>): Promise<void> }) {
+function EnvironmentBindingsEditor({
+  entry,
+  commit,
+}: {
+  entry: ProviderSettingsEntry;
+  commit(patch: Omit<ProviderSettingsPatch, 'instanceId'>): Promise<void>;
+}) {
   const { t } = useTranslation();
   const restoredDraft = readEnvironmentDraft(entry.config.instanceId);
-  const [bindings, setBindings] = useState<ProviderEnvironmentBinding[]>(entry.config.environmentBindings);
+  const [bindings, setBindings] = useState<ProviderEnvironmentBinding[]>(
+    entry.config.environmentBindings,
+  );
   const [targetName, setTargetNameState] = useState(restoredDraft.targetName);
   const [sourceName, setSourceNameState] = useState(restoredDraft.sourceName);
-  const updateDraft = (target: string, source: string) => writeEnvironmentDraft(entry.config.instanceId, { targetName: target, sourceName: source });
-  const setTargetName = (value: string) => { setTargetNameState(value); updateDraft(value, sourceName); };
-  const setSourceName = (value: string) => { setSourceNameState(value); updateDraft(targetName, value); };
-  useEffect(() => setBindings(entry.config.environmentBindings), [entry.config.environmentBindings]);
+  const updateDraft = (target: string, source: string) =>
+    writeEnvironmentDraft(entry.config.instanceId, { targetName: target, sourceName: source });
+  const setTargetName = (value: string) => {
+    setTargetNameState(value);
+    updateDraft(value, sourceName);
+  };
+  const setSourceName = (value: string) => {
+    setSourceNameState(value);
+    updateDraft(targetName, value);
+  };
+  useEffect(
+    () => setBindings(entry.config.environmentBindings),
+    [entry.config.environmentBindings],
+  );
   const add = () => {
     const target = targetName.trim();
     const source = sourceName.trim();
-    if (!isEnvironmentName(target) || !isEnvironmentName(source) || bindings.some((binding) => binding.targetName === target)) return;
+    if (
+      !isEnvironmentName(target) ||
+      !isEnvironmentName(source) ||
+      bindings.some((binding) => binding.targetName === target)
+    )
+      return;
     const next = [...bindings, { targetName: target, sourceName: source }];
     setBindings(next);
     setTargetName('');
@@ -1094,7 +1782,11 @@ function EnvironmentBindingsEditor({ entry, commit }: { entry: ProviderSettingsE
     void commit({ environmentBindings: next });
   };
   return (
-    <SettingsRow id={`provider-${entry.config.instanceId}-environment`} label={t('settings.providers.environment')} description={t('settings.providers.environmentDescription')}>
+    <SettingsRow
+      id={`provider-${entry.config.instanceId}-environment`}
+      label={t('settings.providers.environment')}
+      description={t('settings.providers.environmentDescription')}
+    >
       <div className="w-full space-y-2 sm:w-96">
         {bindings.map((binding) => (
           <div key={binding.targetName} className="flex items-center gap-2">
@@ -1116,7 +1808,12 @@ function EnvironmentBindingsEditor({ entry, commit }: { entry: ProviderSettingsE
           </div>
         ))}
         <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
-          <Input value={targetName} placeholder={t('settings.providers.targetVariable')} aria-label={t('settings.providers.targetVariable')} onChange={(event) => setTargetName(event.target.value)} />
+          <Input
+            value={targetName}
+            placeholder={t('settings.providers.targetVariable')}
+            aria-label={t('settings.providers.targetVariable')}
+            onChange={(event) => setTargetName(event.target.value)}
+          />
           <Input
             value={sourceName}
             placeholder={t('settings.providers.systemVariable')}
@@ -1126,7 +1823,15 @@ function EnvironmentBindingsEditor({ entry, commit }: { entry: ProviderSettingsE
               if (event.key === 'Enter') add();
             }}
           />
-          <Button variant="outline" size="icon-sm" disabled={!isEnvironmentName(targetName.trim()) || !isEnvironmentName(sourceName.trim())} aria-label={t('common.add')} onClick={add}>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            disabled={
+              !isEnvironmentName(targetName.trim()) || !isEnvironmentName(sourceName.trim())
+            }
+            aria-label={t('common.add')}
+            onClick={add}
+          >
             <HugeiconsIcon icon={Add01Icon} />
           </Button>
         </div>
@@ -1135,7 +1840,25 @@ function EnvironmentBindingsEditor({ entry, commit }: { entry: ProviderSettingsE
   );
 }
 
-function AutoSaveInputRow({ id, label, description, value, placeholder, required, validate, onCommit }: { id: string; label: ReactNode; description?: ReactNode; value: string; placeholder?: string; required?: boolean; validate?(value: string): boolean; onCommit(value: string): Promise<void> }) {
+function AutoSaveInputRow({
+  id,
+  label,
+  description,
+  value,
+  placeholder,
+  required,
+  validate,
+  onCommit,
+}: {
+  id: string;
+  label: ReactNode;
+  description?: ReactNode;
+  value: string;
+  placeholder?: string;
+  required?: boolean;
+  validate?(value: string): boolean;
+  onCommit(value: string): Promise<void>;
+}) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState(value);
   const valid = (!required || Boolean(draft.trim())) && (validate?.(draft.trim()) ?? true);
@@ -1162,14 +1885,44 @@ function AutoSaveInputRow({ id, label, description, value, placeholder, required
         <FieldLabel className="sr-only" htmlFor={`${id}-input`}>
           {label}
         </FieldLabel>
-        <Input id={`${id}-input`} value={draft} placeholder={placeholder} aria-invalid={!valid || undefined} onChange={(event) => setDraft(event.target.value)} onBlur={save} onKeyDown={keyDown} />
+        <Input
+          id={`${id}-input`}
+          value={draft}
+          placeholder={placeholder}
+          aria-invalid={!valid || undefined}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={save}
+          onKeyDown={keyDown}
+        />
         {!valid ? <FieldError>{t('settings.providers.invalidValue')}</FieldError> : null}
       </Field>
     </SettingsRow>
   );
 }
 
-function AutoSaveTextareaRow({ id, label, description, value, placeholder, maxLength, rows, stacked = false, className, onCommit }: { id: string; label: ReactNode; description?: ReactNode; value: string; placeholder?: string; maxLength?: number; rows?: number; stacked?: boolean; className?: string; onCommit(value: string): Promise<void> }) {
+function AutoSaveTextareaRow({
+  id,
+  label,
+  description,
+  value,
+  placeholder,
+  maxLength,
+  rows,
+  stacked = false,
+  className,
+  onCommit,
+}: {
+  id: string;
+  label: ReactNode;
+  description?: ReactNode;
+  value: string;
+  placeholder?: string;
+  maxLength?: number;
+  rows?: number;
+  stacked?: boolean;
+  className?: string;
+  onCommit(value: string): Promise<void>;
+}) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   return (
@@ -1207,16 +1960,24 @@ interface SettingsSectionProps {
 /** Groups related settings into one visually bounded section. */
 function SettingsSection({ id, title, headerAction, notice, children }: SettingsSectionProps) {
   return (
-    <section id={id} tabIndex={id ? -1 : undefined} className="scroll-mt-24 flex flex-col gap-2.5 outline-none">
+    <section
+      id={id}
+      tabIndex={id ? -1 : undefined}
+      className="scroll-mt-24 flex flex-col gap-2.5 outline-none"
+    >
       <div className="flex min-h-5 items-center justify-between gap-4 px-1">
         <h2 className="flex min-w-0 items-center gap-2 font-normal tracking-normal text-foreground/50">
           <span className="inline-block h-px w-3 shrink-0 bg-border" aria-hidden="true" />
           {title}
         </h2>
-        {headerAction ? <div className="flex shrink-0 items-center justify-end">{headerAction}</div> : null}
+        {headerAction ? (
+          <div className="flex shrink-0 items-center justify-end">{headerAction}</div>
+        ) : null}
       </div>
       {notice}
-      <div className="relative overflow-visible rounded-2xl border bg-card text-card-foreground shadow-sm/4">{children}</div>
+      <div className="relative overflow-visible rounded-2xl border bg-card text-card-foreground shadow-sm/4">
+        {children}
+      </div>
     </section>
   );
 }
@@ -1232,25 +1993,55 @@ interface SettingsRowProps {
 /** Provides the shared label, description, and control alignment for one setting. */
 function SettingsRow({ id, label, description, stacked = false, children }: SettingsRowProps) {
   return (
-    <div id={id} tabIndex={-1} className="scroll-mt-24 border-t border-border/60 px-4 py-3.5 outline-none first:border-t-0 sm:px-5">
-      <div className={cn('flex flex-col gap-3', !stacked && 'sm:flex-row sm:items-center sm:justify-between')}>
+    <div
+      id={id}
+      tabIndex={-1}
+      className="scroll-mt-24 border-t border-border/60 px-4 py-3.5 outline-none first:border-t-0 sm:px-5"
+    >
+      <div
+        className={cn(
+          'flex flex-col gap-3',
+          !stacked && 'sm:flex-row sm:items-center sm:justify-between',
+        )}
+      >
         <div className="min-w-0 flex-1 space-y-1">
           <h3 id={`${id}-label`} className="font-normal tracking-normal text-foreground">
             {label}
           </h3>
-          {description ? <p className="settings-setting-description leading-5 text-muted-foreground/80">{description}</p> : null}
+          {description ? (
+            <p className="settings-setting-description leading-5 text-muted-foreground/80">
+              {description}
+            </p>
+          ) : null}
         </div>
-        <div className={cn('flex w-full shrink-0 items-center', !stacked && 'sm:w-auto sm:justify-end')}>{children}</div>
+        <div
+          className={cn(
+            'flex w-full shrink-0 items-center',
+            !stacked && 'sm:w-auto sm:justify-end',
+          )}
+        >
+          {children}
+        </div>
       </div>
     </div>
   );
 }
 
 /** Builds the localized, cross-section index used by Settings search. */
-function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettingsEntry[], externalApplications: readonly AvailableExternalApplication[]): SettingsSearchItem[] {
+function buildSettingsSearchItems(
+  t: TFunction,
+  entries: readonly ProviderSettingsEntry[],
+  externalApplications: readonly AvailableExternalApplication[],
+): SettingsSearchItem[] {
   const sectionLabel = (section: SettingsSection) => t(`settings.sections.${section}`);
   const items: SettingsSearchItem[] = [
-    { id: 'archived-chats', section: 'archived-chats', sectionLabel: sectionLabel('archived-chats'), label: t('settings.archive.title'), keywords: ['archive', t('settings.archive.restore')] },
+    {
+      id: 'archived-chats',
+      section: 'archived-chats',
+      sectionLabel: sectionLabel('archived-chats'),
+      label: t('settings.archive.title'),
+      keywords: ['archive', t('settings.archive.restore')],
+    },
     {
       id: 'general-language',
       section: 'general',
@@ -1265,7 +2056,15 @@ function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettin
       sectionLabel: sectionLabel('general'),
       label: t('settings.autoSave.title'),
       description: t('settings.autoSave.description'),
-      keywords: ['auto save', 'autosave', 'editor', 'diff', t('settings.autoSave.after-delay'), t('settings.autoSave.on-focus-change'), t('settings.autoSave.on-window-change')],
+      keywords: [
+        'auto save',
+        'autosave',
+        'editor',
+        'diff',
+        t('settings.autoSave.after-delay'),
+        t('settings.autoSave.on-focus-change'),
+        t('settings.autoSave.on-window-change'),
+      ],
     },
     {
       id: 'general-auto-save-delay',
@@ -1297,7 +2096,14 @@ function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettin
       sectionLabel: sectionLabel('notifications'),
       label: t('settings.notifications.sound'),
       description: t('settings.notifications.soundDescription'),
-      keywords: ['notification', 'sound', 'audio', 'volume', t('settings.notifications.soundVolume'), ...NOTIFICATION_SOUND_OPTIONS.map(({ title }) => title)],
+      keywords: [
+        'notification',
+        'sound',
+        'audio',
+        'volume',
+        t('settings.notifications.soundVolume'),
+        ...NOTIFICATION_SOUND_OPTIONS.map(({ title }) => title),
+      ],
     },
     {
       id: 'notifications-permission',
@@ -1369,7 +2175,13 @@ function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettin
       sectionLabel: sectionLabel('git-source-control'),
       label: t('settings.gitSourceControl.defaultDiffLayoutTitle'),
       description: t('settings.gitSourceControl.defaultDiffLayoutDescription'),
-      keywords: ['git', 'source control', 'diff', t('settings.groups.workflow'), ...DIFF_LAYOUTS.map((layout) => t(`settings.gitSourceControl.${layout}`))],
+      keywords: [
+        'git',
+        'source control',
+        'diff',
+        t('settings.groups.workflow'),
+        ...DIFF_LAYOUTS.map((layout) => t(`settings.gitSourceControl.${layout}`)),
+      ],
     },
     {
       id: 'git-source-control-commit-message-model',
@@ -1401,7 +2213,17 @@ function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettin
       sectionLabel: sectionLabel('providers'),
       label: t('settings.agentStatusHooks.title'),
       description: t('settings.agentStatusHooks.description'),
-      keywords: ['agent', 'hooks', 'status', 'working', 'waiting', 'done', 'remove', 'restore', 'config'],
+      keywords: [
+        'agent',
+        'hooks',
+        'status',
+        'working',
+        'waiting',
+        'done',
+        'remove',
+        'restore',
+        'config',
+      ],
     },
     {
       id: 'provider-update-checks',
@@ -1446,7 +2268,8 @@ function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettin
         ...shared,
         id: `${idPrefix}-${optionalField}`,
         label: t(`settings.providers.${optionalField}`),
-        description: optionalField === 'serverUrl' ? t('settings.providers.serverUrlDescription') : undefined,
+        description:
+          optionalField === 'serverUrl' ? t('settings.providers.serverUrlDescription') : undefined,
       });
     }
   }
@@ -1454,7 +2277,8 @@ function buildSettingsSearchItems(t: TFunction, entries: readonly ProviderSettin
   return items;
 }
 
-type ProviderSearchField = 'homePath' | 'shadowHomePath' | 'launchArgs' | 'serverUrl' | 'agentDir' | 'environment';
+type ProviderSearchField =
+  'homePath' | 'shadowHomePath' | 'launchArgs' | 'serverUrl' | 'agentDir' | 'environment';
 
 function providerSearchFields(kind: ProviderKind): ProviderSearchField[] {
   if (kind === 'codex') return ['homePath', 'shadowHomePath', 'environment'];

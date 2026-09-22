@@ -20,10 +20,15 @@ const MAX_TRANSIENT_DIFF_STATES = 20;
 const transientDiffStates = new Map<string, GitDiffToolbarState>();
 
 /** Reads a validated default layout without making Renderer storage mandatory. */
-export function readStoredDefaultDiffLayout(storage?: Pick<Storage, 'getItem'>): DiffLayoutPreference {
+export function readStoredDefaultDiffLayout(
+  storage?: Pick<Storage, 'getItem'>,
+): DiffLayoutPreference {
   try {
-    const value = storage?.getItem(DEFAULT_DIFF_LAYOUT_STORAGE_KEY)
-      ?? (typeof window === 'undefined' ? null : window.localStorage.getItem(DEFAULT_DIFF_LAYOUT_STORAGE_KEY));
+    const value =
+      storage?.getItem(DEFAULT_DIFF_LAYOUT_STORAGE_KEY) ??
+      (typeof window === 'undefined'
+        ? null
+        : window.localStorage.getItem(DEFAULT_DIFF_LAYOUT_STORAGE_KEY));
     if (value === 'side-by-side' || value === 'inline') return value;
   } catch {
     // Side-by-side remains the stable default when persistence is unavailable.
@@ -76,7 +81,10 @@ export function deleteGitDiffToolbarState(tabId: string): void {
 /** Maps toolbar state to options that update an existing Monaco DiffEditor in place. */
 export function gitDiffEditorViewOptions(
   state: GitDiffToolbarState,
-): Pick<editor.IDiffEditorOptions, 'diffWordWrap' | 'renderSideBySide' | 'useInlineViewWhenSpaceIsLimited'> {
+): Pick<
+  editor.IDiffEditorOptions,
+  'diffWordWrap' | 'renderSideBySide' | 'useInlineViewWhenSpaceIsLimited'
+> {
   return {
     diffWordWrap: state.wordWrap ? 'on' : 'off',
     renderSideBySide: state.layout === 'side-by-side',
@@ -90,7 +98,8 @@ export function gitDiffSourceSummary(source: GitDiffSource): GitDiffSourceSummar
   if (source.kind === 'committed') {
     return { key: 'sourceControl.comparisonAgainst', values: { target: source.target } };
   }
-  if (source.kind === 'chat-checkpoint' || source.kind === 'chat-activity') return { key: 'chatResponse.changedFiles' };
+  if (source.kind === 'chat-checkpoint' || source.kind === 'chat-activity')
+    return { key: 'chatResponse.changedFiles' };
   return {
     key: 'sourceControl.diffToolbar.commitSource',
     values: { commit: source.commit.slice(0, 7) },

@@ -1,8 +1,12 @@
 import { z } from 'zod';
 
-const SafeSshTextSchema = z.string().min(1).max(4096).refine((value) => !value.includes('\0') && !/[\r\n]/.test(value), {
-  message: 'SSH values cannot contain control line breaks.',
-});
+const SafeSshTextSchema = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((value) => !value.includes('\0') && !/[\r\n]/.test(value), {
+    message: 'SSH values cannot contain control line breaks.',
+  });
 
 export const SshConnectionProfileIdSchema = z.string().min(1).brand<'SshConnectionProfileId'>();
 export type SshConnectionProfileId = z.infer<typeof SshConnectionProfileIdSchema>;
@@ -29,19 +33,35 @@ const SshTargetFieldsSchema = z.object({
 });
 export const SshTargetSchema = SshTargetFieldsSchema.superRefine((value, context) => {
   if (value.source === 'ssh-config' && !value.configHost) {
-    context.addIssue({ code: 'custom', path: ['configHost'], message: 'OpenSSH config-backed targets require configHost.' });
+    context.addIssue({
+      code: 'custom',
+      path: ['configHost'],
+      message: 'OpenSSH config-backed targets require configHost.',
+    });
   }
 });
 export type SshTarget = z.infer<typeof SshTargetSchema>;
 
-export const SshTargetCreateSchema = SshTargetFieldsSchema.omit({ id: true, createdAt: true, updatedAt: true }).superRefine((value, context) => {
+export const SshTargetCreateSchema = SshTargetFieldsSchema.omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+}).superRefine((value, context) => {
   if (value.source === 'ssh-config' && !value.configHost) {
-    context.addIssue({ code: 'custom', path: ['configHost'], message: 'OpenSSH config-backed targets require configHost.' });
+    context.addIssue({
+      code: 'custom',
+      path: ['configHost'],
+      message: 'OpenSSH config-backed targets require configHost.',
+    });
   }
 });
 export type SshTargetCreate = z.infer<typeof SshTargetCreateSchema>;
 
-export const SshTargetUpdateSchema = SshTargetFieldsSchema.omit({ id: true, createdAt: true, updatedAt: true }).partial();
+export const SshTargetUpdateSchema = SshTargetFieldsSchema.omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+}).partial();
 export type SshTargetUpdate = z.infer<typeof SshTargetUpdateSchema>;
 
 export const SshConfigHostSummarySchema = z.object({

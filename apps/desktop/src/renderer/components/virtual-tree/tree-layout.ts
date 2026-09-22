@@ -8,11 +8,10 @@ export const TREE_ROW_INLINE_PADDING = 8;
 export const TREE_DISCLOSURE_COLUMN_WIDTH = 20;
 
 /** Returns the content inset for a tree row at the requested level. */
-export function getTreeRowContentInset(
-  level: number,
-  hasDisclosure: boolean,
-): number {
-  return level * TREE_LEVEL_INDENT
-    + TREE_ROW_INLINE_PADDING
-    + (hasDisclosure ? 0 : TREE_DISCLOSURE_COLUMN_WIDTH);
+export function getTreeRowContentInset(level: number, hasDisclosure: boolean): number {
+  return (
+    level * TREE_LEVEL_INDENT +
+    TREE_ROW_INLINE_PADDING +
+    (hasDisclosure ? 0 : TREE_DISCLOSURE_COLUMN_WIDTH)
+  );
 }

@@ -34,11 +34,13 @@ describe('Terminal link native access', () => {
     await expect(fixture.controller.open(params)).resolves.toBe('opened');
     await expect(fixture.controller.open(params)).resolves.toBe('opened');
 
-    expect(fixture.confirmations).toEqual([{
-      kind: 'authorize-directory',
-      directoryPath: '/outside',
-      targetPath: '/outside/report.txt',
-    }]);
+    expect(fixture.confirmations).toEqual([
+      {
+        kind: 'authorize-directory',
+        directoryPath: '/outside',
+        targetPath: '/outside/report.txt',
+      },
+    ]);
     expect(fixture.openedPaths).toEqual(['/outside/report.txt', '/outside/report.txt']);
   });
 
@@ -123,9 +125,10 @@ describe('Terminal link native access', () => {
   test('fails closed when the resolved target changes while confirmation is open', async () => {
     let resolution = 0;
     const fixture = createFixture({
-      target: () => resolution++ === 0
-        ? externalTarget('/outside/report.txt', 'file')
-        : externalTarget('/outside/changed.txt', 'file'),
+      target: () =>
+        resolution++ === 0
+          ? externalTarget('/outside/report.txt', 'file')
+          : externalTarget('/outside/changed.txt', 'file'),
       metadata: (path) => metadata(path, 'file'),
     });
 
@@ -137,9 +140,10 @@ describe('Terminal link native access', () => {
     let inspection = 0;
     const fixture = createFixture({
       target: externalTarget('/outside/report.txt', 'file'),
-      metadata: () => inspection++ === 0
-        ? metadata('/outside/report.txt', 'file', 0o100644, 1, 10)
-        : metadata('/outside/report.txt', 'file', 0o100755, 1, 11),
+      metadata: () =>
+        inspection++ === 0
+          ? metadata('/outside/report.txt', 'file', 0o100644, 1, 10)
+          : metadata('/outside/report.txt', 'file', 0o100755, 1, 11),
     });
 
     await expect(fixture.controller.open(params)).rejects.toThrow('changed');
@@ -153,7 +157,10 @@ describe('Terminal link native access', () => {
     const fixture = createFixture({
       target: externalTarget('/outside/report.txt', 'file'),
       metadata: metadata('/outside/report.txt', 'file'),
-      confirm: () => new Promise<boolean>((resolve) => { release = resolve; }),
+      confirm: () =>
+        new Promise<boolean>((resolve) => {
+          release = resolve;
+        }),
     });
 
     const first = fixture.controller.open(params);
@@ -169,7 +176,9 @@ describe('Terminal link native access', () => {
     expect(isDescendantOrEqual('/workspace-other/file', '/workspace')).toBe(false);
     expect(isExecutableTarget(metadata('/tmp/tool', 'file', 0o100755), 'linux')).toBe(true);
     expect(isExecutableTarget(metadata('C:\\Tools\\setup.exe', 'file'), 'win32')).toBe(true);
-    expect(isExecutableTarget(metadata('/Applications/Editor.app', 'directory'), 'darwin')).toBe(true);
+    expect(isExecutableTarget(metadata('/Applications/Editor.app', 'directory'), 'darwin')).toBe(
+      true,
+    );
   });
 });
 
@@ -185,16 +194,17 @@ function createFixture(input: {
   const workspaceResolutions: string[] = [];
   const dependencies: TerminalLinkAccessDependencies<string> = {
     platform: 'darwin',
-    resolveTarget: async () => typeof input.target === 'function' ? input.target() : input.target,
+    resolveTarget: async () => (typeof input.target === 'function' ? input.target() : input.target),
     resolveWorkspaceTarget: async (_workspaceId, relativePath) => {
       workspaceResolutions.push(relativePath);
       return { absolutePath: input.workspacePath ?? '/workspace/report.txt', kind: 'file' };
     },
-    inspectTarget: async (path) => typeof input.metadata === 'function' ? input.metadata(path) : input.metadata,
+    inspectTarget: async (path) =>
+      typeof input.metadata === 'function' ? input.metadata(path) : input.metadata,
     describeApplication: async () => input.application,
     confirm: async (request) => {
       confirmations.push(request);
-      return typeof input.confirm === 'function' ? input.confirm() : input.confirm ?? true;
+      return typeof input.confirm === 'function' ? input.confirm() : (input.confirm ?? true);
     },
     openPath: async (path) => {
       openedPaths.push(path);

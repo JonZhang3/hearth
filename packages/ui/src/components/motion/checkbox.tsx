@@ -1,12 +1,12 @@
-"use client";
+'use client';
 
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useId } from "react";
-import { EASE_OUT, SPRING_PRESS } from "@hearth/ui/lib/ease";
-import { cn } from "@hearth/ui/lib/utils";
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useId } from 'react';
+import { EASE_OUT, SPRING_PRESS } from '@hearth/ui/lib/ease';
+import { cn } from '@hearth/ui/lib/utils';
 
-const CHECK_PATH = "M5 13l4 4L19 7";
-const INDETERMINATE_PATH = "M6 12h12";
+const CHECK_PATH = 'M5 13l4 4L19 7';
+const INDETERMINATE_PATH = 'M6 12h12';
 
 export interface CheckboxProps {
   checked: boolean;
@@ -16,9 +16,9 @@ export interface CheckboxProps {
   label?: string;
   className?: string;
   id?: string;
-  "aria-label"?: string;
+  'aria-label'?: string;
   /** Associates an external message (e.g. a form error) with the control. */
-  "aria-describedby"?: string;
+  'aria-describedby'?: string;
 }
 
 export function Checkbox({
@@ -29,8 +29,8 @@ export function Checkbox({
   label,
   className,
   id: idProp,
-  "aria-label": ariaLabel,
-  "aria-describedby": ariaDescribedBy,
+  'aria-label': ariaLabel,
+  'aria-describedby': ariaDescribedBy,
 }: CheckboxProps) {
   const autoId = useId();
   const id = idProp ?? autoId;
@@ -41,39 +41,33 @@ export function Checkbox({
   return (
     <label
       htmlFor={id}
-      className={cn(
-        "inline-flex items-center gap-3",
-        disabled && "cursor-not-allowed",
-        className,
-      )}
+      className={cn('inline-flex items-center gap-3', disabled && 'cursor-not-allowed', className)}
     >
       <motion.button
         id={id}
         type="button"
         role="checkbox"
-        aria-checked={indeterminate ? "mixed" : checked}
+        aria-checked={indeterminate ? 'mixed' : checked}
         aria-label={ariaLabel}
         aria-describedby={ariaDescribedBy}
         disabled={disabled}
         onClick={() => !disabled && onCheckedChange(!checked)}
         whileTap={reduce || disabled ? undefined : { scale: 0.92 }}
         transition={SPRING_PRESS}
-        data-state={
-          checked ? "checked" : indeterminate ? "indeterminate" : "unchecked"
-        }
+        data-state={checked ? 'checked' : indeterminate ? 'indeterminate' : 'unchecked'}
         className={cn(
-          "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 outline-none transition-colors duration-200",
-          "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-          "disabled:cursor-not-allowed disabled:opacity-60",
+          'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 outline-none transition-colors duration-200',
+          'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+          'disabled:cursor-not-allowed disabled:opacity-60',
           showMark
-            ? "border-primary bg-primary text-primary-foreground"
-            : "border-muted-foreground/50 bg-background hover:border-muted-foreground",
+            ? 'border-primary bg-primary text-primary-foreground'
+            : 'border-muted-foreground/50 bg-background hover:border-muted-foreground',
         )}
       >
         <AnimatePresence initial={false}>
           {showMark ? (
             <motion.svg
-              key={indeterminate ? "indeterminate" : "checked"}
+              key={indeterminate ? 'indeterminate' : 'checked'}
               width="12"
               height="12"
               viewBox="0 0 24 24"
@@ -84,17 +78,11 @@ export function Checkbox({
               strokeLinejoin="round"
               initial={reduce ? { opacity: 1 } : { opacity: 0, scale: 0.5 }}
               animate={reduce ? { opacity: 1 } : { opacity: 1, scale: 1 }}
-              exit={
-                reduce
-                  ? { opacity: 0 }
-                  : { opacity: 0, scale: 0.5, filter: "blur(4px)" }
-              }
-              transition={
-                reduce ? { duration: 0 } : { duration: 0.16, ease: EASE_OUT }
-              }
+              exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.5, filter: 'blur(4px)' }}
+              transition={reduce ? { duration: 0 } : { duration: 0.16, ease: EASE_OUT }}
               aria-hidden
             >
-              <title>{indeterminate ? "Partially selected" : "Selected"}</title>
+              <title>{indeterminate ? 'Partially selected' : 'Selected'}</title>
               <motion.path
                 d={path}
                 initial={reduce ? { pathLength: 1 } : { pathLength: 0 }}
@@ -114,7 +102,7 @@ export function Checkbox({
         </AnimatePresence>
       </motion.button>
       {label ? (
-        <span className={cn("select-none text-sm text-foreground", disabled && "opacity-60")}>
+        <span className={cn('select-none text-sm text-foreground', disabled && 'opacity-60')}>
           {label}
         </span>
       ) : null}

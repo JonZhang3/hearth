@@ -6,19 +6,19 @@ Hearth persists product identities, user preferences, and bounded recovery state
 
 The main ownership rules are:
 
-| Data | Authority | Persisted Hearth representation |
-| --- | --- | --- |
-| Project and Workspace identity | Hearth plus filesystem/Git facts | Stable IDs, relationships, paths, VCS state, and nullable Git metadata in SQLite |
-| Workspace tabs and tools | Hearth | Versioned Workspace Session snapshot in SQLite |
-| Unsaved File/Git Diff edits | Hearth recovery state | Dirty draft and disk baseline inside the Workspace Session snapshot |
-| Application navigation | Hearth | Singleton Application Session snapshot in SQLite |
-| Provider configuration and model cache | Hearth and the configured Provider | Provider records, application settings, and validated model catalogs in SQLite |
-| Chat Threads and Timeline | Hearth | Append-only events plus validated Thread, Message, Activity, Provider session, and Turn projections in SQLite |
-| Git worktrees and repository content | Git and filesystem | Synchronized Workspace metadata only; no repository-content copy |
-| SSH targets | Hearth and explicitly imported OpenSSH configuration | Non-secret target configuration in SQLite |
-| Terminal output | Runtime terminal model | Bounded ANSI history files outside SQLite |
-| Electron profile data | Electron/Chromium | Operating-system application directories |
-| Window state | Electron Main | `window-size.json` under Electron `userData` |
+| Data                                   | Authority                                            | Persisted Hearth representation                                                                               |
+| -------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Project and Workspace identity         | Hearth plus filesystem/Git facts                     | Stable IDs, relationships, paths, VCS state, and nullable Git metadata in SQLite                              |
+| Workspace tabs and tools               | Hearth                                               | Versioned Workspace Session snapshot in SQLite                                                                |
+| Unsaved File/Git Diff edits            | Hearth recovery state                                | Dirty draft and disk baseline inside the Workspace Session snapshot                                           |
+| Application navigation                 | Hearth                                               | Singleton Application Session snapshot in SQLite                                                              |
+| Provider configuration and model cache | Hearth and the configured Provider                   | Provider records, application settings, and validated model catalogs in SQLite                                |
+| Chat Threads and Timeline              | Hearth                                               | Append-only events plus validated Thread, Message, Activity, Provider session, and Turn projections in SQLite |
+| Git worktrees and repository content   | Git and filesystem                                   | Synchronized Workspace metadata only; no repository-content copy                                              |
+| SSH targets                            | Hearth and explicitly imported OpenSSH configuration | Non-secret target configuration in SQLite                                                                     |
+| Terminal output                        | Runtime terminal model                               | Bounded ANSI history files outside SQLite                                                                     |
+| Electron profile data                  | Electron/Chromium                                    | Operating-system application directories                                                                      |
+| Window state                           | Electron Main                                        | `window-size.json` under Electron `userData`                                                                  |
 
 Workspace Chat tabs reference durable product Threads. Standalone Chat remains a placeholder and does not create an application-scoped Thread.
 

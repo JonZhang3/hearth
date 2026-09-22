@@ -7,9 +7,16 @@ test('streaming Markdown keeps completed blocks stable and reparses the tail', (
   expect(first[0]).toMatchObject({ content: 'First paragraph.\n\n', mutable: false });
   expect(first[1]).toMatchObject({ content: 'Second', mutable: true });
 
-  const next = streamingMarkdownBlocks('message:body', 'First paragraph.\n\nSecond paragraph.\n\nThird');
+  const next = streamingMarkdownBlocks(
+    'message:body',
+    'First paragraph.\n\nSecond paragraph.\n\nThird',
+  );
   expect(next[0]).toBe(first[0]);
-  expect(next.map(({ content }) => content)).toEqual(['First paragraph.\n\n', 'Second paragraph.\n\n', 'Third']);
+  expect(next.map(({ content }) => content)).toEqual([
+    'First paragraph.\n\n',
+    'Second paragraph.\n\n',
+    'Third',
+  ]);
   expect(next.map(({ mutable }) => mutable)).toEqual([false, false, true]);
 });
 

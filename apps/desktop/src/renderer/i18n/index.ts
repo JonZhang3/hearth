@@ -8,7 +8,11 @@ import {
   type SupportedLocale,
 } from '../../i18n/resources';
 
-export { SUPPORTED_LOCALES, TRANSLATION_CATALOGS, type SupportedLocale } from '../../i18n/resources';
+export {
+  SUPPORTED_LOCALES,
+  TRANSLATION_CATALOGS,
+  type SupportedLocale,
+} from '../../i18n/resources';
 
 /** Maps one BCP 47 language tag to the closest locale shipped by Hearth. */
 export function matchSupportedLocale(language: string): SupportedLocale | undefined {
@@ -59,7 +63,9 @@ export async function readPreferredLanguages(
 }
 
 /** Initializes the single Renderer i18n instance before React mounts. */
-export async function initializeI18n(preferredLanguages: readonly string[]): Promise<SupportedLocale> {
+export async function initializeI18n(
+  preferredLanguages: readonly string[],
+): Promise<SupportedLocale> {
   const locale = resolveSupportedLocale(preferredLanguages);
   await desktopI18n.use(initReactI18next).init({
     resources: I18NEXT_RESOURCES,

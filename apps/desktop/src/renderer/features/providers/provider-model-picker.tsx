@@ -1,17 +1,41 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type MutableRefObject } from 'react';
-import { ArrowDown01Icon, Search01Icon, StarIcon, Tick02Icon, ZapIcon } from '@hugeicons/core-free-icons';
+import {
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+  type MutableRefObject,
+} from 'react';
+import {
+  ArrowDown01Icon,
+  Search01Icon,
+  StarIcon,
+  Tick02Icon,
+  ZapIcon,
+} from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { ModelSelection, ProviderModel, ProviderSettingsEntry } from '@hearth/contracts';
 import { normalizeModelSelection } from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@hearth/ui/components/input-group';
-import { MorphPopover, MorphPopoverContent, MorphPopoverTrigger } from '@hearth/ui/components/motion/popover-morph';
+import {
+  MorphPopover,
+  MorphPopoverContent,
+  MorphPopoverTrigger,
+} from '@hearth/ui/components/motion/popover-morph';
 import { cn } from '@hearth/ui/lib/utils';
 import { useTranslation } from 'react-i18next';
 
 import { ProviderIcon } from './provider-icons';
-import { availableProviderModels, PROVIDER_MODEL_PREFERENCES_CHANGED, readProviderModelPreferences, writeProviderModelPreferences } from './provider-model-preferences';
+import {
+  availableProviderModels,
+  PROVIDER_MODEL_PREFERENCES_CHANGED,
+  readProviderModelPreferences,
+  writeProviderModelPreferences,
+} from './provider-model-preferences';
 
 export interface PickerModel {
   entry: ProviderSettingsEntry;
@@ -58,7 +82,10 @@ export interface ProviderModelCatalog {
 }
 
 /** Resolves the shared favorites/filter/search state behind every surface that lists Runtime models. */
-export function useProviderModelCatalog(entries: readonly ProviderSettingsEntry[], value: ModelSelection | null): ProviderModelCatalog {
+export function useProviderModelCatalog(
+  entries: readonly ProviderSettingsEntry[],
+  value: ModelSelection | null,
+): ProviderModelCatalog {
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<string>(value?.instanceId ?? 'favorites');
   const [preferenceRevision, setPreferenceRevision] = useState(0);
@@ -69,7 +96,10 @@ export function useProviderModelCatalog(entries: readonly ProviderSettingsEntry[
     return () => window.removeEventListener(PROVIDER_MODEL_PREFERENCES_CHANGED, refresh);
   }, []);
 
-  const availableEntries = useMemo(() => entries.filter((entry) => entry.config.enabled && entry.snapshot), [entries]);
+  const availableEntries = useMemo(
+    () => entries.filter((entry) => entry.config.enabled && entry.snapshot),
+    [entries],
+  );
   const models = useMemo(() => {
     const result: PickerModel[] = [];
     for (const entry of availableEntries) {
@@ -77,12 +107,19 @@ export function useProviderModelCatalog(entries: readonly ProviderSettingsEntry[
       const favorites = new Set(preferences.favoriteIds);
       const hidden = new Set(preferences.hiddenIds);
       for (const model of availableProviderModels(entry.snapshot?.models ?? [], preferences)) {
-        result.push({ entry, model, favorite: favorites.has(model.id), hidden: hidden.has(model.id) });
+        result.push({
+          entry,
+          model,
+          favorite: favorites.has(model.id),
+          hidden: hidden.has(model.id),
+        });
       }
     }
     return result;
   }, [availableEntries, preferenceRevision]);
-  const selected = models.find((item) => item.entry.config.instanceId === value?.instanceId && item.model.id === value.model);
+  const selected = models.find(
+    (item) => item.entry.config.instanceId === value?.instanceId && item.model.id === value.model,
+  );
 
   /** Updates a favorite without affecting the shared presentation order. */
   const toggleFavorite = (item: PickerModel) => {
@@ -107,7 +144,10 @@ export function useProviderModelCatalog(entries: readonly ProviderSettingsEntry[
   };
 }
 
-export interface ProviderModelTriggerButtonProps extends Omit<ComponentProps<typeof Button>, 'variant' | 'className' | 'disabled' | 'title' | 'children'> {
+export interface ProviderModelTriggerButtonProps extends Omit<
+  ComponentProps<typeof Button>,
+  'variant' | 'className' | 'disabled' | 'title' | 'children'
+> {
   selected: PickerModel | undefined;
   ariaLabel: string;
   disabled?: boolean;
@@ -125,7 +165,16 @@ export interface ProviderModelTriggerButtonProps extends Omit<ComponentProps<typ
  * clones its child with exactly those to wire up the toggle, so dropping any of them silently
  * disables the popover.
  */
-export function ProviderModelTriggerButton({ selected, ariaLabel, disabled, presentation = 'settings', compact = false, effortLabel, fastModeOn = false, ...rest }: ProviderModelTriggerButtonProps) {
+export function ProviderModelTriggerButton({
+  selected,
+  ariaLabel,
+  disabled,
+  presentation = 'settings',
+  compact = false,
+  effortLabel,
+  fastModeOn = false,
+  ...rest
+}: ProviderModelTriggerButtonProps) {
   const { t } = useTranslation();
   return (
     <Button
@@ -146,32 +195,79 @@ export function ProviderModelTriggerButton({ selected, ariaLabel, disabled, pres
       title={compact && selected ? selected.model.name : undefined}
     >
       <span className="flex min-w-0 items-center gap-1.5">
-        {selected ? <ProviderIcon kind={selected.entry.config.kind} displayName={selected.entry.config.displayName} className="size-3.5" /> : null}
-        <span className={cn('truncate', !selected && 'text-muted-foreground', compact && selected && 'sr-only')}>
+        {selected ? (
+          <ProviderIcon
+            kind={selected.entry.config.kind}
+            displayName={selected.entry.config.displayName}
+            className="size-3.5"
+          />
+        ) : null}
+        <span
+          className={cn(
+            'truncate',
+            !selected && 'text-muted-foreground',
+            compact && selected && 'sr-only',
+          )}
+        >
           {selected?.model.name ?? t('settings.providers.noModels')}
-          {effortLabel && !compact ? <span className="text-muted-foreground"> {effortLabel}</span> : null}
+          {effortLabel && !compact ? (
+            <span className="text-muted-foreground"> {effortLabel}</span>
+          ) : null}
         </span>
-        {fastModeOn && !compact ? <HugeiconsIcon icon={ZapIcon} className="size-3 shrink-0 fill-current text-amber-500" aria-hidden="true" /> : null}
+        {fastModeOn && !compact ? (
+          <HugeiconsIcon
+            icon={ZapIcon}
+            className="size-3 shrink-0 fill-current text-amber-500"
+            aria-hidden="true"
+          />
+        ) : null}
       </span>
-      <HugeiconsIcon icon={ArrowDown01Icon} className={cn('size-3.5 opacity-60', compact && selected && 'hidden')} aria-hidden="true" />
+      <HugeiconsIcon
+        icon={ArrowDown01Icon}
+        className={cn('size-3.5 opacity-60', compact && selected && 'hidden')}
+        aria-hidden="true"
+      />
     </Button>
   );
 }
 
 /** Selects cached Runtime models through one shared Settings and composer surface. */
-export function ProviderModelPicker({ entries, value, ariaLabel, disabled, presentation = 'settings', compact = false, collisionBoundaryRef, onChange }: ProviderModelPickerProps) {
+export function ProviderModelPicker({
+  entries,
+  value,
+  ariaLabel,
+  disabled,
+  presentation = 'settings',
+  compact = false,
+  collisionBoundaryRef,
+  onChange,
+}: ProviderModelPickerProps) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const catalog = useProviderModelCatalog(entries, value);
 
   /** Persists a model selection and dismisses the controlled menu. */
   const choose = (item: PickerModel) => {
-    onChange(normalizeModelSelection({ instanceId: item.entry.config.instanceId, model: item.model.id }, item.model));
+    onChange(
+      normalizeModelSelection(
+        { instanceId: item.entry.config.instanceId, model: item.model.id },
+        item.model,
+      ),
+    );
     setOpen(false);
     requestAnimationFrame(() => triggerRef.current?.focus());
   };
 
-  const trigger = <ProviderModelTriggerButton ref={triggerRef} selected={catalog.selected} ariaLabel={ariaLabel} disabled={disabled} presentation={presentation} compact={compact} />;
+  const trigger = (
+    <ProviderModelTriggerButton
+      ref={triggerRef}
+      selected={catalog.selected}
+      ariaLabel={ariaLabel}
+      disabled={disabled}
+      presentation={presentation}
+      compact={compact}
+    />
+  );
 
   if (disabled) return trigger;
 
@@ -212,18 +308,40 @@ export function ProviderModelPicker({ entries, value, ariaLabel, disabled, prese
 }
 
 /** Mounts virtualizer state together with the Context Menu viewport so the first measurement has a scroll element. */
-export function ProviderModelMenuContent({ activeGroup, ariaLabel, availableEntries, models, query, selectedValue, onChoose, onGroupChange, onQueryChange, onToggleFavorite }: ProviderModelMenuContentProps) {
+export function ProviderModelMenuContent({
+  activeGroup,
+  ariaLabel,
+  availableEntries,
+  models,
+  query,
+  selectedValue,
+  onChoose,
+  onGroupChange,
+  onQueryChange,
+  onToggleFavorite,
+}: ProviderModelMenuContentProps) {
   const { t } = useTranslation();
   const deferredQuery = useDeferredValue(query.trim().toLocaleLowerCase());
   const [activeIndex, setActiveIndex] = useState(-1);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const visibleModels = useMemo(() => models.filter((item) => {
-    if (item.hidden) return false;
-    if (activeGroup === 'favorites' ? !item.favorite : item.entry.config.instanceId !== activeGroup) return false;
-    if (!deferredQuery) return true;
-    return `${item.model.name} ${item.model.id} ${item.entry.config.displayName}`.toLocaleLowerCase().includes(deferredQuery);
-  }), [activeGroup, deferredQuery, models]);
+  const visibleModels = useMemo(
+    () =>
+      models.filter((item) => {
+        if (item.hidden) return false;
+        if (
+          activeGroup === 'favorites'
+            ? !item.favorite
+            : item.entry.config.instanceId !== activeGroup
+        )
+          return false;
+        if (!deferredQuery) return true;
+        return `${item.model.name} ${item.model.id} ${item.entry.config.displayName}`
+          .toLocaleLowerCase()
+          .includes(deferredQuery);
+      }),
+    [activeGroup, deferredQuery, models],
+  );
   const virtualizer = useVirtualizer({
     count: visibleModels.length,
     getScrollElement: () => viewportRef.current,
@@ -278,11 +396,18 @@ export function ProviderModelMenuContent({ activeGroup, ariaLabel, availableEntr
 
   return (
     <div className="flex h-full min-h-0">
-      <nav className="flex w-16 shrink-0 flex-col items-center gap-1 border-r bg-muted/25 p-2" aria-label={t('settings.sections.providers')}>
+      <nav
+        className="flex w-16 shrink-0 flex-col items-center gap-1 border-r bg-muted/25 p-2"
+        aria-label={t('settings.sections.providers')}
+      >
         <Button
           variant="ghost"
           size="icon-lg"
-          className={cn('rounded-xl', activeGroup === 'favorites' && 'rounded-lg bg-foreground/[0.09] text-foreground ring-1 ring-foreground/20 shadow-xs hover:bg-foreground/[0.12]')}
+          className={cn(
+            'rounded-xl',
+            activeGroup === 'favorites' &&
+              'rounded-lg bg-foreground/[0.09] text-foreground ring-1 ring-foreground/20 shadow-xs hover:bg-foreground/[0.12]',
+          )}
           title={t('settings.providers.favorite')}
           aria-label={t('settings.providers.favorite')}
           aria-pressed={activeGroup === 'favorites'}
@@ -298,20 +423,30 @@ export function ProviderModelMenuContent({ activeGroup, ariaLabel, availableEntr
               key={entry.config.instanceId}
               variant="ghost"
               size="icon-lg"
-              className={cn('rounded-xl', active && 'rounded-lg bg-foreground/[0.09] text-foreground ring-1 ring-foreground/20 shadow-xs hover:bg-foreground/[0.12]')}
+              className={cn(
+                'rounded-xl',
+                active &&
+                  'rounded-lg bg-foreground/[0.09] text-foreground ring-1 ring-foreground/20 shadow-xs hover:bg-foreground/[0.12]',
+              )}
               title={entry.config.displayName}
               aria-label={entry.config.displayName}
               aria-pressed={active}
               onClick={() => onGroupChange(entry.config.instanceId)}
             >
-              <ProviderIcon kind={entry.config.kind} displayName={entry.config.displayName} className="size-3.5" />
+              <ProviderIcon
+                kind={entry.config.kind}
+                displayName={entry.config.displayName}
+                className="size-3.5"
+              />
             </Button>
           );
         })}
       </nav>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col p-2">
         <InputGroup className="mb-2 shrink-0">
-          <InputGroupAddon><HugeiconsIcon icon={Search01Icon} aria-hidden="true" /></InputGroupAddon>
+          <InputGroupAddon>
+            <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
+          </InputGroupAddon>
           <InputGroupInput
             ref={searchInputRef}
             value={query}
@@ -320,32 +455,78 @@ export function ProviderModelMenuContent({ activeGroup, ariaLabel, availableEntr
             onKeyDown={handleSearchKeyDown}
           />
         </InputGroup>
-        <div ref={viewportRef} className="app-scrollbar min-h-0 flex-1 overflow-auto" role="listbox" aria-label={ariaLabel}>
+        <div
+          ref={viewportRef}
+          className="app-scrollbar min-h-0 flex-1 overflow-auto"
+          role="listbox"
+          aria-label={ariaLabel}
+        >
           {visibleModels.length > 0 ? (
             <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((row) => {
                 const item = visibleModels[row.index];
-                const selectedRow = item.entry.config.instanceId === selectedValue?.instanceId && item.model.id === selectedValue.model;
+                const selectedRow =
+                  item.entry.config.instanceId === selectedValue?.instanceId &&
+                  item.model.id === selectedValue.model;
                 return (
-                  <div key={`${item.entry.config.instanceId}:${item.model.id}`} className="absolute top-0 left-0 flex w-full items-center gap-2 px-1" style={{ height: row.size, transform: `translateY(${row.start}px)` }}>
-                    <button type="button" role="option" aria-selected={selectedRow} className={cn('flex min-w-0 flex-1 items-center rounded-md px-2 py-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring', row.index === activeIndex && 'bg-muted/70')} onClick={() => onChoose(item)} onFocus={() => setActiveIndex(row.index)}>
+                  <div
+                    key={`${item.entry.config.instanceId}:${item.model.id}`}
+                    className="absolute top-0 left-0 flex w-full items-center gap-2 px-1"
+                    style={{ height: row.size, transform: `translateY(${row.start}px)` }}
+                  >
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={selectedRow}
+                      className={cn(
+                        'flex min-w-0 flex-1 items-center rounded-md px-2 py-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
+                        row.index === activeIndex && 'bg-muted/70',
+                      )}
+                      onClick={() => onChoose(item)}
+                      onFocus={() => setActiveIndex(row.index)}
+                    >
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-normal">{item.model.name}</span>
                         <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                          <ProviderIcon kind={item.entry.config.kind} displayName={item.entry.config.displayName} className="size-3.5 shrink-0" />
-                          <span className="truncate">{item.entry.config.displayName} · {item.model.id}</span>
+                          <ProviderIcon
+                            kind={item.entry.config.kind}
+                            displayName={item.entry.config.displayName}
+                            className="size-3.5 shrink-0"
+                          />
+                          <span className="truncate">
+                            {item.entry.config.displayName} · {item.model.id}
+                          </span>
                         </span>
                       </span>
-                      {selectedRow ? <HugeiconsIcon icon={Tick02Icon} className="size-4" aria-hidden="true" /> : null}
+                      {selectedRow ? (
+                        <HugeiconsIcon icon={Tick02Icon} className="size-4" aria-hidden="true" />
+                      ) : null}
                     </button>
-                    <Button variant="ghost" size="icon-sm" aria-label={t('settings.providers.favorite')} aria-pressed={item.favorite} onClick={() => onToggleFavorite(item)}>
-                      <HugeiconsIcon icon={StarIcon} className={cn('size-4', item.favorite ? 'fill-current text-primary' : 'text-muted-foreground')} aria-hidden="true" />
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t('settings.providers.favorite')}
+                      aria-pressed={item.favorite}
+                      onClick={() => onToggleFavorite(item)}
+                    >
+                      <HugeiconsIcon
+                        icon={StarIcon}
+                        className={cn(
+                          'size-4',
+                          item.favorite ? 'fill-current text-primary' : 'text-muted-foreground',
+                        )}
+                        aria-hidden="true"
+                      />
                     </Button>
                   </div>
                 );
               })}
             </div>
-          ) : <p className="p-6 text-center text-muted-foreground">{t('settings.providers.noModels')}</p>}
+          ) : (
+            <p className="p-6 text-center text-muted-foreground">
+              {t('settings.providers.noModels')}
+            </p>
+          )}
         </div>
       </div>
     </div>

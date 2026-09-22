@@ -13,7 +13,10 @@ export type TurnId = z.infer<typeof TurnIdSchema>;
 export const ProviderInstanceIdSchema = z.string().min(1).brand<'ProviderInstanceId'>();
 export type ProviderInstanceId = z.infer<typeof ProviderInstanceIdSchema>;
 
-export const ModelSelectionOptionsSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
+export const ModelSelectionOptionsSchema = z.record(
+  z.string(),
+  z.union([z.string(), z.number(), z.boolean()]),
+);
 export type ModelSelectionOptions = z.infer<typeof ModelSelectionOptionsSchema>;
 
 export const ModelSelectionSchema = z.object({
@@ -23,10 +26,69 @@ export const ModelSelectionSchema = z.object({
 });
 export type ModelSelection = z.infer<typeof ModelSelectionSchema>;
 
-const CodexFeatureSchema = z.enum(['turn.steer', 'thread.read', 'thread.fork', 'thread.revert', 'model.list', 'skills.list', 'mcp.status', 'mcp.oauth', 'account.usage', 'account.rateLimits', 'approval', 'userInput']);
-const ClaudeFeatureSchema = z.enum(['turn.steer', 'session.fork', 'files.rewind', 'session.configure', 'models.list', 'commands.list', 'agents.list', 'skills.reload', 'mcp.status', 'usage.context', 'permission', 'userInput']);
-const OpenCodeFeatureSchema = z.enum(['turn.steer', 'session.messages', 'session.fork', 'session.revert', 'session.unrevert', 'session.diff', 'commands.list', 'commands.run', 'agents.list', 'mcp.status', 'mcp.connect', 'mcp.disconnect', 'mcp.oauth', 'permission', 'question']);
-const PiFeatureSchema = z.enum(['turn.steer', 'turn.followUp', 'turn.clearQueue', 'session.fork', 'session.navigateTree', 'session.compact', 'session.stats', 'session.setModel', 'session.setThinkingLevel', 'resources.skills', 'resources.extensions', 'resources.agents', 'resources.commands', 'resources.reload', 'commands.run', 'extensionUi']);
+const CodexFeatureSchema = z.enum([
+  'turn.steer',
+  'thread.read',
+  'thread.fork',
+  'thread.revert',
+  'model.list',
+  'skills.list',
+  'mcp.status',
+  'mcp.oauth',
+  'account.usage',
+  'account.rateLimits',
+  'approval',
+  'userInput',
+]);
+const ClaudeFeatureSchema = z.enum([
+  'turn.steer',
+  'session.fork',
+  'files.rewind',
+  'session.configure',
+  'models.list',
+  'commands.list',
+  'agents.list',
+  'skills.reload',
+  'mcp.status',
+  'usage.context',
+  'permission',
+  'userInput',
+]);
+const OpenCodeFeatureSchema = z.enum([
+  'turn.steer',
+  'session.messages',
+  'session.fork',
+  'session.revert',
+  'session.unrevert',
+  'session.diff',
+  'commands.list',
+  'commands.run',
+  'agents.list',
+  'mcp.status',
+  'mcp.connect',
+  'mcp.disconnect',
+  'mcp.oauth',
+  'permission',
+  'question',
+]);
+const PiFeatureSchema = z.enum([
+  'turn.steer',
+  'turn.followUp',
+  'turn.clearQueue',
+  'session.fork',
+  'session.navigateTree',
+  'session.compact',
+  'session.stats',
+  'session.setModel',
+  'session.setThinkingLevel',
+  'resources.skills',
+  'resources.extensions',
+  'resources.agents',
+  'resources.commands',
+  'resources.reload',
+  'commands.run',
+  'extensionUi',
+]);
 
 /** Provider-native capabilities. Features are not assumed to be interchangeable. */
 export const ProviderCapabilitiesSchema = z.discriminatedUnion('provider', [
@@ -159,7 +221,15 @@ export const ProviderResumeCursorSchema = z.discriminatedUnion('provider', [
 ]);
 export type ProviderResumeCursor = z.infer<typeof ProviderResumeCursorSchema>;
 
-export const ProviderSessionStatusSchema = z.enum(['starting', 'ready', 'running', 'interrupted', 'recoveryFailed', 'error', 'stopped']);
+export const ProviderSessionStatusSchema = z.enum([
+  'starting',
+  'ready',
+  'running',
+  'interrupted',
+  'recoveryFailed',
+  'error',
+  'stopped',
+]);
 export type ProviderSessionStatus = z.infer<typeof ProviderSessionStatusSchema>;
 
 export const ProviderSessionSchema = z.object({
@@ -178,7 +248,10 @@ export const ProviderSessionSchema = z.object({
 });
 export type ProviderSession = z.infer<typeof ProviderSessionSchema>;
 
-export const ApprovalDecisionSchema = z.union([z.enum(['accept', 'acceptForSession', 'decline', 'cancel']), z.string().regex(/^option:\d+$/)]);
+export const ApprovalDecisionSchema = z.union([
+  z.enum(['accept', 'acceptForSession', 'decline', 'cancel']),
+  z.string().regex(/^option:\d+$/),
+]);
 export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
 export const StartSessionInputSchema = z.object({
   threadId: ThreadIdSchema.optional(),
@@ -211,7 +284,10 @@ export const ApprovalResponseInputSchema = z.object({
 });
 export type ApprovalResponseInput = z.infer<typeof ApprovalResponseInputSchema>;
 /** Preserves whether each submitted answer came from choices or custom text. */
-export const UserInputAnswerDetailsSchema = z.record(z.string(), z.object({ selected: z.array(z.string()), custom: z.string().optional() }));
+export const UserInputAnswerDetailsSchema = z.record(
+  z.string(),
+  z.object({ selected: z.array(z.string()), custom: z.string().optional() }),
+);
 export type UserInputAnswerDetails = z.infer<typeof UserInputAnswerDetailsSchema>;
 export const UserInputResponseSchema = z.object({
   threadId: ThreadIdSchema,
@@ -251,7 +327,22 @@ export type ProviderMaintenanceAction = z.infer<typeof ProviderMaintenanceAction
 export const ProviderMaintenanceMethodSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
-  packageManager: z.enum(['npm', 'bun', 'pnpm', 'yarn', 'homebrew', 'winget', 'apt', 'dnf', 'apk', 'scoop', 'chocolatey', 'standalone', 'native', 'documentation']),
+  packageManager: z.enum([
+    'npm',
+    'bun',
+    'pnpm',
+    'yarn',
+    'homebrew',
+    'winget',
+    'apt',
+    'dnf',
+    'apk',
+    'scoop',
+    'chocolatey',
+    'standalone',
+    'native',
+    'documentation',
+  ]),
   actions: z.array(ProviderMaintenanceActionSchema).min(1),
   direct: z.boolean(),
   commandPreview: z.string().min(1).optional(),
@@ -304,7 +395,10 @@ export const ProviderApplicationSettingsSchema = z.object({
   checkForUpdates: z.boolean().default(true),
   defaultChatModel: ModelSelectionSchema.nullable().default(null),
   commitMessageModel: ModelSelectionSchema.nullable().default(null),
-  commitMessagePrompt: z.string().max(MAX_COMMIT_MESSAGE_PROMPT_LENGTH).default(DEFAULT_COMMIT_MESSAGE_PROMPT),
+  commitMessagePrompt: z
+    .string()
+    .max(MAX_COMMIT_MESSAGE_PROMPT_LENGTH)
+    .default(DEFAULT_COMMIT_MESSAGE_PROMPT),
 });
 export type ProviderApplicationSettings = z.infer<typeof ProviderApplicationSettingsSchema>;
 export const ProviderApplicationSettingsPatchSchema = z
@@ -316,7 +410,9 @@ export const ProviderApplicationSettingsPatchSchema = z
     commitMessagePrompt: z.string().max(MAX_COMMIT_MESSAGE_PROMPT_LENGTH).optional(),
   })
   .strict();
-export type ProviderApplicationSettingsPatch = z.infer<typeof ProviderApplicationSettingsPatchSchema>;
+export type ProviderApplicationSettingsPatch = z.infer<
+  typeof ProviderApplicationSettingsPatchSchema
+>;
 
 export const ProviderMaintenancePrepareInputSchema = z
   .object({
@@ -326,7 +422,10 @@ export const ProviderMaintenancePrepareInputSchema = z
   })
   .strict();
 export type ProviderMaintenancePrepareInput = z.infer<typeof ProviderMaintenancePrepareInputSchema>;
-export const ProviderMaintenanceResolutionIdSchema = z.string().uuid().brand<'ProviderMaintenanceResolutionId'>();
+export const ProviderMaintenanceResolutionIdSchema = z
+  .string()
+  .uuid()
+  .brand<'ProviderMaintenanceResolutionId'>();
 export type ProviderMaintenanceResolutionId = z.infer<typeof ProviderMaintenanceResolutionIdSchema>;
 export const ProviderMaintenancePreviewSchema = z.object({
   resolutionId: ProviderMaintenanceResolutionIdSchema,
@@ -355,15 +454,22 @@ export type GenerateCommitMessageInput = z.infer<typeof GenerateCommitMessageInp
 export const CancelCommitMessageGenerationInputSchema = z
   .object({ workspaceId: z.string().min(1).brand<'WorkspaceId'>() })
   .strict();
-export type CancelCommitMessageGenerationInput = z.infer<typeof CancelCommitMessageGenerationInputSchema>;
+export type CancelCommitMessageGenerationInput = z.infer<
+  typeof CancelCommitMessageGenerationInputSchema
+>;
 export const CancelCommitMessageGenerationResultSchema = z.object({
   cancelled: z.boolean(),
 });
-export type CancelCommitMessageGenerationResult = z.infer<typeof CancelCommitMessageGenerationResultSchema>;
+export type CancelCommitMessageGenerationResult = z.infer<
+  typeof CancelCommitMessageGenerationResultSchema
+>;
 export const GenerateCommitMessageResultSchema = z.discriminatedUnion('status', [
   z.object({
     status: z.literal('completed'),
-    message: z.string().min(1).max(32 * 1024),
+    message: z
+      .string()
+      .min(1)
+      .max(32 * 1024),
     source: z.enum(['staged', 'working-tree']),
   }),
   z.object({

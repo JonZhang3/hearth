@@ -1,8 +1,15 @@
 import type { GitHistoryItem } from '@hearth/contracts';
 
 export const HISTORY_GRAPH_COLORS = [
-  'current', 'upstream', 'base', 'comparison',
-  'lane-1', 'lane-2', 'lane-3', 'lane-4', 'lane-5',
+  'current',
+  'upstream',
+  'base',
+  'comparison',
+  'lane-1',
+  'lane-2',
+  'lane-3',
+  'lane-4',
+  'lane-5',
 ] as const;
 
 export type HistoryGraphColor = (typeof HISTORY_GRAPH_COLORS)[number];
@@ -44,7 +51,9 @@ export const EMPTY_HISTORY_GRAPH_STATE: HistoryGraphState = { lanes: [], colorIn
 const HISTORY_GRAPH_LANE_COLORS = HISTORY_GRAPH_COLORS.slice(4);
 
 /** Builds semantic colors first and marks other selected refs to inherit their node lane. */
-function createReferenceColorMap(anchors?: HistoryGraphAnchors): Map<string, HistoryGraphColor | undefined> {
+function createReferenceColorMap(
+  anchors?: HistoryGraphAnchors,
+): Map<string, HistoryGraphColor | undefined> {
   const colors = new Map<string, HistoryGraphColor | undefined>();
   if (anchors?.currentRef) colors.set(anchors.currentRef, 'current');
   if (anchors?.upstreamRef) colors.set(anchors.upstreamRef, 'upstream');
@@ -85,10 +94,12 @@ function getReferenceColors(
   colors: ReadonlyMap<string, HistoryGraphColor | undefined>,
   nodeColor: HistoryGraphColor,
 ): Readonly<Record<string, HistoryGraphColor>> {
-  return Object.fromEntries(item.refs.flatMap((ref) => {
-    if (!colors.has(ref.fullName)) return [];
-    return [[ref.fullName, colors.get(ref.fullName) ?? nodeColor]];
-  }));
+  return Object.fromEntries(
+    item.refs.flatMap((ref) => {
+      if (!colors.has(ref.fullName)) return [];
+      return [[ref.fullName, colors.get(ref.fullName) ?? nodeColor]];
+    }),
+  );
 }
 
 /** Projects accumulated commits into stable topology lanes in display order. */
@@ -117,7 +128,10 @@ export function projectHistoryGraphPage(
       for (const lane of inputLanes) {
         if (lane.id === item.id) {
           if (!firstParentAdded) {
-            outputLanes.push({ id: item.parentIds[0] ?? item.id, color: getLabelColor(item, referenceColors, headColors) ?? lane.color });
+            outputLanes.push({
+              id: item.parentIds[0] ?? item.id,
+              color: getLabelColor(item, referenceColors, headColors) ?? lane.color,
+            });
             firstParentAdded = true;
           }
           continue;
@@ -126,7 +140,11 @@ export function projectHistoryGraphPage(
       }
     }
 
-    for (let parentIndex = firstParentAdded ? 1 : 0; parentIndex < item.parentIds.length; parentIndex += 1) {
+    for (
+      let parentIndex = firstParentAdded ? 1 : 0;
+      parentIndex < item.parentIds.length;
+      parentIndex += 1
+    ) {
       let color = parentIndex === 0 ? getLabelColor(item, referenceColors, headColors) : undefined;
       if (parentIndex > 0) {
         const parent = itemById.get(item.parentIds[parentIndex] ?? '');
@@ -141,8 +159,11 @@ export function projectHistoryGraphPage(
 
     const inputIndex = inputLanes.findIndex((lane) => lane.id === item.id);
     const nodeLane = inputIndex === -1 ? inputLanes.length : inputIndex;
-    const nodeColor = outputLanes[nodeLane]?.color ?? inputLanes[nodeLane]?.color
-      ?? getLabelColor(item, referenceColors, headColors) ?? 'lane-1';
+    const nodeColor =
+      outputLanes[nodeLane]?.color ??
+      inputLanes[nodeLane]?.color ??
+      getLabelColor(item, referenceColors, headColors) ??
+      'lane-1';
     rows.push({
       item,
       inputLanes,
@@ -175,7 +196,9 @@ function projectFilteredHistory(
     rows.push({
       item,
       inputLanes: previousItem ? [{ id: item.id, color: nodeColor }] : [],
-      outputLanes: item.parentIds.length ? [{ id: item.parentIds[0] ?? item.id, color: nodeColor }] : [],
+      outputLanes: item.parentIds.length
+        ? [{ id: item.parentIds[0] ?? item.id, color: nodeColor }]
+        : [],
       nodeLane: 0,
       nodeColor,
       referenceColors: getReferenceColors(item, colors, nodeColor),
@@ -187,7 +210,9 @@ function projectFilteredHistory(
   return {
     rows,
     state: {
-      lanes: lastItem?.parentIds.length ? [{ id: lastItem.parentIds[0] ?? '', color: rows.at(-1)?.nodeColor ?? 'current' }] : [],
+      lanes: lastItem?.parentIds.length
+        ? [{ id: lastItem.parentIds[0] ?? '', color: rows.at(-1)?.nodeColor ?? 'current' }]
+        : [],
       previousItem,
       colorIndex: initialState.colorIndex ?? -1,
     },

@@ -1,4 +1,9 @@
-import type { GitFileStatus, GitHistoryAuthor, GitHistoryItem, WorkspaceId } from '@hearth/contracts';
+import type {
+  GitFileStatus,
+  GitHistoryAuthor,
+  GitHistoryItem,
+  WorkspaceId,
+} from '@hearth/contracts';
 import type { HistoryDatePreset } from './source-control-history-filter';
 
 export interface SourceControlViewState {
@@ -14,7 +19,9 @@ export interface SourceControlViewState {
   historyCustomBefore: string;
   historyDatePreset: HistoryDatePreset;
   historyError?: string;
-  historyFiles: Readonly<Record<string, Array<{ path: string; previousPath?: string; status: GitFileStatus }>>>;
+  historyFiles: Readonly<
+    Record<string, Array<{ path: string; previousPath?: string; status: GitFileStatus }>>
+  >;
   historyQuery: string;
   historyRevision: number;
   historyScrollTop: number;
@@ -25,11 +32,16 @@ export interface SourceControlViewState {
 
 const states = new Map<WorkspaceId, SourceControlViewState>();
 
-export function readSourceControlViewState(workspaceId: WorkspaceId): SourceControlViewState | undefined {
+export function readSourceControlViewState(
+  workspaceId: WorkspaceId,
+): SourceControlViewState | undefined {
   return states.get(workspaceId);
 }
 
-export function writeSourceControlViewState(workspaceId: WorkspaceId, state: SourceControlViewState): void {
+export function writeSourceControlViewState(
+  workspaceId: WorkspaceId,
+  state: SourceControlViewState,
+): void {
   states.delete(workspaceId);
   states.set(workspaceId, state);
   while (states.size > 12) states.delete(states.keys().next().value!);

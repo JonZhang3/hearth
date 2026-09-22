@@ -3,7 +3,10 @@ import { buildWslAgentHookRelaySource } from './wsl-agent-hook-relay.ts';
 
 describe('WSL Agent hook relay', () => {
   test('builds a guest-local relay and marker-scoped installers', () => {
-    const source = buildWslAgentHookRelaySource('// hearth-agent-session\nopen-code', '// hearth-agent-session\npi');
+    const source = buildWslAgentHookRelaySource(
+      '// hearth-agent-session\nopen-code',
+      '// hearth-agent-session\npi',
+    );
     expect(source).toContain("server.listen(0, '127.0.0.1'");
     expect(source).toContain("crypto.createHash('sha256')");
     expect(source).toContain("[features]', 'hooks = true");

@@ -116,16 +116,32 @@ function SourceControlRowAction({
   const [tooltipLabel, setTooltipLabel] = useState(label);
 
   return (
-    <Tooltip onOpenChange={(open) => {
-      // Read the current row binding because virtual slots are recycled.
-      if (open) setTooltipLabel(buttonRef.current?.getAttribute('aria-label') ?? label);
-    }}>
+    <Tooltip
+      onOpenChange={(open) => {
+        // Read the current row binding because virtual slots are recycled.
+        if (open) setTooltipLabel(buttonRef.current?.getAttribute('aria-label') ?? label);
+      }}
+    >
       <TooltipTrigger asChild>
-        <Button ref={buttonRef} type="button" variant="ghost" size="icon-xs" data-change-action={action} aria-label={label}>
-          <HugeiconsIcon icon={icon} data-icon="inline-start" strokeWidth={1.75} aria-hidden="true" />
+        <Button
+          ref={buttonRef}
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          data-change-action={action}
+          aria-label={label}
+        >
+          <HugeiconsIcon
+            icon={icon}
+            data-icon="inline-start"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
         </Button>
       </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={6}>{tooltipLabel}</TooltipContent>
+      <TooltipContent side="bottom" sideOffset={6}>
+        {tooltipLabel}
+      </TooltipContent>
     </Tooltip>
   );
 }
@@ -137,9 +153,30 @@ function renderSourceControlRowSlot(labels: SourceControlRowLabels) {
       data-slot="source-control-tree-item"
       className="group relative flex h-8 w-full min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded-md pe-4 text-sm transition-colors hover:bg-accent"
     >
-      <span data-row-chevron className="inline-flex transition-transform duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"><HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="size-4 text-muted-foreground" /></span>
-      <span data-row-folder-closed><HugeiconsIcon icon={Folder01Icon} strokeWidth={1.6} className="size-4 text-muted-foreground" /></span>
-      <span data-row-folder-open><HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.6} className="size-4 text-muted-foreground" /></span>
+      <span
+        data-row-chevron
+        className="inline-flex transition-transform duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+      >
+        <HugeiconsIcon
+          icon={ArrowDown01Icon}
+          strokeWidth={2}
+          className="size-4 text-muted-foreground"
+        />
+      </span>
+      <span data-row-folder-closed>
+        <HugeiconsIcon
+          icon={Folder01Icon}
+          strokeWidth={1.6}
+          className="size-4 text-muted-foreground"
+        />
+      </span>
+      <span data-row-folder-open>
+        <HugeiconsIcon
+          icon={FolderOpenIcon}
+          strokeWidth={1.6}
+          className="size-4 text-muted-foreground"
+        />
+      </span>
       <span data-row-file className="size-4 shrink-0" />
       <span className="flex min-w-0 flex-1 items-center gap-1">
         <span data-row-name className="min-w-0 truncate" />
@@ -191,7 +228,12 @@ function connectSourceControlRowSlot(root: HTMLDivElement): SourceControlRowSlot
 }
 
 /** Applies accessible disabled semantics without disabling Tooltip pointer events. */
-function bindAction(button: HTMLButtonElement, visible: boolean, busy: boolean, label: string): void {
+function bindAction(
+  button: HTMLButtonElement,
+  visible: boolean,
+  busy: boolean,
+  label: string,
+): void {
   button.hidden = !visible;
   button.setAttribute('aria-label', label);
   button.setAttribute('aria-disabled', String(busy));
@@ -206,80 +248,112 @@ export function useSourceControlRowAdapter({
   formatNumber,
   labels,
   openingAreas,
-}: SourceControlRowAdapterOptions): VirtualTreeRowAdapter<SourceControlTreeRow, SourceControlRowSlot> {
+}: SourceControlRowAdapterOptions): VirtualTreeRowAdapter<
+  SourceControlTreeRow,
+  SourceControlRowSlot
+> {
   const { resolvedTheme } = useTheme();
   useInsertionEffect(ensureFileTypeIconSprite, []);
-  const bindSlot = useCallback((slot: SourceControlRowSlot, row: SourceControlTreeRow, index: number): boolean => {
-    const isArea = row.kind === 'area';
-    const isDirectory = row.kind === 'directory';
-    const isFile = row.kind === 'file';
-    const hasSecondaryLabel = row.secondaryLabel.length > 0;
-    const isExpandable = isArea || isDirectory;
-    const hasGroupSpacing = isArea && index > 0;
-    const expanded = row.expanded && !(isArea && closingAreas.has(row.area));
-    const change = row.change;
-    const hasDelete = row.area === 'untracked' && row.actions.discard.length > 0;
-    const hasDiscard = row.area !== 'untracked' && row.actions.discard.length > 0;
-    const hasStage = row.actions.stage.length > 0;
-    const hasUnstage = row.actions.unstage.length > 0;
+  const bindSlot = useCallback(
+    (slot: SourceControlRowSlot, row: SourceControlTreeRow, index: number): boolean => {
+      const isArea = row.kind === 'area';
+      const isDirectory = row.kind === 'directory';
+      const isFile = row.kind === 'file';
+      const hasSecondaryLabel = row.secondaryLabel.length > 0;
+      const isExpandable = isArea || isDirectory;
+      const hasGroupSpacing = isArea && index > 0;
+      const expanded = row.expanded && !(isArea && closingAreas.has(row.area));
+      const change = row.change;
+      const hasDelete = row.area === 'untracked' && row.actions.discard.length > 0;
+      const hasDiscard = row.area !== 'untracked' && row.actions.discard.length > 0;
+      const hasStage = row.actions.stage.length > 0;
+      const hasUnstage = row.actions.unstage.length > 0;
 
-    slot.root.dataset.changeRowId = row.id;
-    slot.root.setAttribute('role', 'treeitem');
-    slot.root.setAttribute('aria-level', String(row.depth + 1));
-    slot.root.style.paddingInlineStart = `${row.depth * TREE_LEVEL_INDENT}px`;
-    slot.label.style.paddingInlineStart = `${TREE_ROW_INLINE_PADDING + (row.treeView && !isExpandable ? TREE_DISCLOSURE_COLUMN_WIDTH : 0)}px`;
-    if (isExpandable) slot.root.setAttribute('aria-expanded', String(expanded));
-    else slot.root.removeAttribute('aria-expanded');
-    slot.label.classList.toggle('h-8', !hasGroupSpacing);
-    slot.label.classList.toggle('h-[30px]', hasGroupSpacing);
-    slot.label.classList.toggle('mt-0.5', hasGroupSpacing);
-    slot.name.classList.toggle('text-muted-foreground', isArea);
-    if (!isArea && openingAreas.has(row.area)) slot.label.dataset.areaMotion = 'opening';
-    else if (!isArea && closingAreas.has(row.area)) slot.label.dataset.areaMotion = 'closing';
-    else delete slot.label.dataset.areaMotion;
-    slot.chevron.hidden = !isExpandable;
-    slot.chevron.classList.toggle('-rotate-90', isExpandable && !expanded);
-    slot.folderClosedIcon.hidden = !isDirectory || row.expanded;
-    slot.folderOpenIcon.hidden = !isDirectory || !row.expanded;
-    slot.fileIcon.hidden = !isFile;
-    if (isFile) bindFileTypeIcon(slot.fileIcon, row.path || row.label, resolvedTheme === 'dark' ? 'dark' : 'light');
-    slot.name.textContent = isArea ? labels.areas[row.area] ?? row.label : row.label;
-    slot.name.title = row.path || slot.name.textContent;
-    slot.secondaryLabel.hidden = !hasSecondaryLabel;
-    slot.secondaryLabel.textContent = row.secondaryLabel;
-    slot.secondaryLabel.title = row.path;
-    slot.count.hidden = isFile;
-    slot.count.textContent = isFile ? '' : formatNumber(row.fileCount);
-    slot.additions.hidden = !isFile || !change?.additions;
-    slot.additions.textContent = change?.additions ? `+${formatNumber(change.additions)}` : '';
-    slot.deletions.hidden = !isFile || !change?.deletions;
-    slot.deletions.textContent = change?.deletions ? `-${formatNumber(change.deletions)}` : '';
-    slot.status.hidden = !isFile;
-    slot.status.textContent = change ? STATUS_LABELS[change.status] : '';
-    slot.status.className = `w-4 shrink-0 text-center text-xs font-medium ${change ? STATUS_CLASSES[change.status] : 'text-muted-foreground'}`;
-    slot.actionOverlay.hidden = !hasDelete && !hasDiscard && !hasStage && !hasUnstage;
-    bindAction(slot.actionDelete, hasDelete, busy, labels.delete);
-    bindAction(slot.actionDiscard, hasDiscard, busy, isArea && row.area === 'unstaged' ? labels.discardAll : labels.discard);
-    bindAction(slot.actionStage, hasStage, busy, isArea && row.area === 'unstaged' ? labels.stageAll : labels.stage);
-    bindAction(slot.actionUnstage, hasUnstage, busy, labels.unstage);
-    return true;
-  }, [busy, closingAreas, formatNumber, labels, openingAreas, resolvedTheme]);
+      slot.root.dataset.changeRowId = row.id;
+      slot.root.setAttribute('role', 'treeitem');
+      slot.root.setAttribute('aria-level', String(row.depth + 1));
+      slot.root.style.paddingInlineStart = `${row.depth * TREE_LEVEL_INDENT}px`;
+      slot.label.style.paddingInlineStart = `${TREE_ROW_INLINE_PADDING + (row.treeView && !isExpandable ? TREE_DISCLOSURE_COLUMN_WIDTH : 0)}px`;
+      if (isExpandable) slot.root.setAttribute('aria-expanded', String(expanded));
+      else slot.root.removeAttribute('aria-expanded');
+      slot.label.classList.toggle('h-8', !hasGroupSpacing);
+      slot.label.classList.toggle('h-[30px]', hasGroupSpacing);
+      slot.label.classList.toggle('mt-0.5', hasGroupSpacing);
+      slot.name.classList.toggle('text-muted-foreground', isArea);
+      if (!isArea && openingAreas.has(row.area)) slot.label.dataset.areaMotion = 'opening';
+      else if (!isArea && closingAreas.has(row.area)) slot.label.dataset.areaMotion = 'closing';
+      else delete slot.label.dataset.areaMotion;
+      slot.chevron.hidden = !isExpandable;
+      slot.chevron.classList.toggle('-rotate-90', isExpandable && !expanded);
+      slot.folderClosedIcon.hidden = !isDirectory || row.expanded;
+      slot.folderOpenIcon.hidden = !isDirectory || !row.expanded;
+      slot.fileIcon.hidden = !isFile;
+      if (isFile)
+        bindFileTypeIcon(
+          slot.fileIcon,
+          row.path || row.label,
+          resolvedTheme === 'dark' ? 'dark' : 'light',
+        );
+      slot.name.textContent = isArea ? (labels.areas[row.area] ?? row.label) : row.label;
+      slot.name.title = row.path || slot.name.textContent;
+      slot.secondaryLabel.hidden = !hasSecondaryLabel;
+      slot.secondaryLabel.textContent = row.secondaryLabel;
+      slot.secondaryLabel.title = row.path;
+      slot.count.hidden = isFile;
+      slot.count.textContent = isFile ? '' : formatNumber(row.fileCount);
+      slot.additions.hidden = !isFile || !change?.additions;
+      slot.additions.textContent = change?.additions ? `+${formatNumber(change.additions)}` : '';
+      slot.deletions.hidden = !isFile || !change?.deletions;
+      slot.deletions.textContent = change?.deletions ? `-${formatNumber(change.deletions)}` : '';
+      slot.status.hidden = !isFile;
+      slot.status.textContent = change ? STATUS_LABELS[change.status] : '';
+      slot.status.className = `w-4 shrink-0 text-center text-xs font-medium ${change ? STATUS_CLASSES[change.status] : 'text-muted-foreground'}`;
+      slot.actionOverlay.hidden = !hasDelete && !hasDiscard && !hasStage && !hasUnstage;
+      bindAction(slot.actionDelete, hasDelete, busy, labels.delete);
+      bindAction(
+        slot.actionDiscard,
+        hasDiscard,
+        busy,
+        isArea && row.area === 'unstaged' ? labels.discardAll : labels.discard,
+      );
+      bindAction(
+        slot.actionStage,
+        hasStage,
+        busy,
+        isArea && row.area === 'unstaged' ? labels.stageAll : labels.stage,
+      );
+      bindAction(slot.actionUnstage, hasUnstage, busy, labels.unstage);
+      return true;
+    },
+    [busy, closingAreas, formatNumber, labels, openingAreas, resolvedTheme],
+  );
 
-  const getRowWidth = useCallback((row: SourceControlTreeRow): number => {
-    const statsWidth = (row.change?.additions ? formatNumber(row.change.additions).length * 8 + 12 : 0)
-      + (row.change?.deletions ? formatNumber(row.change.deletions).length * 8 + 12 : 0);
-    const secondaryLabelWidth = row.secondaryLabel ? measureLabel(row.secondaryLabel) + 4 : 0;
-    return Math.ceil(measureLabel(row.label) + secondaryLabelWidth) + row.depth * TREE_LEVEL_INDENT
-      + (row.treeView && row.kind === 'file' ? TREE_DISCLOSURE_COLUMN_WIDTH : 0)
-      + SOURCE_CONTROL_ROW_FIXED_WIDTH + statsWidth;
-  }, [formatNumber]);
+  const getRowWidth = useCallback(
+    (row: SourceControlTreeRow): number => {
+      const statsWidth =
+        (row.change?.additions ? formatNumber(row.change.additions).length * 8 + 12 : 0) +
+        (row.change?.deletions ? formatNumber(row.change.deletions).length * 8 + 12 : 0);
+      const secondaryLabelWidth = row.secondaryLabel ? measureLabel(row.secondaryLabel) + 4 : 0;
+      return (
+        Math.ceil(measureLabel(row.label) + secondaryLabelWidth) +
+        row.depth * TREE_LEVEL_INDENT +
+        (row.treeView && row.kind === 'file' ? TREE_DISCLOSURE_COLUMN_WIDTH : 0) +
+        SOURCE_CONTROL_ROW_FIXED_WIDTH +
+        statsWidth
+      );
+    },
+    [formatNumber],
+  );
   const renderSlot = useCallback(() => renderSourceControlRowSlot(labels), [labels]);
 
-  return useMemo(() => ({
-    bindSlot,
-    connectSlot: connectSourceControlRowSlot,
-    getRowKey: (row: SourceControlTreeRow) => row.id,
-    getRowWidth,
-    renderSlot,
-  }), [bindSlot, getRowWidth, renderSlot]);
+  return useMemo(
+    () => ({
+      bindSlot,
+      connectSlot: connectSourceControlRowSlot,
+      getRowKey: (row: SourceControlTreeRow) => row.id,
+      getRowWidth,
+      renderSlot,
+    }),
+    [bindSlot, getRowWidth, renderSlot],
+  );
 }

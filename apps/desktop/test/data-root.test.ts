@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { resolveDefaultProjectParentDirectory, resolveHearthDataRoot, resolveHearthWorkRoot } from '../src/main/data-root';
+import {
+  resolveDefaultProjectParentDirectory,
+  resolveHearthDataRoot,
+  resolveHearthWorkRoot,
+} from '../src/main/data-root';
 
 describe('desktop data root', () => {
   test('isolates development data from packaged application data', () => {
@@ -11,7 +15,9 @@ describe('desktop data root', () => {
 
   test('keeps managed worktrees outside resettable application state', () => {
     const homeDirectory = join('Users', 'tester');
-    expect(resolveHearthWorkRoot(homeDirectory, false)).toBe(join(homeDirectory, 'hearth-dev', 'work'));
+    expect(resolveHearthWorkRoot(homeDirectory, false)).toBe(
+      join(homeDirectory, 'hearth-dev', 'work'),
+    );
     expect(resolveHearthWorkRoot(homeDirectory, true)).toBe(join(homeDirectory, 'hearth', 'work'));
   });
 

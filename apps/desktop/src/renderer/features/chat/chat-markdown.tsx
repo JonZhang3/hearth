@@ -1,4 +1,13 @@
-import { createContext, useContext, memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
@@ -13,7 +22,12 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { useTranslation } from 'react-i18next';
 
 import { CodeBlock } from '@hearth/ui/components/agents/code-block';
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@hearth/ui/components/context-menu';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@hearth/ui/components/context-menu';
 import { Popover, PopoverAnchor, PopoverContent } from '@hearth/ui/components/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { Toggle } from '@hearth/ui/components/toggle';
@@ -22,7 +36,14 @@ import type { ChatContext, ChatDraftDocument, ThreadId, WorkspaceId } from '@hea
 
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { useChatCodeScrollLeft, useChatCodeWrapIds } from './chat-disclosure';
-import { buildChatFileParentSuffixes, confirmChatFileLink, extractChatFileLinks, resolveChatFileLink, resolveChatInlineCodeFileLink, type ChatFileLink } from './chat-file-links';
+import {
+  buildChatFileParentSuffixes,
+  confirmChatFileLink,
+  extractChatFileLinks,
+  resolveChatFileLink,
+  resolveChatInlineCodeFileLink,
+  type ChatFileLink,
+} from './chat-file-links';
 import { resolveInlineRanges } from './chat-composer-document';
 
 interface ChatMarkdownProps {
@@ -60,14 +81,27 @@ const STREAMING_MARKDOWN_CACHE_LIMIT = 200;
 const streamingMarkdownCache = new Map<string, StreamingMarkdownCacheEntry>();
 const streamingMarkdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
 
-function parseStreamingMarkdownSuffix(content: string, baseOffset: number): StreamingMarkdownBlock[] {
+function parseStreamingMarkdownSuffix(
+  content: string,
+  baseOffset: number,
+): StreamingMarkdownBlock[] {
   const root = streamingMarkdownParser.parse(content) as MarkdownAstNode;
   const children = root.children ?? [];
-  if (children.length === 0) return content ? [{ start: baseOffset, end: baseOffset + content.length, content, mutable: true }] : [];
-  const starts = children.map((node, index) => index === 0 ? 0 : node.position?.start?.offset ?? 0);
+  if (children.length === 0)
+    return content
+      ? [{ start: baseOffset, end: baseOffset + content.length, content, mutable: true }]
+      : [];
+  const starts = children.map((node, index) =>
+    index === 0 ? 0 : (node.position?.start?.offset ?? 0),
+  );
   return starts.map((start, index) => {
     const end = starts[index + 1] ?? content.length;
-    return { start: baseOffset + start, end: baseOffset + end, content: content.slice(start, end), mutable: index === starts.length - 1 };
+    return {
+      start: baseOffset + start,
+      end: baseOffset + end,
+      content: content.slice(start, end),
+      mutable: index === starts.length - 1,
+    };
   });
 }
 
@@ -78,7 +112,10 @@ export function streamingMarkdownBlocks(key: string, content: string): Streaming
   let blocks: StreamingMarkdownBlock[];
   if (previous && content.startsWith(previous.content) && previous.blocks.length > 0) {
     const mutableStart = previous.blocks.at(-1)!.start;
-    blocks = [...previous.blocks.slice(0, -1), ...parseStreamingMarkdownSuffix(content.slice(mutableStart), mutableStart)];
+    blocks = [
+      ...previous.blocks.slice(0, -1),
+      ...parseStreamingMarkdownSuffix(content.slice(mutableStart), mutableStart),
+    ];
   } else {
     blocks = parseStreamingMarkdownSuffix(content, 0);
   }
@@ -97,30 +134,68 @@ export function ChatMarkdown(props: ChatMarkdownProps) {
   const { content, codeBlockStateKey, document, streaming } = props;
   // Cross-block references, footnotes and raw HTML require one parser context.
   const needsDocumentContext = Boolean(document) || /\[[^\]\n]*\](?!\()|<\/?[a-zA-Z]/.test(content);
-  const blocks = useMemo(() => codeBlockStateKey && !needsDocumentContext
-    ? streamingMarkdownBlocks(codeBlockStateKey, content)
-    : [{ start: 0, end: content.length, content, mutable: true }], [codeBlockStateKey, content, needsDocumentContext]);
-  return <div className="markdown-preview prose prose-sm max-w-none break-words text-foreground dark:prose-invert prose-pre:bg-transparent prose-pre:p-0">
-    {blocks.map((block) => <ChatMarkdownBlock key={block.start} {...props} content={block.content} sourceOffset={block.start} streaming={streaming && block.mutable} />)}
-  </div>;
+  const blocks = useMemo(
+    () =>
+      codeBlockStateKey && !needsDocumentContext
+        ? streamingMarkdownBlocks(codeBlockStateKey, content)
+        : [{ start: 0, end: content.length, content, mutable: true }],
+    [codeBlockStateKey, content, needsDocumentContext],
+  );
+  return (
+    <div className="markdown-preview prose prose-sm max-w-none break-words text-foreground dark:prose-invert prose-pre:bg-transparent prose-pre:p-0">
+      {blocks.map((block) => (
+        <ChatMarkdownBlock
+          key={block.start}
+          {...props}
+          content={block.content}
+          sourceOffset={block.start}
+          streaming={streaming && block.mutable}
+        />
+      ))}
+    </div>
+  );
 }
 
-const ChatMarkdownBlock = memo(function ChatMarkdownBlock({ content, streaming, threadId, codeBlockStateKey, workspaceId, workspacePath, document, onOpenFile, sourceOffset }: ChatMarkdownProps & { sourceOffset: number }) {
+const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
+  content,
+  streaming,
+  threadId,
+  codeBlockStateKey,
+  workspaceId,
+  workspacePath,
+  document,
+  onOpenFile,
+  sourceOffset,
+}: ChatMarkdownProps & { sourceOffset: number }) {
   const inlineRanges = useMemo(() => resolveInlineRanges(content, document), [content, document]);
-  const referencedContexts = useMemo(() => new Map((document?.contexts ?? []).map((context) => [context.id, context])), [document?.contexts]);
-  const referencePlugin = useMemo(() => createChatReferencePlugin(content, document), [content, document]);
+  const referencedContexts = useMemo(
+    () => new Map((document?.contexts ?? []).map((context) => [context.id, context])),
+    [document?.contexts],
+  );
+  const referencePlugin = useMemo(
+    () => createChatReferencePlugin(content, document),
+    [content, document],
+  );
   const parsedFileLinks = useMemo(
-    () => workspacePath && !streaming ? [
-      ...extractChatFileLinks(content, workspacePath),
-      ...inlineRanges.flatMap(({ contextId }) => {
-        const context = referencedContexts.get(contextId);
-        return context?.kind === 'file' ? [chatContextFileLink(context, workspacePath)] : [];
-      }),
-    ] : [],
+    () =>
+      workspacePath && !streaming
+        ? [
+            ...extractChatFileLinks(content, workspacePath),
+            ...inlineRanges.flatMap(({ contextId }) => {
+              const context = referencedContexts.get(contextId);
+              return context?.kind === 'file' ? [chatContextFileLink(context, workspacePath)] : [];
+            }),
+          ]
+        : [],
     [content, inlineRanges, referencedContexts, streaming, workspacePath],
   );
   const requestedPaths = useMemo(
-    () => [...new Set(parsedFileLinks.flatMap((target) => target.relativePath ? [target.relativePath] : []))].slice(0, 100),
+    () =>
+      [
+        ...new Set(
+          parsedFileLinks.flatMap((target) => (target.relativePath ? [target.relativePath] : [])),
+        ),
+      ].slice(0, 100),
     [parsedFileLinks],
   );
   const [resolvedPaths, setResolvedPaths] = useState<Map<string, string | null>>(() => new Map());
@@ -128,17 +203,29 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({ content, streaming, 
   useEffect(() => {
     if (streaming || !workspaceId || requestedPaths.length === 0) return;
     let active = true;
-    void window.hearth.files.resolveReferences(workspaceId, requestedPaths).then((resolutions) => {
-      if (!active) return;
-      setResolvedPaths(new Map(resolutions.map(({ requestedPath, resolvedPath }) => [requestedPath, resolvedPath])));
-    }).catch(() => {
-      if (active) setResolvedPaths(new Map(requestedPaths.map((path) => [path, null])));
-    });
-    return () => { active = false; };
+    void window.hearth.files
+      .resolveReferences(workspaceId, requestedPaths)
+      .then((resolutions) => {
+        if (!active) return;
+        setResolvedPaths(
+          new Map(
+            resolutions.map(({ requestedPath, resolvedPath }) => [requestedPath, resolvedPath]),
+          ),
+        );
+      })
+      .catch(() => {
+        if (active) setResolvedPaths(new Map(requestedPaths.map((path) => [path, null])));
+      });
+    return () => {
+      active = false;
+    };
   }, [requestedPaths, streaming, workspaceId]);
 
   const renderedFileLinks = useMemo(
-    () => parsedFileLinks.map((target) => materializeChatFileLink(target, resolvedPaths, workspacePath)),
+    () =>
+      parsedFileLinks.map((target) =>
+        materializeChatFileLink(target, resolvedPaths, workspacePath),
+      ),
     [parsedFileLinks, resolvedPaths, workspacePath],
   );
   const parentSuffixes = useMemo(
@@ -147,56 +234,114 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({ content, streaming, 
   );
   const fileTag = (target: ChatFileLink, children: ReactNode) => {
     const renderedTarget = materializeChatFileLink(target, resolvedPaths, workspacePath);
-    return <MarkdownFileTag
-      target={renderedTarget}
-      parentSuffix={parentSuffixes.get(renderedTarget.path.replaceAll('\\', '/'))}
-      onOpenFile={onOpenFile}
-    >{children}</MarkdownFileTag>;
+    return (
+      <MarkdownFileTag
+        target={renderedTarget}
+        parentSuffix={parentSuffixes.get(renderedTarget.path.replaceAll('\\', '/'))}
+        onOpenFile={onOpenFile}
+      >
+        {children}
+      </MarkdownFileTag>
+    );
   };
 
-  return <MarkdownBlockContext.Provider value={{ streaming, threadId, codeBlockStateKey, sourceOffset }}><ReactMarkdown
-      urlTransform={(url) => url.startsWith('file:') || url.startsWith('chat-reference:') ? url : defaultUrlTransform(url)}
-      remarkPlugins={[remarkGfm, remarkBreaks, remarkMath, referencePlugin]}
-      rehypePlugins={[rehypeRaw, [rehypeSanitize, CHAT_MARKDOWN_SANITIZE_SCHEMA], rehypeKatex]}
-      components={{
-        a: ({ href, children }) => {
-          const context = chatReferenceContext(href, referencedContexts);
-          if (context) {
-            if (context.kind !== 'file') return <InlineChatReference context={context} />;
-            return fileTag(chatContextFileLink(context, workspacePath), children);
-          }
-          const target = href && workspacePath ? resolveChatFileLink(href, workspacePath) : undefined;
-          return target
-            ? fileTag(target, children)
-            : <ExternalMarkdownLink href={href}>{children}</ExternalMarkdownLink>;
-        },
-        pre: MarkdownPre,
-        code: ({ className, children }) => {
-          const value = plainText(children).replace(/\n$/, '');
-          const target = workspacePath ? resolveChatInlineCodeFileLink(value, workspacePath) : undefined;
-          return target
-            ? fileTag(target, children)
-            : <code className={cn('markdown-inline-code', className)}>{children}</code>;
-        },
-        table: ({ children }) => <div className="app-scrollbar my-4 overflow-x-auto"><table>{children}</table></div>,
-        details: ({ children, ...props }) => <details {...props} className="group my-3 rounded-lg border border-border/70 px-3 open:pb-3">{children}</details>,
-        summary: ({ children, ...props }) => <summary {...props} className="select-none py-2 font-medium marker:text-muted-foreground">{children}</summary>,
-        input: ({ type, ...props }) => type === 'checkbox'
-          ? <input {...props} type="checkbox" disabled aria-readonly="true" />
-          : <input {...props} type={type} />,
-      }}
-    >{content}</ReactMarkdown></MarkdownBlockContext.Provider>;
+  return (
+    <MarkdownBlockContext.Provider value={{ streaming, threadId, codeBlockStateKey, sourceOffset }}>
+      <ReactMarkdown
+        urlTransform={(url) =>
+          url.startsWith('file:') || url.startsWith('chat-reference:')
+            ? url
+            : defaultUrlTransform(url)
+        }
+        remarkPlugins={[remarkGfm, remarkBreaks, remarkMath, referencePlugin]}
+        rehypePlugins={[rehypeRaw, [rehypeSanitize, CHAT_MARKDOWN_SANITIZE_SCHEMA], rehypeKatex]}
+        components={{
+          a: ({ href, children }) => {
+            const context = chatReferenceContext(href, referencedContexts);
+            if (context) {
+              if (context.kind !== 'file') return <InlineChatReference context={context} />;
+              return fileTag(chatContextFileLink(context, workspacePath), children);
+            }
+            const target =
+              href && workspacePath ? resolveChatFileLink(href, workspacePath) : undefined;
+            return target ? (
+              fileTag(target, children)
+            ) : (
+              <ExternalMarkdownLink href={href}>{children}</ExternalMarkdownLink>
+            );
+          },
+          pre: MarkdownPre,
+          code: ({ className, children }) => {
+            const value = plainText(children).replace(/\n$/, '');
+            const target = workspacePath
+              ? resolveChatInlineCodeFileLink(value, workspacePath)
+              : undefined;
+            return target ? (
+              fileTag(target, children)
+            ) : (
+              <code className={cn('markdown-inline-code', className)}>{children}</code>
+            );
+          },
+          table: ({ children }) => (
+            <div className="app-scrollbar my-4 overflow-x-auto">
+              <table>{children}</table>
+            </div>
+          ),
+          details: ({ children, ...props }) => (
+            <details
+              {...props}
+              className="group my-3 rounded-lg border border-border/70 px-3 open:pb-3"
+            >
+              {children}
+            </details>
+          ),
+          summary: ({ children, ...props }) => (
+            <summary
+              {...props}
+              className="select-none py-2 font-medium marker:text-muted-foreground"
+            >
+              {children}
+            </summary>
+          ),
+          input: ({ type, ...props }) =>
+            type === 'checkbox' ? (
+              <input {...props} type="checkbox" disabled aria-readonly="true" />
+            ) : (
+              <input {...props} type={type} />
+            ),
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    </MarkdownBlockContext.Provider>
+  );
 });
 
-const MarkdownBlockContext = createContext<{ streaming: boolean; threadId?: ThreadId; codeBlockStateKey?: string; sourceOffset: number }>({ streaming: false, sourceOffset: 0 });
+const MarkdownBlockContext = createContext<{
+  streaming: boolean;
+  threadId?: ThreadId;
+  codeBlockStateKey?: string;
+  sourceOffset: number;
+}>({ streaming: false, sourceOffset: 0 });
 
 /** A stable component type preserves code controls when a prefix or completion status changes. */
 function MarkdownPre({ children, node }: { children?: ReactNode; node?: unknown }) {
   const { streaming, threadId, codeBlockStateKey, sourceOffset } = useContext(MarkdownBlockContext);
   const block = parseChatCodeBlockNode(node);
-  return block ? <MarkdownCodeBlock code={block.code} language={block.language} streaming={streaming} threadId={threadId} stateId={codeBlockStateKey ? `${codeBlockStateKey}:${sourceOffset + block.sourceOffset}` : undefined} /> : <pre>{children}</pre>;
+  return block ? (
+    <MarkdownCodeBlock
+      code={block.code}
+      language={block.language}
+      streaming={streaming}
+      threadId={threadId}
+      stateId={
+        codeBlockStateKey ? `${codeBlockStateKey}:${sourceOffset + block.sourceOffset}` : undefined
+      }
+    />
+  ) : (
+    <pre>{children}</pre>
+  );
 }
-
 
 /** Uses only Runtime-confirmed paths as openable file targets. */
 function materializeChatFileLink(
@@ -228,7 +373,10 @@ interface MarkdownAstNode {
   data?: Record<string, unknown>;
   properties?: { className?: unknown };
   children?: MarkdownAstNode[];
-  position?: { start?: { offset?: number; line?: number }; end?: { offset?: number; line?: number } };
+  position?: {
+    start?: { offset?: number; line?: number };
+    end?: { offset?: number; line?: number };
+  };
 }
 
 const CHAT_REFERENCE_SCHEME = 'chat-reference:';
@@ -236,12 +384,15 @@ const CHAT_REFERENCE_SCHEME = 'chat-reference:';
 /** Turns persisted Composer reference ranges into semantic Markdown links without guessing from visible text. */
 export function createChatReferencePlugin(content: string, document?: ChatDraftDocument) {
   const contexts = new Map((document?.contexts ?? []).map((context) => [context.id, context]));
-  const ranges = resolveInlineRanges(content, document).map((range) => ({ ...range, context: contexts.get(range.contextId) })).filter((range): range is typeof range & { context: ChatContext } => Boolean(range.context));
+  const ranges = resolveInlineRanges(content, document)
+    .map((range) => ({ ...range, context: contexts.get(range.contextId) }))
+    .filter((range): range is typeof range & { context: ChatContext } => Boolean(range.context));
   return () => (tree: MarkdownAstNode) => {
     const visit = (parent: MarkdownAstNode): void => {
       if (!parent.children) return;
       parent.children = parent.children.flatMap((node) => {
-        if (node.type === 'text' && typeof node.value === 'string') return splitReferenceTextNode(node, ranges);
+        if (node.type === 'text' && typeof node.value === 'string')
+          return splitReferenceTextNode(node, ranges);
         if (node.type !== 'link' && node.type !== 'code' && node.type !== 'inlineCode') visit(node);
         return [node];
       });
@@ -250,7 +401,10 @@ export function createChatReferencePlugin(content: string, document?: ChatDraftD
   };
 }
 
-function splitReferenceTextNode(node: MarkdownAstNode, ranges: Array<{ start: number; end: number; contextId: string; context: ChatContext }>): MarkdownAstNode[] {
+function splitReferenceTextNode(
+  node: MarkdownAstNode,
+  ranges: Array<{ start: number; end: number; contextId: string; context: ChatContext }>,
+): MarkdownAstNode[] {
   const start = node.position?.start?.offset;
   const end = node.position?.end?.offset;
   if (start === undefined || end === undefined || !node.value) return [node];
@@ -261,9 +415,15 @@ function splitReferenceTextNode(node: MarkdownAstNode, ranges: Array<{ start: nu
   for (const match of matches) {
     const relativeStart = match.start - start;
     const relativeEnd = match.end - start;
-    if (node.value.slice(relativeStart, relativeEnd) !== contentSliceReference(match.context)) continue;
-    if (relativeStart > cursor) result.push({ type: 'text', value: node.value.slice(cursor, relativeStart) });
-    result.push({ type: 'link', url: `${CHAT_REFERENCE_SCHEME}${encodeURIComponent(match.context.id)}`, children: [{ type: 'text', value: node.value.slice(relativeStart, relativeEnd) }] });
+    if (node.value.slice(relativeStart, relativeEnd) !== contentSliceReference(match.context))
+      continue;
+    if (relativeStart > cursor)
+      result.push({ type: 'text', value: node.value.slice(cursor, relativeStart) });
+    result.push({
+      type: 'link',
+      url: `${CHAT_REFERENCE_SCHEME}${encodeURIComponent(match.context.id)}`,
+      children: [{ type: 'text', value: node.value.slice(relativeStart, relativeEnd) }],
+    });
     cursor = relativeEnd;
   }
   if (!result.length) return [node];
@@ -275,36 +435,60 @@ function contentSliceReference(context: ChatContext): string {
   return `@${context.label}`;
 }
 
-function chatReferenceContext(href: string | undefined, contexts: ReadonlyMap<string, ChatContext>): ChatContext | undefined {
+function chatReferenceContext(
+  href: string | undefined,
+  contexts: ReadonlyMap<string, ChatContext>,
+): ChatContext | undefined {
   if (!href?.startsWith(CHAT_REFERENCE_SCHEME)) return undefined;
-  try { return contexts.get(decodeURIComponent(href.slice(CHAT_REFERENCE_SCHEME.length))); }
-  catch { return undefined; }
+  try {
+    return contexts.get(decodeURIComponent(href.slice(CHAT_REFERENCE_SCHEME.length)));
+  } catch {
+    return undefined;
+  }
 }
 
 /** Builds a Runtime-resolved target even for directory references that path heuristics intentionally reject. */
 function chatContextFileLink(context: ChatContext, workspacePath?: string): ChatFileLink {
   const inferred = workspacePath ? resolveChatFileLink(context.label, workspacePath) : undefined;
   if (inferred) return inferred;
-  return { path: context.label, sourcePath: context.label, relativePath: context.label, openable: false };
+  return {
+    path: context.label,
+    sourcePath: context.label,
+    relativePath: context.label,
+    openable: false,
+  };
 }
 
 function InlineChatReference({ context }: { context: ChatContext }) {
-  return <span title={context.label} className="not-prose inline-flex max-w-full items-center gap-1 align-[-0.125em] font-mono text-[length:var(--ui-font-size)] leading-none text-primary"><HugeiconsIcon icon={Attachment01Icon} className="size-[1em] shrink-0" aria-hidden="true" /><span className="max-w-[30ch] truncate">{context.label}</span></span>;
+  return (
+    <span
+      title={context.label}
+      className="not-prose inline-flex max-w-full items-center gap-1 align-[-0.125em] font-mono text-[length:var(--ui-font-size)] leading-none text-primary"
+    >
+      <HugeiconsIcon icon={Attachment01Icon} className="size-[1em] shrink-0" aria-hidden="true" />
+      <span className="max-w-[30ch] truncate">{context.label}</span>
+    </span>
+  );
 }
 
 /** Extracts every fenced code block before inline-code rendering can alter it. */
-export function parseChatCodeBlockNode(node: unknown): { code: string; language: string; sourceOffset: number } | undefined {
+export function parseChatCodeBlockNode(
+  node: unknown,
+): { code: string; language: string; sourceOffset: number } | undefined {
   if (!node || typeof node !== 'object') return undefined;
   const pre = node as MarkdownAstNode;
-  const codeNode = pre.children?.find((child) => child.type === 'element' && child.tagName === 'code');
+  const codeNode = pre.children?.find(
+    (child) => child.type === 'element' && child.tagName === 'code',
+  );
   if (!codeNode) return undefined;
   const className = Array.isArray(codeNode.properties?.className)
     ? codeNode.properties.className.find((value): value is string => typeof value === 'string')
-    : typeof codeNode.properties?.className === 'string' ? codeNode.properties.className : '';
+    : typeof codeNode.properties?.className === 'string'
+      ? codeNode.properties.className
+      : '';
   const language = /(?:^|\s)language-([\w-]+)/.exec(className ?? '')?.[1] ?? 'text';
-  const text = (current: MarkdownAstNode): string => current.type === 'text'
-    ? current.value ?? ''
-    : current.children?.map(text).join('') ?? '';
+  const text = (current: MarkdownAstNode): string =>
+    current.type === 'text' ? (current.value ?? '') : (current.children?.map(text).join('') ?? '');
   return {
     code: text(codeNode).replace(/\n$/, ''),
     language,
@@ -312,7 +496,12 @@ export function parseChatCodeBlockNode(node: unknown): { code: string; language:
   };
 }
 
-function MarkdownFileTag({ target, parentSuffix, onOpenFile, children }: {
+function MarkdownFileTag({
+  target,
+  parentSuffix,
+  onOpenFile,
+  children,
+}: {
   target: ChatFileLink;
   parentSuffix?: string;
   onOpenFile: ChatMarkdownProps['onOpenFile'];
@@ -321,53 +510,110 @@ function MarkdownFileTag({ target, parentSuffix, onOpenFile, children }: {
   const [pathOpen, setPathOpen] = useState(false);
   const normalizedPath = target.path.replaceAll('\\', '/');
   const basename = normalizedPath.split('/').at(-1) || plainText(children).trim() || target.path;
-  const location = target.line ? `L${target.line}${target.column ? `:C${target.column}` : ''}` : undefined;
+  const location = target.line
+    ? `L${target.line}${target.column ? `:C${target.column}` : ''}`
+    : undefined;
   const displayPath = parentSuffix ? `${parentSuffix}/${basename}` : basename;
   const label = [displayPath, location].filter(Boolean).join(' · ');
   const open = () => {
-    if (target.openable && target.relativePath) onOpenFile(target.relativePath, target.line, target.column);
+    if (target.openable && target.relativePath)
+      onOpenFile(target.relativePath, target.line, target.column);
   };
-  return <ContextMenu>
-    <Popover open={pathOpen} onOpenChange={setPathOpen}>
-      <PopoverAnchor asChild>
-        <ContextMenuTrigger asChild>
-          <button type="button" disabled={!target.openable} onClick={open} onPointerEnter={() => setPathOpen(true)} onPointerLeave={() => setPathOpen(false)} onFocus={() => setPathOpen(true)} onBlur={() => setPathOpen(false)} className="markdown-inline-link not-prose border-0 bg-transparent p-0 align-baseline font-mono text-[length:var(--ui-font-size)]">
-            <FileTypeIcon path={target.path} />
-            <span className="markdown-inline-link-label">{label}</span>
-          </button>
-        </ContextMenuTrigger>
-      </PopoverAnchor>
-      <PopoverContent side="top" onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()} className="pointer-events-none w-[min(24rem,var(--radix-popover-content-available-width))] whitespace-normal font-mono leading-5 [overflow-wrap:anywhere]">
-        {target.path}
-      </PopoverContent>
-    </Popover>
-    <ContextMenuContent>
-      <ContextMenuItem disabled={!target.openable} onSelect={open}>Open file</ContextMenuItem>
-      {target.relativePath ? <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(target.relativePath!)}>Copy relative path</ContextMenuItem> : null}
-      <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(target.path)}>Copy full path</ContextMenuItem>
-    </ContextMenuContent>
-  </ContextMenu>;
+  return (
+    <ContextMenu>
+      <Popover open={pathOpen} onOpenChange={setPathOpen}>
+        <PopoverAnchor asChild>
+          <ContextMenuTrigger asChild>
+            <button
+              type="button"
+              disabled={!target.openable}
+              onClick={open}
+              onPointerEnter={() => setPathOpen(true)}
+              onPointerLeave={() => setPathOpen(false)}
+              onFocus={() => setPathOpen(true)}
+              onBlur={() => setPathOpen(false)}
+              className="markdown-inline-link not-prose border-0 bg-transparent p-0 align-baseline font-mono text-[length:var(--ui-font-size)]"
+            >
+              <FileTypeIcon path={target.path} />
+              <span className="markdown-inline-link-label">{label}</span>
+            </button>
+          </ContextMenuTrigger>
+        </PopoverAnchor>
+        <PopoverContent
+          side="top"
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => event.preventDefault()}
+          className="pointer-events-none w-[min(24rem,var(--radix-popover-content-available-width))] whitespace-normal font-mono leading-5 [overflow-wrap:anywhere]"
+        >
+          {target.path}
+        </PopoverContent>
+      </Popover>
+      <ContextMenuContent>
+        <ContextMenuItem disabled={!target.openable} onSelect={open}>
+          Open file
+        </ContextMenuItem>
+        {target.relativePath ? (
+          <ContextMenuItem
+            onSelect={() => void navigator.clipboard.writeText(target.relativePath!)}
+          >
+            Copy relative path
+          </ContextMenuItem>
+        ) : null}
+        <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(target.path)}>
+          Copy full path
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
 }
 
 function ExternalMarkdownLink({ href, children }: { href?: string; children: ReactNode }) {
-  return <ContextMenu>
-    <ContextMenuTrigger asChild>
-      <a href={href} className="markdown-inline-link" onClick={(event) => {
-        event.preventDefault();
-        if (href) void window.hearth.openExternal(href);
-      }}>
-        {href ? <HugeiconsIcon icon={LinkSquare01Icon} aria-hidden="true" /> : null}
-        <span className="markdown-inline-link-label">{children}</span>
-      </a>
-    </ContextMenuTrigger>
-    <ContextMenuContent>
-      <ContextMenuItem disabled={!href} onSelect={() => href && void window.hearth.openExternal(href)}>Open link</ContextMenuItem>
-      <ContextMenuItem disabled={!href} onSelect={() => href && void navigator.clipboard.writeText(href)}>Copy link</ContextMenuItem>
-    </ContextMenuContent>
-  </ContextMenu>;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <a
+          href={href}
+          className="markdown-inline-link"
+          onClick={(event) => {
+            event.preventDefault();
+            if (href) void window.hearth.openExternal(href);
+          }}
+        >
+          {href ? <HugeiconsIcon icon={LinkSquare01Icon} aria-hidden="true" /> : null}
+          <span className="markdown-inline-link-label">{children}</span>
+        </a>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem
+          disabled={!href}
+          onSelect={() => href && void window.hearth.openExternal(href)}
+        >
+          Open link
+        </ContextMenuItem>
+        <ContextMenuItem
+          disabled={!href}
+          onSelect={() => href && void navigator.clipboard.writeText(href)}
+        >
+          Copy link
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
 }
 
-function MarkdownCodeBlock({ code, language, streaming, threadId, stateId }: { code: string; language: string; streaming: boolean; threadId?: ThreadId; stateId?: string }) {
+function MarkdownCodeBlock({
+  code,
+  language,
+  streaming,
+  threadId,
+  stateId,
+}: {
+  code: string;
+  language: string;
+  streaming: boolean;
+  threadId?: ThreadId;
+  stateId?: string;
+}) {
   const { t } = useTranslation();
   const [localWrap, setLocalWrap] = useState(false);
   const [wrappedIds, setWrapped] = useChatCodeWrapIds(threadId);
@@ -375,37 +621,61 @@ function MarkdownCodeBlock({ code, language, streaming, threadId, stateId }: { c
   const retainedId = threadId && stateId ? stateId : undefined;
   const wrap = retainedId ? wrappedIds.has(retainedId) : localWrap;
   const setWrap = (value: boolean) => {
-    if (retainedId) setWrapped(retainedId, value); else setLocalWrap(value);
+    if (retainedId) setWrapped(retainedId, value);
+    else setLocalWrap(value);
   };
-  const handleScrollLeftChange = useCallback((scrollLeft: number) => {
-    if (retainedId) setScrollLeft(retainedId, scrollLeft);
-  }, [retainedId, setScrollLeft]);
-  const wrapLabel = t(wrap ? 'sourceControl.diffToolbar.disableWordWrap' : 'sourceControl.diffToolbar.enableWordWrap');
-  return <div className="not-prose my-4">
-    <CodeBlock
-      code={code}
-      language={agentCodeLanguage(language)}
-      status={streaming ? 'streaming' : 'complete'}
-      wrap={wrap}
-      initialScrollLeft={retainedId ? scrollLeftById?.get(retainedId) ?? 0 : undefined}
-      onScrollLeftChange={retainedId ? handleScrollLeftChange : undefined}
-      className="rounded-2xl"
-      headerActions={<Tooltip>
-        <TooltipTrigger asChild>
-          <Toggle size="icon-sm" pressed={wrap} aria-label={wrapLabel} onPressedChange={setWrap}>
-            <HugeiconsIcon icon={TextWrapIcon} aria-hidden="true" />
-          </Toggle>
-        </TooltipTrigger>
-        <TooltipContent side="top">{wrapLabel}</TooltipContent>
-      </Tooltip>}
-    />
-  </div>;
+  const handleScrollLeftChange = useCallback(
+    (scrollLeft: number) => {
+      if (retainedId) setScrollLeft(retainedId, scrollLeft);
+    },
+    [retainedId, setScrollLeft],
+  );
+  const wrapLabel = t(
+    wrap ? 'sourceControl.diffToolbar.disableWordWrap' : 'sourceControl.diffToolbar.enableWordWrap',
+  );
+  return (
+    <div className="not-prose my-4">
+      <CodeBlock
+        code={code}
+        language={agentCodeLanguage(language)}
+        status={streaming ? 'streaming' : 'complete'}
+        wrap={wrap}
+        initialScrollLeft={retainedId ? (scrollLeftById?.get(retainedId) ?? 0) : undefined}
+        onScrollLeftChange={retainedId ? handleScrollLeftChange : undefined}
+        className="rounded-2xl"
+        headerActions={
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Toggle
+                size="icon-sm"
+                pressed={wrap}
+                aria-label={wrapLabel}
+                onPressedChange={setWrap}
+              >
+                <HugeiconsIcon icon={TextWrapIcon} aria-hidden="true" />
+              </Toggle>
+            </TooltipTrigger>
+            <TooltipContent side="top">{wrapLabel}</TooltipContent>
+          </Tooltip>
+        }
+      />
+    </div>
+  );
 }
 
-function agentCodeLanguage(language: string): 'bash' | 'diff' | 'json' | 'text' | 'tsx' | 'typescript' {
+function agentCodeLanguage(
+  language: string,
+): 'bash' | 'diff' | 'json' | 'text' | 'tsx' | 'typescript' {
   if (language === 'sh' || language === 'shell') return 'bash';
   if (language === 'ts') return 'typescript';
   if (language === 'js' || language === 'jsx') return 'tsx';
-  if (language === 'bash' || language === 'diff' || language === 'json' || language === 'tsx' || language === 'typescript') return language;
+  if (
+    language === 'bash' ||
+    language === 'diff' ||
+    language === 'json' ||
+    language === 'tsx' ||
+    language === 'typescript'
+  )
+    return language;
   return 'text';
 }

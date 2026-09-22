@@ -25,10 +25,34 @@ export const ChatDraftDocumentSchema = z.object({
   version: z.literal(1),
   contexts: z.array(ChatContextSchema).max(100),
   images: z.array(ChatImageSchema).max(8),
-  inlineReferences: z.object({ version: z.literal(1), ranges: z.array(z.object({ contextId: z.string().uuid(), start: z.number().int().nonnegative(), end: z.number().int().positive() })).max(100) }).optional(),
+  inlineReferences: z
+    .object({
+      version: z.literal(1),
+      ranges: z
+        .array(
+          z.object({
+            contextId: z.string().uuid(),
+            start: z.number().int().nonnegative(),
+            end: z.number().int().positive(),
+          }),
+        )
+        .max(100),
+    })
+    .optional(),
   sourcePlan: z.object({ threadId: z.string().min(1), messageId: z.string().min(1) }).optional(),
   nativeCommand: z.string().min(1).max(256).optional(),
-  interactions: z.record(z.string(), z.object({ answers: z.record(z.string(), z.object({ selected: z.array(z.string()), custom: z.string().optional() })), step: z.number().int().nonnegative() })).optional(),
+  interactions: z
+    .record(
+      z.string(),
+      z.object({
+        answers: z.record(
+          z.string(),
+          z.object({ selected: z.array(z.string()), custom: z.string().optional() }),
+        ),
+        step: z.number().int().nonnegative(),
+      }),
+    )
+    .optional(),
 });
 export type ChatDraftDocument = z.infer<typeof ChatDraftDocumentSchema>;
 
@@ -41,7 +65,9 @@ export type ProviderImageInput = z.infer<typeof ProviderImageInputSchema>;
 
 /** Normalized discoverable resources used by the Composer command menu. */
 export const ChatResourceSchema = z.object({
-  kind: z.enum(['skill', 'command']), name: z.string(), description: z.string(),
+  kind: z.enum(['skill', 'command']),
+  name: z.string(),
+  description: z.string(),
 });
 export type ChatResource = z.infer<typeof ChatResourceSchema>;
 
@@ -55,13 +81,21 @@ export type ChatMcpServerStatus = z.infer<typeof ChatMcpServerStatusSchema>;
 
 export const ChatActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('session.retry') }),
-  z.object({ action: z.literal('image.import'), name: z.string().min(1).max(255), data: ProviderImageInputSchema.shape.data }),
+  z.object({
+    action: z.literal('image.import'),
+    name: z.string().min(1).max(255),
+    data: ProviderImageInputSchema.shape.data,
+  }),
   z.object({ action: z.literal('image.read'), id: z.string().uuid() }),
   z.object({ action: z.literal('resources') }),
   z.object({ action: z.literal('files.search'), query: z.string().max(512) }),
   z.object({ action: z.literal('plan.dismiss'), messageId: z.string().min(1) }),
   z.object({ action: z.literal('revert.preview'), messageId: z.string().min(1) }),
-  z.object({ action: z.literal('revert.execute'), messageId: z.string().min(1), basedOnSequence: z.number().int().nonnegative() }),
+  z.object({
+    action: z.literal('revert.execute'),
+    messageId: z.string().min(1),
+    basedOnSequence: z.number().int().nonnegative(),
+  }),
   z.object({ action: z.literal('mcp.status') }),
 ]);
 export type ChatAction = z.infer<typeof ChatActionSchema>;
@@ -70,9 +104,20 @@ export const ChatActionResultSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('image.import'), image: ChatImageSchema }),
   z.object({ action: z.literal('image.read'), image: ProviderImageInputSchema }),
   z.object({ action: z.literal('resources'), resources: z.array(ChatResourceSchema) }),
-  z.object({ action: z.literal('files.search'), paths: z.array(z.string()), entries: z.array(z.object({ path: z.string(), kind: z.enum(['file', 'directory']) })).optional() }),
+  z.object({
+    action: z.literal('files.search'),
+    paths: z.array(z.string()),
+    entries: z
+      .array(z.object({ path: z.string(), kind: z.enum(['file', 'directory']) }))
+      .optional(),
+  }),
   z.object({ action: z.literal('plan.dismiss'), sequence: z.number().int().nonnegative() }),
-  z.object({ action: z.literal('revert.preview'), paths: z.array(z.string()), conflicts: z.array(z.string()), basedOnSequence: z.number().int().nonnegative() }),
+  z.object({
+    action: z.literal('revert.preview'),
+    paths: z.array(z.string()),
+    conflicts: z.array(z.string()),
+    basedOnSequence: z.number().int().nonnegative(),
+  }),
   z.object({ action: z.literal('revert.execute') }),
   z.object({ action: z.literal('mcp.status'), servers: z.array(ChatMcpServerStatusSchema) }),
 ]);

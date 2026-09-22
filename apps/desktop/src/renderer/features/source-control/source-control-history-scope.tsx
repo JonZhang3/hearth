@@ -15,12 +15,18 @@ import {
   ContextMenuTrigger,
 } from '@hearth/ui/components/context-menu';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@hearth/ui/components/input-group';
-import { type KeyboardEvent, type MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
-export type HistoryRefFilter =
-  | { mode: 'auto' | 'all' }
-  | { mode: 'custom'; refs: string[] };
+export type HistoryRefFilter = { mode: 'auto' | 'all' } | { mode: 'custom'; refs: string[] };
 
 interface SourceControlHistoryScopeProps {
   disabled: boolean;
@@ -32,7 +38,12 @@ interface SourceControlHistoryScopeProps {
 const HISTORY_REF_RESULT_LIMIT = 200;
 
 /** Builds bounded ref rows only when the context menu mounts its content. */
-function HistoryScopeRefRows({ refs, query, selectedRefs, onToggle }: {
+function HistoryScopeRefRows({
+  refs,
+  query,
+  selectedRefs,
+  onToggle,
+}: {
   refs: readonly GitHistoryReference[];
   query: string;
   selectedRefs: ReadonlySet<string>;
@@ -41,20 +52,29 @@ function HistoryScopeRefRows({ refs, query, selectedRefs, onToggle }: {
   const { t } = useTranslation();
   const visibleRefs = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
-    return refs.filter((ref) => !normalized || `${ref.name} ${ref.fullName}`.toLocaleLowerCase().includes(normalized))
+    return refs
+      .filter(
+        (ref) =>
+          !normalized || `${ref.name} ${ref.fullName}`.toLocaleLowerCase().includes(normalized),
+      )
       .slice(0, HISTORY_REF_RESULT_LIMIT);
   }, [query, refs]);
-  const groupedRefs = useMemo(() => ({
-    local: visibleRefs.filter((ref) => ref.kind === 'local'),
-    remote: visibleRefs.filter((ref) => ref.kind === 'remote'),
-    tag: visibleRefs.filter((ref) => ref.kind === 'tag'),
-  }), [visibleRefs]);
+  const groupedRefs = useMemo(
+    () => ({
+      local: visibleRefs.filter((ref) => ref.kind === 'local'),
+      remote: visibleRefs.filter((ref) => ref.kind === 'remote'),
+      tag: visibleRefs.filter((ref) => ref.kind === 'tag'),
+    }),
+    [visibleRefs],
+  );
 
-  return (<>
-        {visibleRefs.length === 0 ? (
-          <ContextMenuItem disabled>{t('sourceControl.historyNoRefs')}</ContextMenuItem>
-        ) : null}
-        {(['local', 'remote', 'tag'] as const).map((kind) => groupedRefs[kind].length ? (
+  return (
+    <>
+      {visibleRefs.length === 0 ? (
+        <ContextMenuItem disabled>{t('sourceControl.historyNoRefs')}</ContextMenuItem>
+      ) : null}
+      {(['local', 'remote', 'tag'] as const).map((kind) =>
+        groupedRefs[kind].length ? (
           <ContextMenuGroup key={kind}>
             <ContextMenuLabel>{t(`sourceControl.historyRefGroup.${kind}`)}</ContextMenuLabel>
             {groupedRefs[kind].map((ref) => (
@@ -68,18 +88,28 @@ function HistoryScopeRefRows({ refs, query, selectedRefs, onToggle }: {
               </ContextMenuCheckboxItem>
             ))}
           </ContextMenuGroup>
-        ) : null)}
-  </>);
+        ) : null,
+      )}
+    </>
+  );
 }
 
 /** Renders a bounded searchable history range picker without mounting every repository ref. */
-export function SourceControlHistoryScope({ disabled, filter, refs, onChange }: SourceControlHistoryScopeProps) {
+export function SourceControlHistoryScope({
+  disabled,
+  filter,
+  refs,
+  onChange,
+}: SourceControlHistoryScopeProps) {
   const { t } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState('');
   const contentRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const selectedRefs = useMemo(() => new Set(filter.mode === 'custom' ? filter.refs : []), [filter]);
+  const selectedRefs = useMemo(
+    () => new Set(filter.mode === 'custom' ? filter.refs : []),
+    [filter],
+  );
   useEffect(() => {
     if (!menuOpen) return;
     const frame = requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -89,24 +119,30 @@ export function SourceControlHistoryScope({ disabled, filter, refs, onChange }: 
   /** Switches one ref while preserving an explicit non-empty custom selection. */
   const toggleRef = (fullName: string): void => {
     const next = new Set(selectedRefs);
-    if (next.has(fullName)) next.delete(fullName); else next.add(fullName);
+    if (next.has(fullName)) next.delete(fullName);
+    else next.add(fullName);
     onChange(next.size ? { mode: 'custom', refs: [...next] } : { mode: 'auto' });
   };
 
   /** Opens the history range Context Menu at the lower edge of its icon button. */
-  const toggleMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>): void => {
-    if (menuOpen) {
-      setMenuOpen(false);
-      return;
-    }
-    const rect = event.currentTarget.getBoundingClientRect();
-    event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', {
-      bubbles: true,
-      cancelable: true,
-      clientX: rect.right - 4,
-      clientY: rect.bottom + 4,
-    }));
-  }, [menuOpen]);
+  const toggleMenu = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>): void => {
+      if (menuOpen) {
+        setMenuOpen(false);
+        return;
+      }
+      const rect = event.currentTarget.getBoundingClientRect();
+      event.currentTarget.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.right - 4,
+          clientY: rect.bottom + 4,
+        }),
+      );
+    },
+    [menuOpen],
+  );
 
   /** Keeps search editing separate from menu typeahead and moves into results on Arrow Down. */
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
@@ -120,9 +156,11 @@ export function SourceControlHistoryScope({ disabled, filter, refs, onChange }: 
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       event.stopPropagation();
-      contentRef.current?.querySelector<HTMLElement>(
-        '[data-slot="context-menu-radio-item"]:not([data-disabled]), [data-slot="context-menu-checkbox-item"]:not([data-disabled])',
-      )?.focus();
+      contentRef.current
+        ?.querySelector<HTMLElement>(
+          '[data-slot="context-menu-radio-item"]:not([data-disabled]), [data-slot="context-menu-checkbox-item"]:not([data-disabled])',
+        )
+        ?.focus();
       return;
     }
     event.stopPropagation();
@@ -178,11 +216,20 @@ export function SourceControlHistoryScope({ disabled, filter, refs, onChange }: 
           value={filter.mode === 'auto' || filter.mode === 'all' ? filter.mode : ''}
           onValueChange={(mode) => onChange({ mode: mode as 'auto' | 'all' })}
         >
-          <ContextMenuRadioItem value="auto">{t('sourceControl.historyRangeAuto')}</ContextMenuRadioItem>
-          <ContextMenuRadioItem value="all">{t('sourceControl.historyRangeAll')}</ContextMenuRadioItem>
+          <ContextMenuRadioItem value="auto">
+            {t('sourceControl.historyRangeAuto')}
+          </ContextMenuRadioItem>
+          <ContextMenuRadioItem value="all">
+            {t('sourceControl.historyRangeAll')}
+          </ContextMenuRadioItem>
         </ContextMenuRadioGroup>
         <ContextMenuSeparator />
-        <HistoryScopeRefRows refs={refs} query={query} selectedRefs={selectedRefs} onToggle={toggleRef} />
+        <HistoryScopeRefRows
+          refs={refs}
+          query={query}
+          selectedRefs={selectedRefs}
+          onToggle={toggleRef}
+        />
       </ContextMenuContent>
     </ContextMenu>
   );

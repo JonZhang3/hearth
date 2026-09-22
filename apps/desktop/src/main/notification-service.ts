@@ -1,7 +1,13 @@
 import { execFile } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { BrowserWindow, Notification, shell } from 'electron';
-import { NotificationPermissionStatusSchema, type NotificationDispatchResult, type NotificationNavigationTarget, type NotificationPermissionStatus, type SystemNotificationRequest } from '@hearth/contracts';
+import {
+  NotificationPermissionStatusSchema,
+  type NotificationDispatchResult,
+  type NotificationNavigationTarget,
+  type NotificationPermissionStatus,
+  type SystemNotificationRequest,
+} from '@hearth/contracts';
 
 const MAX_RECENT_NOTIFICATION_IDS = 512;
 const DISPLAY_CONFIRMATION_TIMEOUT_MS = 2_500;
@@ -9,7 +15,12 @@ const REFERENCE_RELEASE_TIMEOUT_MS = 5 * 60_000;
 const HELPER_STATUS_TIMEOUT_MS = 6_000;
 const HELPER_REQUEST_TIMEOUT_MS = 305_000;
 const MACOS_BUNDLE_ID = 'ai.hearthwork';
-const UNKNOWN_PERMISSION: NotificationPermissionStatus = { authorization: 'unknown', alert: 'unknown', sound: 'unknown', authoritative: false };
+const UNKNOWN_PERMISSION: NotificationPermissionStatus = {
+  authorization: 'unknown',
+  alert: 'unknown',
+  sound: 'unknown',
+  authoritative: false,
+};
 
 /** Owns native notification permission, delivery policy, lifetime, and activation. */
 export class NotificationService {
@@ -25,14 +36,18 @@ export class NotificationService {
 
   /** Reads the authoritative macOS permission when the signed helper is available. */
   getPermissionStatus(): Promise<NotificationPermissionStatus> {
-    return process.platform === 'darwin' ? this.runPermissionHelper('status') : Promise.resolve(UNKNOWN_PERMISSION);
+    return process.platform === 'darwin'
+      ? this.runPermissionHelper('status')
+      : Promise.resolve(UNKNOWN_PERMISSION);
   }
 
   /** Coalesces concurrent permission requests and lets macOS suppress repeated denied prompts. */
   requestPermission(): Promise<NotificationPermissionStatus> {
     if (process.platform !== 'darwin') return Promise.resolve(UNKNOWN_PERMISSION);
     if (this.permissionRequest) return this.permissionRequest;
-    this.permissionRequest = this.runPermissionHelper('request').finally(() => { this.permissionRequest = undefined; });
+    this.permissionRequest = this.runPermissionHelper('request').finally(() => {
+      this.permissionRequest = undefined;
+    });
     return this.permissionRequest;
   }
 
@@ -44,23 +59,33 @@ export class NotificationService {
 
   /** Opens the platform notification settings without weakening application security. */
   async openSystemSettings(): Promise<void> {
-    if (process.platform === 'darwin') await shell.openExternal(`x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=${encodeURIComponent(MACOS_BUNDLE_ID)}`);
+    if (process.platform === 'darwin')
+      await shell.openExternal(
+        `x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=${encodeURIComponent(MACOS_BUNDLE_ID)}`,
+      );
     else if (process.platform === 'win32') await shell.openExternal('ms-settings:notifications');
   }
 
   /** Sends a native notification and reports the actual Electron delivery callback. */
   async dispatch(request: SystemNotificationRequest): Promise<NotificationDispatchResult> {
     if (this.isPolicyBlocked(request)) return { state: 'skipped-policy' };
-    if (this.recentIds.has(request.id) || this.inFlight.has(request.id)) return { state: 'skipped-duplicate' };
+    if (this.recentIds.has(request.id) || this.inFlight.has(request.id))
+      return { state: 'skipped-duplicate' };
     if (!Notification.isSupported()) return { state: 'unsupported' };
     if (process.platform === 'darwin') {
       let permission = await this.getPermissionStatus();
-      if (permission.authorization === 'not-determined') permission = await this.requestPermission();
-      if (permission.authorization === 'denied' || permission.alert === 'disabled') return { state: 'permission-blocked' };
+      if (permission.authorization === 'not-determined')
+        permission = await this.requestPermission();
+      if (permission.authorization === 'denied' || permission.alert === 'disabled')
+        return { state: 'permission-blocked' };
       if (this.isPolicyBlocked(request)) return { state: 'skipped-policy' };
     }
     this.inFlight.add(request.id);
-    try { return await this.show(request); } finally { this.inFlight.delete(request.id); }
+    try {
+      return await this.show(request);
+    } finally {
+      this.inFlight.delete(request.id);
+    }
   }
 
   private show(request: SystemNotificationRequest): Promise<NotificationDispatchResult> {
@@ -80,7 +105,10 @@ export class NotificationService {
       });
       let settled = false;
       let releaseTimer: ReturnType<typeof setTimeout> | undefined;
-      const release = () => { if (releaseTimer) clearTimeout(releaseTimer); this.active.delete(request.id); };
+      const release = () => {
+        if (releaseTimer) clearTimeout(releaseTimer);
+        this.active.delete(request.id);
+      };
       const settle = (result: NotificationDispatchResult) => {
         if (settled) return;
         settled = true;
@@ -92,7 +120,10 @@ export class NotificationService {
         } else release();
         resolve(result);
       };
-      const confirmationTimer = setTimeout(() => settle({ state: 'unknown' }), DISPLAY_CONFIRMATION_TIMEOUT_MS);
+      const confirmationTimer = setTimeout(
+        () => settle({ state: 'unknown' }),
+        DISPLAY_CONFIRMATION_TIMEOUT_MS,
+      );
       notification.once('show', () => settle({ state: 'shown' }));
       notification.once('failed', (_event, error) => {
         const message = typeof error === 'string' ? error : 'Native notification failed.';
@@ -102,7 +133,9 @@ export class NotificationService {
       notification.once('close', release);
       if (request.target) notification.once('click', () => this.onActivate(request.target!));
       this.active.set(request.id, notification);
-      try { notification.show(); } catch (error) {
+      try {
+        notification.show();
+      } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.warn(`[notifications] ${request.id} failed: ${message}`);
         settle({ state: 'failed', error: message.slice(0, 512) });
@@ -114,16 +147,21 @@ export class NotificationService {
     this.recentIds.add(id);
     while (this.recentIds.size > MAX_RECENT_NOTIFICATION_IDS) {
       const oldest = this.recentIds.values().next().value;
-      if (oldest) this.recentIds.delete(oldest); else break;
+      if (oldest) this.recentIds.delete(oldest);
+      else break;
     }
   }
 
   private isPolicyBlocked(request: SystemNotificationRequest): boolean {
-    return request.timing === 'never'
-      || (request.timing === 'when-unfocused' && BrowserWindow.getFocusedWindow() !== null);
+    return (
+      request.timing === 'never' ||
+      (request.timing === 'when-unfocused' && BrowserWindow.getFocusedWindow() !== null)
+    );
   }
 
-  private runPermissionHelper(operation: 'status' | 'request'): Promise<NotificationPermissionStatus> {
+  private runPermissionHelper(
+    operation: 'status' | 'request',
+  ): Promise<NotificationPermissionStatus> {
     const helper = join(dirname(process.execPath), 'hearth-notification-permission');
     // Let the native request wait for user input while keeping a slightly longer
     // Node watchdog than the helper's own timeout.
@@ -136,9 +174,14 @@ export class NotificationService {
           return;
         }
         try {
-          const parsed = NotificationPermissionStatusSchema.safeParse({ ...JSON.parse(stdout.trim()), authoritative: true });
+          const parsed = NotificationPermissionStatusSchema.safeParse({
+            ...JSON.parse(stdout.trim()),
+            authoritative: true,
+          });
           resolve(parsed.success ? parsed.data : UNKNOWN_PERMISSION);
-        } catch { resolve(UNKNOWN_PERMISSION); }
+        } catch {
+          resolve(UNKNOWN_PERMISSION);
+        }
       });
     });
   }

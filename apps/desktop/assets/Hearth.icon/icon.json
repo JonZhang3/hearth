@@ -1,70 +1,68 @@
 {
-  "fill" : {
-    "linear-gradient" : [
+  "fill": {
+    "linear-gradient": [
       "display-p3:0.90196,0.89804,0.89804,1.00000",
       "extended-gray:1.00000,1.00000"
     ],
-    "orientation" : {
-      "start" : {
-        "x" : 0.5,
-        "y" : 1
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 1
       },
-      "stop" : {
-        "x" : 0.5,
-        "y" : 0.3
+      "stop": {
+        "x": 0.5,
+        "y": 0.3
       }
     }
   },
-  "groups" : [
+  "groups": [
     {
-      "layers" : [
+      "layers": [
         {
-          "blend-mode-specializations" : [
+          "blend-mode-specializations": [
             {
-              "value" : "normal"
+              "value": "normal"
             },
             {
-              "appearance" : "dark",
-              "value" : "normal"
+              "appearance": "dark",
+              "value": "normal"
             },
             {
-              "appearance" : "tinted",
-              "value" : "normal"
+              "appearance": "tinted",
+              "value": "normal"
             }
           ],
-          "fill-specializations" : [
+          "fill-specializations": [
             {
-              "value" : "none"
+              "value": "none"
             },
             {
-              "appearance" : "dark",
-              "value" : "none"
+              "appearance": "dark",
+              "value": "none"
             },
             {
-              "appearance" : "tinted",
-              "value" : "none"
+              "appearance": "tinted",
+              "value": "none"
             }
           ],
-          "glass" : false,
-          "hidden" : false,
-          "image-name" : "logo.svg",
-          "name" : "hearth"
+          "glass": false,
+          "hidden": false,
+          "image-name": "logo.svg",
+          "name": "hearth"
         }
       ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
       },
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.5
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
       }
     }
   ],
-  "supported-platforms" : {
-    "circles" : [
-      "watchOS"
-    ],
-    "squares" : "shared"
+  "supported-platforms": {
+    "circles": ["watchOS"],
+    "squares": "shared"
   }
 }

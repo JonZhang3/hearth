@@ -4,7 +4,15 @@ import { Button } from '@hearth/ui/components/button';
 import { redactSensitiveText } from './provider-presentation';
 
 /** Keeps account identifiers obscured until the user explicitly reveals them. */
-export function RedactedSensitiveText({ value, revealLabel, hideLabel }: { value: string; revealLabel: string; hideLabel: string }) {
+export function RedactedSensitiveText({
+  value,
+  revealLabel,
+  hideLabel,
+}: {
+  value: string;
+  revealLabel: string;
+  hideLabel: string;
+}) {
   const [revealed, setRevealed] = useState(false);
   const redacted = useMemo(() => redactSensitiveText(value), [value]);
 
@@ -21,7 +29,11 @@ export function RedactedSensitiveText({ value, revealLabel, hideLabel }: { value
       title={revealed ? hideLabel : revealLabel}
       onClick={() => setRevealed((current) => !current)}
     >
-      <span className={revealed ? 'whitespace-normal text-left wrap-anywhere' : 'select-none truncate blur-[2px]'}>
+      <span
+        className={
+          revealed ? 'whitespace-normal text-left wrap-anywhere' : 'select-none truncate blur-[2px]'
+        }
+      >
         {revealed ? value : redacted}
       </span>
     </Button>

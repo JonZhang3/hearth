@@ -21,7 +21,10 @@ export function resolveFileExplorerOpenInState(
 ): FileExplorerOpenInState | undefined {
   if (entry && entry.kind !== 'file') return undefined;
   if (unavailable || applications.length === 0) return undefined;
-  const defaultApplicationId = resolveDefaultExternalApplication(preferredApplicationId, applications);
+  const defaultApplicationId = resolveDefaultExternalApplication(
+    preferredApplicationId,
+    applications,
+  );
   const defaultApplication = applications.find(({ id }) => id === defaultApplicationId);
   if (!defaultApplication) return undefined;
   return {

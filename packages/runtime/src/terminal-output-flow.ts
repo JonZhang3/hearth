@@ -1,4 +1,8 @@
-import type { TerminalDataEvent, TerminalSessionId, TerminalSnapshotRequiredEvent } from '@hearth/contracts';
+import type {
+  TerminalDataEvent,
+  TerminalSessionId,
+  TerminalSnapshotRequiredEvent,
+} from '@hearth/contracts';
 
 const MAX_EVENT_BYTES = 64 * 1024;
 const MAX_IN_FLIGHT_BYTES = 256 * 1024;
@@ -94,7 +98,11 @@ export class TerminalOutputFlow {
   }
 
   acknowledge(throughSequence: number, processedBytes: number): void {
-    if (throughSequence < this.acknowledgedSequence || processedBytes < this.acknowledgedProcessedBytes) return;
+    if (
+      throughSequence < this.acknowledgedSequence ||
+      processedBytes < this.acknowledgedProcessedBytes
+    )
+      return;
     this.acknowledgedSequence = throughSequence;
     this.acknowledgedProcessedBytes = processedBytes;
     for (const [sequence, bytes] of this.inFlight) {

@@ -20,14 +20,15 @@ describe('Provider background policy', () => {
 
   test('pauses work for hidden, locked, suspended, low-power, and hot hosts', () => {
     const policy = new ProviderBackgroundPolicy(() => 1_000);
-    const report = (visible: boolean, focused: boolean, recentlyInteracted: boolean) => policy.reportActivity({
-      visible,
-      focused,
-      recentlyInteracted,
-      scope: 'provider-status',
-      ttlMs: 45_000,
-      observedAt: new Date(1_000).toISOString(),
-    });
+    const report = (visible: boolean, focused: boolean, recentlyInteracted: boolean) =>
+      policy.reportActivity({
+        visible,
+        focused,
+        recentlyInteracted,
+        scope: 'provider-status',
+        ttlMs: 45_000,
+        observedAt: new Date(1_000).toISOString(),
+      });
     report(false, true, true);
     expect(policy.shouldRefresh()).toBe(false);
     report(true, false, false);
@@ -42,7 +43,12 @@ describe('Provider background policy', () => {
       policy.updateHostState(state);
       expect(policy.shouldRefresh()).toBe(false);
     }
-    policy.updateHostState({ suspended: false, locked: false, lowPower: false, thermalState: 'nominal' });
+    policy.updateHostState({
+      suspended: false,
+      locked: false,
+      lowPower: false,
+      thermalState: 'nominal',
+    });
     expect(policy.shouldRefresh()).toBe(true);
   });
 });

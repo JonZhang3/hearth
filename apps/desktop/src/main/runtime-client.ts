@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import type { MessagePortMain } from 'electron';
-import { parseRuntimeResult, RuntimeEventEnvelopeSchema, RuntimeResponseSchema, type RuntimeError, type RuntimeEventEnvelope, type RuntimeMethod, type RuntimeRequest, type RuntimeResult } from '@hearth/contracts';
+import {
+  parseRuntimeResult,
+  RuntimeEventEnvelopeSchema,
+  RuntimeResponseSchema,
+  type RuntimeError,
+  type RuntimeEventEnvelope,
+  type RuntimeMethod,
+  type RuntimeRequest,
+  type RuntimeResult,
+} from '@hearth/contracts';
 
 interface PendingRequest {
   readonly method: RuntimeMethod;
@@ -61,8 +70,11 @@ export class RuntimeClient {
       clearTimeout(pending.timeout);
       this.pending.delete(response.data.id);
       if (response.data.ok) {
-        try { pending.resolve(parseRuntimeResult(pending.method, response.data.result)); }
-        catch (error) { pending.reject(error instanceof Error ? error : new Error(String(error))); }
+        try {
+          pending.resolve(parseRuntimeResult(pending.method, response.data.result));
+        } catch (error) {
+          pending.reject(error instanceof Error ? error : new Error(String(error)));
+        }
       } else pending.reject(new RuntimeRequestError(response.data.error));
       return;
     }

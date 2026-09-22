@@ -1,6 +1,6 @@
-"use client";
+'use client';
 
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 /** Measures the natural content height and the caller's collapsed height in pixels, so a
  * collapse transition can animate real `height` instead of relying on non-animatable clipping

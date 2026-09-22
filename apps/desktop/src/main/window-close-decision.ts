@@ -14,7 +14,8 @@ export interface PendingWindowCloseRequest {
 /** Resolves whether the native window can close without bypassing a live Renderer confirmation. */
 export function resolveWindowCloseAction(state: WindowCloseState): WindowCloseAction {
   if (state.approved) return 'allow-approved';
-  if (!state.rendererReady || state.rendererProcessGone || state.rendererCrashed) return 'allow-unavailable';
+  if (!state.rendererReady || state.rendererProcessGone || state.rendererCrashed)
+    return 'allow-unavailable';
   return 'request-confirmation';
 }
 

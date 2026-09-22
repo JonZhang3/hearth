@@ -1,4 +1,9 @@
-import type { FileRelativePath, GitFileArea, GitRemoteActionInput, WorkspaceId } from '@hearth/contracts';
+import type {
+  FileRelativePath,
+  GitFileArea,
+  GitRemoteActionInput,
+  WorkspaceId,
+} from '@hearth/contracts';
 
 import type { HearthGitApi } from '../../../preload';
 import { clearSourceControlCommitMessage } from './source-control-session-state';

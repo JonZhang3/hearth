@@ -6,21 +6,42 @@ import { WorkspaceIdSchema } from './workspace.ts';
 import { ChatMessageIdSchema } from './chat.ts';
 import { ThreadIdSchema } from './provider.ts';
 
-export const GitRefSchema = z.string().min(1).max(1024).refine(
-  (value) => value === value.trim() && !value.startsWith('-') && !value.includes('\0'),
-  { message: 'Git ref must be a safe, non-option value.' },
-);
+export const GitRefSchema = z
+  .string()
+  .min(1)
+  .max(1024)
+  .refine((value) => value === value.trim() && !value.startsWith('-') && !value.includes('\0'), {
+    message: 'Git ref must be a safe, non-option value.',
+  });
 export type GitRef = z.infer<typeof GitRefSchema>;
 
-export const GitRemoteNameSchema = z.string().min(1).max(255).refine(
-  (value) => value === value.trim() && !value.startsWith('-') && !value.includes('\0'),
-  { message: 'Git remote name must be a safe, non-option value.' },
-);
+export const GitRemoteNameSchema = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine((value) => value === value.trim() && !value.startsWith('-') && !value.includes('\0'), {
+    message: 'Git remote name must be a safe, non-option value.',
+  });
 
-export const GitFileAreaSchema = z.enum(['conflict', 'committed', 'staged', 'unstaged', 'untracked']);
+export const GitFileAreaSchema = z.enum([
+  'conflict',
+  'committed',
+  'staged',
+  'unstaged',
+  'untracked',
+]);
 export type GitFileArea = z.infer<typeof GitFileAreaSchema>;
 
-export const GitFileStatusSchema = z.enum(['added', 'modified', 'deleted', 'renamed', 'copied', 'type-changed', 'unmerged', 'unknown']);
+export const GitFileStatusSchema = z.enum([
+  'added',
+  'modified',
+  'deleted',
+  'renamed',
+  'copied',
+  'type-changed',
+  'unmerged',
+  'unknown',
+]);
 export type GitFileStatus = z.infer<typeof GitFileStatusSchema>;
 
 export const GitFileChangeSchema = z.object({
@@ -45,7 +66,14 @@ export const GitDecorationResultSchema = z.object({
 });
 export type GitDecorationResult = z.infer<typeof GitDecorationResultSchema>;
 
-export const GitOperationStateSchema = z.enum(['none', 'merge', 'rebase', 'cherry-pick', 'revert', 'unknown']);
+export const GitOperationStateSchema = z.enum([
+  'none',
+  'merge',
+  'rebase',
+  'cherry-pick',
+  'revert',
+  'unknown',
+]);
 export type GitOperationState = z.infer<typeof GitOperationStateSchema>;
 
 export const GitStatusResultSchema = z.object({
@@ -59,10 +87,12 @@ export const GitStatusResultSchema = z.object({
 });
 export type GitStatusResult = z.infer<typeof GitStatusResultSchema>;
 
-export const GitCompareInputSchema = z.object({
-  workspaceId: WorkspaceIdSchema,
-  target: GitRefSchema,
-}).strict();
+export const GitCompareInputSchema = z
+  .object({
+    workspaceId: WorkspaceIdSchema,
+    target: GitRefSchema,
+  })
+  .strict();
 export type GitCompareInput = z.infer<typeof GitCompareInputSchema>;
 
 export const GitCompareResultSchema = z.object({
@@ -72,10 +102,12 @@ export const GitCompareResultSchema = z.object({
   ahead: z.number().int().nonnegative(),
   behind: z.number().int().nonnegative(),
   // Missing aggregate statistics mean that the Runtime could not produce a complete bounded total.
-  lineStats: z.object({
-    additions: z.number().int().nonnegative(),
-    deletions: z.number().int().nonnegative(),
-  }).optional(),
+  lineStats: z
+    .object({
+      additions: z.number().int().nonnegative(),
+      deletions: z.number().int().nonnegative(),
+    })
+    .optional(),
   entries: z.array(GitFileChangeSchema),
 });
 export type GitCompareResult = z.infer<typeof GitCompareResultSchema>;
@@ -113,15 +145,17 @@ export const GitHistorySelectionSchema = z.discriminatedUnion('mode', [
 ]);
 export type GitHistorySelection = z.infer<typeof GitHistorySelectionSchema>;
 
-export const GitHistoryFilterSchema = z.object({
-  query: z.string().trim().max(256).default(''),
-  authorEmails: z.array(z.string().min(1).max(320)).max(20).default([]),
-  after: z.string().datetime({ offset: true }).optional(),
-  before: z.string().datetime({ offset: true }).optional(),
-}).refine(
-  (value) => !value.after || !value.before || Date.parse(value.after) < Date.parse(value.before),
-  { message: 'History start time must be earlier than the end time.', path: ['before'] },
-);
+export const GitHistoryFilterSchema = z
+  .object({
+    query: z.string().trim().max(256).default(''),
+    authorEmails: z.array(z.string().min(1).max(320)).max(20).default([]),
+    after: z.string().datetime({ offset: true }).optional(),
+    before: z.string().datetime({ offset: true }).optional(),
+  })
+  .refine(
+    (value) => !value.after || !value.before || Date.parse(value.after) < Date.parse(value.before),
+    { message: 'History start time must be earlier than the end time.', path: ['before'] },
+  );
 export type GitHistoryFilter = z.infer<typeof GitHistoryFilterSchema>;
 
 export const GitHistoryScopeSchema = z.object({
@@ -138,12 +172,14 @@ export type GitHistoryScope = z.infer<typeof GitHistoryScopeSchema>;
 export const GitHistoryContextSchema = z.object({
   scope: GitHistoryScopeSchema,
   refs: z.array(GitHistoryReferenceSchema).max(20_000),
-  divergence: z.object({
-    ref: GitHistoryReferenceSchema,
-    mergeBase: z.string().min(1).max(128).nullable(),
-    ahead: z.number().int().nonnegative(),
-    behind: z.number().int().nonnegative(),
-  }).nullable(),
+  divergence: z
+    .object({
+      ref: GitHistoryReferenceSchema,
+      mergeBase: z.string().min(1).max(128).nullable(),
+      ahead: z.number().int().nonnegative(),
+      behind: z.number().int().nonnegative(),
+    })
+    .nullable(),
 });
 export type GitHistoryContext = z.infer<typeof GitHistoryContextSchema>;
 
@@ -225,7 +261,13 @@ export const GitBranchesInputSchema = z.object({
 /** Bounds branch detail work and accepts only canonical branch namespaces. */
 export const GitBranchDivergenceInputSchema = z.object({
   workspaceId: WorkspaceIdSchema,
-  refs: z.array(GitRefSchema.refine((ref) => ref.startsWith('refs/heads/') || ref.startsWith('refs/remotes/'))).max(64),
+  refs: z
+    .array(
+      GitRefSchema.refine(
+        (ref) => ref.startsWith('refs/heads/') || ref.startsWith('refs/remotes/'),
+      ),
+    )
+    .max(64),
 });
 export type GitBranchDivergenceInput = z.infer<typeof GitBranchDivergenceInputSchema>;
 
@@ -250,11 +292,38 @@ export const GitRemoteSchema = z.object({
 export type GitRemote = z.infer<typeof GitRemoteSchema>;
 
 export const GitDiffSourceSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('status'), area: z.enum(['conflict', 'staged', 'unstaged', 'untracked']), path: FileRelativePathSchema, previousPath: FileRelativePathSchema.optional() }),
-  z.object({ kind: z.literal('committed'), target: GitRefSchema, path: FileRelativePathSchema, previousPath: FileRelativePathSchema.optional() }),
-  z.object({ kind: z.literal('commit'), commit: GitRefSchema, path: FileRelativePathSchema, previousPath: FileRelativePathSchema.optional() }),
-  z.object({ kind: z.literal('chat-checkpoint'), threadId: ThreadIdSchema, messageId: ChatMessageIdSchema, path: FileRelativePathSchema, previousPath: FileRelativePathSchema.optional() }),
-  z.object({ kind: z.literal('chat-activity'), threadId: ThreadIdSchema, activityId: z.string().min(1), path: FileRelativePathSchema, previousPath: FileRelativePathSchema.optional() }),
+  z.object({
+    kind: z.literal('status'),
+    area: z.enum(['conflict', 'staged', 'unstaged', 'untracked']),
+    path: FileRelativePathSchema,
+    previousPath: FileRelativePathSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('committed'),
+    target: GitRefSchema,
+    path: FileRelativePathSchema,
+    previousPath: FileRelativePathSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('commit'),
+    commit: GitRefSchema,
+    path: FileRelativePathSchema,
+    previousPath: FileRelativePathSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('chat-checkpoint'),
+    threadId: ThreadIdSchema,
+    messageId: ChatMessageIdSchema,
+    path: FileRelativePathSchema,
+    previousPath: FileRelativePathSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('chat-activity'),
+    threadId: ThreadIdSchema,
+    activityId: z.string().min(1),
+    path: FileRelativePathSchema,
+    previousPath: FileRelativePathSchema.optional(),
+  }),
 ]);
 export type GitDiffSource = z.infer<typeof GitDiffSourceSchema>;
 
@@ -269,16 +338,20 @@ export const GitDiffResultSchema = z.object({
 export type GitDiffResult = z.infer<typeof GitDiffResultSchema>;
 
 export const GitChangeInputSchema = z.discriminatedUnion('action', [
-  z.object({
-    workspaceId: WorkspaceIdSchema,
-    action: z.literal('stage-all'),
-  }).strict(),
-  z.object({
-    workspaceId: WorkspaceIdSchema,
-    action: z.enum(['stage', 'unstage', 'discard']),
-    paths: z.array(FileRelativePathSchema).min(1).max(1_000),
-    area: GitFileAreaSchema.optional(),
-  }).strict(),
+  z
+    .object({
+      workspaceId: WorkspaceIdSchema,
+      action: z.literal('stage-all'),
+    })
+    .strict(),
+  z
+    .object({
+      workspaceId: WorkspaceIdSchema,
+      action: z.enum(['stage', 'unstage', 'discard']),
+      paths: z.array(FileRelativePathSchema).min(1).max(1_000),
+      area: GitFileAreaSchema.optional(),
+    })
+    .strict(),
 ]);
 export type GitChangeInput = z.infer<typeof GitChangeInputSchema>;
 
@@ -301,10 +374,24 @@ export type GitTagCreateInput = z.infer<typeof GitTagCreateInputSchema>;
 
 export const GitBranchActionInputSchema = z.discriminatedUnion('action', [
   z.object({ workspaceId: WorkspaceIdSchema, action: z.literal('switch'), branch: GitRefSchema }),
-  z.object({ workspaceId: WorkspaceIdSchema, action: z.literal('create'), branch: GitRefSchema, startPoint: GitRefSchema }),
-  z.object({ workspaceId: WorkspaceIdSchema, action: z.literal('rename'), branch: GitRefSchema, newName: GitRefSchema }),
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.literal('create'),
+    branch: GitRefSchema,
+    startPoint: GitRefSchema,
+  }),
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.literal('rename'),
+    branch: GitRefSchema,
+    newName: GitRefSchema,
+  }),
   z.object({ workspaceId: WorkspaceIdSchema, action: z.literal('delete'), branch: GitRefSchema }),
-  z.object({ workspaceId: WorkspaceIdSchema, action: z.enum(['merge', 'rebase']), branch: GitRefSchema }),
+  z.object({
+    workspaceId: WorkspaceIdSchema,
+    action: z.enum(['merge', 'rebase']),
+    branch: GitRefSchema,
+  }),
 ]);
 export type GitBranchActionInput = z.infer<typeof GitBranchActionInputSchema>;
 

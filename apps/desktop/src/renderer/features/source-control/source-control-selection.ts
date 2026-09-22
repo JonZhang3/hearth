@@ -12,8 +12,9 @@ export function createSourceControlSelection(
   return {
     targetBranch: preferences?.targetBranch ?? null,
     historyFollowComparison: preferences?.historyFollowComparison ?? true,
-    historyRefFilter: filter.mode === 'custom'
-      ? { mode: 'custom', refs: [...filter.refs].toSorted() }
-      : { mode: filter.mode },
+    historyRefFilter:
+      filter.mode === 'custom'
+        ? { mode: 'custom', refs: [...filter.refs].toSorted() }
+        : { mode: filter.mode },
   };
 }

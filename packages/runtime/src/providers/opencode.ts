@@ -1,15 +1,56 @@
 import { CHAT_PLAN_RESPONSE_INSTRUCTIONS, normalizeChatPlanSteps } from '../chat-plan';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
-import type { ApprovalResponseInput, ChatResource, ProviderCapabilities, ProviderInstanceConfig, ProviderModel, ProviderRuntimeEvent, ProviderSession, ProviderSnapshot, RuntimeMode, SendTurnInput, StartSessionInput, ThreadId, TurnId, TurnStartResult, UserInputResponse } from '@hearth/contracts';
+import type {
+  ApprovalResponseInput,
+  ChatResource,
+  ProviderCapabilities,
+  ProviderInstanceConfig,
+  ProviderModel,
+  ProviderRuntimeEvent,
+  ProviderSession,
+  ProviderSnapshot,
+  RuntimeMode,
+  SendTurnInput,
+  StartSessionInput,
+  ThreadId,
+  TurnId,
+  TurnStartResult,
+  UserInputResponse,
+} from '@hearth/contracts';
 import { TurnIdSchema } from '@hearth/contracts';
 import { ThreadIdSchema } from '@hearth/contracts';
 import { randomUUID } from 'node:crypto';
-import type { InterruptTurnInput, NativeHistorySession, NativeHistoryTranscript, ProviderAdapter, RecoverSessionInput } from '../provider-adapter';
-import { historyDetail, historyText, historyTimestamp, historyToolActivity, normalizeHistoryMessage } from '../provider-history-normalizer.ts';
+import type {
+  InterruptTurnInput,
+  NativeHistorySession,
+  NativeHistoryTranscript,
+  ProviderAdapter,
+  RecoverSessionInput,
+} from '../provider-adapter';
+import {
+  historyDetail,
+  historyText,
+  historyTimestamp,
+  historyToolActivity,
+  normalizeHistoryMessage,
+} from '../provider-history-normalizer.ts';
 import { HearthRuntimeError } from '../errors';
 import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import { OpenCodeServerOwner } from './opencode-server-owner.ts';
-import { asRecord, contentDeltaEvent, id, makeEventQueue, now, providerEnvironment, readString, runCommand, runtimeEvent, toolActivityEvent, toolItemType, toolPresentation } from './shared';
+import {
+  asRecord,
+  contentDeltaEvent,
+  id,
+  makeEventQueue,
+  now,
+  providerEnvironment,
+  readString,
+  runCommand,
+  runtimeEvent,
+  toolActivityEvent,
+  toolItemType,
+  toolPresentation,
+} from './shared';
 import { collectNamedRecords } from '../record-walker.ts';
 
 interface OpenCodeContext {
@@ -22,7 +63,18 @@ interface OpenCodeContext {
   releaseServer: () => Promise<void>;
 }
 
-const OPENCODE_AUTO_APPROVED_PERMISSIONS = new Set(['read', 'edit', 'glob', 'grep', 'list', 'todowrite', 'question', 'lsp', 'skill', 'repo_overview']);
+const OPENCODE_AUTO_APPROVED_PERMISSIONS = new Set([
+  'read',
+  'edit',
+  'glob',
+  'grep',
+  'list',
+  'todowrite',
+  'question',
+  'lsp',
+  'skill',
+  'repo_overview',
+]);
 const OPENCODE_SERVER_IDLE_TIMEOUT_MS = 30_000;
 
 export class OpenCodeAdapter implements ProviderAdapter {
@@ -30,7 +82,23 @@ export class OpenCodeAdapter implements ProviderAdapter {
   readonly capabilities: ProviderCapabilities = {
     provider: 'opencode',
     resume: true,
-    features: ['turn.steer', 'session.messages', 'session.fork', 'session.revert', 'session.unrevert', 'session.diff', 'commands.list', 'commands.run', 'agents.list', 'mcp.status', 'mcp.connect', 'mcp.disconnect', 'mcp.oauth', 'permission', 'question'],
+    features: [
+      'turn.steer',
+      'session.messages',
+      'session.fork',
+      'session.revert',
+      'session.unrevert',
+      'session.diff',
+      'commands.list',
+      'commands.run',
+      'agents.list',
+      'mcp.status',
+      'mcp.connect',
+      'mcp.disconnect',
+      'mcp.oauth',
+      'permission',
+      'question',
+    ],
   };
   private readonly queue = makeEventQueue();
   readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
@@ -43,11 +111,17 @@ export class OpenCodeAdapter implements ProviderAdapter {
   /** Reads authoritative activity from a configured shared OpenCode Server. */
   async inspectSessionAccess(session: ProviderSession) {
     const checkedAt = now();
-    if (session.resumeCursor?.provider !== 'opencode' || !this.config.serverUrl) return { status: 'unknown' as const, checkedAt };
+    if (session.resumeCursor?.provider !== 'opencode' || !this.config.serverUrl)
+      return { status: 'unknown' as const, checkedAt };
     try {
-      const response = await this.createClient(this.config.serverUrl, session.cwd).session.status({ directory: session.cwd });
-      if (response.error || !response.data || typeof response.data !== 'object') return { status: 'unknown' as const, checkedAt };
-      const status = asRecord((response.data as Record<string, unknown>)[session.resumeCursor.sessionId]);
+      const response = await this.createClient(this.config.serverUrl, session.cwd).session.status({
+        directory: session.cwd,
+      });
+      if (response.error || !response.data || typeof response.data !== 'object')
+        return { status: 'unknown' as const, checkedAt };
+      const status = asRecord(
+        (response.data as Record<string, unknown>)[session.resumeCursor.sessionId],
+      );
       const type = readString(status, 'type');
       if (type === 'busy' || type === 'retry') return { status: 'occupied' as const, checkedAt };
       return { status: 'available' as const, checkedAt };
@@ -62,24 +136,47 @@ export class OpenCodeAdapter implements ProviderAdapter {
     processRegistry?: InternalProcessRegistry,
     serverIdleTimeoutMs = OPENCODE_SERVER_IDLE_TIMEOUT_MS,
   ) {
-    this.serverOwner = new OpenCodeServerOwner(config, processRegistry, serverIdleTimeoutMs, (code) => this.handleServerExit(code));
+    this.serverOwner = new OpenCodeServerOwner(
+      config,
+      processRegistry,
+      serverIdleTimeoutMs,
+      (code) => this.handleServerExit(code),
+    );
   }
 
   /** Lists top-level, non-archived sessions from the selected OpenCode directory. */
   async listHistory(cwd: string): Promise<NativeHistorySession[]> {
     const lease = await this.serverOwner.acquire();
     try {
-      const response = await this.createClient(lease.server.url, cwd).session.list({ directory: cwd });
-      if (response.error) throw new Error('The Agent could not list sessions.');
-      return (Array.isArray(response.data) ? response.data : []).flatMap((value: unknown): NativeHistorySession[] => {
-        const row = asRecord(value);
-        const nativeSessionId = readString(row, 'id');
-        const time = asRecord(row?.time);
-        if (!nativeSessionId || row?.parentID || typeof time?.archived === 'number' && time.archived > 0) return [];
-        const updatedAt = historyTimestamp(time?.updated ?? time?.created);
-        return [{ nativeSessionId, title: readString(row, 'title') ?? 'OpenCode session', createdAt: historyTimestamp(time?.created, updatedAt), updatedAt }];
+      const response = await this.createClient(lease.server.url, cwd).session.list({
+        directory: cwd,
       });
-    } finally { await lease.release(); }
+      if (response.error) throw new Error('The Agent could not list sessions.');
+      return (Array.isArray(response.data) ? response.data : []).flatMap(
+        (value: unknown): NativeHistorySession[] => {
+          const row = asRecord(value);
+          const nativeSessionId = readString(row, 'id');
+          const time = asRecord(row?.time);
+          if (
+            !nativeSessionId ||
+            row?.parentID ||
+            (typeof time?.archived === 'number' && time.archived > 0)
+          )
+            return [];
+          const updatedAt = historyTimestamp(time?.updated ?? time?.created);
+          return [
+            {
+              nativeSessionId,
+              title: readString(row, 'title') ?? 'OpenCode session',
+              createdAt: historyTimestamp(time?.created, updatedAt),
+              updatedAt,
+            },
+          ];
+        },
+      );
+    } finally {
+      await lease.release();
+    }
   }
 
   /** Loads structured message parts and projects text, reasoning, tools, diffs, and status records. */
@@ -88,7 +185,11 @@ export class OpenCodeAdapter implements ProviderAdapter {
     try {
       const client = this.createClient(lease.server.url, cwd);
       const [messageResult, diffResult, todoResult] = await Promise.allSettled([
-        client.session.messages({ sessionID: session.nativeSessionId, directory: cwd, limit: 10_000 }),
+        client.session.messages({
+          sessionID: session.nativeSessionId,
+          directory: cwd,
+          limit: 10_000,
+        }),
         client.session.diff({ sessionID: session.nativeSessionId, directory: cwd }),
         client.session.todo({ sessionID: session.nativeSessionId, directory: cwd }),
       ]);
@@ -100,32 +201,89 @@ export class OpenCodeAdapter implements ProviderAdapter {
       let sourceOrdinal = 0;
       // Native sessions can switch models; the latest assistant selection is the resume choice.
       let modelId: string | undefined;
-      (Array.isArray(response.data) ? response.data : []).forEach((value: unknown, index: number) => {
-        const row = asRecord(value); const info = asRecord(row?.info); const parts = Array.isArray(row?.parts) ? row.parts : [];
-        const messageId = readString(info, 'id') ?? `${session.nativeSessionId}:${index}`;
-        const time = asRecord(info?.time);
-        const timestamp = historyTimestamp(time?.created, new Date(new Date(session.createdAt).getTime() + index).toISOString());
-        if (readString(info, 'role') === 'assistant') {
-          const providerId = readString(info, 'providerID');
-          const nativeModelId = readString(info, 'modelID');
-          if (providerId && nativeModelId) modelId = `${providerId}/${nativeModelId}`;
-        }
-        const normalized = normalizeHistoryMessage(messageId, readString(info, 'role'), parts, timestamp, sourceOrdinal);
-        for (const message of normalized.messages) message.providerRefs = { sessionId: session.nativeSessionId, messageId, itemId: message.key };
-        for (const activity of normalized.activities) activity.providerRefs = { sessionId: session.nativeSessionId, messageId, itemId: activity.key };
-        messages.push(...normalized.messages); activities.push(...normalized.activities);
-        sourceOrdinal = normalized.nextSourceOrdinal;
-      });
-      if (diffResult.status === 'fulfilled' && !diffResult.value.error && Array.isArray(diffResult.value.data) && diffResult.value.data.length > 0) activities.push(historyToolActivity(`${session.nativeSessionId}:diff`, 'fileChange', { name: 'fileChange', title: 'Session changes', files: diffResult.value.data, output: diffResult.value.data }, session.updatedAt, sourceOrdinal++));
+      (Array.isArray(response.data) ? response.data : []).forEach(
+        (value: unknown, index: number) => {
+          const row = asRecord(value);
+          const info = asRecord(row?.info);
+          const parts = Array.isArray(row?.parts) ? row.parts : [];
+          const messageId = readString(info, 'id') ?? `${session.nativeSessionId}:${index}`;
+          const time = asRecord(info?.time);
+          const timestamp = historyTimestamp(
+            time?.created,
+            new Date(new Date(session.createdAt).getTime() + index).toISOString(),
+          );
+          if (readString(info, 'role') === 'assistant') {
+            const providerId = readString(info, 'providerID');
+            const nativeModelId = readString(info, 'modelID');
+            if (providerId && nativeModelId) modelId = `${providerId}/${nativeModelId}`;
+          }
+          const normalized = normalizeHistoryMessage(
+            messageId,
+            readString(info, 'role'),
+            parts,
+            timestamp,
+            sourceOrdinal,
+          );
+          for (const message of normalized.messages)
+            message.providerRefs = {
+              sessionId: session.nativeSessionId,
+              messageId,
+              itemId: message.key,
+            };
+          for (const activity of normalized.activities)
+            activity.providerRefs = {
+              sessionId: session.nativeSessionId,
+              messageId,
+              itemId: activity.key,
+            };
+          messages.push(...normalized.messages);
+          activities.push(...normalized.activities);
+          sourceOrdinal = normalized.nextSourceOrdinal;
+        },
+      );
+      if (
+        diffResult.status === 'fulfilled' &&
+        !diffResult.value.error &&
+        Array.isArray(diffResult.value.data) &&
+        diffResult.value.data.length > 0
+      )
+        activities.push(
+          historyToolActivity(
+            `${session.nativeSessionId}:diff`,
+            'fileChange',
+            {
+              name: 'fileChange',
+              title: 'Session changes',
+              files: diffResult.value.data,
+              output: diffResult.value.data,
+            },
+            session.updatedAt,
+            sourceOrdinal++,
+          ),
+        );
       if (todoResult.status === 'fulfilled' && !todoResult.value.error) {
         const steps = normalizeChatPlanSteps(todoResult.value.data);
-        if (steps?.length) activities.push({
-          key: `${session.nativeSessionId}:task-plan`, sourceOrdinal: sourceOrdinal++, kind: 'plan', title: 'Task plan', status: 'done',
-          steps, createdAt: session.updatedAt, payload: { source: 'opencode.todo' },
-        });
+        if (steps?.length)
+          activities.push({
+            key: `${session.nativeSessionId}:task-plan`,
+            sourceOrdinal: sourceOrdinal++,
+            kind: 'plan',
+            title: 'Task plan',
+            status: 'done',
+            steps,
+            createdAt: session.updatedAt,
+            payload: { source: 'opencode.todo' },
+          });
       }
-      return { session: { ...session, messageCount: messages.length, ...(modelId ? { modelId } : {}) }, resumeCursor: { provider: 'opencode', sessionId: session.nativeSessionId }, messages, activities };
-    } finally { await lease.release(); }
+      return {
+        session: { ...session, messageCount: messages.length, ...(modelId ? { modelId } : {}) },
+        resumeCursor: { provider: 'opencode', sessionId: session.nativeSessionId },
+        messages,
+        activities,
+      };
+    } finally {
+      await lease.release();
+    }
   }
 
   async probe(signal: AbortSignal): Promise<ProviderSnapshot> {
@@ -138,7 +296,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
         installed = true;
         version = output.stdout.trim() || output.stderr.trim() || null;
       }
-      const models = await this.serverOwner.withServer(signal, async (server) => this.readModels(this.createClient(server.url)));
+      const models = await this.serverOwner.withServer(signal, async (server) =>
+        this.readModels(this.createClient(server.url)),
+      );
       return {
         instanceId: this.config.instanceId,
         kind: 'opencode',
@@ -178,13 +338,24 @@ export class OpenCodeAdapter implements ProviderAdapter {
     const lease = await this.serverOwner.acquire();
     try {
       const client = this.createClient(lease.server.url, session.cwd);
-      const result = await client.session.update({ sessionID: session.resumeCursor.sessionId, time: { archived: archived ? Date.now() : 0 } });
+      const result = await client.session.update({
+        sessionID: session.resumeCursor.sessionId,
+        time: { archived: archived ? Date.now() : 0 },
+      });
       if (result.error) throw new Error('The Provider could not update the archive state.');
-    } finally { await lease.release(); }
+    } finally {
+      await lease.release();
+    }
   }
 
   async recoverSession({ session }: RecoverSessionInput): Promise<ProviderSession> {
-    if (session.resumeCursor?.provider !== 'opencode') throw new HearthRuntimeError('RECOVERY_CURSOR_INVALID', 'OpenCode recovery cursor is missing.', false, 'opencode');
+    if (session.resumeCursor?.provider !== 'opencode')
+      throw new HearthRuntimeError(
+        'RECOVERY_CURSOR_INVALID',
+        'OpenCode recovery cursor is missing.',
+        false,
+        'opencode',
+      );
     return this.openSession(
       {
         threadId: session.threadId,
@@ -197,7 +368,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
     );
   }
 
-  private async openSession(input: StartSessionInput & { threadId: ThreadId }, resumeSessionId?: string): Promise<ProviderSession> {
+  private async openSession(
+    input: StartSessionInput & { threadId: ThreadId },
+    resumeSessionId?: string,
+  ): Promise<ProviderSession> {
     await this.stopSession(input.threadId).catch(() => undefined);
     const lease = await this.serverOwner.acquire();
     const client: any = this.createClient(lease.server.url, input.cwd);
@@ -209,7 +383,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
           directory: input.cwd,
         });
         providerSession = asRecord(response.data);
-        if (!providerSession) throw new HearthRuntimeError('RECOVERY_SESSION_MISSING', `OpenCode session ${resumeSessionId} no longer exists.`, false, 'opencode');
+        if (!providerSession)
+          throw new HearthRuntimeError(
+            'RECOVERY_SESSION_MISSING',
+            `OpenCode session ${resumeSessionId} no longer exists.`,
+            false,
+            'opencode',
+          );
       } else {
         const response = await client.session.create({
           title: `Hearth ${input.threadId}`,
@@ -225,7 +405,12 @@ export class OpenCodeAdapter implements ProviderAdapter {
     const sessionId = readString(providerSession, 'id');
     if (!sessionId) {
       await lease.release(true);
-      throw new HearthRuntimeError('OPENCODE_PROTOCOL_ERROR', 'OpenCode did not return a session id.', false, 'opencode');
+      throw new HearthRuntimeError(
+        'OPENCODE_PROTOCOL_ERROR',
+        'OpenCode did not return a session id.',
+        false,
+        'opencode',
+      );
     }
     const timestamp = now();
     const session: ProviderSession = {
@@ -251,7 +436,14 @@ export class OpenCodeAdapter implements ProviderAdapter {
     };
     this.sessions.set(input.threadId, context);
     void this.consumeEvents(context);
-    this.queue.push(runtimeEvent(this.config, 'session.started', { resume: session.resumeCursor }, { threadId: input.threadId }));
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'session.started',
+        { resume: session.resumeCursor },
+        { threadId: input.threadId },
+      ),
+    );
     return session;
   }
 
@@ -282,18 +474,47 @@ export class OpenCodeAdapter implements ProviderAdapter {
     };
     const model = input.modelSelection ? this.parseModel(input.modelSelection.model) : undefined;
     if (input.command) {
-      void this.runCommand({ threadId: input.threadId, command: input.command, arguments: input.input.slice(input.command.length + 2), agent: input.interactionMode === 'plan' ? 'plan' : 'build', model: input.modelSelection?.model, images: input.images }).catch((error: unknown) => {
-        context.session = { ...context.session, status: 'ready', activeTurnId: undefined, updatedAt: now() };
-        this.queue.push(runtimeEvent(this.config, 'turn.failed', { message: String(error) }, { threadId: input.threadId, turnId }));
+      void this.runCommand({
+        threadId: input.threadId,
+        command: input.command,
+        arguments: input.input.slice(input.command.length + 2),
+        agent: input.interactionMode === 'plan' ? 'plan' : 'build',
+        model: input.modelSelection?.model,
+        images: input.images,
+      }).catch((error: unknown) => {
+        context.session = {
+          ...context.session,
+          status: 'ready',
+          activeTurnId: undefined,
+          updatedAt: now(),
+        };
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'turn.failed',
+            { message: String(error) },
+            { threadId: input.threadId, turnId },
+          ),
+        );
       });
-    } else await context.client.session.promptAsync({
-      sessionID: context.sessionId,
-      directory: context.session.cwd,
-      ...(model ? { model } : {}),
-      ...(input.interactionMode ? { agent: input.interactionMode === 'plan' ? 'plan' : 'build' } : {}),
-      ...(input.interactionMode === 'plan' ? { system: CHAT_PLAN_RESPONSE_INSTRUCTIONS } : {}),
-      parts: [...(input.input ? [{ type: 'text' as const, text: input.input }] : []), ...(input.images ?? []).map((image) => ({ type: 'file' as const, mime: image.mimeType, url: `data:${image.mimeType};base64,${image.data}` }))],
-    });
+    } else
+      await context.client.session.promptAsync({
+        sessionID: context.sessionId,
+        directory: context.session.cwd,
+        ...(model ? { model } : {}),
+        ...(input.interactionMode
+          ? { agent: input.interactionMode === 'plan' ? 'plan' : 'build' }
+          : {}),
+        ...(input.interactionMode === 'plan' ? { system: CHAT_PLAN_RESPONSE_INSTRUCTIONS } : {}),
+        parts: [
+          ...(input.input ? [{ type: 'text' as const, text: input.input }] : []),
+          ...(input.images ?? []).map((image) => ({
+            type: 'file' as const,
+            mime: image.mimeType,
+            url: `data:${image.mimeType};base64,${image.data}`,
+          })),
+        ],
+      });
     return {
       threadId: input.threadId,
       turnId,
@@ -312,14 +533,27 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async steerTurn(input: { threadId: ThreadId; input: string }): Promise<void> {
     const context = this.requireSession(input.threadId);
     const turnId = context.session.activeTurnId;
-    if (!turnId) throw new HearthRuntimeError('TURN_NOT_ACTIVE', 'OpenCode has no active turn to steer.', false, 'opencode');
+    if (!turnId)
+      throw new HearthRuntimeError(
+        'TURN_NOT_ACTIVE',
+        'OpenCode has no active turn to steer.',
+        false,
+        'opencode',
+      );
     try {
       await context.client.session.promptAsync({
         sessionID: context.sessionId,
         directory: context.session.cwd,
         parts: [{ type: 'text', text: input.input }],
       });
-      this.queue.push(runtimeEvent(this.config, 'turn.steer.accepted', { input: input.input }, { threadId: input.threadId, turnId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'turn.steer.accepted',
+          { input: input.input },
+          { threadId: input.threadId, turnId },
+        ),
+      );
     } catch (error) {
       this.queue.push(
         runtimeEvent(
@@ -348,14 +582,19 @@ export class OpenCodeAdapter implements ProviderAdapter {
 
   /** Captures native message identifiers before the next asynchronous prompt is submitted. */
   async captureHistory(threadId: ThreadId): Promise<Record<string, unknown>> {
-    const messages = await this.messages(threadId) as Array<{ info: { id: string } }>;
+    const messages = (await this.messages(threadId)) as Array<{ info: { id: string } }>;
     return { messages: messages.map(({ info }) => info.id) };
   }
 
   /** Restores the native conversation at the first message outside the saved prefix. */
-  async restoreHistory(threadId: ThreadId, point: Record<string, unknown>): Promise<ProviderSession> {
+  async restoreHistory(
+    threadId: ThreadId,
+    point: Record<string, unknown>,
+  ): Promise<ProviderSession> {
     const before = new Set(point.messages as string[]);
-    const messages = await this.messages(threadId) as Array<{ info: { id: string; role: string } }>;
+    const messages = (await this.messages(threadId)) as Array<{
+      info: { id: string; role: string };
+    }>;
     const first = messages.find(({ info }) => info.role === 'user' && !before.has(info.id));
     if (first) await this.revert({ threadId, messageId: first.info.id });
     return this.requireSession(threadId).session;
@@ -363,7 +602,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
 
   async forkThread(input: { threadId: ThreadId; messageId?: string }): Promise<ProviderSession> {
     const source = this.requireSession(input.threadId);
-    if (source.session.activeTurnId) throw new HearthRuntimeError('TURN_ALREADY_ACTIVE', 'Cannot fork a running OpenCode session.', false, 'opencode');
+    if (source.session.activeTurnId)
+      throw new HearthRuntimeError(
+        'TURN_ALREADY_ACTIVE',
+        'Cannot fork a running OpenCode session.',
+        false,
+        'opencode',
+      );
     const response = await source.client.session.fork({
       sessionID: source.sessionId,
       directory: source.session.cwd,
@@ -371,7 +616,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
     });
     const forked = asRecord(this.data(response));
     const nativeId = readString(forked, 'id');
-    if (!nativeId) throw new HearthRuntimeError('OPENCODE_PROTOCOL_ERROR', 'OpenCode fork returned no session id.', false, 'opencode');
+    if (!nativeId)
+      throw new HearthRuntimeError(
+        'OPENCODE_PROTOCOL_ERROR',
+        'OpenCode fork returned no session id.',
+        false,
+        'opencode',
+      );
     const childThreadId = ThreadIdSchema.parse(randomUUID());
     const child = await this.openSession(
       {
@@ -383,11 +634,22 @@ export class OpenCodeAdapter implements ProviderAdapter {
       },
       nativeId,
     );
-    this.queue.push(runtimeEvent(this.config, 'thread.forked', { sourceThreadId: input.threadId, forkPoint: input.messageId }, { threadId: childThreadId }));
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'thread.forked',
+        { sourceThreadId: input.threadId, forkPoint: input.messageId },
+        { threadId: childThreadId },
+      ),
+    );
     return child;
   }
 
-  async revert(input: { threadId: ThreadId; messageId: string; partId?: string }): Promise<unknown> {
+  async revert(input: {
+    threadId: ThreadId;
+    messageId: string;
+    partId?: string;
+  }): Promise<unknown> {
     const context = this.requireSession(input.threadId);
     const result = this.data(
       await context.client.session.revert({
@@ -420,7 +682,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
         directory: context.session.cwd,
       }),
     );
-    this.queue.push(runtimeEvent(this.config, 'thread.history.changed', { operation: 'unrevert' }, { threadId }));
+    this.queue.push(
+      runtimeEvent(this.config, 'thread.history.changed', { operation: 'unrevert' }, { threadId }),
+    );
     return result;
   }
 
@@ -444,13 +708,28 @@ export class OpenCodeAdapter implements ProviderAdapter {
    * throwaway server lease, so the `/`-menu can discover them before a Thread has an active
    * session — mirrors CodexAdapter.discoverResources. */
   async discoverResources(cwd: string, signal: AbortSignal): Promise<ChatResource[]> {
-    return this.serverOwner.withServer(signal, async (server) => {
-      const value = this.data(await this.createClient(server.url, cwd).command.list({ directory: cwd }));
-      return collectNamedRecords<ChatResource>(value, (name, record) => ({ kind: 'command', name, description: typeof record.description === 'string' ? record.description : '' }));
-    }).catch(() => []);
+    return this.serverOwner
+      .withServer(signal, async (server) => {
+        const value = this.data(
+          await this.createClient(server.url, cwd).command.list({ directory: cwd }),
+        );
+        return collectNamedRecords<ChatResource>(value, (name, record) => ({
+          kind: 'command',
+          name,
+          description: typeof record.description === 'string' ? record.description : '',
+        }));
+      })
+      .catch(() => []);
   }
 
-  async runCommand(input: { threadId: ThreadId; command: string; arguments?: string; agent?: string; model?: string; images?: SendTurnInput['images'] }): Promise<unknown> {
+  async runCommand(input: {
+    threadId: ThreadId;
+    command: string;
+    arguments?: string;
+    agent?: string;
+    model?: string;
+    images?: SendTurnInput['images'];
+  }): Promise<unknown> {
     const context = this.requireSession(input.threadId);
     return this.data(
       await context.client.session.command({
@@ -458,7 +737,15 @@ export class OpenCodeAdapter implements ProviderAdapter {
         directory: context.session.cwd,
         command: input.command,
         arguments: input.arguments ?? '',
-        ...(input.images?.length ? { parts: input.images.map((image) => ({ type: 'file', mime: image.mimeType, url: `data:${image.mimeType};base64,${image.data}` })) } : {}),
+        ...(input.images?.length
+          ? {
+              parts: input.images.map((image) => ({
+                type: 'file',
+                mime: image.mimeType,
+                url: `data:${image.mimeType};base64,${image.data}`,
+              })),
+            }
+          : {}),
         ...(input.agent ? { agent: input.agent } : {}),
         ...(input.model ? { model: input.model } : {}),
       }),
@@ -505,7 +792,11 @@ export class OpenCodeAdapter implements ProviderAdapter {
     );
   }
 
-  async mcpCompleteOAuth(input: { threadId: ThreadId; name: string; code: string }): Promise<unknown> {
+  async mcpCompleteOAuth(input: {
+    threadId: ThreadId;
+    name: string;
+    code: string;
+  }): Promise<unknown> {
     const context = this.requireSession(input.threadId);
     return this.data(
       await context.client.mcp.auth.callback({
@@ -518,36 +809,71 @@ export class OpenCodeAdapter implements ProviderAdapter {
 
   async respondPermission(input: ApprovalResponseInput): Promise<void> {
     const context = this.requireSession(input.threadId);
-    if (!context.pendingPermissions.has(input.requestId)) throw new HearthRuntimeError('APPROVAL_NOT_FOUND', `Unknown OpenCode approval ${input.requestId}.`, false, 'opencode');
+    if (!context.pendingPermissions.has(input.requestId))
+      throw new HearthRuntimeError(
+        'APPROVAL_NOT_FOUND',
+        `Unknown OpenCode approval ${input.requestId}.`,
+        false,
+        'opencode',
+      );
     await context.client.permission.reply({
       requestID: input.requestId,
       directory: context.session.cwd,
-      reply: input.decision === 'acceptForSession' ? 'always' : input.decision === 'accept' ? 'once' : 'reject',
+      reply:
+        input.decision === 'acceptForSession'
+          ? 'always'
+          : input.decision === 'accept'
+            ? 'once'
+            : 'reject',
     });
     context.pendingPermissions.delete(input.requestId);
-    this.queue.push(runtimeEvent(this.config, 'approval.resolved', { decision: input.decision }, { threadId: input.threadId, requestId: input.requestId }));
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'approval.resolved',
+        { decision: input.decision },
+        { threadId: input.threadId, requestId: input.requestId },
+      ),
+    );
   }
 
   async respondQuestion(input: UserInputResponse): Promise<void> {
     const context = this.requireSession(input.threadId);
-    if (!context.pendingQuestions.has(input.requestId)) throw new HearthRuntimeError('USER_INPUT_NOT_FOUND', `Unknown OpenCode question ${input.requestId}.`, false, 'opencode');
+    if (!context.pendingQuestions.has(input.requestId))
+      throw new HearthRuntimeError(
+        'USER_INPUT_NOT_FOUND',
+        `Unknown OpenCode question ${input.requestId}.`,
+        false,
+        'opencode',
+      );
     await context.client.question.reply({
       requestID: input.requestId,
       directory: context.session.cwd,
       answers: Object.values(input.answers),
     });
     context.pendingQuestions.delete(input.requestId);
-    this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { answers: input.answers }, { threadId: input.threadId, requestId: input.requestId }));
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'userInput.resolved',
+        { answers: input.answers },
+        { threadId: input.threadId, requestId: input.requestId },
+      ),
+    );
   }
 
   async stopSession(threadId: ThreadId): Promise<void> {
     const context = this.sessions.get(threadId);
     if (!context) return;
     context.abortEvents.abort();
-    await context.client.session.abort({ sessionID: context.sessionId, directory: context.session.cwd }).catch(() => undefined);
+    await context.client.session
+      .abort({ sessionID: context.sessionId, directory: context.session.cwd })
+      .catch(() => undefined);
     this.sessions.delete(threadId);
     await context.releaseServer();
-    this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }));
+    this.queue.push(
+      runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }),
+    );
   }
 
   async dispose(): Promise<void> {
@@ -572,18 +898,25 @@ export class OpenCodeAdapter implements ProviderAdapter {
     });
   }
 
-
   /** Returns only models from Providers that OpenCode reports as connected. */
   private async readModels(client: any): Promise<ProviderModel[]> {
     const response = await client.provider.list();
     const data = asRecord(response.data);
-    const providers = Array.isArray(data?.all) ? data.all : Array.isArray(response.data) ? response.data : [];
+    const providers = Array.isArray(data?.all)
+      ? data.all
+      : Array.isArray(response.data)
+        ? response.data
+        : [];
     const connectedProviderIds = Array.isArray(data?.connected)
-      ? new Set(data.connected.filter((value: unknown): value is string => typeof value === 'string'))
-      : new Set(providers.flatMap((value: unknown) => {
-        const providerId = readString(value, 'id');
-        return providerId ? [providerId] : [];
-      }));
+      ? new Set(
+          data.connected.filter((value: unknown): value is string => typeof value === 'string'),
+        )
+      : new Set(
+          providers.flatMap((value: unknown) => {
+            const providerId = readString(value, 'id');
+            return providerId ? [providerId] : [];
+          }),
+        );
     const models: ProviderModel[] = [];
     for (const providerValue of providers) {
       const provider = asRecord(providerValue);
@@ -627,7 +960,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
   }
 
   /** Returns whether the current access mode can resolve an OpenCode permission without user input. */
-  private shouldAutoApprovePermission(mode: RuntimeMode, properties: Record<string, unknown> | undefined): boolean {
+  private shouldAutoApprovePermission(
+    mode: RuntimeMode,
+    properties: Record<string, unknown> | undefined,
+  ): boolean {
     if (mode === 'full-access') return true;
     if (mode === 'approval-required') return false;
     const permission = readString(properties, 'permission') ?? readString(properties, 'type');
@@ -635,43 +971,99 @@ export class OpenCodeAdapter implements ProviderAdapter {
   }
 
   /** Resolves one permission request without granting a durable exception that could outlive the selected mode. */
-  private async autoApprovePermission(context: OpenCodeContext, requestId: string, turnId: TurnId | undefined, properties: Record<string, unknown> | undefined): Promise<void> {
+  private async autoApprovePermission(
+    context: OpenCodeContext,
+    requestId: string,
+    turnId: TurnId | undefined,
+    properties: Record<string, unknown> | undefined,
+  ): Promise<void> {
     try {
       await context.client.permission.reply({
         requestID: requestId,
         directory: context.session.cwd,
         reply: 'once',
       });
-      this.queue.push(runtimeEvent(this.config, 'approval.resolved', { decision: 'accept', automatic: true }, { threadId: context.session.threadId, turnId, requestId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'approval.resolved',
+          { decision: 'accept', automatic: true },
+          { threadId: context.session.threadId, turnId, requestId },
+        ),
+      );
     } catch (error) {
       context.pendingPermissions.add(requestId);
-      this.queue.push(runtimeEvent(this.config, 'approval.requested', {
-        properties,
-        automaticApprovalError: error instanceof Error ? error.message : String(error),
-      }, { threadId: context.session.threadId, turnId, requestId, itemId: readString(asRecord(properties?.tool), 'callID') }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'approval.requested',
+          {
+            properties,
+            automaticApprovalError: error instanceof Error ? error.message : String(error),
+          },
+          {
+            threadId: context.session.threadId,
+            turnId,
+            requestId,
+            itemId: readString(asRecord(properties?.tool), 'callID'),
+          },
+        ),
+      );
     }
   }
 
   private async consumeEvents(context: OpenCodeContext): Promise<void> {
     try {
-      const subscription = await context.client.event.subscribe({ directory: context.session.cwd }, { signal: context.abortEvents.signal });
-      for await (const event of subscription.stream as AsyncIterable<unknown>) this.handleEvent(context, event);
+      const subscription = await context.client.event.subscribe(
+        { directory: context.session.cwd },
+        { signal: context.abortEvents.signal },
+      );
+      for await (const event of subscription.stream as AsyncIterable<unknown>)
+        this.handleEvent(context, event);
     } catch (error) {
-      if (!context.abortEvents.signal.aborted) this.queue.push(runtimeEvent(this.config, 'runtime.error', { message: error instanceof Error ? error.message : String(error) }, { threadId: context.session.threadId }));
+      if (!context.abortEvents.signal.aborted)
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'runtime.error',
+            { message: error instanceof Error ? error.message : String(error) },
+            { threadId: context.session.threadId },
+          ),
+        );
     }
   }
 
   private handleEvent(context: OpenCodeContext, value: unknown): void {
     const event = asRecord(value);
     const properties = asRecord(event?.properties);
-    const sessionId = readString(properties, 'sessionID') ?? readString(asRecord(properties?.info), 'sessionID');
+    const sessionId =
+      readString(properties, 'sessionID') ?? readString(asRecord(properties?.info), 'sessionID');
     if (sessionId && sessionId !== context.sessionId) return;
     const type = readString(event, 'type') ?? '';
     const info = asRecord(properties?.info);
-    if (type === 'session.updated' && info?.id === context.sessionId) this.queue.push(runtimeEvent(this.config, 'thread.metadata.updated', { title: info.title }, { threadId: context.session.threadId }));
-    if (type === 'message.updated' && sessionId === context.sessionId && info?.role === 'assistant') this.queue.push(runtimeEvent(this.config, 'thread.metadata.updated', { modelId: info.modelID }, { threadId: context.session.threadId }));
+    if (type === 'session.updated' && info?.id === context.sessionId)
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'thread.metadata.updated',
+          { title: info.title },
+          { threadId: context.session.threadId },
+        ),
+      );
+    if (type === 'message.updated' && sessionId === context.sessionId && info?.role === 'assistant')
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'thread.metadata.updated',
+          { modelId: info.modelID },
+          { threadId: context.session.threadId },
+        ),
+      );
     const turnId = context.session.activeTurnId;
-    const messageId = readString(properties, 'messageID') ?? readString(properties, 'messageId') ?? readString(asRecord(properties?.info), 'id');
+    const messageId =
+      readString(properties, 'messageID') ??
+      readString(properties, 'messageId') ??
+      readString(asRecord(properties?.info), 'id');
     const providerRefs = {
       sessionId: context.sessionId,
       ...(messageId ? { messageId } : {}),
@@ -697,8 +1089,28 @@ export class OpenCodeAdapter implements ProviderAdapter {
             },
           ),
         );
-      if (!delta && (partType === 'text' || partType === 'reasoning') && typeof part?.text === 'string') {
-        this.queue.push(runtimeEvent(this.config, 'content.completed', { delta: part.text, stream: partType === 'reasoning' ? 'reasoning' : 'assistant', blockId: readString(part, 'id') }, { threadId: context.session.threadId, turnId, itemId: readString(part, 'id'), providerRefs }));
+      if (
+        !delta &&
+        (partType === 'text' || partType === 'reasoning') &&
+        typeof part?.text === 'string'
+      ) {
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'content.completed',
+            {
+              delta: part.text,
+              stream: partType === 'reasoning' ? 'reasoning' : 'assistant',
+              blockId: readString(part, 'id'),
+            },
+            {
+              threadId: context.session.threadId,
+              turnId,
+              itemId: readString(part, 'id'),
+              providerRefs,
+            },
+          ),
+        );
       }
       this.queue.push(
         runtimeEvent(
@@ -716,12 +1128,18 @@ export class OpenCodeAdapter implements ProviderAdapter {
       if (partType === 'tool') {
         const state = asRecord(part?.state);
         const status = readString(state, 'status');
-        const itemType = status === 'completed' || status === 'error' ? 'item.completed' : status === 'running' ? 'item.updated' : 'item.started';
+        const itemType =
+          status === 'completed' || status === 'error'
+            ? 'item.completed'
+            : status === 'running'
+              ? 'item.updated'
+              : 'item.started';
         const toolName = readString(part, 'tool') ?? 'Tool';
         const toolCallId = readString(part, 'callID') ?? readString(part, 'id');
         const input = state?.input;
         const presentation = toolPresentation(toolName, input);
-        const detail = readString(state, 'output') ?? readString(state, 'error') ?? readString(state, 'title');
+        const detail =
+          readString(state, 'output') ?? readString(state, 'error') ?? readString(state, 'title');
         this.queue.push(
           toolActivityEvent(
             this.config,
@@ -732,7 +1150,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
               itemType: toolItemType(toolName),
               ...presentation,
               ...(detail ? { detail } : {}),
-              status: status === 'error' ? 'failed' : status === 'completed' ? 'completed' : 'inProgress',
+              status:
+                status === 'error' ? 'failed' : status === 'completed' ? 'completed' : 'inProgress',
               data: { part },
             },
             {
@@ -746,17 +1165,50 @@ export class OpenCodeAdapter implements ProviderAdapter {
       }
     } else if (type === 'message.updated') {
       const info = asRecord(properties?.info);
-      this.queue.push(runtimeEvent(this.config, 'opencode.message.updated', { event }, { threadId: context.session.threadId, turnId, providerRefs }));
-      if (info?.tokens || info?.cost !== undefined) this.queue.push(runtimeEvent(this.config, 'opencode.usage.updated', { info }, { threadId: context.session.threadId, turnId, providerRefs }));
-    } else if (type === 'session.idle' || (type === 'session.status' && asRecord(properties?.status)?.type === 'idle')) {
-      if (turnId) this.queue.push(runtimeEvent(this.config, 'turn.completed', {}, { threadId: context.session.threadId, turnId, providerRefs }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'opencode.message.updated',
+          { event },
+          { threadId: context.session.threadId, turnId, providerRefs },
+        ),
+      );
+      if (info?.tokens || info?.cost !== undefined)
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'opencode.usage.updated',
+            { info },
+            { threadId: context.session.threadId, turnId, providerRefs },
+          ),
+        );
+    } else if (
+      type === 'session.idle' ||
+      (type === 'session.status' && asRecord(properties?.status)?.type === 'idle')
+    ) {
+      if (turnId)
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'turn.completed',
+            {},
+            { threadId: context.session.threadId, turnId, providerRefs },
+          ),
+        );
       context.session = {
         ...context.session,
         status: 'ready',
         activeTurnId: undefined,
         updatedAt: now(),
       };
-      this.queue.push(runtimeEvent(this.config, 'opencode.session.status', { properties }, { threadId: context.session.threadId, turnId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'opencode.session.status',
+          { properties },
+          { threadId: context.session.threadId, turnId },
+        ),
+      );
     } else if (type === 'permission.asked') {
       const requestId = readString(properties, 'id') ?? readString(properties, 'requestID');
       this.queue.push(
@@ -777,14 +1229,40 @@ export class OpenCodeAdapter implements ProviderAdapter {
           void this.autoApprovePermission(context, requestId, turnId, properties);
         } else {
           context.pendingPermissions.add(requestId);
-          this.queue.push(runtimeEvent(this.config, 'approval.requested', { properties, options: ['accept', 'acceptForSession', 'decline'] }, { threadId: context.session.threadId, turnId, requestId, itemId: readString(asRecord(properties?.tool), 'callID') }));
+          this.queue.push(
+            runtimeEvent(
+              this.config,
+              'approval.requested',
+              { properties, options: ['accept', 'acceptForSession', 'decline'] },
+              {
+                threadId: context.session.threadId,
+                turnId,
+                requestId,
+                itemId: readString(asRecord(properties?.tool), 'callID'),
+              },
+            ),
+          );
         }
       }
     } else if (type === 'permission.replied') {
       const requestId = readString(properties, 'requestID');
       if (requestId) {
         context.pendingPermissions.delete(requestId);
-        this.queue.push(runtimeEvent(this.config, 'approval.resolved', { decision: properties?.reply === 'reject' ? 'decline' : properties?.reply === 'always' ? 'acceptForSession' : 'accept' }, { threadId: context.session.threadId, turnId, requestId }));
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'approval.resolved',
+            {
+              decision:
+                properties?.reply === 'reject'
+                  ? 'decline'
+                  : properties?.reply === 'always'
+                    ? 'acceptForSession'
+                    : 'accept',
+            },
+            { threadId: context.session.threadId, turnId, requestId },
+          ),
+        );
       }
       this.queue.push(
         runtimeEvent(
@@ -816,13 +1294,27 @@ export class OpenCodeAdapter implements ProviderAdapter {
       );
       if (requestId) {
         context.pendingQuestions.add(requestId);
-        this.queue.push(runtimeEvent(this.config, 'userInput.requested', { properties }, { threadId: context.session.threadId, turnId, requestId }));
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'userInput.requested',
+            { properties },
+            { threadId: context.session.threadId, turnId, requestId },
+          ),
+        );
       }
     } else if (type === 'question.replied' || type === 'question.rejected') {
       const requestId = readString(properties, 'requestID');
       if (requestId) {
         context.pendingQuestions.delete(requestId);
-        this.queue.push(runtimeEvent(this.config, 'userInput.resolved', { answers: properties?.answers, cancelled: type === 'question.rejected' }, { threadId: context.session.threadId, turnId, requestId }));
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'userInput.resolved',
+            { answers: properties?.answers, cancelled: type === 'question.rejected' },
+            { threadId: context.session.threadId, turnId, requestId },
+          ),
+        );
       }
       this.queue.push(
         runtimeEvent(
@@ -838,16 +1330,56 @@ export class OpenCodeAdapter implements ProviderAdapter {
         ),
       );
     } else if (type.includes('todo')) {
-      this.queue.push(runtimeEvent(this.config, 'opencode.todo.updated', { properties }, { threadId: context.session.threadId, turnId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'opencode.todo.updated',
+          { properties },
+          { threadId: context.session.threadId, turnId },
+        ),
+      );
     } else if (type.includes('diff') || type.includes('file.')) {
-      this.queue.push(runtimeEvent(this.config, 'opencode.diff.updated', { properties }, { threadId: context.session.threadId, turnId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'opencode.diff.updated',
+          { properties },
+          { threadId: context.session.threadId, turnId },
+        ),
+      );
     } else if (type.includes('usage')) {
-      this.queue.push(runtimeEvent(this.config, 'opencode.usage.updated', { properties }, { threadId: context.session.threadId, turnId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'opencode.usage.updated',
+          { properties },
+          { threadId: context.session.threadId, turnId },
+        ),
+      );
     } else if (type === 'session.status') {
-      this.queue.push(runtimeEvent(this.config, 'opencode.session.status', { properties }, { threadId: context.session.threadId, turnId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'opencode.session.status',
+          { properties },
+          { threadId: context.session.threadId, turnId },
+        ),
+      );
     } else if (type === 'session.error') {
-      this.queue.push(runtimeEvent(this.config, 'turn.failed', { message: JSON.stringify(properties?.error ?? properties) }, { threadId: context.session.threadId, turnId }));
-      context.session = { ...context.session, status: 'ready', activeTurnId: undefined, updatedAt: now() };
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'turn.failed',
+          { message: JSON.stringify(properties?.error ?? properties) },
+          { threadId: context.session.threadId, turnId },
+        ),
+      );
+      context.session = {
+        ...context.session,
+        status: 'ready',
+        activeTurnId: undefined,
+        updatedAt: now(),
+      };
     }
   }
 
@@ -872,7 +1404,14 @@ export class OpenCodeAdapter implements ProviderAdapter {
             { threadId: context.session.threadId, turnId },
           ),
         );
-      this.queue.push(runtimeEvent(this.config, 'session.exited', { reason: 'crashed', code }, { threadId: context.session.threadId }));
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'session.exited',
+          { reason: 'crashed', code },
+          { threadId: context.session.threadId },
+        ),
+      );
       context.abortEvents.abort();
       void context.releaseServer();
     }
@@ -895,7 +1434,14 @@ export class OpenCodeAdapter implements ProviderAdapter {
           },
           cursor.sessionId,
         );
-        this.queue.push(runtimeEvent(this.config, 'session.state.changed', { status: 'ready', recoveredAfterExit: true }, { threadId: session.threadId }));
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'session.state.changed',
+            { status: 'ready', recoveredAfterExit: true },
+            { threadId: session.threadId },
+          ),
+        );
       } catch (error) {
         this.queue.push(
           runtimeEvent(
@@ -914,7 +1460,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
 
   private requireSession(threadId: ThreadId): OpenCodeContext {
     const context = this.sessions.get(threadId);
-    if (!context) throw new HearthRuntimeError('SESSION_NOT_FOUND', `No OpenCode session for ${threadId}.`, false, 'opencode');
+    if (!context)
+      throw new HearthRuntimeError(
+        'SESSION_NOT_FOUND',
+        `No OpenCode session for ${threadId}.`,
+        false,
+        'opencode',
+      );
     return context;
   }
 }

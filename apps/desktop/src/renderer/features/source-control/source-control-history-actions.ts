@@ -14,13 +14,14 @@ const GITHUB_USERNAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 function createGitHubRepository(owner: string, repository: string): GitHubRepository | undefined {
   const normalizedRepository = repository.replace(/\.git$/i, '');
   if (
-    !GITHUB_PATH_SEGMENT.test(owner)
-    || !GITHUB_PATH_SEGMENT.test(normalizedRepository)
-    || owner === '.'
-    || owner === '..'
-    || normalizedRepository === '.'
-    || normalizedRepository === '..'
-  ) return undefined;
+    !GITHUB_PATH_SEGMENT.test(owner) ||
+    !GITHUB_PATH_SEGMENT.test(normalizedRepository) ||
+    owner === '.' ||
+    owner === '..' ||
+    normalizedRepository === '.' ||
+    normalizedRepository === '..'
+  )
+    return undefined;
   return { owner, repository: normalizedRepository };
 }
 
@@ -44,13 +45,19 @@ export function parseGitHubRemoteUrl(value: string): GitHubRepository | undefine
 }
 
 /** Returns a commit URL from the preferred GitHub remote when the hash and repository are valid. */
-export function getGitHubCommitUrl(remotes: readonly GitRemote[], commit: string): string | undefined {
+export function getGitHubCommitUrl(
+  remotes: readonly GitRemote[],
+  commit: string,
+): string | undefined {
   if (!GITHUB_COMMIT.test(commit)) return undefined;
-  const candidates = remotes.toSorted((left, right) => Number(right.name === 'origin') - Number(left.name === 'origin'));
+  const candidates = remotes.toSorted(
+    (left, right) => Number(right.name === 'origin') - Number(left.name === 'origin'),
+  );
   for (const remote of candidates) {
     for (const remoteUrl of [remote.fetchUrl, remote.pushUrl]) {
       const repository = parseGitHubRemoteUrl(remoteUrl);
-      if (repository) return `https://${GITHUB_HOST}/${repository.owner}/${repository.repository}/commit/${commit}`;
+      if (repository)
+        return `https://${GITHUB_HOST}/${repository.owner}/${repository.repository}/commit/${commit}`;
     }
   }
   return undefined;
@@ -68,6 +75,6 @@ export function getGitHubAvatarUrl(authorEmail: string): string | undefined {
 export function getAuthorInitials(author: string): string {
   const words = author.trim().split(/\s+/).filter(Boolean);
   const first = Array.from(words[0] ?? '')[0] ?? '?';
-  const last = words.length > 1 ? Array.from(words.at(-1) ?? '')[0] ?? '' : '';
+  const last = words.length > 1 ? (Array.from(words.at(-1) ?? '')[0] ?? '') : '';
   return `${first}${last}`.toLocaleUpperCase();
 }

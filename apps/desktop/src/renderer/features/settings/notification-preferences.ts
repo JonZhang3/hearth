@@ -46,7 +46,8 @@ export interface NotificationPreferences {
 
 /** Constrains persisted notification volume to the supported percentage range. */
 export function normalizeNotificationSoundVolume(value: unknown): number {
-  if (value === null || value === undefined || value === '') return DEFAULT_NOTIFICATION_SOUND_VOLUME;
+  if (value === null || value === undefined || value === '')
+    return DEFAULT_NOTIFICATION_SOUND_VOLUME;
   const parsed = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(parsed)
     ? Math.min(100, Math.max(0, Math.round(parsed)))
@@ -80,7 +81,10 @@ export function readNotificationPreferences(): NotificationPreferences {
 }
 
 /** Persists one notification preference without coupling it to Provider settings. */
-export function writeNotificationPreference<K extends keyof NotificationPreferences>(key: K, value: NotificationPreferences[K]): void {
+export function writeNotificationPreference<K extends keyof NotificationPreferences>(
+  key: K,
+  value: NotificationPreferences[K],
+): void {
   if (typeof window === 'undefined') return;
   window.localStorage.setItem(STORAGE_KEYS[key], String(value));
 }

@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite';
 import { createRequire } from 'node:module';
 
-const requireFromRuntime = createRequire(new URL('../../packages/runtime/package.json', import.meta.url));
+const requireFromRuntime = createRequire(
+  new URL('../../packages/runtime/package.json', import.meta.url),
+);
 
 export default defineConfig({
   build: {
@@ -12,7 +14,9 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@xterm/headless': requireFromRuntime.resolve('@xterm/headless/lib-headless/xterm-headless.js'),
+      '@xterm/headless': requireFromRuntime.resolve(
+        '@xterm/headless/lib-headless/xterm-headless.js',
+      ),
     },
   },
 });

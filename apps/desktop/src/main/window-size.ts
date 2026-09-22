@@ -50,7 +50,10 @@ function createDefaultWindowState(constraints: WindowSizeConstraints): WindowSta
 }
 
 /** Keeps persisted dimensions valid when display topology or application minimums change. */
-export function constrainWindowSize(size: WindowSize, constraints: WindowSizeConstraints): WindowSize {
+export function constrainWindowSize(
+  size: WindowSize,
+  constraints: WindowSizeConstraints,
+): WindowSize {
   const maxWidth = Math.max(constraints.minSize.width, constraints.maxSize.width);
   const maxHeight = Math.max(constraints.minSize.height, constraints.maxSize.height);
   return {
@@ -63,7 +66,11 @@ export function constrainWindowSize(size: WindowSize, constraints: WindowSizeCon
 function isWindowState(value: unknown): value is WindowSize & { maximized?: boolean } {
   if (!value || typeof value !== 'object') return false;
   const candidate = value as Partial<WindowState>;
-  return Number.isFinite(candidate.width) && Number.isFinite(candidate.height)
-    && candidate.width! > 0 && candidate.height! > 0
-    && (candidate.maximized === undefined || typeof candidate.maximized === 'boolean');
+  return (
+    Number.isFinite(candidate.width) &&
+    Number.isFinite(candidate.height) &&
+    candidate.width! > 0 &&
+    candidate.height! > 0 &&
+    (candidate.maximized === undefined || typeof candidate.maximized === 'boolean')
+  );
 }

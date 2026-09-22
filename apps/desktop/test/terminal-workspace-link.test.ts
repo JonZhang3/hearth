@@ -121,22 +121,51 @@ test('does not open a Terminal link after a newer Workspace selection wins', asy
 test('does not let an older link reopen a file after a newer link in the same Workspace', async () => {
   const previousWindow = globalThis.window;
   const project = ProjectSchema.parse({
-    id: 'project-1', name: 'Project', rootPath: '/project', vcs: 'git',
-    createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(),
+    id: 'project-1',
+    name: 'Project',
+    rootPath: '/project',
+    vcs: 'git',
+    createdAt: new Date(0).toISOString(),
+    updatedAt: new Date(0).toISOString(),
   });
   const workspace = WorkspaceSchema.parse({
-    id: 'workspace-target', projectId: project.id, path: '/project/target', branch: 'target',
-    head: null, isMainWorktree: false, availability: 'available',
+    id: 'workspace-target',
+    projectId: project.id,
+    path: '/project/target',
+    branch: 'target',
+    head: null,
+    isMainWorktree: false,
+    availability: 'available',
   });
-  const firstTab = { id: 'file-a', kind: 'file', title: 'a.ts', status: 'ready', workspaceId: workspace.id, relativePath: 'a.ts', viewMode: 'preview', createdAt: new Date(0).toISOString() } as const;
-  const secondTab = { id: 'file-b', kind: 'file', title: 'b.ts', status: 'ready', workspaceId: workspace.id, relativePath: 'b.ts', viewMode: 'preview', createdAt: new Date(0).toISOString() } as const;
+  const firstTab = {
+    id: 'file-a',
+    kind: 'file',
+    title: 'a.ts',
+    status: 'ready',
+    workspaceId: workspace.id,
+    relativePath: 'a.ts',
+    viewMode: 'preview',
+    createdAt: new Date(0).toISOString(),
+  } as const;
+  const secondTab = {
+    id: 'file-b',
+    kind: 'file',
+    title: 'b.ts',
+    status: 'ready',
+    workspaceId: workspace.id,
+    relativePath: 'b.ts',
+    viewMode: 'preview',
+    createdAt: new Date(0).toISOString(),
+  } as const;
   const session = insertWorkspaceTab(
     insertWorkspaceTab(emptyWorkspaceSession(workspace.id), secondTab),
     firstTab,
   );
   let firstRead = true;
   let releaseFirst!: (session: WorkspaceSession) => void;
-  const pendingFirst = new Promise<WorkspaceSession>((resolve) => { releaseFirst = resolve; });
+  const pendingFirst = new Promise<WorkspaceSession>((resolve) => {
+    releaseFirst = resolve;
+  });
   const workspaceWrites: WorkspaceSession[] = [];
 
   Object.defineProperty(globalThis, 'window', {
@@ -155,30 +184,44 @@ test('does not let an older link reopen a file after a newer link in the same Wo
           workspaceWrites.push(value);
           return value;
         },
-        files: { read: async () => { throw new Error('not needed'); } },
+        files: {
+          read: async () => {
+            throw new Error('not needed');
+          },
+        },
       },
     },
   });
   useAppStore.setState({
     projects: [{ project, workspaces: [workspace] }],
     application: ApplicationSessionSchema.parse({
-      schemaVersion: 1, currentProjectId: project.id, currentWorkspaceId: null,
-      currentView: 'workspace', standaloneChatStatus: 'placeholder', updatedAt: new Date(0).toISOString(),
+      schemaVersion: 1,
+      currentProjectId: project.id,
+      currentWorkspaceId: null,
+      currentView: 'workspace',
+      standaloneChatStatus: 'placeholder',
+      updatedAt: new Date(0).toISOString(),
     }),
     workspaceSession: undefined,
   });
 
   try {
     const first = openTerminalWorkspaceTarget({
-      status: 'resolved', kind: 'file', scope: 'workspace',
+      status: 'resolved',
+      kind: 'file',
+      scope: 'workspace',
       resolutionId: TerminalLinkResolutionIdSchema.parse('00000000-0000-4000-8000-000000000002'),
-      workspaceId: workspace.id, relativePath: 'a.ts',
+      workspaceId: workspace.id,
+      relativePath: 'a.ts',
     });
     await Promise.resolve();
     await openTerminalWorkspaceTarget({
-      status: 'resolved', kind: 'file', scope: 'workspace',
+      status: 'resolved',
+      kind: 'file',
+      scope: 'workspace',
       resolutionId: TerminalLinkResolutionIdSchema.parse('00000000-0000-4000-8000-000000000003'),
-      workspaceId: workspace.id, relativePath: 'b.ts',
+      workspaceId: workspace.id,
+      relativePath: 'b.ts',
     });
     releaseFirst(session);
     await first;

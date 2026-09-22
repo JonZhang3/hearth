@@ -1,4 +1,4 @@
-"use client";
+'use client';
 // beui.dev/components/agents/tool-approval
 
 import {
@@ -8,32 +8,16 @@ import {
   LoaderCircle,
   ShieldCheck,
   X,
-} from "@hearth/ui/components/agents/hugeicons";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
-import {
-  AgentCode,
-  type AgentCodeLanguage,
-} from "@hearth/ui/components/agents/agent-code";
-import { AgentDisclosure } from "@hearth/ui/components/agents/agent-disclosure";
-import { EASE_OUT, SPRING_PRESS, SPRING_SWAP } from "@hearth/ui/lib/ease";
-import { cn } from "@hearth/ui/lib/utils";
+} from '@hearth/ui/components/agents/hugeicons';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { AgentCode, type AgentCodeLanguage } from '@hearth/ui/components/agents/agent-code';
+import { AgentDisclosure } from '@hearth/ui/components/agents/agent-disclosure';
+import { EASE_OUT, SPRING_PRESS, SPRING_SWAP } from '@hearth/ui/lib/ease';
+import { cn } from '@hearth/ui/lib/utils';
 
 export type ToolApprovalStatus =
-  | "pending"
-  | "approving"
-  | "approved"
-  | "denied"
-  | "running"
-  | "complete"
-  | "error";
+  'pending' | 'approving' | 'approved' | 'denied' | 'running' | 'complete' | 'error';
 
 export interface ToolApprovalParameter {
   id: string;
@@ -63,33 +47,29 @@ export interface ToolApprovalProps {
 }
 
 function getStatusCopy(status: ToolApprovalStatus) {
-  if (status === "approving") return "Approving";
-  if (status === "approved") return "Approved";
-  if (status === "denied") return "Denied";
-  if (status === "running") return "Running";
-  if (status === "complete") return "Completed";
-  if (status === "error") return "Failed";
-  return "Approval required";
+  if (status === 'approving') return 'Approving';
+  if (status === 'approved') return 'Approved';
+  if (status === 'denied') return 'Denied';
+  if (status === 'running') return 'Running';
+  if (status === 'complete') return 'Completed';
+  if (status === 'error') return 'Failed';
+  return 'Approval required';
 }
 
 function getStatusBadgeClass(status: ToolApprovalStatus) {
-  if (status === "pending") {
-    return "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400";
+  if (status === 'pending') {
+    return 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400';
   }
-  if (status === "approving" || status === "running") {
-    return "border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400";
+  if (status === 'approving' || status === 'running') {
+    return 'border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400';
   }
-  if (status === "approved" || status === "complete") {
-    return "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
+  if (status === 'approved' || status === 'complete') {
+    return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400';
   }
-  return "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400";
+  return 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400';
 }
 
-export function ToolApprovalCode({
-  code,
-  language = "bash",
-  className,
-}: ToolApprovalCodeProps) {
+export function ToolApprovalCode({ code, language = 'bash', className }: ToolApprovalCodeProps) {
   return (
     <AgentCode
       code={code}
@@ -97,7 +77,7 @@ export function ToolApprovalCode({
       className={cn(
         // Parameter values sit in a narrow grid column with nowhere to scroll
         // on touch, so they wrap instead of clipping (as ToolResultOutput does).
-        "whitespace-pre-wrap break-words rounded-lg border border-border/50 bg-muted/30 px-2.5 py-2",
+        'whitespace-pre-wrap break-words rounded-lg border border-border/50 bg-muted/30 px-2.5 py-2',
         className,
       )}
     />
@@ -106,10 +86,10 @@ export function ToolApprovalCode({
 
 export function ToolApproval({
   tool,
-  title = "Allow this tool to run?",
+  title = 'Allow this tool to run?',
   description,
   parameters = [],
-  status = "pending",
+  status = 'pending',
   open,
   defaultOpen = false,
   onOpenChange,
@@ -131,12 +111,12 @@ export function ToolApproval({
     },
     [onOpenChange, open],
   );
-  const busy = status === "approving" || status === "running";
-  const pending = status === "pending";
-  const error = status === "error";
+  const busy = status === 'approving' || status === 'running';
+  const pending = status === 'pending';
+  const error = status === 'error';
 
   useEffect(() => {
-    if (previousStatus.current === "pending" && status !== "pending") {
+    if (previousStatus.current === 'pending' && status !== 'pending') {
       setOpen(false);
     }
     previousStatus.current = status;
@@ -147,7 +127,7 @@ export function ToolApproval({
       data-state={status}
       aria-busy={busy}
       className={cn(
-        "w-full overflow-hidden rounded-2xl border border-border/60 bg-muted/20 text-sm",
+        'w-full overflow-hidden rounded-2xl border border-border/60 bg-muted/20 text-sm',
         className,
       )}
     >
@@ -155,17 +135,17 @@ export function ToolApproval({
         <span
           aria-hidden="true"
           className={cn(
-            "mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl border border-border/60 bg-background text-muted-foreground",
-            error && "text-destructive",
+            'mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl border border-border/60 bg-background text-muted-foreground',
+            error && 'text-destructive',
           )}
         >
           {busy ? (
-            <LoaderCircle className={cn("size-4", !reduce && "animate-spin")} />
+            <LoaderCircle className={cn('size-4', !reduce && 'animate-spin')} />
           ) : error ? (
             <CircleAlert className="size-4" />
-          ) : status === "denied" ? (
+          ) : status === 'denied' ? (
             <X className="size-4" />
-          ) : status === "approved" || status === "complete" ? (
+          ) : status === 'approved' || status === 'complete' ? (
             <Check className="size-4" />
           ) : (
             <ShieldCheck className="size-4" />
@@ -176,13 +156,11 @@ export function ToolApproval({
           <div className="flex min-w-0 items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="font-medium text-foreground">{title}</div>
-              <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                {tool}
-              </div>
+              <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{tool}</div>
             </div>
             <span
               className={cn(
-                "shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                'shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors',
                 getStatusBadgeClass(status),
               )}
             >
@@ -214,10 +192,7 @@ export function ToolApproval({
         </div>
       </div>
 
-      <AgentDisclosure
-        id={detailsId}
-        open={currentOpen}
-      >
+      <AgentDisclosure id={detailsId} open={currentOpen}>
         <dl className="mx-4 mb-4 grid gap-2 rounded-xl border border-border/50 bg-background/70 p-3">
           {parameters.map((parameter) => (
             <div

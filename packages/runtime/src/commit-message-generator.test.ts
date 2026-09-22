@@ -12,7 +12,11 @@ describe('commit message generation', () => {
   test('uses Runtime-owned context and preserves complete plain-text output', async () => {
     let prompt = '';
     const providers = {
-      getApplicationSettings: () => ({ checkForUpdates: true, commitMessageModel: { instanceId: 'codex', model: 'gpt-5' }, commitMessagePrompt: 'Use a Conventional Commit subject.' }),
+      getApplicationSettings: () => ({
+        checkForUpdates: true,
+        commitMessageModel: { instanceId: 'codex', model: 'gpt-5' },
+        commitMessagePrompt: 'Use a Conventional Commit subject.',
+      }),
       resolveCommitMessageSelection: () => ({ instanceId: 'codex', model: 'gpt-5' }),
       generateText: async (_selection: unknown, _cwd: string, input: string) => {
         prompt = input;
@@ -29,11 +33,13 @@ describe('commit message generation', () => {
       }),
     } as unknown as GitManager;
 
-    await expect(new CommitMessageGenerator(providers, git).generate(workspaceId)).resolves.toEqual({
-      status: 'completed',
-      message: 'Update Provider settings.\n\nKeep the configuration consistent.',
-      source: 'staged',
-    });
+    await expect(new CommitMessageGenerator(providers, git).generate(workspaceId)).resolves.toEqual(
+      {
+        status: 'completed',
+        message: 'Update Provider settings.\n\nKeep the configuration consistent.',
+        source: 'staged',
+      },
+    );
     expect(prompt).toContain('Branch: feature/provider-settings');
     expect(prompt).toContain('Writing instructions:\nUse a Conventional Commit subject.');
     expect(prompt).toContain('Do not use tools, inspect files, or modify the workspace.');
@@ -43,12 +49,18 @@ describe('commit message generation', () => {
 
   test('requires an explicit commit-message model', async () => {
     const providers = {
-      getApplicationSettings: () => ({ checkForUpdates: true, commitMessageModel: null, commitMessagePrompt: 'Write a concise subject.' }),
+      getApplicationSettings: () => ({
+        checkForUpdates: true,
+        commitMessageModel: null,
+        commitMessagePrompt: 'Write a concise subject.',
+      }),
       resolveCommitMessageSelection: () => null,
     } as unknown as ProviderRegistry;
     const git = {} as GitManager;
 
-    await expect(new CommitMessageGenerator(providers, git).generate(workspaceId)).rejects.toMatchObject({ code: 'MODEL_NOT_FOUND' });
+    await expect(
+      new CommitMessageGenerator(providers, git).generate(workspaceId),
+    ).rejects.toMatchObject({ code: 'MODEL_NOT_FOUND' });
   });
 
   test('cancels only the active generation for the requested Workspace', async () => {
@@ -58,19 +70,37 @@ describe('commit message generation', () => {
       resolveStarted = resolve;
     });
     const providers = {
-      getApplicationSettings: () => ({ checkForUpdates: true, commitMessageModel: { instanceId: 'codex', model: 'gpt-5' }, commitMessagePrompt: 'Write a concise subject.' }),
+      getApplicationSettings: () => ({
+        checkForUpdates: true,
+        commitMessageModel: { instanceId: 'codex', model: 'gpt-5' },
+        commitMessagePrompt: 'Write a concise subject.',
+      }),
       resolveCommitMessageSelection: () => ({ instanceId: 'codex', model: 'gpt-5' }),
-      generateText: async (_selection: unknown, _cwd: string, _prompt: string, signal: AbortSignal) => {
+      generateText: async (
+        _selection: unknown,
+        _cwd: string,
+        _prompt: string,
+        signal: AbortSignal,
+      ) => {
         activeSignal = signal;
         resolveStarted();
         return new Promise<string>((_resolve, reject) => {
-          signal.addEventListener('abort', () => reject(new HearthRuntimeError('TEXT_GENERATION_CANCELLED', 'cancelled')), { once: true });
+          signal.addEventListener(
+            'abort',
+            () => reject(new HearthRuntimeError('TEXT_GENERATION_CANCELLED', 'cancelled')),
+            { once: true },
+          );
         });
       },
     } as unknown as ProviderRegistry;
     const git = {
       getWorkspacePath: () => '/trusted/workspace',
-      commitMessageContext: async () => ({ source: 'staged' as const, branch: 'main', summary: '', patch: '' }),
+      commitMessageContext: async () => ({
+        source: 'staged' as const,
+        branch: 'main',
+        summary: '',
+        patch: '',
+      }),
     } as unknown as GitManager;
     const generator = new CommitMessageGenerator(providers, git);
 
@@ -91,7 +121,11 @@ describe('commit message generation', () => {
     });
     let providerCalls = 0;
     const providers = {
-      getApplicationSettings: () => ({ checkForUpdates: true, commitMessageModel: { instanceId: 'codex', model: 'gpt-5' }, commitMessagePrompt: 'Write a concise subject.' }),
+      getApplicationSettings: () => ({
+        checkForUpdates: true,
+        commitMessageModel: { instanceId: 'codex', model: 'gpt-5' },
+        commitMessagePrompt: 'Write a concise subject.',
+      }),
       resolveCommitMessageSelection: () => ({ instanceId: 'codex', model: 'gpt-5' }),
       generateText: async () => {
         providerCalls += 1;
@@ -119,7 +153,11 @@ describe('commit message generation', () => {
 
   test('preserves Git context failures when generation was not cancelled', async () => {
     const providers = {
-      getApplicationSettings: () => ({ checkForUpdates: true, commitMessageModel: { instanceId: 'codex', model: 'gpt-5' }, commitMessagePrompt: 'Write a concise subject.' }),
+      getApplicationSettings: () => ({
+        checkForUpdates: true,
+        commitMessageModel: { instanceId: 'codex', model: 'gpt-5' },
+        commitMessagePrompt: 'Write a concise subject.',
+      }),
       resolveCommitMessageSelection: () => ({ instanceId: 'codex', model: 'gpt-5' }),
     } as unknown as ProviderRegistry;
     const git = {
@@ -129,22 +167,35 @@ describe('commit message generation', () => {
       },
     } as unknown as GitManager;
 
-    await expect(new CommitMessageGenerator(providers, git).generate(workspaceId)).rejects.toMatchObject({
+    await expect(
+      new CommitMessageGenerator(providers, git).generate(workspaceId),
+    ).rejects.toMatchObject({
       code: 'GIT_OPERATION_FAILED',
     });
   });
 
   test('rejects an empty plain-text response', async () => {
     const providers = {
-      getApplicationSettings: () => ({ checkForUpdates: true, commitMessageModel: { instanceId: 'codex', model: 'gpt-5' }, commitMessagePrompt: 'Write a concise message.' }),
+      getApplicationSettings: () => ({
+        checkForUpdates: true,
+        commitMessageModel: { instanceId: 'codex', model: 'gpt-5' },
+        commitMessagePrompt: 'Write a concise message.',
+      }),
       resolveCommitMessageSelection: () => ({ instanceId: 'codex', model: 'gpt-5' }),
       generateText: async () => ' \n ',
     } as unknown as ProviderRegistry;
     const git = {
       getWorkspacePath: () => '/trusted/workspace',
-      commitMessageContext: async () => ({ source: 'staged' as const, branch: 'main', summary: '', patch: 'diff' }),
+      commitMessageContext: async () => ({
+        source: 'staged' as const,
+        branch: 'main',
+        summary: '',
+        patch: 'diff',
+      }),
     } as unknown as GitManager;
 
-    await expect(new CommitMessageGenerator(providers, git).generate(workspaceId)).rejects.toMatchObject({ code: 'TEXT_GENERATION_INVALID' });
+    await expect(
+      new CommitMessageGenerator(providers, git).generate(workspaceId),
+    ).rejects.toMatchObject({ code: 'TEXT_GENERATION_INVALID' });
   });
 });

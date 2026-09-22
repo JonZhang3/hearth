@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { buildChatFileParentSuffixes, confirmChatFileLink, extractChatFileLinks, resolveChatFileLink, resolveChatInlineCodeFileLink } from '../src/renderer/features/chat/chat-file-links';
+import {
+  buildChatFileParentSuffixes,
+  confirmChatFileLink,
+  extractChatFileLinks,
+  resolveChatFileLink,
+  resolveChatInlineCodeFileLink,
+} from '../src/renderer/features/chat/chat-file-links';
 
 describe('Chat file links', () => {
   const workspace = '/Users/jon/Developer/Hearth';
@@ -18,7 +24,9 @@ describe('Chat file links', () => {
   test('marks only Runtime-confirmed paths as openable', () => {
     const parsed = resolveChatFileLink('preload/index.ts:8', workspace);
     expect(parsed).toBeDefined();
-    expect(confirmChatFileLink(parsed!, 'apps/desktop/src/preload/index.ts', workspace)).toMatchObject({
+    expect(
+      confirmChatFileLink(parsed!, 'apps/desktop/src/preload/index.ts', workspace),
+    ).toMatchObject({
       path: '/Users/jon/Developer/Hearth/apps/desktop/src/preload/index.ts',
       relativePath: 'apps/desktop/src/preload/index.ts',
       line: 8,
@@ -65,7 +73,9 @@ describe('Chat file links', () => {
   });
 
   test('compares Windows Workspace paths without case sensitivity', () => {
-    expect(resolveChatFileLink('c:\\work\\hearth\\src\\index.ts:9', 'C:\\Work\\Hearth')).toMatchObject({
+    expect(
+      resolveChatFileLink('c:\\work\\hearth\\src\\index.ts:9', 'C:\\Work\\Hearth'),
+    ).toMatchObject({
       relativePath: 'src/index.ts',
       line: 9,
       openable: false,

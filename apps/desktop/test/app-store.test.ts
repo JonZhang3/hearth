@@ -1,7 +1,32 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ChatMessageSchema, WorkspaceAgentSummarySchema } from '@hearth/contracts';
-import type { ApplicationSession, BrowserTab, ChatMessageId, ChatTab, ChatThreadSnapshot, FileDiskBaseline, FileTab, GitDiffTab, ProjectWithWorkspaces, ProviderChangedEvent, ProviderInstanceId, ProviderSettingsEntry, RuntimeMode, TerminalSession, ThreadId, WorkspaceAgentSummary, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
-import { createTerminalTab, createWorkspaceSession, insertWorkspacePreviewTab, insertWorkspaceTab, moveWorkspaceTab } from '@hearth/core';
+import type {
+  ApplicationSession,
+  BrowserTab,
+  ChatMessageId,
+  ChatTab,
+  ChatThreadSnapshot,
+  FileDiskBaseline,
+  FileTab,
+  GitDiffTab,
+  ProjectWithWorkspaces,
+  ProviderChangedEvent,
+  ProviderInstanceId,
+  ProviderSettingsEntry,
+  RuntimeMode,
+  TerminalSession,
+  ThreadId,
+  WorkspaceAgentSummary,
+  WorkspaceId,
+  WorkspaceSession,
+} from '@hearth/contracts';
+import {
+  createTerminalTab,
+  createWorkspaceSession,
+  insertWorkspacePreviewTab,
+  insertWorkspaceTab,
+  moveWorkspaceTab,
+} from '@hearth/core';
 
 import {
   hasOperationalCommitMessageModel,
@@ -11,7 +36,10 @@ import {
   selectWorkspaceBrowserReferences,
   useAppStore,
 } from '../src/renderer/store/app-store';
-import { useAgentNavigation, type WorkspaceAgentNavigation } from '../src/renderer/store/agent-navigation';
+import {
+  useAgentNavigation,
+  type WorkspaceAgentNavigation,
+} from '../src/renderer/store/agent-navigation';
 
 const WORKSPACE_ID = 'workspace-files' as WorkspaceId;
 const BASELINE: FileDiskBaseline = { kind: 'existing', mtime: 1, size: 4, etag: '1-4' };
@@ -29,30 +57,30 @@ describe('Workspace Browser reference selector', () => {
     };
 
     expect(missingFirst).toBe(missingSecond);
-    expect(selectWorkspaceBrowserReferences(
-      { workspaceSession: otherWorkspace },
-      WORKSPACE_ID,
-    )).toBe(missingFirst);
+    expect(
+      selectWorkspaceBrowserReferences({ workspaceSession: otherWorkspace }, WORKSPACE_ID),
+    ).toBe(missingFirst);
   });
 
   test('returns the active Workspace Browser reference array without copying it', () => {
-    const pendingReferences = [{
-      id: 'reference-1',
-      url: 'https://example.com',
-      selector: '#content',
-      tagName: 'main',
-      text: 'Content',
-      createdAt: new Date(0).toISOString(),
-    }];
+    const pendingReferences = [
+      {
+        id: 'reference-1',
+        url: 'https://example.com',
+        selector: '#content',
+        tagName: 'main',
+        text: 'Content',
+        createdAt: new Date(0).toISOString(),
+      },
+    ];
     const session = {
       ...chatSession().session,
       browser: { pendingReferences, recentEntries: [] },
     };
 
-    expect(selectWorkspaceBrowserReferences(
-      { workspaceSession: session },
-      WORKSPACE_ID,
-    )).toBe(pendingReferences);
+    expect(selectWorkspaceBrowserReferences({ workspaceSession: session }, WORKSPACE_ID)).toBe(
+      pendingReferences,
+    );
   });
 });
 
@@ -89,9 +117,17 @@ describe('Workspace Sidebar updates', () => {
     const previous = globalThis.window;
     const createdAt = new Date(0).toISOString();
     const mainTab: BrowserTab = {
-      id: 'browser-main', kind: 'browser', title: 'Main', status: 'ready',
-      workspaceId: WORKSPACE_ID, url: 'about:blank', profileId: 'default',
-      viewport: { mode: 'fill' }, zoom: 1, colorScheme: 'system', createdAt,
+      id: 'browser-main',
+      kind: 'browser',
+      title: 'Main',
+      status: 'ready',
+      workspaceId: WORKSPACE_ID,
+      url: 'about:blank',
+      profileId: 'default',
+      viewport: { mode: 'fill' },
+      zoom: 1,
+      colorScheme: 'system',
+      createdAt,
     };
     const sidebarTab: BrowserTab = { ...mainTab, id: 'browser-sidebar', title: 'Sidebar' };
     const base = withTabs(createWorkspaceSession(WORKSPACE_ID), [mainTab, sidebarTab], mainTab.id);
@@ -135,7 +171,11 @@ describe('Workspace Sidebar updates', () => {
   });
 });
 
-function chatSnapshot(sequence = 0, draft = '', status: ChatThreadSnapshot['thread']['status'] = 'idle'): ChatThreadSnapshot {
+function chatSnapshot(
+  sequence = 0,
+  draft = '',
+  status: ChatThreadSnapshot['thread']['status'] = 'idle',
+): ChatThreadSnapshot {
   const createdAt = new Date(0).toISOString();
   return {
     snapshotSequence: sequence,
@@ -163,8 +203,13 @@ function chatSnapshot(sequence = 0, draft = '', status: ChatThreadSnapshot['thre
 
 function chatSession(): { session: WorkspaceSession; tab: ChatTab } {
   const tab: ChatTab = {
-    id: 'chat-tab', kind: 'chat', title: 'New Chat', status: 'ready',
-    workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, createdAt: new Date(0).toISOString(),
+    id: 'chat-tab',
+    kind: 'chat',
+    title: 'New Chat',
+    status: 'ready',
+    workspaceId: WORKSPACE_ID,
+    threadId: CHAT_THREAD_ID,
+    createdAt: new Date(0).toISOString(),
   };
   return {
     tab,
@@ -207,7 +252,11 @@ function gitDiffSession(): { session: WorkspaceSession; tab: GitDiffTab } {
 }
 
 /** Replaces a fixture's content Tabs while preserving a valid single-Group layout. */
-function withTabs(session: WorkspaceSession, tabs: WorkspaceSession['tabs'], activeTabId = tabs[0]?.id ?? null): WorkspaceSession {
+function withTabs(
+  session: WorkspaceSession,
+  tabs: WorkspaceSession['tabs'],
+  activeTabId = tabs[0]?.id ?? null,
+): WorkspaceSession {
   const group = session.tabGroups[0]!;
   return {
     ...session,
@@ -222,13 +271,17 @@ function withTabs(session: WorkspaceSession, tabs: WorkspaceSession['tabs'], act
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;
-  const promise = new Promise<void>((next) => { resolve = next; });
+  const promise = new Promise<void>((next) => {
+    resolve = next;
+  });
   return { promise, resolve };
 }
 
 function deferredValue<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((next) => { resolve = next; });
+  const promise = new Promise<T>((next) => {
+    resolve = next;
+  });
   return { promise, resolve };
 }
 
@@ -253,33 +306,49 @@ function terminalRuntimeSession(input: {
     cols: 80,
     rows: 24,
     cwd: '/workspace',
-    ...(input.activity ? {
-      agent: {
-        kind: 'codex',
-        activity: input.activity,
-        generation: 1,
-        statusSequence: input.statusSequence ?? 1,
-        updatedAt: createdAt,
-        ...(input.replayed ? { replayed: true } : {}),
-      },
-    } : {}),
+    ...(input.activity
+      ? {
+          agent: {
+            kind: 'codex',
+            activity: input.activity,
+            generation: 1,
+            statusSequence: input.statusSequence ?? 1,
+            updatedAt: createdAt,
+            ...(input.replayed ? { replayed: true } : {}),
+          },
+        }
+      : {}),
     createdAt,
   };
 }
 
 /** Projects a Terminal fixture into the lightweight Agent summary used by Sidebar receipts. */
-function terminalAgentSummary(session: TerminalSession, completionId: string | null): WorkspaceAgentSummary {
+function terminalAgentSummary(
+  session: TerminalSession,
+  completionId: string | null,
+): WorkspaceAgentSummary {
   return {
-    kind: 'terminal', workspaceId: WORKSPACE_ID, tabId: session.tabId, paneId: session.paneId,
-    sessionId: session.id, title: 'Codex', providerKind: 'codex', providerInstanceId: null,
-    activity: session.agent?.activity ?? 'idle', createdAt: session.createdAt,
-    updatedAt: session.agent?.updatedAt ?? session.createdAt, lastResponseAt: null,
-    completionId, statusSequence: session.agent?.statusSequence ?? 0,
+    kind: 'terminal',
+    workspaceId: WORKSPACE_ID,
+    tabId: session.tabId,
+    paneId: session.paneId,
+    sessionId: session.id,
+    title: 'Codex',
+    providerKind: 'codex',
+    providerInstanceId: null,
+    activity: session.agent?.activity ?? 'idle',
+    createdAt: session.createdAt,
+    updatedAt: session.agent?.updatedAt ?? session.createdAt,
+    lastResponseAt: null,
+    completionId,
+    statusSequence: session.agent?.statusSequence ?? 0,
   };
 }
 
 /** Creates the application snapshot needed by Terminal pane visibility tests. */
-function terminalApplication(currentView: ApplicationSession['currentView'] = 'workspace'): ApplicationSession {
+function terminalApplication(
+  currentView: ApplicationSession['currentView'] = 'workspace',
+): ApplicationSession {
   return {
     schemaVersion: 1,
     currentProjectId: null,
@@ -302,28 +371,46 @@ function terminalProject(): ProjectWithWorkspaces {
       createdAt,
       updatedAt: createdAt,
     },
-    workspaces: [{
-      id: WORKSPACE_ID,
-      projectId: 'project-terminal-test' as ProjectWithWorkspaces['project']['id'],
-      path: '/workspace',
-      branch: 'main',
-      head: '0000000',
-      isMainWorktree: true,
-      availability: 'available',
-    }],
+    workspaces: [
+      {
+        id: WORKSPACE_ID,
+        projectId: 'project-terminal-test' as ProjectWithWorkspaces['project']['id'],
+        path: '/workspace',
+        branch: 'main',
+        head: '0000000',
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ],
   };
 }
 
-function installFileWindow(writeText: () => Promise<void>): { writes: string[]; restore: () => void } {
+function installFileWindow(writeText: () => Promise<void>): {
+  writes: string[];
+  restore: () => void;
+} {
   const previous = globalThis.window;
   const writes: string[] = [];
   const stub = {
     hearth: {
       files: {
-        writeTextConditional: async (_workspaceId: WorkspaceId, _relativePath: string, content: string) => {
+        writeTextConditional: async (
+          _workspaceId: WorkspaceId,
+          _relativePath: string,
+          content: string,
+        ) => {
           writes.push(content);
           await writeText();
-          return { status: 'saved' as const, result: { relativePath: 'file.ts', size: content.length, mtime: 2, modifiedAt: new Date().toISOString(), etag: `2-${content.length}` } };
+          return {
+            status: 'saved' as const,
+            result: {
+              relativePath: 'file.ts',
+              size: content.length,
+              mtime: 2,
+              modifiedAt: new Date().toISOString(),
+              etag: `2-${content.length}`,
+            },
+          };
         },
       },
       updateWorkspaceSession: async (session: WorkspaceSession) => session,
@@ -368,19 +455,37 @@ afterEach(() => {
 describe('Renderer application store', () => {
   test('deduplicates concurrent Provider session access inspections', async () => {
     const previous = globalThis.window;
-    const response = deferredValue<{ status: 'available' | 'occupied' | 'unknown'; checkedAt: string }>();
+    const response = deferredValue<{
+      status: 'available' | 'occupied' | 'unknown';
+      checkedAt: string;
+    }>();
     let inspections = 0;
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
-      value: { hearth: { chat: {
-        inspectSessionAccess: async () => { inspections += 1; return response.promise; },
-      } } },
+      value: {
+        hearth: {
+          chat: {
+            inspectSessionAccess: async () => {
+              inspections += 1;
+              return response.promise;
+            },
+          },
+        },
+      },
     });
     try {
       const snapshot = chatSnapshot();
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
+          [CHAT_THREAD_ID]: {
+            snapshot,
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
+          },
         },
       });
 
@@ -388,7 +493,9 @@ describe('Renderer application store', () => {
       const second = useAppStore.getState().inspectChatSessionAccess(CHAT_THREAD_ID);
 
       expect(inspections).toBe(1);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sessionAccessInspecting).toBe(true);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sessionAccessInspecting).toBe(
+        true,
+      );
       const checkedAt = new Date().toISOString();
       response.resolve({ status: 'occupied', checkedAt });
       await Promise.all([first, second]);
@@ -406,19 +513,40 @@ describe('Renderer application store', () => {
     const previous = globalThis.window;
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
-      value: { hearth: { chat: { inspectSessionAccess: async () => ({ status: 'unknown', checkedAt: new Date(0).toISOString() }) } } },
+      value: {
+        hearth: {
+          chat: {
+            inspectSessionAccess: async () => ({
+              status: 'unknown',
+              checkedAt: new Date(0).toISOString(),
+            }),
+          },
+        },
+      },
     });
     try {
       const snapshot = chatSnapshot();
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
+          [CHAT_THREAD_ID]: {
+            snapshot,
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
+          },
         },
       });
 
       await useAppStore.getState().inspectChatSessionAccess(CHAT_THREAD_ID);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sessionAccess?.status).toBe('unknown');
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sessionAccessInspecting).toBe(false);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sessionAccess?.status).toBe(
+        'unknown',
+      );
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sessionAccessInspecting).toBe(
+        false,
+      );
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -444,9 +572,20 @@ describe('Renderer application store', () => {
       configurable: true,
       value: {
         hearth: {
-          getWorkspaceSession: async () => { workspaceReads += 1; return session; },
-          updateWorkspaceSession: async (next: WorkspaceSession) => { workspaceWrites += 1; return next; },
-          chat: { openTab: async () => { chatOpens += 1; throw new Error('Unexpected Chat open'); } },
+          getWorkspaceSession: async () => {
+            workspaceReads += 1;
+            return session;
+          },
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            workspaceWrites += 1;
+            return next;
+          },
+          chat: {
+            openTab: async () => {
+              chatOpens += 1;
+              throw new Error('Unexpected Chat open');
+            },
+          },
         },
       },
     });
@@ -465,7 +604,11 @@ describe('Renderer application store', () => {
 
       await useAppStore.getState().openChatThread(workspace, tab.threadId);
 
-      expect({ workspaceReads, chatOpens, workspaceWrites }).toEqual({ workspaceReads: 0, chatOpens: 0, workspaceWrites: 0 });
+      expect({ workspaceReads, chatOpens, workspaceWrites }).toEqual({
+        workspaceReads: 0,
+        chatOpens: 0,
+        workspaceWrites: 0,
+      });
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -491,10 +634,18 @@ describe('Renderer application store', () => {
       configurable: true,
       value: {
         hearth: {
-          getWorkspaceSession: async () => { workspaceReads += 1; return session; },
+          getWorkspaceSession: async () => {
+            workspaceReads += 1;
+            return session;
+          },
           updateApplicationSession: async () => applicationWrite.promise,
           updateWorkspaceSession: async (next: WorkspaceSession) => next,
-          chat: { openTab: async () => { chatOpens += 1; throw new Error('Unexpected Chat open'); } },
+          chat: {
+            openTab: async () => {
+              chatOpens += 1;
+              throw new Error('Unexpected Chat open');
+            },
+          },
         },
       },
     });
@@ -528,16 +679,38 @@ describe('Renderer application store', () => {
     let persisted = insertWorkspacePreviewTab(createWorkspaceSession(WORKSPACE_ID), tab);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
-      value: { hearth: {
-        files: { read: async () => ({ kind: 'text', content: '', size: 0, modifiedAt: new Date(0).toISOString(), etag: '0-0' }) },
-        updateWorkspaceSession: async (next: WorkspaceSession) => { persisted = next; return next; },
-      } },
+      value: {
+        hearth: {
+          files: {
+            read: async () => ({
+              kind: 'text',
+              content: '',
+              size: 0,
+              modifiedAt: new Date(0).toISOString(),
+              etag: '0-0',
+            }),
+          },
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            persisted = next;
+            return next;
+          },
+        },
+      },
     });
     try {
       useAppStore.setState({
         workspaceSession: persisted,
         fileWorkingCopies: {
-          [tab.id]: { owner: 'file', workspaceId: WORKSPACE_ID, relativePath: tab.relativePath, content: '', savedContent: '', revision: 0, savedRevision: 0, diskBaseline: BASELINE },
+          [tab.id]: {
+            owner: 'file',
+            workspaceId: WORKSPACE_ID,
+            relativePath: tab.relativePath,
+            content: '',
+            savedContent: '',
+            revision: 0,
+            savedRevision: 0,
+            diskBaseline: BASELINE,
+          },
         },
       });
       await useAppStore.getState().openFile('second.ts', 'second.ts');
@@ -559,16 +732,30 @@ describe('Renderer application store', () => {
     let persisted = insertWorkspacePreviewTab(createWorkspaceSession(WORKSPACE_ID), file);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
-      value: { hearth: {
-        updateWorkspaceSession: async (next: WorkspaceSession) => { persisted = next; return next; },
-        chat: { updateDraft: async () => chatSnapshot(1, 'draft') },
-      } },
+      value: {
+        hearth: {
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            persisted = next;
+            return next;
+          },
+          chat: { updateDraft: async () => chatSnapshot(1, 'draft') },
+        },
+      },
     });
     try {
       useAppStore.setState({
         workspaceSession: persisted,
         fileWorkingCopies: {
-          [file.id]: { owner: 'file', workspaceId: WORKSPACE_ID, relativePath: file.relativePath, content: '', savedContent: '', revision: 0, savedRevision: 0, diskBaseline: BASELINE },
+          [file.id]: {
+            owner: 'file',
+            workspaceId: WORKSPACE_ID,
+            relativePath: file.relativePath,
+            content: '',
+            savedContent: '',
+            revision: 0,
+            savedRevision: 0,
+            diskBaseline: BASELINE,
+          },
         },
       });
       useAppStore.getState().updateFileWorkingCopy(file.id, 'changed');
@@ -578,7 +765,17 @@ describe('Renderer application store', () => {
       persisted = insertWorkspacePreviewTab(persisted, chat);
       useAppStore.setState({
         workspaceSession: persisted,
-        chatThreads: { [CHAT_THREAD_ID]: { snapshot: chatSnapshot(), draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 } },
+        chatThreads: {
+          [CHAT_THREAD_ID]: {
+            snapshot: chatSnapshot(),
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
+          },
+        },
       });
       useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'draft');
       while (persisted.tabGroups[0]?.previewTabId !== null) await Promise.resolve();
@@ -597,28 +794,47 @@ describe('Renderer application store', () => {
     const pin = deferredValue<WorkspaceSession>();
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
-      value: { hearth: {
-        updateWorkspaceSession: async () => pin.promise,
-        chat: {
-          updateDraft: async () => chatSnapshot(1, 'Hello'),
-          send: async ({ commandId }: { commandId: string }) => {
-            const message = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.optimisticMessage!;
-            const accepted = chatSnapshot(1, '', 'running');
-            queueMicrotask(() => useAppStore.getState().applyChatUpdated({
-              eventId: `accepted-${commandId}`, type: 'chat.updated', createdAt: message.createdAt,
-              workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: accepted.snapshotSequence,
-              thread: accepted.thread, messages: [message], summaryChange: 'immediate',
-            }));
-            return { commandId, sequence: accepted.snapshotSequence };
+      value: {
+        hearth: {
+          updateWorkspaceSession: async () => pin.promise,
+          chat: {
+            updateDraft: async () => chatSnapshot(1, 'Hello'),
+            send: async ({ commandId }: { commandId: string }) => {
+              const message =
+                useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.optimisticMessage!;
+              const accepted = chatSnapshot(1, '', 'running');
+              queueMicrotask(() =>
+                useAppStore.getState().applyChatUpdated({
+                  eventId: `accepted-${commandId}`,
+                  type: 'chat.updated',
+                  createdAt: message.createdAt,
+                  workspaceId: WORKSPACE_ID,
+                  threadId: CHAT_THREAD_ID,
+                  sequence: accepted.snapshotSequence,
+                  thread: accepted.thread,
+                  messages: [message],
+                  summaryChange: 'immediate',
+                }),
+              );
+              return { commandId, sequence: accepted.snapshotSequence };
+            },
           },
         },
-      } },
+      },
     });
     try {
       useAppStore.setState({
         workspaceSession: session,
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot: chatSnapshot(), draft: 'Hello', draftDirty: true, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
+          [CHAT_THREAD_ID]: {
+            snapshot: chatSnapshot(),
+            draft: 'Hello',
+            draftDirty: true,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
+          },
         },
       });
 
@@ -629,25 +845,37 @@ describe('Renderer application store', () => {
         optimisticMessage: { role: 'user', content: 'Hello' },
         sendAnchorMessageId: expect.any(String),
       });
-      expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toMatchObject({ followOutput: true, anchorOffset: -24 });
+      expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toMatchObject({
+        followOutput: true,
+        anchorOffset: -24,
+      });
       await sending;
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.optimisticMessage).toBeUndefined();
-      const firstMessage = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.snapshot!.messages[0]!;
-      useAppStore.setState((state) => ({ chatThreads: {
-        ...state.chatThreads,
-        [CHAT_THREAD_ID]: {
-          ...state.chatThreads[CHAT_THREAD_ID]!,
-          snapshot: { ...chatSnapshot(3), messages: [firstMessage] },
-          draft: 'Again',
-          status: 'idle',
-          mutation: undefined,
+      const firstMessage =
+        useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.snapshot!.messages[0]!;
+      useAppStore.setState((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [CHAT_THREAD_ID]: {
+            ...state.chatThreads[CHAT_THREAD_ID]!,
+            snapshot: { ...chatSnapshot(3), messages: [firstMessage] },
+            draft: 'Again',
+            status: 'idle',
+            mutation: undefined,
+          },
         },
-      } }));
+      }));
       const secondSend = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sendAnchorMessageId).toBeDefined();
-      expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toMatchObject({ followOutput: true, anchorOffset: -24 });
+      expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toMatchObject({
+        followOutput: true,
+        anchorOffset: -24,
+      });
       await secondSend;
-      pin.resolve({ ...session, tabGroups: session.tabGroups.map((group) => ({ ...group, previewTabId: null })) });
+      pin.resolve({
+        ...session,
+        tabGroups: session.tabGroups.map((group) => ({ ...group, previewTabId: null })),
+      });
       await Promise.resolve();
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
@@ -657,14 +885,35 @@ describe('Renderer application store', () => {
 
   test('uses one canonical navigation summary for active and loaded Chat metadata', () => {
     const history = WorkspaceAgentSummarySchema.parse({
-      kind: 'chat', threadId: 'summary-dedup-thread', workspaceId: WORKSPACE_ID, tabId: null,
-      title: 'History title', providerKind: 'codex', providerInstanceId: 'codex', modelId: 'model',
-      activity: 'idle', createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(),
-      sortAt: new Date(0).toISOString(), lastResponseAt: null, completionId: null, sequence: 1,
+      kind: 'chat',
+      threadId: 'summary-dedup-thread',
+      workspaceId: WORKSPACE_ID,
+      tabId: null,
+      title: 'History title',
+      providerKind: 'codex',
+      providerInstanceId: 'codex',
+      modelId: 'model',
+      activity: 'idle',
+      createdAt: new Date(0).toISOString(),
+      updatedAt: new Date(0).toISOString(),
+      sortAt: new Date(0).toISOString(),
+      lastResponseAt: null,
+      completionId: null,
+      sequence: 1,
     });
-    const live = { ...history, title: 'Live title', activity: 'waiting-input' as const, tabId: 'chat-tab', sequence: 2 };
+    const live = {
+      ...history,
+      title: 'Live title',
+      activity: 'waiting-input' as const,
+      tabId: 'chat-tab',
+      sequence: 2,
+    };
     const navigation: WorkspaceAgentNavigation = {
-      active: [live], items: [history], loaded: true, showAll: false, loading: false,
+      active: [live],
+      items: [history],
+      loaded: true,
+      showAll: false,
+      loading: false,
     };
 
     useAgentNavigation.setState({ workspaces: { [WORKSPACE_ID]: navigation } });
@@ -673,7 +922,11 @@ describe('Renderer application store', () => {
   });
 
   test('updates replayed Agent state without marking a historical completion unread', () => {
-    const replayed = terminalRuntimeSession({ id: 'terminal-replayed', activity: 'done', replayed: true });
+    const replayed = terminalRuntimeSession({
+      id: 'terminal-replayed',
+      activity: 'done',
+      replayed: true,
+    });
 
     useAppStore.getState().applyTerminalEvent({
       type: 'terminal.sessionChanged',
@@ -687,8 +940,16 @@ describe('Renderer application store', () => {
   });
 
   test('matches Terminal visibility to the rendered workbench, split Groups, Sidebar, and active pane', () => {
-    const firstTab = createTerminalTab({ id: 'terminal-first', paneId: 'pane-first', createdAt: new Date(0).toISOString() });
-    const secondTab = createTerminalTab({ id: 'terminal-second', paneId: 'pane-second', createdAt: new Date(0).toISOString() });
+    const firstTab = createTerminalTab({
+      id: 'terminal-first',
+      paneId: 'pane-first',
+      createdAt: new Date(0).toISOString(),
+    });
+    const secondTab = createTerminalTab({
+      id: 'terminal-second',
+      paneId: 'pane-second',
+      createdAt: new Date(0).toISOString(),
+    });
     const withFirst = insertWorkspaceTab(createWorkspaceSession(WORKSPACE_ID), firstTab);
     const withSecond = insertWorkspaceTab(withFirst, secondTab);
     const split = moveWorkspaceTab(withSecond, secondTab.id, {
@@ -697,26 +958,89 @@ describe('Renderer application store', () => {
       direction: 'right',
       groupIdHint: 'terminal-second-group' as WorkspaceSession['focusedGroupId'],
     });
-    const firstSession = terminalRuntimeSession({ id: 'terminal-first-session', tabId: firstTab.id, paneId: firstTab.activePaneId });
+    const firstSession = terminalRuntimeSession({
+      id: 'terminal-first-session',
+      tabId: firstTab.id,
+      paneId: firstTab.activePaneId,
+    });
     const visible = { documentVisible: true, windowFocused: true };
 
-    expect(isAgentPaneVisible({ activeView: 'workbench', application: terminalApplication(), workspaceSession: split }, firstSession, visible)).toBe(true);
-    expect(isAgentPaneVisible({ activeView: 'settings', application: terminalApplication(), workspaceSession: split }, firstSession, visible)).toBe(false);
-    expect(isAgentPaneVisible({ activeView: 'workbench', application: terminalApplication('standalone-chat'), workspaceSession: split }, firstSession, visible)).toBe(false);
-    expect(isAgentPaneVisible({ activeView: 'workbench', application: terminalApplication(), workspaceSession: split }, firstSession, { ...visible, documentVisible: false })).toBe(false);
-    expect(isAgentPaneVisible({ activeView: 'workbench', application: terminalApplication(), workspaceSession: split }, { ...firstSession, paneId: 'pane-hidden' as TerminalSession['paneId'] }, visible)).toBe(false);
+    expect(
+      isAgentPaneVisible(
+        { activeView: 'workbench', application: terminalApplication(), workspaceSession: split },
+        firstSession,
+        visible,
+      ),
+    ).toBe(true);
+    expect(
+      isAgentPaneVisible(
+        { activeView: 'settings', application: terminalApplication(), workspaceSession: split },
+        firstSession,
+        visible,
+      ),
+    ).toBe(false);
+    expect(
+      isAgentPaneVisible(
+        {
+          activeView: 'workbench',
+          application: terminalApplication('standalone-chat'),
+          workspaceSession: split,
+        },
+        firstSession,
+        visible,
+      ),
+    ).toBe(false);
+    expect(
+      isAgentPaneVisible(
+        { activeView: 'workbench', application: terminalApplication(), workspaceSession: split },
+        firstSession,
+        { ...visible, documentVisible: false },
+      ),
+    ).toBe(false);
+    expect(
+      isAgentPaneVisible(
+        { activeView: 'workbench', application: terminalApplication(), workspaceSession: split },
+        { ...firstSession, paneId: 'pane-hidden' as TerminalSession['paneId'] },
+        visible,
+      ),
+    ).toBe(false);
 
     const sidebar = moveWorkspaceTab(split, firstTab.id, { kind: 'sidebar' });
-    expect(isAgentPaneVisible({ activeView: 'workbench', application: terminalApplication(), workspaceSession: sidebar }, firstSession, visible)).toBe(true);
-    expect(isAgentPaneVisible({ activeView: 'workbench', application: terminalApplication(), workspaceSession: { ...sidebar, sidebar: { ...sidebar.sidebar, visible: false } } }, firstSession, visible)).toBe(false);
+    expect(
+      isAgentPaneVisible(
+        { activeView: 'workbench', application: terminalApplication(), workspaceSession: sidebar },
+        firstSession,
+        visible,
+      ),
+    ).toBe(true);
+    expect(
+      isAgentPaneVisible(
+        {
+          activeView: 'workbench',
+          application: terminalApplication(),
+          workspaceSession: { ...sidebar, sidebar: { ...sidebar.sidebar, visible: false } },
+        },
+        firstSession,
+        visible,
+      ),
+    ).toBe(false);
   });
 
   test('clears unread state only for Agent panes that are currently visible', () => {
     const previousDocument = globalThis.document;
-    const tab = createTerminalTab({ id: 'terminal-tab', paneId: 'terminal-pane', createdAt: new Date(0).toISOString() });
+    const tab = createTerminalTab({
+      id: 'terminal-tab',
+      paneId: 'terminal-pane',
+      createdAt: new Date(0).toISOString(),
+    });
     const workspaceSession = insertWorkspaceTab(createWorkspaceSession(WORKSPACE_ID), tab);
     const visibleSession = terminalRuntimeSession({ id: 'terminal-visible', activity: 'done' });
-    const hiddenSession = terminalRuntimeSession({ id: 'terminal-hidden', activity: 'done', tabId: 'terminal-hidden-tab', paneId: 'terminal-hidden-pane' });
+    const hiddenSession = terminalRuntimeSession({
+      id: 'terminal-hidden',
+      activity: 'done',
+      tabId: 'terminal-hidden-tab',
+      paneId: 'terminal-hidden-pane',
+    });
     const visibleSummary = terminalAgentSummary(visibleSession, 'visible-completion');
     const hiddenSummary = terminalAgentSummary(hiddenSession, 'hidden-completion');
     Object.defineProperty(globalThis, 'document', {
@@ -728,26 +1052,42 @@ describe('Renderer application store', () => {
         activeView: 'workbench',
         application: terminalApplication(),
         workspaceSession,
-        terminalSessions: { [visibleSession.id]: visibleSession, [hiddenSession.id]: hiddenSession },
+        terminalSessions: {
+          [visibleSession.id]: visibleSession,
+          [hiddenSession.id]: hiddenSession,
+        },
         workspaceAgentSummaries: [visibleSummary, hiddenSummary],
         agentCompletionReadIds: {},
       });
 
       useAppStore.getState().clearVisibleAgentUnread();
 
-      expect(useAppStore.getState().agentCompletionReadIds).toEqual({ [`terminal:${visibleSession.workspaceId}:${visibleSession.paneId}`]: 'visible-completion' });
+      expect(useAppStore.getState().agentCompletionReadIds).toEqual({
+        [`terminal:${visibleSession.workspaceId}:${visibleSession.paneId}`]: 'visible-completion',
+      });
     } finally {
       if (previousDocument === undefined) delete (globalThis as { document?: Document }).document;
-      else Object.defineProperty(globalThis, 'document', { configurable: true, value: previousDocument });
+      else
+        Object.defineProperty(globalThis, 'document', {
+          configurable: true,
+          value: previousDocument,
+        });
     }
   });
 
   test('opens a notification target from Settings and clears unread only after its pane is visible', async () => {
     const previousWindow = globalThis.window;
     const previousDocument = globalThis.document;
-    const tab = createTerminalTab({ id: 'terminal-tab', paneId: 'terminal-pane', createdAt: new Date(0).toISOString() });
+    const tab = createTerminalTab({
+      id: 'terminal-tab',
+      paneId: 'terminal-pane',
+      createdAt: new Date(0).toISOString(),
+    });
     const workspaceSession = insertWorkspaceTab(createWorkspaceSession(WORKSPACE_ID), tab);
-    const terminalSession = terminalRuntimeSession({ id: 'terminal-notification', activity: 'done' });
+    const terminalSession = terminalRuntimeSession({
+      id: 'terminal-notification',
+      activity: 'done',
+    });
     const summary = terminalAgentSummary(terminalSession, 'notification-completion');
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
@@ -780,21 +1120,37 @@ describe('Renderer application store', () => {
         activeView: 'workbench',
         application: { currentView: 'workspace', currentWorkspaceId: WORKSPACE_ID },
         workspaceSession: { activeTabId: tab.id },
-        agentCompletionReadIds: { [`terminal:${terminalSession.workspaceId}:${terminalSession.paneId}`]: 'notification-completion' },
+        agentCompletionReadIds: {
+          [`terminal:${terminalSession.workspaceId}:${terminalSession.paneId}`]:
+            'notification-completion',
+        },
       });
     } finally {
       if (previousWindow === undefined) delete (globalThis as { window?: Window }).window;
-      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previousWindow });
+      else
+        Object.defineProperty(globalThis, 'window', { configurable: true, value: previousWindow });
       if (previousDocument === undefined) delete (globalThis as { document?: Document }).document;
-      else Object.defineProperty(globalThis, 'document', { configurable: true, value: previousDocument });
+      else
+        Object.defineProperty(globalThis, 'document', {
+          configurable: true,
+          value: previousDocument,
+        });
     }
   });
 
   test('retains realtime Session updates that arrive while Terminal hydration is pending', async () => {
     const previous = globalThis.window;
     const response = deferredValue<{ sessions: TerminalSession[] }>();
-    const baseline = terminalRuntimeSession({ id: 'terminal-racing', activity: 'working', statusSequence: 1 });
-    const realtime = terminalRuntimeSession({ id: 'terminal-racing', activity: 'done', statusSequence: 2 });
+    const baseline = terminalRuntimeSession({
+      id: 'terminal-racing',
+      activity: 'working',
+      statusSequence: 1,
+    });
+    const realtime = terminalRuntimeSession({
+      id: 'terminal-racing',
+      activity: 'done',
+      statusSequence: 2,
+    });
     const untouched = terminalRuntimeSession({ id: 'terminal-untouched', activity: 'idle' });
     const removed = terminalRuntimeSession({ id: 'terminal-removed', activity: 'done' });
     Object.defineProperty(globalThis, 'window', {
@@ -833,7 +1189,11 @@ describe('Renderer application store', () => {
     let request = 0;
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
-      value: { hearth: { terminal: { list: async () => (++request === 1 ? first.promise : second.promise) } } },
+      value: {
+        hearth: {
+          terminal: { list: async () => (++request === 1 ? first.promise : second.promise) },
+        },
+      },
     });
     try {
       const stale = terminalRuntimeSession({ id: 'terminal-stale', activity: 'idle' });
@@ -884,7 +1244,15 @@ describe('Renderer application store', () => {
       const snapshot = chatSnapshot();
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
+          [CHAT_THREAD_ID]: {
+            snapshot,
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
+          },
         },
       });
       useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'first');
@@ -895,7 +1263,10 @@ describe('Renderer application store', () => {
       await saving;
 
       expect(writes).toEqual(['first', 'latest']);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({ draft: 'latest', draftDirty: false });
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+        draft: 'latest',
+        draftDirty: false,
+      });
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -907,13 +1278,26 @@ describe('Renderer application store', () => {
     useAppStore.setState({
       workspaceSession: chatSession().session,
       chatThreads: {
-        [CHAT_THREAD_ID]: { snapshot, draft: 'before', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0, mutation: 'move' },
+        [CHAT_THREAD_ID]: {
+          snapshot,
+          draft: 'before',
+          draftDirty: false,
+          draftSaving: false,
+          loading: false,
+          status: 'idle',
+          observedSequence: 0,
+          mutation: 'move',
+        },
       },
     });
 
     useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'after');
 
-    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({ draft: 'before', draftDirty: false, mutation: 'move' });
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+      draft: 'before',
+      draftDirty: false,
+      mutation: 'move',
+    });
   });
 
   test('preserves a newer structured document while an identical text draft is saving', async () => {
@@ -921,16 +1305,47 @@ describe('Renderer application store', () => {
     const first = deferredValue<ChatThreadSnapshot>();
     const documents: unknown[] = [];
     const initial = { version: 1 as const, contexts: [], images: [] };
-    const latest = { ...initial, contexts: [{ id: '165e3d2f-6237-44b8-a8a0-a9d3e96b9dc6', kind: 'file' as const, label: 'file.ts', text: 'File: file.ts' }] };
-    Object.defineProperty(globalThis, 'window', { configurable: true, value: { hearth: { chat: {
-      updateDraft: async ({ document }: { document: typeof initial }) => {
-        documents.push(document);
-        const snapshot = chatSnapshot(documents.length, 'same');
-        return documents.length === 1 ? first.promise : { ...snapshot, thread: { ...snapshot.thread, draftDocument: document } };
+    const latest = {
+      ...initial,
+      contexts: [
+        {
+          id: '165e3d2f-6237-44b8-a8a0-a9d3e96b9dc6',
+          kind: 'file' as const,
+          label: 'file.ts',
+          text: 'File: file.ts',
+        },
+      ],
+    };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat: {
+            updateDraft: async ({ document }: { document: typeof initial }) => {
+              documents.push(document);
+              const snapshot = chatSnapshot(documents.length, 'same');
+              return documents.length === 1
+                ? first.promise
+                : { ...snapshot, thread: { ...snapshot.thread, draftDocument: document } };
+            },
+          },
+        },
       },
-    } } } });
+    });
     try {
-      useAppStore.setState({ chatThreads: { [CHAT_THREAD_ID]: { snapshot: chatSnapshot(), draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 } } });
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: {
+            snapshot: chatSnapshot(),
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
+          },
+        },
+      });
       useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'same', initial);
       const saving = useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
       while (!documents.length) await Promise.resolve();
@@ -950,23 +1365,43 @@ describe('Renderer application store', () => {
     const previous = globalThis.window;
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
-      value: { hearth: { chat: { getThread: async () => chatSnapshot(1, 'stale Runtime draft', 'running') } } },
+      value: {
+        hearth: {
+          chat: { getThread: async () => chatSnapshot(1, 'stale Runtime draft', 'running') },
+        },
+      },
     });
     try {
       const snapshot = chatSnapshot();
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot, draft: 'local draft', draftDirty: true, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
+          [CHAT_THREAD_ID]: {
+            snapshot,
+            draft: 'local draft',
+            draftDirty: true,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
+          },
         },
       });
       useAppStore.getState().applyChatUpdated({
-        eventId: 'chat-event', type: 'chat.updated', createdAt: new Date(1).toISOString(),
-        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: 1,
-        thread: chatSnapshot(1, 'stale Runtime draft', 'running').thread, summaryChange: 'immediate',
+        eventId: 'chat-event',
+        type: 'chat.updated',
+        createdAt: new Date(1).toISOString(),
+        workspaceId: WORKSPACE_ID,
+        threadId: CHAT_THREAD_ID,
+        sequence: 1,
+        thread: chatSnapshot(1, 'stale Runtime draft', 'running').thread,
+        summaryChange: 'immediate',
       });
 
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
-        draft: 'local draft', draftDirty: true, status: 'running', observedSequence: 1,
+        draft: 'local draft',
+        draftDirty: true,
+        status: 'running',
+        observedSequence: 1,
       });
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
@@ -994,17 +1429,32 @@ describe('Renderer application store', () => {
       const snapshot = chatSnapshot();
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
+          [CHAT_THREAD_ID]: {
+            snapshot,
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
+          },
         },
       });
       useAppStore.getState().applyChatUpdated({
-        eventId: 'chat-event-2', type: 'chat.updated', createdAt: new Date(2).toISOString(),
-        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: 2,
-        thread: chatSnapshot(2, '', 'running').thread, summaryChange: 'response',
+        eventId: 'chat-event-2',
+        type: 'chat.updated',
+        createdAt: new Date(2).toISOString(),
+        workspaceId: WORKSPACE_ID,
+        threadId: CHAT_THREAD_ID,
+        sequence: 2,
+        thread: chatSnapshot(2, '', 'running').thread,
+        summaryChange: 'response',
       });
 
       expect(reads).toBe(0);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.snapshotSequence).toBe(2);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.snapshotSequence).toBe(
+        2,
+      );
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -1017,19 +1467,42 @@ describe('Renderer application store', () => {
     let reads = 0;
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
-      value: { hearth: { chat: { getThread: () => { reads += 1; return response.promise; } } } },
+      value: {
+        hearth: {
+          chat: {
+            getThread: () => {
+              reads += 1;
+              return response.promise;
+            },
+          },
+        },
+      },
     });
     try {
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot: chatSnapshot(1), draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 1 },
+          [CHAT_THREAD_ID]: {
+            snapshot: chatSnapshot(1),
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 1,
+          },
         },
       });
 
       useAppStore.getState().applyChatUpdated({
-        eventId: 'invalidating-event', type: 'chat.updated', createdAt: new Date(2).toISOString(),
-        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: 2,
-        thread: chatSnapshot(2, '', 'running').thread, invalidate: true, summaryChange: 'response',
+        eventId: 'invalidating-event',
+        type: 'chat.updated',
+        createdAt: new Date(2).toISOString(),
+        workspaceId: WORKSPACE_ID,
+        threadId: CHAT_THREAD_ID,
+        sequence: 2,
+        thread: chatSnapshot(2, '', 'running').thread,
+        invalidate: true,
+        summaryChange: 'response',
       });
 
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
@@ -1045,7 +1518,9 @@ describe('Renderer application store', () => {
         observedSequence: 2,
         snapshot: { snapshotSequence: 2 },
       });
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.requiredSnapshotSequence).toBeUndefined();
+      expect(
+        useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.requiredSnapshotSequence,
+      ).toBeUndefined();
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -1059,26 +1534,48 @@ describe('Renderer application store', () => {
     let reads = 0;
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
-      value: { hearth: { chat: { getThread: () => ++reads === 1 ? firstRead.promise : secondRead.promise } } },
+      value: {
+        hearth: {
+          chat: { getThread: () => (++reads === 1 ? firstRead.promise : secondRead.promise) },
+        },
+      },
     });
     try {
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
+          [CHAT_THREAD_ID]: {
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
+          },
         },
       });
       const loading = useAppStore.getState().loadChatThread(CHAT_THREAD_ID);
       while (reads === 0) await Promise.resolve();
 
       const message = ChatMessageSchema.parse({
-        id: 'racing-message', threadId: CHAT_THREAD_ID, role: 'assistant', content: 'new response',
-        status: 'done', createdAt: new Date(2).toISOString(), updatedAt: new Date(2).toISOString(),
+        id: 'racing-message',
+        threadId: CHAT_THREAD_ID,
+        role: 'assistant',
+        content: 'new response',
+        status: 'done',
+        createdAt: new Date(2).toISOString(),
+        updatedAt: new Date(2).toISOString(),
       });
       const current = chatSnapshot(2, '', 'idle');
       useAppStore.getState().applyChatUpdated({
-        eventId: 'racing-event', type: 'chat.updated', createdAt: new Date(2).toISOString(),
-        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: 2,
-        thread: current.thread, messages: [message], summaryChange: 'response',
+        eventId: 'racing-event',
+        type: 'chat.updated',
+        createdAt: new Date(2).toISOString(),
+        workspaceId: WORKSPACE_ID,
+        threadId: CHAT_THREAD_ID,
+        sequence: 2,
+        thread: current.thread,
+        messages: [message],
+        summaryChange: 'response',
       });
       firstRead.resolve(chatSnapshot(1));
       while (reads < 2) await Promise.resolve();
@@ -1112,7 +1609,7 @@ describe('Renderer application store', () => {
       value: {
         hearth: {
           chat: {
-            updateConfiguration: async (input: typeof requests[number]) => {
+            updateConfiguration: async (input: (typeof requests)[number]) => {
               requests.push(input);
               if (requests.length === 1) return firstUpdate.promise;
               return {
@@ -1139,13 +1636,25 @@ describe('Renderer application store', () => {
       snapshot.thread.modelOptions = { reasoningEffort: 'low' };
       useAppStore.setState({
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 0 },
+          [CHAT_THREAD_ID]: {
+            snapshot,
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
+          },
         },
       });
 
       const modelUpdate = useAppStore.getState().configureChatThread(CHAT_THREAD_ID, {
         field: 'model',
-        selection: { instanceId: providerInstanceId, model: 'model-b', options: { reasoningEffort: 'high' } },
+        selection: {
+          instanceId: providerInstanceId,
+          model: 'model-b',
+          options: { reasoningEffort: 'high' },
+        },
       });
       while (requests.length === 0) await Promise.resolve();
       const runtimeUpdate = useAppStore.getState().configureChatThread(CHAT_THREAD_ID, {
@@ -1154,7 +1663,9 @@ describe('Renderer application store', () => {
       });
 
       expect(requests).toHaveLength(1);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.configurationPendingFields).toEqual(['model', 'runtimeMode']);
+      expect(
+        useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.configurationPendingFields,
+      ).toEqual(['model', 'runtimeMode']);
 
       const firstSnapshot = chatSnapshot(1);
       firstSnapshot.thread.providerInstanceId = providerInstanceId;
@@ -1206,22 +1717,40 @@ describe('Renderer application store', () => {
       useAppStore.setState({
         chatThreads: {
           [CHAT_THREAD_ID]: {
-            snapshot: chatSnapshot(), draft: '', draftDirty: false, draftSaving: false,
-            loading: false, status: 'idle', observedSequence: 0,
+            snapshot: chatSnapshot(),
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
             wrappedCodeBlocks: ['assistant-1:body:24'],
             codeBlockScrollLeft: scrollPositions,
           },
         },
       });
       useAppStore.getState().applyChatUpdated({
-        eventId: 'code-wrap-refresh', type: 'chat.updated', createdAt: new Date(1).toISOString(),
-        workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: 1,
-        thread: chatSnapshot(1).thread, summaryChange: 'none',
+        eventId: 'code-wrap-refresh',
+        type: 'chat.updated',
+        createdAt: new Date(1).toISOString(),
+        workspaceId: WORKSPACE_ID,
+        threadId: CHAT_THREAD_ID,
+        sequence: 1,
+        thread: chatSnapshot(1).thread,
+        summaryChange: 'none',
       });
 
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.wrappedCodeBlocks).toEqual(['assistant-1:body:24']);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.codeBlockScrollLeft).toBe(scrollPositions);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.codeBlockScrollLeft?.get('assistant-1:body:24')).toBe(184);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.wrappedCodeBlocks).toEqual([
+        'assistant-1:body:24',
+      ]);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.codeBlockScrollLeft).toBe(
+        scrollPositions,
+      );
+      expect(
+        useAppStore
+          .getState()
+          .chatThreads[CHAT_THREAD_ID]?.codeBlockScrollLeft?.get('assistant-1:body:24'),
+      ).toBe(184);
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -1244,11 +1773,18 @@ describe('Renderer application store', () => {
         hearth: {
           chat: {
             action: async () => {
-              queueMicrotask(() => useAppStore.getState().applyChatUpdated({
-                eventId: 'plan-dismissed', type: 'chat.updated', createdAt: new Date(1).toISOString(),
-                workspaceId: WORKSPACE_ID, threadId: CHAT_THREAD_ID, sequence: 1,
-                thread: dismissed.thread, summaryChange: 'immediate',
-              }));
+              queueMicrotask(() =>
+                useAppStore.getState().applyChatUpdated({
+                  eventId: 'plan-dismissed',
+                  type: 'chat.updated',
+                  createdAt: new Date(1).toISOString(),
+                  workspaceId: WORKSPACE_ID,
+                  threadId: CHAT_THREAD_ID,
+                  sequence: 1,
+                  thread: dismissed.thread,
+                  summaryChange: 'immediate',
+                }),
+              );
               return { action: 'plan.dismiss', sequence: 1 };
             },
           },
@@ -1258,17 +1794,29 @@ describe('Renderer application store', () => {
     useAppStore.setState({
       chatThreads: {
         [CHAT_THREAD_ID]: {
-          snapshot: initial, draft: '', draftDirty: false, draftSaving: false,
-          loading: false, status: 'idle', observedSequence: 0,
+          snapshot: initial,
+          draft: '',
+          draftDirty: false,
+          draftSaving: false,
+          loading: false,
+          status: 'idle',
+          observedSequence: 0,
         },
       },
     });
     try {
       const operation = useAppStore.getState().dismissChatPlan(CHAT_THREAD_ID, messageId);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.dismissedPlanMessageId).toBe(messageId);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.dismissedPlanMessageId).toBe(
+        messageId,
+      );
       await operation;
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.thread.dismissedPlanMessageIds).toEqual([messageId]);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.dismissedPlanMessageId).toBeUndefined();
+      expect(
+        useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.thread
+          .dismissedPlanMessageIds,
+      ).toEqual([messageId]);
+      expect(
+        useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.dismissedPlanMessageId,
+      ).toBeUndefined();
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -1284,11 +1832,18 @@ describe('Renderer application store', () => {
       value: {
         hearth: {
           chat: {
-            getThread: async () => { throw new Error('Runtime unavailable'); },
-            interrupt: async () => { throw new Error('Runtime unavailable'); },
+            getThread: async () => {
+              throw new Error('Runtime unavailable');
+            },
+            interrupt: async () => {
+              throw new Error('Runtime unavailable');
+            },
           },
           getWorkspaceSession: async () => persisted,
-          updateWorkspaceSession: async (next: WorkspaceSession) => { persisted = next; return next; },
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            persisted = next;
+            return next;
+          },
         },
       },
     });
@@ -1313,9 +1868,17 @@ describe('Renderer application store', () => {
       configurable: true,
       value: {
         hearth: {
-          chat: { getThread: async () => { reads += 1; return chatSnapshot(1); } },
+          chat: {
+            getThread: async () => {
+              reads += 1;
+              return chatSnapshot(1);
+            },
+          },
           getWorkspaceSession: async () => persisted,
-          updateWorkspaceSession: async (next: WorkspaceSession) => { persisted = next; return next; },
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            persisted = next;
+            return next;
+          },
         },
       },
     });
@@ -1324,7 +1887,15 @@ describe('Renderer application store', () => {
       useAppStore.setState({
         workspaceSession: session,
         chatThreads: {
-          [CHAT_THREAD_ID]: { snapshot, draft: '', draftDirty: false, draftSaving: false, loading: false, status: 'idle', observedSequence: 1 },
+          [CHAT_THREAD_ID]: {
+            snapshot,
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 1,
+          },
         },
       });
 
@@ -1344,7 +1915,15 @@ describe('Renderer application store', () => {
     const emptySession = withTabs(session, []);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
-      value: { hearth: { chat: { createTab: async () => { throw new Error('Atomic create failed'); } } } },
+      value: {
+        hearth: {
+          chat: {
+            createTab: async () => {
+              throw new Error('Atomic create failed');
+            },
+          },
+        },
+      },
     });
     try {
       useAppStore.setState({ workspaceSession: emptySession });
@@ -1367,7 +1946,11 @@ describe('Renderer application store', () => {
         hearth: {
           chat: {
             createTab: async (input: { tabId: string }) => ({
-              workspaceSession: withTabs(emptySession, [{ ...session.tabs[0]!, id: input.tabId }], input.tabId),
+              workspaceSession: withTabs(
+                emptySession,
+                [{ ...session.tabs[0]!, id: input.tabId }],
+                input.tabId,
+              ),
               snapshot: chatSnapshot(),
             }),
           },
@@ -1379,7 +1962,9 @@ describe('Renderer application store', () => {
       await useAppStore.getState().createTab('chat');
 
       expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(1);
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.thread.id).toBe(CHAT_THREAD_ID);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.thread.id).toBe(
+        CHAT_THREAD_ID,
+      );
       expect(useAppStore.getState().workspaceError).toBeUndefined();
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
@@ -1413,12 +1998,14 @@ describe('Renderer application store', () => {
       useAppStore.setState({ workspaceSession: emptySession });
 
       await Promise.race([
-        useAppStore.getState().importProviderHistory(
-          WORKSPACE_ID,
-          'codex' as ProviderInstanceId,
-          'native-session',
-          emptySession.focusedGroupId,
-        ),
+        useAppStore
+          .getState()
+          .importProviderHistory(
+            WORKSPACE_ID,
+            'codex' as ProviderInstanceId,
+            'native-session',
+            emptySession.focusedGroupId,
+          ),
         new Promise<never>((_, reject) => {
           globalThis.setTimeout(() => reject(new Error('Agent history import timed out.')), 250);
         }),
@@ -1444,14 +2031,25 @@ describe('Renderer application store', () => {
       value: {
         hearth: {
           terminal: {
-            createProviderTab: async (input: { tabId: string; paneId: string; targetGroupId: string; providerInstanceId: string }) => {
+            createProviderTab: async (input: {
+              tabId: string;
+              paneId: string;
+              targetGroupId: string;
+              providerInstanceId: string;
+            }) => {
               received = input;
               const tab = createTerminalTab({
                 id: input.tabId,
                 paneId: input.paneId,
                 title: 'Codex',
               });
-              return { workspaceSession: insertWorkspaceTab(emptySession, tab, input.targetGroupId as never) };
+              return {
+                workspaceSession: insertWorkspaceTab(
+                  emptySession,
+                  tab,
+                  input.targetGroupId as never,
+                ),
+              };
             },
           },
         },
@@ -1459,7 +2057,9 @@ describe('Renderer application store', () => {
     });
     try {
       useAppStore.setState({ workspaceSession: emptySession });
-      await useAppStore.getState().createProviderTerminal('codex' as ProviderInstanceId, emptySession.focusedGroupId);
+      await useAppStore
+        .getState()
+        .createProviderTerminal('codex' as ProviderInstanceId, emptySession.focusedGroupId);
 
       expect(received).toMatchObject({
         workspaceId: emptySession.workspaceId,
@@ -1485,30 +2085,58 @@ describe('Renderer application store', () => {
     let persisted = withTabs(session, []);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
-      value: { hearth: { updateWorkspaceSession: async (next: WorkspaceSession) => { persisted = next; return next; } } },
+      value: {
+        hearth: {
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            persisted = next;
+            return next;
+          },
+        },
+      },
     });
     try {
       useAppStore.setState({ workspaceSession: persisted });
       await useAppStore.getState().createTab('browser');
       const created = useAppStore.getState().workspaceSession?.tabs[0] as BrowserTab;
-      expect(created).toMatchObject({ kind: 'browser', status: 'ready', url: 'about:blank', profileId: 'default', zoom: 1 });
+      expect(created).toMatchObject({
+        kind: 'browser',
+        status: 'ready',
+        url: 'about:blank',
+        profileId: 'default',
+        zoom: 1,
+      });
 
-      await useAppStore.getState().updateBrowserTab(created.id, { url: 'https://example.com/', zoom: 1.25 });
-      expect(persisted.tabs[0]).toMatchObject({ id: created.id, url: 'https://example.com/', zoom: 1.25 });
+      await useAppStore
+        .getState()
+        .updateBrowserTab(created.id, { url: 'https://example.com/', zoom: 1.25 });
+      expect(persisted.tabs[0]).toMatchObject({
+        id: created.id,
+        url: 'https://example.com/',
+        zoom: 1.25,
+      });
       expect(persisted.browser.recentEntries).toEqual([{ url: 'https://example.com/' }]);
 
-      await useAppStore.getState().updateBrowserTab(created.id, { title: 'Example', faviconUrl: 'https://example.com/favicon.ico' });
-      expect(persisted.browser.recentEntries).toEqual([{
-        url: 'https://example.com/',
+      await useAppStore.getState().updateBrowserTab(created.id, {
         title: 'Example',
         faviconUrl: 'https://example.com/favicon.ico',
-      }]);
+      });
+      expect(persisted.browser.recentEntries).toEqual([
+        {
+          url: 'https://example.com/',
+          title: 'Example',
+          faviconUrl: 'https://example.com/favicon.ico',
+        },
+      ]);
 
       await useAppStore.getState().updateBrowserTab(created.id, { url: 'https://second.example/' });
       expect(persisted.tabs[0]).not.toHaveProperty('faviconUrl');
       expect(persisted.browser.recentEntries).toEqual([
         { url: 'https://second.example/' },
-        { url: 'https://example.com/', title: 'Example', faviconUrl: 'https://example.com/favicon.ico' },
+        {
+          url: 'https://example.com/',
+          title: 'Example',
+          faviconUrl: 'https://example.com/favicon.ico',
+        },
       ]);
 
       await useAppStore.getState().removeBrowserRecentEntry('https://example.com/');
@@ -1594,7 +2222,11 @@ describe('Renderer application store', () => {
       configurable: true,
       value: {
         hearth: {
-          browser: { closeTab: async () => { throw new Error('Browser guest is not available.'); } },
+          browser: {
+            closeTab: async () => {
+              throw new Error('Browser guest is not available.');
+            },
+          },
           updateWorkspaceSession: async (next: WorkspaceSession) => next,
         },
       },
@@ -1613,11 +2245,20 @@ describe('Renderer application store', () => {
 
   test('keeps a Terminal Tab visible while foreground-process confirmation is pending', async () => {
     const previous = globalThis.window;
-    const tab = createTerminalTab({ id: 'terminal-confirm', paneId: 'pane-confirm', createdAt: new Date(0).toISOString() });
+    const tab = createTerminalTab({
+      id: 'terminal-confirm',
+      paneId: 'pane-confirm',
+      createdAt: new Date(0).toISOString(),
+    });
     const session = withTabs(createWorkspaceSession(WORKSPACE_ID), [tab], tab.id);
     const closeResult = deferredValue<{
       status: 'confirmation-required';
-      processes: Array<{ sessionId: string; requiresConfirmation: true; processName: string; cwd: string }>;
+      processes: Array<{
+        sessionId: string;
+        requiresConfirmation: true;
+        processName: string;
+        cwd: string;
+      }>;
     }>();
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
@@ -1640,7 +2281,14 @@ describe('Renderer application store', () => {
       expect(useAppStore.getState().pendingTabClosures).toEqual({});
       closeResult.resolve({
         status: 'confirmation-required',
-        processes: [{ sessionId: 'session-confirm', requiresConfirmation: true, processName: 'vim', cwd: '/workspace' }],
+        processes: [
+          {
+            sessionId: 'session-confirm',
+            requiresConfirmation: true,
+            processName: 'vim',
+            cwd: '/workspace',
+          },
+        ],
       });
       await closing;
 
@@ -1655,11 +2303,20 @@ describe('Renderer application store', () => {
 
   test('leaves concurrent Workspace changes untouched when Terminal close needs confirmation', async () => {
     const previous = globalThis.window;
-    const terminal = createTerminalTab({ id: 'terminal-confirm-concurrent', paneId: 'pane-confirm-concurrent', createdAt: new Date(0).toISOString() });
+    const terminal = createTerminalTab({
+      id: 'terminal-confirm-concurrent',
+      paneId: 'pane-confirm-concurrent',
+      createdAt: new Date(0).toISOString(),
+    });
     const initial = withTabs(createWorkspaceSession(WORKSPACE_ID), [terminal], terminal.id);
     const closeResult = deferredValue<{
       status: 'confirmation-required';
-      processes: Array<{ sessionId: string; requiresConfirmation: true; processName: string; cwd: string }>;
+      processes: Array<{
+        sessionId: string;
+        requiresConfirmation: true;
+        processName: string;
+        cwd: string;
+      }>;
     }>();
     let persisted = initial;
     Object.defineProperty(globalThis, 'window', {
@@ -1667,7 +2324,10 @@ describe('Renderer application store', () => {
       value: {
         hearth: {
           terminal: { closeTab: async () => closeResult.promise },
-          updateWorkspaceSession: async (next: WorkspaceSession) => { persisted = next; return next; },
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            persisted = next;
+            return next;
+          },
         },
       },
     });
@@ -1682,14 +2342,27 @@ describe('Renderer application store', () => {
 
       closeResult.resolve({
         status: 'confirmation-required',
-        processes: [{ sessionId: 'session-confirm', requiresConfirmation: true, processName: 'vim', cwd: '/workspace' }],
+        processes: [
+          {
+            sessionId: 'session-confirm',
+            requiresConfirmation: true,
+            processName: 'vim',
+            cwd: '/workspace',
+          },
+        ],
       });
       await closing;
 
       // Since the Terminal was never removed while awaiting confirmation, the concurrent
       // insert of `file` is preserved untouched and nothing was persisted to disk.
-      expect(useAppStore.getState().workspaceSession?.tabs.map(({ id }) => id)).toEqual([terminal.id, file.id]);
-      expect(useAppStore.getState().workspaceSession).toMatchObject({ activeTabId: file.id, sidebar: { width: 444 } });
+      expect(useAppStore.getState().workspaceSession?.tabs.map(({ id }) => id)).toEqual([
+        terminal.id,
+        file.id,
+      ]);
+      expect(useAppStore.getState().workspaceSession).toMatchObject({
+        activeTabId: file.id,
+        sidebar: { width: 444 },
+      });
       expect(persisted.tabs.map(({ id }) => id)).toEqual([terminal.id]);
       expect(useAppStore.getState().terminalCloseConfirmation?.tabId).toBe(terminal.id);
     } finally {
@@ -1700,7 +2373,11 @@ describe('Renderer application store', () => {
 
   test('persists a Terminal deletion after another Workspace becomes active', async () => {
     const previous = globalThis.window;
-    const terminal = createTerminalTab({ id: 'terminal-close-inactive', paneId: 'pane-close-inactive', createdAt: new Date(0).toISOString() });
+    const terminal = createTerminalTab({
+      id: 'terminal-close-inactive',
+      paneId: 'pane-close-inactive',
+      createdAt: new Date(0).toISOString(),
+    });
     const initial = withTabs(createWorkspaceSession(WORKSPACE_ID), [terminal], terminal.id);
     const otherWorkspaceId = 'workspace-after-terminal-close' as WorkspaceId;
     const otherSession = createWorkspaceSession(otherWorkspaceId);
@@ -1711,7 +2388,8 @@ describe('Renderer application store', () => {
       value: {
         hearth: {
           terminal: { closeTab: async () => closeResult.promise },
-          getWorkspaceSession: async (workspaceId: WorkspaceId) => workspaceId === WORKSPACE_ID ? persisted : otherSession,
+          getWorkspaceSession: async (workspaceId: WorkspaceId) =>
+            workspaceId === WORKSPACE_ID ? persisted : otherSession,
           updateWorkspaceSession: async (next: WorkspaceSession) => {
             if (next.workspaceId === WORKSPACE_ID) persisted = next;
             return next;
@@ -1741,9 +2419,17 @@ describe('Renderer application store', () => {
     const previous = globalThis.window;
     const { session } = chatSession();
     const tab: BrowserTab = {
-      id: 'browser-close-during-shutdown', kind: 'browser', title: 'Example', status: 'ready', workspaceId: WORKSPACE_ID,
-      url: 'https://example.com/', profileId: 'default', viewport: { mode: 'fill' }, zoom: 1,
-      colorScheme: 'system', createdAt: new Date(0).toISOString(),
+      id: 'browser-close-during-shutdown',
+      kind: 'browser',
+      title: 'Example',
+      status: 'ready',
+      workspaceId: WORKSPACE_ID,
+      url: 'https://example.com/',
+      profileId: 'default',
+      viewport: { mode: 'fill' },
+      zoom: 1,
+      colorScheme: 'system',
+      createdAt: new Date(0).toISOString(),
     };
     const guestClose = deferred();
     const responses: Array<{ requestId: number; proceed: boolean }> = [];
@@ -1751,17 +2437,27 @@ describe('Renderer application store', () => {
       configurable: true,
       value: {
         hearth: {
-          browser: { closeTab: async () => { await guestClose.promise; return null; } },
+          browser: {
+            closeTab: async () => {
+              await guestClose.promise;
+              return null;
+            },
+          },
           updateWorkspaceSession: async (next: WorkspaceSession) => next,
           listDirtyWorkspaceDrafts: async () => [],
-          lifecycle: { respondToClose: (requestId: number, proceed: boolean) => responses.push({ requestId, proceed }) },
+          lifecycle: {
+            respondToClose: (requestId: number, proceed: boolean) =>
+              responses.push({ requestId, proceed }),
+          },
         },
       },
     });
     try {
       useAppStore.setState({ workspaceSession: withTabs(session, [tab], tab.id) });
       const closingTab = useAppStore.getState().closeTab(tab.id);
-      const closingApplication = useAppStore.getState().requestApplicationClose({ requestId: 19, isQuitting: true });
+      const closingApplication = useAppStore
+        .getState()
+        .requestApplicationClose({ requestId: 19, isQuitting: true });
       await Promise.resolve();
       expect(responses).toHaveLength(0);
 
@@ -1790,12 +2486,18 @@ describe('Renderer application store', () => {
         commitMessagePrompt: 'Write a concise subject.',
       },
       providerEntries: [entry],
-    } as Pick<ReturnType<typeof useAppStore.getState>, 'providerApplicationSettings' | 'providerEntries'>;
+    } as Pick<
+      ReturnType<typeof useAppStore.getState>,
+      'providerApplicationSettings' | 'providerEntries'
+    >;
 
     expect(hasOperationalCommitMessageModel(state)).toBe(false);
     state.providerEntries = [{ ...entry, snapshot: { ...entry.snapshot!, status: 'ready' } }];
     expect(hasOperationalCommitMessageModel(state)).toBe(true);
-    state.providerApplicationSettings = { ...state.providerApplicationSettings!, commitMessageModel: null };
+    state.providerApplicationSettings = {
+      ...state.providerApplicationSettings!,
+      commitMessageModel: null,
+    };
     expect(hasOperationalCommitMessageModel(state)).toBe(false);
   });
 
@@ -1846,7 +2548,8 @@ describe('Renderer application store', () => {
 
   test('keeps the application settings switch pending until Runtime reconciliation completes', async () => {
     const previous = globalThis.window;
-    const update = deferredValue<ReturnType<typeof useAppStore.getState>['providerApplicationSettings']>();
+    const update =
+      deferredValue<ReturnType<typeof useAppStore.getState>['providerApplicationSettings']>();
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: { hearth: { providers: { updateApplicationSettings: () => update.promise } } },
@@ -1862,7 +2565,9 @@ describe('Renderer application store', () => {
         },
         providerApplicationSettingsSaving: false,
       });
-      const saving = useAppStore.getState().updateProviderApplicationSettings({ agentStatusHooksEnabled: false });
+      const saving = useAppStore
+        .getState()
+        .updateProviderApplicationSettings({ agentStatusHooksEnabled: false });
       expect(useAppStore.getState().providerApplicationSettingsSaving).toBeTrue();
       update.resolve({
         ...useAppStore.getState().providerApplicationSettings!,
@@ -1881,15 +2586,26 @@ describe('Renderer application store', () => {
 
   test('serializes application settings writes and keeps saving true until the queue drains', async () => {
     const previous = globalThis.window;
-    type ApplicationSettings = NonNullable<ReturnType<typeof useAppStore.getState>['providerApplicationSettings']>;
-    const writes: Array<{ patch: Partial<ApplicationSettings>; deferred: ReturnType<typeof deferredValue<ApplicationSettings>> }> = [];
+    type ApplicationSettings = NonNullable<
+      ReturnType<typeof useAppStore.getState>['providerApplicationSettings']
+    >;
+    const writes: Array<{
+      patch: Partial<ApplicationSettings>;
+      deferred: ReturnType<typeof deferredValue<ApplicationSettings>>;
+    }> = [];
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
-      value: { hearth: { providers: { updateApplicationSettings: (patch: Partial<ApplicationSettings>) => {
-        const deferred = deferredValue<ApplicationSettings>();
-        writes.push({ patch, deferred });
-        return deferred.promise;
-      } } } },
+      value: {
+        hearth: {
+          providers: {
+            updateApplicationSettings: (patch: Partial<ApplicationSettings>) => {
+              const deferred = deferredValue<ApplicationSettings>();
+              writes.push({ patch, deferred });
+              return deferred.promise;
+            },
+          },
+        },
+      },
     });
     const initial: ApplicationSettings = {
       agentStatusHooksEnabled: true,
@@ -1902,9 +2618,16 @@ describe('Renderer application store', () => {
       for (let index = 0; index < 4; index += 1) await Promise.resolve();
     };
     try {
-      useAppStore.setState({ providerApplicationSettings: initial, providerApplicationSettingsSaving: false });
-      const first = useAppStore.getState().updateProviderApplicationSettings({ agentStatusHooksEnabled: false });
-      const second = useAppStore.getState().updateProviderApplicationSettings({ checkForUpdates: false });
+      useAppStore.setState({
+        providerApplicationSettings: initial,
+        providerApplicationSettingsSaving: false,
+      });
+      const first = useAppStore
+        .getState()
+        .updateProviderApplicationSettings({ agentStatusHooksEnabled: false });
+      const second = useAppStore
+        .getState()
+        .updateProviderApplicationSettings({ checkForUpdates: false });
       await flushQueue();
       expect(writes.map(({ patch }) => patch)).toEqual([{ agentStatusHooksEnabled: false }]);
       expect(useAppStore.getState().providerApplicationSettingsSaving).toBeTrue();
@@ -1918,7 +2641,11 @@ describe('Renderer application store', () => {
       ]);
       expect(useAppStore.getState().providerApplicationSettingsSaving).toBeTrue();
 
-      writes[1]!.deferred.resolve({ ...initial, agentStatusHooksEnabled: false, checkForUpdates: false });
+      writes[1]!.deferred.resolve({
+        ...initial,
+        agentStatusHooksEnabled: false,
+        checkForUpdates: false,
+      });
       await second;
       expect(useAppStore.getState()).toMatchObject({
         providerApplicationSettings: { agentStatusHooksEnabled: false, checkForUpdates: false },
@@ -1931,13 +2658,27 @@ describe('Renderer application store', () => {
   });
 
   test('opens a Settings section and preserves navigation when returning', () => {
-    useAppStore.setState({ activeView: 'workbench', previousViewBeforeSettings: 'workbench', settingsSection: 'general' });
+    useAppStore.setState({
+      activeView: 'workbench',
+      previousViewBeforeSettings: 'workbench',
+      settingsSection: 'general',
+    });
     useAppStore.getState().openSettings('providers');
-    expect(useAppStore.getState()).toMatchObject({ activeView: 'settings', previousViewBeforeSettings: 'workbench', settingsSection: 'providers' });
+    expect(useAppStore.getState()).toMatchObject({
+      activeView: 'settings',
+      previousViewBeforeSettings: 'workbench',
+      settingsSection: 'providers',
+    });
     useAppStore.getState().closeSettings();
-    expect(useAppStore.getState()).toMatchObject({ activeView: 'workbench', settingsSection: 'providers' });
+    expect(useAppStore.getState()).toMatchObject({
+      activeView: 'workbench',
+      settingsSection: 'providers',
+    });
     useAppStore.getState().openSettings();
-    expect(useAppStore.getState()).toMatchObject({ activeView: 'settings', settingsSection: 'providers' });
+    expect(useAppStore.getState()).toMatchObject({
+      activeView: 'settings',
+      settingsSection: 'providers',
+    });
   });
 
   test('validates explicit and system language preferences', () => {
@@ -1982,7 +2723,10 @@ describe('Renderer application store', () => {
         externalApplicationsError: undefined,
         defaultExternalApplicationId: 'zed',
       });
-      expect(useAppStore.getState().availableExternalApplications.map(({ id }) => id)).toEqual(['vscode', 'zed']);
+      expect(useAppStore.getState().availableExternalApplications.map(({ id }) => id)).toEqual([
+        'vscode',
+        'zed',
+      ]);
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -2005,8 +2749,13 @@ describe('Renderer application store', () => {
       expect(await saving).toBe(true);
 
       const latest = useAppStore.getState();
-      expect(latest.fileWorkingCopies[tab.id]).toMatchObject({ content: 'typed during save', savedContent: 'first save' });
-      expect((latest.workspaceSession?.tabs[0] as FileTab).dirtyDraftContent).toBe('typed during save');
+      expect(latest.fileWorkingCopies[tab.id]).toMatchObject({
+        content: 'typed during save',
+        savedContent: 'first save',
+      });
+      expect((latest.workspaceSession?.tabs[0] as FileTab).dirtyDraftContent).toBe(
+        'typed during save',
+      );
     } finally {
       installed.restore();
     }
@@ -2017,7 +2766,11 @@ describe('Renderer application store', () => {
     const installed = installFileWindow(() => pendingWrite.promise);
     try {
       const { session, tab } = fileSession();
-      useAppStore.setState({ workspaceSession: session, fileWorkingCopies: {}, fileCloseConfirmation: { tabId: tab.id } });
+      useAppStore.setState({
+        workspaceSession: session,
+        fileWorkingCopies: {},
+        fileCloseConfirmation: { tabId: tab.id },
+      });
       const state = useAppStore.getState();
       state.initializeFileWorkingCopy(tab, 'disk', BASELINE);
       state.updateFileWorkingCopy(tab.id, 'save snapshot');
@@ -2027,7 +2780,9 @@ describe('Renderer application store', () => {
       pendingWrite.resolve();
       await closing;
 
-      expect(useAppStore.getState().workspaceSession?.tabs.some((candidate) => candidate.id === tab.id)).toBe(true);
+      expect(
+        useAppStore.getState().workspaceSession?.tabs.some((candidate) => candidate.id === tab.id),
+      ).toBe(true);
       expect(useAppStore.getState().fileCloseConfirmation).toEqual({ tabId: tab.id });
     } finally {
       installed.restore();
@@ -2106,8 +2861,15 @@ describe('Renderer application store', () => {
 
   test('confirms before closing an unmounted unstaged diff draft', async () => {
     const { session, tab } = gitDiffSession();
-    const dirtyTab: GitDiffTab = { ...tab, dirtyDraftContent: 'persisted draft', diskBaseline: BASELINE };
-    useAppStore.setState({ workspaceSession: { ...session, tabs: [dirtyTab] }, fileWorkingCopies: {} });
+    const dirtyTab: GitDiffTab = {
+      ...tab,
+      dirtyDraftContent: 'persisted draft',
+      diskBaseline: BASELINE,
+    };
+    useAppStore.setState({
+      workspaceSession: { ...session, tabs: [dirtyTab] },
+      fileWorkingCopies: {},
+    });
 
     await useAppStore.getState().closeTab(tab.id);
 
@@ -2121,21 +2883,28 @@ describe('Renderer application store', () => {
       configurable: true,
       value: {
         hearth: {
-          listDirtyWorkspaceDrafts: async () => [{
-            workspaceId: 'workspace-inactive' as WorkspaceId,
-            tabId: 'inactive-file',
-            owner: 'file' as const,
-            relativePath: 'notes.txt',
-            diskBaseline: BASELINE,
-          }],
+          listDirtyWorkspaceDrafts: async () => [
+            {
+              workspaceId: 'workspace-inactive' as WorkspaceId,
+              tabId: 'inactive-file',
+              owner: 'file' as const,
+              relativePath: 'notes.txt',
+              diskBaseline: BASELINE,
+            },
+          ],
           lifecycle: {
-            respondToClose: (requestId: number, proceed: boolean) => responses.push({ requestId, proceed }),
+            respondToClose: (requestId: number, proceed: boolean) =>
+              responses.push({ requestId, proceed }),
           },
         },
       },
     });
     try {
-      useAppStore.setState({ fileWorkingCopies: {}, applicationCloseConfirmation: false, applicationCloseRequest: undefined });
+      useAppStore.setState({
+        fileWorkingCopies: {},
+        applicationCloseConfirmation: false,
+        applicationCloseRequest: undefined,
+      });
       await useAppStore.getState().requestApplicationClose({ requestId: 7, isQuitting: true });
       expect(useAppStore.getState().applicationCloseConfirmation).toBeTrue();
       expect(responses).toHaveLength(0);
@@ -2152,9 +2921,12 @@ describe('Renderer application store', () => {
       configurable: true,
       value: {
         hearth: {
-          updateWorkspaceSession: async () => { throw new Error('Draft persistence failed'); },
+          updateWorkspaceSession: async () => {
+            throw new Error('Draft persistence failed');
+          },
           lifecycle: {
-            respondToClose: (requestId: number, proceed: boolean) => responses.push({ requestId, proceed }),
+            respondToClose: (requestId: number, proceed: boolean) =>
+              responses.push({ requestId, proceed }),
           },
         },
       },
@@ -2190,20 +2962,25 @@ describe('Renderer application store', () => {
       configurable: true,
       value: {
         hearth: {
-          listDirtyWorkspaceDrafts: async () => [{
-            workspaceId: WORKSPACE_ID,
-            tabId: tab.id,
-            owner: 'file' as const,
-            relativePath: tab.relativePath,
-            diskBaseline: BASELINE,
-          }],
+          listDirtyWorkspaceDrafts: async () => [
+            {
+              workspaceId: WORKSPACE_ID,
+              tabId: tab.id,
+              owner: 'file' as const,
+              relativePath: tab.relativePath,
+              diskBaseline: BASELINE,
+            },
+          ],
           getWorkspaceSession: async () => session,
           updateWorkspaceSession: async (next: WorkspaceSession) => {
             session = next;
             return next;
           },
           files: {
-            writeTextConditional: async () => ({ status: 'conflict' as const, baseline: NEXT_BASELINE }),
+            writeTextConditional: async () => ({
+              status: 'conflict' as const,
+              baseline: NEXT_BASELINE,
+            }),
             read: async () => ({
               kind: 'text' as const,
               relativePath: tab.relativePath,
@@ -2215,7 +2992,8 @@ describe('Renderer application store', () => {
             }),
           },
           lifecycle: {
-            respondToClose: (requestId: number, proceed: boolean) => responses.push({ requestId, proceed }),
+            respondToClose: (requestId: number, proceed: boolean) =>
+              responses.push({ requestId, proceed }),
           },
         },
       },
@@ -2247,30 +3025,47 @@ describe('Renderer application store', () => {
     const inactiveWorkspaceId = 'workspace-inactive' as WorkspaceId;
     const { session: baseSession, tab: baseTab } = fileSession('persisted draft');
     const tab: FileTab = { ...baseTab, workspaceId: inactiveWorkspaceId, diskBaseline: BASELINE };
-    let session: WorkspaceSession = { ...baseSession, workspaceId: inactiveWorkspaceId, tabs: [tab], activeTabId: tab.id };
+    let session: WorkspaceSession = {
+      ...baseSession,
+      workspaceId: inactiveWorkspaceId,
+      tabs: [tab],
+      activeTabId: tab.id,
+    };
     const writes: string[] = [];
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: {
         hearth: {
-          listDirtyWorkspaceDrafts: async () => [{
-            workspaceId: inactiveWorkspaceId,
-            tabId: tab.id,
-            owner: 'file' as const,
-            relativePath: tab.relativePath,
-            diskBaseline: BASELINE,
-          }],
+          listDirtyWorkspaceDrafts: async () => [
+            {
+              workspaceId: inactiveWorkspaceId,
+              tabId: tab.id,
+              owner: 'file' as const,
+              relativePath: tab.relativePath,
+              diskBaseline: BASELINE,
+            },
+          ],
           getWorkspaceSession: async () => session,
           updateWorkspaceSession: async (next: WorkspaceSession) => {
             session = next;
             return next;
           },
           files: {
-            writeTextConditional: async (_workspaceId: WorkspaceId, relativePath: string, content: string) => {
+            writeTextConditional: async (
+              _workspaceId: WorkspaceId,
+              relativePath: string,
+              content: string,
+            ) => {
               writes.push(content);
               return {
                 status: 'saved' as const,
-                result: { relativePath, size: content.length, mtime: 2, modifiedAt: new Date().toISOString(), etag: `2-${content.length}` },
+                result: {
+                  relativePath,
+                  size: content.length,
+                  mtime: 2,
+                  modifiedAt: new Date().toISOString(),
+                  etag: `2-${content.length}`,
+                },
               };
             },
           },
@@ -2297,13 +3092,34 @@ describe('Renderer application store', () => {
       value: {
         hearth: {
           files: {
-            writeTextConditional: async (_workspaceId: WorkspaceId, relativePath: string, content: string) => {
+            writeTextConditional: async (
+              _workspaceId: WorkspaceId,
+              relativePath: string,
+              content: string,
+            ) => {
               if (diskContent !== 'disk' && diskContent !== 'restored hunk') {
-                return { status: 'conflict' as const, baseline: { kind: 'existing' as const, mtime: 3, size: diskContent.length, etag: `3-${diskContent.length}` } };
+                return {
+                  status: 'conflict' as const,
+                  baseline: {
+                    kind: 'existing' as const,
+                    mtime: 3,
+                    size: diskContent.length,
+                    etag: `3-${diskContent.length}`,
+                  },
+                };
               }
               writes.push(content);
               diskContent = content;
-              return { status: 'saved' as const, result: { relativePath, size: content.length, mtime: 2, modifiedAt: new Date().toISOString(), etag: `2-${content.length}` } };
+              return {
+                status: 'saved' as const,
+                result: {
+                  relativePath,
+                  size: content.length,
+                  mtime: 2,
+                  modifiedAt: new Date().toISOString(),
+                  etag: `2-${content.length}`,
+                },
+              };
             },
           },
         },
@@ -2334,8 +3150,18 @@ describe('Renderer application store', () => {
 
   test('rebases descendant tabs and Working Copies after a directory rename', async () => {
     const previous = globalThis.window;
-    const first: FileTab = { ...fileSession().tab, id: 'first-file', title: 'first.ts', relativePath: 'src/nested/first.ts' };
-    const second: FileTab = { ...fileSession().tab, id: 'second-file', title: 'second.ts', relativePath: 'src/second.ts' };
+    const first: FileTab = {
+      ...fileSession().tab,
+      id: 'first-file',
+      title: 'first.ts',
+      relativePath: 'src/nested/first.ts',
+    };
+    const second: FileTab = {
+      ...fileSession().tab,
+      id: 'second-file',
+      title: 'second.ts',
+      relativePath: 'src/second.ts',
+    };
     const session = withTabs(fileSession().session, [first, second], first.id);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
@@ -2355,17 +3181,26 @@ describe('Renderer application store', () => {
       useAppStore.setState({
         workspaceSession: session,
         fileWorkingCopies: {
-          [first.id]: { workspaceId: WORKSPACE_ID, relativePath: first.relativePath, content: 'dirty', savedContent: 'disk', revision: 1, savedRevision: 0 },
+          [first.id]: {
+            workspaceId: WORKSPACE_ID,
+            relativePath: first.relativePath,
+            content: 'dirty',
+            savedContent: 'disk',
+            revision: 1,
+            savedRevision: 0,
+          },
         },
       });
 
       await useAppStore.getState().renameFileEntry('src', 'renamed');
 
-      expect(useAppStore.getState().workspaceSession?.tabs.map((tab) => (tab as FileTab).relativePath)).toEqual([
-        'renamed/nested/first.ts',
-        'renamed/second.ts',
-      ]);
-      expect(useAppStore.getState().fileWorkingCopies[first.id]).toMatchObject({ relativePath: 'renamed/nested/first.ts', content: 'dirty' });
+      expect(
+        useAppStore.getState().workspaceSession?.tabs.map((tab) => (tab as FileTab).relativePath),
+      ).toEqual(['renamed/nested/first.ts', 'renamed/second.ts']);
+      expect(useAppStore.getState().fileWorkingCopies[first.id]).toMatchObject({
+        relativePath: 'renamed/nested/first.ts',
+        content: 'dirty',
+      });
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -2388,14 +3223,23 @@ describe('Renderer application store', () => {
       useAppStore.setState({
         workspaceSession: session,
         fileWorkingCopies: {
-          [tab.id]: { workspaceId: WORKSPACE_ID, relativePath: tab.relativePath, content: 'dirty', savedContent: 'disk', revision: 1, savedRevision: 0 },
+          [tab.id]: {
+            workspaceId: WORKSPACE_ID,
+            relativePath: tab.relativePath,
+            content: 'dirty',
+            savedContent: 'disk',
+            revision: 1,
+            savedRevision: 0,
+          },
         },
       });
 
       const outcome = await useAppStore.getState().renameFileEntry('file.ts', 'occupied.ts');
 
       expect(outcome).toEqual({ ok: false, reason: 'entry-exists' });
-      expect((useAppStore.getState().workspaceSession?.tabs[0] as FileTab).relativePath).toBe('file.ts');
+      expect((useAppStore.getState().workspaceSession?.tabs[0] as FileTab).relativePath).toBe(
+        'file.ts',
+      );
       expect(useAppStore.getState().fileWorkingCopies[tab.id]?.relativePath).toBe('file.ts');
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
@@ -2405,8 +3249,16 @@ describe('Renderer application store', () => {
 
   test('closes descendant tabs and clears Working Copies after moving a directory to Trash', async () => {
     const previous = globalThis.window;
-    const removed: FileTab = { ...fileSession().tab, id: 'removed-file', relativePath: 'src/removed.ts' };
-    const retained: FileTab = { ...fileSession().tab, id: 'retained-file', relativePath: 'tests/retained.ts' };
+    const removed: FileTab = {
+      ...fileSession().tab,
+      id: 'removed-file',
+      relativePath: 'src/removed.ts',
+    };
+    const retained: FileTab = {
+      ...fileSession().tab,
+      id: 'retained-file',
+      relativePath: 'tests/retained.ts',
+    };
     const session = withTabs(fileSession().session, [removed, retained], removed.id);
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
@@ -2421,14 +3273,30 @@ describe('Renderer application store', () => {
       useAppStore.setState({
         workspaceSession: session,
         fileWorkingCopies: {
-          [removed.id]: { workspaceId: WORKSPACE_ID, relativePath: removed.relativePath, content: 'dirty', savedContent: 'disk', revision: 1, savedRevision: 0 },
-          [retained.id]: { workspaceId: WORKSPACE_ID, relativePath: retained.relativePath, content: 'same', savedContent: 'same', revision: 0, savedRevision: 0 },
+          [removed.id]: {
+            workspaceId: WORKSPACE_ID,
+            relativePath: removed.relativePath,
+            content: 'dirty',
+            savedContent: 'disk',
+            revision: 1,
+            savedRevision: 0,
+          },
+          [retained.id]: {
+            workspaceId: WORKSPACE_ID,
+            relativePath: retained.relativePath,
+            content: 'same',
+            savedContent: 'same',
+            revision: 0,
+            savedRevision: 0,
+          },
         },
       });
 
       await useAppStore.getState().trashFileEntry('src');
 
-      expect(useAppStore.getState().workspaceSession?.tabs.map(({ id }) => id)).toEqual([retained.id]);
+      expect(useAppStore.getState().workspaceSession?.tabs.map(({ id }) => id)).toEqual([
+        retained.id,
+      ]);
       expect(useAppStore.getState().workspaceSession?.activeTabId).toBe(retained.id);
       expect(useAppStore.getState().fileWorkingCopies[removed.id]).toBeUndefined();
       expect(useAppStore.getState().fileWorkingCopies[retained.id]).toBeDefined();
@@ -2462,11 +3330,9 @@ describe('Renderer application store', () => {
       },
     });
     try {
-      await useAppStore.getState().resolveDefaultTerminalTitle(
-        workspaceId,
-        terminal.id,
-        'zsh in hearth',
-      );
+      await useAppStore
+        .getState()
+        .resolveDefaultTerminalTitle(workspaceId, terminal.id, 'zsh in hearth');
       expect(updates).toHaveLength(1);
       expect(updates[0]?.tabs[0]?.title).toBe('zsh in hearth');
       expect(useAppStore.getState().workspaceSession).toBeUndefined();
@@ -2491,7 +3357,11 @@ describe('Renderer application store', () => {
       title: 'New Terminal',
       createdAt: new Date(0).toISOString(),
     });
-    let persisted = withTabs(createWorkspaceSession(workspaceId), [firstTerminal, secondTerminal], firstTerminal.id);
+    let persisted = withTabs(
+      createWorkspaceSession(workspaceId),
+      [firstTerminal, secondTerminal],
+      firstTerminal.id,
+    );
     const firstWrite = deferred();
     let writeCount = 0;
     Object.defineProperty(globalThis, 'window', {
@@ -2509,8 +3379,12 @@ describe('Renderer application store', () => {
       },
     });
     try {
-      const first = useAppStore.getState().resolveDefaultTerminalTitle(workspaceId, firstTerminal.id, 'zsh in first');
-      const second = useAppStore.getState().resolveDefaultTerminalTitle(workspaceId, secondTerminal.id, 'zsh in second');
+      const first = useAppStore
+        .getState()
+        .resolveDefaultTerminalTitle(workspaceId, firstTerminal.id, 'zsh in first');
+      const second = useAppStore
+        .getState()
+        .resolveDefaultTerminalTitle(workspaceId, secondTerminal.id, 'zsh in second');
       while (writeCount === 0) await Promise.resolve();
       firstWrite.resolve();
       await Promise.all([first, second]);
@@ -2539,7 +3413,11 @@ describe('Renderer application store', () => {
       title: 'New Terminal',
       createdAt: new Date(0).toISOString(),
     });
-    let persisted = withTabs(createWorkspaceSession(workspaceId), [closingTerminal, titledTerminal], closingTerminal.id);
+    let persisted = withTabs(
+      createWorkspaceSession(workspaceId),
+      [closingTerminal, titledTerminal],
+      closingTerminal.id,
+    );
     const firstWrite = deferred();
     let writeCount = 0;
     Object.defineProperty(globalThis, 'window', {
@@ -2566,11 +3444,9 @@ describe('Renderer application store', () => {
       useAppStore.setState({
         workspaceSession: { ...persisted, workspaceId: otherWorkspaceId },
       });
-      const resolving = useAppStore.getState().resolveDefaultTerminalTitle(
-        workspaceId,
-        titledTerminal.id,
-        'zsh in surviving',
-      );
+      const resolving = useAppStore
+        .getState()
+        .resolveDefaultTerminalTitle(workspaceId, titledTerminal.id, 'zsh in surviving');
       firstWrite.resolve();
       await Promise.all([closing, resolving]);
 
@@ -2616,11 +3492,9 @@ describe('Renderer application store', () => {
       useAppStore.setState({
         workspaceSession: { ...staleSession, workspaceId: otherWorkspaceId },
       });
-      const resolving = useAppStore.getState().resolveDefaultTerminalTitle(
-        workspaceId,
-        terminal.id,
-        'zsh in hearth',
-      );
+      const resolving = useAppStore
+        .getState()
+        .resolveDefaultTerminalTitle(workspaceId, terminal.id, 'zsh in hearth');
       useAppStore.setState({ workspaceSession: liveSession });
       fetchSession.resolve(staleSession);
       await resolving;
@@ -2650,16 +3524,18 @@ describe('Renderer application store', () => {
       value: {
         hearth: {
           getWorkspaceSession: async () => session,
-          updateWorkspaceSession: async () => { throw new Error('Workspace update failed'); },
+          updateWorkspaceSession: async () => {
+            throw new Error('Workspace update failed');
+          },
         },
       },
     });
     try {
-      await expect(useAppStore.getState().resolveDefaultTerminalTitle(
-        workspaceId,
-        terminal.id,
-        'zsh in hearth',
-      )).resolves.toBeUndefined();
+      await expect(
+        useAppStore
+          .getState()
+          .resolveDefaultTerminalTitle(workspaceId, terminal.id, 'zsh in hearth'),
+      ).resolves.toBeUndefined();
       expect(useAppStore.getState().workspaceError).toBe('Workspace update failed');
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
@@ -2691,7 +3567,9 @@ describe('Renderer application store', () => {
     });
     try {
       await useAppStore.getState().setTerminalTitle(workspaceId, terminal.id, 'New Terminal');
-      await useAppStore.getState().resolveDefaultTerminalTitle(workspaceId, terminal.id, 'zsh in hearth');
+      await useAppStore
+        .getState()
+        .resolveDefaultTerminalTitle(workspaceId, terminal.id, 'zsh in hearth');
 
       const updated = persisted.tabs[0];
       expect(updated?.kind).toBe('terminal');
@@ -2730,13 +3608,22 @@ describe('Renderer application store', () => {
             refreshCalls += 1;
             return refresh.promise;
           },
-          getAgentNavigationSnapshot: async () => ({ runtimeInstanceId: 'runtime-startup', sequence: 0, items: [] }),
+          getAgentNavigationSnapshot: async () => ({
+            runtimeInstanceId: 'runtime-startup',
+            sequence: 0,
+            items: [],
+          }),
           getAgentHistory: async () => ({ items: [], nextCursor: null }),
         },
       },
     });
     try {
-      useAppStore.setState({ projects: [], workspaceLoading: true, projectsRefreshing: false, workspaceError: undefined });
+      useAppStore.setState({
+        projects: [],
+        workspaceLoading: true,
+        projectsRefreshing: false,
+        workspaceError: undefined,
+      });
 
       await useAppStore.getState().initializeWorkspace();
 
@@ -2749,7 +3636,10 @@ describe('Renderer application store', () => {
 
       refresh.resolve([refreshedProject]);
       await useAppStore.getState().refreshProjects();
-      expect(useAppStore.getState()).toMatchObject({ projects: [refreshedProject], projectsRefreshing: false });
+      expect(useAppStore.getState()).toMatchObject({
+        projects: [refreshedProject],
+        projectsRefreshing: false,
+      });
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
@@ -2797,16 +3687,21 @@ describe('Renderer application store', () => {
         name: 'Second Project',
         rootPath: '/second-workspace',
       },
-      workspaces: [{
-        ...firstProject.workspaces[0]!,
-        id: 'workspace-background-refresh' as WorkspaceId,
-        projectId: secondProjectId,
-        path: '/second-workspace',
-      }],
+      workspaces: [
+        {
+          ...firstProject.workspaces[0]!,
+          id: 'workspace-background-refresh' as WorkspaceId,
+          projectId: secondProjectId,
+          path: '/second-workspace',
+        },
+      ],
     };
     const refreshedSecond = {
       ...secondProject,
-      workspaces: secondProject.workspaces.map((workspace) => ({ ...workspace, head: 'refreshed-head' })),
+      workspaces: secondProject.workspaces.map((workspace) => ({
+        ...workspace,
+        head: 'refreshed-head',
+      })),
     };
     const refresh = deferredValue<ProjectWithWorkspaces[]>();
     Object.defineProperty(globalThis, 'window', {

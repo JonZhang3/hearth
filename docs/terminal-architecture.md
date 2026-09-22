@@ -79,14 +79,14 @@ Closing the macOS window destroys the BrowserWindow but Main and Runtime remain 
 
 Each session has a monotonically increasing output sequence.
 
-| Limit | Value |
-| --- | ---: |
-| One `terminal.data` event | 64 KiB |
-| Renderer in-flight credit | 256 KiB |
-| Pause producer | 1 MiB queued and pending |
-| Resume producer | 256 KiB queued and pending |
-| Pending hard cap | 2 MiB |
-| Serialized snapshot | 5 MiB |
+| Limit                     |                      Value |
+| ------------------------- | -------------------------: |
+| One `terminal.data` event |                     64 KiB |
+| Renderer in-flight credit |                    256 KiB |
+| Pause producer            |   1 MiB queued and pending |
+| Resume producer           | 256 KiB queued and pending |
+| Pending hard cap          |                      2 MiB |
+| Serialized snapshot       |                      5 MiB |
 
 PTY output is reserved for flow control before asynchronous model work, then applied in one ordered Runtime queue to the headless model, history, and Renderer flow. xterm ACKs only after parsing completes.
 

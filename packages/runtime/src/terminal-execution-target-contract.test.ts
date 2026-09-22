@@ -12,10 +12,15 @@ import {
 } from './terminal-execution-target';
 
 /** Waits for a bounded asynchronous condition without hiding runner failures. */
-async function waitForCondition(condition: () => boolean, detail: () => string, timeoutMs = 2_000): Promise<void> {
+async function waitForCondition(
+  condition: () => boolean,
+  detail: () => string,
+  timeoutMs = 2_000,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!condition()) {
-    if (Date.now() >= deadline) throw new Error(`Timed out waiting for the Provider runner: ${detail()}`);
+    if (Date.now() >= deadline)
+      throw new Error(`Timed out waiting for the Provider runner: ${detail()}`);
     await new Promise<void>((resolve) => setTimeout(resolve, 10));
   }
 }
@@ -31,10 +36,15 @@ test('node-pty uses the copied packaged resource when it exists', () => {
 });
 
 test('WSL wrapper passes distro, lease, cwd, and hook coordinates only as argv data', () => {
-  const result = buildWslLaunchArgs('Ubuntu; unsafe', 'lease-1', 'C:\\Work Tree\\repo; touch /tmp/no', {
-    HEARTH_AGENT_SESSION_ENDPOINT_FILE: '/home/user/.cache/hearth/endpoint.env',
-    HEARTH_AGENT_SESSION_TOKEN: 'token; unsafe',
-  });
+  const result = buildWslLaunchArgs(
+    'Ubuntu; unsafe',
+    'lease-1',
+    'C:\\Work Tree\\repo; touch /tmp/no',
+    {
+      HEARTH_AGENT_SESSION_ENDPOINT_FILE: '/home/user/.cache/hearth/endpoint.env',
+      HEARTH_AGENT_SESSION_TOKEN: 'token; unsafe',
+    },
+  );
   expect(result.leasePath).toBe('/tmp/hearth-terminal-lease-1.lease');
   expect(result.terminal.slice(0, 4)).toEqual(['-d', 'Ubuntu; unsafe', '--', 'sh']);
   expect(result.terminal.slice(-6)).toEqual([
@@ -60,9 +70,21 @@ test('Windows Job Object helper enables kill-on-close and passes PID as argv dat
 
 test('foreground Agent recognition accepts native binaries and fixed interpreter entrypoints', () => {
   expect(recognizeTerminalAgentProcess('/opt/homebrew/bin/codex')).toBe('codex');
-  expect(recognizeTerminalAgentProcess('/usr/bin/node', '/usr/bin/node /opt/lib/node_modules/@openai/codex/bin/codex.js')).toBe('codex');
-  expect(recognizeTerminalAgentProcess('/usr/bin/node', '/tmp/project/codex-notes.js')).toBeUndefined();
-  expect(recognizeTerminalAgentProcess('/usr/bin/node', '/tmp/project/server.js --help /opt/lib/node_modules/@openai/codex/bin/codex.js')).toBeUndefined();
+  expect(
+    recognizeTerminalAgentProcess(
+      '/usr/bin/node',
+      '/usr/bin/node /opt/lib/node_modules/@openai/codex/bin/codex.js',
+    ),
+  ).toBe('codex');
+  expect(
+    recognizeTerminalAgentProcess('/usr/bin/node', '/tmp/project/codex-notes.js'),
+  ).toBeUndefined();
+  expect(
+    recognizeTerminalAgentProcess(
+      '/usr/bin/node',
+      '/tmp/project/server.js --help /opt/lib/node_modules/@openai/codex/bin/codex.js',
+    ),
+  ).toBeUndefined();
 });
 
 test('local Provider runner waits for one explicit Terminal-ready signal', async () => {
@@ -71,21 +93,27 @@ test('local Provider runner waits for one explicit Terminal-ready signal', async
   const statePath = join(directory, 'state');
   const readyPath = join(directory, 'ready');
   const runnerPath = ensurePosixAgentRunner(join(directory, 'runners'));
-  const child = spawn('/bin/sh', [
-    runnerPath,
-    statePath,
-    readyPath,
+  const child = spawn(
     '/bin/sh',
-    'unknown',
-    directory,
-    '0',
-    '',
-    '/bin/sh',
-    '-c',
-    'printf HEARTH_AGENT_STARTED',
-  ], { cwd: directory, stdio: ['pipe', 'pipe', 'pipe'] });
+    [
+      runnerPath,
+      statePath,
+      readyPath,
+      '/bin/sh',
+      'unknown',
+      directory,
+      '0',
+      '',
+      '/bin/sh',
+      '-c',
+      'printf HEARTH_AGENT_STARTED',
+    ],
+    { cwd: directory, stdio: ['pipe', 'pipe', 'pipe'] },
+  );
   let output = '';
-  child.stdout.on('data', (data) => { output += data.toString('utf8'); });
+  child.stdout.on('data', (data) => {
+    output += data.toString('utf8');
+  });
   try {
     await new Promise<void>((resolve) => setTimeout(resolve, 50));
     expect(output).not.toContain('HEARTH_AGENT_STARTED');

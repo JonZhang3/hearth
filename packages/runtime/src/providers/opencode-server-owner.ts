@@ -59,7 +59,10 @@ export class OpenCodeServerOwner {
       };
     } catch (error) {
       // Startup remains shared with other waiters, but an abandoned final waiter must close it when it settles.
-      void startup.then(() => this.stopIfUnused(), () => undefined);
+      void startup.then(
+        () => this.stopIfUnused(),
+        () => undefined,
+      );
       throw error;
     } finally {
       this.pendingAcquirers = Math.max(0, this.pendingAcquirers - 1);
@@ -68,7 +71,10 @@ export class OpenCodeServerOwner {
   }
 
   /** Runs a cancellable operation under a lease and closes an unused owned service after failures. */
-  async withServer<T>(signal: AbortSignal, operation: (server: OpenCodeServer) => Promise<T>): Promise<T> {
+  async withServer<T>(
+    signal: AbortSignal,
+    operation: (server: OpenCodeServer) => Promise<T>,
+  ): Promise<T> {
     const lease = await this.acquire(signal);
     let rejectAbort!: (reason: unknown) => void;
     const aborted = new Promise<never>((_resolve, reject) => {
@@ -99,7 +105,10 @@ export class OpenCodeServerOwner {
     await this.stopOwnedServer();
   }
 
-  private async waitForServer(startup: Promise<OpenCodeServer>, signal?: AbortSignal): Promise<OpenCodeServer> {
+  private async waitForServer(
+    startup: Promise<OpenCodeServer>,
+    signal?: AbortSignal,
+  ): Promise<OpenCodeServer> {
     if (!signal) return startup;
     let rejectAbort!: (reason: unknown) => void;
     const aborted = new Promise<never>((_resolve, reject) => {
@@ -124,9 +133,11 @@ export class OpenCodeServerOwner {
     if (this.serverStartup) return this.serverStartup;
     const startup = this.startOwnedServer();
     this.serverStartup = startup;
-    void startup.finally(() => {
-      if (this.serverStartup === startup) this.serverStartup = undefined;
-    }).catch(() => undefined);
+    void startup
+      .finally(() => {
+        if (this.serverStartup === startup) this.serverStartup = undefined;
+      })
+      .catch(() => undefined);
     return startup;
   }
 
@@ -134,13 +145,20 @@ export class OpenCodeServerOwner {
   private async startOwnedServer(): Promise<OpenCodeServer> {
     const port = await this.reservePort();
     if (this.disposed) throw new Error('OpenCode server owner was disposed during startup.');
-    const child = this.supervisor.spawn(this.config.binaryPath, ['serve', '--hostname=127.0.0.1', `--port=${port}`], {
-      env: providerEnvironment(this.config),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const child = this.supervisor.spawn(
+      this.config.binaryPath,
+      ['serve', '--hostname=127.0.0.1', `--port=${port}`],
+      {
+        env: providerEnvironment(this.config),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
     try {
       const url = await new Promise<string>((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error('Timed out waiting for OpenCode server.')), 10_000);
+        const timeout = setTimeout(
+          () => reject(new Error('Timed out waiting for OpenCode server.')),
+          10_000,
+        );
         let output = '';
         child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
           output += chunk;
@@ -157,11 +175,13 @@ export class OpenCodeServerOwner {
         });
         child.once('exit', (code) => {
           clearTimeout(timeout);
-          if (!output.match(/opencode server listening.*?(https?:\/\/[^\s]+)/i)) reject(new Error(`OpenCode server exited with ${code}.`));
+          if (!output.match(/opencode server listening.*?(https?:\/\/[^\s]+)/i))
+            reject(new Error(`OpenCode server exited with ${code}.`));
           this.handleExit(child, code);
         });
       });
-      if (this.disposed || child.exitCode !== null || child.signalCode !== null) throw new Error('OpenCode server stopped during startup.');
+      if (this.disposed || child.exitCode !== null || child.signalCode !== null)
+        throw new Error('OpenCode server stopped during startup.');
       const server = { url, child };
       this.server = server;
       return server;
@@ -173,7 +193,8 @@ export class OpenCodeServerOwner {
 
   /** Stops an unused owned service after the configured idle grace period. */
   private scheduleIdleStop(): void {
-    if (this.config.serverUrl || this.borrowers > 0 || this.pendingAcquirers > 0 || this.disposed) return;
+    if (this.config.serverUrl || this.borrowers > 0 || this.pendingAcquirers > 0 || this.disposed)
+      return;
     this.clearIdleTimer();
     this.idleTimer = setTimeout(() => void this.stopIfUnused(), this.idleTimeoutMs);
     this.idleTimer.unref();

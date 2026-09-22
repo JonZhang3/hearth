@@ -5,7 +5,9 @@ import { FileExplorerDirectoryLoader } from '../src/renderer/features/files/file
 /** Creates a manually resolved promise for deterministic directory-read races. */
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((accept) => { resolve = accept; });
+  const promise = new Promise<T>((accept) => {
+    resolve = accept;
+  });
   return { promise, resolve };
 }
 
@@ -26,8 +28,14 @@ describe('file explorer directory loader', () => {
       },
     });
 
-    const revealRead = loader.load('src', options(() => older.promise, false));
-    const watcherRead = loader.load('src', options(() => newer.promise, true));
+    const revealRead = loader.load(
+      'src',
+      options(() => older.promise, false),
+    );
+    const watcherRead = loader.load(
+      'src',
+      options(() => newer.promise, true),
+    );
     newer.resolve(['fresh.ts']);
     expect(await watcherRead).toEqual(['fresh.ts']);
     older.resolve(['stale.ts']);
@@ -48,7 +56,9 @@ describe('file explorer directory loader', () => {
         return pending.promise;
       },
       getCached: () => cache.get('src'),
-      commit: (value: string[]) => { cache.set('src', value); },
+      commit: (value: string[]) => {
+        cache.set('src', value);
+      },
     };
 
     const first = loader.load('src', options);
@@ -71,7 +81,9 @@ describe('file explorer directory loader', () => {
         return pending.promise;
       },
       getCached: () => cache.get(''),
-      commit: (value: string[]) => { cache.set('', value); },
+      commit: (value: string[]) => {
+        cache.set('', value);
+      },
     });
 
     const rootBootstrap = loader.load('', options(true));
@@ -88,11 +100,14 @@ describe('file explorer directory loader', () => {
     const first = deferred<string[]>();
     const second = deferred<string[]>();
     const cache = new Map<string, string[]>();
-    const load = (path: string, promise: Promise<string[]>) => loader.load(path, {
-      read: () => promise,
-      getCached: () => cache.get(path),
-      commit: (value) => { cache.set(path, value); },
-    });
+    const load = (path: string, promise: Promise<string[]>) =>
+      loader.load(path, {
+        read: () => promise,
+        getCached: () => cache.get(path),
+        commit: (value) => {
+          cache.set(path, value);
+        },
+      });
 
     const firstLoad = load('src', first.promise);
     const secondLoad = load('docs', second.promise);
@@ -109,7 +124,9 @@ describe('file explorer directory loader', () => {
     const loading = loader.load('src/nested', {
       read: () => pending.promise,
       getCached: () => cache.get('src/nested'),
-      commit: (value) => { cache.set('src/nested', value); },
+      commit: (value) => {
+        cache.set('src/nested', value);
+      },
     });
 
     loader.invalidateSubtree('src');
@@ -126,12 +143,22 @@ describe('file explorer directory loader', () => {
     const options = (read: () => Promise<string[]>) => ({
       read,
       getCached: () => cache.get('src'),
-      commit: (value: string[]) => { cache.set('src', value); },
+      commit: (value: string[]) => {
+        cache.set('src', value);
+      },
     });
 
-    const oldLoad = loader.load('src', options(() => stale.promise));
+    const oldLoad = loader.load(
+      'src',
+      options(() => stale.promise),
+    );
     loader.invalidateSubtree('src');
-    expect(await loader.load('src', options(async () => ['fresh.ts']))).toEqual(['fresh.ts']);
+    expect(
+      await loader.load(
+        'src',
+        options(async () => ['fresh.ts']),
+      ),
+    ).toEqual(['fresh.ts']);
     stale.resolve(['stale.ts']);
 
     expect(await oldLoad).toEqual(['fresh.ts']);
@@ -145,7 +172,9 @@ describe('file explorer directory loader', () => {
     const loading = loader.load('', {
       read: () => pending.promise,
       getCached: () => undefined,
-      commit: () => { committed = true; },
+      commit: () => {
+        committed = true;
+      },
     });
 
     loader.dispose();
@@ -154,11 +183,15 @@ describe('file explorer directory loader', () => {
     expect(await loading).toBeUndefined();
     expect(committed).toBeFalse();
 
-    expect(await loader.load('', {
-      read: async () => ['fresh'],
-      getCached: () => undefined,
-      commit: () => { committed = true; },
-    })).toEqual(['fresh']);
+    expect(
+      await loader.load('', {
+        read: async () => ['fresh'],
+        getCached: () => undefined,
+        commit: () => {
+          committed = true;
+        },
+      }),
+    ).toEqual(['fresh']);
     expect(committed).toBeTrue();
   });
 });

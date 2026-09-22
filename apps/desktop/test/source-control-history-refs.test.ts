@@ -37,30 +37,42 @@ describe('Source Control history ref display', () => {
       remote('origin', 'feature/HEAD'),
     ];
     expect(getDisplayHistoryRefs(refs, ['origin']).map(({ ref }) => ref.name)).toEqual([
-      'feature', 'develop', 'origin/feature/HEAD', 'origin/release', 'v1',
+      'feature',
+      'develop',
+      'origin/feature/HEAD',
+      'origin/release',
+      'v1',
     ]);
   });
 
   test('filters a default pointer for a configured remote name containing slashes', () => {
-    const refs: GitHistoryRef[] = [{
-      fullName: 'refs/remotes/team/origin/HEAD -> refs/remotes/team/origin/main',
-      name: 'team/origin/HEAD',
-      kind: 'remote',
-      isHead: false,
-    }];
+    const refs: GitHistoryRef[] = [
+      {
+        fullName: 'refs/remotes/team/origin/HEAD -> refs/remotes/team/origin/main',
+        name: 'team/origin/HEAD',
+        kind: 'remote',
+        isHead: false,
+      },
+    ];
     expect(getDisplayHistoryRefs(refs, ['team/origin'])).toEqual([]);
   });
 
   test('hides one matching remote ref when the local branch points at the same commit', () => {
     const refs = [local('feature/ui'), remote('origin', 'feature/ui')];
-    expect(getDisplayHistoryRefs(refs, ['origin']).map(({ ref }) => ref.name)).toEqual(['feature/ui']);
+    expect(getDisplayHistoryRefs(refs, ['origin']).map(({ ref }) => ref.name)).toEqual([
+      'feature/ui',
+    ]);
   });
 
   test('keeps remote refs when they are unique context or multiple remotes match', () => {
-    expect(getDisplayHistoryRefs([remote('origin', 'main')], ['origin']).map(({ ref }) => ref.name)).toEqual(['origin/main']);
+    expect(
+      getDisplayHistoryRefs([remote('origin', 'main')], ['origin']).map(({ ref }) => ref.name),
+    ).toEqual(['origin/main']);
     const refs = [local('main'), remote('origin', 'main'), remote('upstream', 'main')];
     expect(getDisplayHistoryRefs(refs, ['origin', 'upstream']).map(({ ref }) => ref.name)).toEqual([
-      'main', 'origin/main', 'upstream/main',
+      'main',
+      'origin/main',
+      'upstream/main',
     ]);
   });
 

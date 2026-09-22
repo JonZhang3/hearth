@@ -18,12 +18,11 @@ export function filterSettingsSearchItems(
   if (tokens.length === 0) return [];
 
   return items.filter((item) => {
-    const searchableText = normalizeSearchText([
-      item.sectionLabel,
-      item.label,
-      item.description,
-      ...(item.keywords ?? []),
-    ].filter(Boolean).join(' '));
+    const searchableText = normalizeSearchText(
+      [item.sectionLabel, item.label, item.description, ...(item.keywords ?? [])]
+        .filter(Boolean)
+        .join(' '),
+    );
 
     return tokens.every((token) => searchableText.includes(token));
   });

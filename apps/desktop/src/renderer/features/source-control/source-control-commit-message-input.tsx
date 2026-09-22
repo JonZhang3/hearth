@@ -60,7 +60,11 @@ export function SourceControlCommitMessageInput({
             {generating ? (
               <>
                 <Spinner className="group-hover:hidden" />
-                <HugeiconsIcon icon={PauseIcon} strokeWidth={1.8} className="hidden text-destructive group-hover:block" />
+                <HugeiconsIcon
+                  icon={PauseIcon}
+                  strokeWidth={1.8}
+                  className="hidden text-destructive group-hover:block"
+                />
               </>
             ) : (
               <HugeiconsIcon icon={ArtificialIntelligence08Icon} strokeWidth={1.8} />
@@ -68,7 +72,11 @@ export function SourceControlCommitMessageInput({
           </Button>
         </TooltipTrigger>
         <TooltipContent side="left">
-          {generating ? cancelGenerationLabel : canGenerate ? generateLabel : generationUnavailableLabel}
+          {generating
+            ? cancelGenerationLabel
+            : canGenerate
+              ? generateLabel
+              : generationUnavailableLabel}
         </TooltipContent>
       </Tooltip>
     </div>

@@ -26,8 +26,9 @@ function readStoredFontSize(
   storage?: TypographyStorage,
 ): number {
   try {
-    const raw = storage?.getItem(storageKey)
-      ?? (typeof window === 'undefined' ? null : window.localStorage.getItem(storageKey));
+    const raw =
+      storage?.getItem(storageKey) ??
+      (typeof window === 'undefined' ? null : window.localStorage.getItem(storageKey));
     if (raw === null || raw.trim() === '') return fallback;
     const value = Number(raw);
     if (Number.isInteger(value) && value >= minimum && value <= maximum) return value;

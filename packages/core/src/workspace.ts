@@ -80,7 +80,15 @@ export function createTerminalTab(input: CreateTerminalTabInput): TerminalTab {
     createdAt,
     activePaneId: paneId,
     layout: { kind: 'leaf', paneId },
-    panes: [{ id: paneId, target: { kind: 'local' }, cwd: { kind: 'workspace' }, createdAt, ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}) }],
+    panes: [
+      {
+        id: paneId,
+        target: { kind: 'local' },
+        cwd: { kind: 'workspace' },
+        createdAt,
+        ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
+      },
+    ],
   };
 }
 
@@ -98,7 +106,9 @@ function isTerminalTab(tab: WorkspaceSession['tabs'][number]): tab is TerminalTa
 }
 
 /** Returns layout leaf identities in stable visual order. */
-export function collectWorkspaceTabGroupIds(node: WorkspaceTabGroupLayoutNode): WorkspaceTabGroupId[] {
+export function collectWorkspaceTabGroupIds(
+  node: WorkspaceTabGroupLayoutNode,
+): WorkspaceTabGroupId[] {
   return node.kind === 'leaf'
     ? [node.groupId]
     : [...collectWorkspaceTabGroupIds(node.first), ...collectWorkspaceTabGroupIds(node.second)];
@@ -140,12 +150,22 @@ export function workspaceLayoutDepth(node: WorkspaceTabGroupLayoutNode): number 
 
 export type WorkspaceTabMoveTarget =
   | { kind: 'group'; groupId: WorkspaceTabGroupId; index?: number }
-  | { kind: 'split'; groupId: WorkspaceTabGroupId; direction: 'left' | 'right' | 'up' | 'down'; groupIdHint: WorkspaceTabGroupId }
+  | {
+      kind: 'split';
+      groupId: WorkspaceTabGroupId;
+      direction: 'left' | 'right' | 'up' | 'down';
+      groupIdHint: WorkspaceTabGroupId;
+    }
   | { kind: 'sidebar'; index?: number };
 
 /** Identifies resource kinds that can use the narrower Sidebar content surface. */
 export function canPlaceWorkspaceTabInSidebar(tab: WorkspaceTab): boolean {
-  return tab.kind === 'terminal' || tab.kind === 'browser' || tab.kind === 'file' || tab.kind === 'git-diff';
+  return (
+    tab.kind === 'terminal' ||
+    tab.kind === 'browser' ||
+    tab.kind === 'file' ||
+    tab.kind === 'git-diff'
+  );
 }
 
 /** Inserts a newly created Tab into an existing main Group and focuses it. */
@@ -162,18 +182,22 @@ export function insertWorkspaceTab(
     tabs: [...session.tabs, tab],
     activeTabId: tab.id,
     focusedGroupId: groupId,
-    tabGroups: session.tabGroups.map((candidate) => candidate.id === groupId
-      ? { ...candidate, tabIds: [...candidate.tabIds, tab.id], activeTabId: tab.id }
-      : candidate),
+    tabGroups: session.tabGroups.map((candidate) =>
+      candidate.id === groupId
+        ? { ...candidate, tabIds: [...candidate.tabIds, tab.id], activeTabId: tab.id }
+        : candidate,
+    ),
     updatedAt: new Date().toISOString(),
   });
 }
 
 /** Identifies the resource kinds that may occupy one replaceable main-Group preview slot. */
 export function canPreviewWorkspaceTab(tab: WorkspaceTab): boolean {
-  return (tab.kind === 'file' || tab.kind === 'chat' || tab.kind === 'git-diff')
-    && 'status' in tab
-    && tab.status === 'ready';
+  return (
+    (tab.kind === 'file' || tab.kind === 'chat' || tab.kind === 'git-diff') &&
+    'status' in tab &&
+    tab.status === 'ready'
+  );
 }
 
 /** Inserts an eligible Tab into a Group's preview slot, replacing the previous preview in place. */
@@ -182,7 +206,8 @@ export function insertWorkspacePreviewTab(
   tab: WorkspaceTab,
   groupId: WorkspaceTabGroupId = session.focusedGroupId,
 ): WorkspaceSession {
-  if (!canPreviewWorkspaceTab(tab) || session.tabs.some((candidate) => candidate.id === tab.id)) return session;
+  if (!canPreviewWorkspaceTab(tab) || session.tabs.some((candidate) => candidate.id === tab.id))
+    return session;
   const group = session.tabGroups.find((candidate) => candidate.id === groupId);
   if (!group) return session;
   const replacedId = group.previewTabId;
@@ -195,9 +220,11 @@ export function insertWorkspacePreviewTab(
     tabs: [...session.tabs.filter((candidate) => candidate.id !== replacedId), tab],
     activeTabId: tab.id,
     focusedGroupId: groupId,
-    tabGroups: session.tabGroups.map((candidate) => candidate.id === groupId
-      ? { ...candidate, tabIds: nextTabIds, activeTabId: tab.id, previewTabId: tab.id }
-      : candidate),
+    tabGroups: session.tabGroups.map((candidate) =>
+      candidate.id === groupId
+        ? { ...candidate, tabIds: nextTabIds, activeTabId: tab.id, previewTabId: tab.id }
+        : candidate,
+    ),
     updatedAt: new Date().toISOString(),
   });
 }
@@ -207,7 +234,9 @@ export function pinWorkspaceTab(session: WorkspaceSession, tabId: string): Works
   if (!session.tabGroups.some((group) => group.previewTabId === tabId)) return session;
   return WorkspaceSessionSchema.parse({
     ...session,
-    tabGroups: session.tabGroups.map((group) => group.previewTabId === tabId ? { ...group, previewTabId: null } : group),
+    tabGroups: session.tabGroups.map((group) =>
+      group.previewTabId === tabId ? { ...group, previewTabId: null } : group,
+    ),
     updatedAt: new Date().toISOString(),
   });
 }
@@ -223,9 +252,10 @@ export function removeWorkspaceTabFromSession(
     return {
       ...group,
       tabIds,
-      activeTabId: group.activeTabId === tabId || !tabIds.includes(group.activeTabId ?? '')
-        ? tabIds[0] ?? null
-        : group.activeTabId,
+      activeTabId:
+        group.activeTabId === tabId || !tabIds.includes(group.activeTabId ?? '')
+          ? (tabIds[0] ?? null)
+          : group.activeTabId,
       previewTabId: group.previewTabId === tabId ? null : group.previewTabId,
     };
   });
@@ -238,9 +268,12 @@ export function removeWorkspaceTabFromSession(
     if (focusedGroupId === emptyGroup.id) focusedGroupId = groups[0]!.id;
   }
   const sidebarTabIds = session.sidebar.tabIds.filter((id) => id !== tabId);
-  const activeTabId = session.activeTabId === tabId
-    ? groups.find((group) => group.id === focusedGroupId)?.activeTabId ?? sidebarTabIds[0] ?? null
-    : session.activeTabId;
+  const activeTabId =
+    session.activeTabId === tabId
+      ? (groups.find((group) => group.id === focusedGroupId)?.activeTabId ??
+        sidebarTabIds[0] ??
+        null)
+      : session.activeTabId;
   return WorkspaceSessionSchema.parse({
     ...session,
     tabs: session.tabs.filter((tab) => tab.id !== tabId),
@@ -251,7 +284,10 @@ export function removeWorkspaceTabFromSession(
     sidebar: {
       ...session.sidebar,
       tabIds: sidebarTabIds,
-      activeTabId: session.sidebar.activeTabId === tabId ? sidebarTabIds[0] ?? null : session.sidebar.activeTabId,
+      activeTabId:
+        session.sidebar.activeTabId === tabId
+          ? (sidebarTabIds[0] ?? null)
+          : session.sidebar.activeTabId,
     },
     updatedAt: new Date().toISOString(),
   });
@@ -284,23 +320,41 @@ export function moveWorkspaceTab(
   } else if (target.kind === 'group') {
     const targetGroup = groups.find((group) => group.id === target.groupId);
     if (!targetGroup) return session;
-    const index = Math.max(0, Math.min(target.index ?? targetGroup.tabIds.length, targetGroup.tabIds.length));
+    const index = Math.max(
+      0,
+      Math.min(target.index ?? targetGroup.tabIds.length, targetGroup.tabIds.length),
+    );
     targetGroup.tabIds.splice(index, 0, tabId);
     targetGroup.activeTabId = tabId;
     focusedGroupId = targetGroup.id;
   } else {
     const targetGroup = groups.find((group) => group.id === target.groupId);
-    if (!targetGroup || groups.some((group) => group.id === target.groupIdHint) || groups.length >= MAX_WORKSPACE_TAB_GROUPS) return session;
+    if (
+      !targetGroup ||
+      groups.some((group) => group.id === target.groupIdHint) ||
+      groups.length >= MAX_WORKSPACE_TAB_GROUPS
+    )
+      return session;
     if (sourceGroup?.id === target.groupId && sourceGroup.tabIds.length === 1) return session;
-    const newGroup: WorkspaceTabGroup = { id: target.groupIdHint, tabIds: [tabId], activeTabId: tabId, previewTabId: null };
-    const direction = target.direction === 'left' || target.direction === 'right' ? 'horizontal' : 'vertical';
+    const newGroup: WorkspaceTabGroup = {
+      id: target.groupIdHint,
+      tabIds: [tabId],
+      activeTabId: tabId,
+      previewTabId: null,
+    };
+    const direction =
+      target.direction === 'left' || target.direction === 'right' ? 'horizontal' : 'vertical';
     const newFirst = target.direction === 'left' || target.direction === 'up';
     const replacement: WorkspaceTabGroupLayoutNode = {
       kind: 'split',
       direction,
       ratio: 0.5,
-      first: newFirst ? { kind: 'leaf', groupId: newGroup.id } : { kind: 'leaf', groupId: targetGroup.id },
-      second: newFirst ? { kind: 'leaf', groupId: targetGroup.id } : { kind: 'leaf', groupId: newGroup.id },
+      first: newFirst
+        ? { kind: 'leaf', groupId: newGroup.id }
+        : { kind: 'leaf', groupId: targetGroup.id },
+      second: newFirst
+        ? { kind: 'leaf', groupId: targetGroup.id }
+        : { kind: 'leaf', groupId: newGroup.id },
     };
     const candidateLayout = replaceWorkspaceGroupLeaf(layout, targetGroup.id, replacement);
     if (workspaceLayoutDepth(candidateLayout) > MAX_WORKSPACE_LAYOUT_DEPTH) return session;
@@ -310,7 +364,8 @@ export function moveWorkspaceTab(
   }
 
   for (const group of groups) {
-    if (!group.tabIds.includes(group.activeTabId ?? '')) group.activeTabId = group.tabIds[0] ?? null;
+    if (!group.tabIds.includes(group.activeTabId ?? ''))
+      group.activeTabId = group.tabIds[0] ?? null;
   }
   if (sourceGroup) {
     const emptied = groups.find((group) => group.id === sourceGroup.id)?.tabIds.length === 0;
@@ -321,7 +376,10 @@ export function moveWorkspaceTab(
     }
   }
 
-  const activeTabId = target.kind === 'sidebar' ? tabId : groups.find((group) => group.id === focusedGroupId)?.activeTabId ?? null;
+  const activeTabId =
+    target.kind === 'sidebar'
+      ? tabId
+      : (groups.find((group) => group.id === focusedGroupId)?.activeTabId ?? null);
   return WorkspaceSessionSchema.parse({
     ...session,
     tabGroups: groups,
@@ -332,17 +390,35 @@ export function moveWorkspaceTab(
       ...session.sidebar,
       visible: target.kind === 'sidebar' ? true : session.sidebar.visible,
       tabIds: sidebarTabIds,
-      activeTabId: target.kind === 'sidebar' ? tabId : sidebarTabIds.includes(session.sidebar.activeTabId ?? '') ? session.sidebar.activeTabId : null,
+      activeTabId:
+        target.kind === 'sidebar'
+          ? tabId
+          : sidebarTabIds.includes(session.sidebar.activeTabId ?? '')
+            ? session.sidebar.activeTabId
+            : null,
     },
     updatedAt: new Date().toISOString(),
   });
 }
 
 /** Reorders Sidebar content in one snapshot while preserving fixed tools and resource identities. */
-export function reorderWorkspaceSidebarTabs(session: WorkspaceSession, orderedIds: readonly string[]): WorkspaceSession {
+export function reorderWorkspaceSidebarTabs(
+  session: WorkspaceSession,
+  orderedIds: readonly string[],
+): WorkspaceSession {
   const current = session.sidebar.tabIds;
-  if (orderedIds.length !== current.length || new Set(orderedIds).size !== current.length || orderedIds.some((id) => !current.includes(id)) || orderedIds.every((id, index) => id === current[index])) return session;
-  return WorkspaceSessionSchema.parse({ ...session, sidebar: { ...session.sidebar, tabIds: [...orderedIds] }, updatedAt: new Date().toISOString() });
+  if (
+    orderedIds.length !== current.length ||
+    new Set(orderedIds).size !== current.length ||
+    orderedIds.some((id) => !current.includes(id)) ||
+    orderedIds.every((id, index) => id === current[index])
+  )
+    return session;
+  return WorkspaceSessionSchema.parse({
+    ...session,
+    sidebar: { ...session.sidebar, tabIds: [...orderedIds] },
+    updatedAt: new Date().toISOString(),
+  });
 }
 
 /** Reorders the Tabs owned by one Group without changing their resource identities. */
@@ -353,14 +429,24 @@ export function reorderWorkspaceGroupTabs(
   movedTabId?: string,
 ): WorkspaceSession {
   const group = session.tabGroups.find((candidate) => candidate.id === groupId);
-  if (!group || orderedIds.length !== group.tabIds.length || new Set(orderedIds).size !== orderedIds.length || orderedIds.some((id) => !group.tabIds.includes(id))) return session;
+  if (
+    !group ||
+    orderedIds.length !== group.tabIds.length ||
+    new Set(orderedIds).size !== orderedIds.length ||
+    orderedIds.some((id) => !group.tabIds.includes(id))
+  )
+    return session;
   return WorkspaceSessionSchema.parse({
     ...session,
-    tabGroups: session.tabGroups.map((candidate) => candidate.id === groupId ? {
-      ...candidate,
-      tabIds: [...orderedIds],
-      previewTabId: candidate.previewTabId === movedTabId ? null : candidate.previewTabId,
-    } : candidate),
+    tabGroups: session.tabGroups.map((candidate) =>
+      candidate.id === groupId
+        ? {
+            ...candidate,
+            tabIds: [...orderedIds],
+            previewTabId: candidate.previewTabId === movedTabId ? null : candidate.previewTabId,
+          }
+        : candidate,
+    ),
     updatedAt: new Date().toISOString(),
   });
 }
@@ -371,9 +457,14 @@ export function setWorkspaceSplitRatio(
   path: readonly ('first' | 'second')[],
   ratio: number,
 ): WorkspaceSession {
-  const update = (node: WorkspaceTabGroupLayoutNode, depth: number): WorkspaceTabGroupLayoutNode => {
+  const update = (
+    node: WorkspaceTabGroupLayoutNode,
+    depth: number,
+  ): WorkspaceTabGroupLayoutNode => {
     if (depth === path.length) {
-      return node.kind === 'split' ? { ...node, ratio: Math.min(0.85, Math.max(0.15, ratio)) } : node;
+      return node.kind === 'split'
+        ? { ...node, ratio: Math.min(0.85, Math.max(0.15, ratio)) }
+        : node;
     }
     if (node.kind === 'leaf') return node;
     const segment = path[depth]!;
@@ -383,7 +474,11 @@ export function setWorkspaceSplitRatio(
   };
   const mainLayout = update(session.mainLayout, 0);
   if (mainLayout === session.mainLayout) return session;
-  return WorkspaceSessionSchema.parse({ ...session, mainLayout, updatedAt: new Date().toISOString() });
+  return WorkspaceSessionSchema.parse({
+    ...session,
+    mainLayout,
+    updatedAt: new Date().toISOString(),
+  });
 }
 
 /** Activates a Tab in its current container and updates the focused main Group when applicable. */
@@ -394,7 +489,9 @@ export function activateWorkspaceTab(session: WorkspaceSession, tabId: string): 
       ...session,
       activeTabId: tabId,
       focusedGroupId: group.id,
-      tabGroups: session.tabGroups.map((candidate) => candidate.id === group.id ? { ...candidate, activeTabId: tabId } : candidate),
+      tabGroups: session.tabGroups.map((candidate) =>
+        candidate.id === group.id ? { ...candidate, activeTabId: tabId } : candidate,
+      ),
       updatedAt: new Date().toISOString(),
     });
   }
@@ -413,9 +510,14 @@ export function normalizeWorkspaceSession(input: WorkspaceSessionInput): Workspa
   for (const tab of parsed.tabs) {
     if (!isTerminalTab(tab)) continue;
     const paneIds: string[] = tab.panes.map((pane) => pane.id);
-    if (new Set(paneIds).size !== paneIds.length) throw new Error(`Terminal tab ${tab.id} contains duplicate pane ids.`);
+    if (new Set(paneIds).size !== paneIds.length)
+      throw new Error(`Terminal tab ${tab.id} contains duplicate pane ids.`);
     const leafIds = collectLeafIds(tab.layout);
-    if (leafIds.length !== paneIds.length || new Set(leafIds).size !== leafIds.length || leafIds.some((id) => !paneIds.includes(id))) {
+    if (
+      leafIds.length !== paneIds.length ||
+      new Set(leafIds).size !== leafIds.length ||
+      leafIds.some((id) => !paneIds.includes(id))
+    ) {
       throw new Error(`Terminal tab ${tab.id} layout does not match its panes.`);
     }
   }

@@ -33,11 +33,16 @@ function updateComposer(
   publish(workspaceId);
 }
 
-export function getSourceControlComposerState(workspaceId: WorkspaceId): SourceControlComposerState {
+export function getSourceControlComposerState(
+  workspaceId: WorkspaceId,
+): SourceControlComposerState {
   return composerStates.get(workspaceId) ?? EMPTY_COMPOSER_STATE;
 }
 
-export function subscribeSourceControlComposer(workspaceId: WorkspaceId, listener: () => void): () => void {
+export function subscribeSourceControlComposer(
+  workspaceId: WorkspaceId,
+  listener: () => void,
+): () => void {
   const workspaceListeners = listeners.get(workspaceId) ?? new Set();
   workspaceListeners.add(listener);
   listeners.set(workspaceId, workspaceListeners);
@@ -48,9 +53,9 @@ export function subscribeSourceControlComposer(workspaceId: WorkspaceId, listene
 }
 
 export function setSourceControlCommitMessage(workspaceId: WorkspaceId, message: string): void {
-  updateComposer(workspaceId, (current) => current.message === message
-    ? current
-    : { ...current, message });
+  updateComposer(workspaceId, (current) =>
+    current.message === message ? current : { ...current, message },
+  );
 }
 
 export function clearSourceControlCommitMessage(workspaceId: WorkspaceId): void {
@@ -74,13 +79,15 @@ export async function generateSourceControlCommitMessage(
       workspaceId,
       scope: options.scope ?? 'auto',
     });
-    if (generations.get(workspaceId) !== generation || result.status === 'cancelled') return undefined;
+    if (generations.get(workspaceId) !== generation || result.status === 'cancelled')
+      return undefined;
     updateComposer(workspaceId, (current) => ({
       ...current,
       generating: false,
-      message: options.replaceDraft === 'always' || current.message === draftAtStart
-        ? result.message
-        : current.message,
+      message:
+        options.replaceDraft === 'always' || current.message === draftAtStart
+          ? result.message
+          : current.message,
     }));
     return result.message;
   } catch (reason) {
@@ -93,9 +100,9 @@ export async function generateSourceControlCommitMessage(
     return undefined;
   } finally {
     if (generations.get(workspaceId) === generation) {
-      updateComposer(workspaceId, (current) => current.generating
-        ? { ...current, generating: false }
-        : current);
+      updateComposer(workspaceId, (current) =>
+        current.generating ? { ...current, generating: false } : current,
+      );
     }
   }
 }

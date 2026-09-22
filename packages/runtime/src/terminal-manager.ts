@@ -4,7 +4,8 @@ import { access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import {
-  type TerminalAgentManageInput, type TerminalLayoutNode,
+  type TerminalAgentManageInput,
+  type TerminalLayoutNode,
   TerminalSessionIdSchema,
   TerminalLinkResolutionIdSchema,
   TerminalSessionSchema,
@@ -64,10 +65,7 @@ import { TerminalInputBoundaryScanner } from './terminal-input-boundary.ts';
 import { TerminalOperationQueue } from './terminal-operation-queue.ts';
 import { classifyTerminalLinkTarget, resolveTerminalLinkTarget } from './terminal-link-target.ts';
 import type { SshTargetManager } from './ssh-target-manager.ts';
-import {
-  AgentSessionBridge,
-  buildAgentResumeArgv,
-} from './agent-session-bridge.ts';
+import { AgentSessionBridge, buildAgentResumeArgv } from './agent-session-bridge.ts';
 import { mergeAgentChatTitle } from './agent-session-title.ts';
 import type { ProviderTerminalLaunch } from './provider-registry.ts';
 import type { SessionSnapshotStore } from './session-store.ts';
@@ -81,7 +79,8 @@ const MAX_TERMINAL_LINK_RESOLUTIONS = 256;
 const AGENT_FALLBACK_INSPECTION_MS = 2_000;
 const AGENT_TITLE_REFRESH_MS = 20_000;
 
-type AgentInspectionReason = 'command-started' | 'command-finished' | 'input-boundary' | 'fallback' | 'audit' | 'visible';
+type AgentInspectionReason =
+  'command-started' | 'command-finished' | 'input-boundary' | 'fallback' | 'audit' | 'visible';
 
 /** Removes control characters and bounds OSC titles before they cross the Runtime boundary. */
 function normalizeTerminalTitle(value: string): string | undefined {
@@ -101,17 +100,25 @@ interface TerminalLinkResolution {
 }
 
 /** Unfinished or failed recovery launches remain retryable until the user closes the Tab. */
-export function shouldRetainInactiveAgentRecovery(status: TerminalAgentRecoveryRecord['status']): boolean {
+export function shouldRetainInactiveAgentRecovery(
+  status: TerminalAgentRecoveryRecord['status'],
+): boolean {
   return status === 'claimed' || status === 'failed';
 }
 
 /** Replays prior ANSI only when no Provider-native resume will redraw the conversation. */
-export function shouldReplayPriorTerminalHistory(recoveryPrepared: boolean, recoveryLaunchFailed: boolean): boolean {
+export function shouldReplayPriorTerminalHistory(
+  recoveryPrepared: boolean,
+  recoveryLaunchFailed: boolean,
+): boolean {
   return !recoveryPrepared || recoveryLaunchFailed;
 }
 
 /** Resolves when the process exits or the bounded wait expires. */
-export async function waitForExitOrTimeout(exitPromise: Promise<void>, timeoutMs: number): Promise<boolean> {
+export async function waitForExitOrTimeout(
+  exitPromise: Promise<void>,
+  timeoutMs: number,
+): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -176,16 +183,28 @@ export class TerminalManager {
     sshTargets: SshTargetManager,
     historyPath: string,
     private readonly agentBridge: AgentSessionBridge,
-    private readonly resolveProviderLaunch: (instanceId: ProviderInstanceId, cwd: string) => ProviderTerminalLaunch,
+    private readonly resolveProviderLaunch: (
+      instanceId: ProviderInstanceId,
+      cwd: string,
+    ) => ProviderTerminalLaunch,
   ) {
     this.history = new TerminalHistoryStore(historyPath);
-    for (const adapter of [new LocalExecutionTargetAdapter(join(dirname(historyPath), 'agent-runners')), new WslExecutionTargetAdapter(), new SystemOpenSshExecutionTargetAdapter(sshTargets)]) {
+    for (const adapter of [
+      new LocalExecutionTargetAdapter(join(dirname(historyPath), 'agent-runners')),
+      new WslExecutionTargetAdapter(),
+      new SystemOpenSshExecutionTargetAdapter(sshTargets),
+    ]) {
       this.adapters.set(adapter.kind, adapter);
     }
-    this.recoveryAuditTimer = setInterval(() => void this.auditAgentRecoveryRecords(), AGENT_RECOVERY_AUDIT_MS);
+    this.recoveryAuditTimer = setInterval(
+      () => void this.auditAgentRecoveryRecords(),
+      AGENT_RECOVERY_AUDIT_MS,
+    );
     this.recoveryAuditTimer.unref?.();
     this.agentBridge.onUpdate?.((update) => {
-      const managed = [...this.sessions.values()].find((candidate) => candidate.bridgeToken === update.token);
+      const managed = [...this.sessions.values()].find(
+        (candidate) => candidate.bridgeToken === update.token,
+      );
       if (!managed || managed.session.state !== 'running') return;
       const previous = managed.session.agent;
       if (!previous && update.ended) return;
@@ -194,12 +213,13 @@ export class TerminalManager {
         return;
       }
       const agentIdentityChanged = Boolean(
-        (previous && previous.kind !== update.kind)
-        || (update.providerSessionId && previous?.providerSessionId !== update.providerSessionId),
+        (previous && previous.kind !== update.kind) ||
+        (update.providerSessionId && previous?.providerSessionId !== update.providerSessionId),
       );
-      const generation = previous?.kind === update.kind && !agentIdentityChanged
-        ? previous.generation
-        : (previous?.generation ?? 0) + 1;
+      const generation =
+        previous?.kind === update.kind && !agentIdentityChanged
+          ? previous.generation
+          : (previous?.generation ?? 0) + 1;
       const resetTurn = agentIdentityChanged || update.resetTurn;
       const title = mergeAgentChatTitle(
         previous?.chatTitle && previous.chatTitleSource
@@ -210,47 +230,73 @@ export class TerminalManager {
           : undefined,
         agentIdentityChanged,
       );
-      const providerSessionId = update.providerSessionId ?? (agentIdentityChanged ? undefined : previous?.providerSessionId);
-      const lastAssistantMessage = update.lastAssistantMessage ?? (resetTurn ? undefined : previous?.lastAssistantMessage);
+      const providerSessionId =
+        update.providerSessionId ??
+        (agentIdentityChanged ? undefined : previous?.providerSessionId);
+      const lastAssistantMessage =
+        update.lastAssistantMessage ?? (resetTurn ? undefined : previous?.lastAssistantMessage);
       const toolName = update.toolName ?? (resetTurn ? undefined : previous?.toolName);
       const toolInput = update.toolInput ?? (resetTurn ? undefined : previous?.toolInput);
       const updatedAt = new Date().toISOString();
       const repeatedAssistantMessage = Boolean(
-        update.lastAssistantMessage
-        && previous?.lastAssistantMessage === update.lastAssistantMessage
-        && !resetTurn,
+        update.lastAssistantMessage &&
+        previous?.lastAssistantMessage === update.lastAssistantMessage &&
+        !resetTurn,
       );
       const lastResponseAt = update.lastAssistantMessage
         ? repeatedAssistantMessage
           ? previous?.lastResponseAt
-          : update.lastAssistantMessageAt ?? (update.replayed ? previous?.lastResponseAt : updatedAt)
+          : (update.lastAssistantMessageAt ??
+            (update.replayed ? previous?.lastResponseAt : updatedAt))
         : agentIdentityChanged
           ? undefined
           : previous?.lastResponseAt;
-      const completedAt = update.activity === 'done' && update.replayed !== true
-        ? previous?.activity === 'done' && !resetTurn
-          ? previous.completedAt ?? updatedAt
-          : updatedAt
-        : resetTurn
-          ? undefined
-          : previous?.completedAt;
+      const completedAt =
+        update.activity === 'done' && update.replayed !== true
+          ? previous?.activity === 'done' && !resetTurn
+            ? (previous.completedAt ?? updatedAt)
+            : updatedAt
+          : resetTurn
+            ? undefined
+            : previous?.completedAt;
       managed.session = TerminalSessionSchema.parse({
         ...managed.session,
-        ...(isShellFallbackTitle(managed.session.terminalTitle, managed.shellName, managed.session.cwd) ? { terminalTitle: undefined } : {}),
+        ...(isShellFallbackTitle(
+          managed.session.terminalTitle,
+          managed.shellName,
+          managed.session.cwd,
+        )
+          ? { terminalTitle: undefined }
+          : {}),
         agent: {
           kind: update.kind,
-          activity: update.metadataOnly && !agentIdentityChanged ? previous?.activity ?? 'idle' : update.activity,
+          activity:
+            update.metadataOnly && !agentIdentityChanged
+              ? (previous?.activity ?? 'idle')
+              : update.activity,
           generation,
           statusSequence: (previous?.statusSequence ?? 0) + 1,
           updatedAt,
           ...(lastResponseAt ? { lastResponseAt } : {}),
           ...(completedAt ? { completedAt } : {}),
-          ...(update.modelId ? { modelId: update.modelId } : !agentIdentityChanged && previous?.modelId ? { modelId: previous.modelId } : {}),
+          ...(update.modelId
+            ? { modelId: update.modelId }
+            : !agentIdentityChanged && previous?.modelId
+              ? { modelId: previous.modelId }
+              : {}),
           ...(providerSessionId ? { providerSessionId } : {}),
-          ...((!agentIdentityChanged || (previous?.kind === update.kind && !previous.providerSessionId)) && previous?.customTitle ? { customTitle: previous.customTitle } : {}),
+          ...((!agentIdentityChanged ||
+            (previous?.kind === update.kind && !previous.providerSessionId)) &&
+          previous?.customTitle
+            ? { customTitle: previous.customTitle }
+            : {}),
           ...(title ? { chatTitle: title.title, chatTitleSource: title.source } : {}),
           ...(lastAssistantMessage ? { lastAssistantMessage } : {}),
-          ...(update.interactionMessage ? { interactionMessage: update.interactionMessage } : update.metadataOnly && !agentIdentityChanged && previous?.interactionMessage ? { interactionMessage: previous.interactionMessage } : {}),
+          ...(update.interactionMessage
+            ? { interactionMessage: update.interactionMessage }
+            : update.metadataOnly && !agentIdentityChanged && previous?.interactionMessage
+              ? { interactionMessage: previous.interactionMessage }
+              : {}),
           ...(toolName ? { toolName } : {}),
           ...(toolInput ? { toolInput } : {}),
           ...(update.replayed ? { replayed: true } : {}),
@@ -266,30 +312,56 @@ export class TerminalManager {
   }
 
   /** Renames one native Agent or closes its Pane without affecting sibling processes. */
-  async manageAgent(input: TerminalAgentManageInput, snapshots: SessionSnapshotStore): Promise<WorkspaceSession> {
+  async manageAgent(
+    input: TerminalAgentManageInput,
+    snapshots: SessionSnapshotStore,
+  ): Promise<WorkspaceSession> {
     const managed = this.require(input.sessionId);
     const agent = managed.session.agent;
-    if (!agent || agent.providerSessionId !== input.providerSessionId) throw new HearthRuntimeError('AGENT_SESSION_CHANGED', 'The Agent conversation has changed.');
+    if (!agent || agent.providerSessionId !== input.providerSessionId)
+      throw new HearthRuntimeError('AGENT_SESSION_CHANGED', 'The Agent conversation has changed.');
     const { workspaceId, tabId, paneId } = managed.session;
     if (input.action === 'rename') {
       if (!input.title) throw new HearthRuntimeError('AGENT_TITLE_REQUIRED', 'Enter a title.');
-      managed.session = TerminalSessionSchema.parse({ ...managed.session, agent: { ...agent, customTitle: input.title } });
+      managed.session = TerminalSessionSchema.parse({
+        ...managed.session,
+        agent: { ...agent, customTitle: input.title },
+      });
       this.publishSession(managed.session);
       return snapshots.getWorkspace(workspaceId);
     }
-    await this.close({ sessionId: input.sessionId, deleteHistory: true, confirmedRunningProcess: true });
+    await this.close({
+      sessionId: input.sessionId,
+      deleteHistory: true,
+      confirmedRunningProcess: true,
+    });
     const current = snapshots.getWorkspace(workspaceId);
     const tab = current.tabs.find((item) => item.id === tabId);
     const parsed = TerminalTabSchema.safeParse(tab);
     if (!parsed.success) return current;
     const remaining = parsed.data.panes.filter((pane) => pane.id !== paneId);
-    if (!remaining.length) return snapshots.updateWorkspace(removeWorkspaceTabFromSession(current, tabId) ?? current);
+    if (!remaining.length)
+      return snapshots.updateWorkspace(removeWorkspaceTabFromSession(current, tabId) ?? current);
     const remove = (node: TerminalLayoutNode): TerminalLayoutNode | null => {
       if (node.kind === 'leaf') return node.paneId === paneId ? null : node;
-      const first = remove(node.first), second = remove(node.second);
-      return first && second ? { ...node, first, second } : first ?? second;
+      const first = remove(node.first),
+        second = remove(node.second);
+      return first && second ? { ...node, first, second } : (first ?? second);
     };
-    return snapshots.updateWorkspace({ ...current, tabs: current.tabs.map((item) => item.id === tabId ? { ...parsed.data, panes: remaining, layout: remove(parsed.data.layout)!, activePaneId: parsed.data.activePaneId === paneId ? remaining[0]!.id : parsed.data.activePaneId } : item) });
+    return snapshots.updateWorkspace({
+      ...current,
+      tabs: current.tabs.map((item) =>
+        item.id === tabId
+          ? {
+              ...parsed.data,
+              panes: remaining,
+              layout: remove(parsed.data.layout)!,
+              activePaneId:
+                parsed.data.activePaneId === paneId ? remaining[0]!.id : parsed.data.activePaneId,
+            }
+          : item,
+      ),
+    });
   }
 
   /** Stops presenting stale hook activity without discarding resumable Agent identity. */
@@ -312,25 +384,48 @@ export class TerminalManager {
   }
 
   /** Creates a persisted Terminal tab and registers its one-shot Provider launch inside Runtime memory. */
-  createProviderTab(input: TerminalProviderTabCreateInput, sessions: SessionSnapshotStore, title: string): TerminalProviderTabCreateResult {
+  createProviderTab(
+    input: TerminalProviderTabCreateInput,
+    sessions: SessionSnapshotStore,
+    title: string,
+  ): TerminalProviderTabCreateResult {
     const workspace = this.storage.getWorkspace(input.workspaceId);
     if (!workspace || workspace.availability !== 'available') {
-      throw new HearthRuntimeError('WORKSPACE_NOT_AVAILABLE', 'The selected Workspace is unavailable.');
+      throw new HearthRuntimeError(
+        'WORKSPACE_NOT_AVAILABLE',
+        'The selected Workspace is unavailable.',
+      );
     }
     const current = sessions.getWorkspace(input.workspaceId);
     if (current.tabs.some(({ id }) => id === input.tabId)) {
-      throw new HearthRuntimeError('WORKSPACE_TAB_ALREADY_EXISTS', `Tab ${input.tabId} already exists.`);
+      throw new HearthRuntimeError(
+        'WORKSPACE_TAB_ALREADY_EXISTS',
+        `Tab ${input.tabId} already exists.`,
+      );
     }
     if (!current.tabGroups.some(({ id }) => id === input.targetGroupId)) {
-      throw new HearthRuntimeError('WORKSPACE_TAB_GROUP_NOT_FOUND', 'The selected Tab Group is unavailable.');
+      throw new HearthRuntimeError(
+        'WORKSPACE_TAB_GROUP_NOT_FOUND',
+        'The selected Tab Group is unavailable.',
+      );
     }
-    const tab = createTerminalTab({ id: input.tabId, paneId: input.paneId, title, providerInstanceId: input.providerInstanceId });
-    const workspaceSession = sessions.updateWorkspace(insertWorkspaceTab(current, tab, input.targetGroupId));
-    this.pendingProviderLaunches.set(this.paneKey({
-      workspaceId: input.workspaceId,
-      tabId: input.tabId,
+    const tab = createTerminalTab({
+      id: input.tabId,
       paneId: input.paneId,
-    }), input.providerInstanceId);
+      title,
+      providerInstanceId: input.providerInstanceId,
+    });
+    const workspaceSession = sessions.updateWorkspace(
+      insertWorkspaceTab(current, tab, input.targetGroupId),
+    );
+    this.pendingProviderLaunches.set(
+      this.paneKey({
+        workspaceId: input.workspaceId,
+        tabId: input.tabId,
+        paneId: input.paneId,
+      }),
+      input.providerInstanceId,
+    );
     return { workspaceSession };
   }
 
@@ -338,17 +433,32 @@ export class TerminalManager {
     const paneKey = this.paneKey(input);
     const existingId = this.sessionsByPane.get(paneKey);
     const existing = existingId ? this.sessions.get(existingId) : undefined;
-    if (existing && ['creating', 'running', 'exited'].includes(existing.session.state)) return { session: existing.session, shellName: existing.shellName, disposition: 'existing', agentRecovery: { status: 'none' } };
+    if (existing && ['creating', 'running', 'exited'].includes(existing.session.state))
+      return {
+        session: existing.session,
+        shellName: existing.shellName,
+        disposition: 'existing',
+        agentRecovery: { status: 'none' },
+      };
     const pending = this.creates.get(paneKey);
     if (pending) return { ...(await pending), disposition: 'existing' };
     const creation = this.createSession(input, paneKey);
     this.creates.set(paneKey, creation);
-    try { return await creation; } finally { this.creates.delete(paneKey); }
+    try {
+      return await creation;
+    } finally {
+      this.creates.delete(paneKey);
+    }
   }
 
   write(input: TerminalWriteParams): TerminalWriteResult {
     const managed = this.require(input.sessionId);
-    if (managed.session.state !== 'running') throw new HearthRuntimeError('TERMINAL_NOT_WRITABLE', 'Terminal session is not writable.', true);
+    if (managed.session.state !== 'running')
+      throw new HearthRuntimeError(
+        'TERMINAL_NOT_WRITABLE',
+        'Terminal session is not writable.',
+        true,
+      );
     managed.process.write(input.data);
     if (!managed.process.commandMarkers && managed.inputBoundary.scan(input.data)) {
       this.scheduleAgentInspection(managed, 'input-boundary');
@@ -361,7 +471,11 @@ export class TerminalManager {
     if (managed.session.cols === input.cols && managed.session.rows === input.rows) return null;
     managed.process.resize(input.cols, input.rows);
     managed.model.resize(input.cols, input.rows);
-    managed.session = TerminalSessionSchema.parse({ ...managed.session, cols: input.cols, rows: input.rows });
+    managed.session = TerminalSessionSchema.parse({
+      ...managed.session,
+      cols: input.cols,
+      rows: input.rows,
+    });
     return null;
   }
 
@@ -370,7 +484,10 @@ export class TerminalManager {
     return null;
   }
 
-  async close(input: TerminalCloseParams, reason: 'user-closed' | 'application-shutdown' = 'user-closed'): Promise<TerminalCloseResult> {
+  async close(
+    input: TerminalCloseParams,
+    reason: 'user-closed' | 'application-shutdown' = 'user-closed',
+  ): Promise<TerminalCloseResult> {
     const managed = this.require(input.sessionId);
     if (managed.closePromise) return managed.closePromise;
     if (reason === 'user-closed') {
@@ -392,7 +509,11 @@ export class TerminalManager {
   async inspectClose(input: TerminalCloseGuardParams): Promise<TerminalCloseGuardResult> {
     const managed = this.require(input.sessionId);
     if (managed.session.state === 'exited') {
-      return { sessionId: managed.session.id, requiresConfirmation: false, cwd: managed.session.cwd };
+      return {
+        sessionId: managed.session.id,
+        requiresConfirmation: false,
+        cwd: managed.session.cwd,
+      };
     }
     const activity = await managed.process.inspectClose();
     return {
@@ -418,15 +539,21 @@ export class TerminalManager {
       ({ session }) => session.workspaceId === input.workspaceId && session.tabId === input.tabId,
     );
     if (!input.confirmedRunningProcess) {
-      const guards = await Promise.all(managedSessions.map(({ session }) => this.inspectClose({ sessionId: session.id })));
+      const guards = await Promise.all(
+        managedSessions.map(({ session }) => this.inspectClose({ sessionId: session.id })),
+      );
       const processes = guards.filter(({ requiresConfirmation }) => requiresConfirmation);
       if (processes.length > 0) return { status: 'confirmation-required', processes };
     }
-    const results = await Promise.all(managedSessions.map(({ session }) => this.close({
-      sessionId: session.id,
-      deleteHistory: true,
-      confirmedRunningProcess: input.confirmedRunningProcess,
-    })));
+    const results = await Promise.all(
+      managedSessions.map(({ session }) =>
+        this.close({
+          sessionId: session.id,
+          deleteHistory: true,
+          confirmedRunningProcess: input.confirmedRunningProcess,
+        }),
+      ),
+    );
     this.storage.deleteTerminalAgentRecovery(input.workspaceId, input.tabId);
     return {
       status: 'closed',
@@ -437,60 +564,110 @@ export class TerminalManager {
 
   list(input: TerminalListParams): TerminalListResult {
     return {
-      sessions: [...this.sessions.values()].map(({ session }) => session).filter((session) =>
-        (!input.workspaceId || session.workspaceId === input.workspaceId) && (!input.tabId || session.tabId === input.tabId),
-      ),
+      sessions: [...this.sessions.values()]
+        .map(({ session }) => session)
+        .filter(
+          (session) =>
+            (!input.workspaceId || session.workspaceId === input.workspaceId) &&
+            (!input.tabId || session.tabId === input.tabId),
+        ),
     };
   }
 
   /** Projects live Provider CLI panes into the shared Sidebar Agent summary shape. */
-  listAgentSummaries(workspaces: readonly WorkspaceSession[], sessionId?: TerminalSession['id']): WorkspaceAgentSummary[] {
-    const workspaceById = new Map(workspaces.map((workspace) => [workspace.workspaceId, workspace]));
-    const summaries: WorkspaceAgentSummary[] = [...this.sessions.values()].flatMap(({ session }) => {
-      if (sessionId && session.id !== sessionId) return [];
-      if (!workspaceById.has(session.workspaceId)) return [];
-      if (!session.agent || !['creating', 'running'].includes(session.state)) return [];
-      const workspace = workspaceById.get(session.workspaceId);
-      const tab = workspace?.tabs.find((candidate) => candidate.id === session.tabId);
-      const terminal = tab ? TerminalTabSchema.safeParse(tab) : undefined;
-      const pane = terminal?.success ? terminal.data.panes.find((candidate) => candidate.id === session.paneId) : undefined;
-      const activity = session.state === 'creating' ? 'connecting' : session.agent.activity;
-      const completedAt = activity === 'done' && session.agent.replayed !== true ? session.agent.completedAt : undefined;
-      return [{
-        kind: 'terminal' as const,
-        providerSessionId: session.agent.providerSessionId,
-        workspaceId: session.workspaceId,
-        tabId: session.tabId,
-        paneId: session.paneId,
-        sessionId: session.id,
-        title: terminal?.success
-          ? session.agent.customTitle?.trim() || terminal.data.customTitle?.trim() || session.agent.chatTitle?.trim() || providerAgentDisplayName(session.agent.kind)
-          : session.agent.customTitle?.trim() || session.agent.chatTitle?.trim() || providerAgentDisplayName(session.agent.kind),
-        providerKind: session.agent.kind,
-        modelId: session.agent.modelId ?? null,
-        providerInstanceId: session.providerInstanceId ?? pane?.providerInstanceId ?? null,
-        activity,
-        createdAt: session.createdAt,
-        updatedAt: session.agent.updatedAt,
-        lastResponseAt: session.agent.lastResponseAt ?? null,
-        completionId: completedAt ? `${session.agent.generation}:${completedAt}` : null,
-        statusSequence: session.agent.statusSequence,
-      }];
-    });
+  listAgentSummaries(
+    workspaces: readonly WorkspaceSession[],
+    sessionId?: TerminalSession['id'],
+  ): WorkspaceAgentSummary[] {
+    const workspaceById = new Map(
+      workspaces.map((workspace) => [workspace.workspaceId, workspace]),
+    );
+    const summaries: WorkspaceAgentSummary[] = [...this.sessions.values()].flatMap(
+      ({ session }) => {
+        if (sessionId && session.id !== sessionId) return [];
+        if (!workspaceById.has(session.workspaceId)) return [];
+        if (!session.agent || !['creating', 'running'].includes(session.state)) return [];
+        const workspace = workspaceById.get(session.workspaceId);
+        const tab = workspace?.tabs.find((candidate) => candidate.id === session.tabId);
+        const terminal = tab ? TerminalTabSchema.safeParse(tab) : undefined;
+        const pane = terminal?.success
+          ? terminal.data.panes.find((candidate) => candidate.id === session.paneId)
+          : undefined;
+        const activity = session.state === 'creating' ? 'connecting' : session.agent.activity;
+        const completedAt =
+          activity === 'done' && session.agent.replayed !== true
+            ? session.agent.completedAt
+            : undefined;
+        return [
+          {
+            kind: 'terminal' as const,
+            providerSessionId: session.agent.providerSessionId,
+            workspaceId: session.workspaceId,
+            tabId: session.tabId,
+            paneId: session.paneId,
+            sessionId: session.id,
+            title: terminal?.success
+              ? session.agent.customTitle?.trim() ||
+                terminal.data.customTitle?.trim() ||
+                session.agent.chatTitle?.trim() ||
+                providerAgentDisplayName(session.agent.kind)
+              : session.agent.customTitle?.trim() ||
+                session.agent.chatTitle?.trim() ||
+                providerAgentDisplayName(session.agent.kind),
+            providerKind: session.agent.kind,
+            modelId: session.agent.modelId ?? null,
+            providerInstanceId: session.providerInstanceId ?? pane?.providerInstanceId ?? null,
+            activity,
+            createdAt: session.createdAt,
+            updatedAt: session.agent.updatedAt,
+            lastResponseAt: session.agent.lastResponseAt ?? null,
+            completionId: completedAt ? `${session.agent.generation}:${completedAt}` : null,
+            statusSequence: session.agent.statusSequence,
+          },
+        ];
+      },
+    );
     if (sessionId) return summaries;
     for (const workspace of workspaces) {
       for (const tab of workspace.tabs) {
         const terminal = TerminalTabSchema.safeParse(tab);
         if (!terminal.success) continue;
         for (const pane of terminal.data.panes) {
-          if ([...this.sessions.values()].some(({ session }) => session.workspaceId === workspace.workspaceId && session.paneId === pane.id)) continue;
-          const record = this.storage.getTerminalAgentRecovery(workspace.workspaceId, terminal.data.id, pane.id);
+          if (
+            [...this.sessions.values()].some(
+              ({ session }) =>
+                session.workspaceId === workspace.workspaceId && session.paneId === pane.id,
+            )
+          )
+            continue;
+          const record = this.storage.getTerminalAgentRecovery(
+            workspace.workspaceId,
+            terminal.data.id,
+            pane.id,
+          );
           if (!record) continue;
-          summaries.push({ kind: 'terminal', providerSessionId: record.providerSessionId, workspaceId: workspace.workspaceId, tabId: terminal.data.id, paneId: pane.id, sessionId: null,
-            title: record.metadata?.customTitle || terminal.data.customTitle || record.metadata?.title || providerAgentDisplayName(record.agentKind),
-            providerKind: record.agentKind, providerInstanceId: pane.providerInstanceId ?? null, modelId: record.metadata?.modelId ?? null,
-            activity: record.status === 'failed' ? 'failed' : 'unknown', createdAt: record.capturedAt, updatedAt: record.updatedAt,
-            lastResponseAt: record.metadata?.lastResponseAt ?? null, completionId: null, statusSequence: 0 });
+          summaries.push({
+            kind: 'terminal',
+            providerSessionId: record.providerSessionId,
+            workspaceId: workspace.workspaceId,
+            tabId: terminal.data.id,
+            paneId: pane.id,
+            sessionId: null,
+            title:
+              record.metadata?.customTitle ||
+              terminal.data.customTitle ||
+              record.metadata?.title ||
+              providerAgentDisplayName(record.agentKind),
+            providerKind: record.agentKind,
+            providerInstanceId: pane.providerInstanceId ?? null,
+            modelId: record.metadata?.modelId ?? null,
+            activity: record.status === 'failed' ? 'failed' : 'unknown',
+            createdAt: record.capturedAt,
+            updatedAt: record.updatedAt,
+            lastResponseAt: record.metadata?.lastResponseAt ?? null,
+            completionId: null,
+            statusSequence: 0,
+          });
         }
       }
     }
@@ -516,7 +693,10 @@ export class TerminalManager {
       });
     } catch (error) {
       if (!(error instanceof Error) || error.message !== SNAPSHOT_TOO_LARGE_MESSAGE) throw error;
-      throw new HearthRuntimeError('TERMINAL_SNAPSHOT_TOO_LARGE', 'Terminal snapshot exceeds the protocol limit.');
+      throw new HearthRuntimeError(
+        'TERMINAL_SNAPSHOT_TOO_LARGE',
+        'Terminal snapshot exceeds the protocol limit.',
+      );
     }
   }
 
@@ -554,7 +734,9 @@ export class TerminalManager {
   }
 
   /** Resolves paths only for local sessions and never exposes remote filesystem assumptions. */
-  async classifyLinkTarget(input: TerminalClassifyLinkTargetParams): Promise<TerminalLinkClassification> {
+  async classifyLinkTarget(
+    input: TerminalClassifyLinkTargetParams,
+  ): Promise<TerminalLinkClassification> {
     const managed = this.require(input.sessionId);
     if (managed.session.target.kind !== 'local') return { status: 'unavailable' };
     const cwd = await this.refreshLocalCwd(managed);
@@ -566,7 +748,11 @@ export class TerminalManager {
     if (classification.status === 'unavailable') return classification;
     const resolutionId = TerminalLinkResolutionIdSchema.parse(randomUUID());
     this.pruneLinkResolutions(managed);
-    managed.linkResolutions.set(resolutionId, { pathText: input.pathText, cwd, createdAt: Date.now() });
+    managed.linkResolutions.set(resolutionId, {
+      pathText: input.pathText,
+      cwd,
+      createdAt: Date.now(),
+    });
     return { ...classification, resolutionId };
   }
 
@@ -588,31 +774,48 @@ export class TerminalManager {
     this.shuttingDown = true;
     clearInterval(this.recoveryAuditTimer);
     this.pendingProviderLaunches.clear();
-    await Promise.all([...this.sessions.values()].map(async (managed) => {
-      if (managed.session.target.kind !== 'local') return;
-      const record = this.storage.getTerminalAgentRecovery(
-        managed.session.workspaceId,
-        managed.session.tabId,
-        managed.session.paneId,
-      );
-      if (!record) return;
-      this.agentBridge.preserveRecoveryOnEnd(managed.bridgeToken);
-      if (shouldRetainInactiveAgentRecovery(record.status)) return;
-      const active = await managed.process.inspectClose().catch(() => ({ requiresConfirmation: true }));
-      if (!active.requiresConfirmation) {
-        this.storage.deleteTerminalAgentRecovery(record.workspaceId, record.tabId, record.paneId);
-        return;
-      }
-      this.storage.saveTerminalAgentRecovery({ ...record, status: 'quit', updatedAt: new Date().toISOString() });
-    }));
-    const sessions = await Promise.all([...this.sessions.values()].map(async (managed) => {
-      try {
-        const result = await this.close({ sessionId: managed.session.id, deleteHistory: false }, 'application-shutdown');
-        return { sessionId: result.sessionId, state: 'exited' as const, forced: result.forced };
-      } catch {
-        return { sessionId: managed.session.id, state: 'closing' as const, forced: managed.forced };
-      }
-    }));
+    await Promise.all(
+      [...this.sessions.values()].map(async (managed) => {
+        if (managed.session.target.kind !== 'local') return;
+        const record = this.storage.getTerminalAgentRecovery(
+          managed.session.workspaceId,
+          managed.session.tabId,
+          managed.session.paneId,
+        );
+        if (!record) return;
+        this.agentBridge.preserveRecoveryOnEnd(managed.bridgeToken);
+        if (shouldRetainInactiveAgentRecovery(record.status)) return;
+        const active = await managed.process
+          .inspectClose()
+          .catch(() => ({ requiresConfirmation: true }));
+        if (!active.requiresConfirmation) {
+          this.storage.deleteTerminalAgentRecovery(record.workspaceId, record.tabId, record.paneId);
+          return;
+        }
+        this.storage.saveTerminalAgentRecovery({
+          ...record,
+          status: 'quit',
+          updatedAt: new Date().toISOString(),
+        });
+      }),
+    );
+    const sessions = await Promise.all(
+      [...this.sessions.values()].map(async (managed) => {
+        try {
+          const result = await this.close(
+            { sessionId: managed.session.id, deleteHistory: false },
+            'application-shutdown',
+          );
+          return { sessionId: result.sessionId, state: 'exited' as const, forced: result.forced };
+        } catch {
+          return {
+            sessionId: managed.session.id,
+            state: 'closing' as const,
+            forced: managed.forced,
+          };
+        }
+      }),
+    );
     this.clearOrdinaryHistoryAfterShutdown();
     this.history.flush();
     return { sessions };
@@ -628,22 +831,28 @@ export class TerminalManager {
     this.history.flush();
   }
 
-  private async createSession(input: TerminalCreateParams, paneKey: string): Promise<TerminalCreateResult> {
+  private async createSession(
+    input: TerminalCreateParams,
+    paneKey: string,
+  ): Promise<TerminalCreateResult> {
     const sessionId = TerminalSessionIdSchema.parse(randomUUID());
-    let persistedRecovery = input.target.kind === 'local' && !this.recoveryAttemptedPaneKeys.has(paneKey)
-      ? this.storage.getTerminalAgentRecovery(input.workspaceId, input.tabId, input.paneId)
-      : undefined;
-    const skippedEphemeralPi = persistedRecovery?.agentKind === 'pi' && !buildAgentResumeArgv(persistedRecovery)
-      ? persistedRecovery
-      : undefined;
+    let persistedRecovery =
+      input.target.kind === 'local' && !this.recoveryAttemptedPaneKeys.has(paneKey)
+        ? this.storage.getTerminalAgentRecovery(input.workspaceId, input.tabId, input.paneId)
+        : undefined;
+    const skippedEphemeralPi =
+      persistedRecovery?.agentKind === 'pi' && !buildAgentResumeArgv(persistedRecovery)
+        ? persistedRecovery
+        : undefined;
     if (skippedEphemeralPi) {
       this.storage.deleteTerminalAgentRecovery(input.workspaceId, input.tabId, input.paneId);
       persistedRecovery = undefined;
     }
     const resumeArgs = persistedRecovery ? buildAgentResumeArgv(persistedRecovery) : undefined;
-    const executable = persistedRecovery && resumeArgs
-      ? this.agentBridge.resolveExecutable(persistedRecovery.agentKind)
-      : undefined;
+    const executable =
+      persistedRecovery && resumeArgs
+        ? this.agentBridge.resolveExecutable(persistedRecovery.agentKind)
+        : undefined;
     let recoveryFailureMessage = persistedRecovery
       ? !resumeArgs
         ? 'The saved Agent session locator is no longer available.'
@@ -653,9 +862,10 @@ export class TerminalManager {
             ? `The ${persistedRecovery.agentKind} CLI could not be resolved from the login shell.`
             : undefined
       : undefined;
-    let recovery = persistedRecovery && resumeArgs && executable && process.platform !== 'win32'
-      ? { record: persistedRecovery, executable, args: resumeArgs }
-      : undefined;
+    let recovery =
+      persistedRecovery && resumeArgs && executable && process.platform !== 'win32'
+        ? { record: persistedRecovery, executable, args: resumeArgs }
+        : undefined;
     if (recovery) {
       try {
         await access(recovery.record.cwd);
@@ -666,15 +876,22 @@ export class TerminalManager {
     }
     if (persistedRecovery) this.recoveryAttemptedPaneKeys.add(paneKey);
     if (persistedRecovery && !recovery) {
-      this.storage.saveTerminalAgentRecovery({ ...persistedRecovery, status: 'failed', updatedAt: new Date().toISOString() });
+      this.storage.saveTerminalAgentRecovery({
+        ...persistedRecovery,
+        status: 'failed',
+        updatedAt: new Date().toISOString(),
+      });
     }
     if (recovery) {
-      this.storage.saveTerminalAgentRecovery({ ...recovery.record, status: 'claimed', updatedAt: new Date().toISOString() });
+      this.storage.saveTerminalAgentRecovery({
+        ...recovery.record,
+        status: 'claimed',
+        updatedAt: new Date().toISOString(),
+      });
     }
-    const cwd = recovery?.record.cwd ?? await this.resolveCwd(input);
-    const pendingProviderInstanceId = input.target.kind === 'local'
-      ? this.pendingProviderLaunches.get(paneKey)
-      : undefined;
+    const cwd = recovery?.record.cwd ?? (await this.resolveCwd(input));
+    const pendingProviderInstanceId =
+      input.target.kind === 'local' ? this.pendingProviderLaunches.get(paneKey) : undefined;
     this.pendingProviderLaunches.delete(paneKey);
     let providerLaunch: ProviderTerminalLaunch | undefined;
     let providerLaunchFailureMessage: string | undefined;
@@ -700,21 +917,36 @@ export class TerminalManager {
       cwd,
       createdAt,
       ...(pendingProviderInstanceId ? { providerInstanceId: pendingProviderInstanceId } : {}),
-      ...(launchKind ? {
-        agent: {
-          kind: launchKind,
-          activity: 'connecting',
-          ...(recovery?.record.metadata ? { customTitle: recovery.record.metadata.customTitle, chatTitle: recovery.record.metadata.title, chatTitleSource: recovery.record.metadata.titleSource, modelId: recovery.record.metadata.modelId, lastResponseAt: recovery.record.metadata.lastResponseAt } : {}),
-          generation: 1,
-          statusSequence: 0,
-          updatedAt: createdAt,
-        },
-      } : {}),
+      ...(launchKind
+        ? {
+            agent: {
+              kind: launchKind,
+              activity: 'connecting',
+              ...(recovery?.record.metadata
+                ? {
+                    customTitle: recovery.record.metadata.customTitle,
+                    chatTitle: recovery.record.metadata.title,
+                    chatTitleSource: recovery.record.metadata.titleSource,
+                    modelId: recovery.record.metadata.modelId,
+                    lastResponseAt: recovery.record.metadata.lastResponseAt,
+                  }
+                : {}),
+              generation: 1,
+              statusSequence: 0,
+              updatedAt: createdAt,
+            },
+          }
+        : {}),
       ...(input.target.kind === 'ssh' ? { exit: undefined } : {}),
     });
     this.publishSession(creating);
     const adapter = this.adapters.get(input.target.kind);
-    if (!adapter) throw new HearthRuntimeError('TERMINAL_TARGET_UNAVAILABLE', `Terminal target ${input.target.kind} is unavailable.`, true);
+    if (!adapter)
+      throw new HearthRuntimeError(
+        'TERMINAL_TARGET_UNAVAILABLE',
+        `Terminal target ${input.target.kind} is unavailable.`,
+        true,
+      );
     try {
       const bridgeInput = {
         workspaceId: input.workspaceId,
@@ -724,11 +956,12 @@ export class TerminalManager {
         config: { ...this.agentBridge.getConfigurationEnvironment(), ...recovery?.record.config },
         ...(recovery?.record.sessionFile ? { sessionFile: recovery.record.sessionFile } : {}),
       };
-      const bridgeBinding = input.target.kind === 'local'
-        ? this.agentBridge.register(bridgeInput)
-        : input.target.kind === 'wsl'
-          ? await this.agentBridge.registerWsl(input.target.distro, bridgeInput)
-          : undefined;
+      const bridgeBinding =
+        input.target.kind === 'local'
+          ? this.agentBridge.register(bridgeInput)
+          : input.target.kind === 'wsl'
+            ? await this.agentBridge.registerWsl(input.target.distro, bridgeInput)
+            : undefined;
       let processHandle: TerminalProcessHandle;
       let recoveryLaunchFailed = false;
       const agentLaunch = recovery
@@ -775,7 +1008,8 @@ export class TerminalManager {
       const priorHistory = shouldReplayPriorTerminalHistory(Boolean(recovery), recoveryLaunchFailed)
         ? this.history.read(input.workspaceId, input.paneId)
         : '';
-      if (priorHistory) model.write(`${priorHistory}\r\n\x1b[2m── previous session ended ──\x1b[0m\r\n`);
+      if (priorHistory)
+        model.write(`${priorHistory}\r\n\x1b[2m── previous session ended ──\x1b[0m\r\n`);
       if (providerLaunchFailureMessage) {
         await model.write(`\x1b[33m${providerLaunchFailureMessage}\x1b[0m\r\n`);
       }
@@ -788,26 +1022,34 @@ export class TerminalManager {
         resumeProducer: () => processHandle.resume(),
       });
       let resolveExit!: () => void;
-      const exitPromise = new Promise<void>((resolve) => { resolveExit = resolve; });
+      const exitPromise = new Promise<void>((resolve) => {
+        resolveExit = resolve;
+      });
       const running = TerminalSessionSchema.parse({
         ...creating,
         state: 'running',
         process: processHandle.identity,
-        ...(agentLaunch ? {
-          agent: {
-            ...creating.agent,
-            kind: agentLaunch.agent,
-            activity: 'idle',
-            generation: 1,
-            statusSequence: 0,
-            ...(creating.agent?.customTitle ? { customTitle: creating.agent.customTitle } : {}),
-            ...(creating.agent?.lastResponseAt ? { lastResponseAt: creating.agent.lastResponseAt } : {}),
-            // Native resume already has an exact identity; a new hook may not
-            // arrive until the user submits another prompt.
-            ...(recovery && !recoveryLaunchFailed ? { providerSessionId: recovery.record.providerSessionId } : {}),
-            updatedAt: new Date().toISOString(),
-          },
-        } : {}),
+        ...(agentLaunch
+          ? {
+              agent: {
+                ...creating.agent,
+                kind: agentLaunch.agent,
+                activity: 'idle',
+                generation: 1,
+                statusSequence: 0,
+                ...(creating.agent?.customTitle ? { customTitle: creating.agent.customTitle } : {}),
+                ...(creating.agent?.lastResponseAt
+                  ? { lastResponseAt: creating.agent.lastResponseAt }
+                  : {}),
+                // Native resume already has an exact identity; a new hook may not
+                // arrive until the user submits another prompt.
+                ...(recovery && !recoveryLaunchFailed
+                  ? { providerSessionId: recovery.record.providerSessionId }
+                  : {}),
+                updatedAt: new Date().toISOString(),
+              },
+            }
+          : {}),
         ...(input.target.kind === 'ssh' ? { remoteVerdict: 'live' } : {}),
       });
       managed = {
@@ -857,7 +1099,9 @@ export class TerminalManager {
           }
         });
       });
-      managed.disposeExit = processHandle.onExit(({ code, signal }) => this.queueExit(managed, code, signal));
+      managed.disposeExit = processHandle.onExit(({ code, signal }) =>
+        this.queueExit(managed, code, signal),
+      );
       this.sessions.set(sessionId, managed);
       this.sessionsByPane.set(paneKey, sessionId);
       this.history.setActive(input.workspaceId, input.paneId, true);
@@ -879,36 +1123,50 @@ export class TerminalManager {
         session: managed.session,
         shellName: processHandle.shellName,
         disposition: 'created',
-        agentRecovery: recovery && !recoveryLaunchFailed
-          ? { status: 'attempted', agent: recovery.record.agentKind }
-          : persistedRecovery
-            ? {
-                status: 'failed',
-                agent: persistedRecovery.agentKind,
-                message: recoveryFailureMessage ?? 'The saved Agent session could not be resumed.',
-              }
-            : skippedEphemeralPi
+        agentRecovery:
+          recovery && !recoveryLaunchFailed
+            ? { status: 'attempted', agent: recovery.record.agentKind }
+            : persistedRecovery
               ? {
-                  status: 'skipped',
-                  agent: 'pi',
-                  message: 'Pi had not created a persisted session file before the previous Terminal ended.',
+                  status: 'failed',
+                  agent: persistedRecovery.agentKind,
+                  message:
+                    recoveryFailureMessage ?? 'The saved Agent session could not be resumed.',
                 }
-            : { status: 'none' },
+              : skippedEphemeralPi
+                ? {
+                    status: 'skipped',
+                    agent: 'pi',
+                    message:
+                      'Pi had not created a persisted session file before the previous Terminal ended.',
+                  }
+                : { status: 'none' },
       };
     } catch (error) {
       const failed = TerminalSessionSchema.parse({
         ...creating,
         state: 'failed',
         exitedAt: new Date().toISOString(),
-        exit: { reason: 'spawn-failed', ...(input.target.kind === 'ssh' ? { remoteVerdict: 'unverifiable' } : {}) },
+        exit: {
+          reason: 'spawn-failed',
+          ...(input.target.kind === 'ssh' ? { remoteVerdict: 'unverifiable' } : {}),
+        },
       });
       this.publishSession(failed);
       if (error instanceof HearthRuntimeError) throw error;
-      throw new HearthRuntimeError('TERMINAL_SPAWN_FAILED', error instanceof Error ? error.message : String(error), true);
+      throw new HearthRuntimeError(
+        'TERMINAL_SPAWN_FAILED',
+        error instanceof Error ? error.message : String(error),
+        true,
+      );
     }
   }
 
-  private async closeManaged(managed: ManagedSession, deleteHistory: boolean, reason: 'user-closed' | 'application-shutdown'): Promise<TerminalCloseResult> {
+  private async closeManaged(
+    managed: ManagedSession,
+    deleteHistory: boolean,
+    reason: 'user-closed' | 'application-shutdown',
+  ): Promise<TerminalCloseResult> {
     if (managed.session.state === 'exited') {
       if (deleteHistory) this.history.delete(managed.session.workspaceId, managed.session.paneId);
       this.cleanupManaged(managed);
@@ -927,7 +1185,10 @@ export class TerminalManager {
     } catch (error) {
       if (!(await waitForExitOrTimeout(managed.exitPromise, 50))) throw error;
     }
-    const exitedAfterHangup = await waitForExitOrTimeout(managed.exitPromise, CLOSE_HANGUP_GRACE_MS);
+    const exitedAfterHangup = await waitForExitOrTimeout(
+      managed.exitPromise,
+      CLOSE_HANGUP_GRACE_MS,
+    );
     if (!exitedAfterHangup) {
       try {
         managed.process.signal('SIGTERM');
@@ -946,10 +1207,19 @@ export class TerminalManager {
       try {
         managed.process.signal('SIGKILL');
         managed.forced = true;
-      } catch { /* Exit confirmation below handles an unavailable ownership boundary. */ }
-      const confirmed = await waitForExitOrTimeout(managed.exitPromise, CLOSE_CONFIRM_MS - CLOSE_GRACE_MS);
+      } catch {
+        /* Exit confirmation below handles an unavailable ownership boundary. */
+      }
+      const confirmed = await waitForExitOrTimeout(
+        managed.exitPromise,
+        CLOSE_CONFIRM_MS - CLOSE_GRACE_MS,
+      );
       if (!confirmed) {
-        throw new HearthRuntimeError('TERMINAL_SHUTDOWN_INCOMPLETE', 'Terminal process did not exit.', true);
+        throw new HearthRuntimeError(
+          'TERMINAL_SHUTDOWN_INCOMPLETE',
+          'Terminal process did not exit.',
+          true,
+        );
       }
     }
     if (deleteHistory) this.history.delete(managed.session.workspaceId, managed.session.paneId);
@@ -971,8 +1241,14 @@ export class TerminalManager {
     if (managed.session.state === 'exited') return;
     const inferred = inferTerminalExit(managed.session.target, code, signal);
     const exit = managed.closingReason
-      ? { code, ...(signal !== undefined ? { signal: String(signal) } : {}), reason: managed.closingReason,
-          ...(managed.session.target.kind === 'ssh' ? { remoteVerdict: 'unverifiable' as const } : {}) }
+      ? {
+          code,
+          ...(signal !== undefined ? { signal: String(signal) } : {}),
+          reason: managed.closingReason,
+          ...(managed.session.target.kind === 'ssh'
+            ? { remoteVerdict: 'unverifiable' as const }
+            : {}),
+        }
       : inferred;
     managed.session = TerminalSessionSchema.parse({
       ...managed.session,
@@ -980,9 +1256,15 @@ export class TerminalManager {
       state: 'exited',
       exitedAt: new Date().toISOString(),
       exit,
-      ...(managed.session.target.kind === 'ssh' ? { remoteVerdict: exit.remoteVerdict ?? 'unverifiable' } : {}),
+      ...(managed.session.target.kind === 'ssh'
+        ? { remoteVerdict: exit.remoteVerdict ?? 'unverifiable' }
+        : {}),
     });
-    try { this.ownership.update(managed.session.id, { state: 'exited' }); } catch { /* Spawn failures never register ownership. */ }
+    try {
+      this.ownership.update(managed.session.id, { state: 'exited' });
+    } catch {
+      /* Spawn failures never register ownership. */
+    }
     this.events.publish({
       eventId: randomUUID(),
       createdAt: new Date().toISOString(),
@@ -1015,13 +1297,32 @@ export class TerminalManager {
   private publishSession(session: TerminalSession): void {
     const agent = session.agent;
     if (agent?.providerSessionId) {
-      const record = this.storage.getTerminalAgentRecovery?.(session.workspaceId, session.tabId, session.paneId);
-      if (record?.providerSessionId === agent.providerSessionId && record.agentKind === agent.kind) {
-        const metadata = { title: agent.chatTitle, titleSource: agent.chatTitleSource, customTitle: agent.customTitle, modelId: agent.modelId, lastResponseAt: agent.lastResponseAt };
-        if (JSON.stringify(record.metadata) !== JSON.stringify(metadata)) this.storage.saveTerminalAgentRecovery({ ...record, metadata });
+      const record = this.storage.getTerminalAgentRecovery?.(
+        session.workspaceId,
+        session.tabId,
+        session.paneId,
+      );
+      if (
+        record?.providerSessionId === agent.providerSessionId &&
+        record.agentKind === agent.kind
+      ) {
+        const metadata = {
+          title: agent.chatTitle,
+          titleSource: agent.chatTitleSource,
+          customTitle: agent.customTitle,
+          modelId: agent.modelId,
+          lastResponseAt: agent.lastResponseAt,
+        };
+        if (JSON.stringify(record.metadata) !== JSON.stringify(metadata))
+          this.storage.saveTerminalAgentRecovery({ ...record, metadata });
       }
     }
-    this.events.publish({ eventId: randomUUID(), createdAt: new Date().toISOString(), type: 'terminal.sessionChanged', session });
+    this.events.publish({
+      eventId: randomUUID(),
+      createdAt: new Date().toISOString(),
+      type: 'terminal.sessionChanged',
+      session,
+    });
   }
 
   /** Removes normal-shell scrollback after a graceful app quit while retaining Agent recovery context. */
@@ -1053,35 +1354,59 @@ export class TerminalManager {
     if (this.recoveryAuditRunning || this.shuttingDown) return;
     this.recoveryAuditRunning = true;
     try {
-      await Promise.all([...this.sessions.values()].map(async (managed) => {
-        if (managed.session.target.kind !== 'local' || managed.session.state !== 'running') return;
-        if (managed.session.agent && Date.now() - Date.parse(managed.session.agent.updatedAt) >= 30 * 60_000 && managed.session.agent.activity !== 'unknown') {
-          managed.session = TerminalSessionSchema.parse({
-            ...managed.session,
-            agent: { ...managed.session.agent, activity: 'unknown', statusSequence: managed.session.agent.statusSequence + 1, updatedAt: new Date().toISOString() },
+      await Promise.all(
+        [...this.sessions.values()].map(async (managed) => {
+          if (managed.session.target.kind !== 'local' || managed.session.state !== 'running')
+            return;
+          if (
+            managed.session.agent &&
+            Date.now() - Date.parse(managed.session.agent.updatedAt) >= 30 * 60_000 &&
+            managed.session.agent.activity !== 'unknown'
+          ) {
+            managed.session = TerminalSessionSchema.parse({
+              ...managed.session,
+              agent: {
+                ...managed.session.agent,
+                activity: 'unknown',
+                statusSequence: managed.session.agent.statusSequence + 1,
+                updatedAt: new Date().toISOString(),
+              },
+            });
+            this.publishSession(managed.session);
+          }
+          if (managed.session.agent)
+            await this.inspectAgentForeground(managed, managed.session.agent.generation, 'audit');
+          if (this.shuttingDown || managed.session.state !== 'running') return;
+          if (managed.session.agent?.providerSessionId)
+            void this.refreshAgentChatTitle(managed, false);
+          const record = this.storage.getTerminalAgentRecovery(
+            managed.session.workspaceId,
+            managed.session.tabId,
+            managed.session.paneId,
+          );
+          if (!record) return;
+          if (shouldRetainInactiveAgentRecovery(record.status)) return;
+          const activity = await managed.process
+            .inspectClose()
+            .catch(() => ({ requiresConfirmation: true }));
+          // An inspection started while running may complete after shutdown has
+          // saved a checkpoint and terminated the process. It is no longer exit evidence.
+          if (this.shuttingDown || managed.session.state !== 'running') return;
+          if (!activity.requiresConfirmation) {
+            this.storage.deleteTerminalAgentRecovery(
+              record.workspaceId,
+              record.tabId,
+              record.paneId,
+            );
+            return;
+          }
+          this.storage.saveTerminalAgentRecovery({
+            ...record,
+            status: 'live',
+            updatedAt: new Date().toISOString(),
           });
-          this.publishSession(managed.session);
-        }
-        if (managed.session.agent) await this.inspectAgentForeground(managed, managed.session.agent.generation, 'audit');
-        if (this.shuttingDown || managed.session.state !== 'running') return;
-        if (managed.session.agent?.providerSessionId) void this.refreshAgentChatTitle(managed, false);
-        const record = this.storage.getTerminalAgentRecovery(
-          managed.session.workspaceId,
-          managed.session.tabId,
-          managed.session.paneId,
-        );
-        if (!record) return;
-        if (shouldRetainInactiveAgentRecovery(record.status)) return;
-        const activity = await managed.process.inspectClose().catch(() => ({ requiresConfirmation: true }));
-        // An inspection started while running may complete after shutdown has
-        // saved a checkpoint and terminated the process. It is no longer exit evidence.
-        if (this.shuttingDown || managed.session.state !== 'running') return;
-        if (!activity.requiresConfirmation) {
-          this.storage.deleteTerminalAgentRecovery(record.workspaceId, record.tabId, record.paneId);
-          return;
-        }
-        this.storage.saveTerminalAgentRecovery({ ...record, status: 'live', updatedAt: new Date().toISOString() });
-      }));
+        }),
+      );
     } finally {
       this.recoveryAuditRunning = false;
     }
@@ -1091,7 +1416,8 @@ export class TerminalManager {
   private scheduleAgentInspection(managed: ManagedSession, reason: AgentInspectionReason): void {
     if (managed.session.target.kind !== 'local' || managed.session.state !== 'running') return;
     if (reason === 'command-finished' && !managed.session.agent) return;
-    if (reason === 'command-started' || reason === 'input-boundary') managed.agentExitConfirmed = false;
+    if (reason === 'command-started' || reason === 'input-boundary')
+      managed.agentExitConfirmed = false;
     if (managed.agentInspectionTimer) clearTimeout(managed.agentInspectionTimer);
     const expectedGeneration = managed.session.agent?.generation ?? 0;
     managed.agentInspectionTimer = setTimeout(() => {
@@ -1110,16 +1436,23 @@ export class TerminalManager {
     retryDelays: readonly number[] = [],
   ): Promise<void> {
     const inspection = ++managed.agentInspectionGeneration;
-    const observed = await managed.process.inspectForeground().catch(() => ({ kind: 'unknown' as const }));
+    const observed = await managed.process
+      .inspectForeground()
+      .catch(() => ({ kind: 'unknown' as const }));
     if (
-      managed.session.state !== 'running'
-      || inspection !== managed.agentInspectionGeneration
-      || (managed.session.agent?.generation ?? 0) !== expectedGeneration
-    ) return;
-    const launchMayStillBeStarting = observed.kind === 'shell'
-      && !managed.session.agent
-      && (reason === 'command-started' || reason === 'input-boundary');
-    if ((observed.kind === 'unknown' || observed.kind === 'other' || launchMayStillBeStarting) && retryDelays.length > 0) {
+      managed.session.state !== 'running' ||
+      inspection !== managed.agentInspectionGeneration ||
+      (managed.session.agent?.generation ?? 0) !== expectedGeneration
+    )
+      return;
+    const launchMayStillBeStarting =
+      observed.kind === 'shell' &&
+      !managed.session.agent &&
+      (reason === 'command-started' || reason === 'input-boundary');
+    if (
+      (observed.kind === 'unknown' || observed.kind === 'other' || launchMayStillBeStarting) &&
+      retryDelays.length > 0
+    ) {
       managed.agentInspectionTimer = setTimeout(() => {
         managed.agentInspectionTimer = undefined;
         void this.inspectAgentForeground(managed, expectedGeneration, reason, retryDelays.slice(1));
@@ -1131,7 +1464,13 @@ export class TerminalManager {
       managed.agentExitConfirmed = false;
       managed.session = TerminalSessionSchema.parse({
         ...managed.session,
-        ...(isShellFallbackTitle(managed.session.terminalTitle, managed.shellName, managed.session.cwd) ? { terminalTitle: undefined } : {}),
+        ...(isShellFallbackTitle(
+          managed.session.terminalTitle,
+          managed.shellName,
+          managed.session.cwd,
+        )
+          ? { terminalTitle: undefined }
+          : {}),
         agent: {
           kind: observed.agent,
           activity: 'unknown',
@@ -1168,23 +1507,31 @@ export class TerminalManager {
       managed.agentFallbackTimer = undefined;
     }
     if (
-      managed.process.commandMarkers
-      || managed.session.target.kind !== 'local'
-      || managed.session.state !== 'running'
-      || !managed.session.agent
-      || this.sessions.get(managed.session.id) !== managed
-    ) return;
+      managed.process.commandMarkers ||
+      managed.session.target.kind !== 'local' ||
+      managed.session.state !== 'running' ||
+      !managed.session.agent ||
+      this.sessions.get(managed.session.id) !== managed
+    )
+      return;
     managed.agentFallbackTimer = setTimeout(() => {
       managed.agentFallbackTimer = undefined;
-      void this.inspectAgentForeground(managed, managed.session.agent?.generation ?? 0, 'fallback')
-        .finally(() => this.syncFallbackInspection(managed));
+      void this.inspectAgentForeground(
+        managed,
+        managed.session.agent?.generation ?? 0,
+        'fallback',
+      ).finally(() => this.syncFallbackInspection(managed));
     }, AGENT_FALLBACK_INSPECTION_MS);
     managed.agentFallbackTimer.unref?.();
   }
 
   private require(sessionId: string): ManagedSession {
     const managed = this.sessions.get(sessionId);
-    if (!managed) throw new HearthRuntimeError('TERMINAL_SESSION_NOT_FOUND', `Terminal session ${sessionId} does not exist.`);
+    if (!managed)
+      throw new HearthRuntimeError(
+        'TERMINAL_SESSION_NOT_FOUND',
+        `Terminal session ${sessionId} does not exist.`,
+      );
     return managed;
   }
 
@@ -1210,14 +1557,17 @@ export class TerminalManager {
     }
   }
 
-  private paneKey(input: Pick<TerminalCreateParams | TerminalSession, 'workspaceId' | 'tabId' | 'paneId'>): string {
+  private paneKey(
+    input: Pick<TerminalCreateParams | TerminalSession, 'workspaceId' | 'tabId' | 'paneId'>,
+  ): string {
     return `${input.workspaceId}\0${input.tabId}\0${input.paneId}`;
   }
 
   /** Refreshes a live Agent title while fencing exits, replacements, and stale asynchronous reads. */
   private async refreshAgentChatTitle(managed: ManagedSession, immediate: boolean): Promise<void> {
     const agent = managed.session.agent;
-    if (!agent?.providerSessionId || !managed.bridgeToken || managed.agentTitleRefreshPending) return;
+    if (!agent?.providerSessionId || !managed.bridgeToken || managed.agentTitleRefreshPending)
+      return;
     if (!immediate && Date.now() - managed.agentTitleRefreshedAt < AGENT_TITLE_REFRESH_MS) return;
     managed.agentTitleRefreshPending = true;
     managed.agentTitleRefreshedAt = Date.now();
@@ -1232,14 +1582,29 @@ export class TerminalManager {
       );
       const current = managed.session.agent;
       if (
-        !resolved
-        || requestGeneration !== managed.agentTitleRefreshGeneration
-        || current?.generation !== expectedAgentGeneration
-        || current.providerSessionId !== expectedProviderSessionId
-        || managed.session.state !== 'running'
-      ) return;
-      const title = mergeAgentChatTitle(current.chatTitle && current.chatTitleSource ? { title: current.chatTitle, source: current.chatTitleSource } : undefined, resolved.title, false);
-      const metadata = { ...current, ...(title ? { chatTitle: title.title, chatTitleSource: title.source } : {}), ...(resolved.modelId ? { modelId: resolved.modelId } : {}), ...(resolved.lastResponseAt && (!current.lastResponseAt || resolved.lastResponseAt > current.lastResponseAt) ? { lastResponseAt: resolved.lastResponseAt } : {}) };
+        !resolved ||
+        requestGeneration !== managed.agentTitleRefreshGeneration ||
+        current?.generation !== expectedAgentGeneration ||
+        current.providerSessionId !== expectedProviderSessionId ||
+        managed.session.state !== 'running'
+      )
+        return;
+      const title = mergeAgentChatTitle(
+        current.chatTitle && current.chatTitleSource
+          ? { title: current.chatTitle, source: current.chatTitleSource }
+          : undefined,
+        resolved.title,
+        false,
+      );
+      const metadata = {
+        ...current,
+        ...(title ? { chatTitle: title.title, chatTitleSource: title.source } : {}),
+        ...(resolved.modelId ? { modelId: resolved.modelId } : {}),
+        ...(resolved.lastResponseAt &&
+        (!current.lastResponseAt || resolved.lastResponseAt > current.lastResponseAt)
+          ? { lastResponseAt: resolved.lastResponseAt }
+          : {}),
+      };
       if (JSON.stringify(metadata) === JSON.stringify(current)) return;
       managed.session = TerminalSessionSchema.parse({
         ...managed.session,
@@ -1249,23 +1614,46 @@ export class TerminalManager {
     } finally {
       if (requestGeneration === managed.agentTitleRefreshGeneration) {
         managed.agentTitleRefreshPending = false;
-        if (managed.session.state === 'running' && managed.session.agent?.providerSessionId !== expectedProviderSessionId) void this.refreshAgentChatTitle(managed, true);
+        if (
+          managed.session.state === 'running' &&
+          managed.session.agent?.providerSessionId !== expectedProviderSessionId
+        )
+          void this.refreshAgentChatTitle(managed, true);
       }
     }
   }
 
   private async resolveCwd(input: TerminalCreateParams): Promise<string> {
     if (input.target.kind === 'ssh') return homedir();
-    const cwd = input.cwd.kind === 'fixed' ? input.cwd.path : this.storage.getWorkspace(input.workspaceId)?.path;
-    if (!cwd) throw new HearthRuntimeError('TERMINAL_CWD_UNAVAILABLE', 'Terminal workspace directory is unavailable.', true);
+    const cwd =
+      input.cwd.kind === 'fixed'
+        ? input.cwd.path
+        : this.storage.getWorkspace(input.workspaceId)?.path;
+    if (!cwd)
+      throw new HearthRuntimeError(
+        'TERMINAL_CWD_UNAVAILABLE',
+        'Terminal workspace directory is unavailable.',
+        true,
+      );
     if (input.target.kind === 'local') {
-      try { await access(cwd); } catch { throw new HearthRuntimeError('TERMINAL_CWD_UNAVAILABLE', `Cannot access terminal cwd ${cwd}.`, true); }
+      try {
+        await access(cwd);
+      } catch {
+        throw new HearthRuntimeError(
+          'TERMINAL_CWD_UNAVAILABLE',
+          `Cannot access terminal cwd ${cwd}.`,
+          true,
+        );
+      }
     }
     return cwd;
   }
 }
 
-const PROVIDER_TERMINAL_TITLES: Record<NonNullable<TerminalSession['agent']>['kind'], readonly string[]> = {
+const PROVIDER_TERMINAL_TITLES: Record<
+  NonNullable<TerminalSession['agent']>['kind'],
+  readonly string[]
+> = {
   codex: ['codex'],
   claude: ['claude', 'claude code'],
   opencode: ['opencode'],
@@ -1288,7 +1676,8 @@ export function terminalTitleAfterAgentExit(
   cwd: string,
 ): string {
   const normalized = currentTitle?.trim().toLowerCase();
-  if (currentTitle && normalized && !PROVIDER_TERMINAL_TITLES[agent].includes(normalized)) return currentTitle;
+  if (currentTitle && normalized && !PROVIDER_TERMINAL_TITLES[agent].includes(normalized))
+    return currentTitle;
   return `${basename(shellName)} in ${basename(cwd) || cwd}`;
 }
 

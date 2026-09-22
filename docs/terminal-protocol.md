@@ -22,35 +22,35 @@ Each Runtime process generates a new `runtimeInstanceId`. Main rejects an incomp
 type TerminalExecutionTarget =
   | { kind: 'local' }
   | { kind: 'wsl'; distro: string }
-  | { kind: 'ssh'; connectionProfileId: SshConnectionProfileId }
+  | { kind: 'ssh'; connectionProfileId: SshConnectionProfileId };
 
 interface TerminalPaneConfig {
-  id: TerminalPaneId
-  target: TerminalExecutionTarget
-  shellProfileId?: ShellProfileId
-  cwd: { kind: 'workspace' } | { kind: 'fixed'; path: string }
-  createdAt: string
+  id: TerminalPaneId;
+  target: TerminalExecutionTarget;
+  shellProfileId?: ShellProfileId;
+  cwd: { kind: 'workspace' } | { kind: 'fixed'; path: string };
+  createdAt: string;
 }
 
 type TerminalLayoutNode =
   | { kind: 'leaf'; paneId: TerminalPaneId }
   | {
-      kind: 'split'
-      direction: 'horizontal' | 'vertical'
-      ratio: number
-      first: TerminalLayoutNode
-      second: TerminalLayoutNode
-    }
+      kind: 'split';
+      direction: 'horizontal' | 'vertical';
+      ratio: number;
+      first: TerminalLayoutNode;
+      second: TerminalLayoutNode;
+    };
 
 interface TerminalTab {
-  id: TerminalTabId
-  kind: 'terminal'
-  title: string
-  customTitle: string | null
-  createdAt: string
-  activePaneId: TerminalPaneId
-  layout: TerminalLayoutNode
-  panes: TerminalPaneConfig[]
+  id: TerminalTabId;
+  kind: 'terminal';
+  title: string;
+  customTitle: string | null;
+  createdAt: string;
+  activePaneId: TerminalPaneId;
+  layout: TerminalLayoutNode;
+  panes: TerminalPaneConfig[];
 }
 ```
 
@@ -76,38 +76,38 @@ All textual SSH fields reject NUL and line breaks. A config-backed target requir
 
 SSH Runtime methods:
 
-| Method | Purpose |
-| --- | --- |
-| `sshTarget.list` | List persisted targets. |
-| `sshTarget.add` | Add one validated target. |
-| `sshTarget.update` | Apply a validated partial update. |
-| `sshTarget.remove` | Remove a target by ID. |
+| Method                      | Purpose                                                      |
+| --------------------------- | ------------------------------------------------------------ |
+| `sshTarget.list`            | List persisted targets.                                      |
+| `sshTarget.add`             | Add one validated target.                                    |
+| `sshTarget.update`          | Apply a validated partial update.                            |
+| `sshTarget.remove`          | Remove a target by ID.                                       |
 | `sshTarget.listConfigHosts` | Return at most 100 matching named OpenSSH hosts plus counts. |
-| `sshTarget.importConfig` | Explicitly import all or selected aliases. |
-| `sshTarget.resolve` | Resolve one target to non-secret OpenSSH configuration. |
+| `sshTarget.importConfig`    | Explicitly import all or selected aliases.                   |
+| `sshTarget.resolve`         | Resolve one target to non-secret OpenSSH configuration.      |
 
 ## Runtime session model
 
 ```ts
-type TerminalSessionState = 'creating' | 'running' | 'closing' | 'exited' | 'failed'
-type TerminalRemoteVerdict = 'live' | 'unverifiable' | 'exited'
+type TerminalSessionState = 'creating' | 'running' | 'closing' | 'exited' | 'failed';
+type TerminalRemoteVerdict = 'live' | 'unverifiable' | 'exited';
 
 interface TerminalSession {
-  id: TerminalSessionId
-  runtimeInstanceId: RuntimeInstanceId
-  workspaceId: WorkspaceId
-  tabId: TerminalTabId
-  paneId: TerminalPaneId
-  target: TerminalExecutionTarget
-  state: TerminalSessionState
-  cols: number
-  rows: number
-  cwd: string
-  process?: { pid: number; creationTime: number }
-  createdAt: string
-  exitedAt?: string
-  exit?: TerminalExit
-  remoteVerdict?: TerminalRemoteVerdict
+  id: TerminalSessionId;
+  runtimeInstanceId: RuntimeInstanceId;
+  workspaceId: WorkspaceId;
+  tabId: TerminalTabId;
+  paneId: TerminalPaneId;
+  target: TerminalExecutionTarget;
+  state: TerminalSessionState;
+  cols: number;
+  rows: number;
+  cwd: string;
+  process?: { pid: number; creationTime: number };
+  createdAt: string;
+  exitedAt?: string;
+  exit?: TerminalExit;
+  remoteVerdict?: TerminalRemoteVerdict;
 }
 ```
 
@@ -126,23 +126,23 @@ An SSH exit may include a remote verdict. Losing or forcibly closing the local t
 
 Every method has an independent params schema in `RuntimeRequestSchema` and an independent result schema in `RuntimeResultSchemas`.
 
-| Method | Key input | Result or effect |
-| --- | --- | --- |
-| `terminal.create` | Workspace, tab, pane, target, cwd, dimensions | Session, Shell name, `created | existing`, and Agent recovery status |
-| `terminal.write` | Session ID and at most 64 KiB UTF-8 input | `{ accepted }` |
-| `terminal.resize` | Session ID, columns, rows | `null` |
-| `terminal.signal` | Session ID and allowed POSIX signal name | `null` |
-| `terminal.inspectClose` | Session ID | Foreground-process confirmation state, process name, and cwd |
-| `terminal.close` | Session ID, history policy, optional confirmation | Exited session result |
-| `terminal.closeTab` | Workspace, tab, optional confirmation | `confirmation-required` with all processes, or `closed` |
-| `terminal.list` | Optional Workspace and tab filters | Current Runtime sessions |
-| `terminal.getSnapshot` | Session ID and optional scrollback rows | Authoritative Terminal snapshot |
-| `terminal.ackData` | Session ID, cumulative sequence and processed bytes | `null` |
-| `terminal.setVisibility` | Session ID and visibility | Advisory idempotent visibility update |
-| `terminal.clear` | Session ID | New through-sequence after all retained output is cleared |
-| `terminal.classifyLinkTarget` | Session ID and visible path text | Non-sensitive classification and short-lived resolution ID |
-| `terminal.resolveLinkTarget` | Session ID, same path text, resolution ID | Revalidated native target for privileged Main use |
-| `terminal.shutdownAll` | Empty params | Per-session exited/closing shutdown results |
+| Method                        | Key input                                           | Result or effect                                             |
+| ----------------------------- | --------------------------------------------------- | ------------------------------------------------------------ |
+| `terminal.create`             | Workspace, tab, pane, target, cwd, dimensions       | Session, Shell name, `created                                | existing`, and Agent recovery status |
+| `terminal.write`              | Session ID and at most 64 KiB UTF-8 input           | `{ accepted }`                                               |
+| `terminal.resize`             | Session ID, columns, rows                           | `null`                                                       |
+| `terminal.signal`             | Session ID and allowed POSIX signal name            | `null`                                                       |
+| `terminal.inspectClose`       | Session ID                                          | Foreground-process confirmation state, process name, and cwd |
+| `terminal.close`              | Session ID, history policy, optional confirmation   | Exited session result                                        |
+| `terminal.closeTab`           | Workspace, tab, optional confirmation               | `confirmation-required` with all processes, or `closed`      |
+| `terminal.list`               | Optional Workspace and tab filters                  | Current Runtime sessions                                     |
+| `terminal.getSnapshot`        | Session ID and optional scrollback rows             | Authoritative Terminal snapshot                              |
+| `terminal.ackData`            | Session ID, cumulative sequence and processed bytes | `null`                                                       |
+| `terminal.setVisibility`      | Session ID and visibility                           | Advisory idempotent visibility update                        |
+| `terminal.clear`              | Session ID                                          | New through-sequence after all retained output is cleared    |
+| `terminal.classifyLinkTarget` | Session ID and visible path text                    | Non-sensitive classification and short-lived resolution ID   |
+| `terminal.resolveLinkTarget`  | Session ID, same path text, resolution ID           | Revalidated native target for privileged Main use            |
+| `terminal.shutdownAll`        | Empty params                                        | Per-session exited/closing shutdown results                  |
 
 `terminal.create` is idempotent by `(workspaceId, tabId, paneId)`. A pending create is shared, and an existing viable session returns `existing`. Once close starts, new writes fail with `TERMINAL_NOT_WRITABLE`.
 
@@ -177,7 +177,7 @@ type TerminalRuntimeEvent =
   | { type: 'terminal.exit'; sessionId; lastSequence; exit; eventId; createdAt }
   | { type: 'terminal.snapshotRequired'; sessionId; reason; latestSequence; eventId; createdAt }
   | { type: 'terminal.sessionChanged'; session; eventId; createdAt }
-  | { type: 'terminal.runtimeLost'; runtimeInstanceId; eventId; createdAt }
+  | { type: 'terminal.runtimeLost'; runtimeInstanceId; eventId; createdAt };
 ```
 
 `terminal.data.sequence` is per session and differs from the Runtime-global envelope sequence. Snapshot-required reasons are:

@@ -1,4 +1,4 @@
-"use client";
+'use client';
 // beui.dev/components/agents/tool-result
 
 import {
@@ -13,8 +13,8 @@ import {
   RotateCcw,
   SquareTerminal,
   Wrench,
-} from "@hearth/ui/components/agents/hugeicons";
-import { motion, useReducedMotion } from "motion/react";
+} from '@hearth/ui/components/agents/hugeicons';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   type ReactNode,
   useCallback,
@@ -23,18 +23,15 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-} from "react";
-import {
-  AgentCode,
-  type AgentCodeLanguage,
-} from "@hearth/ui/components/agents/agent-code";
-import { ActionSwapRollText } from "@hearth/ui/components/motion/action-swap-roll";
-import { AgentDisclosure } from "@hearth/ui/components/agents/agent-disclosure";
-import { SPRING_PRESS, SPRING_SWAP } from "@hearth/ui/lib/ease";
-import { cn } from "@hearth/ui/lib/utils";
+} from 'react';
+import { AgentCode, type AgentCodeLanguage } from '@hearth/ui/components/agents/agent-code';
+import { ActionSwapRollText } from '@hearth/ui/components/motion/action-swap-roll';
+import { AgentDisclosure } from '@hearth/ui/components/agents/agent-disclosure';
+import { SPRING_PRESS, SPRING_SWAP } from '@hearth/ui/lib/ease';
+import { cn } from '@hearth/ui/lib/utils';
 
-export type ToolResultStatus = "running" | "success" | "error" | "cancelled";
-export type ToolResultKind = "terminal" | "request" | "custom";
+export type ToolResultStatus = 'running' | 'success' | 'error' | 'cancelled';
+export type ToolResultKind = 'terminal' | 'request' | 'custom';
 
 export interface ToolResultProps {
   tool: ReactNode;
@@ -63,49 +60,41 @@ export interface ToolResultOutputProps {
 }
 
 function getStatusLabel(status: ToolResultStatus) {
-  if (status === "running") return "Running";
-  if (status === "success") return "Completed";
-  if (status === "error") return "Failed";
-  return "Cancelled";
+  if (status === 'running') return 'Running';
+  if (status === 'success') return 'Completed';
+  if (status === 'error') return 'Failed';
+  return 'Cancelled';
 }
 
 function getSwapKey(value: ReactNode, fallback: string) {
-  return typeof value === "string" || typeof value === "number"
-    ? String(value)
-    : fallback;
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : fallback;
 }
 
 function getStatusClass(status: ToolResultStatus) {
-  if (status === "running") {
-    return "text-blue-600 dark:text-blue-400";
+  if (status === 'running') {
+    return 'text-blue-600 dark:text-blue-400';
   }
-  if (status === "success") {
-    return "text-emerald-600 dark:text-emerald-400";
+  if (status === 'success') {
+    return 'text-emerald-600 dark:text-emerald-400';
   }
-  if (status === "error") {
-    return "text-rose-600 dark:text-rose-400";
+  if (status === 'error') {
+    return 'text-rose-600 dark:text-rose-400';
   }
-  return "text-muted-foreground";
+  return 'text-muted-foreground';
 }
 
 function KindIcon({ kind }: { kind: ToolResultKind }) {
-  if (kind === "terminal") return <SquareTerminal className="size-4" />;
-  if (kind === "request") return <Braces className="size-4" />;
+  if (kind === 'terminal') return <SquareTerminal className="size-4" />;
+  if (kind === 'request') return <Braces className="size-4" />;
   return <Wrench className="size-4" />;
 }
 
-function StatusIcon({
-  status,
-  reduce,
-}: {
-  status: ToolResultStatus;
-  reduce: boolean;
-}) {
-  if (status === "running") {
-    return <LoaderCircle className={cn("size-3", !reduce && "animate-spin")} />;
+function StatusIcon({ status, reduce }: { status: ToolResultStatus; reduce: boolean }) {
+  if (status === 'running') {
+    return <LoaderCircle className={cn('size-3', !reduce && 'animate-spin')} />;
   }
-  if (status === "success") return <CircleCheck className="size-3" />;
-  if (status === "error") return <CircleX className="size-3" />;
+  if (status === 'success') return <CircleCheck className="size-3" />;
+  if (status === 'error') return <CircleX className="size-3" />;
   return <Ban className="size-3" />;
 }
 
@@ -137,17 +126,14 @@ function ToolResultAction({
 
 export function ToolResultOutput({
   children,
-  language = "bash",
+  language = 'bash',
   className,
 }: ToolResultOutputProps) {
   return (
     <AgentCode
       code={children}
       language={language}
-      className={cn(
-        "whitespace-pre-wrap break-words text-foreground/80",
-        className,
-      )}
+      className={cn('whitespace-pre-wrap break-words text-foreground/80', className)}
     />
   );
 }
@@ -156,8 +142,8 @@ export function ToolResult({
   tool,
   title,
   children,
-  status = "running",
-  kind = "custom",
+  status = 'running',
+  kind = 'custom',
   meta,
   icon,
   open,
@@ -181,7 +167,7 @@ export function ToolResult({
   const [copied, setCopied] = useState(false);
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const currentOpen = open ?? internalOpen;
-  const running = status === "running";
+  const running = status === 'running';
   const canCopy = Boolean(copyText || onCopy);
   const titleKey = getSwapKey(title, status);
   const metaKey = getSwapKey(meta, `${status}-meta`);
@@ -197,14 +183,10 @@ export function ToolResult({
   );
 
   useEffect(() => {
-    if (previousStatus.current !== "running" && status === "running") {
+    if (previousStatus.current !== 'running' && status === 'running') {
       setOpen(true);
     }
-    if (
-      previousStatus.current === "running" &&
-      status !== "running" &&
-      collapseOnComplete
-    ) {
+    if (previousStatus.current === 'running' && status !== 'running' && collapseOnComplete) {
       setOpen(false);
     }
     previousStatus.current = status;
@@ -222,10 +204,10 @@ export function ToolResult({
     if (!viewport || !currentOpen || !running) return;
 
     const frame = requestAnimationFrame(() => {
-      if (typeof viewport.scrollTo === "function") {
+      if (typeof viewport.scrollTo === 'function') {
         viewport.scrollTo({
           top: viewport.scrollHeight,
-          behavior: reduce ? "auto" : "smooth",
+          behavior: reduce ? 'auto' : 'smooth',
         });
       } else {
         viewport.scrollTop = viewport.scrollHeight;
@@ -244,11 +226,7 @@ export function ToolResult({
   }, [copyText, onCopy]);
 
   return (
-    <div
-      data-state={status}
-      aria-busy={running}
-      className={cn("w-full text-sm", className)}
-    >
+    <div data-state={status} aria-busy={running} className={cn('w-full text-sm', className)}>
       <button
         id={triggerId}
         type="button"
@@ -265,26 +243,20 @@ export function ToolResult({
         </span>
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
           <span className="min-w-0 truncate font-medium text-foreground/90">
-            <ActionSwapRollText value={titleKey}>
-              {title}
-            </ActionSwapRollText>
+            <ActionSwapRollText value={titleKey}>{title}</ActionSwapRollText>
           </span>
           {meta ? (
             <span className="shrink-0 text-xs text-muted-foreground/60">
-              <ActionSwapRollText value={metaKey}>
-                {meta}
-              </ActionSwapRollText>
+              <ActionSwapRollText value={metaKey}>{meta}</ActionSwapRollText>
             </span>
           ) : null}
           <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground/55">
-            <ActionSwapRollText value={toolKey}>
-              {tool}
-            </ActionSwapRollText>
+            <ActionSwapRollText value={toolKey}>{tool}</ActionSwapRollText>
           </span>
         </span>
         <span
           className={cn(
-            "inline-flex shrink-0 items-center gap-1 text-[11px] font-medium",
+            'inline-flex shrink-0 items-center gap-1 text-[11px] font-medium',
             getStatusClass(status),
           )}
         >
@@ -301,48 +273,34 @@ export function ToolResult({
         </motion.span>
       </button>
 
-      <AgentDisclosure
-        id={contentId}
-        role="region"
-        aria-labelledby={triggerId}
-        open={currentOpen}
-      >
+      <AgentDisclosure id={contentId} role="region" aria-labelledby={triggerId} open={currentOpen}>
         <div className="pl-6 pt-1.5">
           <div className="overflow-hidden rounded-xl bg-muted/80">
-          <div
-            ref={viewportRef}
-            role="log"
-            aria-live="polite"
-            className="scrollbar-hide overflow-y-auto"
-            style={{ maxHeight }}
-          >
-            <div className={cn("p-3", contentClassName)}>{children}</div>
-          </div>
+            <div
+              ref={viewportRef}
+              role="log"
+              aria-live="polite"
+              className="scrollbar-hide overflow-y-auto"
+              style={{ maxHeight }}
+            >
+              <div className={cn('p-3', contentClassName)}>{children}</div>
+            </div>
 
             {canCopy || onRetry ? (
               <div className="flex items-center gap-0.5 px-2 pb-1.5">
-              {canCopy ? (
-                <ToolResultAction
-                  label={copied ? "Copied" : "Copy result"}
-                  onClick={handleCopy}
-                >
-                  {copied ? (
-                    <Check className="size-3.5" />
-                  ) : (
-                    <Copy className="size-3.5" />
-                  )}
-                </ToolResultAction>
-              ) : null}
-              {onRetry ? (
-                <ToolResultAction label="Run again" onClick={onRetry}>
-                  <RotateCcw className="size-3.5" />
-                </ToolResultAction>
-              ) : null}
-              <span className="ml-auto text-[11px] text-muted-foreground/55">
-                <ActionSwapRollText value={status}>
-                  {statusLabel}
-                </ActionSwapRollText>
-              </span>
+                {canCopy ? (
+                  <ToolResultAction label={copied ? 'Copied' : 'Copy result'} onClick={handleCopy}>
+                    {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                  </ToolResultAction>
+                ) : null}
+                {onRetry ? (
+                  <ToolResultAction label="Run again" onClick={onRetry}>
+                    <RotateCcw className="size-3.5" />
+                  </ToolResultAction>
+                ) : null}
+                <span className="ml-auto text-[11px] text-muted-foreground/55">
+                  <ActionSwapRollText value={status}>{statusLabel}</ActionSwapRollText>
+                </span>
               </div>
             ) : null}
           </div>

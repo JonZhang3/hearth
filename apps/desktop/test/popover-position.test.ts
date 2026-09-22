@@ -21,11 +21,16 @@ const layout: PortalLayout = {
 
 describe('popover portal positioning', () => {
   test('preserves start alignment when the panel fits inside the boundary', () => {
-    expect(resolvePopoverPosition({
-      ...layout,
-      trigger: { left: 200, top: 100, width: 120, height: 32 },
-      content: { width: 300, height: 200 },
-    }, { ...options, align: 'start' })).toMatchObject({
+    expect(
+      resolvePopoverPosition(
+        {
+          ...layout,
+          trigger: { left: 200, top: 100, width: 120, height: 32 },
+          content: { width: 300, height: 200 },
+        },
+        { ...options, align: 'start' },
+      ),
+    ).toMatchObject({
       left: 200,
       align: 'start',
     });
@@ -44,12 +49,17 @@ describe('popover portal positioning', () => {
   });
 
   test('switches alignment before shifting the panel', () => {
-    expect(resolvePopoverPosition({
-      ...layout,
-      trigger: { left: 20, top: 100, width: 80, height: 32 },
-      content: { width: 300, height: 200 },
-      boundary: { left: 0, top: 0, width: 800, height: 600 },
-    }, options)).toEqual({
+    expect(
+      resolvePopoverPosition(
+        {
+          ...layout,
+          trigger: { left: 20, top: 100, width: 80, height: 32 },
+          content: { width: 300, height: 200 },
+          boundary: { left: 0, top: 0, width: 800, height: 600 },
+        },
+        options,
+      ),
+    ).toEqual({
       left: 20,
       top: 140,
       side: 'bottom',
@@ -61,12 +71,17 @@ describe('popover portal positioning', () => {
   });
 
   test('uses the minimum shift when neither alignment fits', () => {
-    expect(resolvePopoverPosition({
-      ...layout,
-      trigger: { left: 380, top: 100, width: 40, height: 32 },
-      content: { width: 780, height: 200 },
-      boundary: { left: 0, top: 0, width: 800, height: 600 },
-    }, options)).toEqual({
+    expect(
+      resolvePopoverPosition(
+        {
+          ...layout,
+          trigger: { left: 380, top: 100, width: 40, height: 32 },
+          content: { width: 780, height: 200 },
+          boundary: { left: 0, top: 0, width: 800, height: 600 },
+        },
+        options,
+      ),
+    ).toEqual({
       left: 8,
       top: 140,
       side: 'bottom',
@@ -78,10 +93,15 @@ describe('popover portal positioning', () => {
   });
 
   test('sizes and positions the panel inside a nested collision boundary', () => {
-    expect(resolvePopoverPosition({
-      ...layout,
-      boundary: { left: 560, top: 0, width: 464, height: 768 },
-    }, { ...options, collisionPadding: 12 })).toEqual({
+    expect(
+      resolvePopoverPosition(
+        {
+          ...layout,
+          boundary: { left: 560, top: 0, width: 464, height: 768 },
+        },
+        { ...options, collisionPadding: 12 },
+      ),
+    ).toEqual({
       left: 572,
       top: 252,
       side: 'top',
@@ -93,11 +113,16 @@ describe('popover portal positioning', () => {
   });
 
   test('chooses the roomier side and limits height when neither side fits', () => {
-    expect(resolvePopoverPosition({
-      ...layout,
-      trigger: { left: 300, top: 300, width: 80, height: 32 },
-      content: { width: 320, height: 760 },
-    }, options)).toEqual({
+    expect(
+      resolvePopoverPosition(
+        {
+          ...layout,
+          trigger: { left: 300, top: 300, width: 80, height: 32 },
+          content: { width: 320, height: 760 },
+        },
+        options,
+      ),
+    ).toEqual({
       left: 60,
       top: 340,
       side: 'bottom',

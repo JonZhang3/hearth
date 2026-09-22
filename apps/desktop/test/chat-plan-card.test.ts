@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { chatPlanBody, chatPlanFilename, chatPlanIsLong, chatPlanStreamingClose, chatPlanStreamingStep, chatPlanTitle, type ChatPlanStreamingState } from '../src/renderer/features/chat/chat-plan-card';
+import {
+  chatPlanBody,
+  chatPlanFilename,
+  chatPlanIsLong,
+  chatPlanStreamingClose,
+  chatPlanStreamingStep,
+  chatPlanTitle,
+  type ChatPlanStreamingState,
+} from '../src/renderer/features/chat/chat-plan-card';
 
 describe('Chat Plan card presentation', () => {
   test('promotes the first heading without repeating it in the body', () => {

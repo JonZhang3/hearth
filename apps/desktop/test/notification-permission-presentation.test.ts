@@ -12,15 +12,31 @@ const status = (patch: Partial<NotificationPermissionStatus>): NotificationPermi
 
 describe('notification permission presentation', () => {
   test('hides operating-system permission guidance when notifications are disabled by policy', () => {
-    expect(resolveNotificationPermissionPresentation(status({ authorization: 'denied' }), 'never')).toBe('hidden');
+    expect(
+      resolveNotificationPermissionPresentation(status({ authorization: 'denied' }), 'never'),
+    ).toBe('hidden');
   });
 
   test('distinguishes loading, first request, blocked, authorized, and unknown states', () => {
     expect(resolveNotificationPermissionPresentation(undefined, 'always')).toBe('checking');
-    expect(resolveNotificationPermissionPresentation(status({ authorization: 'not-determined' }), 'always')).toBe('request');
-    expect(resolveNotificationPermissionPresentation(status({ authorization: 'denied' }), 'always')).toBe('blocked');
-    expect(resolveNotificationPermissionPresentation(status({ alert: 'disabled' }), 'always')).toBe('blocked');
+    expect(
+      resolveNotificationPermissionPresentation(
+        status({ authorization: 'not-determined' }),
+        'always',
+      ),
+    ).toBe('request');
+    expect(
+      resolveNotificationPermissionPresentation(status({ authorization: 'denied' }), 'always'),
+    ).toBe('blocked');
+    expect(resolveNotificationPermissionPresentation(status({ alert: 'disabled' }), 'always')).toBe(
+      'blocked',
+    );
     expect(resolveNotificationPermissionPresentation(status({}), 'always')).toBe('authorized');
-    expect(resolveNotificationPermissionPresentation(status({ authorization: 'unknown', alert: 'unknown', authoritative: false }), 'always')).toBe('unknown');
+    expect(
+      resolveNotificationPermissionPresentation(
+        status({ authorization: 'unknown', alert: 'unknown', authoritative: false }),
+        'always',
+      ),
+    ).toBe('unknown');
   });
 });

@@ -17,11 +17,13 @@ export async function readMacApplicationIconDataUrl(
   let temporaryDirectory: string | undefined;
   try {
     const infoPlistPath = join(bundlePath, 'Contents', 'Info.plist');
-    const iconValue = (await dependencies.runCommand('/usr/libexec/PlistBuddy', [
-      '-c',
-      'Print :CFBundleIconFile',
-      infoPlistPath,
-    ])).trim();
+    const iconValue = (
+      await dependencies.runCommand('/usr/libexec/PlistBuddy', [
+        '-c',
+        'Print :CFBundleIconFile',
+        infoPlistPath,
+      ])
+    ).trim();
     const iconPath = resolveBundleIconPath(bundlePath, iconValue);
     if (!iconPath) return null;
 
@@ -44,7 +46,8 @@ export async function readMacApplicationIconDataUrl(
   } catch {
     return null;
   } finally {
-    if (temporaryDirectory) await dependencies.removeTemporaryDirectory(temporaryDirectory).catch(() => undefined);
+    if (temporaryDirectory)
+      await dependencies.removeTemporaryDirectory(temporaryDirectory).catch(() => undefined);
   }
 }
 
@@ -56,7 +59,5 @@ export function resolveBundleIconPath(bundlePath: string, iconValue: string): st
   const resourcesPath = posix.resolve(bundlePath, 'Contents', 'Resources');
   const iconPath = posix.resolve(resourcesPath, iconFile);
   const relativePath = posix.relative(resourcesPath, iconPath);
-  return relativePath && relativePath !== '..' && !relativePath.startsWith('../')
-    ? iconPath
-    : null;
+  return relativePath && relativePath !== '..' && !relativePath.startsWith('../') ? iconPath : null;
 }

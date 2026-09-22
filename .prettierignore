@@ -1,0 +1,9 @@
+node_modules
+dist
+out
+.vite
+.webpack
+apps/desktop/.vite
+apps/desktop/out
+bun.lock
+bun.lockb

@@ -20,12 +20,22 @@ export const FILE_WATCHER_IGNORE_PATTERNS = FILE_WATCHER_IGNORES.map(
 
 /** Filters internal directories and platform metadata without hiding generated project folders. */
 export function shouldExcludeFromDirectoryListing(name: string): boolean {
-  return DIRECTORY_LIST_IGNORES.has(name) || SYSTEM_METADATA_FILES.has(name) || name.startsWith('._') || name.startsWith(INTERNAL_WRITE_PREFIX);
+  return (
+    DIRECTORY_LIST_IGNORES.has(name) ||
+    SYSTEM_METADATA_FILES.has(name) ||
+    name.startsWith('._') ||
+    name.startsWith(INTERNAL_WRITE_PREFIX)
+  );
 }
 
 /** Defensively filters watcher events from excluded directories and platform metadata. */
 export function shouldExcludeFromFileWatch(name: string): boolean {
-  return FILE_WATCHER_IGNORE_SET.has(name) || SYSTEM_METADATA_FILES.has(name) || name.startsWith('._') || name.startsWith(INTERNAL_WRITE_PREFIX);
+  return (
+    FILE_WATCHER_IGNORE_SET.has(name) ||
+    SYSTEM_METADATA_FILES.has(name) ||
+    name.startsWith('._') ||
+    name.startsWith(INTERNAL_WRITE_PREFIX)
+  );
 }
 
 /** Prevents bounded reference searches from descending into high-cost generated trees. */

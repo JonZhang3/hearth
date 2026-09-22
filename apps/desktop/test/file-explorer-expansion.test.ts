@@ -115,13 +115,19 @@ describe('file explorer active-file reveal', () => {
 describe('file explorer recursive expansion', () => {
   test('filters hidden and high-cost directories before recursion while retaining their parent entries', async () => {
     const source = new Map<string, DirectoryEntry[]>([
-      ['', [
-        entry('src', 'src', 'directory'),
-        entry('.config', '.config', 'directory'),
-        entry('vendor', 'vendor', 'directory', true),
-        entry('node_modules', 'node_modules', 'directory'),
-      ]],
-      ['src', [entry('nested', 'src/nested', 'directory'), entry('linked', 'src/linked', 'symlink')]],
+      [
+        '',
+        [
+          entry('src', 'src', 'directory'),
+          entry('.config', '.config', 'directory'),
+          entry('vendor', 'vendor', 'directory', true),
+          entry('node_modules', 'node_modules', 'directory'),
+        ],
+      ],
+      [
+        'src',
+        [entry('nested', 'src/nested', 'directory'), entry('linked', 'src/linked', 'symlink')],
+      ],
       ['src/nested', [entry('index.ts', 'src/nested/index.ts', 'file')]],
     ]);
     const readPaths: string[] = [];
@@ -140,7 +146,8 @@ describe('file explorer recursive expansion', () => {
       }),
       isCancelled: () => false,
       onBatch: (batch) => {
-        for (const [relativePath, entries] of batch.directories) loadedEntries.set(relativePath, entries);
+        for (const [relativePath, entries] of batch.directories)
+          loadedEntries.set(relativePath, entries);
         for (const relativePath of batch.expandedPaths) expandedPaths.add(relativePath);
       },
     });
@@ -149,7 +156,10 @@ describe('file explorer recursive expansion', () => {
     expect(new Set(readPaths)).toEqual(new Set(['', 'src', 'src/nested']));
     expect(expandedPaths).toEqual(new Set(['src', 'src/nested']));
     expect(loadedEntries.get('')?.map(({ name }) => name)).toEqual([
-      'src', '.config', 'vendor', 'node_modules',
+      'src',
+      '.config',
+      'vendor',
+      'node_modules',
     ]);
     expect(readPaths).not.toContain('src/linked');
   });
@@ -232,10 +242,15 @@ describe('file explorer recursive expansion', () => {
     const merged = mergeFileExplorerExpansionPaths(
       new Set(['node_modules', 'node_modules/package', 'docs/guide']),
       {
-        directories: new Map([['', [
-          entry('node_modules', 'node_modules', 'directory'),
-          entry('docs', 'docs', 'directory'),
-        ]]]),
+        directories: new Map([
+          [
+            '',
+            [
+              entry('node_modules', 'node_modules', 'directory'),
+              entry('docs', 'docs', 'directory'),
+            ],
+          ],
+        ]),
         expandedPaths: new Set(['docs']),
       },
       shouldRecurseInto,
@@ -249,7 +264,8 @@ describe('file explorer recursive expansion', () => {
     const result = await loadFileExplorerSubtree({
       rootRelativePath: '',
       listDirectory: async (relativePath) => {
-        if (!relativePath) return [entry('broken', 'broken', 'directory'), entry('working', 'working', 'directory')];
+        if (!relativePath)
+          return [entry('broken', 'broken', 'directory'), entry('working', 'working', 'directory')];
         if (relativePath === 'broken') throw new Error('unreadable');
         return [];
       },
@@ -265,9 +281,9 @@ describe('file explorer recursive expansion', () => {
   test('limits one expansion level to six concurrent directory reads', async () => {
     let activeReads = 0;
     let maximumActiveReads = 0;
-    const childDirectories = Array.from({ length: 12 }, (_, index) => (
-      entry(`dir-${index}`, `dir-${index}`, 'directory')
-    ));
+    const childDirectories = Array.from({ length: 12 }, (_, index) =>
+      entry(`dir-${index}`, `dir-${index}`, 'directory'),
+    );
 
     await loadFileExplorerSubtree({
       rootRelativePath: '',
@@ -298,7 +314,9 @@ describe('file explorer recursive expansion', () => {
       },
       shouldRecurseInto: () => true,
       isCancelled: () => cancelled,
-      onBatch: () => { published = true; },
+      onBatch: () => {
+        published = true;
+      },
     });
 
     expect(result).toEqual({ cancelled: true, failed: false });
@@ -316,7 +334,9 @@ describe('file explorer recursive expansion', () => {
       },
       shouldRecurseInto: () => true,
       isCancelled: () => cancelled,
-      onBatch: () => { cancelled = true; },
+      onBatch: () => {
+        cancelled = true;
+      },
     });
 
     expect(result).toEqual({ cancelled: true, failed: false });
@@ -326,10 +346,12 @@ describe('file explorer recursive expansion', () => {
 
 describe('file explorer recursive collapse', () => {
   test('collapses the target subtree while preserving unrelated directories', () => {
-    expect(collapseFileExplorerSubtree(
-      new Set(['src', 'src/features', 'src/features/files', 'docs']),
-      'src',
-    )).toEqual(new Set(['docs']));
+    expect(
+      collapseFileExplorerSubtree(
+        new Set(['src', 'src/features', 'src/features/files', 'docs']),
+        'src',
+      ),
+    ).toEqual(new Set(['docs']));
   });
 
   test('collapses the complete tree for the root target', () => {

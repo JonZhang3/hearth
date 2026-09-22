@@ -1,6 +1,15 @@
 import {
-  forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
-  type ForwardedRef, type HTMLAttributes, type ReactNode, type Ref,
+  forwardRef,
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ForwardedRef,
+  type HTMLAttributes,
+  type ReactNode,
+  type Ref,
 } from 'react';
 
 import {
@@ -55,8 +64,16 @@ function VirtualTreeViewportInner<Row, Slot>(
   forwardedRef: ForwardedRef<HTMLDivElement>,
 ) {
   const {
-    adapter, children, className, horizontalScroll = true, lookAhead, overscan, rowHeight, rows,
-    viewportRef: viewportHandleRef, ...rootProps
+    adapter,
+    children,
+    className,
+    horizontalScroll = true,
+    lookAhead,
+    overscan,
+    rowHeight,
+    rows,
+    viewportRef: viewportHandleRef,
+    ...rootProps
   } = props;
   const rootRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -73,54 +90,66 @@ function VirtualTreeViewportInner<Row, Slot>(
   const [poolSize, setPoolSize] = useState(0);
 
   /** Connects the consumer's fixed descendants once when a physical slot mounts. */
-  const registerSlot = useCallback((slotIndex: number, root: HTMLDivElement | null): void => {
-    if (!root) {
-      slotsRef.current[slotIndex] = undefined;
-      return;
-    }
-    slotsRef.current[slotIndex] = {
-      root,
-      adapterSlot: adapter.connectSlot(root),
-    };
-  }, [adapter.connectSlot]);
+  const registerSlot = useCallback(
+    (slotIndex: number, root: HTMLDivElement | null): void => {
+      if (!root) {
+        slotsRef.current[slotIndex] = undefined;
+        return;
+      }
+      slotsRef.current[slotIndex] = {
+        root,
+        adapterSlot: adapter.connectSlot(root),
+      };
+    },
+    [adapter.connectSlot],
+  );
 
-  const slotElements = useMemo(() => Array.from({ length: poolSize }, (_, slotIndex) => (
-    <div
-      key={slotIndex}
-      ref={(root) => registerSlot(slotIndex, root)}
-      hidden
-      className={horizontalScroll
-        ? 'absolute left-0 w-max min-w-full select-none outline-hidden'
-        : 'absolute left-0 w-full min-w-0 overflow-hidden select-none outline-hidden'}
-      style={{ height: rowHeight }}
-    >
-      {adapter.renderSlot()}
-    </div>
-  )), [adapter.renderSlot, horizontalScroll, poolSize, registerSlot, rowHeight]);
+  const slotElements = useMemo(
+    () =>
+      Array.from({ length: poolSize }, (_, slotIndex) => (
+        <div
+          key={slotIndex}
+          ref={(root) => registerSlot(slotIndex, root)}
+          hidden
+          className={
+            horizontalScroll
+              ? 'absolute left-0 w-max min-w-full select-none outline-hidden'
+              : 'absolute left-0 w-full min-w-0 overflow-hidden select-none outline-hidden'
+          }
+          style={{ height: rowHeight }}
+        >
+          {adapter.renderSlot()}
+        </div>
+      )),
+    [adapter.renderSlot, horizontalScroll, poolSize, registerSlot, rowHeight],
+  );
 
   /** Reuses only slots whose logical index changed within the next render band. */
-  const bindRange = useCallback((range: { end: number; start: number }): void => {
-    const currentRows = propsRef.current.rows;
-    if (poolSize === 0) return;
-    for (let index = range.start; index < range.end; index += 1) {
-      const slotIndex = index % poolSize;
-      if (activeIndicesRef.current[slotIndex] === index) continue;
-      const row = currentRows[index];
-      const slot = slotsRef.current[slotIndex];
-      if (!row || !slot) continue;
-      slot.root.style.transform = `translateY(${index * propsRef.current.rowHeight}px)`;
-      slot.root.dataset.index = String(index);
-      slot.root.hidden = !propsRef.current.adapter.bindSlot(slot.adapterSlot, row, index);
-      activeIndicesRef.current[slotIndex] = index;
-    }
-    for (let slotIndex = 0; slotIndex < poolSize; slotIndex += 1) {
-      const activeIndex = activeIndicesRef.current[slotIndex] ?? -1;
-      if (activeIndex >= range.start && activeIndex < range.end) continue;
-      const slot = slotsRef.current[slotIndex];
-      if (slot) slot.root.hidden = true;
-      activeIndicesRef.current[slotIndex] = -1;
-    }
-  }, [poolSize]);
+  const bindRange = useCallback(
+    (range: { end: number; start: number }): void => {
+      const currentRows = propsRef.current.rows;
+      if (poolSize === 0) return;
+      for (let index = range.start; index < range.end; index += 1) {
+        const slotIndex = index % poolSize;
+        if (activeIndicesRef.current[slotIndex] === index) continue;
+        const row = currentRows[index];
+        const slot = slotsRef.current[slotIndex];
+        if (!row || !slot) continue;
+        slot.root.style.transform = `translateY(${index * propsRef.current.rowHeight}px)`;
+        slot.root.dataset.index = String(index);
+        slot.root.hidden = !propsRef.current.adapter.bindSlot(slot.adapterSlot, row, index);
+        activeIndicesRef.current[slotIndex] = index;
+      }
+      for (let slotIndex = 0; slotIndex < poolSize; slotIndex += 1) {
+        const activeIndex = activeIndicesRef.current[slotIndex] ?? -1;
+        if (activeIndex >= range.start && activeIndex < range.end) continue;
+        const slot = slotsRef.current[slotIndex];
+        if (slot) slot.root.hidden = true;
+        activeIndicesRef.current[slotIndex] = -1;
+      }
+    },
+    [poolSize],
+  );
 
   /** Projects the native scroll position directly into the fixed physical row pool. */
   const applyScrollPosition = useCallback((): void => {
@@ -130,16 +159,18 @@ function VirtualTreeViewportInner<Row, Slot>(
     const direction = Math.sign(viewport.scrollTop - lastTopRef.current) || directionRef.current;
     directionRef.current = direction;
     lastTopRef.current = viewport.scrollTop;
-    bindRange(calculateVirtualTreePoolRange(
-      current.rows.length,
-      viewport.scrollTop,
-      viewport.clientHeight,
-      current.rowHeight,
-      current.overscan,
-      current.lookAhead,
-      direction,
-      poolSize,
-    ));
+    bindRange(
+      calculateVirtualTreePoolRange(
+        current.rows.length,
+        viewport.scrollTop,
+        viewport.clientHeight,
+        current.rowHeight,
+        current.overscan,
+        current.lookAhead,
+        direction,
+        poolSize,
+      ),
+    );
   }, [bindRange, poolSize]);
   applyScrollPositionRef.current = applyScrollPosition;
 
@@ -165,7 +196,8 @@ function VirtualTreeViewportInner<Row, Slot>(
     const current = propsRef.current;
     let contentWidth = viewport.clientWidth;
     if (current.horizontalScroll !== false) {
-      for (const row of current.rows) contentWidth = Math.max(contentWidth, current.adapter.getRowWidth(row));
+      for (const row of current.rows)
+        contentWidth = Math.max(contentWidth, current.adapter.getRowWidth(row));
     }
     rowsLayer.style.height = `${current.rows.length * current.rowHeight}px`;
     rowsLayer.style.width = `${Math.ceil(contentWidth)}px`;
@@ -180,32 +212,36 @@ function VirtualTreeViewportInner<Row, Slot>(
     });
   }, []);
 
-  useImperativeHandle(viewportHandleRef, () => ({
-    getScrollTop: () => viewportRef.current?.scrollTop ?? 0,
-    setScrollTop: (scrollTop: number): void => {
-      const viewport = viewportRef.current;
-      if (!viewport) return;
-      viewport.scrollTop = Math.max(0, scrollTop);
-      applyScrollPositionRef.current();
-    },
-    scrollToIndex: (index: number, options?: { align?: VirtualTreeScrollAlignment }): void => {
-      const viewport = viewportRef.current;
-      if (!viewport) return;
-      const current = propsRef.current;
-      const nextTop = calculateVirtualTreeScrollTopForIndex(
-        index,
-        current.rows.length,
-        current.rowHeight,
-        viewport.clientHeight,
-        viewport.scrollTop,
-        options?.align,
-      );
-      if (nextTop === viewport.scrollTop) return;
-      viewport.scrollTop = nextTop;
-      markScrolling();
-      applyScrollPositionRef.current();
-    },
-  }), [markScrolling]);
+  useImperativeHandle(
+    viewportHandleRef,
+    () => ({
+      getScrollTop: () => viewportRef.current?.scrollTop ?? 0,
+      setScrollTop: (scrollTop: number): void => {
+        const viewport = viewportRef.current;
+        if (!viewport) return;
+        viewport.scrollTop = Math.max(0, scrollTop);
+        applyScrollPositionRef.current();
+      },
+      scrollToIndex: (index: number, options?: { align?: VirtualTreeScrollAlignment }): void => {
+        const viewport = viewportRef.current;
+        if (!viewport) return;
+        const current = propsRef.current;
+        const nextTop = calculateVirtualTreeScrollTopForIndex(
+          index,
+          current.rows.length,
+          current.rowHeight,
+          viewport.clientHeight,
+          viewport.scrollTop,
+          options?.align,
+        );
+        if (nextTop === viewport.scrollTop) return;
+        viewport.scrollTop = nextTop;
+        markScrolling();
+        applyScrollPositionRef.current();
+      },
+    }),
+    [markScrolling],
+  );
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
@@ -226,12 +262,15 @@ function VirtualTreeViewportInner<Row, Slot>(
     const previousRows = previousRowsRef.current;
     const previousTopIndex = Math.floor(viewport.scrollTop / props.rowHeight);
     const previousTopRow = previousRows[previousTopIndex];
-    const previousTopKey = previousTopRow === undefined ? undefined : props.adapter.getRowKey(previousTopRow);
+    const previousTopKey =
+      previousTopRow === undefined ? undefined : props.adapter.getRowKey(previousTopRow);
     const rowOffset = viewport.scrollTop - previousTopIndex * props.rowHeight;
 
     updateGeometry();
     if (previousRows !== props.rows && previousTopKey) {
-      const nextTopIndex = props.rows.findIndex((row) => props.adapter.getRowKey(row) === previousTopKey);
+      const nextTopIndex = props.rows.findIndex(
+        (row) => props.adapter.getRowKey(row) === previousTopKey,
+      );
       if (nextTopIndex >= 0) {
         viewport.scrollTop = calculateVirtualTreeAnchoredScrollTop(
           nextTopIndex,
@@ -245,7 +284,14 @@ function VirtualTreeViewportInner<Row, Slot>(
     previousRowsRef.current = props.rows;
     activeIndicesRef.current = Array.from({ length: poolSize }, () => -1);
     applyScrollPositionRef.current();
-  }, [poolSize, props.adapter.getRowKey, props.adapter.getRowWidth, props.rowHeight, props.rows, updateGeometry]);
+  }, [
+    poolSize,
+    props.adapter.getRowKey,
+    props.adapter.getRowWidth,
+    props.rowHeight,
+    props.rows,
+    updateGeometry,
+  ]);
 
   useLayoutEffect(() => {
     activeIndicesRef.current = Array.from({ length: poolSize }, () => -1);
@@ -263,9 +309,12 @@ function VirtualTreeViewportInner<Row, Slot>(
     return () => viewport.removeEventListener('scroll', handleScroll);
   }, [markScrolling]);
 
-  useLayoutEffect(() => () => {
-    if (scrollIdleTimerRef.current !== undefined) window.clearTimeout(scrollIdleTimerRef.current);
-  }, []);
+  useLayoutEffect(
+    () => () => {
+      if (scrollIdleTimerRef.current !== undefined) window.clearTimeout(scrollIdleTimerRef.current);
+    },
+    [],
+  );
 
   return (
     <div
@@ -278,7 +327,10 @@ function VirtualTreeViewportInner<Row, Slot>(
       className={['virtual-tree-viewport', className].filter(Boolean).join(' ')}
       data-slot="virtual-tree-viewport"
     >
-      <div ref={viewportRef} className="app-scrollbar relative h-full w-full overflow-auto [overflow-anchor:none]">
+      <div
+        ref={viewportRef}
+        className="app-scrollbar relative h-full w-full overflow-auto [overflow-anchor:none]"
+      >
         <div ref={rowsLayerRef} className="relative min-w-full [contain:layout_style]">
           {slotElements}
           {children}

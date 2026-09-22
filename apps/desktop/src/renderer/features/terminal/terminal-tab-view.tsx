@@ -1,9 +1,9 @@
 import { requestChatContext } from '../chat/chat-context-target';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FitAddon } from "@xterm/addon-fit";
-import { WebLinksAddon } from "@xterm/addon-web-links";
-import { WebglAddon } from "@xterm/addon-webgl";
-import { Terminal, type ITheme } from "@xterm/xterm";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { FitAddon } from '@xterm/addon-fit';
+import { WebLinksAddon } from '@xterm/addon-web-links';
+import { WebglAddon } from '@xterm/addon-webgl';
+import { Terminal, type ITheme } from '@xterm/xterm';
 import type {
   TerminalDataEvent,
   TerminalExit,
@@ -13,26 +13,46 @@ import type {
   TerminalTab,
   TerminalLinkClassification,
   WorkspaceId,
-} from "@hearth/contracts";
-import { ContextMenu, ContextMenuContent, ContextMenuGroup, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@hearth/ui/components/context-menu";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@hearth/ui/components/dialog";
-import { Field, FieldGroup, FieldLabel } from "@hearth/ui/components/field";
-import { Input } from "@hearth/ui/components/input";
-import { Button } from "@hearth/ui/components/button";
-import { toast } from "@hearth/ui/components/sonner";
-import { HugeiconsIcon } from "@hugeicons/react";
-import { ClipboardPasteIcon, CopyIcon, Delete01Icon, PencilEdit01Icon, TextSelectionIcon } from "@hugeicons/core-free-icons";
-import { notifySyncTerminalFit, onSyncTerminalFit } from "../../terminal-fit-events";
-import { useAppStore } from "../../store/app-store";
-import { useTheme } from "../../theme/theme-provider";
-import { SCROLLBAR_TRACK_SIZE } from "../../theme/scrollbar-state";
-import { createScrollbarActivity } from "../../theme/scrollbar-activity";
-import { useTranslation } from "react-i18next";
-import { ShortcutKbd } from "../shortcuts/shortcut-kbd";
-import { matchesPointerShortcut } from "../shortcuts/shortcut-registry";
-import { createStableTerminalFitScheduler } from "./terminal-fit-scheduler";
-import { terminalExitMarker } from "./terminal-exit-marker";
-import { splitTerminalInput } from "./terminal-input";
+} from '@hearth/contracts';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuGroup,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@hearth/ui/components/context-menu';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@hearth/ui/components/dialog';
+import { Field, FieldGroup, FieldLabel } from '@hearth/ui/components/field';
+import { Input } from '@hearth/ui/components/input';
+import { Button } from '@hearth/ui/components/button';
+import { toast } from '@hearth/ui/components/sonner';
+import { HugeiconsIcon } from '@hugeicons/react';
+import {
+  ClipboardPasteIcon,
+  CopyIcon,
+  Delete01Icon,
+  PencilEdit01Icon,
+  TextSelectionIcon,
+} from '@hugeicons/core-free-icons';
+import { notifySyncTerminalFit, onSyncTerminalFit } from '../../terminal-fit-events';
+import { useAppStore } from '../../store/app-store';
+import { useTheme } from '../../theme/theme-provider';
+import { SCROLLBAR_TRACK_SIZE } from '../../theme/scrollbar-state';
+import { createScrollbarActivity } from '../../theme/scrollbar-activity';
+import { useTranslation } from 'react-i18next';
+import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
+import { matchesPointerShortcut } from '../shortcuts/shortcut-registry';
+import { createStableTerminalFitScheduler } from './terminal-fit-scheduler';
+import { terminalExitMarker } from './terminal-exit-marker';
+import { splitTerminalInput } from './terminal-input';
 import {
   createTerminalGeometryStability,
   decideInitialTerminalMeasurement,
@@ -43,19 +63,23 @@ import {
   sampleTerminalGeometry,
   settledTerminalDimensions,
   type TerminalDimensions,
-} from "./terminal-layout";
-import { hasTerminalScrollbarOverflow, resolveTerminalScrollLine } from "./terminal-scroll";
-import { resolveTerminalShortcutAction } from "./terminal-shortcuts";
-import { createTerminalTabTitle } from "./terminal-tab-title";
-import { parseTerminalCwd } from "./terminal-cwd";
-import { createTerminalFileLinkProvider, isPrimaryTerminalLinkActivation, type TerminalFileLink } from "./terminal-file-links";
-import { openTerminalWorkspaceTarget } from "./terminal-workspace-link";
+} from './terminal-layout';
+import { hasTerminalScrollbarOverflow, resolveTerminalScrollLine } from './terminal-scroll';
+import { resolveTerminalShortcutAction } from './terminal-shortcuts';
+import { createTerminalTabTitle } from './terminal-tab-title';
+import { parseTerminalCwd } from './terminal-cwd';
+import {
+  createTerminalFileLinkProvider,
+  isPrimaryTerminalLinkActivation,
+  type TerminalFileLink,
+} from './terminal-file-links';
+import { openTerminalWorkspaceTarget } from './terminal-workspace-link';
 import {
   hasTerminalSequenceGap,
   TerminalOutputLifecycle,
   terminalEventsAfterSequence,
   waitForTerminalWritesParsed,
-} from "./terminal-output-lifecycle";
+} from './terminal-output-lifecycle';
 import {
   defaultTerminalThemeId,
   getBuiltinTerminalTheme,
@@ -63,8 +87,8 @@ import {
   terminalRgbaToHex,
   terminalThemeWithBackground,
   TERMINAL_FONT_FAMILY,
-} from "./terminal-theme";
-import "@xterm/xterm/css/xterm.css";
+} from './terminal-theme';
+import '@xterm/xterm/css/xterm.css';
 
 interface TerminalTabViewProps {
   workspaceId: WorkspaceId;
@@ -76,12 +100,20 @@ interface TerminalTabViewProps {
 }
 
 type AvailablePathTarget = Exclude<TerminalLinkClassification, { status: 'unavailable' }>;
-type TerminalLinkAction = { kind: 'url'; url: string } | { kind: 'path'; value: AvailablePathTarget; params: TerminalResolveLinkTargetParams; link: TerminalFileLink };
+type TerminalLinkAction =
+  | { kind: 'url'; url: string }
+  | {
+      kind: 'path';
+      value: AvailablePathTarget;
+      params: TerminalResolveLinkTargetParams;
+      link: TerminalFileLink;
+    };
 type TerminalMenuMode = { kind: 'terminal' } | { kind: 'link'; target: TerminalLinkAction };
 
 /** Converts a resolved application color to the restricted syntax accepted by xterm WebGL. */
 function terminalCompatibleColor(context: CanvasRenderingContext2D | null, value: string): string {
-  if (!context || !value || (typeof CSS !== 'undefined' && !CSS.supports('color', value))) return '';
+  if (!context || !value || (typeof CSS !== 'undefined' && !CSS.supports('color', value)))
+    return '';
   try {
     context.clearRect(0, 0, 1, 1);
     context.globalCompositeOperation = 'copy';
@@ -108,9 +140,15 @@ function terminalSelectionColors(host: HTMLElement): { active: string; inactive:
   host.appendChild(probe);
   try {
     probe.style.backgroundColor = 'var(--selection)';
-    const active = terminalCompatibleColor(context, ownerDocument.defaultView?.getComputedStyle(probe).backgroundColor ?? '');
+    const active = terminalCompatibleColor(
+      context,
+      ownerDocument.defaultView?.getComputedStyle(probe).backgroundColor ?? '',
+    );
     probe.style.backgroundColor = 'var(--selection-inactive)';
-    const inactive = terminalCompatibleColor(context, ownerDocument.defaultView?.getComputedStyle(probe).backgroundColor ?? '');
+    const inactive = terminalCompatibleColor(
+      context,
+      ownerDocument.defaultView?.getComputedStyle(probe).backgroundColor ?? '',
+    );
     return { active, inactive };
   } finally {
     probe.remove();
@@ -132,7 +170,14 @@ function terminalThemeWithApplicationColors(host: HTMLElement, theme: ITheme): I
 }
 
 /** Renders the single persisted pane and attaches it to its disposable Runtime session. */
-export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTitleChange, onParkReadyChange, active }: TerminalTabViewProps) {
+export function TerminalTabView({
+  workspaceId,
+  tab,
+  onDefaultTitleResolved,
+  onTitleChange,
+  onParkReadyChange,
+  active,
+}: TerminalTabViewProps) {
   const platform = window.hearth.getPlatform();
   const { t } = useTranslation();
   const codeFontSize = useAppStore((state) => state.codeFontSize);
@@ -144,7 +189,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
   const pointerCursorEnabledRef = useRef(pointerCursorEnabled);
   const fitTerminalRef = useRef<() => void>(() => undefined);
   const sessionIdRef = useRef<TerminalSessionId | undefined>(undefined);
-  const cwdRef = useRef("");
+  const cwdRef = useRef('');
   const writableRef = useRef(false);
   const clearRef = useRef<() => Promise<void>>(async () => undefined);
   const linkMenuInvocationRef = useRef(false);
@@ -172,19 +217,33 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
   onDefaultTitleResolvedRef.current = onDefaultTitleResolved;
   onParkReadyChangeRef.current = onParkReadyChange;
 
-  const openSystemLink = useCallback(async (params: TerminalResolveLinkTargetParams) => {
-    try {
-      await window.hearth.terminal.openLinkTarget(params);
-    } catch {
-      toast.error(t('terminal.pathUnavailable', { defaultValue: 'The Terminal path is no longer available.' }));
-    }
-  }, [t]);
+  const openSystemLink = useCallback(
+    async (params: TerminalResolveLinkTargetParams) => {
+      try {
+        await window.hearth.terminal.openLinkTarget(params);
+      } catch {
+        toast.error(
+          t('terminal.pathUnavailable', {
+            defaultValue: 'The Terminal path is no longer available.',
+          }),
+        );
+      }
+    },
+    [t],
+  );
 
-  const runPrimaryLinkAction = useCallback(async (target: TerminalLinkAction) => {
-    if (target.kind === 'url') await window.hearth.openExternal(target.url);
-    else if (target.value.status === 'resolved' && (target.value.kind === 'workspace' || target.value.kind === 'file')) await openTerminalWorkspaceTarget(target.value);
-    else await openSystemLink(target.params);
-  }, [openSystemLink]);
+  const runPrimaryLinkAction = useCallback(
+    async (target: TerminalLinkAction) => {
+      if (target.kind === 'url') await window.hearth.openExternal(target.url);
+      else if (
+        target.value.status === 'resolved' &&
+        (target.value.kind === 'workspace' || target.value.kind === 'file')
+      )
+        await openTerminalWorkspaceTarget(target.value);
+      else await openSystemLink(target.params);
+    },
+    [openSystemLink],
+  );
 
   const copySelection = useCallback(async () => {
     const selection = terminalRef.current?.getSelection();
@@ -195,7 +254,9 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
   const pasteClipboard = useCallback(async () => {
     const result = await window.hearth.clipboard.readText();
     if (!result.ok) {
-      toast.error(t('terminal.clipboardTooLarge', { defaultValue: 'Clipboard text is too large.' }));
+      toast.error(
+        t('terminal.clipboardTooLarge', { defaultValue: 'Clipboard text is too large.' }),
+      );
       return;
     }
     if (writableRef.current) terminalRef.current?.paste(result.text);
@@ -220,7 +281,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     const host = hostRef.current;
     if (!terminal || !host) return;
     terminal.options.theme = terminalThemeWithApplicationColors(host, terminalTheme);
-    terminal.options.minimumContrastRatio = resolvedTheme === "light" ? 4.5 : 1;
+    terminal.options.minimumContrastRatio = resolvedTheme === 'light' ? 4.5 : 1;
     terminal.refresh(0, Math.max(0, terminal.rows - 1));
   }, [resolvedTheme, terminalTheme]);
 
@@ -258,9 +319,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     let geometryStability = createTerminalGeometryStability();
     let webglDisabledAfterContextLoss = false;
     let webglAttachFailed = false;
-    let lastForwardedSize:
-      | { sessionId: TerminalSessionId; cols: number; rows: number }
-      | undefined;
+    let lastForwardedSize: { sessionId: TerminalSessionId; cols: number; rows: number } | undefined;
     const geometryWaiters: Array<() => void> = [];
     const pendingData: TerminalDataEvent[] = [];
     const clearPendingData: TerminalDataEvent[] = [];
@@ -272,13 +331,13 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       cursorBlink: true,
       fontFamily: TERMINAL_FONT_FAMILY,
       fontSize: codeFontSizeRef.current,
-      fontWeight: "400",
-      fontWeightBold: "600",
+      fontWeight: '400',
+      fontWeightBold: '600',
       lineHeight: 1.05,
       drawBoldTextInBrightColors: true,
       scrollback: 5_000,
       scrollbar: { width: SCROLLBAR_TRACK_SIZE },
-      minimumContrastRatio: resolvedTheme === "light" ? 4.5 : 1,
+      minimumContrastRatio: resolvedTheme === 'light' ? 4.5 : 1,
       theme: terminalThemeWithApplicationColors(host, terminalTheme),
     });
     terminalRef.current = terminal;
@@ -303,12 +362,14 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
         if (!trigger) return;
         linkMenuInvocationRef.current = true;
         try {
-          trigger.dispatchEvent(new MouseEvent('contextmenu', {
-            bubbles: true,
-            cancelable: true,
-            clientX: event.clientX,
-            clientY: event.clientY,
-          }));
+          trigger.dispatchEvent(
+            new MouseEvent('contextmenu', {
+              bubbles: true,
+              cancelable: true,
+              clientX: event.clientX,
+              clientY: event.clientY,
+            }),
+          );
         } finally {
           linkMenuInvocationRef.current = false;
         }
@@ -326,11 +387,19 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       if (host.dataset.scrollbarOverflow !== nextValue) host.dataset.scrollbarOverflow = nextValue;
       return overflow;
     };
-    const markScrollbarActive = (): void => { scrollbarActivity.mark(host); };
-    const finishScrollbarDrag = (): void => { delete host.dataset.scrollbarDragging; };
+    const markScrollbarActive = (): void => {
+      scrollbarActivity.mark(host);
+    };
+    const finishScrollbarDrag = (): void => {
+      delete host.dataset.scrollbarDragging;
+    };
     const onScrollbarPointerDown = (event: PointerEvent): void => {
-      if (!(event.target instanceof Element) || !event.target.closest('.xterm-scrollbar, .scrollbar')) return;
-      host.dataset.scrollbarDragging = "true";
+      if (
+        !(event.target instanceof Element) ||
+        !event.target.closest('.xterm-scrollbar, .scrollbar')
+      )
+        return;
+      host.dataset.scrollbarDragging = 'true';
       markScrollbarActive();
     };
     syncScrollbarOverflow();
@@ -353,25 +422,31 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       else void pasteClipboard();
       return false;
     });
-    const fileLinks = terminal.registerLinkProvider(createTerminalFileLinkProvider({
-      terminal,
-      pointerCursor: () => pointerCursorEnabledRef.current,
-      resolve: async (pathText) => {
-        const targetSessionId = sessionIdRef.current;
-        if (!targetSessionId) return { status: 'unavailable' };
-        return window.hearth.terminal.resolveLinkTarget({ sessionId: targetSessionId, pathText });
-      },
-      activate: (event, link, value) => {
-        const targetSessionId = sessionIdRef.current;
-        if (!targetSessionId) return;
-        activateLink(event, {
-          kind: 'path',
-          value,
-          link,
-          params: { sessionId: targetSessionId, pathText: link.pathText, resolutionId: value.resolutionId },
-        });
-      },
-    }));
+    const fileLinks = terminal.registerLinkProvider(
+      createTerminalFileLinkProvider({
+        terminal,
+        pointerCursor: () => pointerCursorEnabledRef.current,
+        resolve: async (pathText) => {
+          const targetSessionId = sessionIdRef.current;
+          if (!targetSessionId) return { status: 'unavailable' };
+          return window.hearth.terminal.resolveLinkTarget({ sessionId: targetSessionId, pathText });
+        },
+        activate: (event, link, value) => {
+          const targetSessionId = sessionIdRef.current;
+          if (!targetSessionId) return;
+          activateLink(event, {
+            kind: 'path',
+            value,
+            link,
+            params: {
+              sessionId: targetSessionId,
+              pathText: link.pathText,
+              resolutionId: value.resolutionId,
+            },
+          });
+        },
+      }),
+    );
     const cwdHandler = terminal.parser.registerOscHandler(7, (value) => {
       const cwd = parseTerminalCwd(value, platform, cwdRef.current);
       if (cwd) cwdRef.current = cwd;
@@ -403,14 +478,15 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     /** Releases a deferred Provider only after this visible xterm can return terminal responses. */
     const releaseAgentLaunchIfReady = async (id: TerminalSessionId): Promise<void> => {
       if (
-        disposed
-        || sessionId !== id
-        || !hydrated
-        || !writable
-        || !activeRef.current
-        || readySessionId === id
-        || readyInFlightSessionId === id
-      ) return;
+        disposed ||
+        sessionId !== id ||
+        !hydrated ||
+        !writable ||
+        !activeRef.current ||
+        readySessionId === id ||
+        readyInFlightSessionId === id
+      )
+        return;
       await inputQueue;
       if (disposed || sessionId !== id || !hydrated || !writable || !activeRef.current) return;
       readyInFlightSessionId = id;
@@ -475,7 +551,12 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
           const result = await window.hearth.terminal.clear({ sessionId: targetSessionId });
           // An older snapshot may already be inside xterm's parser queue even though its generation is invalid.
           await waitForTerminalWritesParsed(terminal);
-          if (disposed || sessionId !== targetSessionId || !outputLifecycle.isCurrent(clearGeneration)) return;
+          if (
+            disposed ||
+            sessionId !== targetSessionId ||
+            !outputLifecycle.isCurrent(clearGeneration)
+          )
+            return;
           terminal.clear();
           terminal.scrollToBottom();
           syncScrollbarOverflow();
@@ -485,8 +566,8 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
             [pendingBeforeClear, clearPendingData.splice(0)],
             result.throughSequence,
           );
-          const requiresHydration = outputLifecycle.finishClear()
-            || hasTerminalSequenceGap(survivors, lastSequence);
+          const requiresHydration =
+            outputLifecycle.finishClear() || hasTerminalSequenceGap(survivors, lastSequence);
           if (requiresHydration) {
             pendingData.push(...survivors);
             try {
@@ -503,12 +584,15 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
           else renderExit();
           onParkReadyChangeRef.current(true);
         } catch (reason) {
-          if (!disposed && sessionId === targetSessionId && outputLifecycle.isCurrent(clearGeneration)) {
+          if (
+            !disposed &&
+            sessionId === targetSessionId &&
+            outputLifecycle.isCurrent(clearGeneration)
+          ) {
             // A failed clear can be partially applied, so recover from Runtime instead of replaying stale local state.
-            pendingData.push(...terminalEventsAfterSequence(
-              [pendingBeforeClear, clearPendingData.splice(0)],
-              0,
-            ));
+            pendingData.push(
+              ...terminalEventsAfterSequence([pendingBeforeClear, clearPendingData.splice(0)], 0),
+            );
             outputLifecycle.finishClear();
             try {
               await hydrate(targetSessionId);
@@ -524,8 +608,11 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       return clearOperation;
     };
     const unsubscribe = window.hearth.terminal.onEvent((event) => {
-      if (event.type === "terminal.runtimeLost") {
-        if (sessionId) terminal.write("\r\n\x1b[31m── terminal runtime stopped; a new session is required ──\x1b[0m\r\n");
+      if (event.type === 'terminal.runtimeLost') {
+        if (sessionId)
+          terminal.write(
+            '\r\n\x1b[31m── terminal runtime stopped; a new session is required ──\x1b[0m\r\n',
+          );
         sessionId = undefined;
         readyInFlightSessionId = undefined;
         attachedSessionId = undefined;
@@ -544,20 +631,20 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
         scheduleAttach();
         return;
       }
-      if (event.type === "terminal.sessionChanged" && event.session.id === sessionId) {
-        writable = event.session.state === "running";
+      if (event.type === 'terminal.sessionChanged' && event.session.id === sessionId) {
+        writable = event.session.state === 'running';
         writableRef.current = writable;
-        if (event.session.state === "exited" && event.session.exit) {
+        if (event.session.state === 'exited' && event.session.exit) {
           exit = event.session.exit;
           renderExit();
         }
-      } else if (event.type === "terminal.data" && event.sessionId === sessionId) {
+      } else if (event.type === 'terminal.data' && event.sessionId === sessionId) {
         if (outputLifecycle.clearing) clearPendingData.push(event);
         else if (hydrated) renderData(event);
         else pendingData.push(event);
-      } else if (event.type === "terminal.snapshotRequired" && event.sessionId === sessionId) {
+      } else if (event.type === 'terminal.snapshotRequired' && event.sessionId === sessionId) {
         if (outputLifecycle.requestHydration()) void hydrate(event.sessionId);
-      } else if (event.type === "terminal.exit" && event.sessionId === sessionId) {
+      } else if (event.type === 'terminal.exit' && event.sessionId === sessionId) {
         writable = false;
         writableRef.current = false;
         exit = event.exit;
@@ -589,20 +676,24 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     /** Forwards xterm's applied grid so xterm remains the sole runtime resize authority. */
     const forwardPtyResize = (dimensions: TerminalDimensions) => {
       const targetSessionId = sessionId;
-      if (disposed || !targetSessionId || !writable || !isUsableTerminalDimensions(dimensions)) return;
+      if (disposed || !targetSessionId || !writable || !isUsableTerminalDimensions(dimensions))
+        return;
       if (
         lastForwardedSize?.sessionId === targetSessionId &&
         lastForwardedSize.cols === dimensions.cols &&
         lastForwardedSize.rows === dimensions.rows
-      ) return;
+      )
+        return;
       const attemptedSize = { sessionId: targetSessionId, ...dimensions };
       lastForwardedSize = attemptedSize;
-      void window.hearth.terminal.resize({ sessionId: targetSessionId, ...dimensions }).catch((reason) => {
-        if (!disposed && sessionId === targetSessionId) {
-          if (lastForwardedSize === attemptedSize) lastForwardedSize = undefined;
-          setError(reason instanceof Error ? reason.message : String(reason));
-        }
-      });
+      void window.hearth.terminal
+        .resize({ sessionId: targetSessionId, ...dimensions })
+        .catch((reason) => {
+          if (!disposed && sessionId === targetSessionId) {
+            if (lastForwardedSize === attemptedSize) lastForwardedSize = undefined;
+            setError(reason instanceof Error ? reason.message : String(reason));
+          }
+        });
     };
     const resizeDisposable = terminal.onResize(({ cols, rows }) => {
       syncScrollbarOverflow();
@@ -621,10 +712,10 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     /** Captures the visible content anchor before width shrink reflows buffer rows. */
     const captureScrollIntent = () => {
       const buffer = terminal.buffer.active;
-      if (buffer.viewportY >= buffer.baseY) return { kind: "bottom" as const };
+      if (buffer.viewportY >= buffer.baseY) return { kind: 'bottom' as const };
       const markerOffset = buffer.viewportY - buffer.baseY - buffer.cursorY;
       return {
-        kind: "pinned" as const,
+        kind: 'pinned' as const,
         fallbackLine: buffer.viewportY,
         marker: terminal.registerMarker(markerOffset),
       };
@@ -632,7 +723,7 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
 
     /** Restores bottom-follow or the pinned viewport after xterm completes reflow. */
     const restoreScrollIntent = (intent: ReturnType<typeof captureScrollIntent>) => {
-      if (intent.kind === "bottom") {
+      if (intent.kind === 'bottom') {
         terminal.scrollToBottom();
         return;
       }
@@ -687,7 +778,8 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     function safeFit(): boolean {
       if (disposed) return false;
       const proposed = proposeDimensions();
-      if (!isMeasurableTerminalGeometry(terminalHost.getBoundingClientRect(), proposed)) return false;
+      if (!isMeasurableTerminalGeometry(terminalHost.getBoundingClientRect(), proposed))
+        return false;
       if (terminal.cols !== proposed.cols || terminal.rows !== proposed.rows) {
         const scrollIntent = captureScrollIntent();
         try {
@@ -730,15 +822,15 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
         geometrySettleTimer = undefined;
       }
       const measurementDecision = decideInitialTerminalMeasurement(hostBounds, proposed);
-      if (measurementDecision !== "ready") {
+      if (measurementDecision !== 'ready') {
         if (
-          measurementDecision === "retry" &&
+          measurementDecision === 'retry' &&
           initialMeasurementRetryFrames < MAX_INITIAL_TERMINAL_MEASURE_RETRY_FRAMES
         ) {
           // A measurable host can precede xterm character metrics by a few frames.
           initialMeasurementRetryFrames += 1;
           scheduleInitialFit();
-        } else if (measurementDecision === "wait") {
+        } else if (measurementDecision === 'wait') {
           // ResizeObserver restarts measurement when a hidden or undersized host becomes usable.
           initialMeasurementRetryFrames = 0;
         }
@@ -783,14 +875,15 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     };
     fitTerminalRef.current = synchronizeTerminalSurface;
     /** Keeps Provider startup behind a measured grid so terminal queries see final dimensions. */
-    const waitForInitialGeometry = () => new Promise<void>((resolve) => {
-      if (initialGeometryReady) {
-        resolve();
-        return;
-      }
-      geometryWaiters.push(resolve);
-      scheduleInitialFit();
-    });
+    const waitForInitialGeometry = () =>
+      new Promise<void>((resolve) => {
+        if (initialGeometryReady) {
+          resolve();
+          return;
+        }
+        geometryWaiters.push(resolve);
+        scheduleInitialFit();
+      });
     const resizeObserver = new ResizeObserver(() => {
       if (initialGeometryReady) requestStableRuntimeFit();
       else {
@@ -828,10 +921,10 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
         rows: terminal.rows,
       });
       attachedSessionId = created.session.id;
-      writable = created.session.state === "running";
+      writable = created.session.state === 'running';
       writableRef.current = writable;
       cwdRef.current = created.session.cwd;
-      exit = created.session.state === "exited" ? created.session.exit : undefined;
+      exit = created.session.state === 'exited' ? created.session.exit : undefined;
       exitRenderedGeneration = undefined;
       sessionIdRef.current = created.session.id;
       onDefaultTitleResolvedRef.current(
@@ -839,7 +932,10 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
         createTerminalTabTitle(created.shellName, created.session.cwd),
       );
       if (disposed) {
-        void window.hearth.terminal.setVisibility({ sessionId: created.session.id, visible: false });
+        void window.hearth.terminal.setVisibility({
+          sessionId: created.session.id,
+          visible: false,
+        });
         return;
       }
       onParkReadyChangeRef.current(false);
@@ -853,16 +949,22 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       if (created.session.cols !== terminal.cols || created.session.rows !== terminal.rows) {
         forwardPtyResize({ cols: terminal.cols, rows: terminal.rows });
       }
-      await window.hearth.terminal.setVisibility({ sessionId: created.session.id, visible: activeRef.current });
+      await window.hearth.terminal.setVisibility({
+        sessionId: created.session.id,
+        visible: activeRef.current,
+      });
       if (disposed) {
-        void window.hearth.terminal.setVisibility({ sessionId: created.session.id, visible: false });
+        void window.hearth.terminal.setVisibility({
+          sessionId: created.session.id,
+          visible: false,
+        });
         return;
       }
       await hydrate(sessionId);
-      if (created.agentRecovery.status === "failed") {
-        const detail = created.agentRecovery.message ? ` ${created.agentRecovery.message}` : "";
+      if (created.agentRecovery.status === 'failed') {
+        const detail = created.agentRecovery.message ? ` ${created.agentRecovery.message}` : '';
         terminal.writeln(`\r\n\x1b[33m${t('terminal.recoveryFailed')}${detail}\x1b[0m`);
-      } else if (created.agentRecovery.status === "skipped" && created.agentRecovery.message) {
+      } else if (created.agentRecovery.status === 'skipped' && created.agentRecovery.message) {
         terminal.writeln(`\r\n\x1b[2m${created.agentRecovery.message}\x1b[0m`);
       }
       if (activeRef.current) terminal.focus();
@@ -870,12 +972,14 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
     function scheduleAttach(delay = 500) {
       if (reattachTimer) clearTimeout(reattachTimer);
       reattachTimer = setTimeout(() => {
-        void attach(pane).then(() => setError(undefined)).catch((reason) => {
-          if (!disposed) {
-            setError(reason instanceof Error ? reason.message : String(reason));
-            scheduleAttach(1_500);
-          }
-        });
+        void attach(pane)
+          .then(() => setError(undefined))
+          .catch((reason) => {
+            if (!disposed) {
+              setError(reason instanceof Error ? reason.message : String(reason));
+              scheduleAttach(1_500);
+            }
+          });
       }, delay);
     }
     scheduleAttach(0);
@@ -886,7 +990,8 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       writableRef.current = false;
       clearRef.current = async () => undefined;
       sessionIdRef.current = undefined;
-      if (attachedSessionId) void window.hearth.terminal.setVisibility({ sessionId: attachedSessionId, visible: false });
+      if (attachedSessionId)
+        void window.hearth.terminal.setVisibility({ sessionId: attachedSessionId, visible: false });
       if (reattachTimer) clearTimeout(reattachTimer);
       if (fitFrame !== undefined) cancelAnimationFrame(fitFrame);
       if (webglRefreshFrame !== undefined) cancelAnimationFrame(webglRefreshFrame);
@@ -915,19 +1020,31 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
       cwdHandler.dispose();
       fit.dispose();
       terminal.dispose();
-      if (fitTerminalRef.current === synchronizeTerminalSurface) fitTerminalRef.current = () => undefined;
+      if (fitTerminalRef.current === synchronizeTerminalSurface)
+        fitTerminalRef.current = () => undefined;
       if (terminalRef.current === terminal) terminalRef.current = undefined;
     };
-  }, [copySelection, executionKey, openSystemLink, pasteClipboard, platform, runPrimaryLinkAction, t, tab.id, workspaceId]);
+  }, [
+    copySelection,
+    executionKey,
+    openSystemLink,
+    pasteClipboard,
+    platform,
+    runPrimaryLinkAction,
+    t,
+    tab.id,
+    workspaceId,
+  ]);
 
   if (!pane) return <div className="p-4 text-sm text-destructive">{t('terminal.missingPane')}</div>;
   const linkTarget = menuMode.kind === 'link' ? menuMode.target : undefined;
   const pathTarget = linkTarget?.kind === 'path' ? linkTarget : undefined;
-  const primaryLinkLabel = pathTarget?.value.status === 'resolved' && pathTarget.value.kind === 'workspace'
-    ? t('terminal.switchWorkspace', { defaultValue: 'Switch to Workspace' })
-    : pathTarget?.value.status === 'resolved' && pathTarget.value.kind === 'file'
-      ? t('terminal.openFileInApp', { defaultValue: 'Open in App' })
-      : t('terminal.openInSystem', { defaultValue: 'Open in System' });
+  const primaryLinkLabel =
+    pathTarget?.value.status === 'resolved' && pathTarget.value.kind === 'workspace'
+      ? t('terminal.switchWorkspace', { defaultValue: 'Switch to Workspace' })
+      : pathTarget?.value.status === 'resolved' && pathTarget.value.kind === 'file'
+        ? t('terminal.openFileInApp', { defaultValue: 'Open in App' })
+        : t('terminal.openInSystem', { defaultValue: 'Open in System' });
   return (
     <>
       <ContextMenu open={contextMenuOpen} onOpenChange={setContextMenuOpen}>
@@ -945,7 +1062,11 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
               className="terminal-host min-h-0 min-w-0 flex-1 p-1"
               style={{ backgroundColor: 'var(--background)', color: terminalTheme.foreground }}
             />
-            {error ? <div className="absolute inset-x-3 bottom-3 rounded-md bg-destructive px-3 py-2 text-xs text-destructive-foreground">{error}</div> : null}
+            {error ? (
+              <div className="absolute inset-x-3 bottom-3 rounded-md bg-destructive px-3 py-2 text-xs text-destructive-foreground">
+                {error}
+              </div>
+            ) : null}
           </section>
         </ContextMenuTrigger>
         <ContextMenuContent
@@ -967,19 +1088,25 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
                     <ShortcutKbd className="ml-auto" commandId="terminal.openLinkInApp" />
                   </ContextMenuItem>
                   <ContextMenuItem onSelect={() => void runPrimaryLinkAction(linkTarget)}>
-                    {t('terminal.openWithSystemBrowser', { defaultValue: 'Open with System Browser' })}
+                    {t('terminal.openWithSystemBrowser', {
+                      defaultValue: 'Open with System Browser',
+                    })}
                     <ShortcutKbd className="ml-auto" commandId="terminal.openLinkInSystem" />
                   </ContextMenuItem>
                 </>
               ) : (
                 <>
                   <ContextMenuItem onSelect={() => void runPrimaryLinkAction(linkTarget)}>
-                    {primaryLinkLabel}<ShortcutKbd className="ml-auto" commandId="terminal.openLinkInApp" />
+                    {primaryLinkLabel}
+                    <ShortcutKbd className="ml-auto" commandId="terminal.openLinkInApp" />
                   </ContextMenuItem>
-                  {pathTarget?.value.status === 'resolved' && (pathTarget.value.kind === 'workspace' || pathTarget.value.kind === 'file') ? (
+                  {pathTarget?.value.status === 'resolved' &&
+                  (pathTarget.value.kind === 'workspace' || pathTarget.value.kind === 'file') ? (
                     <ContextMenuItem onSelect={() => void openSystemLink(pathTarget.params)}>
                       {pathTarget.value.kind === 'file'
-                        ? t('terminal.openFileWithDefaultApp', { defaultValue: 'Open with Default App' })
+                        ? t('terminal.openFileWithDefaultApp', {
+                            defaultValue: 'Open with Default App',
+                          })
                         : t('terminal.openInSystem', { defaultValue: 'Open in System' })}
                       <ShortcutKbd className="ml-auto" commandId="terminal.openLinkInSystem" />
                     </ContextMenuItem>
@@ -990,27 +1117,68 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
           ) : (
             <>
               <ContextMenuGroup>
-                <ContextMenuItem disabled={!terminalRef.current?.hasSelection()} onSelect={() => void copySelection()}>
-                  <HugeiconsIcon icon={CopyIcon} />{t('terminal.copy', { defaultValue: 'Copy' })}<ShortcutKbd className="ml-auto" commandId="terminal.copy" />
+                <ContextMenuItem
+                  disabled={!terminalRef.current?.hasSelection()}
+                  onSelect={() => void copySelection()}
+                >
+                  <HugeiconsIcon icon={CopyIcon} />
+                  {t('terminal.copy', { defaultValue: 'Copy' })}
+                  <ShortcutKbd className="ml-auto" commandId="terminal.copy" />
                 </ContextMenuItem>
-                <ContextMenuItem disabled={!terminalRef.current?.hasSelection()} onSelect={() => {
-                  const text = terminalRef.current?.getSelection();
-                  if (text) requestChatContext(workspaceId, { kind: 'terminal', label: tab.title, text: `Terminal: ${tab.title}\nWorking directory: ${cwdRef.current}\n\n${text}` });
-                }}>{t('chatComposer.addContext')}</ContextMenuItem>
-                <ContextMenuItem onSelect={() => { pendingSelectAllRef.current = true; }}>
-                  <HugeiconsIcon icon={TextSelectionIcon} />{t('terminal.selectAll', { defaultValue: 'Select All' })}<ShortcutKbd className="ml-auto" commandId="terminal.selectAll" />
+                <ContextMenuItem
+                  disabled={!terminalRef.current?.hasSelection()}
+                  onSelect={() => {
+                    const text = terminalRef.current?.getSelection();
+                    if (text)
+                      requestChatContext(workspaceId, {
+                        kind: 'terminal',
+                        label: tab.title,
+                        text: `Terminal: ${tab.title}\nWorking directory: ${cwdRef.current}\n\n${text}`,
+                      });
+                  }}
+                >
+                  {t('chatComposer.addContext')}
                 </ContextMenuItem>
-                <ContextMenuItem disabled={!writableRef.current} onSelect={() => void pasteClipboard()}>
-                  <HugeiconsIcon icon={ClipboardPasteIcon} />{t('terminal.paste', { defaultValue: 'Paste' })}<ShortcutKbd className="ml-auto" commandId="terminal.paste" />
+                <ContextMenuItem
+                  onSelect={() => {
+                    pendingSelectAllRef.current = true;
+                  }}
+                >
+                  <HugeiconsIcon icon={TextSelectionIcon} />
+                  {t('terminal.selectAll', { defaultValue: 'Select All' })}
+                  <ShortcutKbd className="ml-auto" commandId="terminal.selectAll" />
+                </ContextMenuItem>
+                <ContextMenuItem
+                  disabled={!writableRef.current}
+                  onSelect={() => void pasteClipboard()}
+                >
+                  <HugeiconsIcon icon={ClipboardPasteIcon} />
+                  {t('terminal.paste', { defaultValue: 'Paste' })}
+                  <ShortcutKbd className="ml-auto" commandId="terminal.paste" />
                 </ContextMenuItem>
               </ContextMenuGroup>
               <ContextMenuSeparator />
               <ContextMenuGroup>
-                <ContextMenuItem onSelect={() => { setTitleDraft(tab.customTitle ?? tab.title); setTitleDialogOpen(true); }}>
-                  <HugeiconsIcon icon={PencilEdit01Icon} />{t('terminal.setTitle', { defaultValue: 'Set Title' })}
+                <ContextMenuItem
+                  onSelect={() => {
+                    setTitleDraft(tab.customTitle ?? tab.title);
+                    setTitleDialogOpen(true);
+                  }}
+                >
+                  <HugeiconsIcon icon={PencilEdit01Icon} />
+                  {t('terminal.setTitle', { defaultValue: 'Set Title' })}
                 </ContextMenuItem>
-                <ContextMenuItem onSelect={() => void clearRef.current().catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)))}>
-                  <HugeiconsIcon icon={Delete01Icon} />{t('terminal.clearScreen', { defaultValue: 'Clear Screen' })}
+                <ContextMenuItem
+                  onSelect={() =>
+                    void clearRef
+                      .current()
+                      .catch((reason) =>
+                        setError(reason instanceof Error ? reason.message : String(reason)),
+                      )
+                  }
+                >
+                  <HugeiconsIcon icon={Delete01Icon} />
+                  {t('terminal.clearScreen', { defaultValue: 'Clear Screen' })}
                 </ContextMenuItem>
               </ContextMenuGroup>
             </>
@@ -1020,25 +1188,45 @@ export function TerminalTabView({ workspaceId, tab, onDefaultTitleResolved, onTi
 
       <Dialog open={titleDialogOpen} onOpenChange={setTitleDialogOpen}>
         <DialogContent showCloseButton={false}>
-          <form onSubmit={(event) => {
-            event.preventDefault();
-            const title = titleDraft.trim();
-            if (!title) return;
-            void onTitleChange(tab.id, title).then(() => setTitleDialogOpen(false));
-          }}>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const title = titleDraft.trim();
+              if (!title) return;
+              void onTitleChange(tab.id, title).then(() => setTitleDialogOpen(false));
+            }}
+          >
             <DialogHeader>
-              <DialogTitle>{t('terminal.setTitle', { defaultValue: 'Set Terminal Title' })}</DialogTitle>
-              <DialogDescription>{t('terminal.setTitleDescription', { defaultValue: 'Choose the title shown on this Terminal tab.' })}</DialogDescription>
+              <DialogTitle>
+                {t('terminal.setTitle', { defaultValue: 'Set Terminal Title' })}
+              </DialogTitle>
+              <DialogDescription>
+                {t('terminal.setTitleDescription', {
+                  defaultValue: 'Choose the title shown on this Terminal tab.',
+                })}
+              </DialogDescription>
             </DialogHeader>
             <FieldGroup className="py-4">
               <Field>
-                <FieldLabel htmlFor={`terminal-title-${tab.id}`}>{t('terminal.title', { defaultValue: 'Title' })}</FieldLabel>
-                <Input id={`terminal-title-${tab.id}`} autoFocus value={titleDraft} maxLength={128} onChange={(event) => setTitleDraft(event.target.value)} />
+                <FieldLabel htmlFor={`terminal-title-${tab.id}`}>
+                  {t('terminal.title', { defaultValue: 'Title' })}
+                </FieldLabel>
+                <Input
+                  id={`terminal-title-${tab.id}`}
+                  autoFocus
+                  value={titleDraft}
+                  maxLength={128}
+                  onChange={(event) => setTitleDraft(event.target.value)}
+                />
               </Field>
             </FieldGroup>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setTitleDialogOpen(false)}>{t('common.cancel')}</Button>
-              <Button type="submit" disabled={!titleDraft.trim()}>{t('common.save', { defaultValue: 'Save' })}</Button>
+              <Button type="button" variant="outline" onClick={() => setTitleDialogOpen(false)}>
+                {t('common.cancel')}
+              </Button>
+              <Button type="submit" disabled={!titleDraft.trim()}>
+                {t('common.save', { defaultValue: 'Save' })}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
