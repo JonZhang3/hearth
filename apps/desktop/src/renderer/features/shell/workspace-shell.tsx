@@ -20,7 +20,7 @@ import {
   SidebarRightIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { TerminalTabSchema, type BrowserTab, type ChatTab, type FileTab, type GitDiffTab, type ProjectId, type ProviderInstanceId, type ProviderSettingsEntry, type TerminalTab, type WorkspaceId, type WorkspaceTab, type WorkspaceTabGroupId } from "@hearth/contracts";
+import { TerminalTabSchema, type BrowserTab, type ChatTab, type FileTab, type GitDiffTab, type ProjectId, type ProjectWithWorkspaces, type ProviderInstanceId, type ProviderSettingsEntry, type TerminalTab, type Workspace, type WorkspaceId, type WorkspaceTab, type WorkspaceTabGroupId } from "@hearth/contracts";
 import type {
   PlaceholderTabKind,
   WorkspaceSidebarTool,
@@ -63,6 +63,7 @@ import { notifySyncTerminalFit } from "../../terminal-fit-events";
 import { useWorkspaceModel } from "../workspace/use-workspace-model";
 import { useAppStore } from "../../store/app-store";
 import { getTabDisplayTitle, TAB_TITLE_KEYS } from "../workspace/tab-titles";
+import { WorkspaceTitle } from "../workspace/workspace-title";
 import { RetainedTerminalLayer } from "../terminal/retained-terminal-layer";
 import { FileExplorer } from "../files/file-explorer";
 import { FileEditor } from "../files/file-editor";
@@ -360,6 +361,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   const floatingPreview = useBrowserWorkspaceState((state) => workspaceId ? state.floatingByWorkspace[workspaceId] : undefined);
   const workspacePath = model.currentWorkspace?.path;
   const projectId = model.currentProject?.id;
+  const currentProjectEntry = model.projects.find(({ project }) => project.id === projectId);
   const sourceControlUnavailable = model.currentProject?.vcs === 'none';
   /** Reveals the active File tab only while File Explorer is the visible Sidebar surface. */
   const activeFileTab = model.workspaceSession?.tabs.find((tab): tab is FileTab => (
@@ -428,10 +430,14 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   const emptyContent = useMemo(() => (
     <WorkspaceEmptyActions
       showWorkspaceActions
+      projects={model.projects}
+      project={currentProjectEntry}
+      workspace={model.currentWorkspace}
+      onSelectWorkspace={(workspace) => void model.selectWorkspace(workspace)}
       onAddProject={() => setAddProjectOpen(true)}
       onCreate={model.createTab}
     />
-  ), [model.createTab, setAddProjectOpen]);
+  ), [currentProjectEntry, model.createTab, model.currentWorkspace, model.projects, model.selectWorkspace, setAddProjectOpen]);
   const createControl = useCallback((groupId: WorkspaceTabGroupId) => (
     <CreateResourceControl
       groupId={groupId}
@@ -823,10 +829,18 @@ function PlaceholderContent({
 
 function WorkspaceEmptyActions({
   showWorkspaceActions = false,
+  projects,
+  project,
+  workspace,
+  onSelectWorkspace,
   onAddProject,
   onCreate,
 }: {
   showWorkspaceActions?: boolean;
+  projects?: ProjectWithWorkspaces[];
+  project?: ProjectWithWorkspaces;
+  workspace?: Workspace;
+  onSelectWorkspace?(workspace: Workspace): void;
   onAddProject(): void;
   onCreate(kind: Exclude<PlaceholderTabKind, "file">): void;
 }) {
@@ -848,9 +862,23 @@ function WorkspaceEmptyActions({
       <div className="flex w-full flex-col items-center gap-8">
         <div className="flex flex-col items-center gap-4">
           <img src="./assets/logo-animated.svg" alt="" draggable={false} className="h-auto w-[72px]" />
-          <p className="text-[length:calc(var(--ui-font-size)*1.125)] text-muted-foreground">
-            {t(showWorkspaceActions ? 'workspace.emptyActionPrompt' : 'workspace.noActiveActionPrompt')}
-          </p>
+          {showWorkspaceActions && projects && project && workspace && onSelectWorkspace ? (
+            <WorkspaceTitle
+              projects={projects}
+              project={project}
+              workspace={workspace}
+              interactive
+              disabled={false}
+              onMove={(workspaceId) => {
+                const target = projects.flatMap((entry) => entry.workspaces).find((candidate) => candidate.id === workspaceId);
+                if (target) onSelectWorkspace(target);
+              }}
+            />
+          ) : (
+            <p className="text-[length:calc(var(--ui-font-size)*1.125)] text-muted-foreground">
+              {t(showWorkspaceActions ? 'workspace.emptyActionPrompt' : 'workspace.noActiveActionPrompt')}
+            </p>
+          )}
         </div>
         <div
           className={cn(
@@ -862,7 +890,7 @@ function WorkspaceEmptyActions({
             <button
               key={action.id}
               type="button"
-              className="group flex min-h-24 min-w-0 flex-col items-start justify-between rounded-xl border border-border bg-muted/30 p-4 text-left text-foreground transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out hover:border-foreground/20 hover:bg-muted/60 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none active:translate-y-px"
+              className="group flex min-h-24 min-w-0 flex-col items-start justify-between rounded-xl bg-muted/30 p-4 text-left text-foreground transition-[background-color,box-shadow,transform] duration-150 ease-out hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none active:translate-y-px"
               onClick={action.onSelect}
             >
               <HugeiconsIcon
