@@ -3,6 +3,7 @@ import { TerminalPaneIdSchema, TerminalTabIdSchema, type ApprovalDecision, type 
 import { TerminalTabSchema, ThreadIdSchema, WorkspaceSessionSchema } from '@hearth/contracts';
 import { activateWorkspaceTab, createTerminalTab, insertWorkspacePreviewTab, insertWorkspaceTab, moveWorkspaceTab, pinWorkspaceTab, reorderWorkspaceGroupTabs, reorderWorkspaceSidebarTabs, setWorkspaceSplitRatio, type WorkspaceTabMoveTarget } from '@hearth/core';
 import { create } from 'zustand';
+import { toast } from '@hearth/ui/components/sonner';
 import { agentNavigation, useAgentNavigation, workspaceAgentNavigationSummaries } from './agent-navigation';
 
 import { desktopI18n, resolveSupportedLocale, type SupportedLocale } from '../i18n';
@@ -247,6 +248,7 @@ interface ProvidersSlice {
   providersRefreshingAll: boolean;
   providerRefreshingIds: ProviderInstanceId[];
   providerSavingIds: ProviderInstanceId[];
+  providerMaintainingIds: ProviderInstanceId[];
   providersError?: string;
   applyProviderChanged(event: ProviderChangedEvent): void;
   loadProviders(): Promise<void>;
@@ -3030,6 +3032,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     providersRefreshingAll: false,
     providerRefreshingIds: [],
     providerSavingIds: [],
+    providerMaintainingIds: [],
     providersError: undefined,
     applyProviderChanged(event) {
       set((state) => ({
@@ -3161,9 +3164,28 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
     },
     async maintainProvider(input) {
-      const result = await window.hearth.providers.maintain(input);
-      if (!result) return;
-      await get().refreshProviders(input.instanceId);
+      const current = get();
+      if (current.providerMaintainingIds.includes(input.instanceId)) return;
+      const displayName = current.providerEntries.find((item) => item.config.instanceId === input.instanceId)?.config.displayName ?? input.instanceId;
+      set((state) => ({
+        providerMaintainingIds: [...state.providerMaintainingIds, input.instanceId],
+      }));
+      try {
+        const result = await window.hearth.providers.maintain(input);
+        if (!result) return;
+        await get().refreshProviders(input.instanceId);
+        const successKey = input.action === 'update' ? 'settings.providers.updateSucceeded' : 'settings.providers.installSucceeded';
+        const latestVersion = get().providerEntries.find((item) => item.config.instanceId === input.instanceId)?.maintenance.latestVersion ?? '';
+        toast.success(desktopI18n.t(successKey, { name: displayName, version: latestVersion }));
+      } catch (reason) {
+        const failureKey = input.action === 'update' ? 'settings.providers.updateFailed' : 'settings.providers.installFailed';
+        toast.error(desktopI18n.t(failureKey, { name: displayName, error: errorMessage(reason) }));
+        throw reason;
+      } finally {
+        set((state) => ({
+          providerMaintainingIds: state.providerMaintainingIds.filter((id) => id !== input.instanceId),
+        }));
+      }
     },
   };
 });

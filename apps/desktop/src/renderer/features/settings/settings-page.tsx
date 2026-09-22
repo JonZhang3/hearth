@@ -823,7 +823,7 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
     });
   }, [entry.config.instanceId]);
   const [saveError, setSaveError] = useState<string>();
-  const [maintenanceBusy, setMaintenanceBusy] = useState(false);
+  const maintenanceBusy = useAppStore((state) => state.providerMaintainingIds.includes(entry.config.instanceId));
   const saving = useAppStore((state) => state.providerSavingIds.includes(entry.config.instanceId));
   const statusPresentation = getProviderStatusPresentation(entry);
   const StatusIcon = PROVIDER_STATUS_ICONS[statusPresentation.iconKind];
@@ -867,7 +867,6 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
 
   const maintain = async () => {
     if (!maintenanceAction || !maintenanceMethod) return;
-    setMaintenanceBusy(true);
     try {
       await maintainProvider({
         instanceId: entry.config.instanceId,
@@ -877,8 +876,6 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
       setSaveError(undefined);
     } catch (reason) {
       setSaveError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setMaintenanceBusy(false);
     }
   };
 
