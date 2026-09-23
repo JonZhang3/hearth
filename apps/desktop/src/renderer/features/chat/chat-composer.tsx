@@ -148,8 +148,9 @@ function ComposerEditor(props: ChatComposerProps) {
   const lastDocument = useRef<string | undefined>(undefined);
   const inlineIds = useRef(new Set<string>());
   const resourceCache = useRef<
-    { key: string; expires: number; promise: Promise<ChatResource[]> } | undefined
+    { key: string; expires: number; promise: Promise<ChatResource[]>; resources?: ChatResource[] } | undefined
   >(undefined);
+  const previousSearch = useRef<{ threadId: string; marker: string } | null>(null);
   const keyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false);
   useEffect(
     () =>
@@ -221,13 +222,22 @@ function ComposerEditor(props: ChatComposerProps) {
 
   useEffect(() => {
     let cancelled = false;
-    setActiveId('');
-    setItems([]);
-    setSearchStatus('loading');
-    if (!trigger) {
+    if (!trigger) return;
+    const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
+    const resourceKey = `${props.workspaceId}:${thread?.providerInstanceId}:${thread?.modelId}`;
+    // Keep the last slash options visible while filtering cached resources, including after reopening the menu.
+    const sameSlashSearch =
+      trigger.marker === '/' &&
+      previousSearch.current?.threadId === props.threadId &&
+      previousSearch.current.marker === '/' &&
+      resourceCache.current?.key === resourceKey &&
+      resourceCache.current?.resources !== undefined;
+    if (!sameSlashSearch) {
+      setActiveId('');
       setItems([]);
-      return;
+      setSearchStatus('loading');
     }
+    previousSearch.current = { threadId: props.threadId, marker: trigger.marker };
     const load = async (): Promise<ComposerMenuItem[]> => {
       if (trigger.marker === '@') {
         const result = await window.hearth.chat.action(props.threadId, {
@@ -253,13 +263,22 @@ function ComposerEditor(props: ChatComposerProps) {
         resourceCache.current.key !== key ||
         resourceCache.current.expires < Date.now()
       ) {
-        resourceCache.current = {
+        const cache = {
           key,
           expires: Date.now() + 30_000,
           promise: window.hearth.chat
             .action(props.threadId, { action: 'resources' })
             .then((result) => (result.action === 'resources' ? result.resources : [])),
         };
+        resourceCache.current = cache;
+        void cache.promise.then(
+          (resources) => {
+            if (resourceCache.current === cache) resourceCache.current = { ...cache, resources };
+          },
+          () => {
+            if (resourceCache.current === cache) resourceCache.current = undefined;
+          },
+        );
       }
       const resources = await resourceCache.current.promise;
       if (trigger.marker === '$') {
@@ -404,7 +423,7 @@ function ComposerEditor(props: ChatComposerProps) {
             setSearchStatus('error');
           }
         });
-    }, 150);
+    }, trigger.marker === '@' ? 150 : 0);
     return () => {
       cancelled = true;
       clearTimeout(timer);
