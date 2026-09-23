@@ -1202,12 +1202,12 @@ function BrowserLinkGroup({
       </div>
       <div className="flex flex-col divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-background">
         {entries.map((entry) => (
-          <div key={entry.url} className="group flex items-center focus-within:bg-muted">
+          <div key={entry.url} className="group flex items-center hover:bg-muted focus-within:bg-muted dark:hover:bg-muted/50">
             <Button
               type="button"
               variant="ghost"
               onClick={() => onOpen(entry.url)}
-              className="h-auto min-w-0 flex-1 justify-start gap-3 rounded-none px-3 py-3 text-left"
+              className="h-auto min-w-0 flex-1 justify-start gap-3 rounded-none px-3 py-3 text-left hover:bg-transparent dark:hover:bg-transparent"
             >
               <BrowserRecentIcon entry={entry} />
               <span className="flex min-w-0 flex-1 flex-col items-start">
