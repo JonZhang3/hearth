@@ -100,6 +100,10 @@
     padding-block: 0.125rem;
   }
 
+  .source-control-summary[data-has-comparison-metrics="false"] {
+    height: 2.25rem;
+  }
+
   .source-control-summary-refs,
   .source-control-summary-metrics {
     width: 100%;

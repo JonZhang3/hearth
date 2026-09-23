@@ -2282,6 +2282,9 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   const hasComparisonMetrics = Boolean(
     compareAhead || compareBehind || compareAdditions || compareDeletions,
   );
+  const showComparisonMetrics = Boolean(
+    target && (!activeCompare || !hasComparisonLineStats || hasComparisonMetrics),
+  );
   const comparisonTarget = target ?? '';
   const comparisonSeparator = t('sourceControl.comparisonSeparator');
   const comparisonCommitSummary = [
@@ -2311,9 +2314,6 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     comparisonLineSummary,
     activeCompare && !hasComparisonLineStats
       ? t('sourceControl.comparisonLinesUnavailable')
-      : undefined,
-    activeCompare && hasComparisonLineStats && !hasComparisonMetrics
-      ? t('sourceControl.comparisonNoDifference')
       : undefined,
   ]
     .filter((summary): summary is string => Boolean(summary))
@@ -2403,7 +2403,10 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
 
   return (
     <div className="source-control-panel flex h-full w-full min-h-0 min-w-0 flex-1 self-stretch flex-col overflow-hidden bg-background text-sm">
-      <div className="source-control-summary shrink-0 border-b px-2">
+      <div
+        className="source-control-summary shrink-0 border-b px-2"
+        data-has-comparison-metrics={showComparisonMetrics}
+      >
         <div className="source-control-summary-refs flex min-w-0 items-center gap-2">
           {foregroundRefreshing ? (
             <Spinner className="size-3.5 shrink-0" aria-label={t('sourceControl.refreshing')} />
@@ -2442,9 +2445,9 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
             />
           </div>
         </div>
-        <div className="source-control-summary-metrics flex min-h-5 items-center justify-end whitespace-nowrap text-xs tabular-nums">
-          {target ? (
-            activeCompare ? (
+        {showComparisonMetrics ? (
+          <div className="source-control-summary-metrics flex min-h-5 items-center justify-end whitespace-nowrap text-xs tabular-nums">
+            {activeCompare ? (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <div
@@ -2477,11 +2480,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                       </>
                     ) : (
                       <span className="text-muted-foreground">
-                        {t(
-                          hasComparisonLineStats
-                            ? 'sourceControl.comparisonNoDifference'
-                            : 'sourceControl.comparisonUnavailable',
-                        )}
+                        {t('sourceControl.comparisonUnavailable')}
                       </span>
                     )}
                   </div>
@@ -2499,9 +2498,6 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                   {!hasComparisonLineStats ? (
                     <div>{t('sourceControl.comparisonLinesUnavailable')}</div>
                   ) : null}
-                  {hasComparisonLineStats && !hasComparisonMetrics ? (
-                    <div>{t('sourceControl.comparisonNoDifference')}</div>
-                  ) : null}
                 </TooltipContent>
               </Tooltip>
             ) : snapshot.errors.compare ? (
@@ -2510,9 +2506,9 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
               </span>
             ) : (
               <Skeleton className="h-3 w-24" aria-label={t('sourceControl.refreshing')} />
-            )
-          ) : null}
-        </div>
+            )}
+          </div>
+        ) : null}
       </div>
 
       {status.operation !== 'none' ? (
