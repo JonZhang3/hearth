@@ -124,8 +124,7 @@ import { SETTINGS_NAVIGATION_GROUPS } from './settings-navigation';
 import { filterSettingsSearchItems, type SettingsSearchItem } from './settings-search';
 import { ProviderIcon } from '../providers/provider-icons';
 import { ProviderModelList } from './provider-model-list';
-import { ProviderModelPicker } from '../providers/provider-model-picker';
-import { ProviderReasoningEffortSelect } from '../providers/provider-reasoning-effort-select';
+import { ProviderModelEffortPicker } from '../providers/provider-model-effort-picker';
 import {
   getProviderStatusPresentation,
   getProviderVersionPresentation,
@@ -1006,26 +1005,25 @@ function GitSourceControlSettings() {
         label={t('settings.gitSourceControl.commitMessageModel')}
         description={t('settings.gitSourceControl.commitMessageModelDescription')}
       >
-        <div className="flex w-full flex-wrap items-center justify-end gap-1.5">
-          <ProviderModelPicker
-            entries={entries}
-            value={applicationSettings?.commitMessageModel ?? null}
-            ariaLabel={t('settings.gitSourceControl.commitMessageModel')}
-            disabled={!applicationSettings || selectableModelCount === 0}
-            onChange={(commitMessageModel) =>
-              void updateApplicationSettings({ commitMessageModel })
-            }
-          />
-          <ProviderReasoningEffortSelect
-            entries={entries}
-            value={applicationSettings?.commitMessageModel ?? null}
-            ariaLabel={t('settings.reasoningEffort')}
-            disabled={!applicationSettings}
-            onChange={(commitMessageModel) =>
-              void updateApplicationSettings({ commitMessageModel })
-            }
-          />
-        </div>
+        <ProviderModelEffortPicker
+          entries={entries}
+          value={applicationSettings?.commitMessageModel ?? null}
+          ariaLabel={t('settings.gitSourceControl.commitMessageModel')}
+          disabled={!applicationSettings || selectableModelCount === 0}
+          presentation="settings"
+          onSelectModel={(commitMessageModel) =>
+            void updateApplicationSettings({ commitMessageModel })
+          }
+          onSelectEffort={(commitMessageModel) =>
+            void updateApplicationSettings({ commitMessageModel })
+          }
+          onSelectFastMode={(commitMessageModel) =>
+            void updateApplicationSettings({ commitMessageModel })
+          }
+          onSelectAuto={(commitMessageModel) =>
+            void updateApplicationSettings({ commitMessageModel })
+          }
+        />
       </SettingsRow>
       {applicationSettings ? (
         <AutoSaveTextareaRow
@@ -1171,22 +1169,25 @@ function ProviderSettings() {
           label={t('settings.providers.defaultChatModel')}
           description={t('settings.providers.defaultChatModelDescription')}
         >
-          <div className="flex w-full flex-wrap items-center justify-end gap-1.5">
-            <ProviderModelPicker
-              entries={entries}
-              value={applicationSettings?.defaultChatModel ?? null}
-              ariaLabel={t('settings.providers.defaultChatModel')}
-              disabled={!applicationSettings || selectableModelCount === 0}
-              onChange={(defaultChatModel) => void updateApplicationSettings({ defaultChatModel })}
-            />
-            <ProviderReasoningEffortSelect
-              entries={entries}
-              value={applicationSettings?.defaultChatModel ?? null}
-              ariaLabel={t('settings.reasoningEffort')}
-              disabled={!applicationSettings}
-              onChange={(defaultChatModel) => void updateApplicationSettings({ defaultChatModel })}
-            />
-          </div>
+          <ProviderModelEffortPicker
+            entries={entries}
+            value={applicationSettings?.defaultChatModel ?? null}
+            ariaLabel={t('settings.providers.defaultChatModel')}
+            disabled={!applicationSettings || selectableModelCount === 0}
+            presentation="settings"
+            onSelectModel={(defaultChatModel) =>
+              void updateApplicationSettings({ defaultChatModel })
+            }
+            onSelectEffort={(defaultChatModel) =>
+              void updateApplicationSettings({ defaultChatModel })
+            }
+            onSelectFastMode={(defaultChatModel) =>
+              void updateApplicationSettings({ defaultChatModel })
+            }
+            onSelectAuto={(defaultChatModel) =>
+              void updateApplicationSettings({ defaultChatModel })
+            }
+          />
         </SettingsRow>
         <SettingsRow
           id="provider-agent-status-hooks"

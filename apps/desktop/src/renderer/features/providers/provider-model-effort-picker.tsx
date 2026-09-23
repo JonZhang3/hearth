@@ -38,6 +38,7 @@ export interface ProviderModelEffortPickerProps {
   value: ModelSelection | null;
   ariaLabel: string;
   disabled?: boolean;
+  presentation?: 'settings' | 'composer';
   compact?: boolean;
   collisionBoundaryRef?: MutableRefObject<HTMLElement | null>;
   onSelectModel(value: ModelSelection): void;
@@ -55,6 +56,7 @@ export function ProviderModelEffortPicker({
   value,
   ariaLabel,
   disabled,
+  presentation = 'composer',
   compact = false,
   collisionBoundaryRef,
   onSelectModel,
@@ -150,7 +152,7 @@ export function ProviderModelEffortPicker({
       selected={catalog.selected}
       ariaLabel={ariaLabel}
       disabled={disabled}
-      presentation="composer"
+      presentation={presentation}
       compact={compact}
       effortLabel={effortLabel}
       fastModeOn={Boolean(fastModeTier)}
@@ -165,7 +167,7 @@ export function ProviderModelEffortPicker({
 
   return (
     <MorphPopover
-      className="w-auto"
+      className={presentation === 'settings' ? 'w-full sm:w-auto' : 'w-auto'}
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
