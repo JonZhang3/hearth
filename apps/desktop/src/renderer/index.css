@@ -48,6 +48,74 @@
   animation: chat-timeline-row-arrive var(--chat-content-swap) var(--acc-ease);
 }
 
+/* A compact rail connects the group header to independently measured tool rows. */
+.chat-tool-tree-header,
+.chat-tool-tree-step {
+  position: relative;
+  --chat-tool-rail: color-mix(in srgb, var(--foreground) 16%, var(--background));
+}
+
+.chat-tool-tree-header[data-tree-visible]::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 24px;
+  bottom: -8px;
+  width: 1px;
+  background: var(--chat-tool-rail);
+}
+
+.chat-tool-tree-step {
+  padding-left: 24px;
+}
+
+.chat-tool-tree-step::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: -8px;
+  bottom: -8px;
+  width: 1px;
+  background: var(--chat-tool-rail);
+}
+
+.chat-tool-tree-step[data-last]::before {
+  bottom: auto;
+  height: 15px;
+}
+
+.chat-tool-tree-step::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 7px;
+  width: 9px;
+  height: 9px;
+  border-left: 1px solid var(--chat-tool-rail);
+  border-bottom: 1px solid var(--chat-tool-rail);
+  border-bottom-left-radius: 9px;
+}
+
+.chat-tool-tree-content {
+  animation: chat-tool-step-enter 180ms ease-out both;
+}
+
+.chat-tool-tree-content.is-collapsing {
+  opacity: 0;
+  pointer-events: none;
+  animation: none;
+  transition: opacity 180ms ease-out;
+}
+
+@keyframes chat-tool-step-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes chat-timeline-row-arrive {
   from {
     opacity: 0;
@@ -86,6 +154,12 @@
   .chat-timeline-row-content.is-arriving,
   .chat-turn-disclosure-content,
   .chat-turn-disclosure-content.is-collapsing {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  .chat-tool-tree-content,
+  .chat-tool-tree-content.is-collapsing {
     transition: none !important;
     animation: none !important;
   }

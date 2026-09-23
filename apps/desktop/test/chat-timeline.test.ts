@@ -129,6 +129,84 @@ describe('Chat Timeline', () => {
     expect(buildChatTimeline(value).filter((row) => row.type === 'tool-group')).toHaveLength(0);
     expect(first[0]?.id).toBe(`turn-fold:${turnId}`);
   });
+
+  test('projects active tool steps as stable virtual rows and retains a manual collapse', () => {
+    const value = snapshot('running');
+    const createdAt = '2026-09-04T00:00:00.000Z';
+    const tool = (id: string, ordinal: number) =>
+      ChatActivitySchema.parse({
+        id,
+        threadId,
+        turnId,
+        ordinal,
+        kind: 'tool',
+        eventType: 'item.updated',
+        status: 'running',
+        title: 'Read',
+        payload: {},
+        createdAt,
+        updatedAt: createdAt,
+      });
+    value.activities = [tool('first', 1), tool('second', 2)];
+    const initial = buildChatTimeline(value);
+    const groupId = 'tool-group:first';
+    expect(initial.filter((row) => row.type === 'tool-step')).toMatchObject([
+      { id: `tool-step:${groupId}:first`, groupId, last: false },
+      { id: `tool-step:${groupId}:second`, groupId, last: true },
+    ]);
+
+    value.activities = [
+      { ...value.activities[0]!, status: 'done' },
+      tool('second', 2),
+      tool('third', 3),
+    ];
+    const appended = buildChatTimeline(value);
+    expect(appended.filter((row) => row.type === 'tool-step').map((row) => row.id)).toEqual([
+      `tool-step:${groupId}:first`,
+      `tool-step:${groupId}:second`,
+      `tool-step:${groupId}:third`,
+    ]);
+
+    const closed = buildChatTimeline(value, {
+      collapsedToolGroupIds: new Set([`collapsed:${groupId}`]),
+    });
+    expect(closed.filter((row) => row.type === 'tool-step')).toHaveLength(0);
+    const leaving = buildChatTimeline(value, {
+      collapsedToolGroupIds: new Set([`collapsed:${groupId}`]),
+      retainToolGroupIds: new Set([groupId]),
+    });
+    expect(leaving.filter((row) => row.type === 'tool-step')).toHaveLength(3);
+
+    value.thread = { ...value.thread, status: 'idle', activeTurnId: null };
+    const history = buildChatTimeline(value, { retainProcessTurnIds: new Set([turnId]) });
+    expect(history.filter((row) => row.type === 'tool-step')).toHaveLength(0);
+    const reopened = buildChatTimeline(value, {
+      retainProcessTurnIds: new Set([turnId]),
+      expandedToolGroupIds: new Set([groupId]),
+    });
+    expect(reopened.filter((row) => row.type === 'tool-step')).toHaveLength(3);
+
+    value.messages = [
+      ChatMessageSchema.parse({
+        id: 'answer',
+        threadId,
+        turnId,
+        role: 'assistant',
+        content: 'Done',
+        ordinal: 4,
+        status: 'done',
+        createdAt,
+        updatedAt: createdAt,
+      }),
+    ];
+    const folded = buildChatTimeline(value);
+    expect(folded.filter((row) => row.type === 'tool-step')).toHaveLength(0);
+    const expandedTurn = buildChatTimeline(value, {
+      expandedTurnIds: new Set([turnId]),
+      expandedToolGroupIds: new Set([groupId]),
+    });
+    expect(expandedTurn.filter((row) => row.type === 'tool-step')).toHaveLength(3);
+  });
   test('reuses unchanged row identities while replacing only a streamed Message', () => {
     const value = snapshot('running');
     const user = ChatMessageSchema.parse({
