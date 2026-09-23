@@ -452,6 +452,32 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
     [tab.id],
   );
 
+  useEffect(
+    () =>
+      window.hearth.browser.onAnnotationSaved(({ tabId, result }) => {
+        if (tabId !== tab.id || !pickingRef.current) return;
+        const state = useBrowserWorkspaceState.getState();
+        const before = state.pendingByWorkspace[tab.workspaceId] ?? [];
+        state.addPending({
+          id: result.annotation.id,
+          workspaceId: tab.workspaceId,
+          tabId: tab.id,
+          tabTitle: tab.title,
+          annotation: result.annotation,
+        });
+        const retained = new Set(
+          useBrowserWorkspaceState
+            .getState()
+            .pendingByWorkspace[tab.workspaceId]?.map(({ id }) => id),
+        );
+        for (const entry of before)
+          if (entry.tabId === tab.id && !retained.has(entry.id))
+            void window.hearth.browser.removeAnnotationMarker(tab.id, entry.id);
+        if (result.screenshotFailed) toast.error(t('browser.annotationScreenshotFailed'));
+      }),
+    [t, tab.id, tab.title, tab.workspaceId],
+  );
+
   useEffect(() => {
     if (visible || !pickingRef.current) return;
     pickerRequestRef.current += 1;
@@ -562,17 +588,6 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
         tabId: tab.id,
         locale: i18n.resolvedLanguage?.startsWith('zh') ? 'zh-CN' : 'en',
         theme,
-      })
-      .then((result) => {
-        if (!result) return;
-        useBrowserWorkspaceState.getState().addPending({
-          id: result.annotation.id,
-          workspaceId: tab.workspaceId,
-          tabId: tab.id,
-          tabTitle: tab.title,
-          annotation: result.annotation,
-        });
-        if (result.screenshotFailed) toast.error(t('browser.annotationScreenshotFailed'));
       })
       .catch((error) =>
         toast.error(t('browser.elementPickerFailed'), {
@@ -1202,7 +1217,10 @@ function BrowserLinkGroup({
       </div>
       <div className="flex flex-col divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-background">
         {entries.map((entry) => (
-          <div key={entry.url} className="group flex items-center hover:bg-muted focus-within:bg-muted dark:hover:bg-muted/50">
+          <div
+            key={entry.url}
+            className="group flex items-center hover:bg-muted focus-within:bg-muted dark:hover:bg-muted/50"
+          >
             <Button
               type="button"
               variant="ghost"

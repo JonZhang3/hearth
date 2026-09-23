@@ -2,7 +2,6 @@ import { ipcRenderer } from 'electron';
 import { getElementContext } from 'react-grab/primitives';
 import type {
   BrowserAnnotation,
-  BrowserAnnotationPoint,
   BrowserAnnotationRect,
   BrowserPickedElement,
   BrowserPickInput,
@@ -15,7 +14,6 @@ import {
 const MARKER = 'data-hearth-browser-annotation';
 const MAX_CONTEXT_WAIT_MS = 3_000;
 const ANNOTATION_UI_FONT_SIZE = 12;
-type Tool = 'select' | 'marquee' | 'draw' | 'erase';
 type StyleBaseline = { value: string; priority: string };
 type Selected = {
   id: string;
@@ -24,25 +22,17 @@ type Selected = {
   label: HTMLDivElement;
   baseline: Map<string, StyleBaseline>;
 };
-let activeSession: { id: string; stop: (notify: boolean) => void } | null = null;
+let activeSession: {
+  id: string;
+  stop: (notify: boolean) => void;
+  captured: (annotationId: string) => void;
+  removeMarker: (annotationId: string) => void;
+} | null = null;
 
 /** Converts viewport geometry into the Browser annotation contract. */
 function elementRect(element: Element): BrowserAnnotationRect {
   const rect = element.getBoundingClientRect();
   return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
-}
-
-/** Normalizes pointer dragging in every direction. */
-function dragRect(
-  start: BrowserAnnotationPoint,
-  end: BrowserAnnotationPoint,
-): BrowserAnnotationRect {
-  return {
-    x: Math.min(start.x, end.x),
-    y: Math.min(start.y, end.y),
-    width: Math.abs(end.x - start.x),
-    height: Math.abs(end.y - start.y),
-  };
 }
 
 /** Returns a padded viewport crop enclosing every submitted target. */
@@ -156,14 +146,12 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
   const copy = (english: string, chinese: string) => (zh ? chinese : english);
   let finished = false;
   let submitting = false;
-  let tool: Tool = 'select';
-  let start: BrowserAnnotationPoint | null = null;
-  let drawing: { stroke: BrowserAnnotation['strokes'][number]; node: SVGPolylineElement } | null =
-    null;
   const selected = new Map<HTMLElement, Selected>();
-  const regions: BrowserAnnotation['regions'] = [];
-  const strokes: BrowserAnnotation['strokes'] = [];
   const styleChanges = new Map<string, BrowserAnnotation['styleChanges'][number]>();
+  const savedMarkers = new Map<string, { element: HTMLElement; button: HTMLButtonElement }>();
+  const discardedMarkerIds = new Set<string>();
+  let savedMarkerSequence = 0;
+  let pendingAnnotation: { id: string; comment: string; element: HTMLElement } | null = null;
 
   const host = document.createElement('div');
   host.setAttribute(MARKER, '');
@@ -178,27 +166,35 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
     * { box-sizing: border-box; }
     button, input, textarea { font: inherit; color: inherit; }
     .chrome { pointer-events: auto; position: fixed; border: 1px solid var(--hearth-browser-border); background: var(--hearth-browser-popover); color: var(--hearth-browser-popover-foreground); box-shadow: 0 14px 38px color-mix(in srgb, var(--hearth-browser-foreground) 20%, transparent); }
-    .toolbar { top: 10px; left: 50%; display: flex; max-width: calc(100vw - 16px); transform: translateX(-50%); gap: 2px; overflow-x: auto; padding: 4px; border-radius: 10px; white-space: nowrap; }
-    .toolbar button { display: inline-flex; height: 32px; flex: none; align-items: center; gap: 6px; border: 0; border-radius: 6px; background: transparent; padding: 0 10px; cursor: pointer; }
-    .toolbar button:hover { background: var(--hearth-browser-accent); color: var(--hearth-browser-accent-foreground); }
-    .toolbar button[data-active=true] { background: color-mix(in srgb, var(--hearth-browser-primary) 10%, transparent); color: var(--hearth-browser-primary); }
-    .toolbar kbd { color: var(--hearth-browser-muted-foreground); font: inherit; }
-    .toolbar button[data-active=true] kbd { color: currentColor; }
-    .editor button { height: 32px; flex: none; border: 0; border-radius: 6px; background: transparent; padding: 0 10px; cursor: pointer; }
+    .editor button:focus-visible, .saved-marker:focus-visible { outline: 2px solid var(--hearth-browser-ring); outline-offset: 2px; }
+    .editor button { display: inline-flex; align-items: center; justify-content: center; height: 32px; flex: none; border: 0; background: transparent; cursor: pointer; }
     .editor button:hover { background: var(--hearth-browser-accent); color: var(--hearth-browser-accent-foreground); }
     button:disabled { opacity: .45; pointer-events: none; }
-    .editor { display: none; width: min(380px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: hidden; border-radius: 12px; }
-    .row { display: flex; align-items: flex-start; gap: 8px; padding: 8px; }
-    .comment { min-height: 32px; max-height: 96px; min-width: 0; flex: 1; resize: none; border: 1px solid var(--hearth-browser-input); border-radius: 8px; background: transparent; padding: 6px 10px; outline: none; transition: border-color 150ms, box-shadow 150ms; }
+    .editor { display: none; width: min(440px, calc(100vw - 16px)); max-height: calc(100vh - 64px); flex-direction: column; overflow: hidden; border-radius: 20px; }
+    .row { display: flex; flex: none; align-items: stretch; gap: 8px; padding: 8px; }
+    .editor .adjust { width: 28px; height: 28px; align-self: flex-start; border-radius: 50%; color: var(--hearth-browser-muted-foreground); }
+    .editor .adjust[aria-expanded=true] { background: var(--hearth-browser-accent); color: var(--hearth-browser-accent-foreground); }
+    .editor .adjust svg, .editor .primary svg { width: 16px; height: 16px; }
+    .comment { min-height: calc(1lh + 18px); max-height: calc(4lh + 10px); min-width: 0; flex: 1; resize: none; overflow-y: hidden; border: 1px solid var(--hearth-browser-input); border-radius: 10px; background: transparent; padding: 8px 10px 0; outline: none; transition: border-color 150ms, box-shadow 150ms; }
     .comment:focus { border-color: var(--hearth-browser-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--hearth-browser-ring) 50%, transparent); }
-    .editor .primary { background: var(--hearth-browser-primary); color: var(--hearth-browser-primary-foreground); }
+    .editor .primary { width: 28px; height: 28px; align-self: flex-end; border-radius: 50%; background: var(--hearth-browser-primary); color: var(--hearth-browser-primary-foreground); }
     .editor .primary:hover { background: color-mix(in srgb, var(--hearth-browser-primary) 90%, transparent); color: var(--hearth-browser-primary-foreground); }
-    .styles { display: none; max-height: 210px; overflow: auto; border-top: 1px solid var(--hearth-browser-border); padding: 8px; }
-    .styles[data-open=true] { display: grid; gap: 6px; }
-    .field { display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--hearth-browser-muted-foreground); }
+    .editor button[hidden] { display: none; }
+    .editor[data-open=true] .row > .primary { display: none; }
+    .styles { display: none; overflow: auto; border-top: 1px solid var(--hearth-browser-border); }
+    .editor[data-open=true] .styles { display: block; flex: 0 1 auto; height: min(260px, 45vh); padding: 12px; }
+    .style-header { display: flex; justify-content: space-between; color: var(--hearth-browser-muted-foreground); font-weight: 600; }
+    .field { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--hearth-browser-muted-foreground); }
+    .field, .style-header { margin-bottom: 8px; }
     .field input { min-width: 0; height: 32px; border: 1px solid var(--hearth-browser-input); border-radius: 8px; background: transparent; padding: 0 10px; outline: none; transition: border-color 150ms, box-shadow 150ms; }
     .field input:focus { border-color: var(--hearth-browser-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--hearth-browser-ring) 50%, transparent); }
+    .footer { display: none; flex: none; align-items: center; justify-content: space-between; border-top: 1px solid var(--hearth-browser-border); padding: 8px 12px; }
+    .editor[data-open=true] .footer { display: flex; }
+    .footer .cancel { border: 1px solid var(--hearth-browser-border); border-radius: 20px; padding: 0 12px; }
     .label { position: fixed; max-width: min(400px, 80vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 5px; background: var(--hearth-browser-primary); color: var(--hearth-browser-primary-foreground); padding: 2px 6px; font-weight: 600; pointer-events: none; z-index: 2; }
+    .saved-marker { position: fixed; width: 26px; height: 26px; border: 1px solid var(--hearth-browser-primary-foreground); border-radius: 50%; background: var(--hearth-browser-primary); color: var(--hearth-browser-primary-foreground); box-shadow: 0 2px 8px color-mix(in srgb, var(--hearth-browser-foreground) 25%, transparent); cursor: pointer; pointer-events: auto; z-index: 3; }
+    .saved-marker[hidden] { display: none; }
+    .saved-review { display: none; position: fixed; max-width: min(320px, calc(100vw - 16px)); border-radius: 10px; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; z-index: 4; }
   `;
   shadow.appendChild(style);
   // Page rules can override :host; keep the typography reset inside the protected shadow tree.
@@ -209,37 +205,12 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
   canvas.style.cssText = 'position:fixed;inset:0;pointer-events:none';
   root.appendChild(canvas);
   const hoverBox = makeBox();
-  const marqueeBox = makeBox();
-  canvas.append(hoverBox, marqueeBox);
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.style.cssText =
-    'position:fixed;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:1';
-  canvas.appendChild(svg);
-
-  const toolbar = document.createElement('div');
-  toolbar.className = 'chrome toolbar';
-  root.appendChild(toolbar);
-  const buttons = new Map<Tool, HTMLButtonElement>();
-  for (const [value, english, chinese, shortcut] of [
-    ['select', 'Select', '选择', 'V'],
-    ['marquee', 'Region', '区域', 'R'],
-    ['draw', 'Draw', '绘制', 'D'],
-    ['erase', 'Erase', '擦除', 'E'],
-  ] as const) {
-    const button = document.createElement('button');
-    const label = document.createElement('span');
-    label.textContent = copy(english, chinese);
-    const key = document.createElement('kbd');
-    key.textContent = shortcut;
-    button.append(label, key);
-    button.title = `${copy(english, chinese)} (${shortcut})`;
-    button.onclick = () => {
-      tool = value;
-      refreshTools();
-    };
-    toolbar.appendChild(button);
-    buttons.set(value, button);
-  }
+  canvas.appendChild(hoverBox);
+  const markerLayer = document.createElement('div');
+  root.appendChild(markerLayer);
+  const review = document.createElement('div');
+  review.className = 'chrome saved-review';
+  root.appendChild(review);
 
   const editor = document.createElement('div');
   editor.className = 'chrome editor';
@@ -248,20 +219,33 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
   row.className = 'row';
   editor.appendChild(row);
   const adjust = document.createElement('button');
-  adjust.textContent = copy('Adjust', '调整');
+  adjust.className = 'adjust';
+  adjust.title = copy('Adjust styles', '调整样式');
+  adjust.setAttribute('aria-label', adjust.title);
+  adjust.setAttribute('aria-expanded', 'false');
+  adjust.innerHTML =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 7h18M3 17h18"/><circle cx="8" cy="7" r="2.5" fill="var(--hearth-browser-popover)"/><circle cx="16" cy="17" r="2.5" fill="var(--hearth-browser-popover)"/></svg>';
   row.appendChild(adjust);
   const comment = document.createElement('textarea');
   comment.className = 'comment';
+  comment.rows = 1;
   comment.placeholder = copy('Describe the change…', '描述需要修改的内容…');
   comment.maxLength = 16_384;
   row.appendChild(comment);
   const submit = document.createElement('button');
   submit.className = 'primary';
-  submit.textContent = copy('Keep', '保留');
+  submit.title = copy('Keep annotation', '保留注释');
+  submit.setAttribute('aria-label', submit.title);
+  submit.innerHTML =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
+  submit.hidden = true;
   row.appendChild(submit);
   const stylePanel = document.createElement('div');
   stylePanel.className = 'styles';
   editor.appendChild(stylePanel);
+  const styleHeader = document.createElement('div');
+  styleHeader.className = 'style-header';
+  stylePanel.appendChild(styleHeader);
   const inputs = new Map<string, HTMLInputElement>();
   for (const [property, english, chinese] of [
     ['font-family', 'Font', '字体'],
@@ -290,6 +274,20 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
     stylePanel.appendChild(label);
     inputs.set(property, field);
   }
+  const footer = document.createElement('div');
+  footer.className = 'footer';
+  editor.appendChild(footer);
+  const cancel = document.createElement('button');
+  cancel.className = 'cancel';
+  cancel.textContent = copy('Cancel', '取消');
+  footer.appendChild(cancel);
+  const footerSubmit = document.createElement('button');
+  footerSubmit.className = 'primary';
+  footerSubmit.title = submit.title;
+  footerSubmit.setAttribute('aria-label', submit.title);
+  footerSubmit.innerHTML = submit.innerHTML;
+  footerSubmit.hidden = true;
+  footer.appendChild(footerSubmit);
 
   const restore = (target: Selected): void => {
     for (const [property, baseline] of target.baseline) {
@@ -310,27 +308,33 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
       target.label.style.display = 'block';
       target.label.style.transform = `translate3d(${Math.max(4, rect.x)}px,${Math.max(4, rect.y - 22)}px,0)`;
     }
-  };
-  const refreshTools = (): void => {
-    for (const [candidate, button] of buttons) button.dataset.active = String(candidate === tool);
-    if (tool !== 'select') hoverBox.style.display = 'none';
-    if (tool !== 'marquee') marqueeBox.style.display = 'none';
+    for (const { element, button } of savedMarkers.values()) {
+      const rect = element.getBoundingClientRect();
+      button.hidden = !element.isConnected || rect.width === 0 || rect.height === 0;
+      if (!button.hidden) {
+        button.style.left = `${Math.max(4, Math.min(rect.left, innerWidth - 30))}px`;
+        button.style.top = `${Math.max(4, Math.min(rect.top, innerHeight - 30))}px`;
+      }
+    }
   };
   const updateEditor = (): void => {
-    const count = selected.size + regions.length + strokes.length;
-    editor.style.display = count && !submitting ? 'block' : 'none';
+    editor.style.display = selected.size && !submitting ? 'flex' : 'none';
     adjust.disabled = selected.size === 0;
-    if (!count) return;
-    const bounds = unionRects([
-      ...Array.from(selected.keys(), elementRect),
-      ...regions.map((region) => region.rect),
-      ...strokes.map((stroke) => stroke.bounds),
-    ]);
+    if (!selected.size) return;
+    const first = selected.values().next().value as Selected | undefined;
+    styleHeader.textContent = first
+      ? `<${first.element.tagName.toLowerCase()}>${selected.size > 1 ? ` +${selected.size - 1}` : ''}`
+      : '';
+    const bounds = unionRects(Array.from(selected.keys(), elementRect));
     if (!bounds) return;
     const margin = 8;
-    const width = Math.min(380, innerWidth - margin * 2);
+    const width = Math.min(440, innerWidth - margin * 2);
+    const height = editor.offsetHeight;
     editor.style.left = `${Math.max(margin, Math.min(bounds.x + bounds.width - width, innerWidth - width - margin))}px`;
-    editor.style.top = `${Math.max(52, Math.min(bounds.y + bounds.height + margin, innerHeight - 180))}px`;
+    const below = bounds.y + bounds.height + margin;
+    const preferredTop =
+      below + height <= innerHeight - margin ? below : bounds.y - height - margin;
+    editor.style.top = `${Math.max(52, Math.min(preferredTop, innerHeight - height - margin))}px`;
   };
   function applyStyle(property: string, value: string): void {
     if (!value || !CSS.supports(property, value)) return;
@@ -393,45 +397,6 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
         return candidate;
     return null;
   };
-  const inside = (rect: BrowserAnnotationRect, x: number, y: number) =>
-    x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
-  const eraseAt = (x: number, y: number): void => {
-    const element = Array.from(selected.values())
-      .reverse()
-      .find((target) => inside(elementRect(target.element), x, y));
-    if (element) return removeSelected(element);
-    const region = regions.find((target) => inside(target.rect, x, y));
-    if (region) regions.splice(regions.indexOf(region), 1);
-    else {
-      const stroke = strokes.find((target) => inside(target.bounds, x, y));
-      if (stroke) {
-        strokes.splice(strokes.indexOf(stroke), 1);
-        svg.querySelector(`[data-stroke-id="${CSS.escape(stroke.id)}"]`)?.remove();
-      }
-    }
-    updateEditor();
-  };
-  const selectRegion = (rect: BrowserAnnotationRect): number => {
-    const candidates = Array.from(document.querySelectorAll<HTMLElement>('body *'))
-      .filter((element) => {
-        if (isOverlayTarget(element)) return false;
-        const bounds = element.getBoundingClientRect();
-        return (
-          bounds.width >= 2 &&
-          bounds.height >= 2 &&
-          inside(rect, bounds.left + bounds.width / 2, bounds.top + bounds.height / 2) &&
-          (!element.children.length || element.matches('button,a,[role="button"]'))
-        );
-      })
-      .sort((left, right) => {
-        const a = left.getBoundingClientRect();
-        const b = right.getBoundingClientRect();
-        return a.width * a.height - b.width * b.height;
-      })
-      .slice(0, 20);
-    for (const element of candidates) addSelected(element);
-    return candidates.length;
-  };
   const suppress = (event: Event): void => {
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -440,109 +405,31 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
     if (!isOverlayTarget(event.target)) suppress(event);
   };
   const pointerMove = (event: PointerEvent): void => {
-    if (isOverlayTarget(event.target)) {
+    if (submitting || isOverlayTarget(event.target)) {
       hoverBox.style.display = 'none';
       return;
     }
-    if (tool === 'select' && !start) {
-      const element = hit(event.clientX, event.clientY);
-      if (element) positionBox(hoverBox, elementRect(element));
-      else hoverBox.style.display = 'none';
-      return;
-    }
-    hoverBox.style.display = 'none';
-    if (tool === 'marquee' && start)
-      positionBox(marqueeBox, dragRect(start, { x: event.clientX, y: event.clientY }));
-    if (tool === 'draw' && drawing && drawing.stroke.points.length < 10_000) {
-      drawing.stroke.points.push({ x: event.clientX, y: event.clientY });
-      drawing.stroke.bounds = unionRects(
-        drawing.stroke.points.map((point) => ({
-          x: point.x,
-          y: point.y,
-          width: drawing!.stroke.width,
-          height: drawing!.stroke.width,
-        })),
-      )!;
-      drawing.node.setAttribute(
-        'points',
-        drawing.stroke.points.map((point) => `${point.x},${point.y}`).join(' '),
-      );
-    }
+    const element = hit(event.clientX, event.clientY);
+    if (element) positionBox(hoverBox, elementRect(element));
+    else hoverBox.style.display = 'none';
   };
   const pointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0 || isOverlayTarget(event.target)) return;
+    if (event.button !== 0 || isOverlayTarget(event.target) || submitting) return;
     suppress(event);
-    if (tool === 'select') {
-      const element = hit(event.clientX, event.clientY);
-      if (!element) return;
-      const existing = selected.get(element);
-      if (existing) removeSelected(existing);
-      else {
-        if (!event.shiftKey) for (const target of [...selected.values()]) removeSelected(target);
-        addSelected(element);
-      }
-      return;
+    review.style.display = 'none';
+    const element = hit(event.clientX, event.clientY);
+    if (!element) return;
+    const existing = selected.get(element);
+    if (existing) removeSelected(existing);
+    else {
+      if (!event.shiftKey) for (const target of [...selected.values()]) removeSelected(target);
+      addSelected(element);
     }
-    if (tool === 'erase') return eraseAt(event.clientX, event.clientY);
-    start = { x: event.clientX, y: event.clientY };
-    if (tool === 'draw' && strokes.length < 100) {
-      const strokeWidth = 4;
-      const stroke: BrowserAnnotation['strokes'][number] = {
-        id: crypto.randomUUID(),
-        color: input.theme['--primary'] || 'currentColor',
-        width: strokeWidth,
-        points: [start],
-        bounds: { x: start.x, y: start.y, width: strokeWidth, height: strokeWidth },
-      };
-      const node = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-      node.dataset.strokeId = stroke.id;
-      node.setAttribute('fill', 'none');
-      node.setAttribute('stroke', stroke.color);
-      node.setAttribute('stroke-width', String(strokeWidth));
-      node.setAttribute('stroke-linecap', 'round');
-      node.setAttribute('stroke-linejoin', 'round');
-      svg.appendChild(node);
-      strokes.push(stroke);
-      drawing = { stroke, node };
-    }
-  };
-  const pointerUp = (event: PointerEvent): void => {
-    if (!start) return;
-    suppress(event);
-    if (tool === 'marquee') {
-      const rect = dragRect(start, { x: event.clientX, y: event.clientY });
-      marqueeBox.style.display = 'none';
-      if (rect.width >= 3 && rect.height >= 3 && selectRegion(rect) === 0 && regions.length < 100)
-        regions.push({ id: crypto.randomUUID(), rect });
-    } else if (tool === 'draw' && drawing && drawing.stroke.points.length < 2) {
-      strokes.splice(strokes.indexOf(drawing.stroke), 1);
-      drawing.node.remove();
-    }
-    start = null;
-    drawing = null;
-    updateEditor();
   };
   const keyDown = (event: KeyboardEvent): void => {
     if (event.key === 'Escape') {
       suppress(event);
       stop(true);
-      return;
-    }
-    if (
-      isOverlayTarget(event.target) ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.altKey ||
-      event.isComposing
-    )
-      return;
-    const next = ({ v: 'select', r: 'marquee', d: 'draw', e: 'erase' } as const)[
-      event.key.toLowerCase() as 'v'
-    ];
-    if (next) {
-      suppress(event);
-      tool = next;
-      refreshTools();
     }
   };
   function stop(notify: boolean): void {
@@ -551,7 +438,6 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
     for (const target of selected.values()) restore(target);
     removeEventListener('pointermove', pointerMove, true);
     removeEventListener('pointerdown', pointerDown, true);
-    removeEventListener('pointerup', pointerUp, true);
     removeEventListener('click', suppressPageClick, true);
     removeEventListener('keydown', keyDown, true);
     removeEventListener('scroll', repaint, true);
@@ -562,26 +448,28 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
       ipcRenderer.send(BROWSER_ANNOTATION_CHANNELS.cancelled, { sessionId: input.sessionId });
   }
   async function submitAnnotation(): Promise<void> {
-    if (submitting || selected.size + regions.length + strokes.length === 0) return;
+    if (submitting || !comment.value.trim() || selected.size === 0) return;
     submitting = true;
-    toolbar.style.display = 'none';
     editor.style.display = 'none';
     hoverBox.style.display = 'none';
+    markerLayer.style.display = 'none';
+    review.style.display = 'none';
     const elements = await Promise.all(Array.from(selected.values(), captureElement));
     if (finished) return;
-    const cropRect = unionRects([
-      ...elements.map((element) => element.rect),
-      ...regions.map((region) => region.rect),
-      ...strokes.map((stroke) => stroke.bounds),
-    ]);
+    const annotationId = crypto.randomUUID();
+    pendingAnnotation = {
+      id: annotationId,
+      comment: comment.value.trim(),
+      element: selected.keys().next().value as HTMLElement,
+    };
     const annotation: BrowserAnnotation = {
-      id: crypto.randomUUID(),
+      id: annotationId,
       pageUrl: location.href.slice(0, 16_384),
       pageTitle: document.title.trim().slice(0, 2_000) || null,
       comment: comment.value.trim(),
       elements,
-      regions: [...regions],
-      strokes: [...strokes],
+      regions: [],
+      strokes: [],
       styleChanges: [...styleChanges.values()],
       screenshot: null,
       createdAt: new Date().toISOString(),
@@ -592,20 +480,44 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
           ipcRenderer.send(BROWSER_ANNOTATION_CHANNELS.submit, {
             sessionId: input.sessionId,
             annotation,
-            cropRect,
+            viewportRect: { x: 0, y: 0, width: innerWidth, height: innerHeight },
           });
       }),
     );
   }
   adjust.onclick = () => {
-    stylePanel.dataset.open = String(stylePanel.dataset.open !== 'true');
+    const open = editor.dataset.open !== 'true';
+    editor.dataset.open = String(open);
+    adjust.setAttribute('aria-expanded', String(open));
     const first = selected.values().next().value as Selected | undefined;
-    if (first)
+    if (open && first)
       for (const [property, field] of inputs)
         field.value = getComputedStyle(first.element).getPropertyValue(property).trim();
     updateEditor();
   };
   submit.onclick = () => void submitAnnotation();
+  footerSubmit.onclick = submit.onclick;
+  cancel.onclick = () => stop(true);
+  const resizeComment = (): void => {
+    comment.style.height = 'auto';
+    const computed = getComputedStyle(comment);
+    const lineHeight = Number.parseFloat(computed.lineHeight);
+    const chrome =
+      Number.parseFloat(computed.paddingTop) +
+      Number.parseFloat(computed.paddingBottom) +
+      Number.parseFloat(computed.borderTopWidth) +
+      Number.parseFloat(computed.borderBottomWidth);
+    const maxHeight = lineHeight * 4 + chrome;
+    comment.style.height = `${Math.min(comment.scrollHeight + 2, maxHeight)}px`;
+    comment.style.overflowY = comment.scrollHeight + 2 > maxHeight ? 'auto' : 'hidden';
+    updateEditor();
+  };
+  comment.addEventListener('input', () => {
+    const empty = !comment.value.trim();
+    submit.hidden = empty;
+    footerSubmit.hidden = empty;
+    resizeComment();
+  });
   comment.addEventListener('keydown', (event) => {
     event.stopPropagation();
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -615,14 +527,67 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
   });
   addEventListener('pointermove', pointerMove, { capture: true, passive: false });
   addEventListener('pointerdown', pointerDown, { capture: true, passive: false });
-  addEventListener('pointerup', pointerUp, { capture: true, passive: false });
   addEventListener('click', suppressPageClick, { capture: true, passive: false });
   addEventListener('keydown', keyDown, true);
   addEventListener('scroll', repaint, { capture: true, passive: true });
   addEventListener('resize', repaint, { passive: true });
   document.documentElement.appendChild(host);
-  refreshTools();
-  activeSession = { id: input.sessionId, stop };
+  activeSession = {
+    id: input.sessionId,
+    stop,
+    captured: (annotationId) => {
+      if (!submitting || pendingAnnotation?.id !== annotationId) return;
+      const saved = pendingAnnotation;
+      if (!discardedMarkerIds.delete(saved.id)) {
+        const button = document.createElement('button');
+        button.className = 'saved-marker';
+        button.textContent = String(++savedMarkerSequence);
+        button.title = saved.comment;
+        button.setAttribute(
+          'aria-label',
+          `${copy('Annotation', '注释')} ${button.textContent}: ${saved.comment}`,
+        );
+        button.onclick = () => {
+          const showing =
+            review.dataset.annotationId === saved.id && review.style.display !== 'none';
+          review.style.display = showing ? 'none' : 'block';
+          if (showing) return;
+          const rect = button.getBoundingClientRect();
+          review.dataset.annotationId = saved.id;
+          review.textContent = saved.comment;
+          review.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - 328))}px`;
+          review.style.top = `${Math.max(8, Math.min(rect.bottom + 6, innerHeight - 100))}px`;
+        };
+        savedMarkers.set(saved.id, { element: saved.element, button });
+        markerLayer.appendChild(button);
+      }
+      for (const target of selected.values()) {
+        restore(target);
+        target.box.remove();
+        target.label.remove();
+      }
+      selected.clear();
+      styleChanges.clear();
+      pendingAnnotation = null;
+      comment.value = '';
+      comment.style.height = '';
+      comment.style.overflowY = 'hidden';
+      submit.hidden = true;
+      footerSubmit.hidden = true;
+      editor.dataset.open = 'false';
+      adjust.setAttribute('aria-expanded', 'false');
+      markerLayer.style.display = '';
+      submitting = false;
+      repaint();
+      updateEditor();
+    },
+    removeMarker: (annotationId) => {
+      if (pendingAnnotation?.id === annotationId) discardedMarkerIds.add(annotationId);
+      savedMarkers.get(annotationId)?.button.remove();
+      savedMarkers.delete(annotationId);
+      if (review.dataset.annotationId === annotationId) review.style.display = 'none';
+    },
+  };
   ipcRenderer.send(BROWSER_ANNOTATION_CHANNELS.ready, { sessionId: input.sessionId });
 }
 
@@ -653,7 +618,19 @@ ipcRenderer.on(BROWSER_ANNOTATION_CHANNELS.stop, (_event, message: { sessionId?:
   const session = activeSession;
   if (session && session.id === message?.sessionId) session.stop(false);
 });
-ipcRenderer.on(BROWSER_ANNOTATION_CHANNELS.captured, (_event, message: { sessionId?: unknown }) => {
-  const session = activeSession;
-  if (session && session.id === message?.sessionId) session.stop(false);
-});
+ipcRenderer.on(
+  BROWSER_ANNOTATION_CHANNELS.captured,
+  (_event, message: { sessionId?: unknown; annotationId?: unknown }) => {
+    const session = activeSession;
+    if (session && session.id === message?.sessionId && typeof message.annotationId === 'string')
+      session.captured(message.annotationId);
+  },
+);
+ipcRenderer.on(
+  BROWSER_ANNOTATION_CHANNELS.removeMarker,
+  (_event, message: { sessionId?: unknown; annotationId?: unknown }) => {
+    const session = activeSession;
+    if (session && session.id === message?.sessionId && typeof message.annotationId === 'string')
+      session.removeMarker(message.annotationId);
+  },
+);

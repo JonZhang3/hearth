@@ -1066,6 +1066,14 @@ function registerDesktopHandlers(): void {
     await browserGuests.cancelPick(event.sender, BrowserTabIdSchema.parse(tabId));
     return null;
   });
+  ipcMain.handle('hearth:browser:remove-annotation-marker', (event, input: unknown) => {
+    assertTrustedSender(event);
+    const value = input as { tabId?: unknown; annotationId?: unknown };
+    const tabId = BrowserTabIdSchema.parse(value.tabId);
+    if (typeof value.annotationId !== 'string') throw new Error('Annotation id is invalid.');
+    browserGuests.removeAnnotationMarker(event.sender, tabId, value.annotationId);
+    return null;
+  });
   ipcMain.handle('hearth:browser:toggle-preview', async (event, tabId: unknown) => {
     assertTrustedSender(event);
     if (typeof tabId !== 'string' || !tabId) throw new Error('Browser tab id is invalid.');

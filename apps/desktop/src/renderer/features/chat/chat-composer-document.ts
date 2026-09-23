@@ -28,6 +28,7 @@ export function resolveInlineRanges(text: string, document?: ChatDraftDocument):
   const candidates =
     document.inlineReferences?.ranges ??
     document.contexts.flatMap((context) => {
+      if (context.browserAnnotation) return [];
       const token = `@${context.label}`;
       const start = text.indexOf(token);
       if (

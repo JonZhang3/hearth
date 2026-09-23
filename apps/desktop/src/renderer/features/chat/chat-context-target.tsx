@@ -1,7 +1,12 @@
 import { create } from 'zustand';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ChatContext, ThreadId, WorkspaceId } from '@hearth/contracts';
+import {
+  CHAT_DRAFT_MAX_IMAGES,
+  type ChatContext,
+  type ThreadId,
+  type WorkspaceId,
+} from '@hearth/contracts';
 import { Dialog, DialogContent, DialogTitle } from '@hearth/ui/components/dialog';
 import { Button } from '@hearth/ui/components/button';
 import { Textarea } from '@hearth/ui/components/textarea';
@@ -49,21 +54,45 @@ export function ChatContextTargetDialog() {
       let target = threadId;
       if (!target) target = await useAppStore.getState().createContextChat(request.workspaceId);
       await useAppStore.getState().loadChatThread(target);
+      const initialDocument = useAppStore.getState().chatThreads[target]?.draftDocument;
+      if (request.image && (initialDocument?.images.length ?? 0) >= CHAT_DRAFT_MAX_IMAGES)
+        throw new Error(t('chatComposer.imageLimit'));
       const image = request.image
         ? await window.hearth.chat.action(target, { action: 'image.import', ...request.image })
         : undefined;
       const state = useAppStore.getState().chatThreads[target];
+      if (state?.mutation === 'send' || state?.mutation === 'move')
+        throw new Error(t('chatComposer.draftBusy'));
       const document = state?.draftDocument ?? { version: 1 as const, contexts: [], images: [] };
-      const context = comment.trim()
-        ? { ...request.context, text: `${request.context.text}\n\nComment: ${comment.trim()}` }
-        : request.context;
+      if (request.image && document.images.length >= CHAT_DRAFT_MAX_IMAGES)
+        throw new Error(t('chatComposer.imageLimit'));
+      const context = request.context.browserAnnotation
+        ? {
+            ...request.context,
+            browserAnnotation: {
+              ...request.context.browserAnnotation,
+              ...(image?.action === 'image.import' ? { imageId: image.image.id } : {}),
+            },
+          }
+        : comment.trim()
+          ? { ...request.context, text: `${request.context.text}\n\nComment: ${comment.trim()}` }
+          : request.context;
       useAppStore
         .getState()
-        .setChatDraft(target, `${state?.draft ? `${state.draft}\n` : ''}@${context.label}`, {
-          ...document,
-          contexts: [...document.contexts, context],
-          images: [...document.images, ...(image?.action === 'image.import' ? [image.image] : [])],
-        });
+        .setChatDraft(
+          target,
+          request.context.browserAnnotation
+            ? (state?.draft ?? '')
+            : `${state?.draft ? `${state.draft}\n` : ''}@${context.label}`,
+          {
+            ...document,
+            contexts: [...document.contexts, context],
+            images: [
+              ...document.images,
+              ...(image?.action === 'image.import' ? [image.image] : []),
+            ],
+          },
+        );
       await useAppStore.getState().flushChatDraft(target);
       if (tabId && useAppStore.getState().workspaceSession?.workspaceId === request.workspaceId)
         await useAppStore.getState().activateTab(tabId);
@@ -96,12 +125,14 @@ export function ChatContextTargetDialog() {
             className="max-h-64 w-full object-contain"
           />
         ) : null}
-        <Textarea
-          value={comment}
-          onChange={(event) => setComment(event.target.value)}
-          aria-label={t('chatComposer.contextComment')}
-          placeholder={t('chatComposer.contextComment')}
-        />
+        {!request?.context.browserAnnotation ? (
+          <Textarea
+            value={comment}
+            onChange={(event) => setComment(event.target.value)}
+            aria-label={t('chatComposer.contextComment')}
+            placeholder={t('chatComposer.contextComment')}
+          />
+        ) : null}
         <div className="flex flex-col gap-2">
           {tabs.map((tab) =>
             tab.kind === 'chat' && tab.status === 'ready' ? (

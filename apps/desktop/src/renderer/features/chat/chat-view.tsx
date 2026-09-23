@@ -84,6 +84,7 @@ import {
 import { ThinkingShimmer } from '@hearth/ui/components/agents/loading-states/thinking-shimmer';
 import { TodoList } from '@hearth/ui/components/agents/todo-list';
 import { ChatComposer as PromptInput, ChatImagePreview } from './chat-composer';
+import { BrowserAnnotationAttachments } from './chat-browser-annotation-attachments';
 import { cn } from '@hearth/ui/lib/utils';
 import 'katex/dist/katex.min.css';
 import {
@@ -2537,23 +2538,38 @@ function UserMessageAttachments({ message }: { message: ChatMessage }) {
     resolveInlineRanges(message.content, document).map(({ contextId }) => contextId),
   );
   const attachments = document.contexts.filter(({ id }) => !inlineContextIds.has(id));
+  const browserAnnotations = attachments.filter((context) => Boolean(context.browserAnnotation));
+  const browserAnnotationImageIds = new Set(
+    browserAnnotations.map((context) => context.browserAnnotation?.imageId).filter(Boolean),
+  );
   if (!document.images.length && !attachments.length) return null;
   return (
     <div
       data-slot="chat-message-attachments"
       className="app-scrollbar flex max-w-[82%] items-end gap-2 overflow-x-auto pb-0.5"
     >
-      {document.images.map((image) => (
-        <ChatImagePreview
-          key={image.id}
+      {document.images
+        .filter((image) => !browserAnnotationImageIds.has(image.id))
+        .map((image) => (
+          <ChatImagePreview
+            key={image.id}
+            threadId={message.threadId}
+            image={image}
+            variant="message"
+          />
+        ))}
+      {browserAnnotations.length ? (
+        <BrowserAnnotationAttachments
           threadId={message.threadId}
-          image={image}
-          variant="message"
+          contexts={browserAnnotations}
+          images={document.images}
         />
-      ))}
-      {attachments.map((context) => (
-        <UserContextAttachment key={context.id} context={context} />
-      ))}
+      ) : null}
+      {attachments
+        .filter((context) => !context.browserAnnotation)
+        .map((context) => (
+          <UserContextAttachment key={context.id} context={context} />
+        ))}
     </div>
   );
 }

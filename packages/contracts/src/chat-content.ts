@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 /** Limits image uploads before they cross the desktop transport boundary. */
 export const CHAT_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+export const CHAT_DRAFT_MAX_IMAGES = 8;
 export const ChatImageSchema = z.object({
   id: z.string().uuid(),
   name: z.string().min(1).max(255),
@@ -17,6 +18,14 @@ export const ChatContextSchema = z.object({
   label: z.string().min(1).max(512),
   text: z.string().max(256 * 1024),
   pathKind: z.enum(['file', 'directory']).optional(),
+  browserAnnotation: z
+    .object({
+      comment: z.string().max(16_384),
+      targetLabel: z.string().min(1).max(512),
+      baseText: z.string().max(64_000),
+      imageId: z.string().uuid().optional(),
+    })
+    .optional(),
 });
 export type ChatContext = z.infer<typeof ChatContextSchema>;
 
@@ -24,7 +33,7 @@ export type ChatContext = z.infer<typeof ChatContextSchema>;
 export const ChatDraftDocumentSchema = z.object({
   version: z.literal(1),
   contexts: z.array(ChatContextSchema).max(100),
-  images: z.array(ChatImageSchema).max(8),
+  images: z.array(ChatImageSchema).max(CHAT_DRAFT_MAX_IMAGES),
   inlineReferences: z
     .object({
       version: z.literal(1),

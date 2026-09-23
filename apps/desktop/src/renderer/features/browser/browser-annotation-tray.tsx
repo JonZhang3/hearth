@@ -1,49 +1,17 @@
 import { Cancel01Icon, CursorPointer01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import type { BrowserAnnotation, ChatTab, WorkspaceId } from '@hearth/contracts';
+import { CHAT_DRAFT_MAX_IMAGES, type ChatTab, type WorkspaceId } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import { toast } from '@hearth/ui/components/sonner';
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '../../store/app-store';
 import { requestChatContext } from '../chat/chat-context-target';
+import { createBrowserAnnotationChatContext } from './browser-annotation-context';
 import { useBrowserWorkspaceState, type PendingBrowserAnnotation } from './browser-workspace-state';
 
 const EMPTY_PENDING_ANNOTATIONS: readonly PendingBrowserAnnotation[] = Object.freeze([]);
-
-/** Formats structured Browser annotation data into bounded agent-readable context. */
-export function formatBrowserAnnotationContext(annotation: BrowserAnnotation): {
-  label: string;
-  text: string;
-} {
-  const first = annotation.elements[0];
-  const label =
-    annotation.comment ||
-    first?.componentName ||
-    first?.selector ||
-    annotation.pageTitle ||
-    'Browser annotation';
-  const lines = [`Browser annotation:`, `URL: ${annotation.pageUrl}`];
-  if (annotation.pageTitle) lines.push(`Title: ${annotation.pageTitle}`);
-  if (annotation.comment) lines.push(`Comment: ${annotation.comment}`);
-  for (const [index, element] of annotation.elements.entries()) {
-    lines.push(`Element ${index + 1}: ${element.selector}`, `Tag: ${element.tagName}`);
-    if (element.componentName) lines.push(`Component: ${element.componentName}`);
-    if (element.source?.fileName)
-      lines.push(
-        `Source: ${element.source.fileName}${element.source.lineNumber ? `:${element.source.lineNumber}` : ''}`,
-      );
-    if (element.text) lines.push(`Text: ${element.text}`);
-    if (element.htmlPreview) lines.push(`HTML: ${element.htmlPreview}`);
-  }
-  if (annotation.regions.length) lines.push(`Regions: ${annotation.regions.length}`);
-  if (annotation.strokes.length) lines.push(`Drawings: ${annotation.strokes.length}`);
-  for (const change of annotation.styleChanges)
-    lines.push(
-      `Style: ${change.selector ?? change.targetId} { ${change.property}: ${change.value} }`,
-    );
-  return { label: label.slice(0, 512), text: lines.join('\n').slice(0, 64_000) };
-}
+const attachmentQueues = new Map<string, Promise<void>>();
 
 function annotationImage(entry: PendingBrowserAnnotation) {
   const dataUrl = entry.annotation.screenshot?.dataUrl;
@@ -53,30 +21,45 @@ function annotationImage(entry: PendingBrowserAnnotation) {
 }
 
 /** Adds one queued annotation to the focused Chat without consuming it on failure. */
-async function attachToChat(entry: PendingBrowserAnnotation, tab: ChatTab): Promise<void> {
+async function appendToChatDraft(entry: PendingBrowserAnnotation, tab: ChatTab): Promise<void> {
   const store = useAppStore.getState();
   await store.loadChatThread(tab.threadId);
+  const initialDocument = useAppStore.getState().chatThreads[tab.threadId]?.draftDocument;
   const imageInput = annotationImage(entry);
+  if (imageInput && (initialDocument?.images.length ?? 0) >= CHAT_DRAFT_MAX_IMAGES)
+    throw new Error('CHAT_IMAGE_LIMIT');
   const imported = imageInput
     ? await window.hearth.chat.action(tab.threadId, { action: 'image.import', ...imageInput })
     : undefined;
+  const context = createBrowserAnnotationChatContext(entry.annotation);
+  if (imported?.action === 'image.import')
+    context.browserAnnotation = { ...context.browserAnnotation!, imageId: imported.image.id };
   const state = useAppStore.getState().chatThreads[tab.threadId];
+  if (state?.mutation === 'send' || state?.mutation === 'move')
+    throw new Error('CHAT_DRAFT_BUSY');
   const document = state?.draftDocument ?? { version: 1 as const, contexts: [], images: [] };
-  const formatted = formatBrowserAnnotationContext(entry.annotation);
-  const context = { id: crypto.randomUUID(), kind: 'browser' as const, ...formatted };
-  store.setChatDraft(
-    tab.threadId,
-    state?.draft ? `${state.draft}\n@${context.label}` : `@${context.label}`,
-    {
-      ...document,
-      contexts: [...document.contexts, context],
-      images: [
-        ...document.images,
-        ...(imported?.action === 'image.import' ? [imported.image] : []),
-      ],
-    },
-  );
+  if (imageInput && document.images.length >= CHAT_DRAFT_MAX_IMAGES)
+    throw new Error('CHAT_IMAGE_LIMIT');
+  store.setChatDraft(tab.threadId, state?.draft ?? '', {
+    ...document,
+    contexts: [...document.contexts, context],
+    images: [...document.images, ...(imported?.action === 'image.import' ? [imported.image] : [])],
+  });
   await store.flushChatDraft(tab.threadId);
+}
+
+/** Serializes additions to the same draft so rapid clicks cannot overwrite earlier annotations. */
+async function attachToChat(entry: PendingBrowserAnnotation, tab: ChatTab): Promise<void> {
+  const previous = attachmentQueues.get(tab.threadId);
+  const operation = (previous?.catch(() => undefined) ?? Promise.resolve()).then(() =>
+    appendToChatDraft(entry, tab),
+  );
+  attachmentQueues.set(tab.threadId, operation);
+  try {
+    await operation;
+  } finally {
+    if (attachmentQueues.get(tab.threadId) === operation) attachmentQueues.delete(tab.threadId);
+  }
 }
 
 /** Displays every run-scoped annotation waiting to be added to a Chat in the current Workspace. */
@@ -95,6 +78,10 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
     return () => window.clearTimeout(timer);
   }, [screenshot, workspaceId]);
   if (!entries.length && !screenshot) return null;
+  const remove = (entry: PendingBrowserAnnotation) => {
+    useBrowserWorkspaceState.getState().removePending(workspaceId, entry.id);
+    void window.hearth.browser.removeAnnotationMarker(entry.tabId, entry.id).catch(() => undefined);
+  };
   const add = async (entry: PendingBrowserAnnotation) => {
     const session = useAppStore.getState().workspaceSession;
     if (!session || session.workspaceId !== workspaceId) return;
@@ -105,23 +92,29 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
         candidate.status === 'ready',
     );
     if (!active) {
-      const formatted = formatBrowserAnnotationContext(entry.annotation);
       requestChatContext(
         workspaceId,
-        { kind: 'browser', ...formatted },
+        createBrowserAnnotationChatContext(entry.annotation),
         annotationImage(entry),
         () => {
-          useBrowserWorkspaceState.getState().removePending(workspaceId, entry.id);
+          remove(entry);
         },
       );
       return;
     }
     try {
       await attachToChat(entry, active);
-      useBrowserWorkspaceState.getState().removePending(workspaceId, entry.id);
+      remove(entry);
     } catch (error) {
       toast.error(t('browser.elementPickerFailed'), {
-        description: error instanceof Error ? error.message : undefined,
+        description:
+          error instanceof Error
+            ? error.message === 'CHAT_IMAGE_LIMIT'
+              ? t('chatComposer.imageLimit')
+              : error.message === 'CHAT_DRAFT_BUSY'
+                ? t('chatComposer.draftBusy')
+              : error.message
+            : undefined,
       });
     }
   };
@@ -180,9 +173,7 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
                   variant="ghost"
                   size="icon-xs"
                   aria-label={t('chatComposer.remove')}
-                  onClick={() =>
-                    useBrowserWorkspaceState.getState().removePending(workspaceId, entry.id)
-                  }
+                  onClick={() => remove(entry)}
                 >
                   <HugeiconsIcon icon={Cancel01Icon} />
                 </Button>

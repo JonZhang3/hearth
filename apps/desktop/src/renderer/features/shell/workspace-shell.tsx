@@ -1205,12 +1205,29 @@ function isReadyBrowserTab(tab: WorkspaceTab): tab is BrowserTab {
 function workspaceTabIcon(tab: WorkspaceTab) {
   if (isReadyFileTab(tab)) return <WorkspaceFileTabIcon tab={tab} />;
   if (isReadyGitDiffTab(tab)) return <WorkspaceGitDiffTabIcon tab={tab} />;
-  if (isReadyBrowserTab(tab))
-    return <HugeiconsIcon icon={Globe02Icon} className="size-4" strokeWidth={1.6} />;
+  if (isReadyBrowserTab(tab)) return <BrowserWorkspaceTabIcon tab={tab} />;
   if (isReadyChatTab(tab)) return <ChatProviderTabIcon tab={tab} />;
   const terminal = TerminalTabSchema.safeParse(tab);
   if (terminal.success) return <TerminalAgentTabIcon tab={terminal.data} />;
   return undefined;
+}
+
+/** Shows the current page favicon and falls back when its image cannot load. */
+function BrowserWorkspaceTabIcon({ tab }: { tab: BrowserTab }) {
+  const [failedUrl, setFailedUrl] = useState<string>();
+  return tab.faviconUrl && failedUrl !== tab.faviconUrl ? (
+    <img
+      src={tab.faviconUrl}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+      referrerPolicy="no-referrer"
+      className="size-4 shrink-0 rounded-sm object-contain"
+      onError={() => setFailedUrl(tab.faviconUrl)}
+    />
+  ) : (
+    <HugeiconsIcon icon={Globe02Icon} className="size-4" strokeWidth={1.6} />
+  );
 }
 
 /** Displays the selected Provider for the conversation even before its first response. */

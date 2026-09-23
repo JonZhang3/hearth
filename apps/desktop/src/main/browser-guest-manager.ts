@@ -226,18 +226,16 @@ export class BrowserGuestManager {
     };
   }
 
-  async pickElement(
-    owner: WebContents,
-    input: BrowserPickInput,
-  ): Promise<BrowserAnnotationResult | null> {
+  async pickElement(owner: WebContents, input: BrowserPickInput): Promise<null> {
     const registered = this.requireGuest(owner, input.tabId);
     await this.cancelPick(owner, input.tabId);
     const { guest } = registered;
     const sessionId = crypto.randomUUID();
-    return new Promise<BrowserAnnotationResult | null>((resolve, reject) => {
+    return new Promise<null>((resolve, reject) => {
       let settled = false;
+      let capturing = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const finish = (result: BrowserAnnotationResult | null, error?: Error): void => {
+      const finish = (result: null, error?: Error): void => {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
@@ -291,6 +289,7 @@ export class BrowserGuestManager {
       };
       const onSubmit = (_event: Electron.IpcMainEvent, message: unknown): void => {
         if (
+          capturing ||
           !isBrowserAnnotationSessionMessage(message) ||
           message.sessionId !== sessionId ||
           this.pickSessions.get(input.tabId) !== pickSession
@@ -299,26 +298,53 @@ export class BrowserGuestManager {
         const parsed = BrowserAnnotationSchema.safeParse(
           (message as { annotation?: unknown }).annotation,
         );
-        if (!parsed.success)
+        if (!parsed.success) {
+          stopBrowserAnnotationSession(guest, sessionId);
           return finish(null, new Error('Browser annotation payload is invalid.'));
-        const cropRect = normalizeCaptureRect((message as { cropRect?: unknown }).cropRect);
-        void captureAnnotationScreenshot(guest, cropRect)
+        }
+        const viewportRect = normalizeCaptureRect(
+          (message as { viewportRect?: unknown }).viewportRect,
+        );
+        if (!viewportRect || viewportRect.x !== 0 || viewportRect.y !== 0) {
+          stopBrowserAnnotationSession(guest, sessionId);
+          return finish(null, new Error('Browser annotation viewport is invalid.'));
+        }
+        capturing = true;
+        void captureAnnotationScreenshot(guest, viewportRect)
           .then((screenshot) => {
             if (this.pickSessions.get(input.tabId) !== pickSession || guest.isDestroyed()) return;
             try {
-              guest.send(BROWSER_ANNOTATION_CHANNELS.captured, { sessionId });
+              guest.send(BROWSER_ANNOTATION_CHANNELS.captured, {
+                sessionId,
+                annotationId: parsed.data.id,
+              });
             } catch {
               /* Guest teardown won the race. */
             }
-            finish({
+            const result: BrowserAnnotationResult = {
               annotation: { ...parsed.data, screenshot },
               ...(screenshot ? {} : { screenshotFailed: true }),
-            });
+            };
+            if (!owner.isDestroyed())
+              owner.send('hearth:browser:annotation-saved', { tabId: input.tabId, result });
+            capturing = false;
           })
           .catch(() => {
             if (this.pickSessions.get(input.tabId) !== pickSession) return;
-            stopBrowserAnnotationSession(guest, sessionId);
-            finish({ annotation: parsed.data, screenshotFailed: true });
+            try {
+              guest.send(BROWSER_ANNOTATION_CHANNELS.captured, {
+                sessionId,
+                annotationId: parsed.data.id,
+              });
+            } catch {
+              /* Guest teardown won the race. */
+            }
+            if (!owner.isDestroyed())
+              owner.send('hearth:browser:annotation-saved', {
+                tabId: input.tabId,
+                result: { annotation: parsed.data, screenshotFailed: true },
+              });
+            capturing = false;
           });
       };
       const pickSession: PickSession = {
@@ -350,6 +376,17 @@ export class BrowserGuestManager {
     if (current.owner !== owner)
       throw new Error('Browser annotation session is not owned by this window.');
     current.cancel();
+  }
+
+  /** Keeps Guest markers in sync with the Renderer-owned pending annotation queue. */
+  removeAnnotationMarker(owner: WebContents, tabId: string, annotationId: string): void {
+    const current = this.pickSessions.get(tabId);
+    if (!current || current.owner !== owner || !annotationId || annotationId.length > 256) return;
+    if (!current.registered.guest.isDestroyed())
+      current.registered.guest.send(BROWSER_ANNOTATION_CHANNELS.removeMarker, {
+        sessionId: current.sessionId,
+        annotationId,
+      });
   }
 
   async togglePreview(owner: WebContents, tabId: string): Promise<boolean> {
@@ -552,14 +589,10 @@ function normalizeCaptureRect(value: unknown): Electron.Rectangle | null {
   return { x, y, width, height };
 }
 
-/** Captures an annotation crop without allowing a wedged compositor to strand the picker. */
-async function captureAnnotationScreenshot(
-  guest: WebContents,
-  cropRect: Electron.Rectangle | null,
-) {
-  if (!cropRect) return null;
+/** Captures the visible Guest viewport without allowing a wedged compositor to strand the picker. */
+async function captureAnnotationScreenshot(guest: WebContents, viewportRect: Electron.Rectangle) {
   const image = await Promise.race([
-    guest.capturePage(cropRect),
+    guest.capturePage(),
     new Promise<null>((resolve) => setTimeout(() => resolve(null), 5_000)),
   ]);
   if (!image || image.isEmpty()) return null;
@@ -568,6 +601,6 @@ async function captureAnnotationScreenshot(
     dataUrl: image.toDataURL(),
     width: size.width,
     height: size.height,
-    cropRect,
+    cropRect: viewportRect,
   };
 }

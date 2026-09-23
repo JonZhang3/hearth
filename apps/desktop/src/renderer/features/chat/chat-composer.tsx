@@ -64,6 +64,8 @@ import { ComposerClipboardPlugin } from './chat-composer-clipboard';
 import { AGENTS_INIT_PROMPT } from './chat-composer-init-prompt';
 import { McpStatusPopover } from '../providers/mcp-status-popover';
 import { ChatStatusPopover } from './chat-status-popover';
+import { BrowserAnnotationAttachments } from './chat-browser-annotation-attachments';
+import { editBrowserAnnotationChatContext } from '../browser/browser-annotation-context';
 
 interface ChatComposerProps {
   threadId: ThreadId;
@@ -134,6 +136,11 @@ function ComposerEditor(props: ChatComposerProps) {
   const [editor] = useLexicalComposerContext();
   const state = useAppStore((store) => store.chatThreads[props.threadId]);
   const doc = state?.draftDocument;
+  const browserAnnotations =
+    doc?.contexts.filter((context) => Boolean(context.browserAnnotation)) ?? [];
+  const browserAnnotationImageIds = new Set(
+    browserAnnotations.map((context) => context.browserAnnotation?.imageId).filter(Boolean),
+  );
   const inputRef = useRef<HTMLInputElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
@@ -618,29 +625,62 @@ function ComposerEditor(props: ChatComposerProps) {
           data-slot="chat-composer-attachments"
           className="app-scrollbar flex max-w-full flex-nowrap gap-2 overflow-x-auto px-3 pt-3"
         >
-          {doc?.images.map((image) => (
-            <div key={image.id} className="relative shrink-0">
-              <ChatImagePreview threadId={props.threadId} image={image} variant="composer" />
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="secondary"
-                className="absolute right-1 top-1 rounded-full"
-                aria-label={t('chatComposer.remove')}
-                disabled={props.readOnly}
-                onClick={() =>
-                  useAppStore.getState().setChatDraft(props.threadId, props.value, {
-                    ...doc,
-                    images: doc.images.filter(({ id }) => id !== image.id),
-                  })
-                }
-              >
-                <HugeiconsIcon icon={Cancel01Icon} />
-              </Button>
-            </div>
-          ))}
+          {doc?.images
+            .filter((image) => !browserAnnotationImageIds.has(image.id))
+            .map((image) => (
+              <div key={image.id} className="relative shrink-0">
+                <ChatImagePreview threadId={props.threadId} image={image} variant="composer" />
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="secondary"
+                  className="absolute right-1 top-1 rounded-full"
+                  aria-label={t('chatComposer.remove')}
+                  disabled={props.readOnly}
+                  onClick={() =>
+                    useAppStore.getState().setChatDraft(props.threadId, props.value, {
+                      ...doc,
+                      images: doc.images.filter(({ id }) => id !== image.id),
+                    })
+                  }
+                >
+                  <HugeiconsIcon icon={Cancel01Icon} />
+                </Button>
+              </div>
+            ))}
+          {doc && browserAnnotations.length ? (
+            <BrowserAnnotationAttachments
+              threadId={props.threadId}
+              contexts={browserAnnotations}
+              images={doc.images}
+              onEdit={(contextId, comment) => {
+                const current = useAppStore.getState().chatThreads[props.threadId];
+                if (!current?.draftDocument) return;
+                useAppStore.getState().setChatDraft(props.threadId, current.draft, {
+                  ...current.draftDocument,
+                  contexts: current.draftDocument.contexts.map((context) =>
+                    context.id === contextId
+                      ? editBrowserAnnotationChatContext(context, comment)
+                      : context,
+                  ),
+                });
+              }}
+              onRemove={(contextId) => {
+                const current = useAppStore.getState().chatThreads[props.threadId];
+                const document = current?.draftDocument;
+                if (!document) return;
+                const imageId = document.contexts.find(({ id }) => id === contextId)
+                  ?.browserAnnotation?.imageId;
+                useAppStore.getState().setChatDraft(props.threadId, current.draft, {
+                  ...document,
+                  contexts: document.contexts.filter(({ id }) => id !== contextId),
+                  images: document.images.filter(({ id }) => id !== imageId),
+                });
+              }}
+            />
+          ) : null}
           {doc?.contexts
-            .filter((context) => !inlineIds.current.has(context.id))
+            .filter((context) => !context.browserAnnotation && !inlineIds.current.has(context.id))
             .map((context) => (
               <span
                 key={context.id}

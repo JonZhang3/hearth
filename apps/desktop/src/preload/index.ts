@@ -169,6 +169,7 @@ import {
   type BrowserCaptureArtifact,
   type BrowserCaptureOptions,
   type BrowserAnnotationResult,
+  BrowserAnnotationResultSchema,
   type BrowserPickInput,
   type BrowserGuestCommand,
   type BrowserGuestRegistration,
@@ -380,8 +381,15 @@ export interface HearthBrowserApi {
   command(input: BrowserGuestCommand): Promise<null>;
   capture(tabId: string, options?: BrowserCaptureOptions): Promise<BrowserCaptureArtifact>;
   captureFrame(tabId: string): Promise<BrowserPreviewFrame>;
-  pickElement(input: BrowserPickInput): Promise<BrowserAnnotationResult | null>;
+  /** Resolves when the continuous annotation session ends. */
+  pickElement(input: BrowserPickInput): Promise<null>;
+  /** Streams each saved annotation while the picker remains active. */
+  onAnnotationSaved(
+    listener: (event: { tabId: string; result: BrowserAnnotationResult }) => void,
+  ): () => void;
   cancelPickElement(tabId: string): Promise<null>;
+  /** Removes a saved marker from the active Guest when its queue item is consumed. */
+  removeAnnotationMarker(tabId: string, annotationId: string): Promise<null>;
   togglePreview(tabId: string): Promise<boolean>;
   listLocalServers(workspaceId: WorkspaceId): Promise<BrowserLocalServer[]>;
 }
@@ -593,7 +601,20 @@ const browser: HearthBrowserApi = {
     ipcRenderer.invoke('hearth:browser:capture', { tabId, options }),
   captureFrame: (tabId) => ipcRenderer.invoke('hearth:browser:capture-frame', tabId),
   pickElement: (input) => ipcRenderer.invoke('hearth:browser:pick-element', input),
+  onAnnotationSaved: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      if (!value || typeof value !== 'object') return;
+      const event = value as { tabId?: unknown; result?: unknown };
+      const result = BrowserAnnotationResultSchema.safeParse(event.result);
+      if (typeof event.tabId === 'string' && result.success)
+        listener({ tabId: event.tabId, result: result.data });
+    };
+    ipcRenderer.on('hearth:browser:annotation-saved', handler);
+    return () => ipcRenderer.removeListener('hearth:browser:annotation-saved', handler);
+  },
   cancelPickElement: (tabId) => ipcRenderer.invoke('hearth:browser:cancel-pick-element', tabId),
+  removeAnnotationMarker: (tabId, annotationId) =>
+    ipcRenderer.invoke('hearth:browser:remove-annotation-marker', { tabId, annotationId }),
   togglePreview: (tabId) => ipcRenderer.invoke('hearth:browser:toggle-preview', tabId),
   listLocalServers: (workspaceId) =>
     ipcRenderer.invoke('hearth:browser:local-servers', workspaceId),
