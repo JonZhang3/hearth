@@ -319,7 +319,7 @@ function SettingsSidebar({
         <div className="window-drag-region h-13 shrink-0" />
         <div className="px-2">
           <Button
-            className="window-no-drag w-full justify-start font-normal text-muted-foreground"
+            className="window-no-drag w-full justify-start font-normal text-muted-foreground hover:bg-sidebar-hover dark:hover:bg-sidebar-hover"
             variant="ghost"
             size="default"
             onClick={onBack}

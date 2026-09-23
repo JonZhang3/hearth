@@ -2323,7 +2323,7 @@ export function WorkspaceSidebar({
           <SidebarMenu>
             <SidebarMenuItem>
               <Button
-                className="w-full justify-start font-normal"
+                className="w-full justify-start font-normal hover:bg-sidebar-hover dark:hover:bg-sidebar-hover"
                 variant="ghost"
                 size="default"
                 onClick={() => {
