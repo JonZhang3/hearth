@@ -43,6 +43,10 @@ import {
   TerminalSnapshotSchema,
   TerminalWriteParamsSchema,
   TerminalWriteResultSchema,
+  TerminalAnnotationDraftParamsSchema,
+  TerminalAnnotationDraftResultSchema,
+  TerminalClipboardImageParamsSchema,
+  TerminalClipboardImageResultSchema,
 } from './terminal.ts';
 import {
   ApplicationSessionSchema,
@@ -379,6 +383,8 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('terminal.create', TerminalCreateParamsSchema),
   request('terminal.providerTab.create', TerminalProviderTabCreateInputSchema),
   request('terminal.write', TerminalWriteParamsSchema),
+  request('terminal.annotationDraft.stage', TerminalAnnotationDraftParamsSchema),
+  request('terminal.clipboardImage.stage', TerminalClipboardImageParamsSchema),
   request('terminal.resize', TerminalResizeParamsSchema),
   request('terminal.signal', TerminalSignalParamsSchema),
   request('terminal.inspectClose', TerminalCloseGuardParamsSchema),
@@ -513,6 +519,8 @@ export const RuntimeResultSchemas = {
   'terminal.create': TerminalCreateResultSchema,
   'terminal.providerTab.create': TerminalProviderTabCreateResultSchema,
   'terminal.write': TerminalWriteResultSchema,
+  'terminal.annotationDraft.stage': TerminalAnnotationDraftResultSchema,
+  'terminal.clipboardImage.stage': TerminalClipboardImageResultSchema,
   'terminal.resize': z.null(),
   'terminal.signal': z.null(),
   'terminal.inspectClose': TerminalCloseGuardResultSchema,

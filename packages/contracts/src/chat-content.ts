@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BrowserAnnotationSchema } from './browser-annotation.ts';
 
 /** Limits image uploads before they cross the desktop transport boundary. */
 export const CHAT_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
@@ -24,6 +25,13 @@ export const ChatContextSchema = z.object({
       targetLabel: z.string().min(1).max(512),
       baseText: z.string().max(64_000),
       imageId: z.string().uuid().optional(),
+      sourceTabId: z.string().min(1).max(256).optional(),
+      selection: BrowserAnnotationSchema.omit({ screenshot: true }).optional(),
+      pageUrl: z.string().max(16_384).optional(),
+      pageTitle: z.string().max(2_000).optional(),
+      viewport: z
+        .object({ width: z.number().int().positive(), height: z.number().int().positive() })
+        .optional(),
     })
     .optional(),
 });

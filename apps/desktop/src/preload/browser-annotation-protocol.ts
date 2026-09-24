@@ -1,4 +1,4 @@
-export const BROWSER_ANNOTATION_PROTOCOL_VERSION = 2;
+export const BROWSER_ANNOTATION_PROTOCOL_VERSION = 3;
 
 export const BROWSER_ANNOTATION_CHANNELS = Object.freeze({
   bootstrap: 'hearth:browser-annotation:bootstrap',
@@ -11,6 +11,7 @@ export const BROWSER_ANNOTATION_CHANNELS = Object.freeze({
   stop: 'hearth:browser-annotation:stop',
   captured: 'hearth:browser-annotation:captured',
   removeMarker: 'hearth:browser-annotation:remove-marker',
+  deleted: 'hearth:browser-annotation:deleted',
 });
 
 /** Accepts only messages produced by the current Browser annotation preload. */

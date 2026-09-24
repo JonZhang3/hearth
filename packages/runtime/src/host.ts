@@ -482,6 +482,10 @@ export class RuntimeHost {
       }
       case 'terminal.write':
         return this.terminals.write(request.params);
+      case 'terminal.annotationDraft.stage':
+        return this.terminals.stageAnnotationDraft(request.params);
+      case 'terminal.clipboardImage.stage':
+        return this.terminals.stageClipboardImage(request.params);
       case 'terminal.resize':
         return this.terminals.resize(request.params);
       case 'terminal.signal':

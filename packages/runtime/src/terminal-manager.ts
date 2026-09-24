@@ -39,6 +39,10 @@ import {
   type TerminalSnapshot,
   type TerminalWriteParams,
   type TerminalWriteResult,
+  type TerminalAnnotationDraftParams,
+  type TerminalAnnotationDraftResult,
+  type TerminalClipboardImageParams,
+  type TerminalClipboardImageResult,
   type RuntimeInstanceId,
   type WorkspaceSession,
   type WorkspaceAgentSummary,
@@ -63,6 +67,10 @@ import { TerminalOutputFlow } from './terminal-output-flow.ts';
 import { TerminalOsc133Scanner } from './terminal-osc133.ts';
 import { TerminalInputBoundaryScanner } from './terminal-input-boundary.ts';
 import { TerminalOperationQueue } from './terminal-operation-queue.ts';
+import {
+  removeTerminalAnnotationScreenshots,
+  stageTerminalAnnotationScreenshots,
+} from './terminal-annotation-files.ts';
 import { classifyTerminalLinkTarget, resolveTerminalLinkTarget } from './terminal-link-target.ts';
 import type { SshTargetManager } from './ssh-target-manager.ts';
 import { AgentSessionBridge, buildAgentResumeArgv } from './agent-session-bridge.ts';
@@ -180,7 +188,7 @@ export class TerminalManager {
     private readonly runtimeInstanceId: RuntimeInstanceId,
     private readonly storage: RuntimeStorage,
     private readonly events: RuntimeEventBus,
-    sshTargets: SshTargetManager,
+    private readonly sshTargets: SshTargetManager,
     historyPath: string,
     private readonly agentBridge: AgentSessionBridge,
     private readonly resolveProviderLaunch: (
@@ -464,6 +472,105 @@ export class TerminalManager {
       this.scheduleAgentInspection(managed, 'input-boundary');
     }
     return { accepted: true };
+  }
+
+  /** Fills a verified agent input with Browser feedback after all screenshots are accessible. */
+  async stageAnnotationDraft(
+    input: TerminalAnnotationDraftParams,
+  ): Promise<TerminalAnnotationDraftResult> {
+    const managed = this.require(input.sessionId);
+    const session = managed.session;
+    const activity = session.agent?.activity;
+    if (
+      session.state !== 'running' ||
+      session.workspaceId !== input.workspaceId ||
+      session.tabId !== input.tabId ||
+      session.paneId !== input.paneId ||
+      (activity !== 'idle' && activity !== 'done')
+    )
+      throw new HearthRuntimeError(
+        'TERMINAL_AGENT_NOT_READY',
+        'The active agent is not ready for Browser feedback.',
+        true,
+      );
+    const generation = session.agent!.generation;
+    const statusSequence = session.agent!.statusSequence;
+    const references = [...input.prompt.matchAll(/\[\[SCREENSHOT_(\d+)\]\]/g)].map((match) =>
+      Number(match[1]),
+    );
+    if (
+      references.length !== input.screenshots.length ||
+      references.some((number, index) => number !== index + 1)
+    )
+      throw new HearthRuntimeError(
+        'TERMINAL_ANNOTATION_INVALID',
+        'Browser screenshot references are out of order.',
+      );
+    const paths = await stageTerminalAnnotationScreenshots(
+      session.target,
+      input.screenshots,
+      this.sshTargets,
+    );
+    try {
+      const current = managed.session;
+      if (
+        current.state !== 'running' ||
+        current.agent?.generation !== generation ||
+        current.agent.statusSequence !== statusSequence ||
+        (current.agent.activity !== 'idle' && current.agent.activity !== 'done')
+      )
+        throw new HearthRuntimeError(
+          'TERMINAL_AGENT_NOT_READY',
+          'The agent changed while screenshots were being prepared.',
+          true,
+        );
+      let prompt = input.prompt;
+      for (const [index, path] of paths.entries())
+        prompt = prompt.replaceAll(`[[SCREENSHOT_${index + 1}]]`, path);
+      prompt = prompt.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '');
+      const paste = `\u001b[200~${prompt}\u001b[201~`;
+      if (Buffer.byteLength(paste, 'utf8') > 64 * 1024)
+        throw new HearthRuntimeError(
+          'TERMINAL_ANNOTATION_TOO_LARGE',
+          'Browser feedback exceeds the terminal input limit.',
+        );
+      managed.process.write(paste);
+      return { accepted: true };
+    } catch (error) {
+      await removeTerminalAnnotationScreenshots(session.target, paths, this.sshTargets).catch(
+        () => undefined,
+      );
+      throw error;
+    }
+  }
+
+  /** Saves a clipboard PNG in the active terminal's execution environment. */
+  async stageClipboardImage(
+    input: TerminalClipboardImageParams,
+  ): Promise<TerminalClipboardImageResult> {
+    const managed = this.require(input.sessionId);
+    if (managed.session.state !== 'running')
+      throw new HearthRuntimeError(
+        'TERMINAL_NOT_WRITABLE',
+        'Terminal session is not writable.',
+        true,
+      );
+    const target = managed.session.target;
+    const [path] = await stageTerminalAnnotationScreenshots(
+      target,
+      [input.dataUrl],
+      this.sshTargets,
+    );
+    if (!path) throw new Error('Clipboard image could not be saved.');
+    if (managed.session.state !== 'running') {
+      await removeTerminalAnnotationScreenshots(target, [path], this.sshTargets);
+      throw new HearthRuntimeError(
+        'TERMINAL_NOT_WRITABLE',
+        'Terminal session is not writable.',
+        true,
+      );
+    }
+    return { path };
   }
 
   resize(input: TerminalResizeParams): null {

@@ -41,6 +41,8 @@ import {
   type ChatActivity,
   type ChatMessageId,
   type ChatMessage,
+  type ChatContext,
+  type ChatImage,
   type ChatDraftUpdateInput,
   type ChatSendInput,
   type ChatSessionAccessResult,
@@ -98,6 +100,69 @@ import {
   ChatContentBuffer,
   type BufferedContentEvent,
 } from './chat-content-buffer.ts';
+
+/** Groups consecutive Browser feedback while preserving its order among other contexts. */
+function safeBrowserUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    if (url.protocol === 'about:') return url.href === 'about:blank' ? 'about:blank' : '';
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    url.username = '';
+    url.password = '';
+    url.search = '';
+    url.hash = '';
+    return url.toString();
+  } catch {
+    return '';
+  }
+}
+
+export function formatAgentContexts(
+  contexts: readonly ChatContext[],
+  images: readonly ChatImage[] = [],
+): string[] {
+  const output: string[] = [];
+  let lastPage = '';
+  let count = 0;
+  for (const context of contexts) {
+    const annotation = context.browserAnnotation;
+    const pageUrl = annotation?.pageUrl ? safeBrowserUrl(annotation.pageUrl) : '';
+    if (!annotation || !pageUrl) {
+      output.push(
+        annotation
+          ? context.text.replace(
+              /^URL:\s*(.+)$/m,
+              (_, raw: string) => `URL: ${safeBrowserUrl(raw) || 'unavailable'}`,
+            )
+          : context.text,
+      );
+      lastPage = '';
+      continue;
+    }
+    const pageKey = `${pageUrl}\0${annotation.pageTitle ?? ''}`;
+    if (pageKey !== lastPage) {
+      lastPage = pageKey;
+      count = 0;
+      let heading = pageUrl;
+      try {
+        heading = new URL(pageUrl).pathname || '/';
+      } catch {
+        /* A validated context can still contain an older URL. */
+      }
+      output.push(
+        `## Browser feedback: ${heading}\nURL: ${pageUrl}${annotation.pageTitle ? `\nTitle: ${annotation.pageTitle}` : ''}${annotation.viewport ? `\nViewport: ${annotation.viewport.width}x${annotation.viewport.height}` : ''}`,
+      );
+    }
+    count += 1;
+    const imageNumber = annotation.imageId
+      ? images.findIndex((image) => image.id === annotation.imageId) + 1
+      : 0;
+    output.push(
+      `### ${count}. ${annotation.targetLabel}\n${context.text}${imageNumber ? `\nScreenshot: attached image ${imageNumber}` : ''}`,
+    );
+  }
+  return output;
+}
 
 const ACTIVITY_TYPES = new Set([
   'item.started',
@@ -2126,7 +2191,7 @@ export class ChatManager {
     }
     const content = [
       input.content,
-      ...(input.document?.contexts.map((context) => context.text) ?? []),
+      ...formatAgentContexts(input.document?.contexts ?? [], input.document?.images ?? []),
     ]
       .filter(Boolean)
       .join('\n\n');

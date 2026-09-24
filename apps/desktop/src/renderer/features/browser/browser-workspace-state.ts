@@ -1,4 +1,4 @@
-import type { BrowserAnnotation, WorkspaceId } from '@hearth/contracts';
+import type { BrowserAnnotation, ThreadId, WorkspaceId } from '@hearth/contracts';
 import { create } from 'zustand';
 
 export interface PendingBrowserAnnotation {
@@ -21,14 +21,26 @@ export interface BrowserScreenshotFeedback {
   createdAt: string;
 }
 
+export interface BrowserAnnotationEditRequest {
+  id: string;
+  tabId: string;
+  threadId: ThreadId;
+  contextId: string;
+  annotation: Omit<BrowserAnnotation, 'screenshot'>;
+}
+
 interface BrowserWorkspaceState {
   pendingByWorkspace: Record<string, readonly PendingBrowserAnnotation[]>;
   floatingByWorkspace: Record<string, FloatingBrowserPreview | undefined>;
   screenshotByWorkspace: Record<string, BrowserScreenshotFeedback | undefined>;
+  annotationEditByWorkspace: Record<string, BrowserAnnotationEditRequest | undefined>;
   addPending(entry: PendingBrowserAnnotation): void;
   removePending(workspaceId: WorkspaceId, id: string): void;
+  clearPending(workspaceId: WorkspaceId): void;
   showScreenshot(workspaceId: WorkspaceId, screenshot: BrowserScreenshotFeedback): void;
   clearScreenshot(workspaceId: WorkspaceId, id: string): void;
+  requestAnnotationEdit(workspaceId: WorkspaceId, request: BrowserAnnotationEditRequest): void;
+  clearAnnotationEdit(workspaceId: WorkspaceId, id: string): void;
   openFloating(workspaceId: WorkspaceId, tabId: string): void;
   closeFloating(workspaceId: WorkspaceId): void;
   moveFloating(workspaceId: WorkspaceId, tabId: string, position: { x: number; y: number }): void;
@@ -47,18 +59,21 @@ export const useBrowserWorkspaceState = create<BrowserWorkspaceState>()((set) =>
   pendingByWorkspace: {},
   floatingByWorkspace: {},
   screenshotByWorkspace: {},
+  annotationEditByWorkspace: {},
   addPending: (entry) =>
-    set((state) => ({
-      pendingByWorkspace: {
-        ...state.pendingByWorkspace,
-        [entry.workspaceId]: [
-          ...(state.pendingByWorkspace[entry.workspaceId] ?? []).filter(
-            ({ id }) => id !== entry.id,
-          ),
-          entry,
-        ].slice(-20),
-      },
-    })),
+    set((state) => {
+      const pending = state.pendingByWorkspace[entry.workspaceId] ?? [];
+      const exists = pending.some(({ id }) => id === entry.id);
+      return {
+        pendingByWorkspace: {
+          ...state.pendingByWorkspace,
+          [entry.workspaceId]: (exists
+            ? pending.map((item) => (item.id === entry.id ? entry : item))
+            : [...pending, entry]
+          ).slice(-20),
+        },
+      };
+    }),
   removePending: (workspaceId, id) =>
     set((state) => ({
       pendingByWorkspace: {
@@ -67,6 +82,10 @@ export const useBrowserWorkspaceState = create<BrowserWorkspaceState>()((set) =>
           (entry) => entry.id !== id,
         ),
       },
+    })),
+  clearPending: (workspaceId) =>
+    set((state) => ({
+      pendingByWorkspace: { ...state.pendingByWorkspace, [workspaceId]: [] },
     })),
   showScreenshot: (workspaceId, screenshot) =>
     set((state) => ({
@@ -80,6 +99,20 @@ export const useBrowserWorkspaceState = create<BrowserWorkspaceState>()((set) =>
           state.screenshotByWorkspace[workspaceId]?.id === id
             ? undefined
             : state.screenshotByWorkspace[workspaceId],
+      },
+    })),
+  requestAnnotationEdit: (workspaceId, request) =>
+    set((state) => ({
+      annotationEditByWorkspace: { ...state.annotationEditByWorkspace, [workspaceId]: request },
+    })),
+  clearAnnotationEdit: (workspaceId, id) =>
+    set((state) => ({
+      annotationEditByWorkspace: {
+        ...state.annotationEditByWorkspace,
+        [workspaceId]:
+          state.annotationEditByWorkspace[workspaceId]?.id === id
+            ? undefined
+            : state.annotationEditByWorkspace[workspaceId],
       },
     })),
   openFloating: (workspaceId, tabId) =>
@@ -143,6 +176,13 @@ export const useBrowserWorkspaceState = create<BrowserWorkspaceState>()((set) =>
           state.floatingByWorkspace[workspaceId]?.tabId === tabId
             ? undefined
             : state.floatingByWorkspace[workspaceId],
+      },
+      annotationEditByWorkspace: {
+        ...state.annotationEditByWorkspace,
+        [workspaceId]:
+          state.annotationEditByWorkspace[workspaceId]?.tabId === tabId
+            ? undefined
+            : state.annotationEditByWorkspace[workspaceId],
       },
     })),
 }));

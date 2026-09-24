@@ -9,7 +9,6 @@ export type ShortcutCommandId =
   | 'editor.paste'
   | 'terminal.copy'
   | 'terminal.selectAll'
-  | 'terminal.paste'
   | 'terminal.openLinkInApp'
   | 'terminal.openLinkInSystem';
 
@@ -49,7 +48,6 @@ export const DEFAULT_SHORTCUTS: Readonly<Record<ShortcutCommandId, PlatformShort
   'editor.paste': keyboardDefaults('v'),
   'terminal.copy': terminalKeyboardDefaults('c'),
   'terminal.selectAll': terminalKeyboardDefaults('a'),
-  'terminal.paste': terminalKeyboardDefaults('v'),
   'terminal.openLinkInApp': pointerDefaults(),
   'terminal.openLinkInSystem': {
     darwin: pointer('shift', 'meta'),

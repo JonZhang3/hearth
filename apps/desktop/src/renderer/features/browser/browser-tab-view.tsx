@@ -17,7 +17,12 @@ import {
   Search01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import type { BrowserLocalServer, BrowserRecentEntry, BrowserTab } from '@hearth/contracts';
+import type {
+  BrowserAnnotation,
+  BrowserLocalServer,
+  BrowserRecentEntry,
+  BrowserTab,
+} from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import {
   DropdownMenu,
@@ -54,6 +59,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from '@hearth/ui/components/sonner';
 import { useAppStore } from '../../store/app-store';
 import { useBrowserWorkspaceState } from './browser-workspace-state';
+import { replaceBrowserAnnotationInChatDraft } from './browser-annotation-chat-draft';
 
 const ZOOM_STEP = 0.1;
 const NAVIGATION_METADATA_DELAY_MS = 250;
@@ -191,6 +197,8 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   // The request generation prevents a cancelled picker from clearing a newer active session.
   const pickerRequestRef = useRef(0);
   const pickingRef = useRef(false);
+  const deletedAnnotationIdsRef = useRef(new Set<string>());
+  const startedEditRef = useRef<string | null>(null);
   const updateBrowserTab = useAppStore((state) => state.updateBrowserTab);
   const removeBrowserRecentEntry = useAppStore((state) => state.removeBrowserRecentEntry);
   const [displayUrl, setDisplayUrl] = useState(tab.url);
@@ -207,6 +215,9 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   const [captureFlash, setCaptureFlash] = useState(false);
   const floating = useBrowserWorkspaceState(
     (state) => state.floatingByWorkspace[tab.workspaceId]?.tabId === tab.id,
+  );
+  const editRequest = useBrowserWorkspaceState(
+    (state) => state.annotationEditByWorkspace[tab.workspaceId],
   );
   const hasWebview = tab.url !== 'about:blank';
   const partition = browserPartition(tab);
@@ -456,7 +467,27 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
     () =>
       window.hearth.browser.onAnnotationSaved(({ tabId, result }) => {
         if (tabId !== tab.id || !pickingRef.current) return;
+        if (deletedAnnotationIdsRef.current.has(result.annotation.id)) return;
         const state = useBrowserWorkspaceState.getState();
+        const edit = state.annotationEditByWorkspace[tab.workspaceId];
+        if (edit?.tabId === tab.id && startedEditRef.current === edit.id) {
+          state.clearAnnotationEdit(tab.workspaceId, edit.id);
+          void window.hearth.browser.cancelPickElement(tab.id).catch(() => undefined);
+          void replaceBrowserAnnotationInChatDraft(edit.threadId, edit.contextId, result.annotation)
+            .then(() => {
+              if (result.screenshotFailed) toast.error(t('browser.annotationScreenshotFailed'));
+            })
+            .catch((error) => {
+              if (error instanceof Error && error.message === 'CHAT_IMAGE_LIMIT') {
+                toast.error(t('chatComposer.imageLimit'));
+                return;
+              }
+              toast.error(t('browser.annotationEditUnavailable'), {
+                description: error instanceof Error ? error.message : undefined,
+              });
+            });
+          return;
+        }
         const before = state.pendingByWorkspace[tab.workspaceId] ?? [];
         state.addPending({
           id: result.annotation.id,
@@ -476,6 +507,16 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
         if (result.screenshotFailed) toast.error(t('browser.annotationScreenshotFailed'));
       }),
     [t, tab.id, tab.title, tab.workspaceId],
+  );
+
+  useEffect(
+    () =>
+      window.hearth.browser.onAnnotationDeleted(({ tabId, annotationId }) => {
+        if (tabId !== tab.id) return;
+        deletedAnnotationIdsRef.current.add(annotationId);
+        useBrowserWorkspaceState.getState().removePending(tab.workspaceId, annotationId);
+      }),
+    [tab.id, tab.workspaceId],
   );
 
   useEffect(() => {
@@ -568,7 +609,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
     });
   };
 
-  const pickElement = (): void => {
+  const pickElement = (initialAnnotation?: Omit<BrowserAnnotation, 'screenshot'>): void => {
     if (!guestReady) return;
     if (pickingRef.current) {
       void window.hearth.browser.cancelPickElement(tab.id).catch((error) => {
@@ -579,6 +620,9 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
       return;
     }
     const requestId = pickerRequestRef.current + 1;
+    const editId = initialAnnotation
+      ? useBrowserWorkspaceState.getState().annotationEditByWorkspace[tab.workspaceId]?.id
+      : undefined;
     pickerRequestRef.current = requestId;
     pickingRef.current = true;
     const theme = readBrowserAnnotationTheme(getComputedStyle(document.documentElement));
@@ -588,6 +632,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
         tabId: tab.id,
         locale: i18n.resolvedLanguage?.startsWith('zh') ? 'zh-CN' : 'en',
         theme,
+        ...(initialAnnotation ? { initialAnnotation } : {}),
       })
       .catch((error) =>
         toast.error(t('browser.elementPickerFailed'), {
@@ -595,11 +640,24 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
         }),
       )
       .finally(() => {
+        if (editId)
+          useBrowserWorkspaceState.getState().clearAnnotationEdit(tab.workspaceId, editId);
         if (pickerRequestRef.current !== requestId) return;
         pickingRef.current = false;
         setPicking(false);
       });
   };
+
+  useEffect(() => {
+    if (!editRequest || editRequest.tabId !== tab.id || !visible || !guestReady) return;
+    if (startedEditRef.current === editRequest.id) return;
+    if (pickingRef.current) {
+      void window.hearth.browser.cancelPickElement(tab.id).catch(() => undefined);
+      return;
+    }
+    startedEditRef.current = editRequest.id;
+    pickElement(editRequest.annotation);
+  }, [editRequest, guestReady, picking, tab.id, visible]);
 
   const capture = (): void => {
     if (!guestReady) return;
@@ -712,7 +770,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
             label={picking ? t('browser.cancelPicker') : t('browser.pickElement')}
             disabled={!guestReady}
             pressed={picking}
-            onClick={pickElement}
+            onClick={() => pickElement()}
             icon={CursorPointer01Icon}
           />
           <BrowserAction

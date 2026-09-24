@@ -90,6 +90,7 @@ async function captureElement(target: Selected): Promise<BrowserPickedElement> {
   const fallback: BrowserPickedElement = {
     id: target.id,
     selector: selectorFor(element),
+    domSelector: selectorFor(element),
     tagName: element.tagName.toLowerCase(),
     htmlPreview: element.outerHTML.slice(0, 4_096),
     text: (element.innerText || element.textContent || '').trim().slice(0, 2_000),
@@ -142,16 +143,43 @@ function positionBox(box: HTMLElement, rect: BrowserAnnotationRect): void {
 /** Mounts the complete annotation interaction without exposing its controls to the page. */
 function startAnnotation(input: BrowserPickInput & { sessionId: string }): void {
   activeSession?.stop(false);
+  const restoredElements = input.initialAnnotation?.elements.map((item) => {
+    try {
+      const element = document.querySelector(item.domSelector ?? item.selector);
+      return element instanceof HTMLElement && element.tagName.toLowerCase() === item.tagName
+        ? element
+        : null;
+    } catch {
+      return null;
+    }
+  });
+  if (
+    input.initialAnnotation &&
+    (input.initialAnnotation.pageUrl !== location.href || restoredElements?.some((item) => !item))
+  )
+    throw new Error('The selected elements are no longer available on this page.');
   const zh = input.locale === 'zh-CN';
   const copy = (english: string, chinese: string) => (zh ? chinese : english);
   let finished = false;
   let submitting = false;
   const selected = new Map<HTMLElement, Selected>();
   const styleChanges = new Map<string, BrowserAnnotation['styleChanges'][number]>();
-  const savedMarkers = new Map<string, { element: HTMLElement; button: HTMLButtonElement }>();
+  const savedMarkers = new Map<
+    string,
+    {
+      elements: HTMLElement[];
+      annotation: BrowserAnnotation;
+      button: HTMLButtonElement;
+    }
+  >();
   const discardedMarkerIds = new Set<string>();
   let savedMarkerSequence = 0;
-  let pendingAnnotation: { id: string; comment: string; element: HTMLElement } | null = null;
+  let editingMarkerId: string | null = null;
+  let pendingAnnotation: {
+    id: string;
+    annotation: BrowserAnnotation;
+    elements: HTMLElement[];
+  } | null = null;
 
   const host = document.createElement('div');
   host.setAttribute(MARKER, '');
@@ -174,11 +202,15 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
     .row { display: flex; flex: none; align-items: stretch; gap: 8px; padding: 8px; }
     .editor .adjust { width: 28px; height: 28px; align-self: flex-start; border-radius: 50%; color: var(--hearth-browser-muted-foreground); }
     .editor .adjust[aria-expanded=true] { background: var(--hearth-browser-accent); color: var(--hearth-browser-accent-foreground); }
-    .editor .adjust svg, .editor .primary svg { width: 16px; height: 16px; }
+    .editor .adjust svg, .editor .primary svg, .editor .delete svg { width: 16px; height: 16px; }
     .comment { min-height: calc(1lh + 18px); max-height: calc(4lh + 10px); min-width: 0; flex: 1; resize: none; overflow-y: hidden; border: 1px solid var(--hearth-browser-input); border-radius: 10px; background: transparent; padding: 8px 10px 0; outline: none; transition: border-color 150ms, box-shadow 150ms; }
     .comment:focus { border-color: var(--hearth-browser-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--hearth-browser-ring) 50%, transparent); }
-    .editor .primary { width: 28px; height: 28px; align-self: flex-end; border-radius: 50%; background: var(--hearth-browser-primary); color: var(--hearth-browser-primary-foreground); }
+    .editor .primary { width: 28px; height: 28px; align-self: center; border-radius: 50%; background: var(--hearth-browser-primary); color: var(--hearth-browser-primary-foreground); }
     .editor .primary:hover { background: color-mix(in srgb, var(--hearth-browser-primary) 90%, transparent); color: var(--hearth-browser-primary-foreground); }
+    .row[data-multiline=true] > .primary { align-self: flex-end; }
+    .editor .primary:not([hidden]) { animation: annotation-confirm-enter 160ms cubic-bezier(.2,.8,.2,1) both; }
+    @keyframes annotation-confirm-enter { from { opacity: 0; transform: scale(.8); } to { opacity: 1; transform: scale(1); } }
+    @media (prefers-reduced-motion: reduce) { .editor .primary:not([hidden]) { animation: none; } }
     .editor button[hidden] { display: none; }
     .editor[data-open=true] .row > .primary { display: none; }
     .styles { display: none; overflow: auto; border-top: 1px solid var(--hearth-browser-border); }
@@ -189,12 +221,20 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
     .field input { min-width: 0; height: 32px; border: 1px solid var(--hearth-browser-input); border-radius: 8px; background: transparent; padding: 0 10px; outline: none; transition: border-color 150ms, box-shadow 150ms; }
     .field input:focus { border-color: var(--hearth-browser-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--hearth-browser-ring) 50%, transparent); }
     .footer { display: none; flex: none; align-items: center; justify-content: space-between; border-top: 1px solid var(--hearth-browser-border); padding: 8px 12px; }
-    .editor[data-open=true] .footer { display: flex; }
+    .editor[data-open=true] .footer, .editor[data-editing=true] .footer { display: flex; }
+    .editor[data-editing=true] .row > .primary { display: none; }
     .footer .cancel { border: 1px solid var(--hearth-browser-border); border-radius: 20px; padding: 0 12px; }
+    .footer .delete { width: 28px; height: 28px; border-radius: 50%; color: var(--hearth-browser-muted-foreground); }
+    .footer .delete:hover { color: var(--hearth-browser-foreground); }
+    .footer .actions { display: flex; gap: 8px; margin-left: auto; }
+    .footer .save-label { display: none; }
+    .editor[data-editing=true] .footer .primary { width: auto; min-width: 64px; padding: 0 14px; border-radius: 20px; }
+    .editor[data-editing=true] .footer .primary svg { display: none; }
+    .editor[data-editing=true] .footer .save-label { display: inline; font-weight: 600; }
     .label { position: fixed; max-width: min(400px, 80vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 5px; background: var(--hearth-browser-primary); color: var(--hearth-browser-primary-foreground); padding: 2px 6px; font-weight: 600; pointer-events: none; z-index: 2; }
     .saved-marker { position: fixed; width: 26px; height: 26px; border: 1px solid var(--hearth-browser-primary-foreground); border-radius: 50%; background: var(--hearth-browser-primary); color: var(--hearth-browser-primary-foreground); box-shadow: 0 2px 8px color-mix(in srgb, var(--hearth-browser-foreground) 25%, transparent); cursor: pointer; pointer-events: auto; z-index: 3; }
     .saved-marker[hidden] { display: none; }
-    .saved-review { display: none; position: fixed; max-width: min(320px, calc(100vw - 16px)); border-radius: 10px; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; z-index: 4; }
+    .saved-review { display: none; position: fixed; max-width: min(320px, calc(100vw - 16px)); max-height: min(40vh, 280px); overflow: auto; border-radius: 10px; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; z-index: 4; }
   `;
   shadow.appendChild(style);
   // Page rules can override :host; keep the typography reset inside the protected shadow tree.
@@ -277,17 +317,32 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
   const footer = document.createElement('div');
   footer.className = 'footer';
   editor.appendChild(footer);
+  const deleteAnnotation = document.createElement('button');
+  deleteAnnotation.className = 'delete';
+  deleteAnnotation.title = copy('Delete annotation', '删除注释');
+  deleteAnnotation.setAttribute('aria-label', deleteAnnotation.title);
+  deleteAnnotation.innerHTML =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 4v7m4-7v7"/></svg>';
+  deleteAnnotation.hidden = true;
+  footer.appendChild(deleteAnnotation);
+  const footerActions = document.createElement('div');
+  footerActions.className = 'actions';
+  footer.appendChild(footerActions);
   const cancel = document.createElement('button');
   cancel.className = 'cancel';
   cancel.textContent = copy('Cancel', '取消');
-  footer.appendChild(cancel);
+  footerActions.appendChild(cancel);
   const footerSubmit = document.createElement('button');
   footerSubmit.className = 'primary';
   footerSubmit.title = submit.title;
   footerSubmit.setAttribute('aria-label', submit.title);
   footerSubmit.innerHTML = submit.innerHTML;
+  const saveLabel = document.createElement('span');
+  saveLabel.className = 'save-label';
+  saveLabel.textContent = copy('Save', '保存');
+  footerSubmit.appendChild(saveLabel);
   footerSubmit.hidden = true;
-  footer.appendChild(footerSubmit);
+  footerActions.appendChild(footerSubmit);
 
   const restore = (target: Selected): void => {
     for (const [property, baseline] of target.baseline) {
@@ -308,9 +363,12 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
       target.label.style.display = 'block';
       target.label.style.transform = `translate3d(${Math.max(4, rect.x)}px,${Math.max(4, rect.y - 22)}px,0)`;
     }
-    for (const { element, button } of savedMarkers.values()) {
+    for (const [id, { elements, button }] of savedMarkers) {
+      const element = elements[0];
+      if (!element) continue;
       const rect = element.getBoundingClientRect();
-      button.hidden = !element.isConnected || rect.width === 0 || rect.height === 0;
+      button.hidden =
+        id === editingMarkerId || !element.isConnected || rect.width === 0 || rect.height === 0;
       if (!button.hidden) {
         button.style.left = `${Math.max(4, Math.min(rect.left, innerWidth - 30))}px`;
         button.style.top = `${Math.max(4, Math.min(rect.top, innerHeight - 30))}px`;
@@ -368,7 +426,7 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
       if (change.targetId === target.id) styleChanges.delete(key);
     updateEditor();
   };
-  const addSelected = (element: HTMLElement): void => {
+  const addSelected = (element: HTMLElement, id: string = crypto.randomUUID()): void => {
     if (selected.has(element) || selected.size >= 100) return;
     const box = makeBox();
     const label = document.createElement('div');
@@ -381,8 +439,36 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
             .map((name) => `.${name}`)
             .join('')
     }`;
-    selected.set(element, { id: crypto.randomUUID(), element, box, label, baseline: new Map() });
+    selected.set(element, { id, element, box, label, baseline: new Map() });
     canvas.append(box, label);
+    repaint();
+    updateEditor();
+  };
+  const clearSelection = (): void => {
+    for (const target of selected.values()) {
+      restore(target);
+      target.box.remove();
+      target.label.remove();
+    }
+    selected.clear();
+    styleChanges.clear();
+  };
+  const cancelMarkerEdit = (): void => {
+    clearSelection();
+    editingMarkerId = null;
+    editor.dataset.editing = 'false';
+    editor.dataset.open = 'false';
+    adjust.setAttribute('aria-expanded', 'false');
+    deleteAnnotation.hidden = true;
+    footerSubmit.setAttribute('aria-label', submit.title);
+    footerSubmit.title = submit.title;
+    comment.value = '';
+    comment.style.height = '';
+    comment.style.overflowY = 'hidden';
+    submit.hidden = true;
+    footerSubmit.hidden = true;
+    row.dataset.multiline = 'false';
+    review.style.display = 'none';
     repaint();
     updateEditor();
   };
@@ -405,7 +491,7 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
     if (!isOverlayTarget(event.target)) suppress(event);
   };
   const pointerMove = (event: PointerEvent): void => {
-    if (submitting || isOverlayTarget(event.target)) {
+    if (submitting || editingMarkerId || isOverlayTarget(event.target)) {
       hoverBox.style.display = 'none';
       return;
     }
@@ -416,6 +502,7 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
   const pointerDown = (event: PointerEvent): void => {
     if (event.button !== 0 || isOverlayTarget(event.target) || submitting) return;
     suppress(event);
+    if (editingMarkerId) return;
     review.style.display = 'none';
     const element = hit(event.clientX, event.clientY);
     if (!element) return;
@@ -424,6 +511,7 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
     else {
       if (!event.shiftKey) for (const target of [...selected.values()]) removeSelected(target);
       addSelected(element);
+      comment.focus({ preventScroll: true });
     }
   };
   const keyDown = (event: KeyboardEvent): void => {
@@ -456,14 +544,10 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
     review.style.display = 'none';
     const elements = await Promise.all(Array.from(selected.values(), captureElement));
     if (finished) return;
-    const annotationId = crypto.randomUUID();
-    pendingAnnotation = {
-      id: annotationId,
-      comment: comment.value.trim(),
-      element: selected.keys().next().value as HTMLElement,
-    };
+    const annotationId = editingMarkerId ?? input.initialAnnotation?.id ?? crypto.randomUUID();
     const annotation: BrowserAnnotation = {
       id: annotationId,
+      sourceTabId: input.tabId,
       pageUrl: location.href.slice(0, 16_384),
       pageTitle: document.title.trim().slice(0, 2_000) || null,
       comment: comment.value.trim(),
@@ -473,6 +557,11 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
       styleChanges: [...styleChanges.values()],
       screenshot: null,
       createdAt: new Date().toISOString(),
+    };
+    pendingAnnotation = {
+      id: annotationId,
+      annotation,
+      elements: [...selected.keys()],
     };
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
@@ -497,7 +586,18 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
   };
   submit.onclick = () => void submitAnnotation();
   footerSubmit.onclick = submit.onclick;
-  cancel.onclick = () => stop(true);
+  cancel.onclick = () => (editingMarkerId ? cancelMarkerEdit() : stop(true));
+  deleteAnnotation.onclick = () => {
+    const id = editingMarkerId;
+    if (!id || !savedMarkers.has(id)) return;
+    savedMarkers.get(id)?.button.remove();
+    savedMarkers.delete(id);
+    cancelMarkerEdit();
+    ipcRenderer.send(BROWSER_ANNOTATION_CHANNELS.deleted, {
+      sessionId: input.sessionId,
+      annotationId: id,
+    });
+  };
   const resizeComment = (): void => {
     comment.style.height = 'auto';
     const computed = getComputedStyle(comment);
@@ -508,9 +608,66 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
       Number.parseFloat(computed.borderTopWidth) +
       Number.parseFloat(computed.borderBottomWidth);
     const maxHeight = lineHeight * 4 + chrome;
+    row.dataset.multiline = String(comment.scrollHeight > lineHeight + chrome + 2);
     comment.style.height = `${Math.min(comment.scrollHeight + 2, maxHeight)}px`;
     comment.style.overflowY = comment.scrollHeight + 2 > maxHeight ? 'auto' : 'hidden';
     updateEditor();
+  };
+  const showSavedReview = (id: string): void => {
+    const saved = savedMarkers.get(id);
+    if (!saved || editingMarkerId) return;
+    const rect = saved.button.getBoundingClientRect();
+    review.dataset.annotationId = id;
+    review.textContent = saved.annotation.comment;
+    review.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - 328))}px`;
+    review.style.display = 'block';
+    const below = rect.bottom + 6;
+    review.style.top = `${below + review.offsetHeight <= innerHeight - 8 ? below : Math.max(8, rect.top - review.offsetHeight - 6)}px`;
+  };
+  const openSavedMarker = (id: string): void => {
+    const saved = savedMarkers.get(id);
+    if (
+      !saved ||
+      submitting ||
+      saved.elements.length !== saved.annotation.elements.length ||
+      saved.elements.some((element) => !element.isConnected)
+    )
+      return;
+    clearSelection();
+    editingMarkerId = id;
+    editor.dataset.editing = 'true';
+    editor.dataset.open = 'false';
+    adjust.setAttribute('aria-expanded', 'false');
+    deleteAnnotation.hidden = false;
+    footerSubmit.setAttribute('aria-label', saveLabel.textContent ?? submit.title);
+    footerSubmit.title = saveLabel.textContent ?? submit.title;
+    review.style.display = 'none';
+    saved.elements.forEach((element, index) => {
+      if (element.isConnected) addSelected(element, saved.annotation.elements[index]?.id);
+    });
+    if (!selected.size) {
+      cancelMarkerEdit();
+      return;
+    }
+    for (const change of saved.annotation.styleChanges) {
+      const target = [...selected.values()].find(
+        ({ id: targetId }) => targetId === change.targetId,
+      );
+      if (!target || !CSS.supports(change.property, change.value)) continue;
+      target.baseline.set(change.property, {
+        value: target.element.style.getPropertyValue(change.property),
+        priority: target.element.style.getPropertyPriority(change.property),
+      });
+      target.element.style.setProperty(change.property, change.value, 'important');
+      styleChanges.set(`${change.targetId}:${change.property}`, change);
+    }
+    comment.value = saved.annotation.comment;
+    submit.hidden = !comment.value.trim();
+    footerSubmit.hidden = submit.hidden;
+    resizeComment();
+    repaint();
+    updateEditor();
+    comment.focus({ preventScroll: true });
   };
   comment.addEventListener('input', () => {
     const empty = !comment.value.trim();
@@ -532,6 +689,29 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
   addEventListener('scroll', repaint, { capture: true, passive: true });
   addEventListener('resize', repaint, { passive: true });
   document.documentElement.appendChild(host);
+  if (input.initialAnnotation) {
+    comment.value = input.initialAnnotation.comment;
+    submit.hidden = !comment.value.trim();
+    footerSubmit.hidden = submit.hidden;
+    input.initialAnnotation.elements.forEach((item, index) => {
+      const element = restoredElements?.[index];
+      if (element) addSelected(element, item.id);
+    });
+    for (const change of input.initialAnnotation.styleChanges) {
+      const target = [...selected.values()].find(({ id }) => id === change.targetId);
+      if (!target || !CSS.supports(change.property, change.value)) continue;
+      target.baseline.set(change.property, {
+        value: target.element.style.getPropertyValue(change.property),
+        priority: target.element.style.getPropertyPriority(change.property),
+      });
+      target.element.style.setProperty(change.property, change.value, 'important');
+      styleChanges.set(`${change.targetId}:${change.property}`, change);
+    }
+    resizeComment();
+    repaint();
+    updateEditor();
+    comment.focus();
+  }
   activeSession = {
     id: input.sessionId,
     stop,
@@ -539,35 +719,32 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
       if (!submitting || pendingAnnotation?.id !== annotationId) return;
       const saved = pendingAnnotation;
       if (!discardedMarkerIds.delete(saved.id)) {
-        const button = document.createElement('button');
+        const existing = savedMarkers.get(saved.id);
+        const button = existing?.button ?? document.createElement('button');
         button.className = 'saved-marker';
-        button.textContent = String(++savedMarkerSequence);
-        button.title = saved.comment;
+        if (!existing) button.textContent = String(++savedMarkerSequence);
         button.setAttribute(
           'aria-label',
-          `${copy('Annotation', '注释')} ${button.textContent}: ${saved.comment}`,
+          `${copy('Annotation', '注释')} ${button.textContent}: ${saved.annotation.comment}`,
         );
-        button.onclick = () => {
-          const showing =
-            review.dataset.annotationId === saved.id && review.style.display !== 'none';
-          review.style.display = showing ? 'none' : 'block';
-          if (showing) return;
-          const rect = button.getBoundingClientRect();
-          review.dataset.annotationId = saved.id;
-          review.textContent = saved.comment;
-          review.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - 328))}px`;
-          review.style.top = `${Math.max(8, Math.min(rect.bottom + 6, innerHeight - 100))}px`;
-        };
-        savedMarkers.set(saved.id, { element: saved.element, button });
-        markerLayer.appendChild(button);
+        button.onpointerenter = () => showSavedReview(saved.id);
+        button.onpointerleave = () => (review.style.display = 'none');
+        button.onfocus = () => showSavedReview(saved.id);
+        button.onblur = () => (review.style.display = 'none');
+        button.onclick = () => openSavedMarker(saved.id);
+        savedMarkers.set(saved.id, {
+          elements: saved.elements,
+          annotation: saved.annotation,
+          button,
+        });
+        if (!existing) markerLayer.appendChild(button);
       }
-      for (const target of selected.values()) {
-        restore(target);
-        target.box.remove();
-        target.label.remove();
-      }
-      selected.clear();
-      styleChanges.clear();
+      clearSelection();
+      editingMarkerId = null;
+      editor.dataset.editing = 'false';
+      deleteAnnotation.hidden = true;
+      footerSubmit.setAttribute('aria-label', submit.title);
+      footerSubmit.title = submit.title;
       pendingAnnotation = null;
       comment.value = '';
       comment.style.height = '';
@@ -576,6 +753,7 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
       footerSubmit.hidden = true;
       editor.dataset.open = 'false';
       adjust.setAttribute('aria-expanded', 'false');
+      row.dataset.multiline = 'false';
       markerLayer.style.display = '';
       submitting = false;
       repaint();
@@ -583,6 +761,7 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
     },
     removeMarker: (annotationId) => {
       if (pendingAnnotation?.id === annotationId) discardedMarkerIds.add(annotationId);
+      if (editingMarkerId === annotationId) cancelMarkerEdit();
       savedMarkers.get(annotationId)?.button.remove();
       savedMarkers.delete(annotationId);
       if (review.dataset.annotationId === annotationId) review.style.display = 'none';

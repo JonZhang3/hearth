@@ -92,8 +92,12 @@ import {
   type TerminalSetVisibilityParams,
   type TerminalSignalParams,
   type TerminalSnapshot,
+  type TerminalSessionId,
   type TerminalWriteParams,
   type TerminalWriteResult,
+  type TerminalAnnotationDraftParams,
+  type TerminalAnnotationDraftResult,
+  type TerminalClipboardImageResult,
   type WorkspaceId,
   type WorkspaceDirtyDraftRef,
   type WorkspaceAgentSummary,
@@ -292,6 +296,10 @@ export interface HearthTerminalApi {
     input: TerminalProviderTabCreateInput,
   ): Promise<TerminalProviderTabCreateResult>;
   write(params: TerminalWriteParams): Promise<TerminalWriteResult>;
+  stageAnnotationDraft(
+    params: TerminalAnnotationDraftParams,
+  ): Promise<TerminalAnnotationDraftResult>;
+  stageClipboardImage(sessionId: TerminalSessionId): Promise<TerminalClipboardImageResult | null>;
   resize(params: TerminalResizeParams): Promise<null>;
   signal(params: TerminalSignalParams): Promise<null>;
   inspectClose(params: TerminalCloseGuardParams): Promise<TerminalCloseGuardResult>;
@@ -387,6 +395,9 @@ export interface HearthBrowserApi {
   onAnnotationSaved(
     listener: (event: { tabId: string; result: BrowserAnnotationResult }) => void,
   ): () => void;
+  onAnnotationDeleted(
+    listener: (event: { tabId: string; annotationId: string }) => void,
+  ): () => void;
   cancelPickElement(tabId: string): Promise<null>;
   /** Removes a saved marker from the active Guest when its queue item is consumed. */
   removeAnnotationMarker(tabId: string, annotationId: string): Promise<null>;
@@ -470,6 +481,9 @@ const terminal: HearthTerminalApi = {
   create: (params) => ipcRenderer.invoke('hearth:terminal:create', params),
   createProviderTab: (input) => ipcRenderer.invoke('hearth:terminal:create-provider-tab', input),
   write: (params) => ipcRenderer.invoke('hearth:terminal:write', params),
+  stageAnnotationDraft: (params) => ipcRenderer.invoke('hearth:terminal:annotation-draft', params),
+  stageClipboardImage: (sessionId) =>
+    ipcRenderer.invoke('hearth:terminal:clipboard-image', sessionId),
   resize: (params) => ipcRenderer.invoke('hearth:terminal:resize', params),
   signal: (params) => ipcRenderer.invoke('hearth:terminal:signal', params),
   inspectClose: (params) => ipcRenderer.invoke('hearth:terminal:inspect-close', params),
@@ -611,6 +625,21 @@ const browser: HearthBrowserApi = {
     };
     ipcRenderer.on('hearth:browser:annotation-saved', handler);
     return () => ipcRenderer.removeListener('hearth:browser:annotation-saved', handler);
+  },
+  onAnnotationDeleted: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      if (!value || typeof value !== 'object') return;
+      const event = value as { tabId?: unknown; annotationId?: unknown };
+      if (
+        typeof event.tabId === 'string' &&
+        typeof event.annotationId === 'string' &&
+        event.annotationId.length > 0 &&
+        event.annotationId.length <= 256
+      )
+        listener({ tabId: event.tabId, annotationId: event.annotationId });
+    };
+    ipcRenderer.on('hearth:browser:annotation-deleted', handler);
+    return () => ipcRenderer.removeListener('hearth:browser:annotation-deleted', handler);
   },
   cancelPickElement: (tabId) => ipcRenderer.invoke('hearth:browser:cancel-pick-element', tabId),
   removeAnnotationMarker: (tabId, annotationId) =>

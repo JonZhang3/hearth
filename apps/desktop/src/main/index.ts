@@ -59,6 +59,8 @@ import {
   TerminalSetVisibilityParamsSchema,
   TerminalSignalParamsSchema,
   TerminalWriteParamsSchema,
+  TerminalAnnotationDraftParamsSchema,
+  TerminalClipboardImageParamsSchema,
   WorkspaceIdSchema,
   WorkspaceCreateInputSchema,
   WorkspaceReferenceSearchInputSchema,
@@ -1689,6 +1691,29 @@ function registerDesktopHandlers(): void {
       TerminalWriteParamsSchema.parse(input),
     ),
   );
+  ipcMain.handle('hearth:terminal:annotation-draft', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'terminal.annotationDraft.stage',
+      TerminalAnnotationDraftParamsSchema.parse(input),
+    ),
+  );
+  ipcMain.handle('hearth:terminal:clipboard-image', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const image = clipboard.readImage();
+    if (image.isEmpty()) return null;
+    const { width, height } = image.getSize();
+    if (width <= 0 || height <= 0 || width * height > 20_000_000)
+      throw new Error('Clipboard image is too large.');
+    const png = image.toPNG();
+    if (png.length > 10 * 1024 * 1024) throw new Error('Clipboard image is too large.');
+    return (await requireRuntimeClient()).request(
+      'terminal.clipboardImage.stage',
+      TerminalClipboardImageParamsSchema.parse({
+        sessionId: input,
+        dataUrl: `data:image/png;base64,${png.toString('base64')}`,
+      }),
+    );
+  });
   ipcMain.handle('hearth:terminal:resize', async (_event, input: unknown) =>
     (await requireRuntimeClient()).request(
       'terminal.resize',

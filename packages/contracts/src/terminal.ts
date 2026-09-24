@@ -226,6 +226,35 @@ export const TerminalWriteParamsSchema = z.object({
 export type TerminalWriteParams = z.infer<typeof TerminalWriteParamsSchema>;
 export const TerminalWriteResultSchema = z.object({ accepted: z.boolean() });
 export type TerminalWriteResult = z.infer<typeof TerminalWriteResultSchema>;
+export const TerminalAnnotationDraftParamsSchema = z.object({
+  workspaceId: TerminalWorkspaceIdSchema,
+  tabId: TerminalTabIdSchema,
+  paneId: TerminalPaneIdSchema,
+  sessionId: TerminalSessionIdSchema,
+  prompt: z.string().min(1).max(60_000),
+  screenshots: z
+    .array(
+      z
+        .string()
+        .regex(/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/)
+        .max(14_000_000),
+    )
+    .min(1)
+    .max(20),
+});
+export type TerminalAnnotationDraftParams = z.infer<typeof TerminalAnnotationDraftParamsSchema>;
+export const TerminalAnnotationDraftResultSchema = z.object({ accepted: z.boolean() });
+export type TerminalAnnotationDraftResult = z.infer<typeof TerminalAnnotationDraftResultSchema>;
+export const TerminalClipboardImageParamsSchema = z.object({
+  sessionId: TerminalSessionIdSchema,
+  dataUrl: z
+    .string()
+    .regex(/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/)
+    .max(14_000_000),
+});
+export type TerminalClipboardImageParams = z.infer<typeof TerminalClipboardImageParamsSchema>;
+export const TerminalClipboardImageResultSchema = z.object({ path: z.string().min(1).max(4096) });
+export type TerminalClipboardImageResult = z.infer<typeof TerminalClipboardImageResultSchema>;
 export const TerminalResizeParamsSchema = z.object({
   sessionId: TerminalSessionIdSchema,
   cols: z.number().int().positive().max(1000),

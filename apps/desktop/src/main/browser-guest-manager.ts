@@ -243,6 +243,7 @@ export class BrowserGuestManager {
         guest.ipc.off(BROWSER_ANNOTATION_CHANNELS.ready, onReady);
         guest.ipc.off(BROWSER_ANNOTATION_CHANNELS.failed, onFailed);
         guest.ipc.off(BROWSER_ANNOTATION_CHANNELS.submit, onSubmit);
+        guest.ipc.off(BROWSER_ANNOTATION_CHANNELS.deleted, onDeleted);
         guest.ipc.off(BROWSER_ANNOTATION_CHANNELS.cancelled, onCancelled);
         guest.off('destroyed', onUnavailable);
         guest.off('did-start-navigation', onNavigation);
@@ -277,6 +278,18 @@ export class BrowserGuestManager {
       const onCancelled = (_event: Electron.IpcMainEvent, message: unknown): void => {
         if (isBrowserAnnotationSessionMessage(message) && message.sessionId === sessionId)
           finish(null);
+      };
+      const onDeleted = (_event: Electron.IpcMainEvent, message: unknown): void => {
+        if (
+          !isBrowserAnnotationSessionMessage(message) ||
+          message.sessionId !== sessionId ||
+          this.pickSessions.get(input.tabId) !== pickSession
+        )
+          return;
+        const annotationId = (message as { annotationId?: unknown }).annotationId;
+        if (typeof annotationId !== 'string' || !annotationId || annotationId.length > 256) return;
+        if (!owner.isDestroyed())
+          owner.send('hearth:browser:annotation-deleted', { tabId: input.tabId, annotationId });
       };
       const onUnavailable = (): void => finish(null);
       const onNavigation = (
@@ -361,6 +374,7 @@ export class BrowserGuestManager {
       guest.ipc.on(BROWSER_ANNOTATION_CHANNELS.ready, onReady);
       guest.ipc.on(BROWSER_ANNOTATION_CHANNELS.failed, onFailed);
       guest.ipc.on(BROWSER_ANNOTATION_CHANNELS.submit, onSubmit);
+      guest.ipc.on(BROWSER_ANNOTATION_CHANNELS.deleted, onDeleted);
       guest.ipc.on(BROWSER_ANNOTATION_CHANNELS.cancelled, onCancelled);
       guest.once('destroyed', onUnavailable);
       guest.on('did-start-navigation', onNavigation);

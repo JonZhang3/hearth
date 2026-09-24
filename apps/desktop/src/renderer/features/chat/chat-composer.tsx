@@ -155,7 +155,8 @@ function ComposerEditor(props: ChatComposerProps) {
   const lastDocument = useRef<string | undefined>(undefined);
   const inlineIds = useRef(new Set<string>());
   const resourceCache = useRef<
-    { key: string; expires: number; promise: Promise<ChatResource[]>; resources?: ChatResource[] } | undefined
+    | { key: string; expires: number; promise: Promise<ChatResource[]>; resources?: ChatResource[] }
+    | undefined
   >(undefined);
   const previousSearch = useRef<{ threadId: string; marker: string } | null>(null);
   const keyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false);
@@ -415,22 +416,25 @@ function ComposerEditor(props: ChatComposerProps) {
         )
         .slice(0, 30);
     };
-    const timer = setTimeout(() => {
-      void load()
-        .then((result) => {
-          if (!cancelled) {
-            setItems(result);
-            setActiveId(result[0] ? composerMenuItemId(result[0]) : '');
-            setSearchStatus('ready');
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setItems([]);
-            setSearchStatus('error');
-          }
-        });
-    }, trigger.marker === '@' ? 150 : 0);
+    const timer = setTimeout(
+      () => {
+        void load()
+          .then((result) => {
+            if (!cancelled) {
+              setItems(result);
+              setActiveId(result[0] ? composerMenuItemId(result[0]) : '');
+              setSearchStatus('ready');
+            }
+          })
+          .catch(() => {
+            if (!cancelled) {
+              setItems([]);
+              setSearchStatus('error');
+            }
+          });
+      },
+      trigger.marker === '@' ? 150 : 0,
+    );
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -675,6 +679,22 @@ function ComposerEditor(props: ChatComposerProps) {
                   ...document,
                   contexts: document.contexts.filter(({ id }) => id !== contextId),
                   images: document.images.filter(({ id }) => id !== imageId),
+                });
+              }}
+              onRemoveAll={() => {
+                const current = useAppStore.getState().chatThreads[props.threadId];
+                const document = current?.draftDocument;
+                if (!document) return;
+                const imageIds = new Set(
+                  document.contexts
+                    .filter((context) => Boolean(context.browserAnnotation))
+                    .map((context) => context.browserAnnotation?.imageId)
+                    .filter((id): id is string => Boolean(id)),
+                );
+                useAppStore.getState().setChatDraft(props.threadId, current.draft, {
+                  ...document,
+                  contexts: document.contexts.filter((context) => !context.browserAnnotation),
+                  images: document.images.filter(({ id }) => !imageIds.has(id)),
                 });
               }}
             />

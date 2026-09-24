@@ -27,14 +27,12 @@ test('preserves shell control keys on Windows and Linux', () => {
   ).toBeUndefined();
 });
 
-test('resolves Select All and Paste without accepting extra modifiers', () => {
+test('resolves Select All while leaving paste shortcuts to the terminal', () => {
   expect(
     resolveTerminalShortcutAction({ ...event, key: 'a', ctrlKey: true, shiftKey: true }, 'win32'),
   ).toBe('select-all');
-  expect(resolveTerminalShortcutAction({ ...event, key: 'v', metaKey: true }, 'darwin')).toBe(
-    'paste',
-  );
+  expect(resolveTerminalShortcutAction({ ...event, key: 'v', metaKey: true }, 'darwin')).toBeUndefined();
   expect(
     resolveTerminalShortcutAction({ ...event, key: 'v', ctrlKey: true, shiftKey: true }, 'linux'),
-  ).toBe('paste');
+  ).toBeUndefined();
 });

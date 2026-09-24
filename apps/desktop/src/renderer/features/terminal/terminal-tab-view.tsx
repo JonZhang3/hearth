@@ -36,7 +36,6 @@ import { Button } from '@hearth/ui/components/button';
 import { toast } from '@hearth/ui/components/sonner';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
-  ClipboardPasteIcon,
   CopyIcon,
   Delete01Icon,
   PencilEdit01Icon,
@@ -251,17 +250,6 @@ export function TerminalTabView({
     await window.hearth.clipboard.writeText(selection);
   }, []);
 
-  const pasteClipboard = useCallback(async () => {
-    const result = await window.hearth.clipboard.readText();
-    if (!result.ok) {
-      toast.error(
-        t('terminal.clipboardTooLarge', { defaultValue: 'Clipboard text is too large.' }),
-      );
-      return;
-    }
-    if (writableRef.current) terminalRef.current?.paste(result.text);
-  }, [t]);
-
   useEffect(() => {
     const sessionId = sessionIdRef.current;
     if (!sessionId) return;
@@ -402,6 +390,21 @@ export function TerminalTabView({
       host.dataset.scrollbarDragging = 'true';
       markScrollbarActive();
     };
+    const onPasteCapture = (event: ClipboardEvent): void => {
+      if (event.clipboardData?.getData('text/plain') || !sessionId || !writable) return;
+      const targetSessionId = sessionId;
+      event.preventDefault();
+      event.stopPropagation();
+      void window.hearth.terminal
+        .stageClipboardImage(targetSessionId)
+        .then((result) => {
+          if (!result || disposed || sessionId !== targetSessionId || !writable) return;
+          terminal.paste(result.path);
+        })
+        .catch((reason) => {
+          if (!disposed) setError(reason instanceof Error ? reason.message : String(reason));
+        });
+    };
     syncScrollbarOverflow();
     const scrollDisposable = terminal.onScroll(() => {
       if (syncScrollbarOverflow()) markScrollbarActive();
@@ -409,6 +412,7 @@ export function TerminalTabView({
     const writeParsedDisposable = terminal.onWriteParsed(syncScrollbarOverflow);
     const bufferChangeDisposable = terminal.buffer.onBufferChange(syncScrollbarOverflow);
     host.addEventListener('pointerdown', onScrollbarPointerDown, true);
+    host.addEventListener('paste', onPasteCapture, true);
     window.addEventListener('pointerup', finishScrollbarDrag, true);
     window.addEventListener('pointercancel', finishScrollbarDrag, true);
     terminal.attachCustomKeyEventHandler((event) => {
@@ -418,8 +422,7 @@ export function TerminalTabView({
       event.stopPropagation();
       if (event.type !== 'keydown' || event.repeat) return false;
       if (action === 'copy') void copySelection();
-      else if (action === 'select-all') terminal.selectAll();
-      else void pasteClipboard();
+      else terminal.selectAll();
       return false;
     });
     const fileLinks = terminal.registerLinkProvider(
@@ -1000,6 +1003,7 @@ export function TerminalTabView({
       delete host.dataset.scrollbarDragging;
       delete host.dataset.scrollbarOverflow;
       host.removeEventListener('pointerdown', onScrollbarPointerDown, true);
+      host.removeEventListener('paste', onPasteCapture, true);
       window.removeEventListener('pointerup', finishScrollbarDrag, true);
       window.removeEventListener('pointercancel', finishScrollbarDrag, true);
       resolveGeometryWaiters();
@@ -1028,7 +1032,6 @@ export function TerminalTabView({
     copySelection,
     executionKey,
     openSystemLink,
-    pasteClipboard,
     platform,
     runPrimaryLinkAction,
     t,
@@ -1147,14 +1150,6 @@ export function TerminalTabView({
                   <HugeiconsIcon icon={TextSelectionIcon} />
                   {t('terminal.selectAll', { defaultValue: 'Select All' })}
                   <ShortcutKbd className="ml-auto" commandId="terminal.selectAll" />
-                </ContextMenuItem>
-                <ContextMenuItem
-                  disabled={!writableRef.current}
-                  onSelect={() => void pasteClipboard()}
-                >
-                  <HugeiconsIcon icon={ClipboardPasteIcon} />
-                  {t('terminal.paste', { defaultValue: 'Paste' })}
-                  <ShortcutKbd className="ml-auto" commandId="terminal.paste" />
                 </ContextMenuItem>
               </ContextMenuGroup>
               <ContextMenuSeparator />

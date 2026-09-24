@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Attachment01Icon,
   Cancel01Icon,
+  CursorPointer01Icon,
   Delete02Icon,
   Edit02Icon,
-  Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import type { ChatContext, ChatImage, ThreadId } from '@hearth/contracts';
+import type { BrowserTab, ChatContext, ChatImage, ThreadId } from '@hearth/contracts';
 import { Badge } from '@hearth/ui/components/badge';
 import { Button } from '@hearth/ui/components/button';
 import { Popover, PopoverAnchor, PopoverContent } from '@hearth/ui/components/popover';
-import { Textarea } from '@hearth/ui/components/textarea';
+import { cn } from '@hearth/ui/lib/utils';
 import { useTranslation } from 'react-i18next';
+import { useAppStore } from '../../store/app-store';
+import { BrowserAnnotationCommentTextarea } from '../browser/browser-annotation-comment-textarea';
+import { browserAnnotationSelectionForEdit } from '../browser/browser-annotation-context';
+import { useBrowserWorkspaceState } from '../browser/browser-workspace-state';
 
 interface BrowserAnnotationAttachmentsProps {
   threadId: ThreadId;
@@ -20,6 +23,7 @@ interface BrowserAnnotationAttachmentsProps {
   images: ChatImage[];
   onEdit?: (contextId: string, comment: string) => void;
   onRemove?: (contextId: string) => void;
+  onRemoveAll?: () => void;
 }
 
 /** Groups durable Browser annotations while retaining access to each comment and screenshot. */
@@ -29,9 +33,11 @@ export function BrowserAnnotationAttachments({
   images,
   onEdit,
   onRemove,
+  onRemoveAll,
 }: BrowserAnnotationAttachmentsProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -50,6 +56,40 @@ export function BrowserAnnotationAttachments({
     if (editingId) return;
     closeTimer.current = setTimeout(() => setOpen(false), 150);
   };
+  const startEditing = (context: ChatContext) => {
+    const annotation = context.browserAnnotation!;
+    const session = useAppStore.getState().workspaceSession;
+    const sourceTab =
+      annotation.sourceTabId &&
+      session?.tabs.find(
+        (tab): tab is BrowserTab =>
+          tab.id === annotation.sourceTabId && tab.kind === 'browser' && tab.status === 'ready',
+      );
+    const selection = sourceTab ? browserAnnotationSelectionForEdit(context, sourceTab.url) : null;
+    if (!session || !sourceTab || !selection) {
+      setEditingId(context.id);
+      setEditValue(annotation.comment);
+      return;
+    }
+    const request = {
+      id: crypto.randomUUID(),
+      tabId: sourceTab.id,
+      threadId,
+      contextId: context.id,
+      annotation: selection,
+    };
+    useBrowserWorkspaceState.getState().requestAnnotationEdit(session.workspaceId, request);
+    setOpen(false);
+    void useAppStore
+      .getState()
+      .activateTab(sourceTab.id)
+      .catch(() => {
+        useBrowserWorkspaceState.getState().clearAnnotationEdit(session.workspaceId, request.id);
+        setEditingId(context.id);
+        setEditValue(annotation.comment);
+        setOpen(true);
+      });
+  };
   if (!contexts.length) return null;
   return (
     <Popover
@@ -60,30 +100,67 @@ export function BrowserAnnotationAttachments({
       }}
     >
       <PopoverAnchor asChild>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-9 shrink-0 rounded-xl"
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={() => setOpen(true)}
-          onFocus={() => setOpen(true)}
+        <div
+          className="group/annotation relative shrink-0"
           onPointerEnter={() => {
+            setHovered(true);
             cancelClose();
             setOpen(true);
           }}
-          onPointerLeave={scheduleClose}
+          onPointerLeave={() => {
+            setHovered(false);
+            scheduleClose();
+          }}
         >
-          <HugeiconsIcon icon={Attachment01Icon} data-icon="inline-start" />
-          {t('chatComposer.annotationCount', { count: contexts.length })}
-        </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 rounded-xl"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            onClick={() => setOpen(true)}
+            onFocus={() => setOpen(true)}
+            onPointerEnter={() => {
+              setHovered(true);
+              cancelClose();
+              setOpen(true);
+            }}
+          >
+            <HugeiconsIcon icon={CursorPointer01Icon} data-icon="inline-start" />
+            {t('chatComposer.annotationCount', { count: contexts.length })}
+          </Button>
+          {onRemoveAll ? (
+            <span
+              className={cn(
+                'absolute inset-y-0 right-1 z-10 flex items-center transition-opacity motion-reduce:transition-none group-focus-within/annotation:opacity-100',
+                hovered || open ? 'opacity-100' : 'pointer-events-none opacity-0',
+              )}
+            >
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="rounded-full bg-background hover:bg-background focus-visible:bg-muted focus-visible:ring-0 dark:hover:bg-background"
+                aria-label={t('chatComposer.removeAllAnnotations')}
+                onPointerEnter={cancelClose}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setOpen(false);
+                  onRemoveAll();
+                }}
+              >
+                <HugeiconsIcon icon={Cancel01Icon} />
+              </Button>
+            </span>
+          ) : null}
+        </div>
       </PopoverAnchor>
       <PopoverContent
         side="top"
         align="start"
         sideOffset={8}
-        className="app-scrollbar max-h-[min(520px,calc(100vh-80px))] w-[min(480px,calc(100vw-32px))] gap-0 overflow-y-auto p-2"
+        className="app-scrollbar max-h-[min(520px,calc(100vh-80px))] w-[min(360px,calc(100vw-32px))] gap-0 overflow-y-auto p-2"
         onPointerEnter={cancelClose}
         onPointerLeave={scheduleClose}
         onOpenAutoFocus={(event) => event.preventDefault()}
@@ -109,10 +186,7 @@ export function BrowserAnnotationAttachments({
                       variant="ghost"
                       size="icon-xs"
                       aria-label={t('chatComposer.editAnnotation')}
-                      onClick={() => {
-                        setEditingId(context.id);
-                        setEditValue(annotation.comment);
-                      }}
+                      onClick={() => startEditing(context)}
                     >
                       <HugeiconsIcon icon={Edit02Icon} />
                     </Button>
@@ -133,7 +207,7 @@ export function BrowserAnnotationAttachments({
               </div>
               {editing && onEdit ? (
                 <div className="mt-2 flex flex-col gap-2">
-                  <Textarea
+                  <BrowserAnnotationCommentTextarea
                     autoFocus
                     value={editValue}
                     maxLength={16_384}
@@ -153,7 +227,6 @@ export function BrowserAnnotationAttachments({
                       size="sm"
                       onClick={() => setEditingId(null)}
                     >
-                      <HugeiconsIcon icon={Cancel01Icon} data-icon="inline-start" />
                       {t('chatComposer.cancelAnnotationEdit')}
                     </Button>
                     <Button
@@ -164,7 +237,6 @@ export function BrowserAnnotationAttachments({
                         setEditingId(null);
                       }}
                     >
-                      <HugeiconsIcon icon={Tick02Icon} data-icon="inline-start" />
                       {t('chatComposer.saveAnnotationEdit')}
                     </Button>
                   </div>

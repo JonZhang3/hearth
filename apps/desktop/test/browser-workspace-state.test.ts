@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import type { BrowserAnnotation, WorkspaceId } from '@hearth/contracts';
+import type { BrowserAnnotation, ThreadId, WorkspaceId } from '@hearth/contracts';
 
 import {
   clampFloatingPreviewPosition,
@@ -27,6 +27,7 @@ describe('Browser Workspace state', () => {
       pendingByWorkspace: {},
       floatingByWorkspace: {},
       screenshotByWorkspace: {},
+      annotationEditByWorkspace: {},
     }),
   );
 
@@ -51,6 +52,35 @@ describe('Browser Workspace state', () => {
     expect(
       useBrowserWorkspaceState.getState().pendingByWorkspace[workspaceId]?.map(({ id }) => id),
     ).toEqual(['annotation-2']);
+  });
+
+  test('updates a saved annotation in place and clears only its Workspace queue', () => {
+    const store = useBrowserWorkspaceState.getState();
+    for (const id of ['annotation-1', 'annotation-2'])
+      store.addPending({
+        id,
+        workspaceId,
+        tabId: 'browser-1',
+        tabTitle: 'Browser',
+        annotation: { ...annotation, id },
+      });
+    store.addPending({
+      id: 'annotation-1',
+      workspaceId,
+      tabId: 'browser-1',
+      tabTitle: 'Browser',
+      annotation: { ...annotation, id: 'annotation-1', comment: 'Updated' },
+    });
+    expect(
+      useBrowserWorkspaceState
+        .getState()
+        .pendingByWorkspace[workspaceId]?.map((item) => [item.id, item.annotation.comment]),
+    ).toEqual([
+      ['annotation-1', 'Updated'],
+      ['annotation-2', annotation.comment],
+    ]);
+    store.clearPending(workspaceId);
+    expect(useBrowserWorkspaceState.getState().pendingByWorkspace[workspaceId]).toEqual([]);
   });
 
   test('owns one floating Browser per Workspace and releases it with its Tab', () => {
@@ -82,6 +112,40 @@ describe('Browser Workspace state', () => {
     expect(useBrowserWorkspaceState.getState().screenshotByWorkspace[workspaceId]?.id).toBe(
       'capture-2',
     );
+  });
+
+  test('keeps Browser edit requests for their source tab and clears them when it closes', () => {
+    const store = useBrowserWorkspaceState.getState();
+    store.requestAnnotationEdit(workspaceId, {
+      id: 'edit-1',
+      tabId: 'browser-1',
+      threadId: 'thread-1' as ThreadId,
+      contextId: 'context-1',
+      annotation: {
+        id: annotation.id,
+        sourceTabId: annotation.sourceTabId,
+        pageUrl: annotation.pageUrl,
+        pageTitle: annotation.pageTitle,
+        comment: annotation.comment,
+        elements: annotation.elements,
+        regions: annotation.regions,
+        strokes: annotation.strokes,
+        styleChanges: annotation.styleChanges,
+        createdAt: annotation.createdAt,
+      },
+    });
+    store.clearAnnotationEdit(workspaceId, 'older-request');
+    expect(useBrowserWorkspaceState.getState().annotationEditByWorkspace[workspaceId]?.id).toBe(
+      'edit-1',
+    );
+    store.removeTab(workspaceId, 'browser-2');
+    expect(useBrowserWorkspaceState.getState().annotationEditByWorkspace[workspaceId]?.id).toBe(
+      'edit-1',
+    );
+    store.removeTab(workspaceId, 'browser-1');
+    expect(
+      useBrowserWorkspaceState.getState().annotationEditByWorkspace[workspaceId],
+    ).toBeUndefined();
   });
 
   test('clamps floating geometry inside the Workspace layout', () => {
