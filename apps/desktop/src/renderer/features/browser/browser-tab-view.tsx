@@ -1,9 +1,7 @@
-import { requestChatContext } from '../chat/chat-context-target';
 import {
   ArrowLeft02Icon,
   ArrowRight02Icon,
   ArrowUpRight01Icon,
-  Attachment01Icon,
   Camera01Icon,
   Globe02Icon,
   CursorPointer01Icon,
@@ -778,29 +776,6 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
             disabled={!guestReady}
             onClick={capture}
             icon={Camera01Icon}
-          />
-          <BrowserAction
-            label={t('chatComposer.addContext')}
-            disabled={!guestReady}
-            icon={Attachment01Icon}
-            onClick={() => {
-              void window.hearth.browser
-                .capture(tab.id, { persist: false, copyToClipboard: false })
-                .then((artifact) =>
-                  requestChatContext(
-                    tab.workspaceId,
-                    {
-                      kind: 'browser',
-                      label: tab.title,
-                      text: `Browser screenshot:\nURL: ${tab.url}`,
-                    },
-                    { name: 'browser.png', data: artifact.dataUrl.split(',')[1] ?? '' },
-                  ),
-                )
-                .catch((error) =>
-                  toast.error(t('browser.screenshotFailed'), { description: String(error) }),
-                );
-            }}
           />
           <BrowserAction
             label={floating ? t('browser.closeFloatingPreview') : t('browser.floatPreview')}
