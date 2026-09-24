@@ -2,24 +2,21 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowRight01Icon, File01Icon } from '@hugeicons/core-free-icons';
-import type { ChatMessage, ChatTurnFileSummary, ThreadId } from '@hearth/contracts';
+import type { ChatTurnFileSummary, ThreadId } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import { cn } from '@hearth/ui/lib/utils';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { useAppStore } from '../../store/app-store';
 import { ChatDisclosureMotion } from './chat-disclosure-motion';
-import { ChatRevertButton } from './chat-revert-button';
 
 /** Presents the immutable file delta associated with one completed Turn. */
 export function ChatChangedFilesCard({
   summary,
   threadId,
-  revertMessage,
   defaultExpanded = false,
 }: {
   summary: ChatTurnFileSummary;
   threadId: ThreadId;
-  revertMessage?: ChatMessage;
   defaultExpanded?: boolean;
 }) {
   const { t } = useTranslation();
@@ -105,9 +102,6 @@ export function ChatChangedFilesCard({
             aria-hidden="true"
           />
         </Button>
-        {summary.source === 'checkpoint' && revertMessage?.canRevert ? (
-          <ChatRevertButton message={revertMessage} compact />
-        ) : null}
         {canReview ? (
           <Button type="button" variant="outline" size="sm" onClick={review}>
             {t('chatComposer.review')}

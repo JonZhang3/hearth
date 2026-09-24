@@ -133,7 +133,6 @@ import {
   chatShouldFollowOutput,
   chatShouldPinToBottom,
 } from './chat-scroll';
-import { ChatRevertButton } from './chat-revert-button';
 import { ChatToolDetails, DiffStats } from './chat-tool-details';
 import { ChatInteractionPanel } from './chat-interaction-panel';
 import { ChatContextMeter } from './chat-context-meter';
@@ -1567,14 +1566,6 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                           : undefined
                       }
                       latestFileTurnId={snapshot?.turnFileChanges?.at(-1)?.turnId}
-                      revertMessage={
-                        row.value.turnId
-                          ? snapshot?.messages.find(
-                              (message) =>
-                                message.role === 'user' && message.turnId === row.value.turnId,
-                            )
-                          : undefined
-                      }
                       workspaceId={tab.workspaceId}
                       workspacePath={workspacePath}
                       onOpenFile={onOpenChatFile}
@@ -2282,7 +2273,6 @@ const ChatMessageRow = memo(function ChatMessageRow({
   terminal,
   turnFileSummary,
   latestFileTurnId,
-  revertMessage,
   workspaceId,
   workspacePath,
   onOpenFile,
@@ -2298,7 +2288,6 @@ const ChatMessageRow = memo(function ChatMessageRow({
   terminal: boolean;
   turnFileSummary?: ChatTurnFileSummary;
   latestFileTurnId?: TurnId;
-  revertMessage?: ChatMessage;
   workspaceId: WorkspaceId;
   workspacePath?: string;
   onOpenFile: (relativePath: string, line?: number, column?: number) => void;
@@ -2330,6 +2319,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   const displayContent = user
     ? stripPastedContentTags(presentedMessage.content)
     : presentedMessage.content;
+  const showMessageBubble = !user || displayContent.trim().length > 0;
   const collapsible =
     user && (displayContent.length > 420 || displayContent.split('\n').length > 6);
   const completedParts =
@@ -2417,7 +2407,6 @@ const ChatMessageRow = memo(function ChatMessageRow({
           <ChatChangedFilesCard
             summary={turnFileSummary}
             threadId={message.threadId}
-            revertMessage={revertMessage}
             defaultExpanded={turnFileSummary.turnId === latestFileTurnId}
           />
         ) : null}
@@ -2484,31 +2473,32 @@ const ChatMessageRow = memo(function ChatMessageRow({
     <Message from={message.role} animateIn={message.status === 'pending'} className="group/message">
       <MessageContent>
         {user ? <UserMessageAttachments message={message} /> : null}
-        <MessageBubble variant={user ? 'soft' : 'ghost'}>
-          <MessageBubbleContent
-            className={cn(
-              !user && 'w-full max-w-none',
-              message.status === 'failed' && 'text-destructive',
-            )}
-          >
-            {collapsible ? (
-              <MessageBubbleCollapsible
-                collapsedLines={4}
-                moreLabel={t('chat.showFullMessage')}
-                lessLabel={t('chat.showLess')}
-              >
-                {body}
-              </MessageBubbleCollapsible>
-            ) : (
-              body
-            )}
-          </MessageBubbleContent>
-        </MessageBubble>
+        {showMessageBubble ? (
+          <MessageBubble variant={user ? 'soft' : 'ghost'}>
+            <MessageBubbleContent
+              className={cn(
+                !user && 'w-full max-w-none',
+                message.status === 'failed' && 'text-destructive',
+              )}
+            >
+              {collapsible ? (
+                <MessageBubbleCollapsible
+                  collapsedLines={4}
+                  moreLabel={t('chat.showFullMessage')}
+                  lessLabel={t('chat.showLess')}
+                >
+                  {body}
+                </MessageBubbleCollapsible>
+              ) : (
+                body
+              )}
+            </MessageBubbleContent>
+          </MessageBubble>
+        ) : null}
         {turnFileSummary ? (
           <ChatChangedFilesCard
             summary={turnFileSummary}
             threadId={message.threadId}
-            revertMessage={revertMessage}
             defaultExpanded={turnFileSummary.turnId === latestFileTurnId}
           />
         ) : null}
@@ -2518,11 +2508,12 @@ const ChatMessageRow = memo(function ChatMessageRow({
               value={user ? message.createdAt : message.updatedAt}
               locale={i18n.resolvedLanguage}
             />
-            <CopyMessageButton
-              content={user ? stripPastedContentTags(message.content) : message.content}
-              label={t('chat.copyMessage')}
-            />
-            {user && message.canRevert ? <ChatRevertButton message={message} /> : null}
+            {showMessageBubble ? (
+              <CopyMessageButton
+                content={user ? stripPastedContentTags(message.content) : message.content}
+                label={t('chat.copyMessage')}
+              />
+            ) : null}
           </MessageFooter>
         ) : null}
       </MessageContent>
