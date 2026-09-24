@@ -7,3 +7,4 @@ export * from './quick-search.ts';
 export * from './chat-plan.ts';
 
 export * from './chat-writer-conflict.ts';
+export * from './terminal-keyboard-mode.ts';

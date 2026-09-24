@@ -19,6 +19,7 @@ import {
   type BrowserPreviewFrame,
 } from '@hearth/contracts';
 import { isAllowedBrowserGuestUrl, isAllowedBrowserPartition } from './browser-guest-policy';
+import { isBrowserFindShortcut } from './browser-find-shortcut';
 import {
   BROWSER_ANNOTATION_CHANNELS,
   BROWSER_ANNOTATION_PROTOCOL_VERSION,
@@ -37,6 +38,7 @@ interface RegisteredGuest {
   colorScheme: BrowserColorScheme;
   debuggerOwned: boolean;
   debuggerDetached: () => void;
+  findShortcutDetached: () => void;
 }
 
 interface PickSession {
@@ -86,7 +88,19 @@ export class BrowserGuestManager {
         colorScheme: input.colorScheme,
         debuggerOwned: false,
         debuggerDetached: () => undefined,
+        findShortcutDetached: () => undefined,
       };
+      const onFindShortcut = (event: Electron.Event, key: Electron.Input): void => {
+        if (!isBrowserFindShortcut(key, process.platform)) return;
+        event.preventDefault();
+        if (!owner.isDestroyed())
+          owner.send('hearth:browser:find-shortcut', {
+            tabId: input.tabId,
+            webContentsId: guest.id,
+          });
+      };
+      guest.on('before-input-event', onFindShortcut);
+      registered.findShortcutDetached = () => guest.off('before-input-event', onFindShortcut);
       registered.debuggerDetached = () => {
         // Navigation and teardown can detach CDP before WebContents reports destruction.
         // The next explicit theme sync restores the session without creating a reattach loop.
@@ -506,6 +520,7 @@ export class BrowserGuestManager {
 
   /** Removes registration-owned listeners and releases its CDP session. */
   private disposeRegistration(tabId: string, registered: RegisteredGuest): void {
+    registered.findShortcutDetached();
     if (this.guests.get(tabId) === registered) this.guests.delete(tabId);
     const pick = this.pickSessions.get(tabId);
     if (pick?.registered === registered) pick.cancel();

@@ -1,9 +1,11 @@
 import { requestChatContext } from '../chat/chat-context-target';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal, type ITheme } from '@xterm/xterm';
+import { TerminalKeyboardMode } from '@hearth/core';
 import type {
   TerminalDataEvent,
   TerminalExit,
@@ -39,6 +41,7 @@ import {
   CopyIcon,
   Delete01Icon,
   PencilEdit01Icon,
+  Search01Icon,
   TextSelectionIcon,
 } from '@hugeicons/core-free-icons';
 import { notifySyncTerminalFit, onSyncTerminalFit } from '../../terminal-fit-events';
@@ -48,6 +51,7 @@ import { SCROLLBAR_TRACK_SIZE } from '../../theme/scrollbar-state';
 import { createScrollbarActivity } from '../../theme/scrollbar-activity';
 import { useTranslation } from 'react-i18next';
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
+import { ContentFindBar } from '../shortcuts/content-find-bar';
 import { matchesPointerShortcut } from '../shortcuts/shortcut-registry';
 import { createStableTerminalFitScheduler } from './terminal-fit-scheduler';
 import { terminalExitMarker } from './terminal-exit-marker';
@@ -64,7 +68,7 @@ import {
   type TerminalDimensions,
 } from './terminal-layout';
 import { hasTerminalScrollbarOverflow, resolveTerminalScrollLine } from './terminal-scroll';
-import { resolveTerminalShortcutAction } from './terminal-shortcuts';
+import { isTerminalPasteShortcut, resolveTerminalShortcutAction } from './terminal-shortcuts';
 import { createTerminalTabTitle } from './terminal-tab-title';
 import { parseTerminalCwd } from './terminal-cwd';
 import {
@@ -184,6 +188,10 @@ export function TerminalTabView({
   const hostRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLElement>(null);
   const terminalRef = useRef<Terminal | undefined>(undefined);
+  const searchAddonRef = useRef<SearchAddon | undefined>(undefined);
+  const keyboardModeRef = useRef(new TerminalKeyboardMode());
+  const searchQueryRef = useRef('');
+  const searchOpenRef = useRef(false);
   const codeFontSizeRef = useRef(codeFontSize);
   const pointerCursorEnabledRef = useRef(pointerCursorEnabled);
   const fitTerminalRef = useRef<() => void>(() => undefined);
@@ -202,7 +210,36 @@ export function TerminalTabView({
   const [titleDraft, setTitleDraft] = useState(tab.customTitle ?? tab.title);
   const [menuMode, setMenuMode] = useState<TerminalMenuMode>({ kind: 'terminal' });
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResult, setSearchResult] = useState({ current: 0, total: 0 });
   const { resolvedTheme } = useTheme();
+  const searchOptions = useMemo(
+    () => ({
+      incremental: true,
+      decorations:
+        resolvedTheme === 'light'
+          ? {
+              matchBackground: '#f5dda1',
+              matchBorder: '#d3a548',
+              matchOverviewRuler: '#c18c30',
+              activeMatchBackground: '#e9ad57',
+              activeMatchBorder: '#a05c18',
+              activeMatchColorOverviewRuler: '#a05c18',
+            }
+          : {
+              matchBackground: '#5c4a00',
+              matchBorder: '#8a6d16',
+              matchOverviewRuler: '#d9ad35',
+              activeMatchBackground: '#ad5b19',
+              activeMatchBorder: '#f1b45b',
+              activeMatchColorOverviewRuler: '#f1b45b',
+            },
+    }),
+    [resolvedTheme],
+  );
+  const searchOptionsRef = useRef(searchOptions);
+  searchOptionsRef.current = searchOptions;
   const terminalTheme = useMemo(
     () => getBuiltinTerminalTheme(defaultTerminalThemeId(resolvedTheme)),
     [resolvedTheme],
@@ -211,10 +248,35 @@ export function TerminalTabView({
   const executionKey = useMemo(() => (pane ? terminalPaneExecutionKey(pane) : undefined), [pane]);
 
   activeRef.current = active;
+  searchQueryRef.current = searchQuery;
+  searchOpenRef.current = searchOpen;
   codeFontSizeRef.current = codeFontSize;
   pointerCursorEnabledRef.current = pointerCursorEnabled;
   onDefaultTitleResolvedRef.current = onDefaultTitleResolved;
   onParkReadyChangeRef.current = onParkReadyChange;
+
+  useEffect(() => {
+    if (!active) setSearchOpen(false);
+  }, [active]);
+
+  useEffect(() => {
+    const addon = searchAddonRef.current;
+    if (!addon) return;
+    if (!searchOpen || !searchQuery) {
+      addon.clearDecorations();
+      addon.findNext('');
+      setSearchResult({ current: 0, total: 0 });
+      return;
+    }
+    addon.findNext(searchQuery, searchOptions);
+  }, [searchOpen, searchOptions, searchQuery]);
+
+  const searchNext = useCallback(() => {
+    if (searchQuery) searchAddonRef.current?.findNext(searchQuery, searchOptions);
+  }, [searchOptions, searchQuery]);
+  const searchPrevious = useCallback(() => {
+    if (searchQuery) searchAddonRef.current?.findPrevious(searchQuery, searchOptions);
+  }, [searchOptions, searchQuery]);
 
   const openSystemLink = useCallback(
     async (params: TerminalResolveLinkTargetParams) => {
@@ -316,6 +378,7 @@ export function TerminalTabView({
     let readySessionId: TerminalSessionId | undefined;
     let readyInFlightSessionId: TerminalSessionId | undefined;
     const terminal = new Terminal({
+      vtExtensions: { kittyKeyboard: platform !== 'win32' || pane.target.kind !== 'local' },
       cursorBlink: true,
       fontFamily: TERMINAL_FONT_FAMILY,
       fontSize: codeFontSizeRef.current,
@@ -330,6 +393,9 @@ export function TerminalTabView({
     });
     terminalRef.current = terminal;
     const fit = new FitAddon();
+    const searchAddon = new SearchAddon();
+    searchAddonRef.current = searchAddon;
+    keyboardModeRef.current.restore(0);
     const activateLink = (event: MouseEvent, target: TerminalLinkAction) => {
       if (!isPrimaryTerminalLinkActivation(event)) return;
       const openInSystem = matchesPointerShortcut('terminal.openLinkInSystem', event, platform);
@@ -366,6 +432,10 @@ export function TerminalTabView({
     const links = new WebLinksAddon((event, uri) => activateLink(event, { kind: 'url', url: uri }));
     let webgl: WebglAddon | undefined;
     terminal.loadAddon(fit);
+    terminal.loadAddon(searchAddon);
+    const searchSubscription = searchAddon.onDidChangeResults(({ resultIndex, resultCount }) => {
+      setSearchResult({ current: resultIndex >= 0 ? resultIndex + 1 : 0, total: resultCount });
+    });
     terminal.loadAddon(links);
     terminal.open(host);
     const scrollbarActivity = createScrollbarActivity();
@@ -415,14 +485,42 @@ export function TerminalTabView({
     host.addEventListener('paste', onPasteCapture, true);
     window.addEventListener('pointerup', finishScrollbarDrag, true);
     window.addEventListener('pointercancel', finishScrollbarDrag, true);
+    const forwardInput = (data: string): void => {
+      const targetSessionId = sessionId;
+      if (!targetSessionId || !writable) return;
+      const chunks = splitTerminalInput(data);
+      inputQueue = inputQueue
+        .then(async () => {
+          for (const chunk of chunks) {
+            await window.hearth.terminal.write({ sessionId: targetSessionId, data: chunk });
+          }
+        })
+        .catch((reason) => {
+          if (!disposed && sessionId === targetSessionId)
+            setError(reason instanceof Error ? reason.message : String(reason));
+        });
+    };
     terminal.attachCustomKeyEventHandler((event) => {
-      const action = resolveTerminalShortcutAction(event, platform);
+      if (event.isComposing || event.key === 'Process') return true;
+      if (isTerminalPasteShortcut(event, platform)) return false;
+      const action = resolveTerminalShortcutAction(
+        event,
+        platform,
+        keyboardModeRef.current.currentFlags,
+      );
       if (!action) return true;
       event.preventDefault();
       event.stopPropagation();
-      if (event.type !== 'keydown' || event.repeat) return false;
-      if (action === 'copy') void copySelection();
-      else terminal.selectAll();
+      if (event.type !== 'keydown' && !(event.type === 'keyup' && event.key === 'Enter'))
+        return false;
+      if (event.repeat && action.kind !== 'input') return false;
+      if (action.kind === 'copy') void copySelection();
+      else if (action.kind === 'select-all') terminal.selectAll();
+      else if (action.kind === 'find') setSearchOpen(true);
+      else if (action.kind === 'scroll') {
+        if (action.position === 'top') terminal.scrollToTop();
+        else terminal.scrollToBottom();
+      } else forwardInput(action.data);
       return false;
     });
     const fileLinks = terminal.registerLinkProvider(
@@ -471,6 +569,7 @@ export function TerminalTabView({
         return;
       }
       lastSequence = event.sequence;
+      keyboardModeRef.current.scan(event.data);
       terminal.write(event.data, () => acknowledge(event));
     };
     const renderExit = () => {
@@ -516,6 +615,13 @@ export function TerminalTabView({
       if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
       terminal.reset();
       await new Promise<void>((resolve) => terminal.write(snapshot.ansi, resolve));
+      keyboardModeRef.current.restore(snapshot.keyboardFlags ?? 0, snapshot.screen);
+      if (snapshot.keyboardFlags)
+        await new Promise<void>((resolve) =>
+          terminal.write(`\x1b[=${snapshot.keyboardFlags}u`, resolve),
+        );
+      if (searchOpenRef.current && searchQueryRef.current)
+        searchAddon.findNext(searchQueryRef.current, searchOptionsRef.current);
       if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
       lastSequence = snapshot.throughSequence;
       await window.hearth.terminal.ackData({
@@ -655,22 +761,7 @@ export function TerminalTabView({
       }
     });
 
-    const inputDisposable = terminal.onData((data) => {
-      const targetSessionId = sessionId;
-      if (!targetSessionId || !writable) return;
-      const chunks = splitTerminalInput(data);
-      inputQueue = inputQueue
-        .then(async () => {
-          for (const chunk of chunks) {
-            await window.hearth.terminal.write({ sessionId: targetSessionId, data: chunk });
-          }
-        })
-        .catch((reason) => {
-          if (!disposed && sessionId === targetSessionId) {
-            setError(reason instanceof Error ? reason.message : String(reason));
-          }
-        });
-    });
+    const inputDisposable = terminal.onData(forwardInput);
     /** Releases pending attachment once initial geometry is ready or the view is disposed. */
     const resolveGeometryWaiters = () => {
       for (const resolve of geometryWaiters.splice(0)) resolve();
@@ -1018,11 +1109,14 @@ export function TerminalTabView({
       scrollDisposable.dispose();
       writeParsedDisposable.dispose();
       bufferChangeDisposable.dispose();
+      searchSubscription.dispose();
+      searchAddonRef.current = undefined;
       webgl?.dispose();
       links.dispose();
       fileLinks.dispose();
       cwdHandler.dispose();
       fit.dispose();
+      searchAddon.dispose();
       terminal.dispose();
       if (fitTerminalRef.current === synchronizeTerminalSurface)
         fitTerminalRef.current = () => undefined;
@@ -1064,6 +1158,16 @@ export function TerminalTabView({
               ref={hostRef}
               className="terminal-host min-h-0 min-w-0 flex-1 p-1"
               style={{ backgroundColor: 'var(--background)', color: terminalTheme.foreground }}
+            />
+            <ContentFindBar
+              open={searchOpen}
+              query={searchQuery}
+              current={searchResult.current}
+              total={searchResult.total}
+              onQueryChange={setSearchQuery}
+              onNext={searchNext}
+              onPrevious={searchPrevious}
+              onClose={() => setSearchOpen(false)}
             />
             {error ? (
               <div className="absolute inset-x-3 bottom-3 rounded-md bg-destructive px-3 py-2 text-xs text-destructive-foreground">
@@ -1120,6 +1224,11 @@ export function TerminalTabView({
           ) : (
             <>
               <ContextMenuGroup>
+                <ContextMenuItem onSelect={() => setSearchOpen(true)}>
+                  <HugeiconsIcon icon={Search01Icon} />
+                  {t('editor.find')}
+                  <ShortcutKbd className="ml-auto" commandId="terminal.find" />
+                </ContextMenuItem>
                 <ContextMenuItem
                   disabled={!terminalRef.current?.hasSelection()}
                   onSelect={() => void copySelection()}

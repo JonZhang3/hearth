@@ -324,6 +324,7 @@ export const TerminalSnapshotSchema = z.object({
   rows: z.number().int().positive(),
   throughSequence: z.number().int().nonnegative(),
   screen: z.enum(['normal', 'alternate']),
+  keyboardFlags: z.number().int().nonnegative().optional(),
   createdAt: z.string().datetime(),
   cwd: z.string().optional(),
   restoreAnsi: z.string().optional(),

@@ -794,6 +794,7 @@ export class TerminalManager {
           rows: managed.session.rows,
           throughSequence: managed.flow.latestSequence,
           screen: managed.model.screen,
+          keyboardFlags: managed.model.keyboardMode.currentFlags,
           createdAt: new Date().toISOString(),
           cwd: managed.session.cwd,
         };

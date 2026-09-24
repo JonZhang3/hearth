@@ -387,6 +387,7 @@ export interface HearthBrowserApi {
   /** Releases Main-owned resources before the Renderer removes a Browser tab. */
   closeTab(tabId: string): Promise<null>;
   command(input: BrowserGuestCommand): Promise<null>;
+  onFindShortcut(listener: (event: { tabId: string; webContentsId: number }) => void): () => void;
   capture(tabId: string, options?: BrowserCaptureOptions): Promise<BrowserCaptureArtifact>;
   captureFrame(tabId: string): Promise<BrowserPreviewFrame>;
   /** Resolves when the continuous annotation session ends. */
@@ -611,6 +612,16 @@ const browser: HearthBrowserApi = {
   register: (input) => ipcRenderer.invoke('hearth:browser:register', input),
   closeTab: (tabId) => ipcRenderer.invoke('hearth:browser:close-tab', tabId),
   command: (input) => ipcRenderer.invoke('hearth:browser:command', input),
+  onFindShortcut: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      if (!value || typeof value !== 'object') return;
+      const candidate = value as { tabId?: unknown; webContentsId?: unknown };
+      if (typeof candidate.tabId === 'string' && Number.isSafeInteger(candidate.webContentsId))
+        listener({ tabId: candidate.tabId, webContentsId: candidate.webContentsId as number });
+    };
+    ipcRenderer.on('hearth:browser:find-shortcut', handler);
+    return () => ipcRenderer.removeListener('hearth:browser:find-shortcut', handler);
+  },
   capture: (tabId, options = { persist: true, copyToClipboard: false }) =>
     ipcRenderer.invoke('hearth:browser:capture', { tabId, options }),
   captureFrame: (tabId) => ipcRenderer.invoke('hearth:browser:capture-frame', tabId),

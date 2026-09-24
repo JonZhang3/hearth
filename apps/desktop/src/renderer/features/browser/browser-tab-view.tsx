@@ -59,6 +59,8 @@ import { toast } from '@hearth/ui/components/sonner';
 import { useAppStore } from '../../store/app-store';
 import { useBrowserWorkspaceState } from './browser-workspace-state';
 import { replaceBrowserAnnotationInChatDraft } from './browser-annotation-chat-draft';
+import { ContentFindBar } from '../shortcuts/content-find-bar';
+import { matchesKeyboardShortcut } from '../shortcuts/shortcut-registry';
 
 const ZOOM_STEP = 0.1;
 const NAVIGATION_METADATA_DELAY_MS = 250;
@@ -213,6 +215,11 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   const [webviewGeneration, setWebviewGeneration] = useState(0);
   const [captureFlash, setCaptureFlash] = useState(false);
   const [captureCopied, setCaptureCopied] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findResult, setFindResult] = useState({ current: 0, total: 0 });
+  const activeFindQueryRef = useRef('');
+  const findRequestRef = useRef<number | undefined>(undefined);
   const captureCopiedTimer = useRef<number | undefined>(undefined);
   const captureRequestId = useRef(0);
   useEffect(
@@ -229,6 +236,89 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
     (state) => state.annotationEditByWorkspace[tab.workspaceId],
   );
   const hasWebview = tab.url !== 'about:blank';
+
+  const stopFind = useCallback(() => {
+    activeFindQueryRef.current = '';
+    findRequestRef.current = undefined;
+    setFindResult({ current: 0, total: 0 });
+    try {
+      webviewRef.current?.stopFindInPage('clearSelection');
+    } catch {
+      /* Guest may be closing. */
+    }
+  }, []);
+  const closeFind = useCallback(() => {
+    setFindOpen(false);
+    stopFind();
+  }, [stopFind]);
+  const findMatch = useCallback(
+    (forward: boolean) => {
+      const webview = webviewRef.current;
+      if (!webview || !findQuery || !guestReady) return;
+      try {
+        findRequestRef.current = webview.findInPage(findQuery, {
+          forward,
+          findNext: activeFindQueryRef.current === findQuery,
+        });
+        activeFindQueryRef.current = findQuery;
+      } catch {
+        stopFind();
+      }
+    },
+    [findQuery, guestReady, stopFind],
+  );
+
+  useEffect(() => {
+    if (!visible || !guestReady) {
+      closeFind();
+      return;
+    }
+    const webview = webviewRef.current;
+    if (!webview) return;
+    const onResult = (event: Electron.FoundInPageEvent) => {
+      if (!findOpen || event.result.requestId !== findRequestRef.current) return;
+      setFindResult({ current: event.result.activeMatchOrdinal, total: event.result.matches });
+    };
+    webview.addEventListener('found-in-page', onResult);
+    return () => {
+      webview.removeEventListener('found-in-page', onResult);
+    };
+  }, [closeFind, findOpen, guestReady, visible, webviewGeneration]);
+
+  useEffect(() => {
+    if (!findOpen || !findQuery || !guestReady) {
+      stopFind();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const webview = webviewRef.current;
+      if (!webview) return;
+      try {
+        findRequestRef.current = webview.findInPage(findQuery, { findNext: false });
+        activeFindQueryRef.current = findQuery;
+      } catch {
+        stopFind();
+      }
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [findOpen, findQuery, guestReady, stopFind, webviewGeneration]);
+
+  useEffect(
+    () =>
+      window.hearth.browser.onFindShortcut((event) => {
+        if (
+          event.tabId === tab.id &&
+          visible &&
+          readBrowserGuestId(webviewRef.current) === event.webContentsId
+        )
+          setFindOpen(true);
+      }),
+    [tab.id, visible],
+  );
+
+  useEffect(() => {
+    if (!visible) closeFind();
+  }, [closeFind, visible]);
   const partition = browserPartition(tab);
   const viewport = tab.viewport.mode === 'responsive' ? tab.viewport : undefined;
   zoomRef.current = tab.zoom;
@@ -307,6 +397,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
       setCanGoForward(webview.canGoForward());
     };
     const handleStart = (): void => {
+      closeFind();
       if (metadataTimerRef.current !== undefined) window.clearTimeout(metadataTimerRef.current);
       metadataTimerRef.current = undefined;
       pendingMetadataRef.current = undefined;
@@ -323,6 +414,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
       if (title) scheduleNavigationMetadata(url, { title });
     };
     const handleNavigate = (): void => {
+      closeFind();
       loadFailedRef.current = false;
       syncHistory();
       const url = webview.getURL();
@@ -699,7 +791,16 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   };
 
   return (
-    <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+    <div
+      className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
+      onKeyDownCapture={(event) => {
+        if (matchesKeyboardShortcut('browser.find', event, window.hearth.getPlatform())) {
+          event.preventDefault();
+          event.stopPropagation();
+          setFindOpen(true);
+        }
+      }}
+    >
       {captureFlash ? (
         <div
           aria-hidden="true"
@@ -784,6 +885,12 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
             ) : null}
           </InputGroup>
           <BrowserAction
+            label={t('editor.find')}
+            disabled={!guestReady}
+            onClick={() => setFindOpen(true)}
+            icon={Search01Icon}
+          />
+          <BrowserAction
             label={picking ? t('browser.cancelPicker') : t('browser.pickElement')}
             disabled={!guestReady}
             pressed={picking}
@@ -832,6 +939,17 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
           }
         />
       ) : null}
+      <ContentFindBar
+        open={findOpen}
+        query={findQuery}
+        current={findResult.current}
+        total={findResult.total}
+        onQueryChange={setFindQuery}
+        onNext={() => findMatch(true)}
+        onPrevious={() => findMatch(false)}
+        onClose={closeFind}
+        className={floating ? undefined : 'top-12'}
+      />
       <div
         className={cn(
           'app-scrollbar flex min-h-0 flex-1 justify-center overflow-auto',

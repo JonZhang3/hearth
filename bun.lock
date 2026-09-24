@@ -33,6 +33,7 @@
         "@shikijs/vscode-textmate": "10.0.2",
         "@tanstack/react-virtual": "^3.14.10",
         "@xterm/addon-fit": "0.12.0-beta.287",
+        "@xterm/addon-search": "0.17.0-beta.287",
         "@xterm/addon-serialize": "0.15.0-beta.287",
         "@xterm/addon-web-links": "0.13.0-beta.287",
         "@xterm/addon-webgl": "0.20.0-beta.286",
@@ -1078,6 +1079,8 @@
     "@xmldom/xmldom": ["@xmldom/xmldom@0.9.11", "", {}, "sha512-tW8bcK3hsG0/uqSnNz6TK4BkcuZSezoU7DlnYssILmZDktPnSHHuDJJFM0AJv+13gz2r0iGdrj6qqKeUnxXEDg=="],
 
     "@xterm/addon-fit": ["@xterm/addon-fit@0.12.0-beta.287", "", { "peerDependencies": { "@xterm/xterm": "^6.1.0-beta.287" } }, "sha512-2MDj+J4x67bjOS/SuBPxSYEWH38NbX6ENV18RbKVOhfRYCX3yERnuHBOrgH9hYdY8rCtsLQmuVgF6cmvCJiV2w=="],
+
+    "@xterm/addon-search": ["@xterm/addon-search@0.17.0-beta.287", "", { "peerDependencies": { "@xterm/xterm": "^6.1.0-beta.287" } }, "sha512-nFyUwT/i7i4i1BgqYhQsHIuUGhE18g0KiuoxU6e78n63zGN6RVw5jExvZ8PPa3zVuu/vf8pJ9G9gQs2OmekX4g=="],
 
     "@xterm/addon-serialize": ["@xterm/addon-serialize@0.15.0-beta.287", "", { "peerDependencies": { "@xterm/xterm": "^6.1.0-beta.287" } }, "sha512-UPN1vUaDabYmRr3LU4uQdGzsIJ8/+zJH8OQ+kTOPWtKG3ETkwu3z2tDtSZslDSSg/LtAUfUVtrQdbsxAl5KlLQ=="],
 

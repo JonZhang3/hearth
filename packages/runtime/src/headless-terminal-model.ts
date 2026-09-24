@@ -1,5 +1,6 @@
 import { Terminal } from '@xterm/headless';
 import { SerializeAddon } from '@xterm/addon-serialize';
+import { TerminalKeyboardMode } from '@hearth/core';
 
 const MAX_SNAPSHOT_BYTES = 5 * 1024 * 1024;
 const TERMINAL_SCROLLBACK_ROWS = 5_000;
@@ -9,6 +10,7 @@ export const SNAPSHOT_TOO_LARGE_MESSAGE = 'Terminal snapshot exceeds 5 MiB.';
 export class HeadlessTerminalModel {
   private readonly terminal: Terminal;
   private readonly serializer = new SerializeAddon();
+  readonly keyboardMode = new TerminalKeyboardMode();
   private writes = Promise.resolve();
   private readonly titleListeners = new Set<(title: string) => void>();
 
@@ -34,6 +36,7 @@ export class HeadlessTerminalModel {
 
   /** Applies one output chunk and resolves after xterm has parsed it. */
   write(data: string): Promise<void> {
+    this.keyboardMode.scan(data);
     this.writes = this.writes.then(
       () => new Promise<void>((resolve) => this.terminal.write(data, resolve)),
     );
