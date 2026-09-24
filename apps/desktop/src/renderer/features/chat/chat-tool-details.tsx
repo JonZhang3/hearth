@@ -1,9 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatActivity } from '@hearth/contracts';
-import { HugeiconsIcon } from '@hugeicons/react';
-import { Copy01Icon } from '@hugeicons/core-free-icons';
 import { Button } from '@hearth/ui/components/button';
+import { CopyFeedbackButton } from '../../components/copy-feedback-button';
 import { AgentCode, type AgentCodeLanguage } from '@hearth/ui/components/agents/agent-code';
 import { cn } from '@hearth/ui/lib/utils';
 import { resolveChatFileLink } from './chat-file-links';
@@ -210,15 +209,13 @@ function ToolCodeSection({
       label={label}
       actions={
         copy ? (
-          <Button
+          <CopyFeedbackButton
             type="button"
             variant="ghost"
             size="icon-xs"
             aria-label={t('chatResponse.copy')}
-            onClick={() => void window.hearth.clipboard.writeText(code)}
-          >
-            <HugeiconsIcon icon={Copy01Icon} className="size-3.5" aria-hidden="true" />
-          </Button>
+            onCopy={() => window.hearth.clipboard.writeText(code)}
+          />
         ) : undefined
       }
     >
@@ -263,15 +260,13 @@ function CommandToolDetails({
                   {t('chatResponse.exitCode')}: {exitCode}
                 </span>
               ) : null}
-              <Button
+              <CopyFeedbackButton
                 type="button"
                 variant="ghost"
                 size="icon-xs"
                 aria-label={t('chatResponse.copy')}
-                onClick={() => void window.hearth.clipboard.writeText(copyValue)}
-              >
-                <HugeiconsIcon icon={Copy01Icon} className="size-3.5" aria-hidden="true" />
-              </Button>
+                onCopy={() => window.hearth.clipboard.writeText(copyValue)}
+              />
             </>
           }
         >
@@ -354,15 +349,14 @@ function FileChangeToolDetails({
               </button>
               <DiffStats additions={stats.additions} deletions={stats.deletions} />
               {change.diff ? (
-                <Button
+                <CopyFeedbackButton
                   type="button"
                   variant="ghost"
                   size="icon-xs"
                   aria-label={t('chatResponse.copy')}
-                  onClick={() => void window.hearth.clipboard.writeText(change.diff)}
-                >
-                  <HugeiconsIcon icon={Copy01Icon} className="size-4" aria-hidden="true" />
-                </Button>
+                  iconClassName="size-4"
+                  onCopy={() => window.hearth.clipboard.writeText(change.diff)}
+                />
               ) : null}
             </div>
             {change.diff ? (

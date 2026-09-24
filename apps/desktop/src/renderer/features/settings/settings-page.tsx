@@ -20,7 +20,6 @@ import {
   BotIcon,
   CancelCircleIcon,
   CheckmarkCircle02Icon,
-  Copy01Icon,
   Delete01Icon,
   GitCompareArrowsIcon,
   InformationCircleIcon,
@@ -48,6 +47,7 @@ import {
 } from '@hearth/contracts';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@hearth/ui/components/alert';
 import { Button } from '@hearth/ui/components/button';
+import { CopyFeedbackButton } from '../../components/copy-feedback-button';
 import {
   Command,
   CommandEmpty,
@@ -1371,7 +1371,6 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
   const copyManualUpdate = async () => {
     if (!maintenanceMethod?.commandPreview) return;
     await window.hearth.clipboard.writeText(maintenanceMethod.commandPreview);
-    toast.success(t('settings.providers.manualUpdateCopied'));
   };
 
   return (
@@ -1423,43 +1422,46 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
               </span>
             )}
             {maintenanceAction === 'update' && maintenanceMethod ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                className="provider-update-attention size-5 rounded-sm text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
-                disabled={maintenanceBusy}
-                aria-label={t('settings.providerStatus.updateTo', {
-                  version:
-                    versionPresentation.kind === 'update'
-                      ? versionPresentation.latest
-                      : entry.maintenance.latestVersion,
-                })}
-                title={
-                  maintenanceMethod.direct
-                    ? t('settings.providerStatus.updateTo', {
-                        version:
-                          versionPresentation.kind === 'update'
-                            ? versionPresentation.latest
-                            : entry.maintenance.latestVersion,
-                      })
-                    : t('settings.providers.manualUpdate')
-                }
-                onClick={() => void (maintenanceMethod.direct ? maintain() : copyManualUpdate())}
-              >
-                <HugeiconsIcon
-                  icon={
-                    maintenanceBusy
-                      ? Loading03Icon
-                      : maintenanceMethod.direct
-                        ? UploadCircle01Icon
-                        : Copy01Icon
-                  }
-                  className={cn('size-3.5', maintenanceBusy && 'animate-spin')}
-                  strokeWidth={1.75}
-                  aria-hidden="true"
+              maintenanceMethod.direct ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="provider-update-attention size-5 rounded-sm text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
+                  disabled={maintenanceBusy}
+                  aria-label={t('settings.providerStatus.updateTo', {
+                    version:
+                      versionPresentation.kind === 'update'
+                        ? versionPresentation.latest
+                        : entry.maintenance.latestVersion,
+                  })}
+                  title={t('settings.providerStatus.updateTo', {
+                    version:
+                      versionPresentation.kind === 'update'
+                        ? versionPresentation.latest
+                        : entry.maintenance.latestVersion,
+                  })}
+                  onClick={() => void maintain()}
+                >
+                  <HugeiconsIcon
+                    icon={maintenanceBusy ? Loading03Icon : UploadCircle01Icon}
+                    className={cn('size-3.5', maintenanceBusy && 'animate-spin')}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                </Button>
+              ) : (
+                <CopyFeedbackButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  className="provider-update-attention size-5 rounded-sm text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
+                  disabled={maintenanceBusy || !maintenanceMethod.commandPreview}
+                  aria-label={t('settings.providers.manualUpdate')}
+                  title={t('settings.providers.manualUpdate')}
+                  onCopy={copyManualUpdate}
                 />
-              </Button>
+              )
             ) : null}
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -1601,15 +1603,13 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
                     <code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-[length:var(--code-font-size)]">
                       {maintenanceMethod.commandPreview}
                     </code>
-                    <Button
+                    <CopyFeedbackButton
                       type="button"
                       variant="outline"
                       size="icon-xs"
                       aria-label={t('chatResponse.copy')}
-                      onClick={() => void copyManualUpdate()}
-                    >
-                      <HugeiconsIcon icon={Copy01Icon} className="size-3.5" aria-hidden="true" />
-                    </Button>
+                      onCopy={copyManualUpdate}
+                    />
                   </div>
                 </AlertDescription>
               </Alert>

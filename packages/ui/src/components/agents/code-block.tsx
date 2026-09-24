@@ -91,12 +91,16 @@ export function CodeBlock({
   }, [onScrollLeftChange, wrap]);
 
   const handleCopy = useCallback(async () => {
-    if (onCopy) await onCopy();
-    else await navigator.clipboard?.writeText(code);
-
-    setCopied(true);
+    setCopied(false);
     if (copyTimer.current) window.clearTimeout(copyTimer.current);
-    copyTimer.current = window.setTimeout(() => setCopied(false), 1600);
+    try {
+      if (onCopy) await onCopy();
+      else await navigator.clipboard.writeText(code);
+      setCopied(true);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Failed clipboard writes must not show success.
+    }
   }, [code, onCopy]);
 
   return (
@@ -138,7 +142,11 @@ export function CodeBlock({
                 onClick={handleCopy}
                 className="hover:bg-background/70 hover:text-foreground"
               >
-                {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                {copied ? (
+                  <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Copy className="size-3.5" />
+                )}
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top">{copied ? 'Copied' : 'Copy code'}</TooltipContent>

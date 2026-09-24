@@ -1,13 +1,13 @@
 import {
   ArrowUpRight01Icon,
   Cancel01Icon,
-  Copy01Icon,
   CursorPointer01Icon,
   Delete02Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { TerminalTabSchema, type TerminalTab, type WorkspaceId } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
+import { CopyFeedbackButton } from '../../components/copy-feedback-button';
 import { toast } from '@hearth/ui/components/sonner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { useEffect, useState } from 'react';
@@ -44,18 +44,14 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
     useBrowserWorkspaceState.getState().removePending(workspaceId, entry.id);
     void window.hearth.browser.removeAnnotationMarker(entry.tabId, entry.id).catch(() => undefined);
   };
-  const copy = async (selection: readonly PendingBrowserAnnotation[]) => {
-    try {
-      await window.hearth.clipboard.writeText(
-        formatBrowserAnnotationsForAgent(selection.map((entry) => entry.annotation)),
-      );
-      toast.success(t('browser.annotationCopied'));
-    } catch (error) {
-      toast.error(t('browser.annotationCopyFailed'), {
-        description: error instanceof Error ? error.message : undefined,
-      });
-    }
-  };
+  const copy = (selection: readonly PendingBrowserAnnotation[]) =>
+    window.hearth.clipboard.writeText(
+      formatBrowserAnnotationsForAgent(selection.map((entry) => entry.annotation)),
+    );
+  const onCopyError = (error: unknown) =>
+    toast.error(t('browser.annotationCopyFailed'), {
+      description: error instanceof Error ? error.message : undefined,
+    });
   const removeAll = () => {
     if (busy) return;
     const state = useBrowserWorkspaceState.getState();
@@ -178,16 +174,15 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
             </span>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
+                <CopyFeedbackButton
                   type="button"
                   variant="ghost"
                   size="icon-xs"
                   disabled={busy}
                   aria-label={t('browser.copyAllAnnotations')}
-                  onClick={() => void copy(entries)}
-                >
-                  <HugeiconsIcon icon={Copy01Icon} />
-                </Button>
+                  onCopy={() => copy(entries)}
+                  onCopyError={onCopyError}
+                />
               </TooltipTrigger>
               <TooltipContent>{t('browser.copyAllAnnotations')}</TooltipContent>
             </Tooltip>
@@ -256,16 +251,15 @@ export function BrowserAnnotationTray({ workspaceId }: { workspaceId: WorkspaceI
                     </span>
                   </span>
                 </Button>
-                <Button
+                <CopyFeedbackButton
                   type="button"
                   variant="ghost"
                   size="icon-xs"
                   aria-label={t('browser.copyAnnotation')}
                   disabled={busy}
-                  onClick={() => void copy([entry])}
-                >
-                  <HugeiconsIcon icon={Copy01Icon} />
-                </Button>
+                  onCopy={() => copy([entry])}
+                  onCopyError={onCopyError}
+                />
                 <Button
                   type="button"
                   variant="destructive-ghost"

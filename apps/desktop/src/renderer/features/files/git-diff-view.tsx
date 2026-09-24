@@ -2,8 +2,7 @@ import type { GitDiffTab } from '@hearth/contracts';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@hearth/ui/components/empty';
 import { Skeleton } from '@hearth/ui/components/skeleton';
 import { Button } from '@hearth/ui/components/button';
-import { Copy01Icon } from '@hugeicons/core-free-icons';
-import { HugeiconsIcon } from '@hugeicons/react';
+import { CopyFeedbackButton } from '../../components/copy-feedback-button';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -160,15 +159,14 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
           >
             {sourceLabel}
           </span>
-          <Button
+          <CopyFeedbackButton
             type="button"
             variant="ghost"
             size="icon-sm"
             aria-label={t('chatResponse.copy')}
-            onClick={() => void window.hearth.clipboard.writeText(state.patch)}
-          >
-            <HugeiconsIcon icon={Copy01Icon} className="size-4" aria-hidden="true" />
-          </Button>
+            iconClassName="size-4"
+            onCopy={() => window.hearth.clipboard.writeText(state.patch)}
+          />
         </header>
         <div className="min-h-0 flex-1 overflow-hidden">
           <UnifiedPatchViewer patch={state.patch} />

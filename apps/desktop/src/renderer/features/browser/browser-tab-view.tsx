@@ -13,6 +13,7 @@ import {
   Radio01Icon,
   Refresh01Icon,
   Search01Icon,
+  Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type {
@@ -211,6 +212,16 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   const [localServers, setLocalServers] = useState<BrowserLocalServer[]>([]);
   const [webviewGeneration, setWebviewGeneration] = useState(0);
   const [captureFlash, setCaptureFlash] = useState(false);
+  const [captureCopied, setCaptureCopied] = useState(false);
+  const captureCopiedTimer = useRef<number | undefined>(undefined);
+  const captureRequestId = useRef(0);
+  useEffect(
+    () => () => {
+      captureRequestId.current += 1;
+      window.clearTimeout(captureCopiedTimer.current);
+    },
+    [],
+  );
   const floating = useBrowserWorkspaceState(
     (state) => state.floatingByWorkspace[tab.workspaceId]?.tabId === tab.id,
   );
@@ -659,24 +670,32 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
 
   const capture = (): void => {
     if (!guestReady) return;
+    const requestId = ++captureRequestId.current;
+    setCaptureCopied(false);
+    window.clearTimeout(captureCopiedTimer.current);
     setCaptureFlash(true);
     window.setTimeout(() => setCaptureFlash(false), 180);
     void window.hearth.browser
       .capture(tab.id, { persist: true, copyToClipboard: true })
       .then((artifact) => {
+        if (requestId !== captureRequestId.current) return;
         useBrowserWorkspaceState.getState().showScreenshot(tab.workspaceId, {
           id: crypto.randomUUID(),
           dataUrl: artifact.dataUrl,
           createdAt: artifact.createdAt,
         });
-        if (artifact.clipboardCopied) toast.success(t('browser.screenshotCopied'));
-        else toast.error(t('browser.screenshotCopyFailed'));
+        if (artifact.clipboardCopied) {
+          setCaptureCopied(true);
+          window.clearTimeout(captureCopiedTimer.current);
+          captureCopiedTimer.current = window.setTimeout(() => setCaptureCopied(false), 1600);
+        } else toast.error(t('browser.screenshotCopyFailed'));
       })
-      .catch((error) =>
+      .catch((error) => {
+        if (requestId !== captureRequestId.current) return;
         toast.error(t('browser.screenshotFailed'), {
           description: error instanceof Error ? error.message : undefined,
-        }),
-      );
+        });
+      });
   };
 
   return (
@@ -776,6 +795,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
             disabled={!guestReady}
             onClick={capture}
             icon={Camera01Icon}
+            success={captureCopied}
           />
           <BrowserAction
             label={floating ? t('browser.closeFloatingPreview') : t('browser.floatPreview')}
@@ -941,6 +961,7 @@ function BrowserAction({
   pressed,
   onClick,
   icon,
+  success,
 }: {
   label: string;
   disabled?: boolean;
@@ -948,6 +969,7 @@ function BrowserAction({
   pressed?: boolean;
   onClick: () => void;
   icon: typeof ArrowLeft02Icon;
+  success?: boolean;
 }) {
   return (
     <Tooltip>
@@ -961,7 +983,14 @@ function BrowserAction({
           aria-pressed={pressed}
           onClick={onClick}
         >
-          {loading ? <Spinner /> : <HugeiconsIcon icon={icon} />}
+          {loading ? (
+            <Spinner />
+          ) : (
+            <HugeiconsIcon
+              icon={success ? Tick02Icon : icon}
+              className={success ? 'text-emerald-600 dark:text-emerald-400' : undefined}
+            />
+          )}
         </Button>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>

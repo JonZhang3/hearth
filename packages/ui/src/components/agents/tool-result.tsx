@@ -217,12 +217,16 @@ export function ToolResult({
   });
 
   const handleCopy = useCallback(async () => {
-    if (onCopy) await onCopy();
-    else if (copyText) await navigator.clipboard?.writeText(copyText);
-
-    setCopied(true);
+    setCopied(false);
     if (copyTimer.current) window.clearTimeout(copyTimer.current);
-    copyTimer.current = window.setTimeout(() => setCopied(false), 1600);
+    try {
+      if (onCopy) await onCopy();
+      else if (copyText) await navigator.clipboard.writeText(copyText);
+      setCopied(true);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Failed clipboard writes must not show success.
+    }
   }, [copyText, onCopy]);
 
   return (
@@ -290,7 +294,11 @@ export function ToolResult({
               <div className="flex items-center gap-0.5 px-2 pb-1.5">
                 {canCopy ? (
                   <ToolResultAction label={copied ? 'Copied' : 'Copy result'} onClick={handleCopy}>
-                    {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                    {copied ? (
+                      <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <Copy className="size-3.5" />
+                    )}
                   </ToolResultAction>
                 ) : null}
                 {onRetry ? (

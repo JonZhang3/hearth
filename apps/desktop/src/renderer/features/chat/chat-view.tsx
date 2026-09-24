@@ -24,7 +24,6 @@ import {
   CancelCircleIcon,
   CheckmarkCircle02Icon,
   ComputerTerminal01Icon,
-  Copy01Icon,
   Edit02Icon,
   EllipsisIcon,
   File01Icon,
@@ -51,6 +50,7 @@ import type {
 import type { RuntimeMode } from '@hearth/contracts';
 import { splitProposedPlan, splitStreamingProposedPlan, extractProposedPlan } from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
+import { CopyFeedbackButton } from '../../components/copy-feedback-button';
 import { EASE_OUT, EASE_OUT_CSS } from '@hearth/ui/lib/ease';
 import { animate } from 'motion/react';
 import { Alert, AlertDescription, AlertTitle } from '@hearth/ui/components/alert';
@@ -2665,15 +2665,13 @@ function CopyMessageButton({ content, label }: { content: string; label: string 
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button
+        <CopyFeedbackButton
           type="button"
           variant="ghost"
           size="icon-xs"
           aria-label={label}
-          onClick={() => void window.hearth.clipboard.writeText(content)}
-        >
-          <HugeiconsIcon icon={Copy01Icon} className="size-3.5" aria-hidden="true" />
-        </Button>
+          onCopy={() => window.hearth.clipboard.writeText(content)}
+        />
       </TooltipTrigger>
       <TooltipContent side="top">{label}</TooltipContent>
     </Tooltip>
@@ -2808,18 +2806,16 @@ function ToolPathChip({ path }: { path: ChatToolPathPresentation }) {
           {content}
         </span>
       )}
-      <button
+      <CopyFeedbackButton
         type="button"
-        className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/path:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        variant="ghost"
+        size="icon-xs"
+        className="size-auto shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/path:opacity-100 focus-visible:opacity-100"
         aria-label={t('chatResponse.copyFilePath', { path: path.fullPath })}
-        onClick={(event) => {
-          event.stopPropagation();
-          void window.hearth.clipboard.writeText(path.fullPath);
-        }}
+        onClick={(event) => event.stopPropagation()}
+        onCopy={() => window.hearth.clipboard.writeText(path.fullPath)}
         onKeyDown={(event) => event.stopPropagation()}
-      >
-        <HugeiconsIcon icon={Copy01Icon} className="size-3.5" aria-hidden="true" />
-      </button>
+      />
     </span>
   );
 }
