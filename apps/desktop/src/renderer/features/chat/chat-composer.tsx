@@ -865,7 +865,8 @@ function ComposerEditor(props: ChatComposerProps) {
               aria-autocomplete="list"
               aria-expanded={Boolean(trigger)}
               aria-label={props['aria-label']}
-              className="app-scrollbar min-h-20 max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[length:var(--ui-font-size)] outline-none"
+              className="app-scrollbar max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[length:var(--ui-font-size)] outline-none"
+              style={{ minHeight: `${props.minRows ?? 3}lh` }}
             />
           }
           placeholder={

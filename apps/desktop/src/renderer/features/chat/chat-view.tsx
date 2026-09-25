@@ -1902,7 +1902,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                             aria-label={t('chat.placeholder')}
                             submitLabel={t('chat.send')}
                             stopLabel={t('chat.stop')}
-                            minRows={3}
+                            minRows={2}
                             maxRows={9}
                             className="rounded-[22px] border-0 bg-transparent shadow-none"
                             trailingAction={
