@@ -299,8 +299,7 @@ export class PiAdapter implements ProviderAdapter {
         'pi',
       );
     if (input.modelSelection) {
-      const registry = context.sdkSession.modelRegistry;
-      const model = this.findModel(registry, input.modelSelection.model);
+      const model = this.findModel(context.sdkSession.modelRuntime, input.modelSelection.model);
       if (!model)
         throw new HearthRuntimeError(
           'MODEL_NOT_FOUND',
@@ -520,7 +519,7 @@ export class PiAdapter implements ProviderAdapter {
 
   async setModel(input: { threadId: ThreadId; model: string }): Promise<void> {
     const context = this.requireSession(input.threadId);
-    const model = this.findModel(context.sdkSession.modelRegistry, input.model);
+    const model = this.findModel(context.sdkSession.modelRuntime, input.model);
     if (!model)
       throw new HearthRuntimeError(
         'MODEL_NOT_FOUND',
@@ -650,7 +649,14 @@ export class PiAdapter implements ProviderAdapter {
   }
 
   private async discoverModels(signal: AbortSignal): Promise<ProviderModel[]> {
-    return this.discoverModelsWithRpc(signal);
+    const models = await this.discoverModelsWithRpc(signal);
+    if (signal.aborted) throw signal.reason;
+    const sdk: any = await import('@earendil-works/pi-coding-agent');
+    const services = await sdk.createAgentSessionServices({
+      cwd: process.cwd(),
+      agentDir: this.agentDir(),
+    });
+    return filterPiModelsForRuntime(models, services.modelRuntime);
   }
 
   /** Discovers the installed CLI's account-specific models through its JSON-line RPC mode. */
@@ -829,7 +835,7 @@ export class PiAdapter implements ProviderAdapter {
         agentDir: options.agentDir,
       });
       const model = input.modelSelection
-        ? this.findModel(services.modelRegistry, input.modelSelection.model)
+        ? this.findModel(services.modelRuntime, input.modelSelection.model)
         : undefined;
       if (input.modelSelection && !model)
         throw new HearthRuntimeError(
@@ -991,11 +997,11 @@ export class PiAdapter implements ProviderAdapter {
     return value.startsWith('~/') ? join(homedir(), value.slice(2)) : value;
   }
 
-  private findModel(registry: any, value: string): any {
+  private findModel(modelRuntime: any, value: string): any {
     const separator = value.indexOf('/');
     return separator > 0
-      ? registry.find(value.slice(0, separator), value.slice(separator + 1))
-      : registry.getAll().find((model: any) => model.id === value);
+      ? modelRuntime.getModel(value.slice(0, separator), value.slice(separator + 1))
+      : modelRuntime.getModels().find((model: any) => model.id === value);
   }
 
   private handleEvent(context: PiContext, value: unknown): void {
@@ -1225,6 +1231,17 @@ export class PiAdapter implements ProviderAdapter {
 export function resolvePiSessionDirectory(cwd: string, agentDir: string): string {
   const safePath = `--${cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`;
   return join(agentDir, 'sessions', safePath);
+}
+
+/** Keeps the CLI catalog limited to models executable by Hearth's bundled Pi runtime. */
+export function filterPiModelsForRuntime(
+  models: readonly ProviderModel[],
+  modelRuntime: { getModels(): readonly { provider: string; id: string }[] },
+): ProviderModel[] {
+  const runtimeModelIds = new Set(
+    modelRuntime.getModels().map((model) => `${model.provider}/${model.id}`),
+  );
+  return models.filter(({ id: modelId }) => runtimeModelIds.has(modelId));
 }
 
 /** Extracts bounded plain text from Pi's text-block or scalar tool results. */

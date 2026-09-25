@@ -17,7 +17,7 @@ import { claudeModelsFromSdk } from './claude-model-catalog';
 import { CodexAdapter, hasCodexRolloutOwner, mapCodexAuth } from './codex';
 import { CodexAppServerClient } from './codex/client';
 import { OpenCodeAdapter } from './opencode';
-import { PiAdapter, resolvePiSessionDirectory } from './pi';
+import { filterPiModelsForRuntime, PiAdapter, resolvePiSessionDirectory } from './pi';
 import { hasNativeSessionProcess } from './native-session-access';
 
 const threadId = ThreadIdSchema.parse('thread-1');
@@ -1823,6 +1823,57 @@ describe('provider regression coverage', () => {
     );
     expect(models.map((model: ProviderModel) => model.name)).toEqual(['Zulu', 'Alpha']);
     expect(models[0].reasoningEfforts).toEqual(['minimal', 'low', 'medium', 'high', 'xhigh']);
+  });
+
+  test('Pi exposes only CLI models supported by its bundled runtime', () => {
+    const models = [
+      { id: 'deepseek/deepseek-flash', name: 'Flash', provider: 'deepseek' },
+      { id: 'deepseek/deepseek-v4-pro', name: 'Pro', provider: 'deepseek' },
+    ] as ProviderModel[];
+
+    expect(
+      filterPiModelsForRuntime(models, {
+        getModels: () => [{ provider: 'deepseek', id: 'deepseek-v4-pro' }],
+      }).map(({ id }) => id),
+    ).toEqual(['deepseek/deepseek-v4-pro']);
+  });
+
+  test('Pi resolves session models through the current SDK model runtime', async () => {
+    const adapter = new PiAdapter(config('pi')) as any;
+    const selected = { provider: 'deepseek', id: 'deepseek-flash' };
+    let createdWith: Record<string, unknown> | undefined;
+    const sdk = {
+      createAgentSessionServices: async () => ({
+        modelRuntime: {
+          getModel: (provider: string, modelId: string) =>
+            provider === selected.provider && modelId === selected.id ? selected : undefined,
+        },
+        diagnostics: [],
+      }),
+      createAgentSessionFromServices: async (options: Record<string, unknown>) => {
+        createdWith = options;
+        return { session: {} };
+      },
+      createAgentSessionRuntime: (factory: (options: unknown) => unknown, options: unknown) =>
+        factory(options),
+    };
+
+    await adapter.createSessionRuntime(
+      sdk,
+      {
+        threadId,
+        providerInstanceId: ProviderInstanceIdSchema.parse('pi'),
+        cwd: '/tmp/hearth-provider-test',
+        runtimeMode: 'provider-default',
+        modelSelection: {
+          instanceId: ProviderInstanceIdSchema.parse('pi'),
+          model: 'deepseek/deepseek-flash',
+        },
+      },
+      {},
+    );
+
+    expect(createdWith?.model).toBe(selected);
   });
 
   test('Pi remains available without account authentication', async () => {
