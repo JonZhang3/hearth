@@ -30,6 +30,8 @@ const chatMarkdownSyntax = unified()
 const INLINE_CODE_POSITION_SUFFIX_PATTERN = /:\d+(?::\d+)?$/;
 const INLINE_CODE_PATH_SEPARATOR_PATTERN = /[\\/]/;
 const INLINE_CODE_FILE_EXTENSION_PATTERN = /\.[A-Za-z0-9_-]+$/;
+const POSIX_FILESYSTEM_ROOT_PATTERN =
+  /^\/(?:Applications|Library|System|Users|Volumes|bin|dev|etc|home|opt|private|proc|root|run|sbin|srv|sys|tmp|usr|var)(?:\/|$)/;
 const NUMERIC_DOTTED_PATTERN = /^\d+(?:\.\d+)+$/;
 const GENERIC_HOSTNAME_TLDS = new Set([
   'ai',
@@ -131,7 +133,7 @@ export function resolveChatInlineCodeFileLink(
   value: string,
   workspacePath: string,
 ): ChatFileLink | undefined {
-  const candidate = inlineCodeFilePathCandidate(value);
+  const candidate = inlineCodeFilePathCandidate(value, workspacePath);
   return candidate ? resolveChatFileLink(candidate, workspacePath) : undefined;
 }
 
@@ -276,7 +278,7 @@ function looksLikePath(value: string): boolean {
   );
 }
 
-function inlineCodeFilePathCandidate(value: string): string | undefined {
+function inlineCodeFilePathCandidate(value: string, workspacePath: string): string | undefined {
   const candidate = value.trim();
   if (!candidate || /\s/.test(candidate) || candidate.includes('`') || /[*?[\]{}]/.test(candidate))
     return undefined;
@@ -284,20 +286,36 @@ function inlineCodeFilePathCandidate(value: string): string | undefined {
   const hasPosition = INLINE_CODE_POSITION_SUFFIX_PATTERN.test(candidate);
   if (!hasPosition && !INLINE_CODE_PATH_SEPARATOR_PATTERN.test(candidate)) return undefined;
 
+  const withoutPosition = candidate.replace(INLINE_CODE_POSITION_SUFFIX_PATTERN, '');
+  const basename = withoutPosition.split(/[\\/]/).at(-1) ?? '';
+  const hasFileExtension = INLINE_CODE_FILE_EXTENSION_PATTERN.test(basename);
   const explicitPath =
-    candidate.startsWith('/') ||
     candidate.startsWith('./') ||
     candidate.startsWith('../') ||
     /^[A-Za-z]:[\\/]/.test(candidate) ||
     candidate.startsWith('\\\\');
   if (explicitPath) return candidate;
 
-  const withoutPosition = candidate.replace(INLINE_CODE_POSITION_SUFFIX_PATTERN, '');
+  if (candidate.startsWith('/')) {
+    const normalizedCandidate = normalizePath(withoutPosition);
+    const normalizedWorkspace = normalizePath(workspacePath).replace(/\/$/, '');
+    const insideWorkspace =
+      normalizedCandidate === normalizedWorkspace ||
+      normalizedCandidate.startsWith(`${normalizedWorkspace}/`);
+    if (
+      insideWorkspace ||
+      POSIX_FILESYSTEM_ROOT_PATTERN.test(normalizedCandidate) ||
+      hasPosition ||
+      hasFileExtension
+    )
+      return candidate;
+    return undefined;
+  }
+
   const firstSegment = withoutPosition.split(/[\\/]/, 1)[0] ?? withoutPosition;
   if (looksLikeHostname(firstSegment, hasPosition)) return undefined;
 
-  const basename = withoutPosition.split(/[\\/]/).at(-1) ?? '';
-  if (!hasPosition && !INLINE_CODE_FILE_EXTENSION_PATTERN.test(basename)) return undefined;
+  if (!hasPosition && !hasFileExtension) return undefined;
   return candidate;
 }
 

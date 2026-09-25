@@ -64,6 +64,23 @@ describe('Chat file links', () => {
     });
   });
 
+  test('does not reinterpret root-relative web routes as files', () => {
+    expect(resolveChatInlineCodeFileLink('/api/v1', workspace)).toBeUndefined();
+    expect(resolveChatInlineCodeFileLink('/api/v2', workspace)).toBeUndefined();
+    expect(resolveChatInlineCodeFileLink('/public', workspace)).toBeUndefined();
+    expect(resolveChatInlineCodeFileLink('/assets/app.js', workspace)).toMatchObject({
+      sourcePath: '/assets/app.js',
+    });
+    expect(resolveChatInlineCodeFileLink('/usr/local/bin', workspace)).toMatchObject({
+      sourcePath: '/usr/local/bin',
+    });
+    expect(
+      resolveChatInlineCodeFileLink('/Users/jon/Developer/Hearth/packages/ui', workspace),
+    ).toMatchObject({
+      relativePath: 'packages/ui',
+    });
+  });
+
   test('supports angle brackets and strips query or hash decorations', () => {
     expect(resolveChatFileLink('<packages/ui/src/index.ts?plain=1#L12>', workspace)).toMatchObject({
       relativePath: 'packages/ui/src/index.ts',
