@@ -6,30 +6,39 @@ import {
 
 describe('chat permission options', () => {
   test('exposes Provider-native runtime modes', () => {
-    expect(chatPermissionOptions('codex').map(({ value }) => value)).toEqual([
-      'approval-required',
-      'auto-accept-edits',
-      'full-access',
-    ]);
-    expect(chatPermissionOptions('claude').map(({ value }) => value)).toEqual([
-      'approval-required',
-      'auto-accept-edits',
-      'full-access',
-    ]);
-    expect(chatPermissionOptions('opencode').map(({ value }) => value)).toEqual([
-      'approval-required',
-      'auto-accept-edits',
-      'full-access',
-    ]);
-    expect(chatPermissionOptions('pi').map(({ value }) => value)).toEqual([
-      'approval-required',
-      'full-access',
-    ]);
+    expect(
+      chatPermissionOptions('codex', [
+        'codex-default',
+        'codex-auto-review',
+        'codex-full-access',
+      ]).map(({ value }) => value),
+    ).toEqual(['codex-default', 'codex-auto-review', 'codex-full-access']);
+    expect(
+      chatPermissionOptions('claude', [
+        'claude-default',
+        'claude-accept-edits',
+        'claude-auto',
+        'claude-bypass',
+      ]).map(({ value }) => value),
+    ).toEqual(['claude-default', 'claude-accept-edits', 'claude-auto', 'claude-bypass']);
+    expect(chatPermissionOptions('opencode', ['provider-default'])).toEqual([]);
+    expect(chatPermissionOptions('pi', ['provider-default'])).toEqual([]);
   });
 
-  test('maps Pi automatic editing to its equivalent full tool access', () => {
-    expect(normalizeChatRuntimeMode('pi', 'auto-accept-edits')).toBe('full-access');
-    expect(normalizeChatRuntimeMode('pi', 'approval-required')).toBe('approval-required');
-    expect(normalizeChatRuntimeMode('codex', 'auto-accept-edits')).toBe('auto-accept-edits');
+  test('falls back to the Provider-declared default', () => {
+    expect(
+      normalizeChatRuntimeMode(
+        'claude-default',
+        ['codex-default', 'codex-auto-review'],
+        'codex-auto-review',
+      ),
+    ).toBe('codex-auto-review');
+    expect(
+      normalizeChatRuntimeMode(
+        'codex-default',
+        ['codex-default', 'codex-auto-review'],
+        'codex-auto-review',
+      ),
+    ).toBe('codex-default');
   });
 });

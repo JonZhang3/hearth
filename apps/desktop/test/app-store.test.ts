@@ -185,7 +185,7 @@ function chatSnapshot(
       title: 'New Chat',
       providerInstanceId: null,
       modelId: null,
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 0,
       configurationLocked: false,
@@ -1603,6 +1603,7 @@ describe('Renderer application store', () => {
       modelOptions: Record<string, string | number | boolean>;
       runtimeMode: RuntimeMode;
       interactionMode: 'default' | 'plan';
+      autoAcceptPermissions: boolean;
     }> = [];
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
@@ -1621,6 +1622,7 @@ describe('Renderer application store', () => {
                   modelOptions: input.modelOptions,
                   runtimeMode: input.runtimeMode,
                   interactionMode: input.interactionMode,
+                  autoAcceptPermissions: input.autoAcceptPermissions,
                 },
               };
             },
@@ -1659,13 +1661,17 @@ describe('Renderer application store', () => {
       while (requests.length === 0) await Promise.resolve();
       const runtimeUpdate = useAppStore.getState().configureChatThread(CHAT_THREAD_ID, {
         field: 'runtimeMode',
-        value: 'full-access',
+        value: 'codex-full-access',
+      });
+      const autoAcceptUpdate = useAppStore.getState().configureChatThread(CHAT_THREAD_ID, {
+        field: 'autoAcceptPermissions',
+        value: true,
       });
 
       expect(requests).toHaveLength(1);
       expect(
         useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.configurationPendingFields,
-      ).toEqual(['model', 'runtimeMode']);
+      ).toEqual(['model', 'runtimeMode', 'autoAcceptPermissions']);
 
       const firstSnapshot = chatSnapshot(1);
       firstSnapshot.thread.providerInstanceId = providerInstanceId;
@@ -1673,13 +1679,14 @@ describe('Renderer application store', () => {
       firstSnapshot.thread.modelOptions = { reasoningEffort: 'high' };
       firstUpdate.resolve(firstSnapshot);
       while (requests.length < 2) await Promise.resolve();
-      await Promise.all([modelUpdate, runtimeUpdate]);
+      await Promise.all([modelUpdate, runtimeUpdate, autoAcceptUpdate]);
 
-      expect(requests[1]).toMatchObject({
+      expect(requests.at(-1)).toMatchObject({
         providerInstanceId,
         modelId: 'model-b',
         modelOptions: { reasoningEffort: 'high' },
-        runtimeMode: 'full-access',
+        runtimeMode: 'codex-full-access',
+        autoAcceptPermissions: true,
       });
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
         mutation: undefined,

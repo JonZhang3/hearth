@@ -125,7 +125,7 @@ describe('runtime contracts', () => {
       workspaceId: 'workspace-1',
       tabId: 'chat-1',
       targetGroupId: 'group-1',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
     });
     expect(create.openMode).toBe('pinned');

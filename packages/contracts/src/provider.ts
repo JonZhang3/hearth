@@ -3,7 +3,17 @@ import { ProviderImageInputSchema } from './chat-content.ts';
 
 export const ProviderKindSchema = z.enum(['codex', 'claude', 'opencode', 'pi']);
 export type ProviderKind = z.infer<typeof ProviderKindSchema>;
-export const RuntimeModeSchema = z.enum(['approval-required', 'auto-accept-edits', 'full-access']);
+/** Provider-native permission mode selected for a Chat thread. */
+export const RuntimeModeSchema = z.enum([
+  'provider-default',
+  'codex-default',
+  'codex-auto-review',
+  'codex-full-access',
+  'claude-default',
+  'claude-accept-edits',
+  'claude-auto',
+  'claude-bypass',
+]);
 export type RuntimeMode = z.infer<typeof RuntimeModeSchema>;
 
 export const ThreadIdSchema = z.string().min(1).brand<'ThreadId'>();
@@ -177,6 +187,14 @@ export const ProviderSnapshotSchema = z.object({
   /** True when models come from the last successful discovery rather than this probe. */
   modelsStale: z.boolean().optional(),
   capabilities: ProviderCapabilitiesSchema,
+  /** Native conversation behavior available through Hearth's Plan entry point. */
+  supportsPlan: z.boolean().optional(),
+  /** Whether Hearth can accept this Provider's permission prompts for the current Chat. */
+  supportsAutoAcceptPermissions: z.boolean().optional(),
+  /** Native permission modes exposed by this Provider instance. */
+  runtimeModes: z.array(RuntimeModeSchema).optional(),
+  /** Preferred native permission mode for a newly bound Chat. */
+  defaultRuntimeMode: RuntimeModeSchema.optional(),
   checkedAt: z.string().datetime(),
 });
 export type ProviderSnapshot = z.infer<typeof ProviderSnapshotSchema>;
@@ -243,6 +261,7 @@ export const ProviderSessionSchema = z.object({
   status: ProviderSessionStatusSchema,
   cwd: z.string().min(1),
   runtimeMode: RuntimeModeSchema,
+  autoAcceptPermissions: z.boolean().optional(),
   modelSelection: ModelSelectionSchema.optional(),
   resumeCursor: ProviderResumeCursorSchema.optional(),
   activeTurnId: TurnIdSchema.optional(),
@@ -262,6 +281,7 @@ export const StartSessionInputSchema = z.object({
   providerInstanceId: ProviderInstanceIdSchema,
   cwd: z.string().min(1),
   runtimeMode: RuntimeModeSchema,
+  autoAcceptPermissions: z.boolean().optional(),
   modelSelection: ModelSelectionSchema.optional(),
 });
 export type StartSessionInput = z.infer<typeof StartSessionInputSchema>;
@@ -273,6 +293,7 @@ export const SendTurnInputSchema = z.object({
   modelSelection: ModelSelectionSchema.optional(),
   runtimeMode: RuntimeModeSchema.optional(),
   interactionMode: z.enum(['default', 'plan']).optional(),
+  autoAcceptPermissions: z.boolean().optional(),
 });
 export type SendTurnInput = z.infer<typeof SendTurnInputSchema>;
 export const TurnStartResultSchema = z.object({

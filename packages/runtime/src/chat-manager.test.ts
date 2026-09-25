@@ -40,7 +40,7 @@ describe('Chat manager recovery', () => {
       title: 'Recovery',
       providerInstanceId,
       modelId: 'gpt-5.6',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 0,
       configurationLocked: true,
@@ -67,7 +67,7 @@ describe('Chat manager recovery', () => {
       provider: 'codex',
       status: 'running',
       cwd: '/workspace',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       resumeCursor: { provider: 'codex', threadId: 'native-thread' },
       activeTurnId: turnId,
       createdAt,
@@ -146,7 +146,7 @@ describe('Chat manager recovery', () => {
       title: 'Recovery',
       providerInstanceId,
       modelId: 'gpt-5.6',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 1,
       configurationLocked: true,
@@ -181,7 +181,7 @@ describe('Chat manager recovery', () => {
       provider: 'codex',
       status: 'running',
       cwd: '/workspace',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       resumeCursor: { provider: 'codex', threadId: 'native-thread' },
       activeTurnId: turnId,
       createdAt,
@@ -274,7 +274,7 @@ describe('Chat command acceptance', () => {
       title: 'New Chat',
       providerInstanceId,
       modelId: 'gpt-5.6',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 0,
       nextOrdinal: 0,
@@ -291,7 +291,7 @@ describe('Chat command acceptance', () => {
       provider: 'codex',
       status: 'ready',
       cwd: '/workspace',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       createdAt,
       updatedAt: createdAt,
     });
@@ -423,7 +423,7 @@ describe('Chat session ownership', () => {
       title: 'Persisted',
       providerInstanceId,
       modelId: 'gpt-5.6',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 1,
       configurationLocked: true,
@@ -439,7 +439,7 @@ describe('Chat session ownership', () => {
       provider: 'codex',
       status: 'interrupted',
       cwd: '/workspace',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       resumeCursor: { provider: 'codex', threadId: 'native-thread' },
       createdAt,
       updatedAt: createdAt,
@@ -484,7 +484,7 @@ describe('Chat session ownership', () => {
       title: 'Resources',
       providerInstanceId,
       modelId: 'gpt-5.6',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 0,
       configurationLocked: false,
@@ -537,7 +537,7 @@ describe('Chat session ownership', () => {
       title: 'Local conversation',
       providerInstanceId,
       modelId: 'pi-model',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 2,
       configurationLocked: true,
@@ -553,7 +553,7 @@ describe('Chat session ownership', () => {
       provider: 'pi',
       status: 'interrupted',
       cwd: '/workspace',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       resumeCursor: {
         provider: 'pi',
         sessionId: 'native-session',
@@ -643,6 +643,14 @@ describe('Chat defaults', () => {
         model: 'gpt-5.6',
         options: { reasoningEffort: 'high' },
       }),
+      list: () => [
+        {
+          instanceId: ProviderInstanceIdSchema.parse('codex'),
+          supportsPlan: true,
+          runtimeModes: ['codex-default', 'codex-full-access'],
+          defaultRuntimeMode: 'codex-default',
+        },
+      ],
     };
     const sessions = {
       getWorkspace: () => currentSession,
@@ -657,7 +665,7 @@ describe('Chat defaults', () => {
         tabId: 'tab-default-chat',
         targetGroupId: currentSession.focusedGroupId,
         openMode: 'preview',
-        runtimeMode: 'approval-required',
+        runtimeMode: 'provider-default',
         interactionMode: 'default',
       },
       sessions as never,
@@ -687,7 +695,7 @@ describe('empty Chat Workspace moves', () => {
       title: 'New Chat',
       providerInstanceId: null,
       modelId: null,
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 0,
       configurationLocked: false,
@@ -814,7 +822,7 @@ describe('Chat Plan dismissal', () => {
       title: 'Plan',
       providerInstanceId: 'codex',
       modelId: 'gpt-5',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'plan',
       messageCount: 1,
       configurationLocked: true,
@@ -879,7 +887,7 @@ describe('Chat Plan implementation', () => {
           title: 'Plan',
           providerInstanceId,
           modelId: 'gpt-5.6',
-          runtimeMode: 'approval-required',
+          runtimeMode: 'provider-default',
           interactionMode: 'default',
           messageCount: 1,
           nextOrdinal: 1,
@@ -898,7 +906,7 @@ describe('Chat Plan implementation', () => {
       provider: 'codex',
       status: 'ready',
       cwd: '/workspace',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       createdAt,
       updatedAt: createdAt,
     });
@@ -1241,6 +1249,14 @@ describe('Agent history import', () => {
       storage as never,
       {
         get: () => adapter,
+        list: () => [
+          {
+            instanceId: providerInstanceId,
+            supportsPlan: true,
+            runtimeModes: ['codex-default', 'codex-full-access'],
+            defaultRuntimeMode: 'codex-default',
+          },
+        ],
         listSettings: () => [
           {
             config: adapter.config,
@@ -1359,7 +1375,7 @@ describe('Chat Sidebar summaries', () => {
       title: 'Thread title',
       providerInstanceId: null,
       modelId: null,
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 1,
       configurationLocked: true,
@@ -1457,7 +1473,7 @@ describe('Chat Sidebar summaries', () => {
       title: 'Plan',
       providerInstanceId,
       modelId: 'claude-sonnet',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'plan',
       messageCount: 2,
       configurationLocked: true,
@@ -1532,7 +1548,7 @@ describe('Chat configuration', () => {
       providerInstanceId,
       modelId: 'gpt-5.6',
       modelOptions: { serviceTier: 'fast', reasoningEffort: 'ultra' },
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 1,
       configurationLocked: true,
@@ -1544,6 +1560,7 @@ describe('Chat configuration', () => {
     });
     let providerListCalls = 0;
     let catalogReady = true;
+    let supportsAutoAcceptPermissions = true;
     const storage = {
       listPendingChatActivities: () => [],
       getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
@@ -1561,6 +1578,10 @@ describe('Chat configuration', () => {
             instanceId: providerInstanceId,
             status: catalogReady ? 'ready' : 'error',
             modelsStale: !catalogReady,
+            supportsPlan: true,
+            supportsAutoAcceptPermissions,
+            runtimeModes: ['codex-default', 'codex-full-access'],
+            defaultRuntimeMode: 'codex-default',
             models: [
               {
                 id: 'gpt-5.6',
@@ -1584,7 +1605,7 @@ describe('Chat configuration', () => {
       threadId,
       providerInstanceId,
       modelId: 'gpt-5.6',
-      runtimeMode: 'full-access',
+      runtimeMode: 'codex-full-access',
     });
     manager.updateConfiguration({
       threadId,
@@ -1592,12 +1613,14 @@ describe('Chat configuration', () => {
       modelId: 'gpt-5.6',
       modelOptions: { reasoningEffort: 'ultra', serviceTier: 'fast' },
       interactionMode: 'plan',
+      autoAcceptPermissions: true,
     });
 
-    expect(thread.runtimeMode).toBe('full-access');
+    expect(thread.runtimeMode).toBe('codex-full-access');
     expect(thread.interactionMode).toBe('plan');
+    expect(thread.autoAcceptPermissions).toBe(true);
     expect(thread.modelOptions).toEqual({ serviceTier: 'fast', reasoningEffort: 'ultra' });
-    expect(providerListCalls).toBe(0);
+    expect(providerListCalls).toBe(2);
     expect(() =>
       manager.updateConfiguration({
         threadId,
@@ -1606,7 +1629,15 @@ describe('Chat configuration', () => {
         modelOptions: { serviceTier: 'fast', reasoningEffort: 'max' },
       }),
     ).toThrow('Reasoning effort max is unavailable');
-    expect(providerListCalls).toBe(1);
+    expect(providerListCalls).toBe(3);
+    supportsAutoAcceptPermissions = false;
+    manager.updateConfiguration({
+      threadId,
+      providerInstanceId,
+      modelId: 'gpt-5.6',
+      autoAcceptPermissions: true,
+    });
+    expect(thread.autoAcceptPermissions).toBe(false);
     catalogReady = false;
     expect(() =>
       (manager as any).resolveModelSelection(providerInstanceId, 'gpt-5.6', {}, false, true),
@@ -1644,7 +1675,7 @@ describe('Chat snapshot pagination', () => {
       title: 'Pagination',
       providerInstanceId: null,
       modelId: null,
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 100,
       configurationLocked: false,
@@ -1741,7 +1772,7 @@ describe('Chat Provider file summaries', () => {
       title: 'File summary',
       providerInstanceId: null,
       modelId: null,
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 0,
       configurationLocked: false,
@@ -1887,7 +1918,7 @@ describe('Chat provider projections', () => {
       title: 'Projection',
       providerInstanceId,
       modelId: 'model',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 0,
       configurationLocked: true,
@@ -2012,7 +2043,7 @@ describe('durable Chat views and metadata', () => {
       title: 'First prompt',
       providerInstanceId,
       modelId: 'initial-model',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 1,
       configurationLocked: true,
@@ -2086,7 +2117,7 @@ test('exposes only completions observed by the current Runtime', () => {
     title: 'Task',
     providerInstanceId: 'codex',
     modelId: 'model',
-    runtimeMode: 'approval-required',
+    runtimeMode: 'provider-default',
     interactionMode: 'default',
     messageCount: 1,
     configurationLocked: true,

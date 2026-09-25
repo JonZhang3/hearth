@@ -180,16 +180,20 @@ export type ChatConfigurationField =
   | 'reasoningAuto'
   | 'variant'
   | 'interactionMode'
-  | 'runtimeMode';
+  | 'runtimeMode'
+  | 'autoAcceptPermissions';
 
 export type ChatConfigurationUpdate =
   | {
       field: 'provider' | 'model' | 'effort' | 'fastMode' | 'reasoningAuto' | 'variant';
       selection: ModelSelection;
       runtimeMode?: RuntimeMode;
+      interactionMode?: 'default' | 'plan';
+      autoAcceptPermissions?: boolean;
     }
   | { field: 'interactionMode'; value: 'default' | 'plan' }
-  | { field: 'runtimeMode'; value: RuntimeMode };
+  | { field: 'runtimeMode'; value: RuntimeMode }
+  | { field: 'autoAcceptPermissions'; value: boolean };
 
 /** Returns whether Provider history can stay interactive while it is revalidated. */
 const LANGUAGE_STORAGE_KEY = 'hearth-language';
@@ -656,6 +660,7 @@ const chatDesiredConfigurations = new Map<
     modelOptions: NonNullable<ModelSelection['options']>;
     runtimeMode: RuntimeMode;
     interactionMode: 'default' | 'plan';
+    autoAcceptPermissions: boolean;
   }
 >();
 let providerLoadPromise: Promise<void> | undefined;
@@ -1897,7 +1902,19 @@ export const useAppStore = create<AppStore>()((set, get) => {
         interactionMode:
           update.field === 'interactionMode'
             ? update.value
-            : (existingDesired?.interactionMode ?? thread.interactionMode),
+            : changesModelSelection
+              ? (update.interactionMode ??
+                existingDesired?.interactionMode ??
+                thread.interactionMode)
+              : (existingDesired?.interactionMode ?? thread.interactionMode),
+        autoAcceptPermissions:
+          update.field === 'autoAcceptPermissions'
+            ? update.value
+            : changesModelSelection
+              ? (update.autoAcceptPermissions ??
+                existingDesired?.autoAcceptPermissions ??
+                thread.autoAcceptPermissions)
+              : (existingDesired?.autoAcceptPermissions ?? thread.autoAcceptPermissions),
       };
       chatDesiredConfigurations.set(threadId, desired);
 
@@ -2035,7 +2052,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           tabId: crypto.randomUUID(),
           targetGroupId: workspace.focusedGroupId,
           openMode: 'preview',
-          runtimeMode: 'approval-required',
+          runtimeMode: 'provider-default',
           interactionMode: 'default',
         });
         applyChatSnapshot(result.snapshot);
@@ -2717,7 +2734,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
               tabId: id,
               targetGroupId: groupId,
               openMode: 'preview',
-              runtimeMode: 'approval-required',
+              runtimeMode: 'provider-default',
               interactionMode: 'default',
             });
             applyChatSnapshot(result.snapshot);

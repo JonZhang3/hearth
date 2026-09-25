@@ -61,6 +61,19 @@ import {
   CodexTurnResultSchema,
 } from './protocol';
 
+const CODEX_AUTO_REVIEW_MIN_VERSION = [0, 115, 0] as const;
+
+function codexVersionAtLeast(value: string | null, minimum: readonly number[]): boolean {
+  const match = value?.match(/(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return false;
+  const version = match.slice(1, 4).map(Number);
+  for (let index = 0; index < minimum.length; index += 1) {
+    if (version[index]! > minimum[index]!) return true;
+    if (version[index]! < minimum[index]!) return false;
+  }
+  return true;
+}
+
 interface CodexContext {
   session: ProviderSession;
   client: CodexAppServerClient;
@@ -518,6 +531,8 @@ export class CodexAdapter implements ProviderAdapter {
                     : { status: 'unknown' },
               )
               .catch((): ProviderAuth => ({ status: 'unknown' }));
+        const version = versionResult.stdout.trim() || versionResult.stderr.trim() || null;
+        const autoReview = codexVersionAtLeast(version, CODEX_AUTO_REVIEW_MIN_VERSION);
         return {
           instanceId: this.config.instanceId,
           kind: 'codex',
@@ -525,9 +540,16 @@ export class CodexAdapter implements ProviderAdapter {
           status: auth.status === 'unauthenticated' ? 'unauthenticated' : 'ready',
           installed: true,
           auth,
-          version: versionResult.stdout.trim() || versionResult.stderr.trim() || null,
+          version,
           models,
           capabilities: this.capabilities,
+          supportsPlan: true,
+          runtimeModes: [
+            'codex-default',
+            ...(autoReview ? (['codex-auto-review'] as const) : []),
+            'codex-full-access',
+          ],
+          defaultRuntimeMode: autoReview ? 'codex-auto-review' : 'codex-default',
           checkedAt,
         };
       } finally {
@@ -545,6 +567,9 @@ export class CodexAdapter implements ProviderAdapter {
         version: null,
         models: [],
         capabilities: this.capabilities,
+        supportsPlan: true,
+        runtimeModes: ['codex-default', 'codex-full-access'],
+        defaultRuntimeMode: 'codex-default',
         checkedAt,
         message: error instanceof Error ? error.message : String(error),
       };
@@ -601,6 +626,13 @@ export class CodexAdapter implements ProviderAdapter {
     input: StartSessionInput & { threadId: ThreadId },
     resumeThreadId?: string,
   ): Promise<ProviderSession> {
+    if (input.runtimeMode !== 'provider-default' && !input.runtimeMode.startsWith('codex-'))
+      throw new HearthRuntimeError(
+        'PROVIDER_MODE_UNSUPPORTED',
+        'The selected permission mode is not supported by Codex.',
+        false,
+        'codex',
+      );
     await this.stopSession(input.threadId).catch(() => undefined);
     const client = this.createClient(input.cwd);
     try {
@@ -611,18 +643,12 @@ export class CodexAdapter implements ProviderAdapter {
         await client.request(resumeThreadId ? 'thread/resume' : 'thread/start', {
           ...(resumeThreadId ? { threadId: resumeThreadId } : {}),
           cwd: input.cwd,
-          approvalPolicy:
-            input.runtimeMode === 'full-access'
-              ? 'never'
-              : input.runtimeMode === 'auto-accept-edits'
-                ? 'on-request'
-                : 'untrusted',
+          approvalPolicy: input.runtimeMode === 'codex-full-access' ? 'never' : 'on-request',
           sandbox:
-            input.runtimeMode === 'full-access'
-              ? 'danger-full-access'
-              : input.runtimeMode === 'auto-accept-edits'
-                ? 'workspace-write'
-                : 'read-only',
+            input.runtimeMode === 'codex-full-access' ? 'danger-full-access' : 'workspace-write',
+          ...(input.runtimeMode === 'codex-auto-review'
+            ? { approvalsReviewer: 'auto_review' }
+            : {}),
           ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
           ...(effort ? { effort } : {}),
           ...(serviceTier ? { serviceTier } : {}),
@@ -738,10 +764,14 @@ export class CodexAdapter implements ProviderAdapter {
   private turnPermissionOverrides(
     runtimeMode: ProviderSession['runtimeMode'],
   ): Record<string, unknown> {
-    if (runtimeMode === 'full-access') {
+    if (runtimeMode === 'codex-full-access') {
       return { approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } };
     }
-    if (runtimeMode === 'auto-accept-edits') {
+    if (
+      runtimeMode === 'provider-default' ||
+      runtimeMode === 'codex-default' ||
+      runtimeMode === 'codex-auto-review'
+    ) {
       return {
         approvalPolicy: 'on-request',
         sandboxPolicy: {
@@ -751,12 +781,15 @@ export class CodexAdapter implements ProviderAdapter {
           excludeTmpdirEnvVar: false,
           excludeSlashTmp: false,
         },
+        ...(runtimeMode === 'codex-auto-review' ? { approvalsReviewer: 'auto_review' } : {}),
       };
     }
-    return {
-      approvalPolicy: 'untrusted',
-      sandboxPolicy: { type: 'readOnly', networkAccess: false },
-    };
+    throw new HearthRuntimeError(
+      'PROVIDER_MODE_UNSUPPORTED',
+      'The selected permission mode is not supported by Codex.',
+      false,
+      'codex',
+    );
   }
 
   async interruptTurn(input: InterruptTurnInput): Promise<void> {

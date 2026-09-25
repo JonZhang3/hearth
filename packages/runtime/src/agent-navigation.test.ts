@@ -25,7 +25,7 @@ test('10,000 streamed deltas across 20 active threads never trigger global summa
       title: 'Stream',
       providerInstanceId: null,
       modelId: null,
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 1,
       configurationLocked: true,

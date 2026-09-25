@@ -15,7 +15,7 @@ const initial: RuntimeProjectionState = {
     providerInstanceId: 'codex',
     provider: 'codex',
     cwd: '/workspace',
-    runtimeMode: 'full-access',
+    runtimeMode: 'codex-full-access',
     status: 'ready',
     lastEventSequence: 0,
     createdAt: '2026-01-01T00:00:00.000Z',

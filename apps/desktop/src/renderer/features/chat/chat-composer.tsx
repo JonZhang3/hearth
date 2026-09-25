@@ -303,6 +303,12 @@ function ComposerEditor(props: ChatComposerProps) {
       const selectedModel = selectedEntry?.snapshot?.models.find(
         (model) => model.id === thread?.modelId,
       );
+      const supportsPlan =
+        snapshot?.capabilities?.plan === true &&
+        (selectedEntry?.config.kind !== 'opencode' ||
+          resources.some(
+            (resource) => resource.kind === 'agent' && resource.name.toLowerCase() === 'plan',
+          ));
       const skills = resources
         .filter((resource) => resource.kind === 'skill')
         .map((resource) => ({
@@ -352,15 +358,18 @@ function ComposerEditor(props: ChatComposerProps) {
           group: 'primary',
           nativeCommand: nativeInit?.label,
         },
-        // Toggles interactionMode plan<->default — no separate "Build/default" entry; selecting this again cancels Plan mode.
-        {
-          id: 'plan',
-          label: t('chat.planMode'),
-          description: t('chatComposer.planModeDescription'),
-          kind: 'action',
-          icon: Task01Icon,
-          group: 'primary',
-        },
+        ...(supportsPlan
+          ? [
+              {
+                id: 'plan',
+                label: t('chat.planMode'),
+                description: t('chatComposer.planModeDescription'),
+                kind: 'action',
+                icon: Task01Icon,
+                group: 'primary',
+              } satisfies ComposerMenuItem,
+            ]
+          : []),
         ...(modelHasFastMode(selectedModel)
           ? [
               {
@@ -446,6 +455,7 @@ function ComposerEditor(props: ChatComposerProps) {
     trigger?.query,
     state?.snapshot?.thread.providerInstanceId,
     state?.snapshot?.thread.modelId,
+    state?.snapshot?.capabilities?.plan,
     t,
   ]);
 

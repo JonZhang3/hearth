@@ -24,13 +24,14 @@ import {
   CancelCircleIcon,
   CheckmarkCircle02Icon,
   ComputerTerminal01Icon,
-  Edit02Icon,
   EllipsisIcon,
   File01Icon,
   MinusSignIcon,
   PencilLineIcon,
   Search01Icon,
   ShieldCheckIcon,
+  ShieldOffIcon,
+  ShieldPlusIcon,
   ShieldQuestionMarkIcon,
   Task01Icon,
   Wrench01Icon,
@@ -63,7 +64,6 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@hearth/ui/components/dropdown-menu';
 import {
@@ -354,6 +354,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     providerPending || (pendingConfigurationFields?.includes('interactionMode') ?? false);
   const runtimeModePending =
     providerPending || (pendingConfigurationFields?.includes('runtimeMode') ?? false);
+  const autoAcceptPermissionsPending =
+    providerPending || (pendingConfigurationFields?.includes('autoAcceptPermissions') ?? false);
   const [composerWidth, setComposerWidth] = useState<number | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
   const [expandedItems, setExpandedItems] = useChatDisclosureIds(tab.threadId);
@@ -1296,10 +1298,18 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     ? providerEntries.find((entry) => entry.config.instanceId === selected.instanceId)
     : undefined;
   const providerKind = selectedEntry?.config.kind;
-  const permissionOptions = providerKind ? chatPermissionOptions(providerKind) : [];
-  const persistedRuntimeMode = snapshot?.thread.runtimeMode ?? 'approval-required';
+  const supportsAutoAcceptPermissions =
+    selectedEntry?.snapshot?.supportsAutoAcceptPermissions === true;
+  const permissionOptions = providerKind
+    ? chatPermissionOptions(providerKind, selectedEntry?.snapshot?.runtimeModes)
+    : [];
+  const persistedRuntimeMode = snapshot?.thread.runtimeMode ?? 'provider-default';
   const runtimeMode = providerKind
-    ? normalizeChatRuntimeMode(providerKind, persistedRuntimeMode)
+    ? normalizeChatRuntimeMode(
+        persistedRuntimeMode,
+        selectedEntry?.snapshot?.runtimeModes,
+        selectedEntry?.snapshot?.defaultRuntimeMode,
+      )
     : persistedRuntimeMode;
   const locked = snapshot?.thread.configurationLocked ?? false;
   const running = (chatState?.status ?? snapshot?.thread.status) === 'running';
@@ -1342,12 +1352,22 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       (entry) => entry.config.instanceId === selection.instanceId,
     );
     const nextRuntimeMode = nextEntry
-      ? normalizeChatRuntimeMode(nextEntry.config.kind, snapshot.thread.runtimeMode)
+      ? normalizeChatRuntimeMode(
+          snapshot.thread.runtimeMode,
+          nextEntry.snapshot?.runtimeModes,
+          nextEntry.snapshot?.defaultRuntimeMode,
+        )
       : snapshot.thread.runtimeMode;
     void configureChatThread(tab.threadId, {
       field: selection.instanceId === selected?.instanceId ? 'model' : 'provider',
       selection,
       runtimeMode: nextRuntimeMode,
+      interactionMode:
+        nextEntry?.snapshot?.supportsPlan === true ? snapshot.thread.interactionMode : 'default',
+      autoAcceptPermissions:
+        nextEntry?.snapshot?.supportsAutoAcceptPermissions === true
+          ? snapshot.thread.autoAcceptPermissions
+          : false,
     });
   };
 
@@ -1368,6 +1388,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const updateModes = (patch: {
     interactionMode?: 'default' | 'plan';
     runtimeMode?: RuntimeMode;
+    autoAcceptPermissions?: boolean;
   }) => {
     if (!snapshot || !selected || running || providerPending) return;
     if (patch.interactionMode && !interactionModePending) {
@@ -1378,6 +1399,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     }
     if (patch.runtimeMode && !runtimeModePending) {
       void configureChatThread(tab.threadId, { field: 'runtimeMode', value: patch.runtimeMode });
+    }
+    if (patch.autoAcceptPermissions !== undefined && !autoAcceptPermissionsPending) {
+      void configureChatThread(tab.threadId, {
+        field: 'autoAcceptPermissions',
+        value: patch.autoAcceptPermissions,
+      });
     }
   };
 
@@ -1946,66 +1973,66 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                                   onSelectAuto={selectReasoningAuto}
                                   onSelectVariant={selectVariant}
                                 />
-                                {!compactComposer ? (
-                                  <Select
-                                    value={snapshot.thread.interactionMode}
-                                    disabled={running || interactionModePending}
-                                    onValueChange={(value) => {
-                                      void updateModes({
-                                        interactionMode: value as 'default' | 'plan',
-                                      });
-                                    }}
-                                  >
-                                    <SelectTrigger className="h-8 min-w-20 rounded-lg border-0 bg-transparent px-2 py-0 text-[length:var(--ui-font-size)] text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-foreground/20 dark:bg-transparent dark:hover:bg-muted dark:aria-expanded:bg-muted [&>span:last-child_svg]:size-3.5">
-                                      <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent className="w-32">
-                                      <SelectItem
-                                        value="default"
-                                        textValue={t('chat.buildMode')}
-                                        label={
-                                          <>
-                                            <HugeiconsIcon
-                                              icon={Wrench01Icon}
-                                              className="size-3.5 shrink-0"
-                                              aria-hidden="true"
-                                            />
-                                            <span>{t('chat.buildMode')}</span>
-                                          </>
+                                {snapshot.thread.interactionMode === 'plan' ? (
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <Button
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        className="shrink-0 rounded-full bg-muted text-blue-600 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-400"
+                                        disabled={running || interactionModePending}
+                                        onClick={() =>
+                                          void updateModes({ interactionMode: 'default' })
                                         }
-                                      >
-                                        <HugeiconsIcon
-                                          icon={Wrench01Icon}
-                                          className="size-3.5 shrink-0"
-                                          aria-hidden="true"
-                                        />
-                                        <span>{t('chat.buildMode')}</span>
-                                      </SelectItem>
-                                      <SelectItem
-                                        value="plan"
-                                        textValue={t('chat.planMode')}
-                                        label={
-                                          <>
-                                            <HugeiconsIcon
-                                              icon={Task01Icon}
-                                              className="size-3.5 shrink-0"
-                                              aria-hidden="true"
-                                            />
-                                            <span>{t('chat.planMode')}</span>
-                                          </>
-                                        }
+                                        aria-label={t('chatComposer.exitPlanMode')}
+                                        aria-pressed="true"
                                       >
                                         <HugeiconsIcon
                                           icon={Task01Icon}
-                                          className="size-3.5 shrink-0"
+                                          className="size-4"
                                           aria-hidden="true"
                                         />
-                                        <span>{t('chat.planMode')}</span>
-                                      </SelectItem>
-                                    </SelectContent>
-                                  </Select>
+                                      </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent side="top">
+                                      {t('chatComposer.exitPlanMode')}
+                                    </TooltipContent>
+                                  </Tooltip>
                                 ) : null}
-                                {!compactComposer ? (
+                                {supportsAutoAcceptPermissions ? (
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <Button
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        className={cn(
+                                          'shrink-0 rounded-full text-muted-foreground',
+                                          snapshot.thread.autoAcceptPermissions &&
+                                            'bg-muted text-emerald-600 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400',
+                                        )}
+                                        disabled={running || autoAcceptPermissionsPending}
+                                        aria-label={t('chat.autoAcceptPermissions')}
+                                        aria-pressed={snapshot.thread.autoAcceptPermissions}
+                                        onClick={() =>
+                                          void updateModes({
+                                            autoAcceptPermissions:
+                                              !snapshot.thread.autoAcceptPermissions,
+                                          })
+                                        }
+                                      >
+                                        <HugeiconsIcon
+                                          icon={ShieldCheckIcon}
+                                          className="size-4"
+                                          aria-hidden="true"
+                                        />
+                                      </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent side="top">
+                                      {t('chat.autoAcceptPermissions')}
+                                    </TooltipContent>
+                                  </Tooltip>
+                                ) : null}
+                                {!compactComposer && permissionOptions.length > 0 ? (
                                   <Select
                                     value={runtimeMode}
                                     disabled={!providerKind || running || runtimeModePending}
@@ -2017,15 +2044,18 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                                     <SelectTrigger
                                       className={cn(
                                         'h-8 w-auto max-w-48 rounded-lg border-0 bg-transparent px-2.5 py-0 text-[length:var(--ui-font-size)] shadow-none hover:bg-muted aria-expanded:bg-muted focus-visible:ring-2 focus-visible:ring-foreground/20 dark:bg-transparent dark:hover:bg-muted dark:aria-expanded:bg-muted [&>span:last-child_svg]:size-3.5',
-                                        runtimeMode === 'full-access' &&
-                                          'text-orange-500 hover:bg-orange-500/15 hover:text-orange-500 dark:hover:bg-orange-500/15',
+                                        runtimeMode === 'codex-full-access' ||
+                                          runtimeMode === 'claude-bypass'
+                                          ? 'text-orange-500 hover:bg-orange-500/15 hover:text-orange-500 dark:hover:bg-orange-500/15'
+                                          : undefined,
                                       )}
                                       aria-label={t('chat.runtimeMode')}
                                     >
                                       <SelectValue
                                         placeholder={t('chat.runtimeMode')}
                                         className={
-                                          runtimeMode === 'full-access'
+                                          runtimeMode === 'codex-full-access' ||
+                                          runtimeMode === 'claude-bypass'
                                             ? 'text-orange-500'
                                             : undefined
                                         }
@@ -2033,11 +2063,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                                     </SelectTrigger>
                                     <SelectContent className="w-[min(360px,calc(100vw-2rem))]">
                                       {permissionOptions.map((option) => {
-                                        const fullAccess = option.value === 'full-access';
-                                        const triggerLabel =
-                                          option.value === 'full-access'
-                                            ? t('chat.fullAccess')
-                                            : t(option.labelKey);
+                                        const fullAccess =
+                                          option.value === 'codex-full-access' ||
+                                          option.value === 'claude-bypass';
                                         return (
                                           <SelectItem
                                             key={option.value}
@@ -2050,7 +2078,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                                                   className="size-3.5 shrink-0"
                                                   aria-hidden="true"
                                                 />
-                                                <span>{triggerLabel}</span>
+                                                <span>{t(option.labelKey)}</span>
                                               </>
                                             }
                                             className={cn(
@@ -2092,19 +2120,14 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                                     </SelectContent>
                                   </Select>
                                 ) : null}
-                                {compactComposer ? (
+                                {compactComposer && permissionOptions.length > 0 ? (
                                   <DropdownMenu>
                                     <DropdownMenuTrigger asChild>
                                       <Button
                                         variant="ghost"
                                         size="icon-sm"
                                         className="shrink-0"
-                                        disabled={
-                                          !providerKind ||
-                                          running ||
-                                          interactionModePending ||
-                                          runtimeModePending
-                                        }
+                                        disabled={!providerKind || running || runtimeModePending}
                                         aria-label={t('chat.moreControls')}
                                       >
                                         <HugeiconsIcon
@@ -2115,33 +2138,6 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                                       </Button>
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent side="top" align="start" className="w-64">
-                                      <DropdownMenuLabel>{t('chat.mode')}</DropdownMenuLabel>
-                                      <DropdownMenuRadioGroup
-                                        value={snapshot.thread.interactionMode}
-                                        onValueChange={(value) =>
-                                          void updateModes({
-                                            interactionMode: value as 'default' | 'plan',
-                                          })
-                                        }
-                                      >
-                                        <DropdownMenuRadioItem value="default">
-                                          <HugeiconsIcon
-                                            icon={Wrench01Icon}
-                                            className="size-3.5"
-                                            aria-hidden="true"
-                                          />
-                                          {t('chat.buildMode')}
-                                        </DropdownMenuRadioItem>
-                                        <DropdownMenuRadioItem value="plan">
-                                          <HugeiconsIcon
-                                            icon={Task01Icon}
-                                            className="size-3.5"
-                                            aria-hidden="true"
-                                          />
-                                          {t('chat.planMode')}
-                                        </DropdownMenuRadioItem>
-                                      </DropdownMenuRadioGroup>
-                                      <DropdownMenuSeparator />
                                       <DropdownMenuLabel>{t('chat.runtimeMode')}</DropdownMenuLabel>
                                       <DropdownMenuRadioGroup
                                         value={runtimeMode}
@@ -2154,7 +2150,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                                             key={option.value}
                                             value={option.value}
                                             className={
-                                              option.value === 'full-access'
+                                              option.value === 'codex-full-access' ||
+                                              option.value === 'claude-bypass'
                                                 ? 'text-orange-500 focus:text-orange-500'
                                                 : undefined
                                             }
@@ -2164,9 +2161,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                                               className="size-3.5"
                                               aria-hidden="true"
                                             />
-                                            {option.value === 'full-access'
-                                              ? t('chat.fullAccess')
-                                              : t(option.labelKey)}
+                                            {t(option.labelKey)}
                                           </DropdownMenuRadioItem>
                                         ))}
                                       </DropdownMenuRadioGroup>
@@ -2192,8 +2187,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
 
 /** Returns the semantic Hugeicon used for a runtime access level. */
 function permissionIcon(mode: RuntimeMode) {
-  if (mode === 'full-access') return ShieldCheckIcon;
-  if (mode === 'auto-accept-edits') return Edit02Icon;
+  if (mode === 'codex-full-access' || mode === 'claude-bypass') return ShieldOffIcon;
+  if (mode === 'codex-auto-review' || mode === 'claude-auto') return ShieldCheckIcon;
+  if (mode === 'claude-accept-edits') return ShieldPlusIcon;
   return ShieldQuestionMarkIcon;
 }
 

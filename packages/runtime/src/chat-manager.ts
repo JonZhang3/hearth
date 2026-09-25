@@ -743,6 +743,9 @@ export class ChatManager {
     );
     const now = new Date().toISOString();
     const threadId = existing?.id ?? ThreadIdSchema.parse(randomUUID());
+    const providerSnapshot = this.providers
+      .list()
+      .find((candidate) => candidate.instanceId === input.providerInstanceId);
     const thread = ChatThreadSchema.parse({
       ...(existing ?? {}),
       id: threadId,
@@ -752,8 +755,12 @@ export class ChatManager {
       providerInstanceId: input.providerInstanceId,
       modelId: selection.model,
       modelOptions: existing?.modelOptions ?? selection.options,
-      runtimeMode: existing?.runtimeMode ?? 'approval-required',
+      runtimeMode:
+        existing?.runtimeMode ?? providerSnapshot?.defaultRuntimeMode ?? 'provider-default',
       interactionMode: existing?.interactionMode ?? 'default',
+      autoAcceptPermissions:
+        existing?.autoAcceptPermissions === true &&
+        providerSnapshot?.supportsAutoAcceptPermissions === true,
       configurationLocked: true,
       status: existing?.status ?? 'idle',
       activeTurnId: null,
@@ -777,6 +784,7 @@ export class ChatManager {
       status: 'interrupted',
       cwd: workspace.path,
       runtimeMode: thread.runtimeMode,
+      autoAcceptPermissions: thread.autoAcceptPermissions,
       modelSelection: selection,
       resumeCursor: transcript.resumeCursor,
       createdAt: transcript.session.createdAt,
@@ -952,6 +960,7 @@ export class ChatManager {
       providerInstanceId,
       cwd,
       runtimeMode: thread.runtimeMode,
+      autoAcceptPermissions: thread.autoAcceptPermissions,
       modelSelection,
     });
   }
@@ -1450,6 +1459,21 @@ export class ChatManager {
             true,
           )
         : this.providers.resolveDefaultChatSelection();
+    const provider = selection
+      ? this.providers.list().find((candidate) => candidate.instanceId === selection.instanceId)
+      : undefined;
+    const requestedRuntimeMode = input.runtimeMode;
+    const runtimeMode =
+      requestedRuntimeMode === 'provider-default' ||
+      !provider?.runtimeModes?.includes(requestedRuntimeMode)
+        ? (provider?.defaultRuntimeMode ?? 'provider-default')
+        : requestedRuntimeMode;
+    const interactionMode =
+      input.interactionMode === 'plan' && provider?.supportsPlan !== true
+        ? 'default'
+        : input.interactionMode;
+    const autoAcceptPermissions =
+      input.autoAcceptPermissions === true && provider?.supportsAutoAcceptPermissions === true;
     const now = new Date().toISOString();
     const thread = ChatThreadSchema.parse({
       id: ThreadIdSchema.parse(randomUUID()),
@@ -1458,8 +1482,9 @@ export class ChatManager {
       providerInstanceId: selection?.instanceId ?? null,
       modelId: selection?.model ?? null,
       modelOptions: selection?.options ?? {},
-      runtimeMode: input.runtimeMode,
-      interactionMode: input.interactionMode,
+      runtimeMode,
+      interactionMode,
+      autoAcceptPermissions,
       messageCount: 0,
       configurationLocked: false,
       status: 'idle',
@@ -1524,7 +1549,7 @@ export class ChatManager {
         .find((item) => item.instanceId === snapshot.thread.providerInstanceId);
       snapshot.capabilities = {
         images: Boolean(provider && this.attachments),
-        plan: Boolean(provider),
+        plan: provider?.supportsPlan === true,
         skills: provider?.kind === 'codex' || provider?.kind === 'pi',
         commands: Boolean(provider && provider.kind !== 'codex'),
         revert: Boolean(provider && this.checkpoints),
@@ -1795,12 +1820,30 @@ export class ChatManager {
           options: current.modelOptions,
         }
       : this.resolveModelSelection(input.providerInstanceId, input.modelId, requestedOptions, true);
+    const provider = this.providers
+      .list()
+      .find((candidate) => candidate.instanceId === selection.instanceId);
+    const requestedRuntimeMode = input.runtimeMode ?? current.runtimeMode;
+    const runtimeMode =
+      requestedRuntimeMode === 'provider-default' ||
+      !provider?.runtimeModes?.includes(requestedRuntimeMode)
+        ? (provider?.defaultRuntimeMode ?? 'provider-default')
+        : requestedRuntimeMode;
+    const requestedInteractionMode = input.interactionMode ?? current.interactionMode;
+    const interactionMode =
+      requestedInteractionMode === 'plan' && provider?.supportsPlan !== true
+        ? 'default'
+        : requestedInteractionMode;
+    const autoAcceptPermissions =
+      (input.autoAcceptPermissions ?? current.autoAcceptPermissions) === true &&
+      provider?.supportsAutoAcceptPermissions === true;
     const thread = this.storage.updateChatThreadConfiguration(input.threadId, {
       providerInstanceId: selection.instanceId,
       modelId: selection.model,
       modelOptions: selection.options ?? {},
-      runtimeMode: input.runtimeMode ?? current.runtimeMode,
-      interactionMode: input.interactionMode ?? current.interactionMode,
+      runtimeMode,
+      interactionMode,
+      autoAcceptPermissions,
     });
     this.publish(thread);
     return this.get(thread.id);
@@ -1982,7 +2025,10 @@ export class ChatManager {
       const record = candidate as Record<string, unknown>;
       if (typeof record.name === 'string')
         resources.push({
-          kind,
+          kind:
+            record.kind === 'skill' || record.kind === 'command' || record.kind === 'agent'
+              ? record.kind
+              : kind,
           name: record.name,
           description: typeof record.description === 'string' ? record.description : '',
         });
@@ -2264,6 +2310,16 @@ export class ChatManager {
           'CHAT_THREAD_CONFIGURATION_REQUIRED',
           'Select a Provider and model before sending.',
         );
+      const provider = this.providers
+        .list()
+        .find((candidate) => candidate.instanceId === thread.providerInstanceId);
+      if (thread.interactionMode === 'plan' && provider?.supportsPlan !== true)
+        throw new HearthRuntimeError(
+          'PROVIDER_MODE_UNSUPPORTED',
+          'The selected Provider does not support Plan mode.',
+          false,
+          provider?.kind,
+        );
       const images = await Promise.all(
         (input.document?.images ?? []).map(async (image) => {
           if (!this.attachments)
@@ -2300,6 +2356,7 @@ export class ChatManager {
         modelSelection,
         runtimeMode: thread.runtimeMode,
         interactionMode: thread.interactionMode,
+        autoAcceptPermissions: thread.autoAcceptPermissions,
       });
       const current = this.get(thread.id).thread;
       if (current.status === 'running' && current.activeTurnId === null) {

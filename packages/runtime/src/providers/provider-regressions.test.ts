@@ -39,7 +39,7 @@ function session(provider: ProviderSession['provider']): ProviderSession {
     provider,
     status: 'ready',
     cwd: '/tmp/hearth-provider-test',
-    runtimeMode: 'approval-required',
+    runtimeMode: 'provider-default',
     createdAt: '2026-08-21T00:00:00.000Z',
     updatedAt: '2026-08-21T00:00:00.000Z',
   };
@@ -593,6 +593,9 @@ describe('provider regression coverage', () => {
       session: session('opencode'),
       sessionId: 'native',
       client: {
+        app: {
+          agents: async () => ({ data: [{ name: 'plan' }] }),
+        },
         session: {
           promptAsync: async (input: unknown) => {
             openCodeRequest = input;
@@ -602,35 +605,20 @@ describe('provider regression coverage', () => {
     });
     await opencode.sendTurn({ threadId, input: 'plan', images, interactionMode: 'plan' });
     expect(openCodeRequest.agent).toBe('plan');
+    expect(openCodeRequest).not.toHaveProperty('system');
     expect(openCodeRequest.parts[1].mime).toBe('image/png');
 
     const pi = new PiAdapter(config('pi')) as any;
-    let piPrompt = '';
-    let piImages: unknown;
-    let activeTools: string[] = [];
     pi.sessions.set(threadId, {
       session: session('pi'),
       sdkSession: {
         sessionId: 'native',
-        setActiveToolsByName: (tools: string[]) => {
-          activeTools = tools;
-        },
-        prompt: async (prompt: string, options: { images: unknown }) => {
-          piPrompt = prompt;
-          piImages = options.images;
-        },
+        prompt: async () => undefined,
       },
     });
-    await pi.sendTurn({
-      threadId,
-      input: 'plan',
-      images,
-      interactionMode: 'plan',
-      runtimeMode: 'full-access',
-    });
-    expect(activeTools).toEqual(['read', 'grep', 'find', 'ls']);
-    expect(piPrompt).toContain('without making changes');
-    expect(piImages).toEqual([{ ...images[0], type: 'image' }]);
+    await expect(
+      pi.sendTurn({ threadId, input: 'plan', images, interactionMode: 'plan' }),
+    ).rejects.toThrow('Pi does not provide a native Plan mode.');
   });
 
   test('OpenCode does not convert a failed request into success when idle follows', () => {
@@ -941,43 +929,21 @@ describe('provider regression coverage', () => {
     );
   });
 
-  test('OpenCode keeps the native session on conservative permission rules', () => {
-    const adapter = new OpenCodeAdapter(config('opencode'));
-    const permissionRules = () => (adapter as any).basePermissionRules();
-
-    expect(permissionRules()).toEqual([
-      { permission: '*', pattern: '*', action: 'ask' },
-      { permission: 'question', pattern: '*', action: 'allow' },
-    ]);
-  });
-
-  test('OpenCode auto-approves only permissions allowed by the current runtime mode', () => {
-    const adapter = new OpenCodeAdapter(config('opencode'));
-    const shouldAutoApprove = (
-      mode: ProviderSession['runtimeMode'],
-      properties: Record<string, unknown>,
-    ) => (adapter as any).shouldAutoApprovePermission(mode, properties);
-
-    expect(shouldAutoApprove('approval-required', { permission: 'edit' })).toBe(false);
-    expect(shouldAutoApprove('auto-accept-edits', { permission: 'edit' })).toBe(true);
-    expect(shouldAutoApprove('auto-accept-edits', { permission: 'bash' })).toBe(false);
-    expect(shouldAutoApprove('full-access', { permission: 'bash' })).toBe(true);
-  });
-
   test('Codex maps runtime modes to turn-level permission overrides', () => {
     const adapter = new CodexAdapter(config('codex'));
     const overrides = (mode: ProviderSession['runtimeMode']) =>
       (adapter as any).turnPermissionOverrides(mode);
 
-    expect(overrides('approval-required')).toMatchObject({
-      approvalPolicy: 'untrusted',
-      sandboxPolicy: { type: 'readOnly' },
-    });
-    expect(overrides('auto-accept-edits')).toMatchObject({
+    expect(overrides('codex-default')).toMatchObject({
       approvalPolicy: 'on-request',
       sandboxPolicy: { type: 'workspaceWrite' },
     });
-    expect(overrides('full-access')).toEqual({
+    expect(overrides('codex-auto-review')).toMatchObject({
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'auto_review',
+      sandboxPolicy: { type: 'workspaceWrite' },
+    });
+    expect(overrides('codex-full-access')).toEqual({
       approvalPolicy: 'never',
       sandboxPolicy: { type: 'dangerFullAccess' },
     });
@@ -1020,6 +986,106 @@ describe('provider regression coverage', () => {
       properties: { requestID: 'question-1', sessionID: 'native-session' },
     });
     expect(context.pendingQuestions.has('question-1')).toBe(false);
+  });
+
+  test('OpenCode resource discovery preserves commands and agents when either request fails', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    adapter.serverOwner.withServer = async (
+      _signal: AbortSignal,
+      operation: (server: { url: string }) => Promise<unknown>,
+    ) => operation({ url: 'http://localhost' });
+    let fail: 'commands' | 'agents' = 'agents';
+    adapter.createClient = () => ({
+      command: {
+        list: async () => {
+          if (fail === 'commands') throw new Error('commands unavailable');
+          return { data: [{ name: 'init', description: 'Create project instructions' }] };
+        },
+      },
+      app: {
+        agents: async () => {
+          if (fail === 'agents') throw new Error('agents unavailable');
+          return { data: [{ name: 'plan', description: 'Plan before editing' }] };
+        },
+      },
+    });
+
+    await expect(
+      adapter.discoverResources('/tmp/hearth-provider-test', new AbortController().signal),
+    ).resolves.toEqual([
+      { kind: 'command', name: 'init', description: 'Create project instructions' },
+    ]);
+
+    fail = 'commands';
+    await expect(
+      adapter.discoverResources('/tmp/hearth-provider-test', new AbortController().signal),
+    ).resolves.toEqual([{ kind: 'agent', name: 'plan', description: 'Plan before editing' }]);
+  });
+
+  test('OpenCode auto accepts permission prompts once without creating an approval', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    const emitted: any[] = [];
+    const replies: unknown[] = [];
+    adapter.queue.push = (event: any) => emitted.push(event);
+    const context = {
+      session: { ...session('opencode'), autoAcceptPermissions: true },
+      sessionId: 'native-session',
+      client: {
+        permission: {
+          reply: async (input: unknown) => replies.push(input),
+        },
+      },
+      abortEvents: new AbortController(),
+      pendingPermissions: new Set<string>(),
+      pendingQuestions: new Set<string>(),
+    };
+
+    adapter.handleEvent(context, {
+      type: 'permission.asked',
+      properties: { id: 'approval-1', sessionID: 'native-session' },
+    });
+    await Promise.resolve();
+
+    expect(replies).toEqual([
+      {
+        requestID: 'approval-1',
+        directory: '/tmp/hearth-provider-test',
+        reply: 'once',
+      },
+    ]);
+    expect(emitted.some(({ type }) => type === 'approval.requested')).toBe(false);
+    expect(context.pendingPermissions.size).toBe(0);
+  });
+
+  test('OpenCode falls back to approval when auto accept fails', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    const emitted: any[] = [];
+    adapter.queue.push = (event: any) => emitted.push(event);
+    const context = {
+      session: { ...session('opencode'), autoAcceptPermissions: true },
+      sessionId: 'native-session',
+      client: {
+        permission: {
+          reply: async () => {
+            throw new Error('reply failed');
+          },
+        },
+      },
+      abortEvents: new AbortController(),
+      pendingPermissions: new Set<string>(),
+      pendingQuestions: new Set<string>(),
+    };
+    adapter.sessions.set(threadId, context);
+
+    adapter.handleEvent(context, {
+      type: 'permission.asked',
+      properties: { id: 'approval-1', sessionID: 'native-session' },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(context.pendingPermissions.has('approval-1')).toBe(true);
+    expect(emitted.some(({ type }) => type === 'approval.requested')).toBe(true);
   });
 
   test('Codex falls back to rollback using the exact number of affected turns', async () => {
@@ -1131,7 +1197,7 @@ describe('provider regression coverage', () => {
         threadId,
         providerInstanceId: ProviderInstanceIdSchema.parse('codex'),
         cwd: '/tmp/hearth-provider-test',
-        runtimeMode: 'approval-required',
+        runtimeMode: 'provider-default',
       }),
     ).rejects.toThrow('Unable to start thread.');
     expect(closed).toBe(1);

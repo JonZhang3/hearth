@@ -82,6 +82,7 @@ export class SessionManager {
       resumeCursor: result.resumeCursor ?? latest.resumeCursor,
       modelSelection: input.modelSelection ?? latest.modelSelection,
       runtimeMode: input.runtimeMode ?? latest.runtimeMode,
+      autoAcceptPermissions: input.autoAcceptPermissions ?? latest.autoAcceptPermissions,
       updatedAt: new Date().toISOString(),
     });
     return result;
@@ -176,6 +177,7 @@ export class SessionManager {
       providerInstanceId: input.providerInstanceId,
       cwd: input.cwd,
       runtimeMode: input.runtimeMode,
+      autoAcceptPermissions: input.autoAcceptPermissions,
       modelSelection: input.modelSelection,
       status: 'interrupted',
       activeTurnId: undefined,

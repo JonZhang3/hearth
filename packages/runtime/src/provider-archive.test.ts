@@ -11,7 +11,7 @@ function session(provider: 'codex' | 'opencode') {
     provider,
     status: 'stopped',
     cwd: '/workspace',
-    runtimeMode: 'approval-required',
+    runtimeMode: 'provider-default',
     resumeCursor:
       provider === 'codex'
         ? { provider, threadId: 'native-thread' }

@@ -1,4 +1,3 @@
-import { CHAT_PLAN_RESPONSE_INSTRUCTIONS } from '../chat-plan';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -207,6 +206,9 @@ export class PiAdapter implements ProviderAdapter {
         version,
         models,
         capabilities: this.capabilities,
+        supportsPlan: false,
+        runtimeModes: ['provider-default'],
+        defaultRuntimeMode: 'provider-default',
         checkedAt,
         ...(models.length === 0
           ? {
@@ -225,6 +227,9 @@ export class PiAdapter implements ProviderAdapter {
         version: null,
         models: [],
         capabilities: this.capabilities,
+        supportsPlan: false,
+        runtimeModes: ['provider-default'],
+        defaultRuntimeMode: 'provider-default',
         checkedAt,
         message: error instanceof Error ? error.message : String(error),
       };
@@ -259,6 +264,13 @@ export class PiAdapter implements ProviderAdapter {
     input: StartSessionInput & { threadId: ThreadId },
     sessionFile?: string,
   ): Promise<ProviderSession> {
+    if (input.runtimeMode !== 'provider-default')
+      throw new HearthRuntimeError(
+        'PROVIDER_MODE_UNSUPPORTED',
+        'Pi does not expose a selectable session permission mode.',
+        false,
+        'pi',
+      );
     await this.stopSession(input.threadId).catch(() => undefined);
     const sdk: any = await import('@earendil-works/pi-coding-agent');
     const agentDir = this.agentDir();
@@ -272,12 +284,20 @@ export class PiAdapter implements ProviderAdapter {
   async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
     const context = this.requireSession(input.threadId);
     const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
-    if (runtimeMode === 'approval-required' || input.interactionMode === 'plan') {
-      context.sdkSession.setActiveToolsByName(['read', 'grep', 'find', 'ls']);
-    } else {
-      const toolNames = context.sdkSession.getAllTools().map((tool: { name: string }) => tool.name);
-      context.sdkSession.setActiveToolsByName(toolNames);
-    }
+    if (runtimeMode !== 'provider-default')
+      throw new HearthRuntimeError(
+        'PROVIDER_MODE_UNSUPPORTED',
+        'Pi does not expose a selectable session permission mode.',
+        false,
+        'pi',
+      );
+    if (input.interactionMode === 'plan')
+      throw new HearthRuntimeError(
+        'PROVIDER_MODE_UNSUPPORTED',
+        'Pi does not provide a native Plan mode.',
+        false,
+        'pi',
+      );
     if (input.modelSelection) {
       const registry = context.sdkSession.modelRegistry;
       const model = this.findModel(registry, input.modelSelection.model);
@@ -313,12 +333,8 @@ export class PiAdapter implements ProviderAdapter {
       updatedAt: now(),
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     };
-    const prompt =
-      input.interactionMode === 'plan'
-        ? `${CHAT_PLAN_RESPONSE_INSTRUCTIONS}\n\n${input.input}`
-        : input.input;
     void context.sdkSession
-      .prompt(prompt, {
+      .prompt(input.input, {
         images: input.images?.map((image) => ({
           type: 'image',
           data: image.data,
@@ -826,9 +842,6 @@ export class PiAdapter implements ProviderAdapter {
         services,
         sessionManager: options.sessionManager,
         ...(model ? { model } : {}),
-        ...(input.runtimeMode === 'approval-required'
-          ? { tools: ['read', 'grep', 'find', 'ls'] }
-          : {}),
       });
       return { ...result, services, diagnostics: services.diagnostics };
     };

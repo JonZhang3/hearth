@@ -82,7 +82,7 @@ export type ProviderImageInput = z.infer<typeof ProviderImageInputSchema>;
 
 /** Normalized discoverable resources used by the Composer command menu. */
 export const ChatResourceSchema = z.object({
-  kind: z.enum(['skill', 'command']),
+  kind: z.enum(['skill', 'command', 'agent']),
   name: z.string(),
   description: z.string(),
 });

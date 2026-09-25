@@ -18,7 +18,7 @@ function session(status: ProviderSession['status'] = 'ready'): ProviderSession {
     provider: 'codex',
     status,
     cwd: '/workspace',
-    runtimeMode: 'approval-required',
+    runtimeMode: 'provider-default',
     resumeCursor: { provider: 'codex', threadId: 'native-thread' },
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
@@ -45,9 +45,9 @@ describe('session manager invariants', () => {
       {} as never,
     );
 
-    await manager.sendTurn({ threadId, input: 'first', runtimeMode: 'full-access' });
+    await manager.sendTurn({ threadId, input: 'first', runtimeMode: 'codex-full-access' });
     expect(stored.activeTurnId).toBe(turnId);
-    expect(stored.runtimeMode).toBe('full-access');
+    expect(stored.runtimeMode).toBe('codex-full-access');
     expect(manager.sendTurn({ threadId, input: 'second' })).rejects.toMatchObject({
       code: 'TURN_ALREADY_ACTIVE',
     });
@@ -134,12 +134,12 @@ describe('session manager invariants', () => {
       threadId,
       providerInstanceId,
       cwd: '/current-workspace',
-      runtimeMode: 'full-access',
+      runtimeMode: 'codex-full-access',
       modelSelection: { instanceId: providerInstanceId, model: 'gpt-5.6' },
     });
     expect(recovered.status).toBe('ready');
     expect(recovered.cwd).toBe('/current-workspace');
-    expect(recovered.runtimeMode).toBe('full-access');
+    expect(recovered.runtimeMode).toBe('codex-full-access');
     expect(recovered.modelSelection?.model).toBe('gpt-5.6');
   });
 

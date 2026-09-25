@@ -34,7 +34,7 @@ function snapshot(status: 'idle' | 'running' = 'idle'): ChatThreadSnapshot {
       title: 'Chat',
       providerInstanceId: ProviderInstanceIdSchema.parse('provider-1'),
       modelId: 'model-1',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       interactionMode: 'default',
       messageCount: 0,
       nextOrdinal: 0,

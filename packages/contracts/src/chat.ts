@@ -168,6 +168,7 @@ export const ChatThreadSchema = z.object({
   modelOptions: ModelSelectionOptionsSchema.default({}),
   runtimeMode: RuntimeModeSchema,
   interactionMode: z.enum(['default', 'plan']),
+  autoAcceptPermissions: z.boolean().default(false),
   messageCount: z.number().int().nonnegative(),
   nextOrdinal: z.number().int().nonnegative().default(0),
   configurationLocked: z.boolean(),
@@ -328,8 +329,9 @@ const ChatThreadCreateFieldsSchema = z.object({
   providerInstanceId: ProviderInstanceIdSchema.optional(),
   modelId: z.string().min(1).optional(),
   modelOptions: ModelSelectionOptionsSchema.optional(),
-  runtimeMode: RuntimeModeSchema.default('approval-required'),
+  runtimeMode: RuntimeModeSchema.default('provider-default'),
   interactionMode: z.enum(['default', 'plan']).default('default'),
+  autoAcceptPermissions: z.boolean().default(false),
 });
 
 /** Validates that Provider and model are always selected as one configuration. */
@@ -347,7 +349,12 @@ function validateModelSelection(
 
 export const ChatThreadCreateInputSchema =
   ChatThreadCreateFieldsSchema.superRefine(validateModelSelection);
-export type ChatThreadCreateInput = z.infer<typeof ChatThreadCreateInputSchema>;
+export type ChatThreadCreateInput = Omit<
+  z.infer<typeof ChatThreadCreateInputSchema>,
+  'autoAcceptPermissions'
+> & {
+  autoAcceptPermissions?: boolean;
+};
 
 export const ChatTabOpenModeSchema = z.enum(['preview', 'pinned']);
 export type ChatTabOpenMode = z.infer<typeof ChatTabOpenModeSchema>;
@@ -357,8 +364,12 @@ export const ChatTabCreateInputSchema = ChatThreadCreateFieldsSchema.extend({
   targetGroupId: WorkspaceTabGroupIdSchema,
   openMode: ChatTabOpenModeSchema.default('pinned'),
 }).superRefine(validateModelSelection);
-export type ChatTabCreateInput = Omit<z.infer<typeof ChatTabCreateInputSchema>, 'openMode'> & {
+export type ChatTabCreateInput = Omit<
+  z.infer<typeof ChatTabCreateInputSchema>,
+  'openMode' | 'autoAcceptPermissions'
+> & {
   openMode?: ChatTabOpenMode;
+  autoAcceptPermissions?: boolean;
 };
 
 export const ChatTabCreateResultSchema = z.object({
@@ -457,6 +468,7 @@ export const ChatThreadConfigurationInputSchema = z.object({
   modelOptions: ModelSelectionOptionsSchema.optional(),
   runtimeMode: RuntimeModeSchema.optional(),
   interactionMode: z.enum(['default', 'plan']).optional(),
+  autoAcceptPermissions: z.boolean().optional(),
 });
 export type ChatThreadConfigurationInput = z.infer<typeof ChatThreadConfigurationInputSchema>;
 

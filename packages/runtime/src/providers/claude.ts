@@ -95,6 +95,35 @@ const CLAUDE_SUBSCRIPTION_LABELS: Readonly<Record<string, string>> = {
   free: 'Claude Free Subscription',
 };
 
+function isTruthyEnvironmentValue(value: string | undefined): boolean {
+  const normalized = value?.trim().toLowerCase();
+  return Boolean(normalized && !['0', 'false', 'no', 'off'].includes(normalized));
+}
+
+function claudeAutoModeAvailable(config: ProviderInstanceConfig): boolean {
+  const environment = providerEnvironment(config);
+  return (
+    !isTruthyEnvironmentValue(environment.CLAUDE_CODE_USE_BEDROCK) &&
+    !isTruthyEnvironmentValue(environment.CLAUDE_CODE_USE_VERTEX)
+  );
+}
+
+function claudePermissionMode(
+  mode: ProviderSession['runtimeMode'],
+): 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions' {
+  if (mode === 'provider-default') return 'default';
+  if (mode === 'claude-default') return 'default';
+  if (mode === 'claude-accept-edits') return 'acceptEdits';
+  if (mode === 'claude-auto') return 'auto';
+  if (mode === 'claude-bypass') return 'bypassPermissions';
+  throw new HearthRuntimeError(
+    'PROVIDER_MODE_UNSUPPORTED',
+    'The selected permission mode is not supported by Claude.',
+    false,
+    'claude',
+  );
+}
+
 function toTitleCaseWords(value: string): string {
   return value
     .split(/[\s_-]+/g)
@@ -421,6 +450,13 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   async probe(signal: AbortSignal): Promise<ProviderSnapshot> {
     const checkedAt = now();
+    const autoMode = claudeAutoModeAvailable(this.config);
+    const runtimeModes = [
+      'claude-default',
+      'claude-accept-edits',
+      ...(autoMode ? (['claude-auto'] as const) : []),
+      'claude-bypass',
+    ] as const;
     try {
       const output = await runCommand(this.config.binaryPath, ['--version'], this.config, signal);
       const authEvidence = parseClaudeAuthStatus(
@@ -444,6 +480,9 @@ export class ClaudeAdapter implements ProviderAdapter {
           version,
           models: [],
           capabilities: this.capabilities,
+          supportsPlan: true,
+          runtimeModes: [...runtimeModes],
+          defaultRuntimeMode: autoMode ? 'claude-auto' : 'claude-default',
           checkedAt,
         };
       }
@@ -463,6 +502,9 @@ export class ClaudeAdapter implements ProviderAdapter {
           version,
           models: [],
           capabilities: this.capabilities,
+          supportsPlan: true,
+          runtimeModes: [...runtimeModes],
+          defaultRuntimeMode: autoMode ? 'claude-auto' : 'claude-default',
           checkedAt,
           message: error instanceof Error ? error.message : String(error),
         };
@@ -482,6 +524,9 @@ export class ClaudeAdapter implements ProviderAdapter {
         version,
         models,
         capabilities: this.capabilities,
+        supportsPlan: true,
+        runtimeModes: [...runtimeModes],
+        defaultRuntimeMode: autoMode ? 'claude-auto' : 'claude-default',
         checkedAt,
       };
     } catch (error) {
@@ -495,6 +540,9 @@ export class ClaudeAdapter implements ProviderAdapter {
         version: null,
         models: [],
         capabilities: this.capabilities,
+        supportsPlan: true,
+        runtimeModes: [...runtimeModes],
+        defaultRuntimeMode: autoMode ? 'claude-auto' : 'claude-default',
         checkedAt,
         message: error instanceof Error ? error.message : String(error),
       };
@@ -595,12 +643,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         pendingApprovals,
         pendingUserInputs,
       );
-    const permissionMode =
-      input.runtimeMode === 'full-access'
-        ? 'bypassPermissions'
-        : input.runtimeMode === 'auto-accept-edits'
-          ? 'acceptEdits'
-          : 'default';
+    const permissionMode = claudePermissionMode(input.runtimeMode);
     const effort = getReasoningEffort(input.modelSelection);
     const thinkingDisabled = effort === REASONING_EFFORT_OFF;
     const ultracode = effort === CLAUDE_ULTRACODE_EFFORT;
@@ -715,13 +758,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       await context.queryRuntime.setModel(input.modelSelection.model);
     if (context.queryRuntime.setPermissionMode) {
       const permissionMode =
-        input.interactionMode === 'plan'
-          ? 'plan'
-          : runtimeMode === 'full-access'
-            ? 'bypassPermissions'
-            : runtimeMode === 'auto-accept-edits'
-              ? 'acceptEdits'
-              : 'default';
+        input.interactionMode === 'plan' ? 'plan' : claudePermissionMode(runtimeMode);
       await context.queryRuntime.setPermissionMode(permissionMode);
     }
     if (!context.session.activeTurnId)
@@ -1447,7 +1484,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       });
     }
     const context = this.requireSession(threadId);
-    if (context.session.runtimeMode === 'full-access')
+    if (context.session.runtimeMode === 'claude-bypass')
       return Promise.resolve({ behavior: 'allow', updatedInput: toolInput });
     this.queue.push(
       runtimeEvent(

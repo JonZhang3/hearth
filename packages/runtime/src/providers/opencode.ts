@@ -1,4 +1,4 @@
-import { CHAT_PLAN_RESPONSE_INSTRUCTIONS, normalizeChatPlanSteps } from '../chat-plan';
+import { normalizeChatPlanSteps } from '../chat-plan';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
 import type {
   ApprovalResponseInput,
@@ -9,7 +9,6 @@ import type {
   ProviderRuntimeEvent,
   ProviderSession,
   ProviderSnapshot,
-  RuntimeMode,
   SendTurnInput,
   StartSessionInput,
   ThreadId,
@@ -64,18 +63,6 @@ interface OpenCodeContext {
   releaseServer: () => Promise<void>;
 }
 
-const OPENCODE_AUTO_APPROVED_PERMISSIONS = new Set([
-  'read',
-  'edit',
-  'glob',
-  'grep',
-  'list',
-  'todowrite',
-  'question',
-  'lsp',
-  'skill',
-  'repo_overview',
-]);
 const OPENCODE_SERVER_IDLE_TIMEOUT_MS = 30_000;
 
 export class OpenCodeAdapter implements ProviderAdapter {
@@ -310,6 +297,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
         version,
         models,
         capabilities: this.capabilities,
+        supportsPlan: true,
+        supportsAutoAcceptPermissions: true,
+        runtimeModes: ['provider-default'],
+        defaultRuntimeMode: 'provider-default',
         checkedAt,
       };
     } catch (error) {
@@ -323,6 +314,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
         version: null,
         models: [],
         capabilities: this.capabilities,
+        supportsPlan: false,
+        supportsAutoAcceptPermissions: false,
+        runtimeModes: ['provider-default'],
+        defaultRuntimeMode: 'provider-default',
         checkedAt,
         message: error instanceof Error ? error.message : String(error),
       };
@@ -363,6 +358,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         providerInstanceId: session.providerInstanceId,
         cwd: session.cwd,
         runtimeMode: session.runtimeMode,
+        autoAcceptPermissions: session.autoAcceptPermissions,
         modelSelection: session.modelSelection,
       },
       session.resumeCursor.sessionId,
@@ -373,6 +369,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
     input: StartSessionInput & { threadId: ThreadId },
     resumeSessionId?: string,
   ): Promise<ProviderSession> {
+    if (input.runtimeMode !== 'provider-default')
+      throw new HearthRuntimeError(
+        'PROVIDER_MODE_UNSUPPORTED',
+        'OpenCode does not expose a selectable session permission mode.',
+        false,
+        'opencode',
+      );
     await this.stopSession(input.threadId).catch(() => undefined);
     const lease = await this.serverOwner.acquire();
     const client: any = this.createClient(lease.server.url, input.cwd);
@@ -395,7 +398,6 @@ export class OpenCodeAdapter implements ProviderAdapter {
         const response = await client.session.create({
           title: `Hearth ${input.threadId}`,
           directory: input.cwd,
-          permission: this.basePermissionRules(),
         });
         providerSession = asRecord(response.data);
       }
@@ -421,6 +423,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       status: 'ready',
       cwd: input.cwd,
       runtimeMode: input.runtimeMode,
+      autoAcceptPermissions: input.autoAcceptPermissions,
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
       resumeCursor: { provider: 'opencode', sessionId },
       createdAt: timestamp,
@@ -451,6 +454,26 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async sendTurn(input: SendTurnInput): Promise<TurnStartResult> {
     const context = this.requireSession(input.threadId);
     const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
+    if (runtimeMode !== 'provider-default')
+      throw new HearthRuntimeError(
+        'PROVIDER_MODE_UNSUPPORTED',
+        'OpenCode does not expose a selectable session permission mode.',
+        false,
+        'opencode',
+      );
+    if (input.interactionMode === 'plan') {
+      const agents = this.data(await context.client.app.agents({ directory: context.session.cwd }));
+      const supportsPlan = collectNamedRecords(agents, (name) => name.toLowerCase()).includes(
+        'plan',
+      );
+      if (!supportsPlan)
+        throw new HearthRuntimeError(
+          'PROVIDER_MODE_UNSUPPORTED',
+          'This OpenCode workspace does not provide a Plan agent.',
+          false,
+          'opencode',
+        );
+    }
     const turnId = context.session.activeTurnId ?? TurnIdSchema.parse(id());
     if (!context.session.activeTurnId)
       this.queue.push(
@@ -470,6 +493,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       status: 'running',
       activeTurnId: turnId,
       runtimeMode,
+      autoAcceptPermissions: input.autoAcceptPermissions ?? context.session.autoAcceptPermissions,
       updatedAt: now(),
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     };
@@ -480,7 +504,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         threadId: input.threadId,
         command: input.command,
         arguments: input.input.slice(input.command.length + 2),
-        agent: input.interactionMode === 'plan' ? 'plan' : 'build',
+        ...(input.interactionMode === 'plan' ? { agent: 'plan' } : {}),
         model: input.modelSelection?.model,
         variant,
         images: input.images,
@@ -506,10 +530,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         directory: context.session.cwd,
         ...(model ? { model } : {}),
         ...(variant ? { variant } : {}),
-        ...(input.interactionMode
-          ? { agent: input.interactionMode === 'plan' ? 'plan' : 'build' }
-          : {}),
-        ...(input.interactionMode === 'plan' ? { system: CHAT_PLAN_RESPONSE_INSTRUCTIONS } : {}),
+        ...(input.interactionMode === 'plan' ? { agent: 'plan' } : {}),
         parts: [
           ...(input.input ? [{ type: 'text' as const, text: input.input }] : []),
           ...(input.images ?? []).map((image) => ({
@@ -634,6 +655,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         providerInstanceId: source.session.providerInstanceId,
         cwd: source.session.cwd,
         runtimeMode: source.session.runtimeMode,
+        autoAcceptPermissions: source.session.autoAcceptPermissions,
         modelSelection: source.session.modelSelection,
       },
       nativeId,
@@ -714,14 +736,31 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async discoverResources(cwd: string, signal: AbortSignal): Promise<ChatResource[]> {
     return this.serverOwner
       .withServer(signal, async (server) => {
-        const value = this.data(
-          await this.createClient(server.url, cwd).command.list({ directory: cwd }),
-        );
-        return collectNamedRecords<ChatResource>(value, (name, record) => ({
-          kind: 'command',
-          name,
-          description: typeof record.description === 'string' ? record.description : '',
-        }));
+        const client = this.createClient(server.url, cwd);
+        const [commandsResult, agentsResult] = await Promise.allSettled([
+          Promise.resolve().then(() => client.command.list({ directory: cwd })),
+          Promise.resolve().then(() => client.app.agents({ directory: cwd })),
+        ]);
+        const commands =
+          commandsResult.status === 'fulfilled'
+            ? collectNamedRecords<ChatResource>(
+                this.data(commandsResult.value),
+                (name, record) => ({
+                  kind: 'command',
+                  name,
+                  description: typeof record.description === 'string' ? record.description : '',
+                }),
+              )
+            : [];
+        const agents =
+          agentsResult.status === 'fulfilled'
+            ? collectNamedRecords<ChatResource>(this.data(agentsResult.value), (name, record) => ({
+                kind: 'agent',
+                name,
+                description: typeof record.description === 'string' ? record.description : '',
+              }))
+            : [];
+        return [...commands, ...agents];
       })
       .catch(() => []);
   }
@@ -976,67 +1015,6 @@ export class OpenCodeAdapter implements ProviderAdapter {
       : undefined;
   }
 
-  /** Keeps native permissions conservative so a later mode change can always restore approval prompts. */
-  private basePermissionRules(): Array<{ permission: string; pattern: string; action: string }> {
-    return [
-      { permission: '*', pattern: '*', action: 'ask' },
-      { permission: 'question', pattern: '*', action: 'allow' },
-    ];
-  }
-
-  /** Returns whether the current access mode can resolve an OpenCode permission without user input. */
-  private shouldAutoApprovePermission(
-    mode: RuntimeMode,
-    properties: Record<string, unknown> | undefined,
-  ): boolean {
-    if (mode === 'full-access') return true;
-    if (mode === 'approval-required') return false;
-    const permission = readString(properties, 'permission') ?? readString(properties, 'type');
-    return permission !== undefined && OPENCODE_AUTO_APPROVED_PERMISSIONS.has(permission);
-  }
-
-  /** Resolves one permission request without granting a durable exception that could outlive the selected mode. */
-  private async autoApprovePermission(
-    context: OpenCodeContext,
-    requestId: string,
-    turnId: TurnId | undefined,
-    properties: Record<string, unknown> | undefined,
-  ): Promise<void> {
-    try {
-      await context.client.permission.reply({
-        requestID: requestId,
-        directory: context.session.cwd,
-        reply: 'once',
-      });
-      this.queue.push(
-        runtimeEvent(
-          this.config,
-          'approval.resolved',
-          { decision: 'accept', automatic: true },
-          { threadId: context.session.threadId, turnId, requestId },
-        ),
-      );
-    } catch (error) {
-      context.pendingPermissions.add(requestId);
-      this.queue.push(
-        runtimeEvent(
-          this.config,
-          'approval.requested',
-          {
-            properties,
-            automaticApprovalError: error instanceof Error ? error.message : String(error),
-          },
-          {
-            threadId: context.session.threadId,
-            turnId,
-            requestId,
-            itemId: readString(asRecord(properties?.tool), 'callID'),
-          },
-        ),
-      );
-    }
-  }
-
   private async consumeEvents(context: OpenCodeContext): Promise<void> {
     try {
       const subscription = await context.client.event.subscribe(
@@ -1249,45 +1227,30 @@ export class OpenCodeAdapter implements ProviderAdapter {
           },
         ),
       );
-      if (requestId) {
-        if (this.shouldAutoApprovePermission(context.session.runtimeMode, properties)) {
-          void this.autoApprovePermission(context, requestId, turnId, properties);
-        } else {
-          context.pendingPermissions.add(requestId);
-          this.queue.push(
-            runtimeEvent(
-              this.config,
-              'approval.requested',
-              { properties, options: ['accept', 'acceptForSession', 'decline'] },
-              {
-                threadId: context.session.threadId,
-                turnId,
-                requestId,
-                itemId: readString(asRecord(properties?.tool), 'callID'),
-              },
-            ),
-          );
-        }
-      }
+      if (requestId)
+        if (context.session.autoAcceptPermissions)
+          void this.autoAcceptPermission(context, requestId, properties ?? {}, turnId);
+        else this.requestPermissionApproval(context, requestId, properties ?? {}, turnId);
     } else if (type === 'permission.replied') {
       const requestId = readString(properties, 'requestID');
       if (requestId) {
-        context.pendingPermissions.delete(requestId);
-        this.queue.push(
-          runtimeEvent(
-            this.config,
-            'approval.resolved',
-            {
-              decision:
-                properties?.reply === 'reject'
-                  ? 'decline'
-                  : properties?.reply === 'always'
-                    ? 'acceptForSession'
-                    : 'accept',
-            },
-            { threadId: context.session.threadId, turnId, requestId },
-          ),
-        );
+        const wasPending = context.pendingPermissions.delete(requestId);
+        if (wasPending)
+          this.queue.push(
+            runtimeEvent(
+              this.config,
+              'approval.resolved',
+              {
+                decision:
+                  properties?.reply === 'reject'
+                    ? 'decline'
+                    : properties?.reply === 'always'
+                      ? 'acceptForSession'
+                      : 'accept',
+              },
+              { threadId: context.session.threadId, turnId, requestId },
+            ),
+          );
       }
       this.queue.push(
         runtimeEvent(
@@ -1408,6 +1371,48 @@ export class OpenCodeAdapter implements ProviderAdapter {
     }
   }
 
+  /** Accepts one native permission request and restores the normal approval path on failure. */
+  private async autoAcceptPermission(
+    context: OpenCodeContext,
+    requestId: string,
+    properties: Record<string, unknown>,
+    turnId?: TurnId,
+  ): Promise<void> {
+    try {
+      await context.client.permission.reply({
+        requestID: requestId,
+        directory: context.session.cwd,
+        reply: 'once',
+      });
+    } catch {
+      if (this.sessions.get(context.session.threadId) !== context) return;
+      this.requestPermissionApproval(context, requestId, properties, turnId);
+    }
+  }
+
+  /** Projects an OpenCode permission request into Hearth's standard approval interaction. */
+  private requestPermissionApproval(
+    context: OpenCodeContext,
+    requestId: string,
+    properties: Record<string, unknown>,
+    turnId?: TurnId,
+  ): void {
+    context.pendingPermissions.add(requestId);
+    this.queue.push(
+      runtimeEvent(
+        this.config,
+        'approval.requested',
+        { properties, options: ['accept', 'acceptForSession', 'decline'] },
+        {
+          threadId: context.session.threadId,
+          turnId,
+          requestId,
+          itemId: readString(asRecord(properties.tool), 'callID'),
+        },
+      ),
+    );
+  }
+
   private data(response: unknown): unknown {
     const record = asRecord(response);
     return record && 'data' in record ? record.data : response;
@@ -1455,6 +1460,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
             providerInstanceId: session.providerInstanceId,
             cwd: session.cwd,
             runtimeMode: session.runtimeMode,
+            autoAcceptPermissions: session.autoAcceptPermissions,
             modelSelection: session.modelSelection,
           },
           cursor.sessionId,

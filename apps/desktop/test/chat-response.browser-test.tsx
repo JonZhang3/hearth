@@ -56,7 +56,7 @@ function snapshot(scenario: string): ChatThreadSnapshot {
     title: 'Response fixture',
     providerInstanceId: 'codex',
     modelId: 'model',
-    runtimeMode: 'approval-required',
+    runtimeMode: 'provider-default',
     interactionMode: 'plan',
     messageCount: 2,
     configurationLocked: true,

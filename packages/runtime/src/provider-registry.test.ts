@@ -278,7 +278,7 @@ describe('Provider settings registry', () => {
       status: 'running',
       activeTurnId: turnId,
       cwd: '/workspace',
-      runtimeMode: 'approval-required',
+      runtimeMode: 'provider-default',
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     };

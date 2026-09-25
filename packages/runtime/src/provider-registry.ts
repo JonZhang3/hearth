@@ -39,6 +39,34 @@ import type { InternalProcessRegistry } from './internal-process-registry.ts';
 import { ProviderBackgroundPolicy } from './provider-background-policy.ts';
 import { providerTerminalEnvironment } from './providers/shared.ts';
 
+function initialModeCapabilities(
+  kind: ProviderInstanceConfig['kind'],
+): Pick<
+  ProviderSnapshot,
+  'supportsPlan' | 'supportsAutoAcceptPermissions' | 'runtimeModes' | 'defaultRuntimeMode'
+> {
+  if (kind === 'codex')
+    return {
+      supportsPlan: true,
+      supportsAutoAcceptPermissions: false,
+      runtimeModes: ['codex-default', 'codex-full-access'],
+      defaultRuntimeMode: 'codex-default',
+    };
+  if (kind === 'claude')
+    return {
+      supportsPlan: true,
+      supportsAutoAcceptPermissions: false,
+      runtimeModes: ['claude-default', 'claude-accept-edits', 'claude-bypass'],
+      defaultRuntimeMode: 'claude-default',
+    };
+  return {
+    supportsPlan: kind === 'opencode',
+    supportsAutoAcceptPermissions: kind === 'opencode',
+    runtimeModes: ['provider-default'],
+    defaultRuntimeMode: 'provider-default',
+  };
+}
+
 /** Contains the Runtime-only executable, argv, and environment for one interactive Provider CLI. */
 export interface ProviderTerminalLaunch {
   agent: ProviderInstanceConfig['kind'];
@@ -177,6 +205,7 @@ export class ProviderRegistry {
           version: null,
           models: [],
           capabilities: adapter.capabilities,
+          ...initialModeCapabilities(adapter.config.kind),
           checkedAt: new Date().toISOString(),
         },
     );
@@ -549,7 +578,9 @@ export class ProviderRegistry {
           threadId,
           providerInstanceId: resolvedSelection.instanceId,
           cwd,
-          runtimeMode: 'approval-required',
+          runtimeMode:
+            this.snapshots.get(resolvedSelection.instanceId)?.defaultRuntimeMode ??
+            'provider-default',
           modelSelection: resolvedSelection,
         })
         .then((session) => {
@@ -800,6 +831,7 @@ export class ProviderRegistry {
       version: null,
       models: [],
       capabilities: adapter.capabilities,
+      ...initialModeCapabilities(config.kind),
       checkedAt: new Date().toISOString(),
     };
   }

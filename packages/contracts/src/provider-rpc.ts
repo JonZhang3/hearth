@@ -77,7 +77,9 @@ export const ProviderSpecificRequestSchema = z.discriminatedUnion('method', [
     z.object({
       threadId: ThreadIdSchema,
       model: z.string().min(1).optional(),
-      permissionMode: z.enum(['default', 'acceptEdits', 'plan', 'bypassPermissions']).optional(),
+      permissionMode: z
+        .enum(['default', 'acceptEdits', 'auto', 'plan', 'bypassPermissions'])
+        .optional(),
       maxThinkingTokens: z.number().int().nonnegative().nullable().optional(),
     }),
   ),

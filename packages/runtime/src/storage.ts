@@ -1683,7 +1683,8 @@ export class RuntimeStorage {
     patch: Pick<
       ChatThread,
       'providerInstanceId' | 'modelId' | 'modelOptions' | 'runtimeMode' | 'interactionMode'
-    >,
+    > &
+      Partial<Pick<ChatThread, 'autoAcceptPermissions'>>,
   ): ChatThread {
     this.database.exec('BEGIN IMMEDIATE');
     try {
