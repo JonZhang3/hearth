@@ -38,6 +38,7 @@ import { cn } from '@hearth/ui/lib/utils';
 import { modelHasFastMode, modelHasReasoningEffort, toggleFastModeSelection } from '@hearth/core';
 import type {
   ChatContext,
+  ChatAttachmentImportResult,
   ChatImage,
   ModelSelection,
   ChatResource,
@@ -45,6 +46,7 @@ import type {
   WorkspaceId,
 } from '@hearth/contracts';
 import { useAppStore } from '../../store/app-store';
+import { FileTypeIcon } from '../../components/file-type-icon';
 
 import {
   ChatMentionNode,
@@ -60,6 +62,8 @@ import {
   type ComposerTrigger,
 } from './chat-composer-document';
 import { ComposerMenu, composerMenuItemId, type ComposerMenuItem } from './chat-composer-menu';
+import { commitComposerSelection } from './chat-composer-selection';
+import { chatFileTypeLabel } from './chat-file-type-label';
 import { ComposerClipboardPlugin } from './chat-composer-clipboard';
 import { AGENTS_INIT_PROMPT } from './chat-composer-init-prompt';
 import { McpStatusPopover } from '../providers/mcp-status-popover';
@@ -187,6 +191,19 @@ function ComposerEditor(props: ChatComposerProps) {
     editor.setEditable(!props.readOnly);
   }, [editor, props.readOnly]);
 
+  const appendImportedAttachments = (result: ChatAttachmentImportResult) => {
+    if (!result.images.length && !result.files.length) return;
+    const latest = useAppStore.getState().chatThreads[props.threadId];
+    if (!latest) return;
+    useAppStore.getState().setChatDraft(props.threadId, latest.draft, {
+      ...latest.draftDocument,
+      version: 1,
+      contexts: latest.draftDocument?.contexts ?? [],
+      images: [...(latest.draftDocument?.images ?? []), ...result.images],
+      files: [...(latest.draftDocument?.files ?? []), ...result.files],
+    });
+  };
+
   /** Imports image bytes before adding durable references, preserving concurrent text edits. */
   const addImages = async (files: File[]) => {
     if (!files.length || uploading || props.readOnly) return;
@@ -221,6 +238,45 @@ function ComposerEditor(props: ChatComposerProps) {
         contexts: current.draftDocument?.contexts ?? [],
         images: [...(current.draftDocument?.images ?? []), ...added],
       });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  /** Uses the native picker so ordinary file bytes and source paths never pass through Renderer. */
+  const pickAttachments = async () => {
+    if (uploading || props.readOnly) return;
+    setUploading(true);
+    setError('');
+    try {
+      const current = useAppStore.getState().chatThreads[props.threadId];
+      const result = await window.hearth.chat.pickAttachments(
+        props.threadId,
+        Math.max(0, 8 - (current?.draftDocument?.images.length ?? 0)),
+      );
+      appendImportedAttachments(result);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  /** Imports filesystem-backed drops through the native attachment boundary. */
+  const addDroppedAttachments = async (files: File[]) => {
+    if (!files.length || uploading || props.readOnly) return;
+    setUploading(true);
+    setError('');
+    try {
+      const current = useAppStore.getState().chatThreads[props.threadId];
+      const result = await window.hearth.chat.importAttachments(
+        props.threadId,
+        files,
+        Math.max(0, 8 - (current?.draftDocument?.images.length ?? 0)),
+      );
+      appendImportedAttachments(result);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -330,6 +386,14 @@ function ComposerEditor(props: ChatComposerProps) {
         ? allCommands.filter((command) => command !== nativeInit)
         : allCommands;
       const builtins: ComposerMenuItem[] = [
+        {
+          id: 'attachment',
+          label: t('chatComposer.uploadAttachment'),
+          description: t('chatComposer.uploadAttachmentDescription'),
+          kind: 'action',
+          icon: Attachment01Icon,
+          group: 'primary',
+        },
         {
           id: 'model',
           label: t('chat.model'),
@@ -485,66 +549,74 @@ function ComposerEditor(props: ChatComposerProps) {
   /** Replaces the active trigger range without disturbing text after the cursor. */
   const selectItem = (item: (typeof items)[number]) => {
     if (!trigger) return;
-    editor.update(() => {
-      const currentSelection = $getSelection();
-      if (!$isRangeSelection(currentSelection) || !currentSelection.isCollapsed()) return;
-      const current = detectComposerTrigger(
-        $getRoot().getTextContent(),
-        composerPointOffset(currentSelection.anchor),
-        readComposerReferences().ranges,
-      );
-      if (!current || current.start !== trigger.start || current.query !== trigger.query) return;
-      const selection = selectComposerRange(current.start, current.end);
-      if (item.kind === 'action') {
-        selection.insertText('');
-        if (item.id === 'model' || item.id === 'reasoning')
-          wrapperRef.current
-            ?.querySelector<HTMLButtonElement>('[data-provider-model-trigger]')
-            ?.click();
-        else if (item.id === 'fastMode') toggleFastMode();
-        else if (item.id === 'plan') {
-          const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
-          void useAppStore.getState().configureChatThread(props.threadId, {
-            field: 'interactionMode',
-            value: thread?.interactionMode === 'plan' ? 'default' : 'plan',
-          });
-        } else if (item.id === 'mcp') setMcpStatusOpen(true);
-        else if (item.id === 'status') setStatusOpen(true);
-      } else if (item.kind === 'command') {
-        // 'init' dispatches the Provider's own discovered command when the item carries one (e.g.
-        // OpenCode), otherwise falls back to inserting the hand-written prompt as plain text.
-        if (item.id === 'init' && !item.nativeCommand) {
-          selection.insertText(AGENTS_INIT_PROMPT);
+    commitComposerSelection(
+      editor,
+      () => {
+        const currentSelection = $getSelection();
+        if (!$isRangeSelection(currentSelection) || !currentSelection.isCollapsed()) return false;
+        const current = detectComposerTrigger(
+          $getRoot().getTextContent(),
+          composerPointOffset(currentSelection.anchor),
+          readComposerReferences().ranges,
+        );
+        if (!current || current.start !== trigger.start || current.query !== trigger.query)
+          return false;
+        const selection = selectComposerRange(current.start, current.end);
+        if (item.kind === 'action') {
+          selection.insertText('');
+          if (item.id === 'model' || item.id === 'reasoning')
+            wrapperRef.current
+              ?.querySelector<HTMLButtonElement>('[data-provider-model-trigger]')
+              ?.click();
+          else if (item.id === 'fastMode') toggleFastMode();
+          else if (item.id === 'plan') {
+            const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
+            void useAppStore.getState().configureChatThread(props.threadId, {
+              field: 'interactionMode',
+              value: thread?.interactionMode === 'plan' ? 'default' : 'plan',
+            });
+          } else if (item.id === 'mcp') setMcpStatusOpen(true);
+          else if (item.id === 'status') setStatusOpen(true);
+        } else if (item.kind === 'command') {
+          // 'init' dispatches the Provider's own discovered command when the item carries one (e.g.
+          // OpenCode), otherwise falls back to inserting the hand-written prompt as plain text.
+          if (item.id === 'init' && !item.nativeCommand) {
+            selection.insertText(AGENTS_INIT_PROMPT);
+          } else {
+            const nativeCommandName = item.nativeCommand ?? item.label;
+            selection.insertText(`/${nativeCommandName} `);
+            const current = useAppStore.getState().chatThreads[props.threadId];
+            useAppStore.getState().setChatDraft(props.threadId, $getRoot().getTextContent(), {
+              ...current?.draftDocument,
+              version: 1,
+              images: current?.draftDocument?.images ?? [],
+              contexts: current?.draftDocument?.contexts ?? [],
+              nativeCommand: nativeCommandName,
+            });
+          }
         } else {
-          const nativeCommandName = item.nativeCommand ?? item.label;
-          selection.insertText(`/${nativeCommandName} `);
-          const current = useAppStore.getState().chatThreads[props.threadId];
-          useAppStore.getState().setChatDraft(props.threadId, $getRoot().getTextContent(), {
-            ...current?.draftDocument,
-            version: 1,
-            images: current?.draftDocument?.images ?? [],
-            contexts: current?.draftDocument?.contexts ?? [],
-            nativeCommand: nativeCommandName,
-          });
+          const text =
+            item.kind === 'file'
+              ? `${item.pathKind === 'directory' ? 'Directory' : 'File'}: ${item.label}`
+              : item.kind === 'review'
+                ? t('chatComposer.reviewInstruction')
+                : `Use skill: ${item.label}`;
+          const context: ChatContext = {
+            id: crypto.randomUUID(),
+            kind: item.kind,
+            label: item.label,
+            text,
+            ...(item.pathKind ? { pathKind: item.pathKind } : {}),
+          };
+          inlineIds.current.add(context.id);
+          selection.insertNodes([new ChatMentionNode(context), $createTextNode(' ')]);
         }
-      } else {
-        const text =
-          item.kind === 'file'
-            ? `${item.pathKind === 'directory' ? 'Directory' : 'File'}: ${item.label}`
-            : item.kind === 'review'
-              ? t('chatComposer.reviewInstruction')
-              : `Use skill: ${item.label}`;
-        const context: ChatContext = {
-          id: crypto.randomUUID(),
-          kind: item.kind,
-          label: item.label,
-          text,
-          ...(item.pathKind ? { pathKind: item.pathKind } : {}),
-        };
-        inlineIds.current.add(context.id);
-        selection.insertNodes([new ChatMentionNode(context), $createTextNode(' ')]);
-      }
-    });
+        return true;
+      },
+      () => {
+        if (item.kind === 'action' && item.id === 'attachment') void pickAttachments();
+      },
+    );
     setTrigger(null);
     editor.focus();
   };
@@ -552,7 +624,7 @@ function ComposerEditor(props: ChatComposerProps) {
   const canSend =
     !props.submitDisabled &&
     !uploading &&
-    Boolean(props.value.trim() || doc?.images.length || doc?.contexts.length);
+    Boolean(props.value.trim() || doc?.images.length || doc?.files?.length || doc?.contexts.length);
   // Consume completion and send keys before Lexical inserts a paragraph or changes the active trigger.
   keyHandler.current = (event) => {
     if (event.isComposing || editor.isComposing()) return false;
@@ -623,7 +695,7 @@ function ComposerEditor(props: ChatComposerProps) {
       onDrop={(event) => {
         if (event.dataTransfer.files.length) {
           event.preventDefault();
-          void addImages(Array.from(event.dataTransfer.files));
+          void addDroppedAttachments(Array.from(event.dataTransfer.files));
         }
       }}
       onPaste={(event) => {
@@ -634,7 +706,9 @@ function ComposerEditor(props: ChatComposerProps) {
         }
       }}
     >
-      {doc?.images.length || doc?.contexts.some((context) => !inlineIds.current.has(context.id)) ? (
+      {doc?.images.length ||
+      doc?.files?.length ||
+      doc?.contexts.some((context) => !inlineIds.current.has(context.id)) ? (
         <div
           data-slot="chat-composer-attachments"
           className="app-scrollbar flex max-w-full flex-nowrap gap-2 overflow-x-auto px-3 pt-3"
@@ -642,13 +716,13 @@ function ComposerEditor(props: ChatComposerProps) {
           {doc?.images
             .filter((image) => !browserAnnotationImageIds.has(image.id))
             .map((image) => (
-              <div key={image.id} className="relative shrink-0">
+              <div key={image.id} className="group/image relative shrink-0">
                 <ChatImagePreview threadId={props.threadId} image={image} variant="composer" />
                 <Button
                   type="button"
                   size="icon-xs"
                   variant="secondary"
-                  className="absolute right-1 top-1 rounded-full"
+                  className="absolute right-1 top-1 rounded-full opacity-0 transition-opacity motion-reduce:transition-none group-hover/image:opacity-100 group-focus-within/image:opacity-100"
                   aria-label={t('chatComposer.remove')}
                   disabled={props.readOnly}
                   onClick={() =>
@@ -709,6 +783,37 @@ function ComposerEditor(props: ChatComposerProps) {
               }}
             />
           ) : null}
+          {doc?.files?.map((file) => (
+            <div
+              key={file.id}
+              className="group/file relative flex h-16 w-64 max-w-[calc(100vw-4rem)] shrink-0 items-center gap-2 overflow-hidden rounded-lg border border-border/70 bg-muted/30 px-3 pr-10 text-xs"
+              title={file.name}
+            >
+              <FileTypeIcon path={file.name} className="size-5 shrink-0" />
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className="truncate">{file.name}</span>
+                <span className="leading-none text-muted-foreground">
+                  {chatFileTypeLabel(file)}
+                </span>
+              </span>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="secondary"
+                className="absolute right-1 top-1 rounded-full opacity-0 transition-opacity motion-reduce:transition-none group-hover/file:opacity-100 group-focus-within/file:opacity-100"
+                aria-label={t('chatComposer.remove')}
+                disabled={props.readOnly}
+                onClick={() =>
+                  useAppStore.getState().setChatDraft(props.threadId, props.value, {
+                    ...doc,
+                    files: doc.files?.filter(({ id }) => id !== file.id),
+                  })
+                }
+              >
+                <HugeiconsIcon icon={Cancel01Icon} />
+              </Button>
+            </div>
+          ))}
           {doc?.contexts
             .filter((context) => !context.browserAnnotation && !inlineIds.current.has(context.id))
             .map((context) => (
@@ -930,7 +1035,8 @@ export function ChatImagePreview({
     };
   }, [image.id, threadId]);
   const compact = variant === 'composer';
-  const previewSize = compact ? 'max-h-16 max-w-28' : 'max-h-48 max-w-80';
+  const previewFrameSize = compact ? 'h-16 max-w-28' : 'max-h-48 max-w-80';
+  const previewContentSize = compact ? 'max-h-16 max-w-28' : 'max-h-48 max-w-80';
   return (
     <>
       <button
@@ -939,14 +1045,14 @@ export function ChatImagePreview({
         disabled={!url}
         className={cn(
           'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted/30',
-          previewSize,
+          previewFrameSize,
         )}
       >
         {url ? (
           <img
             src={url}
             alt={image.name}
-            className={cn('block h-auto w-auto object-contain', previewSize)}
+            className={cn('block h-auto w-auto object-contain', previewContentSize)}
           />
         ) : (
           <span

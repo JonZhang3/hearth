@@ -40,6 +40,7 @@ import type {
   BrowserPendingReference,
   ChatActivity,
   ChatContext,
+  ChatFile,
   ChatMessage,
   ChatMessageId,
   ChatTab,
@@ -164,6 +165,7 @@ import { resolveChatFileLink } from './chat-file-links';
 import { chatToolActionLabel, chatToolOutputLines } from './chat-tool-presentation';
 import { TimelineMinimap, updateTimelineMinimap } from './chat-timeline-minimap';
 import { resolveInlineRanges } from './chat-composer-document';
+import { chatFileTypeLabel } from './chat-file-type-label';
 import {
   CHAT_STREAMING_PRESENTATION_DEADLINE_MS,
   useChatStreamingPresentation,
@@ -2545,7 +2547,7 @@ function UserMessageAttachments({ message }: { message: ChatMessage }) {
   const browserAnnotationImageIds = new Set(
     browserAnnotations.map((context) => context.browserAnnotation?.imageId).filter(Boolean),
   );
-  if (!document.images.length && !attachments.length) return null;
+  if (!document.images.length && !document.files?.length && !attachments.length) return null;
   return (
     <div
       data-slot="chat-message-attachments"
@@ -2568,12 +2570,30 @@ function UserMessageAttachments({ message }: { message: ChatMessage }) {
           images={document.images}
         />
       ) : null}
+      {document.files?.map((file) => (
+        <UserFileAttachment key={file.id} file={file} />
+      ))}
       {attachments
         .filter((context) => !context.browserAnnotation)
         .map((context) => (
           <UserContextAttachment key={context.id} context={context} />
         ))}
     </div>
+  );
+}
+
+function UserFileAttachment({ file }: { file: ChatFile }) {
+  return (
+    <span
+      className="flex h-12 max-w-72 shrink-0 items-center gap-2 rounded-lg border border-border/70 bg-muted/45 px-3 text-xs text-foreground"
+      title={file.name}
+    >
+      <FileTypeIcon path={file.name} className="size-4 shrink-0" />
+      <span className="flex min-w-0 flex-col gap-1">
+        <span className="truncate">{file.name}</span>
+        <span className="leading-none text-muted-foreground">{chatFileTypeLabel(file)}</span>
+      </span>
+    </span>
   );
 }
 

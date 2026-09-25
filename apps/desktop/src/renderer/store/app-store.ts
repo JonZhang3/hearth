@@ -2011,6 +2011,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         composer &&
         (composer.draft.trim() ||
           composer.draftDocument?.images.length ||
+          composer.draftDocument?.files?.length ||
           composer.draftDocument?.contexts.length)
       ) {
         const tabId = get().workspaceSession?.tabs.find(
@@ -2152,7 +2153,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const document = current?.draftDocument;
       if (
         !current?.snapshot ||
-        (!content && !document?.images.length && !document?.contexts.length) ||
+        (!content &&
+          !document?.images.length &&
+          !document?.files?.length &&
+          !document?.contexts.length) ||
         current.mutation ||
         current.status === 'running'
       )

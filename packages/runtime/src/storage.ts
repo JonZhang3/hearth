@@ -1304,8 +1304,12 @@ export class RuntimeStorage {
     return row ? ChatThreadSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
   }
 
-  /** Enumerates image ownership across complete histories and drafts, including archived threads. */
-  listChatImageReferences(): Array<{ threadId: ThreadId; imageIds: string[] }> {
+  /** Enumerates attachment ownership across complete histories and drafts, including archived threads. */
+  listChatAttachmentReferences(): Array<{
+    threadId: ThreadId;
+    imageIds: string[];
+    fileIds: string[];
+  }> {
     const rows = this.database
       .prepare(
         'SELECT thread_id, snapshot_json FROM chat_threads UNION ALL SELECT thread_id, snapshot_json FROM chat_messages',
@@ -1317,6 +1321,9 @@ export class RuntimeStorage {
         threadId: row.thread_id,
         imageIds: (snapshot.document?.images ?? snapshot.draftDocument?.images ?? []).map(
           (image: { id: string }) => image.id,
+        ),
+        fileIds: (snapshot.document?.files ?? snapshot.draftDocument?.files ?? []).map(
+          (file: { id: string }) => file.id,
         ),
       };
     });

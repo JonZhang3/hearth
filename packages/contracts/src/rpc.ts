@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { ChatActionSchema, ChatActionResultSchema } from './chat-content.ts';
+import {
+  ChatActionSchema,
+  ChatActionResultSchema,
+  ChatAttachmentImportResultSchema,
+} from './chat-content.ts';
 import {
   AgentNavigationSnapshotSchema,
   AgentHistoryReadSchema,
@@ -242,6 +246,14 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('chat.providerHistory.preview', ProviderHistoryPreviewInputSchema),
   request('chat.providerHistory.import', ProviderHistoryImportInputSchema),
   request('chat.sessionAccess.inspect', z.object({ threadId: ThreadIdSchema })),
+  request(
+    'chat.attachments.import',
+    z.object({
+      threadId: ThreadIdSchema,
+      paths: z.array(z.string().min(1)).min(1),
+      imageCapacity: z.number().int().min(0).max(8),
+    }),
+  ),
   request('chat.action', z.object({ threadId: ThreadIdSchema, input: ChatActionSchema })),
   request('chat.manage', ChatManageInputSchema),
   request('chat.archived.list', z.object({})),
@@ -406,6 +418,7 @@ export type RuntimeMethod = RuntimeRequest['method'];
 
 export const RuntimeResultSchemas = {
   'chat.action': ChatActionResultSchema,
+  'chat.attachments.import': ChatAttachmentImportResultSchema,
   'runtime.getStatus': z.object({
     protocolVersion: z.literal(RUNTIME_PROTOCOL_VERSION),
     runtimeInstanceId: RuntimeInstanceIdSchema,

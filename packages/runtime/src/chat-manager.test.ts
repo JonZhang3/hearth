@@ -22,10 +22,29 @@ import { createWorkspaceSession, insertWorkspacePreviewTab } from '@hearth/core'
 
 import {
   ChatManager,
+  formatAgentFiles,
   formatBoundedActivityDetail,
   normalizeProviderChangedFilePath,
 } from './chat-manager';
 import { RuntimeEventBus } from './event-bus';
+
+test('formats Runtime-owned file paths as Provider-readable attachment context', () => {
+  expect(
+    formatAgentFiles([
+      {
+        file: {
+          id: '00000000-0000-4000-8000-000000000001',
+          name: 'notes.txt',
+          mimeType: 'text/plain',
+          sizeBytes: 12,
+        },
+        path: '/managed/chat/files/notes.txt',
+      },
+    ]),
+  ).toEqual([
+    'Uploaded file: notes.txt\nPath: /managed/chat/files/notes.txt\nMIME: text/plain\nSize: 12 bytes',
+  ]);
+});
 
 describe('Chat manager recovery', () => {
   test('reconciles an interrupted running Chat without eagerly recovering its native Session', async () => {

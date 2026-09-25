@@ -4,6 +4,7 @@ import { BrowserAnnotationSchema } from './browser-annotation.ts';
 /** Limits image uploads before they cross the desktop transport boundary. */
 export const CHAT_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const CHAT_DRAFT_MAX_IMAGES = 8;
+export const CHAT_FILE_MAX_BYTES = 50 * 1024 * 1024;
 export const ChatImageSchema = z.object({
   id: z.string().uuid(),
   name: z.string().min(1).max(255),
@@ -11,6 +12,22 @@ export const ChatImageSchema = z.object({
   sizeBytes: z.number().int().positive().max(CHAT_IMAGE_MAX_BYTES),
 });
 export type ChatImage = z.infer<typeof ChatImageSchema>;
+
+/** Metadata for one Runtime-owned file attachment; its absolute path never crosses into Renderer state. */
+export const ChatFileSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().min(1).max(255),
+  mimeType: z.string().min(1).max(255),
+  sizeBytes: z.number().int().nonnegative().max(CHAT_FILE_MAX_BYTES),
+});
+export type ChatFile = z.infer<typeof ChatFileSchema>;
+
+/** Result of importing a native file selection, split by Provider delivery semantics. */
+export const ChatAttachmentImportResultSchema = z.object({
+  images: z.array(ChatImageSchema),
+  files: z.array(ChatFileSchema),
+});
+export type ChatAttachmentImportResult = z.infer<typeof ChatAttachmentImportResultSchema>;
 
 /** Immutable context selected by the user, scoped to the owning conversation. */
 export const ChatContextSchema = z.object({
@@ -42,6 +59,7 @@ export const ChatDraftDocumentSchema = z.object({
   version: z.literal(1),
   contexts: z.array(ChatContextSchema).max(100),
   images: z.array(ChatImageSchema).max(CHAT_DRAFT_MAX_IMAGES),
+  files: z.array(ChatFileSchema).optional(),
   inlineReferences: z
     .object({
       version: z.literal(1),

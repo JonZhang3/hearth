@@ -307,6 +307,12 @@ export class RuntimeHost {
         return this.chat.manage(request.params, this.sessions);
       case 'chat.action':
         return this.chat.action(request.params.threadId, request.params.input);
+      case 'chat.attachments.import':
+        return this.chat.importAttachments(
+          request.params.threadId,
+          request.params.paths,
+          request.params.imageCapacity,
+        );
       case 'chat.archived.list':
         return this.chat.listArchived();
       case 'chat.archived.delete':

@@ -42,6 +42,7 @@ import {
   type ChatMessageId,
   type ChatMessage,
   type ChatContext,
+  type ChatFile,
   type ChatImage,
   type ChatDraftUpdateInput,
   type ChatSendInput,
@@ -162,6 +163,14 @@ export function formatAgentContexts(
     );
   }
   return output;
+}
+
+/** Formats Runtime-resolved file copies as local references readable by every Provider adapter. */
+export function formatAgentFiles(files: readonly { file: ChatFile; path: string }[]): string[] {
+  return files.map(
+    ({ file, path }) =>
+      `Uploaded file: ${file.name}\nPath: ${path}\nMIME: ${file.mimeType}\nSize: ${file.sizeBytes} bytes`,
+  );
 }
 
 const ACTIVITY_TYPES = new Set([
@@ -544,7 +553,7 @@ export class ChatManager {
   }
 
   async start(snapshots?: SessionSnapshotStore): Promise<void> {
-    await this.attachments?.collect(this.storage.listChatImageReferences());
+    await this.attachments?.collect(this.storage.listChatAttachmentReferences());
     await this.checkpoints?.backfill();
     await this.checkpoints?.collect();
     if (snapshots)
@@ -2040,6 +2049,17 @@ export class ChatManager {
     return { action: 'resources', resources };
   }
 
+  /** Imports Main-selected native paths without exposing them to the sandboxed Renderer. */
+  async importAttachments(threadId: ThreadId, paths: readonly string[], imageCapacity: number) {
+    this.requireActiveThread(threadId);
+    if (!this.attachments)
+      throw new HearthRuntimeError(
+        'CHAT_ATTACHMENTS_UNAVAILABLE',
+        'Attachment storage is unavailable.',
+      );
+    return this.attachments.importPaths(threadId, paths, imageCapacity);
+  }
+
   /** Coordinates a confirmed rollback and preserves its recovery record across partial failures. */
   private async revert(
     threadId: ThreadId,
@@ -2241,7 +2261,7 @@ export class ChatManager {
     ]
       .filter(Boolean)
       .join('\n\n');
-    if (!content.trim() && !input.document?.images.length)
+    if (!content.trim() && !input.document?.images.length && !input.document?.files?.length)
       throw new HearthRuntimeError(
         'CHAT_MESSAGE_EMPTY',
         'Add text, context, or an image before sending.',
@@ -2330,6 +2350,18 @@ export class ChatManager {
           return this.attachments.read(input.threadId, image.id);
         }),
       );
+      if (input.document?.files?.length && !this.attachments)
+        throw new HearthRuntimeError(
+          'CHAT_ATTACHMENTS_UNAVAILABLE',
+          'Attachment storage is unavailable.',
+        );
+      const files = await this.attachments?.resolveFiles(
+        input.threadId,
+        input.document?.files ?? [],
+      );
+      const providerContent = [content, ...formatAgentFiles(files ?? [])]
+        .filter(Boolean)
+        .join('\n\n');
       const modelSelection = this.resolveModelSelection(
         thread.providerInstanceId,
         thread.modelId,
@@ -2346,7 +2378,7 @@ export class ChatManager {
       }
       const result = await this.sessions.sendTurn({
         threadId: thread.id,
-        input: content,
+        input: providerContent,
         ...(input.document?.nativeCommand &&
         (input.content === `/${input.document.nativeCommand}` ||
           input.content.startsWith(`/${input.document.nativeCommand} `))

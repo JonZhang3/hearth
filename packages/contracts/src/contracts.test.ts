@@ -4,6 +4,8 @@ import {
   AvailableExternalApplicationSchema,
   BrowserGuestRegistrationSchema,
   BrowserPreviewFrameSchema,
+  ChatAttachmentImportResultSchema,
+  ChatDraftDocumentSchema,
   DEFAULT_COMMIT_MESSAGE_PROMPT,
   OpenWithApplicationInputSchema,
   DirectoryEntrySchema,
@@ -65,6 +67,38 @@ import {
 
 describe('runtime contracts', () => {
   const operationId = '00000000-0000-4000-8000-000000000001';
+
+  test('keeps old Chat documents valid while bounding imported file metadata', () => {
+    expect(
+      ChatDraftDocumentSchema.parse({ version: 1, contexts: [], images: [] }).files,
+    ).toBeUndefined();
+    expect(
+      ChatAttachmentImportResultSchema.safeParse({
+        images: [],
+        files: [
+          {
+            id: operationId,
+            name: 'trace.log',
+            mimeType: 'application/octet-stream',
+            sizeBytes: 50 * 1024 * 1024,
+          },
+        ],
+      }).success,
+    ).toBeTrue();
+    expect(
+      ChatAttachmentImportResultSchema.safeParse({
+        images: [],
+        files: [
+          {
+            id: operationId,
+            name: 'trace.log',
+            mimeType: 'application/octet-stream',
+            sizeBytes: 50 * 1024 * 1024 + 1,
+          },
+        ],
+      }).success,
+    ).toBeFalse();
+  });
 
   test('validates Project and Workspace management inputs', () => {
     expect(ProjectUpdateInputSchema.parse({ projectId: 'project-1', name: 'Renamed' }).name).toBe(

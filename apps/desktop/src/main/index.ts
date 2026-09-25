@@ -1229,6 +1229,47 @@ function registerDesktopHandlers(): void {
       threadId: ThreadIdSchema.parse(threadId),
     });
   });
+  const importChatAttachments = async (
+    threadId: unknown,
+    paths: unknown,
+    imageCapacity: unknown,
+  ) => {
+    const parsedThreadId = ThreadIdSchema.parse(threadId);
+    if (
+      !Array.isArray(paths) ||
+      paths.length === 0 ||
+      paths.some((path) => typeof path !== 'string' || path.length === 0)
+    )
+      throw new Error('Attachment paths are invalid.');
+    if (!Number.isInteger(imageCapacity) || Number(imageCapacity) < 0 || Number(imageCapacity) > 8)
+      throw new Error('Image capacity is invalid.');
+    return (await requireRuntimeClient()).request(
+      'chat.attachments.import',
+      { threadId: parsedThreadId, paths, imageCapacity: Number(imageCapacity) },
+      70_000,
+    );
+  };
+  ipcMain.handle(
+    'hearth:chat:attachments-import',
+    async (event, threadId: unknown, paths: unknown, imageCapacity: unknown) => {
+      assertTrustedSender(event);
+      return importChatAttachments(threadId, paths, imageCapacity);
+    },
+  );
+  ipcMain.handle(
+    'hearth:chat:attachments-pick',
+    async (event, threadId: unknown, imageCapacity: unknown) => {
+      assertTrustedSender(event);
+      const options: Electron.OpenDialogOptions = {
+        properties: ['openFile', 'multiSelections'],
+      };
+      const result = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, options)
+        : await dialog.showOpenDialog(options);
+      if (result.canceled || result.filePaths.length === 0) return { images: [], files: [] };
+      return importChatAttachments(threadId, result.filePaths, imageCapacity);
+    },
+  );
   ipcMain.handle('hearth:chat:thread-states', async (event, input: unknown) => {
     assertTrustedSender(event);
     return (await requireRuntimeClient()).request(

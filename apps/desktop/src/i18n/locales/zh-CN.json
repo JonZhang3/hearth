@@ -114,6 +114,8 @@
     "suggestions": "补全建议",
     "remove": "移除附件",
     "attachImage": "添加图片",
+    "uploadAttachment": "上传附件",
+    "uploadAttachmentDescription": "上传图片或文件",
     "close": "关闭",
     "refine": "继续完善计划",
     "implement": "执行计划",

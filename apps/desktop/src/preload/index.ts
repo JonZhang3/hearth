@@ -1,5 +1,5 @@
-import type { ChatAction, ChatActionResult } from '@hearth/contracts';
-import { contextBridge, ipcRenderer } from 'electron';
+import type { ChatAction, ChatActionResult, ChatAttachmentImportResult } from '@hearth/contracts';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import {
   AgentNavigationEnvelopeSchema,
   type AgentNavigationEnvelope,
@@ -356,6 +356,14 @@ export interface HearthProviderApi {
 
 export interface HearthChatApi {
   action(threadId: ThreadId, input: ChatAction): Promise<ChatActionResult>;
+  /** Opens the native picker and imports selected files without exposing their source paths. */
+  pickAttachments(threadId: ThreadId, imageCapacity: number): Promise<ChatAttachmentImportResult>;
+  /** Imports dropped native files without exposing their source paths to Renderer state. */
+  importAttachments(
+    threadId: ThreadId,
+    files: readonly File[],
+    imageCapacity: number,
+  ): Promise<ChatAttachmentImportResult>;
   manage(input: ChatManageInput): Promise<ChatManageResult>;
   listArchived(): Promise<ArchivedChat[]>;
   deleteArchived(input: ArchivedChatDeleteInput): Promise<ArchivedChatDeleteResult>;
@@ -570,6 +578,14 @@ const notifications: HearthNotificationApi = {
 
 const chat: HearthChatApi = {
   action: (threadId, input) => ipcRenderer.invoke('hearth:chat:action', threadId, input),
+  pickAttachments: (threadId, imageCapacity) =>
+    ipcRenderer.invoke('hearth:chat:attachments-pick', threadId, imageCapacity),
+  importAttachments: (threadId, files, imageCapacity) => {
+    const paths = files.map((file) => webUtils.getPathForFile(file));
+    if (!paths.length || paths.some((path) => !path))
+      return Promise.reject(new Error('Only files stored on this device can be attached.'));
+    return ipcRenderer.invoke('hearth:chat:attachments-import', threadId, paths, imageCapacity);
+  },
   createTab: (input) => ipcRenderer.invoke('hearth:chat:tab-create', input),
   moveEmptyTab: (input) => ipcRenderer.invoke('hearth:chat:tab-move-empty', input),
   listProviderHistory: (input) => ipcRenderer.invoke('hearth:chat:provider-history-list', input),

@@ -114,6 +114,8 @@
     "suggestions": "Suggestions",
     "remove": "Remove attachment",
     "attachImage": "Attach images",
+    "uploadAttachment": "Upload attachments",
+    "uploadAttachmentDescription": "Upload images or files",
     "close": "Close",
     "refine": "Refine plan",
     "implement": "Implement plan",
