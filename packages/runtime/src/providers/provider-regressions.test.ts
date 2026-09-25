@@ -13,7 +13,7 @@ import {
 } from '@hearth/contracts';
 import { HearthRuntimeError } from '../errors';
 import { ClaudeAdapter, mapClaudeAuth, parseClaudeAuthStatus } from './claude';
-import { claudeManifestModels, claudeModelsFromSdk } from './claude-model-catalog';
+import { claudeModelsFromSdk } from './claude-model-catalog';
 import { CodexAdapter, hasCodexRolloutOwner, mapCodexAuth } from './codex';
 import { CodexAppServerClient } from './codex/client';
 import { OpenCodeAdapter } from './opencode';
@@ -1174,6 +1174,24 @@ describe('provider regression coverage', () => {
     });
   });
 
+  test('Codex model details stop on a repeated cursor', async () => {
+    const adapter = new CodexAdapter(config('codex'));
+    const requests: unknown[] = [];
+    (adapter as any).withClient = async (operation: (client: unknown) => Promise<unknown>) =>
+      operation({
+        request: async (_method: string, params: unknown) => {
+          requests.push(params);
+          return { data: [{ model: `model-${requests.length}` }], nextCursor: 'repeat' };
+        },
+      });
+    const details = (await adapter.modelDetails(true)) as { models: unknown[] };
+    expect(details.models).toHaveLength(2);
+    expect(requests).toEqual([
+      { includeHidden: true, limit: 100 },
+      { includeHidden: true, cursor: 'repeat', limit: 100 },
+    ]);
+  });
+
   test('Codex keeps model/list order even when its default row is later', async () => {
     const adapter = new CodexAdapter(config('codex'));
     const models = await (adapter as any).listModelsWithClient({
@@ -1365,29 +1383,59 @@ describe('provider regression coverage', () => {
     });
   });
 
-  test('Claude catalog keeps its maintained order and model-specific capabilities', () => {
-    const models = claudeManifestModels('2.1.219');
-    expect(models.slice(0, 3).map((model) => model.id)).toEqual([
-      'claude-opus-5',
-      'claude-fable-5-1',
-      'claude-fable-5',
+  test('Claude preserves SDK order and gates synthetic efforts to known models', () => {
+    const models = claudeModelsFromSdk([
+      { value: 'default', resolvedModel: 'claude-opus-5' },
+      {
+        value: 'custom',
+        resolvedModel: 'gateway/custom',
+        supportsEffort: true,
+        supportedEffortLevels: ['low', 'xhigh'],
+      },
+      {
+        value: 'opus',
+        resolvedModel: 'claude-opus-5',
+        supportsEffort: true,
+        supportedEffortLevels: ['low', 'medium', 'high', 'xhigh'],
+        supportsFastMode: true,
+      },
+      { value: 'haiku', resolvedModel: 'claude-haiku-4-5' },
     ]);
-    expect(models[0]).toMatchObject({
-      description: 'For complex agentic coding and enterprise work',
+    expect(models.map(({ id }) => id)).toEqual([
+      'gateway/custom',
+      'claude-opus-5',
+      'claude-haiku-4-5',
+    ]);
+    expect(models[0]?.reasoningEfforts).toEqual(['low', 'xhigh']);
+    expect(models[1]).toMatchObject({
       isDefault: true,
-      reasoningEfforts: ['off', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
-      defaultReasoningEffort: 'high',
+      reasoningEfforts: ['off', 'low', 'medium', 'high', 'xhigh', 'ultracode'],
       serviceTiers: ['fast'],
     });
-    expect(models.find((model) => model.id === 'claude-fable-5-1')).toMatchObject({
-      reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
-      serviceTiers: [],
+    expect(models[2]?.reasoningEfforts).toEqual([]);
+  });
+
+  test('Claude reports discovery failure without substituting manifest models', async () => {
+    const adapter = new ClaudeAdapter({ ...config('claude'), binaryPath: process.execPath });
+    (adapter as any).discoverModels = async () => {
+      throw new Error('SDK model discovery failed');
+    };
+    const snapshot = await adapter.probe(new AbortController().signal);
+    expect(snapshot).toMatchObject({
+      status: 'error',
+      installed: true,
+      models: [],
+      message: 'SDK model discovery failed',
     });
-    expect(models.find((model) => model.id === 'claude-opus-4-7')?.serviceTiers).toEqual([]);
-    expect(models.find((model) => model.id === 'claude-opus-4-6')?.serviceTiers).toEqual([]);
-    expect(claudeManifestModels('2.1.168').some((model) => model.id === 'claude-fable-5')).toBe(
-      false,
-    );
+  });
+
+  test('Pi does not substitute a fixed-effort SDK catalog after RPC failure', async () => {
+    const adapter = new PiAdapter({ ...config('pi'), binaryPath: process.execPath });
+    (adapter as any).discoverModelsWithRpc = async () => {
+      throw new Error('Pi RPC model discovery failed');
+    };
+    const snapshot = await adapter.probe(new AbortController().signal);
+    expect(snapshot).toMatchObject({ status: 'error', models: [] });
   });
 
   test('Codex maps account plans without forwarding account payload fields', () => {
@@ -1688,7 +1736,7 @@ describe('provider regression coverage', () => {
     ]);
   });
 
-  test('Pi sorts RPC models and excludes unavailable thinking levels', () => {
+  test('Pi preserves RPC model order and excludes unavailable thinking levels', () => {
     const adapter = new PiAdapter(config('pi'));
     const models = (adapter as any).parseRpcModels(
       {
@@ -1707,8 +1755,8 @@ describe('provider regression coverage', () => {
       },
       undefined,
     );
-    expect(models.map((model: ProviderModel) => model.name)).toEqual(['Alpha', 'Zulu']);
-    expect(models[1].reasoningEfforts).toEqual(['minimal', 'low', 'medium', 'high', 'xhigh']);
+    expect(models.map((model: ProviderModel) => model.name)).toEqual(['Zulu', 'Alpha']);
+    expect(models[0].reasoningEfforts).toEqual(['minimal', 'low', 'medium', 'high', 'xhigh']);
   });
 
   test('Pi remains available without account authentication', async () => {

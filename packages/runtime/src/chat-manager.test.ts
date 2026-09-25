@@ -297,6 +297,8 @@ describe('Chat command acceptance', () => {
     });
     let sendTurnCalled = false;
     let historyReads = 0;
+    let catalogReady = false;
+    let acceptedCommands = 0;
     const never = new Promise<never>(() => undefined);
     const adapter = {
       kind: 'codex' as const,
@@ -344,6 +346,7 @@ describe('Chat command acceptance', () => {
         commandId: string;
         message: ChatMessage;
       }) => {
+        acceptedCommands += 1;
         thread = ChatThreadSchema.parse({
           ...thread,
           status: 'running',
@@ -366,6 +369,8 @@ describe('Chat command acceptance', () => {
       list: () => [
         {
           instanceId: providerInstanceId,
+          status: catalogReady ? 'ready' : 'error',
+          modelsStale: !catalogReady,
           models: [
             { id: 'gpt-5.6', name: 'GPT-5.6', availability: 'available', reasoningEfforts: [] },
           ],
@@ -384,13 +389,17 @@ describe('Chat command acceptance', () => {
       checkpoints as never,
     );
 
-    const result = await manager.send({
+    const input = {
       commandId: 'command-acceptance' as never,
       threadId,
       messageId: 'message-command-acceptance' as never,
       content: 'hello',
       createdAt,
-    });
+    };
+    await expect(manager.send(input)).rejects.toMatchObject({ code: 'PROVIDER_NOT_READY' });
+    expect(acceptedCommands).toBe(0);
+    catalogReady = true;
+    const result = await manager.send(input);
     for (let index = 0; index < 10 && !sendTurnCalled; index += 1) await Promise.resolve();
 
     expect(String(result.commandId)).toBe('command-acceptance');
@@ -964,6 +973,7 @@ describe('Chat Plan implementation', () => {
       list: () => [
         {
           instanceId: providerInstanceId,
+          status: 'ready',
           models: [
             { id: 'gpt-5.6', name: 'GPT-5.6', availability: 'available', reasoningEfforts: [] },
           ],
@@ -1533,6 +1543,7 @@ describe('Chat configuration', () => {
       updatedAt: createdAt,
     });
     let providerListCalls = 0;
+    let catalogReady = true;
     const storage = {
       listPendingChatActivities: () => [],
       getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
@@ -1548,6 +1559,8 @@ describe('Chat configuration', () => {
         return [
           {
             instanceId: providerInstanceId,
+            status: catalogReady ? 'ready' : 'error',
+            modelsStale: !catalogReady,
             models: [
               {
                 id: 'gpt-5.6',
@@ -1594,6 +1607,10 @@ describe('Chat configuration', () => {
       }),
     ).toThrow('Reasoning effort max is unavailable');
     expect(providerListCalls).toBe(1);
+    catalogReady = false;
+    expect(() =>
+      (manager as any).resolveModelSelection(providerInstanceId, 'gpt-5.6', {}, false, true),
+    ).toThrow('has not completed a live model check');
     manager.close();
     eventBus.close();
   });

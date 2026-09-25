@@ -789,6 +789,8 @@
   },
   "providerModels": {
     "available": "{{count}} 個模型可用。",
+    "cachedCatalog": "快取列表；Provider 尚未就緒",
+    "cachedCount": "{{count}} 個快取模型；Provider 尚未就緒。",
     "details": "模型詳情",
     "defaultModel": "預設模型",
     "reasoningEfforts": "Reasoning Effort",

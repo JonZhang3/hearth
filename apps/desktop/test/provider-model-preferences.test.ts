@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   orderProviderModels,
+  rankProviderModelMatches,
   reorderProviderModels,
   restoreProviderModelOrder,
   selectableProviderModels,
@@ -107,5 +108,19 @@ describe('Provider model preferences', () => {
         hiddenIds: ['c'],
       }).map(({ id }) => id),
     ).toEqual(['a']);
+  });
+
+  test('ranks every Provider by the same search fields while preserving manual order on ties', () => {
+    const rows = [
+      { id: 'first', name: 'Alpha Code', provider: 'Codex' },
+      { id: 'second', name: 'Alpha Chat', provider: 'Claude' },
+      { id: 'alpha', name: 'Other', provider: 'Pi' },
+    ];
+    expect(
+      rankProviderModelMatches(rows, 'alpha', (row) => [row.name, row.id, row.provider]).map(
+        ({ id }) => id,
+      ),
+    ).toEqual(['alpha', 'first', 'second']);
+    expect(rankProviderModelMatches(rows, '', (row) => [row.name])).toEqual(rows);
   });
 });

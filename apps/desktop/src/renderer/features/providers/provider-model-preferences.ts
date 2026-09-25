@@ -122,6 +122,30 @@ export function selectableProviderModels<T extends { id: string; availability?: 
   return availableProviderModels(models, preferences).filter(({ id }) => !hidden.has(id));
 }
 
+/** Ranks matching rows consistently across Provider and cross-Provider pickers. */
+export function rankProviderModelMatches<T>(
+  items: readonly T[],
+  query: string,
+  fields: (item: T) => readonly string[],
+): T[] {
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  if (!normalizedQuery) return [...items];
+  return items
+    .map((item, index) => {
+      let score = Number.POSITIVE_INFINITY;
+      fields(item).forEach((field, fieldIndex) => {
+        const value = field.toLocaleLowerCase();
+        if (value === normalizedQuery) score = Math.min(score, fieldIndex);
+        else if (value.startsWith(normalizedQuery)) score = Math.min(score, fieldIndex + 4);
+        else if (value.includes(normalizedQuery)) score = Math.min(score, fieldIndex + 8);
+      });
+      return { item, index, score };
+    })
+    .filter(({ score }) => Number.isFinite(score))
+    .sort((left, right) => left.score - right.score || left.index - right.index)
+    .map(({ item }) => item);
+}
+
 /** Reorders one visible model onto another visible model without mutating the catalog. */
 export function reorderProviderModels<T extends { id: string }>(
   models: readonly T[],

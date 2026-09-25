@@ -417,6 +417,11 @@ export class ProviderRegistry {
   /** Resolves the application default for a newly created Chat without rewriting a stale preference. */
   resolveDefaultChatSelection(): ModelSelection | null {
     const preferred = this.storage.getProviderApplicationSettings().defaultChatModel;
+    const snapshot = preferred ? this.snapshots.get(preferred.instanceId) : undefined;
+    if (preferred && snapshot?.modelsStale && this.isKnownSelection(preferred)) {
+      const model = snapshot.models.find(({ id }) => id === preferred.model)!;
+      return normalizeModelSelection(preferred, model);
+    }
     return (
       (preferred ? this.resolveOperationalSelection(preferred) : null) ??
       this.firstOperationalSelection()
@@ -714,12 +719,14 @@ export class ProviderRegistry {
         models: discoveredModels,
         discoveredAt,
       });
-      snapshot = { ...snapshot, models: discoveredModels };
+      snapshot = { ...snapshot, models: discoveredModels, modelsStale: false };
     } else if (
       previousModels.length > 0 &&
       (adapter.kind !== 'opencode' || snapshot.status !== 'ready')
     ) {
-      snapshot = { ...snapshot, models: previousModels };
+      snapshot = { ...snapshot, models: previousModels, modelsStale: true };
+    } else {
+      snapshot = { ...snapshot, modelsStale: false };
     }
     this.snapshots.set(adapter.config.instanceId, snapshot);
     this.settledAdapterGenerations.set(adapter.config.instanceId, adapterGeneration);
@@ -966,6 +973,8 @@ export class ProviderRegistry {
       this.snapshots.set(adapter.config.instanceId, {
         ...cached.snapshot,
         displayName: adapter.config.displayName,
+        status: 'checking',
+        modelsStale: cached.snapshot.models.length > 0,
       });
       return;
     }
@@ -979,6 +988,7 @@ export class ProviderRegistry {
     this.snapshots.set(adapter.config.instanceId, {
       ...this.checkingSnapshot(adapter.config),
       models: catalog.models,
+      modelsStale: true,
       checkedAt: catalog.discoveredAt,
     });
   }

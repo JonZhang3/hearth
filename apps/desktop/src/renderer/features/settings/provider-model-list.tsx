@@ -215,7 +215,9 @@ export const ProviderModelList = memo(function ProviderModelList({
           {t('settings.providers.models')}
         </h3>
         <p className="text-muted-foreground/80">
-          {t('providerModels.available', { count: availableModels.length })}
+          {entry.snapshot?.modelsStale && availableModels.length > 0
+            ? t('providerModels.cachedCount', { count: availableModels.length })
+            : t('providerModels.available', { count: availableModels.length })}
         </p>
       </header>
 

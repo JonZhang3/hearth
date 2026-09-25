@@ -37,6 +37,7 @@ import { useTranslation } from 'react-i18next';
 
 import { ProviderIcon } from './provider-icons';
 import { visibleModelDescription } from './provider-model-description';
+import { rankProviderModelMatches } from './provider-model-preferences';
 import {
   ProviderModelTriggerButton,
   useProviderModelCatalog,
@@ -546,16 +547,17 @@ function ModelsScreen({
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const normalizedQuery = query.trim().toLocaleLowerCase();
-  const visibleModels = normalizedQuery
-    ? models.filter(({ model }) =>
-        `${model.name} ${model.id}`.toLocaleLowerCase().includes(normalizedQuery),
-      )
-    : models;
+  const visibleModels = rankProviderModelMatches(models, normalizedQuery, (item) => [
+    item.model.name,
+    item.model.id,
+    item.entry.config.displayName,
+    visibleModelDescription(item.model) ?? '',
+  ]);
   return (
     <div className="flex max-h-[360px] flex-col">
       <ScreenHeader
         title={t('chatComposer.selectModel')}
-        description={entry.config.displayName}
+        description={`${entry.config.displayName}${entry.snapshot?.modelsStale ? ` · ${t('providerModels.cachedCatalog')}` : ''}`}
         showDivider={models.length <= 10}
         onBack={onBack}
       />

@@ -2202,6 +2202,14 @@ export class ChatManager {
       );
     if (this.revertingWorkspaces.has(before.workspaceId))
       throw new HearthRuntimeError('CHAT_REVERT_BUSY', 'A Workspace rollback is in progress.');
+    if (before.providerInstanceId && before.modelId)
+      this.resolveModelSelection(
+        before.providerInstanceId,
+        before.modelId,
+        before.modelOptions,
+        false,
+        true,
+      );
     const message = ChatMessageSchema.parse({
       id: input.messageId,
       threadId: before.id,
@@ -2271,6 +2279,7 @@ export class ChatManager {
         thread.modelId,
         thread.modelOptions,
         false,
+        true,
       );
       await this.ensureProviderSession(thread, workspace.path, modelSelection);
       if (this.checkpoints) {
@@ -3187,12 +3196,18 @@ export class ChatManager {
     modelId: string,
     modelOptions: NonNullable<ChatThreadConfigurationInput['modelOptions']>,
     rejectUnsupportedEffort: boolean,
+    requireReady = false,
   ) {
     const snapshot = this.providers.list().find((candidate) => candidate.instanceId === instanceId);
     if (!snapshot)
       throw new HearthRuntimeError(
         'PROVIDER_NOT_FOUND',
         `Provider instance ${instanceId} is unavailable.`,
+      );
+    if (requireReady && (snapshot.status !== 'ready' || snapshot.modelsStale))
+      throw new HearthRuntimeError(
+        'PROVIDER_NOT_READY',
+        `Provider instance ${instanceId} has not completed a live model check.`,
       );
     const model = snapshot.models.find(
       (candidate) => candidate.id === modelId && candidate.availability !== 'unavailable',

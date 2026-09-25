@@ -789,6 +789,8 @@
   },
   "providerModels": {
     "available": "{{count}} 个模型可用。",
+    "cachedCatalog": "缓存列表；Provider 尚未就绪",
+    "cachedCount": "{{count}} 个缓存模型；Provider 尚未就绪。",
     "details": "模型详情",
     "defaultModel": "默认模型",
     "reasoningEfforts": "Reasoning Effort",

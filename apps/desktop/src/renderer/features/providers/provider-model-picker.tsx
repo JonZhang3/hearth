@@ -34,6 +34,7 @@ import { visibleModelDescription } from './provider-model-description';
 import {
   availableProviderModels,
   PROVIDER_MODEL_PREFERENCES_CHANGED,
+  rankProviderModelMatches,
   readProviderModelPreferences,
   writeProviderModelPreferences,
 } from './provider-model-preferences';
@@ -333,33 +334,14 @@ export function ProviderModelMenuContent({
         activeGroup === 'favorites' ? !item.favorite : item.entry.config.instanceId !== activeGroup
       )
         return false;
-      if (!deferredQuery) return true;
-      return `${item.model.name} ${item.model.id} ${visibleModelDescription(item.model) ?? ''} ${item.entry.config.displayName}`
-        .toLocaleLowerCase()
-        .includes(deferredQuery);
+      return true;
     });
-    if (
-      !deferredQuery ||
-      (activeGroup !== 'favorites' && filtered[0]?.entry.config.kind === 'codex')
-    )
-      return filtered;
-    const score = (item: PickerModel) => {
-      const fields = [
-        item.model.name,
-        item.model.id,
-        item.entry.config.displayName,
-        visibleModelDescription(item.model) ?? '',
-      ];
-      let best = 12;
-      for (let index = 0; index < fields.length; index += 1) {
-        const value = fields[index]!.toLocaleLowerCase();
-        if (value === deferredQuery) best = Math.min(best, index);
-        else if (value.startsWith(deferredQuery)) best = Math.min(best, index + 4);
-        else if (value.includes(deferredQuery)) best = Math.min(best, index + 8);
-      }
-      return best;
-    };
-    return filtered.toSorted((left, right) => score(left) - score(right));
+    return rankProviderModelMatches(filtered, deferredQuery, (item) => [
+      item.model.name,
+      item.model.id,
+      item.entry.config.displayName,
+      visibleModelDescription(item.model) ?? '',
+    ]);
   }, [activeGroup, deferredQuery, models]);
   const virtualizer = useVirtualizer({
     count: visibleModels.length,
@@ -518,6 +500,9 @@ export function ProviderModelMenuContent({
                           />
                           <span className="truncate">
                             {item.entry.config.displayName}
+                            {item.entry.snapshot?.modelsStale
+                              ? ` · ${t('providerModels.cachedCatalog')}`
+                              : ''}
                             {description ? ` · ${description}` : ''}
                           </span>
                         </span>

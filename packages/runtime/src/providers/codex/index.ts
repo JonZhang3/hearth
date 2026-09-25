@@ -1007,20 +1007,7 @@ export class CodexAdapter implements ProviderAdapter {
 
   async modelDetails(includeHidden = false): Promise<unknown> {
     return this.withClient(async (client) => {
-      const models: unknown[] = [];
-      let cursor: string | undefined;
-      do {
-        const page = CodexModelListResultSchema.parse(
-          await client.request('model/list', {
-            includeHidden,
-            ...(cursor ? { cursor } : {}),
-            limit: 100,
-          }),
-        );
-        models.push(...(page.data ?? page.models ?? []));
-        cursor = page.nextCursor ?? undefined;
-      } while (cursor);
-      return { models };
+      return { models: await this.listModelRecordsWithClient(client, includeHidden) };
     });
   }
 
@@ -1220,20 +1207,33 @@ export class CodexAdapter implements ProviderAdapter {
     });
   }
 
-  private async listModelsWithClient(client: CodexAppServerClient): Promise<ProviderModel[]> {
-    const models: ProviderModel[] = [];
+  /** Applies the same pagination guard to public details and the selectable catalog. */
+  private async listModelRecordsWithClient(
+    client: CodexAppServerClient,
+    includeHidden?: boolean,
+  ): Promise<unknown[]> {
+    const records: unknown[] = [];
     let cursor: string | undefined;
     const visitedCursors = new Set<string>();
     for (let pageIndex = 0; pageIndex < MAX_MODEL_LIST_PAGES; pageIndex += 1) {
       const page = CodexModelListResultSchema.parse(
-        await client.request('model/list', { ...(cursor ? { cursor } : {}), limit: 100 }),
+        await client.request('model/list', {
+          ...(includeHidden === undefined ? {} : { includeHidden }),
+          ...(cursor ? { cursor } : {}),
+          limit: 100,
+        }),
       );
-      models.push(...this.parseModels(page));
+      records.push(...(page.data ?? page.models ?? []));
       const nextCursor = page.nextCursor ?? undefined;
       if (!nextCursor || visitedCursors.has(nextCursor)) break;
       visitedCursors.add(nextCursor);
       cursor = nextCursor;
     }
+    return records;
+  }
+
+  private async listModelsWithClient(client: CodexAppServerClient): Promise<ProviderModel[]> {
+    const models = this.parseModels({ data: await this.listModelRecordsWithClient(client) });
     const unique = [...new Map(models.map((model) => [model.id, model])).values()];
     return unique;
   }

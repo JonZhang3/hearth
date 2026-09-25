@@ -174,6 +174,8 @@ export const ProviderSnapshotSchema = z.object({
   version: z.string().nullable(),
   message: z.string().optional(),
   models: z.array(ProviderModelSchema),
+  /** True when models come from the last successful discovery rather than this probe. */
+  modelsStale: z.boolean().optional(),
   capabilities: ProviderCapabilitiesSchema,
   checkedAt: z.string().datetime(),
 });

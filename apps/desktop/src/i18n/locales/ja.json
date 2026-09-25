@@ -806,6 +806,8 @@
   },
   "providerModels": {
     "available": "{{count}} 個のモデルを利用できます。",
+    "cachedCatalog": "キャッシュ済みの一覧・Provider は未準備",
+    "cachedCount": "キャッシュ済みモデル {{count}} 件・Provider は未準備です。",
     "details": "モデルの詳細",
     "defaultModel": "デフォルトモデル",
     "reasoningEfforts": "Reasoning Effort",

@@ -1,21 +1,14 @@
-import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import type { ProviderInstanceConfig, ProviderModel } from '@hearth/contracts';
+import type { ProviderModel } from '@hearth/contracts';
 import { REASONING_EFFORT_OFF } from '@hearth/core';
-import { providerEnvironment } from './shared';
 
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 type ClaudeModelEntry = {
   id: string;
   name: string;
   description: string;
-  minVersion?: string;
   efforts?: readonly Effort[];
   defaultEffort?: Effort;
   thinkingOff?: boolean;
-  fast?: boolean;
-  defaultPriority?: number;
 };
 
 const standard = ['low', 'medium', 'high', 'max'] as const;
@@ -25,26 +18,27 @@ export const CLAUDE_ULTRACODE_EFFORT = 'ultracode';
 /** Model descriptions come from Claude Platform documentation; capabilities follow the maintained catalog. */
 const MODELS: readonly ClaudeModelEntry[] = [
   {
+    id: 'claude-opus-5-5',
+    name: 'Opus 5.5',
+    description: 'For long-running agentic coding and knowledge work',
+    efforts: extended,
+    defaultEffort: 'medium',
+  },
+  {
     id: 'claude-opus-5-5[1m]',
     name: 'Opus 5.5 1M',
     // https://platform.claude.com/docs/en/models/overview
     description: 'For long-running agentic coding and knowledge work',
-    minVersion: '2.1.280',
     efforts: extended,
     defaultEffort: 'medium',
-    fast: true,
-    defaultPriority: 3,
   },
   {
     id: 'claude-opus-5',
     name: 'Opus 5',
     // https://platform.claude.com/docs/en/about-claude/models/whats-new-claude-4-7
     description: 'For complex agentic coding and enterprise work',
-    minVersion: '2.1.219',
     efforts: extended,
     thinkingOff: true,
-    fast: true,
-    defaultPriority: 2,
   },
   {
     id: 'claude-fable-5-1',
@@ -58,7 +52,6 @@ const MODELS: readonly ClaudeModelEntry[] = [
     name: 'Fable 5',
     // https://platform.claude.com/docs/en/models/fable-5/introducing-claude-fable-5-and-claude-mythos-5
     description: 'Built for demanding reasoning and long-horizon agentic work',
-    minVersion: '2.1.169',
     efforts: extended,
   },
   {
@@ -68,7 +61,6 @@ const MODELS: readonly ClaudeModelEntry[] = [
     description: 'For complex agentic coding and enterprise work',
     efforts: extended,
     thinkingOff: true,
-    fast: true,
   },
   {
     id: 'claude-opus-4-8',
@@ -76,8 +68,6 @@ const MODELS: readonly ClaudeModelEntry[] = [
     description: 'For complex agentic coding and enterprise work',
     efforts: extended,
     thinkingOff: true,
-    fast: true,
-    defaultPriority: 1,
   },
   {
     id: 'claude-sonnet-5',
@@ -145,7 +135,7 @@ const MODELS: readonly ClaudeModelEntry[] = [
   },
 ];
 
-/** Uses SDK model metadata for availability and capabilities; only official copy supplies descriptions. */
+/** Uses SDK models for availability, order, and native capabilities; curated entries only add copy and explicitly supported synthetic efforts. */
 export function claudeModelsFromSdk(values: unknown[]): ProviderModel[] {
   const records = values.filter((value): value is Record<string, unknown> =>
     Boolean(value && typeof value === 'object' && !Array.isArray(value)),
@@ -166,7 +156,7 @@ export function claudeModelsFromSdk(values: unknown[]): ProviderModel[] {
     // Generic aliases must resolve before they can become a persisted model selection.
     const id = resolved || (value.startsWith('claude-') ? value : undefined);
     if (!id || models.has(id)) continue;
-    const baseId = id.replace(/-\d{8}$/, '');
+    const baseId = id.replace(/-\d{8}(?=\[1m\]$|$)/, '');
     const official =
       MODELS.find((entry) => entry.id === baseId) ??
       MODELS.find((entry) => entry.id === baseId.replace(/\[1m\]$/i, ''));
@@ -193,7 +183,9 @@ export function claudeModelsFromSdk(values: unknown[]): ProviderModel[] {
       reasoningEfforts: [
         ...(efforts.length > 0 && official?.thinkingOff ? [REASONING_EFFORT_OFF] : []),
         ...efforts,
-        ...(efforts.includes('xhigh') ? [CLAUDE_ULTRACODE_EFFORT] : []),
+        ...(efforts.includes('xhigh') && official?.efforts?.includes('xhigh')
+          ? [CLAUDE_ULTRACODE_EFFORT]
+          : []),
       ],
       defaultReasoningEffort:
         official?.defaultEffort && efforts.includes(official.defaultEffort)
@@ -207,92 +199,4 @@ export function claudeModelsFromSdk(values: unknown[]): ProviderModel[] {
     });
   }
   return [...models.values()];
-}
-
-const SETTINGS_MODEL_KEYS = [
-  'ANTHROPIC_MODEL',
-  'ANTHROPIC_SMALL_FAST_MODEL',
-  'ANTHROPIC_DEFAULT_OPUS_MODEL',
-  'ANTHROPIC_DEFAULT_SONNET_MODEL',
-  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-] as const;
-
-function supportedByVersion(model: ClaudeModelEntry, version: string | null): boolean {
-  if (!model.minVersion || !version) return true;
-  const actual = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(version)?.slice(1).map(Number);
-  const minimum = model.minVersion.split('.').map(Number);
-  if (!actual) return false;
-  for (let index = 0; index < 3; index += 1) {
-    if (actual[index]! !== minimum[index]!) return actual[index]! > minimum[index]!;
-  }
-  return true;
-}
-
-export function claudeManifestModels(version: string | null): ProviderModel[] {
-  const available = MODELS.filter((model) => supportedByVersion(model, version));
-  const defaultModel = available.reduce<ClaudeModelEntry | undefined>(
-    (selected, model) =>
-      (model.defaultPriority ?? 0) > (selected?.defaultPriority ?? 0) ? model : selected,
-    undefined,
-  );
-  return available.map((model) => ({
-    id: model.id,
-    name: model.name,
-    description: model.description,
-    provider: 'anthropic',
-    reasoning: Boolean(model.efforts),
-    isDefault: model === defaultModel,
-    reasoningEfforts: model.efforts
-      ? [
-          ...(model.thinkingOff ? [REASONING_EFFORT_OFF] : []),
-          ...model.efforts,
-          ...(model.efforts.includes('xhigh') ? [CLAUDE_ULTRACODE_EFFORT] : []),
-        ]
-      : [],
-    defaultReasoningEffort: model.efforts ? (model.defaultEffort ?? 'high') : undefined,
-    supportsAutoReasoning: Boolean(model.efforts),
-    serviceTiers: model.fast ? ['fast'] : [],
-    availability: 'available',
-  }));
-}
-
-/** User-configured IDs are appended after maintained models, preserving settings order. */
-export async function claudeModelsWithSettings(
-  config: ProviderInstanceConfig,
-  version: string | null,
-): Promise<ProviderModel[]> {
-  const models = claudeManifestModels(version);
-  const environment = providerEnvironment(config);
-  const settingsPath = join(
-    environment.CLAUDE_CONFIG_DIR || join(environment.HOME || homedir(), '.claude'),
-    'settings.json',
-  );
-  let settings: unknown;
-  try {
-    settings = JSON.parse(await readFile(settingsPath, 'utf8'));
-  } catch {
-    return models;
-  }
-  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return models;
-  const record = settings as Record<string, unknown>;
-  const env =
-    record.env && typeof record.env === 'object' && !Array.isArray(record.env)
-      ? (record.env as Record<string, unknown>)
-      : {};
-  for (const value of [record.model, ...SETTINGS_MODEL_KEYS.map((key) => env[key])]) {
-    if (typeof value !== 'string' || !value.trim()) continue;
-    const id = value.trim();
-    if (models.some((model) => model.id === id)) continue;
-    models.push({
-      id,
-      name: id,
-      provider: 'anthropic',
-      isDefault: false,
-      reasoningEfforts: [],
-      supportsAutoReasoning: false,
-      serviceTiers: [],
-      availability: 'available',
-    });
-  }
-  return models;
 }

@@ -808,6 +808,8 @@
   },
   "providerModels": {
     "available": "{{count}} models available.",
+    "cachedCatalog": "Cached list; Provider is not ready",
+    "cachedCount": "{{count}} cached models; Provider is not ready.",
     "details": "Model details",
     "defaultModel": "Default model",
     "reasoningEfforts": "Reasoning efforts",

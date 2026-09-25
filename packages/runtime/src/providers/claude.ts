@@ -61,11 +61,7 @@ import {
 } from './shared';
 import type { CommandResult } from './shared';
 import { inspectNativeSessionProcess } from './native-session-access.ts';
-import {
-  CLAUDE_ULTRACODE_EFFORT,
-  claudeModelsFromSdk,
-  claudeModelsWithSettings,
-} from './claude-model-catalog.ts';
+import { CLAUDE_ULTRACODE_EFFORT, claudeModelsFromSdk } from './claude-model-catalog.ts';
 
 type DecisionResolver = (value: unknown) => void;
 type ClaudeHistoryReader = typeof getSessionMessages;
@@ -437,10 +433,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       );
       const version = output.stdout.trim() || output.stderr.trim() || null;
       if (authEvidence.status === 'unauthenticated') {
-        const models = await claudeModelsWithSettings(this.config, version);
-        this.fastModeModelIds = new Set(
-          models.filter((model) => model.serviceTiers.length).map((model) => model.id),
-        );
+        this.fastModeModelIds.clear();
         return {
           instanceId: this.config.instanceId,
           kind: 'claude',
@@ -449,19 +442,32 @@ export class ClaudeAdapter implements ProviderAdapter {
           installed: true,
           auth: mapClaudeAuth(undefined, authEvidence),
           version,
-          models,
+          models: [],
           capabilities: this.capabilities,
           checkedAt,
         };
       }
-      const discovery = await this.discoverModels(signal).catch((error) => ({
-        account: undefined,
-        models: [] as ProviderModel[],
-        message: error instanceof Error ? error.message : String(error),
-      }));
-      const models = discovery.models.length
-        ? discovery.models
-        : await claudeModelsWithSettings(this.config, version);
+      let discovery: { account: unknown; models: ProviderModel[] };
+      try {
+        discovery = await this.discoverModels(signal);
+        if (discovery.models.length === 0) throw new Error('Claude returned no models.');
+      } catch (error) {
+        this.fastModeModelIds.clear();
+        return {
+          instanceId: this.config.instanceId,
+          kind: 'claude',
+          displayName: this.config.displayName,
+          status: 'error',
+          installed: true,
+          auth: mapClaudeAuth(undefined, authEvidence),
+          version,
+          models: [],
+          capabilities: this.capabilities,
+          checkedAt,
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
+      const models = discovery.models;
       this.fastModeModelIds = new Set(
         models.filter((model) => model.serviceTiers.length).map((model) => model.id),
       );
@@ -477,7 +483,6 @@ export class ClaudeAdapter implements ProviderAdapter {
         models,
         capabilities: this.capabilities,
         checkedAt,
-        ...('message' in discovery ? { message: discovery.message } : {}),
       };
     } catch (error) {
       return {
@@ -524,15 +529,15 @@ export class ClaudeAdapter implements ProviderAdapter {
     try {
       const initialization = asRecord(await runtime.initializationResult());
       const listed = await runtime.supportedModels().catch(() => undefined);
+      const nativeModels =
+        Array.isArray(listed) && listed.length > 0
+          ? listed
+          : Array.isArray(initialization?.models)
+            ? initialization.models
+            : [];
       return {
         account: initialization?.account,
-        models: claudeModelsFromSdk(
-          Array.isArray(listed) && listed.length > 0
-            ? listed
-            : Array.isArray(initialization?.models)
-              ? initialization.models
-              : [],
-        ),
+        models: claudeModelsFromSdk(nativeModels),
       };
     } finally {
       signal.removeEventListener('abort', abort);

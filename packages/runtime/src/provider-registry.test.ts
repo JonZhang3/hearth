@@ -691,12 +691,13 @@ describe('Provider settings registry', () => {
 
     internal.hydrateCachedSnapshot(adapter);
     expect(registry.list()[0]?.models.map(({ id }) => id)).toEqual(['cached-model']);
+    expect(registry.list()[0]?.modelsStale).toBe(true);
 
     const [snapshot] = await registry.refresh(config.instanceId);
     expect(snapshot?.models.map(({ id }) => id)).toEqual(['cached-model']);
   });
 
-  test('keeps a cached ready snapshot visible but non-operational until a live probe succeeds', async () => {
+  test('marks a cached snapshot checking and non-operational until a live probe succeeds', async () => {
     const config = ProviderInstanceConfigSchema.parse({ ...TEXT_GENERATION_CONFIG });
     const model: ProviderModel = {
       id: 'cached-model',
@@ -708,9 +709,11 @@ describe('Provider settings registry', () => {
       availability: 'available',
     };
     let probeStatus: 'ready' | 'error' = 'ready';
+    const cachedDefault = { instanceId: config.instanceId, model: model.id };
     const storage: any = {
       listProviders: () => [config],
-      getProviderApplicationSettings: () => ProviderApplicationSettingsSchema.parse({}),
+      getProviderApplicationSettings: () =>
+        ProviderApplicationSettingsSchema.parse({ defaultChatModel: cachedDefault }),
       saveProviderApplicationSettings: (settings: unknown) => settings,
     };
     const registry = new ProviderRegistry(storage, { publish: () => undefined } as never);
@@ -754,12 +757,18 @@ describe('Provider settings registry', () => {
     });
 
     internal.hydrateCachedSnapshot(adapter);
-    expect(registry.list()[0]?.status).toBe('ready');
+    expect(registry.list()[0]?.status).toBe('checking');
+    expect(registry.list()[0]?.modelsStale).toBe(true);
+    expect(internal.isKnownSelection({ instanceId: config.instanceId, model: model.id })).toBe(
+      true,
+    );
+    expect(registry.resolveDefaultChatSelection()).toEqual(cachedDefault);
     expect(
       internal.isOperationalSelection({ instanceId: config.instanceId, model: model.id }),
     ).toBe(false);
 
     await registry.refresh(config.instanceId);
+    expect(registry.list()[0]?.modelsStale).toBe(false);
     expect(
       internal.isOperationalSelection({ instanceId: config.instanceId, model: model.id }),
     ).toBe(true);
@@ -767,6 +776,8 @@ describe('Provider settings registry', () => {
     probeStatus = 'error';
     await registry.refresh(config.instanceId);
     expect(registry.list()[0]?.models).toEqual([model]);
+    expect(registry.list()[0]?.modelsStale).toBe(true);
+    expect(registry.resolveDefaultChatSelection()).toEqual(cachedDefault);
     expect(
       internal.isOperationalSelection({ instanceId: config.instanceId, model: model.id }),
     ).toBe(false);
