@@ -113,7 +113,7 @@
     "draftBusy": "この Chat の下書きは処理中です。少し待ってから再試行してください。",
     "suggestions": "入力候補",
     "remove": "添付を削除",
-    "attachImage": "画像を添付",
+    "openActions": "機能メニューを開く",
     "uploadAttachment": "添付ファイルをアップロード",
     "uploadAttachmentDescription": "画像またはファイルをアップロード",
     "close": "閉じる",

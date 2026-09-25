@@ -18,6 +18,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
+  Add01Icon,
   Attachment01Icon,
   Brain01Icon,
   Cancel01Icon,
@@ -58,6 +59,7 @@ import {
 } from './chat-composer-nodes';
 import {
   detectComposerTrigger,
+  reconcileComposerTrigger,
   resolveInlineRanges,
   type ComposerTrigger,
 } from './chat-composer-document';
@@ -145,12 +147,12 @@ function ComposerEditor(props: ChatComposerProps) {
   const browserAnnotationImageIds = new Set(
     browserAnnotations.map((context) => context.browserAnnotation?.imageId).filter(Boolean),
   );
-  const inputRef = useRef<HTMLInputElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const dismissedTrigger = useRef<string | null>(null);
+  const triggerBehindButtonMenu = useRef<ComposerTrigger | null>(null);
   const [searchStatus, setSearchStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [items, setItems] = useState<ComposerMenuItem[]>([]);
   const [activeId, setActiveId] = useState('');
@@ -554,14 +556,22 @@ function ComposerEditor(props: ChatComposerProps) {
       () => {
         const currentSelection = $getSelection();
         if (!$isRangeSelection(currentSelection) || !currentSelection.isCollapsed()) return false;
-        const current = detectComposerTrigger(
-          $getRoot().getTextContent(),
-          composerPointOffset(currentSelection.anchor),
-          readComposerReferences().ranges,
-        );
-        if (!current || current.start !== trigger.start || current.query !== trigger.query)
+        const openedFromButton = trigger.source === 'button';
+        const current = openedFromButton
+          ? null
+          : detectComposerTrigger(
+              $getRoot().getTextContent(),
+              composerPointOffset(currentSelection.anchor),
+              readComposerReferences().ranges,
+            );
+        if (
+          !openedFromButton &&
+          (!current || current.start !== trigger.start || current.query !== trigger.query)
+        )
           return false;
-        const selection = selectComposerRange(current.start, current.end);
+        const selection = openedFromButton
+          ? currentSelection
+          : selectComposerRange(current!.start, current!.end);
         if (item.kind === 'action') {
           selection.insertText('');
           if (item.id === 'model' || item.id === 'reasoning')
@@ -628,6 +638,11 @@ function ComposerEditor(props: ChatComposerProps) {
   // Consume completion and send keys before Lexical inserts a paragraph or changes the active trigger.
   keyHandler.current = (event) => {
     if (event.isComposing || editor.isComposing()) return false;
+    if (
+      trigger?.source === 'button' &&
+      !['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)
+    )
+      setTrigger(null);
     if (trigger && ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) {
       event.preventDefault();
       if (event.key === 'Escape') {
@@ -902,11 +917,7 @@ function ComposerEditor(props: ChatComposerProps) {
               const signature = JSON.stringify(next);
               if (dismissedTrigger.current !== signature) dismissedTrigger.current = null;
               setTrigger((previous) =>
-                JSON.stringify(previous) === signature
-                  ? previous
-                  : dismissedTrigger.current === signature
-                    ? null
-                    : next,
+                reconcileComposerTrigger(previous, next, dismissedTrigger.current),
               );
               if ($isRangeSelection(selection)) {
                 const first = composerPointOffset(selection.anchor),
@@ -943,26 +954,32 @@ function ComposerEditor(props: ChatComposerProps) {
         </p>
       ) : null}
       <div className="flex items-center gap-1 p-2">
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          accept="image/png,image/jpeg,image/gif,image/webp"
-          className="hidden"
-          onChange={(event) => {
-            void addImages(Array.from(event.target.files ?? []));
-            event.target.value = '';
-          }}
-        />
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label={t('chatComposer.attachImage')}
-          disabled={uploading || props.readOnly || state?.snapshot?.capabilities?.images === false}
-          onClick={() => inputRef.current?.click()}
+          aria-label={t('chatComposer.openActions')}
+          aria-expanded={trigger?.source === 'button'}
+          aria-haspopup="listbox"
+          disabled={props.readOnly}
+          onClick={() => {
+            if (trigger?.source === 'button') {
+              // Refocusing emits an OnChange; suppress the text trigger that was present before
+              // opening so the button remains a true toggle when the draft ends in `/`, `@`, or `$`.
+              dismissedTrigger.current = JSON.stringify(triggerBehindButtonMenu.current);
+              triggerBehindButtonMenu.current = null;
+              setTrigger(null);
+              editor.focus();
+            } else {
+              triggerBehindButtonMenu.current = trigger;
+              dismissedTrigger.current = null;
+              // Focusing can refresh the text-derived trigger, so open the button menu afterward.
+              editor.focus();
+              setTrigger({ marker: '/', query: '', start: 0, end: 0, source: 'button' });
+            }
+          }}
         >
-          <HugeiconsIcon icon={Attachment01Icon} />
+          <HugeiconsIcon icon={Add01Icon} />
         </Button>
         {props.leadingAction}
         {props.trailingAction}

@@ -6,6 +6,20 @@ export interface ComposerTrigger {
   query: string;
   start: number;
   end: number;
+  /** Button-opened menus use the current caret instead of replacing text in the draft. */
+  source?: 'button';
+}
+
+/** Resolves focus-driven trigger updates without reopening a deliberately dismissed menu. */
+export function reconcileComposerTrigger(
+  previous: ComposerTrigger | null,
+  next: ComposerTrigger | null,
+  dismissedSignature: string | null,
+): ComposerTrigger | null {
+  if (previous?.source === 'button' && !next) return previous;
+  const signature = JSON.stringify(next);
+  if (JSON.stringify(previous) === signature) return previous;
+  return dismissedSignature === signature ? null : next;
 }
 
 /** Finds a trigger at a collapsed cursor without treating existing references as editable text. */

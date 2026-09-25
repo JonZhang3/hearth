@@ -1,9 +1,18 @@
 import { expect, test } from 'bun:test';
 import {
   detectComposerTrigger,
+  reconcileComposerTrigger,
   resolveInlineRanges,
 } from '../src/renderer/features/chat/chat-composer-document';
 import { createChatReferencePlugin } from '../src/renderer/features/chat/chat-markdown';
+
+test('keeps a button menu open across focus-only updates and suppresses its underlying trigger on close', () => {
+  const buttonTrigger = { marker: '/', query: '', start: 0, end: 0, source: 'button' as const };
+  const textTrigger = detectComposerTrigger('/', 1, []);
+
+  expect(reconcileComposerTrigger(buttonTrigger, null, null)).toEqual(buttonTrigger);
+  expect(reconcileComposerTrigger(null, textTrigger, JSON.stringify(textTrigger))).toBeNull();
+});
 import type { ChatContext, ChatDraftDocument } from '@hearth/contracts';
 
 const context: ChatContext = {
