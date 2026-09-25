@@ -150,7 +150,6 @@ export function claudeModelsFromSdk(values: unknown[]): ProviderModel[] {
   const records = values.filter((value): value is Record<string, unknown> =>
     Boolean(value && typeof value === 'object' && !Array.isArray(value)),
   );
-  const modelKey = (id: string) => id.replace(/\[1m\]$/i, '');
   const defaultValue = records.find((record) => record.value === 'default')?.resolvedModel;
   const defaultId = typeof defaultValue === 'string' ? defaultValue : undefined;
   const models = new Map<string, ProviderModel>();
@@ -166,10 +165,11 @@ export function claudeModelsFromSdk(values: unknown[]): ProviderModel[] {
       continue;
     // Generic aliases must resolve before they can become a persisted model selection.
     const id = resolved || (value.startsWith('claude-') ? value : undefined);
-    // The CLI lists 1M variants separately; keep its first row and concrete resolved ID.
-    if (!id || models.has(modelKey(id))) continue;
-    const baseId = modelKey(id).replace(/-\d{8}$/, '');
-    const official = MODELS.find((entry) => modelKey(entry.id) === baseId);
+    if (!id || models.has(id)) continue;
+    const baseId = id.replace(/-\d{8}$/, '');
+    const official =
+      MODELS.find((entry) => entry.id === baseId) ??
+      MODELS.find((entry) => entry.id === baseId.replace(/\[1m\]$/i, ''));
     const effortValues = Array.isArray(record.supportedEffortLevels)
       ? record.supportedEffortLevels.filter(
           (effort): effort is Effort =>
@@ -179,17 +179,17 @@ export function claudeModelsFromSdk(values: unknown[]): ProviderModel[] {
       : [];
     const efforts = record.supportsEffort === true ? effortValues : [];
     const name = official
-      ? official.name.replace(/ 1M$/, '')
+      ? official.name
       : typeof record.displayName === 'string'
         ? record.displayName
         : id;
-    models.set(modelKey(id), {
+    models.set(id, {
       id,
       name,
       ...(official ? { description: official.description } : {}),
       provider: 'anthropic',
       reasoning: efforts.length > 0,
-      isDefault: Boolean(defaultId && modelKey(id) === modelKey(defaultId)),
+      isDefault: Boolean(defaultId && id === defaultId),
       reasoningEfforts: [
         ...(efforts.length > 0 && official?.thinkingOff ? [REASONING_EFFORT_OFF] : []),
         ...efforts,

@@ -702,7 +702,11 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
     const turnId = context.session.activeTurnId ?? TurnIdSchema.parse(id());
     const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
-    if (input.modelSelection?.model && context.queryRuntime.setModel)
+    if (
+      input.modelSelection?.model &&
+      input.modelSelection.model !== context.session.modelSelection?.model &&
+      context.queryRuntime.setModel
+    )
       await context.queryRuntime.setModel(input.modelSelection.model);
     if (context.queryRuntime.setPermissionMode) {
       const permissionMode =

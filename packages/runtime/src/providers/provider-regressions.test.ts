@@ -1319,11 +1319,12 @@ describe('provider regression coverage', () => {
       'claude-opus-5-5[1m]',
       'claude-fable-5-1[1m]',
       'claude-sonnet-5',
+      'claude-sonnet-5[1m]',
       'claude-haiku-4-5-20251001',
       'z-ai/glm4.7',
     ]);
     expect(models[0]).toMatchObject({
-      name: 'Opus 5.5',
+      name: 'Opus 5.5 1M',
       isDefault: true,
       defaultReasoningEffort: 'medium',
       serviceTiers: ['fast'],
@@ -1339,22 +1340,28 @@ describe('provider regression coverage', () => {
     ]);
     expect(models[1]).toMatchObject({ name: 'Fable 5.1', serviceTiers: [] });
     expect(models[2]).toMatchObject({ name: 'Sonnet 5', serviceTiers: [] });
-    expect(models[3]?.name).toBe('Haiku 4.5');
-    expect(models[4]?.description).toBeUndefined();
+    expect(models[3]).toMatchObject({ id: 'claude-sonnet-5[1m]', name: 'Sonnet 5 1M' });
+    expect(models[4]?.name).toBe('Haiku 4.5');
+    expect(models[5]?.description).toBeUndefined();
   });
 
-  test('Claude labels an Opus alias with its resolved version without a 1M suffix', () => {
+  test('Claude preserves distinct standard and 1M models while resolving aliases', () => {
     const models = claudeModelsFromSdk([
       { value: 'default', resolvedModel: 'claude-opus-5-5' },
       { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus' },
       { value: 'opus[1m]', resolvedModel: 'claude-opus-5-5[1m]', displayName: 'Opus (1M context)' },
     ]);
-    expect(models).toHaveLength(1);
+    expect(models).toHaveLength(2);
     expect(models[0]).toMatchObject({
       id: 'claude-opus-5-5',
       name: 'Opus 5.5',
       description: 'For long-running agentic coding and knowledge work',
       isDefault: true,
+    });
+    expect(models[1]).toMatchObject({
+      id: 'claude-opus-5-5[1m]',
+      name: 'Opus 5.5 1M',
+      description: 'For long-running agentic coding and knowledge work',
     });
   });
 
