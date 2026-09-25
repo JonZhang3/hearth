@@ -136,7 +136,7 @@
     "groupSkills": "技能",
     "init": "初始化",
     "planModeDescription": "先调研并提出计划",
-    "exitPlanMode": "退出计划模式",
+    "exitPlanMode": "计划模式",
     "initDescription": "让 agent 创建 AGENTS.md",
     "reviewDescription": "附加未提交的改动以供审查",
     "reviewInstruction": "请审查此工作区中未提交的改动，并分享你的发现。",

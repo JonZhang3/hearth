@@ -51,6 +51,7 @@ import type {
 import type { RuntimeMode } from '@hearth/contracts';
 import { splitProposedPlan, splitStreamingProposedPlan, extractProposedPlan } from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
+import { BubbleBurst } from '@hearth/ui/components/motion/bubble-burst';
 import { CopyFeedbackButton } from '../../components/copy-feedback-button';
 import { EASE_OUT, EASE_OUT_CSS } from '@hearth/ui/lib/ease';
 import { animate } from 'motion/react';
@@ -1974,30 +1975,41 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                                   onSelectVariant={selectVariant}
                                 />
                                 {snapshot.thread.interactionMode === 'plan' ? (
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        variant="ghost"
-                                        size="icon-sm"
-                                        className="shrink-0 rounded-full bg-muted text-blue-600 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-400"
-                                        disabled={running || interactionModePending}
-                                        onClick={() =>
-                                          void updateModes({ interactionMode: 'default' })
-                                        }
-                                        aria-label={t('chatComposer.exitPlanMode')}
-                                        aria-pressed="true"
-                                      >
-                                        <HugeiconsIcon
-                                          icon={Task01Icon}
-                                          className="size-4"
-                                          aria-hidden="true"
-                                        />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="top">
-                                      {t('chatComposer.exitPlanMode')}
-                                    </TooltipContent>
-                                  </Tooltip>
+                                  <BubbleBurst
+                                    className="text-blue-600 dark:text-blue-400"
+                                    disabled={running || interactionModePending}
+                                    onBurst={() =>
+                                      configureChatThread(tab.threadId, {
+                                        field: 'interactionMode',
+                                        value: 'default',
+                                      })
+                                    }
+                                  >
+                                    {({ burst, bursting }) => (
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <Button
+                                            variant="ghost"
+                                            size="icon-sm"
+                                            className="rounded-full bg-muted text-current hover:text-current"
+                                            disabled={running || interactionModePending || bursting}
+                                            onClick={burst}
+                                            aria-label={t('chatComposer.exitPlanMode')}
+                                            aria-pressed="true"
+                                          >
+                                            <HugeiconsIcon
+                                              icon={Task01Icon}
+                                              className="size-4"
+                                              aria-hidden="true"
+                                            />
+                                          </Button>
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top">
+                                          {t('chatComposer.exitPlanMode')}
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    )}
+                                  </BubbleBurst>
                                 ) : null}
                                 {supportsAutoAcceptPermissions ? (
                                   <Tooltip>
