@@ -37,10 +37,13 @@ import { HearthRuntimeError } from '../../errors';
 import {
   asRecord,
   contentDeltaEvent,
+  contextUsageEvent,
   id,
   makeEventQueue,
   now,
   providerEnvironment,
+  readNonnegativeNumber,
+  readPositiveNumber,
   readString,
   runCommand,
   runCommandResult,
@@ -79,6 +82,10 @@ interface CodexContext {
   client: CodexAppServerClient;
   providerThreadId: string;
   providerTurnId?: string;
+  compactionItemIds: Set<string>;
+  manualCompaction: boolean;
+  manualCompactionCompletion?: { resolve(): void; reject(error: Error): void };
+  manualCompactionTurnIds?: Set<string>;
   pending: Map<
     string,
     {
@@ -214,6 +221,7 @@ export class CodexAdapter implements ProviderAdapter {
     resume: true,
     features: [
       'turn.steer',
+      'session.compact',
       'thread.read',
       'thread.fork',
       'thread.revert',
@@ -434,6 +442,22 @@ export class CodexAdapter implements ProviderAdapter {
             messages.push(...normalized.messages);
             activities.push(...normalized.activities);
             sourceOrdinal = normalized.nextSourceOrdinal;
+          } else if (type === 'contextCompaction') {
+            activities.push({
+              key,
+              nativeTurnId,
+              providerRefs: {
+                threadId: session.nativeSessionId,
+                ...(nativeTurnId ? { turnId: nativeTurnId } : {}),
+                itemId: key,
+              },
+              sourceOrdinal: sourceOrdinal++,
+              kind: 'compaction',
+              title: 'Context compacted',
+              status: codexItemFailed(item) ? 'failed' : 'done',
+              createdAt: timestamp,
+              payload: { trigger: 'auto' },
+            });
           } else {
             const presentation = codexToolPresentation(item);
             const failed = codexItemFailed(item);
@@ -668,7 +692,14 @@ export class CodexAdapter implements ProviderAdapter {
         createdAt: timestamp,
         updatedAt: timestamp,
       };
-      const context: CodexContext = { session, client, providerThreadId, pending: new Map() };
+      const context: CodexContext = {
+        session,
+        client,
+        providerThreadId,
+        pending: new Map(),
+        compactionItemIds: new Set(),
+        manualCompaction: false,
+      };
       this.sessions.set(input.threadId, context);
       client.onNotification((method, params) => this.handleNotification(context, method, params));
       client.onServerRequest((rpcId, method, params) =>
@@ -799,6 +830,37 @@ export class CodexAdapter implements ProviderAdapter {
       threadId: context.providerThreadId,
       turnId: context.providerTurnId,
     });
+  }
+
+  async compact(input: { threadId: ThreadId }): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    if (context.manualCompaction)
+      throw new HearthRuntimeError(
+        'COMPACTION_ALREADY_ACTIVE',
+        'Codex context compaction is already running.',
+        false,
+        'codex',
+      );
+    const completion = new Promise<void>((resolve, reject) => {
+      context.manualCompactionCompletion = { resolve, reject };
+    });
+    context.manualCompaction = true;
+    try {
+      await context.client.request(
+        'thread/compact/start',
+        { threadId: context.providerThreadId },
+        5 * 60_000,
+      );
+      await completion;
+    } catch (error) {
+      context.manualCompactionCompletion = undefined;
+      context.manualCompaction = false;
+      throw error;
+    }
+  }
+
+  async cancelCompaction(threadId: ThreadId): Promise<void> {
+    await this.stopSession(threadId);
   }
 
   async steerTurn(input: {
@@ -1159,6 +1221,11 @@ export class CodexAdapter implements ProviderAdapter {
   async stopSession(threadId: ThreadId): Promise<void> {
     const context = this.sessions.get(threadId);
     if (!context) return;
+    context.manualCompactionCompletion?.reject(
+      new Error('Codex session stopped during context compaction.'),
+    );
+    context.manualCompactionCompletion = undefined;
+    context.manualCompaction = false;
     await context.client.close();
     this.sessions.delete(threadId);
     this.queue.push(
@@ -1454,6 +1521,21 @@ export class CodexAdapter implements ProviderAdapter {
       context.pending?.clear();
       const providerStatus =
         readString(record, 'status') ?? readString(asRecord(record?.turn), 'status');
+      if (context.manualCompaction) {
+        this.settleManualCompaction(
+          context,
+          providerTurnId,
+          providerStatus === 'failed' || providerStatus === 'interrupted'
+            ? new Error(
+                readString(asRecord(asRecord(record.turn)?.error), 'message') ??
+                  `Codex context compaction ${providerStatus}.`,
+              )
+            : undefined,
+        );
+        if (providerTurnId) context.manualCompactionTurnIds?.delete(providerTurnId);
+        return;
+      }
+      if (providerTurnId && context.manualCompactionTurnIds?.delete(providerTurnId)) return;
       const eventType =
         providerStatus === 'interrupted'
           ? 'turn.interrupted'
@@ -1586,7 +1668,46 @@ export class CodexAdapter implements ProviderAdapter {
     } else if (method.startsWith('hook/')) {
       this.queue.push(runtimeEvent(this.config, 'codex.hook.updated', { method, params }, refs));
     } else if (method === 'thread/tokenUsage/updated') {
-      this.queue.push(runtimeEvent(this.config, 'codex.usage.updated', { params }, refs));
+      const usage = asRecord(asRecord(params)?.tokenUsage);
+      const last = asRecord(usage?.last);
+      const total = asRecord(usage?.total);
+      const usedTokens = readNonnegativeNumber(last?.totalTokens ?? last?.total_tokens);
+      const maxTokens = readPositiveNumber(
+        usage?.modelContextWindow ?? usage?.model_context_window,
+      );
+      const totalProcessedTokens = readNonnegativeNumber(total?.totalTokens ?? total?.total_tokens);
+      if (usedTokens !== undefined)
+        this.queue.push(
+          contextUsageEvent(
+            this.config,
+            'codex.usage.updated',
+            {
+              usedTokens,
+              compactsAutomatically: true,
+              ...(maxTokens ? { maxTokens } : {}),
+              ...(totalProcessedTokens !== undefined ? { totalProcessedTokens } : {}),
+            },
+            refs,
+          ),
+        );
+    } else if (method === 'thread/compacted') {
+      if (context.manualCompaction) {
+        this.settleManualCompaction(context, providerTurnId);
+        return;
+      }
+      if (providerTurnId && context.manualCompactionTurnIds?.has(providerTurnId)) return;
+      const pendingItemId = context.compactionItemIds.values().next().value;
+      if (typeof pendingItemId === 'string') {
+        context.compactionItemIds.delete(pendingItemId);
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'context.compaction.completed',
+            { trigger: 'auto' },
+            { ...refs, itemId: pendingItemId },
+          ),
+        );
+      }
     } else if (method === 'account/rateLimits/updated') {
       this.queue.push(runtimeEvent(this.config, 'codex.rateLimits.updated', { params }, refs));
     } else if (method === 'model/rerouted') {
@@ -1600,6 +1721,35 @@ export class CodexAdapter implements ProviderAdapter {
     } else if (method === 'item/started' || method === 'item/completed') {
       const item = asRecord(record.item);
       const itemId = readString(item, 'id') ?? readString(record, 'itemId');
+      if (item?.type === 'contextCompaction' && context.manualCompaction) {
+        if (providerTurnId) (context.manualCompactionTurnIds ??= new Set()).add(providerTurnId);
+        if (method === 'item/completed') this.settleManualCompaction(context, providerTurnId);
+        return;
+      }
+      if (item?.type === 'contextCompaction') {
+        if (providerTurnId && context.manualCompactionTurnIds?.has(providerTurnId)) return;
+        if (method === 'item/started') {
+          if (itemId) context.compactionItemIds.add(itemId);
+          this.queue.push(
+            runtimeEvent(
+              this.config,
+              'context.compaction.started',
+              { trigger: 'auto' },
+              { ...refs, ...(itemId ? { itemId } : {}) },
+            ),
+          );
+        } else if (!itemId || context.compactionItemIds.delete(itemId)) {
+          this.queue.push(
+            runtimeEvent(
+              this.config,
+              'context.compaction.completed',
+              { trigger: 'auto' },
+              { ...refs, ...(itemId ? { itemId } : {}) },
+            ),
+          );
+        }
+        return;
+      }
       if (
         method === 'item/completed' &&
         item?.type === 'agentMessage' &&
@@ -1684,7 +1834,24 @@ export class CodexAdapter implements ProviderAdapter {
       lastError: error.message,
       updatedAt: now(),
     };
+    context.manualCompactionCompletion?.reject(error);
+    context.manualCompactionCompletion = undefined;
+    context.manualCompaction = false;
     this.sessions.delete(context.session.threadId);
+  }
+
+  private settleManualCompaction(
+    context: CodexContext,
+    providerTurnId?: string,
+    error?: Error,
+  ): void {
+    const completion = context.manualCompactionCompletion;
+    if (!completion) return;
+    if (providerTurnId) (context.manualCompactionTurnIds ??= new Set()).add(providerTurnId);
+    context.manualCompactionCompletion = undefined;
+    context.manualCompaction = false;
+    if (error) completion.reject(error);
+    else completion.resolve();
   }
 
   private requireSession(threadId: ThreadId): CodexContext {

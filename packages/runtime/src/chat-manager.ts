@@ -10,7 +10,7 @@ import type {
 } from '@hearth/contracts';
 import type { ChatAttachments } from './chat-attachments.ts';
 import type { ChatCheckpoints } from './chat-checkpoints.ts';
-import { projectChatUsage } from './chat-usage.ts';
+import { mergeChatUsage, projectChatUsage } from './chat-usage.ts';
 import { projectChatPlan } from './chat-plan.ts';
 import { searchChatFiles } from './chat-resources.ts';
 import { collectNamedRecords } from './record-walker.ts';
@@ -181,6 +181,10 @@ const ACTIVITY_TYPES = new Set([
   'approval.resolved',
   'userInput.requested',
   'userInput.resolved',
+  'context.compaction.started',
+  'context.compaction.completed',
+  'context.compaction.failed',
+  'context.compaction.resolved',
   'codex.plan.updated',
   'codex.diff.updated',
   'claude.files.updated',
@@ -356,6 +360,10 @@ export class ChatManager {
   private readonly operations = new Map<ThreadId, Promise<unknown>>();
   private commandTail: Promise<unknown> = Promise.resolve();
   private readonly providerOperations = new Map<ThreadId, Promise<void>>();
+  private readonly compactions = new Map<
+    ThreadId,
+    { activityId: string; cancelled: boolean; promise: Promise<void> }
+  >();
   private readonly checkpointBegins = new Map<ChatMessageId, Promise<void>>();
   private readonly pendingCheckpointNativeTurns = new Map<ThreadId, string>();
   private readonly checkpointFinishes = new Map<ThreadId, Promise<void>>();
@@ -579,6 +587,12 @@ export class ChatManager {
         }
       },
     );
+    for (const row of this.storage.navigation?.listActive() ?? []) {
+      const stale = this.storage
+        .listPendingChatActivities(row.thread.id)
+        .find((activity) => activity.kind === 'compaction' && !activity.turnId);
+      if (stale) this.settleCompaction(row.thread.id, stale.id, 'resolved', undefined, true);
+    }
     if (this.checkpoints)
       for (const checkpoint of this.storage.listChatCheckpoints()) {
         if (!checkpoint.operation) continue;
@@ -1561,6 +1575,7 @@ export class ChatManager {
         plan: provider?.supportsPlan === true,
         skills: provider?.kind === 'codex' || provider?.kind === 'pi',
         commands: Boolean(provider && provider.kind !== 'codex'),
+        compact: Boolean(provider?.capabilities?.features?.includes('session.compact')),
         revert: Boolean(provider && this.checkpoints),
         mcp:
           provider?.capabilities?.provider !== 'pi' &&
@@ -1901,6 +1916,86 @@ export class ChatManager {
   /** Resolves trusted Composer resources and conversation-owned images through Runtime. */
   async action(threadId: ThreadId, input: ChatAction): Promise<ChatActionResult> {
     const thread = this.requireActiveThread(threadId);
+    if (input.action === 'session.compact')
+      return this.enqueue(threadId, async () => {
+        const current = this.requireActiveThread(threadId);
+        if (current.status === 'running' || this.compactions.has(threadId))
+          throw new HearthRuntimeError(
+            'COMPACTION_ALREADY_ACTIVE',
+            'Wait for the active task before compacting context.',
+          );
+        if (!current.providerInstanceId || !current.modelId)
+          throw new HearthRuntimeError(
+            'CHAT_THREAD_CONFIGURATION_REQUIRED',
+            'Select a Provider and model before compacting context.',
+          );
+        if (current.messageCount === 0)
+          throw new HearthRuntimeError(
+            'COMPACTION_UNAVAILABLE',
+            'There is no conversation context to compact.',
+          );
+        const workspace = this.storage.getWorkspace(current.workspaceId);
+        if (!workspace || workspace.availability !== 'available')
+          throw new HearthRuntimeError(
+            'WORKSPACE_NOT_AVAILABLE',
+            'The selected Workspace is unavailable.',
+          );
+        const adapter = this.providers.get(current.providerInstanceId);
+        if (!adapter.capabilities.features.includes('session.compact') || !adapter.compact)
+          throw new HearthRuntimeError(
+            'COMPACTION_UNSUPPORTED',
+            'This Provider does not support manual context compaction.',
+          );
+        const selection = this.resolveModelSelection(
+          current.providerInstanceId,
+          current.modelId,
+          current.modelOptions,
+          false,
+        );
+        await this.ensureProviderSession(current, workspace.path, selection);
+        const ready = this.get(threadId).thread;
+        const createdAt = new Date().toISOString();
+        const activityId = `compaction:${threadId}:${randomUUID()}`;
+        const next = ChatThreadSchema.parse({
+          ...ready,
+          status: 'running',
+          activeTurnId: null,
+          nextOrdinal: ready.nextOrdinal + 1,
+          updatedAt: createdAt,
+        });
+        const activity = ChatActivitySchema.parse({
+          id: activityId,
+          threadId,
+          ordinal: ready.nextOrdinal,
+          kind: 'compaction',
+          eventType: 'context.compaction.started',
+          status: 'running',
+          title: 'Compacting context',
+          payload: { trigger: 'manual' },
+          createdAt,
+          updatedAt: createdAt,
+        });
+        this.storage.saveChatActivityProjection(next, activity, activityId);
+        this.publish(next, 'immediate', { activities: [activity] });
+        const operation = { activityId, cancelled: false, promise: Promise.resolve() };
+        operation.promise = adapter.compact({ threadId });
+        this.compactions.set(threadId, operation);
+        void operation.promise
+          .then(() => this.settleCompaction(threadId, activityId, 'done'))
+          .catch((error: unknown) =>
+            this.settleCompaction(
+              threadId,
+              activityId,
+              operation.cancelled ? 'resolved' : 'failed',
+              operation.cancelled
+                ? undefined
+                : error instanceof Error
+                  ? error.message
+                  : String(error),
+            ),
+          );
+        return { action: 'session.compact', status: 'accepted' };
+      });
     if (input.action === 'session.retry')
       return this.enqueue(threadId, async () => {
         const current = this.get(threadId).thread;
@@ -2524,6 +2619,16 @@ export class ChatManager {
 
   async interrupt(threadId: ThreadId): Promise<ChatThreadSnapshot> {
     const current = this.get(threadId).thread;
+    const compaction = this.compactions.get(threadId);
+    if (compaction) {
+      compaction.cancelled = true;
+      const adapter = current.providerInstanceId
+        ? this.providers.get(current.providerInstanceId)
+        : undefined;
+      await adapter?.cancelCompaction?.(threadId);
+      this.settleCompaction(threadId, compaction.activityId, 'resolved');
+      return this.get(threadId);
+    }
     if (current.status === 'running')
       await this.sessions.interrupt(threadId, current.activeTurnId ?? undefined);
     this.settleInterruptedThread(
@@ -2533,6 +2638,43 @@ export class ChatManager {
       randomUUID(),
     );
     return this.get(threadId);
+  }
+
+  private settleCompaction(
+    threadId: ThreadId,
+    activityId: string,
+    status: 'done' | 'failed' | 'resolved',
+    detail?: string,
+    stale = false,
+  ): void {
+    const operation = this.compactions.get(threadId);
+    if (!stale && (!operation || operation.activityId !== activityId)) return;
+    this.compactions.delete(threadId);
+    const existing = this.storage.getChatActivity(activityId);
+    const current = this.storage.getChatThread(threadId);
+    if (!existing || !current) return;
+    const updatedAt = new Date().toISOString();
+    const next = ChatThreadSchema.parse({
+      ...current,
+      status: status === 'resolved' ? 'interrupted' : 'idle',
+      activeTurnId: null,
+      updatedAt,
+    });
+    const activity = ChatActivitySchema.parse({
+      ...existing,
+      eventType: status === 'done' ? 'context.compaction.completed' : 'context.compaction.failed',
+      status,
+      title:
+        status === 'done'
+          ? 'Context compacted'
+          : status === 'resolved'
+            ? 'Context compaction stopped'
+            : 'Context compaction failed',
+      ...(detail ? { detail } : {}),
+      updatedAt,
+    });
+    this.storage.saveChatActivityProjection(next, activity, `${activityId}:${status}`);
+    this.publish(next, 'immediate', { activities: [activity] });
   }
 
   async respondApproval(input: ApprovalResponseInput): Promise<ChatThreadSnapshot> {
@@ -2741,7 +2883,7 @@ export class ChatManager {
       this.publish(
         this.storage.saveChatThread({
           ...current,
-          usage: { ...usage, modelId: current.modelId ?? undefined },
+          usage: mergeChatUsage(current.usage, usage, current.modelId),
         }),
       );
       return;
@@ -3069,8 +3211,9 @@ export class ChatManager {
     publishUpdate = true,
   ): ChatActivity {
     const currentTool = ProviderToolActivityPayloadSchema.safeParse(event.payload);
-    const rawIdentity =
-      event.type === 'codex.plan.updated' || event.type === 'opencode.todo.updated'
+    const rawIdentity = event.type.startsWith('context.compaction.')
+      ? `${event.turnId ?? thread.id}:compaction`
+      : event.type === 'codex.plan.updated' || event.type === 'opencode.todo.updated'
         ? `${event.turnId ?? thread.id}:plan`
         : (event.requestId ?? currentTool.data?.toolCallId ?? event.itemId ?? event.eventId);
     const identity = `${thread.id}:${event.requestId ? 'request' : (event.turnId ?? 'session')}:${rawIdentity}`;
@@ -3098,15 +3241,17 @@ export class ChatManager {
     const kind = normalizedTool.success ? 'tool' : activityKind(event.type);
     const nextStatus = normalizedTool.success
       ? normalizedActivityStatus(normalizedTool.data.status)
-      : event.type.endsWith('.resolved') || event.type === 'item.completed'
-        ? 'done'
-        : event.type.includes('failed') || kind === 'error'
-          ? 'failed'
-          : kind === 'warning' || kind === 'status' || kind === 'diff'
-            ? 'done'
-            : event.type.endsWith('.requested')
-              ? 'pending'
-              : 'running';
+      : event.type === 'context.compaction.resolved'
+        ? 'resolved'
+        : event.type.endsWith('.resolved') || event.type.endsWith('.completed')
+          ? 'done'
+          : event.type.includes('failed') || kind === 'error'
+            ? 'failed'
+            : kind === 'warning' || kind === 'status' || kind === 'diff'
+              ? 'done'
+              : event.type.endsWith('.requested')
+                ? 'pending'
+                : 'running';
     // Later progress notifications cannot overwrite a stronger terminal outcome.
     const terminalRank = { pending: 0, running: 0, resolved: 1, done: 2, failed: 3 } as const;
     const status =
@@ -3352,6 +3497,7 @@ export class ChatManager {
 }
 
 function activityKind(type: string): ChatActivity['kind'] {
+  if (type.startsWith('context.compaction.')) return 'compaction';
   if (type.startsWith('approval.')) return 'approval';
   if (type === 'pi.extensionUi.requested') return 'user-input';
   if (type.startsWith('userInput.') || type.includes('question')) return 'user-input';
@@ -3375,6 +3521,10 @@ function activityTitle(type: string, payload: Record<string, unknown>): string {
   if (toolName) return toolName;
   if (type === 'approval.requested') return 'Approval required';
   if (type === 'userInput.requested') return 'Input required';
+  if (type === 'context.compaction.started') return 'Compacting context';
+  if (type === 'context.compaction.completed') return 'Context compacted';
+  if (type === 'context.compaction.failed') return 'Context compaction failed';
+  if (type === 'context.compaction.resolved') return 'Context compaction stopped';
   if (type.includes('plan') || type.includes('todo')) return 'Plan updated';
   if (type.includes('diff') || type.includes('files.')) return 'Files changed';
   if (type === 'runtime.warning') return 'Warning';

@@ -281,6 +281,117 @@ describe('Chat manager recovery', () => {
   });
 });
 
+describe('Chat context compaction', () => {
+  test('persists one activity without adding a Chat message', async () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-compaction');
+    const threadId = ThreadIdSchema.parse('thread-compaction');
+    const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    let thread = ChatThreadSchema.parse({
+      id: threadId,
+      workspaceId,
+      title: 'Compaction',
+      providerInstanceId,
+      modelId: 'gpt-test',
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const session = ProviderSessionSchema.parse({
+      threadId,
+      providerInstanceId,
+      provider: 'codex',
+      status: 'ready',
+      cwd: '/workspace',
+      runtimeMode: 'provider-default',
+      modelSelection: { instanceId: providerInstanceId, model: 'gpt-test' },
+      resumeCursor: { provider: 'codex', threadId: 'native-thread' },
+      createdAt,
+      updatedAt: createdAt,
+    });
+    let activity: ReturnType<typeof ChatActivitySchema.parse> | undefined;
+    let finish!: () => void;
+    const compact = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const adapter = {
+      capabilities: {
+        provider: 'codex' as const,
+        resume: true as const,
+        features: ['session.compact'] as const,
+      },
+      hasSession: () => true,
+      compact: async () => compact,
+    };
+    const storage = {
+      getChatThread: () => thread,
+      getChatSnapshot: () => ({ thread, messages: [], activities: activity ? [activity] : [] }),
+      getChatThreadSequence: () => 1,
+      getWorkspace: () => ({ workspaceId, path: '/workspace', availability: 'available' }),
+      getSession: () => session,
+      getProviderHistoryBinding: () => undefined,
+      listPendingChatActivities: () => (activity?.status === 'running' ? [activity] : []),
+      getChatActivity: () => activity,
+      saveChatThread: (next: ChatThread) => {
+        thread = next;
+        return next;
+      },
+      saveChatActivityProjection: (
+        next: ChatThread,
+        nextActivity: ReturnType<typeof ChatActivitySchema.parse>,
+      ) => {
+        thread = next;
+        activity = nextActivity;
+      },
+    };
+    const providers = {
+      get: () => adapter,
+      list: () => [
+        {
+          instanceId: providerInstanceId,
+          status: 'ready',
+          modelsStale: false,
+          models: [
+            {
+              id: 'gpt-test',
+              name: 'GPT Test',
+              reasoningEfforts: [],
+              serviceTiers: [],
+              availability: 'available',
+            },
+          ],
+        },
+      ],
+    };
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-compaction'));
+    const manager = new ChatManager(storage as never, providers as never, eventBus);
+
+    expect(await manager.action(threadId, { action: 'session.compact' })).toEqual({
+      action: 'session.compact',
+      status: 'accepted',
+    });
+    expect(thread.status).toBe('running');
+    expect(thread.messageCount).toBe(1);
+    expect(activity).toMatchObject({ kind: 'compaction', status: 'running' });
+
+    finish();
+    await compact;
+    await Promise.resolve();
+    expect(thread.status).toBe('idle');
+    expect(thread.messageCount).toBe(1);
+    expect(activity).toMatchObject({ kind: 'compaction', status: 'done' });
+
+    manager.close();
+    eventBus.close();
+  });
+});
+
 describe('Chat command acceptance', () => {
   test('acknowledges a durable send before checkpoint and Provider work complete', async () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-command-acceptance');

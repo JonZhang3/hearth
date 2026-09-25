@@ -53,7 +53,7 @@ export interface NativeHistoryActivity {
   providerRefs?: Record<string, string>;
   /** Shared position in the Provider transcript across messages and activities. */
   sourceOrdinal: number;
-  kind: 'tool' | 'plan' | 'diff' | 'status' | 'warning' | 'error';
+  kind: 'tool' | 'plan' | 'diff' | 'compaction' | 'status' | 'warning' | 'error';
   title: string;
   detail?: string;
   status: 'done' | 'failed' | 'resolved';
@@ -78,6 +78,10 @@ export interface RecoverSessionInput {
 export interface InterruptTurnInput {
   readonly threadId: ThreadId;
   readonly turnId?: TurnId;
+}
+
+export interface CompactSessionInput {
+  readonly threadId: ThreadId;
 }
 
 export interface ProviderAdapter {
@@ -108,6 +112,10 @@ export interface ProviderAdapter {
   recoverSession(input: RecoverSessionInput): Promise<ProviderSession>;
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
   interruptTurn(input: InterruptTurnInput): Promise<void>;
+  /** Compacts the active context and resolves only after the Provider reaches a terminal state. */
+  compact?(input: CompactSessionInput): Promise<void>;
+  /** Cancels a running manual context compaction. */
+  cancelCompaction?(threadId: ThreadId): Promise<void>;
   /** Updates native archive state without creating or resuming a conversation. */
   setSessionArchived?(session: ProviderSession, archived: boolean): Promise<void>;
   stopSession(threadId: ThreadId): Promise<void>;

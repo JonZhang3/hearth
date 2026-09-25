@@ -442,7 +442,14 @@ export function buildChatTimeline(
     options.retainProcessTurnIds,
   );
   const running = snapshot.thread?.status === 'running' || options.optimisticMessage !== undefined;
-  if (running) {
+  const manualCompactionRunning = snapshot.activities.some(
+    (activity) =>
+      activity.kind === 'compaction' &&
+      activity.status === 'running' &&
+      activity.payload.trigger === 'manual' &&
+      !activity.turnId,
+  );
+  if (running && !manualCompactionRunning) {
     const lastUserIndex = rows.findLastIndex(
       (row) => row.type === 'message' && row.value.role === 'user',
     );

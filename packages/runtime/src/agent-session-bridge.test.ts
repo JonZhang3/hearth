@@ -33,7 +33,12 @@ import {
  * pointing at a script path that gets deleted when the test cleans up.
  */
 function isolateAgentConfigEnv(directory: string): () => void {
-  const keys = ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'OPENCODE_CONFIG_DIR', 'PI_CODING_AGENT_DIR'] as const;
+  const keys = [
+    'CODEX_HOME',
+    'CLAUDE_CONFIG_DIR',
+    'OPENCODE_CONFIG_DIR',
+    'PI_CODING_AGENT_DIR',
+  ] as const;
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   process.env.CODEX_HOME = join(directory, 'config-codex');
   process.env.CLAUDE_CONFIG_DIR = join(directory, 'config-claude');
@@ -768,12 +773,15 @@ describe('agent session recovery', () => {
       },
       context,
     );
-    handlers.get('agent_end')?.({}, context);
+    handlers.get('agent_settled')?.({}, context);
     await waitFor(() => requests.length === 1);
     releaseFirst?.();
     await waitFor(() => requests.length === 2);
 
-    expect(requests.map(({ eventName }) => eventName)).toEqual(['before_agent_start', 'agent_end']);
+    expect(requests.map(({ eventName }) => eventName)).toEqual([
+      'before_agent_start',
+      'agent_settled',
+    ]);
     expect(requests[1]).toMatchObject({
       session_id: 'pi-session',
       session_file: '/not-created-yet.jsonl',

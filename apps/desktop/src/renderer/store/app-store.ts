@@ -339,7 +339,15 @@ export interface ChatThreadState {
   draftDirty: boolean;
   draftSaving: boolean;
   loading: boolean;
-  mutation?: 'retry' | 'configuration' | 'send' | 'move' | 'interrupt' | 'approval' | 'user-input';
+  mutation?:
+    | 'retry'
+    | 'configuration'
+    | 'send'
+    | 'move'
+    | 'interrupt'
+    | 'approval'
+    | 'user-input'
+    | 'compaction';
   configurationPendingFields?: ChatConfigurationField[];
   status?: ChatThreadStatus;
   observedSequence: number;
@@ -377,6 +385,7 @@ interface ChatSlice {
     newChat: boolean,
   ): Promise<void>;
   dismissChatPlan(threadId: ThreadId, messageId: ChatMessageId): Promise<void>;
+  compactChatThread(threadId: ThreadId): Promise<void>;
   createContextChat(workspaceId: WorkspaceId): Promise<ThreadId>;
   manageAgent(
     summary: WorkspaceAgentSummary,
@@ -2144,6 +2153,39 @@ export const useAppStore = create<AppStore>()((set, get) => {
             },
           };
         });
+      }
+    },
+
+    async compactChatThread(threadId) {
+      const current = get().chatThreads[threadId];
+      if (!current?.snapshot || current.mutation || current.snapshot.thread.status === 'running')
+        return;
+      set((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: {
+            ...state.chatThreads[threadId]!,
+            mutation: 'compaction',
+            error: undefined,
+          },
+        },
+      }));
+      try {
+        await window.hearth.chat.action(threadId, { action: 'session.compact' });
+      } catch (reason) {
+        set((state) => ({
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: { ...state.chatThreads[threadId]!, error: errorMessage(reason) },
+          },
+        }));
+      } finally {
+        set((state) => ({
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined },
+          },
+        }));
       }
     },
 

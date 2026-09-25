@@ -16,7 +16,7 @@ import { ClaudeAdapter, mapClaudeAuth, parseClaudeAuthStatus } from './claude';
 import { claudeModelsFromSdk } from './claude-model-catalog';
 import { CodexAdapter, hasCodexRolloutOwner, mapCodexAuth } from './codex';
 import { CodexAppServerClient } from './codex/client';
-import { OpenCodeAdapter } from './opencode';
+import { OpenCodeAdapter, projectOpenCodeContextUsage } from './opencode';
 import { filterPiModelsForRuntime, PiAdapter, resolvePiSessionDirectory } from './pi';
 import { hasNativeSessionProcess } from './native-session-access';
 
@@ -539,6 +539,56 @@ describe('provider regression coverage', () => {
     });
   });
 
+  test('Codex history restores context compaction as a dedicated activity', async () => {
+    const adapter = new CodexAdapter(config('codex')) as any;
+    adapter.createClient = () => ({
+      request: async (method: string) =>
+        method === 'initialize'
+          ? {}
+          : {
+              thread: {
+                id: 'native-thread',
+                turns: [
+                  {
+                    id: 'native-turn',
+                    items: [
+                      {
+                        id: 'compact-1',
+                        type: 'contextCompaction',
+                        status: 'completed',
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+      notify: () => undefined,
+      close: async () => undefined,
+    });
+
+    const transcript = await adapter.readHistory(
+      {
+        nativeSessionId: 'native-thread',
+        title: 'History',
+        createdAt: '2026-09-06T00:00:00.000Z',
+        updatedAt: '2026-09-06T00:00:01.000Z',
+      },
+      '/tmp/hearth-provider-test',
+    );
+
+    expect(transcript.activities).toEqual([
+      expect.objectContaining({
+        key: 'compact-1',
+        nativeTurnId: 'native-turn',
+        kind: 'compaction',
+        title: 'Context compacted',
+        status: 'done',
+        payload: { trigger: 'auto' },
+      }),
+    ]);
+    expect(transcript.activities[0]).not.toHaveProperty('toolCallId');
+  });
+
   test('all Chat adapters send images and apply planning semantics', async () => {
     const images = [{ mimeType: 'image/png' as const, data: 'aGVhcnRo' }];
     const codex = new CodexAdapter(config('codex')) as any;
@@ -747,6 +797,231 @@ describe('provider regression coverage', () => {
     });
 
     expect(emitted.map(({ payload }) => payload.blockId)).toEqual(['0', '2']);
+  });
+
+  test('Provider adapters normalize automatic context compaction lifecycles', async () => {
+    const emitted: any[] = [];
+    const compactionTurnId = 'turn-compaction';
+    const codex = new CodexAdapter(config('codex')) as any;
+    const claude = new ClaudeAdapter(config('claude')) as any;
+    const opencode = new OpenCodeAdapter(config('opencode')) as any;
+    const pi = new PiAdapter(config('pi')) as any;
+    for (const adapter of [codex, claude, opencode, pi])
+      adapter.queue.push = (event: any) => emitted.push(event);
+
+    const codexContext = {
+      session: { ...session('codex'), activeTurnId: compactionTurnId },
+      providerThreadId: 'native-thread',
+      compactionItemIds: new Set<string>(),
+      manualCompaction: false,
+    };
+    codex.handleNotification(codexContext, 'item/started', {
+      item: { id: 'compact-1', type: 'contextCompaction' },
+    });
+    codex.handleNotification(codexContext, 'item/completed', {
+      item: { id: 'compact-1', type: 'contextCompaction' },
+    });
+
+    const claudeContext = {
+      session: { ...session('claude'), activeTurnId: compactionTurnId },
+      activeTools: new Map(),
+    };
+    await claude.handleMessage(claudeContext, {
+      type: 'system',
+      subtype: 'status',
+      status: 'compacting',
+    });
+    await claude.handleMessage(claudeContext, {
+      type: 'system',
+      subtype: 'status',
+      status: 'compacting',
+    });
+    await claude.handleMessage(claudeContext, {
+      type: 'system',
+      subtype: 'compact_boundary',
+      compact_metadata: { trigger: 'auto' },
+    });
+
+    const openCodeContext = {
+      session: { ...session('opencode'), activeTurnId: compactionTurnId },
+      sessionId: 'native-session',
+      pendingPermissions: new Set(),
+      pendingQuestions: new Set(),
+      manualCompaction: false,
+      compactionMessageIds: new Set(),
+    };
+    opencode.handleEvent(openCodeContext, {
+      type: 'message.part.updated',
+      properties: {
+        sessionID: 'native-session',
+        part: { id: 'compact-part', messageID: 'compact-message', type: 'compaction', auto: true },
+      },
+    });
+    opencode.handleEvent(openCodeContext, {
+      type: 'session.compacted',
+      properties: { sessionID: 'native-session' },
+    });
+
+    const piContext = {
+      session: { ...session('pi'), activeTurnId: compactionTurnId },
+      sdkSession: { sessionId: 'pi-session' },
+      manualCompaction: false,
+    };
+    pi.handleEvent(piContext, { type: 'compaction_start', reason: 'threshold' });
+    pi.handleEvent(piContext, {
+      type: 'compaction_end',
+      reason: 'threshold',
+      result: { summary: 'Compacted' },
+      aborted: false,
+    });
+
+    expect(
+      emitted.filter(({ type }) => type.startsWith('context.compaction.')).map(({ type }) => type),
+    ).toEqual([
+      'context.compaction.started',
+      'context.compaction.completed',
+      'context.compaction.started',
+      'context.compaction.completed',
+      'context.compaction.started',
+      'context.compaction.completed',
+      'context.compaction.started',
+      'context.compaction.completed',
+    ]);
+  });
+
+  test('Codex manual compaction waits for its native terminal event and suppresses duplicates', async () => {
+    const adapter = new CodexAdapter(config('codex')) as any;
+    const emitted: any[] = [];
+    adapter.queue.push = (event: any) => emitted.push(event);
+    const context = {
+      session: session('codex'),
+      providerThreadId: 'native-thread',
+      compactionItemIds: new Set<string>(),
+      manualCompaction: false,
+      pending: new Map(),
+      client: {
+        request: async () => ({}),
+        close: async () => undefined,
+      },
+    };
+    adapter.sessions.set(threadId, context);
+
+    let settled = false;
+    const operation = adapter.compact({ threadId }).then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    expect(context.manualCompaction).toBe(true);
+
+    adapter.handleNotification(context, 'item/started', {
+      turnId: 'native-compaction-turn',
+      item: { id: 'manual-compact', type: 'contextCompaction' },
+    });
+    expect(settled).toBe(false);
+    adapter.handleNotification(context, 'item/completed', {
+      turnId: 'native-compaction-turn',
+      item: { id: 'manual-compact', type: 'contextCompaction' },
+    });
+    await operation;
+    expect(settled).toBe(true);
+    expect(context.manualCompaction).toBe(false);
+
+    adapter.handleNotification(context, 'item/completed', {
+      turnId: 'native-compaction-turn',
+      item: { id: 'manual-compact', type: 'contextCompaction' },
+    });
+    adapter.handleNotification(context, 'thread/compacted', {
+      turnId: 'native-compaction-turn',
+    });
+    adapter.handleNotification(context, 'turn/completed', {
+      turn: { id: 'native-compaction-turn', status: 'completed' },
+    });
+    expect(emitted).toEqual([]);
+  });
+
+  test('Claude rejects failed compaction and closes automatic compaction activity', async () => {
+    const adapter = new ClaudeAdapter(config('claude')) as any;
+    const emitted: any[] = [];
+    adapter.queue.push = (event: any) => emitted.push(event);
+    let rejection: Error | undefined;
+    const manualContext = {
+      session: session('claude'),
+      activeTools: new Map(),
+      compaction: {
+        resolve: () => undefined,
+        reject: (error: Error) => {
+          rejection = error;
+        },
+      },
+    };
+    await adapter.handleMessage(manualContext, {
+      type: 'system',
+      subtype: 'status',
+      compact_result: 'failed',
+      compact_error: 'Summary request failed',
+    });
+    expect(rejection?.message).toBe('Summary request failed');
+    expect(manualContext.compaction).toBeUndefined();
+
+    const automaticContext = {
+      session: { ...session('claude'), activeTurnId: 'turn-compaction' },
+      activeTools: new Map(),
+      compactionEventOpen: true,
+    };
+    await adapter.handleMessage(automaticContext, {
+      type: 'system',
+      subtype: 'status',
+      compact_result: 'failed',
+      compact_error: { message: 'Automatic summary failed' },
+    });
+    expect(automaticContext.compactionEventOpen).toBe(false);
+    expect(emitted).toEqual([
+      expect.objectContaining({
+        type: 'context.compaction.failed',
+        payload: { trigger: 'auto', message: 'Automatic summary failed' },
+      }),
+    ]);
+  });
+
+  test('Pi distinguishes successful, failed, and aborted compaction outcomes', () => {
+    const adapter = new PiAdapter(config('pi')) as any;
+    const emitted: any[] = [];
+    adapter.queue.push = (event: any) => emitted.push(event);
+    const context = {
+      session: { ...session('pi'), activeTurnId: 'turn-compaction' },
+      sdkSession: { sessionId: 'pi-session' },
+      manualCompaction: false,
+    };
+
+    adapter.handleEvent(context, {
+      type: 'compaction_end',
+      reason: 'threshold',
+      result: { summary: 'Compacted' },
+      aborted: false,
+    });
+    adapter.handleEvent(context, {
+      type: 'compaction_end',
+      reason: 'threshold',
+      aborted: false,
+      errorMessage: 'Summarization failed',
+    });
+    adapter.handleEvent(context, {
+      type: 'compaction_end',
+      reason: 'threshold',
+      aborted: true,
+    });
+
+    expect(emitted.map(({ type }) => type)).toEqual([
+      'context.compaction.completed',
+      'context.compaction.failed',
+      'context.compaction.resolved',
+    ]);
+    expect(emitted[1]?.payload).toEqual({
+      trigger: 'auto',
+      message: 'Summarization failed',
+    });
   });
 
   test('Provider adapters retain text deltas and normalize tool lifecycle payloads', () => {
@@ -1682,7 +1957,11 @@ describe('provider regression coverage', () => {
                 id: 'openai',
                 name: 'OpenAI',
                 models: {
-                  z: { name: 'Zulu', variants: { high: {}, low: {}, max: {}, medium: {} } },
+                  z: {
+                    name: 'Zulu',
+                    limit: { context: 128_000 },
+                    variants: { high: {}, low: {}, max: {}, medium: {} },
+                  },
                   a: { name: 'Alpha' },
                 },
               },
@@ -1695,6 +1974,7 @@ describe('provider regression coverage', () => {
     expect(models.map((model: ProviderModel) => model.name)).toEqual(['Alpha', 'Zulu']);
     expect(models[0].description).toBe('OpenAI');
     expect(models[1].variantOptions).toEqual(['low', 'medium', 'high', 'max']);
+    expect(models[1].contextWindowTokens).toBe(128_000);
   });
 
   test('OpenCode sends an explicit variant and omits it for the default', async () => {
@@ -1780,7 +2060,13 @@ describe('provider regression coverage', () => {
       {
         data: {
           models: [
-            { provider: 'anthropic', id: 'claude-sonnet', name: 'Claude Sonnet', reasoning: true },
+            {
+              provider: 'anthropic',
+              id: 'claude-sonnet',
+              name: 'Claude Sonnet',
+              reasoning: true,
+              contextWindow: 200_000,
+            },
           ],
         },
       },
@@ -1798,6 +2084,7 @@ describe('provider regression coverage', () => {
         isDefault: true,
         defaultReasoningEffort: 'high',
         reasoningEfforts: ['off', 'minimal', 'low', 'medium', 'high'],
+        contextWindowTokens: 200_000,
       }),
     ]);
   });
@@ -1995,4 +2282,108 @@ test('OpenCode retains failed interaction submissions for retry', async () => {
   await adapter.respondQuestion({ threadId, requestId: 'question', answers: { q: ['Answer'] } });
   expect(context.pendingPermissions.size).toBe(0);
   expect(context.pendingQuestions.size).toBe(0);
+});
+
+test('Provider adapters normalize context usage before emitting runtime events', async () => {
+  const codex = new CodexAdapter(config('codex')) as any;
+  const codexEvents: any[] = [];
+  codex.queue.push = (event: unknown) => codexEvents.push(event);
+  codex.handleNotification(
+    { session: { ...session('codex'), activeTurnId: 'turn' }, pending: new Map() },
+    'thread/tokenUsage/updated',
+    {
+      tokenUsage: {
+        last: { total_tokens: 120 },
+        total: { total_tokens: 800 },
+        model_context_window: 1_000,
+      },
+    },
+  );
+  expect(codexEvents.at(-1)).toMatchObject({
+    type: 'codex.usage.updated',
+    payload: {
+      usedTokens: 120,
+      maxTokens: 1_000,
+      totalProcessedTokens: 800,
+      compactsAutomatically: true,
+    },
+  });
+
+  const claude = new ClaudeAdapter(config('claude')) as any;
+  const claudeEvents: any[] = [];
+  claude.queue.push = (event: unknown) => claudeEvents.push(event);
+  const claudeContext = {
+    session: { ...session('claude'), activeTurnId: 'turn' },
+    queryRuntime: { getContextUsage: async () => ({ totalTokens: 240, maxTokens: 2_000 }) },
+    activeTools: new Map(),
+    pendingApprovals: new Map(),
+    pendingUserInputs: new Map(),
+  };
+  await claude.handleMessage(claudeContext, { type: 'result', is_error: false });
+  expect(claudeEvents.map((event) => event.type).slice(-2)).toEqual([
+    'claude.usage.updated',
+    'turn.completed',
+  ]);
+  expect(claudeEvents.at(-2).payload).toEqual({ usedTokens: 240, maxTokens: 2_000 });
+
+  const opencode = new OpenCodeAdapter(config('opencode')) as any;
+  const openCodeEvents: any[] = [];
+  opencode.queue.push = (event: unknown) => openCodeEvents.push(event);
+  opencode.modelContextWindows.set('openai/model', 4_000);
+  opencode.handleEvent(
+    {
+      session: { ...session('opencode'), activeTurnId: 'turn' },
+      sessionId: 'native',
+      pendingPermissions: new Set(),
+      pendingQuestions: new Set(),
+    },
+    {
+      type: 'message.updated',
+      properties: {
+        sessionID: 'native',
+        info: {
+          role: 'assistant',
+          providerID: 'openai',
+          modelID: 'model',
+          tokens: { input: 10, output: 4, reasoning: 2, cache: { read: 3, write: 1 } },
+        },
+      },
+    },
+  );
+  expect(openCodeEvents.find((event) => event.type === 'thread.metadata.updated')?.payload).toEqual(
+    {
+      modelId: 'openai/model',
+    },
+  );
+  expect(openCodeEvents.find((event) => event.type === 'opencode.usage.updated')?.payload).toEqual({
+    usedTokens: 20,
+    maxTokens: 4_000,
+  });
+
+  const pi = new PiAdapter(config('pi')) as any;
+  const piEvents: any[] = [];
+  pi.queue.push = (event: unknown) => piEvents.push(event);
+  pi.handleEvent(
+    {
+      session: { ...session('pi'), activeTurnId: 'turn' },
+      sdkSession: {
+        sessionId: 'native',
+        getSessionStats: () => ({ contextUsage: { tokens: 300, contextWindow: 8_000 } }),
+      },
+      usagePollGeneration: 0,
+    },
+    { type: 'agent_settled' },
+  );
+  expect(piEvents.map((event) => event.type)).toEqual(['pi.usage.updated', 'turn.completed']);
+  expect(piEvents[0].payload).toEqual({ usedTokens: 300, maxTokens: 8_000 });
+});
+
+test('OpenCode context usage includes generated and cached tokens with a total fallback', () => {
+  expect(
+    projectOpenCodeContextUsage(
+      { tokens: { input: 5, output: 3, reasoning: 2, cache: { read: 7, write: 1 } } },
+      100,
+    ),
+  ).toEqual({ usedTokens: 18, maxTokens: 100 });
+  expect(projectOpenCodeContextUsage({ tokens: { total: 23 } })).toEqual({ usedTokens: 23 });
 });

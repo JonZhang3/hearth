@@ -40,10 +40,13 @@ import { OpenCodeServerOwner } from './opencode-server-owner.ts';
 import {
   asRecord,
   contentDeltaEvent,
+  contextUsageEvent,
   id,
   makeEventQueue,
   now,
   providerEnvironment,
+  readNonnegativeNumber,
+  readPositiveNumber,
   readString,
   runCommand,
   runtimeEvent,
@@ -61,9 +64,32 @@ interface OpenCodeContext {
   pendingPermissions: Set<string>;
   pendingQuestions: Set<string>;
   releaseServer: () => Promise<void>;
+  manualCompaction: boolean;
+  compaction?: { resolve(): void; reject(error: Error): void };
+  compactionMessageIds: Set<string>;
 }
 
 const OPENCODE_SERVER_IDLE_TIMEOUT_MS = 30_000;
+
+export function projectOpenCodeContextUsage(
+  value: unknown,
+  maxTokens?: number,
+): { usedTokens: number; maxTokens?: number } | undefined {
+  const info = asRecord(value);
+  const tokens = asRecord(info?.tokens);
+  if (!tokens) return undefined;
+  const cache = asRecord(tokens.cache);
+  const parts = [tokens.input, tokens.output, tokens.reasoning, cache?.read, cache?.write].map(
+    readNonnegativeNumber,
+  );
+  const present = parts.filter((part): part is number => part !== undefined);
+  const usedTokens =
+    present.length > 0
+      ? present.reduce((sum, part) => sum + part, 0)
+      : readNonnegativeNumber(tokens.total);
+  if (usedTokens === undefined) return undefined;
+  return { usedTokens, ...(readPositiveNumber(maxTokens) ? { maxTokens } : {}) };
+}
 
 export class OpenCodeAdapter implements ProviderAdapter {
   readonly kind = 'opencode' as const;
@@ -72,6 +98,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     resume: true,
     features: [
       'turn.steer',
+      'session.compact',
       'session.messages',
       'session.fork',
       'session.revert',
@@ -91,6 +118,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private readonly queue = makeEventQueue();
   readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
   private readonly sessions = new Map<ThreadId, OpenCodeContext>();
+  private readonly modelContextWindows = new Map<string, number>();
 
   hasSession(threadId: ThreadId): boolean {
     return this.sessions.has(threadId);
@@ -437,6 +465,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
       pendingPermissions: new Set(),
       pendingQuestions: new Set(),
       releaseServer: lease.release,
+      manualCompaction: false,
+      compactionMessageIds: new Set(),
     };
     this.sessions.set(input.threadId, context);
     void this.consumeEvents(context);
@@ -553,6 +583,44 @@ export class OpenCodeAdapter implements ProviderAdapter {
       sessionID: context.sessionId,
       directory: context.session.cwd,
     });
+  }
+
+  async compact(input: { threadId: ThreadId }): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    if (context.compaction)
+      throw new HearthRuntimeError(
+        'COMPACTION_ALREADY_ACTIVE',
+        'OpenCode context compaction is already running.',
+        false,
+        'opencode',
+      );
+    const model = this.parseModel(context.session.modelSelection?.model ?? '');
+    context.manualCompaction = true;
+    const completion = new Promise<void>((resolve, reject) => {
+      context.compaction = { resolve, reject };
+    });
+    try {
+      const response = await context.client.session.summarize({
+        sessionID: context.sessionId,
+        directory: context.session.cwd,
+        ...(model ? { providerID: model.providerID, modelID: model.modelID } : {}),
+      });
+      if (response.error)
+        throw new Error(
+          typeof response.error === 'string' ? response.error : JSON.stringify(response.error),
+        );
+      await completion;
+    } finally {
+      context.compaction = undefined;
+      context.manualCompaction = false;
+    }
+  }
+
+  async cancelCompaction(threadId: ThreadId): Promise<void> {
+    const context = this.requireSession(threadId);
+    await this.interruptTurn({ threadId });
+    context.compaction?.reject(new Error('Context compaction was cancelled.'));
+    context.compaction = undefined;
   }
 
   async steerTurn(input: { threadId: ThreadId; input: string }): Promise<void> {
@@ -910,6 +978,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async stopSession(threadId: ThreadId): Promise<void> {
     const context = this.sessions.get(threadId);
     if (!context) return;
+    context.compaction?.reject(new Error('OpenCode session stopped during context compaction.'));
+    context.compaction = undefined;
     context.abortEvents.abort();
     await context.client.session
       .abort({ sessionID: context.sessionId, directory: context.session.cwd })
@@ -963,6 +1033,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
           }),
         );
     const models: ProviderModel[] = [];
+    const contextWindows = new Map<string, number>();
     for (const providerValue of providers) {
       const provider = asRecord(providerValue);
       const providerId = readString(provider, 'id');
@@ -973,6 +1044,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
         const model = asRecord(modelValue);
         const family = readString(model, 'family');
         const variants = asRecord(model?.variants);
+        const contextWindowTokens = readPositiveNumber(asRecord(model?.limit)?.context);
+        const fullModelId = `${providerId}/${modelId}`;
+        if (contextWindowTokens) contextWindows.set(fullModelId, contextWindowTokens);
         const variantOptions = variants
           ? Object.entries(variants)
               .filter(([id, value]) => id !== 'default' && asRecord(value)?.disabled !== true)
@@ -988,7 +1062,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
               })
           : [];
         models.push({
-          id: `${providerId}/${modelId}`,
+          id: fullModelId,
           name: readString(model, 'name') ?? modelId,
           description: family ? `${providerName} - ${family}` : providerName,
           provider: providerId,
@@ -998,10 +1072,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
           supportsAutoReasoning: false,
           serviceTiers: [],
           variantOptions,
+          ...(contextWindowTokens ? { contextWindowTokens } : {}),
           availability: 'available',
         });
       }
     }
+    this.modelContextWindows.clear();
+    for (const [modelId, tokens] of contextWindows) this.modelContextWindows.set(modelId, tokens);
     return models.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
 
@@ -1053,15 +1130,24 @@ export class OpenCodeAdapter implements ProviderAdapter {
           { threadId: context.session.threadId },
         ),
       );
-    if (type === 'message.updated' && sessionId === context.sessionId && info?.role === 'assistant')
-      this.queue.push(
-        runtimeEvent(
-          this.config,
-          'thread.metadata.updated',
-          { modelId: info.modelID },
-          { threadId: context.session.threadId },
-        ),
-      );
+    if (
+      type === 'message.updated' &&
+      sessionId === context.sessionId &&
+      info?.role === 'assistant'
+    ) {
+      const providerId = readString(info, 'providerID');
+      const modelId = readString(info, 'modelID');
+      const fullModelId = providerId && modelId ? `${providerId}/${modelId}` : modelId;
+      if (fullModelId)
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'thread.metadata.updated',
+            { modelId: fullModelId },
+            { threadId: context.session.threadId },
+          ),
+        );
+    }
     const turnId = context.session.activeTurnId;
     const messageId =
       readString(properties, 'messageID') ??
@@ -1075,6 +1161,29 @@ export class OpenCodeAdapter implements ProviderAdapter {
       const part = asRecord(properties?.part);
       const delta = readString(properties, 'delta');
       const partType = readString(part, 'type');
+      const partMessageId = readString(part, 'messageID') ?? messageId;
+      if (partType === 'compaction' && partMessageId)
+        (context.compactionMessageIds ??= new Set()).add(partMessageId);
+      if (
+        (context.manualCompaction ||
+          (partMessageId && context.compactionMessageIds?.has(partMessageId))) &&
+        (partType === 'text' || partType === 'reasoning')
+      )
+        return;
+      if (partType === 'compaction' && !context.manualCompaction)
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'context.compaction.started',
+            { trigger: part?.auto === true ? 'auto' : 'manual' },
+            {
+              threadId: context.session.threadId,
+              turnId,
+              itemId: readString(part, 'id'),
+              providerRefs,
+            },
+          ),
+        );
       if (delta && (partType === 'text' || partType === 'reasoning'))
         this.queue.push(
           contentDeltaEvent(
@@ -1176,12 +1285,29 @@ export class OpenCodeAdapter implements ProviderAdapter {
           { threadId: context.session.threadId, turnId, providerRefs },
         ),
       );
-      if (info?.tokens || info?.cost !== undefined)
+      const providerId = readString(info, 'providerID');
+      const modelId = readString(info, 'modelID');
+      const fullModelId = providerId && modelId ? `${providerId}/${modelId}` : undefined;
+      const usage = projectOpenCodeContextUsage(
+        info,
+        fullModelId ? this.modelContextWindows.get(fullModelId) : undefined,
+      );
+      if (usage)
+        this.queue.push(
+          contextUsageEvent(this.config, 'opencode.usage.updated', usage, {
+            threadId: context.session.threadId,
+            turnId,
+            providerRefs,
+          }),
+        );
+    } else if (type === 'session.compacted') {
+      if (context.compaction) context.compaction.resolve();
+      else
         this.queue.push(
           runtimeEvent(
             this.config,
-            'opencode.usage.updated',
-            { info },
+            'context.compaction.completed',
+            { trigger: 'auto' },
             { threadId: context.session.threadId, turnId, providerRefs },
           ),
         );
@@ -1189,6 +1315,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       type === 'session.idle' ||
       (type === 'session.status' && asRecord(properties?.status)?.type === 'idle')
     ) {
+      context.compaction?.resolve();
       if (turnId)
         this.queue.push(
           runtimeEvent(
@@ -1336,14 +1463,22 @@ export class OpenCodeAdapter implements ProviderAdapter {
         ),
       );
     } else if (type.includes('usage')) {
-      this.queue.push(
-        runtimeEvent(
-          this.config,
-          'opencode.usage.updated',
-          { properties },
-          { threadId: context.session.threadId, turnId },
-        ),
+      const usageInfo = asRecord(properties?.info) ?? properties;
+      const providerId = readString(usageInfo, 'providerID');
+      const modelId = readString(usageInfo, 'modelID');
+      const usage = projectOpenCodeContextUsage(
+        usageInfo,
+        providerId && modelId
+          ? this.modelContextWindows.get(`${providerId}/${modelId}`)
+          : undefined,
       );
+      if (usage)
+        this.queue.push(
+          contextUsageEvent(this.config, 'opencode.usage.updated', usage, {
+            threadId: context.session.threadId,
+            turnId,
+          }),
+        );
     } else if (type === 'session.status') {
       this.queue.push(
         runtimeEvent(

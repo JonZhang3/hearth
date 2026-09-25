@@ -1295,6 +1295,14 @@ describe('runtime contracts', () => {
         features: ['thread.revert'],
       }).success,
     ).toBeTrue();
+    for (const provider of ['codex', 'claude', 'opencode', 'pi'] as const)
+      expect(
+        ProviderCapabilitiesSchema.safeParse({
+          provider,
+          resume: true,
+          features: ['session.compact'],
+        }).success,
+      ).toBeTrue();
     expect(
       ProviderResumeCursorSchema.parse({
         provider: 'pi',

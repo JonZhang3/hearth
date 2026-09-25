@@ -62,6 +62,57 @@ function snapshot(status: 'idle' | 'running' = 'idle'): ChatThreadSnapshot {
 }
 
 describe('Chat Timeline', () => {
+  test('renders a manual compaction without generic working placeholders', () => {
+    const value = snapshot('running');
+    value.thread = { ...value.thread, activeTurnId: null, latestTurn: null };
+    value.activities = [
+      ChatActivitySchema.parse({
+        id: 'manual-compaction',
+        threadId,
+        ordinal: 0,
+        kind: 'compaction',
+        eventType: 'context.compaction.started',
+        status: 'running',
+        title: 'Compacting context',
+        payload: { trigger: 'manual' },
+        createdAt: '2026-09-04T00:00:00.000Z',
+        updatedAt: '2026-09-04T00:00:00.000Z',
+      }),
+    ];
+
+    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(['activity']);
+  });
+
+  test('keeps automatic compaction inside its active Turn', () => {
+    const value = snapshot('running');
+    value.activities = [
+      ChatActivitySchema.parse({
+        id: 'automatic-compaction',
+        threadId,
+        turnId,
+        ordinal: 1,
+        kind: 'compaction',
+        eventType: 'context.compaction.started',
+        status: 'running',
+        title: 'Compacting context',
+        payload: { trigger: 'auto' },
+        createdAt: '2026-09-04T00:00:01.000Z',
+        updatedAt: '2026-09-04T00:00:01.000Z',
+      }),
+    ];
+
+    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual([
+      'working',
+      'thinking',
+      'activity',
+    ]);
+    expect(
+      buildChatTimeline(value).find(
+        (row) => row.type === 'activity' && row.value.kind === 'compaction',
+      ),
+    ).toMatchObject({ value: { turnId } });
+  });
+
   test('keeps one stable group identity while adjacent tools append and complete', () => {
     const value = snapshot('running');
     const createdAt = '2026-09-04T00:00:00.000Z';

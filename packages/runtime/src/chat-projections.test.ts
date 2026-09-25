@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ProviderRuntimeEvent } from '@hearth/contracts';
 import { normalizeChatPlanSteps, projectChatPlan } from './chat-plan';
-import { projectChatUsage } from './chat-usage';
+import { mergeChatUsage, projectChatUsage } from './chat-usage';
 
 /** Keeps fixtures focused on native payload projection rather than transport identifiers. */
 function event(
@@ -48,17 +48,14 @@ test('normalizes native task states and excludes arbitrary tool output', () => {
   ]);
 });
 
-test('projects all four context counters without treating quotas or totals as context', () => {
+test('projects normalized context counters from all Providers', () => {
   expect(
     projectChatUsage(
       event('codex.usage.updated', {
-        params: {
-          tokenUsage: {
-            last: { totalTokens: 12 },
-            total: { totalTokens: 500 },
-            modelContextWindow: 100,
-          },
-        },
+        usedTokens: 12,
+        maxTokens: 100,
+        totalProcessedTokens: 500,
+        compactsAutomatically: true,
       }),
     ),
   ).toEqual({
@@ -67,29 +64,33 @@ test('projects all four context counters without treating quotas or totals as co
     totalProcessedTokens: 500,
     compactsAutomatically: true,
   });
+  expect(projectChatUsage(event('claude.usage.updated', { usedTokens: 33 }))).toEqual({
+    usedTokens: 33,
+  });
+  expect(projectChatUsage(event('opencode.usage.updated', { usedTokens: 17 }))).toEqual({
+    usedTokens: 17,
+  });
+  expect(projectChatUsage(event('pi.usage.updated', { usedTokens: 50, maxTokens: 200 }))).toEqual({
+    usedTokens: 50,
+    maxTokens: 200,
+  });
+  expect(projectChatUsage(event('claude.usage.updated', { utilization: 0.5 }))).toBeUndefined();
+  expect(projectChatUsage(event('pi.usage.updated', { usedTokens: -1 }))).toBeUndefined();
+});
+
+test('merges partial usage only for the current model', () => {
   expect(
-    projectChatUsage(
-      event('claude.usage.updated', {
-        message: {
-          usage: { input_tokens: 10, cache_read_input_tokens: 20, cache_creation_input_tokens: 3 },
-        },
-      }),
+    mergeChatUsage(
+      { usedTokens: 10, maxTokens: 1_000, modelId: 'model-a' },
+      { usedTokens: 20 },
+      'model-a',
     ),
-  ).toEqual({ usedTokens: 33 });
+  ).toEqual({ usedTokens: 20, maxTokens: 1_000, modelId: 'model-a' });
   expect(
-    projectChatUsage(
-      event('opencode.usage.updated', {
-        info: { tokens: { input: 10, cache: { read: 5, write: 2 } } },
-      }),
+    mergeChatUsage(
+      { usedTokens: 10, maxTokens: 1_000, modelId: 'model-a' },
+      { usedTokens: 5 },
+      'model-b',
     ),
-  ).toEqual({ usedTokens: 17 });
-  expect(
-    projectChatUsage(event('pi.usage.updated', { usage: { tokens: 50, contextWindow: 200 } })),
-  ).toEqual({ usedTokens: 50, maxTokens: 200 });
-  expect(
-    projectChatUsage(
-      event('claude.usage.updated', { event: { rate_limit_info: { utilization: 0.5 } } }),
-    ),
-  ).toBeUndefined();
-  expect(projectChatUsage(event('pi.usage.updated', { usage: { tokens: -1 } }))).toBeUndefined();
+  ).toEqual({ usedTokens: 5, modelId: 'model-b' });
 });

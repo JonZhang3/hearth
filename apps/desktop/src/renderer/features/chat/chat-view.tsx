@@ -29,6 +29,7 @@ import {
   MinusSignIcon,
   PencilLineIcon,
   Search01Icon,
+  ShrinkIcon,
   ShieldCheckIcon,
   ShieldOffIcon,
   ShieldPlusIcon,
@@ -1316,6 +1317,15 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     : persistedRuntimeMode;
   const locked = snapshot?.thread.configurationLocked ?? false;
   const running = (chatState?.status ?? snapshot?.thread.status) === 'running';
+  const compactingContext = Boolean(
+    snapshot?.activities.some(
+      (activity) =>
+        activity.kind === 'compaction' &&
+        activity.status === 'running' &&
+        activity.payload.trigger === 'manual' &&
+        !activity.turnId,
+    ),
+  );
   const showingPlanDecision = Boolean(
     !error && visibleActionablePlan && !running && !pendingRequest && !writerBlocked,
   );
@@ -1892,12 +1902,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                             value={draft}
                             onValueChange={changeDraft}
                             onSubmit={() => send()}
-                            loading={running}
+                            loading={running || compactingContext}
                             onStop={() => void interruptChatThread(tab.threadId)}
                             submitDisabled={
                               !selected || submitting || moving || configurationPending
                             }
-                            readOnly={submitting || moving}
+                            readOnly={submitting || moving || compactingContext}
                             placeholder={t('chat.placeholder')}
                             aria-label={t('chat.placeholder')}
                             submitLabel={t('chat.send')}
@@ -1909,7 +1919,14 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                               snapshot.thread.usage &&
                               (!snapshot.thread.usage.modelId ||
                                 snapshot.thread.usage.modelId === snapshot.thread.modelId) ? (
-                                <ChatContextMeter usage={snapshot.thread.usage} />
+                                <ChatContextMeter
+                                  threadId={tab.threadId}
+                                  usage={snapshot.thread.usage}
+                                  canCompact={snapshot.capabilities?.compact === true}
+                                  compactDisabled={
+                                    running || submitting || moving || Boolean(chatState?.mutation)
+                                  }
+                                />
                               ) : null
                             }
                             leadingAction={
@@ -3219,6 +3236,7 @@ function ChatActivityRow({
 }) {
   const { t } = useTranslation();
   const [expandedItems, setExpandedItems] = useChatDisclosureIds(activity.threadId);
+  if (activity.kind === 'compaction') return <ChatCompactionRow activity={activity} />;
   if (activity.kind === 'approval') return null;
   if (activity.kind === 'user-input') return <ChatQuestionHistory activity={activity} />;
   if (activity.kind === 'plan' && activity.steps?.length)
@@ -3294,6 +3312,41 @@ function ChatActivityRow({
           {detail}
         </pre>
       </ChatDisclosureMotion>
+    </div>
+  );
+}
+
+function ChatCompactionRow({ activity }: { activity: ChatActivity }) {
+  const { t } = useTranslation();
+  const label =
+    activity.status === 'running'
+      ? t('chatComposer.compactingContext')
+      : activity.status === 'done'
+        ? t('chatComposer.contextCompacted')
+        : activity.status === 'resolved'
+          ? t('chatComposer.contextCompactionStopped')
+          : t('chatComposer.contextCompactionFailed');
+  return (
+    <div
+      className={cn(
+        'flex min-h-8 items-center gap-2 py-1 text-[length:var(--ui-font-size)] text-muted-foreground',
+        activity.status === 'failed' && 'text-destructive',
+      )}
+      role="status"
+    >
+      <HugeiconsIcon
+        icon={activity.status === 'failed' ? AlertCircleIcon : ShrinkIcon}
+        className={cn('size-4 shrink-0', activity.status === 'running' && 'animate-pulse')}
+        aria-hidden="true"
+      />
+      {activity.status === 'running' ? (
+        <ThinkingShimmer>{label}</ThinkingShimmer>
+      ) : (
+        <span>{label}</span>
+      )}
+      {activity.status === 'failed' && activity.detail ? (
+        <span className="truncate text-muted-foreground">{activity.detail}</span>
+      ) : null}
     </div>
   );
 }

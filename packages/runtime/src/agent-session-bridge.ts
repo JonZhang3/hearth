@@ -1306,7 +1306,7 @@ export default function (pi) {
   pi.on("ui_prompt_end", (_event, ctx) => post("ui_prompt_end", ctx));
   pi.on("tool_execution_start", (event, ctx) => post("tool_execution_start", ctx, event));
   pi.on("tool_execution_end", (event, ctx) => post("tool_execution_end", ctx, event));
-  pi.on("agent_end", (_event, ctx) => post("agent_end", ctx, undefined, lastAssistantMessage ? { lastAssistantMessage } : {}));
+  pi.on("agent_settled", (_event, ctx) => post("agent_settled", ctx, undefined, lastAssistantMessage ? { lastAssistantMessage } : {}));
 }
 `;
 }

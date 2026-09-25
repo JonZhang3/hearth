@@ -27,6 +27,7 @@ import {
   DocumentValidationIcon,
   FileEditIcon,
   PlugIcon,
+  ShrinkIcon,
   Task01Icon,
   ZapIcon,
 } from '@hugeicons/core-free-icons';
@@ -384,9 +385,11 @@ function ComposerEditor(props: ChatComposerProps) {
       const nativeInit = allCommands.find(
         (command) => command.label.trim().toLowerCase() === 'init',
       );
-      const commands = nativeInit
-        ? allCommands.filter((command) => command !== nativeInit)
-        : allCommands;
+      const commands = allCommands.filter(
+        (command) =>
+          command !== nativeInit &&
+          !(snapshot?.capabilities?.compact && command.label.trim().toLowerCase() === 'compact'),
+      );
       const builtins: ComposerMenuItem[] = [
         {
           id: 'attachment',
@@ -432,6 +435,20 @@ function ComposerEditor(props: ChatComposerProps) {
                 description: t('chatComposer.planModeDescription'),
                 kind: 'action',
                 icon: Task01Icon,
+                group: 'primary',
+              } satisfies ComposerMenuItem,
+            ]
+          : []),
+        ...(snapshot?.capabilities?.compact &&
+        thread?.status !== 'running' &&
+        (thread?.messageCount ?? 0) > 0
+          ? [
+              {
+                id: 'compact',
+                label: t('chatComposer.compact'),
+                description: t('chatComposer.compactDescription'),
+                kind: 'action',
+                icon: ShrinkIcon,
                 group: 'primary',
               } satisfies ComposerMenuItem,
             ]
@@ -586,6 +603,8 @@ function ComposerEditor(props: ChatComposerProps) {
               value: thread?.interactionMode === 'plan' ? 'default' : 'plan',
             });
           } else if (item.id === 'mcp') setMcpStatusOpen(true);
+          else if (item.id === 'compact')
+            void useAppStore.getState().compactChatThread(props.threadId);
           else if (item.id === 'status') setStatusOpen(true);
         } else if (item.kind === 'command') {
           // 'init' dispatches the Provider's own discovered command when the item carries one (e.g.

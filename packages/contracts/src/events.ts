@@ -46,6 +46,10 @@ export const RuntimeEventTypeSchema = z.enum([
   'thread.history.changed',
   'turn.steer.accepted',
   'turn.steer.rejected',
+  'context.compaction.started',
+  'context.compaction.completed',
+  'context.compaction.failed',
+  'context.compaction.resolved',
   'runtime.warning',
   'runtime.error',
   'thread.metadata.updated',
@@ -91,6 +95,15 @@ export const ProviderContentDeltaPayloadSchema = z.object({
   blockId: z.string().min(1).optional(),
 });
 export type ProviderContentDeltaPayload = z.infer<typeof ProviderContentDeltaPayloadSchema>;
+
+/** Context-window usage normalized by Provider adapters before runtime projection. */
+export const ProviderContextUsagePayloadSchema = z.object({
+  usedTokens: z.number().nonnegative(),
+  maxTokens: z.number().positive().optional(),
+  totalProcessedTokens: z.number().nonnegative().optional(),
+  compactsAutomatically: z.boolean().optional(),
+});
+export type ProviderContextUsagePayload = z.infer<typeof ProviderContextUsagePayloadSchema>;
 
 /** Transport-neutral presentation data for one logical Provider tool call. */
 export const ProviderToolActivityPayloadSchema = z.object({

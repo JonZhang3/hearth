@@ -31,10 +31,13 @@ import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import {
   asRecord,
   contentDeltaEvent,
+  contextUsageEvent,
   id,
   makeEventQueue,
   now,
   providerEnvironment,
+  readNonnegativeNumber,
+  readPositiveNumber,
   readString,
   runCommand,
   runtimeEvent,
@@ -51,7 +54,13 @@ interface PiContext {
   sessionRuntime: any;
   unsubscribe: () => void;
   extensionUi: Map<string, (value: unknown) => void>;
+  usagePollGeneration: number;
+  usagePollTimer?: ReturnType<typeof setTimeout>;
+  lastUsage?: { usedTokens: number; maxTokens?: number };
+  manualCompaction: boolean;
 }
+
+const PI_USAGE_POLL_INTERVAL_MS = 3_000;
 
 export class PiAdapter implements ProviderAdapter {
   readonly kind = 'pi' as const;
@@ -332,6 +341,8 @@ export class PiAdapter implements ProviderAdapter {
       updatedAt: now(),
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     };
+    context.lastUsage = undefined;
+    this.startUsagePolling(context, turnId);
     void context.sdkSession
       .prompt(input.input, {
         images: input.images?.map((image) => ({
@@ -350,6 +361,7 @@ export class PiAdapter implements ProviderAdapter {
 
   async interruptTurn(input: InterruptTurnInput): Promise<void> {
     const context = this.requireSession(input.threadId);
+    this.stopUsagePolling(context);
     for (const resolve of context.extensionUi.values()) resolve(undefined);
     context.extensionUi.clear();
     await context.sdkSession.abort();
@@ -504,13 +516,19 @@ export class PiAdapter implements ProviderAdapter {
     return this.attachRuntime(input, await this.createSessionRuntime(sdk, input, manager));
   }
 
-  async compact(input: { threadId: ThreadId; instructions?: string }): Promise<unknown> {
+  async compact(input: { threadId: ThreadId; instructions?: string }): Promise<void> {
     const context = this.requireSession(input.threadId);
-    const result = await context.sdkSession.compact(input.instructions);
-    this.queue.push(
-      runtimeEvent(this.config, 'pi.compaction.updated', { result }, { threadId: input.threadId }),
-    );
-    return result;
+    context.manualCompaction = true;
+    try {
+      await context.sdkSession.compact(input.instructions);
+      this.publishContextUsage(context);
+    } finally {
+      context.manualCompaction = false;
+    }
+  }
+
+  async cancelCompaction(threadId: ThreadId): Promise<void> {
+    await this.interruptTurn({ threadId });
   }
 
   stats(threadId: ThreadId): unknown {
@@ -633,6 +651,7 @@ export class PiAdapter implements ProviderAdapter {
   async stopSession(threadId: ThreadId): Promise<void> {
     const context = this.sessions.get(threadId);
     if (!context) return;
+    this.stopUsagePolling(context);
     for (const resolve of context.extensionUi.values()) resolve(undefined);
     context.extensionUi.clear();
     context.unsubscribe();
@@ -786,6 +805,7 @@ export class PiAdapter implements ProviderAdapter {
       if (!provider || !modelId) return [];
       const idValue = `${provider}/${modelId}`;
       const levelMap = asRecord(model?.thinkingLevelMap);
+      const contextWindowTokens = readPositiveNumber(model?.contextWindow);
       const reasoningEfforts =
         model?.reasoning === true
           ? [REASONING_EFFORT_OFF, 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].filter(
@@ -813,6 +833,7 @@ export class PiAdapter implements ProviderAdapter {
                 : reasoningEfforts[0],
           supportsAutoReasoning: false,
           serviceTiers: [],
+          ...(contextWindowTokens ? { contextWindowTokens } : {}),
           availability: 'available' as const,
         },
       ];
@@ -896,6 +917,8 @@ export class PiAdapter implements ProviderAdapter {
       sessionRuntime,
       unsubscribe: () => undefined,
       extensionUi: new Map(),
+      usagePollGeneration: 0,
+      manualCompaction: false,
     };
     context.unsubscribe = sdkSession.subscribe((event: unknown) =>
       this.handleEvent(context, event),
@@ -1117,15 +1140,9 @@ export class PiAdapter implements ProviderAdapter {
           },
         ),
       );
-    } else if (type === 'agent_end' && turnId) {
-      this.queue.push(
-        runtimeEvent(
-          this.config,
-          'pi.usage.updated',
-          { usage: context.sdkSession.getContextUsage() },
-          { threadId: context.session.threadId, turnId },
-        ),
-      );
+    } else if (type === 'agent_settled' && turnId) {
+      this.stopUsagePolling(context);
+      this.publishContextUsage(context, turnId);
       this.queue.push(
         runtimeEvent(
           this.config,
@@ -1149,12 +1166,21 @@ export class PiAdapter implements ProviderAdapter {
           { threadId: context.session.threadId, turnId },
         ),
       );
-    } else if (type.includes('compact')) {
+    } else if (type.includes('compact') && !context.manualCompaction) {
+      const trigger = readString(event, 'reason') === 'manual' ? 'manual' : 'auto';
+      const errorMessage = readString(event, 'errorMessage');
+      const eventType = type.includes('end')
+        ? event?.result !== undefined
+          ? 'context.compaction.completed'
+          : event?.aborted === true
+            ? 'context.compaction.resolved'
+            : 'context.compaction.failed'
+        : 'context.compaction.started';
       this.queue.push(
         runtimeEvent(
           this.config,
-          'pi.compaction.updated',
-          { event },
+          eventType,
+          { trigger, ...(errorMessage ? { message: errorMessage } : {}) },
           { threadId: context.session.threadId, turnId },
         ),
       );
@@ -1194,7 +1220,53 @@ export class PiAdapter implements ProviderAdapter {
     }
   }
 
+  private startUsagePolling(context: PiContext, turnId: TurnId): void {
+    this.stopUsagePolling(context);
+    const generation = context.usagePollGeneration;
+    const poll = () => {
+      if (
+        context.usagePollGeneration !== generation ||
+        context.session.activeTurnId !== turnId ||
+        this.sessions.get(context.session.threadId) !== context
+      )
+        return;
+      this.publishContextUsage(context, turnId);
+      context.usagePollTimer = setTimeout(poll, PI_USAGE_POLL_INTERVAL_MS);
+      context.usagePollTimer.unref?.();
+    };
+    context.usagePollTimer = setTimeout(poll, PI_USAGE_POLL_INTERVAL_MS);
+    context.usagePollTimer.unref?.();
+  }
+
+  private stopUsagePolling(context: PiContext): void {
+    context.usagePollGeneration += 1;
+    if (context.usagePollTimer) clearTimeout(context.usagePollTimer);
+    context.usagePollTimer = undefined;
+  }
+
+  private publishContextUsage(context: PiContext, turnId?: TurnId): void {
+    try {
+      const stats = asRecord(context.sdkSession.getSessionStats());
+      const usage = asRecord(stats?.contextUsage);
+      const usedTokens = readNonnegativeNumber(usage?.tokens);
+      const maxTokens = readPositiveNumber(usage?.contextWindow);
+      if (usedTokens === undefined) return;
+      if (context.lastUsage?.usedTokens === usedTokens && context.lastUsage.maxTokens === maxTokens)
+        return;
+      context.lastUsage = { usedTokens, ...(maxTokens ? { maxTokens } : {}) };
+      this.queue.push(
+        contextUsageEvent(this.config, 'pi.usage.updated', context.lastUsage, {
+          threadId: context.session.threadId,
+          turnId,
+        }),
+      );
+    } catch {
+      // Usage reporting must not affect the active turn.
+    }
+  }
+
   private failTurn(context: PiContext, error: unknown): void {
+    this.stopUsagePolling(context);
     const turnId = context.session.activeTurnId;
     if (turnId)
       this.queue.push(

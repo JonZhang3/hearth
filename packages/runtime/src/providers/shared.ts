@@ -5,8 +5,10 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import {
   ProviderContentDeltaPayloadSchema,
+  ProviderContextUsagePayloadSchema,
   ProviderToolActivityPayloadSchema,
   type ProviderContentDeltaPayload,
+  type ProviderContextUsagePayload,
   type ProviderInstanceConfig,
   type ProviderRuntimeEvent,
   type ProviderToolActivityPayload,
@@ -65,6 +67,17 @@ export function contentDeltaEvent(
     ProviderContentDeltaPayloadSchema.parse(payload),
     refs,
   );
+}
+
+/** Emits the common context-window counters consumed by Chat persistence. */
+export function contextUsageEvent(
+  config: ProviderInstanceConfig,
+  type:
+    'codex.usage.updated' | 'claude.usage.updated' | 'opencode.usage.updated' | 'pi.usage.updated',
+  payload: ProviderContextUsagePayload,
+  refs?: RuntimeEventRefs,
+): ProviderRuntimeEvent {
+  return runtimeEvent(config, type, ProviderContextUsagePayloadSchema.parse(payload), refs);
 }
 
 /** Emits one normalized lifecycle update for a logical Provider tool call. */
@@ -328,6 +341,14 @@ export function asRecord(value: unknown): Record<string, unknown> | undefined {
 export function readString(value: unknown, key: string): string | undefined {
   const record = asRecord(value);
   return typeof record?.[key] === 'string' ? record[key] : undefined;
+}
+
+export function readNonnegativeNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+export function readPositiveNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 /** Extracts displayable result blocks while retaining only known-safe raster image formats. */

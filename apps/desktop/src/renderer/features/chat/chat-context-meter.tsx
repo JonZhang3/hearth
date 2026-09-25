@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ChatThread } from '@hearth/contracts';
+import type { ChatThread, ThreadId } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@hearth/ui/components/popover';
+import { useAppStore } from '../../store/app-store';
 
 /** Formats a token count using the same k/m rounding across every usage surface. */
 function formatTokenCount(value: number): string {
@@ -19,13 +20,19 @@ export function ChatUsageDetails({ usage }: { usage: NonNullable<ChatThread['usa
   const percentage = usage.maxTokens ? (usage.usedTokens / usage.maxTokens) * 100 : undefined;
   const bounded = Math.min(100, Math.max(0, percentage ?? 0));
   return (
-    <div className="space-y-2">
-      <div className="flex justify-between gap-3">
-        <span>{t('chatResponse.contextWindow')}</span>
-        <span className="text-muted-foreground tabular-nums">
-          {percentage !== undefined
-            ? `${Math.round(percentage)}% · ${formatTokenCount(usage.usedTokens)}/${formatTokenCount(usage.maxTokens!)}`
-            : formatTokenCount(usage.usedTokens)}
+    <div className="space-y-3">
+      <div className="flex items-baseline justify-between gap-4">
+        <span className="font-medium text-muted-foreground">{t('chatResponse.contextWindow')}</span>
+        <span className="whitespace-nowrap tabular-nums">
+          <span className="font-semibold text-foreground">
+            {formatTokenCount(usage.usedTokens)}
+          </span>
+          {percentage !== undefined ? (
+            <span className="text-muted-foreground">
+              {' '}
+              / {formatTokenCount(usage.maxTokens!)} · {Math.round(percentage)}%
+            </span>
+          ) : null}
         </span>
       </div>
       {percentage !== undefined ? (
@@ -44,20 +51,27 @@ export function ChatUsageDetails({ usage }: { usage: NonNullable<ChatThread['usa
         </div>
       ) : null}
       {usage.totalProcessedTokens !== undefined ? (
-        <div className="flex justify-between text-muted-foreground">
+        <div className="flex justify-between gap-4 text-muted-foreground">
           <span>{t('chatResponse.totalProcessed')}</span>
-          <span>{formatTokenCount(usage.totalProcessedTokens)}</span>
+          <span className="tabular-nums">{formatTokenCount(usage.totalProcessedTokens)}</span>
         </div>
-      ) : null}
-      {usage.compactsAutomatically ? (
-        <p className="text-muted-foreground">{t('chatResponse.autoCompact')}</p>
       ) : null}
     </div>
   );
 }
 
 /** Displays context occupancy separately from cumulative processing counters. */
-export function ChatContextMeter({ usage }: { usage: NonNullable<ChatThread['usage']> }) {
+export function ChatContextMeter({
+  threadId,
+  usage,
+  canCompact,
+  compactDisabled,
+}: {
+  threadId: ThreadId;
+  usage: NonNullable<ChatThread['usage']>;
+  canCompact: boolean;
+  compactDisabled: boolean;
+}) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -116,9 +130,23 @@ export function ChatContextMeter({ usage }: { usage: NonNullable<ChatThread['usa
         onCloseAutoFocus={(event) => event.preventDefault()}
         onPointerEnter={show}
         onPointerLeave={hide}
-        className="w-64 space-y-2 p-3 text-[length:var(--ui-font-size)]"
+        className="w-80 rounded-2xl p-4 text-[length:var(--ui-font-size)]"
       >
         <ChatUsageDetails usage={usage} />
+        {canCompact ? (
+          <Button
+            type="button"
+            variant="secondary"
+            className="mt-4 h-9 w-full rounded-xl bg-[color-mix(in_oklch,var(--popover),var(--foreground)_6%)] hover:bg-[color-mix(in_oklch,var(--popover),var(--foreground)_10%)]"
+            disabled={compactDisabled}
+            onClick={() => {
+              setOpen(false);
+              void useAppStore.getState().compactChatThread(threadId);
+            }}
+          >
+            {t('chatComposer.compactContext')}
+          </Button>
+        ) : null}
       </PopoverContent>
     </Popover>
   );

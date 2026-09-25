@@ -116,6 +116,7 @@ export type ChatMcpServerStatus = z.infer<typeof ChatMcpServerStatusSchema>;
 
 export const ChatActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('session.retry') }),
+  z.object({ action: z.literal('session.compact') }),
   z.object({
     action: z.literal('image.import'),
     name: z.string().min(1).max(255),
@@ -136,6 +137,7 @@ export const ChatActionSchema = z.discriminatedUnion('action', [
 export type ChatAction = z.infer<typeof ChatActionSchema>;
 export const ChatActionResultSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('session.retry'), status: z.enum(['ready', 'blocked']) }),
+  z.object({ action: z.literal('session.compact'), status: z.literal('accepted') }),
   z.object({ action: z.literal('image.import'), image: ChatImageSchema }),
   z.object({ action: z.literal('image.read'), image: ProviderImageInputSchema }),
   z.object({ action: z.literal('resources'), resources: z.array(ChatResourceSchema) }),

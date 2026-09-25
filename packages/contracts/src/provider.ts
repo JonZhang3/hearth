@@ -38,6 +38,7 @@ export type ModelSelection = z.infer<typeof ModelSelectionSchema>;
 
 const CodexFeatureSchema = z.enum([
   'turn.steer',
+  'session.compact',
   'thread.read',
   'thread.fork',
   'thread.revert',
@@ -52,6 +53,7 @@ const CodexFeatureSchema = z.enum([
 ]);
 const ClaudeFeatureSchema = z.enum([
   'turn.steer',
+  'session.compact',
   'session.fork',
   'files.rewind',
   'session.configure',
@@ -66,6 +68,7 @@ const ClaudeFeatureSchema = z.enum([
 ]);
 const OpenCodeFeatureSchema = z.enum([
   'turn.steer',
+  'session.compact',
   'session.messages',
   'session.fork',
   'session.revert',
@@ -138,6 +141,7 @@ export const ProviderModelSchema = z.object({
   serviceTiers: z.array(z.string().min(1)).default([]),
   defaultServiceTier: z.string().min(1).optional(),
   variantOptions: z.array(z.string().min(1)).optional(),
+  contextWindowTokens: z.number().positive().optional(),
   availability: z.enum(['available', 'unavailable', 'unknown']).default('available'),
 });
 export type ProviderModel = z.infer<typeof ProviderModelSchema>;

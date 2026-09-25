@@ -47,10 +47,13 @@ import { HearthRuntimeError } from '../errors';
 import {
   asRecord,
   contentDeltaEvent,
+  contextUsageEvent,
   id,
   makeEventQueue,
   now,
   providerEnvironment,
+  readNonnegativeNumber,
+  readPositiveNumber,
   readString,
   runCommand,
   runCommandResult,
@@ -74,7 +77,46 @@ interface ClaudeContext {
   pendingApprovals: Map<string, DecisionResolver>;
   pendingUserInputs: Map<string, DecisionResolver>;
   activeTools: Map<string, { toolName: string; input: unknown }>;
+  contextUsedTokens?: number;
+  contextMaxTokens?: number;
+  requestInputTokens?: number;
+  requestOutputTokens?: number;
   consumeTask: Promise<void>;
+  compaction?: { resolve(): void; reject(error: Error): void };
+  compactionEventOpen?: boolean;
+}
+
+function claudeInputTokens(value: unknown): number | undefined {
+  const usage = asRecord(value);
+  if (!usage) return undefined;
+  const parts = [
+    usage.input_tokens,
+    usage.cache_read_input_tokens,
+    usage.cache_creation_input_tokens,
+  ].map(readNonnegativeNumber);
+  return parts.some((part) => part !== undefined)
+    ? parts.reduce<number>((sum, part) => sum + (part ?? 0), 0)
+    : undefined;
+}
+
+function claudeOutputTokens(value: unknown): number | undefined {
+  return readNonnegativeNumber(asRecord(value)?.output_tokens);
+}
+
+function claudeTotalTokens(value: unknown): number | undefined {
+  const input = claudeInputTokens(value);
+  const output = claudeOutputTokens(value);
+  return input === undefined && output === undefined ? undefined : (input ?? 0) + (output ?? 0);
+}
+
+function claudeResultContextWindow(value: unknown): number | undefined {
+  const modelUsage = asRecord(asRecord(value)?.modelUsage);
+  if (!modelUsage) return undefined;
+  const windows = Object.values(modelUsage).flatMap((entry) => {
+    const tokens = readPositiveNumber(asRecord(entry)?.contextWindow);
+    return tokens ? [tokens] : [];
+  });
+  return windows.length > 0 ? Math.max(...windows) : undefined;
 }
 
 const CLAUDE_SUBSCRIPTION_LABELS: Readonly<Record<string, string>> = {
@@ -239,6 +281,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     resume: true,
     features: [
       'turn.steer',
+      'session.compact',
       'session.fork',
       'files.rewind',
       'session.configure',
@@ -750,12 +793,16 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
     const turnId = context.session.activeTurnId ?? TurnIdSchema.parse(id());
     const runtimeMode = input.runtimeMode ?? context.session.runtimeMode;
-    if (
+    const modelChanged = Boolean(
       input.modelSelection?.model &&
-      input.modelSelection.model !== context.session.modelSelection?.model &&
-      context.queryRuntime.setModel
-    )
+      input.modelSelection.model !== context.session.modelSelection?.model,
+    );
+    if (modelChanged && input.modelSelection?.model && context.queryRuntime.setModel)
       await context.queryRuntime.setModel(input.modelSelection.model);
+    if (modelChanged) {
+      context.contextUsedTokens = undefined;
+      context.contextMaxTokens = undefined;
+    }
     if (context.queryRuntime.setPermissionMode) {
       const permissionMode =
         input.interactionMode === 'plan' ? 'plan' : claudePermissionMode(runtimeMode);
@@ -773,6 +820,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       modelSelection: input.modelSelection ?? context.session.modelSelection,
       updatedAt: now(),
     };
+    context.requestInputTokens = undefined;
+    context.requestOutputTokens = undefined;
     context.promptQueue.push({
       type: 'user',
       session_id: (context.session.resumeCursor as { sessionId: string }).sessionId,
@@ -798,6 +847,34 @@ export class ClaudeAdapter implements ProviderAdapter {
   async interruptTurn(input: InterruptTurnInput): Promise<void> {
     const context = this.requireSession(input.threadId);
     await context.queryRuntime.interrupt();
+  }
+
+  async compact(input: { threadId: ThreadId }): Promise<void> {
+    const context = this.requireSession(input.threadId);
+    if (context.compaction)
+      throw new HearthRuntimeError(
+        'COMPACTION_ALREADY_ACTIVE',
+        'Claude context compaction is already running.',
+        false,
+        'claude',
+      );
+    const completion = new Promise<void>((resolve, reject) => {
+      context.compaction = { resolve, reject };
+    });
+    context.promptQueue.push({
+      type: 'user',
+      session_id: (context.session.resumeCursor as { sessionId: string }).sessionId,
+      parent_tool_use_id: null,
+      message: { role: 'user', content: [{ type: 'text', text: '/compact' }] },
+    });
+    await completion;
+  }
+
+  async cancelCompaction(threadId: ThreadId): Promise<void> {
+    const context = this.requireSession(threadId);
+    await context.queryRuntime.interrupt();
+    context.compaction?.reject(new Error('Context compaction was cancelled.'));
+    context.compaction = undefined;
   }
 
   async steerTurn(input: { threadId: ThreadId; input: string }): Promise<void> {
@@ -1022,6 +1099,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   async stopSession(threadId: ThreadId, emitExit = true): Promise<void> {
     const context = this.sessions.get(threadId);
     if (!context) return;
+    context.compaction?.reject(new Error('Claude session stopped during context compaction.'));
+    context.compaction = undefined;
     context.promptQueue.close();
     context.queryRuntime.close();
     this.sessions.delete(threadId);
@@ -1039,8 +1118,10 @@ export class ClaudeAdapter implements ProviderAdapter {
   private async consume(context: ClaudeContext): Promise<void> {
     try {
       for await (const message of context.queryRuntime as AsyncIterable<any>)
-        this.handleMessage(context, message);
+        await this.handleMessage(context, message);
     } catch (error) {
+      context.compaction?.reject(error instanceof Error ? error : new Error(String(error)));
+      context.compaction = undefined;
       this.queue.push(
         runtimeEvent(
           this.config,
@@ -1083,8 +1164,52 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
   }
 
-  private handleMessage(context: ClaudeContext, message: unknown): void {
-    const record = asRecord(message);
+  private emitContextUsage(
+    context: ClaudeContext,
+    usedTokens: number,
+    turnId?: TurnId,
+    maxTokens = context.contextMaxTokens,
+  ): void {
+    context.contextUsedTokens = usedTokens;
+    if (maxTokens) context.contextMaxTokens = maxTokens;
+    this.queue.push(
+      contextUsageEvent(
+        this.config,
+        'claude.usage.updated',
+        { usedTokens, ...(maxTokens ? { maxTokens } : {}) },
+        { threadId: context.session.threadId, turnId },
+      ),
+    );
+  }
+
+  private async calibrateContextUsage(
+    context: ClaudeContext,
+    result: Record<string, unknown>,
+    turnId: TurnId,
+  ): Promise<void> {
+    let stats: Record<string, unknown> | undefined;
+    try {
+      stats = asRecord(await context.queryRuntime.getContextUsage());
+    } catch {
+      // Streaming counters remain authoritative when final SDK calibration is unavailable.
+    }
+    const resultUsage = asRecord(result.usage);
+    const iterations = Array.isArray(resultUsage?.iterations) ? resultUsage.iterations : [];
+    const lastIteration = iterations.length > 0 ? iterations[iterations.length - 1] : undefined;
+    const usedTokens =
+      readNonnegativeNumber(stats?.totalTokens ?? stats?.total_tokens) ??
+      claudeTotalTokens(lastIteration) ??
+      claudeTotalTokens(resultUsage) ??
+      context.contextUsedTokens;
+    const maxTokens =
+      readPositiveNumber(stats?.maxTokens ?? stats?.max_tokens) ??
+      claudeResultContextWindow(result) ??
+      context.contextMaxTokens;
+    if (usedTokens !== undefined) this.emitContextUsage(context, usedTokens, turnId, maxTokens);
+  }
+
+  private async handleMessage(context: ClaudeContext, message: unknown): Promise<void> {
+    const record = asRecord(message) ?? {};
     const type = readString(record, 'type');
     if (
       typeof record?.parent_tool_use_id === 'string' &&
@@ -1104,11 +1229,74 @@ export class ClaudeAdapter implements ProviderAdapter {
         ),
       );
     }
+    if (type === 'system' && subtype === 'status' && record.status === 'compacting') {
+      if (!context.compaction && !context.compactionEventOpen) {
+        context.compactionEventOpen = true;
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'context.compaction.started',
+            { trigger: 'auto' },
+            { threadId: context.session.threadId, turnId },
+          ),
+        );
+      }
+    }
+    if (type === 'system' && subtype === 'status' && record.compact_result === 'failed') {
+      const compactError =
+        readString(record, 'compact_error') ??
+        readString(asRecord(record.compact_error), 'message') ??
+        'Claude context compaction failed.';
+      if (context.compaction) {
+        context.compaction.reject(new Error(compactError));
+        context.compaction = undefined;
+      } else if (context.compactionEventOpen) {
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'context.compaction.failed',
+            { trigger: 'auto', message: compactError },
+            { threadId: context.session.threadId, turnId },
+          ),
+        );
+      }
+      context.compactionEventOpen = false;
+    }
+    if (type === 'system' && subtype === 'compact_boundary') {
+      const postTokens = readNonnegativeNumber(asRecord(record.compact_metadata)?.post_tokens);
+      context.requestInputTokens = undefined;
+      context.requestOutputTokens = undefined;
+      if (postTokens !== undefined) this.emitContextUsage(context, postTokens, turnId);
+      if (context.compaction) {
+        context.compaction.resolve();
+        context.compaction = undefined;
+      } else {
+        context.compactionEventOpen = false;
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'context.compaction.completed',
+            { trigger: 'auto' },
+            { threadId: context.session.threadId, turnId },
+          ),
+        );
+      }
+    }
     if (type === 'stream_event') {
-      const event = asRecord(record?.event);
-      if (event?.type === 'message_start')
+      const event = asRecord(record.event) ?? {};
+      if (event?.type === 'message_start') {
         context.streamingMessageId =
           readString(asRecord(event.message), 'id') ?? readString(record, 'uuid');
+        const usage = asRecord(asRecord(event.message)?.usage);
+        context.requestInputTokens = claudeInputTokens(usage);
+        context.requestOutputTokens = claudeOutputTokens(usage) ?? 0;
+        if (context.requestInputTokens !== undefined)
+          this.emitContextUsage(
+            context,
+            context.requestInputTokens + context.requestOutputTokens,
+            turnId,
+          );
+      }
       const delta = asRecord(event?.delta);
       const deltaType = readString(delta, 'type');
       const blockIndex = typeof event?.index === 'number' ? String(event.index) : undefined;
@@ -1136,28 +1324,25 @@ export class ClaudeAdapter implements ProviderAdapter {
             },
           ),
         );
-      const eventType = readString(event, 'type');
-      if (eventType === 'rate_limit_event')
-        this.queue.push(
-          runtimeEvent(
-            this.config,
-            'claude.usage.updated',
-            { event },
-            { threadId: context.session.threadId, turnId },
-          ),
-        );
+      if (readString(event, 'type') === 'message_delta') {
+        const outputTokens = claudeOutputTokens(asRecord(event.usage));
+        if (outputTokens !== undefined) context.requestOutputTokens = outputTokens;
+        if (context.requestInputTokens !== undefined)
+          this.emitContextUsage(
+            context,
+            context.requestInputTokens + (context.requestOutputTokens ?? 0),
+            turnId,
+          );
+      }
     } else if (type === 'assistant') {
       const messageBody = asRecord(record?.message);
       const content = Array.isArray(messageBody?.content) ? messageBody.content : [];
-      if (messageBody?.usage)
-        this.queue.push(
-          runtimeEvent(
-            this.config,
-            'claude.usage.updated',
-            { message: messageBody },
-            { threadId: context.session.threadId, turnId },
-          ),
-        );
+      if (messageBody?.usage) {
+        context.requestInputTokens = claudeInputTokens(messageBody.usage);
+        context.requestOutputTokens = claudeOutputTokens(messageBody.usage);
+        const usedTokens = claudeTotalTokens(messageBody.usage);
+        if (usedTokens !== undefined) this.emitContextUsage(context, usedTokens, turnId);
+      }
       for (const [index, block] of content.entries()) {
         const item = asRecord(block);
         const text =
@@ -1346,15 +1531,9 @@ export class ClaudeAdapter implements ProviderAdapter {
           { threadId: context.session.threadId, turnId },
         ),
       );
-    } else if (kind === 'rate_limit_event' || kind === 'usage') {
-      this.queue.push(
-        runtimeEvent(
-          this.config,
-          'claude.usage.updated',
-          { message: record },
-          { threadId: context.session.threadId, turnId },
-        ),
-      );
+    } else if (kind === 'usage') {
+      const usedTokens = claudeTotalTokens(record.usage ?? record);
+      if (usedTokens !== undefined) this.emitContextUsage(context, usedTokens, turnId);
     } else if (kind === 'commands_changed') {
       this.queue.push(
         runtimeEvent(
@@ -1373,8 +1552,14 @@ export class ClaudeAdapter implements ProviderAdapter {
           { threadId: context.session.threadId, turnId },
         ),
       );
+    } else if (type === 'result' && context.compaction && record?.is_error === true) {
+      context.compaction.reject(
+        new Error(readString(record, 'result') ?? 'Claude context compaction failed.'),
+      );
+      context.compaction = undefined;
     } else if (type === 'result' && turnId) {
       const failed = record?.is_error === true;
+      await this.calibrateContextUsage(context, record, turnId);
       if (Array.isArray(record?.permission_denials) && record.permission_denials.length > 0) {
         this.queue.push(
           runtimeEvent(
