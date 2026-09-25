@@ -1,21 +1,30 @@
 import { useMemo, useRef, useState, type MutableRefObject } from 'react';
-import { ArrowLeft01Icon, ArrowRight01Icon, Tick02Icon, ZapIcon } from '@hugeicons/core-free-icons';
+import {
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
+  Search01Icon,
+  Tick02Icon,
+  ZapIcon,
+} from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { ModelSelection, ProviderSettingsEntry } from '@hearth/contracts';
 import {
   getFastMode,
+  getModelVariant,
   getReasoningAuto,
   getReasoningEffort,
   modelHasFastMode,
   modelHasReasoningEffort,
   normalizeModelSelection,
+  MODEL_VARIANT_OPTION_ID,
   REASONING_AUTO_OPTION_ID,
   REASONING_EFFORT_OFF,
   REASONING_EFFORT_OPTION_ID,
   toggleFastModeSelection,
 } from '@hearth/core';
 import { Button } from '@hearth/ui/components/button';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@hearth/ui/components/input-group';
 import {
   MorphPopover,
   MorphPopoverContent,
@@ -27,6 +36,7 @@ import { cn } from '@hearth/ui/lib/utils';
 import { useTranslation } from 'react-i18next';
 
 import { ProviderIcon } from './provider-icons';
+import { visibleModelDescription } from './provider-model-description';
 import {
   ProviderModelTriggerButton,
   useProviderModelCatalog,
@@ -45,10 +55,12 @@ export interface ProviderModelEffortPickerProps {
   onSelectEffort(value: ModelSelection): void;
   onSelectFastMode(value: ModelSelection): void;
   onSelectAuto(value: ModelSelection): void;
+  onSelectVariant(value: ModelSelection): void;
 }
 
 type PickerScreen =
   { kind: 'main' } | { kind: 'providers' } | { kind: 'models'; entry: ProviderSettingsEntry };
+const DEFAULT_VARIANT_VALUE = '__hearth_default_variant__';
 
 /** Merges model, reasoning-effort, and fast-mode selection into one composer popover: a compact card (fast-mode toggle, model row, effort slider) that drills into a provider list, then a model list, when the model row is tapped. */
 export function ProviderModelEffortPicker({
@@ -63,6 +75,7 @@ export function ProviderModelEffortPicker({
   onSelectEffort,
   onSelectFastMode,
   onSelectAuto,
+  onSelectVariant,
 }: ProviderModelEffortPickerProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -78,6 +91,7 @@ export function ProviderModelEffortPicker({
   const hasFastMode = modelHasFastMode(selectedModel);
   const autoOn = getReasoningAuto(normalized);
   const hasAutoReasoning = Boolean(selectedModel?.supportsAutoReasoning);
+  const variant = getModelVariant(normalized);
   // A locked (already-conversed) thread's `entries` prop is pre-filtered down to its one bound
   // instance, so there's nothing to pick on the "Choose provider" screen — skip straight to its
   // model list instead of making the user tap through an empty choice.
@@ -141,11 +155,20 @@ export function ProviderModelEffortPicker({
     else options[REASONING_AUTO_OPTION_ID] = true;
     onSelectAuto(normalizeModelSelection({ ...normalized, options }, selectedModel));
   };
+  const commitVariant = (nextVariant: string) => {
+    if (!normalized || !selectedModel) return;
+    const options = { ...(normalized.options ?? {}) };
+    if (nextVariant === DEFAULT_VARIANT_VALUE) delete options[MODEL_VARIANT_OPTION_ID];
+    else options[MODEL_VARIANT_OPTION_ID] = nextVariant;
+    onSelectVariant(normalizeModelSelection({ ...normalized, options }, selectedModel));
+  };
 
   const effortLabel =
     hasEffort && effort
       ? t(`settings.reasoningEffortLevels.${effort}`, { defaultValue: effort })
-      : undefined;
+      : variant
+        ? t(`settings.reasoningEffortLevels.${variant}`, { defaultValue: variant })
+        : undefined;
   const trigger = (
     <ProviderModelTriggerButton
       ref={triggerRef}
@@ -202,11 +225,14 @@ export function ProviderModelEffortPicker({
               hasAutoReasoning={hasAutoReasoning}
               autoOn={autoOn}
               onToggleAuto={toggleAuto}
+              variant={variant}
+              onCommitVariant={commitVariant}
               onOpenProviders={openModelPicker}
             />
           ) : screen.kind === 'providers' ? (
             <ProvidersScreen
               entries={catalog.availableEntries}
+              models={catalog.models}
               onBack={() => setScreen({ kind: 'main' })}
               onChoose={(entry) => setScreen({ kind: 'models', entry })}
             />
@@ -262,6 +288,8 @@ interface MainScreenProps {
   hasAutoReasoning: boolean;
   autoOn: boolean;
   onToggleAuto(): void;
+  variant?: string;
+  onCommitVariant(value: string): void;
   onOpenProviders(): void;
 }
 
@@ -279,6 +307,8 @@ function MainScreen({
   hasAutoReasoning,
   autoOn,
   onToggleAuto,
+  variant,
+  onCommitVariant,
   onOpenProviders,
 }: MainScreenProps) {
   const { t } = useTranslation();
@@ -288,6 +318,16 @@ function MainScreen({
         value: option,
         label: t(`settings.reasoningEffortLevels.${option}`, { defaultValue: option }),
       })) ?? [],
+    [selectedModel, t],
+  );
+  const variantSteps = useMemo(
+    () => [
+      { value: DEFAULT_VARIANT_VALUE, label: t('chatComposer.defaultVariant') },
+      ...(selectedModel?.variantOptions?.map((option) => ({
+        value: option,
+        label: t(`settings.reasoningEffortLevels.${option}`, { defaultValue: option }),
+      })) ?? []),
+    ],
     [selectedModel, t],
   );
   return (
@@ -370,6 +410,19 @@ function MainScreen({
           />
         </div>
       ) : null}
+      {selectedModel?.variantOptions?.length ? (
+        <div className="flex flex-col gap-2 px-2 pt-0.5 pb-1">
+          <h2 className="text-[length:var(--ui-font-size)] font-medium">
+            {t('settings.reasoningEffort')}
+          </h2>
+          <SegmentedSlider
+            steps={variantSteps}
+            value={variant ?? DEFAULT_VARIANT_VALUE}
+            onValueChange={onCommitVariant}
+            aria-label={t('settings.reasoningEffort')}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -378,15 +431,17 @@ function MainScreen({
 function ScreenHeader({
   title,
   description,
+  showDivider = true,
   onBack,
 }: {
   title: string;
   description?: string;
+  showDivider?: boolean;
   onBack(): void;
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex items-center gap-2 border-b px-3 py-2.5">
+    <div className={cn('flex items-center gap-2 px-3 py-2.5', showDivider && 'border-b')}>
       <Button
         type="button"
         variant="ghost"
@@ -412,14 +467,22 @@ function ScreenHeader({
 /** Plain list of provider instances to drill into. */
 function ProvidersScreen({
   entries,
+  models,
   onBack,
   onChoose,
 }: {
   entries: readonly ProviderSettingsEntry[];
+  models: readonly PickerModel[];
   onBack(): void;
   onChoose(entry: ProviderSettingsEntry): void;
 }) {
   const { t } = useTranslation();
+  const modelCounts = new Map<string, number>();
+  for (const item of models) {
+    if (item.hidden) continue;
+    const instanceId = item.entry.config.instanceId;
+    modelCounts.set(instanceId, (modelCounts.get(instanceId) ?? 0) + 1);
+  }
   return (
     <div className="flex max-h-[360px] flex-col">
       <ScreenHeader title={t('chatComposer.chooseProvider')} onBack={onBack} />
@@ -443,6 +506,11 @@ function ProvidersScreen({
             />
             <span className="min-w-0 flex-1 truncate text-[length:var(--ui-font-size)]">
               {entry.config.displayName}
+            </span>
+            <span className="shrink-0 text-[length:var(--ui-font-size)] text-muted-foreground">
+              {t('chatComposer.modelCount', {
+                count: modelCounts.get(entry.config.instanceId) ?? 0,
+              })}
             </span>
             <HugeiconsIcon
               icon={ArrowRight01Icon}
@@ -476,19 +544,44 @@ function ModelsScreen({
   onChoose(item: PickerModel): void;
 }) {
   const { t } = useTranslation();
+  const [query, setQuery] = useState('');
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const visibleModels = normalizedQuery
+    ? models.filter(({ model }) =>
+        `${model.name} ${model.id}`.toLocaleLowerCase().includes(normalizedQuery),
+      )
+    : models;
   return (
     <div className="flex max-h-[360px] flex-col">
       <ScreenHeader
         title={t('chatComposer.selectModel')}
         description={entry.config.displayName}
+        showDivider={models.length <= 10}
         onBack={onBack}
       />
+      {models.length > 10 ? (
+        <div className="w-full shrink-0 border-b py-1">
+          <InputGroup className="h-10 rounded-none border-0 bg-transparent px-3 shadow-none focus-within:bg-muted/30 has-[[data-slot=input-group-control]:focus-visible]:border-0 has-[[data-slot=input-group-control]:focus-visible]:ring-0 dark:bg-transparent">
+            <InputGroupAddon>
+              <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t('chatComposer.searchModels')}
+              aria-label={t('chatComposer.searchModels')}
+            />
+          </InputGroup>
+        </div>
+      ) : null}
       <div
         className="app-scrollbar min-h-0 flex-1 overflow-auto p-2"
         role="listbox"
         aria-label={t('chatComposer.selectModel')}
       >
-        {models.map((item) => {
+        {visibleModels.map((item) => {
+          const description = visibleModelDescription(item.model);
           const isSelected =
             item.entry.config.instanceId === selectedValue?.instanceId &&
             item.model.id === selectedValue.model;
@@ -501,8 +594,14 @@ function ModelsScreen({
               className="flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => onChoose(item)}
             >
-              <span className="min-w-0 flex-1 truncate text-[length:var(--ui-font-size)]">
-                {item.model.name}
+              <span
+                className="min-w-0 flex-1 text-[length:var(--ui-font-size)]"
+                title={item.model.id}
+              >
+                <span className="block truncate">{item.model.name}</span>
+                {description ? (
+                  <span className="block truncate text-muted-foreground">{description}</span>
+                ) : null}
               </span>
               {isSelected ? (
                 <HugeiconsIcon icon={Tick02Icon} className="size-4 shrink-0" aria-hidden="true" />
@@ -510,9 +609,11 @@ function ModelsScreen({
             </button>
           );
         })}
-        {models.length === 0 ? (
+        {visibleModels.length === 0 ? (
           <p className="p-4 text-center text-[length:var(--ui-font-size)] text-muted-foreground">
-            {t('settings.providers.noModels')}
+            {normalizedQuery
+              ? t('chatComposer.noMatchingModels')
+              : t('settings.providers.noModels')}
           </p>
         ) : null}
       </div>

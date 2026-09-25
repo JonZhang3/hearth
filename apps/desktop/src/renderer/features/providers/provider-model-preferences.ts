@@ -76,25 +76,30 @@ export function writeProviderModelPreferences(
   );
 }
 
-/** Applies the persisted presentation order without giving favorites sorting priority. */
+/** Preserves manual order while placing newly discovered models near their Provider neighbors. */
 export function orderProviderModels<T extends { id: string }>(
   models: readonly T[],
   preferences: ProviderModelPreferences,
 ): T[] {
   const ranks = new Map(preferences.orderedIds.map((id, index) => [id, index]));
-  return models
-    .map((model, discoveryIndex) => ({ model, discoveryIndex }))
-    .sort((left, right) => {
-      const leftRank = ranks.get(left.model.id);
-      const rightRank = ranks.get(right.model.id);
-      if (leftRank !== undefined || rightRank !== undefined) {
-        if (leftRank === undefined) return 1;
-        if (rightRank === undefined) return -1;
-        if (leftRank !== rightRank) return leftRank - rightRank;
-      }
-      return left.discoveryIndex - right.discoveryIndex;
-    })
-    .map(({ model }) => model);
+  const ordered = models
+    .filter((model) => ranks.has(model.id))
+    .sort((left, right) => ranks.get(left.id)! - ranks.get(right.id)!);
+  const placed = new Set(ordered.map(({ id }) => id));
+  for (let index = 0; index < models.length; index += 1) {
+    const model = models[index]!;
+    if (placed.has(model.id)) continue;
+    const next = models.slice(index + 1).find(({ id }) => placed.has(id));
+    if (next)
+      ordered.splice(
+        ordered.findIndex(({ id }) => id === next.id),
+        0,
+        model,
+      );
+    else ordered.push(model);
+    placed.add(model.id);
+  }
+  return ordered;
 }
 
 /** Returns available models in the shared presentation order. */
@@ -134,12 +139,13 @@ export function reorderProviderModels<T extends { id: string }>(
   return ids;
 }
 
-/** Restores a hidden model after all currently visible models while preserving stale preference IDs. */
+/** Keeps Provider order on restore unless a manual order was already saved. */
 export function restoreProviderModelOrder(
   visibleIds: readonly string[],
   orderedIds: readonly string[],
   restoredId: string,
 ): string[] {
+  if (orderedIds.length === 0) return [];
   const restoredOrder = [...visibleIds.filter((id) => id !== restoredId), restoredId];
   const restoredIds = new Set(restoredOrder);
   return [...restoredOrder, ...orderedIds.filter((id) => !restoredIds.has(id))];

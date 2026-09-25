@@ -501,11 +501,23 @@ export class CodexAdapter implements ProviderAdapter {
       signal.addEventListener('abort', handleAbort, { once: true });
       try {
         await this.initialize(client);
-        const account = CodexAccountReadResultSchema.parse(
-          await client.request('account/read', {}),
-        );
         const models = await this.listModelsWithClient(client);
-        const auth = mapCodexAuth(account);
+        // Account discovery can fail independently while model/list remains usable.
+        const account = await client.request('account/read', {}).then(
+          (value) => CodexAccountReadResultSchema.parse(value),
+          () => undefined,
+        );
+        const auth = account
+          ? mapCodexAuth(account)
+          : await runCommandResult(this.config.binaryPath, ['login', 'status'], this.config, signal)
+              .then((result): ProviderAuth =>
+                result.exitCode === 0
+                  ? { status: 'authenticated' }
+                  : /not logged in/i.test(`${result.stdout}\n${result.stderr}`)
+                    ? { status: 'unauthenticated', loginCommand: 'codex login' }
+                    : { status: 'unknown' },
+              )
+              .catch((): ProviderAuth => ({ status: 'unknown' }));
         return {
           instanceId: this.config.instanceId,
           kind: 'codex',
@@ -1165,8 +1177,9 @@ export class CodexAdapter implements ProviderAdapter {
         : [];
     return data.flatMap((model) => {
       const record = asRecord(model);
-      const modelId = readString(record, 'id') ?? readString(record, 'model');
-      if (!modelId) return [];
+      const modelId =
+        readString(record, 'model') ?? readString(record, 'slug') ?? readString(record, 'id');
+      if (!modelId || record?.hidden === true || record?.visibility === 'hidden') return [];
       const reasoningEfforts = (
         Array.isArray(record?.supportedReasoningEfforts) ? record.supportedReasoningEfforts : []
       ).flatMap((option) => {
@@ -1174,29 +1187,33 @@ export class CodexAdapter implements ProviderAdapter {
         const value = asRecord(option);
         return readString(value, 'reasoningEffort') ? [readString(value, 'reasoningEffort')!] : [];
       });
-      const tierValues = Array.isArray(record?.serviceTiers)
-        ? record.serviceTiers
-        : Array.isArray(record?.supportedServiceTiers)
-          ? record.supportedServiceTiers
-          : Array.isArray(record?.additionalSpeedTiers)
-            ? record.additionalSpeedTiers
-            : [];
+      const tierValues = [record?.serviceTiers, record?.supportedServiceTiers]
+        .filter(Array.isArray)
+        .flat();
       const serviceTiers = tierValues.flatMap((option) => {
-        if (typeof option === 'string') return [option];
-        const value = asRecord(option);
-        return readString(value, 'id') ? [readString(value, 'id')!] : [];
+        if (typeof option === 'string') return option === 'fast' ? [option] : [];
+        const tier = asRecord(option);
+        const tierId = readString(tier, 'id');
+        return tierId && (tierId === 'fast' || readString(tier, 'name')?.toLowerCase() === 'fast')
+          ? [tierId]
+          : [];
       });
+      if (tierValues.length === 0 && Array.isArray(record?.additionalSpeedTiers)) {
+        for (const option of record.additionalSpeedTiers) {
+          if (option === 'fast') serviceTiers.push('fast');
+        }
+      }
       return [
         {
           id: modelId,
           name: readString(record, 'displayName') ?? modelId,
+          description: readString(record, 'description'),
           reasoning: reasoningEfforts.length > 0,
           isDefault: record?.isDefault === true,
           reasoningEfforts,
           defaultReasoningEffort: readString(record, 'defaultReasoningEffort'),
           supportsAutoReasoning: false,
-          serviceTiers,
-          defaultServiceTier: readString(record, 'defaultServiceTier'),
+          serviceTiers: [...new Set(serviceTiers)],
           availability: 'available' as const,
         },
       ];
@@ -1217,7 +1234,8 @@ export class CodexAdapter implements ProviderAdapter {
       visitedCursors.add(nextCursor);
       cursor = nextCursor;
     }
-    return models;
+    const unique = [...new Map(models.map((model) => [model.id, model])).values()];
+    return unique;
   }
 
   private async withClient<T>(operation: (client: CodexAppServerClient) => Promise<T>): Promise<T> {

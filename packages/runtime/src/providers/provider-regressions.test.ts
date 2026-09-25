@@ -8,10 +8,12 @@ import {
   ProviderToolActivityPayloadSchema,
   ThreadIdSchema,
   type ProviderInstanceConfig,
+  type ProviderModel,
   type ProviderSession,
 } from '@hearth/contracts';
 import { HearthRuntimeError } from '../errors';
 import { ClaudeAdapter, mapClaudeAuth, parseClaudeAuthStatus } from './claude';
+import { claudeManifestModels, claudeModelsFromSdk } from './claude-model-catalog';
 import { CodexAdapter, hasCodexRolloutOwner, mapCodexAuth } from './codex';
 import { CodexAppServerClient } from './codex/client';
 import { OpenCodeAdapter } from './opencode';
@@ -1150,6 +1152,7 @@ describe('provider regression coverage', () => {
               supportedReasoningEfforts: [{ reasoningEffort: 'high' }],
               defaultReasoningEffort: 'high',
               serviceTiers: [{ id: 'fast' }],
+              description: 'A model description',
               defaultServiceTier: 'default',
             },
           ],
@@ -1167,11 +1170,30 @@ describe('provider regression coverage', () => {
       reasoningEfforts: ['high'],
       defaultReasoningEffort: 'high',
       serviceTiers: ['fast'],
-      defaultServiceTier: 'default',
+      description: 'A model description',
     });
   });
 
-  test('Codex accepts a null default service tier from app-server', async () => {
+  test('Codex keeps model/list order even when its default row is later', async () => {
+    const adapter = new CodexAdapter(config('codex'));
+    const models = await (adapter as any).listModelsWithClient({
+      request: async () => ({
+        data: [
+          { model: 'gpt-6-luna' },
+          { model: 'gpt-6-astra', isDefault: true },
+          { model: 'gpt-6-sol' },
+        ],
+      }),
+    });
+    expect(models.map(({ id }: ProviderModel) => id)).toEqual([
+      'gpt-6-luna',
+      'gpt-6-astra',
+      'gpt-6-sol',
+    ]);
+    expect(models[1].isDefault).toBe(true);
+  });
+
+  test('Codex does not mislabel an unrelated service tier as Fast', async () => {
     const adapter = new CodexAdapter(config('codex'));
     const client = {
       async request() {
@@ -1194,10 +1216,171 @@ describe('provider regression coverage', () => {
     expect(models).toEqual([
       expect.objectContaining({
         id: 'gpt-current',
-        serviceTiers: ['priority'],
-        defaultServiceTier: undefined,
+        serviceTiers: [],
       }),
     ]);
+  });
+
+  test('Codex uses the native priority Fast tier and does not infer it from a model name', async () => {
+    const adapter = new CodexAdapter(config('codex'));
+    const models = await (adapter as any).listModelsWithClient({
+      request: async () => ({
+        data: [
+          {
+            model: 'gpt-6-luna',
+            displayName: 'GPT-6 Luna',
+            serviceTiers: [{ id: 'priority', name: 'Fast' }],
+            additionalSpeedTiers: ['fast'],
+            supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'max' }],
+          },
+          { model: 'gpt-5.6-sol', displayName: 'GPT-5.6 Sol' },
+        ],
+      }),
+    });
+    expect(models[0]).toMatchObject({
+      id: 'gpt-6-luna',
+      serviceTiers: ['priority'],
+      reasoningEfforts: ['low', 'max'],
+    });
+    expect(models[1].serviceTiers).toEqual([]);
+  });
+
+  test('Codex keeps model/list order when account discovery fails and config selects another model', async () => {
+    const adapter = new CodexAdapter({ ...config('codex'), binaryPath: process.execPath });
+    (adapter as any).createClient = () => ({
+      request: async (method: string) => {
+        if (method === 'initialize') return {};
+        if (method === 'account/read') throw new Error('workspace routing discovery failed');
+        if (method === 'model/list')
+          return {
+            data: [
+              { model: 'gpt-6-astra', isDefault: true },
+              { model: 'gpt-6-sol' },
+              { model: 'gpt-6-luna', serviceTiers: [{ id: 'priority', name: 'Fast' }] },
+            ],
+          };
+        if (method === 'config/read') return { config: { model: 'gpt-6-luna' } };
+        throw new Error(`Unexpected request: ${method}`);
+      },
+      notify: () => undefined,
+      close: async () => undefined,
+    });
+    const snapshot = await adapter.probe(new AbortController().signal);
+    expect(snapshot).toMatchObject({ status: 'ready', installed: true });
+    expect(snapshot.models.map(({ id }) => id)).toEqual(['gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna']);
+    expect(snapshot.models[2]?.serviceTiers).toEqual(['priority']);
+  });
+
+  test('Claude uses resolved IDs and live effort and Fast capabilities', () => {
+    const models = claudeModelsFromSdk([
+      { value: 'default', resolvedModel: 'claude-opus-5-5[1m]' },
+      {
+        value: 'opus[1m]',
+        resolvedModel: 'claude-opus-5-5[1m]',
+        displayName: 'Opus',
+        supportsEffort: true,
+        supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
+        supportsAdaptiveThinking: true,
+        supportsFastMode: true,
+      },
+      {
+        value: 'claude-fable-5-1[1m]',
+        resolvedModel: 'claude-fable-5-1[1m]',
+        displayName: 'Fable',
+        supportsEffort: true,
+        supportedEffortLevels: ['low', 'medium', 'high'],
+      },
+      {
+        value: 'sonnet',
+        resolvedModel: 'claude-sonnet-5',
+        displayName: 'Sonnet',
+        supportsEffort: true,
+        supportedEffortLevels: ['low', 'medium', 'high'],
+        supportsAdaptiveThinking: true,
+      },
+      {
+        value: 'sonnet[1m]',
+        resolvedModel: 'claude-sonnet-5[1m]',
+        displayName: 'Sonnet 5 (1M context)',
+        supportsEffort: true,
+        supportedEffortLevels: ['low', 'medium', 'high'],
+      },
+      { value: 'haiku', resolvedModel: 'claude-haiku-4-5-20251001', displayName: 'Haiku' },
+      {
+        value: 'custom',
+        resolvedModel: 'z-ai/glm4.7',
+        displayName: 'GLM 4.7',
+        supportsEffort: true,
+        supportedEffortLevels: ['low'],
+        supportsFastMode: false,
+      },
+    ]);
+    expect(models.map((model) => model.id)).toEqual([
+      'claude-opus-5-5[1m]',
+      'claude-fable-5-1[1m]',
+      'claude-sonnet-5',
+      'claude-haiku-4-5-20251001',
+      'z-ai/glm4.7',
+    ]);
+    expect(models[0]).toMatchObject({
+      name: 'Opus 5.5',
+      isDefault: true,
+      defaultReasoningEffort: 'medium',
+      serviceTiers: ['fast'],
+      supportsAutoReasoning: true,
+    });
+    expect(models[0]?.reasoningEfforts).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+      'ultracode',
+    ]);
+    expect(models[1]).toMatchObject({ name: 'Fable 5.1', serviceTiers: [] });
+    expect(models[2]).toMatchObject({ name: 'Sonnet 5', serviceTiers: [] });
+    expect(models[3]?.name).toBe('Haiku 4.5');
+    expect(models[4]?.description).toBeUndefined();
+  });
+
+  test('Claude labels an Opus alias with its resolved version without a 1M suffix', () => {
+    const models = claudeModelsFromSdk([
+      { value: 'default', resolvedModel: 'claude-opus-5-5' },
+      { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus' },
+      { value: 'opus[1m]', resolvedModel: 'claude-opus-5-5[1m]', displayName: 'Opus (1M context)' },
+    ]);
+    expect(models).toHaveLength(1);
+    expect(models[0]).toMatchObject({
+      id: 'claude-opus-5-5',
+      name: 'Opus 5.5',
+      description: 'For long-running agentic coding and knowledge work',
+      isDefault: true,
+    });
+  });
+
+  test('Claude catalog keeps its maintained order and model-specific capabilities', () => {
+    const models = claudeManifestModels('2.1.219');
+    expect(models.slice(0, 3).map((model) => model.id)).toEqual([
+      'claude-opus-5',
+      'claude-fable-5-1',
+      'claude-fable-5',
+    ]);
+    expect(models[0]).toMatchObject({
+      description: 'For complex agentic coding and enterprise work',
+      isDefault: true,
+      reasoningEfforts: ['off', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
+      defaultReasoningEffort: 'high',
+      serviceTiers: ['fast'],
+    });
+    expect(models.find((model) => model.id === 'claude-fable-5-1')).toMatchObject({
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
+      serviceTiers: [],
+    });
+    expect(models.find((model) => model.id === 'claude-opus-4-7')?.serviceTiers).toEqual([]);
+    expect(models.find((model) => model.id === 'claude-opus-4-6')?.serviceTiers).toEqual([]);
+    expect(claudeManifestModels('2.1.168').some((model) => model.id === 'claude-fable-5')).toBe(
+      false,
+    );
   });
 
   test('Codex maps account plans without forwarding account payload fields', () => {
@@ -1338,7 +1521,17 @@ describe('provider regression coverage', () => {
           return {
             data: {
               all: [
-                { id: 'anthropic', models: { sonnet: { name: 'Sonnet' } } },
+                {
+                  id: 'anthropic',
+                  name: 'Anthropic',
+                  models: {
+                    sonnet: {
+                      name: 'Sonnet',
+                      family: 'Claude',
+                      variants: { high: {}, disabled: { disabled: true } },
+                    },
+                  },
+                },
                 { id: 'openai', models: { gpt: { name: 'GPT' } } },
               ],
               connected: ['anthropic'],
@@ -1348,7 +1541,74 @@ describe('provider regression coverage', () => {
       },
     });
 
-    expect(models).toEqual([expect.objectContaining({ id: 'anthropic/sonnet' })]);
+    expect(models).toEqual([
+      expect.objectContaining({
+        id: 'anthropic/sonnet',
+        description: 'Anthropic - Claude',
+        variantOptions: ['high'],
+      }),
+    ]);
+  });
+
+  test('OpenCode sorts models and effort variants by name and effort', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode'));
+    const models = await (adapter as any).readModels({
+      provider: {
+        list: async () => ({
+          data: {
+            all: [
+              {
+                id: 'openai',
+                name: 'OpenAI',
+                models: {
+                  z: { name: 'Zulu', variants: { high: {}, low: {}, max: {}, medium: {} } },
+                  a: { name: 'Alpha' },
+                },
+              },
+            ],
+            connected: ['openai'],
+          },
+        }),
+      },
+    });
+    expect(models.map((model: ProviderModel) => model.name)).toEqual(['Alpha', 'Zulu']);
+    expect(models[0].description).toBe('OpenAI');
+    expect(models[1].variantOptions).toEqual(['low', 'medium', 'high', 'max']);
+  });
+
+  test('OpenCode sends an explicit variant and omits it for the default', async () => {
+    const adapter = new OpenCodeAdapter(config('opencode')) as any;
+    const requests: Array<Record<string, unknown>> = [];
+    adapter.sessions.set(threadId, {
+      session: session('opencode'),
+      sessionId: 'native-session',
+      client: {
+        session: {
+          promptAsync: async (request: Record<string, unknown>) => {
+            requests.push(request);
+          },
+        },
+      },
+    });
+    await adapter.sendTurn({
+      threadId,
+      input: 'hello',
+      modelSelection: {
+        instanceId: ProviderInstanceIdSchema.parse('opencode'),
+        model: 'anthropic/sonnet',
+        options: { variant: 'high' },
+      },
+    });
+    expect(requests[0]?.variant).toBe('high');
+    await adapter.sendTurn({
+      threadId,
+      input: 'hello',
+      modelSelection: {
+        instanceId: ProviderInstanceIdSchema.parse('opencode'),
+        model: 'anthropic/sonnet',
+      },
+    });
+    expect(requests[1]).not.toHaveProperty('variant');
   });
 
   test('Claude applies acceptForSession suggestions only to the active session', async () => {
@@ -1419,6 +1679,29 @@ describe('provider regression coverage', () => {
         reasoningEfforts: ['off', 'minimal', 'low', 'medium', 'high'],
       }),
     ]);
+  });
+
+  test('Pi sorts RPC models and excludes unavailable thinking levels', () => {
+    const adapter = new PiAdapter(config('pi'));
+    const models = (adapter as any).parseRpcModels(
+      {
+        data: {
+          models: [
+            {
+              provider: 'anthropic',
+              id: 'z',
+              name: 'Zulu',
+              reasoning: true,
+              thinkingLevelMap: { off: null, xhigh: 'xhigh', max: null },
+            },
+            { provider: 'anthropic', id: 'a', name: 'Alpha', reasoning: false },
+          ],
+        },
+      },
+      undefined,
+    );
+    expect(models.map((model: ProviderModel) => model.name)).toEqual(['Alpha', 'Zulu']);
+    expect(models[1].reasoningEfforts).toEqual(['minimal', 'low', 'medium', 'high', 'xhigh']);
   });
 
   test('Pi remains available without account authentication', async () => {

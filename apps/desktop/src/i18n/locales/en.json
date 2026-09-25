@@ -126,8 +126,15 @@
     "contextComment": "Comment (optional)",
     "fastMode": "Fast mode",
     "autoReasoning": "Auto",
+    "variant": "Variant",
+    "defaultVariant": "Default",
     "chooseProvider": "Choose agent",
     "selectModel": "Select model",
+    "modelCount": "{{count}} models",
+    "modelCount_one": "{{count}} model",
+    "modelCount_other": "{{count}} models",
+    "searchModels": "Search models",
+    "noMatchingModels": "No matching models",
     "groupSkills": "Skills",
     "init": "Init",
     "planModeDescription": "Research and propose a plan first",
@@ -1029,7 +1036,8 @@
       "high": "High",
       "xhigh": "Extra high",
       "max": "Maximum",
-      "ultra": "Ultra"
+      "ultra": "Ultra",
+      "ultracode": "Ultra Code"
     },
     "gitSourceControl": {
       "defaultDiffLayoutTitle": "Default diff layout",

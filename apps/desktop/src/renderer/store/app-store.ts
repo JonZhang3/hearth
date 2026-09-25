@@ -178,12 +178,13 @@ export type ChatConfigurationField =
   | 'effort'
   | 'fastMode'
   | 'reasoningAuto'
+  | 'variant'
   | 'interactionMode'
   | 'runtimeMode';
 
 export type ChatConfigurationUpdate =
   | {
-      field: 'provider' | 'model' | 'effort' | 'fastMode' | 'reasoningAuto';
+      field: 'provider' | 'model' | 'effort' | 'fastMode' | 'reasoningAuto' | 'variant';
       selection: ModelSelection;
       runtimeMode?: RuntimeMode;
     }
@@ -1874,7 +1875,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
         update.field === 'model' ||
         update.field === 'effort' ||
         update.field === 'fastMode' ||
-        update.field === 'reasoningAuto';
+        update.field === 'reasoningAuto' ||
+        update.field === 'variant';
       if ((!providerInstanceId || !modelId) && !changesModelSelection) return;
 
       /** Represents the complete desired configuration so queued updates cannot revert earlier choices. */

@@ -1023,6 +1023,9 @@ function GitSourceControlSettings() {
           onSelectAuto={(commitMessageModel) =>
             void updateApplicationSettings({ commitMessageModel })
           }
+          onSelectVariant={(commitMessageModel) =>
+            void updateApplicationSettings({ commitMessageModel })
+          }
         />
       </SettingsRow>
       {applicationSettings ? (
@@ -1185,6 +1188,9 @@ function ProviderSettings() {
               void updateApplicationSettings({ defaultChatModel })
             }
             onSelectAuto={(defaultChatModel) =>
+              void updateApplicationSettings({ defaultChatModel })
+            }
+            onSelectVariant={(defaultChatModel) =>
               void updateApplicationSettings({ defaultChatModel })
             }
           />

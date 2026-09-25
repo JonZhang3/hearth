@@ -126,8 +126,13 @@
     "contextComment": "補充說明（選填）",
     "fastMode": "極速模式",
     "autoReasoning": "自動",
+    "variant": "Variant",
+    "defaultVariant": "預設",
     "chooseProvider": "選擇智能體",
     "selectModel": "選擇模型",
+    "modelCount": "{{count}} 個模型",
+    "searchModels": "搜尋模型",
+    "noMatchingModels": "沒有符合的模型",
     "groupSkills": "技能",
     "init": "初始化",
     "planModeDescription": "先調查並提出計畫",
@@ -1009,7 +1014,8 @@
       "high": "高",
       "xhigh": "超高",
       "max": "最高",
-      "ultra": "Ultra"
+      "ultra": "Ultra",
+      "ultracode": "Ultra Code"
     },
     "gitSourceControl": {
       "defaultDiffLayoutTitle": "預設差異版面",

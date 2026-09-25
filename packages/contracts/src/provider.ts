@@ -118,6 +118,7 @@ export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 export const ProviderModelSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  description: z.string().optional(),
   provider: z.string().optional(),
   reasoning: z.boolean().optional(),
   isDefault: z.boolean().default(false),
@@ -126,6 +127,7 @@ export const ProviderModelSchema = z.object({
   supportsAutoReasoning: z.boolean().default(false),
   serviceTiers: z.array(z.string().min(1)).default([]),
   defaultServiceTier: z.string().min(1).optional(),
+  variantOptions: z.array(z.string().min(1)).optional(),
   availability: z.enum(['available', 'unavailable', 'unknown']).default('available'),
 });
 export type ProviderModel = z.infer<typeof ProviderModelSchema>;

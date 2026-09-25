@@ -52,9 +52,38 @@ describe('Provider model preferences', () => {
       'b',
       'stale',
     ]);
+    expect(restoreProviderModelOrder(['a', 'c'], [], 'b')).toEqual([]);
   });
 
-  test('ignores unknown persisted model ids when ordering the current catalog', () => {
+  test('places new models by Provider order around known saved models', () => {
+    const models = [
+      { id: 'gpt-6-astra' },
+      { id: 'gpt-6-sol' },
+      { id: 'gpt-6-luna' },
+      { id: 'gpt-5.6-sol' },
+      { id: 'gpt-5.6-terra' },
+      { id: 'gpt-5.6-luna' },
+      { id: 'gpt-5.5' },
+    ];
+    expect(
+      orderProviderModels(models, {
+        favoriteIds: [],
+        orderedIds: [
+          'gpt-6-astra',
+          'gpt-5.6-sol',
+          'gpt-5.6-terra',
+          'gpt-5.6-luna',
+          'gpt-5.5',
+          'gpt-5.4-mini',
+          'gpt-5.3-codex-spark',
+          'gpt-5.4',
+        ],
+        hiddenIds: [],
+      }).map(({ id }) => id),
+    ).toEqual(models.map(({ id }) => id));
+  });
+
+  test('ignores stale persisted ids while inserting new models in Provider order', () => {
     const models = [{ id: 'a' }, { id: 'b' }];
     expect(
       orderProviderModels(models, {
@@ -62,7 +91,7 @@ describe('Provider model preferences', () => {
         orderedIds: ['missing', 'b'],
         hiddenIds: ['missing'],
       }).map(({ id }) => id),
-    ).toEqual(['b', 'a']);
+    ).toEqual(['a', 'b']);
   });
 
   test('omits hidden and unavailable models from selectable presentation surfaces', () => {

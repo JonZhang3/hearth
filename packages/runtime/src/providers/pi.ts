@@ -765,43 +765,46 @@ export class PiAdapter implements ProviderAdapter {
         ? `${readString(currentModel, 'provider')}/${readString(currentModel, 'id')}`
         : undefined;
     const currentThinking = readString(state, 'thinkingLevel');
-    return values.flatMap((value) => {
-      const model = asRecord(value);
-      const provider = readString(model, 'provider');
-      const modelId = readString(model, 'id');
-      if (!provider || !modelId) return [];
-      const idValue = `${provider}/${modelId}`;
-      const levelMap = asRecord(model?.thinkingLevelMap);
-      const reasoningEfforts =
-        model?.reasoning === true
-          ? [REASONING_EFFORT_OFF, 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].filter(
-              (level) => {
-                if (!levelMap) return level !== 'xhigh' && level !== 'max';
-                return level in levelMap && levelMap[level] != null;
-              },
-            )
-          : [];
-      const isDefault = idValue === defaultId;
-      return [
-        {
-          id: idValue,
-          name: readString(model, 'name') ?? modelId,
-          provider,
-          reasoning: reasoningEfforts.length > 0,
-          isDefault,
-          reasoningEfforts,
-          defaultReasoningEffort:
-            isDefault && currentThinking && reasoningEfforts.includes(currentThinking)
-              ? currentThinking
-              : reasoningEfforts.includes('medium')
-                ? 'medium'
-                : reasoningEfforts[0],
-          supportsAutoReasoning: false,
-          serviceTiers: [],
-          availability: 'available' as const,
-        },
-      ];
-    });
+    return values
+      .flatMap((value) => {
+        const model = asRecord(value);
+        const provider = readString(model, 'provider');
+        const modelId = readString(model, 'id');
+        if (!provider || !modelId) return [];
+        const idValue = `${provider}/${modelId}`;
+        const levelMap = asRecord(model?.thinkingLevelMap);
+        const reasoningEfforts =
+          model?.reasoning === true
+            ? [REASONING_EFFORT_OFF, 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].filter(
+                (level) => {
+                  if (levelMap?.[level] === null) return false;
+                  if (level === 'xhigh' || level === 'max') return levelMap?.[level] !== undefined;
+                  return true;
+                },
+              )
+            : [];
+        const isDefault = idValue === defaultId;
+        return [
+          {
+            id: idValue,
+            name: readString(model, 'name') ?? modelId,
+            provider,
+            reasoning: reasoningEfforts.length > 0,
+            isDefault,
+            reasoningEfforts,
+            defaultReasoningEffort:
+              isDefault && currentThinking && reasoningEfforts.includes(currentThinking)
+                ? currentThinking
+                : reasoningEfforts.includes('medium')
+                  ? 'medium'
+                  : reasoningEfforts[0],
+            supportsAutoReasoning: false,
+            serviceTiers: [],
+            availability: 'available' as const,
+          },
+        ];
+      })
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
 
   /** Keeps the existing structured SDK discovery as a first-run fallback. */
@@ -810,20 +813,26 @@ export class PiAdapter implements ProviderAdapter {
     const agentDir = this.agentDir();
     const authStorage = sdk.AuthStorage.create(join(agentDir, 'auth.json'));
     const registry = sdk.ModelRegistry.create(authStorage, join(agentDir, 'models.json'));
-    return registry.getAvailable().map((model: any) => ({
-      id: `${model.provider}/${model.id}`,
-      name: model.name || model.id,
-      provider: model.provider,
-      reasoning: Boolean(model.reasoning),
-      isDefault: false,
-      reasoningEfforts: model.reasoning
-        ? [REASONING_EFFORT_OFF, 'minimal', 'low', 'medium', 'high']
-        : [],
-      defaultReasoningEffort: model.reasoning ? 'medium' : undefined,
-      supportsAutoReasoning: false,
-      serviceTiers: [],
-      availability: 'available',
-    }));
+    return registry
+      .getAvailable()
+      .map((model: any) => ({
+        id: `${model.provider}/${model.id}`,
+        name: model.name || model.id,
+        provider: model.provider,
+        reasoning: Boolean(model.reasoning),
+        isDefault: false,
+        reasoningEfforts: model.reasoning
+          ? [REASONING_EFFORT_OFF, 'minimal', 'low', 'medium', 'high']
+          : [],
+        defaultReasoningEffort: model.reasoning ? 'medium' : undefined,
+        supportsAutoReasoning: false,
+        serviceTiers: [],
+        availability: 'available',
+      }))
+      .sort(
+        (a: ProviderModel, b: ProviderModel) =>
+          a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+      );
   }
 
   private async createSessionRuntime(

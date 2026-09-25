@@ -13,6 +13,7 @@ import type {
 export const REASONING_EFFORT_OPTION_ID = 'reasoningEffort';
 export const FAST_MODE_OPTION_ID = 'fastMode';
 export const REASONING_AUTO_OPTION_ID = 'reasoningAuto';
+export const MODEL_VARIANT_OPTION_ID = 'variant';
 /** The synthetic "no extended thinking" effort value. Real for Pi (passed straight through to its
  * SDK); synthesized for Claude, whose adapter translates it into `thinking:{type:'disabled'}`
  * instead of sending it as an `effort` value. A shared constant keeps every reader/writer of this
@@ -50,12 +51,20 @@ export function getFastMode(selection: ModelSelection | null | undefined): strin
 
 /** Unlike reasoning effort, an unsupported or stale request resolves to "off" rather than a default tier. */
 export function resolveFastModeTier(model: ProviderModel, requested?: string): string | undefined {
-  return requested && model.serviceTiers.includes(requested) ? requested : undefined;
+  if (requested && model.serviceTiers.includes(requested)) return requested;
+  // Older Codex selections stored the UI label instead of the native priority tier ID.
+  if (requested === 'fast' && model.serviceTiers.includes('priority')) return 'priority';
+  return undefined;
 }
 
 /** Returns whether adaptive ("Auto") reasoning is explicitly enabled for this selection. */
 export function getReasoningAuto(selection: ModelSelection | null | undefined): boolean {
   return selection?.options?.[REASONING_AUTO_OPTION_ID] === true;
+}
+
+export function getModelVariant(selection: ModelSelection | null | undefined): string | undefined {
+  const value = selection?.options?.[MODEL_VARIANT_OPTION_ID];
+  return typeof value === 'string' ? value : undefined;
 }
 
 /** Whether a model exposes a reasoning-effort control, independent of Provider kind. */
@@ -106,6 +115,12 @@ export function normalizeModelSelection(
     options,
     REASONING_AUTO_OPTION_ID,
     getReasoningAuto(selection) && model.supportsAutoReasoning,
+  );
+  const variant = getModelVariant(selection);
+  setOrDelete(
+    options,
+    MODEL_VARIANT_OPTION_ID,
+    variant && model.variantOptions?.includes(variant) ? variant : undefined,
   );
   return {
     instanceId: selection.instanceId,

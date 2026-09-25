@@ -30,6 +30,7 @@ import { cn } from '@hearth/ui/lib/utils';
 import { useTranslation } from 'react-i18next';
 
 import { ProviderIcon } from './provider-icons';
+import { visibleModelDescription } from './provider-model-description';
 import {
   availableProviderModels,
   PROVIDER_MODEL_PREFERENCES_CHANGED,
@@ -325,23 +326,41 @@ export function ProviderModelMenuContent({
   const [activeIndex, setActiveIndex] = useState(-1);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const visibleModels = useMemo(
-    () =>
-      models.filter((item) => {
-        if (item.hidden) return false;
-        if (
-          activeGroup === 'favorites'
-            ? !item.favorite
-            : item.entry.config.instanceId !== activeGroup
-        )
-          return false;
-        if (!deferredQuery) return true;
-        return `${item.model.name} ${item.model.id} ${item.entry.config.displayName}`
-          .toLocaleLowerCase()
-          .includes(deferredQuery);
-      }),
-    [activeGroup, deferredQuery, models],
-  );
+  const visibleModels = useMemo(() => {
+    const filtered = models.filter((item) => {
+      if (item.hidden) return false;
+      if (
+        activeGroup === 'favorites' ? !item.favorite : item.entry.config.instanceId !== activeGroup
+      )
+        return false;
+      if (!deferredQuery) return true;
+      return `${item.model.name} ${item.model.id} ${visibleModelDescription(item.model) ?? ''} ${item.entry.config.displayName}`
+        .toLocaleLowerCase()
+        .includes(deferredQuery);
+    });
+    if (
+      !deferredQuery ||
+      (activeGroup !== 'favorites' && filtered[0]?.entry.config.kind === 'codex')
+    )
+      return filtered;
+    const score = (item: PickerModel) => {
+      const fields = [
+        item.model.name,
+        item.model.id,
+        item.entry.config.displayName,
+        visibleModelDescription(item.model) ?? '',
+      ];
+      let best = 12;
+      for (let index = 0; index < fields.length; index += 1) {
+        const value = fields[index]!.toLocaleLowerCase();
+        if (value === deferredQuery) best = Math.min(best, index);
+        else if (value.startsWith(deferredQuery)) best = Math.min(best, index + 4);
+        else if (value.includes(deferredQuery)) best = Math.min(best, index + 8);
+      }
+      return best;
+    };
+    return filtered.toSorted((left, right) => score(left) - score(right));
+  }, [activeGroup, deferredQuery, models]);
   const virtualizer = useVirtualizer({
     count: visibleModels.length,
     getScrollElement: () => viewportRef.current,
@@ -465,6 +484,7 @@ export function ProviderModelMenuContent({
             <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((row) => {
                 const item = visibleModels[row.index];
+                const description = visibleModelDescription(item.model);
                 const selectedRow =
                   item.entry.config.instanceId === selectedValue?.instanceId &&
                   item.model.id === selectedValue.model;
@@ -487,14 +507,18 @@ export function ProviderModelMenuContent({
                     >
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-normal">{item.model.name}</span>
-                        <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                        <span
+                          className="flex min-w-0 items-center gap-1.5 text-muted-foreground"
+                          title={item.model.id}
+                        >
                           <ProviderIcon
                             kind={item.entry.config.kind}
                             displayName={item.entry.config.displayName}
                             className="size-3.5 shrink-0"
                           />
                           <span className="truncate">
-                            {item.entry.config.displayName} · {item.model.id}
+                            {item.entry.config.displayName}
+                            {description ? ` · ${description}` : ''}
                           </span>
                         </span>
                       </span>

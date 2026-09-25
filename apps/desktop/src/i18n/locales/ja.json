@@ -126,8 +126,13 @@
     "contextComment": "コメント（任意）",
     "fastMode": "高速モード",
     "autoReasoning": "自動",
+    "variant": "Variant",
+    "defaultVariant": "既定",
     "chooseProvider": "エージェントを選択",
     "selectModel": "モデルを選択",
+    "modelCount": "{{count}} 件のモデル",
+    "searchModels": "モデルを検索",
+    "noMatchingModels": "一致するモデルがありません",
     "groupSkills": "スキル",
     "init": "初期化",
     "planModeDescription": "まず調査して計画を提案",
@@ -1029,7 +1034,8 @@
       "high": "高",
       "xhigh": "非常に高い",
       "max": "最大",
-      "ultra": "Ultra"
+      "ultra": "Ultra",
+      "ultracode": "Ultra Code"
     },
     "gitSourceControl": {
       "defaultDiffLayoutTitle": "既定の差分レイアウト",

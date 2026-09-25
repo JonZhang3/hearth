@@ -19,6 +19,7 @@ import type {
 } from '@hearth/contracts';
 import { TurnIdSchema } from '@hearth/contracts';
 import { ThreadIdSchema } from '@hearth/contracts';
+import { getModelVariant } from '@hearth/core';
 import { randomUUID } from 'node:crypto';
 import type {
   InterruptTurnInput,
@@ -473,6 +474,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     };
     const model = input.modelSelection ? this.parseModel(input.modelSelection.model) : undefined;
+    const variant = getModelVariant(input.modelSelection);
     if (input.command) {
       void this.runCommand({
         threadId: input.threadId,
@@ -480,6 +482,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         arguments: input.input.slice(input.command.length + 2),
         agent: input.interactionMode === 'plan' ? 'plan' : 'build',
         model: input.modelSelection?.model,
+        variant,
         images: input.images,
       }).catch((error: unknown) => {
         context.session = {
@@ -502,6 +505,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         sessionID: context.sessionId,
         directory: context.session.cwd,
         ...(model ? { model } : {}),
+        ...(variant ? { variant } : {}),
         ...(input.interactionMode
           ? { agent: input.interactionMode === 'plan' ? 'plan' : 'build' }
           : {}),
@@ -728,6 +732,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     arguments?: string;
     agent?: string;
     model?: string;
+    variant?: string;
     images?: SendTurnInput['images'];
   }): Promise<unknown> {
     const context = this.requireSession(input.threadId);
@@ -748,6 +753,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
           : {}),
         ...(input.agent ? { agent: input.agent } : {}),
         ...(input.model ? { model: input.model } : {}),
+        ...(input.variant ? { variant: input.variant } : {}),
       }),
     );
   }
@@ -923,22 +929,41 @@ export class OpenCodeAdapter implements ProviderAdapter {
       const providerId = readString(provider, 'id');
       const providerModels = asRecord(provider?.models);
       if (!providerId || !providerModels || !connectedProviderIds.has(providerId)) continue;
+      const providerName = readString(provider, 'name') ?? providerId;
       for (const [modelId, modelValue] of Object.entries(providerModels)) {
         const model = asRecord(modelValue);
+        const family = readString(model, 'family');
+        const variants = asRecord(model?.variants);
+        const variantOptions = variants
+          ? Object.entries(variants)
+              .filter(([id, value]) => id !== 'default' && asRecord(value)?.disabled !== true)
+              .map(([id]) => id)
+              .sort((a, b) => {
+                const effortOrder = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+                const left = effortOrder.indexOf(a);
+                const right = effortOrder.indexOf(b);
+                return (
+                  (left < 0 ? effortOrder.length : left) -
+                    (right < 0 ? effortOrder.length : right) || a.localeCompare(b)
+                );
+              })
+          : [];
         models.push({
           id: `${providerId}/${modelId}`,
           name: readString(model, 'name') ?? modelId,
+          description: family ? `${providerName} - ${family}` : providerName,
           provider: providerId,
-          reasoning: false,
+          reasoning: model?.reasoning === true,
           isDefault: false,
           reasoningEfforts: [],
           supportsAutoReasoning: false,
           serviceTiers: [],
+          variantOptions,
           availability: 'available',
         });
       }
     }
-    return models;
+    return models.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
 
   private parseModel(value: string): { providerID: string; modelID: string } | undefined {

@@ -126,8 +126,13 @@
     "contextComment": "补充说明（可选）",
     "fastMode": "极速模式",
     "autoReasoning": "自动",
+    "variant": "Variant",
+    "defaultVariant": "默认",
     "chooseProvider": "选择智能体",
     "selectModel": "选择模型",
+    "modelCount": "{{count}} 个模型",
+    "searchModels": "搜索模型",
+    "noMatchingModels": "没有匹配的模型",
     "groupSkills": "技能",
     "init": "初始化",
     "planModeDescription": "先调研并提出计划",
@@ -1002,7 +1007,8 @@
       "high": "高",
       "xhigh": "超高",
       "max": "最高",
-      "ultra": "Ultra"
+      "ultra": "Ultra",
+      "ultracode": "Ultra Code"
     },
     "gitSourceControl": {
       "defaultDiffLayoutTitle": "默认差异布局",

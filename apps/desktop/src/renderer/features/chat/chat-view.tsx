@@ -349,6 +349,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const effortPending = isModelOptionPending('effort');
   const fastModePending = isModelOptionPending('fastMode');
   const reasoningAutoPending = isModelOptionPending('reasoningAuto');
+  const variantPending = isModelOptionPending('variant');
   const interactionModePending =
     providerPending || (pendingConfigurationFields?.includes('interactionMode') ?? false);
   const runtimeModePending =
@@ -1353,7 +1354,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   /** Builds a guarded setter for one model-selection option field — effort, fast mode, and the
    * Auto flag all save the same way, just onto a different field. */
   const selectModelOption =
-    (field: 'effort' | 'fastMode' | 'reasoningAuto', pending: boolean) =>
+    (field: 'effort' | 'fastMode' | 'reasoningAuto' | 'variant', pending: boolean) =>
     (selection: ModelSelection) => {
       if (!snapshot || running || pending) return;
       void configureChatThread(tab.threadId, { field, selection });
@@ -1361,6 +1362,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const selectEffort = selectModelOption('effort', effortPending);
   const selectFastMode = selectModelOption('fastMode', fastModePending);
   const selectReasoningAuto = selectModelOption('reasoningAuto', reasoningAutoPending);
+  const selectVariant = selectModelOption('variant', variantPending);
 
   /** Persists modes independently from the Provider and model lock. */
   const updateModes = (patch: {
@@ -1842,6 +1844,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                                 onSelectEffort={selectEffort}
                                 onSelectFastMode={selectFastMode}
                                 onSelectAuto={selectReasoningAuto}
+                                onSelectVariant={selectVariant}
                               />
                             </div>
                           }
@@ -1941,6 +1944,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                                   onSelectEffort={selectEffort}
                                   onSelectFastMode={selectFastMode}
                                   onSelectAuto={selectReasoningAuto}
+                                  onSelectVariant={selectVariant}
                                 />
                                 {!compactComposer ? (
                                   <Select

@@ -61,6 +61,11 @@ import {
 } from './shared';
 import type { CommandResult } from './shared';
 import { inspectNativeSessionProcess } from './native-session-access.ts';
+import {
+  CLAUDE_ULTRACODE_EFFORT,
+  claudeModelsFromSdk,
+  claudeModelsWithSettings,
+} from './claude-model-catalog.ts';
 
 type DecisionResolver = (value: unknown) => void;
 type ClaudeHistoryReader = typeof getSessionMessages;
@@ -75,56 +80,6 @@ interface ClaudeContext {
   activeTools: Map<string, { toolName: string; input: unknown }>;
   consumeTask: Promise<void>;
 }
-
-// REASONING_EFFORT_OFF isn't a real Claude Agent SDK `EffortLevel` — it's synthesized here so the
-// composer can offer "no extended thinking" as a normal step; openSession() maps it to
-// `thinking:{type:'disabled'}` instead of the (invalid) `effort:'off'`.
-const CLAUDE_REASONING_EFFORTS = [
-  REASONING_EFFORT_OFF,
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max',
-] as const;
-const CLAUDE_REASONING_MODELS = [
-  ['claude-fable-5', 'Claude Fable 5'],
-  ['claude-opus-5', 'Claude Opus 5'],
-  ['claude-opus-4-8', 'Claude Opus 4.8'],
-  ['claude-opus-4-7', 'Claude Opus 4.7'],
-  ['claude-opus-4-6', 'Claude Opus 4.6'],
-  ['claude-opus-4-5', 'Claude Opus 4.5'],
-  ['claude-sonnet-5', 'Claude Sonnet 5'],
-  ['claude-sonnet-4-6', 'Claude Sonnet 4.6'],
-] as const;
-const CLAUDE_MODELS: readonly ProviderModel[] = [
-  ...CLAUDE_REASONING_MODELS.map(([modelId, name]): ProviderModel => ({
-    id: modelId,
-    name,
-    provider: 'anthropic',
-    reasoning: true,
-    isDefault: modelId === 'claude-sonnet-5',
-    reasoningEfforts: [...CLAUDE_REASONING_EFFORTS],
-    defaultReasoningEffort: 'medium',
-    // Adaptive thinking is gated to specific newer models (SDK docs: "Opus 4.6+") with no
-    // reliable static mapping from this hardcoded ID list — left false here and populated from
-    // live SDK discovery in mergeModelCatalog instead, which is the real source of truth.
-    supportsAutoReasoning: false,
-    serviceTiers: [],
-    availability: 'unknown',
-  })),
-  {
-    id: 'claude-haiku-4-5',
-    name: 'Claude Haiku 4.5',
-    provider: 'anthropic',
-    reasoning: false,
-    isDefault: false,
-    reasoningEfforts: [],
-    supportsAutoReasoning: false,
-    serviceTiers: [],
-    availability: 'unknown',
-  },
-];
 
 const CLAUDE_SUBSCRIPTION_LABELS: Readonly<Record<string, string>> = {
   claudemaxsubscription: 'Claude Max Subscription',
@@ -275,6 +230,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   private readonly queue = makeEventQueue();
   readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
   private readonly sessions = new Map<ThreadId, ClaudeContext>();
+  private fastModeModelIds = new Set<string>();
 
   hasSession(threadId: ThreadId): boolean {
     return this.sessions.has(threadId);
@@ -479,7 +435,12 @@ export class ClaudeAdapter implements ProviderAdapter {
           signal,
         ),
       );
+      const version = output.stdout.trim() || output.stderr.trim() || null;
       if (authEvidence.status === 'unauthenticated') {
+        const models = await claudeModelsWithSettings(this.config, version);
+        this.fastModeModelIds = new Set(
+          models.filter((model) => model.serviceTiers.length).map((model) => model.id),
+        );
         return {
           instanceId: this.config.instanceId,
           kind: 'claude',
@@ -487,17 +448,23 @@ export class ClaudeAdapter implements ProviderAdapter {
           status: 'unauthenticated',
           installed: true,
           auth: mapClaudeAuth(undefined, authEvidence),
-          version: output.stdout.trim() || output.stderr.trim() || null,
-          models: CLAUDE_MODELS.map((model) => ({ ...model })),
+          version,
+          models,
           capabilities: this.capabilities,
           checkedAt,
         };
       }
       const discovery = await this.discoverModels(signal).catch((error) => ({
-        models: CLAUDE_MODELS.map((model) => ({ ...model })),
         account: undefined,
+        models: [] as ProviderModel[],
         message: error instanceof Error ? error.message : String(error),
       }));
+      const models = discovery.models.length
+        ? discovery.models
+        : await claudeModelsWithSettings(this.config, version);
+      this.fastModeModelIds = new Set(
+        models.filter((model) => model.serviceTiers.length).map((model) => model.id),
+      );
       const auth = mapClaudeAuth(discovery.account, authEvidence);
       return {
         instanceId: this.config.instanceId,
@@ -506,8 +473,8 @@ export class ClaudeAdapter implements ProviderAdapter {
         status: auth.status === 'unauthenticated' ? 'unauthenticated' : 'ready',
         installed: true,
         auth,
-        version: output.stdout.trim() || output.stderr.trim() || null,
-        models: discovery.models,
+        version,
+        models,
         capabilities: this.capabilities,
         checkedAt,
         ...('message' in discovery ? { message: discovery.message } : {}),
@@ -532,7 +499,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   /** Reads local SDK initialization metadata without sending a user prompt. */
   private async discoverModels(
     signal: AbortSignal,
-  ): Promise<{ models: ProviderModel[]; account: unknown }> {
+  ): Promise<{ account: unknown; models: ProviderModel[] }> {
     const abortController = new AbortController();
     const abort = () => abortController.abort(signal.reason);
     signal.addEventListener('abort', abort, { once: true });
@@ -556,55 +523,22 @@ export class ClaudeAdapter implements ProviderAdapter {
     } as any);
     try {
       const initialization = asRecord(await runtime.initializationResult());
-      const sdkModels = Array.isArray(initialization?.models) ? initialization.models : [];
-      const models = this.mergeModelCatalog(sdkModels);
+      const listed = await runtime.supportedModels().catch(() => undefined);
       return {
-        models: models.length > 0 ? models : CLAUDE_MODELS.map((model) => ({ ...model })),
         account: initialization?.account,
+        models: claudeModelsFromSdk(
+          Array.isArray(listed) && listed.length > 0
+            ? listed
+            : Array.isArray(initialization?.models)
+              ? initialization.models
+              : [],
+        ),
       };
     } finally {
       signal.removeEventListener('abort', abort);
       if (!abortController.signal.aborted) abortController.abort();
       runtime.close();
     }
-  }
-
-  /** Merges maintained ordering with account-specific SDK model availability. */
-  private mergeModelCatalog(values: readonly unknown[]): ProviderModel[] {
-    const discovered = new Map<string, ProviderModel>();
-    for (const value of values) {
-      const model = asRecord(value);
-      const rawId = readString(model, 'resolvedModel') ?? readString(model, 'value');
-      if (!rawId || ['default', 'sonnet', 'opus', 'haiku'].includes(rawId)) continue;
-      const liveEfforts = Array.isArray(model?.supportedEffortLevels)
-        ? model.supportedEffortLevels.filter(
-            (effort): effort is string => typeof effort === 'string',
-          )
-        : [];
-      // Prepend the synthetic off step (see CLAUDE_REASONING_EFFORTS) only when the model has
-      // real effort levels to turn off in the first place.
-      const efforts = liveEfforts.length > 0 ? [REASONING_EFFORT_OFF, ...liveEfforts] : [];
-      discovered.set(rawId, {
-        id: rawId,
-        name: readString(model, 'displayName') ?? rawId,
-        provider: 'anthropic',
-        reasoning: model?.supportsEffort === true || liveEfforts.length > 0,
-        isDefault: rawId === 'claude-sonnet-5',
-        reasoningEfforts: efforts,
-        defaultReasoningEffort: liveEfforts.includes('medium') ? 'medium' : liveEfforts[0],
-        supportsAutoReasoning: model?.supportsAdaptiveThinking === true,
-        serviceTiers: model?.supportsFastMode === true ? ['fast'] : [],
-        defaultServiceTier: model?.supportsFastMode === true ? 'default' : undefined,
-        availability: 'available',
-      });
-    }
-    if (discovered.size === 0) return [];
-    const catalog = CLAUDE_MODELS.map(
-      (model) => discovered.get(model.id) ?? { ...model, availability: 'unavailable' as const },
-    );
-    for (const model of discovered.values())
-      if (!catalog.some(({ id: modelId }) => modelId === model.id)) catalog.push(model);
-    return catalog;
   }
 
   startSession(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
@@ -664,13 +598,16 @@ export class ClaudeAdapter implements ProviderAdapter {
           : 'default';
     const effort = getReasoningEffort(input.modelSelection);
     const thinkingDisabled = effort === REASONING_EFFORT_OFF;
+    const ultracode = effort === CLAUDE_ULTRACODE_EFFORT;
     const fastMode = Boolean(getFastMode(input.modelSelection));
+    const fastModeSupported = this.fastModeModelIds.has(input.modelSelection?.model ?? '');
     const auto = getReasoningAuto(input.modelSelection);
-    const thinking = auto
-      ? { type: 'adaptive' as const }
-      : thinkingDisabled
-        ? { type: 'disabled' as const }
-        : undefined;
+    const thinking =
+      auto || ultracode || (effort && !thinkingDisabled)
+        ? { type: 'adaptive' as const }
+        : thinkingDisabled
+          ? { type: 'disabled' as const }
+          : undefined;
     const queryRuntime: any = query({
       prompt,
       options: {
@@ -686,8 +623,15 @@ export class ClaudeAdapter implements ProviderAdapter {
           ? { allowDangerouslySkipPermissions: true }
           : {}),
         ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
-        ...(effort && !thinkingDisabled ? { effort } : {}),
-        ...(fastMode ? { settings: { fastMode: true } } : {}),
+        ...(effort && !thinkingDisabled ? { effort: ultracode ? 'xhigh' : effort } : {}),
+        ...(fastModeSupported || ultracode
+          ? {
+              settings: {
+                ...(fastModeSupported ? { fastMode } : {}),
+                ...(ultracode ? { ultracode: true } : {}),
+              },
+            }
+          : {}),
         ...(thinking ? { thinking } : {}),
         ...(this.extraArgs() ? { extraArgs: this.extraArgs() } : {}),
         ...(resume ? { resume } : { sessionId }),
@@ -746,8 +690,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     let context = this.requireSession(input.threadId);
     if (
       input.modelSelection &&
-      getReasoningEffort(input.modelSelection) !==
-        getReasoningEffort(context.session.modelSelection)
+      (getReasoningEffort(input.modelSelection) !==
+        getReasoningEffort(context.session.modelSelection) ||
+        getFastMode(input.modelSelection) !== getFastMode(context.session.modelSelection) ||
+        getReasoningAuto(input.modelSelection) !== getReasoningAuto(context.session.modelSelection))
     ) {
       const session = context.session;
       await this.stopSession(input.threadId, false);

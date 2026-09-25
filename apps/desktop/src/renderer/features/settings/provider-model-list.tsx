@@ -44,6 +44,7 @@ import {
   selectableProviderModels,
   writeProviderModelPreferences,
 } from '../providers/provider-model-preferences';
+import { visibleModelDescription } from '../providers/provider-model-description';
 import { readShowHiddenModels, writeShowHiddenModels } from './settings-session-state';
 
 const EMPTY_MODELS: readonly ProviderModel[] = [];
@@ -450,7 +451,7 @@ function HiddenModelsSeparator({
   );
 }
 
-/** Displays a model name at ordinary weight with its stable ID directly underneath. */
+/** Displays a model name and its available description. */
 function ModelIdentity({
   model,
   showInformation = true,
@@ -458,17 +459,20 @@ function ModelIdentity({
   model: ProviderModel;
   showInformation?: boolean;
 }) {
+  const description = visibleModelDescription(model);
   return (
-    <div className="min-w-0 flex-1">
+    <div className="flex h-full min-w-0 flex-1 flex-col justify-center">
       <div className="flex min-w-0 items-center gap-1.5">
         <span className="truncate font-normal" title={model.name}>
           {model.name}
         </span>
         {showInformation ? <ModelInformation model={model} /> : null}
       </div>
-      <div className="truncate text-muted-foreground/80" title={model.id}>
-        {model.id}
-      </div>
+      {description ? (
+        <div className="truncate text-muted-foreground/80" title={model.id}>
+          {description}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -491,6 +495,7 @@ function ModelDragPreview({ model }: { model: ProviderModel }) {
 function ModelInformation({ model }: { model: ProviderModel }) {
   const { t } = useTranslation();
   const rows = [
+    [t('providerModels.modelId', { defaultValue: 'Model ID' }), model.id],
     model.isDefault ? [t('providerModels.defaultModel'), t('providerModels.yes')] : null,
     model.reasoningEfforts.length > 0
       ? [t('providerModels.reasoningEfforts'), model.reasoningEfforts.join(', ')]
