@@ -35,6 +35,8 @@ export interface NativeHistoryMessage {
   /** Shared position in the Provider transcript across messages and activities. */
   sourceOrdinal: number;
   role: 'user' | 'assistant';
+  /** Distinguishes Runtime or Provider-injected context from an actual user prompt. */
+  source?: 'user' | 'agent-notification';
   stream?: 'assistant' | 'reasoning';
   /** Identifies a Provider-native final plan so history uses the same Message semantics as live events. */
   proposedPlan?: boolean;

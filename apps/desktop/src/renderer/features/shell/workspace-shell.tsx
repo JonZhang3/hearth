@@ -29,6 +29,7 @@ import {
   type ProjectId,
   type ProjectWithWorkspaces,
   type ProviderInstanceId,
+  type SubagentTab,
   type ProviderSettingsEntry,
   type TerminalTab,
   type Workspace,
@@ -81,6 +82,8 @@ import { FileExplorer } from '../files/file-explorer';
 import { FileEditor } from '../files/file-editor';
 import { GitDiffView } from '../files/git-diff-view';
 import { ChatView } from '../chat/chat-view';
+import { SubagentView } from '../chat/provider-agent-view';
+import { ChatAgentAvatar } from '../chat/chat-agent-avatar';
 import { ProviderHistoryDialog } from '../chat/provider-history-dialog';
 import { RetainedBrowserLayer } from '../browser/retained-browser-layer';
 import { BrowserAnnotationTray } from '../browser/browser-annotation-tray';
@@ -1170,6 +1173,8 @@ function resourceName(kind: string, t: TFunction): string {
   switch (kind) {
     case 'chat':
       return t('workspace.chat');
+    case 'subagent':
+      return t('chat.agents.detailTitle');
     case 'terminal':
       return t('terminal.name');
     case 'browser':
@@ -1196,6 +1201,11 @@ function isReadyChatTab(tab: WorkspaceTab): tab is ChatTab {
   return tab.kind === 'chat' && 'status' in tab && tab.status === 'ready' && 'threadId' in tab;
 }
 
+/** Narrows a read-only child execution tab. */
+function isReadySubagentTab(tab: WorkspaceTab): tab is SubagentTab {
+  return tab.kind === 'subagent' && 'status' in tab && tab.status === 'ready';
+}
+
 /** Narrows a validated Browser tab to its reconstructable guest state. */
 function isReadyBrowserTab(tab: WorkspaceTab): tab is BrowserTab {
   return tab.kind === 'browser' && 'status' in tab && tab.status === 'ready' && 'url' in tab;
@@ -1207,6 +1217,10 @@ function workspaceTabIcon(tab: WorkspaceTab) {
   if (isReadyGitDiffTab(tab)) return <WorkspaceGitDiffTabIcon tab={tab} />;
   if (isReadyBrowserTab(tab)) return <BrowserWorkspaceTabIcon tab={tab} />;
   if (isReadyChatTab(tab)) return <ChatProviderTabIcon tab={tab} />;
+  if (isReadySubagentTab(tab))
+    return (
+      <ChatAgentAvatar agent={{ id: tab.agentId, parentThreadId: tab.parentThreadId }} size={14} />
+    );
   const terminal = TerminalTabSchema.safeParse(tab);
   if (terminal.success) return <TerminalAgentTabIcon tab={terminal.data} />;
   return undefined;
@@ -1336,6 +1350,7 @@ function renderTabContent(
   }
   if (isReadyGitDiffTab(tab)) return <GitDiffView tab={tab} />;
   if (isReadyChatTab(tab)) return <ChatView tab={tab} />;
+  if (isReadySubagentTab(tab)) return <SubagentView tab={tab} workspacePath={workspacePath} />;
   if (isReadyBrowserTab(tab)) return null;
   const placeholder = tab as { kind: string; title: string };
   return (

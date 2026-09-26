@@ -62,6 +62,98 @@ function snapshot(status: 'idle' | 'running' = 'idle'): ChatThreadSnapshot {
 }
 
 describe('Chat Timeline', () => {
+  test('keeps hidden Agent continuations inside one visible logical Turn', () => {
+    const value = snapshot('running');
+    const continuationTurnId = TurnIdSchema.parse('turn-continuation');
+    value.thread = ChatThreadSchema.parse({
+      ...value.thread,
+      activeTurnId: continuationTurnId,
+      agentTurn: { logicalTurnId: turnId, phase: 'continuation-running' },
+    });
+    value.messages = [
+      ChatMessageSchema.parse({
+        id: 'user-root',
+        threadId,
+        turnId,
+        logicalTurnId: turnId,
+        ordinal: 0,
+        role: 'user',
+        source: 'user',
+        content: 'Inspect this project',
+        status: 'done',
+        createdAt: '2026-09-04T00:00:00.000Z',
+        updatedAt: '2026-09-04T00:00:00.000Z',
+      }),
+      ChatMessageSchema.parse({
+        id: 'assistant-root',
+        threadId,
+        turnId,
+        logicalTurnId: turnId,
+        ordinal: 1,
+        role: 'assistant',
+        content: 'I started an Agent.',
+        status: 'done',
+        createdAt: '2026-09-04T00:00:01.000Z',
+        updatedAt: '2026-09-04T00:00:01.000Z',
+      }),
+      ChatMessageSchema.parse({
+        id: 'hidden-notification',
+        threadId,
+        turnId: continuationTurnId,
+        logicalTurnId: turnId,
+        ordinal: 2,
+        role: 'user',
+        source: 'agent-notification',
+        content: 'Agent finished.',
+        status: 'done',
+        createdAt: '2026-09-04T00:00:02.000Z',
+        updatedAt: '2026-09-04T00:00:02.000Z',
+      }),
+      ChatMessageSchema.parse({
+        id: 'assistant-continuation',
+        threadId,
+        turnId: continuationTurnId,
+        logicalTurnId: turnId,
+        ordinal: 3,
+        role: 'assistant',
+        content: 'Here is the complete result.',
+        status: 'streaming',
+        createdAt: '2026-09-04T00:00:03.000Z',
+        updatedAt: '2026-09-04T00:00:03.000Z',
+      }),
+    ];
+    value.activities = [
+      ChatActivitySchema.parse({
+        id: 'agent-status',
+        threadId,
+        turnId,
+        logicalTurnId: turnId,
+        ordinal: 2,
+        kind: 'tool',
+        eventType: 'item.updated',
+        status: 'running',
+        title: 'Agent update',
+        payload: {
+          toolName: 'agent',
+          itemType: 'subagent',
+          action: 'tool',
+          status: 'inProgress',
+        },
+        createdAt: '2026-09-04T00:00:02.000Z',
+        updatedAt: '2026-09-04T00:00:02.000Z',
+      }),
+    ];
+
+    const rows = buildChatTimeline(value);
+    expect(rows.flatMap((row) => (row.type === 'message' ? [row.value.content] : []))).toEqual([
+      'Inspect this project',
+      'I started an Agent.',
+      'Here is the complete result.',
+    ]);
+    expect(rows.some((row) => row.type === 'activity' || row.type === 'tool-group')).toBe(false);
+    expect(rows.filter((row) => row.type === 'working')).toHaveLength(1);
+  });
+
   test('renders a manual compaction without generic working placeholders', () => {
     const value = snapshot('running');
     value.thread = { ...value.thread, activeTurnId: null, latestTurn: null };

@@ -4,6 +4,7 @@ import {
   DEFAULT_SIDEBAR_WIDTH,
   MAX_SIDEBAR_WIDTH,
   MIN_SIDEBAR_WIDTH,
+  MIN_SUBAGENT_SIDEBAR_WIDTH,
   MIN_WORKSPACE_MAIN_WIDTH,
   MIN_WORKSPACE_SIDEBAR_WIDTH,
   SIDEBAR_OPEN_STORAGE_KEY,
@@ -189,6 +190,10 @@ describe('desktop shell state', () => {
     expect(resizeWorkspaceSidebarFromKey(320, 'End', 400)).toBe(400);
     expect(resizeWorkspaceSidebarFromKey(320, 'Enter', 400)).toBe(320);
     expect(clampWorkspaceSidebarWidth(560, 360)).toBe(360);
+  });
+
+  test('keeps the subagent detail target wider than the generic Sidebar minimum', () => {
+    expect(MIN_SUBAGENT_SIDEBAR_WIDTH).toBeGreaterThan(MIN_WORKSPACE_SIDEBAR_WIDTH);
   });
 });
 

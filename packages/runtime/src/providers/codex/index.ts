@@ -56,6 +56,13 @@ import { collectNamedRecords } from '../../record-walker.ts';
 import { CodexAppServerClient } from './client';
 import type { InternalProcessRegistry } from '../../internal-process-registry.ts';
 import {
+  CHAT_AGENT_TOOLS,
+  chatAgentToolJsonSchema,
+  isChatAgentToolName,
+  runChatAgentTool,
+  type ChatAgentToolExecutor,
+} from '../../chat-agent-tools.ts';
+import {
   CodexAccountReadResultSchema,
   CodexModelListResultSchema,
   CodexObjectResultSchema,
@@ -86,6 +93,13 @@ interface CodexContext {
   manualCompaction: boolean;
   manualCompactionCompletion?: { resolve(): void; reject(error: Error): void };
   manualCompactionTurnIds?: Set<string>;
+  childAgentThreads: Map<
+    string,
+    {
+      parentAgentId: string | null;
+      status?: 'running' | 'completed' | 'failed' | 'canceled';
+    }
+  >;
   pending: Map<
     string,
     {
@@ -242,6 +256,7 @@ export class CodexAdapter implements ProviderAdapter {
   constructor(
     readonly config: ProviderInstanceConfig,
     private readonly processRegistry?: InternalProcessRegistry,
+    private readonly chatAgentTools?: ChatAgentToolExecutor,
   ) {}
 
   hasSession(threadId: ThreadId): boolean {
@@ -676,6 +691,17 @@ export class CodexAdapter implements ProviderAdapter {
           ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
           ...(effort ? { effort } : {}),
           ...(serviceTier ? { serviceTier } : {}),
+          ...(!resumeThreadId && this.chatAgentTools
+            ? {
+                dynamicTools: CHAT_AGENT_TOOLS.map((tool) => ({
+                  type: 'function',
+                  name: tool.name,
+                  description: tool.description,
+                  inputSchema: chatAgentToolJsonSchema(tool),
+                  deferLoading: false,
+                })),
+              }
+            : {}),
         }),
       );
       const providerThreadId = openResult.thread.id;
@@ -699,6 +725,7 @@ export class CodexAdapter implements ProviderAdapter {
         pending: new Map(),
         compactionItemIds: new Set(),
         manualCompaction: false,
+        childAgentThreads: new Map(),
       };
       this.sessions.set(input.threadId, context);
       client.onNotification((method, params) => this.handleNotification(context, method, params));
@@ -1354,6 +1381,26 @@ export class CodexAdapter implements ProviderAdapter {
     method: string,
     params: unknown,
   ): void {
+    if (method === 'item/tool/call' && this.chatAgentTools) {
+      const request = asRecord(params);
+      const tool = readString(request, 'tool');
+      const respond = ({ text, isError }: { text: string; isError: boolean }) =>
+        context.client.respond(rpcId, {
+          contentItems: [{ type: 'inputText', text }],
+          success: !isError,
+        });
+      if (!isChatAgentToolName(tool)) {
+        respond({ text: 'Unknown managed Agent tool.', isError: true });
+        return;
+      }
+      void runChatAgentTool(
+        this.chatAgentTools,
+        context.session.threadId,
+        tool,
+        asRecord(request?.arguments) ?? {},
+      ).then(respond);
+      return;
+    }
     const requestId = id();
     const request = asRecord(params);
     const schema = asRecord(request?.requestedSchema);
@@ -1480,15 +1527,30 @@ export class CodexAdapter implements ProviderAdapter {
       return;
     }
     const record = parsed.data;
+    const childAgentThreads = (context.childAgentThreads ??= new Map());
+    const sourceThreadId = readString(record, 'threadId');
+    const childThread =
+      sourceThreadId && sourceThreadId !== context.providerThreadId
+        ? childAgentThreads.get(sourceThreadId)
+        : undefined;
+    if (sourceThreadId && sourceThreadId !== context.providerThreadId && !childThread) return;
     const itemId = readString(record, 'itemId') ?? readString(asRecord(record?.item), 'id');
     const providerTurnId =
       readString(record, 'turnId') ??
       readString(asRecord(record?.turn), 'id') ??
       context.providerTurnId;
-    const turnId = context.session.activeTurnId;
+    const turnId =
+      context.session.activeTurnId ??
+      (childThread && sourceThreadId ? TurnIdSchema.parse(`agent:${sourceThreadId}`) : undefined);
     const refs = {
       threadId: context.session.threadId,
       ...(turnId ? { turnId } : {}),
+      ...(childThread && sourceThreadId
+        ? {
+            agentId: sourceThreadId,
+            ...(childThread.parentAgentId ? { parentAgentId: childThread.parentAgentId } : {}),
+          }
+        : {}),
       ...(itemId ? { itemId } : {}),
       ...(providerTurnId
         ? { providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } }
@@ -1521,6 +1583,36 @@ export class CodexAdapter implements ProviderAdapter {
       context.pending?.clear();
       const providerStatus =
         readString(record, 'status') ?? readString(asRecord(record?.turn), 'status');
+      if (childThread && sourceThreadId) {
+        const eventType =
+          providerStatus === 'failed'
+            ? 'agent.failed'
+            : providerStatus === 'interrupted'
+              ? 'agent.canceled'
+              : 'agent.completed';
+        childThread.status =
+          eventType === 'agent.failed'
+            ? 'failed'
+            : eventType === 'agent.canceled'
+              ? 'canceled'
+              : 'completed';
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            eventType,
+            {
+              status:
+                eventType === 'agent.failed'
+                  ? 'failed'
+                  : eventType === 'agent.canceled'
+                    ? 'canceled'
+                    : 'completed',
+            },
+            refs,
+          ),
+        );
+        return;
+      }
       if (context.manualCompaction) {
         this.settleManualCompaction(
           context,
@@ -1721,6 +1813,87 @@ export class CodexAdapter implements ProviderAdapter {
     } else if (method === 'item/started' || method === 'item/completed') {
       const item = asRecord(record.item);
       const itemId = readString(item, 'id') ?? readString(record, 'itemId');
+      const itemType = readString(item, 'type');
+      const receiverThreadIds = Array.isArray(item?.receiverThreadIds)
+        ? item.receiverThreadIds.filter(
+            (value): value is string => typeof value === 'string' && value.length > 0,
+          )
+        : [];
+      const activityThreadId = readString(item, 'agentThreadId');
+      const childIds = [
+        ...new Set(
+          itemType === 'collabAgentToolCall'
+            ? receiverThreadIds
+            : activityThreadId
+              ? [activityThreadId]
+              : [],
+        ),
+      ].filter((childId) => childId !== context.providerThreadId);
+      if (itemType === 'collabAgentToolCall' || itemType === 'subAgentActivity') {
+        for (const childId of childIds) {
+          const knownChild = childAgentThreads.get(childId);
+          childAgentThreads.set(childId, {
+            parentAgentId: childThread ? (sourceThreadId ?? null) : null,
+            ...(knownChild?.status ? { status: knownChild.status } : {}),
+          });
+          const activityKind = readString(item, 'kind');
+          const failed = method === 'item/completed' && codexItemFailed(item);
+          const agentState = asRecord(asRecord(item?.agentsStates)?.[childId]);
+          const agentStatus = readString(agentState, 'status')?.toLowerCase();
+          const eventType = failed
+            ? 'agent.failed'
+            : activityKind === 'interrupted' || item?.status === 'interrupted'
+              ? 'agent.canceled'
+              : agentStatus === 'failed' || agentStatus === 'notfound'
+                ? 'agent.failed'
+                : agentStatus === 'shutdown' || agentStatus === 'canceled'
+                  ? 'agent.canceled'
+                  : agentStatus === 'completed' || activityKind === 'completed'
+                    ? 'agent.completed'
+                    : 'agent.started';
+          if (
+            eventType === 'agent.started' &&
+            knownChild?.status &&
+            knownChild.status !== 'running'
+          )
+            continue;
+          childAgentThreads.get(childId)!.status =
+            eventType === 'agent.completed'
+              ? 'completed'
+              : eventType === 'agent.failed'
+                ? 'failed'
+                : eventType === 'agent.canceled'
+                  ? 'canceled'
+                  : 'running';
+          this.queue.push(
+            runtimeEvent(
+              this.config,
+              eventType,
+              {
+                status:
+                  eventType === 'agent.completed'
+                    ? 'completed'
+                    : eventType === 'agent.failed'
+                      ? 'failed'
+                      : eventType === 'agent.canceled'
+                        ? 'canceled'
+                        : 'running',
+                title: readString(item, 'agentType') ?? readString(item, 'name') ?? 'Agent',
+                description:
+                  readString(item, 'prompt') ?? readString(item, 'description') ?? undefined,
+                prompt: readString(item, 'prompt') ?? undefined,
+              },
+              {
+                threadId: context.session.threadId,
+                turnId,
+                agentId: childId,
+                ...(childThread && sourceThreadId ? { parentAgentId: sourceThreadId } : {}),
+                itemId,
+              },
+            ),
+          );
+        }
+      }
       if (item?.type === 'contextCompaction' && context.manualCompaction) {
         if (providerTurnId) (context.manualCompactionTurnIds ??= new Set()).add(providerTurnId);
         if (method === 'item/completed') this.settleManualCompaction(context, providerTurnId);

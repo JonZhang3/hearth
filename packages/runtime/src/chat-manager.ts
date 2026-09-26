@@ -13,10 +13,13 @@ import type { ChatCheckpoints } from './chat-checkpoints.ts';
 import { mergeChatUsage, projectChatUsage } from './chat-usage.ts';
 import { projectChatPlan } from './chat-plan.ts';
 import { searchChatFiles } from './chat-resources.ts';
+import { formatChatSystemMessage } from './chat-system-message.ts';
 import { collectNamedRecords } from './record-walker.ts';
 import {
   CHAT_ACTIVITY_DETAIL_MAX_LENGTH,
   ChatActivitySchema,
+  ChatAgentDescriptorSchema,
+  ChatCommandIdSchema,
   ChatMessageIdSchema,
   ChatMessageSchema,
   GitDiffResultSchema,
@@ -39,6 +42,11 @@ import {
   type ChatEmptyTabMoveInput,
   type ChatEmptyTabMoveResult,
   type ChatActivity,
+  type ChatAgentActionInput,
+  type ChatAgentCreateInput,
+  type ChatAgentDetailSnapshot,
+  type ChatAgentDescriptor,
+  type ChatAgentPromptInput,
   type ChatMessageId,
   type ChatMessage,
   type ChatContext,
@@ -89,7 +97,7 @@ import { HearthRuntimeError } from './errors.ts';
 import type { ProviderRegistry } from './provider-registry.ts';
 import { SessionManager } from './session-manager.ts';
 import type { ChatNavigationRow } from './chat-navigation-storage.ts';
-import type { RuntimeStorage } from './storage.ts';
+import type { ChatAgentCommand, RuntimeStorage } from './storage.ts';
 import type { SessionSnapshotStore } from './session-store.ts';
 import type {
   NativeHistoryActivity,
@@ -101,6 +109,17 @@ import {
   ChatContentBuffer,
   type BufferedContentEvent,
 } from './chat-content-buffer.ts';
+
+const AGENT_PARENT_INVALIDATE_MS = 250;
+const AGENT_TITLE_MAX_LENGTH = 160;
+const AGENT_SUMMARY_MAX_LENGTH = 2_000;
+
+/** Bounds Provider-owned presentation text without splitting Unicode code points. */
+function limitAgentText(value: string | null | undefined, maximum: number): string | null {
+  if (!value) return null;
+  const points = Array.from(value.trim());
+  return points.length > maximum ? points.slice(0, maximum).join('') : points.join('');
+}
 
 /** Groups consecutive Browser feedback while preserving its order among other contexts. */
 function safeBrowserUrl(raw: string): string {
@@ -369,6 +388,7 @@ export class ChatManager {
   private readonly checkpointFinishes = new Map<ThreadId, Promise<void>>();
   private readonly revertingWorkspaces = new Set<string>();
   private readonly checkpointOverlaps = new Set<ThreadId>();
+  private readonly agentParentInvalidations = new Map<ThreadId, ReturnType<typeof setTimeout>>();
   readonly sessions: SessionManager;
 
   /** Serializes user mutations for one Thread while allowing independent conversations to proceed. */
@@ -482,7 +502,7 @@ export class ChatManager {
       if (!thread.archiveOperation && Boolean(thread.archivedAt) === archived)
         return { thread, workspaceSession: null };
       const session = this.storage.getSession(thread.id);
-      if (archived && thread.messageCount === 0)
+      if (archived && thread.messageCount === 0 && !thread.parentThreadId)
         throw new HearthRuntimeError(
           'CHAT_ARCHIVE_EMPTY',
           'An empty conversation cannot be archived.',
@@ -493,14 +513,14 @@ export class ChatManager {
           thread.status === 'running' ||
           session?.status === 'starting' ||
           (session?.status === 'running' && session.activeTurnId) ||
-          this.storage
-            .listPendingChatActivities(thread.id)
-            .some((activity) => activity.kind === 'approval' || activity.kind === 'user-input'))
+          this.hasBlockingInteraction(thread.id))
       )
         throw new HearthRuntimeError(
           'CHAT_ARCHIVE_BUSY',
           'Finish the active task before archiving.',
         );
+      if (archived && !thread.archiveOperation)
+        await this.settleManagedChildrenForArchive(thread, snapshots);
       if (!thread.archiveOperation)
         thread = this.storage.saveChatThread({
           ...thread,
@@ -526,7 +546,10 @@ export class ChatManager {
       let workspaceSession = snapshots.getWorkspace(thread.workspaceId);
       if (archived)
         for (const tab of workspaceSession.tabs) {
-          if (tab.kind === 'chat' && tab.threadId === thread.id)
+          if (
+            (tab.kind === 'chat' && tab.threadId === thread.id) ||
+            (tab.kind === 'subagent' && tab.parentThreadId === thread.id)
+          )
             workspaceSession =
               removeWorkspaceTabFromSession(workspaceSession, tab.id) ?? workspaceSession;
         }
@@ -542,6 +565,27 @@ export class ChatManager {
       this.publish(thread);
       return { thread, workspaceSession: archived ? workspaceSession : null };
     });
+  }
+
+  private async settleManagedChildrenForArchive(
+    parent: ChatThread,
+    snapshots: SessionSnapshotStore,
+  ): Promise<void> {
+    for (const child of this.storage.listChatChildThreads?.(parent.id) ?? []) {
+      const workspaceSession = snapshots.getWorkspace(child.workspaceId);
+      const remainsOpen = workspaceSession.tabs.some(
+        (tab) => tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === child.id,
+      );
+      const busy =
+        child.status === 'running' ||
+        Boolean(child.activeTurnId) ||
+        this.hasBlockingInteraction(child.id);
+      if (child.workspaceId !== parent.workspaceId || remainsOpen || busy) {
+        this.detachAgent(child);
+        continue;
+      }
+      await this.manage({ action: 'archive', threadId: child.id }, snapshots);
+    }
   }
 
   private readonly unsubscribe: () => void;
@@ -587,6 +631,23 @@ export class ChatManager {
         }
       },
     );
+    for (const thread of this.storage.listWaitingChatAgentTurns?.() ?? []) {
+      const logicalTurnId = thread.agentTurn?.logicalTurnId;
+      if (!logicalTurnId) continue;
+      this.storage.saveChatThread({
+        ...thread,
+        agentTurn: { logicalTurnId, phase: 'stopping' },
+      });
+      await this.cancelOwnedAgentWork(thread.id, logicalTurnId).catch(() => undefined);
+      this.settleInterruptedThread(
+        thread.id,
+        logicalTurnId,
+        new Date().toISOString(),
+        `recovery:${logicalTurnId}:${randomUUID()}`,
+      );
+    }
+    for (const threadId of this.storage.prepareChatAgentCommandsForStartup?.() ?? [])
+      void this.drainAgentQueue(threadId);
     for (const row of this.storage.navigation?.listActive() ?? []) {
       const stale = this.storage
         .listPendingChatActivities(row.thread.id)
@@ -763,6 +824,13 @@ export class ChatManager {
     const selection = this.historyModelSelection(
       input.providerInstanceId,
       transcript.session.modelId,
+      existing?.providerInstanceId === input.providerInstanceId && existing.modelId
+        ? ModelSelectionSchema.parse({
+            instanceId: input.providerInstanceId,
+            model: existing.modelId,
+            options: existing.modelOptions,
+          })
+        : undefined,
     );
     const now = new Date().toISOString();
     const threadId = existing?.id ?? ThreadIdSchema.parse(randomUUID());
@@ -777,7 +845,8 @@ export class ChatManager {
       manualTitle: existing?.manualTitle ?? false,
       providerInstanceId: input.providerInstanceId,
       modelId: selection.model,
-      modelOptions: existing?.modelOptions ?? selection.options,
+      modelOptions:
+        existing?.modelId === selection.model ? existing.modelOptions : selection.options,
       runtimeMode:
         existing?.runtimeMode ?? providerSnapshot?.defaultRuntimeMode ?? 'provider-default',
       interactionMode: existing?.interactionMode ?? 'default',
@@ -889,7 +958,19 @@ export class ChatManager {
           'The selected Agent session is no longer available.',
         );
       const transcript = await adapter.readHistory(native, workspace.path);
-      const selection = this.historyModelSelection(providerInstanceId, transcript.session.modelId);
+      const storedSession = this.storage.getSession(threadId);
+      const selection = this.historyModelSelection(
+        providerInstanceId,
+        transcript.session.modelId,
+        storedSession?.modelSelection ??
+          (existing.modelId
+            ? ModelSelectionSchema.parse({
+                instanceId: providerInstanceId,
+                model: existing.modelId,
+                options: existing.modelOptions,
+              })
+            : undefined),
+      );
       const now = new Date().toISOString();
       const thread = ChatThreadSchema.parse({
         ...existing,
@@ -918,7 +999,6 @@ export class ChatManager {
           );
         return this.get(threadId);
       }
-      const storedSession = this.storage.getSession(threadId);
       const providerSession = ProviderSessionSchema.parse({
         ...(storedSession ?? {
           threadId,
@@ -1000,13 +1080,20 @@ export class ChatManager {
   }> {
     const turnIds = new Map<string, TurnId>();
     const turnByItemKey = new Map<string, TurnId>();
+    const continuationNativeTurnIds = new Set(
+      transcript.messages.flatMap((message) =>
+        message.source === 'agent-notification' && message.nativeTurnId
+          ? [message.nativeTurnId]
+          : [],
+      ),
+    );
     let inferredTurnKey: string | undefined;
     const orderedItems = [
       ...transcript.messages.map((value) => ({
         key: value.key,
         nativeTurnId: value.nativeTurnId,
         sourceOrdinal: value.sourceOrdinal,
-        startsTurn: value.role === 'user',
+        startsTurn: value.role === 'user' && value.source !== 'agent-notification',
       })),
       ...transcript.activities.map((value) => ({
         key: value.key,
@@ -1019,8 +1106,11 @@ export class ChatManager {
         left.sourceOrdinal - right.sourceOrdinal || left.key.localeCompare(right.key),
     );
     for (const item of orderedItems) {
-      if (item.startsTurn) inferredTurnKey = `message:${item.key}`;
-      const nativeTurnKey = item.nativeTurnId || inferredTurnKey;
+      if (item.startsTurn) inferredTurnKey = item.nativeTurnId || `message:${item.key}`;
+      const nativeTurnKey =
+        item.nativeTurnId && continuationNativeTurnIds.has(item.nativeTurnId)
+          ? (inferredTurnKey ?? item.nativeTurnId)
+          : item.nativeTurnId || inferredTurnKey;
       if (!nativeTurnKey) continue;
       let turnId = turnIds.get(nativeTurnKey);
       if (!turnId) {
@@ -1070,8 +1160,12 @@ export class ChatManager {
             ),
             threadId,
             ...(turnByItemKey.get(message.key) ? { turnId: turnByItemKey.get(message.key) } : {}),
+            ...(turnByItemKey.get(message.key)
+              ? { logicalTurnId: turnByItemKey.get(message.key) }
+              : {}),
             ordinal: message.sourceOrdinal,
             role: message.role,
+            source: message.source ?? 'user',
             stream: message.stream ?? 'assistant',
             content: message.content.slice(0, 4 * 1024 * 1024),
             ...(message.proposedPlan
@@ -1098,6 +1192,7 @@ export class ChatManager {
           id: this.historyProjectionId(instanceId, nativeSessionId, 'activity', projectionKey),
           threadId,
           ...(turnId ? { turnId } : {}),
+          ...(turnId ? { logicalTurnId: turnId } : {}),
           ordinal: activity.sourceOrdinal,
           kind: activity.kind,
           eventType: `history.${activity.kind}`,
@@ -1147,26 +1242,41 @@ export class ChatManager {
     }
   }
 
-  /** Resolves the native model when available and otherwise selects this Provider's default model. */
+  /** Resolves an imported model without making transcript access depend on live discovery. */
   private historyModelSelection(
     instanceId: string,
     nativeModel?: string,
+    existingSelection?: NonNullable<ProviderSession['modelSelection']>,
   ): NonNullable<ProviderSession['modelSelection']> {
     const entry = this.providers
       .listSettings()
       .find(({ config }) => config.instanceId === instanceId);
-    const availableModels =
-      entry?.snapshot?.models.filter(({ availability }) => availability === 'available') ?? [];
+    const catalogModels = entry?.snapshot?.models ?? [];
+    const availableModels = catalogModels.filter(
+      ({ availability }) => availability === 'available',
+    );
+    const normalizedNativeModel = nativeModel?.trim() || undefined;
     const model =
-      availableModels.find(({ id }) => id === nativeModel)?.id ??
+      availableModels.find(({ id }) => id === normalizedNativeModel)?.id ??
       availableModels.find(({ isDefault }) => isDefault)?.id ??
-      availableModels[0]?.id;
-    if (!model)
+      availableModels[0]?.id ??
+      (catalogModels.length === 0 ? normalizedNativeModel : undefined);
+    let fallback = existingSelection?.instanceId === instanceId ? existingSelection : undefined;
+    if (!model && catalogModels.length === 0 && !fallback) {
+      const configured = this.providers.getApplicationSettings?.().defaultChatModel;
+      if (configured?.instanceId === instanceId) fallback = configured;
+    }
+    const resolvedModel = model ?? (catalogModels.length === 0 ? fallback?.model : undefined);
+    if (!resolvedModel)
       throw new HearthRuntimeError(
         'PROVIDER_MODEL_NOT_FOUND',
-        'The Agent has no model available for this conversation.',
+        'The Agent history model is unavailable and no usable fallback exists.',
       );
-    return ModelSelectionSchema.parse({ instanceId, model, options: {} });
+    return ModelSelectionSchema.parse({
+      instanceId,
+      model: resolvedModel,
+      options: fallback?.model === resolvedModel ? fallback.options : {},
+    });
   }
 
   /** Produces deterministic projection identifiers for idempotent transcript synchronization. */
@@ -1298,6 +1408,7 @@ export class ChatManager {
         thread,
         messages: [],
         activities: [],
+        agents: [],
       },
     };
   }
@@ -1520,6 +1631,313 @@ export class ChatManager {
     return thread;
   }
 
+  /** Creates one independently resumable child conversation and starts its first task. */
+  createAgent(input: ChatAgentCreateInput): ChatAgentDescriptor {
+    const parent = this.requireActiveThread(input.parentThreadId);
+    if ((input.providerInstanceId === undefined) !== (input.modelId === undefined))
+      throw new HearthRuntimeError(
+        'CHAT_THREAD_CONFIGURATION_REQUIRED',
+        'Provider and model must be selected together.',
+      );
+    const child = ChatThreadSchema.parse({
+      ...this.buildThread({
+        workspaceId: input.workspaceId ?? parent.workspaceId,
+        providerInstanceId: input.providerInstanceId ?? parent.providerInstanceId ?? undefined,
+        modelId: input.modelId ?? parent.modelId ?? undefined,
+        modelOptions: input.modelOptions ?? parent.modelOptions,
+        runtimeMode: parent.runtimeMode,
+        interactionMode: 'default',
+        autoAcceptPermissions: parent.autoAcceptPermissions,
+      }),
+      title: input.title,
+      manualTitle: true,
+      parentThreadId: parent.id,
+      createdBy: 'agent',
+    });
+    this.storage.createChatThread(child);
+    this.enqueueAgentCommand(parent.id, child.id, input.prompt, 'task');
+    this.publish(parent, 'immediate', { invalidate: true });
+    void this.drainAgentQueue(child.id);
+    return this.agentDescriptor(parent.id, child);
+  }
+
+  /** Queues another task for a managed child without racing its active turn. */
+  promptAgent(input: ChatAgentPromptInput): { commandId: string; status: 'queued' } {
+    const child = this.requireManagedDescendant(input.parentThreadId, input.threadId);
+    const command = this.enqueueAgentCommand(input.parentThreadId, child.id, input.prompt, 'task');
+    void this.drainAgentQueue(child.id);
+    return { commandId: command.id, status: 'queued' };
+  }
+
+  listAgents(parentThreadId: ThreadId): ChatAgentDescriptor[] {
+    this.requireActiveThread(parentThreadId);
+    return this.listAgentDescriptors(parentThreadId);
+  }
+
+  /** Reads one child execution without granting it a writable Chat identity. */
+  readAgent(parentThreadId: ThreadId, agentId: string): ChatAgentDetailSnapshot {
+    const snapshot = this.get(parentThreadId);
+    const agent = snapshot.agents.find((candidate) => candidate.id === agentId);
+    if (!agent)
+      throw new HearthRuntimeError('CHAT_AGENT_NOT_FOUND', 'The selected Agent is unavailable.');
+    if (agent.kind === 'managed' && agent.threadId) {
+      const child = this.get(agent.threadId);
+      return {
+        agent,
+        snapshotSequence: child.snapshotSequence,
+        messages: child.messages,
+        activities: child.activities,
+      };
+    }
+    const providerSnapshot = this.storage.getChatProviderAgentSnapshot?.(parentThreadId, agentId);
+    if (providerSnapshot) {
+      const summary = providerSnapshot.agent.progress?.trim();
+      const hasAssistantMessage = providerSnapshot.messages.some(
+        (message) => message.role === 'assistant' && message.content.trim().length > 0,
+      );
+      if (
+        summary &&
+        !hasAssistantMessage &&
+        ['completed', 'failed', 'canceled', 'interrupted'].includes(providerSnapshot.agent.status)
+      )
+        providerSnapshot.messages.push(
+          ChatMessageSchema.parse({
+            id: `${agent.id}:summary`,
+            threadId: parentThreadId,
+            ordinal: this.storage.getChatProviderAgentNextOrdinal(parentThreadId, agentId),
+            role: 'assistant',
+            source: 'agent-notification',
+            stream: 'assistant',
+            content: summary,
+            status: providerSnapshot.agent.status === 'failed' ? 'failed' : 'done',
+            createdAt: providerSnapshot.agent.updatedAt,
+            updatedAt: providerSnapshot.agent.updatedAt,
+          }),
+        );
+      return providerSnapshot;
+    }
+    const summary = agent.progress?.trim() || agent.description?.trim();
+    return {
+      agent,
+      snapshotSequence: snapshot.snapshotSequence,
+      messages: summary
+        ? [
+            ChatMessageSchema.parse({
+              id: `${agent.id}:summary`,
+              threadId: parentThreadId,
+              ordinal: 0,
+              role: 'assistant',
+              source: 'agent-notification',
+              stream: 'assistant',
+              content: summary,
+              status: agent.status === 'failed' ? 'failed' : 'done',
+              createdAt: agent.createdAt,
+              updatedAt: agent.updatedAt,
+            }),
+          ]
+        : [],
+      activities: [],
+    };
+  }
+
+  private listAgentDescriptors(parentThreadId: ThreadId): ChatAgentDescriptor[] {
+    const descendants: ChatAgentDescriptor[] = [];
+    const queue: ThreadId[] = [parentThreadId];
+    let providerKinds: Map<string, ChatAgentDescriptor['providerKind']> | undefined;
+    while (queue.length > 0) {
+      const directParent = queue.shift()!;
+      for (const child of this.storage.listChatChildThreads?.(directParent) ?? []) {
+        providerKinds ??= this.providerKinds();
+        descendants.push(this.agentDescriptor(parentThreadId, child, providerKinds));
+        queue.push(child.id);
+      }
+    }
+    return descendants;
+  }
+
+  private providerKinds(): Map<string, ChatAgentDescriptor['providerKind']> {
+    return new Map(this.providers.list().map((entry) => [entry.instanceId, entry.kind]));
+  }
+
+  private hasBlockingInteraction(threadId: ThreadId): boolean {
+    return this.storage
+      .listPendingChatActivities(threadId)
+      .some((activity) => activity.kind === 'approval' || activity.kind === 'user-input');
+  }
+
+  private detachAgent(child: ChatThread): ChatThread {
+    const detached = this.storage.detachChatAgent({
+      ...child,
+      parentThreadId: null,
+      updatedAt: new Date().toISOString(),
+    });
+    this.publish(detached);
+    return detached;
+  }
+
+  private managedAgentStatus(child: ChatThread): ChatAgentDescriptor['status'] {
+    if (this.hasBlockingInteraction(child.id)) return 'waiting';
+    if (child.status === 'running' || this.storage.activeChatAgentCommand?.(child.id))
+      return 'running';
+    if (this.storage.nextChatAgentCommand?.(child.id)) return 'pending';
+    if (child.status === 'failed' || child.status === 'recovery-failed') return 'failed';
+    if (child.status === 'interrupted') return 'interrupted';
+    return child.messageCount > 0 ? 'completed' : 'pending';
+  }
+
+  async manageAgent(
+    input: ChatAgentActionInput,
+    snapshots: SessionSnapshotStore,
+  ): Promise<ChatAgentDescriptor> {
+    let child = this.requireManagedDescendant(input.parentThreadId, input.threadId);
+    if (input.action === 'cancel') {
+      this.storage.cancelChatAgentCommands(child.id);
+      if (child.status === 'running') {
+        await this.interrupt(child.id);
+        child = this.storage.getChatThread(child.id) ?? child;
+      } else {
+        child = this.storage.saveChatThread({
+          ...child,
+          status: 'interrupted',
+          updatedAt: new Date().toISOString(),
+        });
+        this.publish(child);
+      }
+    } else if (input.action === 'detach') {
+      child = this.detachAgent(child);
+    } else {
+      if (
+        child.status === 'running' ||
+        child.activeTurnId ||
+        this.hasBlockingInteraction(child.id)
+      ) {
+        await this.interrupt(child.id);
+        child = this.storage.getChatThread(child.id) ?? child;
+      }
+      this.storage.cancelChatAgentCommands(child.id);
+      child = (await this.manage({ action: 'archive', threadId: child.id }, snapshots)).thread;
+    }
+    const parent = this.storage.getChatThread(input.parentThreadId);
+    if (parent) {
+      this.publish(parent, 'immediate', { invalidate: true });
+      this.reconcileAgentTurn(parent.id, new Date().toISOString());
+    }
+    return this.agentDescriptor(input.parentThreadId, child);
+  }
+
+  private requireManagedDescendant(parentThreadId: ThreadId, threadId: ThreadId): ChatThread {
+    this.requireActiveThread(parentThreadId);
+    const target = this.storage.getChatThread(threadId);
+    let cursor = target;
+    const visited = new Set<ThreadId>();
+    while (cursor?.parentThreadId && !visited.has(cursor.id)) {
+      if (cursor.parentThreadId === parentThreadId) return target!;
+      visited.add(cursor.id);
+      cursor = this.storage.getChatThread(cursor.parentThreadId);
+    }
+    throw new HearthRuntimeError('CHAT_AGENT_NOT_FOUND', 'The managed Agent is unavailable.');
+  }
+
+  private agentDescriptor(
+    rootThreadId: ThreadId,
+    child: ChatThread,
+    providerKinds = this.providerKinds(),
+  ): ChatAgentDescriptor {
+    return ChatAgentDescriptorSchema.parse({
+      id: child.id,
+      kind: 'managed',
+      workspaceId: child.workspaceId,
+      parentThreadId: rootThreadId,
+      parentAgentId: child.parentThreadId === rootThreadId ? null : child.parentThreadId,
+      originTurnId:
+        this.storage.activeChatAgentCommand?.(child.id)?.ownerTurnId ??
+        child.agentTurn?.logicalTurnId ??
+        null,
+      threadId: child.id,
+      providerInstanceId: child.providerInstanceId,
+      providerKind:
+        (child.providerInstanceId && providerKinds.get(child.providerInstanceId)) ?? null,
+      modelId: child.modelId,
+      title: child.title,
+      detailMode: 'chat-thread',
+      status: this.managedAgentStatus(child),
+      progress: this.storage.getLatestChatActivityTitle?.(child.id) ?? null,
+      createdAt: child.createdAt,
+      updatedAt: child.updatedAt,
+    });
+  }
+
+  private enqueueAgentCommand(
+    parentThreadId: ThreadId,
+    threadId: ThreadId,
+    prompt: string,
+    kind: 'task' | 'notification',
+    ownership?: { rootThreadId: ThreadId; rootTurnId: TurnId; ownerTurnId: TurnId },
+  ) {
+    const timestamp = new Date().toISOString();
+    const parent = this.storage.getChatThread(parentThreadId);
+    const activeParentCommand = this.storage.activeChatAgentCommand?.(parentThreadId);
+    const ownerTurnId = ownership?.ownerTurnId ?? parent?.agentTurn?.logicalTurnId ?? undefined;
+    const rootThreadId =
+      ownership?.rootThreadId ?? activeParentCommand?.rootThreadId ?? parentThreadId;
+    const rootTurnId = ownership?.rootTurnId ?? activeParentCommand?.rootTurnId ?? ownerTurnId;
+    const command = {
+      id: randomUUID(),
+      parentThreadId,
+      threadId,
+      ...(rootThreadId ? { rootThreadId } : {}),
+      ...(rootTurnId ? { rootTurnId } : {}),
+      ...(ownerTurnId ? { ownerTurnId } : {}),
+      kind,
+      prompt,
+      status: 'pending' as const,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    this.storage.enqueueChatAgentCommand(command);
+    return command;
+  }
+
+  private async drainAgentQueue(threadId: ThreadId): Promise<void> {
+    const thread = this.storage.getChatThread(threadId);
+    if (!thread || thread.archivedAt || thread.activeTurnId) return;
+    const command = this.storage.nextChatAgentCommand?.(threadId);
+    if (!command) return;
+    if (
+      thread.status === 'running' &&
+      !(thread.agentTurn?.phase === 'waiting-agents' && command.kind === 'notification')
+    )
+      return;
+    this.storage.updateChatAgentCommand?.(command.id, 'running');
+    const source = command.kind === 'notification' ? 'agent-notification' : 'user';
+    try {
+      await this.send({
+        commandId: ChatCommandIdSchema.parse(command.id),
+        threadId,
+        messageId: ChatMessageIdSchema.parse(randomUUID()),
+        content: command.prompt,
+        source,
+        createdAt: command.createdAt,
+      });
+    } catch (error) {
+      this.storage.updateChatAgentCommand?.(command.id, 'failed');
+      if (source === 'user') {
+        const failed = this.storage.saveChatThread({
+          ...thread,
+          status: 'failed',
+          updatedAt: new Date().toISOString(),
+        });
+        this.publish(failed);
+        this.notifyAgentParent(
+          failed,
+          'failed to start',
+          `command:${command.id}:failed:${error instanceof Error ? error.message : String(error)}`,
+        );
+      } else this.reconcileAgentTurn(threadId, new Date().toISOString());
+      void this.drainAgentQueue(threadId);
+    }
+  }
+
   get(
     threadId: ThreadId,
     page?: Pick<ChatThreadReadInput, 'turnLimit' | 'beforeCursor' | 'beforeActivityCursor'>,
@@ -1665,7 +2083,21 @@ export class ChatManager {
         }),
       ].slice(-100);
     }
+    snapshot.agents = [
+      ...this.listAgentDescriptors(threadId),
+      ...this.listProviderAgentDescriptors(snapshot),
+    ];
     return snapshot;
+  }
+
+  private listProviderAgentDescriptors(snapshot: ChatThreadSnapshot): ChatAgentDescriptor[] {
+    const session = this.storage.getSession?.(snapshot.thread.id);
+    const nativeRootId =
+      session?.resumeCursor?.provider === 'codex' ? session.resumeCursor.threadId : undefined;
+    const stored = (this.storage.listChatProviderAgents?.(snapshot.thread.id) ?? []).filter(
+      (agent) => agent.id !== nativeRootId,
+    );
+    return stored;
   }
 
   /** Reads a durable Turn checkpoint through the existing read-only Diff surface. */
@@ -2309,7 +2741,11 @@ export class ChatManager {
         'CHAT_REQUEST_PENDING',
         'Answer the pending request or stop the turn.',
       );
-    if (before.status === 'running')
+    const internalContinuation =
+      input.source === 'agent-notification' &&
+      before.agentTurn?.phase === 'waiting-agents' &&
+      before.activeTurnId === null;
+    if (before.status === 'running' && !internalContinuation)
       throw new HearthRuntimeError(
         'TURN_ALREADY_ACTIVE',
         'Wait for the current turn or stop it before sending another message.',
@@ -2375,6 +2811,10 @@ export class ChatManager {
       id: input.messageId,
       threadId: before.id,
       role: 'user',
+      source: input.source ?? 'user',
+      ...(internalContinuation && before.agentTurn
+        ? { logicalTurnId: before.agentTurn.logicalTurnId }
+        : {}),
       content: input.content,
       document: input.document,
       interactionMode: before.interactionMode,
@@ -2388,6 +2828,7 @@ export class ChatManager {
       messageEventId: randomUUID(),
       requestEventId: randomUUID(),
       message,
+      allowRunning: internalContinuation,
     });
     if (accepted.replayed)
       return { commandId: accepted.receipt.commandId, sequence: accepted.receipt.sequence };
@@ -2465,7 +2906,7 @@ export class ChatManager {
         true,
       );
       await this.ensureProviderSession(thread, workspace.path, modelSelection);
-      if (this.checkpoints) {
+      if (this.checkpoints && input.source !== 'agent-notification') {
         const adapter = this.providers.get(thread.providerInstanceId);
         if (adapter.captureHistory) {
           this.startCheckpoint(thread, message, workspace.path, adapter);
@@ -2488,21 +2929,35 @@ export class ChatManager {
       const current = this.get(thread.id).thread;
       if (current.status === 'running' && current.activeTurnId === null) {
         const startedAt = new Date().toISOString();
+        const continuation =
+          input.source === 'agent-notification' && Boolean(current.agentTurn?.logicalTurnId);
+        const logicalTurnId = current.agentTurn?.logicalTurnId ?? result.turnId;
         thread = ChatThreadSchema.parse({
           ...current,
           activeTurnId: result.turnId,
-          latestTurn: {
-            turnId: result.turnId,
-            state: 'running',
-            requestedAt: message.createdAt,
-            startedAt,
-            completedAt: null,
-            assistantMessageId: null,
+          agentTurn: {
+            logicalTurnId,
+            phase: continuation ? 'continuation-running' : 'provider-running',
           },
+          latestTurn:
+            continuation && current.latestTurn
+              ? { ...current.latestTurn, state: 'running', completedAt: null }
+              : {
+                  turnId: logicalTurnId,
+                  state: 'running',
+                  requestedAt: message.createdAt,
+                  startedAt,
+                  completedAt: null,
+                  assistantMessageId: null,
+                },
           updatedAt: startedAt,
         });
         this.storage.saveChatThread(thread);
-        const assignedMessage = ChatMessageSchema.parse({ ...message, turnId: result.turnId });
+        const assignedMessage = ChatMessageSchema.parse({
+          ...message,
+          turnId: result.turnId,
+          logicalTurnId,
+        });
         this.storage.saveChatMessageProjection(
           thread,
           assignedMessage,
@@ -2537,6 +2992,7 @@ export class ChatManager {
         ...(isChatWriterConflict(error) ? { composerBlock: 'active-writer' } : {}),
         status: current.status === 'recovery-failed' ? 'recovery-failed' : 'failed',
         activeTurnId: null,
+        agentTurn: null,
         latestTurn: current.latestTurn
           ? { ...current.latestTurn, state: 'failed', completedAt }
           : null,
@@ -2550,7 +3006,16 @@ export class ChatManager {
       });
       this.storage.saveChatMessageProjection(failed, failedMessage, randomUUID(), 'message.failed');
       this.publish(failed, 'immediate', { messages: [failedMessage] });
-      if (this.checkpoints && checkpointWorkspacePath) {
+      const activeCommand = this.storage.activeChatAgentCommand?.(thread.id);
+      if (activeCommand) this.storage.updateChatAgentCommand?.(activeCommand.id, 'failed');
+      if (thread.parentThreadId && activeCommand)
+        this.notifyAgentParent(
+          failed,
+          'failed',
+          `command:${activeCommand.id}:failed:${error instanceof Error ? error.message : String(error)}`,
+          activeCommand,
+        );
+      if (this.checkpoints && checkpointWorkspacePath && input.source !== 'agent-notification') {
         const completion = (this.checkpointBegins.get(message.id) ?? Promise.resolve())
           .then(() => this.checkpoints!.finish(message.id, checkpointWorkspacePath!))
           .catch(() => undefined);
@@ -2618,7 +3083,8 @@ export class ChatManager {
   }
 
   async interrupt(threadId: ThreadId): Promise<ChatThreadSnapshot> {
-    const current = this.get(threadId).thread;
+    let current = this.storage.getChatThread(threadId);
+    if (!current) throw new HearthRuntimeError('CHAT_THREAD_NOT_FOUND', 'Chat not found.');
     const compaction = this.compactions.get(threadId);
     if (compaction) {
       compaction.cancelled = true;
@@ -2629,15 +3095,85 @@ export class ChatManager {
       this.settleCompaction(threadId, compaction.activityId, 'resolved');
       return this.get(threadId);
     }
-    if (current.status === 'running')
-      await this.sessions.interrupt(threadId, current.activeTurnId ?? undefined);
+    const logicalTurnId = current.agentTurn?.logicalTurnId;
+    if (logicalTurnId) {
+      current = this.storage.saveChatThread({
+        ...current,
+        agentTurn: { logicalTurnId, phase: 'stopping' },
+      });
+      this.publish(current, 'immediate');
+      await this.cancelOwnedAgentWork(current.id, logicalTurnId);
+    }
+    const activeProviderAgents = logicalTurnId
+      ? (this.storage.listChatProviderAgents?.(threadId) ?? []).filter(
+          (agent) =>
+            agent.originTurnId === logicalTurnId &&
+            (agent.status === 'pending' ||
+              agent.status === 'running' ||
+              agent.status === 'waiting'),
+        )
+      : [];
+    if (activeProviderAgents.length > 0) {
+      const session = this.storage.getSession(threadId);
+      const adapter = current.providerInstanceId
+        ? this.providers.get(current.providerInstanceId)
+        : undefined;
+      if (session && adapter?.hasSession(threadId)) await this.sessions.stop(threadId);
+      for (const agent of activeProviderAgents)
+        this.storage.saveChatProviderAgentProjection(
+          ChatAgentDescriptorSchema.parse({
+            ...agent,
+            status: 'canceled',
+            updatedAt: new Date().toISOString(),
+          }),
+          `interrupt:${logicalTurnId}:${agent.id}`,
+          'agent.canceled',
+        );
+    } else if (current.status === 'running' && current.activeTurnId) {
+      await this.sessions.interrupt(threadId, current.activeTurnId);
+    }
     this.settleInterruptedThread(
       threadId,
-      current.activeTurnId ?? undefined,
+      current.activeTurnId ?? logicalTurnId ?? undefined,
       new Date().toISOString(),
       randomUUID(),
     );
     return this.get(threadId);
+  }
+
+  private async cancelOwnedAgentWork(threadId: ThreadId, logicalTurnId: TurnId): Promise<void> {
+    const commands = this.storage.listActiveChatAgentCommands?.(threadId, logicalTurnId) ?? [];
+    for (const command of commands) {
+      if (command.kind === 'task' && command.threadId !== threadId) {
+        const child = this.storage.getChatThread(command.threadId);
+        if (child?.agentTurn?.logicalTurnId)
+          await this.cancelOwnedAgentWork(child.id, child.agentTurn.logicalTurnId);
+        this.storage.cancelChatAgentCommands(child?.id ?? command.threadId);
+        if (child?.status === 'running') {
+          const providerAgents = (this.storage.listChatProviderAgents?.(child.id) ?? []).filter(
+            (agent) =>
+              agent.originTurnId === child.agentTurn?.logicalTurnId &&
+              (agent.status === 'pending' ||
+                agent.status === 'running' ||
+                agent.status === 'waiting'),
+          );
+          const session = this.storage.getSession(child.id);
+          const adapter = child.providerInstanceId
+            ? this.providers.get(child.providerInstanceId)
+            : undefined;
+          if (providerAgents?.length && session && adapter?.hasSession(child.id))
+            await this.sessions.stop(child.id);
+          else if (child.activeTurnId) await this.sessions.interrupt(child.id, child.activeTurnId);
+          this.settleInterruptedThread(
+            child.id,
+            child.activeTurnId ?? child.agentTurn?.logicalTurnId,
+            new Date().toISOString(),
+            `interrupt:${command.id}`,
+          );
+        }
+      }
+      this.storage.updateChatAgentCommand?.(command.id, 'canceled');
+    }
   }
 
   private settleCompaction(
@@ -2797,6 +3333,8 @@ export class ChatManager {
 
   close(): void {
     this.flushContent();
+    for (const timer of this.agentParentInvalidations.values()) clearTimeout(timer);
+    this.agentParentInvalidations.clear();
     this.unsubscribe();
   }
 
@@ -2810,7 +3348,9 @@ export class ChatManager {
     }
     for (const event of this.contentBuffer.drain(threadId, turnId)) {
       const thread = event.threadId ? this.storage.getChatThread(event.threadId) : undefined;
-      if (thread) this.applyContentDelta(thread, event);
+      if (thread)
+        if (event.agentId) this.applyProviderAgentContent(thread, event);
+        else this.applyContentDelta(thread, event);
     }
   }
 
@@ -2826,12 +3366,18 @@ export class ChatManager {
   private applyBufferedContent(events: readonly BufferedContentEvent[]): void {
     for (const event of events) {
       const thread = event.threadId ? this.storage.getChatThread(event.threadId) : undefined;
-      if (thread) this.applyContentDelta(thread, event);
+      if (thread)
+        if (event.agentId) this.applyProviderAgentContent(thread, event);
+        else this.applyContentDelta(thread, event);
     }
   }
 
   private applyProviderEvent(event: ProviderRuntimeEvent): void {
     if (!event.threadId || this.storage.hasChatEvent?.(event.eventId)) return;
+    if (event.agentId || event.type.startsWith('agent.')) {
+      this.applyProviderAgentEvent(event);
+      return;
+    }
     if (event.type === 'claude.task.updated' || event.type === 'claude.subagent.updated') {
       const native =
         event.payload.message && typeof event.payload.message === 'object'
@@ -2922,6 +3468,7 @@ export class ChatManager {
         current,
         event as ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> },
       );
+      this.invalidateAgentParent(current);
       return;
     }
     if (
@@ -2941,6 +3488,7 @@ export class ChatManager {
       event.type === 'thread.recovery.failed'
     ) {
       this.applyTurnState(current, event);
+      this.invalidateAgentParent(current);
       return;
     }
     if (event.type === 'session.exited') {
@@ -2954,7 +3502,275 @@ export class ChatManager {
       this.flushContent(current.id, event.turnId);
       current = this.storage.getChatThread(current.id)!;
     }
-    if (ACTIVITY_TYPES.has(event.type)) this.applyActivity(current, event);
+    if (ACTIVITY_TYPES.has(event.type)) {
+      this.applyActivity(current, event);
+      this.invalidateAgentParent(current);
+      if (event.type === 'approval.requested' || event.type === 'userInput.requested')
+        this.notifyAgentParent(current, 'needs input', event.requestId ?? event.eventId);
+    }
+  }
+
+  /** Projects Provider-owned child events into an isolated, read-only Chat timeline. */
+  private applyProviderAgentEvent(event: ProviderRuntimeEvent): void {
+    if (!event.threadId || !event.agentId) return;
+    const thread = this.storage.getChatThread(event.threadId);
+    if (!thread) return;
+    const existing = this.storage.getChatProviderAgent(event.threadId, event.agentId);
+    const parentAgent = event.parentAgentId
+      ? this.storage.getChatProviderAgent(event.threadId, event.parentAgentId)
+      : undefined;
+    const lifecycle = event.type.startsWith('agent.');
+    const nativeStatus =
+      typeof event.payload.status === 'string' ? event.payload.status : undefined;
+    const status: ChatAgentDescriptor['status'] =
+      event.type === 'agent.completed' || nativeStatus === 'completed'
+        ? 'completed'
+        : event.type === 'agent.failed' || nativeStatus === 'failed'
+          ? 'failed'
+          : event.type === 'agent.canceled' ||
+              nativeStatus === 'canceled' ||
+              nativeStatus === 'stopped'
+            ? 'canceled'
+            : nativeStatus === 'waiting'
+              ? 'waiting'
+              : (existing?.status ?? 'running');
+    const title = limitAgentText(
+      typeof event.payload.title === 'string'
+        ? event.payload.title
+        : typeof event.payload.subagentType === 'string'
+          ? event.payload.subagentType
+          : existing?.title,
+      AGENT_TITLE_MAX_LENGTH,
+    );
+    const description = limitAgentText(
+      typeof event.payload.description === 'string'
+        ? event.payload.description
+        : typeof event.payload.prompt === 'string'
+          ? event.payload.prompt
+          : existing?.description,
+      AGENT_SUMMARY_MAX_LENGTH,
+    );
+    const progress = limitAgentText(
+      typeof event.payload.progress === 'string'
+        ? event.payload.progress
+        : typeof event.payload.summary === 'string'
+          ? event.payload.summary
+          : existing?.progress,
+      AGENT_SUMMARY_MAX_LENGTH,
+    );
+    const agent = ChatAgentDescriptorSchema.parse({
+      id: event.agentId,
+      kind: 'provider',
+      workspaceId: thread.workspaceId,
+      parentThreadId: event.threadId,
+      parentAgentId: event.parentAgentId ?? existing?.parentAgentId ?? null,
+      originTurnId:
+        existing?.originTurnId ??
+        parentAgent?.originTurnId ??
+        thread.agentTurn?.logicalTurnId ??
+        event.turnId ??
+        null,
+      threadId: null,
+      providerInstanceId: event.providerInstanceId ?? thread.providerInstanceId,
+      providerKind: event.provider ?? existing?.providerKind ?? null,
+      modelId:
+        typeof event.payload.modelId === 'string'
+          ? event.payload.modelId
+          : (existing?.modelId ?? thread.modelId),
+      title: title ?? 'Agent',
+      description,
+      subtitle:
+        typeof event.payload.subtitle === 'string'
+          ? limitAgentText(event.payload.subtitle, 512)
+          : (existing?.subtitle ?? null),
+      detailMode: 'provider-timeline',
+      status,
+      progress,
+      createdAt: existing?.createdAt ?? event.createdAt,
+      updatedAt: event.createdAt,
+    });
+
+    if (lifecycle) {
+      const prompt =
+        event.type === 'agent.started' && typeof event.payload.prompt === 'string'
+          ? event.payload.prompt.trim()
+          : '';
+      const message = prompt
+        ? ChatMessageSchema.parse({
+            id: `${event.agentId}:prompt`,
+            threadId: thread.id,
+            turnId: event.turnId,
+            itemId: event.agentId,
+            ordinal: this.storage.getChatProviderAgentNextOrdinal(thread.id, event.agentId),
+            role: 'user',
+            stream: 'assistant',
+            content: prompt,
+            status: 'done',
+            createdAt: event.createdAt,
+            updatedAt: event.createdAt,
+          })
+        : undefined;
+      this.storage.saveChatProviderAgentProjection(agent, event.eventId, event.type, message);
+      if (status === 'completed' || status === 'failed' || status === 'canceled') {
+        const snapshot = this.storage.getChatProviderAgentSnapshot(thread.id, event.agentId);
+        for (const item of snapshot?.messages ?? []) {
+          if (item.status !== 'streaming') continue;
+          this.storage.saveChatProviderAgentProjection(
+            agent,
+            `${event.eventId}:message:${item.id}`,
+            event.type,
+            ChatMessageSchema.parse({
+              ...item,
+              status: status === 'failed' ? 'failed' : 'done',
+              interrupted: status === 'canceled',
+              updatedAt: event.createdAt,
+            }),
+          );
+        }
+        for (const item of snapshot?.activities ?? []) {
+          if (item.status !== 'pending' && item.status !== 'running') continue;
+          this.storage.saveChatProviderAgentProjection(
+            agent,
+            `${event.eventId}:activity:${item.id}`,
+            event.type,
+            ChatActivitySchema.parse({
+              ...item,
+              status: status === 'failed' ? 'failed' : 'resolved',
+              updatedAt: event.createdAt,
+            }),
+          );
+        }
+      }
+      this.publish(thread, 'none', { agents: [agent] });
+      if (status === 'completed' || status === 'failed' || status === 'canceled')
+        this.reconcileAgentTurn(thread.id, event.createdAt);
+      return;
+    }
+
+    if (
+      ['content.delta', 'content.completed', 'plan.delta', 'plan.completed'].includes(event.type) &&
+      event.turnId &&
+      typeof event.payload.delta === 'string'
+    ) {
+      const result = this.contentBuffer.accept(event as BufferedContentEvent);
+      this.applyBufferedContent(result.events);
+      if (result.pending) this.scheduleContentFlush(thread.id);
+      return;
+    }
+
+    if (CONTENT_FLUSH_ACTIVITY_TYPES.has(event.type)) this.flushContent(thread.id, event.turnId);
+    if (ACTIVITY_TYPES.has(event.type)) this.applyProviderAgentActivity(thread, agent, event);
+  }
+
+  private applyProviderAgentContent(
+    thread: ChatThread,
+    event: BufferedContentEvent & { agentId?: string },
+  ): void {
+    const agentId = event.agentId;
+    if (!agentId) return;
+    const agent = this.storage.getChatProviderAgent(thread.id, agentId);
+    if (!agent) return;
+    const stream = event.payload.stream === 'reasoning' ? 'reasoning' : 'assistant';
+    const blockId = event.payload.blockId ?? event.itemId ?? stream;
+    const id = ChatMessageIdSchema.parse(`${event.turnId}:${agentId}:${stream}:${blockId}`);
+    const existing = this.storage.getChatProviderAgentMessage(thread.id, agentId, id);
+    const complete = event.type.endsWith('.completed');
+    const delta = event.payload.delta;
+    const message = ChatMessageSchema.parse(
+      existing
+        ? {
+            ...existing,
+            content: complete ? delta || existing.content : `${existing.content}${delta}`,
+            status: complete ? 'done' : 'streaming',
+            updatedAt: event.createdAt,
+            ...(delta ? { lastContentAt: event.createdAt } : {}),
+          }
+        : {
+            id,
+            threadId: thread.id,
+            turnId: event.turnId,
+            itemId: event.itemId,
+            blockId,
+            ordinal: this.storage.getChatProviderAgentNextOrdinal(thread.id, agentId),
+            role: 'assistant',
+            stream,
+            content: delta,
+            proposedPlan: event.type.startsWith('plan.'),
+            phase: event.payload.phase,
+            status: complete ? 'done' : 'streaming',
+            createdAt: event.createdAt,
+            updatedAt: event.createdAt,
+            ...(delta ? { lastContentAt: event.createdAt } : {}),
+          },
+    );
+    const nextAgent = ChatAgentDescriptorSchema.parse({
+      ...agent,
+      status: agent.status === 'pending' ? 'running' : agent.status,
+      updatedAt: event.createdAt,
+    });
+    this.storage.saveChatProviderAgentProjection(nextAgent, event.eventId, event.type, message);
+    this.publish(thread, stream === 'assistant' && delta ? 'response' : 'none', {
+      agents: [nextAgent],
+    });
+  }
+
+  private applyProviderAgentActivity(
+    thread: ChatThread,
+    agent: ChatAgentDescriptor,
+    event: ProviderRuntimeEvent,
+  ): void {
+    const currentTool = ProviderToolActivityPayloadSchema.safeParse(event.payload);
+    const rawIdentity =
+      event.requestId ?? currentTool.data?.toolCallId ?? event.itemId ?? event.eventId;
+    const id = `${thread.id}:${agent.id}:${event.turnId ?? 'session'}:${rawIdentity}`;
+    const existing = this.storage.getChatProviderAgentActivity(thread.id, agent.id, id);
+    const payload = { ...(existing?.payload ?? {}), ...event.payload };
+    const existingTool = existing
+      ? ProviderToolActivityPayloadSchema.safeParse(existing.payload)
+      : undefined;
+    if (existingTool?.success && currentTool.success) {
+      if (existingTool.data.data && currentTool.data.data)
+        payload.data = { ...existingTool.data.data, ...currentTool.data.data };
+      const ranks = { inProgress: 0, stopped: 1, declined: 1, completed: 2, failed: 3 } as const;
+      if (ranks[existingTool.data.status] > ranks[currentTool.data.status])
+        payload.status = existingTool.data.status;
+    }
+    const normalized = ProviderToolActivityPayloadSchema.safeParse(payload);
+    const status = normalized.success
+      ? normalizedActivityStatus(normalized.data.status)
+      : event.type.endsWith('.completed')
+        ? 'done'
+        : event.type.includes('failed')
+          ? 'failed'
+          : 'running';
+    const detail = currentTool.success
+      ? currentTool.data.outputDelta !== undefined
+        ? `${existing?.detail ?? ''}${currentTool.data.outputDelta}`
+        : (currentTool.data.detail ?? existing?.detail)
+      : chatNotificationDetail(payload);
+    const activity = ChatActivitySchema.parse({
+      id,
+      threadId: thread.id,
+      turnId: event.turnId,
+      itemId: event.itemId,
+      requestId: event.requestId,
+      toolCallId: normalized.success ? normalized.data.toolCallId : undefined,
+      ordinal:
+        existing?.ordinal ?? this.storage.getChatProviderAgentNextOrdinal(thread.id, agent.id),
+      kind: normalized.success ? 'tool' : activityKind(event.type),
+      eventType: event.type,
+      status,
+      title: normalized.success
+        ? (normalized.data.title ?? activityTitleForItem(normalized.data.itemType))
+        : activityTitle(event.type, payload),
+      ...(detail ? { detail: detail.slice(-CHAT_ACTIVITY_DETAIL_MAX_LENGTH) } : {}),
+      payload,
+      createdAt: existing?.createdAt ?? event.createdAt,
+      updatedAt: event.createdAt,
+    });
+    const nextAgent = ChatAgentDescriptorSchema.parse({ ...agent, updatedAt: event.createdAt });
+    this.storage.saveChatProviderAgentProjection(nextAgent, event.eventId, event.type, activity);
+    this.publish(thread, 'none', { agents: [nextAgent] });
   }
 
   /** Binds the latest pending user message to the Provider Turn before streamed output arrives. */
@@ -2963,26 +3779,37 @@ export class ChatManager {
     event: ProviderRuntimeEvent & { turnId: NonNullable<ProviderRuntimeEvent['turnId']> },
   ): void {
     this.completions.delete(thread.id);
-    if (thread.activeTurnId === event.turnId && thread.latestTurn?.turnId === event.turnId) return;
+    if (thread.activeTurnId === event.turnId) return;
     const snapshot = this.storage.getChatSnapshot(thread.id)!;
     const userMessage = snapshot.messages.findLast(
       (message) => message.role === 'user' && !message.turnId,
     );
+    const continuation = userMessage?.source === 'agent-notification' && Boolean(thread.agentTurn);
+    const logicalTurnId = continuation ? thread.agentTurn!.logicalTurnId : event.turnId;
     const next = ChatThreadSchema.parse({
       ...thread,
       status: 'running',
       activeTurnId: event.turnId,
-      latestTurn: {
-        turnId: event.turnId,
-        state: 'running',
-        requestedAt: userMessage?.createdAt ?? event.createdAt,
-        startedAt: event.createdAt,
-        completedAt: null,
-        assistantMessageId: null,
+      agentTurn: {
+        logicalTurnId,
+        phase: continuation ? 'continuation-running' : 'provider-running',
       },
+      latestTurn:
+        continuation && thread.latestTurn
+          ? { ...thread.latestTurn, state: 'running', completedAt: null }
+          : {
+              turnId: logicalTurnId,
+              state: 'running',
+              requestedAt: userMessage?.createdAt ?? event.createdAt,
+              startedAt: event.createdAt,
+              completedAt: null,
+              assistantMessageId: null,
+            },
       updatedAt: event.createdAt,
     });
-    const assignedMessage = userMessage ? { ...userMessage, turnId: event.turnId } : undefined;
+    const assignedMessage = userMessage
+      ? ChatMessageSchema.parse({ ...userMessage, turnId: event.turnId, logicalTurnId })
+      : undefined;
     if (assignedMessage) {
       this.storage.saveChatMessageProjection(
         next,
@@ -3013,6 +3840,7 @@ export class ChatManager {
     const plan = event.type.startsWith('plan.');
     const delta = typeof event.payload.delta === 'string' ? event.payload.delta : '';
     const lastContentAt = delta.length > 0 ? event.createdAt : existing?.lastContentAt;
+    const logicalTurnId = thread.agentTurn?.logicalTurnId ?? event.turnId;
     const message = ChatMessageSchema.parse(
       existing
         ? {
@@ -3028,6 +3856,7 @@ export class ChatManager {
             id,
             threadId: thread.id,
             turnId: event.turnId,
+            logicalTurnId,
             role: 'assistant',
             stream,
             ...(event.itemId ? { itemId: event.itemId } : {}),
@@ -3044,7 +3873,7 @@ export class ChatManager {
           },
     );
     const settled =
-      thread.latestTurn?.turnId === event.turnId && thread.latestTurn.state !== 'running';
+      thread.latestTurn?.turnId === logicalTurnId && thread.latestTurn.state !== 'running';
     if (settled) {
       message.status = thread.latestTurn?.state === 'failed' ? 'failed' : 'done';
       message.interrupted = thread.latestTurn?.state === 'interrupted';
@@ -3055,10 +3884,10 @@ export class ChatManager {
       status: settled ? thread.status : 'running',
       activeTurnId: settled ? thread.activeTurnId : event.turnId,
       latestTurn:
-        thread.latestTurn?.turnId === event.turnId
+        thread.latestTurn?.turnId === logicalTurnId
           ? thread.latestTurn
           : {
-              turnId: event.turnId,
+              turnId: logicalTurnId,
               state: 'running',
               requestedAt: event.createdAt,
               startedAt: event.createdAt,
@@ -3079,7 +3908,7 @@ export class ChatManager {
     this.flushContent(thread.id, event.turnId ?? thread.activeTurnId ?? undefined);
     this.contentBuffer.forget(thread.id, event.turnId ?? thread.activeTurnId ?? undefined);
     thread = this.storage.getChatThread(thread.id)!;
-    const status =
+    const terminalStatus =
       event.type === 'turn.completed'
         ? 'idle'
         : event.type === 'turn.interrupted'
@@ -3088,15 +3917,21 @@ export class ChatManager {
             ? 'recovery-failed'
             : 'failed';
     const eventTurnId = event.turnId ?? thread.activeTurnId;
-    if (event.type === 'turn.completed' && eventTurnId)
-      this.completions.set(thread.id, `${eventTurnId}:${event.createdAt}`);
+    const logicalTurnId = thread.agentTurn?.logicalTurnId ?? eventTurnId;
+    const command = this.storage.activeChatAgentCommand?.(thread.id);
+    const waitingForAgents =
+      terminalStatus === 'idle' &&
+      Boolean(logicalTurnId) &&
+      this.hasBlockingAgentWork(thread.id, logicalTurnId!, command?.id);
+    if (event.type === 'turn.completed' && logicalTurnId && !waitingForAgents)
+      this.completions.set(thread.id, `${logicalTurnId}:${event.createdAt}`);
     else this.completions.delete(thread.id);
     const assistantMessageId = eventTurnId
       ? (this.storage
           .getChatSnapshot(thread.id)
           ?.messages.findLast(
             (message) =>
-              message.turnId === eventTurnId &&
+              (message.logicalTurnId ?? message.turnId) === logicalTurnId &&
               message.role === 'assistant' &&
               message.stream === 'assistant',
           )?.id ?? null)
@@ -3106,20 +3941,31 @@ export class ChatManager {
       ...(isChatWriterConflict(chatNotificationDetail(event.payload))
         ? { composerBlock: 'active-writer' }
         : {}),
-      status,
+      status: waitingForAgents ? 'running' : terminalStatus,
       activeTurnId: null,
-      latestTurn: eventTurnId
+      agentTurn: waitingForAgents
+        ? { logicalTurnId: logicalTurnId!, phase: 'waiting-agents' }
+        : null,
+      latestTurn: logicalTurnId
         ? {
-            turnId: eventTurnId,
-            state: status === 'idle' ? 'done' : status === 'interrupted' ? 'interrupted' : 'failed',
+            turnId: logicalTurnId,
+            state: waitingForAgents
+              ? 'running'
+              : terminalStatus === 'idle'
+                ? 'done'
+                : terminalStatus === 'interrupted'
+                  ? 'interrupted'
+                  : 'failed',
             requestedAt:
-              thread.latestTurn?.turnId === eventTurnId
+              thread.latestTurn?.turnId === logicalTurnId
                 ? thread.latestTurn.requestedAt
                 : event.createdAt,
             startedAt:
-              thread.latestTurn?.turnId === eventTurnId ? thread.latestTurn.startedAt : null,
-            completedAt: event.createdAt,
-            assistantMessageId,
+              thread.latestTurn?.turnId === logicalTurnId ? thread.latestTurn.startedAt : null,
+            completedAt: waitingForAgents ? null : event.createdAt,
+            assistantMessageId: waitingForAgents
+              ? (thread.latestTurn?.assistantMessageId ?? assistantMessageId)
+              : assistantMessageId,
           }
         : thread.latestTurn,
       updatedAt: event.createdAt,
@@ -3137,11 +3983,11 @@ export class ChatManager {
             !extractProposedPlan(message.content))
         )
           continue;
-        const failed = status === 'failed' || status === 'recovery-failed';
+        const failed = terminalStatus === 'failed' || terminalStatus === 'recovery-failed';
         const completed = ChatMessageSchema.parse({
           ...message,
           status: failed ? 'failed' : 'done',
-          interrupted: status === 'interrupted',
+          interrupted: terminalStatus === 'interrupted',
           updatedAt: event.createdAt,
         });
         this.storage.saveChatMessageProjection(
@@ -3169,40 +4015,208 @@ export class ChatManager {
       }
     }
     this.storage.saveChatThread(next);
-    if (status === 'failed' || status === 'recovery-failed') {
+    if (terminalStatus === 'failed' || terminalStatus === 'recovery-failed') {
       updatedActivities.push(this.applyActivity(next, event, false));
       next = this.storage.getChatThread(thread.id)!;
     }
-    if (this.checkpoints) {
-      const message = eventTurnId
-        ? snapshot.messages.findLast((item) => item.role === 'user' && item.turnId === eventTurnId)
-        : undefined;
-      const workspace = this.storage.getWorkspace(thread.workspaceId);
-      if (message && workspace) {
-        const completion = (this.checkpointBegins.get(message.id) ?? Promise.resolve())
-          .then(() => this.checkpoints!.finish(message.id, workspace.path))
-          .then(() => {
-            this.pendingCheckpointNativeTurns.delete(thread.id);
-            if (this.checkpointOverlaps.delete(thread.id)) {
-              const checkpoint = this.storage.getChatCheckpoint(message.id);
-              if (checkpoint) this.storage.saveChatCheckpoint({ ...checkpoint, overlapped: true });
-            }
-            const current = this.storage.getChatThread(thread.id);
-            if (current) this.publish(this.storage.saveChatThread(current));
-          })
-          .catch(() => undefined);
-        this.checkpointFinishes.set(thread.id, completion);
-        void completion.finally(() => {
-          if (this.checkpointFinishes.get(thread.id) === completion)
-            this.checkpointFinishes.delete(thread.id);
-        });
-      }
-    }
+    if (!waitingForAgents && logicalTurnId)
+      this.finishLogicalTurnCheckpoint(next, logicalTurnId, snapshot);
     this.publish(next, 'immediate', {
       messages: updatedMessages,
       activities: updatedActivities,
       turnFileChanges: this.get(thread.id).turnFileChanges ?? [],
     });
+    if (terminalStatus !== 'idle' && logicalTurnId) {
+      void this.cancelOwnedAgentWork(thread.id, logicalTurnId).catch(() => undefined);
+      const canceledAgents: ChatAgentDescriptor[] = [];
+      for (const agent of this.storage.listChatProviderAgents?.(thread.id) ?? []) {
+        if (
+          agent.originTurnId !== logicalTurnId ||
+          (agent.status !== 'pending' && agent.status !== 'running' && agent.status !== 'waiting')
+        )
+          continue;
+        const canceled = ChatAgentDescriptorSchema.parse({
+          ...agent,
+          status: 'canceled',
+          updatedAt: event.createdAt,
+        });
+        this.storage.saveChatProviderAgentProjection(
+          canceled,
+          `${event.eventId}:agent:${agent.id}`,
+          'agent.canceled',
+        );
+        canceledAgents.push(canceled);
+      }
+      if (canceledAgents.length > 0) this.publish(next, 'none', { agents: canceledAgents });
+    }
+    if (waitingForAgents) {
+      if (command?.kind === 'notification')
+        this.storage.updateChatAgentCommand?.(command.id, 'done');
+      void this.drainAgentQueue(thread.id);
+      return;
+    }
+    if (command)
+      this.storage.updateChatAgentCommand?.(
+        command.id,
+        terminalStatus === 'idle' || terminalStatus === 'interrupted' ? 'done' : 'failed',
+      );
+    if (thread.parentThreadId && eventTurnId)
+      this.notifyAgentParent(
+        next,
+        terminalStatus === 'idle'
+          ? 'finished'
+          : terminalStatus === 'interrupted'
+            ? 'was canceled'
+            : 'failed',
+        `${eventTurnId}:${terminalStatus}`,
+        command,
+      );
+    void this.drainAgentQueue(thread.id);
+  }
+
+  /** Coalesces child activity bursts into one parent refresh so streaming children stay cheap. */
+  private invalidateAgentParent(thread: ChatThread): void {
+    const parentId = thread.parentThreadId;
+    if (!parentId || this.agentParentInvalidations.has(parentId)) return;
+    this.agentParentInvalidations.set(
+      parentId,
+      setTimeout(() => {
+        this.agentParentInvalidations.delete(parentId);
+        const parent = this.storage.getChatThread(parentId);
+        if (parent && !parent.archivedAt) this.publish(parent, 'none', { invalidate: true });
+      }, AGENT_PARENT_INVALIDATE_MS),
+    );
+  }
+
+  private hasBlockingAgentWork(
+    threadId: ThreadId,
+    logicalTurnId: TurnId,
+    excludeCommandId?: string,
+  ): boolean {
+    if (
+      (this.storage.listActiveChatAgentCommands?.(threadId, logicalTurnId) ?? []).some(
+        (command) => command.id !== excludeCommandId,
+      )
+    )
+      return true;
+    return (this.storage.listChatProviderAgents?.(threadId) ?? []).some(
+      (agent) =>
+        agent.originTurnId === logicalTurnId &&
+        (agent.status === 'pending' || agent.status === 'running' || agent.status === 'waiting'),
+    );
+  }
+
+  /** Finishes the root checkpoint only when its complete logical Turn has settled. */
+  private finishLogicalTurnCheckpoint(
+    thread: ChatThread,
+    logicalTurnId: TurnId,
+    snapshot = this.storage.getChatSnapshot(thread.id),
+  ): void {
+    if (!this.checkpoints || !snapshot) return;
+    const message = snapshot.messages.findLast(
+      (item) =>
+        item.role === 'user' &&
+        item.source === 'user' &&
+        (item.logicalTurnId ?? item.turnId) === logicalTurnId,
+    );
+    const workspace = this.storage.getWorkspace(thread.workspaceId);
+    if (!message || !workspace) return;
+    const completion = (this.checkpointBegins.get(message.id) ?? Promise.resolve())
+      .then(() => this.checkpoints!.finish(message.id, workspace.path))
+      .then(() => {
+        this.pendingCheckpointNativeTurns.delete(thread.id);
+        if (this.checkpointOverlaps.delete(thread.id)) {
+          const checkpoint = this.storage.getChatCheckpoint(message.id);
+          if (checkpoint) this.storage.saveChatCheckpoint({ ...checkpoint, overlapped: true });
+        }
+        const current = this.storage.getChatThread(thread.id);
+        if (current) this.publish(this.storage.saveChatThread(current));
+      })
+      .catch(() => undefined);
+    this.checkpointFinishes.set(thread.id, completion);
+    void completion.finally(() => {
+      if (this.checkpointFinishes.get(thread.id) === completion)
+        this.checkpointFinishes.delete(thread.id);
+    });
+  }
+
+  /** Completes a logical Turn after its final Provider-owned child settles while the parent is idle. */
+  private reconcileAgentTurn(threadId: ThreadId, completedAt: string): void {
+    const thread = this.storage.getChatThread(threadId);
+    const logicalTurnId = thread?.agentTurn?.logicalTurnId;
+    if (
+      !thread ||
+      !logicalTurnId ||
+      thread.agentTurn?.phase !== 'waiting-agents' ||
+      thread.activeTurnId ||
+      this.hasBlockingAgentWork(thread.id, logicalTurnId)
+    )
+      return;
+    const snapshot = this.storage.getChatSnapshot(thread.id)!;
+    const assistantMessageId =
+      snapshot.messages.findLast(
+        (message) =>
+          (message.logicalTurnId ?? message.turnId) === logicalTurnId &&
+          message.role === 'assistant' &&
+          message.stream === 'assistant',
+      )?.id ?? null;
+    const next = this.storage.saveChatThread(
+      ChatThreadSchema.parse({
+        ...thread,
+        status: 'idle',
+        activeTurnId: null,
+        agentTurn: null,
+        latestTurn: thread.latestTurn
+          ? {
+              ...thread.latestTurn,
+              state: 'done',
+              completedAt,
+              assistantMessageId,
+            }
+          : null,
+        updatedAt: completedAt,
+      }),
+    );
+    this.completions.set(thread.id, `${logicalTurnId}:${completedAt}`);
+    this.finishLogicalTurnCheckpoint(next, logicalTurnId, snapshot);
+    const command = this.storage.activeChatAgentCommand?.(thread.id);
+    if (command) this.storage.updateChatAgentCommand(command.id, 'done');
+    this.publish(next, 'immediate');
+    if (thread.parentThreadId)
+      this.notifyAgentParent(next, 'finished', `${logicalTurnId}:idle`, command);
+    void this.drainAgentQueue(thread.id);
+  }
+
+  private notifyAgentParent(
+    child: ChatThread,
+    outcome: string,
+    eventKey: string,
+    activeCommand = this.storage.activeChatAgentCommand?.(child.id),
+  ): void {
+    if (!child.parentThreadId) return;
+    const parent = this.storage.getChatThread(child.parentThreadId);
+    if (!parent || parent.archivedAt) return;
+    if (parent.agentTurn?.phase === 'stopping') return;
+    const ownerTurnId = activeCommand?.ownerTurnId ?? parent.agentTurn?.logicalTurnId;
+    if (!ownerTurnId || parent.agentTurn?.logicalTurnId !== ownerTurnId) return;
+    if (!this.storage.claimChatAgentNotification(`${child.id}:${eventKey}`, parent.id, child.id))
+      return;
+    const summary = this.storage.getLatestChatAssistantContent?.(child.id)?.trim().slice(0, 2_000);
+    const rootThreadId = activeCommand?.rootThreadId ?? parent.id;
+    const rootTurnId = activeCommand?.rootTurnId ?? ownerTurnId;
+    this.enqueueAgentCommand(
+      parent.id,
+      parent.id,
+      formatChatSystemMessage({
+        kind: 'agent-notification',
+        agent: child.title,
+        outcome,
+        ...(summary ? { report: summary } : {}),
+      }),
+      'notification',
+      ownerTurnId && rootTurnId ? { rootThreadId, rootTurnId, ownerTurnId } : undefined,
+    );
+    void this.drainAgentQueue(parent.id);
   }
 
   private applyActivity(
@@ -3237,6 +4251,26 @@ export class ChatManager {
       ]),
     ];
     if (changedFiles.length > 0) payload.changedFiles = changedFiles;
+    if (
+      existingTool?.success &&
+      currentTool.success &&
+      existingTool.data.data &&
+      currentTool.data.data
+    )
+      payload.data = { ...existingTool.data.data, ...currentTool.data.data };
+    if (existingTool?.success && currentTool.success) {
+      const providerStatusRank = {
+        inProgress: 0,
+        stopped: 1,
+        declined: 1,
+        completed: 2,
+        failed: 3,
+      } as const;
+      if (
+        providerStatusRank[existingTool.data.status] > providerStatusRank[currentTool.data.status]
+      )
+        payload.status = existingTool.data.status;
+    }
     const normalizedTool = ProviderToolActivityPayloadSchema.safeParse(payload);
     const kind = normalizedTool.success ? 'tool' : activityKind(event.type);
     const nextStatus = normalizedTool.success
@@ -3311,6 +4345,9 @@ export class ChatManager {
       id: existing?.id ?? identity,
       threadId: thread.id,
       ...((event.turnId ?? existing?.turnId) ? { turnId: event.turnId ?? existing?.turnId } : {}),
+      ...((thread.agentTurn?.logicalTurnId ?? existing?.logicalTurnId)
+        ? { logicalTurnId: thread.agentTurn?.logicalTurnId ?? existing?.logicalTurnId }
+        : {}),
       ...((event.itemId ?? existing?.itemId) ? { itemId: event.itemId ?? existing?.itemId } : {}),
       ...(event.requestId ? { requestId: event.requestId } : {}),
       ...(normalizedTool.success && normalizedTool.data.toolCallId
@@ -3359,20 +4396,27 @@ export class ChatManager {
     this.contentBuffer.forget(threadId, turnId);
     const current = this.storage.getChatThread(threadId);
     if (!current) return;
+    const logicalTurnId = current.agentTurn?.logicalTurnId ?? turnId;
     let next = ChatThreadSchema.parse({
       ...current,
       status: current.status === 'running' ? 'interrupted' : current.status,
       activeTurnId: null,
-      latestTurn: turnId
+      agentTurn: null,
+      latestTurn: logicalTurnId
         ? {
-            turnId,
+            turnId: logicalTurnId,
             state: 'interrupted',
             requestedAt:
-              current.latestTurn?.turnId === turnId ? current.latestTurn.requestedAt : createdAt,
-            startedAt: current.latestTurn?.turnId === turnId ? current.latestTurn.startedAt : null,
+              current.latestTurn?.turnId === logicalTurnId
+                ? current.latestTurn.requestedAt
+                : createdAt,
+            startedAt:
+              current.latestTurn?.turnId === logicalTurnId ? current.latestTurn.startedAt : null,
             completedAt: createdAt,
             assistantMessageId:
-              current.latestTurn?.turnId === turnId ? current.latestTurn.assistantMessageId : null,
+              current.latestTurn?.turnId === logicalTurnId
+                ? current.latestTurn.assistantMessageId
+                : null,
           }
         : current.latestTurn,
       updatedAt: createdAt,
@@ -3478,6 +4522,7 @@ export class ChatManager {
     patch?: {
       messages?: ChatMessage[];
       activities?: ChatActivity[];
+      agents?: ChatAgentDescriptor[];
       turnFileChanges?: ChatTurnFileSummary[];
       invalidate?: boolean;
     },

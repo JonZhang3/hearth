@@ -8,6 +8,7 @@ import {
   CHAT_SNAPSHOT_ACTIVITY_LIMIT,
   CHAT_SNAPSHOT_MESSAGE_LIMIT,
   ChatActivitySchema,
+  ChatAgentDescriptorSchema,
   ChatCommandIdSchema,
   ChatMessageIdSchema,
   ChatMessageSchema,
@@ -25,11 +26,14 @@ import {
   SshConnectionProfileIdSchema,
   SshTargetSchema,
   ThreadIdSchema,
+  TurnIdSchema,
   WorkspaceIdSchema,
   WorkspaceSchema,
   WorkspaceSessionSchema,
   type ApplicationSession,
   type ChatActivity,
+  type ChatAgentDescriptor,
+  type ChatAgentDetailSnapshot,
   type ChatCommandId,
   type ChatMessage,
   type ChatThread,
@@ -55,6 +59,7 @@ import {
 } from '@hearth/contracts';
 import { HearthRuntimeError } from './errors.ts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
+import { isChatSystemMessage } from './chat-system-message.ts';
 import type { ChatCheckpoint } from './chat-checkpoints.ts';
 
 /** Identifies the former built-in prompt so it can be upgraded without replacing user-authored prompts. */
@@ -100,6 +105,53 @@ export interface ChatCommandReceipt {
   threadId: ThreadId;
   sequence: number;
   acceptedAt: string;
+}
+
+export interface ChatAgentCommand {
+  id: string;
+  parentThreadId: ThreadId;
+  threadId: ThreadId;
+  rootThreadId?: ThreadId;
+  rootTurnId?: TurnId;
+  ownerTurnId?: TurnId;
+  kind?: 'task' | 'notification';
+  prompt: string;
+  status: 'pending' | 'running' | 'done' | 'failed' | 'canceled';
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface ChatAgentCommandRow {
+  command_id: string;
+  parent_thread_id: string;
+  thread_id: string;
+  root_thread_id: string | null;
+  root_turn_id: string | null;
+  owner_turn_id: string | null;
+  kind: 'task' | 'notification';
+  prompt: string;
+  status: ChatAgentCommand['status'];
+  created_at: string;
+  updated_at: string;
+}
+
+const CHAT_AGENT_COMMAND_SELECT =
+  'SELECT command_id, parent_thread_id, thread_id, root_thread_id, root_turn_id, owner_turn_id, kind, prompt, status, created_at, updated_at FROM chat_agent_commands';
+
+function chatAgentCommandFromRow(row: ChatAgentCommandRow): ChatAgentCommand {
+  return {
+    id: row.command_id,
+    parentThreadId: ThreadIdSchema.parse(row.parent_thread_id),
+    threadId: ThreadIdSchema.parse(row.thread_id),
+    ...(row.root_thread_id ? { rootThreadId: ThreadIdSchema.parse(row.root_thread_id) } : {}),
+    ...(row.root_turn_id ? { rootTurnId: TurnIdSchema.parse(row.root_turn_id) } : {}),
+    ...(row.owner_turn_id ? { ownerTurnId: TurnIdSchema.parse(row.owner_turn_id) } : {}),
+    kind: row.kind ?? 'task',
+    prompt: row.prompt,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
 }
 
 interface ProjectRow {
@@ -157,7 +209,10 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version !== 1);
+        .filter(
+          (version) =>
+            version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5,
+        );
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -327,10 +382,205 @@ export class RuntimeStorage {
           INSERT INTO schema_migrations(version, applied_at) VALUES (1, datetime('now'));
         `);
       }
+      if (!appliedVersions.some(({ version }) => version === 2)) {
+        this.database.exec(`
+          CREATE INDEX IF NOT EXISTS chat_threads_parent
+            ON chat_threads(json_extract(snapshot_json, '$.parentThreadId'));
+          CREATE TABLE IF NOT EXISTS chat_agent_commands (
+            command_id TEXT PRIMARY KEY,
+            parent_thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            prompt TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'failed', 'canceled')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS chat_agent_commands_thread_status
+            ON chat_agent_commands(thread_id, status, created_at, command_id);
+          CREATE TABLE IF NOT EXISTS chat_agent_notifications (
+            notification_key TEXT PRIMARY KEY,
+            parent_thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            child_thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL
+          );
+          INSERT INTO schema_migrations(version, applied_at) VALUES (2, datetime('now'));
+        `);
+      }
+      if (!appliedVersions.some(({ version }) => version === 3)) {
+        this.database.exec(`
+          CREATE TABLE IF NOT EXISTS chat_provider_agents (
+            parent_thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            agent_id TEXT NOT NULL,
+            snapshot_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(parent_thread_id, agent_id)
+          );
+          CREATE INDEX IF NOT EXISTS chat_provider_agents_parent_updated
+            ON chat_provider_agents(parent_thread_id, updated_at, agent_id);
+          CREATE TABLE IF NOT EXISTS chat_provider_agent_messages (
+            parent_thread_id TEXT NOT NULL,
+            agent_id TEXT NOT NULL,
+            message_id TEXT NOT NULL,
+            snapshot_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(parent_thread_id, agent_id, message_id),
+            FOREIGN KEY(parent_thread_id, agent_id)
+              REFERENCES chat_provider_agents(parent_thread_id, agent_id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS chat_provider_agent_messages_order
+            ON chat_provider_agent_messages(parent_thread_id, agent_id, created_at, message_id);
+          CREATE TABLE IF NOT EXISTS chat_provider_agent_activities (
+            parent_thread_id TEXT NOT NULL,
+            agent_id TEXT NOT NULL,
+            activity_id TEXT NOT NULL,
+            snapshot_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(parent_thread_id, agent_id, activity_id),
+            FOREIGN KEY(parent_thread_id, agent_id)
+              REFERENCES chat_provider_agents(parent_thread_id, agent_id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS chat_provider_agent_activities_order
+            ON chat_provider_agent_activities(parent_thread_id, agent_id, created_at, activity_id);
+          INSERT INTO schema_migrations(version, applied_at) VALUES (3, datetime('now'));
+        `);
+      }
+      if (!appliedVersions.some(({ version }) => version === 4)) {
+        this.database.exec(`
+          ALTER TABLE chat_agent_commands ADD COLUMN root_thread_id TEXT;
+          ALTER TABLE chat_agent_commands ADD COLUMN root_turn_id TEXT;
+          ALTER TABLE chat_agent_commands ADD COLUMN owner_turn_id TEXT;
+          ALTER TABLE chat_agent_commands ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'
+            CHECK (kind IN ('task', 'notification'));
+          CREATE INDEX IF NOT EXISTS chat_agent_commands_owner_turn
+            ON chat_agent_commands(parent_thread_id, owner_turn_id, status, created_at, command_id);
+          CREATE INDEX IF NOT EXISTS chat_agent_commands_root_turn
+            ON chat_agent_commands(root_thread_id, root_turn_id, status, created_at, command_id);
+          INSERT INTO schema_migrations(version, applied_at) VALUES (4, datetime('now'));
+        `);
+      }
+      if (!appliedVersions.some(({ version }) => version === 5)) {
+        this.repairSystemInjectedChatHistory();
+        this.database.exec(
+          "INSERT INTO schema_migrations(version, applied_at) VALUES (5, datetime('now'));",
+        );
+      }
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
       throw error;
+    }
+  }
+
+  /** Repairs historical Provider replays that exposed internal continuation prompts as user turns. */
+  private repairSystemInjectedChatHistory(): void {
+    const rows = this.database
+      .prepare(
+        `SELECT message_id, thread_id, snapshot_json FROM chat_messages
+         ORDER BY thread_id, CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, message_id`,
+      )
+      .all() as Array<{ message_id: string; thread_id: string; snapshot_json: string }>;
+    const visibleTurnByThread = new Map<string, TurnId>();
+    const visibleTurnStartedAt = new Map<string, string>();
+    const continuationOwners = new Map<string, TurnId>();
+    const visibleUserCounts = new Map<string, number>();
+    const affectedThreads = new Set<string>();
+    const updateMessage = this.database.prepare(
+      'UPDATE chat_messages SET snapshot_json = ? WHERE message_id = ?',
+    );
+
+    for (const row of rows) {
+      const message = ChatMessageSchema.parse(JSON.parse(row.snapshot_json));
+      const continuationKey = message.turnId ? `${row.thread_id}\0${message.turnId}` : undefined;
+      if (message.role === 'user' && isChatSystemMessage(message.content)) {
+        affectedThreads.add(row.thread_id);
+        const logicalTurnId =
+          visibleTurnByThread.get(row.thread_id) ?? message.logicalTurnId ?? message.turnId;
+        const repaired = ChatMessageSchema.parse({
+          ...message,
+          source: 'agent-notification',
+          ...(logicalTurnId ? { logicalTurnId } : {}),
+        });
+        updateMessage.run(JSON.stringify(repaired), row.message_id);
+        if (continuationKey && logicalTurnId)
+          continuationOwners.set(continuationKey, logicalTurnId);
+        continue;
+      }
+      if (message.role === 'user') {
+        const logicalTurnId = message.logicalTurnId ?? message.turnId;
+        if (logicalTurnId) {
+          visibleTurnByThread.set(row.thread_id, logicalTurnId);
+          visibleTurnStartedAt.set(`${row.thread_id}\0${logicalTurnId}`, message.createdAt);
+        }
+        visibleUserCounts.set(row.thread_id, (visibleUserCounts.get(row.thread_id) ?? 0) + 1);
+        continue;
+      }
+      const logicalTurnId = continuationKey ? continuationOwners.get(continuationKey) : undefined;
+      if (!logicalTurnId || message.logicalTurnId === logicalTurnId) continue;
+      updateMessage.run(
+        JSON.stringify(ChatMessageSchema.parse({ ...message, logicalTurnId })),
+        row.message_id,
+      );
+    }
+
+    const activityRows = this.database
+      .prepare('SELECT activity_id, thread_id, snapshot_json FROM chat_activities')
+      .all() as Array<{ activity_id: string; thread_id: string; snapshot_json: string }>;
+    const updateActivity = this.database.prepare(
+      'UPDATE chat_activities SET snapshot_json = ? WHERE activity_id = ?',
+    );
+    for (const row of activityRows) {
+      const activity = ChatActivitySchema.parse(JSON.parse(row.snapshot_json));
+      const logicalTurnId = activity.turnId
+        ? continuationOwners.get(`${row.thread_id}\0${activity.turnId}`)
+        : undefined;
+      if (!logicalTurnId || activity.logicalTurnId === logicalTurnId) continue;
+      updateActivity.run(
+        JSON.stringify(ChatActivitySchema.parse({ ...activity, logicalTurnId })),
+        row.activity_id,
+      );
+    }
+
+    const threadRows = this.database
+      .prepare('SELECT thread_id, snapshot_json FROM chat_threads')
+      .all() as Array<{ thread_id: string; snapshot_json: string }>;
+    const updateThread = this.database.prepare(
+      'UPDATE chat_threads SET snapshot_json = ? WHERE thread_id = ?',
+    );
+    for (const row of threadRows) {
+      if (!affectedThreads.has(row.thread_id)) continue;
+      const thread = ChatThreadSchema.parse(JSON.parse(row.snapshot_json));
+      const latestOwner = thread.latestTurn
+        ? continuationOwners.get(`${row.thread_id}\0${thread.latestTurn.turnId}`)
+        : undefined;
+      const agentOwner = thread.agentTurn
+        ? continuationOwners.get(`${row.thread_id}\0${thread.agentTurn.logicalTurnId}`)
+        : undefined;
+      const repaired = ChatThreadSchema.parse({
+        ...thread,
+        messageCount: visibleUserCounts.get(row.thread_id) ?? 0,
+        latestTurn:
+          thread.latestTurn && latestOwner
+            ? {
+                ...thread.latestTurn,
+                turnId: latestOwner,
+                requestedAt:
+                  visibleTurnStartedAt.get(`${row.thread_id}\0${latestOwner}`) ??
+                  thread.latestTurn.requestedAt,
+                startedAt:
+                  visibleTurnStartedAt.get(`${row.thread_id}\0${latestOwner}`) ??
+                  thread.latestTurn.startedAt,
+              }
+            : thread.latestTurn,
+        agentTurn:
+          thread.agentTurn && agentOwner
+            ? { ...thread.agentTurn, logicalTurnId: agentOwner }
+            : thread.agentTurn,
+      });
+      if (JSON.stringify(repaired) !== JSON.stringify(thread))
+        updateThread.run(JSON.stringify(repaired), row.thread_id);
     }
   }
 
@@ -793,6 +1043,10 @@ export class RuntimeStorage {
         AND json_extract(snapshot_json, '$.activeTurnId') IS NULL
         AND NOT EXISTS (SELECT 1 FROM chat_messages WHERE chat_messages.thread_id = chat_threads.thread_id)
         AND NOT EXISTS (
+          SELECT 1 FROM chat_provider_agents
+          WHERE chat_provider_agents.parent_thread_id = chat_threads.thread_id
+        )
+        AND NOT EXISTS (
           SELECT 1 FROM workspace_sessions, json_each(workspace_sessions.snapshot_json, '$.tabs') AS tab
           WHERE workspace_sessions.workspace_id = chat_threads.workspace_id
             AND json_extract(tab.value, '$.kind') = 'chat'
@@ -1177,7 +1431,7 @@ export class RuntimeStorage {
                 ...local,
                 ...entry.value,
                 id: local.id,
-                turnId: local.turnId ?? entry.value.turnId,
+                turnId: entry.value.turnId ?? local.turnId,
                 document: local.document ?? entry.value.document,
                 ...(preserveLocalUser
                   ? {
@@ -1353,6 +1607,7 @@ export class RuntimeStorage {
         `SELECT max(CAST(json_extract(m.snapshot_json, '$.ordinal') AS INTEGER)) AS ordinal
       FROM chat_messages m LEFT JOIN chat_checkpoints c ON c.message_id = m.message_id
       WHERE m.thread_id = ? AND json_extract(m.snapshot_json, '$.role') = 'user'
+      AND COALESCE(json_extract(m.snapshot_json, '$.source'), 'user') <> 'agent-notification'
       AND (c.message_id IS NULL OR json_extract(c.snapshot_json, '$.after') IS NULL OR json_extract(c.snapshot_json, '$.overlapped') = 1)`,
       )
       .get(threadId) as { ordinal: number | null };
@@ -1395,7 +1650,7 @@ export class RuntimeStorage {
         .run(checkpoint.threadId, checkpoint.ordinal);
       const count = this.database
         .prepare(
-          "SELECT count(*) AS count FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'",
+          "SELECT count(*) AS count FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user' AND COALESCE(json_extract(snapshot_json, '$.source'), 'user') <> 'agent-notification'",
         )
         .get(checkpoint.threadId) as { count: number };
       const next = ChatThreadSchema.parse({
@@ -1404,6 +1659,7 @@ export class RuntimeStorage {
         messageCount: count.count,
         latestTurn: null,
         activeTurnId: null,
+        agentTurn: null,
         status: 'idle',
         updatedAt: new Date().toISOString(),
       });
@@ -1441,6 +1697,7 @@ export class RuntimeStorage {
         SELECT CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) AS ordinal
         FROM chat_messages
         WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'
+          AND COALESCE(json_extract(snapshot_json, '$.source'), 'user') <> 'agent-notification'
           AND (? IS NULL OR CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?)
         ORDER BY ordinal DESC
         LIMIT ?
@@ -1454,6 +1711,7 @@ export class RuntimeStorage {
             `
         SELECT 1 FROM chat_messages
         WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'
+          AND COALESCE(json_extract(snapshot_json, '$.source'), 'user') <> 'agent-notification'
           AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?
         LIMIT 1
       `,
@@ -1511,6 +1769,7 @@ export class RuntimeStorage {
           ChatMessageSchema.parse(JSON.parse(snapshot_json)),
         ),
         activities: visibleActivities,
+        agents: [],
         page: {
           beforeCursor: hasMore ? String(lowerOrdinal) : null,
           hasMore,
@@ -1559,6 +1818,7 @@ export class RuntimeStorage {
       activities: activities.map(({ snapshot_json }) =>
         ChatActivitySchema.parse(JSON.parse(snapshot_json)),
       ),
+      agents: [],
     };
   }
 
@@ -1570,6 +1830,193 @@ export class RuntimeStorage {
     return row.sequence;
   }
 
+  /** Reads one durable Provider-owned child descriptor. */
+  getChatProviderAgent(parentThreadId: ThreadId, agentId: string): ChatAgentDescriptor | undefined {
+    const row = this.database
+      .prepare(
+        'SELECT snapshot_json FROM chat_provider_agents WHERE parent_thread_id = ? AND agent_id = ?',
+      )
+      .get(parentThreadId, agentId) as { snapshot_json: string } | undefined;
+    return row ? ChatAgentDescriptorSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
+  }
+
+  /** Lists Provider-owned children independently from the parent tool-card projection. */
+  listChatProviderAgents(parentThreadId: ThreadId): ChatAgentDescriptor[] {
+    const rows = this.database
+      .prepare(
+        'SELECT snapshot_json FROM chat_provider_agents WHERE parent_thread_id = ? ORDER BY created_at, agent_id',
+      )
+      .all(parentThreadId) as Array<{ snapshot_json: string }>;
+    return rows.map(({ snapshot_json }) =>
+      ChatAgentDescriptorSchema.parse(JSON.parse(snapshot_json)),
+    );
+  }
+
+  /** Returns the next stable ordinal shared by one Provider child timeline. */
+  getChatProviderAgentNextOrdinal(parentThreadId: ThreadId, agentId: string): number {
+    const row = this.database
+      .prepare(
+        `
+        SELECT COALESCE(MAX(ordinal), -1) AS ordinal FROM (
+          SELECT CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) AS ordinal
+          FROM chat_provider_agent_messages WHERE parent_thread_id = ? AND agent_id = ?
+          UNION ALL
+          SELECT CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) AS ordinal
+          FROM chat_provider_agent_activities WHERE parent_thread_id = ? AND agent_id = ?
+        )
+      `,
+      )
+      .get(parentThreadId, agentId, parentThreadId, agentId) as { ordinal: number };
+    return row.ordinal + 1;
+  }
+
+  getChatProviderAgentMessage(
+    parentThreadId: ThreadId,
+    agentId: string,
+    messageId: ChatMessage['id'],
+  ): ChatMessage | undefined {
+    const row = this.database
+      .prepare(
+        'SELECT snapshot_json FROM chat_provider_agent_messages WHERE parent_thread_id = ? AND agent_id = ? AND message_id = ?',
+      )
+      .get(parentThreadId, agentId, messageId) as { snapshot_json: string } | undefined;
+    return row ? ChatMessageSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
+  }
+
+  getChatProviderAgentActivity(
+    parentThreadId: ThreadId,
+    agentId: string,
+    activityId: string,
+  ): ChatActivity | undefined {
+    const row = this.database
+      .prepare(
+        'SELECT snapshot_json FROM chat_provider_agent_activities WHERE parent_thread_id = ? AND agent_id = ? AND activity_id = ?',
+      )
+      .get(parentThreadId, agentId, activityId) as { snapshot_json: string } | undefined;
+    return row ? ChatActivitySchema.parse(JSON.parse(row.snapshot_json)) : undefined;
+  }
+
+  /** Atomically advances one Provider child descriptor and optional timeline item. */
+  saveChatProviderAgentProjection(
+    agent: ChatAgentDescriptor,
+    eventId: string,
+    eventType: string,
+    item?: ChatMessage | ChatActivity,
+  ): void {
+    const descriptor = ChatAgentDescriptorSchema.parse(agent);
+    const message = item && 'role' in item ? ChatMessageSchema.parse(item) : undefined;
+    const activity = item && 'kind' in item ? ChatActivitySchema.parse(item) : undefined;
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      this.database
+        .prepare(
+          `
+          INSERT INTO chat_provider_agents(parent_thread_id, agent_id, snapshot_json, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(parent_thread_id, agent_id) DO UPDATE SET
+            snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
+        `,
+        )
+        .run(
+          descriptor.parentThreadId,
+          descriptor.id,
+          JSON.stringify(descriptor),
+          descriptor.createdAt,
+          descriptor.updatedAt,
+        );
+      if (message)
+        this.database
+          .prepare(
+            `
+            INSERT INTO chat_provider_agent_messages(parent_thread_id, agent_id, message_id, snapshot_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(parent_thread_id, agent_id, message_id) DO UPDATE SET
+              snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
+          `,
+          )
+          .run(
+            descriptor.parentThreadId,
+            descriptor.id,
+            message.id,
+            JSON.stringify(message),
+            message.createdAt,
+            message.updatedAt,
+          );
+      if (activity)
+        this.database
+          .prepare(
+            `
+            INSERT INTO chat_provider_agent_activities(parent_thread_id, agent_id, activity_id, snapshot_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(parent_thread_id, agent_id, activity_id) DO UPDATE SET
+              snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at
+          `,
+          )
+          .run(
+            descriptor.parentThreadId,
+            descriptor.id,
+            activity.id,
+            JSON.stringify(activity),
+            activity.createdAt,
+            activity.updatedAt,
+          );
+      this.writeChatEvent(
+        eventId,
+        descriptor.parentThreadId,
+        eventType,
+        { agentId: descriptor.id, itemId: item?.id },
+        descriptor.updatedAt,
+      );
+      this.database.exec('COMMIT');
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  /** Loads the bounded durable timeline for one Provider-owned child. */
+  getChatProviderAgentSnapshot(
+    parentThreadId: ThreadId,
+    agentId: string,
+  ): ChatAgentDetailSnapshot | undefined {
+    const agent = this.getChatProviderAgent(parentThreadId, agentId);
+    if (!agent) return undefined;
+    const messages = this.database
+      .prepare(
+        `
+        SELECT snapshot_json FROM chat_provider_agent_messages
+        WHERE parent_thread_id = ? AND agent_id = ?
+        ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, message_id
+        LIMIT ?
+      `,
+      )
+      .all(parentThreadId, agentId, CHAT_SNAPSHOT_MESSAGE_LIMIT) as Array<{
+      snapshot_json: string;
+    }>;
+    const activities = this.database
+      .prepare(
+        `
+        SELECT snapshot_json FROM chat_provider_agent_activities
+        WHERE parent_thread_id = ? AND agent_id = ?
+        ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, activity_id
+        LIMIT ?
+      `,
+      )
+      .all(parentThreadId, agentId, CHAT_SNAPSHOT_ACTIVITY_LIMIT) as Array<{
+      snapshot_json: string;
+    }>;
+    return {
+      agent,
+      snapshotSequence: this.getChatThreadSequence(parentThreadId),
+      messages: messages.map(({ snapshot_json }) =>
+        ChatMessageSchema.parse(JSON.parse(snapshot_json)),
+      ),
+      activities: activities.map(({ snapshot_json }) =>
+        ChatActivitySchema.parse(JSON.parse(snapshot_json)),
+      ),
+    };
+  }
+
   /** Lists durable conversations independently from their open views. */
   listChatThreads(workspaceId: WorkspaceId): ChatThread[] {
     const rows = this.database
@@ -1578,6 +2025,115 @@ export class RuntimeStorage {
       )
       .all(workspaceId) as Array<{ snapshot_json: string }>;
     return rows.map((row) => ChatThreadSchema.parse(JSON.parse(row.snapshot_json)));
+  }
+
+  /** Lists durable logical Turns that were waiting without an active Provider Turn. */
+  listWaitingChatAgentTurns(): ChatThread[] {
+    const rows = this.database
+      .prepare(
+        "SELECT snapshot_json FROM chat_threads WHERE json_extract(snapshot_json, '$.status') = 'running' AND json_extract(snapshot_json, '$.activeTurnId') IS NULL AND json_extract(snapshot_json, '$.agentTurn.logicalTurnId') IS NOT NULL",
+      )
+      .all() as Array<{ snapshot_json: string }>;
+    return rows.map((row) => ChatThreadSchema.parse(JSON.parse(row.snapshot_json)));
+  }
+
+  /** Lists direct managed children without depending on their Workspace. */
+  listChatChildThreads(parentThreadId: ThreadId): ChatThread[] {
+    const rows = this.database
+      .prepare(
+        "SELECT snapshot_json FROM chat_threads WHERE json_extract(snapshot_json, '$.parentThreadId') = ? AND json_extract(snapshot_json, '$.archivedAt') IS NULL ORDER BY json_extract(snapshot_json, '$.createdAt'), thread_id",
+      )
+      .all(parentThreadId) as Array<{ snapshot_json: string }>;
+    return rows.map((row) => ChatThreadSchema.parse(JSON.parse(row.snapshot_json)));
+  }
+
+  enqueueChatAgentCommand(command: ChatAgentCommand): void {
+    this.database
+      .prepare(
+        `INSERT INTO chat_agent_commands(command_id, parent_thread_id, thread_id, root_thread_id, root_turn_id, owner_turn_id, kind, prompt, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        command.id,
+        command.parentThreadId,
+        command.threadId,
+        command.rootThreadId ?? null,
+        command.rootTurnId ?? null,
+        command.ownerTurnId ?? null,
+        command.kind ?? 'task',
+        command.prompt,
+        command.status,
+        command.createdAt,
+        command.updatedAt,
+      );
+  }
+
+  nextChatAgentCommand(threadId: ThreadId): ChatAgentCommand | undefined {
+    const row = this.database
+      .prepare(
+        `${CHAT_AGENT_COMMAND_SELECT} WHERE thread_id = ? AND status = 'pending' ORDER BY created_at, command_id LIMIT 1`,
+      )
+      .get(threadId) as ChatAgentCommandRow | undefined;
+    return row ? chatAgentCommandFromRow(row) : undefined;
+  }
+
+  activeChatAgentCommand(threadId: ThreadId): ChatAgentCommand | undefined {
+    const row = this.database
+      .prepare(
+        `${CHAT_AGENT_COMMAND_SELECT} WHERE thread_id = ? AND status = 'running' ORDER BY updated_at DESC, command_id DESC LIMIT 1`,
+      )
+      .get(threadId) as ChatAgentCommandRow | undefined;
+    return row ? chatAgentCommandFromRow(row) : undefined;
+  }
+
+  listActiveChatAgentCommands(parentThreadId: ThreadId, ownerTurnId: TurnId): ChatAgentCommand[] {
+    const rows = this.database
+      .prepare(
+        `${CHAT_AGENT_COMMAND_SELECT} WHERE parent_thread_id = ? AND owner_turn_id = ? AND status IN ('pending', 'running') ORDER BY created_at, command_id`,
+      )
+      .all(parentThreadId, ownerTurnId) as unknown as ChatAgentCommandRow[];
+    return rows.map(chatAgentCommandFromRow);
+  }
+
+  updateChatAgentCommand(id: string, status: ChatAgentCommand['status']): void {
+    this.database
+      .prepare('UPDATE chat_agent_commands SET status = ?, updated_at = ? WHERE command_id = ?')
+      .run(status, new Date().toISOString(), id);
+  }
+
+  cancelChatAgentCommands(threadId: ThreadId): void {
+    this.database
+      .prepare(
+        "UPDATE chat_agent_commands SET status = 'canceled', updated_at = ? WHERE thread_id = ? AND status IN ('pending', 'running')",
+      )
+      .run(new Date().toISOString(), threadId);
+  }
+
+  prepareChatAgentCommandsForStartup(): ThreadId[] {
+    this.database
+      .prepare(
+        "UPDATE chat_agent_commands SET status = 'pending', updated_at = ? WHERE status = 'running'",
+      )
+      .run(new Date().toISOString());
+    const rows = this.database
+      .prepare(
+        "SELECT DISTINCT thread_id FROM chat_agent_commands WHERE status = 'pending' ORDER BY thread_id",
+      )
+      .all() as Array<{ thread_id: string }>;
+    return rows.map(({ thread_id }) => ThreadIdSchema.parse(thread_id));
+  }
+
+  claimChatAgentNotification(
+    key: string,
+    parentThreadId: ThreadId,
+    childThreadId: ThreadId,
+  ): boolean {
+    const result = this.database
+      .prepare(
+        'INSERT OR IGNORE INTO chat_agent_notifications(notification_key, parent_thread_id, child_thread_id, created_at) VALUES (?, ?, ?, ?)',
+      )
+      .run(key, parentThreadId, childThreadId, new Date().toISOString());
+    return result.changes > 0;
   }
 
   /** Reads one Message independently from the bounded Timeline window. */
@@ -1592,7 +2148,7 @@ export class RuntimeStorage {
   getLatestChatUserMessageAt(threadId: ThreadId): string | undefined {
     const row = this.database
       .prepare(
-        "SELECT MAX(created_at) AS sent_at FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'",
+        "SELECT MAX(created_at) AS sent_at FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user' AND COALESCE(json_extract(snapshot_json, '$.source'), 'user') <> 'agent-notification'",
       )
       .get(threadId) as { sent_at: string | null };
     return row.sent_at ?? undefined;
@@ -1615,6 +2171,43 @@ export class RuntimeStorage {
       )
       .get(threadId) as { response_at: string } | undefined;
     return row?.response_at;
+  }
+
+  /** Reads the newest non-empty assistant body without hydrating the Chat timeline. */
+  getLatestChatAssistantContent(threadId: ThreadId): string | undefined {
+    const row = this.database
+      .prepare(
+        `
+      SELECT json_extract(snapshot_json, '$.content') AS content
+      FROM chat_messages
+      WHERE thread_id = ?
+        AND json_extract(snapshot_json, '$.role') = 'assistant'
+        AND COALESCE(json_extract(snapshot_json, '$.stream'), 'assistant') = 'assistant'
+        AND length(trim(COALESCE(json_extract(snapshot_json, '$.content'), ''))) > 0
+      ORDER BY COALESCE(json_extract(snapshot_json, '$.lastContentAt'), created_at) DESC,
+        created_at DESC,
+        message_id DESC
+      LIMIT 1
+    `,
+      )
+      .get(threadId) as { content: string } | undefined;
+    return row?.content;
+  }
+
+  /** Reads the newest Activity title without hydrating the Chat timeline. */
+  getLatestChatActivityTitle(threadId: ThreadId): string | undefined {
+    const row = this.database
+      .prepare(
+        `
+      SELECT json_extract(snapshot_json, '$.title') AS title
+      FROM chat_activities
+      WHERE thread_id = ?
+      ORDER BY created_at DESC, activity_id DESC
+      LIMIT 1
+    `,
+      )
+      .get(threadId) as { title: string | null } | undefined;
+    return row?.title ?? undefined;
   }
 
   /** Returns whether the specified Turn produced a settled structured plan. */
@@ -1776,6 +2369,7 @@ export class RuntimeStorage {
     messageEventId: string;
     requestEventId: string;
     message: ChatMessage;
+    allowRunning?: boolean;
   }): { receipt: ChatCommandReceipt; thread: ChatThread; replayed: boolean } {
     this.database.exec('BEGIN IMMEDIATE');
     try {
@@ -1797,7 +2391,7 @@ export class RuntimeStorage {
           'CHAT_ARCHIVED',
           'Restore this conversation before sending messages.',
         );
-      if (current.status === 'running')
+      if (current.status === 'running' && !input.allowRunning)
         throw new HearthRuntimeError(
           'TURN_ALREADY_ACTIVE',
           'Wait for the current turn or stop it before sending another message.',
@@ -1817,21 +2411,25 @@ export class RuntimeStorage {
         );
 
       this.writeChatMessage(input.message);
+      const visibleUserMessage = input.message.source !== 'agent-notification';
       const next = ChatThreadSchema.parse({
         ...current,
         title:
-          !current.manualTitle && current.messageCount === 0 && current.title === 'New Chat'
+          visibleUserMessage &&
+          !current.manualTitle &&
+          current.messageCount === 0 &&
+          current.title === 'New Chat'
             ? Array.from(input.message.content.replace(/\s+/gu, ' ').trim())
                 .slice(0, 80)
                 .join('') || current.title
             : current.title,
-        messageCount: current.messageCount + 1,
+        messageCount: current.messageCount + (visibleUserMessage ? 1 : 0),
         nextOrdinal: Math.max(current.nextOrdinal, input.message.ordinal + 1),
         configurationLocked: true,
         status: 'running',
-        draft: '',
-        draftDocument: undefined,
-        draftRevision: current.draftRevision + 1,
+        draft: visibleUserMessage ? '' : current.draft,
+        draftDocument: visibleUserMessage ? undefined : current.draftDocument,
+        draftRevision: current.draftRevision + (visibleUserMessage ? 1 : 0),
         updatedAt: input.message.updatedAt,
       });
       this.writeChatThread(next);
@@ -2029,6 +2627,37 @@ export class RuntimeStorage {
     this.writeChatThread(value);
     this.writeChatEvent(randomUUID(), value.id, 'thread.updated', {}, value.updatedAt);
     return value;
+  }
+
+  /** Detaches a managed child and transfers queued work out of its former parent Turn. */
+  detachChatAgent(thread: ChatThread): ChatThread {
+    const value = ChatThreadSchema.parse(thread);
+    const current = this.requireChatThread(value.id);
+    if (current.workspaceId !== value.workspaceId)
+      throw new HearthRuntimeError(
+        'CHAT_THREAD_WORKSPACE_IMMUTABLE',
+        'A Thread cannot move to another Workspace.',
+      );
+    if (!current.parentThreadId)
+      throw new HearthRuntimeError('CHAT_AGENT_NOT_FOUND', 'The managed Agent is unavailable.');
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      this.writeChatThread(value);
+      this.database
+        .prepare(
+          `UPDATE chat_agent_commands
+          SET parent_thread_id = thread_id, root_thread_id = thread_id,
+            root_turn_id = NULL, owner_turn_id = NULL, updated_at = ?
+          WHERE thread_id = ? AND status IN ('pending', 'running')`,
+        )
+        .run(value.updatedAt, value.id);
+      this.writeChatEvent(randomUUID(), value.id, 'thread.updated', {}, value.updatedAt);
+      this.database.exec('COMMIT');
+      return value;
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   getSession(threadId: ThreadId): ProviderSession | undefined {
@@ -2291,6 +2920,7 @@ export class RuntimeStorage {
           SELECT 1 FROM chat_messages AS newer
           WHERE newer.thread_id = plan.thread_id
             AND json_extract(newer.snapshot_json, '$.role') = 'user'
+            AND COALESCE(json_extract(newer.snapshot_json, '$.source'), 'user') <> 'agent-notification'
             AND CAST(json_extract(newer.snapshot_json, '$.ordinal') AS INTEGER) > CAST(json_extract(plan.snapshot_json, '$.ordinal') AS INTEGER)
         )
       ORDER BY CAST(json_extract(plan.snapshot_json, '$.ordinal') AS INTEGER) DESC`,

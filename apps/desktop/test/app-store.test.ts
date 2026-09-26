@@ -3,6 +3,7 @@ import { ChatMessageSchema, WorkspaceAgentSummarySchema } from '@hearth/contract
 import type {
   ApplicationSession,
   BrowserTab,
+  ChatAgentDescriptor,
   ChatMessageId,
   ChatTab,
   ChatThreadSnapshot,
@@ -668,6 +669,140 @@ describe('Renderer application store', () => {
       await opening;
       expect(useAppStore.getState().workspaceSession?.activeTabId).toBe(tab.id);
     } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('opens managed agent details in the Sidebar and preserves wider user sizing', async () => {
+    const previous = globalThis.window;
+    const workspace = {
+      id: WORKSPACE_ID,
+      projectId: 'project-agent-details',
+      path: '/workspace',
+      branch: 'main',
+      head: '0000000',
+      isMainWorktree: true,
+      availability: 'available',
+    } as ProjectWithWorkspaces['workspaces'][number];
+    const agent = {
+      id: 'managed-agent-1',
+      kind: 'managed',
+      workspaceId: WORKSPACE_ID,
+      parentThreadId: CHAT_THREAD_ID,
+      parentAgentId: null,
+      threadId: 'managed-agent-1',
+      providerInstanceId: 'claude',
+      providerKind: 'claude',
+      modelId: 'model',
+      title: 'Child task',
+      description: 'Inspect the implementation',
+      subtitle: null,
+      detailMode: 'chat-thread',
+      status: 'running',
+      progress: null,
+      createdAt: new Date(0).toISOString(),
+      updatedAt: new Date(0).toISOString(),
+    } as ChatAgentDescriptor;
+    const writes: WorkspaceSession[] = [];
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            writes.push(next);
+            return next;
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({ workspaceSession: createWorkspaceSession(WORKSPACE_ID) });
+      await useAppStore.getState().openSubagent(workspace, CHAT_THREAD_ID, agent);
+
+      const opened = useAppStore.getState().workspaceSession!;
+      const detailTab = opened.tabs.find((tab) => tab.kind === 'subagent');
+      expect(detailTab).toBeDefined();
+      expect(opened.sidebar.tabIds).toEqual([detailTab!.id]);
+      expect(opened.sidebar.activeTabId).toBe(detailTab!.id);
+      expect(opened.sidebar.width).toBe(420);
+      expect(opened.tabGroups[0]?.previewTabId).toBeNull();
+
+      const existingPreview = insertWorkspacePreviewTab(createWorkspaceSession(WORKSPACE_ID), {
+        ...detailTab!,
+        id: 'subagent-tab',
+      });
+      useAppStore.setState({
+        workspaceSession: {
+          ...existingPreview,
+          sidebar: { ...existingPreview.sidebar, visible: false, width: 560 },
+        },
+      });
+      await useAppStore.getState().openSubagent(workspace, CHAT_THREAD_ID, agent);
+
+      const reopened = useAppStore.getState().workspaceSession!;
+      expect(reopened.tabGroups[0]?.previewTabId).toBeNull();
+      expect(reopened.sidebar.visible).toBeTrue();
+      expect(reopened.sidebar.width).toBe(560);
+      expect(reopened.sidebar.tabIds).toEqual(['subagent-tab']);
+      expect(reopened.sidebar.activeTabId).toBe('subagent-tab');
+      expect(writes.at(-1)?.sidebar.width).toBe(560);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('opens a detached managed agent as an independent Chat', async () => {
+    const previous = globalThis.window;
+    const originalLoadChatThread = useAppStore.getState().loadChatThread;
+    const originalOpenChatThread = useAppStore.getState().openChatThread;
+    const workspace = terminalProject().workspaces[0]!;
+    const agent = {
+      id: 'detached-agent-1',
+      kind: 'managed',
+      workspaceId: workspace.id,
+      parentThreadId: CHAT_THREAD_ID,
+      parentAgentId: null,
+      threadId: 'detached-agent-1',
+      providerInstanceId: 'claude',
+      providerKind: 'claude',
+      modelId: 'model',
+      title: 'Detached task',
+      description: null,
+      subtitle: null,
+      detailMode: 'chat-thread',
+      status: 'running',
+      progress: null,
+      createdAt: new Date(0).toISOString(),
+      updatedAt: new Date(0).toISOString(),
+    } as ChatAgentDescriptor;
+    const opened: Array<{ workspaceId: WorkspaceId; threadId: ThreadId }> = [];
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { hearth: { chat: { manageAgent: async () => agent } } },
+    });
+    try {
+      useAppStore.setState({
+        projects: [terminalProject()],
+        loadChatThread: async () => undefined,
+        openChatThread: async (target, threadId) => {
+          opened.push({ workspaceId: target.id, threadId });
+        },
+      });
+
+      await useAppStore.getState().manageChatAgent({
+        action: 'detach',
+        parentThreadId: CHAT_THREAD_ID,
+        threadId: agent.threadId,
+      });
+
+      expect(opened).toEqual([{ workspaceId: WORKSPACE_ID, threadId: agent.threadId }]);
+    } finally {
+      useAppStore.setState({
+        loadChatThread: originalLoadChatThread,
+        openChatThread: originalOpenChatThread,
+      });
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
     }
@@ -1448,6 +1583,26 @@ describe('Renderer application store', () => {
         threadId: CHAT_THREAD_ID,
         sequence: 2,
         thread: chatSnapshot(2, '', 'running').thread,
+        agents: [
+          {
+            id: 'subagent-1',
+            kind: 'provider',
+            workspaceId: WORKSPACE_ID,
+            parentThreadId: CHAT_THREAD_ID,
+            parentAgentId: null,
+            threadId: null,
+            providerInstanceId: null,
+            providerKind: 'claude',
+            modelId: null,
+            title: 'Inspect project',
+            description: 'Inspect project',
+            detailMode: 'provider-timeline',
+            status: 'running',
+            progress: null,
+            createdAt: new Date(1).toISOString(),
+            updatedAt: new Date(2).toISOString(),
+          },
+        ],
         summaryChange: 'response',
       });
 
@@ -1455,6 +1610,9 @@ describe('Renderer application store', () => {
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.snapshotSequence).toBe(
         2,
       );
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.agents).toMatchObject([
+        { id: 'subagent-1', status: 'running' },
+      ]);
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });

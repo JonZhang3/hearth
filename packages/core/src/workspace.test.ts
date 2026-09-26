@@ -123,6 +123,23 @@ describe('workspace session rules', () => {
       previewTabId: 'chat-1',
     });
     expect(replaced.tabs.some((tab) => tab.id === 'file-1')).toBeFalse();
+
+    const subagent = insertWorkspacePreviewTab(replaced, {
+      id: 'subagent-1',
+      kind: 'subagent',
+      title: 'Child task',
+      status: 'ready',
+      workspaceId,
+      parentThreadId: ThreadIdSchema.parse('thread-1'),
+      agentId: 'agent-1',
+      createdAt: now,
+    });
+    expect(subagent.tabGroups[0]).toMatchObject({
+      tabIds: ['terminal-1', 'subagent-1', 'terminal-2'],
+      activeTabId: 'subagent-1',
+      previewTabId: 'subagent-1',
+    });
+    expect(subagent.tabs.some((tab) => tab.id === 'chat-1')).toBeFalse();
   });
 
   test('pins previews explicitly and after completed preview layout changes', () => {
@@ -211,6 +228,33 @@ describe('workspace session rules', () => {
     });
     expect(restored.sidebar.tabIds).toEqual([]);
     expect(restored.sidebar.width).toBe(360);
+  });
+
+  test('moves subagent details into the Sidebar', () => {
+    const now = '2026-01-01T00:00:00.000Z';
+    const session = normalizeWorkspaceSession(
+      sessionInputWithTabs(
+        [
+          {
+            id: 'subagent-1',
+            kind: 'subagent',
+            title: 'Child task',
+            status: 'ready',
+            workspaceId: WORKSPACE_ID,
+            parentThreadId: ThreadIdSchema.parse('parent-thread'),
+            agentId: 'agent-1',
+            createdAt: now,
+          },
+        ],
+        'subagent-1',
+      ),
+    );
+
+    const moved = moveWorkspaceTab(session, 'subagent-1', { kind: 'sidebar' });
+
+    expect(moved.sidebar.tabIds).toEqual(['subagent-1']);
+    expect(moved.sidebar.activeTabId).toBe('subagent-1');
+    expect(moved.tabGroups[0]?.tabIds).toEqual([]);
   });
 
   test('rejects future resource kinds from the Sidebar', () => {

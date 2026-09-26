@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import {
   ChatCommandIdSchema,
+  ChatAgentDescriptorSchema,
   ChatMessageIdSchema,
   CHAT_SNAPSHOT_ACTIVITY_LIMIT,
   CHAT_SNAPSHOT_MESSAGE_LIMIT,
@@ -25,6 +26,313 @@ import {
 import { RuntimeStorage } from './storage.ts';
 import { ChatActivitySchema } from '@hearth/contracts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
+
+test('runtime storage persists Provider child descriptors and full timeline items', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-provider-child-'));
+  const databasePath = join(directory, 'runtime.sqlite');
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const projectId = ProjectIdSchema.parse('project-provider-child');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-provider-child');
+  const threadId = ThreadIdSchema.parse('thread-provider-child');
+  try {
+    const storage = new RuntimeStorage(databasePath);
+    storage.saveProject({
+      id: projectId,
+      name: 'Provider child',
+      rootPath: directory,
+      vcs: 'git',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: directory,
+        branch: 'main',
+        head: 'abc',
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+    storage.createChatThread(
+      ChatThreadSchema.parse({
+        id: threadId,
+        workspaceId,
+        title: 'Provider child',
+        providerInstanceId: null,
+        modelId: null,
+        runtimeMode: 'provider-default',
+        interactionMode: 'default',
+        messageCount: 0,
+        configurationLocked: false,
+        status: 'idle',
+        activeTurnId: null,
+        draft: '',
+        createdAt,
+        updatedAt: createdAt,
+      }),
+    );
+    const agent = ChatAgentDescriptorSchema.parse({
+      id: 'agent-1',
+      kind: 'provider',
+      workspaceId,
+      parentThreadId: threadId,
+      parentAgentId: null,
+      threadId: null,
+      providerInstanceId: null,
+      providerKind: 'claude',
+      modelId: null,
+      title: 'Explore',
+      description: 'Inspect the project',
+      detailMode: 'provider-timeline',
+      status: 'running',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const message = ChatMessageSchema.parse({
+      id: 'agent-message-1',
+      threadId,
+      ordinal: 0,
+      role: 'assistant',
+      content: 'Working',
+      status: 'streaming',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const activity = ChatActivitySchema.parse({
+      id: 'agent-activity-1',
+      threadId,
+      ordinal: 1,
+      kind: 'tool',
+      eventType: 'item.started',
+      status: 'running',
+      title: 'Read',
+      payload: {},
+      createdAt,
+      updatedAt: createdAt,
+    });
+    storage.saveChatProviderAgentProjection(agent, 'agent-message-event', 'content.delta', message);
+    storage.saveChatProviderAgentProjection(agent, 'agent-tool-event', 'item.started', activity);
+    storage.close();
+
+    const reopened = new RuntimeStorage(databasePath);
+    const snapshot = reopened.getChatProviderAgentSnapshot(threadId, agent.id);
+    assert.equal(snapshot?.agent.title, 'Explore');
+    assert.deepEqual(snapshot?.messages, [message]);
+    assert.deepEqual(snapshot?.activities, [activity]);
+    assert.equal(snapshot?.snapshotSequence, 3);
+    reopened.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('managed Agent reports use the latest visible assistant response', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const projectId = ProjectIdSchema.parse('project-agent-report');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-agent-report');
+  const threadId = ThreadIdSchema.parse('thread-agent-report');
+  storage.saveProject({
+    id: projectId,
+    name: 'Agent report',
+    rootPath: '/tmp/agent-report',
+    vcs: 'none',
+    createdAt,
+    updatedAt: createdAt,
+  });
+  storage.syncWorkspaces(projectId, [
+    {
+      id: workspaceId,
+      projectId,
+      path: '/tmp/agent-report',
+      branch: null,
+      head: null,
+      isMainWorktree: true,
+      availability: 'available',
+    },
+  ]);
+  const thread = storage.createChatThread(
+    ChatThreadSchema.parse({
+      id: threadId,
+      workspaceId,
+      title: 'Agent report',
+      providerInstanceId: null,
+      modelId: null,
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 0,
+      configurationLocked: false,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    }),
+  );
+  const save = (input: {
+    id: string;
+    stream: 'assistant' | 'reasoning';
+    content: string;
+    createdAt: string;
+    lastContentAt: string;
+  }) =>
+    storage.saveChatMessageProjection(
+      thread,
+      ChatMessageSchema.parse({
+        ...input,
+        threadId,
+        role: 'assistant',
+        status: 'done',
+        updatedAt: input.lastContentAt,
+      }),
+      `event-${input.id}`,
+      'content.completed',
+    );
+
+  save({
+    id: 'visible-newest',
+    stream: 'assistant',
+    content: 'Final visible response',
+    createdAt: '2026-01-01T00:00:01.000Z',
+    lastContentAt: '2026-01-01T00:00:04.000Z',
+  });
+  save({
+    id: 'reasoning-later-row',
+    stream: 'reasoning',
+    content: 'Internal reasoning',
+    createdAt: '2026-01-01T00:00:03.000Z',
+    lastContentAt: '2026-01-01T00:00:03.000Z',
+  });
+  save({
+    id: 'visible-older-content',
+    stream: 'assistant',
+    content: 'Older visible response',
+    createdAt: '2026-01-01T00:00:02.000Z',
+    lastContentAt: '2026-01-01T00:00:02.000Z',
+  });
+
+  assert.equal(storage.getLatestChatAssistantContent(threadId), 'Final visible response');
+  storage.close();
+});
+
+test('detaching a managed child preserves its work and releases the parent Turn', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const projectId = ProjectIdSchema.parse('project-detach-child');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-detach-child');
+  const parentId = ThreadIdSchema.parse('thread-detach-parent');
+  const childId = ThreadIdSchema.parse('thread-detach-child');
+  const turnId = TurnIdSchema.parse('turn-detach-parent');
+  storage.saveProject({
+    id: projectId,
+    name: 'Detach child',
+    rootPath: '/tmp/detach-child',
+    vcs: 'none',
+    createdAt,
+    updatedAt: createdAt,
+  });
+  storage.syncWorkspaces(projectId, [
+    {
+      id: workspaceId,
+      projectId,
+      path: '/tmp/detach-child',
+      branch: null,
+      head: null,
+      isMainWorktree: true,
+      availability: 'available',
+    },
+  ]);
+  const parent = storage.createChatThread(
+    ChatThreadSchema.parse({
+      id: parentId,
+      workspaceId,
+      title: 'Parent',
+      providerInstanceId: null,
+      modelId: null,
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'running',
+      activeTurnId: null,
+      agentTurn: { logicalTurnId: turnId, phase: 'waiting-agents' },
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    }),
+  );
+  const child = storage.createChatThread(
+    ChatThreadSchema.parse({
+      ...parent,
+      id: childId,
+      title: 'Child',
+      parentThreadId: parentId,
+      createdBy: 'agent',
+      status: 'idle',
+      agentTurn: null,
+    }),
+  );
+  storage.enqueueChatAgentCommand({
+    id: 'running-child-command',
+    parentThreadId: parentId,
+    threadId: childId,
+    rootThreadId: parentId,
+    rootTurnId: turnId,
+    ownerTurnId: turnId,
+    kind: 'task',
+    prompt: 'Continue running',
+    status: 'running',
+    createdAt,
+    updatedAt: createdAt,
+  });
+  storage.enqueueChatAgentCommand({
+    id: 'queued-child-command',
+    parentThreadId: parentId,
+    threadId: childId,
+    rootThreadId: parentId,
+    rootTurnId: turnId,
+    ownerTurnId: turnId,
+    kind: 'task',
+    prompt: 'Continue queued work',
+    status: 'pending',
+    createdAt,
+    updatedAt: createdAt,
+  });
+
+  const detached = storage.detachChatAgent({
+    ...child,
+    parentThreadId: null,
+    updatedAt: '2026-01-01T00:00:01.000Z',
+  });
+
+  assert.equal(detached.parentThreadId, null);
+  assert.deepEqual(storage.listActiveChatAgentCommands(parentId, turnId), []);
+  assert.deepEqual(storage.activeChatAgentCommand(childId), {
+    id: 'running-child-command',
+    parentThreadId: childId,
+    threadId: childId,
+    rootThreadId: childId,
+    kind: 'task',
+    prompt: 'Continue running',
+    status: 'running',
+    createdAt,
+    updatedAt: '2026-01-01T00:00:01.000Z',
+  });
+  assert.deepEqual(storage.nextChatAgentCommand(childId), {
+    id: 'queued-child-command',
+    parentThreadId: childId,
+    threadId: childId,
+    rootThreadId: childId,
+    kind: 'task',
+    prompt: 'Continue queued work',
+    status: 'pending',
+    createdAt,
+    updatedAt: '2026-01-01T00:00:01.000Z',
+  });
+  storage.close();
+});
 
 /** Creates the smallest current Workspace snapshot required by storage tests. */
 function emptyWorkspaceSession(workspaceId: ReturnType<typeof WorkspaceIdSchema.parse>) {
@@ -401,6 +709,94 @@ test('navigation lists all conversations in one indexed ordered query', () => {
   storage.close();
 });
 
+test('navigation hides attached children in their parent workspace and exposes detached or cross-workspace roots', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const projectId = ProjectIdSchema.parse('navigation-children-project');
+  const parentWorkspaceId = WorkspaceIdSchema.parse('navigation-parent-workspace');
+  const childWorkspaceId = WorkspaceIdSchema.parse('navigation-child-workspace');
+  const now = new Date(0).toISOString();
+  storage.saveProject({
+    id: projectId,
+    name: 'Navigation children',
+    rootPath: '/tmp/navigation-children',
+    vcs: 'none',
+    createdAt: now,
+    updatedAt: now,
+  });
+  storage.syncWorkspaces(projectId, [
+    {
+      id: parentWorkspaceId,
+      projectId,
+      path: '/tmp/navigation-children/parent',
+      branch: null,
+      head: null,
+      isMainWorktree: true,
+      availability: 'available',
+    },
+    {
+      id: childWorkspaceId,
+      projectId,
+      path: '/tmp/navigation-children/child',
+      branch: null,
+      head: null,
+      isMainWorktree: false,
+      availability: 'available',
+    },
+  ]);
+  const parent = storage.createChatThread(
+    ChatThreadSchema.parse({
+      id: 'navigation-parent',
+      workspaceId: parentWorkspaceId,
+      title: 'Parent',
+      providerInstanceId: null,
+      modelId: null,
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt: now,
+      updatedAt: now,
+    }),
+  );
+  const attached = storage.createChatThread(
+    ChatThreadSchema.parse({
+      ...parent,
+      id: 'navigation-attached-child',
+      title: 'Attached child',
+      parentThreadId: parent.id,
+      createdBy: 'agent',
+    }),
+  );
+  const crossWorkspace = storage.createChatThread(
+    ChatThreadSchema.parse({
+      ...attached,
+      id: 'navigation-cross-workspace-child',
+      workspaceId: childWorkspaceId,
+      title: 'Cross-workspace child',
+    }),
+  );
+
+  assert.deepEqual(
+    storage.navigation.list(parentWorkspaceId).map((row) => row.thread.id),
+    [parent.id],
+  );
+  assert.equal(storage.navigation.get(attached.id), undefined);
+  assert.deepEqual(
+    storage.navigation.list(childWorkspaceId).map((row) => row.thread.id),
+    [crossWorkspace.id],
+  );
+
+  storage.saveChatThread({ ...attached, parentThreadId: null });
+  assert.deepEqual(
+    storage.navigation.list(parentWorkspaceId).map((row) => row.thread.id),
+    [parent.id, attached.id],
+  );
+  storage.close();
+});
+
 test('navigation membership and final response time commit atomically with conversation state', () => {
   const storage = new RuntimeStorage(':memory:');
   const projectId = ProjectIdSchema.parse('navigation-state-project');
@@ -434,6 +830,7 @@ test('navigation membership and final response time commit atomically with conve
       modelId: null,
       runtimeMode: 'provider-default',
       interactionMode: 'default',
+      autoAcceptPermissions: false,
       messageCount: 1,
       configurationLocked: true,
       status: 'running',
@@ -669,18 +1066,235 @@ test('runtime storage creates the current schema from an empty database', () => 
     assert.ok(names.includes('application_session'));
     assert.ok(names.includes('ssh_targets'));
     assert.ok(names.includes('terminal_agent_recovery'));
+    assert.ok(names.includes('chat_agent_commands'));
+    assert.ok(names.includes('chat_agent_notifications'));
+    assert.ok(names.includes('chat_provider_agents'));
+    assert.ok(names.includes('chat_provider_agent_messages'));
+    assert.ok(names.includes('chat_provider_agent_activities'));
     assert.deepEqual(
       (
         inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{
           version: number;
         }>
       ).map(({ version }) => version),
-      [1],
+      [1, 2, 3, 4, 5],
     );
     inspected.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('runtime storage migration repairs restored agent hand-backs as internal continuations', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-agent-hand-back-'));
+  const path = join(directory, 'runtime.sqlite3');
+  const createdAt = '2026-09-26T00:00:00.000Z';
+  const projectId = ProjectIdSchema.parse('agent-hand-back-project');
+  const workspaceId = WorkspaceIdSchema.parse('agent-hand-back-workspace');
+  const threadId = ThreadIdSchema.parse('agent-hand-back-thread');
+  const rootTurnId = TurnIdSchema.parse('agent-hand-back-root-turn');
+  const continuationTurnId = TurnIdSchema.parse('agent-hand-back-continuation-turn');
+  try {
+    let storage = new RuntimeStorage(path);
+    storage.saveProject({
+      id: projectId,
+      name: 'Agent hand-back',
+      rootPath: directory,
+      vcs: 'none',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: directory,
+        branch: null,
+        head: null,
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+    let thread = storage.createChatThread(
+      ChatThreadSchema.parse({
+        id: threadId,
+        workspaceId,
+        title: 'Restored conversation',
+        providerInstanceId: 'codex',
+        modelId: 'gpt-5',
+        runtimeMode: 'provider-default',
+        interactionMode: 'default',
+        messageCount: 0,
+        configurationLocked: true,
+        status: 'idle',
+        activeTurnId: null,
+        draft: '',
+        createdAt,
+        updatedAt: createdAt,
+      }),
+    );
+    const saveMessage = (
+      id: string,
+      turnId: ReturnType<typeof TurnIdSchema.parse>,
+      ordinal: number,
+      role: 'user' | 'assistant',
+      content: string,
+    ) => {
+      const message = ChatMessageSchema.parse({
+        id,
+        threadId,
+        turnId,
+        ordinal,
+        role,
+        content,
+        status: 'done',
+        createdAt: new Date(Date.parse(createdAt) + ordinal * 1_000).toISOString(),
+        updatedAt: new Date(Date.parse(createdAt) + ordinal * 1_000).toISOString(),
+      });
+      storage.saveChatMessageProjection(thread, message, `event-${id}`, 'content.completed');
+    };
+    saveMessage('root-user', rootTurnId, 0, 'user', 'Inspect this project');
+    saveMessage('root-assistant', rootTurnId, 1, 'assistant', 'Started an agent.');
+    saveMessage(
+      'legacy-hand-back',
+      continuationTurnId,
+      2,
+      'user',
+      'Agent "Inspect project" finished.\n\nLatest response:\nDone.',
+    );
+    saveMessage('root-final', continuationTurnId, 3, 'assistant', 'Final response');
+    thread = storage.saveChatThread({
+      ...storage.getChatThread(threadId)!,
+      messageCount: 2,
+      nextOrdinal: 4,
+      latestTurn: {
+        turnId: continuationTurnId,
+        state: 'done',
+        requestedAt: createdAt,
+        startedAt: createdAt,
+        completedAt: new Date(Date.parse(createdAt) + 3_000).toISOString(),
+        assistantMessageId: ChatMessageIdSchema.parse('root-final'),
+      },
+    });
+    assert.equal(thread.messageCount, 2);
+    storage.close();
+
+    const beforeMigration = new DatabaseSync(path);
+    beforeMigration.prepare('DELETE FROM schema_migrations WHERE version = 5').run();
+    beforeMigration.close();
+
+    storage = new RuntimeStorage(path);
+    const handBack = storage.getChatMessage(ChatMessageIdSchema.parse('legacy-hand-back'));
+    const finalResponse = storage.getChatMessage(ChatMessageIdSchema.parse('root-final'));
+    const repairedThread = storage.getChatThread(threadId);
+    assert.equal(handBack?.source, 'agent-notification');
+    assert.equal(handBack?.logicalTurnId, rootTurnId);
+    assert.equal(finalResponse?.logicalTurnId, rootTurnId);
+    assert.equal(repairedThread?.messageCount, 1);
+    assert.equal(repairedThread?.latestTurn?.turnId, rootTurnId);
+    storage.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('managed Chat Agent commands preserve hierarchy, order, and restart recovery', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-managed-agents');
+  const projectId = ProjectIdSchema.parse('project-managed-agents');
+  const createdAt = '2026-09-26T00:00:00.000Z';
+  storage.saveProject({
+    id: projectId,
+    name: 'Managed Agents',
+    rootPath: '/tmp/managed-agents',
+    vcs: 'none',
+    createdAt,
+    updatedAt: createdAt,
+  });
+  storage.syncWorkspaces(projectId, [
+    {
+      id: workspaceId,
+      projectId,
+      path: '/tmp/managed-agents',
+      branch: null,
+      head: null,
+      isMainWorktree: true,
+      availability: 'available',
+    },
+  ]);
+  const parent = storage.createChatThread(
+    ChatThreadSchema.parse({
+      id: 'parent-thread',
+      workspaceId,
+      title: 'Parent',
+      providerInstanceId: null,
+      modelId: null,
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      autoAcceptPermissions: false,
+      status: 'idle',
+      activeTurnId: null,
+      nextOrdinal: 0,
+      messageCount: 0,
+      configurationLocked: false,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    }),
+  );
+  const child = storage.createChatThread(
+    ChatThreadSchema.parse({
+      ...parent,
+      id: 'child-thread',
+      title: 'Child',
+      parentThreadId: parent.id,
+      createdBy: 'agent',
+    }),
+  );
+  assert.deepEqual(
+    storage.listChatChildThreads(parent.id).map(({ id }) => id),
+    [child.id],
+  );
+
+  storage.enqueueChatAgentCommand({
+    id: 'command-1',
+    parentThreadId: parent.id,
+    threadId: child.id,
+    rootThreadId: parent.id,
+    rootTurnId: TurnIdSchema.parse('root-turn'),
+    ownerTurnId: TurnIdSchema.parse('root-turn'),
+    kind: 'task',
+    prompt: 'First',
+    status: 'pending',
+    createdAt,
+    updatedAt: createdAt,
+  });
+  storage.enqueueChatAgentCommand({
+    id: 'command-2',
+    parentThreadId: parent.id,
+    threadId: child.id,
+    prompt: 'Second',
+    status: 'pending',
+    createdAt: '2026-09-26T00:00:01.000Z',
+    updatedAt: '2026-09-26T00:00:01.000Z',
+  });
+  assert.equal(storage.nextChatAgentCommand(child.id)?.id, 'command-1');
+  storage.updateChatAgentCommand('command-1', 'running');
+  assert.equal(storage.activeChatAgentCommand(child.id)?.id, 'command-1');
+  assert.deepEqual(
+    storage
+      .listActiveChatAgentCommands(parent.id, TurnIdSchema.parse('root-turn'))
+      .map(({ id }) => id),
+    ['command-1'],
+  );
+  assert.deepEqual(storage.prepareChatAgentCommandsForStartup(), [child.id]);
+  assert.equal(storage.nextChatAgentCommand(child.id)?.id, 'command-1');
+  assert.equal(storage.claimChatAgentNotification('notice-1', parent.id, child.id), true);
+  assert.equal(storage.claimChatAgentNotification('notice-1', parent.id, child.id), false);
+  storage.cancelChatAgentCommands(child.id);
+  assert.equal(storage.nextChatAgentCommand(child.id), undefined);
+  assert.equal(storage.activeChatAgentCommand(child.id), undefined);
+  storage.close();
 });
 
 test('runtime storage persists a full Provider snapshot independently from the legacy model catalog', () => {
@@ -729,7 +1343,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (5, datetime('now'));
+      INSERT INTO schema_migrations VALUES (6, datetime('now'));
     `);
     unsupported.close();
 
@@ -745,7 +1359,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
           version: number;
         }>
       ).map(({ version }) => version),
-      [5],
+      [6],
     );
     assert.equal(
       inspected
@@ -1005,6 +1619,38 @@ test('runtime storage accepts turn commands atomically and fences stale draft wr
     () => storage.updateChatDraft(threadId, drafted.draftRevision, 'stale'),
     /draft changed/,
   );
+
+  const logicalTurnId = TurnIdSchema.parse('logical-turn');
+  const waiting = storage.saveChatThread({
+    ...accepted.thread,
+    status: 'running',
+    agentTurn: { logicalTurnId, phase: 'waiting-agents' },
+    draft: 'keep this draft',
+  });
+  const notification = ChatMessageSchema.parse({
+    id: 'message-agent-notification',
+    threadId,
+    logicalTurnId,
+    ordinal: 1,
+    role: 'user',
+    source: 'agent-notification',
+    content: 'Agent finished.',
+    status: 'done',
+    createdAt: new Date(2).toISOString(),
+    updatedAt: new Date(2).toISOString(),
+  });
+  const continued = storage.acceptChatTurnCommand({
+    commandId: ChatCommandIdSchema.parse('command-agent-notification'),
+    messageEventId: 'event-agent-notification',
+    requestEventId: 'request-agent-notification',
+    message: notification,
+    allowRunning: true,
+  }).thread;
+  assert.equal(continued.messageCount, 1);
+  assert.equal(continued.title, 'hello');
+  assert.equal(continued.draft, 'keep this draft');
+  assert.equal(continued.draftRevision, waiting.draftRevision);
+  assert.equal(storage.getLatestChatUserMessageAt(threadId), message.createdAt);
   storage.close();
 });
 

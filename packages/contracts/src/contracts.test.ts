@@ -1165,6 +1165,58 @@ describe('runtime contracts', () => {
         ],
       }).success,
     ).toBeFalse();
+    expect(
+      WorkspaceSessionSchema.safeParse({
+        ...workspaceSession,
+        tabs: [
+          {
+            id: 'subagent-1',
+            kind: 'subagent',
+            title: 'Child task',
+            status: 'ready',
+            workspaceId: 'workspace-1',
+            parentThreadId: 'thread-1',
+            agentId: 'agent-1',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        activeTabId: 'subagent-1',
+        tabGroups: [
+          {
+            id: 'workspace-1:root',
+            tabIds: ['subagent-1'],
+            activeTabId: 'subagent-1',
+            previewTabId: 'subagent-1',
+          },
+        ],
+      }).success,
+    ).toBeTrue();
+    expect(
+      WorkspaceSessionSchema.safeParse({
+        ...workspaceSession,
+        tabs: [
+          {
+            id: 'obsolete-subagent-1',
+            kind: 'provider-agent',
+            title: 'Child task',
+            status: 'ready',
+            workspaceId: 'workspace-1',
+            parentThreadId: 'thread-1',
+            agentId: 'agent-1',
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        activeTabId: 'obsolete-subagent-1',
+        tabGroups: [
+          {
+            id: 'workspace-1:root',
+            tabIds: ['obsolete-subagent-1'],
+            activeTabId: 'obsolete-subagent-1',
+            previewTabId: null,
+          },
+        ],
+      }).success,
+    ).toBeFalse();
     const legacyBrowserHistory = WorkspaceSessionSchema.parse({
       ...workspaceSession,
       browser: { pendingReferences: [], recentUrls: ['https://example.com/'] },

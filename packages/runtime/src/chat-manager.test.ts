@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   CHAT_ACTIVITY_DETAIL_MAX_LENGTH,
   ChatActivitySchema,
+  ChatAgentDescriptorSchema,
   ChatMessageSchema,
   ChatThreadSchema,
   ProjectIdSchema,
@@ -12,8 +13,10 @@ import {
   TurnIdSchema,
   WorkspaceIdSchema,
   WorkspaceSessionSchema,
+  type ChatAgentDescriptor,
   type ChatMessage,
   type ChatThread,
+  type ProviderRuntimeEvent,
   type ProviderSession,
   type ThreadId,
   type TurnId,
@@ -46,7 +49,407 @@ test('formats Runtime-owned file paths as Provider-readable attachment context',
   ]);
 });
 
+describe('managed Agent lifecycle actions', () => {
+  const createdAt = '2026-01-01T00:00:00.000Z';
+
+  function threads() {
+    const parent = ChatThreadSchema.parse({
+      id: 'managed-action-parent',
+      workspaceId: 'managed-action-workspace',
+      title: 'Parent',
+      providerInstanceId: null,
+      modelId: null,
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const child = ChatThreadSchema.parse({
+      ...parent,
+      id: 'managed-action-child',
+      title: 'Child',
+      parentThreadId: parent.id,
+      createdBy: 'agent',
+      status: 'running',
+      activeTurnId: 'managed-action-turn',
+    });
+    return { parent, child };
+  }
+
+  test('detaches active work without canceling its queue', async () => {
+    const { parent, child } = threads();
+    let detached = child;
+    let canceled = false;
+    const storage = {
+      getChatThread: (id: ThreadId) => (id === parent.id ? parent : detached),
+      getChatSnapshot: (id: ThreadId) => ({
+        thread: id === parent.id ? parent : detached,
+        messages: [],
+        activities: [],
+      }),
+      getChatThreadSequence: () => 1,
+      getSession: () => undefined,
+      listChatChildThreads: (id: ThreadId) => (id === parent.id ? [detached] : []),
+      listPendingChatActivities: () => [],
+      activeChatAgentCommand: () => undefined,
+      nextChatAgentCommand: () => undefined,
+      listActiveChatAgentCommands: () => [],
+      listChatProviderAgents: () => [],
+      cancelChatAgentCommands: () => {
+        canceled = true;
+      },
+      detachChatAgent: (next: ChatThread) => {
+        detached = ChatThreadSchema.parse(next);
+        return detached;
+      },
+    };
+    const bus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-managed-detach'));
+    const manager = new ChatManager(storage as never, { list: () => [] } as never, bus);
+
+    await manager.manageAgent(
+      { action: 'detach', parentThreadId: parent.id, threadId: child.id },
+      {} as never,
+    );
+
+    expect(canceled).toBeFalse();
+    expect(detached.parentThreadId).toBeNull();
+    expect(detached.status).toBe('running');
+    expect(detached.activeTurnId).toBe(child.activeTurnId);
+    manager.close();
+    bus.close();
+  });
+
+  test('stops active work before archiving it', async () => {
+    const { parent, child } = threads();
+    let currentChild = child;
+    const actions: string[] = [];
+    const storage = {
+      getChatThread: (id: ThreadId) => (id === parent.id ? parent : currentChild),
+      getChatSnapshot: (id: ThreadId) => ({
+        thread: id === parent.id ? parent : currentChild,
+        messages: [],
+        activities: [],
+      }),
+      getChatThreadSequence: () => 1,
+      getSession: () => undefined,
+      listChatChildThreads: (id: ThreadId) => (id === parent.id ? [currentChild] : []),
+      listPendingChatActivities: () => [],
+      activeChatAgentCommand: () => undefined,
+      nextChatAgentCommand: () => undefined,
+      listActiveChatAgentCommands: () => [],
+      listChatProviderAgents: () => [],
+      cancelChatAgentCommands: () => actions.push('cancel-queue'),
+    };
+    const bus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-managed-archive'));
+    const manager = new ChatManager(storage as never, { list: () => [] } as never, bus);
+    (manager as any).interrupt = async () => {
+      actions.push('interrupt');
+      currentChild = ChatThreadSchema.parse({
+        ...currentChild,
+        status: 'interrupted',
+        activeTurnId: null,
+      });
+    };
+    (manager as any).manage = async () => {
+      actions.push('archive');
+      currentChild = ChatThreadSchema.parse({
+        ...currentChild,
+        archivedAt: '2026-01-01T00:00:01.000Z',
+      });
+      return { thread: currentChild, workspaceSession: null };
+    };
+
+    await manager.manageAgent(
+      { action: 'archive', parentThreadId: parent.id, threadId: child.id },
+      {} as never,
+    );
+
+    expect(actions).toEqual(['interrupt', 'cancel-queue', 'archive']);
+    expect(currentChild.archivedAt).toBe('2026-01-01T00:00:01.000Z');
+    manager.close();
+    bus.close();
+  });
+});
+
 describe('Chat manager recovery', () => {
+  test('keeps the logical Turn running after the Provider finishes while a managed child is active', () => {
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const threadId = ThreadIdSchema.parse('thread-agent-wait');
+    const turnId = TurnIdSchema.parse('turn-agent-wait');
+    let thread = ChatThreadSchema.parse({
+      id: threadId,
+      workspaceId: 'workspace-agent-wait',
+      title: 'Agent wait',
+      providerInstanceId: ProviderInstanceIdSchema.parse('codex'),
+      modelId: 'model',
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'running',
+      activeTurnId: turnId,
+      agentTurn: { logicalTurnId: turnId, phase: 'provider-running' },
+      latestTurn: {
+        turnId,
+        state: 'running',
+        requestedAt: createdAt,
+        startedAt: createdAt,
+        completedAt: null,
+        assistantMessageId: null,
+      },
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const storage = {
+      hasChatEvent: () => false,
+      getChatThreadSequence: () => 1,
+      getChatThread: () => thread,
+      getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
+      saveChatThread: (next: ChatThread) => {
+        thread = ChatThreadSchema.parse(next);
+        return thread;
+      },
+      listPendingChatActivities: () => [],
+      listActiveChatAgentCommands: () => [
+        {
+          id: 'child-command',
+          parentThreadId: threadId,
+          threadId: 'child-thread',
+          ownerTurnId: turnId,
+          kind: 'task',
+          prompt: 'Inspect',
+          status: 'running',
+          createdAt,
+          updatedAt: createdAt,
+        },
+      ],
+      activeChatAgentCommand: () => undefined,
+      listChatProviderAgents: () => [],
+      listChatChildThreads: () => [],
+      nextChatAgentCommand: () => undefined,
+    };
+    const bus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-agent-wait'));
+    const manager = new ChatManager(storage as never, { list: () => [] } as never, bus);
+
+    bus.publish({
+      eventId: 'parent-native-completed',
+      type: 'turn.completed',
+      createdAt: '2026-01-01T00:00:01.000Z',
+      provider: 'codex',
+      providerInstanceId: ProviderInstanceIdSchema.parse('codex'),
+      threadId,
+      turnId,
+      payload: {},
+    });
+
+    expect(thread).toMatchObject({
+      status: 'running',
+      activeTurnId: null,
+      agentTurn: { logicalTurnId: turnId, phase: 'waiting-agents' },
+      latestTurn: { turnId, state: 'running', completedAt: null },
+    });
+    manager.close();
+    bus.close();
+  });
+
+  test('finishes a waiting logical Turn after its last Provider child settles', () => {
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const threadId = ThreadIdSchema.parse('thread-provider-agent-wait');
+    const turnId = TurnIdSchema.parse('turn-provider-agent-wait');
+    let thread = ChatThreadSchema.parse({
+      id: threadId,
+      workspaceId: 'workspace-provider-agent-wait',
+      title: 'Provider Agent wait',
+      providerInstanceId: ProviderInstanceIdSchema.parse('claude'),
+      modelId: 'model',
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'running',
+      activeTurnId: null,
+      agentTurn: { logicalTurnId: turnId, phase: 'waiting-agents' },
+      latestTurn: {
+        turnId,
+        state: 'running',
+        requestedAt: createdAt,
+        startedAt: createdAt,
+        completedAt: null,
+        assistantMessageId: null,
+      },
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    let agent = ChatAgentDescriptorSchema.parse({
+      id: 'provider-child',
+      kind: 'provider',
+      workspaceId: thread.workspaceId,
+      parentThreadId: threadId,
+      parentAgentId: null,
+      originTurnId: turnId,
+      threadId: null,
+      providerInstanceId: 'claude',
+      providerKind: 'claude',
+      modelId: 'model',
+      title: 'Inspect',
+      detailMode: 'provider-timeline',
+      status: 'running',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const storage = {
+      hasChatEvent: () => false,
+      getChatThreadSequence: () => 1,
+      getChatThread: () => thread,
+      getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
+      saveChatThread: (next: ChatThread) => {
+        thread = ChatThreadSchema.parse(next);
+        return thread;
+      },
+      listPendingChatActivities: () => [],
+      listActiveChatAgentCommands: () => [],
+      activeChatAgentCommand: () => undefined,
+      nextChatAgentCommand: () => undefined,
+      listChatProviderAgents: () => [agent],
+      getChatProviderAgent: () => agent,
+      getChatProviderAgentSnapshot: () => ({
+        agent,
+        snapshotSequence: 1,
+        messages: [],
+        activities: [],
+      }),
+      saveChatProviderAgentProjection: (next: typeof agent) => {
+        agent = ChatAgentDescriptorSchema.parse(next);
+      },
+      listChatChildThreads: () => [],
+    };
+    const bus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-provider-agent-wait'));
+    const manager = new ChatManager(
+      storage as never,
+      { list: () => [{ instanceId: 'claude', kind: 'claude' }] } as never,
+      bus,
+    );
+
+    bus.publish({
+      eventId: 'provider-child-completed',
+      type: 'agent.completed',
+      createdAt: '2026-01-01T00:00:02.000Z',
+      provider: 'claude',
+      providerInstanceId: ProviderInstanceIdSchema.parse('claude'),
+      threadId,
+      turnId,
+      agentId: agent.id,
+      payload: { status: 'completed' },
+    });
+
+    expect(agent.status).toBe('completed');
+    expect(thread).toMatchObject({
+      status: 'idle',
+      activeTurnId: null,
+      agentTurn: null,
+      latestTurn: { turnId, state: 'done', completedAt: '2026-01-01T00:00:02.000Z' },
+    });
+    manager.close();
+    bus.close();
+  });
+
+  test('settles each internal continuation command while other children still run', () => {
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const threadId = ThreadIdSchema.parse('thread-agent-continuation');
+    const logicalTurnId = TurnIdSchema.parse('turn-agent-root');
+    const continuationTurnId = TurnIdSchema.parse('turn-agent-continuation');
+    let thread = ChatThreadSchema.parse({
+      id: threadId,
+      workspaceId: 'workspace-agent-continuation',
+      title: 'Agent continuation',
+      providerInstanceId: ProviderInstanceIdSchema.parse('codex'),
+      modelId: 'model',
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'running',
+      activeTurnId: continuationTurnId,
+      agentTurn: { logicalTurnId, phase: 'continuation-running' },
+      latestTurn: {
+        turnId: logicalTurnId,
+        state: 'running',
+        requestedAt: createdAt,
+        startedAt: createdAt,
+        completedAt: null,
+        assistantMessageId: null,
+      },
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const updates: Array<[string, string]> = [];
+    const notification = {
+      id: 'notification-command',
+      parentThreadId: threadId,
+      threadId,
+      ownerTurnId: logicalTurnId,
+      kind: 'notification' as const,
+      prompt: 'Agent finished',
+      status: 'running' as const,
+      createdAt,
+      updatedAt: createdAt,
+    };
+    const child = {
+      ...notification,
+      id: 'child-command',
+      threadId: ThreadIdSchema.parse('child-thread'),
+      kind: 'task' as const,
+      status: 'pending' as const,
+    };
+    const storage = {
+      hasChatEvent: () => false,
+      getChatThreadSequence: () => 1,
+      getChatThread: () => thread,
+      getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
+      saveChatThread: (next: ChatThread) => {
+        thread = ChatThreadSchema.parse(next);
+        return thread;
+      },
+      listPendingChatActivities: () => [],
+      listActiveChatAgentCommands: () => [notification, child],
+      activeChatAgentCommand: () => notification,
+      updateChatAgentCommand: (id: string, status: string) => updates.push([id, status]),
+      listChatProviderAgents: () => [],
+      listChatChildThreads: () => [],
+      nextChatAgentCommand: () => undefined,
+    };
+    const bus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-agent-continuation'));
+    const manager = new ChatManager(storage as never, { list: () => [] } as never, bus);
+
+    bus.publish({
+      eventId: 'continuation-completed',
+      type: 'turn.completed',
+      createdAt: '2026-01-01T00:00:01.000Z',
+      provider: 'codex',
+      providerInstanceId: ProviderInstanceIdSchema.parse('codex'),
+      threadId,
+      turnId: continuationTurnId,
+      payload: {},
+    });
+
+    expect(updates).toContainEqual(['notification-command', 'done']);
+    expect(thread).toMatchObject({
+      status: 'running',
+      activeTurnId: null,
+      agentTurn: { logicalTurnId, phase: 'waiting-agents' },
+    });
+    manager.close();
+    bus.close();
+  });
+
   test('reconciles an interrupted running Chat without eagerly recovering its native Session', async () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-recovery');
     const threadId = ThreadIdSchema.parse('thread-recovery');
@@ -279,6 +682,372 @@ describe('Chat manager recovery', () => {
     manager.close();
     eventBus.close();
   });
+
+  test('keeps terminal subagent status and bounds Provider presentation text', () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-subagent-projection');
+    const threadId = ThreadIdSchema.parse('thread-subagent-projection');
+    const turnId = TurnIdSchema.parse('turn-subagent-projection');
+    const providerInstanceId = ProviderInstanceIdSchema.parse('claude');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    let thread = ChatThreadSchema.parse({
+      id: threadId,
+      workspaceId,
+      title: 'Subagent projection',
+      providerInstanceId,
+      modelId: 'model',
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 0,
+      configurationLocked: true,
+      status: 'running',
+      activeTurnId: turnId,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    let storedAgent: ChatAgentDescriptor | undefined;
+    const storage = {
+      hasChatEvent: () => false,
+      getChatThreadSequence: () => 1,
+      listPendingChatActivities: () => [],
+      getChatThread: () => thread,
+      getChatSnapshot: () => ({ thread, messages: [], activities: [], agents: [] }),
+      getChatProviderAgent: () => storedAgent,
+      listChatProviderAgents: () => (storedAgent ? [storedAgent] : []),
+      getChatProviderAgentSnapshot: () => undefined,
+      saveChatProviderAgentProjection: (agent: ChatAgentDescriptor) => {
+        storedAgent = agent;
+      },
+    };
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-subagent'));
+    const manager = new ChatManager(
+      storage as never,
+      { list: () => [{ instanceId: providerInstanceId, kind: 'claude' }] } as never,
+      eventBus,
+    );
+    const longText = 'progress '.repeat(500);
+    const publish = (eventId: string, status: 'completed' | 'running') =>
+      eventBus.publish({
+        eventId,
+        type: status === 'completed' ? 'agent.completed' : 'agent.updated',
+        createdAt,
+        provider: 'claude',
+        providerInstanceId,
+        threadId,
+        turnId,
+        agentId: 'agent-tool',
+        itemId: 'agent-tool',
+        payload: {
+          title: 'Inspect implementation',
+          description: longText,
+          progress: longText,
+          status,
+        },
+      });
+
+    publish('agent-completed', 'completed');
+    publish('late-agent-progress', 'running');
+
+    const agent = manager.get(threadId).agents[0];
+    expect(agent).toMatchObject({ id: 'agent-tool', status: 'completed' });
+    expect(agent?.title.length).toBeLessThanOrEqual(160);
+    expect(agent?.description?.length).toBeLessThanOrEqual(2_000);
+    expect(agent?.progress?.length).toBeLessThanOrEqual(2_000);
+    manager.close();
+    eventBus.close();
+  });
+
+  test('does not turn managed Agent tool activity into duplicate Provider agents', () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-managed-agent-projection');
+    const threadId = ThreadIdSchema.parse('thread-managed-agent-projection');
+    const turnId = TurnIdSchema.parse('turn-managed-agent-projection');
+    const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    let thread = ChatThreadSchema.parse({
+      id: threadId,
+      workspaceId,
+      title: 'Managed Agent projection',
+      providerInstanceId,
+      modelId: 'model',
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 0,
+      configurationLocked: true,
+      status: 'running',
+      activeTurnId: turnId,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const activities = new Map<string, ReturnType<typeof ChatActivitySchema.parse>>();
+    const storage = {
+      getChatThreadSequence: () => 1,
+      listPendingChatActivities: () => [],
+      getChatThread: () => thread,
+      getChatActivity: (id: string) => activities.get(id),
+      getChatSnapshot: () => ({ thread, messages: [], activities: [...activities.values()] }),
+      listChatProviderAgents: () => [],
+      saveChatActivityProjection: (
+        next: ChatThread,
+        activity: ReturnType<typeof ChatActivitySchema.parse>,
+      ) => {
+        thread = next;
+        activities.set(activity.id, activity);
+      },
+    };
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-managed-agent'));
+    const manager = new ChatManager(
+      storage as never,
+      { list: () => [{ instanceId: providerInstanceId, kind: 'codex' }] } as never,
+      eventBus,
+    );
+
+    eventBus.publish({
+      eventId: 'managed-agent-tool-completed',
+      type: 'item.completed',
+      createdAt,
+      provider: 'codex',
+      providerInstanceId,
+      threadId,
+      turnId,
+      itemId: 'create-agent-call',
+      payload: {
+        toolName: 'create_agent',
+        toolCallId: 'create-agent-call',
+        itemType: 'subagent',
+        action: 'tool',
+        title: 'Create Agent',
+        status: 'completed',
+      },
+    });
+
+    expect(manager.get(threadId).agents).toEqual([]);
+    manager.close();
+    eventBus.close();
+  });
+
+  test('uses durable Provider agents instead of re-projecting parent timeline activities', () => {
+    const thread = ChatThreadSchema.parse({
+      id: 'thread-durable-agent',
+      workspaceId: 'workspace-durable-agent',
+      title: 'Durable Provider Agent',
+      providerInstanceId: 'codex',
+      modelId: 'model',
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 0,
+      configurationLocked: true,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    const storedAgent = ChatAgentDescriptorSchema.parse({
+      id: 'native-child',
+      kind: 'provider',
+      workspaceId: thread.workspaceId,
+      parentThreadId: thread.id,
+      parentAgentId: null,
+      threadId: null,
+      providerInstanceId: 'codex',
+      providerKind: 'codex',
+      modelId: 'model',
+      title: 'Native child',
+      description: 'Inspect the project',
+      subtitle: null,
+      detailMode: 'provider-timeline',
+      status: 'completed',
+      progress: null,
+      createdAt: thread.createdAt,
+      updatedAt: thread.updatedAt,
+    });
+    const phantomRoot = ChatAgentDescriptorSchema.parse({
+      ...storedAgent,
+      id: 'native-root',
+      title: 'Root thread',
+    });
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-durable-agent'));
+    const manager = new ChatManager(
+      {
+        getSession: () => ({ resumeCursor: { provider: 'codex', threadId: 'native-root' } }),
+        listChatProviderAgents: () => [storedAgent, phantomRoot],
+      } as never,
+      { list: () => [] } as never,
+      eventBus,
+    );
+    const duplicateActivity = ChatActivitySchema.parse({
+      id: 'duplicate-agent-activity',
+      threadId: thread.id,
+      turnId: 'turn-durable-agent',
+      ordinal: 0,
+      kind: 'tool',
+      eventType: 'item.completed',
+      title: 'Used agent',
+      status: 'done',
+      toolCallId: 'duplicate-agent-activity',
+      payload: {
+        toolName: 'spawnAgent',
+        toolCallId: 'duplicate-agent-activity',
+        itemType: 'subagent',
+        action: 'tool',
+        status: 'completed',
+      },
+      createdAt: thread.createdAt,
+      updatedAt: thread.updatedAt,
+    });
+
+    expect(
+      (manager as any).listProviderAgentDescriptors({ thread, activities: [duplicateActivity] }),
+    ).toEqual([storedAgent]);
+    manager.close();
+    eventBus.close();
+  });
+});
+
+test('projects Provider child messages and tools into one durable read-only timeline', () => {
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const workspaceId = WorkspaceIdSchema.parse('workspace-provider-child');
+  const threadId = ThreadIdSchema.parse('thread-provider-child');
+  const turnId = TurnIdSchema.parse('turn-provider-child');
+  const providerInstanceId = ProviderInstanceIdSchema.parse('claude');
+  const thread = ChatThreadSchema.parse({
+    id: threadId,
+    workspaceId,
+    title: 'Provider child',
+    providerInstanceId,
+    modelId: 'claude-test',
+    runtimeMode: 'provider-default',
+    interactionMode: 'default',
+    messageCount: 0,
+    configurationLocked: true,
+    status: 'running',
+    activeTurnId: turnId,
+    draft: '',
+    createdAt,
+    updatedAt: createdAt,
+  });
+  let sequence = 0;
+  const agents = new Map<string, any>();
+  const messages = new Map<string, ChatMessage>();
+  const activities = new Map<string, ReturnType<typeof ChatActivitySchema.parse>>();
+  const storage = {
+    hasChatEvent: () => false,
+    getChatThread: () => thread,
+    getChatThreadSequence: () => sequence,
+    getChatSnapshot: () => ({
+      snapshotSequence: sequence,
+      thread,
+      messages: [],
+      activities: [],
+      agents: [],
+    }),
+    listPendingChatActivities: () => [],
+    listChatProviderAgents: () => [...agents.values()],
+    getChatProviderAgent: (_parent: string, id: string) => agents.get(id),
+    getChatProviderAgentNextOrdinal: () => messages.size + activities.size,
+    getChatProviderAgentMessage: (_parent: string, _agent: string, id: string) => messages.get(id),
+    getChatProviderAgentActivity: (_parent: string, _agent: string, id: string) =>
+      activities.get(id),
+    getChatProviderAgentSnapshot: (_parent: string, id: string) => {
+      const agent = agents.get(id);
+      return agent
+        ? {
+            agent,
+            snapshotSequence: sequence,
+            messages: [...messages.values()],
+            activities: [...activities.values()],
+          }
+        : undefined;
+    },
+    saveChatProviderAgentProjection: (agent: any, _eventId: string, _type: string, item?: any) => {
+      sequence += 1;
+      agents.set(agent.id, agent);
+      if (item?.role) messages.set(item.id, item);
+      else if (item?.kind) activities.set(item.id, item);
+    },
+  };
+  const bus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-provider-child'));
+  const manager = new ChatManager(
+    storage as never,
+    { list: () => [{ instanceId: providerInstanceId, kind: 'claude' }] } as never,
+    bus,
+  );
+  const publish = (
+    eventId: string,
+    type: ProviderRuntimeEvent['type'],
+    payload: Record<string, unknown>,
+    itemId?: string,
+  ) => {
+    const event: ProviderRuntimeEvent = {
+      eventId,
+      type,
+      createdAt,
+      provider: 'claude',
+      providerInstanceId,
+      threadId,
+      turnId,
+      agentId: 'agent-1',
+      ...(itemId ? { itemId } : {}),
+      payload,
+    };
+    bus.publish(event);
+  };
+
+  publish('agent-started', 'agent.started', {
+    title: 'Explore',
+    description: 'Inspect the implementation',
+    prompt: 'Inspect the implementation',
+    status: 'running',
+  });
+  publish(
+    'tool-started',
+    'item.started',
+    {
+      toolName: 'Read',
+      toolCallId: 'read-1',
+      itemType: 'file-read',
+      action: 'read',
+      target: 'README.md',
+      status: 'inProgress',
+    },
+    'read-1',
+  );
+  publish(
+    'tool-completed',
+    'item.completed',
+    {
+      toolName: 'Read',
+      toolCallId: 'read-1',
+      itemType: 'file-read',
+      action: 'read',
+      target: 'README.md',
+      detail: 'README contents',
+      status: 'completed',
+    },
+    'read-1',
+  );
+  publish('answer', 'content.completed', {
+    stream: 'assistant',
+    blockId: 'answer-1',
+    delta: '# Final report',
+  });
+  publish('agent-completed', 'agent.completed', {
+    status: 'completed',
+    summary: '# Final report',
+  });
+
+  const detail = manager.readAgent(threadId, 'agent-1');
+  expect(detail.agent.status).toBe('completed');
+  expect(detail.messages.map(({ content }) => content)).toEqual([
+    'Inspect the implementation',
+    '# Final report',
+  ]);
+  expect(detail.activities).toHaveLength(1);
+  expect(detail.activities[0]).toMatchObject({ status: 'done', toolCallId: 'read-1' });
+
+  manager.close();
+  bus.close();
 });
 
 describe('Chat context compaction', () => {
@@ -1195,6 +1964,181 @@ describe('Chat Plan implementation', () => {
 });
 
 describe('Agent history import', () => {
+  test('preserves the native model when live model discovery is unavailable', () => {
+    const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-history-model'));
+    let models: Array<{
+      id: string;
+      availability: 'available' | 'unavailable';
+      isDefault: boolean;
+    }> = [];
+    const manager = new ChatManager(
+      {} as never,
+      {
+        listSettings: () => [
+          {
+            config: { instanceId: 'codex' },
+            snapshot: { status: 'error', models },
+          },
+        ],
+        getApplicationSettings: () => ({
+          defaultChatModel: {
+            instanceId: 'codex',
+            model: 'gpt-configured',
+            options: { reasoningEffort: 'high' },
+          },
+        }),
+      } as never,
+      eventBus,
+    );
+    const resolve = (
+      manager as unknown as {
+        historyModelSelection(
+          instanceId: string,
+          nativeModel?: string,
+        ): {
+          instanceId: string;
+          model: string;
+          options: Record<string, unknown>;
+        };
+      }
+    ).historyModelSelection.bind(manager);
+
+    expect(resolve('codex', 'gpt-native')).toEqual({
+      instanceId: 'codex',
+      model: 'gpt-native',
+      options: {},
+    });
+    expect(resolve('codex')).toEqual({
+      instanceId: 'codex',
+      model: 'gpt-configured',
+      options: { reasoningEffort: 'high' },
+    });
+    models = [{ id: 'gpt-native', availability: 'unavailable', isDefault: true }];
+    expect(() => resolve('codex', 'gpt-native')).toThrow('no usable fallback');
+
+    manager.close();
+    eventBus.close();
+  });
+
+  test('keeps Provider-injected agent hand-backs inside the preceding logical Turn', async () => {
+    const threadId = ThreadIdSchema.parse('thread-agent-hand-back-history');
+    const eventBus = new RuntimeEventBus(
+      RuntimeInstanceIdSchema.parse('runtime-agent-hand-back-history'),
+    );
+    const manager = new ChatManager(
+      {
+        getProviderTurnIdByNativeTurn: () => undefined,
+        getProviderHistoryProjection: () => undefined,
+        getChatMessage: () => undefined,
+      } as never,
+      {} as never,
+      eventBus,
+    );
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const projected = await (
+      manager as unknown as {
+        projectProviderHistory(
+          instanceId: string,
+          nativeSessionId: string,
+          targetThreadId: ThreadId,
+          transcript: {
+            messages: Array<{
+              key: string;
+              nativeTurnId: string;
+              sourceOrdinal: number;
+              role: 'user' | 'assistant';
+              source?: 'agent-notification';
+              content: string;
+              createdAt: string;
+            }>;
+            activities: Array<{
+              key: string;
+              nativeTurnId: string;
+              sourceOrdinal: number;
+              kind: 'status';
+              title: string;
+              status: 'resolved';
+              createdAt: string;
+            }>;
+          },
+        ): Promise<{
+          messages: Array<{ value: ChatMessage }>;
+          activities: Array<{ value: { turnId?: TurnId; logicalTurnId?: TurnId } }>;
+        }>;
+      }
+    ).projectProviderHistory('codex', 'native-session', threadId, {
+      messages: [
+        {
+          key: 'root-user',
+          nativeTurnId: 'native-root-turn',
+          sourceOrdinal: 0,
+          role: 'user',
+          content: 'Inspect this project',
+          createdAt,
+        },
+        {
+          key: 'root-assistant',
+          nativeTurnId: 'native-root-turn',
+          sourceOrdinal: 1,
+          role: 'assistant',
+          content: 'Started an agent.',
+          createdAt,
+        },
+        {
+          key: 'agent-hand-back',
+          nativeTurnId: 'native-continuation-turn',
+          sourceOrdinal: 2,
+          role: 'user',
+          source: 'agent-notification',
+          content: 'Agent finished.',
+          createdAt,
+        },
+        {
+          key: 'root-final',
+          nativeTurnId: 'native-continuation-turn',
+          sourceOrdinal: 4,
+          role: 'assistant',
+          content: 'Final response',
+          createdAt,
+        },
+      ],
+      activities: [
+        {
+          key: 'continuation-tool',
+          nativeTurnId: 'native-continuation-turn',
+          sourceOrdinal: 3,
+          kind: 'status',
+          title: 'Continued work',
+          status: 'resolved',
+          createdAt,
+        },
+      ],
+    });
+
+    const logicalTurnId = projected.messages[0]?.value.turnId;
+    expect(logicalTurnId).toBeDefined();
+    expect(projected.messages.map(({ value }) => value.turnId)).toEqual([
+      logicalTurnId,
+      logicalTurnId,
+      logicalTurnId,
+      logicalTurnId,
+    ]);
+    expect(projected.messages.map(({ value }) => value.logicalTurnId)).toEqual([
+      logicalTurnId,
+      logicalTurnId,
+      logicalTurnId,
+      logicalTurnId,
+    ]);
+    expect(projected.messages[2]?.value.source).toBe('agent-notification');
+    expect(projected.activities[0]?.value).toMatchObject({
+      turnId: logicalTurnId,
+      logicalTurnId,
+    });
+
+    manager.close();
+    eventBus.close();
+  });
+
   test('settles the imported Thread while retaining a lazily recoverable native Session', async () => {
     const projectId = ProjectIdSchema.parse('project-history-import');
     const workspaceId = WorkspaceIdSchema.parse('workspace-history-import');

@@ -4,6 +4,8 @@ import {
   getSessionMessages,
   listSessions,
   query,
+  createSdkMcpServer,
+  tool,
 } from '@anthropic-ai/claude-agent-sdk';
 import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import type {
@@ -63,6 +65,11 @@ import {
   toolPresentation,
 } from './shared';
 import type { CommandResult } from './shared';
+import {
+  CHAT_AGENT_TOOLS,
+  runChatAgentTool,
+  type ChatAgentToolExecutor,
+} from '../chat-agent-tools.ts';
 import { inspectNativeSessionProcess } from './native-session-access.ts';
 import { CLAUDE_ULTRACODE_EFFORT, claudeModelsFromSdk } from './claude-model-catalog.ts';
 
@@ -71,12 +78,14 @@ type ClaudeHistoryReader = typeof getSessionMessages;
 interface ClaudeContext {
   planToolIds?: Set<string>;
   streamingMessageId?: string;
+  sidechainMessageIds: Map<string, string>;
   session: ProviderSession;
   promptQueue: AsyncQueue<unknown>;
   queryRuntime: any;
   pendingApprovals: Map<string, DecisionResolver>;
   pendingUserInputs: Map<string, DecisionResolver>;
   activeTools: Map<string, { toolName: string; input: unknown }>;
+  taskAgentIds: Map<string, string>;
   contextUsedTokens?: number;
   contextMaxTokens?: number;
   requestInputTokens?: number;
@@ -118,6 +127,9 @@ function claudeResultContextWindow(value: unknown): number | undefined {
   });
   return windows.length > 0 ? Math.max(...windows) : undefined;
 }
+
+/** SDK MCP server key; Claude exposes its tools as `mcp__<key>__<tool>`. */
+const CLAUDE_AGENT_MCP_SERVER = 'hearth_agents';
 
 const CLAUDE_SUBSCRIPTION_LABELS: Readonly<Record<string, string>> = {
   claudemaxsubscription: 'Claude Max Subscription',
@@ -318,6 +330,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   constructor(
     readonly config: ProviderInstanceConfig,
     private readonly historyReader: ClaudeHistoryReader = getSessionMessages,
+    private readonly chatAgentTools?: ChatAgentToolExecutor,
   ) {}
 
   /** Lists top-level sessions scoped by the SDK to the selected Workspace directory. */
@@ -710,6 +723,13 @@ export class ClaudeAdapter implements ProviderAdapter {
         enableFileCheckpointing: true,
         canUseTool,
         permissionMode,
+        ...(this.chatAgentTools
+          ? {
+              allowedTools: CHAT_AGENT_TOOLS.map(
+                ({ name }) => `mcp__${CLAUDE_AGENT_MCP_SERVER}__${name}`,
+              ),
+            }
+          : {}),
         ...(permissionMode === 'bypassPermissions'
           ? { allowDangerouslySkipPermissions: true }
           : {}),
@@ -724,6 +744,11 @@ export class ClaudeAdapter implements ProviderAdapter {
             }
           : {}),
         ...(thinking ? { thinking } : {}),
+        ...(this.chatAgentTools
+          ? {
+              mcpServers: { [CLAUDE_AGENT_MCP_SERVER]: this.managedAgentMcpServer(input.threadId) },
+            }
+          : {}),
         ...(this.extraArgs() ? { extraArgs: this.extraArgs() } : {}),
         ...(resume ? { resume } : { sessionId }),
         ...(resumeSessionAt ? { resumeSessionAt } : {}),
@@ -753,6 +778,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       pendingApprovals,
       pendingUserInputs,
       activeTools: new Map(),
+      taskAgentIds: new Map(),
+      sidechainMessageIds: new Map(),
       consumeTask: Promise.resolve(),
     } as ClaudeContext;
     this.sessions.set(input.threadId, context);
@@ -766,6 +793,21 @@ export class ClaudeAdapter implements ProviderAdapter {
       ),
     );
     return session;
+  }
+
+  private managedAgentMcpServer(threadId: ThreadId) {
+    const execute = this.chatAgentTools!;
+    return createSdkMcpServer({
+      name: 'hearth-agents',
+      version: '1.0.0',
+      alwaysLoad: true,
+      tools: CHAT_AGENT_TOOLS.map((spec) =>
+        tool(spec.name, spec.description, spec.shape, async (input: Record<string, unknown>) => {
+          const { text, isError } = await runChatAgentTool(execute, threadId, spec.name, input);
+          return { content: [{ type: 'text' as const, text }], ...(isError ? { isError } : {}) };
+        }),
+      ),
+    });
   }
 
   /** Converts validated line-based launch arguments to the SDK's flag map. */
@@ -1208,14 +1250,186 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (usedTokens !== undefined) this.emitContextUsage(context, usedTokens, turnId, maxTokens);
   }
 
+  /** Routes one Claude sidechain frame into the owning Provider child timeline. */
+  private handleSidechainMessage(
+    context: ClaudeContext,
+    record: Record<string, unknown>,
+    agentId: string,
+  ): void {
+    const type = readString(record, 'type');
+    const turnId = context.session.activeTurnId ?? TurnIdSchema.parse(`agent:${agentId}`);
+    const refs = {
+      threadId: context.session.threadId,
+      turnId,
+      agentId,
+    };
+    const sidechainMessageIds = (context.sidechainMessageIds ??= new Map());
+    if (type === 'stream_event') {
+      const event = asRecord(record.event) ?? {};
+      const eventType = readString(event, 'type');
+      if (eventType === 'message_start') {
+        const messageId = readString(asRecord(event.message), 'id') ?? readString(record, 'uuid');
+        if (messageId) sidechainMessageIds.set(agentId, messageId);
+      }
+      const block = asRecord(event.content_block);
+      if (eventType === 'content_block_start' && block?.type === 'tool_use') {
+        const itemId = readString(block, 'id');
+        const toolName = readString(block, 'name') ?? 'Tool';
+        if (itemId) context.activeTools.set(itemId, { toolName, input: block.input });
+        this.queue.push(
+          toolActivityEvent(
+            this.config,
+            'item.started',
+            {
+              toolName,
+              ...(itemId ? { toolCallId: itemId } : {}),
+              itemType: toolItemType(toolName),
+              ...toolPresentation(toolName, block.input),
+              status: 'inProgress',
+              data: { item: block },
+            },
+            { ...refs, itemId },
+          ),
+        );
+      }
+      const delta = asRecord(event.delta);
+      const deltaType = readString(delta, 'type');
+      const text =
+        deltaType === 'text_delta'
+          ? readString(delta, 'text')
+          : deltaType === 'thinking_delta'
+            ? readString(delta, 'thinking')
+            : undefined;
+      if (text) {
+        const messageId = sidechainMessageIds.get(agentId) ?? readString(record, 'uuid') ?? agentId;
+        const blockIndex = typeof event.index === 'number' ? String(event.index) : '0';
+        this.queue.push(
+          contentDeltaEvent(
+            this.config,
+            {
+              delta: text,
+              stream: deltaType === 'thinking_delta' ? 'reasoning' : 'assistant',
+              blockId: `${messageId}:${blockIndex}`,
+            },
+            { ...refs, itemId: messageId },
+          ),
+        );
+      }
+      return;
+    }
+
+    const messageBody = asRecord(record.message);
+    const content = Array.isArray(messageBody?.content) ? messageBody.content : [];
+    if (type === 'assistant') {
+      const messageId =
+        readString(messageBody, 'id') ??
+        sidechainMessageIds.get(agentId) ??
+        readString(record, 'uuid') ??
+        agentId;
+      const progress: string[] = [];
+      for (const [index, value] of content.entries()) {
+        const item = asRecord(value);
+        const text =
+          item?.type === 'text'
+            ? readString(item, 'text')
+            : item?.type === 'thinking'
+              ? readString(item, 'thinking')
+              : undefined;
+        if (text !== undefined) {
+          this.queue.push(
+            runtimeEvent(
+              this.config,
+              'content.completed',
+              {
+                delta: text,
+                stream: item?.type === 'thinking' ? 'reasoning' : 'assistant',
+                blockId: `${messageId}:${index}`,
+              },
+              { ...refs, itemId: messageId },
+            ),
+          );
+          if (item?.type === 'text' && text.trim()) progress.push(text.trim());
+        }
+        if (item?.type === 'tool_use') {
+          const itemId = readString(item, 'id');
+          const toolName = readString(item, 'name') ?? 'Tool';
+          if (itemId) context.activeTools.set(itemId, { toolName, input: item.input });
+          this.queue.push(
+            toolActivityEvent(
+              this.config,
+              'item.started',
+              {
+                toolName,
+                ...(itemId ? { toolCallId: itemId } : {}),
+                itemType: toolItemType(toolName),
+                ...toolPresentation(toolName, item.input),
+                status: 'inProgress',
+                data: { item },
+              },
+              { ...refs, itemId },
+            ),
+          );
+        }
+      }
+      if (progress.length > 0)
+        this.queue.push(
+          toolActivityEvent(
+            this.config,
+            'item.updated',
+            {
+              toolName: 'agent',
+              toolCallId: agentId,
+              itemType: 'subagent',
+              action: 'tool',
+              outputDelta: `${progress.join('\n\n')}\n`,
+              status: 'inProgress',
+              data: { agentId },
+            },
+            {
+              threadId: context.session.threadId,
+              turnId,
+              itemId: agentId,
+            },
+          ),
+        );
+      return;
+    }
+
+    if (type !== 'user') return;
+    for (const value of content) {
+      const item = asRecord(value);
+      if (item?.type !== 'tool_result') continue;
+      const itemId = readString(item, 'tool_use_id');
+      const activeTool = itemId ? context.activeTools.get(itemId) : undefined;
+      const toolName = activeTool?.toolName ?? readString(item, 'tool_name') ?? 'Tool';
+      this.queue.push(
+        toolActivityEvent(
+          this.config,
+          'item.completed',
+          {
+            toolName,
+            ...(itemId ? { toolCallId: itemId } : {}),
+            itemType: toolItemType(toolName),
+            ...toolPresentation(toolName, activeTool?.input),
+            status: item?.is_error === true ? 'failed' : 'completed',
+            ...toolResultDetail(item),
+            data: { item },
+          },
+          { ...refs, itemId },
+        ),
+      );
+      if (itemId) context.activeTools.delete(itemId);
+    }
+  }
+
   private async handleMessage(context: ClaudeContext, message: unknown): Promise<void> {
     const record = asRecord(message) ?? {};
     const type = readString(record, 'type');
-    if (
-      typeof record?.parent_tool_use_id === 'string' &&
-      ['assistant', 'user', 'stream_event'].includes(type ?? '')
-    )
+    const parentToolUseId = readString(record, 'parent_tool_use_id');
+    if (parentToolUseId) {
+      this.handleSidechainMessage(context, record, parentToolUseId);
       return;
+    }
     const subtype = readString(record, 'subtype');
     const kind = subtype ?? type;
     const turnId = context.session.activeTurnId;
@@ -1467,17 +1681,11 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
     } else if (
       kind === 'tool_progress' ||
+      kind === 'task_started' ||
+      kind === 'task_updated' ||
       kind === 'task_progress' ||
       kind === 'task_notification'
     ) {
-      this.queue.push(
-        runtimeEvent(
-          this.config,
-          'claude.task.updated',
-          { message: record },
-          { threadId: context.session.threadId, turnId },
-        ),
-      );
       if (kind === 'tool_progress') {
         const itemId = readString(record, 'tool_use_id');
         const activeTool = itemId ? context.activeTools.get(itemId) : undefined;
@@ -1503,13 +1711,94 @@ export class ClaudeAdapter implements ProviderAdapter {
           ),
         );
       }
-      if (readString(record, 'subagent_type') || readString(record, 'agent_id')) {
+      if (kind !== 'tool_progress') {
+        const taskId = readString(record, 'task_id');
+        const announcedToolId = readString(record, 'tool_use_id');
+        const taskType = readString(record, 'task_type');
+        const declared =
+          kind === 'task_started' &&
+          record.skip_transcript !== true &&
+          Boolean(announcedToolId) &&
+          (taskType === 'local_agent' ||
+            taskType === 'local_workflow' ||
+            (!taskType && Boolean(readString(record, 'subagent_type'))));
+        if (declared && taskId && announcedToolId)
+          context.taskAgentIds.set(taskId, announcedToolId);
+        const toolCallId =
+          (taskId ? context.taskAgentIds.get(taskId) : undefined) ??
+          (declared ? announcedToolId : undefined);
+        if (!toolCallId) return;
+        const patch = asRecord(record.patch);
+        const nativeStatus = readString(patch, 'status') ?? readString(record, 'status');
+        const status =
+          nativeStatus === 'failed'
+            ? 'failed'
+            : nativeStatus === 'stopped' || nativeStatus === 'killed'
+              ? 'stopped'
+              : nativeStatus === 'completed'
+                ? 'completed'
+                : 'inProgress';
+        const description = readString(record, 'description') ?? readString(patch, 'description');
+        const summary = readString(record, 'summary');
+        const subagentType = readString(record, 'subagent_type');
+        const prompt = readString(record, 'prompt');
+        const agentEventType =
+          kind === 'task_started'
+            ? 'agent.started'
+            : status === 'completed'
+              ? 'agent.completed'
+              : status === 'failed'
+                ? 'agent.failed'
+                : status === 'stopped'
+                  ? 'agent.canceled'
+                  : 'agent.updated';
         this.queue.push(
           runtimeEvent(
             this.config,
-            'claude.subagent.updated',
-            { message: record },
-            { threadId: context.session.threadId, turnId },
+            agentEventType,
+            {
+              status,
+              ...(description ? { description, title: description } : {}),
+              ...(prompt ? { prompt } : {}),
+              ...(summary ? { summary } : {}),
+              ...(subagentType ? { subagentType, subtitle: subagentType } : {}),
+              ...(record.usage && typeof record.usage === 'object' ? { usage: record.usage } : {}),
+            },
+            {
+              threadId: context.session.threadId,
+              turnId,
+              agentId: toolCallId,
+              itemId: toolCallId,
+            },
+          ),
+        );
+        this.queue.push(
+          toolActivityEvent(
+            this.config,
+            status === 'inProgress'
+              ? kind === 'task_started'
+                ? 'item.started'
+                : 'item.updated'
+              : 'item.completed',
+            {
+              toolName: 'agent',
+              toolCallId,
+              itemType: 'subagent',
+              action: 'tool',
+              ...(description ? { title: description } : {}),
+              ...(summary ? { outputDelta: `${summary}\n` } : {}),
+              status,
+              data: {
+                agentId: toolCallId,
+                ...(taskId ? { taskId } : {}),
+                ...(description ? { description } : {}),
+                ...(subagentType ? { subagentType } : {}),
+                ...(record.usage && typeof record.usage === 'object'
+                  ? { usage: record.usage }
+                  : {}),
+              },
+            },
+            { threadId: context.session.threadId, turnId, itemId: toolCallId },
           ),
         );
       }

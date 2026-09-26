@@ -8,6 +8,11 @@ import {
   type RuntimeRequest,
   type WorkspaceId,
   type WorkspaceRemovalBlocker,
+  type ThreadId,
+  ThreadIdSchema,
+  ChatAgentCreateInputSchema,
+  ChatAgentPromptInputSchema,
+  ChatAgentActionInputSchema,
 } from '@hearth/contracts';
 import { RuntimeEventBus } from './event-bus';
 import { SessionSnapshotStore } from './session-store';
@@ -28,6 +33,8 @@ import { AgentNavigation } from './agent-navigation.ts';
 import { HearthRuntimeError } from './errors.ts';
 import { KeyedOperationQueue } from './keyed-operation-queue.ts';
 import { ProjectIconCache } from './project-icon-cache.ts';
+import type { ChatAgentToolName } from './chat-agent-tools.ts';
+import { ChatAgentMcpServer } from './chat-agent-mcp-server.ts';
 
 /** Coordinates the first-stage product modules exposed over the runtime seam. */
 export class RuntimeHost {
@@ -46,6 +53,9 @@ export class RuntimeHost {
   readonly chat: ChatManager;
   readonly navigation: AgentNavigation;
   readonly browserLocalServers: BrowserLocalServerManager;
+  private readonly chatAgentToolServer = new ChatAgentMcpServer((parentThreadId, tool, input) =>
+    this.executeChatAgentTool(parentThreadId, tool, input),
+  );
   private readonly internalProcesses = new InternalProcessRegistry();
   private readonly startedAt = new Date().toISOString();
   private projectRefreshPromise?: Promise<ProjectWithWorkspaces[]>;
@@ -72,6 +82,11 @@ export class RuntimeHost {
       this.events,
       undefined,
       this.internalProcesses,
+      {
+        execute: (parentThreadId, tool, input) =>
+          this.executeChatAgentTool(parentThreadId, tool, input),
+        mcpEndpoint: (threadId) => this.chatAgentToolServer.endpoint(threadId),
+      },
     );
     this.files = new FileManager(this.storage, this.events);
     this.git = new GitManager(this.storage, this.events);
@@ -107,6 +122,38 @@ export class RuntimeHost {
     await this.chat.start(this.sessions);
     this.navigation.start();
     await this.agentSessions.start(this.providers.getApplicationSettings().agentStatusHooksEnabled);
+  }
+
+  private async executeChatAgentTool(
+    parentThreadId: ThreadId,
+    tool: ChatAgentToolName,
+    input: Record<string, unknown>,
+  ): Promise<unknown> {
+    if (tool === 'create_agent')
+      return this.chat.createAgent(
+        ChatAgentCreateInputSchema.parse({
+          parentThreadId,
+          title: input.title,
+          prompt: input.prompt,
+        }),
+      );
+    if (tool === 'send_agent_input')
+      return this.chat.promptAgent(
+        ChatAgentPromptInputSchema.parse({
+          parentThreadId,
+          threadId: ThreadIdSchema.parse(input.agent_id),
+          prompt: input.prompt,
+        }),
+      );
+    if (tool === 'list_agents') return this.chat.listAgents(parentThreadId);
+    return this.chat.manageAgent(
+      ChatAgentActionInputSchema.parse({
+        parentThreadId,
+        threadId: ThreadIdSchema.parse(input.agent_id),
+        action: input.action,
+      }),
+      this.sessions,
+    );
   }
 
   /** Refreshes repository metadata without making it part of Runtime readiness. */
@@ -305,6 +352,16 @@ export class RuntimeHost {
         return this.commitMessages.cancel(request.params.workspaceId);
       case 'chat.manage':
         return this.chat.manage(request.params, this.sessions);
+      case 'chat.agents.create':
+        return this.chat.createAgent(request.params);
+      case 'chat.agents.prompt':
+        return this.chat.promptAgent(request.params);
+      case 'chat.agents.list':
+        return this.chat.listAgents(request.params.parentThreadId);
+      case 'chat.agents.read':
+        return this.chat.readAgent(request.params.parentThreadId, request.params.agentId);
+      case 'chat.agents.action':
+        return this.chat.manageAgent(request.params, this.sessions);
       case 'chat.action':
         return this.chat.action(request.params.threadId, request.params.input);
       case 'chat.attachments.import':
@@ -571,6 +628,7 @@ export class RuntimeHost {
     await this.terminals.closeAll();
     this.chat.close();
     await this.providers.dispose();
+    await this.chatAgentToolServer.close();
     await this.files.close();
     await this.git.close();
     await this.agentSessions.close();

@@ -4,6 +4,7 @@ import {
 } from '@hearth/contracts';
 import type { NativeHistoryActivity, NativeHistoryMessage } from './provider-adapter.ts';
 import { toolItemType, toolPresentation } from './providers/shared.ts';
+import { isChatSystemMessage } from './chat-system-message.ts';
 
 /** Converts provider timestamps to stable ISO values while tolerating missing historical metadata. */
 export function historyTimestamp(value: unknown, fallback = new Date(0).toISOString()): string {
@@ -265,6 +266,9 @@ export function normalizeHistoryMessage(
         key: blockKey,
         sourceOrdinal: nextSourceOrdinal++,
         role: normalizedRole,
+        ...(normalizedRole === 'user' && isChatSystemMessage(text)
+          ? { source: 'agent-notification' as const }
+          : {}),
         content: text,
         createdAt,
       });

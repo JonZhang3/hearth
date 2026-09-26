@@ -164,7 +164,8 @@ export function canPlaceWorkspaceTabInSidebar(tab: WorkspaceTab): boolean {
     tab.kind === 'terminal' ||
     tab.kind === 'browser' ||
     tab.kind === 'file' ||
-    tab.kind === 'git-diff'
+    tab.kind === 'git-diff' ||
+    tab.kind === 'subagent'
   );
 }
 
@@ -194,7 +195,10 @@ export function insertWorkspaceTab(
 /** Identifies the resource kinds that may occupy one replaceable main-Group preview slot. */
 export function canPreviewWorkspaceTab(tab: WorkspaceTab): boolean {
   return (
-    (tab.kind === 'file' || tab.kind === 'chat' || tab.kind === 'git-diff') &&
+    (tab.kind === 'file' ||
+      tab.kind === 'chat' ||
+      tab.kind === 'git-diff' ||
+      tab.kind === 'subagent') &&
     'status' in tab &&
     tab.status === 'ready'
   );

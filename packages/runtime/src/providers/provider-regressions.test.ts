@@ -32,6 +32,76 @@ function config(kind: ProviderInstanceConfig['kind']): ProviderInstanceConfig {
   });
 }
 
+test('Claude correlates task lifecycle events to one subagent tool identity', async () => {
+  const adapter = new ClaudeAdapter(config('claude')) as any;
+  const emitted: any[] = [];
+  adapter.queue.push = (event: unknown) => emitted.push(event);
+  const context = {
+    session: { ...session('claude'), activeTurnId: 'turn-task' },
+    activeTools: new Map(),
+    taskAgentIds: new Map(),
+  };
+
+  await adapter.handleMessage(context, {
+    type: 'system',
+    subtype: 'task_started',
+    task_id: 'task-1',
+    tool_use_id: 'tool-agent-1',
+    task_type: 'local_agent',
+    description: 'Inspect the implementation',
+  });
+  await adapter.handleMessage(context, {
+    type: 'system',
+    subtype: 'task_progress',
+    task_id: 'task-1',
+    summary: 'Reading files',
+  });
+  await adapter.handleMessage(context, {
+    type: 'assistant',
+    parent_tool_use_id: 'tool-agent-1',
+    message: { content: [{ type: 'text', text: 'Found the relevant implementation.' }] },
+  });
+  await adapter.handleMessage(context, {
+    type: 'system',
+    subtype: 'task_updated',
+    task_id: 'task-1',
+    status: 'completed',
+    summary: 'Inspection complete',
+    usage: { total_tokens: 42 },
+  });
+
+  const lifecycle = emitted.filter((event) => event.payload?.itemType === 'subagent');
+  expect(lifecycle).toHaveLength(4);
+  expect(lifecycle.map((event) => event.payload.toolCallId)).toEqual([
+    'tool-agent-1',
+    'tool-agent-1',
+    'tool-agent-1',
+    'tool-agent-1',
+  ]);
+  expect(lifecycle.map((event) => event.payload.status)).toEqual([
+    'inProgress',
+    'inProgress',
+    'inProgress',
+    'completed',
+  ]);
+  expect(lifecycle[2]?.payload.outputDelta).toBe('Found the relevant implementation.\n');
+  expect(lifecycle.at(-1)?.payload.data).toMatchObject({
+    taskId: 'task-1',
+    usage: { total_tokens: 42 },
+  });
+  const childTimeline = emitted.filter((event) => event.agentId === 'tool-agent-1');
+  expect(childTimeline.map((event) => event.type)).toEqual([
+    'agent.started',
+    'agent.updated',
+    'content.completed',
+    'agent.completed',
+  ]);
+  expect(childTimeline[2]?.payload).toMatchObject({
+    stream: 'assistant',
+    delta: 'Found the relevant implementation.',
+  });
+});
+
 function session(provider: ProviderSession['provider']): ProviderSession {
   return {
     threadId,
@@ -2254,6 +2324,205 @@ test('Codex final text and native plans remain separate from tool calls', () => 
     blockId: 'answer',
     phase: 'final_answer',
   });
+});
+
+test('Codex does not register the root thread as a child agent', () => {
+  const adapter = new CodexAdapter(config('codex')) as any;
+  const emitted: any[] = [];
+  adapter.queue.push = (event: unknown) => emitted.push(event);
+  const context = {
+    session: { ...session('codex'), activeTurnId: 'turn' },
+    providerThreadId: 'native-root',
+    pending: new Map(),
+    childAgentThreads: new Map([['native-child', { parentAgentId: null }]]),
+    compactionItemIds: new Set(),
+    manualCompaction: false,
+  };
+
+  adapter.handleNotification(context, 'item/completed', {
+    threadId: 'native-child',
+    item: {
+      id: 'parent-interaction',
+      type: 'subAgentActivity',
+      kind: 'interacted',
+      agentThreadId: 'native-root',
+    },
+  });
+
+  expect([...context.childAgentThreads.keys()]).toEqual(['native-child']);
+  expect(emitted.filter((event) => event.type.startsWith('agent.'))).toEqual([]);
+});
+
+test('Codex keeps children running when only the collaboration command has completed', () => {
+  const adapter = new CodexAdapter(config('codex')) as any;
+  const emitted: any[] = [];
+  adapter.queue.push = (event: unknown) => emitted.push(event);
+  const context = {
+    session: { ...session('codex'), activeTurnId: 'turn' },
+    providerThreadId: 'native-root',
+    pending: new Map(),
+    childAgentThreads: new Map(),
+    compactionItemIds: new Set(),
+    manualCompaction: false,
+  };
+
+  adapter.handleNotification(context, 'item/completed', {
+    threadId: 'native-root',
+    item: {
+      id: 'spawn-child',
+      type: 'collabAgentToolCall',
+      status: 'completed',
+      receiverThreadIds: ['native-child'],
+      agentsStates: { 'native-child': { status: 'running' } },
+    },
+  });
+  adapter.handleNotification(context, 'item/completed', {
+    threadId: 'native-root',
+    item: {
+      id: 'wait-child',
+      type: 'collabAgentToolCall',
+      status: 'completed',
+      receiverThreadIds: ['native-child'],
+      agentsStates: { 'native-child': { status: 'completed' } },
+    },
+  });
+  adapter.handleNotification(context, 'item/completed', {
+    threadId: 'native-root',
+    item: {
+      id: 'late-send',
+      type: 'collabAgentToolCall',
+      status: 'completed',
+      receiverThreadIds: ['native-child'],
+      agentsStates: { 'native-child': { status: 'running' } },
+    },
+  });
+
+  expect(
+    emitted.filter((event) => event.type.startsWith('agent.')).map((event) => event.type),
+  ).toEqual(['agent.started', 'agent.completed']);
+});
+
+test('OpenCode exposes only the current Chat managed Agent tools on a shared server', async () => {
+  const adapter = new OpenCodeAdapter({
+    ...config('opencode'),
+    serverUrl: 'http://127.0.0.1:4096',
+  }) as any;
+  const firstThreadId = ThreadIdSchema.parse('opencode-first');
+  const secondThreadId = ThreadIdSchema.parse('opencode-second');
+  const requests = new Map<string, any>();
+  const makeContext = (id: typeof firstThreadId, name: string) => ({
+    session: { ...session('opencode'), threadId: id },
+    sessionId: `native-${id}`,
+    agentMcpName: name,
+    sharedAgentMcp: true,
+    client: {
+      session: { promptAsync: async (request: unknown) => requests.set(id, request) },
+    },
+  });
+  adapter.agentMcpNames.add('hearth-agents-opencode-first');
+  adapter.agentMcpNames.add('hearth-agents-opencode-second');
+  adapter.sessions.set(firstThreadId, makeContext(firstThreadId, 'hearth-agents-opencode-first'));
+  adapter.sessions.set(
+    secondThreadId,
+    makeContext(secondThreadId, 'hearth-agents-opencode-second'),
+  );
+
+  await Promise.all([
+    adapter.sendTurn({ threadId: firstThreadId, input: 'first' }),
+    adapter.sendTurn({ threadId: secondThreadId, input: 'second' }),
+  ]);
+
+  expect(requests.get(firstThreadId).tools).toMatchObject({
+    'hearth-agents-opencode-first_create_agent': true,
+    'hearth-agents-opencode-second_create_agent': false,
+  });
+  expect(requests.get(secondThreadId).tools).toMatchObject({
+    'hearth-agents-opencode-first_create_agent': false,
+    'hearth-agents-opencode-second_create_agent': true,
+  });
+});
+
+test('OpenCode registers a Chat endpoint with the current SDK request shape', async () => {
+  const registrations: unknown[] = [];
+  const adapter = new OpenCodeAdapter(
+    { ...config('opencode'), serverUrl: 'http://127.0.0.1:4096' },
+    undefined,
+    30_000,
+    async () => 'http://127.0.0.1:5000/mcp/token',
+  ) as any;
+  adapter.createClient = () => ({
+    mcp: {
+      add: async (request: unknown) => {
+        registrations.push(request);
+        return { data: {} };
+      },
+      disconnect: async () => ({ data: true }),
+    },
+    session: {
+      create: async () => ({ data: { id: 'native-session' } }),
+      abort: async () => ({ data: true }),
+    },
+    event: {
+      subscribe: async () => ({
+        stream: (async function* () {
+          await Promise.resolve();
+        })(),
+      }),
+    },
+  });
+
+  await adapter.startSession({
+    threadId,
+    providerInstanceId: ProviderInstanceIdSchema.parse('opencode'),
+    cwd: '/tmp/hearth-provider-test',
+    runtimeMode: 'provider-default',
+  });
+
+  expect(registrations).toEqual([
+    {
+      directory: '/tmp/hearth-provider-test',
+      name: 'hearth-agents-thread-1',
+      config: {
+        type: 'remote',
+        url: 'http://127.0.0.1:5000/mcp/token',
+        enabled: true,
+        oauth: false,
+      },
+    },
+  ]);
+  await adapter.stopSession(threadId);
+});
+
+test('OpenCode disconnects a Chat managed Agent endpoint when its Session stops', async () => {
+  const adapter = new OpenCodeAdapter(config('opencode')) as any;
+  const disconnected: string[] = [];
+  let releasedImmediately = false;
+  const agentMcpName = 'hearth-agents-thread-1';
+  adapter.agentMcpNames.add(agentMcpName);
+  adapter.sessions.set(threadId, {
+    session: session('opencode'),
+    sessionId: 'native',
+    agentMcpName,
+    sharedAgentMcp: false,
+    abortEvents: new AbortController(),
+    client: {
+      session: { abort: async () => undefined },
+      mcp: {
+        disconnect: async ({ name }: { name: string }) => {
+          disconnected.push(name);
+        },
+      },
+    },
+    releaseServer: async (immediate?: boolean) => {
+      releasedImmediately = immediate === true;
+    },
+  });
+
+  await adapter.stopSession(threadId);
+
+  expect(disconnected).toEqual([agentMcpName]);
+  expect(adapter.agentMcpNames.has(agentMcpName)).toBeFalse();
+  expect(releasedImmediately).toBeTrue();
 });
 
 test('OpenCode retains failed interaction submissions for retry', async () => {

@@ -54,6 +54,20 @@ function fixture(native = true) {
     },
     workspace.focusedGroupId,
   );
+  workspace = insertWorkspaceTab(
+    workspace,
+    {
+      id: 'subagent-tab',
+      kind: 'subagent',
+      status: 'ready',
+      title: 'Child task',
+      workspaceId: thread.workspaceId,
+      parentThreadId: thread.id,
+      agentId: 'agent-tool',
+      createdAt: now,
+    },
+    workspace.focusedGroupId,
+  );
   const calls: boolean[] = [];
   let durableSequence = 0;
   let nativeFailure = false,
@@ -164,7 +178,7 @@ test('native failure preserves the local conversation and its open Tab', async (
     ).rejects.toThrow('native failed');
     expect(f.thread.archivedAt).toBeNull();
     expect(f.thread.archiveOperation).toBeNull();
-    expect(f.workspace.tabs).toHaveLength(1);
+    expect(f.workspace.tabs).toHaveLength(2);
   } finally {
     f.close();
   }

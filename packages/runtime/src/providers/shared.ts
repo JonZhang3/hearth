@@ -33,6 +33,8 @@ export function runtimeEvent(
   refs?: {
     threadId?: ThreadId;
     turnId?: TurnId;
+    agentId?: string;
+    parentAgentId?: string;
     itemId?: string;
     requestId?: string;
     providerRefs?: Record<string, string>;
@@ -47,6 +49,8 @@ export function runtimeEvent(
     payload: cloneSafeRecord(payload),
     ...(refs?.threadId ? { threadId: refs.threadId } : {}),
     ...(refs?.turnId ? { turnId: refs.turnId } : {}),
+    ...(refs?.agentId ? { agentId: refs.agentId } : {}),
+    ...(refs?.parentAgentId ? { parentAgentId: refs.parentAgentId } : {}),
     ...(refs?.itemId ? { itemId: refs.itemId } : {}),
     ...(refs?.requestId ? { requestId: refs.requestId } : {}),
     ...(refs?.providerRefs ? { providerRefs: refs.providerRefs } : {}),

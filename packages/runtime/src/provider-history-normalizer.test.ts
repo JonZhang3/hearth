@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { formatChatSystemMessage } from './chat-system-message.ts';
 import { historyTimestamp, normalizeHistoryMessage } from './provider-history-normalizer.ts';
 
 describe('Provider history normalization', () => {
@@ -49,6 +50,27 @@ describe('Provider history normalization', () => {
       }),
     ]);
     expect(result.nextSourceOrdinal).toBe(3);
+  });
+
+  test('marks current and legacy Agent hand-backs as internal Provider history', () => {
+    const timestamp = '2026-09-14T08:00:00.000Z';
+    const messages = [
+      formatChatSystemMessage({ kind: 'agent-notification', outcome: 'finished' }),
+      '[Subagent hand-back] The delegated report follows.',
+      'Agent "Inspect project" finished.\n\nLatest response:\nDone.',
+    ].map(
+      (content, index) =>
+        normalizeHistoryMessage(`notification-${index}`, 'user', content, timestamp).messages[0],
+    );
+
+    expect(messages.map((message) => message?.source)).toEqual([
+      'agent-notification',
+      'agent-notification',
+      'agent-notification',
+    ]);
+    expect(
+      normalizeHistoryMessage('user', 'user', 'Agent finished the task.', timestamp).messages[0],
+    ).not.toHaveProperty('source');
   });
 
   test('preserves Pi tool metadata and direct base64 images from complete messages', () => {

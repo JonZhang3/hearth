@@ -9,6 +9,8 @@ import {
   type BrowserRecentEntry,
   type BrowserTab,
   type ChatCommandId,
+  type ChatAgentDescriptor,
+  type ChatAgentActionInput,
   type ChatMessage,
   type ChatMessageId,
   type ChatTab,
@@ -30,6 +32,7 @@ import {
   type ProjectWithWorkspaces,
   type ProviderChangedEvent,
   type ProviderInstanceId,
+  type SubagentTab,
   type ProviderApplicationSettings,
   type ProviderApplicationSettingsPatch,
   type ProviderMaintenancePrepareInput,
@@ -73,6 +76,7 @@ import {
 
 import { desktopI18n, resolveSupportedLocale, type SupportedLocale } from '../i18n';
 import {
+  MIN_SUBAGENT_SIDEBAR_WIDTH,
   SIDEBAR_OPEN_STORAGE_KEY,
   SIDEBAR_WIDTH_STORAGE_KEY,
   clampSidebarWidth,
@@ -392,8 +396,14 @@ interface ChatSlice {
     action: 'rename' | 'archive' | 'close',
     title?: string,
   ): Promise<void>;
+  manageChatAgent(input: ChatAgentActionInput): Promise<void>;
   restoreArchivedChat(threadId: ThreadId): Promise<void>;
   openChatThread(workspace: Workspace, threadId: ThreadId): Promise<void>;
+  openSubagent(
+    workspace: Workspace,
+    parentThreadId: ThreadId,
+    agent: ChatAgentDescriptor,
+  ): Promise<void>;
   moveEmptyChatThread(threadId: ThreadId, targetWorkspaceId: WorkspaceId): Promise<void>;
   importProviderHistory(
     workspaceId: WorkspaceId,
@@ -1656,6 +1666,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
               thread: event.thread,
               messages,
               activities,
+              agents: upsert(snapshot.agents ?? [], event.agents),
               activePlan: messages.findLast(
                 (message) =>
                   message.proposedPlan &&
@@ -2210,6 +2221,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         threadId,
         ordinal: current.snapshot.thread.nextOrdinal,
         role: 'user',
+        source: 'user',
         stream: 'assistant',
         content: content ?? '',
         document,
@@ -2594,6 +2606,29 @@ export const useAppStore = create<AppStore>()((set, get) => {
       });
     },
 
+    async manageChatAgent(input) {
+      try {
+        const agent = await window.hearth.chat.manageAgent(input);
+        await get().loadChatThread(input.parentThreadId);
+        if (input.action === 'detach' && agent.kind === 'managed') {
+          const detailTabs =
+            get().workspaceSession?.tabs.filter(
+              (tab) =>
+                tab.kind === 'subagent' &&
+                tab.parentThreadId === input.parentThreadId &&
+                tab.agentId === agent.id,
+            ) ?? [];
+          for (const tab of detailTabs) await get().closeTab(tab.id);
+          const workspace = get()
+            .projects.flatMap((project) => project.workspaces)
+            .find((candidate) => candidate.id === agent.workspaceId);
+          if (workspace) await get().openChatThread(workspace, agent.threadId);
+        }
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+      }
+    },
+
     /** Opens the existing conversation in its Workspace without duplicating its Thread. */
     async openChatThread(workspace, threadId) {
       try {
@@ -2660,6 +2695,62 @@ export const useAppStore = create<AppStore>()((set, get) => {
         });
         if (openedTabId && get().workspaceSession?.workspaceId === workspace.id)
           await get().activateTab(openedTabId);
+      } catch (reason) {
+        set({ workspaceError: errorMessage(reason) });
+      }
+    },
+
+    /** Opens child execution details in a reusable read-only Sidebar tab. */
+    async openSubagent(workspace, parentThreadId, agent) {
+      try {
+        if (get().workspaceSession?.workspaceId !== workspace.id)
+          await get().selectWorkspace(workspace);
+        const session = get().workspaceSession;
+        if (!session || session.workspaceId !== workspace.id) return;
+        const existing = session.tabs.find(
+          (tab): tab is SubagentTab =>
+            tab.kind === 'subagent' &&
+            tab.status === 'ready' &&
+            tab.parentThreadId === parentThreadId &&
+            tab.agentId === agent.id,
+        );
+        if (existing) {
+          const placedInSidebar = session.sidebar.tabIds.includes(existing.id);
+          const activated = placedInSidebar
+            ? activateWorkspaceTab(session, existing.id)
+            : moveWorkspaceTab(session, existing.id, { kind: 'sidebar' });
+          await persistWorkspace({
+            ...activated,
+            sidebar: {
+              ...activated.sidebar,
+              visible: true,
+              width: Math.max(activated.sidebar.width, MIN_SUBAGENT_SIDEBAR_WIDTH),
+              activeTabId: existing.id,
+            },
+            updatedAt: new Date().toISOString(),
+          });
+          return;
+        }
+        const tab: SubagentTab = {
+          id: crypto.randomUUID(),
+          kind: 'subagent',
+          title: agent.title,
+          status: 'ready',
+          workspaceId: workspace.id,
+          parentThreadId,
+          agentId: agent.id,
+          createdAt: new Date().toISOString(),
+        };
+        const inserted = insertWorkspaceTab(session, tab, session.focusedGroupId);
+        const moved = moveWorkspaceTab(inserted, tab.id, { kind: 'sidebar' });
+        await persistWorkspace({
+          ...moved,
+          sidebar: {
+            ...moved.sidebar,
+            width: Math.max(moved.sidebar.width, MIN_SUBAGENT_SIDEBAR_WIDTH),
+          },
+          updatedAt: new Date().toISOString(),
+        });
       } catch (reason) {
         set({ workspaceError: errorMessage(reason) });
       }

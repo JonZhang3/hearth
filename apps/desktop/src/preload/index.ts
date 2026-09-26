@@ -150,6 +150,10 @@ import {
   ChatUpdatedEventSchema,
   type ApprovalResponseInput,
   type ChatDraftUpdateInput,
+  type ChatAgentActionInput,
+  type ChatAgentDetailInput,
+  type ChatAgentDetailSnapshot,
+  type ChatAgentDescriptor,
   type ChatSendInput,
   type ChatThreadConfigurationInput,
   type TerminalAgentManageInput,
@@ -365,6 +369,8 @@ export interface HearthChatApi {
     imageCapacity: number,
   ): Promise<ChatAttachmentImportResult>;
   manage(input: ChatManageInput): Promise<ChatManageResult>;
+  manageAgent(input: ChatAgentActionInput): Promise<ChatAgentDescriptor>;
+  readAgent(input: ChatAgentDetailInput): Promise<ChatAgentDetailSnapshot>;
   listArchived(): Promise<ArchivedChat[]>;
   deleteArchived(input: ArchivedChatDeleteInput): Promise<ArchivedChatDeleteResult>;
   openTab(input: ChatTabOpenInput): Promise<ChatTabCreateResult>;
@@ -596,6 +602,8 @@ const chat: HearthChatApi = {
   inspectSessionAccess: (threadId) =>
     ipcRenderer.invoke('hearth:chat:session-access-inspect', threadId),
   manage: (input) => ipcRenderer.invoke('hearth:chat:manage', input),
+  manageAgent: (input) => ipcRenderer.invoke('hearth:chat:agents-action', input),
+  readAgent: (input) => ipcRenderer.invoke('hearth:chat:agents-read', input),
   listArchived: () => ipcRenderer.invoke('hearth:chat:archived-list'),
   deleteArchived: (input) => ipcRenderer.invoke('hearth:chat:archived-delete', input),
   openTab: (input) => ipcRenderer.invoke('hearth:chat:tab-open', input),

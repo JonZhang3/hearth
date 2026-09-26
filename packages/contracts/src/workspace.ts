@@ -415,6 +415,19 @@ export const ChatTabSchema = z.object({
 });
 export type ChatTab = z.infer<typeof ChatTabSchema>;
 
+/** Opens one child execution as a read-only Workspace surface. */
+export const SubagentTabSchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal('subagent'),
+  title: z.string().min(1),
+  status: z.literal('ready'),
+  workspaceId: WorkspaceIdSchema,
+  parentThreadId: ThreadIdSchema,
+  agentId: z.string().min(1),
+  createdAt: z.string().datetime(),
+});
+export type SubagentTab = z.infer<typeof SubagentTabSchema>;
+
 export const BrowserViewportSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('fill') }),
   z.object({
@@ -591,6 +604,7 @@ export const WorkspaceTabSchema = z.union([
   FileTabSchema,
   GitDiffTabSchema,
   ChatTabSchema,
+  SubagentTabSchema,
   BrowserTabSchema,
   PlaceholderTabSchema,
 ]);
@@ -753,7 +767,7 @@ function validateWorkspaceLayout(
       if (
         !group.tabIds.includes(group.previewTabId) ||
         !previewTab ||
-        !['file', 'chat', 'git-diff'].includes(previewTab.kind) ||
+        !['file', 'chat', 'git-diff', 'subagent'].includes(previewTab.kind) ||
         !('status' in previewTab) ||
         previewTab.status !== 'ready'
       ) {
@@ -785,7 +799,7 @@ function validateWorkspaceLayout(
   ) {
     context.addIssue({ code: 'custom', message: 'Active Sidebar Tab must belong to the Sidebar.' });
   }
-  const sidebarKinds = new Set(['terminal', 'browser', 'file', 'git-diff']);
+  const sidebarKinds = new Set(['terminal', 'browser', 'file', 'git-diff', 'subagent']);
   if (session.sidebar.tabIds.some((id) => !sidebarKinds.has(tabsById.get(id)?.kind ?? ''))) {
     context.addIssue({ code: 'custom', message: 'The Sidebar contains an unsupported Tab kind.' });
   }

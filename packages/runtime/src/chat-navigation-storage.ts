@@ -36,6 +36,13 @@ const attention = `EXISTS(SELECT 1 FROM chat_activities a JOIN chat_threads t US
     OR (json_extract(a.snapshot_json, '$.kind') = 'plan' AND json_extract(a.snapshot_json, '$.status') IN ('done', 'resolved')
       AND json_extract(t.snapshot_json, '$.interactionMode') = 'plan' AND json_extract(t.snapshot_json, '$.latestTurn.state') = 'done'
       AND json_extract(a.snapshot_json, '$.turnId') = json_extract(t.snapshot_json, '$.latestTurn.turnId'))))`;
+const workspaceRootThread = `(
+  json_extract(t.snapshot_json, '$.parentThreadId') IS NULL OR NOT EXISTS (
+    SELECT 1 FROM chat_threads parent
+    WHERE parent.thread_id = json_extract(t.snapshot_json, '$.parentThreadId')
+      AND json_extract(parent.snapshot_json, '$.workspaceId') = json_extract(t.snapshot_json, '$.workspaceId')
+  )
+)`;
 
 /** Keeps the ordered navigation projection in SQLite; triggers share source transactions. */
 export class ChatNavigationStorage {
@@ -247,7 +254,7 @@ export class ChatNavigationStorage {
       FROM chat_navigation n JOIN chat_threads t USING(thread_id) LEFT JOIN provider_sessions s USING(thread_id)
       LEFT JOIN chat_navigation_open o ON o.thread_id = n.thread_id AND o.workspace_id = n.workspace_id
       LEFT JOIN provider_instances p ON p.instance_id = json_extract(t.snapshot_json, '$.providerInstanceId')
-      WHERE n.archived = 0 AND (n.has_messages = 1 OR o.thread_id IS NOT NULL) AND ${where}
+      WHERE n.archived = 0 AND ${workspaceRootThread} AND (n.has_messages = 1 OR o.thread_id IS NOT NULL) AND ${where}
       ORDER BY n.sort_at DESC, n.thread_id DESC ${limit === undefined ? '' : 'LIMIT ?'}`,
     ).all(...args, ...(limit === undefined ? [] : [limit])) as {
       thread: string;

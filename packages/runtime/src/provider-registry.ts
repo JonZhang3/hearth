@@ -36,6 +36,7 @@ import { OpenCodeAdapter } from './providers/opencode';
 import { PiAdapter } from './providers/pi';
 import { ProviderMaintenanceManager } from './provider-maintenance.ts';
 import type { InternalProcessRegistry } from './internal-process-registry.ts';
+import type { ChatAgentToolBridge } from './chat-agent-tools.ts';
 import { ProviderBackgroundPolicy } from './provider-background-policy.ts';
 import { providerTerminalEnvironment } from './providers/shared.ts';
 
@@ -163,6 +164,7 @@ export class ProviderRegistry {
     private readonly eventBus: RuntimeEventBus,
     private readonly probeTimeoutMs = DEFAULT_PROVIDER_PROBE_TIMEOUT_MS,
     private readonly processRegistry?: InternalProcessRegistry,
+    private readonly chatAgentTools?: ChatAgentToolBridge,
   ) {
     this.maintenance = new ProviderMaintenanceManager((instanceId) =>
       this.storage.listProviders().find((config) => config.instanceId === instanceId),
@@ -675,13 +677,18 @@ export class ProviderRegistry {
   private createAdapter(config: ProviderInstanceConfig): ProviderAdapter {
     switch (config.kind) {
       case 'codex':
-        return new CodexAdapter(config, this.processRegistry);
+        return new CodexAdapter(config, this.processRegistry, this.chatAgentTools?.execute);
       case 'claude':
-        return new ClaudeAdapter(config);
+        return new ClaudeAdapter(config, undefined, this.chatAgentTools?.execute);
       case 'opencode':
-        return new OpenCodeAdapter(config, this.processRegistry);
+        return new OpenCodeAdapter(
+          config,
+          this.processRegistry,
+          undefined,
+          this.chatAgentTools?.mcpEndpoint,
+        );
       case 'pi':
-        return new PiAdapter(config, this.processRegistry);
+        return new PiAdapter(config, this.processRegistry, this.chatAgentTools?.execute);
     }
   }
 

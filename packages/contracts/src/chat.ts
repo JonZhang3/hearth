@@ -45,10 +45,13 @@ export const ChatMessageSchema = z.object({
   id: ChatMessageIdSchema,
   threadId: ThreadIdSchema,
   turnId: TurnIdSchema.optional(),
+  /** Groups Provider continuation turns under the user-visible Turn that owns them. */
+  logicalTurnId: TurnIdSchema.optional(),
   itemId: z.string().min(1).optional(),
   blockId: z.string().min(1).optional(),
   ordinal: z.number().int().nonnegative().default(0),
   role: z.enum(['user', 'assistant']),
+  source: z.enum(['user', 'agent-notification']).default('user'),
   stream: z.enum(['assistant', 'reasoning']).default('assistant'),
   content: z.string().max(4 * 1024 * 1024),
   document: ChatDraftDocumentSchema.optional(),
@@ -98,6 +101,8 @@ export const ChatActivitySchema = z.object({
   id: z.string().min(1),
   threadId: ThreadIdSchema,
   turnId: TurnIdSchema.optional(),
+  /** Groups Provider continuation turns under the user-visible Turn that owns them. */
+  logicalTurnId: TurnIdSchema.optional(),
   itemId: z.string().optional(),
   requestId: z.string().optional(),
   toolCallId: z.string().optional(),
@@ -166,6 +171,8 @@ export const ChatThreadSchema = z.object({
   composerBlock: z.literal('active-writer').optional(),
   id: ThreadIdSchema,
   workspaceId: WorkspaceIdSchema,
+  parentThreadId: ThreadIdSchema.nullable().default(null),
+  createdBy: z.enum(['user', 'agent']).default('user'),
   title: z.string().trim().min(1).max(160),
   manualTitle: z.boolean().default(false),
   archivedAt: z.string().datetime().nullable().default(null),
@@ -185,6 +192,13 @@ export const ChatThreadSchema = z.object({
   status: ChatThreadStatusSchema,
   activeTurnId: TurnIdSchema.nullable(),
   latestTurn: ChatLatestTurnSchema.nullable().default(null),
+  agentTurn: z
+    .object({
+      logicalTurnId: TurnIdSchema,
+      phase: z.enum(['provider-running', 'waiting-agents', 'continuation-running', 'stopping']),
+    })
+    .nullable()
+    .default(null),
   implementedPlans: z
     .array(
       z.object({ messageId: z.string(), targetThreadId: z.string(), targetMessageId: z.string() }),
@@ -208,6 +222,67 @@ export const ChatThreadSchema = z.object({
   updatedAt: z.string().datetime(),
 });
 export type ChatThread = z.infer<typeof ChatThreadSchema>;
+
+export const ChatAgentStatusSchema = z.enum([
+  'pending',
+  'running',
+  'waiting',
+  'idle',
+  'completed',
+  'failed',
+  'canceled',
+  'interrupted',
+]);
+export type ChatAgentStatus = z.infer<typeof ChatAgentStatusSchema>;
+
+const ChatAgentDescriptorBaseSchema = z.object({
+  id: z.string().min(1),
+  workspaceId: WorkspaceIdSchema,
+  parentThreadId: ThreadIdSchema,
+  parentAgentId: z.string().min(1).nullable().default(null),
+  originTurnId: TurnIdSchema.nullable().default(null),
+  providerInstanceId: ProviderInstanceIdSchema.nullable(),
+  providerKind: ProviderKindSchema.nullable(),
+  modelId: z.string().min(1).nullable(),
+  title: z.string().trim().min(1).max(160),
+  description: z.string().max(2_000).nullable().default(null),
+  subtitle: z.string().max(512).nullable().default(null),
+  status: ChatAgentStatusSchema,
+  progress: z.string().max(2_000).nullable().default(null),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+
+export const ManagedChatAgentDescriptorSchema = ChatAgentDescriptorBaseSchema.extend({
+  kind: z.literal('managed'),
+  threadId: ThreadIdSchema,
+  detailMode: z.literal('chat-thread'),
+});
+
+export const ProviderChatAgentDescriptorSchema = ChatAgentDescriptorBaseSchema.extend({
+  kind: z.literal('provider'),
+  threadId: z.null(),
+  detailMode: z.enum(['provider-timeline', 'provider-summary']),
+});
+
+export const ChatAgentDescriptorSchema = z.discriminatedUnion('kind', [
+  ManagedChatAgentDescriptorSchema,
+  ProviderChatAgentDescriptorSchema,
+]);
+export type ChatAgentDescriptor = z.infer<typeof ChatAgentDescriptorSchema>;
+
+export const ChatAgentDetailInputSchema = z.object({
+  parentThreadId: ThreadIdSchema,
+  agentId: z.string().min(1),
+});
+export type ChatAgentDetailInput = z.infer<typeof ChatAgentDetailInputSchema>;
+export const ChatAgentDetailSnapshotSchema = z.object({
+  agent: ChatAgentDescriptorSchema,
+  snapshotSequence: z.number().int().nonnegative(),
+  messages: z.array(ChatMessageSchema).max(CHAT_SNAPSHOT_MESSAGE_LIMIT),
+  activities: z.array(ChatActivitySchema).max(CHAT_SNAPSHOT_ACTIVITY_LIMIT),
+});
+export type ChatAgentDetailSnapshot = z.infer<typeof ChatAgentDetailSnapshotSchema>;
 
 export const ChatThreadStatesInputSchema = z.object({
   threadIds: z.array(ThreadIdSchema).max(200),
@@ -307,6 +382,7 @@ export type ChatThreadReadInput = z.infer<typeof ChatThreadReadInputSchema>;
 export const ChatThreadSnapshotSchema = z.object({
   snapshotSequence: z.number().int().nonnegative(),
   thread: ChatThreadSchema,
+  agents: z.array(ChatAgentDescriptorSchema).max(500).default([]),
   activePlan: ChatMessageSchema.optional(),
   pendingInteractions: z.array(ChatActivitySchema).optional(),
   capabilities: z
@@ -334,6 +410,49 @@ export const ChatThreadSnapshotSchema = z.object({
     .optional(),
 });
 export type ChatThreadSnapshot = z.infer<typeof ChatThreadSnapshotSchema>;
+
+export const ChatAgentCreateInputSchema = z.object({
+  parentThreadId: ThreadIdSchema,
+  title: z.string().trim().min(1).max(160),
+  prompt: z
+    .string()
+    .trim()
+    .min(1)
+    .max(256 * 1024),
+  workspaceId: WorkspaceIdSchema.optional(),
+  providerInstanceId: ProviderInstanceIdSchema.optional(),
+  modelId: z.string().min(1).optional(),
+  modelOptions: ModelSelectionOptionsSchema.optional(),
+});
+export type ChatAgentCreateInput = z.infer<typeof ChatAgentCreateInputSchema>;
+
+export const ChatAgentPromptInputSchema = z.object({
+  parentThreadId: ThreadIdSchema,
+  threadId: ThreadIdSchema,
+  prompt: z
+    .string()
+    .trim()
+    .min(1)
+    .max(256 * 1024),
+});
+export type ChatAgentPromptInput = z.infer<typeof ChatAgentPromptInputSchema>;
+export const ChatAgentPromptResultSchema = z.object({
+  commandId: z.string().min(1),
+  status: z.literal('queued'),
+});
+export type ChatAgentPromptResult = z.infer<typeof ChatAgentPromptResultSchema>;
+
+export const ChatAgentActionInputSchema = z.object({
+  action: z.enum(['cancel', 'detach', 'archive']),
+  parentThreadId: ThreadIdSchema,
+  threadId: ThreadIdSchema,
+});
+export type ChatAgentActionInput = z.infer<typeof ChatAgentActionInputSchema>;
+
+export const ChatAgentListInputSchema = z.object({ parentThreadId: ThreadIdSchema });
+export type ChatAgentListInput = z.infer<typeof ChatAgentListInputSchema>;
+export const ChatAgentListResultSchema = z.array(ChatAgentDescriptorSchema).max(500);
+export type ChatAgentListResult = z.infer<typeof ChatAgentListResultSchema>;
 
 const ChatThreadCreateFieldsSchema = z.object({
   workspaceId: WorkspaceIdSchema,
@@ -491,6 +610,7 @@ export const ChatSendInputSchema = z.object({
     .string()
     .trim()
     .max(256 * 1024),
+  source: z.enum(['user', 'agent-notification']).optional(),
   document: ChatDraftDocumentSchema.optional(),
   createdAt: z.string().datetime(),
 });

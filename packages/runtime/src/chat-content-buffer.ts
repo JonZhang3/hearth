@@ -21,7 +21,7 @@ export class ChatContentBuffer {
   private readonly seen = new Map<string, Set<string>>();
 
   accept(event: BufferedContentEvent): ChatContentBufferResult {
-    const turnKey = `${event.threadId}\0${event.turnId}`;
+    const turnKey = `${event.threadId}\0${event.agentId ?? ''}\0${event.turnId}`;
     const seen = this.seen.get(turnKey) ?? new Set<string>();
     if (seen.has(event.eventId)) return { events: [], pending: false };
     seen.add(event.eventId);
@@ -70,15 +70,14 @@ export class ChatContentBuffer {
   }
 
   forget(threadId: string, turnId?: string): void {
-    const prefix = `${threadId}\0${turnId ?? ''}`;
-    for (const key of this.pending.keys())
-      if (turnId ? key.startsWith(`${prefix}\0`) : key.startsWith(`${threadId}\0`))
-        this.pending.delete(key);
-    for (const key of this.published)
-      if (turnId ? key.startsWith(`${prefix}\0`) : key.startsWith(`${threadId}\0`))
-        this.published.delete(key);
+    const matches = (key: string) => {
+      const [thread, , turn] = key.split('\0');
+      return thread === threadId && (!turnId || turn === turnId);
+    };
+    for (const key of this.pending.keys()) if (matches(key)) this.pending.delete(key);
+    for (const key of this.published) if (matches(key)) this.published.delete(key);
     for (const key of this.seen.keys()) {
-      const [thread, turn] = key.split('\0');
+      const [thread, , turn] = key.split('\0');
       if (thread === threadId && (!turnId || turn === turnId)) this.seen.delete(key);
     }
   }

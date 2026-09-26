@@ -94,6 +94,8 @@ import {
   ChatSendInputSchema,
   ChatThreadConfigurationInputSchema,
   ChatThreadReadInputSchema,
+  ChatAgentActionInputSchema,
+  ChatAgentDetailInputSchema,
   TerminalAgentManageInputSchema,
   ChatManageInputSchema,
   ArchivedChatDeleteInputSchema,
@@ -1166,6 +1168,20 @@ function registerDesktopHandlers(): void {
     return (await requireRuntimeClient()).request(
       'chat.manage',
       ChatManageInputSchema.parse(input),
+    );
+  });
+  ipcMain.handle('hearth:chat:agents-action', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'chat.agents.action',
+      ChatAgentActionInputSchema.parse(input),
+    );
+  });
+  ipcMain.handle('hearth:chat:agents-read', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'chat.agents.read',
+      ChatAgentDetailInputSchema.parse(input),
     );
   });
   ipcMain.handle('hearth:chat:archived-list', async (event) => {

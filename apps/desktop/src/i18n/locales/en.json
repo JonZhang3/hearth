@@ -800,7 +800,40 @@
     "showLess": "Show less",
     "copyMessage": "Copy message",
     "scrollToBottom": "Scroll to bottom",
-    "loadEarlier": "Load earlier messages"
+    "loadEarlier": "Load earlier messages",
+    "agents": {
+      "title": "Agents",
+      "activeCount": "{{count}} active",
+      "finishedCount": "{{count}} finished",
+      "clearFinished": "Clear finished",
+      "detailTitle": "Agent details",
+      "readOnly": "Read only",
+      "summaryOnly": "This provider exposes task progress and results, but not a separate child transcript.",
+      "loadingDetails": "Loading agent details…",
+      "reasoning": "Reasoning",
+      "noDetails": "No details are available yet.",
+      "actions": "Agent actions",
+      "notification": "Agent update",
+      "cancel": "Stop",
+      "detach": "Detach",
+      "detachTitle": "Detach subagent?",
+      "detachDescription": "{{name}} will leave this list and continue as an independent conversation.",
+      "archive": "Archive",
+      "archiveTitle": "Archive subagent?",
+      "archiveDescription": "{{name}} will be archived and removed from this list.",
+      "archiveRunningTitle": "Archive running subagent?",
+      "archiveRunningDescription": "{{name}} is still running. Archiving will stop it and remove it from this list.",
+      "status": {
+        "pending": "Queued",
+        "running": "Running",
+        "waiting": "Needs input",
+        "idle": "Idle",
+        "completed": "Completed",
+        "failed": "Failed",
+        "canceled": "Stopped",
+        "interrupted": "Interrupted"
+      }
+    }
   },
   "chatTimeline": {
     "overview": "Conversation overview",

@@ -55,6 +55,7 @@ import {
   toolPresentation,
 } from './shared';
 import { collectNamedRecords } from '../record-walker.ts';
+import { CHAT_AGENT_TOOLS } from '../chat-agent-tools.ts';
 
 interface OpenCodeContext {
   session: ProviderSession;
@@ -63,10 +64,14 @@ interface OpenCodeContext {
   abortEvents: AbortController;
   pendingPermissions: Set<string>;
   pendingQuestions: Set<string>;
-  releaseServer: () => Promise<void>;
+  releaseServer: (immediate?: boolean) => Promise<void>;
   manualCompaction: boolean;
   compaction?: { resolve(): void; reject(error: Error): void };
   compactionMessageIds: Set<string>;
+  childSessions: Map<string, { parentAgentId: string | null }>;
+  agentMcpName?: string;
+  sharedAgentMcp: boolean;
+  dedicatedServer: boolean;
 }
 
 const OPENCODE_SERVER_IDLE_TIMEOUT_MS = 30_000;
@@ -119,6 +124,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
   readonly events: AsyncIterable<ProviderRuntimeEvent> = this.queue;
   private readonly sessions = new Map<ThreadId, OpenCodeContext>();
   private readonly modelContextWindows = new Map<string, number>();
+  private readonly agentMcpNames = new Set<string>();
 
   hasSession(threadId: ThreadId): boolean {
     return this.sessions.has(threadId);
@@ -149,8 +155,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
 
   constructor(
     readonly config: ProviderInstanceConfig,
-    processRegistry?: InternalProcessRegistry,
-    serverIdleTimeoutMs = OPENCODE_SERVER_IDLE_TIMEOUT_MS,
+    private readonly processRegistry?: InternalProcessRegistry,
+    private readonly serverIdleTimeoutMs = OPENCODE_SERVER_IDLE_TIMEOUT_MS,
+    private readonly chatAgentToolEndpoint?: (threadId: ThreadId) => Promise<string>,
   ) {
     this.serverOwner = new OpenCodeServerOwner(
       config,
@@ -405,10 +412,31 @@ export class OpenCodeAdapter implements ProviderAdapter {
         'opencode',
       );
     await this.stopSession(input.threadId).catch(() => undefined);
-    const lease = await this.serverOwner.acquire();
+    const dedicatedOwner =
+      this.chatAgentToolEndpoint && !this.config.serverUrl
+        ? new OpenCodeServerOwner(
+            this.config,
+            this.processRegistry,
+            this.serverIdleTimeoutMs,
+            (code) => this.handleSessionServerExit(input.threadId, code),
+          )
+        : undefined;
+    const lease = await (dedicatedOwner ?? this.serverOwner).acquire();
     const client: any = this.createClient(lease.server.url, input.cwd);
     let providerSession: Record<string, unknown> | undefined;
+    let agentMcpName: string | undefined;
     try {
+      const endpoint = await this.chatAgentToolEndpoint?.(input.threadId);
+      if (endpoint) {
+        agentMcpName = `hearth-agents-${input.threadId}`;
+        const result = await client.mcp.add({
+          directory: input.cwd,
+          name: agentMcpName,
+          config: { type: 'remote', url: endpoint, enabled: true, oauth: false },
+        });
+        if (result.error) throw new Error('Managed Agent tools could not be registered.');
+        this.agentMcpNames.add(agentMcpName);
+      }
       if (resumeSessionId) {
         const response = await client.session.get({
           sessionID: resumeSessionId,
@@ -430,11 +458,23 @@ export class OpenCodeAdapter implements ProviderAdapter {
         providerSession = asRecord(response.data);
       }
     } catch (error) {
+      if (agentMcpName) {
+        this.agentMcpNames.delete(agentMcpName);
+        await client.mcp
+          .disconnect({ name: agentMcpName, directory: input.cwd })
+          .catch(() => undefined);
+      }
       await lease.release(true);
       throw error;
     }
     const sessionId = readString(providerSession, 'id');
     if (!sessionId) {
+      if (agentMcpName) {
+        this.agentMcpNames.delete(agentMcpName);
+        await client.mcp
+          .disconnect({ name: agentMcpName, directory: input.cwd })
+          .catch(() => undefined);
+      }
       await lease.release(true);
       throw new HearthRuntimeError(
         'OPENCODE_PROTOCOL_ERROR',
@@ -467,6 +507,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
       releaseServer: lease.release,
       manualCompaction: false,
       compactionMessageIds: new Set(),
+      childSessions: new Map(),
+      ...(agentMcpName ? { agentMcpName } : {}),
+      sharedAgentMcp: Boolean(agentMcpName && this.config.serverUrl),
+      dedicatedServer: Boolean(dedicatedOwner),
     };
     this.sessions.set(input.threadId, context);
     void this.consumeEvents(context);
@@ -561,6 +605,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
         ...(model ? { model } : {}),
         ...(variant ? { variant } : {}),
         ...(input.interactionMode === 'plan' ? { agent: 'plan' } : {}),
+        ...(context.sharedAgentMcp ? { tools: this.agentToolSelection(context) } : {}),
         parts: [
           ...(input.input ? [{ type: 'text' as const, text: input.input }] : []),
           ...(input.images ?? []).map((image) => ({
@@ -637,6 +682,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       await context.client.session.promptAsync({
         sessionID: context.sessionId,
         directory: context.session.cwd,
+        ...(context.sharedAgentMcp ? { tools: this.agentToolSelection(context) } : {}),
         parts: [{ type: 'text', text: input.input }],
       });
       this.queue.push(
@@ -984,8 +1030,14 @@ export class OpenCodeAdapter implements ProviderAdapter {
     await context.client.session
       .abort({ sessionID: context.sessionId, directory: context.session.cwd })
       .catch(() => undefined);
+    if (context.agentMcpName) {
+      this.agentMcpNames.delete(context.agentMcpName);
+      await context.client.mcp
+        .disconnect({ name: context.agentMcpName, directory: context.session.cwd })
+        .catch(() => undefined);
+    }
     this.sessions.delete(threadId);
-    await context.releaseServer();
+    await context.releaseServer(true);
     this.queue.push(
       runtimeEvent(this.config, 'session.exited', { reason: 'stopped' }, { threadId }),
     );
@@ -1116,11 +1168,49 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private handleEvent(context: OpenCodeContext, value: unknown): void {
     const event = asRecord(value);
     const properties = asRecord(event?.properties);
-    const sessionId =
-      readString(properties, 'sessionID') ?? readString(asRecord(properties?.info), 'sessionID');
-    if (sessionId && sessionId !== context.sessionId) return;
-    const type = readString(event, 'type') ?? '';
     const info = asRecord(properties?.info);
+    const sessionId =
+      readString(properties, 'sessionID') ??
+      readString(info, 'sessionID') ??
+      readString(info, 'id');
+    const type = readString(event, 'type') ?? '';
+    const childSessions = (context.childSessions ??= new Map());
+    const parentSessionId = readString(info, 'parentID');
+    if (
+      sessionId &&
+      sessionId !== context.sessionId &&
+      parentSessionId &&
+      (parentSessionId === context.sessionId || childSessions.has(parentSessionId))
+    ) {
+      const parentAgentId = parentSessionId === context.sessionId ? null : parentSessionId;
+      const existed = childSessions.has(sessionId);
+      childSessions.set(sessionId, { parentAgentId });
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          existed ? 'agent.updated' : 'agent.started',
+          {
+            status: 'running',
+            title: readString(info, 'title') ?? 'Agent',
+            description: readString(info, 'title'),
+          },
+          {
+            threadId: context.session.threadId,
+            turnId: context.session.activeTurnId,
+            agentId: sessionId,
+            ...(parentAgentId ? { parentAgentId } : {}),
+          },
+        ),
+      );
+    }
+    const childSession = sessionId ? childSessions.get(sessionId) : undefined;
+    if (sessionId && sessionId !== context.sessionId && !childSession) return;
+    const agentRefs = childSession
+      ? {
+          agentId: sessionId!,
+          ...(childSession.parentAgentId ? { parentAgentId: childSession.parentAgentId } : {}),
+        }
+      : {};
     if (type === 'session.updated' && info?.id === context.sessionId)
       this.queue.push(
         runtimeEvent(
@@ -1148,13 +1238,15 @@ export class OpenCodeAdapter implements ProviderAdapter {
           ),
         );
     }
-    const turnId = context.session.activeTurnId;
+    const turnId =
+      context.session.activeTurnId ??
+      (childSession && sessionId ? TurnIdSchema.parse(`agent:${sessionId}`) : undefined);
     const messageId =
       readString(properties, 'messageID') ??
       readString(properties, 'messageId') ??
       readString(asRecord(properties?.info), 'id');
     const providerRefs = {
-      sessionId: context.sessionId,
+      sessionId: sessionId ?? context.sessionId,
       ...(messageId ? { messageId } : {}),
     };
     if (type === 'message.part.updated') {
@@ -1179,6 +1271,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
             {
               threadId: context.session.threadId,
               turnId,
+              ...agentRefs,
               itemId: readString(part, 'id'),
               providerRefs,
             },
@@ -1196,6 +1289,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
             {
               threadId: context.session.threadId,
               turnId,
+              ...agentRefs,
               itemId: readString(part, 'id'),
               providerRefs,
             },
@@ -1218,6 +1312,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
             {
               threadId: context.session.threadId,
               turnId,
+              ...agentRefs,
               itemId: readString(part, 'id'),
               providerRefs,
             },
@@ -1232,6 +1327,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
           {
             threadId: context.session.threadId,
             turnId,
+            ...agentRefs,
             itemId: readString(asRecord(properties?.part), 'id'),
             providerRefs,
           },
@@ -1269,6 +1365,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
             {
               threadId: context.session.threadId,
               turnId,
+              ...agentRefs,
               itemId: toolCallId,
               providerRefs,
             },
@@ -1315,6 +1412,17 @@ export class OpenCodeAdapter implements ProviderAdapter {
       type === 'session.idle' ||
       (type === 'session.status' && asRecord(properties?.status)?.type === 'idle')
     ) {
+      if (childSession && sessionId) {
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'agent.completed',
+            { status: 'completed' },
+            { threadId: context.session.threadId, turnId, ...agentRefs },
+          ),
+        );
+        return;
+      }
       context.compaction?.resolve();
       if (turnId)
         this.queue.push(
@@ -1489,6 +1597,17 @@ export class OpenCodeAdapter implements ProviderAdapter {
         ),
       );
     } else if (type === 'session.error') {
+      if (childSession && sessionId) {
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'agent.failed',
+            { status: 'failed', summary: JSON.stringify(properties?.error ?? properties) },
+            { threadId: context.session.threadId, turnId, ...agentRefs },
+          ),
+        );
+        return;
+      }
       this.queue.push(
         runtimeEvent(
           this.config,
@@ -1553,9 +1672,43 @@ export class OpenCodeAdapter implements ProviderAdapter {
     return record && 'data' in record ? record.data : response;
   }
 
+  /** Restricts shared-server managed Agent tools to the Chat that owns the current prompt. */
+  private agentToolSelection(context: OpenCodeContext): Record<string, boolean> {
+    const selection: Record<string, boolean> = {};
+    for (const serverName of this.agentMcpNames) {
+      const enabled = serverName === context.agentMcpName;
+      for (const tool of CHAT_AGENT_TOOLS) selection[`${serverName}_${tool.name}`] = enabled;
+    }
+    return selection;
+  }
+
+  /** Settles and recovers only the Session whose dedicated OpenCode service exited. */
+  private handleSessionServerExit(threadId: ThreadId, code: number | null): void {
+    const context = this.sessions.get(threadId);
+    if (!context) return;
+    const turnId = context.session.activeTurnId;
+    if (turnId)
+      this.queue.push(
+        runtimeEvent(
+          this.config,
+          'turn.interrupted',
+          { message: `OpenCode server exited with ${code}.`, unexpectedExit: true },
+          { threadId, turnId },
+        ),
+      );
+    this.queue.push(
+      runtimeEvent(this.config, 'session.exited', { reason: 'crashed', code }, { threadId }),
+    );
+    context.abortEvents.abort();
+    this.sessions.delete(threadId);
+    if (context.agentMcpName) this.agentMcpNames.delete(context.agentMcpName);
+    void context.releaseServer();
+    void this.recoverAfterServerExit([context.session]);
+  }
+
   private handleServerExit(code: number | null): void {
-    const interrupted = [...this.sessions.values()].map((context) => context.session);
-    for (const context of this.sessions.values()) {
+    const interrupted = [...this.sessions.values()].filter((context) => !context.dedicatedServer);
+    for (const context of interrupted) {
       const turnId = context.session.activeTurnId;
       if (turnId)
         this.queue.push(
@@ -1579,9 +1732,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
       );
       context.abortEvents.abort();
       void context.releaseServer();
+      this.sessions.delete(context.session.threadId);
     }
-    this.sessions.clear();
-    void this.recoverAfterServerExit(interrupted);
+    void this.recoverAfterServerExit(interrupted.map((context) => context.session));
   }
 
   private async recoverAfterServerExit(sessions: ProviderSession[]): Promise<void> {

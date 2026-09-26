@@ -3,6 +3,19 @@ import type { ChatActivity, ChatMessage, ChatThreadSnapshot, TurnId } from '@hea
 import { isChatToolActivity, resolveChatToolPresentation } from './chat-tool-presentation';
 import { chatCommandActionKind, resolveChatCommandActions } from './chat-tool-command';
 
+const AGENT_TOOL_NAMES = new Set([
+  'create_agent',
+  'send_agent_input',
+  'list_agents',
+  'manage_agent',
+]);
+
+/** Agent work is represented by the dedicated status track, not duplicate Timeline rows. */
+function isAgentStatusActivity(activity: ChatActivity): boolean {
+  const tool = resolveChatToolPresentation(activity);
+  return tool?.itemType === 'subagent' || AGENT_TOOL_NAMES.has(tool?.toolName ?? '');
+}
+
 export type OrderedTimelineRow =
   | {
       id: string;
@@ -120,7 +133,9 @@ export function terminalAssistantMessageIds(messages: readonly ChatMessage[]): S
     if ((message.stream && message.stream !== 'assistant') || message.phase === 'commentary')
       continue;
     result.set(
-      message.turnId ? `turn:${message.turnId}` : `unkeyed:${unkeyedResponse}`,
+      (message.logicalTurnId ?? message.turnId)
+        ? `turn:${message.logicalTurnId ?? message.turnId}`
+        : `unkeyed:${unkeyedResponse}`,
       message.id,
     );
   }
@@ -133,10 +148,11 @@ function orderedRows(
   optimisticMessage?: ChatMessage,
   activePlanActivityId?: string,
 ): OrderedTimelineRow[] {
-  const messages =
+  const sourceMessages =
     optimisticMessage && !snapshot.messages.some(({ id }) => id === optimisticMessage.id)
       ? [...snapshot.messages, optimisticMessage]
       : snapshot.messages;
+  const messages = sourceMessages.filter((message) => message.source !== 'agent-notification');
   const terminalIds = terminalAssistantMessageIds(messages);
   return [
     ...messages.map((value) => ({
@@ -153,6 +169,7 @@ function orderedRows(
           activity.id !== activePlanActivityId &&
           activity.kind !== 'approval' &&
           activity.eventType !== 'codex.diff.updated' &&
+          !isAgentStatusActivity(activity) &&
           !(activity.kind === 'error' && isChatWriterConflict(activity.detail)),
       )
       .map((value) => ({
@@ -222,7 +239,9 @@ function collapseToolLifecycles(rows: OrderedTimelineRow[]): OrderedTimelineRow[
     }
     const tool = resolveChatToolPresentation(row.value);
     const callId = row.value.toolCallId ?? tool?.toolCallId ?? row.value.itemId;
-    const key = callId ? `${row.value.turnId ?? 'session'}:${callId}` : undefined;
+    const key = callId
+      ? `${row.value.logicalTurnId ?? row.value.turnId ?? 'session'}:${callId}`
+      : undefined;
     const previousIndex = key ? indexByCall.get(key) : undefined;
     const previous = previousIndex === undefined ? undefined : result[previousIndex];
     if (previous?.type !== 'activity') {
@@ -278,10 +297,9 @@ function foldSettledTurns(
 ): ChatTimelineRow[] {
   const activeTurnId =
     snapshot.thread?.status === 'running'
-      ? (snapshot.thread.activeTurnId ??
-        (snapshot.thread.latestTurn?.state === 'running'
-          ? snapshot.thread.latestTurn.turnId
-          : undefined))
+      ? snapshot.thread.latestTurn?.state === 'running'
+        ? snapshot.thread.latestTurn.turnId
+        : snapshot.thread.activeTurnId
       : undefined;
   const hiddenIds = new Set<string>();
   const foldAt = new Map<string, Extract<ChatTimelineRow, { type: 'turn-fold' }>>();
@@ -290,7 +308,7 @@ function foldSettledTurns(
     { user?: Extract<OrderedTimelineRow, { type: 'message' }>; responses: OrderedTimelineRow[] }
   >();
   for (const row of rows) {
-    const turnId = row.value.turnId;
+    const turnId = row.value.logicalTurnId ?? row.value.turnId;
     if (!turnId) continue;
     const group = membersByTurn.get(turnId) ?? { responses: [] };
     if (row.type === 'message' && row.value.role === 'user') group.user = row;
@@ -301,12 +319,12 @@ function foldSettledTurns(
     if (
       terminal.type !== 'message' ||
       !terminal.terminal ||
-      !terminal.value.turnId ||
-      terminal.value.turnId === activeTurnId ||
+      !(terminal.value.logicalTurnId ?? terminal.value.turnId) ||
+      (terminal.value.logicalTurnId ?? terminal.value.turnId) === activeTurnId ||
       terminal.value.status === 'streaming'
     )
       continue;
-    const turnId = terminal.value.turnId;
+    const turnId = terminal.value.logicalTurnId ?? terminal.value.turnId!;
     const group = membersByTurn.get(turnId);
     const hidden = (group?.responses ?? []).filter((row) => row.id !== terminal.id && canFold(row));
     const latestTurn =
@@ -357,7 +375,9 @@ function groupTools(rows: ChatTimelineRow[], mergeVisibleResponse?: boolean): Ch
     if (row.type === 'activity' && isChatToolActivity(row.value)) {
       if (
         previous?.type === 'tool-group' &&
-        (mergeVisibleResponse || previous.values.at(-1)?.turnId === row.value.turnId)
+        (mergeVisibleResponse ||
+          (previous.values.at(-1)?.logicalTurnId ?? previous.values.at(-1)?.turnId) ===
+            (row.value.logicalTurnId ?? row.value.turnId))
       ) {
         previous.values.push(row.value);
         previous.summary = summarizeChatToolGroup(previous.values);
@@ -510,12 +530,16 @@ export function buildChatTimeline(
     const end = settled.completedAt ?? start;
     const firstResponseIndex = rows.findIndex((row) =>
       row.type === 'message'
-        ? row.value.role === 'assistant' && row.value.turnId === settled.turnId
-        : row.type === 'activity' && row.value.turnId === settled.turnId,
+        ? row.value.role === 'assistant' &&
+          (row.value.logicalTurnId ?? row.value.turnId) === settled.turnId
+        : row.type === 'activity' &&
+          (row.value.logicalTurnId ?? row.value.turnId) === settled.turnId,
     );
     const exactUserIndex = rows.findLastIndex(
       (row) =>
-        row.type === 'message' && row.value.role === 'user' && row.value.turnId === settled.turnId,
+        row.type === 'message' &&
+        row.value.role === 'user' &&
+        (row.value.logicalTurnId ?? row.value.turnId) === settled.turnId,
     );
     const lastUserIndex =
       exactUserIndex >= 0
@@ -535,7 +559,12 @@ export function buildChatTimeline(
   }
   const grouped = placePlansAtTurnEnd(groupTools(rows));
   const activeGroupId = running
-    ? latestToolGroupIdForTurn(grouped, snapshot.thread?.activeTurnId)
+    ? latestToolGroupIdForTurn(
+        grouped,
+        snapshot.thread?.latestTurn?.state === 'running'
+          ? snapshot.thread.latestTurn.turnId
+          : snapshot.thread?.activeTurnId,
+      )
     : undefined;
   return expandToolGroups(grouped, activeGroupId, options);
 }
@@ -546,8 +575,11 @@ export function latestToolGroupIdForTurn(
   turnId: TurnId | null | undefined,
 ): string | undefined {
   if (!turnId) return undefined;
-  return rows.findLast((row) => row.type === 'tool-group' && row.values.at(-1)?.turnId === turnId)
-    ?.id;
+  return rows.findLast(
+    (row) =>
+      row.type === 'tool-group' &&
+      (row.values.at(-1)?.logicalTurnId ?? row.values.at(-1)?.turnId) === turnId,
+  )?.id;
 }
 
 function sameToolSummary(left: ChatToolGroupSummary, right: ChatToolGroupSummary): boolean {

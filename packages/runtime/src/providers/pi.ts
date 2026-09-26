@@ -29,6 +29,12 @@ import { historyTimestamp, normalizeHistoryMessage } from '../provider-history-n
 import { HearthRuntimeError } from '../errors';
 import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import {
+  CHAT_AGENT_TOOLS,
+  runChatAgentTool,
+  type ChatAgentToolExecutor,
+  type ChatAgentToolName,
+} from '../chat-agent-tools.ts';
+import {
   asRecord,
   contentDeltaEvent,
   contextUsageEvent,
@@ -107,6 +113,7 @@ export class PiAdapter implements ProviderAdapter {
   constructor(
     readonly config: ProviderInstanceConfig,
     private readonly processRegistry?: InternalProcessRegistry,
+    private readonly chatAgentTools?: ChatAgentToolExecutor,
   ) {}
 
   /** Lists sessions from the configured Pi data directory for the selected Workspace. */
@@ -869,6 +876,9 @@ export class PiAdapter implements ProviderAdapter {
         services,
         sessionManager: options.sessionManager,
         ...(model ? { model } : {}),
+        ...(this.chatAgentTools
+          ? { customTools: await this.managedAgentTools(sdk, input.threadId) }
+          : {}),
       });
       return { ...result, services, diagnostics: services.diagnostics };
     };
@@ -877,6 +887,46 @@ export class PiAdapter implements ProviderAdapter {
       agentDir,
       sessionManager,
     });
+  }
+
+  private async managedAgentTools(sdk: any, threadId: ThreadId): Promise<any[]> {
+    const { Type } = await import('@earendil-works/pi-ai');
+    const execute = this.chatAgentTools!;
+    const agentId = Type.String({ minLength: 1 });
+    const parameters: Record<ChatAgentToolName, unknown> = {
+      create_agent: Type.Object({
+        title: Type.String({ minLength: 1 }),
+        prompt: Type.String({ minLength: 1 }),
+      }),
+      send_agent_input: Type.Object({ agent_id: agentId, prompt: Type.String({ minLength: 1 }) }),
+      list_agents: Type.Object({}),
+      manage_agent: Type.Object({
+        agent_id: agentId,
+        action: Type.Union([
+          Type.Literal('cancel'),
+          Type.Literal('detach'),
+          Type.Literal('archive'),
+        ]),
+      }),
+    };
+    return CHAT_AGENT_TOOLS.map((tool) =>
+      sdk.defineTool({
+        name: tool.name,
+        label: tool.label,
+        description: tool.description,
+        parameters: parameters[tool.name],
+        execute: async (_toolCallId: string, input: Record<string, unknown>) => {
+          const { text, isError, result } = await runChatAgentTool(
+            execute,
+            threadId,
+            tool.name,
+            input,
+          );
+          if (isError) throw new Error(text);
+          return { content: [{ type: 'text', text }], details: result };
+        },
+      }),
+    );
   }
 
   private async attachRuntime(

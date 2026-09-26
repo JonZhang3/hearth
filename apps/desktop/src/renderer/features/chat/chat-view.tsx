@@ -45,6 +45,7 @@ import type {
   ChatMessage,
   ChatMessageId,
   ChatTab,
+  ChatThreadSnapshot,
   ChatTurnFileSummary,
   ModelSelection,
   TurnId,
@@ -172,6 +173,7 @@ import {
   useChatStreamingPresentation,
 } from './chat-streaming-presentation';
 import { FileTypeIcon } from '../../components/file-type-icon';
+import { ChatAgentTrack } from './chat-agent-track';
 
 /** Matches the fixed height reserved by the load-earlier Timeline header. */
 const CHAT_LOAD_EARLIER_HEIGHT = 40;
@@ -181,6 +183,10 @@ const CHAT_ANCHOR_RESTORE_WINDOW_MS = 320;
 const CHAT_TIMELINE_DISCLOSURE_MOTION_BUFFER_MS = 140;
 const CHAT_TOOL_GROUP_ENTER_DURATION_MS = 300;
 const CHAT_TOOL_GROUP_EXIT_DURATION_MS = 250;
+
+const NOOP_PRESENTATION_CHANGE = () => undefined;
+const NOOP_PLAN_EXPANDED_CHANGE: PlanExpandedChange = () => undefined;
+const NOOP_PLAN_STREAMING_SETTLED = () => undefined;
 
 type PlanExpandedChange = (disclosureId: string, expanded: boolean, anchor: HTMLElement) => void;
 
@@ -286,6 +292,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const respondChatUserInput = useAppStore((state) => state.respondChatUserInput);
   const setChatScroll = useAppStore((state) => state.setChatScroll);
   const moveEmptyChatThread = useAppStore((state) => state.moveEmptyChatThread);
+  const openSubagent = useAppStore((state) => state.openSubagent);
+  const manageChatAgent = useAppStore((state) => state.manageChatAgent);
   const projects = useAppStore((state) => state.projects);
   const openFile = useAppStore((state) => state.openFile);
   const pendingBrowserReferences = useAppStore((state) =>
@@ -293,6 +301,13 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   );
   const removeBrowserReference = useAppStore((state) => state.removeBrowserReference);
   const snapshot = chatState?.snapshot;
+  const chatWorkspace = useMemo(
+    () =>
+      projects
+        .flatMap((project) => project.workspaces)
+        .find((workspace) => workspace.id === tab.workspaceId),
+    [projects, tab.workspaceId],
+  );
   const showLoadEarlier = Boolean(snapshot?.page?.hasMore || snapshot?.page?.beforeActivityCursor);
   const loadEarlierOffset = showLoadEarlier ? CHAT_LOAD_EARLIER_HEIGHT : 0;
   const pendingRequests = (snapshot?.pendingInteractions ?? snapshot?.activities ?? [])
@@ -1806,6 +1821,21 @@ export function ChatView({ tab }: { tab: ChatTab }) {
 
       <div className="pointer-events-none absolute bottom-0 left-0 right-[var(--scrollbar-track-size)] z-20 bg-gradient-to-t from-background via-background/95 to-transparent px-3 pb-4 pt-10 sm:px-5">
         <div ref={composerRef} className="pointer-events-auto mx-auto w-full max-w-3xl">
+          <ChatAgentTrack
+            agents={snapshot?.agents ?? []}
+            onOpen={(agent) => {
+              if (!chatWorkspace) return;
+              void openSubagent(chatWorkspace, tab.threadId, agent);
+            }}
+            onAction={(agent, action) => {
+              if (!agent.threadId) return;
+              void manageChatAgent({
+                action,
+                parentThreadId: tab.threadId,
+                threadId: agent.threadId,
+              });
+            }}
+          />
           <ChatComposerSurface.Shell
             className={cn((showingPlanDecision || sessionAccessPending) && 'before:hidden')}
           >
@@ -2309,6 +2339,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onOpenFile,
   onPlanExpandedChange,
   onPlanStreamingSettled,
+  unframedAgentNotifications = false,
 }: {
   onPresentationChange: (
     messageId: string,
@@ -2324,9 +2355,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onOpenFile: (relativePath: string, line?: number, column?: number) => void;
   onPlanExpandedChange: PlanExpandedChange;
   onPlanStreamingSettled: (anchor: HTMLElement) => void;
+  unframedAgentNotifications?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const user = message.role === 'user';
+  const agentNotification = message.source === 'agent-notification';
   const presentation = useChatStreamingPresentation(
     message.id,
     message.content,
@@ -2451,6 +2484,12 @@ const ChatMessageRow = memo(function ChatMessageRow({
     );
   const body = (
     <>
+      {agentNotification ? (
+        <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+          <HugeiconsIcon icon={Task01Icon} className="size-3.5" aria-hidden="true" />
+          {t('chat.agents.notification')}
+        </div>
+      ) : null}
       {parts?.before ? (
         <ChatMarkdown
           content={parts.before}
@@ -2501,11 +2540,22 @@ const ChatMessageRow = memo(function ChatMessageRow({
     </>
   );
   return (
-    <Message from={message.role} animateIn={message.status === 'pending'} className="group/message">
+    <Message
+      from={agentNotification ? 'assistant' : message.role}
+      animateIn={message.status === 'pending'}
+      className="group/message"
+    >
       <MessageContent>
         {user ? <UserMessageAttachments message={message} /> : null}
         {showMessageBubble ? (
-          <MessageBubble variant={user ? 'soft' : 'ghost'}>
+          <MessageBubble
+            variant={user && !agentNotification ? 'soft' : 'ghost'}
+            className={cn(
+              agentNotification &&
+                !unframedAgentNotifications &&
+                'border border-border/70 bg-muted/35',
+            )}
+          >
             <MessageBubbleContent
               className={cn(
                 !user && 'w-full max-w-none',
@@ -3347,6 +3397,134 @@ function ChatCompactionRow({ activity }: { activity: ChatActivity }) {
       {activity.status === 'failed' && activity.detail ? (
         <span className="truncate text-muted-foreground">{activity.detail}</span>
       ) : null}
+    </div>
+  );
+}
+
+/** Reuses the Chat presentation vocabulary for a read-only child execution timeline. */
+export function ReadOnlyChatTimeline({
+  messages,
+  activities,
+  running,
+  workspaceId,
+  workspacePath,
+  onOpenFile,
+}: {
+  messages: ChatMessage[];
+  activities: ChatActivity[];
+  running: boolean;
+  workspaceId: WorkspaceId;
+  workspacePath?: string;
+  onOpenFile(relativePath: string, line?: number, column?: number): void;
+}) {
+  const { t } = useTranslation();
+  const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(() => new Set());
+  const activeTurnId =
+    activities.findLast((activity) => activity.turnId)?.turnId ??
+    messages.findLast((message) => message.turnId)?.turnId;
+  const source = useMemo(
+    () =>
+      ({
+        thread: { status: running ? 'running' : 'idle', activeTurnId: activeTurnId ?? null },
+        messages,
+        activities,
+      }) as ChatThreadSnapshot,
+    [activeTurnId, activities, messages, running],
+  );
+  const rows = useMemo(
+    () =>
+      buildChatTimeline(source, {
+        expandedToolGroupIds: expandedToolGroups,
+      }),
+    [expandedToolGroups, source],
+  );
+  const activeGroupId = running ? latestToolGroupIdForTurn(rows, activeTurnId) : undefined;
+
+  if (rows.length === 0)
+    return (
+      <p className="py-12 text-center text-sm text-muted-foreground">
+        {t('chat.agents.noDetails')}
+      </p>
+    );
+
+  return (
+    <div className="mx-auto w-full max-w-3xl px-5 py-5">
+      {rows.map((row) => {
+        const content =
+          row.type === 'message' ? (
+            <ChatMessageRow
+              onPresentationChange={NOOP_PRESENTATION_CHANGE}
+              message={row.value}
+              terminal={row.terminal}
+              workspaceId={workspaceId}
+              workspacePath={workspacePath}
+              onOpenFile={onOpenFile}
+              onPlanExpandedChange={NOOP_PLAN_EXPANDED_CHANGE}
+              onPlanStreamingSettled={NOOP_PLAN_STREAMING_SETTLED}
+              unframedAgentNotifications
+            />
+          ) : row.type === 'working' ? (
+            <WorkingRow startedAt={row.startedAt} />
+          ) : row.type === 'thinking' ? (
+            <div className="flex h-8 items-center text-sm text-muted-foreground">
+              <ThinkingShimmer>{t('chat.thinking')}</ThinkingShimmer>
+            </div>
+          ) : row.type === 'turn-fold' ? (
+            <TurnFoldRow
+              durationMs={row.durationMs}
+              expandable={false}
+              expanded={false}
+              onExpandedChange={() => undefined}
+            />
+          ) : row.type === 'tool-group' ? (
+            <ToolActivityGroup
+              activities={row.values}
+              summary={row.summary}
+              active={row.id === activeGroupId}
+              expanded={isChatToolGroupExpanded(row.id, row.id === activeGroupId, {
+                expandedToolGroupIds: expandedToolGroups,
+              })}
+              showTree={expandedToolGroups.has(row.id) || row.id === activeGroupId}
+              onExpandedChange={(expanded) =>
+                setExpandedToolGroups((current) => {
+                  const next = new Set(current);
+                  if (expanded) next.add(row.id);
+                  else next.delete(row.id);
+                  return next;
+                })
+              }
+            />
+          ) : row.type === 'tool-step' ? (
+            <div className="chat-tool-tree-step" data-last={row.last || undefined}>
+              <ToolActivityRow activity={row.value} />
+            </div>
+          ) : (
+            <ChatActivityRow
+              activity={row.value}
+              workspaceId={workspaceId}
+              workspacePath={workspacePath}
+              onOpenFile={onOpenFile}
+              onPlanExpandedChange={NOOP_PLAN_EXPANDED_CHANGE}
+              onPlanStreamingSettled={NOOP_PLAN_STREAMING_SETTLED}
+            />
+          );
+        return (
+          <div
+            key={row.id}
+            className={cn(
+              row.type === 'working' ||
+                row.type === 'thinking' ||
+                row.type === 'turn-fold' ||
+                row.type === 'tool-group' ||
+                row.type === 'tool-step'
+                ? 'pb-2'
+                : 'pb-4',
+            )}
+          >
+            {content}
+          </div>
+        );
+      })}
     </div>
   );
 }
