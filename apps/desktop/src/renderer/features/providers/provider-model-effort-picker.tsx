@@ -428,15 +428,13 @@ function MainScreen({
   );
 }
 
-/** Header shared by the picker's drill-down screens: a back arrow plus a title (and optional subtitle). */
+/** Header shared by the picker's drill-down screens: a back arrow plus a title. */
 function ScreenHeader({
   title,
-  description,
   showDivider = true,
   onBack,
 }: {
   title: string;
-  description?: string;
   showDivider?: boolean;
   onBack(): void;
 }) {
@@ -453,14 +451,9 @@ function ScreenHeader({
       >
         <HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true" />
       </Button>
-      <div className="flex min-w-0 flex-col">
-        <span className="truncate text-[length:var(--ui-font-size)] font-medium">{title}</span>
-        {description ? (
-          <span className="truncate text-[length:var(--ui-font-size)] text-muted-foreground">
-            {description}
-          </span>
-        ) : null}
-      </div>
+      <span className="min-w-0 truncate text-[length:var(--ui-font-size)] font-medium">
+        {title}
+      </span>
     </div>
   );
 }
@@ -557,7 +550,6 @@ function ModelsScreen({
     <div className="flex max-h-[360px] flex-col">
       <ScreenHeader
         title={t('chatComposer.selectModel')}
-        description={`${entry.config.displayName}${entry.snapshot?.modelsStale ? ` · ${t('providerModels.cachedCatalog')}` : ''}`}
         showDivider={models.length <= 10}
         onBack={onBack}
       />
