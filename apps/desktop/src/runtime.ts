@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { RuntimeInstanceIdSchema } from '@hearth/contracts';
 import { registerRuntimeSignalHandlers } from './runtime-signals';
+import { resolveRuntimeShellPath } from './runtime-shell-path';
 
 if (!process.parentPort) {
   throw new Error('Hearth runtime must be started as an Electron UtilityProcess.');
@@ -23,6 +24,8 @@ let rpcServer: RuntimeRpcServer | undefined;
 
 /** Initializes storage and accepts the dedicated RPC MessagePort from Main. */
 async function start(): Promise<void> {
+  const shellPath = await resolveRuntimeShellPath();
+  if (shellPath) process.env.PATH = shellPath;
   host = new RuntimeHost(databasePath, historyPath, runtimeInstanceId, workRoot);
   await host.start();
   process.parentPort?.postMessage(createRuntimeReadyEvent(runtimeInstanceId));
