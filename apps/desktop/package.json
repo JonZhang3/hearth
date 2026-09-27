@@ -1,7 +1,7 @@
 {
   "name": "@hearth/desktop",
   "productName": "Hearth",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "Desktop coding-agent application",
   "main": ".vite/build/main.js",
   "private": true,

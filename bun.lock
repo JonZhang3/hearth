@@ -11,7 +11,7 @@
     },
     "apps/desktop": {
       "name": "@hearth/desktop",
-      "version": "1.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@animateicons/react": "0.3.4",
         "@dnd-kit/core": "6.3.1",
