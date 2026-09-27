@@ -1,5 +1,10 @@
-import type { ForgeConfig } from '@electron-forge/shared-types';
+import type {
+  ForgeConfig,
+  ForgeMakeResult,
+  ResolvedForgeConfig,
+} from '@electron-forge/shared-types';
 import { MakerSquirrel } from '@electron-forge/maker-squirrel';
+import { MakerDMG } from '@electron-forge/maker-dmg';
 import { MakerZIP } from '@electron-forge/maker-zip';
 import { MakerDeb } from '@electron-forge/maker-deb';
 import { MakerRpm } from '@electron-forge/maker-rpm';
@@ -12,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 
 const nodePtyResource = join(__dirname, '.native', 'node-pty');
+const runtimeNodeModulesResource = join(__dirname, '.native', 'node_modules');
 const appIconBase = join(__dirname, 'assets', 'Hearth');
 const appIconPng = `${appIconBase}.png`;
 const appIconDarkPng = join(__dirname, 'assets', 'Hearth-dark.png');
@@ -28,6 +34,13 @@ const linuxMakerIcon = linuxAppIcons as unknown as string;
 const macBundleId = 'ai.hearthwork';
 const macSignIdentity = process.env.HEARTH_MAC_SIGN_IDENTITY || '-';
 const isAdHocMacSign = macSignIdentity === '-';
+const macNotaryKeychainProfile = process.env.HEARTH_MAC_NOTARY_KEYCHAIN_PROFILE?.trim();
+
+if (process.platform === 'darwin' && !isAdHocMacSign && !macNotaryKeychainProfile) {
+  throw new Error(
+    'HEARTH_MAC_NOTARY_KEYCHAIN_PROFILE is required for a Developer ID signed macOS build.',
+  );
+}
 
 /** Builds the signed-bundle permission helper before Electron Packager signs the application. */
 function installMacNotificationHelper(
@@ -63,27 +76,90 @@ function installMacNotificationHelper(
   }
 }
 
+/** Notarizes and staples the final signed DMG after Forge has created all distributables. */
+async function notarizeMacDiskImages(
+  _forgeConfig: ResolvedForgeConfig,
+  makeResults: ForgeMakeResult[],
+): Promise<ForgeMakeResult[]> {
+  if (process.platform !== 'darwin' || isAdHocMacSign) return makeResults;
+
+  for (const result of makeResults) {
+    if (result.platform !== 'darwin') continue;
+    for (const artifact of result.artifacts) {
+      if (!artifact.endsWith('.dmg')) continue;
+      execFileSync(
+        'xcrun',
+        [
+          'notarytool',
+          'submit',
+          artifact,
+          '--keychain-profile',
+          macNotaryKeychainProfile!,
+          '--wait',
+        ],
+        { stdio: 'inherit' },
+      );
+      execFileSync('xcrun', ['stapler', 'staple', artifact], { stdio: 'inherit' });
+      execFileSync('xcrun', ['stapler', 'validate', artifact], { stdio: 'inherit' });
+    }
+  }
+
+  return makeResults;
+}
+
 const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
     appBundleId: macBundleId,
     osxSign:
       process.platform === 'darwin'
-        ? {
+        ? ({
             identity: macSignIdentity,
             identityValidation: !isAdHocMacSign,
+            // A release must stop at the first signing failure instead of producing an invalid bundle.
+            continueOnError: false,
+            // Electron locale packs are sealed as resources by the outer bundle; they are not code.
+            ignore: (filePath: string) => filePath.endsWith('.pak'),
             // @electron/osx-sign 1.x exposes Hardened Runtime as a per-file policy.
             optionsForFile: () => ({ hardenedRuntime: !isAdHocMacSign }),
-          }
+          } as Exclude<NonNullable<ForgeConfig['packagerConfig']>['osxSign'], true | undefined>)
+        : undefined,
+    osxNotarize:
+      process.platform === 'darwin' && !isAdHocMacSign
+        ? { keychainProfile: macNotaryKeychainProfile! }
         : undefined,
     // The extensionless base lets Electron Packager select .icon/.icns on macOS and .ico on Windows.
     icon: appIconBase,
-    extraResource: [nodePtyResource, appIconPng, appIconDarkPng, appIconIco, appIconDarkIco],
+    extraResource: [
+      nodePtyResource,
+      runtimeNodeModulesResource,
+      appIconPng,
+      appIconDarkPng,
+      appIconIco,
+      appIconDarkIco,
+    ],
     afterCopyExtraResources: [installMacNotificationHelper],
   },
   rebuildConfig: {},
+  hooks: {
+    postMake: notarizeMacDiskImages,
+  },
   makers: [
     new MakerSquirrel({ setupIcon: `${appIconBase}.ico` }),
+    new MakerDMG(
+      {
+        icon: `${appIconBase}.icns`,
+        additionalDMGOptions: isAdHocMacSign
+          ? undefined
+          : {
+              'code-sign': {
+                'signing-identity': macSignIdentity,
+                identifier: macBundleId,
+              },
+            },
+      },
+      ['darwin'],
+    ),
     new MakerZIP({}, ['darwin']),
     new MakerRpm({ options: { icon: linuxMakerIcon } }),
     new MakerDeb({ options: { icon: linuxMakerIcon } }),

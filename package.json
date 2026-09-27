@@ -2,7 +2,7 @@
   "name": "@hearth/monorepo",
   "private": true,
   "scripts": {
-    "postinstall": "node scripts/prepare-node-pty.cjs",
+    "postinstall": "node scripts/prepare-node-pty.cjs && node scripts/prepare-parcel-watcher.cjs",
     "desktop:dev": "node scripts/run-desktop-dev.cjs",
     "desktop:make": "bun run --cwd apps/desktop make",
     "test": "bun test packages/core packages/contracts packages/runtime apps/desktop/test && node --test packages/runtime/src/provider-account-service.node-test.ts packages/runtime/src/storage.node-test.ts packages/runtime/src/chat-checkpoints.node-test.ts packages/runtime/src/worktree-manager.node-test.ts packages/runtime/src/git-manager.node-test.ts packages/runtime/src/keyed-operation-queue.node-test.ts packages/runtime/src/terminal-local.node-test.mjs",
@@ -15,6 +15,9 @@
     "packages/*"
   ],
   "trustedDependencies": [
+    "@parcel/watcher",
+    "fs-xattr",
+    "macos-alias",
     "node-pty"
   ],
   "patchedDependencies": {

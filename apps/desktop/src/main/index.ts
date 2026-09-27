@@ -4,6 +4,7 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  Menu,
   MessageChannelMain,
   nativeImage,
   nativeTheme,
@@ -151,6 +152,8 @@ import { resolveSystemScrollbarVisibility } from './system-scrollbar-visibility'
 import { matchesPendingCloseRequest, resolveWindowCloseAction } from './window-close-decision';
 import { isAllowedBrowserGuestUrl, isAllowedBrowserPartition } from './browser-guest-policy';
 import { BrowserGuestManager } from './browser-guest-manager';
+import { createApplicationMenuTemplate } from './application-menu';
+import { resolveRuntimeModuleSearchPath } from './runtime-module-search-path';
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string;
 declare const MAIN_WINDOW_VITE_NAME: string;
@@ -507,6 +510,10 @@ function applyApplicationIconTheme(theme: ApplicationIconTheme): void {
 // Keep the development Electron profile separate from the packaged Hearth profile.
 if (!app.isPackaged) app.setName('Hearth Dev');
 
+const applicationMenuTemplate = createApplicationMenuTemplate(app.isPackaged, process.platform);
+if (applicationMenuTemplate)
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate));
+
 // Hearth-owned Runtime data remains independent from Electron's platform-managed profile.
 const hearthDataRoot = resolveHearthDataRoot(homedir(), app.isPackaged);
 const hearthWorkRoot = resolveHearthWorkRoot(homedir(), app.isPackaged);
@@ -538,6 +545,11 @@ function startRuntime(): void {
       ...process.env,
       HEARTH_DATA_ROOT: hearthDataRoot,
       HEARTH_WORK_ROOT: hearthWorkRoot,
+      NODE_PATH: resolveRuntimeModuleSearchPath(
+        app.isPackaged,
+        process.resourcesPath,
+        process.env.NODE_PATH,
+      ),
     },
   });
 
@@ -1985,6 +1997,7 @@ function createWindow(): void {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
+      devTools: !app.isPackaged,
       nodeIntegration: false,
       sandbox: true,
       webviewTag: true,
