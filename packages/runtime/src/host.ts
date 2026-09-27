@@ -349,6 +349,16 @@ export class RuntimeHost {
         return this.browserLocalServers.list(request.params.workspaceId);
       case 'provider.list':
         return this.providers.listSettings();
+      case 'provider.skills.list':
+        return this.providers.listSkills(request.params.forceReload ?? false);
+      case 'provider.skills.read':
+        return this.providers.readSkill(request.params.skillId);
+      case 'provider.skills.resolveNativeTarget':
+        return this.providers.resolveSkillNativeTarget(request.params.skillId);
+      case 'provider.skills.setEnabled':
+        return this.providers.setSkillEnabled(request.params.skillId, request.params.enabled);
+      case 'provider.skills.createPersonal':
+        return this.providers.createPersonalSkill(request.params.name);
       case 'provider.update':
         return this.providers.updateSettings(request.params.patch);
       case 'provider.delete':

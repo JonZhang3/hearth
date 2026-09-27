@@ -42,6 +42,8 @@ import {
   ProviderBackgroundActivitySchema,
   ProviderInstanceIdSchema,
   ProviderMaintenancePrepareInputSchema,
+  ProviderSkillCreatePersonalInputSchema,
+  ProviderSkillSetEnabledInputSchema,
   ProviderSettingsPatchSchema,
   SshConnectionProfileIdSchema,
   SshTargetCreateSchema,
@@ -1095,6 +1097,50 @@ function registerDesktopHandlers(): void {
   ipcMain.handle('hearth:provider:list', async () =>
     (await requireRuntimeClient()).request('provider.list', {}),
   );
+  ipcMain.handle('hearth:provider:skills:list', async (event, forceReload: unknown) => {
+    assertTrustedSender(event);
+    if (forceReload !== undefined && typeof forceReload !== 'boolean')
+      throw new Error('Skill refresh flag is invalid.');
+    return (await requireRuntimeClient()).request('provider.skills.list', {
+      ...(forceReload === undefined ? {} : { forceReload }),
+    });
+  });
+  ipcMain.handle('hearth:provider:skills:reveal', async (event, skillId: unknown) => {
+    assertTrustedSender(event);
+    if (typeof skillId !== 'string' || !skillId) throw new Error('Skill id is invalid.');
+    const target = await (
+      await requireRuntimeClient()
+    ).request('provider.skills.resolveNativeTarget', { skillId });
+    shell.showItemInFolder(target.absolutePath);
+  });
+  ipcMain.handle('hearth:provider:skills:read', async (event, skillId: unknown) => {
+    assertTrustedSender(event);
+    if (typeof skillId !== 'string' || !skillId) throw new Error('Skill id is invalid.');
+    return (await requireRuntimeClient()).request('provider.skills.read', { skillId });
+  });
+  ipcMain.handle('hearth:provider:skills:open', async (event, skillId: unknown) => {
+    assertTrustedSender(event);
+    if (typeof skillId !== 'string' || !skillId) throw new Error('Skill id is invalid.');
+    const target = await (
+      await requireRuntimeClient()
+    ).request('provider.skills.resolveNativeTarget', { skillId });
+    const error = await shell.openPath(target.absolutePath);
+    if (error) throw new Error(error);
+  });
+  ipcMain.handle('hearth:provider:skills:set-enabled', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.skills.setEnabled',
+      ProviderSkillSetEnabledInputSchema.parse(input),
+    );
+  });
+  ipcMain.handle('hearth:provider:skills:create-personal', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.skills.createPersonal',
+      ProviderSkillCreatePersonalInputSchema.parse(input),
+    );
+  });
   ipcMain.handle('hearth:provider:update', async (_event, patch: unknown) =>
     (await requireRuntimeClient()).request('provider.update', {
       patch: ProviderSettingsPatchSchema.parse(patch),

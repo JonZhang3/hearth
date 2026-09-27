@@ -6,6 +6,7 @@ import {
   BrowserPreviewFrameSchema,
   ChatAttachmentImportResultSchema,
   ChatDraftDocumentSchema,
+  ChatResourceSchema,
   DEFAULT_COMMIT_MESSAGE_PROMPT,
   OpenWithApplicationInputSchema,
   DirectoryEntrySchema,
@@ -34,6 +35,9 @@ import {
   parseRuntimeResult,
   ProviderApplicationSettingsPatchSchema,
   ProviderApplicationSettingsSchema,
+  DiscoveredProviderSkillSchema,
+  ProviderSkillCreatePersonalInputSchema,
+  ProviderSkillSetEnabledInputSchema,
   ProviderAccountLoginResultSchema,
   ProviderAccountStateSchema,
   ProviderAuthSchema,
@@ -214,6 +218,7 @@ describe('runtime contracts', () => {
       defaultChatModel: null,
       commitMessageModel: null,
       commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT,
+      disabledSkillIds: [],
     });
     expect(
       ProviderApplicationSettingsPatchSchema.safeParse({ textGenerationModel: null }).success,
@@ -221,6 +226,69 @@ describe('runtime contracts', () => {
     expect(
       ProviderApplicationSettingsPatchSchema.safeParse({ commitMessagePrompt: 'x'.repeat(4_001) })
         .success,
+    ).toBeFalse();
+    expect(
+      ProviderApplicationSettingsPatchSchema.safeParse({ disabledSkillIds: Array(1_001).fill('x') })
+        .success,
+    ).toBeFalse();
+  });
+
+  test('validates file and native Skill execution metadata', () => {
+    const shared = {
+      id: 'skill-1',
+      name: 'review',
+      description: 'Review changes',
+      scope: 'personal' as const,
+      enabled: true,
+      manageable: true,
+      revealable: true,
+      providers: [
+        {
+          instanceId: 'codex',
+          kind: 'codex' as const,
+          displayName: 'Codex',
+          enabled: true,
+        },
+      ],
+    };
+    expect(
+      DiscoveredProviderSkillSchema.parse({
+        ...shared,
+        execution: { kind: 'file', invocation: '/review' },
+      }).execution,
+    ).toEqual({ kind: 'file', invocation: '/review' });
+    expect(
+      DiscoveredProviderSkillSchema.parse({
+        ...shared,
+        execution: { kind: 'native', invocation: 'skill:review' },
+      }).execution,
+    ).toEqual({ kind: 'native', invocation: 'skill:review', aliases: [] });
+    expect(
+      ChatResourceSchema.parse({
+        kind: 'skill',
+        name: 'review',
+        description: 'Review changes',
+        scope: 'project',
+        execution: 'file',
+        invocation: '/review',
+      }),
+    ).toMatchObject({
+      kind: 'skill',
+      scope: 'project',
+      execution: 'file',
+      invocation: '/review',
+    });
+  });
+
+  test('validates Skill management inputs strictly', () => {
+    expect(
+      ProviderSkillSetEnabledInputSchema.parse({ skillId: 'skill-1', enabled: false }),
+    ).toEqual({ skillId: 'skill-1', enabled: false });
+    expect(ProviderSkillCreatePersonalInputSchema.parse({ name: 'Review changes' })).toEqual({
+      name: 'Review changes',
+    });
+    expect(
+      ProviderSkillCreatePersonalInputSchema.safeParse({ name: 'review', overwrite: true }).success,
     ).toBeFalse();
   });
 
@@ -393,6 +461,18 @@ describe('runtime contracts', () => {
         id: 'provider-settings',
         method: 'provider.applicationSettings.get',
         params: {},
+      },
+      {
+        kind: 'request',
+        id: 'disable-skill',
+        method: 'provider.skills.setEnabled',
+        params: { skillId: 'skill-1', enabled: false },
+      },
+      {
+        kind: 'request',
+        id: 'create-personal-skill',
+        method: 'provider.skills.createPersonal',
+        params: { name: 'Review changes' },
       },
       {
         kind: 'request',

@@ -21,7 +21,7 @@ export const SETTINGS_NAVIGATION_GROUPS: readonly SettingsNavigationGroup[] = [
   },
   {
     labelKey: 'settings.groups.aiCapabilities',
-    sections: ['providers'],
+    sections: ['providers', 'skills'],
   },
   { labelKey: 'settings.archive.group', sections: ['archived-chats'] },
 ];

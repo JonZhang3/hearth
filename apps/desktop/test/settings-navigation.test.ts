@@ -15,7 +15,7 @@ describe('Settings navigation', () => {
       },
       {
         labelKey: 'settings.groups.aiCapabilities',
-        sections: ['providers'],
+        sections: ['providers', 'skills'],
       },
       { labelKey: 'settings.archive.group', sections: ['archived-chats'] },
     ]);

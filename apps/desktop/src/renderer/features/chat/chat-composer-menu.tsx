@@ -11,12 +11,13 @@ import {
   CommandItem,
   CommandEmpty,
 } from '@hearth/ui/components/command';
+import { Badge } from '@hearth/ui/components/badge';
 import { composerMenuScrollTop } from './chat-composer-menu-scroll';
 
 export type ComposerMenuGroup = 'primary' | 'skills';
 
 export interface ComposerMenuItem {
-  /** Stable dispatch key for 'action' items, and for the 'command' item id 'init'; unused otherwise. */
+  /** Stable dispatch or catalog identity when the visible label is not unique enough. */
   id?: string;
   label: string;
   description: string;
@@ -24,6 +25,14 @@ export interface ComposerMenuItem {
   pathKind?: 'file' | 'directory';
   icon?: IconSvgElement;
   group?: ComposerMenuGroup;
+  badge?: string;
+  searchTerms?: string[];
+  /** Skill execution metadata remains attached to the visible catalog entry. */
+  skillExecution?: {
+    kind: 'file' | 'native';
+    invocation: string;
+    aliases?: string[];
+  };
   /** For 'command' items: dispatch this Provider-discovered command name instead of inserting
    * `label` as literal text — set when a builtin (e.g. `/init`) has a discovered native equivalent. */
   nativeCommand?: string;
@@ -34,7 +43,7 @@ const GROUP_ORDER: ComposerMenuGroup[] = ['primary', 'skills'];
 
 /** Uses resource identity rather than result position for keyboard and pointer selection. */
 export function composerMenuItemId(item: ComposerMenuItem): string {
-  return `${item.kind}:${item.kind === 'action' ? item.id : item.label}`;
+  return `${item.kind}:${item.id ?? item.label}`;
 }
 
 /** Fades overflowing edges while keeping content clear of the Composer overlap. */
@@ -232,6 +241,14 @@ export function ComposerMenu({
                   <span className="min-w-0 flex-1 truncate text-muted-foreground">
                     {item.description}
                   </span>
+                  {item.badge ? (
+                    <Badge
+                      variant="outline"
+                      className="h-5 border-border/70 bg-background/30 px-2 py-0 text-[0.78em] font-normal text-muted-foreground"
+                    >
+                      {item.badge}
+                    </Badge>
+                  ) : null}
                 </CommandItem>
               ))}
             </CommandGroup>

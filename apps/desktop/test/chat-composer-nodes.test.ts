@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { createEditor, $getRoot, $getSelection, $isRangeSelection, $createTextNode } from 'lexical';
 import {
   ChatMentionNode,
+  ChatSkillNode,
   composerPointOffset,
   readComposerReferences,
   restoreComposerDocument,
@@ -20,7 +21,7 @@ const context: ChatContext = {
 function editor() {
   return createEditor({
     namespace: 'composer-test',
-    nodes: [ChatMentionNode],
+    nodes: [ChatMentionNode, ChatSkillNode],
     onError: (error) => {
       throw error;
     },
@@ -53,6 +54,34 @@ test('inserts an atomic reference inside text and preserves suffix and cursor', 
     },
     { discrete: true },
   );
+});
+
+test('inserts an atomic Skill and keeps the cursor after its trailing space', () => {
+  const instance = editor();
+  instance.update(
+    () => {
+      restoreComposerDocument('/doc');
+      selectComposerRange(0, 4).insertNodes([new ChatSkillNode('/docs'), $createTextNode(' ')]);
+      expect($getRoot().getTextContent()).toBe('/docs ');
+      const selection = $getSelection();
+      expect($isRangeSelection(selection) && composerPointOffset(selection.anchor)).toBe(6);
+    },
+    { discrete: true },
+  );
+});
+
+test('serialized editor state retains the Skill invocation', () => {
+  const instance = editor();
+  instance.update(
+    () => {
+      restoreComposerDocument('');
+      $getRoot().getFirstChildOrThrow().append(new ChatSkillNode('/docs'));
+    },
+    { discrete: true },
+  );
+  const saved = instance.getEditorState().toJSON();
+  instance.setEditorState(instance.parseEditorState(saved));
+  instance.getEditorState().read(() => expect($getRoot().getTextContent()).toBe('/docs'));
 });
 
 test('replaces a trigger spanning multiple text nodes', () => {

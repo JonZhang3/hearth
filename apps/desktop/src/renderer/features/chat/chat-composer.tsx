@@ -20,6 +20,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import {
   Add01Icon,
   Attachment01Icon,
+  BookOpen02Icon,
   Brain01Icon,
   Cancel01Icon,
   ChartHistogramIcon,
@@ -52,6 +53,7 @@ import { FileTypeIcon } from '../../components/file-type-icon';
 
 import {
   ChatMentionNode,
+  ChatSkillNode,
   composerLeaves,
   composerPointOffset,
   selectComposerRange,
@@ -59,6 +61,7 @@ import {
   restoreComposerDocument,
 } from './chat-composer-nodes';
 import {
+  composerSkillInsertion,
   detectComposerTrigger,
   reconcileComposerTrigger,
   resolveInlineRanges,
@@ -122,7 +125,7 @@ export function ChatComposer(props: ChatComposerProps) {
   const config = useMemo(
     () => ({
       namespace: `chat-${props.threadId}`,
-      nodes: [ChatMentionNode],
+      nodes: [ChatMentionNode, ChatSkillNode],
       onError: (error: Error) => {
         throw error;
       },
@@ -161,9 +164,9 @@ function ComposerEditor(props: ChatComposerProps) {
   const [statusOpen, setStatusOpen] = useState(false);
   const lastDocument = useRef<string | undefined>(undefined);
   const inlineIds = useRef(new Set<string>());
+  const pendingNativeCommand = useRef<string | null | undefined>(undefined);
   const resourceCache = useRef<
-    | { key: string; expires: number; promise: Promise<ChatResource[]>; resources?: ChatResource[] }
-    | undefined
+    { key: string; promise: Promise<ChatResource[]>; resources?: ChatResource[] } | undefined
   >(undefined);
   const previousSearch = useRef<{ threadId: string; marker: string } | null>(null);
   const keyHandler = useRef<(event: KeyboardEvent) => boolean>(() => false);
@@ -289,10 +292,14 @@ function ComposerEditor(props: ChatComposerProps) {
 
   useEffect(() => {
     let cancelled = false;
-    if (!trigger) return;
+    if (!trigger) {
+      resourceCache.current = undefined;
+      previousSearch.current = null;
+      return;
+    }
     const thread = useAppStore.getState().chatThreads[props.threadId]?.snapshot?.thread;
-    const resourceKey = `${props.workspaceId}:${thread?.providerInstanceId}:${thread?.modelId}`;
-    // Keep the last slash options visible while filtering cached resources, including after reopening the menu.
+    const resourceKey = `${props.workspaceId}:${thread?.providerInstanceId}`;
+    // Keep the last slash options visible while filtering resources loaded for this menu opening.
     const sameSlashSearch =
       trigger.marker === '/' &&
       previousSearch.current?.threadId === props.threadId &&
@@ -324,15 +331,10 @@ function ComposerEditor(props: ChatComposerProps) {
       }
       const snapshot = useAppStore.getState().chatThreads[props.threadId]?.snapshot;
       const thread = snapshot?.thread;
-      const key = `${props.workspaceId}:${thread?.providerInstanceId}:${thread?.modelId}`;
-      if (
-        !resourceCache.current ||
-        resourceCache.current.key !== key ||
-        resourceCache.current.expires < Date.now()
-      ) {
+      const key = `${props.workspaceId}:${thread?.providerInstanceId}`;
+      if (!resourceCache.current || resourceCache.current.key !== key) {
         const cache = {
           key,
-          expires: Date.now() + 30_000,
           promise: window.hearth.chat
             .action(props.threadId, { action: 'resources' })
             .then((result) => (result.action === 'resources' ? result.resources : [])),
@@ -348,13 +350,6 @@ function ComposerEditor(props: ChatComposerProps) {
         );
       }
       const resources = await resourceCache.current.promise;
-      if (trigger.marker === '$') {
-        return resources
-          .filter((resource) => resource.kind === 'skill')
-          .map((resource) => ({ ...resource, label: resource.name, kind: 'skill' as const }))
-          .filter((item) => item.label.toLowerCase().includes(trigger.query.toLowerCase()))
-          .slice(0, 30);
-      }
       const providerEntries = useAppStore.getState().providerEntries;
       const selectedEntry = thread?.providerInstanceId
         ? providerEntries.find((entry) => entry.config.instanceId === thread.providerInstanceId)
@@ -371,10 +366,19 @@ function ComposerEditor(props: ChatComposerProps) {
       const skills = resources
         .filter((resource) => resource.kind === 'skill')
         .map((resource) => ({
-          ...resource,
+          id: resource.invocation,
           label: resource.name,
+          description: resource.description,
           kind: 'skill' as const,
           group: 'skills' as const,
+          badge: t(`chatComposer.skillScopes.${resource.scope}`),
+          icon: BookOpen02Icon,
+          searchTerms: [resource.invocation, ...(resource.aliases ?? [])],
+          skillExecution: {
+            kind: resource.execution,
+            invocation: resource.invocation,
+            aliases: resource.aliases,
+          },
         }));
       const allCommands = resources
         .filter((resource) => resource.kind === 'command')
@@ -504,7 +508,8 @@ function ComposerEditor(props: ChatComposerProps) {
         .filter(
           (item) =>
             item.label.toLowerCase().includes(query) ||
-            Boolean(item.id?.toLowerCase().includes(query)),
+            Boolean(item.id?.toLowerCase().includes(query)) ||
+            Boolean(item.searchTerms?.some((term) => term.toLowerCase().includes(query))),
         )
         .slice(0, 30);
     };
@@ -623,13 +628,19 @@ function ComposerEditor(props: ChatComposerProps) {
               nativeCommand: nativeCommandName,
             });
           }
+        } else if (item.kind === 'skill') {
+          const insertion = composerSkillInsertion(
+            item.skillExecution ?? { kind: 'file', invocation: item.label },
+          );
+          pendingNativeCommand.current = insertion.nativeCommand ?? null;
+          selection.insertNodes([new ChatSkillNode(insertion.text.trim()), $createTextNode(' ')]);
         } else {
           const text =
             item.kind === 'file'
               ? `${item.pathKind === 'directory' ? 'Directory' : 'File'}: ${item.label}`
               : item.kind === 'review'
                 ? t('chatComposer.reviewInstruction')
-                : `Use skill: ${item.label}`;
+                : item.label;
           const context: ChatContext = {
             id: crypto.randomUUID(),
             kind: item.kind,
@@ -905,6 +916,11 @@ function ComposerEditor(props: ChatComposerProps) {
               const text = $getRoot().getTextContent();
               const current = useAppStore.getState().chatThreads[props.threadId];
               const { contexts: mentions, ranges } = readComposerReferences();
+              const nativeCommand =
+                pendingNativeCommand.current === undefined
+                  ? current?.draftDocument?.nativeCommand
+                  : (pendingNativeCommand.current ?? undefined);
+              pendingNativeCommand.current = undefined;
               const contexts = [
                 ...(current?.draftDocument?.contexts.filter(
                   (context) => !inlineIds.current.has(context.id),
@@ -918,6 +934,7 @@ function ComposerEditor(props: ChatComposerProps) {
                 images: current?.draftDocument?.images ?? [],
                 contexts: [...new Map(contexts.map((context) => [context.id, context])).values()],
                 inlineReferences: { version: 1 as const, ranges },
+                nativeCommand,
               };
               lastDocument.current = JSON.stringify([
                 text,

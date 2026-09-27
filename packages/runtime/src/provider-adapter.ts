@@ -3,6 +3,7 @@ import type {
   ProviderCapabilities,
   ProviderInstanceConfig,
   ProviderKind,
+  ProviderSkillScope,
   ProviderRuntimeEvent,
   ProviderSession,
   ProviderSnapshot,
@@ -15,6 +16,27 @@ import type {
   TurnStartResult,
   ProviderResumeCursor,
 } from '@hearth/contracts';
+
+/** Runtime-only Skill metadata. Native paths are removed before Renderer transport. */
+export interface ProviderDiscoveredSkill {
+  name: string;
+  description: string;
+  scope: ProviderSkillScope;
+  path?: string;
+  sourceName?: string;
+  enabled: boolean;
+  /** Provider-native invocation. Omitted for file-backed Skills. */
+  invocation?: string;
+  aliases?: string[];
+  execution?: 'file' | 'native';
+}
+
+/** Defines the discovery context while adapters keep Provider-specific loading rules private. */
+export interface ProviderSkillDiscoveryInput {
+  cwd: string;
+  includeProject: boolean;
+  forceReload: boolean;
+}
 
 export interface NativeHistorySession {
   nativeSessionId: string;
@@ -99,12 +121,19 @@ export interface ProviderAdapter {
   readonly config: ProviderInstanceConfig;
   readonly capabilities: ProviderCapabilities;
   readonly events: AsyncIterable<ProviderRuntimeEvent>;
+  /** Native catalogs execute invocations directly instead of injecting file Markdown. */
+  readonly skillCatalogMode?: 'file' | 'native';
   /** Reports whether this adapter currently owns the Thread's live runtime. */
   hasSession(threadId: ThreadId): boolean;
   /** Checks native ownership without starting or resuming the conversation. */
   inspectSessionAccess?(session: ProviderSession): Promise<ChatSessionAccessResult>;
   /** Discovers Composer resources without acquiring a conversation writer. */
   discoverResources?(cwd: string, signal: AbortSignal): Promise<ChatResource[]>;
+  /** Discovers Skills for one explicit catalog context without acquiring a conversation writer. */
+  discoverSkills?(
+    signal: AbortSignal,
+    input: ProviderSkillDiscoveryInput,
+  ): Promise<ProviderDiscoveredSkill[]>;
   /** Reports raw, per-server MCP connection status for a running session, when supported (see `capabilities.features` 'mcp.status'). */
   mcpStatus?(threadId: ThreadId): Promise<unknown>;
   probe(signal: AbortSignal): Promise<ProviderSnapshot>;

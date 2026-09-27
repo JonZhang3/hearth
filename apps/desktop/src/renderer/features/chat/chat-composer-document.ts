@@ -10,6 +10,23 @@ export interface ComposerTrigger {
   source?: 'button';
 }
 
+export interface ComposerSkillExecution {
+  kind: 'file' | 'native';
+  invocation: string;
+}
+
+/** Converts one catalog Skill into draft text and optional native dispatch metadata. */
+export function composerSkillInsertion(execution: ComposerSkillExecution): {
+  text: string;
+  nativeCommand?: string;
+} {
+  const invocation = execution.invocation.replace(/^\/+/, '');
+  return {
+    text: `/${invocation} `,
+    ...(execution.kind === 'native' ? { nativeCommand: invocation } : {}),
+  };
+}
+
 /** Resolves focus-driven trigger updates without reopening a deliberately dismissed menu. */
 export function reconcileComposerTrigger(
   previous: ComposerTrigger | null,
@@ -30,7 +47,7 @@ export function detectComposerTrigger(
 ): ComposerTrigger | null {
   if (ranges.some(({ start, end }) => cursor > start && cursor <= end)) return null;
   const prefix = text.slice(0, cursor);
-  const match = /(?:^|\s)([@$/])([^\s]*)$/.exec(prefix);
+  const match = /(?:^|\s)([@/])([^\s]*)$/.exec(prefix);
   if (!match) return null;
   return { marker: match[1]!, query: match[2]!, start: cursor - match[2]!.length - 1, end: cursor };
 }

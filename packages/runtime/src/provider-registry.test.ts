@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   DEFAULT_COMMIT_MESSAGE_PROMPT,
   ProviderApplicationSettingsSchema,
@@ -78,6 +81,110 @@ function createTextGenerationRegistry(adapter: ProviderAdapter): ProviderRegistr
   markSnapshotVerified(registry, TEXT_GENERATION_CONFIG.instanceId);
   return registry;
 }
+
+describe('Provider Skill inventory', () => {
+  test('deduplicates real paths, excludes Project Skills, and preserves partial failures', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-provider-registry-skills-'));
+    try {
+      const skillDirectory = join(directory, 'shared');
+      const skillPath = join(skillDirectory, 'SKILL.md');
+      mkdirSync(skillDirectory);
+      writeFileSync(skillPath, '---\nname: shared\ndescription: Shared Skill\n---\n');
+      const configs = [
+        ProviderInstanceConfigSchema.parse({
+          instanceId: 'codex-skills',
+          kind: 'codex',
+          displayName: 'Codex Skills',
+          enabled: true,
+          binaryPath: 'codex',
+        }),
+        ProviderInstanceConfigSchema.parse({
+          instanceId: 'claude-skills',
+          kind: 'claude',
+          displayName: 'Claude Skills',
+          enabled: true,
+          binaryPath: 'claude',
+        }),
+        ProviderInstanceConfigSchema.parse({
+          instanceId: 'opencode-skills',
+          kind: 'opencode',
+          displayName: 'OpenCode Skills',
+          enabled: true,
+          binaryPath: 'opencode',
+        }),
+      ];
+      const registry = new ProviderRegistry(
+        {
+          insertProviderIfMissing: () => undefined,
+          upsertProvider: () => undefined,
+          listProviders: () => configs,
+        } as never,
+        { publish: () => undefined } as never,
+      );
+      const adapters = (
+        registry as unknown as {
+          adapters: Map<ProviderInstanceId, ProviderAdapter>;
+        }
+      ).adapters;
+      for (const config of configs.slice(0, 2)) {
+        adapters.set(config.instanceId, {
+          kind: config.kind,
+          config,
+          discoverSkills: async () => [
+            {
+              name: 'shared',
+              description: 'Shared Skill',
+              scope: config.kind === 'codex' ? 'personal' : 'plugin',
+              path: skillPath,
+              enabled: config.kind === 'codex',
+            },
+            {
+              name: 'project-only',
+              description: '',
+              scope: 'project',
+              enabled: true,
+            },
+          ],
+        } as unknown as ProviderAdapter);
+      }
+      adapters.set(configs[2]!.instanceId, {
+        kind: configs[2]!.kind,
+        config: configs[2]!,
+        discoverSkills: async () => {
+          throw new Error('Unavailable');
+        },
+      } as unknown as ProviderAdapter);
+
+      const inventory = await registry.listSkills();
+
+      expect(inventory.failures).toEqual([
+        {
+          instanceId: configs[2]!.instanceId,
+          displayName: 'OpenCode Skills',
+          message: 'Unavailable',
+        },
+      ]);
+      expect(inventory.skills).toHaveLength(1);
+      expect(inventory.skills[0]).toMatchObject({
+        name: 'shared',
+        scope: 'plugin',
+        revealable: true,
+        providers: [
+          { displayName: 'Claude Skills', enabled: false },
+          { displayName: 'Codex Skills', enabled: true },
+        ],
+      });
+      await expect(registry.resolveSkillNativeTarget(inventory.skills[0]!.id)).resolves.toEqual({
+        absolutePath: realpathSync(skillPath),
+      });
+      await expect(registry.readSkill(inventory.skills[0]!.id)).resolves.toEqual({
+        markdown: '---\nname: shared\ndescription: Shared Skill\n---\n',
+      });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
 
 /** Creates a deletable Provider with an optional verified fallback model. */
 function createDeletionRegistry(applicationSettingsInput: unknown, withFallback = true) {

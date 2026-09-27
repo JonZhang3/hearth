@@ -25,6 +25,7 @@ import {
 import { createWorkspaceSession, insertWorkspacePreviewTab } from '@hearth/core';
 
 import {
+  activeNativeCommand,
   ChatManager,
   formatAgentFiles,
   formatBoundedActivityDetail,
@@ -48,6 +49,13 @@ test('formats Runtime-owned file paths as Provider-readable attachment context',
   ).toEqual([
     'Uploaded file: notes.txt\nPath: /managed/chat/files/notes.txt\nMIME: text/plain\nSize: 12 bytes',
   ]);
+});
+
+test('uses native command metadata only while it matches the submitted text', () => {
+  expect(activeNativeCommand('/skill:audit', 'skill:audit')).toBe('skill:audit');
+  expect(activeNativeCommand('/skill:audit carefully', 'skill:audit')).toBe('skill:audit');
+  expect(activeNativeCommand('/review carefully', 'skill:audit')).toBeUndefined();
+  expect(activeNativeCommand('prefix /skill:audit', 'skill:audit')).toBeUndefined();
 });
 
 describe('managed Agent lifecycle actions', () => {
@@ -1468,9 +1476,7 @@ describe('Chat session ownership', () => {
     const adapter = {
       kind: 'codex' as const,
       hasSession: () => false,
-      discoverResources: async () => [
-        { kind: 'skill' as const, name: 'review', description: 'Review changes' },
-      ],
+      discoverResources: async () => [],
       startSession: async () => {
         starts += 1;
         throw new Error('unexpected writer acquisition');
@@ -1485,11 +1491,36 @@ describe('Chat session ownership', () => {
     const eventBus = new RuntimeEventBus(
       RuntimeInstanceIdSchema.parse('runtime-session-resources'),
     );
-    const manager = new ChatManager(storage as never, { get: () => adapter } as never, eventBus);
+    const manager = new ChatManager(
+      storage as never,
+      {
+        get: () => adapter,
+        listComposerSkills: async () => [
+          {
+            kind: 'skill' as const,
+            name: 'review',
+            description: 'Review changes',
+            scope: 'project' as const,
+            execution: 'file' as const,
+            invocation: 'review',
+          },
+        ],
+      } as never,
+      eventBus,
+    );
 
     expect(await manager.action(threadId, { action: 'resources' })).toEqual({
       action: 'resources',
-      resources: [{ kind: 'skill', name: 'review', description: 'Review changes' }],
+      resources: [
+        {
+          kind: 'skill',
+          name: 'review',
+          description: 'Review changes',
+          scope: 'project',
+          execution: 'file',
+          invocation: 'review',
+        },
+      ],
     });
     expect(starts).toBe(0);
     manager.close();

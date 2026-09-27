@@ -119,6 +119,17 @@ const AGENT_PARENT_INVALIDATE_MS = 250;
 const AGENT_TITLE_MAX_LENGTH = 160;
 const AGENT_SUMMARY_MAX_LENGTH = 2_000;
 
+/** Resolves persisted command metadata only while it still matches the submitted text. */
+export function activeNativeCommand(
+  content: string,
+  nativeCommand: string | undefined,
+): string | undefined {
+  if (!nativeCommand) return undefined;
+  return content === `/${nativeCommand}` || content.startsWith(`/${nativeCommand} `)
+    ? nativeCommand
+    : undefined;
+}
+
 /** Bounds Provider-owned presentation text without splitting Unicode code points. */
 function limitAgentText(value: string | null | undefined, maximum: number): string | null {
   if (!value) return null;
@@ -2710,6 +2721,9 @@ export class ChatManager {
       thread.providerInstanceId,
       providerSession?.providerAccountId ?? null,
     );
+    const skills = this.providers.listComposerSkills
+      ? await this.providers.listComposerSkills(adapter, workspace.path)
+      : [];
     let value: unknown;
     if (adapter.discoverResources)
       value = await adapter.discoverResources(workspace.path, new AbortController().signal);
@@ -2733,21 +2747,19 @@ export class ChatManager {
       }
       if (!candidate || typeof candidate !== 'object') return;
       const record = candidate as Record<string, unknown>;
-      if (typeof record.name === 'string')
-        resources.push({
-          kind:
-            record.kind === 'skill' || record.kind === 'command' || record.kind === 'agent'
-              ? record.kind
-              : kind,
-          name: record.name,
-          description: typeof record.description === 'string' ? record.description : '',
-        });
-      else
+      if (typeof record.name === 'string') {
+        if (record.kind !== 'skill' && kind !== 'skill')
+          resources.push({
+            kind: record.kind === 'command' || record.kind === 'agent' ? record.kind : kind,
+            name: record.name,
+            description: typeof record.description === 'string' ? record.description : '',
+          });
+      } else
         for (const [key, item] of Object.entries(record))
           collect(item, key === 'skills' ? 'skill' : kind);
     };
-    collect(value, adapter.kind === 'codex' ? 'skill' : 'command');
-    return { action: 'resources', resources };
+    collect(value, 'command');
+    return { action: 'resources', resources: [...skills, ...resources] };
   }
 
   /** Imports Main-selected native paths without exposing them to the sandboxed Renderer. */
@@ -3072,7 +3084,17 @@ export class ChatManager {
         input.threadId,
         input.document?.files ?? [],
       );
-      const providerContent = [content, ...formatAgentFiles(files ?? [])]
+      const savedProviderSession = this.storage.getSession?.(thread.id);
+      const skillAdapter = this.providers.get(
+        thread.providerInstanceId,
+        savedProviderSession?.providerAccountId ?? null,
+      );
+      const nativeCommand = activeNativeCommand(input.content, input.document?.nativeCommand);
+      const expandedContent =
+        nativeCommand || !this.providers.expandSkillPrompt
+          ? content
+          : await this.providers.expandSkillPrompt(skillAdapter, workspace.path, content);
+      const providerContent = [expandedContent, ...formatAgentFiles(files ?? [])]
         .filter(Boolean)
         .join('\n\n');
       const modelSelection = this.resolveModelSelection(
@@ -3099,11 +3121,7 @@ export class ChatManager {
       const result = await this.sessions.sendTurn({
         threadId: thread.id,
         input: providerContent,
-        ...(input.document?.nativeCommand &&
-        (input.content === `/${input.document.nativeCommand}` ||
-          input.content.startsWith(`/${input.document.nativeCommand} `))
-          ? { command: input.document.nativeCommand }
-          : {}),
+        ...(nativeCommand ? { command: nativeCommand } : {}),
         ...(images.length ? { images } : {}),
         modelSelection,
         runtimeMode: thread.runtimeMode,

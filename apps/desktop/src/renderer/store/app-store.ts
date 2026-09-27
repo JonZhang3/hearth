@@ -171,6 +171,7 @@ export type SettingsSection =
   | 'appearance'
   | 'git-source-control'
   | 'providers'
+  | 'skills'
   | 'archived-chats';
 export type LanguagePreference = 'system' | SupportedLocale;
 export interface FileNavigationTarget {

@@ -2714,6 +2714,7 @@ test('runtime storage persists application-wide Provider settings', () => {
     defaultChatModel: null,
     commitMessageModel: null,
     commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT,
+    disabledSkillIds: [],
   });
   const saved = storage.saveProviderApplicationSettings({
     agentStatusHooksEnabled: false,
@@ -2730,6 +2731,7 @@ test('runtime storage persists application-wide Provider settings', () => {
       model: 'gpt-5',
     },
     commitMessagePrompt: 'Use a concise conventional commit subject.',
+    disabledSkillIds: [],
   });
   assert.deepEqual(storage.getProviderApplicationSettings(), saved);
   storage.close();
@@ -2806,6 +2808,7 @@ test('runtime storage drops the removed text-generation preference without a SQL
       defaultChatModel: null,
       commitMessageModel: null,
       commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT,
+      disabledSkillIds: [],
     });
     reopened.close();
   } finally {

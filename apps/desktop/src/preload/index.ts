@@ -59,6 +59,9 @@ import {
   type GenerateCommitMessageResult,
   type ProviderSettingsEntry,
   type ProviderSettingsPatch,
+  type ProviderSkillInventory,
+  type ProviderSkillContent,
+  type DiscoveredProviderSkill,
   type ProviderHistoryImportInput,
   type ProviderHistoryListInput,
   type ProviderHistoryListResult,
@@ -344,6 +347,12 @@ export interface HearthSshTargetApi {
 
 export interface HearthProviderApi {
   list(): Promise<ProviderSettingsEntry[]>;
+  listSkills(forceReload?: boolean): Promise<ProviderSkillInventory>;
+  readSkill(skillId: string): Promise<ProviderSkillContent>;
+  openSkill(skillId: string): Promise<void>;
+  revealSkill(skillId: string): Promise<void>;
+  setSkillEnabled(skillId: string, enabled: boolean): Promise<ProviderSkillInventory>;
+  createPersonalSkill(name: string): Promise<DiscoveredProviderSkill>;
   update(patch: ProviderSettingsPatch): Promise<ProviderSettingsEntry>;
   delete(
     instanceId: ProviderInstanceId,
@@ -553,6 +562,14 @@ const sshTargets: HearthSshTargetApi = {
 
 const providers: HearthProviderApi = {
   list: () => ipcRenderer.invoke('hearth:provider:list'),
+  listSkills: (forceReload) => ipcRenderer.invoke('hearth:provider:skills:list', forceReload),
+  readSkill: (skillId) => ipcRenderer.invoke('hearth:provider:skills:read', skillId),
+  openSkill: (skillId) => ipcRenderer.invoke('hearth:provider:skills:open', skillId),
+  revealSkill: (skillId) => ipcRenderer.invoke('hearth:provider:skills:reveal', skillId),
+  setSkillEnabled: (skillId, enabled) =>
+    ipcRenderer.invoke('hearth:provider:skills:set-enabled', { skillId, enabled }),
+  createPersonalSkill: (name) =>
+    ipcRenderer.invoke('hearth:provider:skills:create-personal', { name }),
   update: (patch) => ipcRenderer.invoke('hearth:provider:update', patch),
   delete: (instanceId) => ipcRenderer.invoke('hearth:provider:delete', instanceId),
   refresh: (instanceId) => ipcRenderer.invoke('hearth:provider:refresh', instanceId),

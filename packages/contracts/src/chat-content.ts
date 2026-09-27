@@ -98,12 +98,27 @@ export const ProviderImageInputSchema = z.object({
 });
 export type ProviderImageInput = z.infer<typeof ProviderImageInputSchema>;
 
-/** Normalized discoverable resources used by the Composer command menu. */
-export const ChatResourceSchema = z.object({
-  kind: z.enum(['skill', 'command', 'agent']),
-  name: z.string(),
+const ChatResourceBaseSchema = z.object({
+  name: z.string().min(1),
   description: z.string(),
 });
+
+/** Normalized discoverable resources used by the Composer command menu. */
+export const ChatResourceSchema = z.discriminatedUnion('kind', [
+  ChatResourceBaseSchema.extend({
+    kind: z.literal('skill'),
+    scope: z.enum(['project', 'personal', 'plugin', 'builtin', 'managed']),
+    execution: z.enum(['file', 'native']),
+    invocation: z.string().trim().min(1),
+    aliases: z.array(z.string().trim().min(1)).optional(),
+  }),
+  ChatResourceBaseSchema.extend({
+    kind: z.literal('command'),
+  }),
+  ChatResourceBaseSchema.extend({
+    kind: z.literal('agent'),
+  }),
+]);
 export type ChatResource = z.infer<typeof ChatResourceSchema>;
 
 /** Connection state of one MCP server, as surfaced by a Provider that supports `mcp.status`. */

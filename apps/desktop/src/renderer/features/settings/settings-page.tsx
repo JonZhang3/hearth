@@ -18,14 +18,18 @@ import {
   ArrowLeft01Icon,
   ArrowRight02Icon,
   BotIcon,
+  BookOpen02Icon,
   CancelCircleIcon,
   CheckmarkCircle02Icon,
+  Copy01Icon,
   Delete01Icon,
   GitCompareArrowsIcon,
+  FolderOpenIcon,
   InformationCircleIcon,
   LayoutTwoColumnIcon,
   LayoutTwoRowIcon,
   Loading03Icon,
+  MoreHorizontalIcon,
   Notification01Icon,
   PaintBoardIcon,
   Refresh01Icon,
@@ -42,6 +46,8 @@ import {
   type NotificationTiming,
   type ProviderSettingsEntry,
   type ProviderSettingsPatch,
+  type DiscoveredProviderSkill,
+  type ProviderSkillInventory,
   type ProviderKind,
   type ProviderEnvironmentBinding,
 } from '@hearth/contracts';
@@ -56,6 +62,20 @@ import {
   CommandList,
 } from '@hearth/ui/components/command';
 import { Field, FieldError, FieldLabel } from '@hearth/ui/components/field';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@hearth/ui/components/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@hearth/ui/components/dropdown-menu';
 import { Input } from '@hearth/ui/components/input';
 import { Textarea } from '@hearth/ui/components/textarea';
 import { Spinner } from '@hearth/ui/components/spinner';
@@ -86,6 +106,7 @@ import { Slider } from '@hearth/ui/components/slider';
 import { toast } from '@hearth/ui/components/sonner';
 import { Switch } from '@hearth/ui/components/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
+import { ToggleGroup, ToggleGroupItem } from '@hearth/ui/components/toggle-group';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -122,7 +143,14 @@ import {
 } from '../files/auto-save-preferences';
 import { SETTINGS_NAVIGATION_GROUPS } from './settings-navigation';
 import { filterSettingsSearchItems, type SettingsSearchItem } from './settings-search';
+import {
+  collectSkillProviders,
+  filterSkills,
+  GLOBAL_SKILL_GROUPS,
+  type SkillGroupFilter,
+} from './skills-filter';
 import { ProviderIcon } from '../providers/provider-icons';
+import { ChatMarkdown } from '../chat/chat-markdown';
 import { ProviderAccountsSectionContent } from './provider-accounts-section';
 import { ProviderModelList } from './provider-model-list';
 import { ProviderModelEffortPicker } from '../providers/provider-model-effort-picker';
@@ -177,6 +205,7 @@ const SECTIONS: ReadonlyArray<{ id: SettingsSection; icon: SettingsIcon }> = [
   { id: 'appearance', icon: PaintBoardIcon },
   { id: 'git-source-control', icon: GitCompareArrowsIcon },
   { id: 'providers', icon: BotIcon },
+  { id: 'skills', icon: BookOpen02Icon },
   { id: 'archived-chats', icon: Archive02Icon },
 ];
 
@@ -206,6 +235,7 @@ const DIFF_LAYOUT_ICONS = {
 export function SettingsPage() {
   const { t } = useTranslation();
   const [query, setQueryState] = useState(readSettingsSearchQuery);
+  const [skillInventory, setSkillInventory] = useState<ProviderSkillInventory>();
   const mainRef = useRef<HTMLElement>(null);
   const setQuery = useCallback((value: string) => {
     writeSettingsSearchQuery(value);
@@ -222,13 +252,25 @@ export function SettingsPage() {
   );
 
   const searchItems = useMemo(
-    () => buildSettingsSearchItems(t, entries, externalApplications),
-    [entries, externalApplications, t],
+    () => buildSettingsSearchItems(t, entries, externalApplications, skillInventory?.skills ?? []),
+    [entries, externalApplications, skillInventory, t],
   );
   const searchResults = useMemo(
     () => filterSettingsSearchItems(searchItems, query),
     [query, searchItems],
   );
+  useEffect(() => {
+    let active = true;
+    void window.hearth.providers
+      .listSkills(false)
+      .then((inventory) => {
+        if (active) setSkillInventory(inventory);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
   useLayoutEffect(() => {
     mainRef.current?.scrollTo({ top: readSettingsScrollTop(section) });
     return () => writeSettingsScrollTop(section, mainRef.current?.scrollTop ?? 0);
@@ -283,6 +325,9 @@ export function SettingsPage() {
               {section === 'appearance' ? <AppearanceSettings /> : null}
               {section === 'git-source-control' ? <GitSourceControlSettings /> : null}
               {section === 'providers' ? <ProviderSettings /> : null}
+              {section === 'skills' ? (
+                <SkillsSettings inventory={skillInventory} onInventoryChange={setSkillInventory} />
+              ) : null}
             </div>
           </main>
         </SidebarInset>
@@ -1287,6 +1332,579 @@ function ProviderSettings() {
   );
 }
 
+interface SkillsSettingsProps {
+  inventory?: ProviderSkillInventory;
+  onInventoryChange(inventory: ProviderSkillInventory): void;
+}
+
+/** Displays the global Skill inventory reported by enabled Provider instances. */
+function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
+  const { t } = useTranslation();
+  const [loading, setLoading] = useState(!inventory);
+  const [error, setError] = useState<string>();
+  const [filter, setFilter] = useState('');
+  const [groupFilter, setGroupFilter] = useState<SkillGroupFilter>('all');
+  const [providerFilter, setProviderFilter] = useState('all');
+  const [selectedSkill, setSelectedSkill] = useState<DiscoveredProviderSkill>();
+  const [createOpen, setCreateOpen] = useState(false);
+
+  const loadSkills = useCallback(
+    async (forceReload: boolean) => {
+      setLoading(true);
+      setError(undefined);
+      try {
+        onInventoryChange(await window.hearth.providers.listSkills(forceReload));
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [onInventoryChange],
+  );
+
+  useEffect(() => {
+    if (!inventory) void loadSkills(false);
+  }, [inventory, loadSkills]);
+
+  const providerOptions = useMemo(
+    () => collectSkillProviders(inventory?.skills ?? []),
+    [inventory],
+  );
+
+  useEffect(() => {
+    const availableIds = new Set<string>(providerOptions.map(({ instanceId }) => instanceId));
+    if (providerFilter !== 'all' && !availableIds.has(providerFilter)) {
+      setProviderFilter('all');
+    }
+  }, [providerFilter, providerOptions]);
+
+  const filteredSkills = useMemo(
+    () =>
+      filterSkills(inventory?.skills ?? [], {
+        query: filter,
+        group: groupFilter,
+        providerInstanceIds: providerFilter === 'all' ? [] : [providerFilter],
+      }),
+    [filter, groupFilter, inventory, providerFilter],
+  );
+  const groups = GLOBAL_SKILL_GROUPS.map((scope) => ({
+    scope,
+    skills: filteredSkills.filter((skill) => skill.scope === scope),
+  })).filter(({ skills }) => skills.length > 0);
+  const failureNames = inventory?.failures.map(({ displayName }) => displayName).join(', ');
+  const hasActiveFilters =
+    filter.trim().length > 0 || groupFilter !== 'all' || providerFilter !== 'all';
+
+  return (
+    <div className="flex flex-col gap-8">
+      <header id="skills-overview" tabIndex={-1} className="scroll-mt-24 space-y-6 outline-none">
+        <div className="space-y-2">
+          <h1 className="text-2xl font-semibold tracking-tight">{t('settings.skills.title')}</h1>
+          <p className="max-w-2xl text-muted-foreground">{t('settings.skills.description')}</p>
+        </div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <span className="shrink-0 text-[length:var(--ui-font-size)] font-normal text-muted-foreground tabular-nums">
+            {t('settings.skills.count', { count: inventory?.skills.length ?? 0 })}
+          </span>
+          <InputGroup className="min-w-0 flex-1">
+            <InputGroupAddon>
+              <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
+            </InputGroupAddon>
+            <InputGroupInput
+              value={filter}
+              placeholder={t('settings.skills.filterPlaceholder')}
+              aria-label={t('settings.skills.filterPlaceholder')}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+          </InputGroup>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={loading}
+                aria-label={t('settings.skills.refresh')}
+                onClick={() => void loadSkills(true)}
+              >
+                <HugeiconsIcon
+                  icon={Refresh01Icon}
+                  className={cn(loading && 'animate-spin')}
+                  aria-hidden="true"
+                />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent
+              className="settings-ui-font-size pointer-events-none"
+              side="bottom"
+              sideOffset={6}
+            >
+              {t('settings.skills.refresh')}
+            </TooltipContent>
+          </Tooltip>
+          <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
+            <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
+            {t('settings.skills.add')}
+          </Button>
+        </div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <ToggleGroup
+            type="single"
+            value={groupFilter}
+            spacing={1}
+            aria-label={t('settings.skills.filters.group')}
+            className="max-w-full flex-wrap"
+            onValueChange={(value) => {
+              if (value) setGroupFilter(value as SkillGroupFilter);
+            }}
+          >
+            {(['all', ...GLOBAL_SKILL_GROUPS] as const).map((scope) => (
+              <ToggleGroupItem
+                key={scope}
+                value={scope}
+                className="h-8 rounded-full px-3 text-[length:var(--ui-font-size)] font-normal"
+              >
+                {t(`settings.skills.filters.${scope}`)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+
+          <Select value={providerFilter} onValueChange={setProviderFilter}>
+            <SelectTrigger
+              size="sm"
+              className="max-w-full rounded-full px-3 text-[length:var(--ui-font-size)] font-normal"
+              aria-label={t('settings.skills.filters.provider')}
+            >
+              <SelectValue className="font-normal" />
+            </SelectTrigger>
+            <SelectContent className="right-0 left-auto w-64 settings-ui-font-size">
+              <SelectGroup>
+                <SelectItem
+                  value="all"
+                  textValue={t('settings.skills.filters.allAgents')}
+                  label={
+                    <>
+                      <HugeiconsIcon icon={BotIcon} className="size-3.5" aria-hidden="true" />
+                      <span className="truncate">{t('settings.skills.filters.allAgents')}</span>
+                    </>
+                  }
+                  className="font-normal"
+                >
+                  <HugeiconsIcon icon={BotIcon} className="size-3.5" aria-hidden="true" />
+                  <span className="truncate">{t('settings.skills.filters.allAgents')}</span>
+                </SelectItem>
+                {providerOptions.map((provider) => (
+                  <SelectItem
+                    key={provider.instanceId}
+                    value={provider.instanceId}
+                    textValue={provider.displayName}
+                    label={
+                      <>
+                        <ProviderIcon
+                          kind={provider.kind}
+                          displayName={provider.displayName}
+                          showTitle={false}
+                          className="size-3.5"
+                        />
+                        <span className="truncate">{provider.displayName}</span>
+                      </>
+                    }
+                    className="font-normal"
+                  >
+                    <ProviderIcon
+                      kind={provider.kind}
+                      displayName={provider.displayName}
+                      showTitle={false}
+                      className="size-3.5"
+                    />
+                    <span className="truncate">{provider.displayName}</span>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
+        {error ? (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        ) : null}
+        {failureNames ? (
+          <Alert>
+            <AlertTitle>{t('settings.skills.partialFailureTitle')}</AlertTitle>
+            <AlertDescription>
+              {t('settings.skills.partialFailureDescription', { providers: failureNames })}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+      </header>
+
+      {loading && !inventory ? (
+        <div className="space-y-3" aria-label={t('settings.skills.loading')}>
+          <Skeleton className="h-20 w-full rounded-2xl" />
+          <Skeleton className="h-20 w-full rounded-2xl" />
+          <Skeleton className="h-20 w-full rounded-2xl" />
+        </div>
+      ) : inventory && inventory.skills.length === 0 ? (
+        <p className="rounded-2xl border p-5 text-muted-foreground">{t('settings.skills.empty')}</p>
+      ) : hasActiveFilters && filteredSkills.length === 0 ? (
+        <p className="rounded-2xl border p-5 text-muted-foreground">
+          {t('settings.skills.noFilterResults')}
+        </p>
+      ) : null}
+
+      {groups.map(({ scope, skills }) => (
+        <SettingsSection
+          key={scope}
+          title={t(`settings.skills.groups.${scope}`, { count: skills.length })}
+        >
+          {skills.map((skill) => {
+            const disabled = !skill.enabled;
+            return (
+              <button
+                type="button"
+                key={skill.id}
+                id={`skill-${skill.id}`}
+                className={cn(
+                  'scroll-mt-24 block w-full border-t border-border/60 px-4 py-3.5 text-left outline-none first:border-t-0 hover:bg-muted/40 focus-visible:bg-muted/40 sm:px-5',
+                  disabled && 'opacity-60',
+                )}
+                onClick={() => setSelectedSkill(skill)}
+              >
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <h3 className="truncate font-normal tracking-normal text-foreground">
+                      {skill.name}
+                    </h3>
+                    {disabled ? (
+                      <span className="rounded-full border px-2 py-0.5 text-[0.75em] text-muted-foreground">
+                        {t('settings.skills.disabled')}
+                      </span>
+                    ) : null}
+                    {skill.sourceName ? (
+                      <span className="truncate text-muted-foreground/70">{skill.sourceName}</span>
+                    ) : null}
+                  </div>
+                  {skill.description ? (
+                    <p className="settings-setting-description line-clamp-2 leading-5 text-muted-foreground/80">
+                      {skill.description}
+                    </p>
+                  ) : null}
+                  <SkillProviderBadges skill={skill} />
+                </div>
+              </button>
+            );
+          })}
+        </SettingsSection>
+      ))}
+
+      <SkillDetailDialog
+        skill={selectedSkill}
+        onInventoryChange={onInventoryChange}
+        onSkillChange={setSelectedSkill}
+        onOpenChange={(open) => !open && setSelectedSkill(undefined)}
+      />
+      <CreatePersonalSkillDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        onCreated={async (skill) => {
+          const next = await window.hearth.providers.listSkills(true);
+          onInventoryChange(next);
+          setSelectedSkill(next.skills.find(({ id }) => id === skill.id) ?? skill);
+        }}
+      />
+    </div>
+  );
+}
+
+/** Creates a Personal Skill without exposing its destination path to Renderer. */
+function CreatePersonalSkillDialog({
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  onCreated(skill: DiscoveredProviderSkill): Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [name, setName] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    if (!open) {
+      setName('');
+      setError(undefined);
+    }
+  }, [open]);
+
+  const create = async () => {
+    const trimmed = name.trim();
+    if (!trimmed || saving) return;
+    setSaving(true);
+    setError(undefined);
+    try {
+      const skill = await window.hearth.providers.createPersonalSkill(trimmed);
+      await onCreated(skill);
+      onOpenChange(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="settings-ui-font-size sm:max-w-md" closeLabel={t('common.close')}>
+        <DialogHeader>
+          <DialogTitle>{t('settings.skills.createTitle')}</DialogTitle>
+          <DialogDescription>{t('settings.skills.createDescription')}</DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void create();
+          }}
+        >
+          <Field data-invalid={Boolean(error)}>
+            <FieldLabel htmlFor="personal-skill-name">{t('settings.skills.name')}</FieldLabel>
+            <Input
+              id="personal-skill-name"
+              value={name}
+              autoFocus
+              autoComplete="off"
+              aria-invalid={Boolean(error)}
+              placeholder={t('settings.skills.namePlaceholder')}
+              onChange={(event) => setName(event.target.value)}
+            />
+            {error ? <FieldError>{error}</FieldError> : null}
+          </Field>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={saving}
+              onClick={() => onOpenChange(false)}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" disabled={!name.trim() || saving}>
+              {saving ? <Spinner /> : null}
+              {t('settings.skills.create')}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SkillProviderBadges({ skill }: { skill: DiscoveredProviderSkill }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-wrap gap-1.5 pt-0.5">
+      {skill.providers.map((provider) => (
+        <span
+          key={provider.instanceId}
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-muted-foreground',
+            !provider.enabled && 'border-dashed',
+          )}
+          title={
+            provider.enabled
+              ? provider.displayName
+              : t('settings.skills.providerDisabled', { provider: provider.displayName })
+          }
+        >
+          <ProviderIcon
+            kind={provider.kind}
+            displayName={provider.displayName}
+            showTitle={false}
+            className="size-3.5"
+          />
+          <span>{provider.displayName}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function skillMarkdownBody(markdown: string): string {
+  return markdown.replace(/^---\s*\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trim();
+}
+
+/** Presents one Skill without exposing its native path to Renderer. */
+function SkillDetailDialog({
+  skill,
+  onOpenChange,
+  onInventoryChange,
+  onSkillChange,
+}: {
+  skill?: DiscoveredProviderSkill;
+  onOpenChange(open: boolean): void;
+  onInventoryChange(inventory: ProviderSkillInventory): void;
+  onSkillChange(skill: DiscoveredProviderSkill): void;
+}) {
+  const { t } = useTranslation();
+  const [markdown, setMarkdown] = useState<string>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>();
+  const [savingEnabled, setSavingEnabled] = useState(false);
+
+  useEffect(() => {
+    setMarkdown(undefined);
+    setError(undefined);
+    if (!skill?.revealable) return;
+    let active = true;
+    setLoading(true);
+    void window.hearth.providers
+      .readSkill(skill.id)
+      .then(({ markdown: content }) => {
+        if (active) setMarkdown(content);
+      })
+      .catch((cause) => {
+        if (active) setError(cause instanceof Error ? cause.message : String(cause));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [skill]);
+
+  const performNativeAction = async (action: 'open' | 'reveal') => {
+    if (!skill) return;
+    try {
+      if (action === 'open') await window.hearth.providers.openSkill(skill.id);
+      else await window.hearth.providers.revealSkill(skill.id);
+    } catch {
+      toast.error(
+        action === 'open' ? t('settings.skills.openFailed') : t('settings.skills.revealFailed'),
+      );
+    }
+  };
+
+  const setEnabled = async (enabled: boolean) => {
+    if (!skill?.manageable || savingEnabled) return;
+    setSavingEnabled(true);
+    try {
+      const inventory = await window.hearth.providers.setSkillEnabled(skill.id, enabled);
+      onInventoryChange(inventory);
+      const updated = inventory.skills.find(({ id }) => id === skill.id);
+      if (updated) onSkillChange(updated);
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSavingEnabled(false);
+    }
+  };
+
+  return (
+    <Dialog open={Boolean(skill)} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="settings-ui-font-size grid h-[min(48rem,calc(100svh-3rem))] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 sm:max-w-3xl"
+        closeLabel={t('common.close')}
+      >
+        {skill ? (
+          <>
+            <DialogHeader className="gap-4 p-6 pr-24">
+              <div className="flex items-start gap-4">
+                <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border bg-muted/50">
+                  <HugeiconsIcon icon={BookOpen02Icon} className="size-5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <DialogTitle className="flex min-w-0 items-baseline gap-2 text-xl">
+                    <span className="truncate">{skill.name}</span>
+                    <span className="font-normal text-muted-foreground">Skill</span>
+                  </DialogTitle>
+                  <DialogDescription className="max-w-2xl leading-5">
+                    {skill.description || t('settings.skills.noDescription')}
+                  </DialogDescription>
+                  <SkillProviderBadges skill={skill} />
+                </div>
+              </div>
+            </DialogHeader>
+            {skill.manageable || skill.revealable ? (
+              <div className="absolute top-2 right-12 flex h-8 items-center gap-1">
+                {skill.manageable ? (
+                  <Switch
+                    checked={skill.enabled}
+                    disabled={savingEnabled}
+                    aria-label={t('settings.skills.enabled')}
+                    onCheckedChange={(enabled) => void setEnabled(enabled)}
+                  />
+                ) : null}
+                {skill.revealable ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={t('settings.skills.moreActions')}
+                      >
+                        <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-52">
+                      <DropdownMenuItem onSelect={() => void performNativeAction('open')}>
+                        <HugeiconsIcon icon={BookOpen02Icon} aria-hidden="true" />
+                        {t('settings.skills.open')}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => void performNativeAction('reveal')}>
+                        <HugeiconsIcon icon={FolderOpenIcon} aria-hidden="true" />
+                        {t('settings.skills.reveal')}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        disabled={!markdown}
+                        onSelect={() => {
+                          if (!markdown) return;
+                          void window.hearth.clipboard.writeText(markdown);
+                          toast.success(t('settings.skills.copySucceeded'));
+                        }}
+                      >
+                        <HugeiconsIcon icon={Copy01Icon} aria-hidden="true" />
+                        {t('settings.skills.copyMarkdown')}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="app-scrollbar min-h-0 overflow-y-auto border-t bg-muted/20 p-6">
+              {loading ? (
+                <div className="space-y-3" aria-label={t('settings.skills.loadingContent')}>
+                  <Skeleton className="h-5 w-3/4" />
+                  <Skeleton className="h-5 w-full" />
+                  <Skeleton className="h-32 w-full" />
+                </div>
+              ) : error ? (
+                <Alert variant="destructive">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              ) : markdown ? (
+                <ChatMarkdown
+                  content={skillMarkdownBody(markdown)}
+                  streaming={false}
+                  codeBlockStateKey={`skill-${skill.id}`}
+                  onOpenFile={() => undefined}
+                />
+              ) : (
+                <p className="text-muted-foreground">
+                  {skill.description || t('settings.skills.contentUnavailable')}
+                </p>
+              )}
+            </div>
+          </>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** Renders one compact Provider row with progressive configuration disclosure. */
 const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: ProviderSettingsEntry }) {
   const { t } = useTranslation();
@@ -2044,6 +2662,7 @@ function buildSettingsSearchItems(
   t: TFunction,
   entries: readonly ProviderSettingsEntry[],
   externalApplications: readonly AvailableExternalApplication[],
+  skills: readonly DiscoveredProviderSkill[],
 ): SettingsSearchItem[] {
   const sectionLabel = (section: SettingsSection) => t(`settings.sections.${section}`);
   const items: SettingsSearchItem[] = [
@@ -2053,6 +2672,14 @@ function buildSettingsSearchItems(
       sectionLabel: sectionLabel('archived-chats'),
       label: t('settings.archive.title'),
       keywords: ['archive', t('settings.archive.restore')],
+    },
+    {
+      id: 'skills-overview',
+      section: 'skills',
+      sectionLabel: sectionLabel('skills'),
+      label: t('settings.skills.title'),
+      description: t('settings.skills.description'),
+      keywords: ['skills', 'agent skills'],
     },
     {
       id: 'general-language',
@@ -2254,6 +2881,20 @@ function buildSettingsSearchItems(
       keywords: ['update', 'version', 'provider'],
     },
   ];
+  for (const skill of skills) {
+    items.push({
+      id: `skill-${skill.id}`,
+      section: 'skills',
+      sectionLabel: sectionLabel('skills'),
+      label: skill.name,
+      description: skill.description,
+      keywords: [
+        skill.scope,
+        skill.sourceName ?? '',
+        ...skill.providers.map(({ displayName }) => displayName),
+      ],
+    });
+  }
 
   for (const entry of entries) {
     const idPrefix = `provider-${entry.config.instanceId}`;

@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { homedir, platform } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import {
   forkSession,
   getSessionMessages,
@@ -35,7 +37,9 @@ import type {
   InterruptTurnInput,
   NativeHistorySession,
   NativeHistoryTranscript,
+  ProviderDiscoveredSkill,
   ProviderAdapter,
+  ProviderSkillDiscoveryInput,
   RecoverSessionInput,
 } from '../provider-adapter';
 import {
@@ -72,6 +76,7 @@ import {
 } from '../chat-agent-tools.ts';
 import { inspectNativeSessionProcess } from './native-session-access.ts';
 import { CLAUDE_ULTRACODE_EFFORT, claudeModelsFromSdk } from './claude-model-catalog.ts';
+import { scanProviderSkillRoots } from '../provider-skill-discovery.ts';
 
 type DecisionResolver = (value: unknown) => void;
 type ClaudeHistoryReader = typeof getSessionMessages;
@@ -287,6 +292,7 @@ export function mapClaudeAuth(value: unknown, evidence: ClaudeAuthEvidence): Pro
 }
 
 export class ClaudeAdapter implements ProviderAdapter {
+  readonly skillCatalogMode = 'file' as const;
   readonly kind = 'claude' as const;
   readonly capabilities: ProviderCapabilities = {
     provider: 'claude',
@@ -1090,6 +1096,45 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
   async commands(threadId: ThreadId): Promise<unknown> {
     return this.requireSession(threadId).queryRuntime.supportedCommands();
+  }
+  async discoverSkills(
+    signal: AbortSignal,
+    input: ProviderSkillDiscoveryInput,
+  ): Promise<ProviderDiscoveredSkill[]> {
+    if (signal.aborted) throw signal.reason;
+    const environment = providerEnvironment(this.config, this.environmentOverrides);
+    const home = environment.HOME || homedir();
+    const configuredDirectory = environment.CLAUDE_CONFIG_DIR;
+    const configDirectory =
+      configuredDirectory && isAbsolute(configuredDirectory)
+        ? configuredDirectory
+        : join(home, '.claude');
+    const managedRoots =
+      platform() === 'darwin'
+        ? ['/Library/Application Support/ClaudeCode/.claude/skills']
+        : platform() === 'win32'
+          ? [join(process.env.ProgramData || 'C:\\ProgramData', 'ClaudeCode', '.claude', 'skills')]
+          : ['/etc/claude-code/.claude/skills'];
+    return scanProviderSkillRoots([
+      ...(input.includeProject
+        ? [
+            { path: join(input.cwd, '.agents', 'skills'), scope: 'project' as const },
+            { path: join(input.cwd, '.claude', 'skills'), scope: 'project' as const },
+          ]
+        : []),
+      { path: join(home, '.agents', 'skills'), scope: 'personal' },
+      { path: join(configDirectory, 'skills'), scope: 'personal' },
+      {
+        path: join(configDirectory, 'plugins', 'cache'),
+        scope: 'plugin',
+        sourceName: 'Claude plugin',
+      },
+      ...managedRoots.map((path) => ({ path, scope: 'managed' as const })),
+    ]).map((skill) =>
+      skill.path?.includes(`${join(configDirectory, 'skills', 'synced')}`)
+        ? { ...skill, scope: 'builtin' as const, sourceName: 'claude.ai' }
+        : skill,
+    );
   }
   async agents(threadId: ThreadId): Promise<unknown> {
     return this.requireSession(threadId).queryRuntime.supportedAgents();

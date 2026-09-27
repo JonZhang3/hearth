@@ -14,6 +14,8 @@ import {
   type RangeSelection,
 } from 'lexical';
 import type { ReactElement } from 'react';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { BookOpen02Icon } from '@hugeicons/core-free-icons';
 import { ChatContextSchema, type ChatContext, type ChatDraftDocument } from '@hearth/contracts';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { referenceText, resolveInlineRanges, type InlineRange } from './chat-composer-document';
@@ -74,6 +76,57 @@ export class ChatMentionNode extends DecoratorNode<ReactElement> {
         <span className="max-w-[30ch] truncate">
           {context.kind === 'file' ? context.label.split('/').at(-1) : context.label}
         </span>
+      </span>
+    );
+  }
+}
+
+/** An atomic Skill invocation that remains plain slash text in the submitted prompt. */
+export class ChatSkillNode extends DecoratorNode<ReactElement> {
+  __invocation: string;
+  static getType(): string {
+    return 'chat-skill';
+  }
+  static clone(node: ChatSkillNode): ChatSkillNode {
+    return new ChatSkillNode(node.__invocation, node.__key);
+  }
+  static importJSON(value: SerializedLexicalNode & { invocation: string }): ChatSkillNode {
+    return new ChatSkillNode(value.invocation);
+  }
+  constructor(invocation: string, key?: NodeKey) {
+    super(key);
+    this.__invocation = invocation.replace(/^\/+/, '');
+  }
+  createDOM(): HTMLElement {
+    const element = document.createElement('span');
+    element.className = 'inline-block align-baseline rounded-md';
+    return element;
+  }
+  updateDOM(): false {
+    return false;
+  }
+  exportJSON(): SerializedLexicalNode & { invocation: string } {
+    return { ...super.exportJSON(), type: 'chat-skill', version: 1, invocation: this.__invocation };
+  }
+  getTextContent(): string {
+    return `/${this.__invocation}`;
+  }
+  isInline(): true {
+    return true;
+  }
+  isKeyboardSelectable(): false {
+    return false;
+  }
+  decorate(): ReactElement {
+    return (
+      <span
+        title={`/${this.__invocation}`}
+        contentEditable={false}
+        spellCheck={false}
+        className="inline-flex max-w-full select-none items-center gap-1 rounded-md bg-primary px-1.5 py-0.5 align-[-0.125em] text-[length:var(--ui-font-size)] leading-none text-primary-foreground"
+      >
+        <HugeiconsIcon icon={BookOpen02Icon} className="size-[1em] shrink-0" strokeWidth={2} />
+        <span className="max-w-[30ch] truncate">{this.__invocation}</span>
       </span>
     );
   }

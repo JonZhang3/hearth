@@ -22,6 +22,97 @@ export const TurnIdSchema = z.string().min(1).brand<'TurnId'>();
 export type TurnId = z.infer<typeof TurnIdSchema>;
 export const ProviderInstanceIdSchema = z.string().min(1).brand<'ProviderInstanceId'>();
 export type ProviderInstanceId = z.infer<typeof ProviderInstanceIdSchema>;
+
+/** Origin of a Provider-discovered Agent Skill. */
+export const ProviderSkillScopeSchema = z.enum([
+  'project',
+  'personal',
+  'plugin',
+  'builtin',
+  'managed',
+]);
+export type ProviderSkillScope = z.infer<typeof ProviderSkillScopeSchema>;
+
+/** Per-Provider availability retained when a shared Skill path is deduplicated. */
+export const ProviderSkillAvailabilitySchema = z.object({
+  instanceId: ProviderInstanceIdSchema,
+  kind: ProviderKindSchema,
+  displayName: z.string().min(1),
+  enabled: z.boolean(),
+});
+export type ProviderSkillAvailability = z.infer<typeof ProviderSkillAvailabilitySchema>;
+
+/** How a discovered Skill is selected and executed by the active Provider. */
+export const ProviderSkillExecutionSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('file'),
+    invocation: z.string().trim().min(1),
+  }),
+  z.object({
+    kind: z.literal('native'),
+    invocation: z.string().trim().min(1),
+    aliases: z.array(z.string().trim().min(1)).default([]),
+  }),
+]);
+export type ProviderSkillExecution = z.infer<typeof ProviderSkillExecutionSchema>;
+
+/** Safe Renderer projection of one discovered Skill. Native paths remain Runtime-owned. */
+export const DiscoveredProviderSkillSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string(),
+  scope: ProviderSkillScopeSchema,
+  sourceName: z.string().min(1).optional(),
+  execution: ProviderSkillExecutionSchema,
+  enabled: z.boolean(),
+  manageable: z.boolean(),
+  revealable: z.boolean(),
+  providers: z.array(ProviderSkillAvailabilitySchema).min(1),
+});
+export type DiscoveredProviderSkill = z.infer<typeof DiscoveredProviderSkillSchema>;
+
+export const ProviderSkillDiscoveryFailureSchema = z.object({
+  instanceId: ProviderInstanceIdSchema,
+  displayName: z.string().min(1),
+  message: z.string().min(1),
+});
+export type ProviderSkillDiscoveryFailure = z.infer<typeof ProviderSkillDiscoveryFailureSchema>;
+
+export const ProviderSkillInventorySchema = z.object({
+  skills: z.array(DiscoveredProviderSkillSchema),
+  failures: z.array(ProviderSkillDiscoveryFailureSchema),
+});
+export type ProviderSkillInventory = z.infer<typeof ProviderSkillInventorySchema>;
+
+/** Main-only native target resolved from an opaque discovered Skill id. */
+export const ProviderSkillNativeTargetSchema = z.object({
+  absolutePath: z.string().min(1),
+});
+export type ProviderSkillNativeTarget = z.infer<typeof ProviderSkillNativeTargetSchema>;
+
+/** Bounded Skill source returned to Renderer only after an opaque-id lookup. */
+export const ProviderSkillContentSchema = z.object({
+  markdown: z.string().max(1024 * 1024),
+});
+export type ProviderSkillContent = z.infer<typeof ProviderSkillContentSchema>;
+
+export const ProviderSkillSetEnabledInputSchema = z
+  .object({
+    skillId: z.string().min(1),
+    enabled: z.boolean(),
+  })
+  .strict();
+export type ProviderSkillSetEnabledInput = z.infer<typeof ProviderSkillSetEnabledInputSchema>;
+
+export const ProviderSkillCreatePersonalInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(64),
+  })
+  .strict();
+export type ProviderSkillCreatePersonalInput = z.infer<
+  typeof ProviderSkillCreatePersonalInputSchema
+>;
+
 export const ProviderAccountIdSchema = z.string().uuid().brand<'ProviderAccountId'>();
 export type ProviderAccountId = z.infer<typeof ProviderAccountIdSchema>;
 
@@ -499,6 +590,7 @@ export const ProviderApplicationSettingsSchema = z.object({
     .string()
     .max(MAX_COMMIT_MESSAGE_PROMPT_LENGTH)
     .default(DEFAULT_COMMIT_MESSAGE_PROMPT),
+  disabledSkillIds: z.array(z.string().min(1)).max(1_000).default([]),
 });
 export type ProviderApplicationSettings = z.infer<typeof ProviderApplicationSettingsSchema>;
 export const ProviderApplicationSettingsPatchSchema = z
@@ -508,6 +600,7 @@ export const ProviderApplicationSettingsPatchSchema = z
     defaultChatModel: ModelSelectionSchema.nullable().optional(),
     commitMessageModel: ModelSelectionSchema.nullable().optional(),
     commitMessagePrompt: z.string().max(MAX_COMMIT_MESSAGE_PROMPT_LENGTH).optional(),
+    disabledSkillIds: z.array(z.string().min(1)).max(1_000).optional(),
   })
   .strict();
 export type ProviderApplicationSettingsPatch = z.infer<

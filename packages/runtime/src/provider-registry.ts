@@ -18,6 +18,9 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ProviderMaintenanceResolutionId,
+  type ProviderSkillInventory,
+  type ProviderSkillContent,
+  type ProviderSkillNativeTarget,
   type ProviderModel,
   type ProviderModelCatalog,
   type ProviderRuntimeEvent,
@@ -41,6 +44,7 @@ import type { ChatAgentToolBridge } from './chat-agent-tools.ts';
 import { ProviderBackgroundPolicy } from './provider-background-policy.ts';
 import { providerTerminalEnvironment } from './providers/shared.ts';
 import type { ProviderAccountService } from './provider-account-service.ts';
+import { SkillCatalog } from './skill-catalog.ts';
 
 function initialModeCapabilities(
   kind: ProviderInstanceConfig['kind'],
@@ -163,6 +167,7 @@ export class ProviderRegistry {
   private readonly verifiedAdapterGenerations = new Map<ProviderInstanceId, number>();
   private readonly maintenance: ProviderMaintenanceManager;
   private readonly backgroundPolicy = new ProviderBackgroundPolicy();
+  private readonly skills: SkillCatalog;
   private updateTimer?: NodeJS.Timeout;
 
   constructor(
@@ -175,6 +180,15 @@ export class ProviderRegistry {
   ) {
     this.maintenance = new ProviderMaintenanceManager((instanceId) =>
       this.storage.listProviders().find((config) => config.instanceId === instanceId),
+    );
+    this.skills = new SkillCatalog(
+      () => this.listAdapters(),
+      () => this.storage.getProviderApplicationSettings?.().disabledSkillIds ?? [],
+      (disabledSkillIds) => {
+        const current = this.storage.getProviderApplicationSettings?.();
+        if (current)
+          this.storage.saveProviderApplicationSettings?.({ ...current, disabledSkillIds });
+      },
     );
   }
 
@@ -234,6 +248,37 @@ export class ProviderRegistry {
         maintenance: this.maintenance.info(config, snapshot?.version ?? null),
       };
     });
+  }
+
+  /** Aggregates global Skills from enabled Providers while keeping native paths Runtime-owned. */
+  async listSkills(forceReload = false): Promise<ProviderSkillInventory> {
+    return this.skills.listGlobal(forceReload);
+  }
+
+  /** Resolves only paths issued by the latest global Skill inventory. */
+  async resolveSkillNativeTarget(skillId: string): Promise<ProviderSkillNativeTarget> {
+    return { absolutePath: await this.skills.resolvePath(skillId) };
+  }
+
+  /** Reads bounded Skill Markdown after resolving the opaque inventory id. */
+  async readSkill(skillId: string): Promise<ProviderSkillContent> {
+    return { markdown: await this.skills.read(skillId) };
+  }
+
+  setSkillEnabled(skillId: string, enabled: boolean): Promise<ProviderSkillInventory> {
+    return this.skills.setEnabled(skillId, enabled);
+  }
+
+  createPersonalSkill(name: string) {
+    return this.skills.createPersonal(name);
+  }
+
+  listComposerSkills(adapter: ProviderAdapter, cwd: string) {
+    return this.skills.listComposer(adapter, cwd);
+  }
+
+  expandSkillPrompt(adapter: ProviderAdapter, cwd: string, prompt: string) {
+    return this.skills.expandPrompt(adapter, cwd, prompt);
   }
 
   /** Validates that the latest live Provider generation may create a new CLI Terminal. */

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
+  composerSkillInsertion,
   detectComposerTrigger,
   reconcileComposerTrigger,
   resolveInlineRanges,
@@ -34,6 +35,26 @@ test('detects an interior multiline trigger with its exact replacement range', (
   expect(
     detectComposerTrigger('@main', 5, [{ start: 0, end: 5, contextId: context.id }]),
   ).toBeNull();
+});
+
+test('uses slash for commands and Skills without treating dollar text as a trigger', () => {
+  expect(detectComposerTrigger('/review', 7, [])).toEqual({
+    marker: '/',
+    query: 'review',
+    start: 0,
+    end: 7,
+  });
+  expect(detectComposerTrigger('$review', 7, [])).toBeNull();
+});
+
+test('inserts file Skills as slash text and only marks native Skills for direct dispatch', () => {
+  expect(composerSkillInsertion({ kind: 'file', invocation: 'review' })).toEqual({
+    text: '/review ',
+  });
+  expect(composerSkillInsertion({ kind: 'native', invocation: '/skill:review' })).toEqual({
+    text: '/skill:review ',
+    nativeCommand: 'skill:review',
+  });
 });
 
 test('restores unambiguous legacy references but never guesses repeated labels', () => {

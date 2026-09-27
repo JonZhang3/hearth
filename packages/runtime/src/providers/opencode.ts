@@ -20,11 +20,15 @@ import { TurnIdSchema } from '@hearth/contracts';
 import { ThreadIdSchema } from '@hearth/contracts';
 import { getModelVariant } from '@hearth/core';
 import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type {
   InterruptTurnInput,
   NativeHistorySession,
   NativeHistoryTranscript,
+  ProviderDiscoveredSkill,
   ProviderAdapter,
+  ProviderSkillDiscoveryInput,
   RecoverSessionInput,
 } from '../provider-adapter';
 import {
@@ -37,6 +41,7 @@ import {
 import { HearthRuntimeError } from '../errors';
 import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import { OpenCodeServerOwner } from './opencode-server-owner.ts';
+import { scanProviderSkillRoots } from '../provider-skill-discovery.ts';
 import {
   asRecord,
   contentDeltaEvent,
@@ -97,6 +102,7 @@ export function projectOpenCodeContextUsage(
 }
 
 export class OpenCodeAdapter implements ProviderAdapter {
+  readonly skillCatalogMode = 'file' as const;
   readonly kind = 'opencode' as const;
   readonly capabilities: ProviderCapabilities = {
     provider: 'opencode',
@@ -842,6 +848,31 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async listCommands(threadId: ThreadId): Promise<unknown> {
     const context = this.requireSession(threadId);
     return this.data(await context.client.command.list({ directory: context.session.cwd }));
+  }
+
+  async discoverSkills(
+    signal: AbortSignal,
+    input: ProviderSkillDiscoveryInput,
+  ): Promise<ProviderDiscoveredSkill[]> {
+    if (signal.aborted) throw signal.reason;
+    const environment = providerEnvironment(this.config);
+    const home = environment.HOME || homedir();
+    const configRoot = environment.XDG_CONFIG_HOME || join(home, '.config');
+    return scanProviderSkillRoots([
+      ...(input.includeProject
+        ? [
+            { path: join(input.cwd, '.agents', 'skills'), scope: 'project' as const },
+            { path: join(input.cwd, '.opencode', 'skills'), scope: 'project' as const },
+          ]
+        : []),
+      { path: join(configRoot, 'opencode', 'skills'), scope: 'personal' },
+      { path: join(home, '.agents', 'skills'), scope: 'personal' },
+      { path: join(home, '.claude', 'skills'), scope: 'personal' },
+    ]).map((skill) =>
+      skill.path?.includes(join(home, '.claude', 'skills', 'synced'))
+        ? { ...skill, scope: 'builtin' as const, sourceName: 'claude.ai' }
+        : skill,
+    );
   }
 
   /** Lists this directory's native commands (e.g. the built-in `init` AGENTS.md setup) from a

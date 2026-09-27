@@ -22,6 +22,8 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import type {
   ProviderAdapter,
+  ProviderDiscoveredSkill,
+  ProviderSkillDiscoveryInput,
   RecoverSessionInput,
   InterruptTurnInput,
   NativeHistorySession,
@@ -245,6 +247,7 @@ function withinBudget<T, F>(operation: Promise<T>, budgetMs: number, fallback: F
 }
 
 export class CodexAdapter implements ProviderAdapter {
+  readonly skillCatalogMode = 'file' as const;
   readonly kind = 'codex' as const;
   readonly capabilities: ProviderCapabilities = {
     provider: 'codex',
@@ -1103,9 +1106,11 @@ export class CodexAdapter implements ProviderAdapter {
     );
   }
 
-  /** Lists skills through a temporary connection without loading a conversation writer. */
-  async discoverResources(cwd: string, signal: AbortSignal): Promise<ChatResource[]> {
-    const client = this.createClient(cwd);
+  async discoverSkills(
+    signal: AbortSignal,
+    input: ProviderSkillDiscoveryInput,
+  ): Promise<ProviderDiscoveredSkill[]> {
+    const client = this.createClient(input.cwd);
     const handleAbort = (): void => {
       void client.close();
     };
@@ -1113,17 +1118,59 @@ export class CodexAdapter implements ProviderAdapter {
     try {
       await this.initialize(client);
       const value = CodexObjectResultSchema.parse(
-        await client.request('skills/list', { cwds: [cwd], forceReload: false }),
+        await client.request('skills/list', {
+          cwds: [input.cwd],
+          forceReload: input.forceReload,
+        }),
       );
-      return collectNamedRecords<ChatResource>(value, (name, record) => ({
-        kind: 'skill',
-        name,
-        description: typeof record.description === 'string' ? record.description : '',
-      }));
+      const skills: ProviderDiscoveredSkill[] = [];
+      const collect = (candidate: unknown): void => {
+        if (Array.isArray(candidate)) {
+          for (const item of candidate) collect(item);
+          return;
+        }
+        if (!candidate || typeof candidate !== 'object') return;
+        const record = candidate as Record<string, unknown>;
+        if (
+          typeof record.name === 'string' &&
+          typeof record.description === 'string' &&
+          typeof record.path === 'string' &&
+          typeof record.scope === 'string'
+        ) {
+          if (!input.includeProject && record.scope === 'repo') return;
+          skills.push({
+            name: record.name,
+            description: record.description,
+            scope:
+              record.scope === 'repo'
+                ? 'project'
+                : typeof record.pluginId === 'string'
+                  ? 'plugin'
+                  : record.scope === 'admin'
+                    ? 'managed'
+                    : record.scope === 'system'
+                      ? 'builtin'
+                      : 'personal',
+            path: record.path,
+            ...(typeof record.pluginId === 'string' ? { sourceName: record.pluginId } : {}),
+            enabled: record.enabled !== false,
+          });
+          return;
+        }
+        for (const child of Object.values(record)) collect(child);
+      };
+      collect(value);
+      return skills;
     } finally {
       signal.removeEventListener('abort', handleAbort);
       await client.close();
     }
+  }
+
+  /** Lists skills through a temporary connection without loading a conversation writer. */
+  async discoverResources(_cwd: string, signal: AbortSignal): Promise<ChatResource[]> {
+    if (signal.aborted) throw signal.reason;
+    return [];
   }
 
   async mcpStatus(threadId: ThreadId): Promise<unknown> {

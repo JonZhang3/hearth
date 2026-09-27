@@ -22,7 +22,9 @@ import type {
   InterruptTurnInput,
   NativeHistorySession,
   NativeHistoryTranscript,
+  ProviderDiscoveredSkill,
   ProviderAdapter,
+  ProviderSkillDiscoveryInput,
   RecoverSessionInput,
 } from '../provider-adapter';
 import { historyTimestamp, normalizeHistoryMessage } from '../provider-history-normalizer.ts';
@@ -69,6 +71,7 @@ interface PiContext {
 const PI_USAGE_POLL_INTERVAL_MS = 3_000;
 
 export class PiAdapter implements ProviderAdapter {
+  readonly skillCatalogMode = 'native' as const;
   readonly kind = 'pi' as const;
   readonly capabilities: ProviderCapabilities = {
     provider: 'pi',
@@ -602,6 +605,43 @@ export class PiAdapter implements ProviderAdapter {
 
   listSkills(threadId: ThreadId): unknown {
     return this.requireSession(threadId).sdkSession.resourceLoader.getSkills();
+  }
+  async discoverSkills(
+    signal: AbortSignal,
+    input: ProviderSkillDiscoveryInput,
+  ): Promise<ProviderDiscoveredSkill[]> {
+    if (signal.aborted) throw signal.reason;
+    const sdk: any = await import('@earendil-works/pi-coding-agent');
+    const loader = new sdk.DefaultResourceLoader({
+      cwd: input.cwd,
+      agentDir: this.agentDir(),
+      noExtensions: true,
+      noPromptTemplates: true,
+      noThemes: true,
+      noContextFiles: true,
+    });
+    await loader.reload();
+    if (signal.aborted) throw signal.reason;
+    return loader
+      .getSkills()
+      .skills.filter((skill: any) => input.includeProject || skill.sourceInfo?.scope !== 'project')
+      .map((skill: any) => ({
+        name: skill.name,
+        description: skill.description ?? '',
+        scope:
+          skill.sourceInfo?.scope === 'project'
+            ? 'project'
+            : skill.sourceInfo?.origin === 'package'
+              ? 'plugin'
+              : 'personal',
+        path: skill.filePath,
+        ...(skill.sourceInfo?.origin === 'package' && typeof skill.sourceInfo?.source === 'string'
+          ? { sourceName: skill.sourceInfo.source }
+          : {}),
+        enabled: true,
+        invocation: `skill:${skill.name}`,
+        execution: 'native' as const,
+      }));
   }
   listExtensions(threadId: ThreadId): unknown {
     return this.requireSession(threadId).sdkSession.resourceLoader.getExtensions();
