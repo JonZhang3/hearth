@@ -39,6 +39,7 @@
     "next": "下一題",
     "submit": "提交回答",
     "unavailable": "此請求已不可用，請停止目前回合。",
+    "accountRemoved": "此對話使用的智能體帳戶已被移除。選擇其他帳戶或智能體後，可在新工作階段中繼續。",
     "contextWindow": "上下文佔用",
     "totalProcessed": "累計處理量",
     "running": "執行中",
@@ -99,6 +100,10 @@
     "writerRetryFailed": "無法重新連線，請重試。"
   },
   "chatComposer": {
+    "account": "帳戶",
+    "accountLocked": "此對話已固定使用該帳戶，如需使用其他帳戶請新增對話。",
+    "accountUnavailable": "已移除的帳戶",
+    "accountNeedsSignIn": "需要重新登入",
     "searching": "搜尋中…",
     "noResults": "沒有符合的結果。",
     "searchFailed": "搜尋失敗，請修改關鍵字重試。",
@@ -1093,6 +1098,25 @@
         "unknownAuth": "已安裝並可用，但無法驗證認證狀態。",
         "login": "在終端機中執行 `{{command}}`，然後重新整理此智能體。"
       }
+    },
+    "providerAccounts": {
+      "title": "智能體帳戶",
+      "description": "新增帳戶以便快速切換。目前帳戶是新對話和終端機的預設帳戶，每個對話會固定使用其開始時的帳戶。",
+      "accountCount": "{{count}} 個受管理帳戶",
+      "systemDefault": "系統預設",
+      "unknownStatus": "使用下方設定的智能體主目錄和環境",
+      "active": "目前",
+      "use": "使用",
+      "add": "新增帳戶",
+      "loginTimedOut": "登入等待逾時，請重試。",
+      "added": "帳戶已新增。點擊「使用」設為預設，或在單一對話中選擇它。",
+      "reauthenticate": "重新登入",
+      "remove": "移除",
+      "lastAuthenticated": "認證於 {{time}}",
+      "switched": "新對話和終端機將預設使用此帳戶，既有對話的帳戶不變。",
+      "removeTitle": "移除此帳戶？",
+      "removeDescription": "將永久移除 {{email}} 的受管理憑證，正在使用此帳戶的對話和終端機會被停止。",
+      "removeCodexDescription": "將永久移除 {{email}} 的受管理憑證和隔離帳戶狀態，正在使用此帳戶的對話和終端機會被停止。"
     },
     "providers": {
       "title": "智能體",

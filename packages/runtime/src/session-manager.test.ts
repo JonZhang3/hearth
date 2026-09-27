@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import {
   ProviderInstanceIdSchema,
+  ProviderAccountIdSchema,
   ThreadIdSchema,
   TurnIdSchema,
   type ProviderSession,
+  type ThreadId,
+  type TurnId,
 } from '@hearth/contracts';
 import { SessionManager } from './session-manager';
 
@@ -26,6 +29,43 @@ function session(status: ProviderSession['status'] = 'ready'): ProviderSession {
 }
 
 describe('session manager invariants', () => {
+  test('pins the selected Provider account when a session starts', async () => {
+    const accountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    let stored: ProviderSession | undefined;
+    const requestedAccounts: Array<typeof accountId | null | undefined> = [];
+    const adapter = {
+      startSession: () => Promise.resolve(session()),
+      sendTurn: () => Promise.resolve({ threadId, turnId }),
+    };
+    const manager = new SessionManager(
+      {
+        activeAccountId: () => accountId,
+        get: (_instanceId: unknown, requested?: typeof accountId | null) => {
+          requestedAccounts.push(requested);
+          return adapter;
+        },
+      } as never,
+      {
+        getSession: () => stored,
+        getTurnStatus: () => undefined,
+        saveSession: (value: ProviderSession) => {
+          stored = value;
+        },
+      } as never,
+      {} as never,
+    );
+
+    await manager.start({
+      threadId,
+      providerInstanceId,
+      cwd: '/workspace',
+      runtimeMode: 'provider-default',
+    });
+    expect(stored?.providerAccountId).toBe(accountId);
+    await manager.sendTurn({ threadId, input: 'continue' });
+    expect(requestedAccounts).toEqual([accountId, accountId]);
+  });
+
   test('rejects a second turn while one is active', async () => {
     let stored = session();
     const adapter = {
@@ -40,7 +80,7 @@ describe('session manager invariants', () => {
       },
     };
     const manager = new SessionManager(
-      { get: () => adapter } as never,
+      { get: () => adapter, findAdapter: () => adapter } as never,
       storage as never,
       {} as never,
     );
@@ -125,7 +165,7 @@ describe('session manager invariants', () => {
       },
     };
     const manager = new SessionManager(
-      { get: () => adapter } as never,
+      { get: () => adapter, findAdapter: () => adapter } as never,
       storage as never,
       { publish: () => undefined } as never,
     );
@@ -141,6 +181,80 @@ describe('session manager invariants', () => {
     expect(recovered.cwd).toBe('/current-workspace');
     expect(recovered.runtimeMode).toBe('codex-full-access');
     expect(recovered.modelSelection?.model).toBe('gpt-5.6');
+  });
+
+  test('switches Provider without resolving an account that was removed', async () => {
+    const removedAccountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    const nextProviderInstanceId = ProviderInstanceIdSchema.parse('claude');
+    let stored: ProviderSession = {
+      ...session('running'),
+      providerAccountId: removedAccountId,
+      activeTurnId: turnId,
+    };
+    const interruptedTurns: string[] = [];
+    const nextAdapter = {
+      startSession: async () => ({
+        ...session('ready'),
+        providerInstanceId: nextProviderInstanceId,
+        provider: 'claude' as const,
+      }),
+    };
+    const manager = new SessionManager(
+      {
+        findAdapter: (instanceId: string) =>
+          instanceId === providerInstanceId ? undefined : nextAdapter,
+        activeAccountId: () => null,
+        get: (instanceId: string) => {
+          expect(instanceId).toBe(nextProviderInstanceId);
+          return nextAdapter;
+        },
+      } as never,
+      {
+        getSession: () => stored,
+        saveSession: (value: ProviderSession) => {
+          stored = value;
+        },
+        saveTurn: (_threadId: ThreadId, _turnId: TurnId, status: string) => {
+          interruptedTurns.push(status);
+        },
+      } as never,
+      {} as never,
+    );
+
+    const ready = await manager.ensureReady({
+      threadId,
+      providerInstanceId: nextProviderInstanceId,
+      cwd: '/workspace',
+      runtimeMode: 'provider-default',
+    });
+
+    expect(ready.providerInstanceId).toBe(nextProviderInstanceId);
+    expect(interruptedTurns).toEqual(['interrupted']);
+    expect(stored.providerAccountId).toBeNull();
+  });
+
+  test('rejects reuse of a session whose bound account was removed', async () => {
+    const removedAccountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    const stored = { ...session('interrupted'), providerAccountId: removedAccountId };
+    const manager = new SessionManager(
+      {
+        findAdapter: () => undefined,
+        get: () => {
+          throw new Error('removed account adapter must not be resolved');
+        },
+      } as never,
+      { getSession: () => stored } as never,
+      {} as never,
+    );
+
+    await expect(
+      manager.ensureReady({
+        threadId,
+        providerInstanceId,
+        cwd: '/workspace',
+        runtimeMode: 'provider-default',
+      }),
+    ).rejects.toMatchObject({ code: 'PROVIDER_ACCOUNT_REMOVED' });
   });
 
   test('prepares persisted sessions without acquiring their native writers', async () => {

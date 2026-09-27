@@ -24,6 +24,7 @@ import {
   ChatMessageSchema,
   GitDiffResultSchema,
   ModelSelectionSchema,
+  ProviderAccountIdSchema,
   ProviderSessionSchema,
   ProviderToolActivityPayloadSchema,
   ChatTabSchema,
@@ -60,6 +61,8 @@ import {
   type ChatTabCreateResult,
   type ChatThread,
   type ChatThreadConfigurationInput,
+  type ProviderAccountId,
+  type ProviderInstanceId,
   type ChatThreadCreateInput,
   type ChatThreadSnapshot,
   type ChatTurnFileSummary,
@@ -97,12 +100,14 @@ import { HearthRuntimeError } from './errors.ts';
 import type { ProviderRegistry } from './provider-registry.ts';
 import { SessionManager } from './session-manager.ts';
 import type { ChatNavigationRow } from './chat-navigation-storage.ts';
+import { providerHistoryAccountScope } from './provider-history-scope.ts';
 import type { ChatAgentCommand, RuntimeStorage } from './storage.ts';
 import type { SessionSnapshotStore } from './session-store.ts';
 import type {
   NativeHistoryActivity,
   NativeHistorySession,
   NativeHistoryTranscript,
+  ProviderAdapter,
 } from './provider-adapter.ts';
 import {
   CHAT_CONTENT_FLUSH_INTERVAL_MS,
@@ -529,9 +534,10 @@ export class ChatManager {
       if (!thread.archiveOperation!.nativeDone) {
         try {
           if (session?.resumeCursor)
-            await this.providers
-              .get(session.providerInstanceId)
-              .setSessionArchived?.(session, archived);
+            await this.sessionAdapter(
+              session.providerInstanceId,
+              session.providerAccountId,
+            )?.setSessionArchived?.(session, archived);
         } catch (error) {
           this.storage.saveChatThread({ ...this.get(thread.id).thread, archiveOperation: null });
           throw error;
@@ -698,10 +704,13 @@ export class ChatManager {
         });
         return;
       }
+      const providerAccountId = this.providers.activeAccountId(adapter.config.instanceId);
+      const historyScope = providerHistoryAccountScope(adapter.kind, providerAccountId);
       for (const session of result.value.sessions)
         sessions.push({
-          sessionKey: this.encodeHistoryKey(session),
+          sessionKey: this.encodeHistoryKey(session, providerAccountId),
           providerInstanceId: adapter.config.instanceId,
+          providerAccountId,
           providerKind: adapter.kind,
           providerName: adapter.config.displayName,
           title: this.historyTitle(session.title),
@@ -709,17 +718,13 @@ export class ChatManager {
           updatedAt: session.updatedAt,
           messageCount: session.messageCount,
           ...(session.modelId ? { modelId: session.modelId } : {}),
-          ...(this.storage.getProviderHistoryThread(
-            adapter.config.instanceId,
-            session.nativeSessionId,
-          )
-            ? {
-                importedThreadId: this.storage.getProviderHistoryThread(
-                  adapter.config.instanceId,
-                  session.nativeSessionId,
-                ),
-              }
-            : {}),
+          ...optionalImportedThread(
+            this.storage.getProviderHistoryThread(
+              adapter.config.instanceId,
+              historyScope,
+              session.nativeSessionId,
+            ),
+          ),
         });
     });
     sessions.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
@@ -736,13 +741,16 @@ export class ChatManager {
         'WORKSPACE_NOT_AVAILABLE',
         'The selected Workspace is unavailable.',
       );
-    const adapter = this.providers.get(input.providerInstanceId);
+    const selected = this.decodeHistoryKey(input.sessionKey);
+    const adapter = this.providers.get(
+      input.providerInstanceId,
+      selected.providerAccountId ?? null,
+    );
     if (!adapter.listHistory || !adapter.readHistory)
       throw new HearthRuntimeError(
         'PROVIDER_HISTORY_UNAVAILABLE',
         'This Agent does not expose resumable history.',
       );
-    const selected = this.decodeHistoryKey(input.sessionKey);
     const native = (await adapter.listHistory(workspace.path)).find(
       ({ nativeSessionId }) => nativeSessionId === selected.nativeSessionId,
     );
@@ -777,13 +785,16 @@ export class ChatManager {
         'WORKSPACE_NOT_AVAILABLE',
         'The selected Workspace is unavailable.',
       );
-    const adapter = this.providers.get(input.providerInstanceId);
+    const selected = this.decodeHistoryKey(input.sessionKey);
+    const adapter = this.providers.get(
+      input.providerInstanceId,
+      selected.providerAccountId ?? null,
+    );
     if (!adapter.listHistory || !adapter.readHistory)
       throw new HearthRuntimeError(
         'PROVIDER_HISTORY_UNAVAILABLE',
         'This Agent does not expose resumable history.',
       );
-    const selected = this.decodeHistoryKey(input.sessionKey);
     const native = (await adapter.listHistory(workspace.path)).find(
       ({ nativeSessionId }) => nativeSessionId === selected.nativeSessionId,
     );
@@ -792,11 +803,19 @@ export class ChatManager {
         'PROVIDER_HISTORY_NOT_FOUND',
         'The selected Agent session is no longer available.',
       );
+    const historyScope = providerHistoryAccountScope(adapter.kind, selected.providerAccountId);
     const existingId = this.storage.getProviderHistoryThread(
       input.providerInstanceId,
+      historyScope,
       native.nativeSessionId,
     );
     const existing = existingId ? this.storage.getChatThread(existingId) : undefined;
+    const existingSession = existing ? this.storage.getSession?.(existing.id) : undefined;
+    // A shared transcript keeps the account that first imported it instead of being duplicated.
+    const providerAccountId =
+      existingSession?.providerInstanceId === input.providerInstanceId
+        ? (existingSession.providerAccountId ?? null)
+        : (selected.providerAccountId ?? null);
     if (existing && existing.workspaceId !== input.workspaceId)
       throw new HearthRuntimeError(
         'CHAT_WORKSPACE_MISMATCH',
@@ -844,6 +863,7 @@ export class ChatManager {
       title: existing?.manualTitle ? existing.title : this.historyTitle(transcript.session.title),
       manualTitle: existing?.manualTitle ?? false,
       providerInstanceId: input.providerInstanceId,
+      providerAccountId,
       modelId: selection.model,
       modelOptions:
         existing?.modelId === selection.model ? existing.modelOptions : selection.options,
@@ -865,6 +885,7 @@ export class ChatManager {
     });
     const projections = await this.projectProviderHistory(
       input.providerInstanceId,
+      historyScope,
       native.nativeSessionId,
       threadId,
       transcript,
@@ -872,6 +893,7 @@ export class ChatManager {
     const providerSession: ProviderSession = {
       threadId,
       providerInstanceId: input.providerInstanceId,
+      providerAccountId,
       provider: adapter.kind,
       status: 'interrupted',
       cwd: workspace.path,
@@ -943,7 +965,11 @@ export class ChatManager {
           'WORKSPACE_NOT_AVAILABLE',
           'The selected Workspace is unavailable.',
         );
-      const adapter = this.providers.get(providerInstanceId);
+      const boundSession = this.storage.getSession?.(threadId);
+      const adapter = this.providers.get(
+        providerInstanceId,
+        boundSession?.providerAccountId ?? null,
+      );
       if (!adapter.listHistory || !adapter.readHistory)
         throw new HearthRuntimeError(
           'PROVIDER_HISTORY_UNAVAILABLE',
@@ -982,6 +1008,7 @@ export class ChatManager {
       });
       const projections = await this.projectProviderHistory(
         providerInstanceId,
+        providerHistoryAccountScope(adapter.kind, boundSession?.providerAccountId),
         binding.nativeSessionId,
         threadId,
         transcript,
@@ -1041,7 +1068,16 @@ export class ChatManager {
     const session = this.storage.getSession(threadId);
     if (!session?.resumeCursor || !thread.providerInstanceId)
       return { status: 'available', checkedAt };
-    const adapter = this.providers.get(thread.providerInstanceId);
+    if (session.providerInstanceId !== thread.providerInstanceId)
+      return { status: 'available', checkedAt };
+    if (
+      !this.providers.accountExists(session.providerInstanceId, session.providerAccountId ?? null)
+    )
+      return { status: 'account_missing', checkedAt };
+    const adapter = this.providers.get(
+      thread.providerInstanceId,
+      session.providerAccountId ?? null,
+    );
     if (adapter.hasSession(threadId)) return { status: 'available', checkedAt };
     if (!adapter.inspectSessionAccess) return { status: 'unknown', checkedAt };
     try {
@@ -1058,19 +1094,46 @@ export class ChatManager {
     modelSelection: ProviderSession['modelSelection'],
   ): Promise<ProviderSession> {
     const providerInstanceId = thread.providerInstanceId!;
-    return this.sessions.ensureReady({
+    const providerAccountId = this.requestedProviderAccount(thread);
+    const session = await this.sessions.ensureReady({
       threadId: thread.id,
       providerInstanceId,
       cwd,
       runtimeMode: thread.runtimeMode,
       autoAcceptPermissions: thread.autoAcceptPermissions,
       modelSelection,
+      ...(providerAccountId === undefined ? {} : { providerAccountId }),
     });
+    // Record the account the session actually uses so the conversation stays pinned to it.
+    const boundAccountId = session.providerAccountId;
+    const supportsAccounts = session.provider === 'codex' || session.provider === 'claude';
+    const latest =
+      supportsAccounts &&
+      boundAccountId !== undefined &&
+      thread.providerAccountId !== boundAccountId
+        ? this.storage.getChatThread(thread.id)
+        : undefined;
+    if (latest && latest.providerAccountId !== boundAccountId)
+      this.publish(this.storage.saveChatThread({ ...latest, providerAccountId: boundAccountId }));
+    return session;
+  }
+
+  /**
+   * Returns the account a thread asks for. Undefined keeps an existing session's account or
+   * follows the Provider's active account; a removed account falls back only before first use.
+   */
+  private requestedProviderAccount(thread: ChatThread): ProviderAccountId | null | undefined {
+    const requested = thread.providerAccountId;
+    if (!requested || !thread.providerInstanceId) return requested;
+    if (this.providers.accountExists(thread.providerInstanceId, requested)) return requested;
+    const session = this.storage.getSession?.(thread.id);
+    return session?.providerInstanceId === thread.providerInstanceId ? requested : undefined;
   }
 
   /** Converts one native transcript into deterministic Message and Activity projections. */
   private async projectProviderHistory(
     instanceId: string,
+    providerAccountId: ProviderSession['providerAccountId'],
     nativeSessionId: string,
     threadId: ThreadId,
     transcript: NativeHistoryTranscript,
@@ -1120,7 +1183,13 @@ export class ChatManager {
         turnId =
           observedTurnId ??
           TurnIdSchema.parse(
-            this.historyProjectionId(instanceId, nativeSessionId, 'turn', nativeTurnKey),
+            this.historyProjectionId(
+              instanceId,
+              providerAccountId ?? null,
+              nativeSessionId,
+              'turn',
+              nativeTurnKey,
+            ),
           );
         turnIds.set(nativeTurnKey, turnId);
       }
@@ -1130,6 +1199,7 @@ export class ChatManager {
       transcript.messages.map(async (message) => {
         const mappedId = this.storage.getProviderHistoryProjection?.(
           instanceId,
+          providerAccountId ?? null,
           nativeSessionId,
           message.key,
           'message',
@@ -1156,7 +1226,13 @@ export class ChatManager {
           nativeKey: message.key,
           value: ChatMessageSchema.parse({
             id: ChatMessageIdSchema.parse(
-              this.historyProjectionId(instanceId, nativeSessionId, 'message', message.key),
+              this.historyProjectionId(
+                instanceId,
+                providerAccountId ?? null,
+                nativeSessionId,
+                'message',
+                message.key,
+              ),
             ),
             threadId,
             ...(turnByItemKey.get(message.key) ? { turnId: turnByItemKey.get(message.key) } : {}),
@@ -1189,7 +1265,13 @@ export class ChatManager {
             ? `${turnId ?? 'session'}:${activity.toolCallId}`
             : activity.key;
         const value = ChatActivitySchema.parse({
-          id: this.historyProjectionId(instanceId, nativeSessionId, 'activity', projectionKey),
+          id: this.historyProjectionId(
+            instanceId,
+            providerAccountId ?? null,
+            nativeSessionId,
+            'activity',
+            projectionKey,
+          ),
           threadId,
           ...(turnId ? { turnId } : {}),
           ...(turnId ? { logicalTurnId: turnId } : {}),
@@ -1213,22 +1295,34 @@ export class ChatManager {
   }
 
   /** Encodes only the native identifier; file locators never cross the Runtime boundary. */
-  private encodeHistoryKey(session: NativeHistorySession): string {
-    return Buffer.from(JSON.stringify({ id: session.nativeSessionId }), 'utf8').toString(
-      'base64url',
-    );
+  private encodeHistoryKey(
+    session: NativeHistorySession,
+    providerAccountId: ProviderSession['providerAccountId'],
+  ): string {
+    return Buffer.from(
+      JSON.stringify({ id: session.nativeSessionId, accountId: providerAccountId ?? null }),
+      'utf8',
+    ).toString('base64url');
   }
 
   /** Validates a Renderer-returned session key before any Provider access. */
-  private decodeHistoryKey(sessionKey: string): NativeHistorySession {
+  private decodeHistoryKey(
+    sessionKey: string,
+  ): NativeHistorySession & { providerAccountId?: ProviderSession['providerAccountId'] } {
     try {
       const value = JSON.parse(Buffer.from(sessionKey, 'base64url').toString('utf8')) as {
         id?: unknown;
+        accountId?: unknown;
       };
       if (typeof value.id !== 'string' || !value.id) throw new Error('missing id');
       const epoch = new Date(0).toISOString();
       return {
         nativeSessionId: value.id,
+        ...(value.accountId === null
+          ? { providerAccountId: null }
+          : value.accountId === undefined
+            ? {}
+            : { providerAccountId: ProviderAccountIdSchema.parse(value.accountId) }),
         title: '',
         createdAt: epoch,
         updatedAt: epoch,
@@ -1282,11 +1376,14 @@ export class ChatManager {
   /** Produces deterministic projection identifiers for idempotent transcript synchronization. */
   private historyProjectionId(
     instanceId: string,
+    providerAccountId: ProviderSession['providerAccountId'],
     nativeSessionId: string,
     kind: string,
     key: string,
   ): string {
-    return `history:${createHash('sha256').update(`${instanceId}\0${nativeSessionId}\0${kind}\0${key}`).digest('hex')}`;
+    return `history:${createHash('sha256')
+      .update(`${instanceId}\0${providerAccountId ?? ''}\0${nativeSessionId}\0${kind}\0${key}`)
+      .digest('hex')}`;
   }
 
   /** Correlates tool calls and results while retaining every native item mapping. */
@@ -1639,10 +1736,11 @@ export class ChatManager {
         'CHAT_THREAD_CONFIGURATION_REQUIRED',
         'Provider and model must be selected together.',
       );
+    const childInstanceId = input.providerInstanceId ?? parent.providerInstanceId ?? undefined;
     const child = ChatThreadSchema.parse({
       ...this.buildThread({
         workspaceId: input.workspaceId ?? parent.workspaceId,
-        providerInstanceId: input.providerInstanceId ?? parent.providerInstanceId ?? undefined,
+        providerInstanceId: childInstanceId,
         modelId: input.modelId ?? parent.modelId ?? undefined,
         modelOptions: input.modelOptions ?? parent.modelOptions,
         runtimeMode: parent.runtimeMode,
@@ -1653,12 +1751,37 @@ export class ChatManager {
       manualTitle: true,
       parentThreadId: parent.id,
       createdBy: 'agent',
+      ...this.inheritedProviderAccount(parent, childInstanceId),
     });
     this.storage.createChatThread(child);
     this.enqueueAgentCommand(parent.id, child.id, input.prompt, 'task');
     this.publish(parent, 'immediate', { invalidate: true });
     void this.drainAgentQueue(child.id);
     return this.agentDescriptor(parent.id, child);
+  }
+
+  /** Resolves a session's adapter for cleanup, or undefined once its Provider or account is gone. */
+  private sessionAdapter(
+    instanceId: ProviderInstanceId,
+    accountId: ProviderAccountId | null | undefined,
+  ): ProviderAdapter | undefined {
+    if (typeof this.providers.findAdapter === 'function')
+      return this.providers.findAdapter(instanceId, accountId);
+    return this.providers.get(instanceId, accountId ?? null);
+  }
+
+  /** Keeps a child on its parent's account when both use the same Provider instance. */
+  private inheritedProviderAccount(
+    parent: ChatThread,
+    childInstanceId: ProviderInstanceId | undefined,
+  ): { providerAccountId?: ProviderAccountId | null } {
+    if (!childInstanceId) return {};
+    const parentSession = this.storage.getSession?.(parent.id);
+    if (parentSession?.providerInstanceId === childInstanceId)
+      return { providerAccountId: parentSession.providerAccountId ?? null };
+    if (parent.providerInstanceId === childInstanceId && parent.providerAccountId !== undefined)
+      return { providerAccountId: parent.providerAccountId };
+    return {};
   }
 
   /** Queues another task for a managed child without racing its active turn. */
@@ -2293,16 +2416,51 @@ export class ChatManager {
     const autoAcceptPermissions =
       (input.autoAcceptPermissions ?? current.autoAcceptPermissions) === true &&
       provider?.supportsAutoAcceptPermissions === true;
-    const thread = this.storage.updateChatThreadConfiguration(input.threadId, {
-      providerInstanceId: selection.instanceId,
-      modelId: selection.model,
-      modelOptions: selection.options ?? {},
-      runtimeMode,
-      interactionMode,
-      autoAcceptPermissions,
-    });
+    const session = this.storage.getSession?.(input.threadId);
+    const accountMissing = Boolean(
+      session?.providerAccountId &&
+      !this.providers.accountExists(session.providerInstanceId, session.providerAccountId),
+    );
+    const providerAccountId = this.configuredProviderAccount(current, selection.instanceId, input);
+    const thread = this.storage.updateChatThreadConfiguration(
+      input.threadId,
+      {
+        providerInstanceId: selection.instanceId,
+        providerAccountId,
+        modelId: selection.model,
+        modelOptions: selection.options ?? {},
+        runtimeMode,
+        interactionMode,
+        autoAcceptPermissions,
+      },
+      { allowProviderChange: accountMissing },
+    );
     this.publish(thread);
     return this.get(thread.id);
+  }
+
+  /** Validates a requested account; changing Provider instance clears any previous choice. */
+  private configuredProviderAccount(
+    current: ChatThread,
+    instanceId: ProviderInstanceId,
+    input: ChatThreadConfigurationInput,
+  ): ProviderAccountId | null | undefined {
+    const requested =
+      input.providerAccountId !== undefined
+        ? input.providerAccountId
+        : current.providerInstanceId === instanceId
+          ? current.providerAccountId
+          : undefined;
+    if (!requested) return requested;
+    if (!this.providers.accountExists(instanceId, requested)) {
+      if (requested === current.providerAccountId && current.providerInstanceId === instanceId)
+        return requested;
+      throw new HearthRuntimeError(
+        'PROVIDER_ACCOUNT_REMOVED',
+        'The selected Provider account is no longer available.',
+      );
+    }
+    return requested;
   }
 
   updateDraft(input: ChatDraftUpdateInput): ChatThreadSnapshot {
@@ -2372,7 +2530,11 @@ export class ChatManager {
             'WORKSPACE_NOT_AVAILABLE',
             'The selected Workspace is unavailable.',
           );
-        const adapter = this.providers.get(current.providerInstanceId);
+        const providerSession = this.storage.getSession?.(threadId);
+        const adapter = this.providers.get(
+          current.providerInstanceId,
+          providerSession?.providerAccountId ?? null,
+        );
         if (!adapter.capabilities.features.includes('session.compact') || !adapter.compact)
           throw new HearthRuntimeError(
             'COMPACTION_UNSUPPORTED',
@@ -2530,7 +2692,11 @@ export class ChatManager {
     }
     if (input.action === 'mcp.status') {
       if (!thread.providerInstanceId) return { action: 'mcp.status', servers: [] };
-      const adapter = this.providers.get(thread.providerInstanceId);
+      const providerSession = this.storage.getSession?.(threadId);
+      const adapter = this.providers.get(
+        thread.providerInstanceId,
+        providerSession?.providerAccountId ?? null,
+      );
       if (!adapter.hasSession(threadId)) return { action: 'mcp.status', servers: [] };
       return {
         action: 'mcp.status',
@@ -2539,15 +2705,23 @@ export class ChatManager {
     }
     if (!workspace || !thread.providerInstanceId || !thread.modelId)
       return { action: 'resources', resources: [] };
-    const adapter = this.providers.get(thread.providerInstanceId);
+    const providerSession = this.storage.getSession?.(threadId);
+    const adapter = this.providers.get(
+      thread.providerInstanceId,
+      providerSession?.providerAccountId ?? null,
+    );
     let value: unknown;
     if (adapter.discoverResources)
       value = await adapter.discoverResources(workspace.path, new AbortController().signal);
     else if (!adapter.hasSession(threadId)) return { action: 'resources', resources: [] };
     else if (adapter.kind === 'codex')
-      value = await this.providers.getCodex(thread.providerInstanceId).listSkills({ threadId });
+      value = await this.providers
+        .getCodex(thread.providerInstanceId, providerSession?.providerAccountId ?? null)
+        .listSkills({ threadId });
     else if (adapter.kind === 'claude')
-      value = await this.providers.getClaude(thread.providerInstanceId).commands(threadId);
+      value = await this.providers
+        .getClaude(thread.providerInstanceId, providerSession?.providerAccountId ?? null)
+        .commands(threadId);
     else if (adapter.kind === 'opencode')
       value = await this.providers.getOpenCode(thread.providerInstanceId).listCommands(threadId);
     else value = this.providers.getPi(thread.providerInstanceId).listCommands(threadId);
@@ -2660,7 +2834,10 @@ export class ChatManager {
           'SESSION_NOT_READY',
           'Restore the Provider session before reverting.',
         );
-      const adapter = this.providers.get(session.providerInstanceId);
+      const adapter = this.providers.get(
+        session.providerInstanceId,
+        session.providerAccountId ?? null,
+      );
       if (!adapter.restoreHistory)
         throw new HearthRuntimeError(
           'CHAT_REVERT_UNSUPPORTED',
@@ -2905,9 +3082,16 @@ export class ChatManager {
         false,
         true,
       );
-      await this.ensureProviderSession(thread, workspace.path, modelSelection);
+      const providerSession = await this.ensureProviderSession(
+        thread,
+        workspace.path,
+        modelSelection,
+      );
       if (this.checkpoints && input.source !== 'agent-notification') {
-        const adapter = this.providers.get(thread.providerInstanceId);
+        const adapter = this.providers.get(
+          thread.providerInstanceId,
+          providerSession?.providerAccountId ?? null,
+        );
         if (adapter.captureHistory) {
           this.startCheckpoint(thread, message, workspace.path, adapter);
         }
@@ -3089,7 +3273,10 @@ export class ChatManager {
     if (compaction) {
       compaction.cancelled = true;
       const adapter = current.providerInstanceId
-        ? this.providers.get(current.providerInstanceId)
+        ? this.sessionAdapter(
+            current.providerInstanceId,
+            this.storage.getSession(threadId)?.providerAccountId,
+          )
         : undefined;
       await adapter?.cancelCompaction?.(threadId);
       this.settleCompaction(threadId, compaction.activityId, 'resolved');
@@ -3116,7 +3303,7 @@ export class ChatManager {
     if (activeProviderAgents.length > 0) {
       const session = this.storage.getSession(threadId);
       const adapter = current.providerInstanceId
-        ? this.providers.get(current.providerInstanceId)
+        ? this.sessionAdapter(current.providerInstanceId, session?.providerAccountId)
         : undefined;
       if (session && adapter?.hasSession(threadId)) await this.sessions.stop(threadId);
       for (const agent of activeProviderAgents)
@@ -3159,7 +3346,7 @@ export class ChatManager {
           );
           const session = this.storage.getSession(child.id);
           const adapter = child.providerInstanceId
-            ? this.providers.get(child.providerInstanceId)
+            ? this.sessionAdapter(child.providerInstanceId, session?.providerAccountId)
             : undefined;
           if (providerAgents?.length && session && adapter?.hasSession(child.id))
             await this.sessions.stop(child.id);
@@ -3226,9 +3413,13 @@ export class ChatManager {
       throw new HearthRuntimeError('APPROVAL_DECISION_INVALID', 'This option is unavailable.');
     const session = this.requireSession(input.threadId);
     if (session.provider === 'codex')
-      await this.providers.getCodex(session.providerInstanceId).respondApproval(input);
+      await this.providers
+        .getCodex(session.providerInstanceId, session.providerAccountId ?? null)
+        .respondApproval(input);
     else if (session.provider === 'claude')
-      await this.providers.getClaude(session.providerInstanceId).respondPermission(input);
+      await this.providers
+        .getClaude(session.providerInstanceId, session.providerAccountId ?? null)
+        .respondPermission(input);
     else if (session.provider === 'opencode')
       await this.providers.getOpenCode(session.providerInstanceId).respondPermission(input);
     else
@@ -3286,9 +3477,13 @@ export class ChatManager {
     };
     const session = this.requireSession(input.threadId);
     if (session.provider === 'codex')
-      await this.providers.getCodex(session.providerInstanceId).respondUserInput(providerInput);
+      await this.providers
+        .getCodex(session.providerInstanceId, session.providerAccountId ?? null)
+        .respondUserInput(providerInput);
     else if (session.provider === 'claude')
-      await this.providers.getClaude(session.providerInstanceId).respondUserInput(providerInput);
+      await this.providers
+        .getClaude(session.providerInstanceId, session.providerAccountId ?? null)
+        .respondUserInput(providerInput);
     else if (session.provider === 'opencode')
       await this.providers.getOpenCode(session.providerInstanceId).respondQuestion(providerInput);
     else if (session.provider === 'pi') {
@@ -4640,4 +4835,8 @@ export function formatBoundedActivityDetail(payload: Record<string, unknown>): s
   } catch {
     return undefined;
   }
+}
+
+function optionalImportedThread(threadId: ThreadId | undefined): { importedThreadId?: ThreadId } {
+  return threadId ? { importedThreadId: threadId } : {};
 }

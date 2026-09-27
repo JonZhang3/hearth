@@ -331,6 +331,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     readonly config: ProviderInstanceConfig,
     private readonly historyReader: ClaudeHistoryReader = getSessionMessages,
     private readonly chatAgentTools?: ChatAgentToolExecutor,
+    private readonly environmentOverrides: NodeJS.ProcessEnv = {},
   ) {}
 
   /** Lists top-level sessions scoped by the SDK to the selected Workspace directory. */
@@ -514,13 +515,22 @@ export class ClaudeAdapter implements ProviderAdapter {
       'claude-bypass',
     ] as const;
     try {
-      const output = await runCommand(this.config.binaryPath, ['--version'], this.config, signal);
+      const output = await runCommand(
+        this.config.binaryPath,
+        ['--version'],
+        this.config,
+        signal,
+        undefined,
+        this.environmentOverrides,
+      );
       const authEvidence = parseClaudeAuthStatus(
         await runCommandResult(
           this.config.binaryPath,
           ['auth', 'status', '--json'],
           this.config,
           signal,
+          undefined,
+          this.environmentOverrides,
         ),
       );
       const version = output.stdout.trim() || output.stderr.trim() || null;
@@ -622,7 +632,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       options: {
         cwd: process.cwd(),
         pathToClaudeCodeExecutable: this.config.binaryPath,
-        env: providerEnvironment(this.config),
+        env: providerEnvironment(this.config, this.environmentOverrides),
         settingSources: ['user', 'project', 'local'],
         persistSession: false,
         allowedTools: [],
@@ -717,7 +727,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       options: {
         cwd: input.cwd,
         pathToClaudeCodeExecutable: this.config.binaryPath,
-        env: providerEnvironment(this.config),
+        env: providerEnvironment(this.config, this.environmentOverrides),
         settingSources: ['user', 'project', 'local'],
         includePartialMessages: true,
         enableFileCheckpointing: true,

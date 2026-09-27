@@ -31,6 +31,9 @@ import {
   type ProjectId,
   type ProjectWithWorkspaces,
   type ProviderChangedEvent,
+  type ProviderAccountId,
+  type ProviderAccountLoginResult,
+  type ProviderAccountState,
   type ProviderInstanceId,
   type SubagentTab,
   type ProviderApplicationSettings,
@@ -184,6 +187,7 @@ export type ChatConfigurationField =
   | 'reasoningAuto'
   | 'variant'
   | 'interactionMode'
+  | 'providerAccount'
   | 'runtimeMode'
   | 'autoAcceptPermissions';
 
@@ -196,6 +200,7 @@ export type ChatConfigurationUpdate =
       autoAcceptPermissions?: boolean;
     }
   | { field: 'interactionMode'; value: 'default' | 'plan' }
+  | { field: 'providerAccount'; value: ProviderAccountId | null }
   | { field: 'runtimeMode'; value: RuntimeMode }
   | { field: 'autoAcceptPermissions'; value: boolean };
 
@@ -482,6 +487,8 @@ interface PreferencesSlice {
 
 interface ProvidersSlice {
   providerEntries: ProviderSettingsEntry[];
+  providerAccountStates: ProviderAccountState[];
+  providerAccountActionIds: string[];
   providerApplicationSettings?: ProviderApplicationSettings;
   providerApplicationSettingsSaving: boolean;
   providersLoading: boolean;
@@ -498,6 +505,20 @@ interface ProvidersSlice {
   updateProviderApplicationSettings(
     patch: ProviderApplicationSettingsPatch,
   ): Promise<ProviderApplicationSettings>;
+  addProviderAccount(instanceId: ProviderInstanceId): Promise<ProviderAccountLoginResult['status']>;
+  cancelProviderAccountLogin(instanceId: ProviderInstanceId): Promise<void>;
+  reauthenticateProviderAccount(
+    instanceId: ProviderInstanceId,
+    accountId: ProviderAccountId,
+  ): Promise<ProviderAccountLoginResult['status']>;
+  selectProviderAccount(
+    instanceId: ProviderInstanceId,
+    accountId: ProviderAccountId | null,
+  ): Promise<void>;
+  removeProviderAccount(
+    instanceId: ProviderInstanceId,
+    accountId: ProviderAccountId,
+  ): Promise<void>;
   maintainProvider(input: ProviderMaintenancePrepareInput): Promise<void>;
 }
 
@@ -675,6 +696,7 @@ const chatDesiredConfigurations = new Map<
   ThreadId,
   {
     providerInstanceId: ProviderInstanceId;
+    providerAccountId?: ProviderAccountId | null;
     modelId: string;
     modelOptions: NonNullable<ModelSelection['options']>;
     runtimeMode: RuntimeMode;
@@ -684,6 +706,46 @@ const chatDesiredConfigurations = new Map<
 >();
 let providerLoadPromise: Promise<void> | undefined;
 const providerSaveQueues = new Map<ProviderInstanceId, Promise<unknown>>();
+
+/** Tracks one account action's busy state and error, then merges the state it returns. */
+async function runProviderAccountAction<T>(
+  set: (update: (state: AppStore) => Partial<AppStore>) => void,
+  actionId: string,
+  call: () => Promise<T>,
+  nextState: (result: T) => ProviderAccountState | undefined,
+): Promise<T> {
+  set((state) => ({
+    providerAccountActionIds: [...new Set([...state.providerAccountActionIds, actionId])],
+    providersError: undefined,
+  }));
+  try {
+    const result = await call();
+    const next = nextState(result);
+    if (next)
+      set((state) => ({
+        providerAccountStates: replaceProviderAccountState(state.providerAccountStates, next),
+      }));
+    return result;
+  } catch (reason) {
+    set(() => ({ providersError: errorMessage(reason) }));
+    throw reason;
+  } finally {
+    set((state) => ({
+      providerAccountActionIds: state.providerAccountActionIds.filter((id) => id !== actionId),
+    }));
+  }
+}
+
+function replaceProviderAccountState(
+  states: ProviderAccountState[],
+  next: ProviderAccountState,
+): ProviderAccountState[] {
+  const index = states.findIndex(
+    ({ providerInstanceId }) => providerInstanceId === next.providerInstanceId,
+  );
+  if (index < 0) return [...states, next];
+  return states.map((state, current) => (current === index ? next : state));
+}
 let providerApplicationSettingsSaveTail: Promise<unknown> = Promise.resolve();
 let externalApplicationLoadPromise: Promise<void> | undefined;
 let workspaceAgentSummaryGeneration = 0;
@@ -971,7 +1033,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
             loading: current?.loading ?? false,
             mutation: current?.mutation,
             configurationPendingFields: current?.configurationPendingFields,
-            sessionAccess: current?.sessionAccess,
+            sessionAccess:
+              current?.snapshot?.thread.providerInstanceId !== snapshot.thread.providerInstanceId ||
+              current?.snapshot?.thread.providerAccountId !== snapshot.thread.providerAccountId
+                ? undefined
+                : current?.sessionAccess,
             sessionAccessInspecting: current?.sessionAccessInspecting,
             status: snapshot.thread.status,
             observedSequence: Math.max(current?.observedSequence ?? 0, snapshot.snapshotSequence),
@@ -1905,10 +1971,20 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if ((!providerInstanceId || !modelId) && !changesModelSelection) return;
 
       /** Represents the complete desired configuration so queued updates cannot revert earlier choices. */
+      const nextProviderInstanceId = changesModelSelection
+        ? update.selection.instanceId
+        : providerInstanceId!;
       const desired = {
-        providerInstanceId: changesModelSelection
-          ? update.selection.instanceId
-          : providerInstanceId!,
+        providerInstanceId: nextProviderInstanceId,
+        // Accounts belong to one Provider instance, so switching instances clears the choice.
+        providerAccountId:
+          update.field === 'providerAccount'
+            ? update.value
+            : nextProviderInstanceId !== providerInstanceId
+              ? undefined
+              : existingDesired
+                ? existingDesired.providerAccountId
+                : thread.providerAccountId,
         modelId: changesModelSelection ? update.selection.model : modelId!,
         modelOptions: changesModelSelection
           ? (update.selection.options ?? {})
@@ -4260,6 +4336,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
     },
 
     providerEntries: [],
+    providerAccountStates: [],
+    providerAccountActionIds: [],
     providerApplicationSettings: undefined,
     providerApplicationSettingsSaving: false,
     providersLoading: false,
@@ -4286,6 +4364,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
     async loadProviders() {
       if (providerLoadPromise) return providerLoadPromise;
       set({ providersLoading: true });
+      // Account states may wait on Keychain checks, so they never hold back the Provider list.
+      void window.hearth.providers.listAccounts().then(
+        (providerAccountStates) => set({ providerAccountStates }),
+        (reason) => set({ providersError: errorMessage(reason) }),
+      );
       providerLoadPromise = Promise.all([
         window.hearth.providers.list(),
         window.hearth.providers.getApplicationSettings(),
@@ -4348,6 +4431,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
         providerEntries: get().providerEntries.filter(
           (entry) => entry.config.instanceId !== instanceId,
         ),
+        providerAccountStates: get().providerAccountStates.filter(
+          (state) => state.providerInstanceId !== instanceId,
+        ),
         providerApplicationSettings: result.settings,
       });
     },
@@ -4407,6 +4493,54 @@ export const useAppStore = create<AppStore>()((set, get) => {
           set({ providerApplicationSettingsSaving: false });
         }
       }
+    },
+    async addProviderAccount(instanceId) {
+      const result = await runProviderAccountAction(
+        set,
+        `add:${instanceId}`,
+        () => window.hearth.providers.addAccount(instanceId),
+        (value) => (value.status === 'completed' ? value.state : undefined),
+      );
+      return result.status;
+    },
+    async cancelProviderAccountLogin(instanceId) {
+      await window.hearth.providers.cancelAccountLogin(instanceId);
+    },
+    async reauthenticateProviderAccount(instanceId, accountId) {
+      const result = await runProviderAccountAction(
+        set,
+        `reauth:${accountId}`,
+        () => window.hearth.providers.reauthenticateAccount(instanceId, accountId),
+        (value) => (value.status === 'completed' ? value.state : undefined),
+      );
+      return result.status;
+    },
+    async selectProviderAccount(instanceId, accountId) {
+      await runProviderAccountAction(
+        set,
+        `select:${instanceId}`,
+        () => window.hearth.providers.selectAccount(instanceId, accountId),
+        (value) => value,
+      );
+    },
+    async removeProviderAccount(instanceId, accountId) {
+      await runProviderAccountAction(
+        set,
+        `remove:${accountId}`,
+        () => window.hearth.providers.removeAccount(instanceId, accountId),
+        (value) => value,
+      );
+      // Conversations on this instance must re-check whether their account still exists.
+      set((state) => ({
+        chatThreads: Object.fromEntries(
+          Object.entries(state.chatThreads).map(([threadId, value]) => [
+            threadId,
+            value.snapshot?.thread.providerInstanceId === instanceId
+              ? { ...value, sessionAccess: undefined }
+              : value,
+          ]),
+        ),
+      }));
     },
     async maintainProvider(input) {
       const current = get();

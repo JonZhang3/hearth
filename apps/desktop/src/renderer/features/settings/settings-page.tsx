@@ -123,6 +123,7 @@ import {
 import { SETTINGS_NAVIGATION_GROUPS } from './settings-navigation';
 import { filterSettingsSearchItems, type SettingsSearchItem } from './settings-search';
 import { ProviderIcon } from '../providers/provider-icons';
+import { ProviderAccountsSectionContent } from './provider-accounts-section';
 import { ProviderModelList } from './provider-model-list';
 import { ProviderModelEffortPicker } from '../providers/provider-model-effort-picker';
 import {
@@ -1278,6 +1279,10 @@ function ProviderSettings() {
           <p className="p-5 text-muted-foreground">{t('settings.providers.empty')}</p>
         )}
       </SettingsSection>
+
+      <SettingsSection id="provider-accounts" title={t('settings.providerAccounts.title')}>
+        <ProviderAccountsSectionContent />
+      </SettingsSection>
     </div>
   );
 }
@@ -2231,6 +2236,14 @@ function buildSettingsSearchItems(
         'restore',
         'config',
       ],
+    },
+    {
+      id: 'provider-accounts',
+      section: 'providers',
+      sectionLabel: sectionLabel('providers'),
+      label: t('settings.providerAccounts.title'),
+      description: t('settings.providerAccounts.description'),
+      keywords: ['agent', 'provider', 'account', 'login', 'switch', 'codex', 'claude'],
     },
     {
       id: 'provider-update-checks',

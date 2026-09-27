@@ -60,6 +60,7 @@ import { EASE_OUT, EASE_OUT_CSS } from '@hearth/ui/lib/ease';
 import { animate } from 'motion/react';
 import { Alert, AlertDescription, AlertTitle } from '@hearth/ui/components/alert';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
+import { ChatAccountPicker } from './chat-account-picker';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -280,6 +281,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const { t } = useTranslation();
   const timelineViewportId = useId();
   const providerEntries = useAppStore((state) => state.providerEntries);
+  const providerAccountStates = useAppStore((state) => state.providerAccountStates);
   const chatState = useAppStore((state) => state.chatThreads[tab.threadId]);
   const loadChatThread = useAppStore((state) => state.loadChatThread);
   const inspectChatSessionAccess = useAppStore((state) => state.inspectChatSessionAccess);
@@ -347,6 +349,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const draft = chatState?.draft ?? '';
   const error = chatState?.error;
   const inspectedWriterBlocked = chatState?.sessionAccess?.status === 'occupied';
+  const accountMissing = chatState?.sessionAccess?.status === 'account_missing';
   const writerBlocked =
     inspectedWriterBlocked ||
     snapshot?.thread.composerBlock === 'active-writer' ||
@@ -1331,6 +1334,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       )
     : persistedRuntimeMode;
   const locked = snapshot?.thread.configurationLocked ?? false;
+  const providerSelectionLocked = locked && !accountMissing;
   const running = (chatState?.status ?? snapshot?.thread.status) === 'running';
   const compactingContext = Boolean(
     snapshot?.activities.some(
@@ -1373,7 +1377,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       !snapshot ||
       running ||
       modelPending ||
-      (locked && selection.instanceId !== selected?.instanceId)
+      (providerSelectionLocked && selection.instanceId !== selected?.instanceId)
     )
       return;
     const nextEntry = providerEntries.find(
@@ -1875,6 +1879,18 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                       onStop={() => void interruptChatThread(tab.threadId)}
                     />
                   ) : null}
+                  {accountMissing && !pendingRequest && !writerBlocked ? (
+                    <ChatComposerBanner.Root variant="warning">
+                      <ChatComposerBanner.Row>
+                        <ChatComposerBanner.Icon>
+                          <HugeiconsIcon icon={AlertCircleIcon} />
+                        </ChatComposerBanner.Icon>
+                        <ChatComposerBanner.Content>
+                          <span>{t('chatResponse.accountRemoved')}</span>
+                        </ChatComposerBanner.Content>
+                      </ChatComposerBanner.Row>
+                    </ChatComposerBanner.Root>
+                  ) : null}
                   {error && !pendingRequest && !writerBlocked ? (
                     <ChatComposerBanner.Root variant="error">
                       <ChatComposerBanner.Row>
@@ -1935,7 +1951,11 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                             loading={running || compactingContext}
                             onStop={() => void interruptChatThread(tab.threadId)}
                             submitDisabled={
-                              !selected || submitting || moving || configurationPending
+                              !selected ||
+                              submitting ||
+                              moving ||
+                              configurationPending ||
+                              accountMissing
                             }
                             readOnly={submitting || moving || compactingContext}
                             placeholder={t('chat.placeholder')}
@@ -2005,7 +2025,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                                 ) : null}
                                 <ProviderModelEffortPicker
                                   entries={
-                                    locked
+                                    providerSelectionLocked
                                       ? providerEntries.filter(
                                           (entry) =>
                                             entry.config.instanceId === selected?.instanceId,
@@ -2022,6 +2042,22 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                                   onSelectFastMode={selectFastMode}
                                   onSelectAuto={selectReasoningAuto}
                                   onSelectVariant={selectVariant}
+                                />
+                                <ChatAccountPicker
+                                  state={providerAccountStates.find(
+                                    ({ providerInstanceId }) =>
+                                      providerInstanceId === selected?.instanceId,
+                                  )}
+                                  value={snapshot.thread.providerAccountId}
+                                  locked={locked}
+                                  accountMissing={accountMissing}
+                                  disabled={running || configurationPending}
+                                  onSelect={(value) =>
+                                    void configureChatThread(tab.threadId, {
+                                      field: 'providerAccount',
+                                      value,
+                                    })
+                                  }
                                 />
                                 {snapshot.thread.interactionMode === 'plan' ? (
                                   <BubbleBurst

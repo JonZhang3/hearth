@@ -12,6 +12,7 @@ import {
   type ModelSelection,
   type ProviderApplicationSettings,
   type ProviderApplicationSettingsPatch,
+  type ProviderAccountId,
   type ProviderBackgroundActivity,
   type ProviderHostPowerState,
   type ProviderInstanceConfig,
@@ -39,6 +40,7 @@ import type { InternalProcessRegistry } from './internal-process-registry.ts';
 import type { ChatAgentToolBridge } from './chat-agent-tools.ts';
 import { ProviderBackgroundPolicy } from './provider-background-policy.ts';
 import { providerTerminalEnvironment } from './providers/shared.ts';
+import type { ProviderAccountService } from './provider-account-service.ts';
 
 function initialModeCapabilities(
   kind: ProviderInstanceConfig['kind'],
@@ -71,6 +73,8 @@ function initialModeCapabilities(
 /** Contains the Runtime-only executable, argv, and environment for one interactive Provider CLI. */
 export interface ProviderTerminalLaunch {
   agent: ProviderInstanceConfig['kind'];
+  /** Managed account whose credentials the CLI uses; null for the system default. */
+  accountId: ProviderAccountId | null;
   executable: string;
   args: string[];
   environment: Record<string, string>;
@@ -141,6 +145,8 @@ interface ProviderRegistryStorage {
 
 export class ProviderRegistry {
   private readonly adapters = new Map<ProviderInstanceId, ProviderAdapter>();
+  private readonly accountAdapters = new Map<string, ProviderAdapter>();
+  private readonly accountAdapterIds = new WeakMap<ProviderAdapter, ProviderAccountId>();
   private readonly snapshots = new Map<ProviderInstanceId, ProviderSnapshot>();
   private readonly eventTasks = new Set<Promise<void>>();
   private readonly probeTasks = new Map<
@@ -165,6 +171,7 @@ export class ProviderRegistry {
     private readonly probeTimeoutMs = DEFAULT_PROVIDER_PROBE_TIMEOUT_MS,
     private readonly processRegistry?: InternalProcessRegistry,
     private readonly chatAgentTools?: ChatAgentToolBridge,
+    private readonly accounts?: ProviderAccountService,
   ) {
     this.maintenance = new ProviderMaintenanceManager((instanceId) =>
       this.storage.listProviders().find((config) => config.instanceId === instanceId),
@@ -258,8 +265,14 @@ export class ProviderRegistry {
 
   /** Resolves an interactive CLI launch entirely inside Runtime-owned configuration. */
   resolveTerminalLaunch(instanceId: ProviderInstanceId, cwd: string): ProviderTerminalLaunch {
-    const config = this.assertTerminalLaunchable(instanceId);
-    const environment = providerTerminalEnvironment(config);
+    const baseConfig = this.assertTerminalLaunchable(instanceId);
+    const execution = this.accounts?.resolveExecution(baseConfig) ?? {
+      accountId: null,
+      config: baseConfig,
+      environmentOverrides: {},
+    };
+    const config = execution.config;
+    const environment = providerTerminalEnvironment(config, execution.environmentOverrides);
     let openCodeUrl: string | undefined;
     if (config.kind === 'opencode' && config.serverUrl) {
       const url = new URL(config.serverUrl);
@@ -277,6 +290,7 @@ export class ProviderRegistry {
           : [];
     return {
       agent: config.kind,
+      accountId: execution.accountId,
       executable: config.binaryPath,
       args,
       environment,
@@ -336,6 +350,7 @@ export class ProviderRegistry {
     this.invalidateProbe(current.instanceId);
     this.maintenance.invalidate(current.instanceId);
     if (existingAdapter) await existingAdapter.dispose();
+    await this.disposeAccountAdapters(current.instanceId);
     this.adapters.delete(current.instanceId);
     this.snapshots.delete(current.instanceId);
     this.advanceAdapterGeneration(current.instanceId);
@@ -364,10 +379,12 @@ export class ProviderRegistry {
     const adapter = this.adapters.get(instanceId);
     this.invalidateProbe(instanceId);
     if (adapter) await adapter.dispose();
+    await this.disposeAccountAdapters(instanceId);
     this.adapters.delete(instanceId);
     this.snapshots.delete(instanceId);
     this.maintenance.invalidate(instanceId);
     this.advanceAdapterGeneration(instanceId);
+    await this.accounts?.removeAll(instanceId);
     const removed = this.storage.deleteProvider(instanceId);
     const current = this.storage.getProviderApplicationSettings();
     const replaceCommit = current.commitMessageModel?.instanceId === instanceId;
@@ -385,7 +402,7 @@ export class ProviderRegistry {
   }
 
   async refresh(instanceId?: ProviderInstanceId): Promise<ProviderSnapshot[]> {
-    const adapters = instanceId ? [this.get(instanceId)] : [...this.adapters.values()];
+    const adapters = instanceId ? [this.get(instanceId)] : this.listAdapters();
     const snapshots = await Promise.all(adapters.map((adapter) => this.probeAdapter(adapter)));
     return snapshots;
   }
@@ -631,29 +648,86 @@ export class ProviderRegistry {
     }
   }
 
-  get(instanceId: ProviderInstanceId): ProviderAdapter {
+  get(instanceId: ProviderInstanceId, accountId?: ProviderAccountId | null): ProviderAdapter {
     const adapter = this.adapters.get(instanceId);
     if (!adapter)
       throw new HearthRuntimeError(
         'PROVIDER_NOT_FOUND',
         `Provider instance ${instanceId} is not configured.`,
       );
-    return adapter;
+    if (!this.accounts || accountId === null) return adapter;
+    // Resolve the account first so cached adapters skip the per-account filesystem preparation.
+    const resolvedAccountId = accountId ?? this.accounts.activeAccountId(instanceId);
+    if (!resolvedAccountId) return adapter;
+    if (!this.accounts.hasAccount(instanceId, resolvedAccountId))
+      throw new HearthRuntimeError(
+        'PROVIDER_ACCOUNT_REMOVED',
+        'This conversation uses a Provider account that has been removed.',
+        false,
+        adapter.kind,
+      );
+    const key = this.accountAdapterKey(instanceId, resolvedAccountId);
+    const cached = this.accountAdapters.get(key);
+    if (cached) return cached;
+    const execution = this.accounts.resolveExecution(adapter.config, resolvedAccountId);
+    const managed = this.createAdapter(execution.config, execution.environmentOverrides);
+    this.accountAdapters.set(key, managed);
+    this.accountAdapterIds.set(managed, resolvedAccountId);
+    this.trackEvents(managed);
+    return managed;
+  }
+
+  /**
+   * Returns the adapter that owns a persisted session, or undefined when its Provider or account
+   * no longer exists. Cleanup paths use it so a removed account never blocks stopping a thread.
+   */
+  findAdapter(
+    instanceId: ProviderInstanceId,
+    accountId: ProviderAccountId | null | undefined,
+  ): ProviderAdapter | undefined {
+    if (!this.adapters.has(instanceId)) return undefined;
+    if (accountId && this.accounts && !this.accounts.hasAccount(instanceId, accountId))
+      return undefined;
+    return this.get(instanceId, accountId ?? null);
+  }
+
+  activeAccountId(instanceId: ProviderInstanceId): ProviderAccountId | null {
+    return this.accounts?.activeAccountId(instanceId) ?? null;
+  }
+
+  accountExists(
+    instanceId: ProviderInstanceId,
+    accountId: ProviderAccountId | null | undefined,
+  ): boolean {
+    if (!accountId) return this.adapters.has(instanceId);
+    return this.accounts?.hasAccount(instanceId, accountId) === true;
+  }
+
+  async disposeAccountAdapter(
+    instanceId: ProviderInstanceId,
+    accountId: ProviderAccountId,
+  ): Promise<void> {
+    const key = this.accountAdapterKey(instanceId, accountId);
+    const adapter = this.accountAdapters.get(key);
+    if (!adapter) return;
+    this.accountAdapters.delete(key);
+    if (this.accounts?.activeAccountId(instanceId) === accountId) this.invalidateProbe(instanceId);
+    await adapter.dispose();
   }
 
   /** Returns enabled adapter instances for bounded Runtime-owned aggregate operations. */
   listAdapters(): ProviderAdapter[] {
-    return [...this.adapters.values()];
+    return [...this.adapters.keys()].map((instanceId) => this.get(instanceId));
   }
 
   /** Returns a Codex adapter and rejects cross-provider RPC dispatch. */
-  getCodex(instanceId: ProviderInstanceId): CodexAdapter {
-    return this.requireKind(instanceId, 'codex', CodexAdapter);
+  getCodex(instanceId: ProviderInstanceId, accountId?: ProviderAccountId | null): CodexAdapter {
+    return this.requireKind(instanceId, 'codex', CodexAdapter, accountId);
   }
 
   /** Returns a Claude adapter and rejects cross-provider RPC dispatch. */
-  getClaude(instanceId: ProviderInstanceId): ClaudeAdapter {
-    return this.requireKind(instanceId, 'claude', ClaudeAdapter);
+  getClaude(instanceId: ProviderInstanceId, accountId?: ProviderAccountId | null): ClaudeAdapter {
+    return this.requireKind(instanceId, 'claude', ClaudeAdapter, accountId);
   }
 
   /** Returns an OpenCode adapter and rejects cross-provider RPC dispatch. */
@@ -670,16 +744,31 @@ export class ProviderRegistry {
     if (this.updateTimer) clearInterval(this.updateTimer);
     for (const instanceId of this.adapters.keys()) this.invalidateProbe(instanceId);
     await Promise.all([...this.adapters.values()].map((adapter) => adapter.dispose()));
+    await Promise.all([...this.accountAdapters.values()].map((adapter) => adapter.dispose()));
     await Promise.allSettled(this.eventTasks);
     this.adapters.clear();
+    this.accountAdapters.clear();
   }
 
-  private createAdapter(config: ProviderInstanceConfig): ProviderAdapter {
+  private createAdapter(
+    config: ProviderInstanceConfig,
+    environmentOverrides: NodeJS.ProcessEnv = {},
+  ): ProviderAdapter {
     switch (config.kind) {
       case 'codex':
-        return new CodexAdapter(config, this.processRegistry, this.chatAgentTools?.execute);
+        return new CodexAdapter(
+          config,
+          this.processRegistry,
+          this.chatAgentTools?.execute,
+          environmentOverrides,
+        );
       case 'claude':
-        return new ClaudeAdapter(config, undefined, this.chatAgentTools?.execute);
+        return new ClaudeAdapter(
+          config,
+          undefined,
+          this.chatAgentTools?.execute,
+          environmentOverrides,
+        );
       case 'opencode':
         return new OpenCodeAdapter(
           config,
@@ -690,6 +779,17 @@ export class ProviderRegistry {
       case 'pi':
         return new PiAdapter(config, this.processRegistry, this.chatAgentTools?.execute);
     }
+  }
+
+  private accountAdapterKey(instanceId: ProviderInstanceId, accountId: ProviderAccountId): string {
+    return `${instanceId}\0${accountId}`;
+  }
+
+  private async disposeAccountAdapters(instanceId: ProviderInstanceId): Promise<void> {
+    const prefix = `${instanceId}\0`;
+    const entries = [...this.accountAdapters.entries()].filter(([key]) => key.startsWith(prefix));
+    await Promise.all(entries.map(([, adapter]) => adapter.dispose()));
+    for (const [key] of entries) this.accountAdapters.delete(key);
   }
 
   /** Probes one adapter while converting failures into an isolated status snapshot. */
@@ -730,8 +830,11 @@ export class ProviderRegistry {
     try {
       snapshot = await Promise.race([adapter.probe(controller.signal), deadline]);
     } catch (error) {
+      // A missed deadline says nothing about installation, so keep what the last probe verified.
+      const previous = this.snapshots.get(adapter.config.instanceId);
       snapshot = {
         ...this.checkingSnapshot(adapter.config),
+        ...(previous?.installed ? { installed: true, version: previous.version } : {}),
         status: 'error',
         message: error instanceof Error ? error.message : String(error),
       };
@@ -741,11 +844,15 @@ export class ProviderRegistry {
         this.probeControllers.delete(adapter.config.instanceId);
     }
     if (
-      this.adapters.get(adapter.config.instanceId) !== adapter ||
+      !this.isAuthoritativeProbeAdapter(adapter) ||
       this.probeGenerations.get(adapter.config.instanceId) !== generation ||
       this.adapterGenerations.get(adapter.config.instanceId) !== adapterGeneration
     )
       return snapshot;
+    const persistedConfig =
+      this.storage
+        .listProviders()
+        .find(({ instanceId }) => instanceId === adapter.config.instanceId) ?? adapter.config;
     const discoveredModels = this.normalizeModels(snapshot.models);
     const previousModels = this.snapshots.get(adapter.config.instanceId)?.models ?? [];
     if (discoveredModels.length > 0) {
@@ -753,7 +860,7 @@ export class ProviderRegistry {
       this.storage.saveProviderModelCatalog?.({
         instanceId: adapter.config.instanceId,
         kind: adapter.config.kind,
-        configFingerprint: this.modelCatalogFingerprint(adapter.config),
+        configFingerprint: this.modelCatalogFingerprint(persistedConfig),
         models: discoveredModels,
         discoveredAt,
       });
@@ -774,7 +881,7 @@ export class ProviderRegistry {
     this.storage.saveProviderSnapshotCache?.({
       instanceId: adapter.config.instanceId,
       kind: adapter.config.kind,
-      configFingerprint: this.modelCatalogFingerprint(adapter.config),
+      configFingerprint: this.modelCatalogFingerprint(persistedConfig),
       snapshot,
       checkedAt: snapshot.checkedAt,
     });
@@ -794,8 +901,20 @@ export class ProviderRegistry {
         });
       }
     }
-    this.publishSnapshot(snapshot, adapter.config, applicationSettings);
+    this.publishSnapshot(snapshot, persistedConfig, applicationSettings);
     return snapshot;
+  }
+
+  private isAuthoritativeProbeAdapter(adapter: ProviderAdapter): boolean {
+    const instanceId = adapter.config.instanceId;
+    if (this.adapters.get(instanceId) === adapter)
+      return !this.accounts || this.accounts.activeAccountId(instanceId) === null;
+    const accountId = this.accountAdapterIds.get(adapter);
+    return (
+      accountId !== undefined &&
+      this.accounts?.activeAccountId(instanceId) === accountId &&
+      this.accountAdapters.get(this.accountAdapterKey(instanceId, accountId)) === adapter
+    );
   }
 
   /** Publishes one committed snapshot with current application settings. */
@@ -1106,7 +1225,7 @@ export class ProviderRegistry {
   /** Refreshes only Providers whose probes do not create a service solely for inventory. */
   private async refreshPeriodic(): Promise<void> {
     await Promise.all(
-      [...this.adapters.values()]
+      this.listAdapters()
         .filter(({ kind }) => kind !== 'opencode')
         .map((adapter) => this.probeAdapter(adapter)),
     );
@@ -1152,8 +1271,9 @@ export class ProviderRegistry {
     instanceId: ProviderInstanceId,
     kind: ProviderInstanceConfig['kind'],
     constructor: abstract new (...args: never[]) => T,
+    accountId?: ProviderAccountId | null,
   ): T {
-    const adapter = this.get(instanceId);
+    const adapter = this.get(instanceId, accountId);
     if (adapter.kind !== kind || !(adapter instanceof constructor)) {
       throw new HearthRuntimeError(
         'PROVIDER_MISMATCH',

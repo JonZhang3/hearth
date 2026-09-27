@@ -19,6 +19,8 @@ import {
   ProjectIdSchema,
   ProjectSchema,
   ProviderApplicationSettingsSchema,
+  ProviderAccountIdSchema,
+  ProviderManagedAccountSummarySchema,
   ProviderInstanceConfigSchema,
   ProviderModelCatalogSchema,
   ProviderSessionSchema,
@@ -44,6 +46,8 @@ import {
   type ProjectId,
   type ProjectWithWorkspaces,
   type ProviderInstanceConfig,
+  type ProviderAccountId,
+  type ProviderManagedAccountSummary,
   type ProviderApplicationSettings,
   type ProviderModelCatalog,
   type ProviderSession,
@@ -61,6 +65,11 @@ import { HearthRuntimeError } from './errors.ts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
 import { isChatSystemMessage } from './chat-system-message.ts';
 import type { ChatCheckpoint } from './chat-checkpoints.ts';
+import { providerHistoryAccountScope } from './provider-history-scope.ts';
+
+export interface StoredProviderAccount extends ProviderManagedAccountSummary {
+  authPath: string;
+}
 
 /** Identifies the former built-in prompt so it can be upgraded without replacing user-authored prompts. */
 const LEGACY_DEFAULT_COMMIT_MESSAGE_PROMPT = [
@@ -92,6 +101,7 @@ export interface TerminalAgentRecoveryRecord {
 
 export interface ProviderHistoryBinding {
   providerInstanceId: string;
+  providerAccountId: ProviderAccountId | null;
   nativeSessionId: string;
   threadId: ThreadId;
   synchronizedAt: string;
@@ -209,10 +219,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter(
-          (version) =>
-            version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5,
-        );
+        .filter((version) => version < 1 || version > 7);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -467,6 +474,85 @@ export class RuntimeStorage {
           "INSERT INTO schema_migrations(version, applied_at) VALUES (5, datetime('now'));",
         );
       }
+      if (!appliedVersions.some(({ version }) => version === 6)) {
+        this.database.exec(`
+          CREATE TABLE provider_accounts (
+            account_id TEXT PRIMARY KEY,
+            provider_instance_id TEXT NOT NULL REFERENCES provider_instances(instance_id) ON DELETE CASCADE,
+            provider_kind TEXT NOT NULL CHECK (provider_kind IN ('codex', 'claude')),
+            snapshot_json TEXT NOT NULL,
+            auth_path TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+          CREATE INDEX provider_accounts_instance_updated
+            ON provider_accounts(provider_instance_id, updated_at DESC, account_id);
+          CREATE TABLE provider_account_selections (
+            provider_instance_id TEXT PRIMARY KEY REFERENCES provider_instances(instance_id) ON DELETE CASCADE,
+            account_id TEXT,
+            updated_at TEXT NOT NULL
+          );
+          INSERT INTO schema_migrations(version, applied_at) VALUES (6, datetime('now'));
+        `);
+      }
+      if (!appliedVersions.some(({ version }) => version === 7)) {
+        this.database.exec(`
+          CREATE TABLE provider_history_imports_v7 (
+            provider_instance_id TEXT NOT NULL,
+            provider_account_id TEXT NOT NULL,
+            native_session_id TEXT NOT NULL,
+            thread_id TEXT NOT NULL UNIQUE REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            synchronized_at TEXT NOT NULL,
+            activated_at TEXT,
+            native_updated_at TEXT,
+            last_sync_error TEXT,
+            PRIMARY KEY(provider_instance_id, provider_account_id, native_session_id)
+          );
+          INSERT INTO provider_history_imports_v7(
+            provider_instance_id, provider_account_id, native_session_id, thread_id,
+            synchronized_at, activated_at, native_updated_at, last_sync_error
+          )
+          SELECT history.provider_instance_id,
+            CASE json_extract(session.snapshot_json, '$.provider')
+              WHEN 'codex' THEN COALESCE(json_extract(session.snapshot_json, '$.providerAccountId'), '')
+              ELSE '' END,
+            history.native_session_id, history.thread_id, history.synchronized_at,
+            history.activated_at, history.native_updated_at, history.last_sync_error
+          FROM provider_history_imports AS history
+          LEFT JOIN provider_sessions AS session ON session.thread_id = history.thread_id;
+          CREATE TABLE provider_history_items_v7 (
+            provider_instance_id TEXT NOT NULL,
+            provider_account_id TEXT NOT NULL,
+            native_session_id TEXT NOT NULL,
+            native_item_key TEXT NOT NULL,
+            projection_kind TEXT NOT NULL,
+            projection_id TEXT NOT NULL,
+            PRIMARY KEY(provider_instance_id, provider_account_id, native_session_id, native_item_key),
+            FOREIGN KEY(provider_instance_id, provider_account_id, native_session_id)
+              REFERENCES provider_history_imports_v7(provider_instance_id, provider_account_id, native_session_id)
+              ON DELETE CASCADE
+          );
+          INSERT INTO provider_history_items_v7(
+            provider_instance_id, provider_account_id, native_session_id,
+            native_item_key, projection_kind, projection_id
+          )
+          SELECT item.provider_instance_id,
+            CASE json_extract(session.snapshot_json, '$.provider')
+              WHEN 'codex' THEN COALESCE(json_extract(session.snapshot_json, '$.providerAccountId'), '')
+              ELSE '' END,
+            item.native_session_id, item.native_item_key, item.projection_kind, item.projection_id
+          FROM provider_history_items AS item
+          JOIN provider_history_imports AS history
+            ON history.provider_instance_id = item.provider_instance_id
+            AND history.native_session_id = item.native_session_id
+          LEFT JOIN provider_sessions AS session ON session.thread_id = history.thread_id;
+          DROP TABLE provider_history_items;
+          DROP TABLE provider_history_imports;
+          ALTER TABLE provider_history_imports_v7 RENAME TO provider_history_imports;
+          ALTER TABLE provider_history_items_v7 RENAME TO provider_history_items;
+          INSERT INTO schema_migrations(version, applied_at) VALUES (7, datetime('now'));
+        `);
+      }
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
@@ -635,6 +721,89 @@ export class RuntimeStorage {
       this.database.prepare('DELETE FROM provider_instances WHERE instance_id = ?').run(instanceId)
         .changes > 0
     );
+  }
+
+  /** Returns managed accounts for one Provider instance without exposing their auth paths. */
+  listProviderAccounts(instanceId: string): StoredProviderAccount[] {
+    const rows = this.database
+      .prepare(
+        `SELECT snapshot_json, auth_path FROM provider_accounts
+         WHERE provider_instance_id = ? ORDER BY updated_at DESC, account_id`,
+      )
+      .all(instanceId) as Array<{ snapshot_json: string; auth_path: string }>;
+    return rows.flatMap((row) => {
+      try {
+        return [parseProviderAccountRow(row)];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  getProviderAccount(accountId: ProviderAccountId): StoredProviderAccount | undefined {
+    const row = this.database
+      .prepare('SELECT snapshot_json, auth_path FROM provider_accounts WHERE account_id = ?')
+      .get(accountId) as { snapshot_json: string; auth_path: string } | undefined;
+    return row ? parseProviderAccountRow(row) : undefined;
+  }
+
+  saveProviderAccount(account: StoredProviderAccount): StoredProviderAccount {
+    const { authPath, ...candidate } = account;
+    const summary = ProviderManagedAccountSummarySchema.parse(candidate);
+    if (!authPath.trim()) throw new Error('Provider account auth path is required.');
+    this.database
+      .prepare(
+        `INSERT INTO provider_accounts(
+          account_id, provider_instance_id, provider_kind, snapshot_json, auth_path, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(account_id) DO UPDATE SET
+          provider_instance_id=excluded.provider_instance_id,
+          provider_kind=excluded.provider_kind,
+          snapshot_json=excluded.snapshot_json,
+          auth_path=excluded.auth_path,
+          updated_at=excluded.updated_at`,
+      )
+      .run(
+        summary.accountId,
+        summary.providerInstanceId,
+        summary.provider,
+        JSON.stringify(summary),
+        authPath,
+        summary.createdAt,
+        summary.updatedAt,
+      );
+    return { ...summary, authPath };
+  }
+
+  deleteProviderAccount(accountId: ProviderAccountId): boolean {
+    return (
+      this.database.prepare('DELETE FROM provider_accounts WHERE account_id = ?').run(accountId)
+        .changes > 0
+    );
+  }
+
+  getProviderAccountSelection(instanceId: string): ProviderAccountId | null {
+    const row = this.database
+      .prepare('SELECT account_id FROM provider_account_selections WHERE provider_instance_id = ?')
+      .get(instanceId) as { account_id: string | null } | undefined;
+    if (!row?.account_id) return null;
+    const parsed = ProviderAccountIdSchema.safeParse(row.account_id);
+    return parsed.success ? parsed.data : null;
+  }
+
+  saveProviderAccountSelection(
+    instanceId: string,
+    accountId: ProviderAccountId | null,
+  ): ProviderAccountId | null {
+    this.database
+      .prepare(
+        `INSERT INTO provider_account_selections(provider_instance_id, account_id, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(provider_instance_id) DO UPDATE SET
+           account_id=excluded.account_id, updated_at=excluded.updated_at`,
+      )
+      .run(instanceId, accountId, new Date().toISOString());
+    return accountId;
   }
 
   /** Returns a validated cached model catalog and ignores malformed durable data. */
@@ -1215,13 +1384,15 @@ export class RuntimeStorage {
   /** Returns the Hearth Thread already bound to one native Provider session. */
   getProviderHistoryThread(
     providerInstanceId: string,
+    providerAccountId: ProviderAccountId | null,
     nativeSessionId: string,
   ): ThreadId | undefined {
     const row = this.database
       .prepare(
-        'SELECT thread_id FROM provider_history_imports WHERE provider_instance_id = ? AND native_session_id = ?',
+        'SELECT thread_id FROM provider_history_imports WHERE provider_instance_id = ? AND provider_account_id = ? AND native_session_id = ?',
       )
-      .get(providerInstanceId, nativeSessionId) as { thread_id: ThreadId } | undefined;
+      .get(providerInstanceId, providerHistoryAccountKey(providerAccountId), nativeSessionId) as
+      { thread_id: ThreadId } | undefined;
     return row?.thread_id;
   }
 
@@ -1230,19 +1401,32 @@ export class RuntimeStorage {
     const row = this.database
       .prepare(
         `
-      SELECT provider_instance_id AS providerInstanceId, native_session_id AS nativeSessionId,
+      SELECT provider_instance_id AS providerInstanceId, provider_account_id AS providerAccountId,
+        native_session_id AS nativeSessionId,
         thread_id AS threadId, synchronized_at AS synchronizedAt, activated_at AS activatedAt,
         native_updated_at AS nativeUpdatedAt, last_sync_error AS lastSyncError
       FROM provider_history_imports WHERE thread_id = ?
     `,
       )
-      .get(threadId) as ProviderHistoryBinding | undefined;
-    return row;
+      .get(threadId) as
+      | (Omit<ProviderHistoryBinding, 'providerAccountId'> & {
+          providerAccountId: string;
+        })
+      | undefined;
+    return row
+      ? {
+          ...row,
+          providerAccountId: row.providerAccountId
+            ? ProviderAccountIdSchema.parse(row.providerAccountId)
+            : null,
+        }
+      : undefined;
   }
 
   /** Resolves an existing local projection for one stable native transcript item. */
   getProviderHistoryProjection(
     providerInstanceId: string,
+    providerAccountId: ProviderAccountId | null,
     nativeSessionId: string,
     nativeItemKey: string,
     kind: 'message' | 'activity',
@@ -1250,10 +1434,16 @@ export class RuntimeStorage {
     const row = this.database
       .prepare(
         `SELECT projection_id AS projectionId FROM provider_history_items
-      WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ? AND projection_kind = ?`,
+      WHERE provider_instance_id = ? AND provider_account_id = ? AND native_session_id = ?
+        AND native_item_key = ? AND projection_kind = ?`,
       )
-      .get(providerInstanceId, nativeSessionId, nativeItemKey, kind) as
-      { projectionId: string } | undefined;
+      .get(
+        providerInstanceId,
+        providerHistoryAccountKey(providerAccountId),
+        nativeSessionId,
+        nativeItemKey,
+        kind,
+      ) as { projectionId: string } | undefined;
     return row?.projectionId;
   }
 
@@ -1292,6 +1482,11 @@ export class RuntimeStorage {
   ): ChatThread {
     const threadValue = ChatThreadSchema.parse(thread);
     const sessionValue = ProviderSessionSchema.parse(providerSession);
+    const providerAccountId = providerHistoryAccountScope(
+      sessionValue.provider,
+      sessionValue.providerAccountId,
+    );
+    const providerAccountKey = providerHistoryAccountKey(providerAccountId);
     // Native history membership is authoritative only for previously mapped projections.
     const currentItems = new Map<string, 'message' | 'activity'>([
       ...messages.map(({ nativeKey }) => [nativeKey, 'message'] as const),
@@ -1301,7 +1496,11 @@ export class RuntimeStorage {
     ]);
     this.database.exec('BEGIN IMMEDIATE');
     try {
-      const existingThreadId = this.getProviderHistoryThread(providerInstanceId, nativeSessionId);
+      const existingThreadId = this.getProviderHistoryThread(
+        providerInstanceId,
+        providerAccountId,
+        nativeSessionId,
+      );
       if (existingThreadId && existingThreadId !== threadValue.id)
         throw new HearthRuntimeError(
           'PROVIDER_HISTORY_ALREADY_IMPORTED',
@@ -1322,12 +1521,13 @@ export class RuntimeStorage {
           );
       this.database
         .prepare(
-          `INSERT INTO provider_history_imports(provider_instance_id, native_session_id, thread_id, synchronized_at, native_updated_at, last_sync_error) VALUES (?, ?, ?, ?, ?, NULL)
-        ON CONFLICT(provider_instance_id, native_session_id) DO UPDATE SET synchronized_at=excluded.synchronized_at,
+          `INSERT INTO provider_history_imports(provider_instance_id, provider_account_id, native_session_id, thread_id, synchronized_at, native_updated_at, last_sync_error) VALUES (?, ?, ?, ?, ?, ?, NULL)
+        ON CONFLICT(provider_instance_id, provider_account_id, native_session_id) DO UPDATE SET synchronized_at=excluded.synchronized_at,
           native_updated_at=excluded.native_updated_at, last_sync_error=NULL`,
         )
         .run(
           providerInstanceId,
+          providerAccountKey,
           nativeSessionId,
           threadValue.id,
           threadValue.updatedAt,
@@ -1336,9 +1536,9 @@ export class RuntimeStorage {
       const priorItems = this.database
         .prepare(
           `SELECT native_item_key AS nativeKey, projection_kind AS projectionKind, projection_id AS projectionId
-        FROM provider_history_items WHERE provider_instance_id = ? AND native_session_id = ?`,
+        FROM provider_history_items WHERE provider_instance_id = ? AND provider_account_id = ? AND native_session_id = ?`,
         )
-        .all(providerInstanceId, nativeSessionId) as Array<{
+        .all(providerInstanceId, providerAccountKey, nativeSessionId) as Array<{
         nativeKey: string;
         projectionKind: 'message' | 'activity';
         projectionId: string;
@@ -1361,17 +1561,17 @@ export class RuntimeStorage {
         this.database
           .prepare(
             `DELETE FROM provider_history_items
-          WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ?`,
+          WHERE provider_instance_id = ? AND provider_account_id = ? AND native_session_id = ? AND native_item_key = ?`,
           )
-          .run(providerInstanceId, nativeSessionId, item.nativeKey);
+          .run(providerInstanceId, providerAccountKey, nativeSessionId, item.nativeKey);
       }
       for (const entry of messages) {
         const mapped = this.database
           .prepare(
             `SELECT projection_id AS projectionId FROM provider_history_items
-          WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ? AND projection_kind = 'message'`,
+          WHERE provider_instance_id = ? AND provider_account_id = ? AND native_session_id = ? AND native_item_key = ? AND projection_kind = 'message'`,
           )
-          .get(providerInstanceId, nativeSessionId, entry.nativeKey) as
+          .get(providerInstanceId, providerAccountKey, nativeSessionId, entry.nativeKey) as
           { projectionId: string } | undefined;
         const mappedMessage = mapped
           ? this.getChatMessage(ChatMessageIdSchema.parse(mapped.projectionId))
@@ -1385,10 +1585,16 @@ export class RuntimeStorage {
                   `SELECT snapshot_json FROM chat_messages AS message
           WHERE thread_id = ? AND NOT EXISTS (
             SELECT 1 FROM provider_history_items AS item WHERE item.provider_instance_id = ? AND item.native_session_id = ?
+              AND item.provider_account_id = ?
               AND item.projection_kind = 'message' AND item.projection_id = message.message_id
           ) ORDER BY created_at, message_id`,
                 )
-                .all(threadValue.id, providerInstanceId, nativeSessionId) as Array<{
+                .all(
+                  threadValue.id,
+                  providerInstanceId,
+                  nativeSessionId,
+                  providerAccountKey,
+                ) as Array<{
                 snapshot_json: string;
               }>);
         const parsedCandidates = candidates.map(({ snapshot_json }) =>
@@ -1447,10 +1653,10 @@ export class RuntimeStorage {
         this.writeChatMessage(value);
         this.database
           .prepare(
-            `INSERT INTO provider_history_items VALUES (?, ?, ?, 'message', ?)
-          ON CONFLICT(provider_instance_id, native_session_id, native_item_key) DO UPDATE SET projection_kind='message', projection_id=excluded.projection_id`,
+            `INSERT INTO provider_history_items VALUES (?, ?, ?, ?, 'message', ?)
+          ON CONFLICT(provider_instance_id, provider_account_id, native_session_id, native_item_key) DO UPDATE SET projection_kind='message', projection_id=excluded.projection_id`,
           )
-          .run(providerInstanceId, nativeSessionId, entry.nativeKey, value.id);
+          .run(providerInstanceId, providerAccountKey, nativeSessionId, entry.nativeKey, value.id);
         if (candidate && mappedMessage && mappedMessage.id !== candidate.id) {
           this.database
             .prepare('DELETE FROM chat_messages WHERE message_id = ? AND thread_id = ?')
@@ -1462,9 +1668,9 @@ export class RuntimeStorage {
           const row = this.database
             .prepare(
               `SELECT projection_id AS projectionId FROM provider_history_items
-            WHERE provider_instance_id = ? AND native_session_id = ? AND native_item_key = ? AND projection_kind = 'activity'`,
+            WHERE provider_instance_id = ? AND provider_account_id = ? AND native_session_id = ? AND native_item_key = ? AND projection_kind = 'activity'`,
             )
-            .get(providerInstanceId, nativeSessionId, nativeKey) as
+            .get(providerInstanceId, providerAccountKey, nativeSessionId, nativeKey) as
             { projectionId: string } | undefined;
           return row ? [row] : [];
         })[0];
@@ -1475,10 +1681,16 @@ export class RuntimeStorage {
                 `SELECT snapshot_json FROM chat_activities AS activity
           WHERE thread_id = ? AND NOT EXISTS (
             SELECT 1 FROM provider_history_items AS item WHERE item.provider_instance_id = ? AND item.native_session_id = ?
+              AND item.provider_account_id = ?
               AND item.projection_kind = 'activity' AND item.projection_id = activity.activity_id
           ) ORDER BY created_at, activity_id`,
               )
-              .all(threadValue.id, providerInstanceId, nativeSessionId) as Array<{
+              .all(
+                threadValue.id,
+                providerInstanceId,
+                nativeSessionId,
+                providerAccountKey,
+              ) as Array<{
               snapshot_json: string;
             }>);
         const candidate = candidates
@@ -1512,10 +1724,10 @@ export class RuntimeStorage {
         for (const nativeKey of entry.nativeKeys)
           this.database
             .prepare(
-              `INSERT INTO provider_history_items VALUES (?, ?, ?, 'activity', ?)
-          ON CONFLICT(provider_instance_id, native_session_id, native_item_key) DO UPDATE SET projection_kind='activity', projection_id=excluded.projection_id`,
+              `INSERT INTO provider_history_items VALUES (?, ?, ?, ?, 'activity', ?)
+          ON CONFLICT(provider_instance_id, provider_account_id, native_session_id, native_item_key) DO UPDATE SET projection_kind='activity', projection_id=excluded.projection_id`,
             )
-            .run(providerInstanceId, nativeSessionId, nativeKey, value.id);
+            .run(providerInstanceId, providerAccountKey, nativeSessionId, nativeKey, value.id);
       }
       this.database
         .prepare(
@@ -2284,7 +2496,8 @@ export class RuntimeStorage {
       ChatThread,
       'providerInstanceId' | 'modelId' | 'modelOptions' | 'runtimeMode' | 'interactionMode'
     > &
-      Partial<Pick<ChatThread, 'autoAcceptPermissions'>>,
+      Partial<Pick<ChatThread, 'autoAcceptPermissions' | 'providerAccountId'>>,
+    options: { allowProviderChange?: boolean } = {},
   ): ChatThread {
     this.database.exec('BEGIN IMMEDIATE');
     try {
@@ -2294,17 +2507,25 @@ export class RuntimeStorage {
           'TURN_ALREADY_ACTIVE',
           'Stop the current turn before changing its settings.',
         );
-      if (
-        (current.configurationLocked || current.messageCount > 0) &&
-        current.providerInstanceId !== patch.providerInstanceId
-      ) {
+      const locked =
+        !options.allowProviderChange && (current.configurationLocked || current.messageCount > 0);
+      if (locked && current.providerInstanceId !== patch.providerInstanceId)
         throw new HearthRuntimeError(
           'CHAT_THREAD_CONFIGURATION_LOCKED',
           'Start a new conversation to change Provider instances.',
         );
-      }
+      if (locked && (current.providerAccountId ?? null) !== (patch.providerAccountId ?? null))
+        throw new HearthRuntimeError(
+          'CHAT_THREAD_CONFIGURATION_LOCKED',
+          'Start a new conversation to change Provider accounts.',
+        );
       const updatedAt = new Date().toISOString();
-      const next = ChatThreadSchema.parse({ ...current, ...patch, updatedAt });
+      const next = ChatThreadSchema.parse({
+        ...current,
+        ...patch,
+        providerAccountId: patch.providerAccountId,
+        updatedAt,
+      });
       this.writeChatThread(next);
       this.writeChatEvent(randomUUID(), next.id, 'thread.configuration-updated', {}, updatedAt);
       this.database.exec('COMMIT');
@@ -2669,6 +2890,8 @@ export class RuntimeStorage {
 
   saveSession(session: ProviderSession): void {
     const value = ProviderSessionSchema.parse(session);
+    const providerAccountId = providerHistoryAccountScope(value.provider, value.providerAccountId);
+    const providerAccountKey = providerHistoryAccountKey(providerAccountId);
     const nativeSessionId =
       value.resumeCursor?.provider === 'codex'
         ? value.resumeCursor.threadId
@@ -2680,10 +2903,15 @@ export class RuntimeStorage {
         nativeSessionId &&
         binding &&
         (binding.providerInstanceId !== value.providerInstanceId ||
+          binding.providerAccountId !== providerAccountId ||
           binding.nativeSessionId !== nativeSessionId),
       );
       if (nativeSessionId) {
-        const owner = this.getProviderHistoryThread(value.providerInstanceId, nativeSessionId);
+        const owner = this.getProviderHistoryThread(
+          value.providerInstanceId,
+          providerAccountId,
+          nativeSessionId,
+        );
         if (owner && owner !== value.threadId)
           throw new HearthRuntimeError(
             'PROVIDER_HISTORY_ALREADY_IMPORTED',
@@ -2709,12 +2937,18 @@ export class RuntimeStorage {
           .prepare(
             `
         INSERT INTO provider_history_imports(
-          provider_instance_id, native_session_id, thread_id, synchronized_at,
+          provider_instance_id, provider_account_id, native_session_id, thread_id, synchronized_at,
           activated_at, native_updated_at, last_sync_error
-        ) VALUES (?, ?, ?, '1970-01-01T00:00:00.000Z', ?, NULL, NULL)
+        ) VALUES (?, ?, ?, ?, '1970-01-01T00:00:00.000Z', ?, NULL, NULL)
       `,
           )
-          .run(value.providerInstanceId, nativeSessionId, value.threadId, value.updatedAt);
+          .run(
+            value.providerInstanceId,
+            providerAccountKey,
+            nativeSessionId,
+            value.threadId,
+            value.updatedAt,
+          );
       if (value.status === 'ready' || value.status === 'running')
         this.database
           .prepare(
@@ -3008,4 +3242,16 @@ export class RuntimeStorage {
       displayName: row.display_name,
     });
   }
+}
+
+function parseProviderAccountRow(row: {
+  snapshot_json: string;
+  auth_path: string;
+}): StoredProviderAccount {
+  const summary = ProviderManagedAccountSummarySchema.parse(JSON.parse(row.snapshot_json));
+  return { ...summary, authPath: row.auth_path };
+}
+
+function providerHistoryAccountKey(providerAccountId: ProviderAccountId | null): string {
+  return providerAccountId ?? '';
 }

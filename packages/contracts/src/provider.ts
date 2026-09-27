@@ -22,6 +22,76 @@ export const TurnIdSchema = z.string().min(1).brand<'TurnId'>();
 export type TurnId = z.infer<typeof TurnIdSchema>;
 export const ProviderInstanceIdSchema = z.string().min(1).brand<'ProviderInstanceId'>();
 export type ProviderInstanceId = z.infer<typeof ProviderInstanceIdSchema>;
+export const ProviderAccountIdSchema = z.string().uuid().brand<'ProviderAccountId'>();
+export type ProviderAccountId = z.infer<typeof ProviderAccountIdSchema>;
+
+export const ProviderAccountAuthStatusSchema = z.enum([
+  'authenticated',
+  'reauthentication_required',
+  'unavailable',
+  'unknown',
+]);
+export type ProviderAccountAuthStatus = z.infer<typeof ProviderAccountAuthStatusSchema>;
+
+/** Renderer-safe identity and authentication state for one Runtime-managed account. */
+export const ProviderManagedAccountSummarySchema = z.object({
+  accountId: ProviderAccountIdSchema,
+  providerInstanceId: ProviderInstanceIdSchema,
+  provider: z.enum(['codex', 'claude']),
+  email: z.string().email().max(320),
+  organizationId: z.string().trim().min(1).max(320).nullable().default(null),
+  organizationName: z.string().trim().min(1).max(160).nullable().default(null),
+  workspaceId: z.string().trim().min(1).max(320).nullable().default(null),
+  workspaceName: z.string().trim().min(1).max(160).nullable().default(null),
+  authStatus: ProviderAccountAuthStatusSchema,
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+  lastAuthenticatedAt: z.string().datetime(),
+});
+export type ProviderManagedAccountSummary = z.infer<typeof ProviderManagedAccountSummarySchema>;
+
+export const ProviderSystemAccountSummarySchema = z.object({
+  authStatus: ProviderAccountAuthStatusSchema,
+  email: z.string().email().max(320).nullable().default(null),
+  label: z.string().trim().min(1).max(160).nullable().default(null),
+});
+export type ProviderSystemAccountSummary = z.infer<typeof ProviderSystemAccountSummarySchema>;
+
+export const ProviderAccountStateSchema = z.object({
+  providerInstanceId: ProviderInstanceIdSchema,
+  provider: z.enum(['codex', 'claude']),
+  accounts: z.array(ProviderManagedAccountSummarySchema),
+  activeAccountId: ProviderAccountIdSchema.nullable(),
+  systemDefault: ProviderSystemAccountSummarySchema,
+});
+export type ProviderAccountState = z.infer<typeof ProviderAccountStateSchema>;
+
+export const ProviderAccountMutationInputSchema = z
+  .object({ providerInstanceId: ProviderInstanceIdSchema })
+  .strict();
+export const ProviderAccountTargetInputSchema = z
+  .object({
+    providerInstanceId: ProviderInstanceIdSchema,
+    accountId: ProviderAccountIdSchema,
+  })
+  .strict();
+export const ProviderAccountSelectionInputSchema = z
+  .object({
+    providerInstanceId: ProviderInstanceIdSchema,
+    accountId: ProviderAccountIdSchema.nullable(),
+  })
+  .strict();
+export const ProviderAccountCancelResultSchema = z.object({ cancelled: z.boolean() });
+export const ProviderAccountLoginResultSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('completed'), state: ProviderAccountStateSchema }),
+  z.object({ status: z.literal('cancelled') }),
+  z.object({ status: z.literal('timed_out') }),
+]);
+export type ProviderAccountMutationInput = z.infer<typeof ProviderAccountMutationInputSchema>;
+export type ProviderAccountTargetInput = z.infer<typeof ProviderAccountTargetInputSchema>;
+export type ProviderAccountSelectionInput = z.infer<typeof ProviderAccountSelectionInputSchema>;
+export type ProviderAccountCancelResult = z.infer<typeof ProviderAccountCancelResultSchema>;
+export type ProviderAccountLoginResult = z.infer<typeof ProviderAccountLoginResultSchema>;
 
 export const ModelSelectionOptionsSchema = z.record(
   z.string(),
@@ -261,6 +331,7 @@ export type ProviderSessionStatus = z.infer<typeof ProviderSessionStatusSchema>;
 export const ProviderSessionSchema = z.object({
   threadId: ThreadIdSchema,
   providerInstanceId: ProviderInstanceIdSchema,
+  providerAccountId: ProviderAccountIdSchema.nullable().optional(),
   provider: ProviderKindSchema,
   status: ProviderSessionStatusSchema,
   cwd: z.string().min(1),

@@ -16,8 +16,8 @@ import {
   type ThreadId,
   type TurnId,
 } from '@hearth/contracts';
-import { AsyncQueue } from '../async-queue';
-import { HearthRuntimeError } from '../errors';
+import { AsyncQueue } from '../async-queue.ts';
+import { HearthRuntimeError } from '../errors.ts';
 
 export function now(): string {
   return new Date().toISOString();
@@ -195,7 +195,10 @@ export function makeEventQueue(): AsyncQueue<ProviderRuntimeEvent> {
 }
 
 /** Resolves configured environment variable names without persisting their values. */
-export function providerEnvironment(config: ProviderInstanceConfig): NodeJS.ProcessEnv {
+export function providerEnvironment(
+  config: ProviderInstanceConfig,
+  overrides: NodeJS.ProcessEnv = {},
+): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = { ...process.env };
   if (config.kind === 'codex') {
     const codexHome = prepareCodexHome(config);
@@ -207,14 +210,19 @@ export function providerEnvironment(config: ProviderInstanceConfig): NodeJS.Proc
     const value = process.env[sourceName];
     if (value !== undefined) environment[targetName] = value;
   }
+  for (const [name, value] of Object.entries(overrides)) {
+    if (value === undefined) delete environment[name];
+    else environment[name] = value;
+  }
   return environment;
 }
 
 /** Builds the concrete non-optional environment used by an interactive Provider CLI. */
 export function providerTerminalEnvironment(
   config: ProviderInstanceConfig,
+  overrides: NodeJS.ProcessEnv = {},
 ): Record<string, string> {
-  const environment = providerEnvironment(config);
+  const environment = providerEnvironment(config, overrides);
   if (config.kind === 'pi') {
     environment.PI_CODING_AGENT_DIR = expandHome(config.agentDir || '~/.pi/agent');
   }
@@ -275,7 +283,7 @@ function prepareCodexHome(config: ProviderInstanceConfig): string | undefined {
   return shadowHome;
 }
 
-function expandHome(value: string): string {
+export function expandHome(value: string): string {
   if (value === '~') return homedir();
   if (value.startsWith('~/')) return join(homedir(), value.slice(2));
   return isAbsolute(value) ? value : resolve(value);
@@ -294,11 +302,12 @@ export function runCommandResult(
   config: ProviderInstanceConfig,
   signal: AbortSignal,
   cwd?: string,
+  environmentOverrides: NodeJS.ProcessEnv = {},
 ): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, [...args], {
       cwd,
-      env: providerEnvironment(config),
+      env: providerEnvironment(config, environmentOverrides),
       stdio: ['ignore', 'pipe', 'pipe'],
       signal,
     });
@@ -324,8 +333,9 @@ export async function runCommand(
   config: ProviderInstanceConfig,
   signal: AbortSignal,
   cwd?: string,
+  environmentOverrides: NodeJS.ProcessEnv = {},
 ): Promise<{ stdout: string; stderr: string }> {
-  const result = await runCommandResult(command, args, config, signal, cwd);
+  const result = await runCommandResult(command, args, config, signal, cwd, environmentOverrides);
   if (result.exitCode !== 0)
     throw new HearthRuntimeError(
       'PROVIDER_PROBE_FAILED',

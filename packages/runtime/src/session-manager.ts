@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   ThreadIdSchema,
+  type ProviderAccountId,
   type ProviderSession,
   type SendTurnInput,
   type StartSessionInput,
@@ -34,6 +35,11 @@ export interface SessionRecoveryContext {
   recoveryStartedAt: string;
 }
 
+/** Starts a session with an explicit account; undefined follows the Provider's active account. */
+export type SessionStartInput = StartSessionInput & {
+  providerAccountId?: ProviderAccountId | null;
+};
+
 export class SessionManager {
   constructor(
     private readonly providers: ProviderRegistry,
@@ -41,7 +47,8 @@ export class SessionManager {
     private readonly events: RuntimeEventBus,
   ) {}
 
-  async start(input: StartSessionInput): Promise<ProviderSession> {
+  async start(request: SessionStartInput): Promise<ProviderSession> {
+    const { providerAccountId: requestedAccountId, ...input } = request;
     const threadId = input.threadId ?? ThreadIdSchema.parse(randomUUID());
     const existing = this.storage.getSession(threadId);
     if (existing && existing.status !== 'stopped') {
@@ -50,8 +57,15 @@ export class SessionManager {
         `Thread ${threadId} already has an active session.`,
       );
     }
-    const adapter = this.providers.get(input.providerInstanceId);
-    const session = await adapter.startSession({ ...input, threadId });
+    const providerAccountId =
+      requestedAccountId !== undefined
+        ? requestedAccountId
+        : typeof this.providers.activeAccountId === 'function'
+          ? this.providers.activeAccountId(input.providerInstanceId)
+          : null;
+    const adapter = this.providers.get(input.providerInstanceId, providerAccountId);
+    const started = await adapter.startSession({ ...input, threadId });
+    const session = { ...started, providerAccountId };
     this.storage.saveSession(session);
     return session;
   }
@@ -70,7 +84,10 @@ export class SessionManager {
         `Thread ${input.threadId} is ${session.status}.`,
       );
     }
-    const adapter = this.providers.get(session.providerInstanceId);
+    const adapter = this.providers.get(
+      session.providerInstanceId,
+      session.providerAccountId ?? null,
+    );
     const result = await adapter.sendTurn(input);
     const latest = this.storage.getSession(input.threadId) ?? session;
     const turnStatus = this.storage.getTurnStatus(input.threadId, result.turnId);
@@ -90,9 +107,15 @@ export class SessionManager {
 
   async interrupt(threadId: ThreadId, turnId?: TurnId): Promise<void> {
     const session = this.requireStoredSession(threadId);
-    await this.providers
-      .get(session.providerInstanceId)
-      .interruptTurn({ threadId, ...(turnId ? { turnId } : {}) });
+    const adapter = this.sessionAdapter(session);
+    if (adapter) await adapter.interruptTurn({ threadId, ...(turnId ? { turnId } : {}) });
+    else if (session.activeTurnId)
+      this.storage.saveTurn(
+        threadId,
+        session.activeTurnId,
+        'interrupted',
+        new Date().toISOString(),
+      );
     this.storage.saveSession({
       ...session,
       status: 'interrupted',
@@ -103,7 +126,12 @@ export class SessionManager {
 
   async stop(threadId: ThreadId): Promise<void> {
     const session = this.requireStoredSession(threadId);
-    await this.providers.get(session.providerInstanceId).stopSession(threadId);
+    const adapter = this.sessionAdapter(session);
+    if (!adapter) {
+      this.stopPersistedSession(session);
+      return;
+    }
+    await adapter.stopSession(threadId);
     this.storage.saveSession({
       ...session,
       status: 'stopped',
@@ -162,14 +190,23 @@ export class SessionManager {
   }
 
   /** Restores or recreates the native Session needed by a new Chat turn. */
-  async ensureReady(input: StartSessionInput & { threadId: ThreadId }): Promise<ProviderSession> {
+  async ensureReady(input: SessionStartInput & { threadId: ThreadId }): Promise<ProviderSession> {
     const existing = this.storage.getSession(input.threadId);
     if (!existing) return this.start(input);
-    const existingAdapter = this.providers.get(existing.providerInstanceId);
-    if (existing.providerInstanceId !== input.providerInstanceId) {
-      if (existingAdapter.hasSession(input.threadId)) await this.stop(input.threadId);
+    const accountChanged =
+      input.providerAccountId !== undefined &&
+      input.providerAccountId !== (existing.providerAccountId ?? null);
+    const existingAdapter = this.sessionAdapter(existing);
+    if (existing.providerInstanceId !== input.providerInstanceId || accountChanged) {
+      if (existingAdapter?.hasSession(input.threadId)) await this.stop(input.threadId);
+      else this.stopPersistedSession(existing);
       return this.start(input);
     }
+    if (!existingAdapter)
+      throw new HearthRuntimeError(
+        'PROVIDER_ACCOUNT_REMOVED',
+        'This conversation uses a Provider account that has been removed. Change Provider or start a new conversation.',
+      );
     if (existingAdapter.hasSession(input.threadId)) return existing;
 
     const candidate: ProviderSession = {
@@ -244,12 +281,36 @@ export class SessionManager {
     return session;
   }
 
+  /** Resolves the live adapter for cleanup, tolerating Providers and accounts that were removed. */
+  private sessionAdapter(session: ProviderSession) {
+    if (typeof this.providers.findAdapter === 'function')
+      return this.providers.findAdapter(session.providerInstanceId, session.providerAccountId);
+    return this.providers.get(session.providerInstanceId, session.providerAccountId ?? null);
+  }
+
+  private stopPersistedSession(session: ProviderSession): void {
+    const updatedAt = new Date().toISOString();
+    if (session.activeTurnId)
+      this.storage.saveTurn(session.threadId, session.activeTurnId, 'interrupted', updatedAt);
+    this.storage.saveSession({
+      ...session,
+      status: 'stopped',
+      activeTurnId: undefined,
+      updatedAt,
+    });
+  }
+
   /** Persists a recovered Session without replacing its original creation time. */
   private async recoverStoredSession(session: ProviderSession): Promise<ProviderSession> {
     const recovered = await this.providers
-      .get(session.providerInstanceId)
+      .get(session.providerInstanceId, session.providerAccountId ?? null)
       .recoverSession({ session });
-    const next = { ...recovered, createdAt: session.createdAt, lastError: undefined };
+    const next = {
+      ...recovered,
+      providerAccountId: session.providerAccountId ?? null,
+      createdAt: session.createdAt,
+      lastError: undefined,
+    };
     this.storage.saveSession(next);
     return next;
   }

@@ -228,6 +228,22 @@ function codexHistoryTitle(
   );
 }
 
+/** Keeps a slow `model/list` refresh from consuming the whole Provider probe deadline. */
+const CODEX_PROBE_MODELS_BUDGET_MS = 6_000;
+/** Account details are optional for readiness, so their read gets a shorter budget. */
+const CODEX_PROBE_ACCOUNT_BUDGET_MS = 4_000;
+
+/** Resolves with `fallback` when `operation` is still pending after `budgetMs`. */
+function withinBudget<T, F>(operation: Promise<T>, budgetMs: number, fallback: F): Promise<T | F> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<F>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), budgetMs);
+  });
+  // The abandoned request settles when the client closes; its rejection is intentionally ignored.
+  operation.catch(() => undefined);
+  return Promise.race([operation, expired]).finally(() => clearTimeout(timer));
+}
+
 export class CodexAdapter implements ProviderAdapter {
   readonly kind = 'codex' as const;
   readonly capabilities: ProviderCapabilities = {
@@ -257,6 +273,7 @@ export class CodexAdapter implements ProviderAdapter {
     readonly config: ProviderInstanceConfig,
     private readonly processRegistry?: InternalProcessRegistry,
     private readonly chatAgentTools?: ChatAgentToolExecutor,
+    private readonly environmentOverrides: NodeJS.ProcessEnv = {},
   ) {}
 
   hasSession(threadId: ThreadId): boolean {
@@ -553,12 +570,19 @@ export class CodexAdapter implements ProviderAdapter {
       signal.addEventListener('abort', handleAbort, { once: true });
       try {
         await this.initialize(client);
-        const models = await this.listModelsWithClient(client);
-        // Account discovery can fail independently while model/list remains usable.
-        const account = await client.request('account/read', {}).then(
-          (value) => CodexAccountReadResultSchema.parse(value),
-          () => undefined,
-        );
+        // Both requests may wait on the network inside Codex, so they run together with budgets
+        // that keep the whole probe inside the registry deadline. A slow model refresh keeps the
+        // cached catalog, and a slow account read leaves authentication unknown.
+        const [models, account] = await Promise.all([
+          withinBudget(this.listModelsWithClient(client), CODEX_PROBE_MODELS_BUDGET_MS, []),
+          withinBudget(
+            client
+              .request('account/read', {})
+              .then((value) => CodexAccountReadResultSchema.parse(value)),
+            CODEX_PROBE_ACCOUNT_BUDGET_MS,
+            undefined,
+          ).catch(() => undefined),
+        ]);
         const auth = account
           ? mapCodexAuth(account)
           : await runCommandResult(this.config.binaryPath, ['login', 'status'], this.config, signal)
@@ -1270,7 +1294,7 @@ export class CodexAdapter implements ProviderAdapter {
     return new CodexAppServerClient(
       this.config.binaryPath,
       cwd,
-      { ...providerEnvironment(this.config), ...home },
+      { ...providerEnvironment(this.config, this.environmentOverrides), ...home },
       this.processRegistry,
     );
   }

@@ -36,6 +36,9 @@ import {
   ProjectIdSchema,
   ProjectUpdateInputSchema,
   ProviderApplicationSettingsPatchSchema,
+  ProviderAccountMutationInputSchema,
+  ProviderAccountSelectionInputSchema,
+  ProviderAccountTargetInputSchema,
   ProviderBackgroundActivitySchema,
   ProviderInstanceIdSchema,
   ProviderMaintenancePrepareInputSchema,
@@ -1124,6 +1127,47 @@ function registerDesktopHandlers(): void {
       patch: ProviderApplicationSettingsPatchSchema.parse(patch),
     }),
   );
+  ipcMain.handle('hearth:provider:accounts:list', async (event) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('provider.accounts.list', {});
+  });
+  ipcMain.handle('hearth:provider:accounts:add', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.accounts.add',
+      ProviderAccountMutationInputSchema.parse(input),
+      620_000,
+    );
+  });
+  ipcMain.handle('hearth:provider:accounts:cancel-add', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.accounts.cancelAdd',
+      ProviderAccountMutationInputSchema.parse(input),
+    );
+  });
+  ipcMain.handle('hearth:provider:accounts:reauthenticate', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.accounts.reauthenticate',
+      ProviderAccountTargetInputSchema.parse(input),
+      620_000,
+    );
+  });
+  ipcMain.handle('hearth:provider:accounts:select', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.accounts.select',
+      ProviderAccountSelectionInputSchema.parse(input),
+    );
+  });
+  ipcMain.handle('hearth:provider:accounts:remove', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.accounts.remove',
+      ProviderAccountTargetInputSchema.parse(input),
+    );
+  });
   ipcMain.handle('hearth:provider:maintain', async (event, input: unknown) => {
     assertTrustedSender(event);
     const client = await requireRuntimeClient();

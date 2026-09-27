@@ -4,6 +4,9 @@ import {
   RUNTIME_PROTOCOL_VERSION,
   type ProjectId,
   type ProjectWithWorkspaces,
+  type ProviderAccountLoginResult,
+  type ProviderAccountState,
+  type ProviderInstanceId,
   type RuntimeInstanceId,
   type RuntimeRequest,
   type WorkspaceId,
@@ -22,6 +25,7 @@ import { TerminalManager } from './terminal-manager.ts';
 import { WorktreeManager } from './worktree-manager';
 import { AgentSessionBridge } from './agent-session-bridge.ts';
 import { ProviderRegistry } from './provider-registry.ts';
+import { ProviderAccountLoginError, ProviderAccountService } from './provider-account-service.ts';
 import { FileManager } from './file-manager.ts';
 import { GitManager } from './git-manager.ts';
 import { dirname, join } from 'node:path';
@@ -47,6 +51,7 @@ export class RuntimeHost {
   readonly terminals: TerminalManager;
   readonly agentSessions: AgentSessionBridge;
   readonly providers: ProviderRegistry;
+  readonly providerAccounts: ProviderAccountService;
   readonly files: FileManager;
   readonly git: GitManager;
   readonly commitMessages: CommitMessageGenerator;
@@ -77,6 +82,10 @@ export class RuntimeHost {
       this.storage,
       join(dirname(historyPath), 'agent-hooks'),
     );
+    this.providerAccounts = new ProviderAccountService(
+      this.storage,
+      join(dirname(databasePath), 'provider-accounts'),
+    );
     this.providers = new ProviderRegistry(
       this.storage,
       this.events,
@@ -87,6 +96,7 @@ export class RuntimeHost {
           this.executeChatAgentTool(parentThreadId, tool, input),
         mcpEndpoint: (threadId) => this.chatAgentToolServer.endpoint(threadId),
       },
+      this.providerAccounts,
     );
     this.files = new FileManager(this.storage, this.events);
     this.git = new GitManager(this.storage, this.events);
@@ -122,6 +132,26 @@ export class RuntimeHost {
     await this.chat.start(this.sessions);
     this.navigation.start();
     await this.agentSessions.start(this.providers.getApplicationSettings().agentStatusHooksEnabled);
+  }
+
+  /** Runs one account sign-in and reports cancellation or timeout as a result, not an error. */
+  private async completeProviderLogin(
+    providerInstanceId: ProviderInstanceId,
+    login: () => Promise<ProviderAccountState>,
+  ): Promise<ProviderAccountLoginResult> {
+    try {
+      const state = await login();
+      await this.refreshProviderQuietly(providerInstanceId);
+      return { status: 'completed', state };
+    } catch (error) {
+      if (error instanceof ProviderAccountLoginError) return { status: error.status };
+      throw error;
+    }
+  }
+
+  /** Re-probes a Provider after an account change; probe failures surface in its snapshot. */
+  private async refreshProviderQuietly(providerInstanceId: ProviderInstanceId): Promise<void> {
+    await this.providers.refresh(providerInstanceId).catch(() => undefined);
   }
 
   private async executeChatAgentTool(
@@ -341,6 +371,42 @@ export class RuntimeHost {
           if (!settings.agentStatusHooksEnabled) this.terminals.suspendAgentStatusUpdates();
         }
         return settings;
+      }
+      case 'provider.accounts.list':
+        return this.providerAccounts.list();
+      case 'provider.accounts.add': {
+        const { providerInstanceId } = request.params;
+        return this.completeProviderLogin(providerInstanceId, () =>
+          this.providerAccounts.add(providerInstanceId),
+        );
+      }
+      case 'provider.accounts.cancelAdd':
+        return this.providerAccounts.cancelAdd(request.params.providerInstanceId);
+      case 'provider.accounts.reauthenticate': {
+        const { providerInstanceId, accountId } = request.params;
+        return this.completeProviderLogin(providerInstanceId, () =>
+          this.providerAccounts.reauthenticate(providerInstanceId, accountId),
+        );
+      }
+      case 'provider.accounts.select': {
+        const { providerInstanceId, accountId } = request.params;
+        const state = await this.providerAccounts.select(providerInstanceId, accountId);
+        await this.refreshProviderQuietly(providerInstanceId);
+        return state;
+      }
+      case 'provider.accounts.remove': {
+        const { providerInstanceId, accountId } = request.params;
+        // Teardown runs inside the account operation so no new session or CLI can reuse it meanwhile.
+        const state = await this.providerAccounts.remove(
+          providerInstanceId,
+          accountId,
+          async () => {
+            await this.terminals.closeProviderAccount(providerInstanceId, accountId);
+            await this.providers.disposeAccountAdapter(providerInstanceId, accountId);
+          },
+        );
+        await this.refreshProviderQuietly(providerInstanceId);
+        return state;
       }
       case 'provider.maintenance.prepare':
         return this.providers.prepareMaintenance(request.params.input);

@@ -39,6 +39,7 @@
     "next": "下一题",
     "submit": "提交回答",
     "unavailable": "此请求已不可用，请停止当前回合。",
+    "accountRemoved": "此对话使用的智能体账户已被移除。选择其他账户或智能体后，可在新会话中继续。",
     "contextWindow": "上下文占用",
     "totalProcessed": "累计处理量",
     "running": "执行中",
@@ -99,6 +100,10 @@
     "writerRetryFailed": "无法重新连接，请重试。"
   },
   "chatComposer": {
+    "account": "账户",
+    "accountLocked": "此对话已固定使用该账户，如需使用其他账户请新建对话。",
+    "accountUnavailable": "已移除的账户",
+    "accountNeedsSignIn": "需要重新登录",
     "searching": "搜索中…",
     "noResults": "没有匹配结果。",
     "searchFailed": "搜索失败，请修改关键词重试。",
@@ -1086,6 +1091,25 @@
         "unknownAuth": "已安装并可用，但无法验证认证状态。",
         "login": "在终端中运行 `{{command}}`，然后刷新此智能体。"
       }
+    },
+    "providerAccounts": {
+      "title": "智能体账户",
+      "description": "添加账户以便快速切换。当前账户是新建对话和终端的默认账户，每个对话会固定使用其开始时的账户。",
+      "accountCount": "{{count}} 个托管账户",
+      "systemDefault": "系统默认",
+      "unknownStatus": "使用下方配置的智能体主目录和环境",
+      "active": "当前",
+      "use": "使用",
+      "add": "添加账户",
+      "loginTimedOut": "登录等待超时，请重试。",
+      "added": "账户已添加。点击“使用”设为默认，或在单个对话中选择它。",
+      "reauthenticate": "重新登录",
+      "remove": "移除",
+      "lastAuthenticated": "认证于 {{time}}",
+      "switched": "新建对话和终端将默认使用此账户，已有对话的账户不变。",
+      "removeTitle": "移除此账户？",
+      "removeDescription": "将永久移除 {{email}} 的托管凭据，正在使用此账户的对话和终端会被停止。",
+      "removeCodexDescription": "将永久移除 {{email}} 的托管凭据和隔离账户状态，正在使用此账户的对话和终端会被停止。"
     },
     "providers": {
       "title": "智能体",

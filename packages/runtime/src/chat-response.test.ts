@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import {
   ChatMessageSchema,
   ChatThreadSchema,
+  ProviderAccountIdSchema,
   RuntimeInstanceIdSchema,
   ThreadIdSchema,
   TurnIdSchema,
@@ -23,6 +24,7 @@ const createdAt = '2026-09-12T00:00:00.000Z';
 function harness(
   respond: (input: unknown) => Promise<void> = async () => {},
   recover: () => Promise<unknown> = async () => ({ status: 'ready' }),
+  providerAccountId: ReturnType<typeof ProviderAccountIdSchema.parse> | null = null,
 ) {
   let thread = ChatThreadSchema.parse({
     id: threadId,
@@ -44,6 +46,7 @@ function harness(
     threadId,
     provider: 'codex' as const,
     providerInstanceId: 'codex',
+    providerAccountId,
     status: 'interrupted' as const,
     cwd: '/workspace',
     runtimeMode: 'provider-default' as const,
@@ -100,6 +103,7 @@ function harness(
     },
   };
   const bus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('response-runtime'));
+  const resolvedProviderAccountIds: Array<typeof providerAccountId> = [];
   const adapter = {
     kind: 'codex' as const,
     config: { instanceId: 'codex', displayName: 'Codex' },
@@ -109,7 +113,10 @@ function harness(
   const manager = new ChatManager(
     storage as never,
     {
-      getCodex: () => ({ respondUserInput: respond }),
+      getCodex: (_instanceId: unknown, accountId: typeof providerAccountId) => {
+        resolvedProviderAccountIds.push(accountId);
+        return { respondApproval: respond, respondUserInput: respond };
+      },
       get: () => adapter,
       list: () => [
         {
@@ -138,6 +145,7 @@ function harness(
     updates,
     thread: () => thread,
     messageWrites: () => messageWrites,
+    resolvedProviderAccountIds,
     publish: (
       type: ProviderRuntimeEvent['type'],
       payload: Record<string, unknown>,
@@ -349,6 +357,34 @@ test('interaction requests publish buffered text before the request', () => {
     content: 'Review this first.',
     status: 'streaming',
   });
+  h.close();
+});
+
+test('interaction responses use the account pinned to the Provider session', async () => {
+  const providerAccountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+  const h = harness(undefined, undefined, providerAccountId);
+  h.publish(
+    'approval.requested',
+    { params: { command: 'ls', availableDecisions: ['accept', 'cancel'] } },
+    { requestId: 'approval', itemId: 'tool' },
+  );
+  await h.manager.respondApproval({
+    threadId,
+    requestId: 'approval',
+    decision: 'accept',
+  });
+  h.publish(
+    'userInput.requested',
+    { params: { questions: [{ id: 'q', question: 'Choose' }] } },
+    { requestId: 'question' },
+  );
+  await h.manager.respondUserInput({
+    threadId,
+    requestId: 'question',
+    answers: { q: ['answer'] },
+  });
+
+  expect(h.resolvedProviderAccountIds).toEqual([providerAccountId, providerAccountId]);
   h.close();
 });
 

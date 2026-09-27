@@ -46,6 +46,7 @@ import {
   type RuntimeInstanceId,
   type WorkspaceSession,
   type WorkspaceAgentSummary,
+  type ProviderAccountId,
   type ProviderInstanceId,
 } from '@hearth/contracts';
 import { createTerminalTab, insertWorkspaceTab, normalizeWorkspaceSession } from '@hearth/core';
@@ -157,6 +158,8 @@ interface ManagedSession {
   disposeExit: () => void;
   disposeTitle: () => void;
   bridgeToken?: string;
+  /** Provider instance and managed account whose credentials the launched CLI uses. */
+  providerAccount?: { instanceId: ProviderInstanceId; accountId: ProviderAccountId };
   osc133: TerminalOsc133Scanner;
   inputBoundary: TerminalInputBoundaryScanner;
   agentInspectionGeneration: number;
@@ -929,6 +932,25 @@ export class TerminalManager {
     return { sessions };
   }
 
+  /** Closes Provider CLIs that still hold a managed account's credentials before it is removed. */
+  async closeProviderAccount(
+    instanceId: ProviderInstanceId,
+    accountId: ProviderAccountId,
+  ): Promise<void> {
+    const owned = [...this.sessions.values()].filter(
+      (managed) =>
+        managed.providerAccount?.instanceId === instanceId &&
+        managed.providerAccount.accountId === accountId,
+    );
+    await Promise.allSettled(
+      owned.map(async (managed) => {
+        const { workspaceId, tabId, paneId } = managed.session;
+        await (managed.closePromise ?? this.closeManaged(managed, false, 'user-closed'));
+        this.storage.deleteTerminalAgentRecovery(workspaceId, tabId, paneId);
+      }),
+    );
+  }
+
   async closeAll(): Promise<void> {
     clearInterval(this.recoveryAuditTimer);
     await this.shutdownAll();
@@ -1186,6 +1208,14 @@ export class TerminalManager {
         agentTitleRefreshPending: false,
         agentTitleRefreshedAt: 0,
         ...(bridgeBinding ? { bridgeToken: bridgeBinding.token } : {}),
+        ...(pendingProviderInstanceId && providerLaunch?.accountId
+          ? {
+              providerAccount: {
+                instanceId: pendingProviderInstanceId,
+                accountId: providerLaunch.accountId,
+              },
+            }
+          : {}),
       };
       managed.disposeTitle = model.onTitleChange((rawTitle) => {
         const title = normalizeTerminalTitle(rawTitle);

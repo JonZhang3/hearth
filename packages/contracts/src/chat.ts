@@ -5,6 +5,7 @@ import {
   UserInputAnswerDetailsSchema,
   ModelSelectionOptionsSchema,
   ModelSelectionSchema,
+  ProviderAccountIdSchema,
   ProviderInstanceIdSchema,
   ProviderKindSchema,
   RuntimeModeSchema,
@@ -181,6 +182,8 @@ export const ChatThreadSchema = z.object({
     .nullable()
     .default(null),
   providerInstanceId: ProviderInstanceIdSchema.nullable(),
+  /** Managed account bound to this conversation; null is the system default, absent follows the active account. */
+  providerAccountId: ProviderAccountIdSchema.nullable().optional(),
   modelId: z.string().min(1).nullable(),
   modelOptions: ModelSelectionOptionsSchema.default({}),
   runtimeMode: RuntimeModeSchema,
@@ -529,6 +532,7 @@ export type ChatEmptyTabMoveResult = z.infer<typeof ChatEmptyTabMoveResultSchema
 export const ProviderHistorySessionSchema = z.object({
   sessionKey: z.string().min(1).max(4_096),
   providerInstanceId: ProviderInstanceIdSchema,
+  providerAccountId: ProviderAccountIdSchema.nullable().optional(),
   providerKind: ProviderKindSchema,
   providerName: z.string().min(1),
   title: z.string().trim().min(1).max(160),
@@ -586,7 +590,7 @@ export const ProviderHistoryImportInputSchema = z.object({
 export type ProviderHistoryImportInput = z.infer<typeof ProviderHistoryImportInputSchema>;
 
 export const ChatSessionAccessResultSchema = z.object({
-  status: z.enum(['available', 'occupied', 'unknown']),
+  status: z.enum(['available', 'occupied', 'unknown', 'account_missing']),
   checkedAt: z.string().datetime(),
 });
 export type ChatSessionAccessResult = z.infer<typeof ChatSessionAccessResultSchema>;
@@ -594,6 +598,7 @@ export type ChatSessionAccessResult = z.infer<typeof ChatSessionAccessResultSche
 export const ChatThreadConfigurationInputSchema = z.object({
   threadId: ThreadIdSchema,
   providerInstanceId: ProviderInstanceIdSchema,
+  providerAccountId: ProviderAccountIdSchema.nullable().optional(),
   modelId: z.string().min(1),
   modelOptions: ModelSelectionOptionsSchema.optional(),
   runtimeMode: RuntimeModeSchema.optional(),

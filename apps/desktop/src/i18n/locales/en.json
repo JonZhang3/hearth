@@ -39,6 +39,7 @@
     "next": "Next",
     "submit": "Submit answers",
     "unavailable": "This request is unavailable. Stop the turn to continue.",
+    "accountRemoved": "The agent account used by this conversation was removed. Choose another account or agent to continue in a new session.",
     "contextWindow": "Context usage",
     "totalProcessed": "Total processed",
     "running": "Running",
@@ -99,6 +100,10 @@
     "writerRetryFailed": "Could not reconnect. Please try again."
   },
   "chatComposer": {
+    "account": "Account",
+    "accountLocked": "This conversation is pinned to its account. Start a new conversation to use another account.",
+    "accountUnavailable": "Removed account",
+    "accountNeedsSignIn": "Sign-in required",
     "searching": "Searching…",
     "noResults": "No matching results.",
     "searchFailed": "Search failed. Change the query to retry.",
@@ -1113,6 +1118,25 @@
         "unknownAuth": "Installed and available, but authentication status cannot be verified.",
         "login": "Run `{{command}}` in a terminal, then refresh this Agent."
       }
+    },
+    "providerAccounts": {
+      "title": "Agent Accounts",
+      "description": "Add accounts for quick switching. The active account is the default for new conversations and terminals; each conversation keeps the account it started with.",
+      "accountCount": "{{count}} managed accounts",
+      "systemDefault": "System default",
+      "unknownStatus": "Uses the Agent home and environment configured below",
+      "active": "Active",
+      "use": "Use",
+      "add": "Add account",
+      "loginTimedOut": "Sign-in timed out. Please try again.",
+      "added": "Account added. Choose Use to make it the default, or pick it for a single conversation.",
+      "reauthenticate": "Sign in again",
+      "remove": "Remove",
+      "lastAuthenticated": "Authenticated {{time}}",
+      "switched": "New conversations and terminals will use this account by default. Existing conversations keep their account.",
+      "removeTitle": "Remove this account?",
+      "removeDescription": "The managed credentials for {{email}} will be permanently removed. Conversations and terminals using this account will be stopped.",
+      "removeCodexDescription": "The managed credentials and isolated account state for {{email}} will be permanently removed. Conversations and terminals using this account will be stopped."
     },
     "providers": {
       "title": "Agents",

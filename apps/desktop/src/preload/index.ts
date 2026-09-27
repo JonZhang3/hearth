@@ -40,6 +40,10 @@ import {
   type ProviderChangedEvent,
   type ProviderApplicationSettings,
   type ProviderApplicationSettingsPatch,
+  type ProviderAccountCancelResult,
+  type ProviderAccountId,
+  type ProviderAccountLoginResult,
+  type ProviderAccountState,
   SystemNotificationRequestSchema,
   NotificationDispatchResultSchema,
   NotificationPermissionStatusSchema,
@@ -350,6 +354,21 @@ export interface HearthProviderApi {
   updateApplicationSettings(
     patch: ProviderApplicationSettingsPatch,
   ): Promise<ProviderApplicationSettings>;
+  listAccounts(): Promise<ProviderAccountState[]>;
+  addAccount(providerInstanceId: ProviderInstanceId): Promise<ProviderAccountLoginResult>;
+  cancelAccountLogin(providerInstanceId: ProviderInstanceId): Promise<ProviderAccountCancelResult>;
+  reauthenticateAccount(
+    providerInstanceId: ProviderInstanceId,
+    accountId: ProviderAccountId,
+  ): Promise<ProviderAccountLoginResult>;
+  selectAccount(
+    providerInstanceId: ProviderInstanceId,
+    accountId: ProviderAccountId | null,
+  ): Promise<ProviderAccountState>;
+  removeAccount(
+    providerInstanceId: ProviderInstanceId,
+    accountId: ProviderAccountId,
+  ): Promise<ProviderAccountState>;
   maintain(input: ProviderMaintenancePrepareInput): Promise<ProviderMaintenanceResult | null>;
   generateCommitMessage(input: GenerateCommitMessageInput): Promise<GenerateCommitMessageResult>;
   cancelCommitMessageGeneration(
@@ -542,6 +561,20 @@ const providers: HearthProviderApi = {
   getApplicationSettings: () => ipcRenderer.invoke('hearth:provider:application-settings:get'),
   updateApplicationSettings: (patch) =>
     ipcRenderer.invoke('hearth:provider:application-settings:update', patch),
+  listAccounts: () => ipcRenderer.invoke('hearth:provider:accounts:list'),
+  addAccount: (providerInstanceId) =>
+    ipcRenderer.invoke('hearth:provider:accounts:add', { providerInstanceId }),
+  cancelAccountLogin: (providerInstanceId) =>
+    ipcRenderer.invoke('hearth:provider:accounts:cancel-add', { providerInstanceId }),
+  reauthenticateAccount: (providerInstanceId, accountId) =>
+    ipcRenderer.invoke('hearth:provider:accounts:reauthenticate', {
+      providerInstanceId,
+      accountId,
+    }),
+  selectAccount: (providerInstanceId, accountId) =>
+    ipcRenderer.invoke('hearth:provider:accounts:select', { providerInstanceId, accountId }),
+  removeAccount: (providerInstanceId, accountId) =>
+    ipcRenderer.invoke('hearth:provider:accounts:remove', { providerInstanceId, accountId }),
   maintain: (input) => ipcRenderer.invoke('hearth:provider:maintain', input),
   generateCommitMessage: (input) =>
     ipcRenderer.invoke('hearth:provider:generate-commit-message', input),

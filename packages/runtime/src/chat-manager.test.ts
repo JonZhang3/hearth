@@ -6,6 +6,7 @@ import {
   ChatMessageSchema,
   ChatThreadSchema,
   ProjectIdSchema,
+  ProviderAccountIdSchema,
   ProviderInstanceIdSchema,
   ProviderSessionSchema,
   RuntimeInstanceIdSchema,
@@ -526,7 +527,11 @@ describe('Chat manager recovery', () => {
         return session;
       },
     };
-    const manager = new ChatManager(storage as never, { get: () => adapter } as never, eventBus);
+    const manager = new ChatManager(
+      storage as never,
+      { get: () => adapter, accountExists: () => true } as never,
+      eventBus,
+    );
 
     await manager.start();
 
@@ -550,6 +555,66 @@ describe('Chat manager recovery', () => {
     expect(thread.status).toBe('interrupted');
     expect(thread.activeTurnId).toBeNull();
     expect(message.status).toBe('done');
+    manager.close();
+    eventBus.close();
+  });
+
+  test('reports a removed bound account without resolving its adapter', async () => {
+    const workspaceId = WorkspaceIdSchema.parse('workspace-missing-provider-account');
+    const threadId = ThreadIdSchema.parse('thread-missing-provider-account');
+    const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
+    const accountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const thread = ChatThreadSchema.parse({
+      id: threadId,
+      workspaceId,
+      title: 'Missing account',
+      providerInstanceId,
+      modelId: 'gpt-5.6',
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 1,
+      configurationLocked: true,
+      status: 'idle',
+      activeTurnId: null,
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const session = ProviderSessionSchema.parse({
+      threadId,
+      providerInstanceId,
+      providerAccountId: accountId,
+      provider: 'codex',
+      status: 'interrupted',
+      cwd: '/workspace',
+      runtimeMode: 'provider-default',
+      resumeCursor: { provider: 'codex', threadId: 'native-thread' },
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const eventBus = new RuntimeEventBus(
+      RuntimeInstanceIdSchema.parse('runtime-missing-provider-account'),
+    );
+    const manager = new ChatManager(
+      {
+        getChatThread: () => thread,
+        getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
+        listPendingChatActivities: () => [],
+        getSession: () => session,
+      } as never,
+      {
+        accountExists: () => false,
+        get: () => {
+          throw new Error('removed account adapter must not be resolved');
+        },
+      } as never,
+      eventBus,
+    );
+
+    expect(await manager.inspectSessionAccess(threadId)).toMatchObject({
+      status: 'account_missing',
+    });
     manager.close();
     eventBus.close();
   });
@@ -621,6 +686,7 @@ describe('Chat manager recovery', () => {
       getWorkspace: () => ({ id: workspaceId, path: '/workspace', availability: 'available' }),
       getProviderHistoryBinding: () => ({
         providerInstanceId,
+        providerAccountId: null,
         nativeSessionId: 'native-thread',
         threadId,
         synchronizedAt: createdAt,
@@ -1229,6 +1295,7 @@ describe('Chat command acceptance', () => {
       getSession: () => session,
       getProviderHistoryBinding: () => ({
         providerInstanceId,
+        providerAccountId: null,
         nativeSessionId: 'native-thread',
         threadId,
         synchronizedAt: createdAt,
@@ -1361,7 +1428,11 @@ describe('Chat session ownership', () => {
     const eventBus = new RuntimeEventBus(
       RuntimeInstanceIdSchema.parse('runtime-session-inspection'),
     );
-    const manager = new ChatManager(storage as never, { get: () => adapter } as never, eventBus);
+    const manager = new ChatManager(
+      storage as never,
+      { get: () => adapter, accountExists: () => true } as never,
+      eventBus,
+    );
 
     expect(await manager.inspectSessionAccess(threadId)).toEqual({
       status: 'occupied',
@@ -1486,6 +1557,7 @@ describe('Chat session ownership', () => {
       },
       getProviderHistoryBinding: () => ({
         providerInstanceId,
+        providerAccountId: null,
         nativeSessionId: 'native-session',
         threadId,
         synchronizedAt: createdAt,
@@ -2039,6 +2111,7 @@ describe('Agent history import', () => {
       manager as unknown as {
         projectProviderHistory(
           instanceId: string,
+          providerAccountId: ProviderSession['providerAccountId'],
           nativeSessionId: string,
           targetThreadId: ThreadId,
           transcript: {
@@ -2066,7 +2139,7 @@ describe('Agent history import', () => {
           activities: Array<{ value: { turnId?: TurnId; logicalTurnId?: TurnId } }>;
         }>;
       }
-    ).projectProviderHistory('codex', 'native-session', threadId, {
+    ).projectProviderHistory('codex', null, 'native-session', threadId, {
       messages: [
         {
           key: 'root-user',
@@ -2168,6 +2241,7 @@ describe('Agent history import', () => {
         importedThread
           ? {
               providerInstanceId,
+              providerAccountId: null,
               nativeSessionId: 'native-history',
               threadId: importedThread.id,
               synchronizedAt: createdAt,

@@ -14,6 +14,7 @@ import {
   ChatThreadSchema,
   DEFAULT_COMMIT_MESSAGE_PROMPT,
   ProjectIdSchema,
+  ProviderAccountIdSchema,
   ProviderInstanceConfigSchema,
   ProviderSessionSchema,
   SshTargetSchema,
@@ -1071,13 +1072,15 @@ test('runtime storage creates the current schema from an empty database', () => 
     assert.ok(names.includes('chat_provider_agents'));
     assert.ok(names.includes('chat_provider_agent_messages'));
     assert.ok(names.includes('chat_provider_agent_activities'));
+    assert.ok(names.includes('provider_accounts'));
+    assert.ok(names.includes('provider_account_selections'));
     assert.deepEqual(
       (
         inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5],
+      [1, 2, 3, 4, 5, 6, 7],
     );
     inspected.close();
   } finally {
@@ -1343,7 +1346,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (6, datetime('now'));
+      INSERT INTO schema_migrations VALUES (8, datetime('now'));
     `);
     unsupported.close();
 
@@ -1359,7 +1362,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
           version: number;
         }>
       ).map(({ version }) => version),
-      [6],
+      [8],
     );
     assert.equal(
       inspected
@@ -1950,11 +1953,23 @@ test('runtime storage synchronizes one native session into one durable Thread', 
   );
   assert.equal(storage.getChatSnapshot(threadId)?.activities.length, 1);
   assert.equal(
-    storage.getProviderHistoryProjection('codex', 'native-thread', 'activity-call', 'activity'),
+    storage.getProviderHistoryProjection(
+      'codex',
+      null,
+      'native-thread',
+      'activity-call',
+      'activity',
+    ),
     obsoleteActivity.id,
   );
   assert.equal(
-    storage.getProviderHistoryProjection('codex', 'native-thread', 'activity-result', 'activity'),
+    storage.getProviderHistoryProjection(
+      'codex',
+      null,
+      'native-thread',
+      'activity-result',
+      'activity',
+    ),
     obsoleteActivity.id,
   );
   const second = storage.importProviderHistory(
@@ -2005,7 +2020,7 @@ test('runtime storage synchronizes one native session into one durable Thread', 
     '2026-09-14T09:00:00.000Z',
   );
 
-  assert.equal(storage.getProviderHistoryThread('codex', 'native-thread'), threadId);
+  assert.equal(storage.getProviderHistoryThread('codex', null, 'native-thread'), threadId);
   assert.equal(storage.getChatSnapshot(threadId)?.messages.length, 2);
   assert.ok(
     storage.getChatSnapshot(threadId)?.messages.some(({ content }) => content === 'Updated prompt'),
@@ -2042,6 +2057,29 @@ test('runtime storage synchronizes one native session into one durable Thread', 
   assert.equal(storage.getProviderHistoryBinding(threadId)?.activatedAt, continuedAt);
   storage.saveSession({ ...session, status: 'ready', updatedAt: '2026-09-14T10:00:00.000Z' });
   assert.equal(storage.getProviderHistoryBinding(threadId)?.synchronizedAt, synchronized.updatedAt);
+
+  const managedAccountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+  const managedThreadId = ThreadIdSchema.parse('provider-history-managed-thread');
+  const managedThread = ChatThreadSchema.parse({
+    ...thread,
+    id: managedThreadId,
+    title: 'Managed account import',
+  });
+  const managedSession = ProviderSessionSchema.parse({
+    ...session,
+    threadId: managedThreadId,
+    providerAccountId: managedAccountId,
+  });
+  storage.importProviderHistory('codex', 'native-thread', managedThread, managedSession, [], []);
+  assert.equal(
+    storage.getProviderHistoryThread('codex', managedAccountId, 'native-thread'),
+    managedThreadId,
+  );
+  assert.equal(storage.getProviderHistoryThread('codex', null, 'native-thread'), threadId);
+  assert.equal(
+    storage.getProviderHistoryBinding(managedThreadId)?.providerAccountId,
+    managedAccountId,
+  );
   storage.close();
 });
 
@@ -2180,8 +2218,11 @@ test('runtime storage atomically rotates Provider history when a restored sessio
     }),
   );
 
-  assert.equal(storage.getProviderHistoryThread('claude', 'claude-before-restore'), undefined);
-  assert.equal(storage.getProviderHistoryThread('claude', 'claude-after-restore'), threadId);
+  assert.equal(
+    storage.getProviderHistoryThread('claude', null, 'claude-before-restore'),
+    undefined,
+  );
+  assert.equal(storage.getProviderHistoryThread('claude', null, 'claude-after-restore'), threadId);
   const binding = storage.getProviderHistoryBinding(threadId);
   assert.equal(binding?.providerInstanceId, 'claude');
   assert.equal(binding?.nativeSessionId, 'claude-after-restore');
@@ -2396,7 +2437,7 @@ test('provider history reuses the local contextual user message through native T
   assert.equal(messages[0]?.content, localMessage.content);
   assert.deepEqual(messages[0]?.document, document);
   assert.equal(
-    storage.getProviderHistoryProjection('codex', 'native-thread', 'native-user', 'message'),
+    storage.getProviderHistoryProjection('codex', null, 'native-thread', 'native-user', 'message'),
     localMessage.id,
   );
   storage.close();
@@ -2691,6 +2732,45 @@ test('runtime storage persists application-wide Provider settings', () => {
     commitMessagePrompt: 'Use a concise conventional commit subject.',
   });
   assert.deepEqual(storage.getProviderApplicationSettings(), saved);
+  storage.close();
+});
+
+test('runtime storage persists managed Provider accounts and clears them with their instance', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const config = ProviderInstanceConfigSchema.parse({
+    instanceId: 'codex-accounts',
+    kind: 'codex',
+    displayName: 'Codex Accounts',
+    enabled: true,
+    binaryPath: 'codex',
+  });
+  const accountId = ProviderAccountIdSchema.parse('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+  const createdAt = '2026-09-26T00:00:00.000Z';
+  storage.upsertProvider(config);
+  storage.saveProviderAccount({
+    accountId,
+    providerInstanceId: config.instanceId,
+    provider: 'codex',
+    email: 'person@example.com',
+    organizationId: null,
+    organizationName: null,
+    workspaceId: 'workspace-account',
+    workspaceName: 'Workspace',
+    authStatus: 'authenticated',
+    createdAt,
+    updatedAt: createdAt,
+    lastAuthenticatedAt: createdAt,
+    authPath: '/runtime/provider-accounts/codex/account/auth',
+  });
+  storage.saveProviderAccountSelection(config.instanceId, accountId);
+
+  assert.equal(storage.listProviderAccounts(config.instanceId).length, 1);
+  assert.equal(storage.getProviderAccount(accountId)?.email, 'person@example.com');
+  assert.equal(storage.getProviderAccountSelection(config.instanceId), accountId);
+
+  storage.deleteProvider(config.instanceId);
+  assert.equal(storage.getProviderAccount(accountId), undefined);
+  assert.equal(storage.getProviderAccountSelection(config.instanceId), null);
   storage.close();
 });
 

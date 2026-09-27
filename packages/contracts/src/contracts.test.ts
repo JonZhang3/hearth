@@ -34,6 +34,8 @@ import {
   parseRuntimeResult,
   ProviderApplicationSettingsPatchSchema,
   ProviderApplicationSettingsSchema,
+  ProviderAccountLoginResultSchema,
+  ProviderAccountStateSchema,
   ProviderAuthSchema,
   ProviderCapabilitiesSchema,
   ProviderModelSchema,
@@ -1336,6 +1338,45 @@ describe('runtime contracts', () => {
     ).toBeFalse();
     expect(ProviderAuthSchema.parse({ status: 'not_required' })).toEqual({
       status: 'not_required',
+    });
+  });
+
+  test('keeps managed Provider account credentials out of Renderer-safe state', () => {
+    const parsed = ProviderAccountStateSchema.parse({
+      providerInstanceId: 'codex',
+      provider: 'codex',
+      activeAccountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      systemDefault: { authStatus: 'unknown' },
+      accounts: [
+        {
+          accountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          providerInstanceId: 'codex',
+          provider: 'codex',
+          email: 'person@example.com',
+          authStatus: 'authenticated',
+          createdAt: '2026-09-26T00:00:00.000Z',
+          updatedAt: '2026-09-26T00:00:00.000Z',
+          lastAuthenticatedAt: '2026-09-26T00:00:00.000Z',
+          authPath: '/secret/path',
+          token: 'secret',
+        },
+      ],
+    });
+    expect(parsed.accounts[0]).not.toHaveProperty('authPath');
+    expect(parsed.accounts[0]).not.toHaveProperty('token');
+    expect(parsed.systemDefault).toEqual({
+      authStatus: 'unknown',
+      email: null,
+      label: null,
+    });
+  });
+
+  test('models managed Provider login cancellation and timeout as expected results', () => {
+    expect(ProviderAccountLoginResultSchema.parse({ status: 'cancelled' })).toEqual({
+      status: 'cancelled',
+    });
+    expect(ProviderAccountLoginResultSchema.parse({ status: 'timed_out' })).toEqual({
+      status: 'timed_out',
     });
   });
 
