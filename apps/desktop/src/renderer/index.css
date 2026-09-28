@@ -48,7 +48,7 @@
   animation: chat-timeline-row-arrive var(--chat-content-swap) var(--acc-ease);
 }
 
-/* A compact rail connects the group header to independently measured tool rows. */
+/* A compact rail connects the group header to its bounded Tool history. */
 .chat-tool-tree-header,
 .chat-tool-tree-step {
   position: relative;
@@ -96,24 +96,29 @@
   border-bottom-left-radius: 9px;
 }
 
-.chat-tool-tree-content {
-  animation: chat-tool-step-enter 180ms ease-out both;
-}
-
-.chat-tool-tree-content.is-collapsing {
-  opacity: 0;
+.chat-tool-tree-scroll-fade {
+  position: absolute;
+  z-index: 1;
+  right: var(--scrollbar-track-size);
+  left: 0;
+  height: 28px;
   pointer-events: none;
-  animation: none;
-  transition: opacity 180ms ease-out;
+  opacity: 0;
+  transition: opacity var(--chat-content-swap) var(--acc-ease);
 }
 
-@keyframes chat-tool-step-enter {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+.chat-tool-tree-scroll-fade[data-visible] {
+  opacity: 1;
+}
+
+.chat-tool-tree-scroll-fade-top {
+  top: 0;
+  background: linear-gradient(to bottom, var(--background), transparent);
+}
+
+.chat-tool-tree-scroll-fade-bottom {
+  bottom: 0;
+  background: linear-gradient(to top, var(--background), transparent);
 }
 
 @keyframes chat-timeline-row-arrive {
@@ -158,10 +163,8 @@
     animation: none !important;
   }
 
-  .chat-tool-tree-content,
-  .chat-tool-tree-content.is-collapsing {
+  .chat-tool-tree-scroll-fade {
     transition: none !important;
-    animation: none !important;
   }
 }
 

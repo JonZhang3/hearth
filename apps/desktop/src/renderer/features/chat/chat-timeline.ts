@@ -33,22 +33,13 @@ export type ChatToolGroupRow = {
   createdAt: string;
   ordinal: number;
   values: ChatActivity[];
+  previewValues: ChatActivity[];
   summary: ChatToolGroupSummary;
-};
-export type ChatToolStepRow = {
-  id: string;
-  type: 'tool-step';
-  createdAt: string;
-  ordinal: number;
-  groupId: string;
-  value: ChatActivity;
-  last: boolean;
 };
 export type ChatFoldedTimelineRow = OrderedTimelineRow | ChatToolGroupRow;
 
 export type ChatTimelineRow =
   | ChatFoldedTimelineRow
-  | ChatToolStepRow
   | {
       id: string;
       type: 'turn-fold';
@@ -67,23 +58,6 @@ export interface ChatTimelineOptions {
   expandedTurnIds?: ReadonlySet<TurnId>;
   activePlanActivityId?: string;
   retainProcessTurnIds?: ReadonlySet<TurnId>;
-  expandedToolGroupIds?: ReadonlySet<string>;
-  collapsedToolGroupIds?: ReadonlySet<string>;
-  retainToolGroupIds?: ReadonlySet<string>;
-}
-
-/** A reader choice overrides the live group's automatic expansion. */
-export function toolGroupCollapsedDisclosureId(groupId: string): string {
-  return `collapsed:${groupId}`;
-}
-
-export function isChatToolGroupExpanded(
-  groupId: string,
-  active: boolean,
-  options: Pick<ChatTimelineOptions, 'expandedToolGroupIds' | 'collapsedToolGroupIds'>,
-): boolean {
-  if (options.collapsedToolGroupIds?.has(toolGroupCollapsedDisclosureId(groupId))) return false;
-  return options.expandedToolGroupIds?.has(groupId) || active;
 }
 
 export interface ChatToolGroupSummary {
@@ -389,6 +363,7 @@ function groupTools(rows: ChatTimelineRow[], mergeVisibleResponse?: boolean): Ch
           createdAt: row.createdAt,
           ordinal: row.ordinal,
           values: [row.value],
+          previewValues: [],
           summary: summarizeChatToolGroup([row.value]),
         });
       }
@@ -397,29 +372,53 @@ function groupTools(rows: ChatTimelineRow[], mergeVisibleResponse?: boolean): Ch
   return result;
 }
 
-/** Expanded calls remain separate measured rows so disclosure never animates a large row's height. */
-function expandToolGroups(
-  rows: ChatTimelineRow[],
-  activeGroupId: string | undefined,
-  options: ChatTimelineOptions,
+/** Keeps active calls visible and retains the latest completion until later Turn output replaces it. */
+function toolGroupPreviewActivities(
+  rows: readonly ChatTimelineRow[],
+  activeTurnId: TurnId | null | undefined,
 ): ChatTimelineRow[] {
-  return rows.flatMap((row) => {
-    if (row.type !== 'tool-group' || row.values.length < 2) return [row];
-    const open = isChatToolGroupExpanded(row.id, row.id === activeGroupId, options);
-    if (!open && !options.retainToolGroupIds?.has(row.id)) return [row];
-    return [
-      row,
-      ...row.values.map((value, index): ChatToolStepRow => ({
-        id: `tool-step:${row.id}:${value.id}`,
-        type: 'tool-step',
-        createdAt: value.createdAt,
-        ordinal: value.ordinal,
-        groupId: row.id,
-        value,
-        last: index === row.values.length - 1,
-      })),
-    ];
-  });
+  let laterToolGroup = false;
+  let laterAssistantOutput = false;
+  const projected = [...rows];
+  for (let index = projected.length - 1; index >= 0; index -= 1) {
+    const row = projected[index]!;
+    if (row.type === 'message') {
+      if (
+        (row.value.logicalTurnId ?? row.value.turnId) === activeTurnId &&
+        row.value.role === 'assistant' &&
+        row.value.content.trim().length > 0
+      )
+        laterAssistantOutput = true;
+      continue;
+    }
+    if (row.type !== 'tool-group') continue;
+    const belongsToActiveTurn =
+      activeTurnId !== undefined &&
+      activeTurnId !== null &&
+      row.values.some((activity) => (activity.logicalTurnId ?? activity.turnId) === activeTurnId);
+    const hasActiveCall = row.values.some(
+      (activity) =>
+        belongsToActiveTurn && (activity.status === 'pending' || activity.status === 'running'),
+    );
+    const retainedCompletion =
+      belongsToActiveTurn && !hasActiveCall && !laterToolGroup && !laterAssistantOutput
+        ? row.values.findLast(
+            (activity) => activity.status === 'done' || activity.status === 'resolved',
+          )
+        : undefined;
+    const previewValues = belongsToActiveTurn
+      ? row.values.filter(
+          (activity) =>
+            activity.status === 'pending' ||
+            activity.status === 'running' ||
+            activity.status === 'failed' ||
+            activity === retainedCompletion,
+        )
+      : [];
+    projected[index] = { ...row, previewValues };
+    if (belongsToActiveTurn) laterToolGroup = true;
+  }
+  return projected;
 }
 
 /** Places actionable Plan documents after the rest of their user-response segment. */
@@ -559,28 +558,12 @@ export function buildChatTimeline(
     });
   }
   const grouped = placePlansAtTurnEnd(groupTools(rows));
-  const activeGroupId = running
-    ? latestToolGroupIdForTurn(
-        grouped,
-        snapshot.thread?.latestTurn?.state === 'running'
-          ? snapshot.thread.latestTurn.turnId
-          : snapshot.thread?.activeTurnId,
-      )
+  const activeTurnId = running
+    ? snapshot.thread?.latestTurn?.state === 'running'
+      ? snapshot.thread.latestTurn.turnId
+      : snapshot.thread?.activeTurnId
     : undefined;
-  return expandToolGroups(grouped, activeGroupId, options);
-}
-
-/** Finds the trailing tool group for the active Turn without marking earlier completed groups live. */
-export function latestToolGroupIdForTurn(
-  rows: readonly ChatTimelineRow[],
-  turnId: TurnId | null | undefined,
-): string | undefined {
-  if (!turnId) return undefined;
-  return rows.findLast(
-    (row) =>
-      row.type === 'tool-group' &&
-      (row.values.at(-1)?.logicalTurnId ?? row.values.at(-1)?.turnId) === turnId,
-  )?.id;
+  return toolGroupPreviewActivities(grouped, activeTurnId);
 }
 
 function sameToolSummary(left: ChatToolGroupSummary, right: ChatToolGroupSummary): boolean {
@@ -609,10 +592,13 @@ function reconcileTimelineRow(
     const sameValues =
       previous.values.length === next.values.length &&
       previous.values.every((value, index) => value === next.values[index]);
-    return sameValues && sameToolSummary(previous.summary, next.summary) ? previous : next;
+    const samePreviewValues =
+      previous.previewValues.length === next.previewValues.length &&
+      previous.previewValues.every((value, index) => value === next.previewValues[index]);
+    return sameValues && samePreviewValues && sameToolSummary(previous.summary, next.summary)
+      ? previous
+      : next;
   }
-  if (next.type === 'tool-step' && previous.type === 'tool-step')
-    return previous.value === next.value && previous.last === next.last ? previous : next;
   if (next.type === 'turn-fold' && previous.type === 'turn-fold') {
     const hidden = reconcileChatTimeline(previous.hidden, next.hidden) as ChatFoldedTimelineRow[];
     return previous.createdAt === next.createdAt &&

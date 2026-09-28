@@ -57,7 +57,7 @@ import { Button } from '@hearth/ui/components/button';
 import { BubbleBurst } from '@hearth/ui/components/motion/bubble-burst';
 import { CopyFeedbackButton } from '../../components/copy-feedback-button';
 import { EASE_OUT, EASE_OUT_CSS } from '@hearth/ui/lib/ease';
-import { animate } from 'motion/react';
+import { AnimatePresence, animate, motion, useReducedMotion } from 'motion/react';
 import { Alert, AlertDescription, AlertTitle } from '@hearth/ui/components/alert';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { ChatAccountPicker } from './chat-account-picker';
@@ -119,10 +119,7 @@ import {
   buildChatTimeline,
   formatChatDuration,
   formatWorkingDuration,
-  latestToolGroupIdForTurn,
-  isChatToolGroupExpanded,
   reconcileChatTimeline,
-  toolGroupCollapsedDisclosureId,
   workingTimerDelay,
   type ChatToolGroupSummary,
   type ChatTimelineRow,
@@ -182,8 +179,6 @@ const CHAT_LOAD_EARLIER_HEIGHT = 40;
 const CHAT_ANCHOR_RESTORE_WINDOW_MS = 320;
 /** Keeps virtual-row transitions active through the following measurement frame. */
 const CHAT_TIMELINE_DISCLOSURE_MOTION_BUFFER_MS = 140;
-const CHAT_TOOL_GROUP_ENTER_DURATION_MS = 300;
-const CHAT_TOOL_GROUP_EXIT_DURATION_MS = 250;
 
 const NOOP_PRESENTATION_CHANGE = () => undefined;
 const NOOP_PLAN_EXPANDED_CHANGE: PlanExpandedChange = () => undefined;
@@ -227,19 +222,14 @@ function disclosureCollapseOffsets(
   rows: readonly ChatTimelineRow[],
   measurements: readonly { start: number; end: number }[],
   collapsingTurnIds: ReadonlySet<TurnId>,
-  collapsingToolGroupIds: ReadonlySet<string>,
 ): Map<string, number> {
-  if (collapsingTurnIds.size === 0 && collapsingToolGroupIds.size === 0) return new Map();
+  if (collapsingTurnIds.size === 0) return new Map();
   const indexById = new Map(rows.map((row, index) => [row.id, index]));
   const turnRanges = rows.flatMap((row) => {
     if (row.type !== 'turn-fold' || !collapsingTurnIds.has(row.turnId)) return [];
     const hiddenIndexes = row.hidden.flatMap(({ id }) => {
       const index = indexById.get(id);
-      if (index === undefined) return [];
-      const childIndexes = rows.flatMap((candidate, childIndex) =>
-        candidate.type === 'tool-step' && candidate.groupId === id ? [childIndex] : [],
-      );
-      return [index, ...childIndexes];
+      return index === undefined ? [] : [index];
     });
     const firstIndex = hiddenIndexes.at(0);
     const lastIndex = hiddenIndexes.at(-1);
@@ -249,25 +239,9 @@ function disclosureCollapseOffsets(
     if (!first || !last) return [];
     return [{ lastIndex, height: Math.max(0, last.end - first.start) }];
   });
-  const toolRanges = rows.flatMap((row) => {
-    if (row.type !== 'tool-group' || !collapsingToolGroupIds.has(row.id)) return [];
-    const childIndexes = rows.flatMap((candidate, index) =>
-      candidate.type === 'tool-step' && candidate.groupId === row.id ? [index] : [],
-    );
-    const firstIndex = childIndexes.at(0);
-    const lastIndex = childIndexes.at(-1);
-    if (firstIndex === undefined || lastIndex === undefined) return [];
-    if (turnRanges.some((range) => firstIndex <= range.lastIndex && lastIndex <= range.lastIndex))
-      return [];
-    const first = measurements[firstIndex];
-    const last = measurements[lastIndex];
-    if (!first || !last) return [];
-    return [{ lastIndex, height: Math.max(0, last.end - first.start) }];
-  });
-  const ranges = [...turnRanges, ...toolRanges];
   const result = new Map<string, number>();
   rows.forEach((row, index) => {
-    const offset = ranges.reduce(
+    const offset = turnRanges.reduce(
       (total, range) => (index > range.lastIndex ? total + range.height : total),
       0,
     );
@@ -391,7 +365,6 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     number | null
   >(null);
   const [collapsingTurns, setCollapsingTurns] = useState<Set<TurnId>>(() => new Set());
-  const [collapsingToolGroups, setCollapsingToolGroups] = useState<Set<string>>(() => new Set());
   const [endPadding, setEndPadding] = useState(CHAT_ANCHOR_OFFSET);
   const [viewportHeight, setViewportHeight] = useState(0);
   const availableTimelineHeight = Math.max(0, viewportHeight - composerHeight);
@@ -400,7 +373,6 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     undefined,
   );
   const turnCollapseTimers = useRef(new Map<TurnId, ReturnType<typeof setTimeout>>());
-  const toolGroupCollapseTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const positioningCleanup = useRef<(() => void) | undefined>(undefined);
   const retainedSendAnchor = useRef<ChatMessageId | null>(null);
   const releasedSendAnchor = useRef<ChatMessageId | null>(null);
@@ -670,9 +642,6 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             : {}),
           ...(chatState?.sendStartedAt ? { sendStartedAt: chatState.sendStartedAt } : {}),
           expandedTurnIds: expandedTurns,
-          expandedToolGroupIds: expandedItems,
-          collapsedToolGroupIds: expandedItems,
-          retainToolGroupIds: collapsingToolGroups,
           retainProcessTurnIds: liveProcessTurnsRef.current,
           ...(activeTaskPlan ? { activePlanActivityId: activeTaskPlan.id } : {}),
         })
@@ -685,22 +654,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     chatState?.optimisticMessage,
     chatState?.sendStartedAt,
     expandedTurns,
-    collapsingToolGroups,
     snapshot,
     processRevision,
   ]);
-  const liveToolGroupId =
-    snapshot?.thread.status === 'running'
-      ? latestToolGroupIdForTurn(rows, activeTurnId)
-      : undefined;
-  const toolStepIdsByGroup = useMemo(() => {
-    const result = new Map<string, string[]>();
-    for (const row of rows) {
-      if (row.type !== 'tool-step') continue;
-      result.set(row.groupId, [...(result.get(row.groupId) ?? []), row.id]);
-    }
-    return result;
-  }, [rows]);
   const seenTimelineRowsRef = useRef<Set<string> | null>(null);
   const arrivalTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [arrivingRowIds, setArrivingRowIds] = useState<Set<string>>(() => new Set());
@@ -738,31 +694,22 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       new Set(
         rows.flatMap((row) =>
           row.type === 'turn-fold' && expandedTurns.has(row.turnId)
-            ? row.hidden.flatMap(({ id }) => [id, ...(toolStepIdsByGroup.get(id) ?? [])])
+            ? row.hidden.map(({ id }) => id)
             : [],
         ),
       ),
-    [expandedTurns, rows, toolStepIdsByGroup],
+    [expandedTurns, rows],
   );
   const collapsingTurnRowIds = useMemo(
     () =>
       new Set(
         rows.flatMap((row) =>
           row.type === 'turn-fold' && collapsingTurns.has(row.turnId)
-            ? row.hidden.flatMap(({ id }) => [id, ...(toolStepIdsByGroup.get(id) ?? [])])
+            ? row.hidden.map(({ id }) => id)
             : [],
         ),
       ),
-    [collapsingTurns, rows, toolStepIdsByGroup],
-  );
-  const collapsingToolStepIds = useMemo(
-    () =>
-      new Set(
-        rows.flatMap((row) =>
-          row.type === 'tool-step' && collapsingToolGroups.has(row.groupId) ? [row.id] : [],
-        ),
-      ),
-    [collapsingToolGroups, rows],
+    [collapsingTurns, rows],
   );
   const workspaceOwner = useMemo(
     () => projects.find(({ workspaces }) => workspaces.some(({ id }) => id === tab.workspaceId)),
@@ -782,11 +729,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     count: rows.length,
     getScrollElement: () => viewportRef.current,
     estimateSize: (index) =>
-      rows[index]?.type === 'message'
-        ? 92
-        : rows[index]?.type === 'tool-step' || rows[index]?.type === 'tool-group'
-          ? 42
-          : 76,
+      rows[index]?.type === 'message' ? 92 : rows[index]?.type === 'tool-group' ? 42 : 76,
     getItemKey: (index) => rows[index]?.id ?? index,
     overscan: 8,
     paddingStart: CHAT_ANCHOR_OFFSET,
@@ -827,14 +770,8 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   );
 
   const collapsingTurnOffsets = useMemo(
-    () =>
-      disclosureCollapseOffsets(
-        rows,
-        virtualizer.measurementsCache,
-        collapsingTurns,
-        collapsingToolGroups,
-      ),
-    [collapsingTurns, collapsingToolGroups, rows, virtualizer.measurementsCache],
+    () => disclosureCollapseOffsets(rows, virtualizer.measurementsCache, collapsingTurns),
+    [collapsingTurns, rows, virtualizer.measurementsCache],
   );
 
   const disclosureContextRef = useRef({ rows, virtualizer });
@@ -1047,7 +984,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     ],
   );
 
-  /** Changes tree rows as separate virtual items while retaining them through a brief exit. */
+  /** Toggles complete Tool history while the compact live preview remains automatic. */
   const setToolGroupExpanded = useCallback(
     (groupId: string, expanded: boolean, anchor: HTMLElement) => {
       const { rows, virtualizer } = disclosureContextRef.current;
@@ -1063,44 +1000,15 @@ export function ChatView({ tab }: { tab: ChatTab }) {
           ? { anchorId: resolved.rowId, anchorOffset: viewport.scrollTop - resolved.item.start }
           : {}),
       });
-      const pending = toolGroupCollapseTimers.current.get(groupId);
-      if (pending) {
-        clearTimeout(pending);
-        toolGroupCollapseTimers.current.delete(groupId);
-      }
       beginTimelineDisclosureMotion(
-        expanded ? CHAT_TOOL_GROUP_ENTER_DURATION_MS : CHAT_TOOL_GROUP_EXIT_DURATION_MS,
+        expanded ? CHAT_DISCLOSURE_ENTER_DURATION_MS : CHAT_DISCLOSURE_EXIT_DURATION_MS,
       );
-      if (expanded) {
-        setCollapsingToolGroups((current) => {
-          const next = new Set(current);
-          next.delete(groupId);
-          return next;
-        });
-        setExpandedItems((current) => {
-          const next = new Set(current);
-          next.delete(toolGroupCollapsedDisclosureId(groupId));
-          next.add(groupId);
-          return next;
-        });
-        return;
-      }
-      setCollapsingToolGroups((current) => new Set(current).add(groupId));
       setExpandedItems((current) => {
         const next = new Set(current);
-        next.delete(groupId);
-        next.add(toolGroupCollapsedDisclosureId(groupId));
+        if (expanded) next.add(groupId);
+        else next.delete(groupId);
         return next;
       });
-      const timer = setTimeout(() => {
-        toolGroupCollapseTimers.current.delete(groupId);
-        setCollapsingToolGroups((current) => {
-          const next = new Set(current);
-          next.delete(groupId);
-          return next;
-        });
-      }, CHAT_TOOL_GROUP_EXIT_DURATION_MS);
-      toolGroupCollapseTimers.current.set(groupId, timer);
     },
     [
       beginTimelineDisclosureMotion,
@@ -1164,8 +1072,6 @@ export function ChatView({ tab }: { tab: ChatTab }) {
       clearTimeout(arrivalTimerRef.current);
       for (const timer of turnCollapseTimers.current.values()) clearTimeout(timer);
       turnCollapseTimers.current.clear();
-      for (const timer of toolGroupCollapseTimers.current.values()) clearTimeout(timer);
-      toolGroupCollapseTimers.current.clear();
       for (const frame of restoreFrames.current) cancelAnimationFrame(frame);
       restoreFrames.current.clear();
       cancelFollowScroll();
@@ -1611,8 +1517,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                 const row = rows[item.index];
                 if (!row) return null;
                 const revealedTurnRow = revealedTurnRowIds.has(row.id);
-                const collapsingTurnRow =
-                  collapsingTurnRowIds.has(row.id) || collapsingToolStepIds.has(row.id);
+                const collapsingTurnRow = collapsingTurnRowIds.has(row.id);
                 const targetY =
                   item.start - loadEarlierOffset - (collapsingTurnOffsets.get(row.id) ?? 0);
                 const content =
@@ -1651,28 +1556,13 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                   ) : row.type === 'tool-group' ? (
                     <ToolActivityGroup
                       activities={row.values}
+                      previewActivities={row.previewValues}
                       summary={row.summary}
-                      active={row.id === liveToolGroupId}
-                      expanded={
-                        isChatToolGroupExpanded(row.id, row.id === liveToolGroupId, {
-                          expandedToolGroupIds: expandedItems,
-                          collapsedToolGroupIds: expandedItems,
-                        }) && !collapsingToolGroups.has(row.id)
-                      }
-                      showTree={
-                        isChatToolGroupExpanded(row.id, row.id === liveToolGroupId, {
-                          expandedToolGroupIds: expandedItems,
-                          collapsedToolGroupIds: expandedItems,
-                        }) || collapsingToolGroups.has(row.id)
-                      }
+                      expanded={expandedItems.has(row.id)}
                       onExpandedChange={(expanded, trigger) =>
                         setToolGroupExpanded(row.id, expanded, trigger)
                       }
                     />
-                  ) : row.type === 'tool-step' ? (
-                    <div className="chat-tool-tree-step" data-last={row.last || undefined}>
-                      <ToolActivityRow activity={row.value} />
-                    </div>
                   ) : (
                     <ChatActivityRow
                       activity={row.value}
@@ -1694,8 +1584,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                       row.type === 'working' ||
                         row.type === 'thinking' ||
                         row.type === 'turn-fold' ||
-                        row.type === 'tool-group' ||
-                        row.type === 'tool-step'
+                        row.type === 'tool-group'
                         ? 'pb-2'
                         : 'pb-4',
                       timelineDisclosureMotionDuration !== null && 'chat-timeline-row-motion',
@@ -1721,17 +1610,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                         arrivingRowIds.has(row.id) && 'is-arriving',
                       )}
                     >
-                      {row.type === 'tool-step' ? (
-                        <div
-                          inert={collapsingTurnRow}
-                          className={cn(
-                            'chat-tool-tree-content',
-                            collapsingTurnRow && 'is-collapsing',
-                          )}
-                        >
-                          {content}
-                        </div>
-                      ) : revealedTurnRow ? (
+                      {revealedTurnRow ? (
                         <div
                           className={cn(
                             'chat-turn-disclosure-content',
@@ -2816,24 +2695,27 @@ function toolSummaryFormatter(language: string | undefined): Intl.ListFormat {
   return formatter;
 }
 
-/** Shows one summary above separately virtualized tool steps. */
+/** Shows one summary above a bounded current preview or complete Tool history. */
 function ToolActivityGroup({
   activities,
+  previewActivities,
   summary,
-  active,
   expanded,
-  showTree,
   onExpandedChange,
 }: {
   activities: ChatActivity[];
+  previewActivities: ChatActivity[];
   summary: ChatToolGroupSummary;
-  active: boolean;
   expanded: boolean;
-  showTree: boolean;
   onExpandedChange: (expanded: boolean, trigger: HTMLElement) => void;
 }) {
   const { t, i18n } = useTranslation();
-  if (activities.length === 1) return <ToolActivityRow activity={activities[0]!} />;
+  const detailsId = useId();
+  const reduceMotion = useReducedMotion() ?? false;
+  const visibleActivities = expanded ? activities : previewActivities;
+  const active = previewActivities.some(
+    (activity) => activity.status === 'pending' || activity.status === 'running',
+  );
   const soleAction = summary.actions.length === 1 ? summary.actions[0] : undefined;
   const icon =
     soleAction?.action === 'read'
@@ -2850,42 +2732,159 @@ function ToolActivityGroup({
   );
   const label = toolSummaryFormatter(i18n.resolvedLanguage).format(labels);
   return (
-    <div className="chat-tool-tree-header text-sm" data-tree-visible={showTree || undefined}>
-      <button
-        type="button"
-        className="flex min-h-6 w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-muted-foreground transition-colors duration-150 hover:bg-muted/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-        aria-expanded={expanded}
-        aria-label={summary.failed ? `${label}, ${t('chatResponse.failed')}` : label}
-        onClick={(event) => onExpandedChange(!expanded, event.currentTarget)}
+    <div className="relative text-sm">
+      <div
+        className="chat-tool-tree-header"
+        data-tree-visible={visibleActivities.length > 0 || undefined}
       >
-        <span className="flex size-6 shrink-0 items-center justify-center">
-          <HugeiconsIcon
-            icon={icon}
-            className="size-4 text-muted-foreground/70"
-            aria-hidden="true"
-          />
-        </span>
-        <style>{TEXT_SHIMMER_KEYFRAMES}</style>
-        <span
-          className={cn('min-w-0 flex-1 truncate', active && TEXT_SHIMMER_CLASS_NAME)}
-          style={active ? textShimmerStyle(1.8) : undefined}
+        <button
+          type="button"
+          className="flex min-h-6 w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left text-muted-foreground transition-colors duration-150 hover:bg-muted/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          aria-controls={expanded ? detailsId : undefined}
+          aria-expanded={expanded}
+          aria-label={summary.failed ? `${label}, ${t('chatResponse.failed')}` : label}
+          onClick={(event) => onExpandedChange(!expanded, event.currentTarget)}
         >
-          {label}
-        </span>
-        {summary.failed ? (
+          <span className="flex size-6 shrink-0 items-center justify-center">
+            <HugeiconsIcon
+              icon={icon}
+              className="size-4 text-muted-foreground/70"
+              aria-hidden="true"
+            />
+          </span>
+          <style>{TEXT_SHIMMER_KEYFRAMES}</style>
+          <span
+            className={cn('min-w-0 flex-1 truncate', active && TEXT_SHIMMER_CLASS_NAME)}
+            style={active ? textShimmerStyle(1.8) : undefined}
+          >
+            {label}
+          </span>
+          {summary.failed ? (
+            <HugeiconsIcon
+              icon={CancelCircleIcon}
+              className="size-3.5 shrink-0 text-destructive"
+              aria-hidden="true"
+            />
+          ) : null}
           <HugeiconsIcon
-            icon={CancelCircleIcon}
-            className="size-3.5 shrink-0 text-destructive"
+            icon={ArrowRight01Icon}
+            className={cn('t-acc-chevron mr-1 size-3.5 shrink-0', expanded && 'rotate-90')}
             aria-hidden="true"
           />
+        </button>
+      </div>
+      <AnimatePresence initial={false} mode="popLayout">
+        {visibleActivities.length > 0 ? (
+          <motion.div
+            key={expanded ? 'history' : 'preview'}
+            className="chat-tool-tree-scroll relative z-[1] w-full"
+            initial={reduceMotion ? false : { clipPath: 'inset(0 0 100% 0)', opacity: 0, y: -2 }}
+            animate={{ clipPath: 'inset(0 0 0% 0)', opacity: 1, y: 0 }}
+            exit={
+              reduceMotion
+                ? { opacity: 0 }
+                : {
+                    clipPath: 'inset(0 0 100% 0)',
+                    opacity: 0,
+                    y: -2,
+                    transition: {
+                      duration: CHAT_DISCLOSURE_EXIT_DURATION_MS / 1_000,
+                      ease: EASE_OUT,
+                    },
+                  }
+            }
+            transition={
+              reduceMotion
+                ? { duration: 0 }
+                : {
+                    duration: CHAT_DISCLOSURE_ENTER_DURATION_MS / 1_000,
+                    ease: EASE_OUT,
+                  }
+            }
+          >
+            <ToolActivityList
+              activities={visibleActivities}
+              detailsId={detailsId}
+              history={expanded}
+              label={label}
+            />
+          </motion.div>
         ) : null}
-        <HugeiconsIcon
-          icon={ArrowRight01Icon}
-          className={cn('t-acc-chevron mr-1 size-3.5 shrink-0', expanded && 'rotate-90')}
-          aria-hidden="true"
-        />
-      </button>
+      </AnimatePresence>
     </div>
+  );
+}
+
+function ToolActivityList({
+  activities,
+  detailsId,
+  history,
+  label,
+}: {
+  activities: ChatActivity[];
+  detailsId: string;
+  history: boolean;
+  label: string;
+}) {
+  const detailsRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [scrollHints, setScrollHints] = useState({ above: false, below: false });
+  const syncScrollHints = useCallback(() => {
+    const details = detailsRef.current;
+    if (!details) return;
+    const above = details.scrollTop > 1;
+    const below = details.scrollTop + details.clientHeight < details.scrollHeight - 1;
+    setScrollHints((current) =>
+      current.above === above && current.below === below ? current : { above, below },
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    const details = detailsRef.current;
+    if (!details) return;
+    if (!history) details.scrollTop = details.scrollHeight;
+    syncScrollHints();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncScrollHints);
+    observer.observe(details);
+    if (contentRef.current) observer.observe(contentRef.current);
+    return () => observer.disconnect();
+  }, [activities, history, syncScrollHints]);
+
+  return (
+    <>
+      <div
+        ref={detailsRef}
+        id={history ? detailsId : undefined}
+        role={history ? 'region' : 'group'}
+        aria-label={label}
+        tabIndex={0}
+        onScroll={syncScrollHints}
+        className="app-scrollbar max-h-[min(24rem,40vh)] overflow-y-auto overscroll-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 [scrollbar-gutter:stable]"
+      >
+        <div ref={contentRef}>
+          {activities.map((activity, index) => (
+            <div
+              key={activity.id}
+              className="chat-tool-tree-step pb-2 last:pb-0"
+              data-last={index === activities.length - 1 || undefined}
+            >
+              <ToolActivityRow activity={activity} />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div
+        aria-hidden="true"
+        className="chat-tool-tree-scroll-fade chat-tool-tree-scroll-fade-top"
+        data-visible={scrollHints.above || undefined}
+      />
+      <div
+        aria-hidden="true"
+        className="chat-tool-tree-scroll-fade chat-tool-tree-scroll-fade-bottom"
+        data-visible={scrollHints.below || undefined}
+      />
+    </>
   );
 }
 
@@ -3467,14 +3466,7 @@ export function ReadOnlyChatTimeline({
       }) as ChatThreadSnapshot,
     [activeTurnId, activities, messages, running],
   );
-  const rows = useMemo(
-    () =>
-      buildChatTimeline(source, {
-        expandedToolGroupIds: expandedToolGroups,
-      }),
-    [expandedToolGroups, source],
-  );
-  const activeGroupId = running ? latestToolGroupIdForTurn(rows, activeTurnId) : undefined;
+  const rows = useMemo(() => buildChatTimeline(source), [source]);
 
   if (rows.length === 0)
     return (
@@ -3515,12 +3507,9 @@ export function ReadOnlyChatTimeline({
           ) : row.type === 'tool-group' ? (
             <ToolActivityGroup
               activities={row.values}
+              previewActivities={row.previewValues}
               summary={row.summary}
-              active={row.id === activeGroupId}
-              expanded={isChatToolGroupExpanded(row.id, row.id === activeGroupId, {
-                expandedToolGroupIds: expandedToolGroups,
-              })}
-              showTree={expandedToolGroups.has(row.id) || row.id === activeGroupId}
+              expanded={expandedToolGroups.has(row.id)}
               onExpandedChange={(expanded) =>
                 setExpandedToolGroups((current) => {
                   const next = new Set(current);
@@ -3530,10 +3519,6 @@ export function ReadOnlyChatTimeline({
                 })
               }
             />
-          ) : row.type === 'tool-step' ? (
-            <div className="chat-tool-tree-step" data-last={row.last || undefined}>
-              <ToolActivityRow activity={row.value} />
-            </div>
           ) : (
             <ChatActivityRow
               activity={row.value}
@@ -3551,8 +3536,7 @@ export function ReadOnlyChatTimeline({
               row.type === 'working' ||
                 row.type === 'thinking' ||
                 row.type === 'turn-fold' ||
-                row.type === 'tool-group' ||
-                row.type === 'tool-step'
+                row.type === 'tool-group'
                 ? 'pb-2'
                 : 'pb-4',
             )}
