@@ -3237,14 +3237,16 @@ function CommandActivityRows({
               event.preventDefault();
               onExpandedChange();
             }}
-            className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <span className="flex shrink-0 items-center gap-1.5 rounded-md text-left">
-              <HugeiconsIcon
-                icon={icon}
-                className="size-4 shrink-0 text-muted-foreground/70"
-                aria-hidden="true"
-              />
+            <span className="flex min-w-0 items-center gap-1.5 rounded-md text-left">
+              <span className="flex size-6 shrink-0 items-center justify-center">
+                <HugeiconsIcon
+                  icon={icon}
+                  className="size-4 text-muted-foreground/70"
+                  aria-hidden="true"
+                />
+              </span>
               <span
                 data-tool-running={activity.status === 'running' || undefined}
                 className={cn(
