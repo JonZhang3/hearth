@@ -54,7 +54,7 @@ export function App() {
           </div>
         ) : null}
       </div>
-      <Toaster theme={resolvedTheme} richColors />
+      <Toaster theme={resolvedTheme} richColors closeButton />
       <ChatContextTargetDialog />
       <GlobalSearchPalette open={searchOpen} onOpenChange={setSearchOpen} />
     </>
