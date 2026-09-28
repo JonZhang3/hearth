@@ -1124,6 +1124,61 @@ test('projects Provider child messages and tools into one durable read-only time
   bus.close();
 });
 
+test('does not project Claude hook lifecycle events into Chat activities', () => {
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const threadId = ThreadIdSchema.parse('thread-claude-hook');
+  const providerInstanceId = ProviderInstanceIdSchema.parse('claude');
+  const thread = ChatThreadSchema.parse({
+    id: threadId,
+    workspaceId: WorkspaceIdSchema.parse('workspace-claude-hook'),
+    title: 'Claude hook',
+    providerInstanceId,
+    modelId: 'claude-test',
+    runtimeMode: 'provider-default',
+    interactionMode: 'default',
+    messageCount: 0,
+    configurationLocked: true,
+    status: 'idle',
+    activeTurnId: null,
+    draft: '',
+    createdAt,
+    updatedAt: createdAt,
+  });
+  let savedActivities = 0;
+  const bus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-claude-hook'));
+  const manager = new ChatManager(
+    {
+      hasChatEvent: () => false,
+      getChatThread: () => thread,
+      saveChatActivityProjection: () => {
+        savedActivities += 1;
+      },
+    } as never,
+    { list: () => [{ instanceId: providerInstanceId, kind: 'claude' }] } as never,
+    bus,
+  );
+
+  bus.publish({
+    eventId: 'claude-hook-started',
+    type: 'claude.hook.updated',
+    createdAt,
+    provider: 'claude',
+    providerInstanceId,
+    threadId,
+    payload: {
+      message: {
+        type: 'system',
+        subtype: 'hook_started',
+        hook_event: 'SessionStart',
+      },
+    },
+  });
+
+  expect(savedActivities).toBe(0);
+  manager.close();
+  bus.close();
+});
+
 describe('Chat context compaction', () => {
   test('persists one activity without adding a Chat message', async () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-compaction');

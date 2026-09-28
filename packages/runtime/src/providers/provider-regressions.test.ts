@@ -102,6 +102,70 @@ test('Claude correlates task lifecycle events to one subagent tool identity', as
   });
 });
 
+test('Claude keeps hook lifecycle internal and surfaces informational warnings', async () => {
+  const adapter = new ClaudeAdapter(config('claude')) as any;
+  const emitted: any[] = [];
+  adapter.queue.push = (event: unknown) => emitted.push(event);
+  const context = {
+    session: { ...session('claude'), activeTurnId: 'turn-hook' },
+  };
+
+  await adapter.handleMessage(context, {
+    type: 'system',
+    subtype: 'hook_started',
+    hook_event: 'SessionStart',
+  });
+  await adapter.handleMessage(context, {
+    type: 'system',
+    subtype: 'hook_progress',
+    hook_event: 'SessionStart',
+  });
+  await adapter.handleMessage(context, {
+    type: 'system',
+    subtype: 'hook_response',
+    hook_event: 'SessionStart',
+    outcome: 'success',
+    exit_code: 0,
+  });
+
+  await adapter.handleMessage(context, {
+    type: 'system',
+    subtype: 'hook_response',
+    hook_event: 'SessionStart',
+    outcome: 'error',
+    exit_code: 1,
+  });
+  await adapter.handleMessage(context, {
+    type: 'system',
+    subtype: 'informational',
+    content: 'Loaded configured hooks',
+    level: 'notice',
+  });
+
+  expect(emitted.map((event) => event.type)).toEqual([
+    'claude.hook.updated',
+    'claude.hook.updated',
+    'claude.hook.updated',
+    'claude.hook.updated',
+  ]);
+
+  await adapter.handleMessage(context, {
+    type: 'system',
+    subtype: 'informational',
+    content: 'Stop hook prevented continuation',
+    level: 'warning',
+    prevent_continuation: true,
+  });
+
+  expect(emitted).toHaveLength(5);
+  expect(emitted.at(-1)).toMatchObject({
+    type: 'runtime.warning',
+    threadId,
+    turnId: 'turn-hook',
+    payload: { message: 'Stop hook prevented continuation' },
+  });
+});
+
 function session(provider: ProviderSession['provider']): ProviderSession {
   return {
     threadId,

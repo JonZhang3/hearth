@@ -175,6 +175,33 @@ describe('Chat Timeline', () => {
     expect(buildChatTimeline(value).map(({ type }) => type)).toEqual(['activity']);
   });
 
+  test('hides legacy Claude hook lifecycle activities', () => {
+    const value = snapshot();
+    value.activities = [
+      ChatActivitySchema.parse({
+        id: 'claude-hook',
+        threadId,
+        ordinal: 0,
+        kind: 'status',
+        eventType: 'claude.hook.updated',
+        status: 'done',
+        title: 'claude hook updated',
+        payload: {
+          message: {
+            type: 'system',
+            subtype: 'hook_response',
+            hook_event: 'SessionStart',
+            outcome: 'success',
+          },
+        },
+        createdAt: '2026-09-04T00:00:00.000Z',
+        updatedAt: '2026-09-04T00:00:00.000Z',
+      }),
+    ];
+
+    expect(buildChatTimeline(value)).toEqual([]);
+  });
+
   test('keeps automatic compaction inside its active Turn', () => {
     const value = snapshot('running');
     value.activities = [

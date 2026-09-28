@@ -229,7 +229,6 @@ const ACTIVITY_TYPES = new Set([
   'opencode.question.updated',
   'claude.task.updated',
   'claude.subagent.updated',
-  'claude.hook.updated',
   'pi.queue.updated',
   'pi.compaction.updated',
   'pi.retry.updated',

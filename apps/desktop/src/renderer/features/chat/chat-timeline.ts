@@ -169,6 +169,7 @@ function orderedRows(
           activity.id !== activePlanActivityId &&
           activity.kind !== 'approval' &&
           activity.eventType !== 'codex.diff.updated' &&
+          activity.eventType !== 'claude.hook.updated' &&
           !isAgentStatusActivity(activity) &&
           !(activity.kind === 'error' && isChatWriterConflict(activity.detail)),
       )

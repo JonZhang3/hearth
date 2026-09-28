@@ -1866,6 +1866,17 @@ export class ClaudeAdapter implements ProviderAdapter {
           { threadId: context.session.threadId, turnId },
         ),
       );
+    } else if (kind === 'informational' && record.level === 'warning') {
+      const message = readString(record, 'content');
+      if (message)
+        this.queue.push(
+          runtimeEvent(
+            this.config,
+            'runtime.warning',
+            { message },
+            { threadId: context.session.threadId, turnId },
+          ),
+        );
     } else if (kind === 'files_persisted') {
       this.queue.push(
         runtimeEvent(
