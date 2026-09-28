@@ -8,6 +8,7 @@ import test from 'node:test';
 import { ProjectIdSchema, WorkspaceIdSchema, type GitChangedEvent } from '@hearth/contracts';
 
 import { GitManager } from './git-manager.ts';
+import { HearthRuntimeError } from './errors.ts';
 import { RuntimeStorage } from './storage.ts';
 
 /** Runs Git with deterministic local identity inside an isolated repository. */
@@ -254,18 +255,16 @@ test('GitManager groups changes and supports commit, comparison, history, and br
         deletions: 0,
       },
     );
-    const workingCommitContext = await manager.commitMessageContext(workspaceId);
-    assert.equal(workingCommitContext.source, 'working-tree');
-    assert.equal(workingCommitContext.branch, 'main');
-    assert.match(workingCommitContext.patch, /tracked\.txt/);
-    assert.match(workingCommitContext.patch, /new\.txt/);
+    await assert.rejects(
+      manager.commitMessageContext(workspaceId),
+      (error: unknown) =>
+        error instanceof HearthRuntimeError && error.code === 'GIT_NO_STAGED_CHANGES',
+    );
 
     await manager.change({ workspaceId, action: 'stage', paths: ['tracked.txt'] });
     writeFileSync(join(root, 'tracked.txt'), 'changed again\n');
-    const explicitStagedContext = await manager.commitMessageContext(workspaceId, 'staged');
-    const explicitWorkingContext = await manager.commitMessageContext(workspaceId, 'working-tree');
+    const explicitStagedContext = await manager.commitMessageContext(workspaceId);
     assert.doesNotMatch(explicitStagedContext.patch, /changed again/);
-    assert.match(explicitWorkingContext.patch, /changed again/);
 
     await manager.change({
       workspaceId,
@@ -275,7 +274,6 @@ test('GitManager groups changes and supports commit, comparison, history, and br
     const staged = await manager.status(workspaceId);
     assert.equal(staged.entries.filter((entry) => entry.area === 'staged').length, 2);
     const stagedCommitContext = await manager.commitMessageContext(workspaceId);
-    assert.equal(stagedCommitContext.source, 'staged');
     assert.equal(stagedCommitContext.branch, 'main');
     await manager.commit({
       workspaceId,
@@ -530,7 +528,7 @@ test('GitManager groups changes and supports commit, comparison, history, and br
   }
 });
 
-test('GitManager bounds commit-message patches and observes cancellation before context collection', async () => {
+test('GitManager reads staged commit context and observes cancellation before collection', async () => {
   const root = mkdtempSync(join(tmpdir(), 'hearth-git-commit-context-'));
   const storage = new RuntimeStorage(':memory:');
   const projectId = ProjectIdSchema.parse('project-git-commit-context');
@@ -568,16 +566,16 @@ test('GitManager bounds commit-message patches and observes cancellation before 
     controller.abort();
 
     await assert.rejects(
-      manager.commitMessageContext(workspaceId, 'auto', controller.signal),
+      manager.commitMessageContext(workspaceId, controller.signal),
       (error) => error === controller.signal.reason,
     );
 
     writeFileSync(join(root, 'large.txt'), `${'after\n'.repeat(8_000)}`);
+    git(root, 'add', 'large.txt');
     const context = await manager.commitMessageContext(workspaceId);
 
     assert.equal(context.branch, 'main');
-    assert.ok(Buffer.byteLength(context.patch, 'utf8') <= 40 * 1024);
-    assert.match(context.patch, /Patch (?:truncated|omitted)/);
+    assert.match(context.patch, /large\.txt/);
   } finally {
     storage.close();
     rmSync(root, { recursive: true, force: true });

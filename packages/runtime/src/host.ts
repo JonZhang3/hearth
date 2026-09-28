@@ -30,6 +30,7 @@ import { FileManager } from './file-manager.ts';
 import { GitManager } from './git-manager.ts';
 import { dirname, join } from 'node:path';
 import { CommitMessageGenerator } from './commit-message-generator.ts';
+import { CommitMessageTextGenerator } from './commit-message-text-generator.ts';
 import { ChatManager } from './chat-manager.ts';
 import { BrowserLocalServerManager } from './browser-local-server-manager.ts';
 import { InternalProcessRegistry } from './internal-process-registry.ts';
@@ -55,6 +56,7 @@ export class RuntimeHost {
   readonly files: FileManager;
   readonly git: GitManager;
   readonly commitMessages: CommitMessageGenerator;
+  private readonly commitMessageTextGenerator: CommitMessageTextGenerator;
   readonly chat: ChatManager;
   readonly navigation: AgentNavigation;
   readonly browserLocalServers: BrowserLocalServerManager;
@@ -100,7 +102,12 @@ export class RuntimeHost {
     );
     this.files = new FileManager(this.storage, this.events);
     this.git = new GitManager(this.storage, this.events);
-    this.commitMessages = new CommitMessageGenerator(this.providers, this.git);
+    this.commitMessageTextGenerator = new CommitMessageTextGenerator(this.internalProcesses);
+    this.commitMessages = new CommitMessageGenerator(
+      this.providers,
+      this.git,
+      this.commitMessageTextGenerator,
+    );
     this.chat = new ChatManager(
       this.storage,
       this.providers,
@@ -423,7 +430,7 @@ export class RuntimeHost {
       case 'provider.maintenance.execute':
         return this.providers.executeMaintenance(request.params.resolutionId);
       case 'provider.generateCommitMessage':
-        return this.commitMessages.generate(request.params.workspaceId, request.params.scope);
+        return this.commitMessages.generate(request.params.workspaceId);
       case 'provider.cancelCommitMessageGeneration':
         return this.commitMessages.cancel(request.params.workspaceId);
       case 'chat.manage':
@@ -703,6 +710,7 @@ export class RuntimeHost {
     this.navigation.close();
     await this.terminals.closeAll();
     this.chat.close();
+    await this.commitMessageTextGenerator.close();
     await this.providers.dispose();
     await this.chatAgentToolServer.close();
     await this.files.close();

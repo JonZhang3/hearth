@@ -336,7 +336,6 @@
     "generateCommitMessage": "生成提交訊息",
     "cancelCommitMessageGeneration": "停止生成提交訊息",
     "cancelCommitMessageGenerationFailed": "無法停止生成提交訊息。",
-    "generateCommitMessageDescription": "優先使用已暫存變更，否則使用全部工作區變更。",
     "generateCommitMessageUnavailable": "請先在「Git 及原始碼控制」設定中選擇提交訊息模型。",
     "generateCommitMessageFailed": "生成提交訊息失敗。",
     "commit": "提交",
@@ -346,7 +345,6 @@
     "commitMessageOptional": "提交訊息（可選）",
     "commitMessageAutoPlaceholder": "留空將自動生成",
     "manualCommitMessageRequired": "請輸入提交訊息，或先在設定中配置提交訊息模型。",
-    "includeUnstagedChanges": "包含未暫存的變更",
     "selectedChanges": "已選擇 {{count}} 個變更",
     "commitSucceededPushFailed": "提交成功，但推送失敗：{{error}}",
     "commitStagedChanges": "提交已暫存的變更",
@@ -1136,7 +1134,7 @@
       "commitMessageModel": "提交訊息模型",
       "commitMessageModelDescription": "選擇用於生成 Git 提交訊息的智能體、模型及推理強度。",
       "commitMessagePrompt": "提交訊息提示詞",
-      "commitMessagePromptDescription": "自訂生成提交訊息時使用的撰寫要求。清空後恢復預設要求。"
+      "commitMessagePromptDescription": "為生成提交訊息加入可選的撰寫要求。"
     },
     "providerStatus": {
       "authenticated": "已認證",

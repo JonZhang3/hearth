@@ -340,7 +340,6 @@
     "generateCommitMessage": "Generate commit message",
     "cancelCommitMessageGeneration": "Stop generating commit message",
     "cancelCommitMessageGenerationFailed": "Could not stop commit message generation.",
-    "generateCommitMessageDescription": "Uses staged changes first, then all working tree changes.",
     "generateCommitMessageUnavailable": "Select a commit-message model in Git & Source Control settings.",
     "generateCommitMessageFailed": "Commit message generation failed.",
     "commit": "Commit",
@@ -350,7 +349,6 @@
     "commitMessageOptional": "Commit message (optional)",
     "commitMessageAutoPlaceholder": "Leave empty to generate automatically",
     "manualCommitMessageRequired": "Enter a commit message or configure a commit-message model in Settings.",
-    "includeUnstagedChanges": "Include unstaged changes",
     "selectedChanges": "{{count}} selected change(s)",
     "commitSucceededPushFailed": "The commit succeeded, but the push failed: {{error}}",
     "commitStagedChanges": "Commit staged changes",
@@ -1156,7 +1154,7 @@
       "commitMessageModel": "Commit-message model",
       "commitMessageModelDescription": "Choose the Agent, model, and reasoning effort used to generate Git commit messages.",
       "commitMessagePrompt": "Commit-message prompt",
-      "commitMessagePromptDescription": "Customize the writing instructions used for generated commit messages. Clear the field to restore the default instructions."
+      "commitMessagePromptDescription": "Add optional writing instructions for generated commit messages."
     },
     "providerStatus": {
       "authenticated": "Authenticated",

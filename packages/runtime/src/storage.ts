@@ -71,12 +71,21 @@ export interface StoredProviderAccount extends ProviderManagedAccountSummary {
   authPath: string;
 }
 
-/** Identifies the former built-in prompt so it can be upgraded without replacing user-authored prompts. */
-const LEGACY_DEFAULT_COMMIT_MESSAGE_PROMPT = [
-  'Return one JSON object with exactly two string fields: "subject" and "body".',
-  'The subject must be imperative, specific, at most 72 characters, and have no trailing period.',
-  'The body may be empty. When present, explain why the change was made instead of repeating the patch. Do not include Git trailers. Do not wrap the JSON in Markdown.',
-].join('\n');
+/**
+ * Identifies former built-in prompts so they can be upgraded without replacing user-authored prompts.
+ * The fixed rules now live only in the commit-message prompt builder, so the stored default stays empty.
+ */
+const RETIRED_DEFAULT_COMMIT_MESSAGE_PROMPTS = new Set([
+  [
+    'Return one JSON object with exactly two string fields: "subject" and "body".',
+    'The subject must be imperative, specific, at most 72 characters, and have no trailing period.',
+    'The body may be empty. When present, explain why the change was made instead of repeating the patch. Do not include Git trailers. Do not wrap the JSON in Markdown.',
+  ].join('\n'),
+  [
+    'Write a concise Git commit message that accurately describes the supplied changes.',
+    'Explain the reason for the changes when useful, without repeating the patch or adding Git trailers.',
+  ].join('\n'),
+]);
 
 export interface TerminalAgentRecoveryRecord {
   workspaceId: string;
@@ -908,7 +917,8 @@ export class RuntimeStorage {
     if (!row) return ProviderApplicationSettingsSchema.parse({});
     try {
       const settings = ProviderApplicationSettingsSchema.parse(JSON.parse(row.settings_json));
-      if (settings.commitMessagePrompt !== LEGACY_DEFAULT_COMMIT_MESSAGE_PROMPT) return settings;
+      if (!RETIRED_DEFAULT_COMMIT_MESSAGE_PROMPTS.has(settings.commitMessagePrompt))
+        return settings;
       const migrated = { ...settings, commitMessagePrompt: DEFAULT_COMMIT_MESSAGE_PROMPT };
       try {
         return this.saveProviderApplicationSettings(migrated);

@@ -6,7 +6,6 @@ import {
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { GitFileChange, WorkspaceId, WorkspaceSession } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
-import { Checkbox } from '@hearth/ui/components/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -92,7 +91,6 @@ export function SourceControlStatusBar({
     useCallback(() => getSourceControlOperationBusy(workspaceId), [workspaceId]),
   );
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [includeUnstaged, setIncludeUnstaged] = useState(true);
   const [message, setMessage] = useState('');
 
   useEffect(() => {
@@ -125,7 +123,6 @@ export function SourceControlStatusBar({
   const closeDialog = useCallback(() => {
     setDialogOpen(false);
     setMessage('');
-    setIncludeUnstaged(true);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -136,7 +133,6 @@ export function SourceControlStatusBar({
     if (!policy) return;
     const generated = await generateSourceControlCommitMessage(workspaceId, {
       replaceDraft: 'always',
-      scope: policy.hasUnstaged && includeUnstaged ? 'working-tree' : 'staged',
     });
     if (generated) {
       setMessage(generated);
@@ -145,7 +141,7 @@ export function SourceControlStatusBar({
     const generationError = consumeSourceControlComposerError(workspaceId);
     if (generationError)
       toast.error(generationError || t('sourceControl.generateCommitMessageFailed'));
-  }, [includeUnstaged, policy, t, workspaceId]);
+  }, [policy, t, workspaceId]);
 
   const cancelDialogCommitMessageGeneration = useCallback(async () => {
     try {
@@ -176,9 +172,7 @@ export function SourceControlStatusBar({
   const submit = useCallback(
     (pushAfterCommit: boolean) => {
       if (!status || !policy || busy || composerState.generating) return;
-      const includeWorkingTree = policy.hasUnstaged && includeUnstaged;
-      const hasCommitScope = includeWorkingTree ? policy.changeCount > 0 : policy.hasStaged;
-      if (!hasCommitScope || (pushAfterCommit && (!status.upstream || status.behind > 0))) return;
+      if (!policy.hasStaged || (pushAfterCommit && (!status.upstream || status.behind > 0))) return;
 
       void runSourceControlOperation(workspaceId, async () => {
         let commitCompleted = false;
@@ -188,7 +182,6 @@ export function SourceControlStatusBar({
             resolvedMessage =
               (await generateSourceControlCommitMessage(workspaceId, {
                 replaceDraft: 'always',
-                scope: includeWorkingTree ? 'working-tree' : 'staged',
               })) ?? '';
             if (!resolvedMessage) {
               const generationError = consumeSourceControlComposerError(workspaceId);
@@ -200,7 +193,7 @@ export function SourceControlStatusBar({
           await commitSourceControlChanges(window.hearth.git, {
             workspaceId,
             message: resolvedMessage,
-            all: includeWorkingTree,
+            all: false,
             amend: false,
             signoff: false,
             remoteAction: pushAfterCommit ? 'push' : undefined,
@@ -221,34 +214,19 @@ export function SourceControlStatusBar({
         }
       });
     },
-    [
-      busy,
-      closeDialog,
-      composerState.generating,
-      includeUnstaged,
-      message,
-      policy,
-      refresh,
-      status,
-      t,
-      workspaceId,
-    ],
+    [busy, closeDialog, composerState.generating, message, policy, refresh, status, t, workspaceId],
   );
 
   if (!status || !policy) return null;
 
-  const includeWorkingTree = policy.hasUnstaged && includeUnstaged;
-  const selectedEntries = includeWorkingTree
-    ? status.entries
-    : status.entries.filter((entry) => entry.area === 'staged');
+  const selectedEntries = status.entries.filter((entry) => entry.area === 'staged');
   const lineStats = sumLineStats(selectedEntries);
   const selectedCount = new Set(selectedEntries.map((entry) => entry.path)).size;
   const requiresGeneratedMessage = !message.trim();
-  const hasCommitScope = includeWorkingTree ? policy.changeCount > 0 : policy.hasStaged;
   const commitDisabled =
     busy ||
     composerState.generating ||
-    !hasCommitScope ||
+    !policy.hasStaged ||
     (requiresGeneratedMessage && !commitMessageModelAvailable);
   const commitPushDisabled = commitDisabled || !status.upstream || status.behind > 0;
   const primaryIsPush = policy.primary.action === 'push';
@@ -322,7 +300,9 @@ export function SourceControlStatusBar({
                 disabled={busy || composerState.generating}
                 placeholder={t('sourceControl.commitMessageAutoPlaceholder')}
                 generating={composerState.generating}
-                canGenerate={commitMessageModelAvailable && hasCommitScope && !busy}
+                canGenerate={
+                  commitMessageModelAvailable && policy.hasStaged && !message.trim() && !busy
+                }
                 generateLabel={t('sourceControl.generateCommitMessage')}
                 cancelGenerationLabel={t('sourceControl.cancelCommitMessageGeneration')}
                 generationUnavailableLabel={t('sourceControl.generateCommitMessageUnavailable')}
@@ -336,19 +316,6 @@ export function SourceControlStatusBar({
                 </FieldDescription>
               ) : null}
             </Field>
-            {policy.hasUnstaged ? (
-              <Field orientation="horizontal">
-                <Checkbox
-                  id="status-bar-include-unstaged"
-                  checked={includeUnstaged}
-                  disabled={busy || composerState.generating}
-                  onCheckedChange={(checked) => setIncludeUnstaged(checked === true)}
-                />
-                <FieldLabel htmlFor="status-bar-include-unstaged">
-                  {t('sourceControl.includeUnstagedChanges')}
-                </FieldLabel>
-              </Field>
-            ) : null}
           </FieldGroup>
           <Separator />
           <div className="flex items-center justify-between gap-3 text-sm">

@@ -2628,7 +2628,11 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                   value={commitMessage}
                   placeholder={t('sourceControl.commitPlaceholder')}
                   generating={generatingCommitMessage}
-                  canGenerate={commitMessageModelAvailable && Boolean(status?.entries.length)}
+                  canGenerate={
+                    commitMessageModelAvailable &&
+                    !commitMessage.trim() &&
+                    Boolean(status?.entries.some((entry) => entry.area === 'staged'))
+                  }
                   generateLabel={t('sourceControl.generateCommitMessage')}
                   cancelGenerationLabel={t('sourceControl.cancelCommitMessageGeneration')}
                   generationUnavailableLabel={t('sourceControl.generateCommitMessageUnavailable')}

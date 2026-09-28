@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
-import { lstat, open, readFile, readlink, realpath, stat } from 'node:fs/promises';
+import { lstat, open, readlink, realpath, stat } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { resolve } from 'node:path';
 
@@ -63,13 +63,7 @@ const GIT_WATCH_INTERVAL_MS = 2_000;
 const GIT_WATCH_REFS_DIGEST_TICKS = 30;
 const GIT_CHANGE_DEBOUNCE_MS = 200;
 const COMMIT_CONTEXT_SUMMARY_LIMIT = 6 * 1024;
-const COMMIT_CONTEXT_PATCH_LIMIT = 40 * 1024;
-const COMMIT_CONTEXT_FILE_LIMIT = 2 * 1024 * 1024;
-const COMMIT_CONTEXT_PATCH_TRUNCATED =
-  '\n\n[Patch truncated to fit the commit-message generation context.]';
-const COMMIT_CONTEXT_PATCH_OMITTED =
-  '(Patch omitted because it exceeded the commit-message generation limit.)';
-const GIT_EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const COMMIT_CONTEXT_READ_LIMIT = 10 * 1024 * 1024;
 
 interface GitCommandResult {
   stdout: string;
@@ -202,10 +196,8 @@ export class GitManager {
   /** Builds a bounded text-only change context for commit-message generation. */
   async commitMessageContext(
     workspaceId: WorkspaceId,
-    scope: 'auto' | 'staged' | 'working-tree' = 'auto',
     signal?: AbortSignal,
   ): Promise<{
-    source: 'staged' | 'working-tree';
     branch: string | null;
     summary: string;
     patch: string;
@@ -214,7 +206,7 @@ export class GitManager {
     signal?.throwIfAborted();
     const statusOutput = await this.git(
       root,
-      ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'],
+      ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no'],
       GIT_TIMEOUT_MS,
       [],
       { signal },
@@ -222,57 +214,35 @@ export class GitManager {
     const status = this.parseStatus(statusOutput.stdout);
     this.updateWatchRefs(workspaceId, status.branch, status.upstream);
     const hasStaged = status.entries.some(({ area }) => area === 'staged');
-    const source = scope === 'auto' ? (hasStaged ? 'staged' : 'working-tree') : scope;
-    const baseline = status.head ? 'HEAD' : GIT_EMPTY_TREE;
-    const diffArguments =
-      source === 'staged'
-        ? ['diff', '--cached', '--no-ext-diff', '--no-color', '--unified=3', '--']
-        : ['diff', baseline, '--no-ext-diff', '--no-color', '--unified=3', '--'];
-    const statArguments =
-      source === 'staged'
-        ? ['diff', '--cached', '--stat', '--no-color', '--']
-        : ['diff', baseline, '--stat', '--no-color', '--'];
-    const [diff, statResult] = await Promise.all([
-      this.git(root, diffArguments, GIT_TIMEOUT_MS, [], {
-        signal,
-        maxBuffer: COMMIT_CONTEXT_PATCH_LIMIT,
-        allowTruncatedOutput: true,
-      }),
-      this.git(root, statArguments, GIT_TIMEOUT_MS, [], { signal }),
-    ]);
-    let patch = diff.stdout;
-    let summary = statResult.stdout;
-    if (source === 'working-tree') {
-      signal?.throwIfAborted();
-      const canonicalRoot = await realpath(root);
-      const untracked = status.entries.filter(({ area }) => area === 'untracked');
-      summary += untracked.map(({ path }) => `\n ${path} | untracked`).join('');
-      for (const entry of untracked) {
-        signal?.throwIfAborted();
-        if (Buffer.byteLength(patch, 'utf8') >= COMMIT_CONTEXT_PATCH_LIMIT) break;
-        try {
-          const path = await resolveContainedEntryPath(canonicalRoot, entry.path);
-          signal?.throwIfAborted();
-          const metadata = await stat(path);
-          signal?.throwIfAborted();
-          if (!metadata.isFile() || metadata.size > COMMIT_CONTEXT_FILE_LIMIT) continue;
-          const content = await readFile(path, { signal });
-          if (content.includes(0)) continue;
-          patch += `\n\ndiff --hearth-untracked a/${entry.path} b/${entry.path}\n--- /dev/null\n+++ b/${entry.path}\n${content.toString('utf8')}`;
-        } catch (error) {
-          if (signal?.aborted) throw signal.reason;
-          // Files can disappear between status and content reads; omit stale entries.
-        }
-      }
-    }
-    summary = truncateUtf8(summary.trim(), COMMIT_CONTEXT_SUMMARY_LIMIT);
-    patch = boundCommitContextPatch(patch, diff.didHitOutputLimit === true);
-    if (!patch)
+    if (!hasStaged)
       throw new HearthRuntimeError(
-        'GIT_NO_TEXT_CHANGES',
-        'No text changes are available for commit-message generation.',
+        'GIT_NO_STAGED_CHANGES',
+        'Stage changes before generating a commit message.',
+        true,
       );
-    return { source, branch: status.branch, summary, patch };
+    const [diff, statResult] = await Promise.all([
+      this.git(
+        root,
+        ['diff', '--cached', '--patch', '--no-color', '--no-ext-diff'],
+        GIT_TIMEOUT_MS,
+        [],
+        {
+          signal,
+          maxBuffer: COMMIT_CONTEXT_READ_LIMIT,
+          allowTruncatedOutput: true,
+        },
+      ),
+      this.git(root, ['diff', '--cached', '--name-status'], GIT_TIMEOUT_MS, [], {
+        signal,
+        maxBuffer: COMMIT_CONTEXT_READ_LIMIT,
+      }),
+    ]);
+    const summary = truncateUtf8(statResult.stdout.trim(), COMMIT_CONTEXT_SUMMARY_LIMIT);
+    return {
+      branch: status.branch,
+      summary,
+      patch: diff.didHitOutputLimit ? '' : diff.stdout,
+    };
   }
 
   /** Compares HEAD and the complete working tree with one validated target. */
@@ -2103,22 +2073,11 @@ export class GitManager {
   }
 }
 
-function truncateUtf8(value: string, maximumBytes: number): string {
+export function truncateUtf8(value: string, maximumBytes: number): string {
   const buffer = Buffer.from(value, 'utf8');
   if (buffer.byteLength <= maximumBytes) return value;
   return buffer
     .subarray(0, maximumBytes)
     .toString('utf8')
     .replace(/\uFFFD$/, '');
-}
-
-/** Preserves a valid patch prefix and makes an incomplete context explicit to the Provider. */
-function boundCommitContextPatch(value: string, didHitOutputLimit: boolean): string {
-  const trimmed = value.trim();
-  const exceedsContextLimit = Buffer.byteLength(trimmed, 'utf8') > COMMIT_CONTEXT_PATCH_LIMIT;
-  if (!didHitOutputLimit && !exceedsContextLimit) return trimmed;
-  if (!trimmed) return COMMIT_CONTEXT_PATCH_OMITTED;
-  const prefixLimit =
-    COMMIT_CONTEXT_PATCH_LIMIT - Buffer.byteLength(COMMIT_CONTEXT_PATCH_TRUNCATED, 'utf8');
-  return `${truncateUtf8(trimmed, prefixLimit).trimEnd()}${COMMIT_CONTEXT_PATCH_TRUNCATED}`;
 }

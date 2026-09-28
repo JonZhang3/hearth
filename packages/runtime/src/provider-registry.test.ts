@@ -41,25 +41,28 @@ function markSnapshotSettled(registry: ProviderRegistry, instanceId: ProviderIns
   internal.settledAdapterGenerations.set(instanceId, generation);
 }
 
-function createTextGenerationRegistry(adapter: ProviderAdapter): ProviderRegistry {
+function createTextGenerationRegistry(
+  adapter: ProviderAdapter,
+  config = TEXT_GENERATION_CONFIG,
+): ProviderRegistry {
   const registry = new ProviderRegistry(
     {
       insertProviderIfMissing: () => undefined,
       upsertProvider: () => undefined,
-      listProviders: () => [TEXT_GENERATION_CONFIG],
+      listProviders: () => [config],
     } as never,
     { on: () => () => undefined } as never,
   );
   (registry as unknown as { adapters: Map<ProviderInstanceId, ProviderAdapter> }).adapters.set(
-    TEXT_GENERATION_CONFIG.instanceId,
+    config.instanceId,
     adapter,
   );
   (registry as unknown as { snapshots: Map<ProviderInstanceId, unknown> }).snapshots.set(
-    TEXT_GENERATION_CONFIG.instanceId,
+    config.instanceId,
     {
-      instanceId: TEXT_GENERATION_CONFIG.instanceId,
-      kind: TEXT_GENERATION_CONFIG.kind,
-      displayName: TEXT_GENERATION_CONFIG.displayName,
+      instanceId: config.instanceId,
+      kind: config.kind,
+      displayName: config.displayName,
       status: 'ready',
       installed: true,
       auth: { status: 'authenticated' },
@@ -74,11 +77,11 @@ function createTextGenerationRegistry(adapter: ProviderAdapter): ProviderRegistr
           availability: 'available',
         },
       ],
-      capabilities: { provider: TEXT_GENERATION_CONFIG.kind, resume: true, features: [] },
+      capabilities: { provider: config.kind, resume: true, features: [] },
       checkedAt: '2026-09-02T00:00:00.000Z',
     },
   );
-  markSnapshotVerified(registry, TEXT_GENERATION_CONFIG.instanceId);
+  markSnapshotVerified(registry, config.instanceId);
   return registry;
 }
 
@@ -561,119 +564,53 @@ describe('Provider settings registry', () => {
     expect(published).toHaveLength(1);
   });
 
-  test('stops a temporary text-generation session when its signal is aborted', async () => {
-    let resolveTurnStarted!: () => void;
-    const turnStarted = new Promise<void>((resolve) => {
-      resolveTurnStarted = resolve;
-    });
-    let stoppedSessions = 0;
+  test('resolves an isolated commit-message launch without starting a Provider session', () => {
+    let sessionCalls = 0;
     const adapter = {
       kind: TEXT_GENERATION_CONFIG.kind,
       config: TEXT_GENERATION_CONFIG,
-      startSession: async () => ({}),
-      sendTurn: async (input: { threadId: string }) => {
-        resolveTurnStarted();
-        return { threadId: input.threadId, turnId: 'turn-1' };
-      },
-      stopSession: async () => {
-        stoppedSessions += 1;
+      startSession: async () => {
+        sessionCalls += 1;
+        return {} as ProviderSession;
       },
     } as unknown as ProviderAdapter;
     const registry = createTextGenerationRegistry(adapter);
-    const controller = new AbortController();
-    const generation = registry.generateText(
-      { instanceId: TEXT_GENERATION_CONFIG.instanceId, model: 'gpt-5' },
-      '/trusted/workspace',
-      'prompt',
-      controller.signal,
-    );
-
-    await turnStarted;
-    controller.abort();
-
-    await expect(generation).rejects.toMatchObject({ code: 'TEXT_GENERATION_CANCELLED' });
-    expect(stoppedSessions).toBe(1);
+    expect(
+      registry.resolveCommitMessageLaunch({
+        instanceId: TEXT_GENERATION_CONFIG.instanceId,
+        model: 'gpt-5',
+      }),
+    ).toMatchObject({
+      kind: 'codex',
+      executable: 'codex',
+      selection: { instanceId: 'codex', model: 'gpt-5' },
+    });
+    expect(sessionCalls).toBe(0);
   });
 
-  test('settles cancellation during session startup and stops a session that starts later', async () => {
-    let resolveSessionStartup!: (session: unknown) => void;
-    const pendingSession = new Promise<unknown>((resolve) => {
-      resolveSessionStartup = resolve;
+  test('preserves OpenCode server attachment and credentials for commit-message generation', () => {
+    const config = ProviderInstanceConfigSchema.parse({
+      instanceId: 'opencode-remote-generation',
+      kind: 'opencode',
+      displayName: 'Remote OpenCode',
+      enabled: true,
+      binaryPath: '/opt/tools/opencode',
+      serverUrl: 'http://agent:p%40ss@127.0.0.1:4096',
     });
-    let sentTurns = 0;
-    let stoppedSessions = 0;
-    const adapter = {
-      kind: TEXT_GENERATION_CONFIG.kind,
-      config: TEXT_GENERATION_CONFIG,
-      startSession: () => pendingSession,
-      sendTurn: async () => {
-        sentTurns += 1;
-        return {};
+    const adapter = { kind: config.kind, config } as unknown as ProviderAdapter;
+    const registry = createTextGenerationRegistry(adapter, config);
+
+    expect(
+      registry.resolveCommitMessageLaunch({ instanceId: config.instanceId, model: 'gpt-5' }),
+    ).toMatchObject({
+      kind: 'opencode',
+      executable: '/opt/tools/opencode',
+      serverUrl: 'http://127.0.0.1:4096/',
+      environment: {
+        OPENCODE_SERVER_USERNAME: 'agent',
+        OPENCODE_SERVER_PASSWORD: 'p@ss',
       },
-      stopSession: async () => {
-        stoppedSessions += 1;
-      },
-    } as unknown as ProviderAdapter;
-    const registry = createTextGenerationRegistry(adapter);
-    const controller = new AbortController();
-    const generation = registry.generateText(
-      { instanceId: TEXT_GENERATION_CONFIG.instanceId, model: 'gpt-5' },
-      '/trusted/workspace',
-      'prompt',
-      controller.signal,
-    );
-
-    controller.abort();
-
-    await expect(generation).rejects.toMatchObject({ code: 'TEXT_GENERATION_CANCELLED' });
-    expect(sentTurns).toBe(0);
-    expect(stoppedSessions).toBe(0);
-
-    resolveSessionStartup({});
-    await pendingSession;
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(stoppedSessions).toBe(1);
-  });
-
-  test('keeps cancellation when a pending session startup later fails', async () => {
-    let rejectSessionStartup!: (reason: unknown) => void;
-    const pendingSession = new Promise<unknown>((_resolve, reject) => {
-      rejectSessionStartup = reject;
     });
-    let sentTurns = 0;
-    let stoppedSessions = 0;
-    const adapter = {
-      kind: TEXT_GENERATION_CONFIG.kind,
-      config: TEXT_GENERATION_CONFIG,
-      startSession: () => pendingSession,
-      sendTurn: async () => {
-        sentTurns += 1;
-        return {};
-      },
-      stopSession: async () => {
-        stoppedSessions += 1;
-      },
-    } as unknown as ProviderAdapter;
-    const registry = createTextGenerationRegistry(adapter);
-    const controller = new AbortController();
-    const generation = registry.generateText(
-      { instanceId: TEXT_GENERATION_CONFIG.instanceId, model: 'gpt-5' },
-      '/trusted/workspace',
-      'prompt',
-      controller.signal,
-    );
-
-    controller.abort();
-
-    await expect(generation).rejects.toMatchObject({ code: 'TEXT_GENERATION_CANCELLED' });
-    rejectSessionStartup(new Error('Session startup failed after cancellation.'));
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(sentTurns).toBe(0);
-    expect(stoppedSessions).toBe(0);
   });
 
   test('limits update discovery to the refreshed Provider instance', async () => {
@@ -1325,10 +1262,7 @@ describe('Provider settings registry', () => {
       'error',
     ] as const) {
       snapshots.set(configs[0]!.instanceId, { ...preferredSnapshot, status });
-      expect(registry.resolveCommitMessageSelection()).toEqual({
-        instanceId: configs[1]!.instanceId,
-        model: 'claude-ready',
-      });
+      expect(registry.resolveCommitMessageSelection()).toBeNull();
       expect(registry.resolveDefaultChatSelection()).toEqual({
         instanceId: configs[1]!.instanceId,
         model: 'claude-ready',

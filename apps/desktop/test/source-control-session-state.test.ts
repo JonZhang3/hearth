@@ -37,7 +37,6 @@ describe('Source Control composer session state', () => {
     generation.resolve({
       status: 'completed',
       message: 'feat: retain state',
-      source: 'working-tree',
     });
     await pending;
 
@@ -57,25 +56,24 @@ describe('Source Control composer session state', () => {
 
     const pending = generateSourceControlCommitMessage(workspaceId);
     setSourceControlCommitMessage(workspaceId, 'manual edit');
-    generation.resolve({ status: 'completed', message: 'generated', source: 'staged' });
+    generation.resolve({ status: 'completed', message: 'generated' });
     await pending;
 
     expect(getSourceControlComposerState(workspaceId).message).toBe('manual edit');
   });
 
   test('returns and installs a fresh generated message for an explicit quick commit', async () => {
-    let requestedScope: string | undefined;
+    let requestedWorkspaceId: string | undefined;
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: {
         hearth: {
           providers: {
-            generateCommitMessage: async (input: { scope: string }) => {
-              requestedScope = input.scope;
+            generateCommitMessage: async (input: { workspaceId: string }) => {
+              requestedWorkspaceId = input.workspaceId;
               return {
                 status: 'completed',
                 message: 'feat: generated fresh',
-                source: 'working-tree',
               };
             },
           },
@@ -86,11 +84,10 @@ describe('Source Control composer session state', () => {
 
     const message = await generateSourceControlCommitMessage(workspaceId, {
       replaceDraft: 'always',
-      scope: 'working-tree',
     });
 
     expect(message).toBe('feat: generated fresh');
-    expect(requestedScope).toBe('working-tree');
+    expect(requestedWorkspaceId).toBe(workspaceId);
     expect(getSourceControlComposerState(workspaceId).message).toBe('feat: generated fresh');
   });
 });

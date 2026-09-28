@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  DEFAULT_COMMIT_MESSAGE_PROMPT,
   ModelSelectionSchema,
   ProviderApplicationSettingsSchema,
   ProviderInstanceConfigSchema,
@@ -8,7 +7,6 @@ import {
   ProviderMaintenancePrepareInputSchema,
   ProviderModelSchema,
   ProviderResumeCursorSchema,
-  ThreadIdSchema,
   type ModelSelection,
   type ProviderApplicationSettings,
   type ProviderApplicationSettingsPatch,
@@ -84,10 +82,19 @@ export interface ProviderTerminalLaunch {
   environment: Record<string, string>;
 }
 
+/** Describes one isolated non-interactive Provider CLI invocation. */
+export interface CommitMessageProviderLaunch {
+  kind: ProviderInstanceConfig['kind'];
+  displayName: string;
+  executable: string;
+  environment: Record<string, string>;
+  /** Credential-free OpenCode server URL used by one attached CLI invocation. */
+  serverUrl?: string;
+  selection: ModelSelection;
+}
+
 // Provider probes must not keep Settings RPC requests pending indefinitely.
 const DEFAULT_PROVIDER_PROBE_TIMEOUT_MS = 10_000;
-const TEXT_GENERATION_TIMEOUT_MS = 60_000;
-const TEXT_GENERATION_OUTPUT_LIMIT = 32 * 1024;
 const UPDATE_REFRESH_INTERVAL_MS = 5 * 60_000;
 
 const DEFAULT_PROVIDERS: ReadonlyArray<ProviderInstanceConfig> = [
@@ -122,6 +129,19 @@ const DEFAULT_PROVIDERS: ReadonlyArray<ProviderInstanceConfig> = [
 ];
 const DEFAULT_PROVIDER_IDS = new Set(DEFAULT_PROVIDERS.map(({ instanceId }) => instanceId));
 const PROVIDER_KIND_ORDER = new Map(DEFAULT_PROVIDERS.map(({ kind }, index) => [kind, index]));
+
+function resolveOpenCodeServerUrl(
+  config: ProviderInstanceConfig,
+  environment: Record<string, string>,
+): string | undefined {
+  if (config.kind !== 'opencode' || !config.serverUrl) return undefined;
+  const url = new URL(config.serverUrl);
+  if (url.username) environment.OPENCODE_SERVER_USERNAME = decodeURIComponent(url.username);
+  if (url.password) environment.OPENCODE_SERVER_PASSWORD = decodeURIComponent(url.password);
+  url.username = '';
+  url.password = '';
+  return url.toString();
+}
 
 interface ProviderRegistryStorage {
   upsertProvider(config: ProviderInstanceConfig): void;
@@ -308,25 +328,26 @@ export class ProviderRegistry {
     return config;
   }
 
-  /** Resolves an interactive CLI launch entirely inside Runtime-owned configuration. */
-  resolveTerminalLaunch(instanceId: ProviderInstanceId, cwd: string): ProviderTerminalLaunch {
-    const baseConfig = this.assertTerminalLaunchable(instanceId);
+  /** Applies the active managed account to a Provider config and builds its CLI environment. */
+  private resolveExecutionEnvironment(baseConfig: ProviderInstanceConfig) {
     const execution = this.accounts?.resolveExecution(baseConfig) ?? {
       accountId: null,
       config: baseConfig,
       environmentOverrides: {},
     };
-    const config = execution.config;
-    const environment = providerTerminalEnvironment(config, execution.environmentOverrides);
-    let openCodeUrl: string | undefined;
-    if (config.kind === 'opencode' && config.serverUrl) {
-      const url = new URL(config.serverUrl);
-      if (url.username) environment.OPENCODE_SERVER_USERNAME = decodeURIComponent(url.username);
-      if (url.password) environment.OPENCODE_SERVER_PASSWORD = decodeURIComponent(url.password);
-      url.username = '';
-      url.password = '';
-      openCodeUrl = url.toString();
-    }
+    return {
+      accountId: execution.accountId,
+      config: execution.config,
+      environment: providerTerminalEnvironment(execution.config, execution.environmentOverrides),
+    };
+  }
+
+  /** Resolves an interactive CLI launch entirely inside Runtime-owned configuration. */
+  resolveTerminalLaunch(instanceId: ProviderInstanceId, cwd: string): ProviderTerminalLaunch {
+    const { accountId, config, environment } = this.resolveExecutionEnvironment(
+      this.assertTerminalLaunchable(instanceId),
+    );
+    const openCodeUrl = resolveOpenCodeServerUrl(config, environment);
     const args =
       config.kind === 'claude'
         ? [...config.launchArgs]
@@ -335,7 +356,7 @@ export class ProviderRegistry {
           : [];
     return {
       agent: config.kind,
-      accountId: execution.accountId,
+      accountId,
       executable: config.binaryPath,
       args,
       environment,
@@ -479,7 +500,7 @@ export class ProviderRegistry {
       ...current,
       ...patch,
       ...(patch.commitMessagePrompt !== undefined
-        ? { commitMessagePrompt: patch.commitMessagePrompt.trim() || DEFAULT_COMMIT_MESSAGE_PROMPT }
+        ? { commitMessagePrompt: patch.commitMessagePrompt.trim() }
         : {}),
     });
     if (patch.defaultChatModel && !this.isKnownSelection(patch.defaultChatModel, true)) {
@@ -504,7 +525,7 @@ export class ProviderRegistry {
   resolveCommitMessageSelection(): ModelSelection | null {
     const preferred = this.storage.getProviderApplicationSettings().commitMessageModel;
     if (!preferred) return null;
-    return this.resolveOperationalSelection(preferred) ?? this.firstOperationalSelection();
+    return this.resolveOperationalSelection(preferred);
   }
 
   /** Resolves the application default for a newly created Chat without rewriting a stale preference. */
@@ -534,163 +555,29 @@ export class ProviderRegistry {
     return result;
   }
 
-  /** Runs a bounded, temporary read-only Provider turn and returns assistant text only. */
-  async generateText(
-    selection: ModelSelection,
-    cwd: string,
-    prompt: string,
-    signal?: AbortSignal,
-  ): Promise<string> {
+  /** Resolves the selected Provider without acquiring or inheriting a Chat session. */
+  resolveCommitMessageLaunch(selection: ModelSelection): CommitMessageProviderLaunch {
     const resolvedSelection = this.resolveOperationalSelection(selection);
     if (!resolvedSelection)
       throw new HearthRuntimeError(
         'MODEL_NOT_FOUND',
-        'The selected text generation model is unavailable.',
+        'The selected commit-message model is unavailable.',
       );
-    const adapter = this.get(resolvedSelection.instanceId);
-    if (signal?.aborted)
+    const adapter = this.adapters.get(resolvedSelection.instanceId);
+    if (!adapter)
       throw new HearthRuntimeError(
-        'TEXT_GENERATION_CANCELLED',
-        'Commit-message generation was cancelled.',
-        true,
-        adapter.kind,
+        'PROVIDER_NOT_FOUND',
+        `Provider instance ${resolvedSelection.instanceId} is not configured.`,
       );
-    const threadId = ThreadIdSchema.parse(randomUUID());
-    let output = '';
-    let timeout: NodeJS.Timeout | undefined;
-    let resolveCompletion!: (value: string) => void;
-    let rejectCompletion!: (reason: unknown) => void;
-    const completion = new Promise<string>((resolve, reject) => {
-      resolveCompletion = resolve;
-      rejectCompletion = reject;
-      timeout = setTimeout(
-        () =>
-          reject(
-            new HearthRuntimeError(
-              'TEXT_GENERATION_TIMEOUT',
-              'Text generation timed out.',
-              true,
-              adapter.kind,
-            ),
-          ),
-        TEXT_GENERATION_TIMEOUT_MS,
-      );
-    });
-    let rejectCancellation!: (reason: unknown) => void;
-    const cancellation = new Promise<never>((_resolve, reject) => {
-      rejectCancellation = reject;
-    });
-    void cancellation.catch(() => undefined);
-    const handleAbort = (): void => {
-      rejectCancellation(
-        new HearthRuntimeError(
-          'TEXT_GENERATION_CANCELLED',
-          'Commit-message generation was cancelled.',
-          true,
-          adapter.kind,
-        ),
-      );
+    const { config, environment } = this.resolveExecutionEnvironment(adapter.config);
+    return {
+      kind: config.kind,
+      displayName: config.displayName,
+      executable: config.binaryPath,
+      environment,
+      serverUrl: resolveOpenCodeServerUrl(config, environment),
+      selection: resolvedSelection,
     };
-    signal?.addEventListener('abort', handleAbort, { once: true });
-    const unsubscribe = this.eventBus.on(({ event }) => {
-      if (!('threadId' in event) || event.threadId !== threadId) return;
-      if (
-        event.type === 'content.delta' &&
-        event.payload.stream === 'assistant' &&
-        typeof event.payload.delta === 'string'
-      ) {
-        output += event.payload.delta;
-        if (output.length > TEXT_GENERATION_OUTPUT_LIMIT) {
-          rejectCompletion(
-            new HearthRuntimeError(
-              'TEXT_GENERATION_OUTPUT_LIMIT',
-              'Generated text exceeded the output limit.',
-              false,
-              adapter.kind,
-            ),
-          );
-        }
-      }
-      if (event.type === 'approval.requested' || event.type === 'userInput.requested') {
-        rejectCompletion(
-          new HearthRuntimeError(
-            'TEXT_GENERATION_INTERACTION_REQUIRED',
-            'Text generation attempted an interactive action.',
-            false,
-            adapter.kind,
-          ),
-        );
-      } else if (event.type === 'turn.completed') resolveCompletion(output);
-      else if (event.type === 'turn.failed' || event.type === 'turn.interrupted') {
-        rejectCompletion(
-          new HearthRuntimeError(
-            'TEXT_GENERATION_FAILED',
-            typeof event.payload.message === 'string'
-              ? event.payload.message
-              : 'Text generation failed.',
-            true,
-            adapter.kind,
-          ),
-        );
-      }
-    });
-    let sessionStarted = false;
-    let sessionStartup: ReturnType<ProviderAdapter['startSession']> | undefined;
-    try {
-      sessionStartup = adapter
-        .startSession({
-          threadId,
-          providerInstanceId: resolvedSelection.instanceId,
-          cwd,
-          runtimeMode:
-            this.snapshots.get(resolvedSelection.instanceId)?.defaultRuntimeMode ??
-            'provider-default',
-          modelSelection: resolvedSelection,
-        })
-        .then((session) => {
-          sessionStarted = true;
-          return session;
-        });
-      await Promise.race([sessionStartup, cancellation]);
-      if (signal?.aborted)
-        throw new HearthRuntimeError(
-          'TEXT_GENERATION_CANCELLED',
-          'Commit-message generation was cancelled.',
-          true,
-          adapter.kind,
-        );
-      await Promise.race([
-        adapter.sendTurn({
-          threadId,
-          input: prompt,
-          modelSelection: resolvedSelection,
-          interactionMode: 'plan',
-        }),
-        cancellation,
-      ]);
-      const result = (await Promise.race([completion, cancellation])).trim();
-      if (!result)
-        throw new HearthRuntimeError(
-          'TEXT_GENERATION_EMPTY',
-          'The Provider returned an empty response.',
-          true,
-          adapter.kind,
-        );
-      return result;
-    } finally {
-      signal?.removeEventListener('abort', handleAbort);
-      if (timeout) clearTimeout(timeout);
-      unsubscribe();
-      if (sessionStarted) {
-        await adapter.stopSession(threadId).catch(() => undefined);
-      } else if (sessionStartup) {
-        // Cancellation may settle before the Adapter registers its Session, so release any Session that starts later.
-        void sessionStartup.then(
-          () => adapter.stopSession(threadId).catch(() => undefined),
-          () => undefined,
-        );
-      }
-    }
   }
 
   get(instanceId: ProviderInstanceId, accountId?: ProviderAccountId | null): ProviderAdapter {

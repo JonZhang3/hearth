@@ -573,11 +573,8 @@ export const ProviderSettingsPatchSchema = z.object({
 });
 export type ProviderSettingsPatch = z.infer<typeof ProviderSettingsPatchSchema>;
 
-/** Provides replaceable writing instructions while Runtime keeps safety and Git context constraints fixed. */
-export const DEFAULT_COMMIT_MESSAGE_PROMPT = [
-  'Write a concise Git commit message that accurately describes the supplied changes.',
-  'Explain the reason for the changes when useful, without repeating the patch or adding Git trailers.',
-].join('\n');
+/** Optional user instructions appended after the fixed commit-message rules. */
+export const DEFAULT_COMMIT_MESSAGE_PROMPT = '';
 /** Bounds application-wide prompt persistence and Provider request size. */
 export const MAX_COMMIT_MESSAGE_PROMPT_LENGTH = 4_000;
 
@@ -638,10 +635,7 @@ export const ProviderMaintenanceResultSchema = z.object({
 export type ProviderMaintenanceResult = z.infer<typeof ProviderMaintenanceResultSchema>;
 
 export const GenerateCommitMessageInputSchema = z
-  .object({
-    workspaceId: z.string().min(1).brand<'WorkspaceId'>(),
-    scope: z.enum(['auto', 'staged', 'working-tree']).default('auto'),
-  })
+  .object({ workspaceId: z.string().min(1).brand<'WorkspaceId'>() })
   .strict();
 export type GenerateCommitMessageInput = z.infer<typeof GenerateCommitMessageInputSchema>;
 export const CancelCommitMessageGenerationInputSchema = z
@@ -662,8 +656,7 @@ export const GenerateCommitMessageResultSchema = z.discriminatedUnion('status', 
     message: z
       .string()
       .min(1)
-      .max(32 * 1024),
-    source: z.enum(['staged', 'working-tree']),
+      .max(4 * 1024 * 1024),
   }),
   z.object({
     status: z.literal('cancelled'),

@@ -344,7 +344,6 @@
     "generateCommitMessage": "コミットメッセージを生成",
     "cancelCommitMessageGeneration": "コミットメッセージの生成を停止",
     "cancelCommitMessageGenerationFailed": "コミットメッセージの生成を停止できませんでした。",
-    "generateCommitMessageDescription": "ステージ済みの変更を優先し、なければ作業ツリー全体を使用します。",
     "generateCommitMessageUnavailable": "Git とソース管理の設定でコミットメッセージモデルを選択してください。",
     "generateCommitMessageFailed": "コミットメッセージを生成できませんでした。",
     "commit": "コミット",
@@ -354,7 +353,6 @@
     "commitMessageOptional": "コミットメッセージ（任意）",
     "commitMessageAutoPlaceholder": "空欄の場合は自動生成",
     "manualCommitMessageRequired": "コミットメッセージを入力するか、設定でコミットメッセージモデルを構成してください。",
-    "includeUnstagedChanges": "ステージされていない変更を含める",
     "selectedChanges": "{{count}} 件の変更を選択中",
     "commitSucceededPushFailed": "コミットは成功しましたが、プッシュに失敗しました：{{error}}",
     "commitStagedChanges": "ステージ済みの変更をコミット",
@@ -1156,7 +1154,7 @@
       "commitMessageModel": "コミットメッセージモデル",
       "commitMessageModelDescription": "Git コミットメッセージの生成に使用するエージェント、モデル、推論 Effort を選択します。",
       "commitMessagePrompt": "コミットメッセージプロンプト",
-      "commitMessagePromptDescription": "生成するコミットメッセージの記述指示をカスタマイズします。空にすると既定の指示に戻ります。"
+      "commitMessagePromptDescription": "生成するコミットメッセージに任意の記述指示を追加します。"
     },
     "providerStatus": {
       "authenticated": "認証済み",

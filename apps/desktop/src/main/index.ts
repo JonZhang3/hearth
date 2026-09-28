@@ -154,6 +154,7 @@ import { isAllowedBrowserGuestUrl, isAllowedBrowserPartition } from './browser-g
 import { BrowserGuestManager } from './browser-guest-manager';
 import { createApplicationMenuTemplate } from './application-menu';
 import { resolveRuntimeModuleSearchPath } from './runtime-module-search-path';
+import { sanitizeRuntimeEnvironment } from './runtime-environment';
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string;
 declare const MAIN_WINDOW_VITE_NAME: string;
@@ -541,7 +542,7 @@ function startRuntime(): void {
   const child = utilityProcess.fork(path.join(__dirname, 'runtime.js'), [], {
     serviceName: 'Hearth Runtime',
     stdio: 'pipe',
-    env: {
+    env: sanitizeRuntimeEnvironment({
       ...process.env,
       HEARTH_DATA_ROOT: hearthDataRoot,
       HEARTH_WORK_ROOT: hearthWorkRoot,
@@ -550,7 +551,7 @@ function startRuntime(): void {
         process.resourcesPath,
         process.env.NODE_PATH,
       ),
-    },
+    }),
   });
 
   child.stdout?.on('data', (chunk: Buffer) =>

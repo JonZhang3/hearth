@@ -1516,12 +1516,10 @@ describe('runtime contracts', () => {
       GenerateCommitMessageResultSchema.parse({
         status: 'completed',
         message: 'Update docs',
-        source: 'staged',
       }),
     ).toEqual({
       status: 'completed',
       message: 'Update docs',
-      source: 'staged',
     });
   });
 

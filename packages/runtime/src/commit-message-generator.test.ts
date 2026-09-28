@@ -5,8 +5,30 @@ import { CommitMessageGenerator } from './commit-message-generator.ts';
 import { HearthRuntimeError } from './errors.ts';
 import type { GitManager } from './git-manager.ts';
 import type { ProviderRegistry } from './provider-registry.ts';
+import type { CommitMessageTextGenerator } from './commit-message-text-generator.ts';
 
 const workspaceId = WorkspaceIdSchema.parse('10000000-0000-4000-8000-000000000001');
+
+function createGenerator(providers: ProviderRegistry, git: GitManager): CommitMessageGenerator {
+  const providerDouble = providers as unknown as {
+    resolveCommitMessageLaunch?: (selection: unknown) => unknown;
+  };
+  providerDouble.resolveCommitMessageLaunch ??= (selection) => ({ selection });
+  const textGenerator = {
+    generate: async (_launch: unknown, cwd: string, prompt: string, signal: AbortSignal) =>
+      (
+        providers as unknown as {
+          generateText: (
+            selection: unknown,
+            cwd: string,
+            prompt: string,
+            signal: AbortSignal,
+          ) => Promise<string>;
+        }
+      ).generateText(undefined, cwd, prompt, signal),
+  } as CommitMessageTextGenerator;
+  return new CommitMessageGenerator(providers, git, textGenerator);
+}
 
 describe('commit message generation', () => {
   test('uses Runtime-owned context and preserves complete plain-text output', async () => {
@@ -26,24 +48,20 @@ describe('commit message generation', () => {
     const git = {
       getWorkspacePath: () => '/trusted/workspace',
       commitMessageContext: async () => ({
-        source: 'staged' as const,
         branch: 'feature/provider-settings',
         summary: '1 file changed',
         patch: 'diff --git a/a.ts b/a.ts',
       }),
     } as unknown as GitManager;
 
-    await expect(new CommitMessageGenerator(providers, git).generate(workspaceId)).resolves.toEqual(
-      {
-        status: 'completed',
-        message: 'Update Provider settings.\n\nKeep the configuration consistent.',
-        source: 'staged',
-      },
-    );
+    await expect(createGenerator(providers, git).generate(workspaceId)).resolves.toEqual({
+      status: 'completed',
+      message: 'Update Provider settings\n\nKeep the configuration consistent.',
+    });
     expect(prompt).toContain('Branch: feature/provider-settings');
-    expect(prompt).toContain('Writing instructions:\nUse a Conventional Commit subject.');
-    expect(prompt).toContain('Do not use tools, inspect files, or modify the workspace.');
-    expect(prompt).toContain('Return only the complete commit message as plain text.');
+    expect(prompt).toContain('Additional user prompt:\nUse a Conventional Commit subject.');
+    expect(prompt).toContain('Use only the staged changes below as context.');
+    expect(prompt).toContain('Return only the commit message text.');
     expect(prompt).not.toContain('one JSON object');
   });
 
@@ -58,9 +76,9 @@ describe('commit message generation', () => {
     } as unknown as ProviderRegistry;
     const git = {} as GitManager;
 
-    await expect(
-      new CommitMessageGenerator(providers, git).generate(workspaceId),
-    ).rejects.toMatchObject({ code: 'MODEL_NOT_FOUND' });
+    await expect(createGenerator(providers, git).generate(workspaceId)).rejects.toMatchObject({
+      code: 'MODEL_NOT_FOUND',
+    });
   });
 
   test('cancels only the active generation for the requested Workspace', async () => {
@@ -96,13 +114,12 @@ describe('commit message generation', () => {
     const git = {
       getWorkspacePath: () => '/trusted/workspace',
       commitMessageContext: async () => ({
-        source: 'staged' as const,
         branch: 'main',
         summary: '',
         patch: '',
       }),
     } as unknown as GitManager;
-    const generator = new CommitMessageGenerator(providers, git);
+    const generator = createGenerator(providers, git);
 
     const generation = generator.generate(workspaceId);
     await started;
@@ -134,13 +151,13 @@ describe('commit message generation', () => {
     } as unknown as ProviderRegistry;
     const git = {
       getWorkspacePath: () => '/trusted/workspace',
-      commitMessageContext: (_workspaceId: unknown, _scope: unknown, signal: AbortSignal) => {
+      commitMessageContext: (_workspaceId: unknown, signal: AbortSignal) => {
         contextSignal = signal;
         resolveContextStarted();
         return new Promise<never>(() => undefined);
       },
     } as unknown as GitManager;
-    const generator = new CommitMessageGenerator(providers, git);
+    const generator = createGenerator(providers, git);
 
     const generation = generator.generate(workspaceId);
     await contextStarted;
@@ -167,9 +184,7 @@ describe('commit message generation', () => {
       },
     } as unknown as GitManager;
 
-    await expect(
-      new CommitMessageGenerator(providers, git).generate(workspaceId),
-    ).rejects.toMatchObject({
+    await expect(createGenerator(providers, git).generate(workspaceId)).rejects.toMatchObject({
       code: 'GIT_OPERATION_FAILED',
     });
   });
@@ -187,15 +202,50 @@ describe('commit message generation', () => {
     const git = {
       getWorkspacePath: () => '/trusted/workspace',
       commitMessageContext: async () => ({
-        source: 'staged' as const,
         branch: 'main',
         summary: '',
         patch: 'diff',
       }),
     } as unknown as GitManager;
 
-    await expect(
-      new CommitMessageGenerator(providers, git).generate(workspaceId),
-    ).rejects.toMatchObject({ code: 'TEXT_GENERATION_INVALID' });
+    await expect(createGenerator(providers, git).generate(workspaceId)).rejects.toMatchObject({
+      code: 'TEXT_GENERATION_INVALID',
+    });
+  });
+
+  test('bounds staged patches and cleans one-shot CLI framing', async () => {
+    let prompt = '';
+    const providers = {
+      getApplicationSettings: () => ({
+        checkForUpdates: true,
+        commitMessageModel: { instanceId: 'pi', model: 'model' },
+        commitMessagePrompt: '',
+      }),
+      resolveCommitMessageSelection: () => ({ instanceId: 'pi', model: 'model' }),
+      generateText: async (_selection: unknown, _cwd: string, input: string) => {
+        prompt = input;
+        return 'Generating...\r\n```text\r\n- Improve generation.\r\n\r\nKeep it isolated.\r\n```';
+      },
+    } as unknown as ProviderRegistry;
+    const patch = [
+      `diff --git a/large-a b/large-a\n${'a'.repeat(150_000)}`,
+      `diff --git a/large-b b/large-b\n${'b'.repeat(150_000)}`,
+    ].join('\n');
+    const git = {
+      getWorkspacePath: () => '/trusted/workspace',
+      commitMessageContext: async () => ({
+        branch: 'main',
+        summary: 'M\tlarge-a\nM\tlarge-b',
+        patch,
+      }),
+    } as unknown as GitManager;
+
+    await expect(createGenerator(providers, git).generate(workspaceId)).resolves.toEqual({
+      status: 'completed',
+      message: 'Improve generation\n\nKeep it isolated.',
+    });
+    expect(Buffer.byteLength(prompt, 'utf8')).toBeLessThan(202_000);
+    expect(prompt).toContain('diff --git a/large-a');
+    expect(prompt).toContain('diff --git a/large-b');
   });
 });
