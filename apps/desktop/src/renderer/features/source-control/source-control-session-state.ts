@@ -67,6 +67,7 @@ export async function generateSourceControlCommitMessage(
   workspaceId: WorkspaceId,
   options: {
     replaceDraft?: 'if-unchanged' | 'always';
+    scope?: 'auto' | 'staged' | 'working-tree';
   } = {},
 ): Promise<string | undefined> {
   const generation = (generations.get(workspaceId) ?? 0) + 1;
@@ -76,6 +77,7 @@ export async function generateSourceControlCommitMessage(
   try {
     const result = await window.hearth.providers.generateCommitMessage({
       workspaceId,
+      scope: options.scope ?? 'auto',
     });
     if (generations.get(workspaceId) !== generation || result.status === 'cancelled')
       return undefined;

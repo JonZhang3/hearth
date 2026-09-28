@@ -349,6 +349,7 @@
     "commitMessageOptional": "Commit message (optional)",
     "commitMessageAutoPlaceholder": "Leave empty to generate automatically",
     "manualCommitMessageRequired": "Enter a commit message or configure a commit-message model in Settings.",
+    "includeUnstagedChanges": "Include unstaged changes",
     "selectedChanges": "{{count}} selected change(s)",
     "commitSucceededPushFailed": "The commit succeeded, but the push failed: {{error}}",
     "commitStagedChanges": "Commit staged changes",

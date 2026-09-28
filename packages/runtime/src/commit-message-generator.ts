@@ -26,7 +26,10 @@ export class CommitMessageGenerator {
     private readonly textGenerator: CommitMessageTextGenerator,
   ) {}
 
-  async generate(workspaceId: WorkspaceId): Promise<GenerateCommitMessageResult> {
+  async generate(
+    workspaceId: WorkspaceId,
+    scope: 'auto' | 'staged' | 'working-tree' = 'auto',
+  ): Promise<GenerateCommitMessageResult> {
     if (this.activeWorkspaces.has(workspaceId)) {
       throw new HearthRuntimeError(
         'TEXT_GENERATION_BUSY',
@@ -54,7 +57,7 @@ export class CommitMessageGenerator {
       const launch = this.providers.resolveCommitMessageLaunch(selection);
       const workspace = this.git.getWorkspacePath(workspaceId);
       const context = await Promise.race([
-        this.git.commitMessageContext(workspaceId, controller.signal),
+        this.git.commitMessageContext(workspaceId, scope, controller.signal),
         contextCancellation,
       ]);
       const response = await this.textGenerator.generate(
@@ -91,9 +94,10 @@ export class CommitMessageGenerator {
   }
 }
 
-/** Combines fixed commit rules, optional user instructions, and staged Git context. */
+/** Combines fixed commit rules, optional user instructions, and the selected Git context. */
 function buildPrompt(
   context: {
+    source: 'staged' | 'working-tree';
     branch: string | null;
     summary: string;
     patch: string;
@@ -108,15 +112,15 @@ function buildPrompt(
     '- First line: imperative mood, <= 72 chars, no trailing period.',
     '- Optional body: blank line, then short wrapped bullet points or prose explaining WHY.',
     '- Capture the primary user-visible or developer-visible change.',
-    '- Use only the staged changes below as context.',
+    `- Use only the ${context.source === 'staged' ? 'staged' : 'working tree'} changes below as context.`,
     '- Do not include "Co-authored-by" or other git trailers.',
     '',
     `Branch: ${context.branch ?? '(detached)'}`,
     '',
-    'Staged files:',
+    `${context.source === 'staged' ? 'Staged' : 'Working tree'} files:`,
     context.summary || '(not available)',
     '',
-    'Staged patch:',
+    `${context.source === 'staged' ? 'Staged' : 'Working tree'} patch:`,
     '```diff',
     context.patch
       ? truncatePatch(context.patch, COMMIT_MESSAGE_PATCH_BUDGET)

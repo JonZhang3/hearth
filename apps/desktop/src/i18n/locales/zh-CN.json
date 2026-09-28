@@ -345,6 +345,7 @@
     "commitMessageOptional": "提交消息（可选）",
     "commitMessageAutoPlaceholder": "留空将自动生成",
     "manualCommitMessageRequired": "请输入提交消息，或先在设置中配置提交消息模型。",
+    "includeUnstagedChanges": "包含未暂存的更改",
     "selectedChanges": "已选择 {{count}} 个更改",
     "commitSucceededPushFailed": "提交成功，但推送失败：{{error}}",
     "commitStagedChanges": "提交已暂存的更改",

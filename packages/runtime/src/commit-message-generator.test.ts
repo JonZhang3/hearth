@@ -48,6 +48,7 @@ describe('commit message generation', () => {
     const git = {
       getWorkspacePath: () => '/trusted/workspace',
       commitMessageContext: async () => ({
+        source: 'staged' as const,
         branch: 'feature/provider-settings',
         summary: '1 file changed',
         patch: 'diff --git a/a.ts b/a.ts',
@@ -114,6 +115,7 @@ describe('commit message generation', () => {
     const git = {
       getWorkspacePath: () => '/trusted/workspace',
       commitMessageContext: async () => ({
+        source: 'staged' as const,
         branch: 'main',
         summary: '',
         patch: '',
@@ -151,7 +153,7 @@ describe('commit message generation', () => {
     } as unknown as ProviderRegistry;
     const git = {
       getWorkspacePath: () => '/trusted/workspace',
-      commitMessageContext: (_workspaceId: unknown, signal: AbortSignal) => {
+      commitMessageContext: (_workspaceId: unknown, _scope: unknown, signal: AbortSignal) => {
         contextSignal = signal;
         resolveContextStarted();
         return new Promise<never>(() => undefined);
@@ -202,6 +204,7 @@ describe('commit message generation', () => {
     const git = {
       getWorkspacePath: () => '/trusted/workspace',
       commitMessageContext: async () => ({
+        source: 'staged' as const,
         branch: 'main',
         summary: '',
         patch: 'diff',
@@ -234,6 +237,7 @@ describe('commit message generation', () => {
     const git = {
       getWorkspacePath: () => '/trusted/workspace',
       commitMessageContext: async () => ({
+        source: 'staged' as const,
         branch: 'main',
         summary: 'M\tlarge-a\nM\tlarge-b',
         patch,

@@ -353,6 +353,7 @@
     "commitMessageOptional": "コミットメッセージ（任意）",
     "commitMessageAutoPlaceholder": "空欄の場合は自動生成",
     "manualCommitMessageRequired": "コミットメッセージを入力するか、設定でコミットメッセージモデルを構成してください。",
+    "includeUnstagedChanges": "ステージされていない変更を含める",
     "selectedChanges": "{{count}} 件の変更を選択中",
     "commitSucceededPushFailed": "コミットは成功しましたが、プッシュに失敗しました：{{error}}",
     "commitStagedChanges": "ステージ済みの変更をコミット",

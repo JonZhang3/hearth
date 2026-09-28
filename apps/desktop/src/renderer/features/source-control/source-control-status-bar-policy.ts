@@ -16,6 +16,7 @@ export interface SourceControlStatusBarPolicyInput {
 export interface SourceControlStatusBarPolicy {
   changeCount: number;
   hasStaged: boolean;
+  hasUnstaged: boolean;
   primary: {
     action: SourceControlStatusBarAction;
     disabled: boolean;
@@ -28,6 +29,9 @@ export function getSourceControlStatusBarPolicy(
 ): SourceControlStatusBarPolicy {
   const changeCount = new Set(input.entries.map((entry) => entry.path)).size;
   const hasStaged = input.entries.some((entry) => entry.area === 'staged');
+  const hasUnstaged = input.entries.some(
+    (entry) => entry.area === 'conflict' || entry.area === 'unstaged' || entry.area === 'untracked',
+  );
   const mutationBlocked =
     input.busy || input.generating || input.operation !== 'none' || !input.validated;
   const action: SourceControlStatusBarAction =
@@ -37,9 +41,10 @@ export function getSourceControlStatusBarPolicy(
   return {
     changeCount,
     hasStaged,
+    hasUnstaged,
     primary: {
       action,
-      disabled: mutationBlocked || (action === 'push' ? !canPush : !hasStaged),
+      disabled: mutationBlocked || (action === 'push' ? !canPush : changeCount === 0),
     },
   };
 }

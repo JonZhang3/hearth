@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
-import { lstat, open, readlink, realpath, stat } from 'node:fs/promises';
+import { lstat, open, readFile, readlink, realpath, stat } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { resolve } from 'node:path';
 
@@ -52,6 +52,7 @@ const execFileAsync = promisify(execFile);
 const GIT_TIMEOUT_MS = 30_000;
 const GIT_REMOTE_TIMEOUT_MS = 120_000;
 const GIT_OUTPUT_LIMIT = 16 * 1024 * 1024;
+const GIT_EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const GIT_DECORATION_LIMIT = 1_000;
 const GIT_HISTORY_PAGE_SIZE = 50;
 const GIT_REMOTE_HEAD_DECORATION = /^refs\/remotes\/[^/]+\/HEAD(?:\s+->\s+.+)?$/;
@@ -64,6 +65,7 @@ const GIT_WATCH_REFS_DIGEST_TICKS = 30;
 const GIT_CHANGE_DEBOUNCE_MS = 200;
 const COMMIT_CONTEXT_SUMMARY_LIMIT = 6 * 1024;
 const COMMIT_CONTEXT_READ_LIMIT = 10 * 1024 * 1024;
+const COMMIT_CONTEXT_FILE_LIMIT = 2 * 1024 * 1024;
 
 interface GitCommandResult {
   stdout: string;
@@ -196,8 +198,10 @@ export class GitManager {
   /** Builds a bounded text-only change context for commit-message generation. */
   async commitMessageContext(
     workspaceId: WorkspaceId,
+    scope: 'auto' | 'staged' | 'working-tree' = 'auto',
     signal?: AbortSignal,
   ): Promise<{
+    source: 'staged' | 'working-tree';
     branch: string | null;
     summary: string;
     patch: string;
@@ -206,7 +210,7 @@ export class GitManager {
     signal?.throwIfAborted();
     const statusOutput = await this.git(
       root,
-      ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no'],
+      ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'],
       GIT_TIMEOUT_MS,
       [],
       { signal },
@@ -214,34 +218,66 @@ export class GitManager {
     const status = this.parseStatus(statusOutput.stdout);
     this.updateWatchRefs(workspaceId, status.branch, status.upstream);
     const hasStaged = status.entries.some(({ area }) => area === 'staged');
-    if (!hasStaged)
+    const source = scope === 'auto' ? (hasStaged ? 'staged' : 'working-tree') : scope;
+    if (source === 'staged' && !hasStaged)
       throw new HearthRuntimeError(
         'GIT_NO_STAGED_CHANGES',
         'Stage changes before generating a commit message.',
         true,
       );
+    const baseline = status.head ?? GIT_EMPTY_TREE;
+    const diffArguments =
+      source === 'staged'
+        ? ['diff', '--cached', '--patch', '--no-color', '--no-ext-diff']
+        : ['diff', baseline, '--patch', '--no-color', '--no-ext-diff'];
+    const summaryArguments =
+      source === 'staged'
+        ? ['diff', '--cached', '--name-status']
+        : ['diff', baseline, '--name-status'];
     const [diff, statResult] = await Promise.all([
-      this.git(
-        root,
-        ['diff', '--cached', '--patch', '--no-color', '--no-ext-diff'],
-        GIT_TIMEOUT_MS,
-        [],
-        {
-          signal,
-          maxBuffer: COMMIT_CONTEXT_READ_LIMIT,
-          allowTruncatedOutput: true,
-        },
-      ),
-      this.git(root, ['diff', '--cached', '--name-status'], GIT_TIMEOUT_MS, [], {
+      this.git(root, diffArguments, GIT_TIMEOUT_MS, [], {
+        signal,
+        maxBuffer: COMMIT_CONTEXT_READ_LIMIT,
+        allowTruncatedOutput: true,
+      }),
+      this.git(root, summaryArguments, GIT_TIMEOUT_MS, [], {
         signal,
         maxBuffer: COMMIT_CONTEXT_READ_LIMIT,
       }),
     ]);
-    const summary = truncateUtf8(statResult.stdout.trim(), COMMIT_CONTEXT_SUMMARY_LIMIT);
+    let patch = diff.didHitOutputLimit ? '' : diff.stdout;
+    let summary = statResult.stdout;
+    if (source === 'working-tree') {
+      const canonicalRoot = await realpath(root);
+      const untracked = status.entries.filter(({ area }) => area === 'untracked');
+      summary += untracked.map(({ path }) => `\nA\t${path}`).join('');
+      for (const entry of untracked) {
+        signal?.throwIfAborted();
+        if (Buffer.byteLength(patch, 'utf8') >= COMMIT_CONTEXT_READ_LIMIT) break;
+        try {
+          const path = await resolveContainedEntryPath(canonicalRoot, entry.path);
+          const metadata = await stat(path);
+          if (!metadata.isFile() || metadata.size > COMMIT_CONTEXT_FILE_LIMIT) continue;
+          const content = await readFile(path, { signal });
+          if (content.includes(0)) continue;
+          patch += `\n\ndiff --git a/${entry.path} b/${entry.path}\nnew file mode 100644\n--- /dev/null\n+++ b/${entry.path}\n${content.toString('utf8')}`;
+        } catch (error) {
+          if (signal?.aborted) throw signal.reason;
+          // A worktree entry can disappear between status collection and context reading.
+        }
+      }
+    }
+    summary = truncateUtf8(summary.trim(), COMMIT_CONTEXT_SUMMARY_LIMIT);
+    if (!patch && !summary)
+      throw new HearthRuntimeError(
+        'GIT_NO_TEXT_CHANGES',
+        'No text changes are available for commit-message generation.',
+      );
     return {
+      source,
       branch: status.branch,
       summary,
-      patch: diff.didHitOutputLimit ? '' : diff.stdout,
+      patch,
     };
   }
 

@@ -28,6 +28,7 @@ describe('Source Control status bar policy', () => {
 
     expect(policy.changeCount).toBe(2);
     expect(policy.hasStaged).toBeTrue();
+    expect(policy.hasUnstaged).toBeTrue();
     expect(policy.primary).toEqual({ action: 'open-commit', disabled: false });
   });
 
@@ -59,13 +60,13 @@ describe('Source Control status bar policy', () => {
     ).toEqual({ action: 'open-commit', disabled: true });
   });
 
-  test('requires unstaged changes to be staged before opening the commit dialog', () => {
+  test('opens the commit dialog for unstaged changes that can be included', () => {
     expect(
       getSourceControlStatusBarPolicy({
         ...base,
         entries: [change('a.ts', 'unstaged')],
       }).primary.disabled,
-    ).toBeTrue();
+    ).toBeFalse();
   });
 
   test('blocks mutations while generation, mutation, recovery, or validation is incomplete', () => {

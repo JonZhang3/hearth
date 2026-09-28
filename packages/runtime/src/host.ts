@@ -430,7 +430,7 @@ export class RuntimeHost {
       case 'provider.maintenance.execute':
         return this.providers.executeMaintenance(request.params.resolutionId);
       case 'provider.generateCommitMessage':
-        return this.commitMessages.generate(request.params.workspaceId);
+        return this.commitMessages.generate(request.params.workspaceId, request.params.scope);
       case 'provider.cancelCommitMessageGeneration':
         return this.commitMessages.cancel(request.params.workspaceId);
       case 'chat.manage':

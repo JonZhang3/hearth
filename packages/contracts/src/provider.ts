@@ -635,7 +635,10 @@ export const ProviderMaintenanceResultSchema = z.object({
 export type ProviderMaintenanceResult = z.infer<typeof ProviderMaintenanceResultSchema>;
 
 export const GenerateCommitMessageInputSchema = z
-  .object({ workspaceId: z.string().min(1).brand<'WorkspaceId'>() })
+  .object({
+    workspaceId: z.string().min(1).brand<'WorkspaceId'>(),
+    scope: z.enum(['auto', 'staged', 'working-tree']).default('auto'),
+  })
   .strict();
 export type GenerateCommitMessageInput = z.infer<typeof GenerateCommitMessageInputSchema>;
 export const CancelCommitMessageGenerationInputSchema = z
