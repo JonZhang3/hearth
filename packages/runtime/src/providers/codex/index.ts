@@ -1231,8 +1231,25 @@ export class CodexAdapter implements ProviderAdapter {
       pending.method === 'mcpServer/elicitation/request'
         ? {
             action:
-              decision === 'accept' ? 'accept' : decision === 'decline' ? 'decline' : 'cancel',
-            ...(decision === 'accept' ? { content: {} } : {}),
+              decision === 'accept' ||
+              decision === 'acceptForSession' ||
+              decision === 'acceptAlways'
+                ? 'accept'
+                : decision === 'decline'
+                  ? 'decline'
+                  : 'cancel',
+            ...(decision === 'accept' ||
+            decision === 'acceptForSession' ||
+            decision === 'acceptAlways'
+              ? {
+                  content: {},
+                  ...(decision === 'acceptForSession'
+                    ? { _meta: { persist: 'session' } }
+                    : decision === 'acceptAlways'
+                      ? { _meta: { persist: 'always' } }
+                      : {}),
+                }
+              : {}),
           }
         : { decision },
     );
@@ -1474,6 +1491,7 @@ export class CodexAdapter implements ProviderAdapter {
     }
     const requestId = id();
     const request = asRecord(params);
+    const requestMeta = asRecord(request?._meta);
     const schema = asRecord(request?.requestedSchema);
     const fields = asRecord(schema?.properties);
     const elicitationForm =
@@ -1521,6 +1539,24 @@ export class CodexAdapter implements ProviderAdapter {
       return;
     }
     const record = parsed.data;
+    const elicitationDecisions =
+      method !== 'mcpServer/elicitation/request'
+        ? undefined
+        : request?.mode === 'url'
+          ? ['decline', 'cancel']
+          : [
+              'accept',
+              ...(requestMeta?.persist === 'session' ||
+              (Array.isArray(requestMeta?.persist) && requestMeta.persist.includes('session'))
+                ? ['acceptForSession']
+                : []),
+              ...(requestMeta?.persist === 'always' ||
+              (Array.isArray(requestMeta?.persist) && requestMeta.persist.includes('always'))
+                ? ['acceptAlways']
+                : []),
+              'decline',
+              'cancel',
+            ];
     context.pending.set(requestId, {
       rpcId,
       kind,
@@ -1529,11 +1565,8 @@ export class CodexAdapter implements ProviderAdapter {
       ...(schema ? { schema } : {}),
       ...(Array.isArray(record.availableDecisions)
         ? { decisions: record.availableDecisions }
-        : method === 'mcpServer/elicitation/request'
-          ? {
-              decisions:
-                request?.mode === 'url' ? ['decline', 'cancel'] : ['accept', 'decline', 'cancel'],
-            }
+        : elicitationDecisions
+          ? { decisions: elicitationDecisions }
           : {}),
     });
     const providerTurnId = readString(record, 'turnId') ?? context.providerTurnId;
@@ -1573,10 +1606,7 @@ export class CodexAdapter implements ProviderAdapter {
           method,
           params: questions ? { questions } : params,
           ...(method === 'mcpServer/elicitation/request' && !questions
-            ? {
-                options:
-                  request?.mode === 'url' ? ['decline', 'cancel'] : ['accept', 'decline', 'cancel'],
-              }
+            ? { options: elicitationDecisions }
             : {}),
         },
         refs,

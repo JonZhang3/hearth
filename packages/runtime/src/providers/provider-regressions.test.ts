@@ -2371,6 +2371,54 @@ test('Codex elicitation preserves scalar types and cancels unsupported nested fo
   expect(emitted.at(-1).type).toBe('runtime.warning');
 });
 
+test('Codex elicitation exposes and returns supported persistent approval scopes', async () => {
+  const adapter = new CodexAdapter(config('codex')) as any;
+  const emitted: any[] = [];
+  const replies: unknown[] = [];
+  adapter.queue.push = (event: unknown) => emitted.push(event);
+  const context = {
+    session: session('codex'),
+    pending: new Map(),
+    client: { respond: (...args: unknown[]) => replies.push(args) },
+  };
+  adapter.sessions.set(threadId, context);
+
+  adapter.handleServerRequest(context, 13, 'mcpServer/elicitation/request', {
+    mode: 'form',
+    _meta: { persist: ['session', 'always'] },
+    requestedSchema: { type: 'object', properties: {} },
+  });
+  expect(emitted[0].payload.options).toEqual([
+    'accept',
+    'acceptForSession',
+    'acceptAlways',
+    'decline',
+    'cancel',
+  ]);
+  await adapter.respondApproval({
+    threadId,
+    requestId: emitted[0].requestId,
+    decision: 'acceptForSession',
+  });
+  expect(replies[0]).toEqual([
+    13,
+    { action: 'accept', content: {}, _meta: { persist: 'session' } },
+  ]);
+
+  adapter.handleServerRequest(context, 14, 'mcpServer/elicitation/request', {
+    mode: 'form',
+    _meta: { persist: 'always' },
+    requestedSchema: { type: 'object', properties: {} },
+  });
+  expect(emitted[2].payload.options).toEqual(['accept', 'acceptAlways', 'decline', 'cancel']);
+  await adapter.respondApproval({
+    threadId,
+    requestId: emitted[2].requestId,
+    decision: 'acceptAlways',
+  });
+  expect(replies[1]).toEqual([14, { action: 'accept', content: {}, _meta: { persist: 'always' } }]);
+});
+
 test('Codex final text and native plans remain separate from tool calls', () => {
   const adapter = new CodexAdapter(config('codex')) as any;
   const emitted: any[] = [];

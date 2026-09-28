@@ -47,6 +47,7 @@
     "question": "回答が必要です",
     "accept": "今回のみ許可",
     "acceptForSession": "このセッションで許可",
+    "acceptAlways": "常に許可",
     "decline": "拒否",
     "cancel": "キャンセル",
     "confirm": "確認",

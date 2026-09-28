@@ -47,6 +47,7 @@
     "question": "Your input is required",
     "accept": "Allow once",
     "acceptForSession": "Allow for this session",
+    "acceptAlways": "Allow always",
     "decline": "Decline",
     "cancel": "Cancel",
     "confirm": "Confirm",

@@ -47,6 +47,7 @@
     "question": "需要你的回答",
     "accept": "允许本次",
     "acceptForSession": "在本会话中允许",
+    "acceptAlways": "始终允许",
     "decline": "拒绝",
     "cancel": "取消",
     "confirm": "确认",

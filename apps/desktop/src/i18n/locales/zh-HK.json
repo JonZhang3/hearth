@@ -47,6 +47,7 @@
     "question": "需要你的回答",
     "accept": "允許本次",
     "acceptForSession": "在本工作階段中允許",
+    "acceptAlways": "永遠允許",
     "decline": "拒絕",
     "cancel": "取消",
     "confirm": "確認",

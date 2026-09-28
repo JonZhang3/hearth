@@ -438,7 +438,7 @@ export const ProviderSessionSchema = z.object({
 export type ProviderSession = z.infer<typeof ProviderSessionSchema>;
 
 export const ApprovalDecisionSchema = z.union([
-  z.enum(['accept', 'acceptForSession', 'decline', 'cancel']),
+  z.enum(['accept', 'acceptForSession', 'acceptAlways', 'decline', 'cancel']),
   z.string().regex(/^option:\d+$/),
 ]);
 export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
