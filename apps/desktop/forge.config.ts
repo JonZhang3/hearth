@@ -111,6 +111,12 @@ const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
     appBundleId: macBundleId,
+    extendInfo: {
+      NSDocumentsFolderUsageDescription:
+        'Hearth allows terminal-launched developer tools to access files in Documents when you request it.',
+      NSDownloadsFolderUsageDescription:
+        'Hearth allows terminal-launched developer tools to access files in Downloads when you request it.',
+    },
     osxSign:
       process.platform === 'darwin'
         ? ({

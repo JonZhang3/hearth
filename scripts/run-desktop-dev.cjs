@@ -16,9 +16,10 @@ const repositoryRoot = path.resolve(__dirname, '..');
 const desktopRoot = path.join(repositoryRoot, 'apps', 'desktop');
 const desktopRequire = createRequire(path.join(desktopRoot, 'package.json'));
 const environment = { ...process.env };
-const macBundleId = 'ai.hearthwork';
+const macBundleId = 'ai.hearthwork.dev';
+const macHelperBundleId = `${macBundleId}.helper`;
 // Bump this value whenever the development bundle signing or validation policy changes.
-const macSignaturePolicyVersion = 4;
+const macSignaturePolicyVersion = 6;
 const electronLoadTimeoutMs = 5_000;
 delete environment.ELECTRON_RUN_AS_NODE;
 delete environment.ELECTRON_OVERRIDE_DIST_PATH;
@@ -94,6 +95,28 @@ function buildMacBundle({ sourceApp, targetApp, marker, expectedMarker, electron
     ['CFBundleIconFile', 'electron.icns'],
   ]) {
     execFileSync('/usr/bin/plutil', ['-replace', key, '-string', value, plist]);
+  }
+  for (const helperName of [
+    'Electron Helper.app',
+    'Electron Helper (GPU).app',
+    'Electron Helper (Plugin).app',
+    'Electron Helper (Renderer).app',
+  ]) {
+    const helperPlist = path.join(
+      targetApp,
+      'Contents',
+      'Frameworks',
+      helperName,
+      'Contents',
+      'Info.plist',
+    );
+    execFileSync('/usr/bin/plutil', [
+      '-replace',
+      'CFBundleIdentifier',
+      '-string',
+      macHelperBundleId,
+      helperPlist,
+    ]);
   }
   const applicationIcon = path.join(desktopRoot, 'assets', 'Hearth.icns');
   cpSync(applicationIcon, path.join(targetApp, 'Contents', 'Resources', 'Hearth.icns'));

@@ -71,6 +71,7 @@ import { hasTerminalScrollbarOverflow, resolveTerminalScrollLine } from './termi
 import { isTerminalPasteShortcut, resolveTerminalShortcutAction } from './terminal-shortcuts';
 import { createTerminalTabTitle } from './terminal-tab-title';
 import { parseTerminalCwd } from './terminal-cwd';
+import { presentTerminalViewport } from './terminal-viewport-present';
 import {
   shouldAttachTerminalWebgl,
   unsupportedTerminalCapabilityResponse,
@@ -581,7 +582,10 @@ export function TerminalTabView({
       }
       lastSequence = event.sequence;
       keyboardModeRef.current.scan(event.data);
-      terminal.write(event.data, () => acknowledge(event));
+      terminal.write(event.data, () => {
+        if (activeRef.current) presentTerminalViewport(terminal);
+        acknowledge(event);
+      });
     };
     const renderExit = () => {
       if (!hydrated || !exit || exitRenderedGeneration === outputLifecycle.generation) return;
@@ -626,6 +630,7 @@ export function TerminalTabView({
       if (disposed || sessionId !== id || !outputLifecycle.isCurrent(generation)) return false;
       terminal.reset();
       await new Promise<void>((resolve) => terminal.write(snapshot.ansi, resolve));
+      if (activeRef.current) presentTerminalViewport(terminal, { force: true });
       keyboardModeRef.current.restore(snapshot.keyboardFlags ?? 0, snapshot.screen);
       if (snapshot.keyboardFlags)
         await new Promise<void>((resolve) =>
@@ -983,7 +988,7 @@ export function TerminalTabView({
       }
       runtimeFitScheduler.runSynchronously();
       attachWebglAfterFit();
-      terminal.refresh(0, Math.max(0, terminal.rows - 1));
+      presentTerminalViewport(terminal, { force: true });
     };
     fitTerminalRef.current = synchronizeTerminalSurface;
     /** Keeps Provider startup behind a measured grid so terminal queries see final dimensions. */
