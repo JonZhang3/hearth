@@ -62,6 +62,7 @@
     "contextWindow": "Context usage",
     "totalProcessed": "Total processed",
     "running": "Running",
+    "planGenerating": "Running",
     "done": "Completed",
     "failed": "Failed",
     "resolved": "Stopped",

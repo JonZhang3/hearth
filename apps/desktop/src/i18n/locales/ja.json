@@ -62,6 +62,7 @@
     "contextWindow": "コンテキスト使用量",
     "totalProcessed": "処理済み合計",
     "running": "実行中",
+    "planGenerating": "実行中",
     "done": "完了",
     "failed": "失敗",
     "resolved": "停止済み",

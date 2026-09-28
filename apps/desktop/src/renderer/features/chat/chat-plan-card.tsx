@@ -271,7 +271,7 @@ export function ChatPlanCard({
             </h3>
             {streaming ? (
               <span className="shrink-0 text-xs text-muted-foreground">
-                {t('chatResponse.running')}
+                {t('chatResponse.planGenerating')}
               </span>
             ) : null}
           </div>
