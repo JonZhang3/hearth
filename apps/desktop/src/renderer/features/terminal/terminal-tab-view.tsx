@@ -72,6 +72,10 @@ import { isTerminalPasteShortcut, resolveTerminalShortcutAction } from './termin
 import { createTerminalTabTitle } from './terminal-tab-title';
 import { parseTerminalCwd } from './terminal-cwd';
 import {
+  shouldAttachTerminalWebgl,
+  unsupportedTerminalCapabilityResponse,
+} from './terminal-compatibility';
+import {
   createTerminalFileLinkProvider,
   isPrimaryTerminalLinkActivation,
   type TerminalFileLink,
@@ -500,6 +504,13 @@ export function TerminalTabView({
             setError(reason instanceof Error ? reason.message : String(reason));
         });
     };
+    const terminfoHandler = terminal.parser.registerDcsHandler(
+      { intermediates: '+', final: 'q' },
+      (query) => {
+        forwardInput(unsupportedTerminalCapabilityResponse(query));
+        return true;
+      },
+    );
     terminal.attachCustomKeyEventHandler((event) => {
       if (event.isComposing || event.key === 'Process') return true;
       if (isTerminalPasteShortcut(event, platform)) return false;
@@ -836,7 +847,14 @@ export function TerminalTabView({
 
     /** Attaches WebGL only after a measurable fit and repairs renderer metric changes. */
     function attachWebglAfterFit() {
-      if (disposed || webgl || webglDisabledAfterContextLoss || webglAttachFailed) return;
+      if (
+        !shouldAttachTerminalWebgl(platform) ||
+        disposed ||
+        webgl ||
+        webglDisabledAfterContextLoss ||
+        webglAttachFailed
+      )
+        return;
       try {
         const addon = new WebglAddon();
         addon.onContextLoss(() => {
@@ -1115,6 +1133,7 @@ export function TerminalTabView({
       links.dispose();
       fileLinks.dispose();
       cwdHandler.dispose();
+      terminfoHandler.dispose();
       fit.dispose();
       searchAddon.dispose();
       terminal.dispose();
