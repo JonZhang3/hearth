@@ -1,5 +1,23 @@
 {
   "toolDetails": { "command": "コマンド", "input": "入力", "output": "出力", "result": "結果" },
+  "scripts": {
+    "title": "コマンド",
+    "add": "コマンドを追加",
+    "edit": "コマンドを編集",
+    "delete": "コマンドを削除",
+    "cancel": "キャンセル",
+    "save": "保存",
+    "name": "名前",
+    "command": "コマンド",
+    "emptyTitle": "コマンドはありません",
+    "emptyMenuDescription": "このプロジェクトで繰り返し使うコマンドを保存します。",
+    "editorDescription": "コマンドは現在のワークスペースで既定の Shell を使って実行されます。",
+    "deleteTitle": "{{name}} を削除しますか？",
+    "deleteDescription": "このコマンドはプロジェクトから削除されます。",
+    "stop": "{{name}} を停止",
+    "stopTimeout": "コマンドを停止できませんでした。ターミナルを開いて続行してください。",
+    "state": { "starting": "起動中", "running": "実行中", "stopping": "停止中" }
+  },
   "planUi": {
     "label": "計画",
     "generating": "計画を生成中…",

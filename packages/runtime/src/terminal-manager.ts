@@ -69,6 +69,10 @@ import { TerminalOsc133Scanner } from './terminal-osc133.ts';
 import { TerminalInputBoundaryScanner } from './terminal-input-boundary.ts';
 import { TerminalOperationQueue } from './terminal-operation-queue.ts';
 import {
+  buildScriptCommandSubmission,
+  observeMarkerlessScriptForeground,
+} from './terminal-script-command.ts';
+import {
   removeTerminalAnnotationScreenshots,
   stageTerminalAnnotationScreenshots,
 } from './terminal-annotation-files.ts';
@@ -87,6 +91,8 @@ const TERMINAL_LINK_RESOLUTION_TTL_MS = 5 * 60_000;
 const MAX_TERMINAL_LINK_RESOLUTIONS = 256;
 const AGENT_FALLBACK_INSPECTION_MS = 2_000;
 const AGENT_TITLE_REFRESH_MS = 20_000;
+const SCRIPT_FALLBACK_INSPECTION_MS = 1_200;
+const SCRIPT_SHELL_READY_TIMEOUT_MS = 5_000;
 
 type AgentInspectionReason =
   'command-started' | 'command-finished' | 'input-boundary' | 'fallback' | 'audit' | 'visible';
@@ -170,6 +176,25 @@ interface ManagedSession {
   agentTitleRefreshPending: boolean;
   agentTitleRefreshedAt: number;
   linkResolutions: Map<string, TerminalLinkResolution>;
+  scriptRunId?: string;
+  scriptCommand?: string;
+  scriptLaunchArmed: boolean;
+  scriptPromptReady: boolean;
+  scriptCommandStarted: boolean;
+  scriptCompletionArmed: boolean;
+  scriptForegroundObserved: boolean;
+  scriptSubmitTimer?: ReturnType<typeof setTimeout>;
+  scriptInspectionTimer?: ReturnType<typeof setTimeout>;
+}
+
+interface PendingScriptLaunch {
+  runId: string;
+  command: string;
+}
+
+export interface TerminalScriptLifecycle {
+  started(runId: string, sessionId: TerminalSession['id']): void;
+  finished(runId: string): void;
 }
 
 /** Deep Runtime Module for PTY lifecycle, recovery state, output credit, and ownership. */
@@ -179,6 +204,8 @@ export class TerminalManager {
   private readonly sessionsByPane = new Map<string, string>();
   private readonly creates = new Map<string, Promise<TerminalCreateResult>>();
   private readonly pendingProviderLaunches = new Map<string, ProviderInstanceId>();
+  private readonly pendingScriptLaunches = new Map<string, PendingScriptLaunch>();
+  private readonly cancelledScriptLaunches = new Set<string>();
   private readonly adapters = new Map<string, ExecutionTargetAdapter>();
   private readonly history: TerminalHistoryStore;
   private readonly recoveryAttemptedPaneKeys = new Set<string>();
@@ -186,6 +213,7 @@ export class TerminalManager {
   private recoveryAuditRunning = false;
   // Shutdown owns recovery checkpoints once process teardown can begin.
   private shuttingDown = false;
+  private scriptLifecycle?: TerminalScriptLifecycle;
 
   constructor(
     private readonly runtimeInstanceId: RuntimeInstanceId,
@@ -320,6 +348,42 @@ export class TerminalManager {
       }
       this.syncFallbackInspection(managed);
     });
+  }
+
+  setScriptLifecycle(lifecycle: TerminalScriptLifecycle): void {
+    this.scriptLifecycle = lifecycle;
+  }
+
+  registerScriptLaunch(
+    input: Pick<TerminalCreateParams, 'workspaceId' | 'tabId' | 'paneId'> & PendingScriptLaunch,
+  ): void {
+    this.pendingScriptLaunches.set(this.paneKey(input), {
+      runId: input.runId,
+      command: input.command,
+    });
+  }
+
+  cancelScriptLaunch(runId: string): void {
+    let removed = false;
+    for (const [key, launch] of this.pendingScriptLaunches) {
+      if (launch.runId !== runId) continue;
+      this.pendingScriptLaunches.delete(key);
+      removed = true;
+    }
+    if (!removed) this.cancelledScriptLaunches.add(runId);
+  }
+
+  interruptScriptRun(runId: string): boolean {
+    const managed = [...this.sessions.values()].find(
+      (candidate) => candidate.scriptRunId === runId && candidate.session.state === 'running',
+    );
+    if (!managed) return false;
+    if (!managed.scriptCommandStarted) {
+      this.finishScriptRun(managed);
+      return true;
+    }
+    managed.process.write('\x03');
+    return true;
   }
 
   /** Renames one native Agent or closes its Pane without affecting sibling processes. */
@@ -457,6 +521,13 @@ export class TerminalManager {
     this.creates.set(paneKey, creation);
     try {
       return await creation;
+    } catch (error) {
+      const launch = this.pendingScriptLaunches.get(paneKey);
+      if (launch) {
+        this.pendingScriptLaunches.delete(paneKey);
+        this.scriptLifecycle?.finished(launch.runId);
+      }
+      throw error;
     } finally {
       this.creates.delete(paneKey);
     }
@@ -639,6 +710,11 @@ export class TerminalManager {
     const prefix = `${input.workspaceId}\0${input.tabId}\0`;
     for (const paneKey of this.pendingProviderLaunches.keys()) {
       if (paneKey.startsWith(prefix)) this.pendingProviderLaunches.delete(paneKey);
+    }
+    for (const [paneKey, launch] of this.pendingScriptLaunches) {
+      if (!paneKey.startsWith(prefix)) continue;
+      this.pendingScriptLaunches.delete(paneKey);
+      this.scriptLifecycle?.finished(launch.runId);
     }
     await Promise.allSettled(
       [...this.creates.entries()]
@@ -1023,6 +1099,8 @@ export class TerminalManager {
     const pendingProviderInstanceId =
       input.target.kind === 'local' ? this.pendingProviderLaunches.get(paneKey) : undefined;
     this.pendingProviderLaunches.delete(paneKey);
+    const pendingScriptLaunch =
+      input.target.kind === 'local' ? this.pendingScriptLaunches.get(paneKey) : undefined;
     let providerLaunch: ProviderTerminalLaunch | undefined;
     let providerLaunchFailureMessage: string | undefined;
     if (!recovery && pendingProviderInstanceId) {
@@ -1077,6 +1155,7 @@ export class TerminalManager {
         `Terminal target ${input.target.kind} is unavailable.`,
         true,
       );
+    this.pendingScriptLaunches.delete(paneKey);
     try {
       const bridgeInput = {
         workspaceId: input.workspaceId,
@@ -1194,12 +1273,37 @@ export class TerminalManager {
         exitQueued: false,
         forced: false,
         linkResolutions: new Map(),
+        scriptRunId: pendingScriptLaunch?.runId,
+        scriptCommand: pendingScriptLaunch?.command,
+        scriptLaunchArmed: false,
+        scriptPromptReady: false,
+        scriptCommandStarted: false,
+        scriptCompletionArmed: false,
+        scriptForegroundObserved: false,
         disposeData: () => {},
         disposeExit: () => {},
         disposeTitle: () => {},
         osc133: new TerminalOsc133Scanner(
-          () => this.scheduleAgentInspection(managed, 'command-started'),
-          () => this.scheduleAgentInspection(managed, 'command-finished'),
+          () => {
+            if (managed.scriptRunId && managed.scriptCommandStarted)
+              managed.scriptCompletionArmed = true;
+            this.scheduleAgentInspection(managed, 'command-started');
+          },
+          () => {
+            if (
+              managed.scriptRunId &&
+              managed.scriptCommandStarted &&
+              managed.scriptCompletionArmed
+            ) {
+              this.finishScriptRun(managed);
+            }
+            this.scheduleAgentInspection(managed, 'command-finished');
+          },
+          () => {
+            managed.scriptPromptReady = true;
+            managed.scriptCompletionArmed = true;
+            if (managed.scriptLaunchArmed) this.submitScriptCommand(managed);
+          },
         ),
         inputBoundary: new TerminalInputBoundaryScanner(),
         agentInspectionGeneration: 0,
@@ -1255,6 +1359,9 @@ export class TerminalManager {
         createdAt: running.createdAt,
       });
       this.publishSession(running);
+      if (pendingScriptLaunch && !this.cancelledScriptLaunches.delete(pendingScriptLaunch.runId)) {
+        this.armScriptLaunch(managed);
+      }
       this.syncFallbackInspection(managed);
       bridgeBinding?.replay();
       return {
@@ -1281,6 +1388,10 @@ export class TerminalManager {
                 : { status: 'none' },
       };
     } catch (error) {
+      if (pendingScriptLaunch) {
+        this.cancelledScriptLaunches.delete(pendingScriptLaunch.runId);
+        this.scriptLifecycle?.finished(pendingScriptLaunch.runId);
+      }
       const failed = TerminalSessionSchema.parse({
         ...creating,
         state: 'failed',
@@ -1377,6 +1488,7 @@ export class TerminalManager {
   /** Publishes the final sequence only after queued output has reached all retained representations. */
   private finishExited(managed: ManagedSession, code: number, signal?: number): void {
     if (managed.session.state === 'exited') return;
+    this.finishScriptRun(managed);
     const inferred = inferTerminalExit(managed.session.target, code, signal);
     const exit = managed.closingReason
       ? {
@@ -1417,11 +1529,13 @@ export class TerminalManager {
   }
 
   private cleanupManaged(managed: ManagedSession): void {
+    this.finishScriptRun(managed);
     managed.disposeData();
     managed.disposeExit();
     managed.disposeTitle();
     if (managed.agentInspectionTimer) clearTimeout(managed.agentInspectionTimer);
     if (managed.agentFallbackTimer) clearTimeout(managed.agentFallbackTimer);
+    if (managed.scriptInspectionTimer) clearTimeout(managed.scriptInspectionTimer);
     managed.agentTitleRefreshGeneration += 1;
     managed.model.dispose();
     managed.process.releaseOwnershipHelper();
@@ -1430,6 +1544,88 @@ export class TerminalManager {
     this.sessionsByPane.delete(this.paneKey(managed.session));
     this.ownership.remove(managed.session.id);
     this.history.setActive(managed.session.workspaceId, managed.session.paneId, false);
+  }
+
+  private finishScriptRun(managed: ManagedSession): void {
+    const runId = managed.scriptRunId;
+    if (!runId) return;
+    if (managed.scriptSubmitTimer) {
+      clearTimeout(managed.scriptSubmitTimer);
+      managed.scriptSubmitTimer = undefined;
+    }
+    if (managed.scriptInspectionTimer) {
+      clearTimeout(managed.scriptInspectionTimer);
+      managed.scriptInspectionTimer = undefined;
+    }
+    managed.scriptRunId = undefined;
+    managed.scriptCommand = undefined;
+    managed.scriptLaunchArmed = false;
+    managed.scriptPromptReady = false;
+    managed.scriptCommandStarted = false;
+    managed.scriptCompletionArmed = false;
+    managed.scriptForegroundObserved = false;
+    this.scriptLifecycle?.finished(runId);
+  }
+
+  /** Waits for the first prompt before submitting, with a bounded fallback for unknown shells. */
+  private armScriptLaunch(managed: ManagedSession): void {
+    managed.scriptLaunchArmed = true;
+    if (managed.scriptPromptReady) {
+      this.submitScriptCommand(managed);
+      return;
+    }
+    managed.scriptSubmitTimer = setTimeout(() => {
+      managed.scriptSubmitTimer = undefined;
+      this.submitScriptCommand(managed);
+    }, SCRIPT_SHELL_READY_TIMEOUT_MS);
+    managed.scriptSubmitTimer.unref?.();
+  }
+
+  private submitScriptCommand(managed: ManagedSession): void {
+    const runId = managed.scriptRunId;
+    const command = managed.scriptCommand;
+    if (!runId || command === undefined || managed.scriptCommandStarted) return;
+    if (managed.scriptSubmitTimer) {
+      clearTimeout(managed.scriptSubmitTimer);
+      managed.scriptSubmitTimer = undefined;
+    }
+    managed.scriptCommandStarted = true;
+    this.scriptLifecycle?.started(runId, managed.session.id);
+    managed.process.write(buildScriptCommandSubmission(command, managed.shellName));
+    if (!managed.process.commandMarkers) this.scheduleScriptInspection(managed);
+  }
+
+  /** Detects foreground completion when the local shell cannot emit command markers. */
+  private scheduleScriptInspection(managed: ManagedSession): void {
+    if (
+      managed.process.commandMarkers ||
+      managed.session.target.kind !== 'local' ||
+      managed.session.state !== 'running' ||
+      !managed.scriptRunId ||
+      this.sessions.get(managed.session.id) !== managed
+    )
+      return;
+    if (managed.scriptInspectionTimer) clearTimeout(managed.scriptInspectionTimer);
+    managed.scriptInspectionTimer = setTimeout(() => {
+      managed.scriptInspectionTimer = undefined;
+      void managed.process
+        .inspectForeground()
+        .then((observed) => {
+          if (!managed.scriptRunId || managed.session.state !== 'running') return;
+          const transition = observeMarkerlessScriptForeground(
+            managed.scriptForegroundObserved,
+            observed.kind,
+          );
+          managed.scriptForegroundObserved = transition.foregroundObserved;
+          if (transition.finished) {
+            this.finishScriptRun(managed);
+            return;
+          }
+          this.scheduleScriptInspection(managed);
+        })
+        .catch(() => this.scheduleScriptInspection(managed));
+    }, SCRIPT_FALLBACK_INSPECTION_MS);
+    managed.scriptInspectionTimer.unref?.();
   }
 
   private publishSession(session: TerminalSession): void {

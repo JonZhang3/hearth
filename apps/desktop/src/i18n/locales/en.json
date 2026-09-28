@@ -1,5 +1,23 @@
 {
   "toolDetails": { "command": "Command", "input": "Input", "output": "Output", "result": "Result" },
+  "scripts": {
+    "title": "Commands",
+    "add": "Add Command",
+    "edit": "Edit Command",
+    "delete": "Delete Command",
+    "cancel": "Cancel",
+    "save": "Save",
+    "name": "Name",
+    "command": "Command",
+    "emptyTitle": "No commands yet",
+    "emptyMenuDescription": "Save commands you use repeatedly for this Project.",
+    "editorDescription": "Commands run in the current Workspace using its default shell.",
+    "deleteTitle": "Delete {{name}}?",
+    "deleteDescription": "This command will be removed from the Project.",
+    "stop": "Stop {{name}}",
+    "stopTimeout": "The command did not stop. Open its Terminal to continue.",
+    "state": { "starting": "Starting", "running": "Running", "stopping": "Stopping" }
+  },
   "planUi": {
     "label": "Plan",
     "generating": "Generating plan…",

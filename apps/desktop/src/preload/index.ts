@@ -12,6 +12,7 @@ import {
   TerminalRuntimeEventSchema,
   ProviderChangedEventSchema,
   ProjectCloneProgressEventSchema,
+  ScriptRunsChangedEventSchema,
   type ApplicationSession,
   AvailableExternalApplicationSchema,
   type AvailableExternalApplication,
@@ -26,6 +27,15 @@ import {
   type ProjectRemoveInspection,
   type ProjectUpdateInput,
   type ProjectWithWorkspaces,
+  type ScriptCreateInput,
+  type ScriptDefinition,
+  type ScriptId,
+  type ScriptRun,
+  type ScriptRunInput,
+  type ScriptRunResult,
+  type ScriptRunsChangedEvent,
+  type ScriptStopResult,
+  type ScriptUpdateInput,
   type WorkspaceCreateInput,
   type WorkspaceCreateOptions,
   type WorkspaceCreateResult,
@@ -335,6 +345,17 @@ export interface HearthNotificationApi {
   onActivated(listener: (target: NotificationNavigationTarget) => void): () => void;
 }
 
+export interface HearthScriptsApi {
+  list(projectId: ProjectId): Promise<ScriptDefinition[]>;
+  create(input: ScriptCreateInput): Promise<ScriptDefinition>;
+  update(input: ScriptUpdateInput): Promise<ScriptDefinition>;
+  delete(scriptId: ScriptId): Promise<{ removed: boolean }>;
+  run(input: ScriptRunInput): Promise<ScriptRunResult>;
+  listRuns(workspaceId?: WorkspaceId): Promise<ScriptRun[]>;
+  stop(scriptId: ScriptId, workspaceId: WorkspaceId): Promise<ScriptStopResult>;
+  onRunsChanged(listener: (event: ScriptRunsChangedEvent) => void): () => void;
+}
+
 export interface HearthSshTargetApi {
   list(): Promise<SshTarget[]>;
   add(target: SshTargetCreate): Promise<SshTarget>;
@@ -489,6 +510,7 @@ export interface HearthDesktopApi {
   openExternal(url: string): Promise<void>;
   readonly clipboard: HearthClipboardApi;
   readonly terminal: HearthTerminalApi;
+  readonly scripts: HearthScriptsApi;
   readonly notifications: HearthNotificationApi;
   readonly providers: HearthProviderApi;
   readonly chat: HearthChatApi;
@@ -547,6 +569,25 @@ const terminal: HearthTerminalApi = {
     };
     ipcRenderer.on('hearth:terminal:event', handler);
     return () => ipcRenderer.removeListener('hearth:terminal:event', handler);
+  },
+};
+
+const scripts: HearthScriptsApi = {
+  list: (projectId) => ipcRenderer.invoke('hearth:script:list', projectId),
+  create: (input) => ipcRenderer.invoke('hearth:script:create', input),
+  update: (input) => ipcRenderer.invoke('hearth:script:update', input),
+  delete: (scriptId) => ipcRenderer.invoke('hearth:script:delete', scriptId),
+  run: (input) => ipcRenderer.invoke('hearth:script:run', input),
+  listRuns: (workspaceId) => ipcRenderer.invoke('hearth:script:runs-list', workspaceId),
+  stop: (scriptId, workspaceId) =>
+    ipcRenderer.invoke('hearth:script:stop', { scriptId, workspaceId }),
+  onRunsChanged: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = ScriptRunsChangedEventSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on('hearth:script:runs-changed', handler);
+    return () => ipcRenderer.removeListener('hearth:script:runs-changed', handler);
   },
 };
 
@@ -925,6 +966,7 @@ const desktopApi: HearthDesktopApi = {
   openExternal: (url) => ipcRenderer.invoke('hearth:external:open', url),
   clipboard: clipboardApi,
   terminal,
+  scripts,
   notifications,
   providers,
   chat,

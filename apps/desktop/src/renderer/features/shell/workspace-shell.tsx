@@ -111,6 +111,7 @@ import { WorkspaceTabLayout } from './workspace-tab-layout';
 import { visibleWorkspaceTabIds } from './workspace-tab-surfaces';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { ProviderIcon } from '../providers/provider-icons';
+import { ScriptsControl } from '../scripts/scripts-control';
 import {
   providerDisplayName,
   terminalSessionDisplayTitle,
@@ -505,6 +506,14 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   const endContent = useMemo(
     () => (
       <div className="window-no-drag flex items-center px-2">
+        {model.currentProject && workspaceId && model.workspaceSession ? (
+          <ScriptsControl
+            project={model.currentProject}
+            workspaceId={workspaceId}
+            groupId={model.workspaceSession.focusedGroupId}
+            buttonClassName={TOOLBAR_ICON_BUTTON_CLASS}
+          />
+        ) : null}
         <Button
           className={TOOLBAR_ICON_BUTTON_CLASS}
           aria-label={
@@ -525,7 +534,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
         </Button>
       </div>
     ),
-    [model.setSidebarVisible, model.workspaceSession?.sidebar.visible, t],
+    [model.currentProject, model.setSidebarVisible, model.workspaceSession, t, workspaceId],
   );
   const emptyContent = useMemo(
     () => (

@@ -270,6 +270,9 @@ window.hearth.terminal.onEvent((event) => {
     activity,
   );
 });
+window.hearth.scripts.onRunsChanged((event) =>
+  useAppStore.getState().applyScriptRunsChanged(event),
+);
 window.hearth.notifications.onActivated((target) => {
   const state = useAppStore.getState();
   if (target.kind === 'terminal-pane') {
@@ -314,6 +317,7 @@ window.hearth.lifecycle.onRuntimeRestart(() => {
   clearSourceControlData();
   clearFileExplorerGitData();
   useAppStore.getState().resetTerminalSessions();
+  useAppStore.getState().resetScriptRuns();
   void useAppStore
     .getState()
     .loadTerminalSessions()

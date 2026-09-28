@@ -22,4 +22,17 @@ describe('Terminal OSC 133 scanner', () => {
     scanner.scan('\x1b]0;Codex\x07\x1b]133;A\x07');
     expect(events).toEqual([]);
   });
+
+  test('reports prompt markers separately from command completion', () => {
+    const events: string[] = [];
+    const scanner = new TerminalOsc133Scanner(
+      () => events.push('started'),
+      () => events.push('finished'),
+      () => events.push('prompt'),
+    );
+
+    scanner.scan('\x1b]133;D\x1b\\\x1b]133;A\x1b\\');
+
+    expect(events).toEqual(['finished', 'prompt']);
+  });
 });

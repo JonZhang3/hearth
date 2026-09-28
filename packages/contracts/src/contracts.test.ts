@@ -49,6 +49,8 @@ import {
   RuntimeRequestSchema,
   RuntimeResponseSchema,
   RuntimeWireMessageSchema,
+  ScriptCreateInputSchema,
+  ScriptRunSchema,
   TerminalAgentProviderSessionSchema,
   TerminalLinkClassificationSchema,
   TerminalLinkTargetSchema,
@@ -138,6 +140,37 @@ describe('runtime contracts', () => {
         projects: [],
         deletedBranch: null,
         preservedBranch: { branchName: 'feature', head: 'abc' },
+      }).success,
+    ).toBeTrue();
+  });
+
+  test('validates Script definitions and ephemeral run state', () => {
+    expect(
+      ScriptCreateInputSchema.safeParse({
+        projectId: 'project-1',
+        name: 'Develop',
+        command: 'bun run dev',
+      }).success,
+    ).toBeTrue();
+    expect(
+      ScriptCreateInputSchema.safeParse({
+        projectId: 'project-1',
+        name: 'x'.repeat(81),
+        command: 'bun run dev',
+      }).success,
+    ).toBeFalse();
+    expect(
+      ScriptRunSchema.safeParse({
+        id: operationId,
+        scriptId: '00000000-0000-4000-8000-000000000002',
+        projectId: 'project-1',
+        workspaceId: 'workspace-1',
+        name: 'Check',
+        state: 'running',
+        tabId: 'terminal-1',
+        paneId: 'pane-1',
+        createdAt: '2026-09-28T00:00:00.000Z',
+        updatedAt: '2026-09-28T00:00:00.000Z',
       }).success,
     ).toBeTrue();
   });

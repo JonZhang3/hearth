@@ -9,6 +9,7 @@ import {
   TurnIdSchema,
 } from './provider.ts';
 import { RuntimeInstanceIdSchema, TerminalRuntimeEventSchema } from './terminal.ts';
+import { ScriptRunsChangedEventSchema } from './script.ts';
 import { ProjectCloneProgressEventSchema, WorkspaceIdSchema } from './workspace.ts';
 import { FileChangedEventSchema } from './files.ts';
 import { GitChangedEventSchema } from './git.ts';
@@ -209,6 +210,7 @@ export const RuntimeEventSchema = z.union([
   ChatUpdatedEventSchema,
   AgentNavigationEventSchema,
   TerminalRuntimeEventSchema,
+  ScriptRunsChangedEventSchema,
   ProjectCloneProgressEventSchema,
   FileChangedEventSchema,
   GitChangedEventSchema,

@@ -1,5 +1,23 @@
 {
   "toolDetails": { "command": "命令", "input": "输入", "output": "输出", "result": "结果" },
+  "scripts": {
+    "title": "命令",
+    "add": "添加命令",
+    "edit": "编辑命令",
+    "delete": "删除命令",
+    "cancel": "取消",
+    "save": "保存",
+    "name": "名称",
+    "command": "命令",
+    "emptyTitle": "暂无命令",
+    "emptyMenuDescription": "保存这个项目中需要重复使用的命令。",
+    "editorDescription": "命令使用当前工作区的默认 Shell 运行。",
+    "deleteTitle": "删除 {{name}}？",
+    "deleteDescription": "此命令将从项目中移除。",
+    "stop": "停止 {{name}}",
+    "stopTimeout": "命令未能停止，请打开对应终端继续处理。",
+    "state": { "starting": "正在启动", "running": "运行中", "stopping": "正在停止" }
+  },
   "planUi": {
     "label": "计划",
     "generating": "正在生成计划…",

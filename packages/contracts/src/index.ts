@@ -11,6 +11,7 @@ export * from './provider.ts';
 export * from './provider-rpc.ts';
 export * from './chat.ts';
 export * from './rpc.ts';
+export * from './script.ts';
 export * from './ssh.ts';
 export * from './system.ts';
 export * from './terminal.ts';

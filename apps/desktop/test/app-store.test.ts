@@ -3779,6 +3779,7 @@ describe('Renderer application store', () => {
             items: [],
           }),
           getAgentHistory: async () => ({ items: [], nextCursor: null }),
+          scripts: { listRuns: async () => [] },
         },
       },
     });

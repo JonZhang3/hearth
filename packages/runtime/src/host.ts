@@ -40,6 +40,7 @@ import { KeyedOperationQueue } from './keyed-operation-queue.ts';
 import { ProjectIconCache } from './project-icon-cache.ts';
 import type { ChatAgentToolName } from './chat-agent-tools.ts';
 import { ChatAgentMcpServer } from './chat-agent-mcp-server.ts';
+import { ScriptManager } from './script-manager.ts';
 
 /** Coordinates the first-stage product modules exposed over the runtime seam. */
 export class RuntimeHost {
@@ -50,6 +51,7 @@ export class RuntimeHost {
   readonly sessions: SessionSnapshotStore;
   readonly sshTargets: SshTargetManager;
   readonly terminals: TerminalManager;
+  readonly scripts: ScriptManager;
   readonly agentSessions: AgentSessionBridge;
   readonly providers: ProviderRegistry;
   readonly providerAccounts: ProviderAccountService;
@@ -125,6 +127,8 @@ export class RuntimeHost {
       this.agentSessions,
       (instanceId, cwd) => this.providers.resolveTerminalLaunch(instanceId, cwd),
     );
+    this.scripts = new ScriptManager(this.storage, this.events, this.sessions, this.terminals);
+    this.terminals.setScriptLifecycle(this.scripts);
     this.navigation = new AgentNavigation(
       this.storage,
       this.events,
@@ -280,6 +284,20 @@ export class RuntimeHost {
           return projects;
         });
       }
+      case 'script.list':
+        return this.scripts.list(request.params.projectId);
+      case 'script.create':
+        return this.scripts.create(request.params);
+      case 'script.update':
+        return this.scripts.update(request.params);
+      case 'script.delete':
+        return this.scripts.delete(request.params.scriptId);
+      case 'script.run':
+        return this.scripts.run(request.params);
+      case 'script.runs.list':
+        return this.scripts.listRuns(request.params.workspaceId);
+      case 'script.stop':
+        return this.scripts.stop(request.params.scriptId, request.params.workspaceId);
       case 'workspace.createOptions':
         return this.worktrees.getWorkspaceCreateOptions(request.params.projectId);
       case 'workspace.references.search':
@@ -672,6 +690,7 @@ export class RuntimeHost {
       blockers.add('dirty-draft');
     if (this.terminals.list({}).sessions.some(({ workspaceId }) => ids.has(workspaceId)))
       blockers.add('running-terminal');
+    if (this.scripts.hasRunsForWorkspaces(ids)) blockers.add('running-terminal');
     if (
       this.navigation
         .snapshot()

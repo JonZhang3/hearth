@@ -14,6 +14,7 @@ import {
   ChatThreadSchema,
   DEFAULT_COMMIT_MESSAGE_PROMPT,
   ProjectIdSchema,
+  ScriptIdSchema,
   ProviderAccountIdSchema,
   ProviderInstanceConfigSchema,
   ProviderSessionSchema,
@@ -1074,13 +1075,127 @@ test('runtime storage creates the current schema from an empty database', () => 
     assert.ok(names.includes('chat_provider_agent_activities'));
     assert.ok(names.includes('provider_accounts'));
     assert.ok(names.includes('provider_account_selections'));
+    assert.ok(names.includes('project_scripts'));
     assert.deepEqual(
       (
         inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9],
+    );
+    inspected.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('runtime storage persists Project scripts and cascades them with the Project', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-project-scripts-'));
+  try {
+    const storage = new RuntimeStorage(join(directory, 'runtime.sqlite3'));
+    const projectId = ProjectIdSchema.parse('project-scripts');
+    const scriptId = ScriptIdSchema.parse('7f3e1aa0-f50a-4bb7-8991-550d80951ef1');
+    const createdAt = '2026-09-28T00:00:00.000Z';
+    storage.saveProject({
+      id: projectId,
+      name: 'Scripts',
+      rootPath: directory,
+      vcs: 'git',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    storage.saveScript({
+      id: scriptId,
+      projectId,
+      name: 'Develop',
+      command: 'bun run dev',
+      createdAt,
+      updatedAt: createdAt,
+    });
+
+    assert.equal(storage.getScript(scriptId)?.name, 'Develop');
+    assert.deepEqual(
+      storage.listScripts(projectId).map(({ id }) => id),
+      [scriptId],
+    );
+    assert.equal(storage.deleteProject(projectId), true);
+    assert.equal(storage.getScript(scriptId), undefined);
+    storage.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('runtime storage migration preserves commands while removing legacy Script kinds', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-project-script-kind-migration-'));
+  const path = join(directory, 'runtime.sqlite3');
+  const projectId = ProjectIdSchema.parse('project-script-migration');
+  const scriptId = ScriptIdSchema.parse('40a93ca1-fc27-43b9-a576-c905606a86d0');
+  const createdAt = '2026-09-28T00:00:00.000Z';
+  try {
+    const initial = new RuntimeStorage(path);
+    initial.saveProject({
+      id: projectId,
+      name: 'Commands',
+      rootPath: directory,
+      vcs: 'git',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    initial.close();
+
+    const legacy = new DatabaseSync(path);
+    legacy.exec(`
+      DELETE FROM schema_migrations WHERE version = 9;
+      ALTER TABLE project_scripts RENAME TO project_scripts_current;
+      CREATE TABLE project_scripts (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        command TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('command', 'service')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      DROP TABLE project_scripts_current;
+      CREATE INDEX project_scripts_project_created
+        ON project_scripts(project_id, created_at);
+    `);
+    legacy
+      .prepare(
+        `INSERT INTO project_scripts(id, project_id, name, command, kind, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(scriptId, projectId, 'Develop', 'bun run dev', 'service', createdAt, createdAt);
+    legacy.close();
+
+    const migrated = new RuntimeStorage(path);
+    assert.deepEqual(migrated.getScript(scriptId), {
+      id: scriptId,
+      projectId,
+      name: 'Develop',
+      command: 'bun run dev',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    migrated.close();
+
+    const inspected = new DatabaseSync(path);
+    const columns = inspected.prepare('PRAGMA table_info(project_scripts)').all() as Array<{
+      name: string;
+    }>;
+    assert.equal(
+      columns.some(({ name }) => name === 'kind'),
+      false,
+    );
+    assert.deepEqual(
+      (
+        inspected.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{
+          version: number;
+        }>
+      ).map(({ version }) => version),
+      [1, 2, 3, 4, 5, 6, 7, 8, 9],
     );
     inspected.close();
   } finally {
@@ -1346,7 +1461,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (8, datetime('now'));
+      INSERT INTO schema_migrations VALUES (10, datetime('now'));
     `);
     unsupported.close();
 
@@ -1362,7 +1477,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
           version: number;
         }>
       ).map(({ version }) => version),
-      [8],
+      [10],
     );
     assert.equal(
       inspected

@@ -18,6 +18,8 @@ import {
   ProjectIconPreferenceSchema,
   ProjectIdSchema,
   ProjectSchema,
+  ScriptDefinitionSchema,
+  ScriptIdSchema,
   ProviderApplicationSettingsSchema,
   ProviderAccountIdSchema,
   ProviderManagedAccountSummarySchema,
@@ -45,6 +47,8 @@ import {
   type ProjectIconPreference,
   type ProjectId,
   type ProjectWithWorkspaces,
+  type ScriptDefinition,
+  type ScriptId,
   type ProviderInstanceConfig,
   type ProviderAccountId,
   type ProviderManagedAccountSummary,
@@ -185,6 +189,15 @@ interface ProjectRow {
   automatic_icon_json: string | null;
 }
 
+interface ScriptRow {
+  id: string;
+  project_id: string;
+  name: string;
+  command: string;
+  created_at: string;
+  updated_at: string;
+}
+
 interface WorkspaceRow {
   id: string;
   project_id: string;
@@ -228,7 +241,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version < 1 || version > 7);
+        .filter((version) => version < 1 || version > 9);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -561,6 +574,47 @@ export class RuntimeStorage {
           ALTER TABLE provider_history_items_v7 RENAME TO provider_history_items;
           INSERT INTO schema_migrations(version, applied_at) VALUES (7, datetime('now'));
         `);
+      }
+      if (!appliedVersions.some(({ version }) => version === 8)) {
+        this.database.exec(`
+          CREATE TABLE project_scripts (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            command TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          );
+          CREATE INDEX project_scripts_project_created
+            ON project_scripts(project_id, created_at);
+          INSERT INTO schema_migrations(version, applied_at) VALUES (8, datetime('now'));
+        `);
+      }
+      if (!appliedVersions.some(({ version }) => version === 9)) {
+        const scriptColumns = this.database
+          .prepare('PRAGMA table_info(project_scripts)')
+          .all() as Array<{ name: string }>;
+        if (scriptColumns.some(({ name }) => name === 'kind')) {
+          this.database.exec(`
+            CREATE TABLE project_scripts_v9 (
+              id TEXT PRIMARY KEY,
+              project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+              name TEXT NOT NULL,
+              command TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+            INSERT INTO project_scripts_v9(id, project_id, name, command, created_at, updated_at)
+              SELECT id, project_id, name, command, created_at, updated_at FROM project_scripts;
+            DROP TABLE project_scripts;
+            ALTER TABLE project_scripts_v9 RENAME TO project_scripts;
+            CREATE INDEX project_scripts_project_created
+              ON project_scripts(project_id, created_at);
+          `);
+        }
+        this.database.exec(
+          "INSERT INTO schema_migrations(version, applied_at) VALUES (9, datetime('now'))",
+        );
       }
       this.database.exec('COMMIT');
     } catch (error) {
@@ -1091,6 +1145,41 @@ export class RuntimeStorage {
       .prepare('SELECT * FROM workspaces WHERE project_id = ? ORDER BY is_main_worktree DESC, path')
       .all(projectId) as unknown as WorkspaceRow[];
     return rows.map((row) => this.decodeWorkspace(row));
+  }
+
+  listScripts(projectId: ProjectId): ScriptDefinition[] {
+    const rows = this.database
+      .prepare(
+        'SELECT * FROM project_scripts WHERE project_id = ? ORDER BY created_at ASC, rowid ASC',
+      )
+      .all(projectId) as unknown as ScriptRow[];
+    return rows.map((row) => this.decodeScript(row));
+  }
+
+  getScript(scriptId: ScriptId): ScriptDefinition | undefined {
+    const row = this.database
+      .prepare('SELECT * FROM project_scripts WHERE id = ?')
+      .get(scriptId) as ScriptRow | undefined;
+    return row ? this.decodeScript(row) : undefined;
+  }
+
+  saveScript(script: ScriptDefinition): ScriptDefinition {
+    const value = ScriptDefinitionSchema.parse(script);
+    this.database
+      .prepare(
+        `INSERT INTO project_scripts(id, project_id, name, command, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, command=excluded.command,
+           updated_at=excluded.updated_at`,
+      )
+      .run(value.id, value.projectId, value.name, value.command, value.createdAt, value.updatedAt);
+    return value;
+  }
+
+  deleteScript(scriptId: ScriptId): boolean {
+    return (
+      this.database.prepare('DELETE FROM project_scripts WHERE id = ?').run(scriptId).changes > 0
+    );
   }
 
   getWorkspace(workspaceId: WorkspaceId): Workspace | undefined {
@@ -3235,6 +3324,17 @@ export class RuntimeStorage {
       vcs: row.vcs,
       iconPreference: JSON.parse(row.icon_preference_json),
       automaticIcon: row.automatic_icon_json ? JSON.parse(row.automatic_icon_json) : null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    });
+  }
+
+  private decodeScript(row: ScriptRow): ScriptDefinition {
+    return ScriptDefinitionSchema.parse({
+      id: ScriptIdSchema.parse(row.id),
+      projectId: ProjectIdSchema.parse(row.project_id),
+      name: row.name,
+      command: row.command,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     });

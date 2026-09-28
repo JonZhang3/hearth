@@ -194,6 +194,16 @@ import {
   WorkspaceAgentSummariesSchema,
 } from './chat.ts';
 import { BrowserLocalServerSchema } from './browser.ts';
+import {
+  ScriptCreateInputSchema,
+  ScriptDefinitionSchema,
+  ScriptIdSchema,
+  ScriptRunInputSchema,
+  ScriptRunResultSchema,
+  ScriptRunSchema,
+  ScriptStopResultSchema,
+  ScriptUpdateInputSchema,
+} from './script.ts';
 
 export const RUNTIME_PROTOCOL_VERSION = 1 as const;
 export const RuntimeReadyEventSchema = z.object({
@@ -225,6 +235,13 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('project.icon.read', ProjectIconReadInputSchema),
   request('project.remove.inspect', z.object({ projectId: ProjectIdSchema })),
   request('project.remove', z.object({ projectId: ProjectIdSchema })),
+  request('script.list', z.object({ projectId: ProjectIdSchema })),
+  request('script.create', ScriptCreateInputSchema),
+  request('script.update', ScriptUpdateInputSchema),
+  request('script.delete', z.object({ scriptId: ScriptIdSchema })),
+  request('script.run', ScriptRunInputSchema),
+  request('script.runs.list', z.object({ workspaceId: WorkspaceIdSchema.optional() })),
+  request('script.stop', z.object({ scriptId: ScriptIdSchema, workspaceId: WorkspaceIdSchema })),
   request('workspace.createOptions', z.object({ projectId: ProjectIdSchema })),
   request('workspace.references.search', WorkspaceReferenceSearchInputSchema),
   request('workspace.create', WorkspaceCreateInputSchema),
@@ -473,6 +490,13 @@ export const RuntimeResultSchemas = {
   'project.icon.read': ProjectIconImageSchema.nullable(),
   'project.remove.inspect': ProjectRemoveInspectionSchema,
   'project.remove': z.array(ProjectWithWorkspacesSchema),
+  'script.list': z.array(ScriptDefinitionSchema),
+  'script.create': ScriptDefinitionSchema,
+  'script.update': ScriptDefinitionSchema,
+  'script.delete': z.object({ removed: z.boolean() }),
+  'script.run': ScriptRunResultSchema,
+  'script.runs.list': z.array(ScriptRunSchema).max(100),
+  'script.stop': ScriptStopResultSchema,
   'workspace.createOptions': WorkspaceCreateOptionsSchema,
   'workspace.references.search': WorkspaceReferenceSearchResultSchema,
   'workspace.create': WorkspaceCreateResultSchema,

@@ -1,5 +1,23 @@
 {
   "toolDetails": { "command": "命令", "input": "輸入", "output": "輸出", "result": "結果" },
+  "scripts": {
+    "title": "命令",
+    "add": "新增命令",
+    "edit": "編輯命令",
+    "delete": "刪除命令",
+    "cancel": "取消",
+    "save": "儲存",
+    "name": "名稱",
+    "command": "命令",
+    "emptyTitle": "尚無命令",
+    "emptyMenuDescription": "儲存這個專案中需要重複使用的命令。",
+    "editorDescription": "命令使用目前工作區的預設 Shell 執行。",
+    "deleteTitle": "刪除 {{name}}？",
+    "deleteDescription": "此命令將從專案中移除。",
+    "stop": "停止 {{name}}",
+    "stopTimeout": "命令未能停止，請開啟對應終端繼續處理。",
+    "state": { "starting": "正在啟動", "running": "執行中", "stopping": "正在停止" }
+  },
   "planUi": {
     "label": "計畫",
     "generating": "正在產生計畫…",

@@ -8,6 +8,7 @@ export class TerminalOsc133Scanner {
   constructor(
     private readonly onStarted: () => void,
     private readonly onFinished: () => void,
+    private readonly onPrompt: () => void = () => undefined,
   ) {}
 
   scan(data: string): void {
@@ -28,6 +29,7 @@ export class TerminalOsc133Scanner {
         return;
       }
       const sequence = value.slice(payloadStart, end).split(';', 1)[0];
+      if (sequence === 'A') this.onPrompt();
       if (sequence === 'C') this.onStarted();
       if (sequence === 'D') this.onFinished();
       value = value.slice(end + (end === st ? 2 : 1));

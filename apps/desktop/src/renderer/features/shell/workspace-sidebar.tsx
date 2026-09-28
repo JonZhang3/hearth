@@ -47,6 +47,7 @@ import {
   MoreHorizontalIcon,
   NoteDoneIcon,
   PauseCircleIcon,
+  PlayIcon,
   Search01Icon,
   Settings02Icon,
 } from '@hugeicons/core-free-icons';
@@ -139,6 +140,7 @@ import { clearSourceControlViewState } from '../source-control/source-control-vi
 import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
 import { ProjectIconView } from '../projects/project-icon';
 import { ProjectIconPicker } from '../projects/project-icon-picker';
+import { ScriptCommandDialogs, type ScriptEditorState } from '../scripts/script-command-dialogs';
 
 const COLLAPSED_WORKSPACES_STORAGE_KEY = 'hearth-sidebar-collapsed-workspaces';
 const COLLAPSED_PROJECTS_STORAGE_KEY = 'hearth-sidebar-collapsed-projects';
@@ -604,6 +606,7 @@ function ProjectNavigationRow({
   automaticIcon,
   onToggle,
   onEdit,
+  onAddCommand,
   onRemove,
   onCreateWorkspace,
 }: {
@@ -612,6 +615,7 @@ function ProjectNavigationRow({
   automaticIcon?: ProjectIconImage | null;
   onToggle(): void;
   onEdit(): void;
+  onAddCommand(): void;
   onRemove(): void;
   onCreateWorkspace(): void;
 }) {
@@ -670,6 +674,10 @@ function ProjectNavigationRow({
             </TooltipContent>
           </Tooltip>
           <ContextMenuContent className="w-40">
+            <ContextMenuItem onSelect={onAddCommand}>
+              <HugeiconsIcon icon={PlayIcon} />
+              {t('scripts.add')}
+            </ContextMenuItem>
             <ContextMenuItem onSelect={onEdit}>
               <HugeiconsIcon icon={Edit02Icon} />
               {t('navigation.editProject')}
@@ -1344,6 +1352,8 @@ export function WorkspaceSidebar({
   const [busyAgent, setBusyAgent] = useState<string>();
   const [contextAgent, setContextAgent] = useState<string>();
   const [editProject, setEditProject] = useState<ProjectWithWorkspaces>();
+  const [commandProject, setCommandProject] = useState<ProjectWithWorkspaces>();
+  const [commandEditor, setCommandEditor] = useState<ScriptEditorState>(null);
   const [projectName, setProjectName] = useState('');
   const [projectIconPreference, setProjectIconPreference] = useState<ProjectIconPreference>({
     kind: 'automatic',
@@ -1769,6 +1779,12 @@ export function WorkspaceSidebar({
                           setProjectIconPreference(entry.project.iconPreference);
                           setManagementError(undefined);
                         }}
+                        onAddCommand={() => {
+                          setCommandProject(
+                            projects.find(({ project }) => project.id === row.project.id)!,
+                          );
+                          setCommandEditor({ mode: 'create' });
+                        }}
                         onRemove={() =>
                           void openProjectRemove(
                             projects.find(({ project }) => project.id === row.project.id)!,
@@ -1930,6 +1946,17 @@ export function WorkspaceSidebar({
             </form>
           </DialogContent>
         </Dialog>
+        {commandProject ? (
+          <ScriptCommandDialogs
+            project={commandProject.project}
+            editor={commandEditor}
+            onEditorChange={(next) => {
+              setCommandEditor(next);
+              if (!next) setCommandProject(undefined);
+            }}
+            onDeletingChange={() => undefined}
+          />
+        ) : null}
         <Dialog
           open={Boolean(renameWorkspace)}
           onOpenChange={(open) => {

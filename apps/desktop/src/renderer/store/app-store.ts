@@ -42,8 +42,16 @@ import {
   type ProviderSettingsEntry,
   type ProviderSettingsPatch,
   type RuntimeMode,
+  type ScriptCreateInput,
+  type ScriptDefinition,
+  type ScriptId,
+  type ScriptRun,
+  type ScriptRunsChangedEvent,
+  type ScriptStopResult,
+  type ScriptUpdateInput,
   type TerminalRuntimeEvent,
   type TerminalSession,
+  type TerminalTabId,
   type ThreadId,
   type UserInputResponse,
   type Workspace,
@@ -229,9 +237,19 @@ interface WorkspaceSlice {
   workspaceAgentSummaries: WorkspaceAgentSummary[];
   workspaceAgentSummariesLoading: boolean;
   workspaceAgentSummariesError?: string;
+  scriptsByProject: Record<string, ScriptDefinition[]>;
+  scriptRuns: ScriptRun[];
   applyTerminalEvent(event: TerminalRuntimeEvent): void;
   loadTerminalSessions(): Promise<void>;
   resetTerminalSessions(): void;
+  applyScriptRunsChanged(event: ScriptRunsChangedEvent): void;
+  resetScriptRuns(): void;
+  loadScripts(projectId: ProjectId): Promise<void>;
+  createScript(input: ScriptCreateInput): Promise<ScriptDefinition>;
+  updateScript(input: ScriptUpdateInput): Promise<ScriptDefinition>;
+  deleteScript(scriptId: ScriptId, projectId: ProjectId): Promise<void>;
+  runScript(scriptId: ScriptId, groupId?: WorkspaceTabGroupId): Promise<void>;
+  stopScript(scriptId: ScriptId, workspaceId: WorkspaceId): Promise<ScriptStopResult>;
   clearVisibleAgentUnread(): void;
   loadWorkspaceAgentSummaries(): Promise<void>;
   restartWorkspaceAgentSummaries(): Promise<void>;
@@ -1642,6 +1660,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
     workspaceAgentSummaries: [],
     workspaceAgentSummariesLoading: false,
     workspaceAgentSummariesError: undefined,
+    scriptsByProject: {},
+    scriptRuns: [],
     chatThreads: {},
     chatScrollByThread: {},
 
@@ -1654,6 +1674,86 @@ export const useAppStore = create<AppStore>()((set, get) => {
       set((state) => ({
         terminalSessions: { ...state.terminalSessions, [event.session.id]: event.session },
       }));
+    },
+
+    applyScriptRunsChanged(event) {
+      set({ scriptRuns: event.runs });
+    },
+
+    resetScriptRuns() {
+      set({ scriptRuns: [] });
+    },
+
+    async loadScripts(projectId) {
+      const scripts = await window.hearth.scripts.list(projectId);
+      set((state) => ({
+        scriptsByProject: { ...state.scriptsByProject, [projectId]: scripts },
+      }));
+    },
+
+    async createScript(input) {
+      const script = await window.hearth.scripts.create(input);
+      set((state) => ({
+        scriptsByProject: {
+          ...state.scriptsByProject,
+          [script.projectId]: [...(state.scriptsByProject[script.projectId] ?? []), script],
+        },
+      }));
+      return script;
+    },
+
+    async updateScript(input) {
+      const script = await window.hearth.scripts.update(input);
+      set((state) => ({
+        scriptsByProject: {
+          ...state.scriptsByProject,
+          [script.projectId]: (state.scriptsByProject[script.projectId] ?? []).map((candidate) =>
+            candidate.id === script.id ? script : candidate,
+          ),
+        },
+      }));
+      return script;
+    },
+
+    async deleteScript(scriptId, projectId) {
+      const result = await window.hearth.scripts.delete(scriptId);
+      if (!result.removed) return;
+      set((state) => ({
+        scriptsByProject: {
+          ...state.scriptsByProject,
+          [projectId]: (state.scriptsByProject[projectId] ?? []).filter(
+            (script) => script.id !== scriptId,
+          ),
+        },
+      }));
+    },
+
+    async runScript(scriptId, requestedGroupId) {
+      const session = get().workspaceSession;
+      if (!session) return;
+      const groupId = session.tabGroups.some((group) => group.id === requestedGroupId)
+        ? requestedGroupId!
+        : session.focusedGroupId;
+      let existingTabId: TerminalTabId | undefined;
+      await enqueueWorkspaceMutation(session.workspaceId, async () => {
+        const result = await window.hearth.scripts.run({
+          scriptId,
+          workspaceId: session.workspaceId,
+          targetGroupId: groupId,
+        });
+        if (get().workspaceSession?.workspaceId !== session.workspaceId) return;
+        set((state) => ({
+          workspaceSession: result.workspaceSession,
+          scriptRuns: [...state.scriptRuns.filter((run) => run.id !== result.run.id), result.run],
+          workspaceError: undefined,
+        }));
+        if (result.disposition === 'existing') existingTabId = result.run.tabId;
+      });
+      if (existingTabId) await get().activateTab(existingTabId);
+    },
+
+    stopScript(scriptId, workspaceId) {
+      return window.hearth.scripts.stop(scriptId, workspaceId);
     },
 
     async loadTerminalSessions() {
@@ -2481,11 +2581,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (workspaceLoadPromise) return workspaceLoadPromise;
       workspaceLoadPromise = (async () => {
         try {
-          const [projects, application] = await Promise.all([
+          const [projects, application, scriptRuns] = await Promise.all([
             window.hearth.listProjects(),
             window.hearth.getApplicationSession(),
+            window.hearth.scripts.listRuns(),
           ]);
-          set({ projects, application });
+          set({ projects, application, scriptRuns });
           void refreshWorkspaceAgentSummaries();
           if (application.currentWorkspaceId) {
             const generation = ++workspaceMutationGeneration;

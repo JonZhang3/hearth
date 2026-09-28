@@ -36,6 +36,10 @@ import {
   ProjectIconReadInputSchema,
   ProjectIdSchema,
   ProjectUpdateInputSchema,
+  ScriptCreateInputSchema,
+  ScriptIdSchema,
+  ScriptRunInputSchema,
+  ScriptUpdateInputSchema,
   ProviderApplicationSettingsPatchSchema,
   ProviderAccountMutationInputSchema,
   ProviderAccountSelectionInputSchema,
@@ -584,6 +588,8 @@ function startRuntime(): void {
           mainWindow?.webContents.send('hearth:terminal:event', event.event);
         if (event.event.type === 'project.clone.progress')
           mainWindow?.webContents.send('hearth:project:clone-progress', event.event);
+        if (event.event.type === 'script.runs.changed')
+          mainWindow?.webContents.send('hearth:script:runs-changed', event.event);
         if (event.event.type === 'files.changed')
           mainWindow?.webContents.send('hearth:files:changed', event.event);
         if (event.event.type === 'git.changed')
@@ -980,6 +986,37 @@ function registerDesktopHandlers(): void {
       projectId: ProjectIdSchema.parse(projectId),
     }),
   );
+  ipcMain.handle('hearth:script:list', async (_event, projectId: unknown) =>
+    (await requireRuntimeClient()).request('script.list', {
+      projectId: ProjectIdSchema.parse(projectId),
+    }),
+  );
+  ipcMain.handle('hearth:script:create', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('script.create', ScriptCreateInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:script:update', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('script.update', ScriptUpdateInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:script:delete', async (_event, scriptId: unknown) =>
+    (await requireRuntimeClient()).request('script.delete', {
+      scriptId: ScriptIdSchema.parse(scriptId),
+    }),
+  );
+  ipcMain.handle('hearth:script:run', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request('script.run', ScriptRunInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:script:runs-list', async (_event, workspaceId?: unknown) =>
+    (await requireRuntimeClient()).request('script.runs.list', {
+      ...(workspaceId === undefined ? {} : { workspaceId: WorkspaceIdSchema.parse(workspaceId) }),
+    }),
+  );
+  ipcMain.handle('hearth:script:stop', async (_event, input: unknown) => {
+    const value = input as { scriptId?: unknown; workspaceId?: unknown };
+    return (await requireRuntimeClient()).request('script.stop', {
+      scriptId: ScriptIdSchema.parse(value.scriptId),
+      workspaceId: WorkspaceIdSchema.parse(value.workspaceId),
+    });
+  });
   ipcMain.handle('hearth:workspace:create-options', async (_event, projectId: string) =>
     (await requireRuntimeClient()).request(
       'workspace.createOptions',
