@@ -132,6 +132,7 @@ import {
   chatEndPadding,
   chatFollowStep,
   chatFollowOutputAfterScroll,
+  chatInitialScrollOffset,
   chatShouldFollowOutput,
   chatShouldPinToBottom,
 } from './chat-scroll';
@@ -728,6 +729,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => viewportRef.current,
+    // Start a following conversation at its estimated bottom. Waiting for the restoration frame
+    // here would paint the first virtual range at offset zero before jumping to the latest rows.
+    initialOffset: () => chatInitialScrollOffset(followOutputRef.current),
     estimateSize: (index) =>
       rows[index]?.type === 'message' ? 92 : rows[index]?.type === 'tool-group' ? 42 : 76,
     getItemKey: (index) => rows[index]?.id ?? index,

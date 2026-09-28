@@ -83,6 +83,11 @@ interface WorkspaceTabSequenceGeometry {
   tabs: readonly WorkspaceTabInsertionItem[];
 }
 
+/** Keeps geometry-sensitive views mounted so their DOM-owned state survives ordinary Tab switches. */
+export function workspaceTabRetainsMountedContent(tab: WorkspaceTab): boolean {
+  return tab.kind === 'chat' && tab.status === 'ready';
+}
+
 interface WorkspaceSidebarDropGeometry {
   panelRect: WorkspaceDropRect;
   tabSequence: WorkspaceTabSequenceGeometry | null;
@@ -516,6 +521,7 @@ function TabGroupPanel({
   );
   const activeTab = tabs.find((tab) => tab.id === group.activeTabId) ?? tabs[0];
   const canSplit = tabs.length > 1 && canSplitWorkspaceGroup(props.session, group.id);
+  const retainedTabs = useMemo(() => tabs.filter(workspaceTabRetainsMountedContent), [tabs]);
   // Reuse content elements when only the transient header insertion changes.
   const items = useMemo<MorphingTabsItem[]>(
     () =>
@@ -523,12 +529,35 @@ function TabGroupPanel({
         id: tab.id,
         label: props.getTabTitle(tab),
         icon: props.renderTabIcon(tab),
-        content: props.renderTabContent(tab),
+        content: workspaceTabRetainsMountedContent(tab) ? null : props.renderTabContent(tab),
         contentTransition:
           tab.kind === 'terminal' || tab.kind === 'browser' ? 'lightweight' : 'standard',
         labelClassName: group.previewTabId === tab.id ? 'italic [font-synthesis:style]' : undefined,
       })),
     [group.previewTabId, props.getTabTitle, props.renderTabContent, props.renderTabIcon, tabs],
+  );
+  const retainedContent = useMemo(
+    () => (
+      <>
+        {retainedTabs.map((tab) => {
+          const active = tab.id === activeTab?.id;
+          return (
+            <div
+              key={tab.id}
+              className={cn(
+                'absolute inset-0 z-10 flex min-h-0 min-w-0',
+                !active && 'invisible pointer-events-none',
+              )}
+              aria-hidden={!active}
+              inert={!active}
+            >
+              {props.renderTabContent(tab)}
+            </div>
+          );
+        })}
+      </>
+    ),
+    [activeTab?.id, props.renderTabContent, retainedTabs],
   );
   return (
     <section
@@ -557,6 +586,7 @@ function TabGroupPanel({
         tabEndContent={props.createControl(group.id)}
         endContent={group.id === lastGroupId ? props.endContent : null}
         emptyContent={props.emptyContent}
+        panelOverlay={retainedContent}
         panelProps={{
           'data-workspace-tab-group-body': group.id,
           'data-workspace-tab-anchor': activeTab?.id,
@@ -719,8 +749,10 @@ function WorkspaceTabSidebarComponent({ props }: { props: WorkspaceTabLayoutProp
         {contentTabs.map((tab) => (
           <div
             key={tab.id}
-            className="absolute inset-0 z-10 min-h-0 min-w-0"
-            style={{ display: tab.id === activeContent?.id ? 'flex' : 'none' }}
+            className={cn(
+              'absolute inset-0 z-10 flex min-h-0 min-w-0',
+              tab.id !== activeContent?.id && 'invisible pointer-events-none',
+            )}
             aria-hidden={tab.id !== activeContent?.id}
             inert={tab.id !== activeContent?.id}
           >

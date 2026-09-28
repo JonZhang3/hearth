@@ -22,6 +22,7 @@ import {
   chatDisclosureAnchorPlan,
   chatEndPadding,
   chatFollowOutputAfterScroll,
+  chatInitialScrollOffset,
   chatMinimapKeyboardScrollTop,
   chatMinimapScrollTop,
   chatShouldFollowOutput,
@@ -65,6 +66,11 @@ test('history restoration takes priority over bottom-follow', () => {
   expect(chatShouldPinToBottom(true, false)).toBe(true);
   expect(chatShouldPinToBottom(true, true)).toBe(false);
   expect(chatShouldPinToBottom(false, false)).toBe(false);
+});
+
+test('a following Timeline starts from its final virtual range', () => {
+  expect(chatInitialScrollOffset(true)).toBe(Number.MAX_SAFE_INTEGER);
+  expect(chatInitialScrollOffset(false)).toBe(0);
 });
 
 test('collapsing a row outside the fold leaves the reading position untouched', () => {

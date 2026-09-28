@@ -25,6 +25,13 @@ export function chatShouldPinToBottom(followOutput: boolean, restoringHistory: b
   return followOutput && !restoringHistory;
 }
 
+/** Starts a following Timeline at its estimated end before the first visible virtualizer frame.
+ * The browser clamps this finite offset to the live scroll range while the virtualizer uses it to
+ * render the final rows immediately. */
+export function chatInitialScrollOffset(followOutput: boolean): number {
+  return followOutput ? Number.MAX_SAFE_INTEGER : 0;
+}
+
 /** Stops following on any upward movement and resumes only after the viewport reaches the exact end. */
 export function chatFollowOutputAfterScroll(
   wasFollowing: boolean,

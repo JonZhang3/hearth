@@ -10,8 +10,21 @@ import {
   visibleWorkspaceTabIds,
   workspaceSurfaceGeometryEqual,
 } from '../src/renderer/features/shell/workspace-tab-surfaces';
+import { workspaceTabRetainsMountedContent } from '../src/renderer/features/shell/workspace-tab-layout';
 
 describe('Workspace retained surface geometry', () => {
+  test('retains ready Chat content without retaining ordinary document views', () => {
+    expect(
+      workspaceTabRetainsMountedContent({ kind: 'chat', status: 'ready' } as never),
+    ).toBeTrue();
+    expect(
+      workspaceTabRetainsMountedContent({ kind: 'chat', status: 'placeholder' } as never),
+    ).toBeFalse();
+    expect(
+      workspaceTabRetainsMountedContent({ kind: 'file', status: 'ready' } as never),
+    ).toBeFalse();
+  });
+
   test('distinguishes an active Tab removal from a regular Tab switch', () => {
     expect(morphingTabsActiveItemWasRemoved('closed', ['remaining'])).toBeTrue();
     expect(morphingTabsActiveItemWasRemoved('first', ['first', 'second'])).toBeFalse();
