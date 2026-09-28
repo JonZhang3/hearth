@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
 import { ChatActivitySchema } from '@hearth/contracts';
 import {
+  chatQuestionAdvance,
+  chatQuestionAnswerIsValid,
+  chatQuestionSelectOption,
   questionAnswer,
   toolAwaitsApproval,
 } from '../src/renderer/features/chat/chat-interaction-state';
@@ -73,4 +76,77 @@ test('legacy answers retain all selected choices and unmatched text', () => {
   expect(
     questionAnswer(activity({ payload: { answers: { q: ['a', 'b', 'custom'] } } }), question),
   ).toEqual({ selected: ['a', 'b'], custom: 'custom' });
+});
+
+test('question navigation advances in order and revisits the first missing required answer', () => {
+  const questions = [
+    { id: 'first', title: 'First' },
+    { id: 'optional', title: 'Optional', required: false },
+    { id: 'last', title: 'Last' },
+  ];
+  expect(chatQuestionAdvance(questions, {}, 0)).toEqual({ kind: 'navigate', step: 1 });
+  expect(
+    chatQuestionAdvance(
+      questions,
+      {
+        last: { selected: ['yes'] },
+        optional: { selected: [], custom: '' },
+      },
+      2,
+    ),
+  ).toEqual({ kind: 'navigate', step: 0 });
+  expect(
+    chatQuestionAdvance(
+      questions,
+      {
+        first: { selected: ['yes'] },
+        optional: { selected: [], custom: '' },
+        last: { selected: [], custom: 'done' },
+      },
+      2,
+    ),
+  ).toEqual({ kind: 'submit' });
+  expect(
+    chatQuestionAdvance(
+      [
+        { id: 'first', title: 'First', required: false },
+        { id: 'last', title: 'Last', required: false },
+      ],
+      { last: { selected: [], custom: '' } },
+      1,
+    ),
+  ).toEqual({ kind: 'submit' });
+});
+
+test('question validation accepts optional and prefilled answers without weakening required input', () => {
+  expect(chatQuestionAnswerIsValid({ id: 'q', title: 'Required' }, undefined)).toBe(false);
+  expect(
+    chatQuestionAnswerIsValid({ id: 'q', title: 'Optional', required: false }, undefined),
+  ).toBe(true);
+  expect(
+    chatQuestionAnswerIsValid({ id: 'q', title: 'Prefilled', prefill: 'value' }, undefined),
+  ).toBe(true);
+  expect(
+    chatQuestionAnswerIsValid(
+      { id: 'q', title: 'Cleared prefill', prefill: 'value' },
+      { selected: [], custom: '' },
+    ),
+  ).toBe(false);
+});
+
+test('single and multiple option selection clears custom text and toggles only multiple values', () => {
+  const answer = { selected: ['a'], custom: 'stale' };
+  expect(chatQuestionSelectOption({ id: 'q', title: 'Single' }, answer, 'b')).toEqual({
+    selected: ['b'],
+    custom: '',
+  });
+  const multiple = { id: 'q', title: 'Multiple', multiple: true };
+  expect(chatQuestionSelectOption(multiple, answer, 'b')).toEqual({
+    selected: ['a', 'b'],
+    custom: '',
+  });
+  expect(chatQuestionSelectOption(multiple, answer, 'a')).toEqual({
+    selected: [],
+    custom: '',
+  });
 });

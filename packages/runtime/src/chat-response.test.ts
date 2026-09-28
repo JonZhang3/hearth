@@ -388,6 +388,32 @@ test('interaction responses use the account pinned to the Provider session', asy
   h.close();
 });
 
+test('Codex questions can be submitted without answers when the protocol allows skipping', async () => {
+  const received: unknown[] = [];
+  const h = harness(async (input) => {
+    received.push(input);
+  });
+  h.publish(
+    'userInput.requested',
+    { params: { questions: [{ id: 'q', question: 'Choose', required: false }] } },
+    { requestId: 'question' },
+  );
+  await h.manager.respondUserInput({
+    threadId,
+    requestId: 'question',
+    answers: { q: [] },
+    answerDetails: { q: { selected: [], custom: '' } },
+  });
+
+  expect(received).toEqual([{ threadId, requestId: 'question', answers: { q: [] } }]);
+  expect([...h.activities.values()][0]).toMatchObject({
+    status: 'done',
+    payload: { answers: { q: [] } },
+    answerDetails: { q: { selected: [], custom: '' } },
+  });
+  h.close();
+});
+
 test('subsequent text is published on the short flush interval', async () => {
   const h = harness();
   h.publish('content.delta', { delta: 'First', blockId: 'message' });
@@ -554,6 +580,27 @@ test('question normalization preserves descriptions, native IDs and Pi choice co
       { value: 'false', label: 'decline' },
     ],
   });
+});
+
+test('Codex native questions remain skippable unless the protocol explicitly requires them', () => {
+  const event = {
+    eventId: 'codex-question',
+    createdAt,
+    type: 'userInput.requested' as const,
+    provider: 'codex' as const,
+    payload: {
+      params: {
+        questions: [
+          { id: 'optional', question: 'Optional question' },
+          { id: 'required', question: 'Required question', required: true },
+        ],
+      },
+    },
+  };
+  expect(projectChatInteraction(event)?.questions).toMatchObject([
+    { id: 'optional', required: false },
+    { id: 'required', required: true },
+  ]);
 });
 
 test('late completion from another turn cannot settle the active turn', () => {

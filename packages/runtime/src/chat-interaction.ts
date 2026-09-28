@@ -90,7 +90,8 @@ export function projectChatInteraction(event: ProviderRuntimeEvent): ChatInterac
       title: String(title),
       ...(typeof question.header === 'string' ? { description: question.header } : {}),
       ...(options.length ? { options } : {}),
-      required: question.required !== false,
+      required:
+        typeof question.required === 'boolean' ? question.required : event.provider !== 'codex',
       multiple: question.multiSelect === true || question.multiple === true,
       allowCustom:
         question.allowCustom === false ||

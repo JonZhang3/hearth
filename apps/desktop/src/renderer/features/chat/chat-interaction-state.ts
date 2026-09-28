@@ -1,4 +1,48 @@
-import type { ChatActivity, ChatInteraction } from '@hearth/contracts';
+import type { ChatActivity, ChatInteraction, UserInputAnswerDetails } from '@hearth/contracts';
+
+type ChatQuestion = NonNullable<ChatInteraction['questions']>[number];
+
+export type ChatQuestionAdvance = { kind: 'navigate'; step: number } | { kind: 'submit' };
+
+/** Treats custom text and selected values as the two mutually exclusive answer sources. */
+export function chatQuestionAnswerIsValid(
+  question: ChatQuestion,
+  answer: UserInputAnswerDetails[string] | undefined,
+): boolean {
+  return (
+    question.required === false ||
+    Boolean(answer ? answer.custom?.trim() || answer.selected.length : question.prefill?.trim())
+  );
+}
+
+/** Applies one option without allowing stale custom text to coexist with explicit choices. */
+export function chatQuestionSelectOption(
+  question: ChatQuestion,
+  answer: UserInputAnswerDetails[string] | undefined,
+  value: string,
+): UserInputAnswerDetails[string] {
+  if (!question.multiple) return { selected: [value], custom: '' };
+  const selected = answer?.selected ?? [];
+  return {
+    selected: selected.includes(value)
+      ? selected.filter((candidate) => candidate !== value)
+      : [...selected, value],
+    custom: '',
+  };
+}
+
+/** Moves through the request in order and revisits the first unanswered required question. */
+export function chatQuestionAdvance(
+  questions: readonly ChatQuestion[],
+  answers: UserInputAnswerDetails,
+  step: number,
+): ChatQuestionAdvance {
+  if (step < questions.length - 1) return { kind: 'navigate', step: step + 1 };
+  const missing = questions.findIndex(
+    (question) => !chatQuestionAnswerIsValid(question, answers[question.id]),
+  );
+  return missing >= 0 ? { kind: 'navigate', step: missing } : { kind: 'submit' };
+}
 
 /** Associates an outstanding approval only with explicit tool identifiers in its own turn. */
 export function toolAwaitsApproval(tool: ChatActivity, requests: readonly ChatActivity[]): boolean {

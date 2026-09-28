@@ -2371,6 +2371,35 @@ test('Codex elicitation preserves scalar types and cancels unsupported nested fo
   expect(emitted.at(-1).type).toBe('runtime.warning');
 });
 
+test('Codex native user input forwards skipped questions as empty answer lists', async () => {
+  const adapter = new CodexAdapter(config('codex')) as any;
+  const emitted: any[] = [];
+  const replies: unknown[] = [];
+  adapter.queue.push = (event: unknown) => emitted.push(event);
+  const context = {
+    session: session('codex'),
+    pending: new Map(),
+    client: { respond: (...args: unknown[]) => replies.push(args) },
+  };
+  adapter.sessions.set(threadId, context);
+  adapter.handleServerRequest(context, 14, 'item/tool/requestUserInput', {
+    itemId: 'question-item',
+    questions: [{ id: 'q', question: 'Choose' }],
+  });
+
+  await adapter.respondUserInput({
+    threadId,
+    requestId: emitted[0].requestId,
+    answers: { q: [] },
+  });
+
+  expect(replies).toEqual([[14, { answers: { q: { answers: [] } } }]]);
+  expect(emitted.at(-1)).toMatchObject({
+    type: 'userInput.resolved',
+    payload: { answers: { q: [] } },
+  });
+});
+
 test('Codex elicitation exposes and returns supported persistent approval scopes', async () => {
   const adapter = new CodexAdapter(config('codex')) as any;
   const emitted: any[] = [];

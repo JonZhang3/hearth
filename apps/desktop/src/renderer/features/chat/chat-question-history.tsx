@@ -1,76 +1,73 @@
 import type { ChatActivity } from '@hearth/contracts';
+import { HelpCircleIcon, Task01Icon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
 import { useTranslation } from 'react-i18next';
-import { cn } from '@hearth/ui/lib/utils';
 import { questionAnswer } from './chat-interaction-state';
 
-/** Displays every question and option as an immutable record of submitted answers. */
+/** Keeps pending questions compact, then records only the answers that were submitted. */
 export function ChatQuestionHistory({ activity }: { activity: ChatActivity }) {
   const { t } = useTranslation();
   const answered = activity.status === 'done' && activity.payload.answers !== undefined;
-  const highlight = 'border-primary/30 bg-primary/10 text-foreground';
+  const questions = activity.interaction?.questions;
+  if (!answered)
+    return (
+      <section
+        role={activity.status === 'pending' || activity.status === 'running' ? 'status' : undefined}
+        className="min-w-0 space-y-2 py-2 text-[length:var(--ui-font-size)] text-muted-foreground"
+        aria-label={t('chatResponse.question')}
+      >
+        <p className="flex items-center gap-2">
+          <HugeiconsIcon icon={HelpCircleIcon} className="size-4 shrink-0" aria-hidden="true" />
+          <span>{t('chatResponse.askingQuestions', { count: questions?.length ?? 0 })}</span>
+        </p>
+        <p className="flex items-center gap-2">
+          <HugeiconsIcon icon={Task01Icon} className="size-4 shrink-0" aria-hidden="true" />
+          <span>
+            {t(
+              activity.status === 'pending' || activity.status === 'running'
+                ? 'chatResponse.waitingForAnswer'
+                : 'chatResponse.interrupted',
+            )}
+          </span>
+        </p>
+      </section>
+    );
   return (
     <section
-      className="min-w-0 space-y-3 py-2 text-[length:var(--ui-font-size)]"
+      className="min-w-0 space-y-4 py-2 text-[length:var(--ui-font-size)]"
       aria-label={t('chatResponse.question')}
     >
-      <p className="text-muted-foreground">
-        {t(
-          answered
-            ? 'chatResponse.answered'
-            : activity.status === 'pending'
-              ? 'chatResponse.pending'
-              : 'chatResponse.interrupted',
-        )}
-      </p>
-      {activity.interaction?.questions?.map((question) => {
+      {questions?.map((question) => {
         const answer = questionAnswer(activity, question);
+        const selectedOptions = question.options?.filter((option) =>
+          answer.selected.includes(option.value),
+        );
         return (
           <div key={question.id} className="space-y-1.5">
             <p className="font-medium">{question.title}</p>
-            {question.description ? (
-              <p className="text-muted-foreground">{question.description}</p>
-            ) : null}
             {question.secret ? (
-              <p className="text-muted-foreground">
-                {t(answered ? 'chatResponse.privateAnswer' : 'chatResponse.pending')}
-              </p>
+              <p className="pl-4 text-muted-foreground">{t('chatResponse.privateAnswer')}</p>
             ) : (
               <>
-                <ul className="space-y-1">
-                  {question.options?.map((option) => {
-                    const selected = answered && answer.selected.includes(option.value);
-                    return (
-                      <li
-                        key={option.value}
-                        data-answer-selected={selected || undefined}
-                        className={cn(
-                          'rounded-lg border border-transparent px-3 py-2',
-                          selected ? highlight : 'text-muted-foreground',
-                        )}
-                      >
-                        <span>
-                          {selected ? (
-                            <span aria-label={t('chatResponse.selected')} className="mr-2">
-                              ✓
-                            </span>
-                          ) : null}
+                {selectedOptions?.length ? (
+                  <ul className="space-y-2 pl-4 text-muted-foreground">
+                    {selectedOptions.map((option) => (
+                      <li key={option.value} data-answer-selected>
+                        <p className="text-foreground">
                           {t(`chatResponse.${option.label}`, { defaultValue: option.label })}
-                        </span>
-                        {option.description ? (
-                          <p className="text-muted-foreground">{option.description}</p>
-                        ) : null}
+                        </p>
+                        {option.description ? <p>{option.description}</p> : null}
                       </li>
-                    );
-                  })}
-                </ul>
-                {answered && answer.custom ? (
-                  <div data-custom-answer className={cn('rounded-lg border px-3 py-2', highlight)}>
-                    <p className="text-muted-foreground">{t('chatResponse.customResponse')}</p>
-                    <p className="whitespace-pre-wrap break-words">{answer.custom}</p>
-                  </div>
+                    ))}
+                  </ul>
                 ) : null}
-                {answered && !answer.selected.length && !answer.custom ? (
-                  <p className="text-muted-foreground">{t('chatResponse.skipped')}</p>
+                {answer.custom ? (
+                  <p data-custom-answer className="whitespace-pre-wrap break-words pl-4">
+                    {answer.custom}
+                  </p>
+                ) : null}
+                {!answer.selected.length && !answer.custom ? (
+                  <p className="pl-4 text-muted-foreground">{t('chatResponse.noAnswerProvided')}</p>
                 ) : null}
               </>
             )}

@@ -55,48 +55,50 @@ export function ChatPlanActions({
     <div className="text-[length:var(--ui-font-size)]">
       <div
         aria-label={t('chatResponse.planFollowUp')}
-        className="rounded-[22px] border border-border/80 bg-card px-3 pb-2 pt-3 shadow-sm dark:shadow-none"
+        className="rounded-[22px] border border-border/80 bg-card p-4 shadow-sm dark:shadow-none"
       >
-        <div className="flex items-center justify-between gap-3 px-1">
-          <h3 className="font-normal text-foreground">{t('planUi.implementQuestion')}</h3>
+        <div className="mb-3 grid min-h-7 grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
+          <h3 className="min-w-0 pt-1 font-medium leading-6 text-foreground">
+            {t('planUi.implementQuestion')}
+          </h3>
           <ChatComposerBanner.Dismiss
             disabled={disabled}
             aria-label={t('planUi.skip')}
             onClick={onDismiss}
           />
         </div>
-        <div className="mt-3 grid gap-1.5">
+        <div className="grid gap-1">
           <Button
             type="button"
             variant="ghost"
             disabled={disabled}
-            className="h-auto min-h-11 justify-start gap-3 rounded-xl px-2.5 py-2 text-left font-normal"
+            className="h-auto min-h-11 justify-start gap-3 rounded-xl px-3 py-2.5 text-left font-normal"
             onClick={() => void run(false)}
           >
-            <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border text-xs text-muted-foreground">
+            <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border bg-background text-xs text-muted-foreground tabular-nums">
               1
             </span>
-            <span>{t('planUi.implementCurrent')}</span>
+            <span className="font-medium">{t('planUi.implementCurrent')}</span>
           </Button>
           <Button
             type="button"
             variant="ghost"
             disabled={disabled}
-            className="h-auto min-h-11 justify-start gap-3 rounded-xl px-2.5 py-2 text-left font-normal"
+            className="h-auto min-h-11 justify-start gap-3 rounded-xl px-3 py-2.5 text-left font-normal"
             onClick={() => void run(true)}
           >
-            <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border text-xs text-muted-foreground">
+            <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border bg-background text-xs text-muted-foreground tabular-nums">
               2
             </span>
-            <span>{t('planUi.implementNew')}</span>
+            <span className="font-medium">{t('planUi.implementNew')}</span>
           </Button>
         </div>
-        <div className="mt-2 flex items-end gap-2 rounded-xl bg-muted/45 px-2 py-1.5">
+        <div className="mt-3 flex items-end gap-3 rounded-xl bg-muted/45 px-3 py-2.5">
           <span
-            className="mb-1 grid size-8 shrink-0 place-items-center rounded-full border border-border text-muted-foreground"
+            className="mb-1 grid size-7 shrink-0 place-items-center rounded-full border border-border bg-background text-muted-foreground"
             aria-hidden="true"
           >
-            <HugeiconsIcon icon={Edit02Icon} className="size-4" />
+            <HugeiconsIcon icon={Edit02Icon} className="size-3.5" />
           </span>
           <Textarea
             value={feedback}
@@ -120,7 +122,7 @@ export function ChatPlanActions({
           </Button>
         </div>
         {error ? (
-          <p role="alert" className="px-1 pt-2 text-xs text-destructive">
+          <p role="alert" className="pt-3 text-xs text-destructive">
             {error}
           </p>
         ) : null}

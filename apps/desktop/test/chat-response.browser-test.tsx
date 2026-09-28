@@ -39,10 +39,17 @@ function snapshot(scenario: string): ChatThreadSnapshot {
     value.activities = value.activities.map((activity) => ({
       ...activity,
       status: 'done',
-      payload: { answers: lastAnswer?.answers ?? { q1: ['all'], q2: ['Custom response'] } },
+      payload: {
+        answers: lastAnswer?.answers ?? {
+          q1: ['all'],
+          q2: ['Custom response'],
+          q3: ['tests'],
+        },
+      },
       answerDetails: lastAnswer?.answerDetails ?? {
         q1: { selected: ['all'] },
         q2: { selected: [], custom: 'Custom response' },
+        q3: { selected: ['tests'] },
       },
     }));
     value.pendingInteractions = [];
@@ -165,6 +172,7 @@ function snapshot(scenario: string): ChatThreadSnapshot {
                   {
                     id: 'q1',
                     title: '选择实施范围',
+                    required: false,
                     allowCustom: true,
                     options: [
                       {
@@ -175,7 +183,24 @@ function snapshot(scenario: string): ChatThreadSnapshot {
                       { value: 'one', label: '仅当前 Provider' },
                     ],
                   },
-                  { id: 'q2', title: '补充验收要求', allowCustom: true },
+                  {
+                    id: 'q2',
+                    title: '补充验收要求',
+                    required: false,
+                    allowCustom: true,
+                  },
+                  {
+                    id: 'q3',
+                    title: '选择附加验证',
+                    description: '可多选，也可以跳过。',
+                    multiple: true,
+                    required: false,
+                    allowCustom: false,
+                    options: [
+                      { value: 'tests', label: '自动化测试' },
+                      { value: 'electron', label: 'Electron 交互检查' },
+                    ],
+                  },
                 ],
               },
       }),
@@ -240,7 +265,10 @@ export async function mountResponseFixture(
       clipboard: { writeText: async () => null },
       openExternal: async () => null,
       files: { resolveReferences: async () => [] },
-      chat: { action: async () => ({ action: 'resources', resources: [] }) },
+      chat: {
+        action: async () => ({ action: 'resources', resources: [] }),
+        inspectSessionAccess: async () => ({ status: 'available', checkedAt: createdAt }),
+      },
     },
   });
   const provider = ProviderSettingsEntrySchema.parse({
@@ -337,7 +365,8 @@ export async function mountResponseFixture(
 
 /** Returns submitted responses and the untouched ordinary draft for browser assertions. */
 export function responseFixtureState() {
-  return { decisions, draft: useAppStore.getState().chatThreads[threadId]?.draft };
+  const thread = useAppStore.getState().chatThreads[threadId];
+  return { decisions, draft: thread?.draft, draftDocument: thread?.draftDocument };
 }
 
 /** Releases the isolated fixture without affecting any live conversation. */
