@@ -1006,6 +1006,40 @@
     "userRole": "あなた",
     "agentRole": "エージェント"
   },
+  "providerUsage": {
+    "title": "アカウント使用量",
+    "remaining": "残り",
+    "unavailable": "このアカウントの使用量を取得できません。",
+    "account": "アカウント",
+    "resetCredits": "リセット ×{{count}}",
+    "resetCreditsAvailable": "リセット {{count}} 件が利用可能",
+    "resetCreditNextExpiry": "次のリセットは {{duration}} 後に期限切れ",
+    "resetCreditItem": "完全リセット",
+    "resetCreditExpiresAt": "{{date}} に期限切れ",
+    "resetCreditDateUnavailable": "日時情報を取得できません",
+    "resetCreditDetailsUnavailable": "個別のリセット詳細を取得できません。",
+    "resetCreditUse": "リセット枠を使用",
+    "resetCreditUsing": "リセット中…",
+    "resetCreditConfirm": "リセットを使用",
+    "resetCreditConfirmTitle": "Codex の上限をリセットしますか？",
+    "resetCreditConfirmDescription": "表示中のアカウントのリセットを 1 件使用し、対象となる Codex の使用量ウィンドウを直ちにリセットします。",
+    "resetCreditRequestFailed": "Codex の上限をリセットできませんでした。",
+    "refreshFailed": "アカウントの使用状況を更新できませんでした。",
+    "resetCreditOutcome": {
+      "reset": "Codex の上限をリセットしました。",
+      "alreadyRedeemed": "このリセットはすでに適用されています。",
+      "nothingToReset": "リセット対象の Codex 使用量ウィンドウはありません。",
+      "noCredit": "このアカウントには利用可能なリセットがありません。"
+    },
+    "resetCreditRejected": {
+      "accountChanged": "有効な Codex アカウントが変更されました。アカウントを確認して再試行してください。",
+      "accountMissing": "この Codex アカウントは利用できなくなりました。",
+      "offerChanged": "リセットの利用状況が変更されました。最新の詳細を確認して再試行してください。",
+      "offerUnavailable": "このアカウントには利用可能なリセットがありません。"
+    },
+    "refreshAll": "すべての使用量を更新",
+    "refreshProvider": "{{provider}} の使用量を更新"
+  },
   "settings": {
     "archive": {
       "group": "アーカイブ",

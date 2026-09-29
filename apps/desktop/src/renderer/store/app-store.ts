@@ -34,6 +34,11 @@ import {
   type ProviderAccountId,
   type ProviderAccountLoginResult,
   type ProviderAccountState,
+  type ProviderAccountUsageRefreshInput,
+  type ProviderAccountUsageSnapshot,
+  type ProviderAccountUsageUpdatedEvent,
+  type CodexResetCreditConsumeInput,
+  type CodexResetCreditConsumeResult,
   type ProviderInstanceId,
   type SubagentTab,
   type ProviderApplicationSettings,
@@ -507,6 +512,7 @@ interface PreferencesSlice {
 interface ProvidersSlice {
   providerEntries: ProviderSettingsEntry[];
   providerAccountStates: ProviderAccountState[];
+  providerAccountUsage: ProviderAccountUsageSnapshot[];
   providerAccountActionIds: string[];
   providerApplicationSettings?: ProviderApplicationSettings;
   providerApplicationSettingsSaving: boolean;
@@ -517,6 +523,11 @@ interface ProvidersSlice {
   providerMaintainingIds: ProviderInstanceId[];
   providersError?: string;
   applyProviderChanged(event: ProviderChangedEvent): void;
+  applyProviderAccountUsageUpdated(event: ProviderAccountUsageUpdatedEvent): void;
+  refreshProviderAccountUsage(input?: ProviderAccountUsageRefreshInput): Promise<void>;
+  consumeCodexResetCredit(
+    input: CodexResetCreditConsumeInput,
+  ): Promise<CodexResetCreditConsumeResult>;
   loadProviders(): Promise<void>;
   updateProvider(patch: ProviderSettingsPatch): Promise<ProviderSettingsEntry>;
   deleteProvider(instanceId: ProviderInstanceId): Promise<void>;
@@ -764,6 +775,19 @@ function replaceProviderAccountState(
   );
   if (index < 0) return [...states, next];
   return states.map((state, current) => (current === index ? next : state));
+}
+
+function replaceProviderAccountUsage(
+  snapshots: ProviderAccountUsageSnapshot[],
+  next: ProviderAccountUsageSnapshot,
+): ProviderAccountUsageSnapshot[] {
+  const index = snapshots.findIndex(
+    (snapshot) =>
+      snapshot.providerInstanceId === next.providerInstanceId &&
+      snapshot.accountId === next.accountId,
+  );
+  if (index < 0) return [...snapshots, next];
+  return snapshots.map((snapshot, current) => (current === index ? next : snapshot));
 }
 let providerApplicationSettingsSaveTail: Promise<unknown> = Promise.resolve();
 let externalApplicationLoadPromise: Promise<void> | undefined;
@@ -4439,6 +4463,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     providerEntries: [],
     providerAccountStates: [],
+    providerAccountUsage: [],
     providerAccountActionIds: [],
     providerApplicationSettings: undefined,
     providerApplicationSettingsSaving: false,
@@ -4463,12 +4488,44 @@ export const useAppStore = create<AppStore>()((set, get) => {
         providerApplicationSettings: event.payload.applicationSettings,
       }));
     },
+    applyProviderAccountUsageUpdated(event) {
+      set((state) => ({
+        providerAccountUsage: replaceProviderAccountUsage(
+          state.providerAccountUsage,
+          event.payload.snapshot,
+        ),
+      }));
+    },
+    async refreshProviderAccountUsage(input = {}) {
+      const providerAccountUsage = await window.hearth.providers.refreshAccountUsage(input);
+      set({ providerAccountUsage });
+    },
+    async consumeCodexResetCredit(input) {
+      const result = await runProviderAccountAction(
+        set,
+        `reset-credit:${input.providerInstanceId}:${input.accountId ?? 'system'}`,
+        () => window.hearth.providers.consumeCodexReset(input),
+        () => undefined,
+      );
+      if (result.snapshot)
+        set((state) => ({
+          providerAccountUsage: replaceProviderAccountUsage(
+            state.providerAccountUsage,
+            result.snapshot!,
+          ),
+        }));
+      return result;
+    },
     async loadProviders() {
       if (providerLoadPromise) return providerLoadPromise;
       set({ providersLoading: true });
       // Account states may wait on Keychain checks, so they never hold back the Provider list.
       void window.hearth.providers.listAccounts().then(
         (providerAccountStates) => set({ providerAccountStates }),
+        (reason) => set({ providersError: errorMessage(reason) }),
+      );
+      void window.hearth.providers.listAccountUsage().then(
+        (providerAccountUsage) => set({ providerAccountUsage }),
         (reason) => set({ providersError: errorMessage(reason) }),
       );
       providerLoadPromise = Promise.all([
@@ -4535,6 +4592,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
         ),
         providerAccountStates: get().providerAccountStates.filter(
           (state) => state.providerInstanceId !== instanceId,
+        ),
+        providerAccountUsage: get().providerAccountUsage.filter(
+          (snapshot) => snapshot.providerInstanceId !== instanceId,
         ),
         providerApplicationSettings: result.settings,
       });

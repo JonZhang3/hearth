@@ -40,6 +40,10 @@ import {
   ProviderSkillSetEnabledInputSchema,
   ProviderAccountLoginResultSchema,
   ProviderAccountStateSchema,
+  ProviderAccountUsageRefreshInputSchema,
+  ProviderAccountUsageSnapshotSchema,
+  CodexResetCreditConsumeInputSchema,
+  CodexResetCreditConsumeResultSchema,
   ProviderAuthSchema,
   ProviderCapabilitiesSchema,
   ProviderModelSchema,
@@ -1491,6 +1495,71 @@ describe('runtime contracts', () => {
     expect(ProviderAccountLoginResultSchema.parse({ status: 'timed_out' })).toEqual({
       status: 'timed_out',
     });
+  });
+
+  test('validates Renderer-safe account usage snapshots and refresh targets', () => {
+    expect(
+      ProviderAccountUsageSnapshotSchema.parse({
+        providerInstanceId: 'codex',
+        accountId: null,
+        provider: 'codex',
+        status: 'ok',
+        session: {
+          usedPercent: 42,
+          windowMinutes: 300,
+          resetsAt: '2026-09-29T05:00:00.000Z',
+        },
+        weekly: null,
+        updatedAt: '2026-09-29T00:00:00.000Z',
+        error: null,
+      }),
+    ).toMatchObject({ planType: null, resetCredits: null });
+    expect(
+      ProviderAccountUsageRefreshInputSchema.safeParse({
+        accountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      }).success,
+    ).toBeFalse();
+    expect(
+      ProviderAccountUsageRefreshInputSchema.safeParse({
+        providerInstanceId: 'codex',
+        accountId: null,
+      }).success,
+    ).toBeTrue();
+    const snapshot = ProviderAccountUsageSnapshotSchema.parse({
+      providerInstanceId: 'codex',
+      accountId: null,
+      provider: 'codex',
+      status: 'ok',
+      session: null,
+      weekly: null,
+      resetCredits: {
+        availableCount: 1,
+        nextExpiresAt: '2026-10-01T00:00:00.000Z',
+        availableCredits: [
+          {
+            grantedAt: '2026-09-01T00:00:00.000Z',
+            expiresAt: '2026-10-01T00:00:00.000Z',
+          },
+        ],
+        offerRevision: 'offer-revision',
+      },
+      updatedAt: '2026-09-29T00:00:00.000Z',
+      error: null,
+    });
+    expect(
+      CodexResetCreditConsumeInputSchema.parse({
+        providerInstanceId: 'codex',
+        accountId: null,
+        offerRevision: 'offer-revision',
+      }),
+    ).toMatchObject({ accountId: null });
+    expect(
+      CodexResetCreditConsumeResultSchema.parse({
+        status: 'completed',
+        outcome: 'reset',
+        snapshot,
+      }),
+    ).toMatchObject({ status: 'completed', outcome: 'reset' });
   });
 
   test('keeps Provider-native operations separate from generic settings requests', () => {

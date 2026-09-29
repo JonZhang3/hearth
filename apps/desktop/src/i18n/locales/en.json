@@ -1006,6 +1006,40 @@
     "userRole": "You",
     "agentRole": "Agent"
   },
+  "providerUsage": {
+    "title": "Account usage",
+    "remaining": "Remaining",
+    "unavailable": "Usage is unavailable for this account.",
+    "account": "Account",
+    "resetCredits": "Reset ×{{count}}",
+    "resetCreditsAvailable": "{{count}} reset available",
+    "resetCreditNextExpiry": "Next expires in {{duration}}",
+    "resetCreditItem": "Full reset",
+    "resetCreditExpiresAt": "Expires {{date}}",
+    "resetCreditDateUnavailable": "Date unavailable",
+    "resetCreditDetailsUnavailable": "Individual reset details are unavailable.",
+    "resetCreditUse": "Use reset quota",
+    "resetCreditUsing": "Resetting…",
+    "resetCreditConfirm": "Use reset",
+    "resetCreditConfirmTitle": "Reset Codex limits?",
+    "resetCreditConfirmDescription": "This uses one reset from the displayed account and immediately resets every eligible Codex usage window.",
+    "resetCreditRequestFailed": "The Codex limits could not be reset.",
+    "refreshFailed": "Account usage could not be refreshed.",
+    "resetCreditOutcome": {
+      "reset": "Codex limits were reset.",
+      "alreadyRedeemed": "This reset was already applied.",
+      "nothingToReset": "There is no eligible Codex usage window to reset.",
+      "noCredit": "This account has no reset available."
+    },
+    "resetCreditRejected": {
+      "accountChanged": "The active Codex account changed. Review the current account and try again.",
+      "accountMissing": "This Codex account is no longer available.",
+      "offerChanged": "The reset availability changed. Review the updated details and try again.",
+      "offerUnavailable": "This account no longer has a reset available."
+    },
+    "refreshAll": "Refresh all account usage",
+    "refreshProvider": "Refresh {{provider}} usage"
+  },
   "settings": {
     "archive": {
       "group": "Archived",

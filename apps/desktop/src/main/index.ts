@@ -44,6 +44,8 @@ import {
   ProviderAccountMutationInputSchema,
   ProviderAccountSelectionInputSchema,
   ProviderAccountTargetInputSchema,
+  ProviderAccountUsageRefreshInputSchema,
+  CodexResetCreditConsumeInputSchema,
   ProviderBackgroundActivitySchema,
   ProviderInstanceIdSchema,
   ProviderMaintenancePrepareInputSchema,
@@ -596,6 +598,8 @@ function startRuntime(): void {
           mainWindow?.webContents.send('hearth:git:changed', event.event);
         if (event.event.type === 'provider.changed')
           mainWindow?.webContents.send('hearth:provider:changed', event.event);
+        if (event.event.type === 'provider.accountUsage.updated')
+          mainWindow?.webContents.send('hearth:provider:account-usage-updated', event.event);
         if (event.event.type === 'chat.updated')
           mainWindow?.webContents.send('hearth:chat:updated', event.event);
         if (event.event.type === 'agent.navigation.changed')
@@ -1264,6 +1268,29 @@ function registerDesktopHandlers(): void {
       ProviderAccountTargetInputSchema.parse(input),
     );
   });
+  ipcMain.handle('hearth:provider:accounts:usage:list', async (event) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('provider.accounts.usage.list', {});
+  });
+  ipcMain.handle('hearth:provider:accounts:usage:refresh', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'provider.accounts.usage.refresh',
+      ProviderAccountUsageRefreshInputSchema.parse(input),
+      70_000,
+    );
+  });
+  ipcMain.handle(
+    'hearth:provider:accounts:usage:consume-codex-reset',
+    async (event, input: unknown) => {
+      assertTrustedSender(event);
+      return (await requireRuntimeClient()).request(
+        'provider.accounts.usage.consumeCodexReset',
+        CodexResetCreditConsumeInputSchema.parse(input),
+        70_000,
+      );
+    },
+  );
   ipcMain.handle('hearth:provider:maintain', async (event, input: unknown) => {
     assertTrustedSender(event);
     const client = await requireRuntimeClient();

@@ -105,6 +105,11 @@ export type ProviderAccountExecution = {
   environmentOverrides: NodeJS.ProcessEnv;
 };
 
+export type ClaudeAccountCredential = {
+  raw: string | null;
+  write(raw: string): Promise<void>;
+};
+
 export class ProviderAccountLoginError extends Error {
   readonly status: 'cancelled' | 'timed_out';
 
@@ -302,6 +307,49 @@ export class ProviderAccountService {
       config,
       environmentOverrides: claudeAccountEnvironment(account.authPath),
     };
+  }
+
+  /** Reads and updates one Claude account credential without exposing it outside Runtime. */
+  async claudeCredential(
+    providerInstanceId: ProviderInstanceId,
+    accountId: ProviderAccountId | null,
+  ): Promise<ClaudeAccountCredential> {
+    const config = this.requireSupportedConfig(providerInstanceId);
+    if (config.kind !== 'claude') throw new Error('Provider account is not Claude.');
+    if (accountId) {
+      const account = this.requireAccount(providerInstanceId, accountId);
+      this.assertOwnedPath(config, accountId, account.authPath);
+      const filePath = join(account.authPath, '.credentials.json');
+      const file = readOptionalFile(filePath);
+      if (file)
+        return {
+          raw: file,
+          write: async (raw) => writeCredentialFile(filePath, raw),
+        };
+      const raw = await readClaudeKeychainCredential(account.authPath);
+      return { raw, write: (next) => writeClaudeKeychainCredential(account.authPath, next) };
+    }
+
+    const configDir = sharedClaudeConfigDir(config);
+    const filePath = join(configDir, '.credentials.json');
+    const file = readOptionalFile(filePath);
+    if (file)
+      return {
+        raw: file,
+        write: async (raw) => writeCredentialFile(filePath, raw),
+      };
+    const service = systemClaudeKeychainService(config);
+    const raw = await readKeychainCredential(service);
+    return { raw, write: (next) => writeKeychainCredential(service, next) };
+  }
+
+  /** Resolves the Runtime-owned Codex home for one explicit account target. */
+  codexHome(providerInstanceId: ProviderInstanceId, accountId: ProviderAccountId | null): string {
+    const config = this.requireSupportedConfig(providerInstanceId);
+    if (config.kind !== 'codex') throw new Error('Provider account is not Codex.');
+    if (!accountId) return sharedCodexHome(config);
+    const account = this.requireAccount(providerInstanceId, accountId);
+    return this.assertOwnedPath(config, accountId, account.authPath);
   }
 
   private async snapshot(config: SupportedProviderConfig): Promise<ProviderAccountState> {
@@ -736,6 +784,12 @@ function readOptionalFile(path: string): string | null | undefined {
   } catch (error) {
     return isDefinitiveAbsence(error) ? null : undefined;
   }
+}
+
+function writeCredentialFile(path: string, contents: string): void {
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, contents, { encoding: 'utf8', mode: 0o600 });
+  renameSync(temporary, path);
 }
 
 function credentialChanged(

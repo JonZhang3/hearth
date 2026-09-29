@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { ProviderInstanceIdSchema } from '@hearth/contracts';
 import {
   existsSync,
   mkdirSync,
@@ -439,11 +440,24 @@ describe('agent session recovery', () => {
       expect(statSync(join(claudeHome, 'settings.json')).mtimeMs).toBe(firstClaudeModifiedAt);
       expect(statSync(join(codexHome, 'config.toml')).mtimeMs).toBe(firstCodexTrustModifiedAt);
       expect(codexHooks.match(/hearth-agent-session/g)?.length).toBe(5);
-      expect(claudeSettings.match(/hearth-agent-session/g)?.length).toBe(6);
+      expect(claudeSettings.match(/hearth-agent-session/g)?.length).toBe(7);
       expect(codexHooks.match(/"timeout": 10/g)?.length).toBe(5);
       expect(claudeSettings.match(/"timeout": 10/g)?.length).toBe(6);
       expect(codexHooks).toContain('user-hook');
       expect(claudeSettings).toContain('user-hook');
+      expect(JSON.parse(claudeSettings).statusLine).toMatchObject({
+        type: 'command',
+        command: expect.stringContaining('hearth-agent-session-claude-statusline'),
+      });
+      expect(
+        readFileSync(
+          join(
+            scripts,
+            `hearth-agent-session-claude-statusline.${process.platform === 'win32' ? 'ps1' : 'sh'}`,
+          ),
+          'utf8',
+        ),
+      ).toContain('/statusline/claude');
       const piExtension = readFileSync(
         join(piHome, 'extensions', 'hearth-agent-session.ts'),
         'utf8',
@@ -464,9 +478,89 @@ describe('agent session recovery', () => {
         'hearth-agent-session',
       );
       expect(readFileSync(join(claudeHome, 'settings.json'), 'utf8')).toContain('user-hook');
+      expect(JSON.parse(readFileSync(join(claudeHome, 'settings.json'), 'utf8')).statusLine).toBe(
+        undefined,
+      );
       expect(existsSync(join(openCodeHome, 'plugins', 'hearth-agent-session.js'))).toBeFalse();
       expect(existsSync(join(piHome, 'extensions', 'hearth-agent-session.ts'))).toBeFalse();
     } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('does not replace a user-owned Claude statusLine', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-claude-statusline-user-'));
+    const scripts = join(directory, 'scripts');
+    const claudeHome = join(directory, 'claude');
+    mkdirSync(claudeHome, { recursive: true });
+    writeFileSync(
+      join(claudeHome, 'settings.json'),
+      JSON.stringify({ statusLine: { type: 'command', command: '/usr/local/bin/my-statusline' } }),
+    );
+    const probe: AgentRuntimeProbe = {
+      environment: { CLAUDE_CONFIG_DIR: claudeHome },
+      executables: { claude: '/bin/sh' },
+    };
+    try {
+      installManagedAgentHooks(scripts, probe);
+      expect(
+        JSON.parse(readFileSync(join(claudeHome, 'settings.json'), 'utf8')).statusLine,
+      ).toEqual({ type: 'command', command: '/usr/local/bin/my-statusline' });
+      removeManagedAgentHooks(scripts, probe);
+      expect(
+        JSON.parse(readFileSync(join(claudeHome, 'settings.json'), 'utf8')).statusLine,
+      ).toEqual({ type: 'command', command: '/usr/local/bin/my-statusline' });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('accepts Claude statusline usage only from an account-bound Claude terminal', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hearth-claude-statusline-post-'));
+    const restoreAgentConfigEnv = isolateAgentConfigEnv(directory);
+    const bridge = new AgentSessionBridge(
+      {
+        saveTerminalAgentRecovery() {},
+        deleteTerminalAgentRecovery() {},
+      } as unknown as RuntimeStorage,
+      directory,
+    );
+    try {
+      await bridge.start();
+      const updates: unknown[] = [];
+      bridge.onClaudeStatusLine((update) => updates.push(update));
+      const registration = bridge.register({
+        workspaceId: 'workspace-1',
+        tabId: 'tab-1',
+        paneId: 'pane-1',
+        cwd: '/workspace',
+        config: {},
+        providerInstanceId: ProviderInstanceIdSchema.parse('claude-default'),
+        providerAccountId: null,
+        providerKind: 'claude',
+      });
+      const response = await fetch(
+        `${registration.env.HEARTH_AGENT_SESSION_ENDPOINT}/statusline/claude`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-hearth-agent-session-token': registration.token,
+          },
+          body: JSON.stringify({ rate_limits: { five_hour: { used_percentage: 37 } } }),
+        },
+      );
+      expect(response.status).toBe(204);
+      expect(updates).toEqual([
+        {
+          providerInstanceId: 'claude-default',
+          accountId: null,
+          payload: { rate_limits: { five_hour: { used_percentage: 37 } } },
+        },
+      ]);
+    } finally {
+      await bridge.close();
+      restoreAgentConfigEnv();
       rmSync(directory, { recursive: true, force: true });
     }
   });

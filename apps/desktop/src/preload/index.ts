@@ -11,6 +11,7 @@ import type { ClipboardReadResult } from '../clipboard-text';
 import {
   TerminalRuntimeEventSchema,
   ProviderChangedEventSchema,
+  ProviderAccountUsageUpdatedEventSchema,
   ProjectCloneProgressEventSchema,
   ScriptRunsChangedEventSchema,
   type ApplicationSession,
@@ -54,6 +55,11 @@ import {
   type ProviderAccountId,
   type ProviderAccountLoginResult,
   type ProviderAccountState,
+  type ProviderAccountUsageRefreshInput,
+  type ProviderAccountUsageSnapshot,
+  type ProviderAccountUsageUpdatedEvent,
+  type CodexResetCreditConsumeInput,
+  type CodexResetCreditConsumeResult,
   SystemNotificationRequestSchema,
   NotificationDispatchResultSchema,
   NotificationPermissionStatusSchema,
@@ -399,12 +405,18 @@ export interface HearthProviderApi {
     providerInstanceId: ProviderInstanceId,
     accountId: ProviderAccountId,
   ): Promise<ProviderAccountState>;
+  listAccountUsage(): Promise<ProviderAccountUsageSnapshot[]>;
+  refreshAccountUsage(
+    input: ProviderAccountUsageRefreshInput,
+  ): Promise<ProviderAccountUsageSnapshot[]>;
+  consumeCodexReset(input: CodexResetCreditConsumeInput): Promise<CodexResetCreditConsumeResult>;
   maintain(input: ProviderMaintenancePrepareInput): Promise<ProviderMaintenanceResult | null>;
   generateCommitMessage(input: GenerateCommitMessageInput): Promise<GenerateCommitMessageResult>;
   cancelCommitMessageGeneration(
     workspaceId: WorkspaceId,
   ): Promise<CancelCommitMessageGenerationResult>;
   onChanged(listener: (event: ProviderChangedEvent) => void): () => void;
+  onAccountUsageUpdated(listener: (event: ProviderAccountUsageUpdatedEvent) => void): () => void;
 }
 
 export interface HearthChatApi {
@@ -633,6 +645,11 @@ const providers: HearthProviderApi = {
     ipcRenderer.invoke('hearth:provider:accounts:select', { providerInstanceId, accountId }),
   removeAccount: (providerInstanceId, accountId) =>
     ipcRenderer.invoke('hearth:provider:accounts:remove', { providerInstanceId, accountId }),
+  listAccountUsage: () => ipcRenderer.invoke('hearth:provider:accounts:usage:list'),
+  refreshAccountUsage: (input) =>
+    ipcRenderer.invoke('hearth:provider:accounts:usage:refresh', input),
+  consumeCodexReset: (input) =>
+    ipcRenderer.invoke('hearth:provider:accounts:usage:consume-codex-reset', input),
   maintain: (input) => ipcRenderer.invoke('hearth:provider:maintain', input),
   generateCommitMessage: (input) =>
     ipcRenderer.invoke('hearth:provider:generate-commit-message', input),
@@ -645,6 +662,14 @@ const providers: HearthProviderApi = {
     };
     ipcRenderer.on('hearth:provider:changed', handler);
     return () => ipcRenderer.removeListener('hearth:provider:changed', handler);
+  },
+  onAccountUsageUpdated: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = ProviderAccountUsageUpdatedEventSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on('hearth:provider:account-usage-updated', handler);
+    return () => ipcRenderer.removeListener('hearth:provider:account-usage-updated', handler);
   },
 };
 

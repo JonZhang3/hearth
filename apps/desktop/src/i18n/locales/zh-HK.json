@@ -989,6 +989,40 @@
     "userRole": "你",
     "agentRole": "智能體"
   },
+  "providerUsage": {
+    "title": "帳戶額度",
+    "remaining": "剩餘",
+    "unavailable": "目前帳戶的額度資料無法使用。",
+    "account": "帳戶",
+    "resetCredits": "重置券 ×{{count}}",
+    "resetCreditsAvailable": "{{count}} 張重置券可用",
+    "resetCreditNextExpiry": "下一張將於 {{duration}} 後到期",
+    "resetCreditItem": "完全重設",
+    "resetCreditExpiresAt": "{{date}} 到期",
+    "resetCreditDateUnavailable": "時間資料無法使用",
+    "resetCreditDetailsUnavailable": "單張重置券詳情暫不可用。",
+    "resetCreditUse": "使用重設額度",
+    "resetCreditUsing": "正在重置…",
+    "resetCreditConfirm": "使用重置券",
+    "resetCreditConfirmTitle": "重置 Codex 額度？",
+    "resetCreditConfirmDescription": "這將消耗目前顯示帳戶的一張重置券，並立即重置所有符合條件的 Codex 額度視窗。",
+    "resetCreditRequestFailed": "未能重置 Codex 額度。",
+    "refreshFailed": "未能重新整理帳戶用量。",
+    "resetCreditOutcome": {
+      "reset": "Codex 額度已重置。",
+      "alreadyRedeemed": "該次重置已經套用。",
+      "nothingToReset": "目前沒有符合條件的 Codex 額度視窗。",
+      "noCredit": "目前帳戶沒有可用重置券。"
+    },
+    "resetCreditRejected": {
+      "accountChanged": "目前 Codex 帳戶已切換，請確認帳戶後重試。",
+      "accountMissing": "該 Codex 帳戶已不可用。",
+      "offerChanged": "重置券狀態已變更，請確認最新詳情後重試。",
+      "offerUnavailable": "目前帳戶已沒有可用重置券。"
+    },
+    "refreshAll": "重新整理全部帳戶額度",
+    "refreshProvider": "重新整理 {{provider}} 額度"
+  },
   "settings": {
     "archive": {
       "group": "已封存",

@@ -1075,6 +1075,7 @@ test('runtime storage creates the current schema from an empty database', () => 
     assert.ok(names.includes('chat_provider_agent_activities'));
     assert.ok(names.includes('provider_accounts'));
     assert.ok(names.includes('provider_account_selections'));
+    assert.ok(names.includes('provider_codex_reset_attempts'));
     assert.ok(names.includes('project_scripts'));
     assert.deepEqual(
       (
@@ -1082,12 +1083,41 @@ test('runtime storage creates the current schema from an empty database', () => 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
     );
     inspected.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('runtime storage retains one ambiguous Codex reset attempt per account', () => {
+  const storage = new RuntimeStorage(':memory:');
+  const config = ProviderInstanceConfigSchema.parse({
+    instanceId: 'codex-reset-storage',
+    kind: 'codex',
+    displayName: 'Codex',
+    enabled: true,
+    binaryPath: 'codex',
+  });
+  storage.upsertProvider(config);
+  storage.saveCodexResetAttempt({
+    providerInstanceId: config.instanceId,
+    accountId: null,
+    requestId: 'request-1',
+    offerRevision: 'offer-1',
+    createdAt: '2026-09-29T00:00:00.000Z',
+  });
+  assert.deepEqual(storage.getCodexResetAttempt(config.instanceId, null), {
+    providerInstanceId: config.instanceId,
+    accountId: null,
+    requestId: 'request-1',
+    offerRevision: 'offer-1',
+    createdAt: '2026-09-29T00:00:00.000Z',
+  });
+  storage.deleteCodexResetAttempt(config.instanceId, null);
+  assert.equal(storage.getCodexResetAttempt(config.instanceId, null), undefined);
+  storage.close();
 });
 
 test('runtime storage persists Project scripts and cascades them with the Project', () => {
@@ -1195,7 +1225,7 @@ test('runtime storage migration preserves commands while removing legacy Script 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
     );
     inspected.close();
   } finally {
@@ -1461,7 +1491,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (10, datetime('now'));
+      INSERT INTO schema_migrations VALUES (11, datetime('now'));
     `);
     unsupported.close();
 
@@ -1477,7 +1507,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
           version: number;
         }>
       ).map(({ version }) => version),
-      [10],
+      [11],
     );
     assert.equal(
       inspected

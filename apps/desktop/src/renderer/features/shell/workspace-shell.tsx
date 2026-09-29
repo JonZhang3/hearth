@@ -91,6 +91,7 @@ import { BrowserFloatingPreview } from '../browser/browser-floating-preview';
 import { useBrowserWorkspaceState } from '../browser/browser-workspace-state';
 import { SourceControlPanel } from '../source-control/source-control-panel';
 import { SourceControlStatusBar } from '../source-control/source-control-status-bar';
+import { ProviderAccountUsageStatus } from './provider-account-usage-status';
 import { workspaceNeedsFileWatch, workspaceNeedsGitWatch } from '../files/file-watch-policy';
 import { useWorkspaceFileWatch } from '../files/use-workspace-file-watch';
 import { useWorkspaceGitWatch } from '../files/use-workspace-git-watch';
@@ -884,6 +885,7 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
           className="flex h-8 w-full shrink-0 items-center justify-end"
           data-workbench-status-bar
         >
+          <ProviderAccountUsageStatus />
           {statusBarGitActive && workspaceId && model.workspaceSession ? (
             <SourceControlStatusBar
               workspaceId={workspaceId}

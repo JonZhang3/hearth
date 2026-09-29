@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   ProviderApplicationSettingsSchema,
+  ProviderAccountUsageSnapshotSchema,
   ProviderInstanceIdSchema,
   ProviderKindSchema,
   ProviderMaintenanceInfoSchema,
@@ -25,6 +26,7 @@ import {
 
 export const RuntimeEventTypeSchema = z.enum([
   'provider.changed',
+  'provider.accountUsage.updated',
   'session.started',
   'session.state.changed',
   'session.exited',
@@ -187,6 +189,15 @@ export const ProviderChangedEventSchema = ProviderRuntimeEventSchema.extend({
   }),
 });
 export type ProviderChangedEvent = z.infer<typeof ProviderChangedEventSchema>;
+/** Narrow Renderer-facing event emitted after an account quota snapshot changes. */
+export const ProviderAccountUsageUpdatedEventSchema = ProviderRuntimeEventSchema.extend({
+  type: z.literal('provider.accountUsage.updated'),
+  providerInstanceId: ProviderInstanceIdSchema,
+  payload: z.object({ snapshot: ProviderAccountUsageSnapshotSchema }),
+});
+export type ProviderAccountUsageUpdatedEvent = z.infer<
+  typeof ProviderAccountUsageUpdatedEventSchema
+>;
 export const ChatUpdatedEventSchema = z.object({
   eventId: z.string().min(1),
   type: z.literal('chat.updated'),

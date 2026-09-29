@@ -203,6 +203,9 @@ window.hearth.lifecycle.onBeforeClose((request) => {
   void useAppStore.getState().requestApplicationClose(request);
 });
 window.hearth.providers.onChanged((event) => useAppStore.getState().applyProviderChanged(event));
+window.hearth.providers.onAccountUsageUpdated((event) =>
+  useAppStore.getState().applyProviderAccountUsageUpdated(event),
+);
 window.hearth.chat.onUpdated((event) => useAppStore.getState().applyChatUpdated(event));
 window.hearth.onAgentNavigation((event) => {
   const previousByKey = new Map(

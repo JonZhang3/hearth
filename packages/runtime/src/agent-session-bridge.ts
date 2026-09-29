@@ -22,6 +22,8 @@ import {
   type TerminalAgentActivity,
   type TerminalAgentChatTitleSource,
   type TerminalAgentKind,
+  type ProviderAccountId,
+  type ProviderInstanceId,
 } from '@hearth/contracts';
 import type { RuntimeStorage, TerminalAgentRecoveryRecord } from './storage.ts';
 import {
@@ -36,6 +38,9 @@ import { WslAgentHookRelayManager } from './wsl-agent-hook-relay.ts';
 const MAX_REQUEST_BYTES = 256 * 1024;
 const MANAGED_MARKER = 'hearth-agent-session';
 const MANAGED_HOOK_TIMEOUT_SECONDS = 10;
+const CLAUDE_STATUSLINE_MIN_POST_SECONDS = 15;
+const CLAUDE_STATUSLINE_SCRIPT = `${MANAGED_MARKER}-claude-statusline`;
+const CLAUDE_STATUSLINE_MARKER = `${CLAUDE_STATUSLINE_SCRIPT}.installed`;
 const CONFIG_ENV_KEYS = [
   'CODEX_HOME',
   'CLAUDE_CONFIG_DIR',
@@ -72,6 +77,12 @@ export interface AgentRuntimeProbe {
   path?: string;
 }
 
+export interface ClaudeStatusLineUpdate {
+  providerInstanceId: ProviderInstanceId;
+  accountId: ProviderAccountId | null;
+  payload: Record<string, unknown>;
+}
+
 interface BridgeBinding {
   workspaceId: string;
   tabId: string;
@@ -84,6 +95,9 @@ interface BridgeBinding {
   turnTranscriptOffset?: number;
   sessionFile?: string;
   spoolFile?: string;
+  providerInstanceId?: ProviderInstanceId;
+  providerAccountId?: ProviderAccountId | null;
+  providerKind?: TerminalAgentKind;
 }
 
 /** Receives authenticated, non-secret session identity emitted by supported CLI hooks. */
@@ -93,6 +107,7 @@ export class AgentSessionBridge {
   private endpoint?: string;
   private probe: AgentRuntimeProbe = { environment: {}, executables: {} };
   private updateListener?: (update: AgentHookUpdate) => void;
+  private claudeStatusLineListener?: (update: ClaudeStatusLineUpdate) => void;
   private hooksEnabled = true;
   private reconciliationGeneration = 0;
   private reconciliationTail: Promise<void> = Promise.resolve();
@@ -294,8 +309,26 @@ export class AgentSessionBridge {
     };
   }
 
+  /** Delivers quota windows from an authenticated, account-bound Claude session. */
+  onClaudeStatusLine(listener: (update: ClaudeStatusLineUpdate) => void): () => void {
+    this.claudeStatusLineListener = listener;
+    return () => {
+      if (this.claudeStatusLineListener === listener) this.claudeStatusLineListener = undefined;
+    };
+  }
+
   unregister(token: string | undefined): void {
     if (token) this.bindings.delete(token);
+  }
+
+  /** Prevents a fallback shell from reporting usage as the Provider launch that failed. */
+  clearProviderIdentity(token: string | undefined): void {
+    if (!token) return;
+    const binding = this.bindings.get(token);
+    if (!binding) return;
+    delete binding.providerInstanceId;
+    delete binding.providerAccountId;
+    delete binding.providerKind;
   }
 
   /** Keeps the last verified recovery point while application shutdown terminates the Agent. */
@@ -351,10 +384,9 @@ export class AgentSessionBridge {
     request: IncomingMessage,
     response: import('node:http').ServerResponse,
   ): Promise<void> {
-    const source = readSource(request.url);
     const token = request.headers['x-hearth-agent-session-token'];
     const binding = typeof token === 'string' ? this.bindings.get(token) : undefined;
-    if (request.method !== 'POST' || !source || !binding) {
+    if (request.method !== 'POST' || !binding) {
       response.writeHead(404).end();
       return;
     }
@@ -364,6 +396,24 @@ export class AgentSessionBridge {
     }
     try {
       const payload = await readJsonBody(request);
+      if (request.url === '/statusline/claude') {
+        if (binding.providerKind !== 'claude' || !binding.providerInstanceId) {
+          response.writeHead(202).end();
+          return;
+        }
+        this.claudeStatusLineListener?.({
+          providerInstanceId: binding.providerInstanceId,
+          accountId: binding.providerAccountId ?? null,
+          payload,
+        });
+        response.writeHead(204).end();
+        return;
+      }
+      const source = readSource(request.url);
+      if (!source) {
+        response.writeHead(404).end();
+        return;
+      }
       const receivedAt = new Date().toISOString();
       const normalized = normalizeHookPayload(source, payload);
       if (!normalized) {
@@ -967,9 +1017,29 @@ export function installManagedAgentHooks(scriptsDirectory: string, probe: AgentR
     );
     scripts.set(agent, path);
   }
+  const statusLineExtension = process.platform === 'win32' ? 'ps1' : 'sh';
+  const claudeStatusLinePath = join(
+    scriptsDirectory,
+    `${CLAUDE_STATUSLINE_SCRIPT}.${statusLineExtension}`,
+  );
+  if (scripts.has('claude')) {
+    writeManagedFile(
+      claudeStatusLinePath,
+      process.platform === 'win32'
+        ? buildWindowsClaudeStatusLineScript()
+        : buildPosixClaudeStatusLineScript(),
+      false,
+    );
+  }
   const installs = [
     scripts.has('claude')
-      ? () => installClaudeHook(scripts.get('claude')!, probe.environment.CLAUDE_CONFIG_DIR)
+      ? () =>
+          installClaudeHook(
+            scripts.get('claude')!,
+            claudeStatusLinePath,
+            scriptsDirectory,
+            probe.environment.CLAUDE_CONFIG_DIR,
+          )
       : undefined,
     scripts.has('codex')
       ? () => installCodexHook(scripts.get('codex')!, probe.environment.CODEX_HOME)
@@ -1022,6 +1092,67 @@ export function removeManagedAgentHooks(scriptsDirectory: string, probe: AgentRu
     removeManagedFile(join(scriptsDirectory, `${MANAGED_MARKER}-${agent}.sh`));
     removeManagedFile(join(scriptsDirectory, `${MANAGED_MARKER}-${agent}.ps1`));
   }
+  removeManagedFile(join(scriptsDirectory, `${CLAUDE_STATUSLINE_SCRIPT}.sh`));
+  removeManagedFile(join(scriptsDirectory, `${CLAUDE_STATUSLINE_SCRIPT}.ps1`));
+  try {
+    unlinkSync(join(scriptsDirectory, CLAUDE_STATUSLINE_MARKER));
+  } catch {
+    /* A missing marker needs no cleanup. */
+  }
+}
+
+/** Builds a silent POSIX statusLine that forwards Claude's piggybacked quota windows. */
+export function buildPosixClaudeStatusLineScript(): string {
+  return (
+    `#!/bin/sh\n# ${MANAGED_MARKER}\n` +
+    'payload=\n' +
+    'while IFS= read -r line || [ -n "$line" ]; do payload="${payload}${line}"; done\n' +
+    'case "$payload" in *\'"rate_limits"\'*) ;; *) exit 0 ;; esac\n' +
+    '[ -n "$HEARTH_AGENT_SESSION_TOKEN" ] || exit 0\n' +
+    'stamp="${TMPDIR:-/tmp}/hearth-claude-statusline-${HEARTH_AGENT_SESSION_TOKEN}"\n' +
+    'now=$(date +%s 2>/dev/null) || now=\n' +
+    'if [ -n "$now" ] && [ -r "$stamp" ]; then\n' +
+    '  last=; IFS= read -r last <"$stamp" 2>/dev/null || :\n' +
+    '  case "$last" in 0|[1-9]|[1-9][0-9]*) elapsed=$((now - last));; *) elapsed=999;; esac\n' +
+    `  [ "$elapsed" -ge 0 ] && [ "$elapsed" -lt ${CLAUDE_STATUSLINE_MIN_POST_SECONDS} ] && exit 0\n` +
+    'fi\n' +
+    'if [ -n "$HEARTH_AGENT_SESSION_ENDPOINT_FILE" ] && [ -r "$HEARTH_AGENT_SESSION_ENDPOINT_FILE" ]; then\n' +
+    '  endpoint=$(sed -n "s/^HEARTH_AGENT_SESSION_ENDPOINT=//p" "$HEARTH_AGENT_SESSION_ENDPOINT_FILE" 2>/dev/null | tail -n 1)\n' +
+    'else endpoint=${HEARTH_AGENT_SESSION_ENDPOINT:-}; fi\n' +
+    '[ -n "$endpoint" ] || exit 0\n' +
+    '[ -n "$now" ] && printf \'%s\' "$now" >"$stamp" 2>/dev/null || :\n' +
+    'curl -fsS --connect-timeout 0.25 --max-time 1 -X POST "$endpoint/statusline/claude" ' +
+    '-H "Content-Type: application/json" -H "X-Hearth-Agent-Session-Token: $HEARTH_AGENT_SESSION_TOKEN" --data-binary "$payload" >/dev/null 2>&1 || true\n' +
+    'exit 0\n'
+  );
+}
+
+/** Builds the Windows equivalent without writing to Claude's visible status line. */
+export function buildWindowsClaudeStatusLineScript(): string {
+  return (
+    `# ${MANAGED_MARKER}\n` +
+    "$ErrorActionPreference = 'SilentlyContinue'\n" +
+    '$payload = [Console]::In.ReadToEnd()\n' +
+    'if ($payload -notmatch \'"rate_limits"\') { exit 0 }\n' +
+    '$token = $env:HEARTH_AGENT_SESSION_TOKEN\n' +
+    'if ([string]::IsNullOrWhiteSpace($token)) { exit 0 }\n' +
+    "$stamp = Join-Path ([IO.Path]::GetTempPath()) ('hearth-claude-statusline-' + $token)\n" +
+    '$now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()\n' +
+    'if (Test-Path -LiteralPath $stamp) {\n' +
+    '  $last = [long]0; [long]::TryParse((Get-Content -LiteralPath $stamp -Raw), [ref]$last) | Out-Null\n' +
+    `  if (($now - $last) -ge 0 -and ($now - $last) -lt ${CLAUDE_STATUSLINE_MIN_POST_SECONDS}) { exit 0 }\n` +
+    '}\n' +
+    '$endpoint = $env:HEARTH_AGENT_SESSION_ENDPOINT\n' +
+    '$endpointFile = $env:HEARTH_AGENT_SESSION_ENDPOINT_FILE\n' +
+    'if (-not [string]::IsNullOrWhiteSpace($endpointFile) -and (Test-Path -LiteralPath $endpointFile)) {\n' +
+    "  $line = Get-Content -LiteralPath $endpointFile | Where-Object { $_ -like 'HEARTH_AGENT_SESSION_ENDPOINT=*' } | Select-Object -Last 1\n" +
+    "  if ($line) { $endpoint = $line.Substring('HEARTH_AGENT_SESSION_ENDPOINT='.Length).Trim() }\n" +
+    '}\n' +
+    'if ([string]::IsNullOrWhiteSpace($endpoint)) { exit 0 }\n' +
+    'Set-Content -LiteralPath $stamp -Value $now -NoNewline\n' +
+    "Invoke-WebRequest -UseBasicParsing -Method Post -Uri ($endpoint + '/statusline/claude') -Headers @{ 'X-Hearth-Agent-Session-Token' = $token } -ContentType 'application/json' -Body $payload -TimeoutSec 1 | Out-Null\n" +
+    'exit 0\n'
+  );
 }
 
 function posixHookScript(agent: TerminalAgentKind): string {
@@ -1081,6 +1212,13 @@ function managedCommandMatches(value: unknown, agent: TerminalAgentKind): boolea
   return normalized.includes(`${MANAGED_MARKER}-${agent}.`);
 }
 
+function managedClaudeStatusLineMatches(value: unknown): boolean {
+  return (
+    typeof value === 'string' &&
+    value.replaceAll('\\', '/').includes(`${CLAUDE_STATUSLINE_SCRIPT}.`)
+  );
+}
+
 /** Removes only this application's command from a definition and retains adjacent user hooks. */
 function removeManagedHookDefinitions(entries: unknown[], agent: TerminalAgentKind): unknown[] {
   return entries.flatMap((entry) => {
@@ -1121,7 +1259,12 @@ function readHooksMap(config: Record<string, unknown>): Record<string, unknown> 
   return isRecord(config.hooks) ? { ...config.hooks } : undefined;
 }
 
-function installClaudeHook(scriptPath: string, configDirectory?: string): void {
+function installClaudeHook(
+  scriptPath: string,
+  statusLineScriptPath: string,
+  scriptsDirectory: string,
+  configDirectory?: string,
+): void {
   const configPath = join(configDirectory || join(homedir(), '.claude'), 'settings.json');
   const config = readJsonConfig(configPath);
   if (!config) return;
@@ -1145,18 +1288,48 @@ function installClaudeHook(scriptPath: string, configDirectory?: string): void {
       },
     ];
   }
-  writeJsonConfig(configPath, { ...config, hooks });
+  const statusLine = isRecord(config.statusLine) ? config.statusLine : undefined;
+  const statusLineCommand = statusLine?.command;
+  const markerPath = join(scriptsDirectory, CLAUDE_STATUSLINE_MARKER);
+  const mayInstallStatusLine =
+    managedClaudeStatusLineMatches(statusLineCommand) ||
+    (statusLineCommand === undefined && !existsSync(markerPath));
+  const next = {
+    ...config,
+    hooks,
+    ...(mayInstallStatusLine
+      ? {
+          statusLine: {
+            type: 'command',
+            command: managedHookCommand(statusLineScriptPath),
+          },
+        }
+      : {}),
+  };
+  writeJsonConfig(configPath, next);
+  if (mayInstallStatusLine) {
+    try {
+      writeFileSync(markerPath, '', { mode: 0o600 });
+    } catch {
+      /* A missing marker only means one future user deletion may be re-installed once. */
+    }
+  }
 }
 
 function removeClaudeHook(configDirectory?: string): void {
   const configPath = join(configDirectory || join(homedir(), '.claude'), 'settings.json');
   const config = readJsonConfig(configPath);
-  if (!config || !isRecord(config.hooks)) return;
-  const hooks = { ...config.hooks };
-  for (const [event, entries] of Object.entries(hooks)) {
-    if (Array.isArray(entries)) hooks[event] = removeManagedHookDefinitions(entries, 'claude');
+  if (!config) return;
+  const hooks = isRecord(config.hooks) ? { ...config.hooks } : undefined;
+  if (hooks) {
+    for (const [event, entries] of Object.entries(hooks)) {
+      if (Array.isArray(entries)) hooks[event] = removeManagedHookDefinitions(entries, 'claude');
+    }
   }
-  writeJsonConfig(configPath, { ...config, hooks });
+  const next: Record<string, unknown> = { ...config, ...(hooks ? { hooks } : {}) };
+  const statusLine = isRecord(config.statusLine) ? config.statusLine : undefined;
+  if (managedClaudeStatusLineMatches(statusLine?.command)) delete next.statusLine;
+  writeJsonConfig(configPath, next);
 }
 
 function installCodexHook(scriptPath: string, configDirectory?: string): void {

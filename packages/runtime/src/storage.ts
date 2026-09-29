@@ -50,6 +50,7 @@ import {
   type ScriptDefinition,
   type ScriptId,
   type ProviderInstanceConfig,
+  type ProviderInstanceId,
   type ProviderAccountId,
   type ProviderManagedAccountSummary,
   type ProviderApplicationSettings,
@@ -73,6 +74,14 @@ import { providerHistoryAccountScope } from './provider-history-scope.ts';
 
 export interface StoredProviderAccount extends ProviderManagedAccountSummary {
   authPath: string;
+}
+
+export interface StoredCodexResetAttempt {
+  providerInstanceId: ProviderInstanceId;
+  accountId: ProviderAccountId | null;
+  requestId: string;
+  offerRevision: string;
+  createdAt: string;
 }
 
 /**
@@ -241,7 +250,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version < 1 || version > 9);
+        .filter((version) => version < 1 || version > 10);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -616,6 +625,19 @@ export class RuntimeStorage {
           "INSERT INTO schema_migrations(version, applied_at) VALUES (9, datetime('now'))",
         );
       }
+      if (!appliedVersions.some(({ version }) => version === 10)) {
+        this.database.exec(`
+          CREATE TABLE provider_codex_reset_attempts (
+            provider_instance_id TEXT NOT NULL REFERENCES provider_instances(instance_id) ON DELETE CASCADE,
+            provider_account_id TEXT NOT NULL,
+            request_id TEXT NOT NULL,
+            offer_revision TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(provider_instance_id, provider_account_id)
+          );
+          INSERT INTO schema_migrations(version, applied_at) VALUES (10, datetime('now'));
+        `);
+      }
       this.database.exec('COMMIT');
     } catch (error) {
       this.database.exec('ROLLBACK');
@@ -839,10 +861,68 @@ export class RuntimeStorage {
   }
 
   deleteProviderAccount(accountId: ProviderAccountId): boolean {
+    this.database
+      .prepare('DELETE FROM provider_codex_reset_attempts WHERE provider_account_id = ?')
+      .run(accountId);
     return (
       this.database.prepare('DELETE FROM provider_accounts WHERE account_id = ?').run(accountId)
         .changes > 0
     );
+  }
+
+  getCodexResetAttempt(
+    providerInstanceId: ProviderInstanceId,
+    accountId: ProviderAccountId | null,
+  ): StoredCodexResetAttempt | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT request_id, offer_revision, created_at
+         FROM provider_codex_reset_attempts
+         WHERE provider_instance_id = ? AND provider_account_id = ?`,
+      )
+      .get(providerInstanceId, accountId ?? '') as
+      { request_id: string; offer_revision: string; created_at: string } | undefined;
+    return row
+      ? {
+          providerInstanceId,
+          accountId,
+          requestId: row.request_id,
+          offerRevision: row.offer_revision,
+          createdAt: row.created_at,
+        }
+      : undefined;
+  }
+
+  saveCodexResetAttempt(attempt: StoredCodexResetAttempt): void {
+    this.database
+      .prepare(
+        `INSERT INTO provider_codex_reset_attempts(
+          provider_instance_id, provider_account_id, request_id, offer_revision, created_at
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(provider_instance_id, provider_account_id) DO UPDATE SET
+          request_id=excluded.request_id,
+          offer_revision=excluded.offer_revision,
+          created_at=excluded.created_at`,
+      )
+      .run(
+        attempt.providerInstanceId,
+        attempt.accountId ?? '',
+        attempt.requestId,
+        attempt.offerRevision,
+        attempt.createdAt,
+      );
+  }
+
+  deleteCodexResetAttempt(
+    providerInstanceId: ProviderInstanceId,
+    accountId: ProviderAccountId | null,
+  ): void {
+    this.database
+      .prepare(
+        `DELETE FROM provider_codex_reset_attempts
+         WHERE provider_instance_id = ? AND provider_account_id = ?`,
+      )
+      .run(providerInstanceId, accountId ?? '');
   }
 
   getProviderAccountSelection(instanceId: string): ProviderAccountId | null {

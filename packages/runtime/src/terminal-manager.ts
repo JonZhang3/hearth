@@ -1164,6 +1164,13 @@ export class TerminalManager {
         cwd,
         config: { ...this.agentBridge.getConfigurationEnvironment(), ...recovery?.record.config },
         ...(recovery?.record.sessionFile ? { sessionFile: recovery.record.sessionFile } : {}),
+        ...(pendingProviderInstanceId && providerLaunch
+          ? {
+              providerInstanceId: pendingProviderInstanceId,
+              providerAccountId: providerLaunch.accountId,
+              providerKind: providerLaunch.agent,
+            }
+          : {}),
       };
       const bridgeBinding =
         input.target.kind === 'local'
@@ -1201,6 +1208,7 @@ export class TerminalManager {
           });
         } else {
           providerLaunchFailureMessage = `The Provider CLI launcher could not start: ${error instanceof Error ? error.message : String(error)}`;
+          this.agentBridge.clearProviderIdentity(bridgeBinding?.token);
         }
         try {
           processHandle = await adapter.spawn(input, cwd, {

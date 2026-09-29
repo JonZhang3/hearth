@@ -26,6 +26,7 @@ import { WorktreeManager } from './worktree-manager';
 import { AgentSessionBridge } from './agent-session-bridge.ts';
 import { ProviderRegistry } from './provider-registry.ts';
 import { ProviderAccountLoginError, ProviderAccountService } from './provider-account-service.ts';
+import { ProviderAccountUsageService } from './provider-account-usage-service.ts';
 import { FileManager } from './file-manager.ts';
 import { GitManager } from './git-manager.ts';
 import { dirname, join } from 'node:path';
@@ -55,6 +56,7 @@ export class RuntimeHost {
   readonly agentSessions: AgentSessionBridge;
   readonly providers: ProviderRegistry;
   readonly providerAccounts: ProviderAccountService;
+  readonly providerAccountUsage: ProviderAccountUsageService;
   readonly files: FileManager;
   readonly git: GitManager;
   readonly commitMessages: CommitMessageGenerator;
@@ -102,6 +104,17 @@ export class RuntimeHost {
       },
       this.providerAccounts,
     );
+    this.providerAccountUsage = new ProviderAccountUsageService(
+      this.providers,
+      this.providerAccounts,
+      this.events,
+      globalThis.fetch,
+      Date.now,
+      this.storage,
+    );
+    this.agentSessions.onClaudeStatusLine((update) => {
+      this.providerAccountUsage.ingestClaudeStatusLine(update);
+    });
     this.files = new FileManager(this.storage, this.events);
     this.git = new GitManager(this.storage, this.events);
     this.commitMessageTextGenerator = new CommitMessageTextGenerator(this.internalProcesses);
@@ -140,6 +153,7 @@ export class RuntimeHost {
 
   async start(): Promise<void> {
     this.providers.initialize();
+    this.providerAccountUsage.start();
     await this.chat.start(this.sessions);
     this.navigation.start();
     await this.agentSessions.start(this.providers.getApplicationSettings().agentStatusHooksEnabled);
@@ -392,6 +406,7 @@ export class RuntimeHost {
         return this.providers.refreshSettings(request.params.instanceId);
       case 'provider.backgroundActivity.report':
         this.providers.reportBackgroundActivity(request.params);
+        this.providerAccountUsage.reportActivity(request.params);
         return null;
       case 'provider.hostPower.update':
         this.providers.updateHostPower(request.params);
@@ -427,6 +442,10 @@ export class RuntimeHost {
         const { providerInstanceId, accountId } = request.params;
         const state = await this.providerAccounts.select(providerInstanceId, accountId);
         await this.refreshProviderQuietly(providerInstanceId);
+        // Usage arrives through events; a slow quota read must not fail the account switch.
+        void this.providerAccountUsage
+          .refresh({ providerInstanceId, accountId })
+          .catch(() => undefined);
         return state;
       }
       case 'provider.accounts.remove': {
@@ -441,8 +460,15 @@ export class RuntimeHost {
           },
         );
         await this.refreshProviderQuietly(providerInstanceId);
+        void this.providerAccountUsage.refresh({ providerInstanceId }).catch(() => undefined);
         return state;
       }
+      case 'provider.accounts.usage.list':
+        return this.providerAccountUsage.list();
+      case 'provider.accounts.usage.refresh':
+        return this.providerAccountUsage.refresh(request.params);
+      case 'provider.accounts.usage.consumeCodexReset':
+        return this.providerAccountUsage.consumeCodexReset(request.params);
       case 'provider.maintenance.prepare':
         return this.providers.prepareMaintenance(request.params.input);
       case 'provider.maintenance.execute':
@@ -727,6 +753,7 @@ export class RuntimeHost {
 
   async close(): Promise<void> {
     this.navigation.close();
+    await this.providerAccountUsage.close();
     await this.terminals.closeAll();
     this.chat.close();
     await this.commitMessageTextGenerator.close();

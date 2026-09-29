@@ -157,6 +157,91 @@ export const ProviderAccountStateSchema = z.object({
 });
 export type ProviderAccountState = z.infer<typeof ProviderAccountStateSchema>;
 
+export const ProviderUsageWindowSchema = z.object({
+  usedPercent: z.number().min(0).max(100),
+  windowMinutes: z.number().int().positive(),
+  resetsAt: z.string().datetime().nullable(),
+});
+export type ProviderUsageWindow = z.infer<typeof ProviderUsageWindowSchema>;
+
+export const ProviderAccountUsageStatusSchema = z.enum(['fetching', 'ok', 'error', 'unavailable']);
+export type ProviderAccountUsageStatus = z.infer<typeof ProviderAccountUsageStatusSchema>;
+
+export const CodexResetCreditSchema = z.object({
+  grantedAt: z.string().datetime().nullable(),
+  expiresAt: z.string().datetime().nullable(),
+});
+export type CodexResetCredit = z.infer<typeof CodexResetCreditSchema>;
+
+export const CodexResetCreditsSchema = z.object({
+  availableCount: z.number().int().nonnegative(),
+  nextExpiresAt: z.string().datetime().nullable(),
+  availableCredits: z.array(CodexResetCreditSchema),
+  /** Opaque compare token for the exact account and quota offer shown to the user. */
+  offerRevision: z.string().min(1).max(128),
+});
+export type CodexResetCredits = z.infer<typeof CodexResetCreditsSchema>;
+
+/** Renderer-safe quota snapshot for one system or Runtime-managed Provider account. */
+export const ProviderAccountUsageSnapshotSchema = z.object({
+  providerInstanceId: ProviderInstanceIdSchema,
+  accountId: ProviderAccountIdSchema.nullable(),
+  provider: z.enum(['codex', 'claude']),
+  status: ProviderAccountUsageStatusSchema,
+  session: ProviderUsageWindowSchema.nullable(),
+  weekly: ProviderUsageWindowSchema.nullable(),
+  planType: z.string().trim().min(1).max(80).nullable().default(null),
+  resetCredits: CodexResetCreditsSchema.nullable().default(null),
+  updatedAt: z.string().datetime(),
+  error: z.string().trim().min(1).max(500).nullable(),
+});
+export type ProviderAccountUsageSnapshot = z.infer<typeof ProviderAccountUsageSnapshotSchema>;
+
+export const ProviderAccountUsageRefreshInputSchema = z
+  .object({
+    providerInstanceId: ProviderInstanceIdSchema.optional(),
+    accountId: ProviderAccountIdSchema.nullable().optional(),
+    allAccounts: z.boolean().optional(),
+  })
+  .strict()
+  .refine((input) => input.accountId === undefined || input.providerInstanceId !== undefined, {
+    message: 'providerInstanceId is required when accountId is provided.',
+  });
+export type ProviderAccountUsageRefreshInput = z.infer<
+  typeof ProviderAccountUsageRefreshInputSchema
+>;
+
+export const CodexResetCreditConsumeInputSchema = z
+  .object({
+    providerInstanceId: ProviderInstanceIdSchema,
+    accountId: ProviderAccountIdSchema.nullable(),
+    offerRevision: z.string().min(1).max(128),
+  })
+  .strict();
+export type CodexResetCreditConsumeInput = z.infer<typeof CodexResetCreditConsumeInputSchema>;
+
+export const CodexResetCreditOutcomeSchema = z.enum([
+  'reset',
+  'nothingToReset',
+  'noCredit',
+  'alreadyRedeemed',
+]);
+export type CodexResetCreditOutcome = z.infer<typeof CodexResetCreditOutcomeSchema>;
+
+export const CodexResetCreditConsumeResultSchema = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('completed'),
+    outcome: CodexResetCreditOutcomeSchema,
+    snapshot: ProviderAccountUsageSnapshotSchema,
+  }),
+  z.object({
+    status: z.literal('rejected'),
+    reason: z.enum(['accountChanged', 'accountMissing', 'offerChanged', 'offerUnavailable']),
+    snapshot: ProviderAccountUsageSnapshotSchema.nullable(),
+  }),
+]);
+export type CodexResetCreditConsumeResult = z.infer<typeof CodexResetCreditConsumeResultSchema>;
+
 export const ProviderAccountMutationInputSchema = z
   .object({ providerInstanceId: ProviderInstanceIdSchema })
   .strict();

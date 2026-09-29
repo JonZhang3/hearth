@@ -989,6 +989,40 @@
     "userRole": "你",
     "agentRole": "智能体"
   },
+  "providerUsage": {
+    "title": "账户额度",
+    "remaining": "剩余",
+    "unavailable": "当前账户的额度信息不可用。",
+    "account": "账户",
+    "resetCredits": "重置券 ×{{count}}",
+    "resetCreditsAvailable": "{{count}} 张重置券可用",
+    "resetCreditNextExpiry": "下一张将在 {{duration}} 后过期",
+    "resetCreditItem": "完全重置",
+    "resetCreditExpiresAt": "{{date}} 过期",
+    "resetCreditDateUnavailable": "时间信息不可用",
+    "resetCreditDetailsUnavailable": "单张重置券详情暂不可用。",
+    "resetCreditUse": "使用重置额度",
+    "resetCreditUsing": "正在重置…",
+    "resetCreditConfirm": "使用重置券",
+    "resetCreditConfirmTitle": "重置 Codex 额度？",
+    "resetCreditConfirmDescription": "这将消耗当前显示账户的一张重置券，并立即重置所有符合条件的 Codex 额度窗口。",
+    "resetCreditRequestFailed": "未能重置 Codex 额度。",
+    "refreshFailed": "未能刷新账户用量。",
+    "resetCreditOutcome": {
+      "reset": "Codex 额度已重置。",
+      "alreadyRedeemed": "该次重置已经应用。",
+      "nothingToReset": "当前没有符合条件的 Codex 额度窗口。",
+      "noCredit": "当前账户没有可用重置券。"
+    },
+    "resetCreditRejected": {
+      "accountChanged": "当前 Codex 账户已切换，请确认账户后重试。",
+      "accountMissing": "该 Codex 账户已不可用。",
+      "offerChanged": "重置券状态已变化，请确认最新详情后重试。",
+      "offerUnavailable": "当前账户已没有可用重置券。"
+    },
+    "refreshAll": "刷新全部账户额度",
+    "refreshProvider": "刷新 {{provider}} 额度"
+  },
   "settings": {
     "archive": {
       "group": "已归档",
