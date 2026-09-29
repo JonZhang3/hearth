@@ -159,6 +159,7 @@ import { matchesPendingCloseRequest, resolveWindowCloseAction } from './window-c
 import { isAllowedBrowserGuestUrl, isAllowedBrowserPartition } from './browser-guest-policy';
 import { BrowserGuestManager } from './browser-guest-manager';
 import { createApplicationMenuTemplate } from './application-menu';
+import { installNativeTextContextMenu } from './native-text-context-menu';
 import { resolveRuntimeModuleSearchPath } from './runtime-module-search-path';
 import { sanitizeRuntimeEnvironment } from './runtime-environment';
 
@@ -2070,6 +2071,8 @@ function createWindow(): void {
   });
   if (initialState.maximized) window.maximize();
   mainWindow = window;
+  const detachNativeTextContextMenu = installNativeTextContextMenu(window.webContents, window);
+  window.once('closed', detachNativeTextContextMenu);
   window.once('ready-to-show', () => {
     if (!window.isDestroyed()) window.show();
   });

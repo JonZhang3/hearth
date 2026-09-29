@@ -20,6 +20,7 @@ import {
 } from '@hearth/contracts';
 import { isAllowedBrowserGuestUrl, isAllowedBrowserPartition } from './browser-guest-policy';
 import { isBrowserFindShortcut } from './browser-find-shortcut';
+import { installNativeTextContextMenu } from './native-text-context-menu';
 import {
   BROWSER_ANNOTATION_CHANNELS,
   BROWSER_ANNOTATION_PROTOCOL_VERSION,
@@ -39,6 +40,7 @@ interface RegisteredGuest {
   debuggerOwned: boolean;
   debuggerDetached: () => void;
   findShortcutDetached: () => void;
+  nativeTextContextMenuDetached: () => void;
 }
 
 interface PickSession {
@@ -89,6 +91,7 @@ export class BrowserGuestManager {
         debuggerOwned: false,
         debuggerDetached: () => undefined,
         findShortcutDetached: () => undefined,
+        nativeTextContextMenuDetached: () => undefined,
       };
       const onFindShortcut = (event: Electron.Event, key: Electron.Input): void => {
         if (!isBrowserFindShortcut(key, process.platform)) return;
@@ -101,6 +104,10 @@ export class BrowserGuestManager {
       };
       guest.on('before-input-event', onFindShortcut);
       registered.findShortcutDetached = () => guest.off('before-input-event', onFindShortcut);
+      registered.nativeTextContextMenuDetached = installNativeTextContextMenu(
+        guest,
+        BrowserWindow.fromWebContents(owner) ?? undefined,
+      );
       registered.debuggerDetached = () => {
         // Navigation and teardown can detach CDP before WebContents reports destruction.
         // The next explicit theme sync restores the session without creating a reattach loop.
@@ -110,6 +117,7 @@ export class BrowserGuestManager {
       this.guests.set(input.tabId, registered);
       guest.once('destroyed', () => {
         if (this.guests.get(input.tabId) !== registered) return;
+        registered.nativeTextContextMenuDetached();
         registered.debuggerOwned = false;
         this.guests.delete(input.tabId);
         this.pickSessions.get(input.tabId)?.cancel();
@@ -521,6 +529,7 @@ export class BrowserGuestManager {
   /** Removes registration-owned listeners and releases its CDP session. */
   private disposeRegistration(tabId: string, registered: RegisteredGuest): void {
     registered.findShortcutDetached();
+    registered.nativeTextContextMenuDetached();
     if (this.guests.get(tabId) === registered) this.guests.delete(tabId);
     const pick = this.pickSessions.get(tabId);
     if (pick?.registered === registered) pick.cancel();
