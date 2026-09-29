@@ -16,6 +16,12 @@ function resolveUiDependency(packageName: string): string {
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    // The Renderer only runs in Electron's bundled Chromium. Vite 5's default es2020 target makes
+    // esbuild 0.21 lower `||=` while minifying, which rewrote xterm's DECRQM handler to assign an
+    // undeclared variable and threw on every mode query from Claude Code and OpenCode.
+    target: 'esnext',
+  },
   worker: {
     format: 'es',
   },

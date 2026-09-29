@@ -6,7 +6,9 @@ const {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } = require('node:fs');
 const { createRequire } = require('node:module');
@@ -17,6 +19,8 @@ const desktopRoot = path.join(repositoryRoot, 'apps', 'desktop');
 const desktopRequire = createRequire(path.join(desktopRoot, 'package.json'));
 const environment = { ...process.env };
 const macBundleId = 'ai.hearthwork.dev';
+// Must match the packaged application; a development bundle with this identity hijacks its TCC grants.
+const macProductionBundleId = 'ai.hearthwork';
 const macHelperBundleId = `${macBundleId}.helper`;
 // Bump this value whenever the development bundle signing or validation policy changes.
 const macSignaturePolicyVersion = 6;
@@ -144,10 +148,60 @@ function buildMacBundle({ sourceApp, targetApp, marker, expectedMarker, electron
   writeFileSync(marker, expectedMarker);
 }
 
-/** Refreshes LaunchServices after the signed development bundle changes identity resources. */
+/** Finds cached development bundles without following links outside the cache root. */
+function cachedMacBundles(cacheRoot) {
+  if (!existsSync(cacheRoot)) return [];
+  const bundles = [];
+  const pending = [cacheRoot];
+  while (pending.length > 0) {
+    const directory = pending.pop();
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const entryPath = path.join(directory, entry.name);
+      if (entry.name.endsWith('.app')) {
+        bundles.push(entryPath);
+        continue;
+      }
+      pending.push(entryPath);
+    }
+  }
+  return bundles;
+}
+
+/** Reads a bundle identifier, returning undefined when the Info.plist is missing or unreadable. */
+function readBundleIdentifier(appPath) {
+  try {
+    return execFileSync(
+      '/usr/bin/plutil',
+      ['-extract', 'CFBundleIdentifier', 'raw', path.join(appPath, 'Contents', 'Info.plist')],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    ).trim();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Refreshes LaunchServices without leaving obsolete Electron identities registered. */
 function registerMacBundle(targetApp) {
   const lsregister =
     '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+  for (const cachedApp of cachedMacBundles(path.join(desktopRoot, '.electron-dev'))) {
+    if (cachedApp === targetApp) continue;
+    try {
+      execFileSync(lsregister, ['-u', cachedApp], { stdio: 'ignore' });
+    } catch {
+      /* The cached bundle may never have been registered. */
+    }
+    // Older caches reused the production identifier, so macOS resolved the packaged app's
+    // privacy prompts and grants to this ad-hoc signed Electron.app. Remove them outright
+    // because Spotlight can re-register any bundle that remains on disk.
+    if (readBundleIdentifier(cachedApp) === macProductionBundleId) {
+      rmSync(path.dirname(cachedApp), { recursive: true, force: true });
+      console.warn(
+        `[hearth-dev] Removed development bundle using the production identity: ${cachedApp}`,
+      );
+    }
+  }
   try {
     execFileSync(lsregister, ['-u', targetApp], { stdio: 'ignore' });
   } catch {
