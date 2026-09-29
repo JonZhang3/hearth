@@ -607,6 +607,7 @@ export const ProviderMaintenanceMethodSchema = z.object({
     'npm',
     'bun',
     'pnpm',
+    'vite-plus',
     'yarn',
     'homebrew',
     'winget',

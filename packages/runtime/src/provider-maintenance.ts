@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 import {
@@ -18,7 +18,7 @@ import {
 } from '@hearth/contracts';
 
 import { HearthRuntimeError } from './errors.ts';
-import { providerEnvironment } from './providers/shared.ts';
+import { expandHome, providerEnvironment } from './providers/shared.ts';
 
 const execFileAsync = promisify(execFile);
 const RESOLUTION_TTL_MS = 60_000;
@@ -42,6 +42,12 @@ interface MaintenanceCommand {
   scriptUrl?: string;
   targetVersion?: string;
   releaseTag?: 'latest' | 'stable';
+  ownershipKey: string;
+  environment?: NodeJS.ProcessEnv;
+  homebrew?: {
+    kind: 'cask' | 'formula';
+    name: string;
+  };
   direct: boolean;
   unavailableReason?: string;
 }
@@ -57,9 +63,20 @@ interface MaintenanceResolution {
 interface MaintenanceDiscovery {
   fingerprint: string;
   currentVersion: string | null;
-  command: MaintenanceCommand;
+  command: MaintenanceCommand | null;
   latestVersion: string | null;
   expiresAt: number;
+}
+
+interface ResolvedExecutable {
+  resolvedPath: string;
+  realPath: string;
+}
+
+interface HomebrewOwnership {
+  prefix: string;
+  kind: 'cask' | 'formula';
+  name: string;
 }
 
 export const PACKAGE_NAMES: Record<ProviderInstanceConfig['kind'], string> = {
@@ -83,6 +100,7 @@ function packageCommand(
         actions: [action],
         command: 'npm',
         args: ['install', '--global', packageName],
+        ownershipKey: `install:npm:${kind}`,
         direct: true,
       }
     : {
@@ -92,6 +110,7 @@ function packageCommand(
         actions: [action],
         command: 'bun',
         args: ['add', '--global', packageName],
+        ownershipKey: `install:bun:${kind}`,
         direct: true,
       };
 }
@@ -104,6 +123,7 @@ function nativeCommand(config: ProviderInstanceConfig, subcommand: string): Main
     actions: ['update'],
     command: config.binaryPath,
     args: [subcommand],
+    ownershipKey: `native:${config.kind}:${config.binaryPath}:${subcommand}`,
     direct: true,
   };
 }
@@ -112,6 +132,7 @@ function managerPackageCommand(
   config: ProviderInstanceConfig,
   manager: 'npm' | 'bun' | 'pnpm' | 'yarn',
   packageName: string,
+  ownershipKey = `${manager}:${config.kind}`,
 ): MaintenanceCommand {
   const definitions = {
     npm: { label: 'npm', command: 'npm', args: ['install', '--global', packageName] },
@@ -123,6 +144,7 @@ function managerPackageCommand(
     id: 'update-official',
     packageManager: manager,
     actions: ['update'],
+    ownershipKey,
     direct: true,
     ...definitions[manager],
   };
@@ -136,6 +158,7 @@ function manualCommand(manager: 'apt' | 'dnf' | 'apk', commandPreview: string): 
     actions: ['update'],
     command: manager,
     args: [],
+    ownershipKey: `manual:${manager}`,
     commandPreview,
     direct: false,
   };
@@ -147,6 +170,7 @@ export class ProviderMaintenanceManager {
   private readonly managerTails = new Map<string, Promise<void>>();
   private readonly discoveries = new Map<string, MaintenanceDiscovery>();
   private readonly checking = new Set<string>();
+  private readonly refreshTails = new Map<string, Promise<void>>();
 
   constructor(
     private readonly getConfig: (instanceId: string) => ProviderInstanceConfig | undefined,
@@ -155,10 +179,12 @@ export class ProviderMaintenanceManager {
   info(config: ProviderInstanceConfig, currentVersion: string | null): ProviderMaintenanceInfo {
     const current = normalizeVersion(currentVersion);
     const discovery = this.currentDiscovery(config, current);
-    const command = discovery?.command ?? this.fallbackUpdateCommand(config);
+    const command = discovery?.command ?? null;
     const latestVersion = discovery?.latestVersion ?? null;
     const methods = current
-      ? [this.publicMethod(command)]
+      ? command
+        ? [this.publicMethod(command)]
+        : []
       : [
           packageCommand(config.kind, 'npm', 'install'),
           packageCommand(config.kind, 'bun', 'install'),
@@ -174,10 +200,32 @@ export class ProviderMaintenanceManager {
   }
 
   /** Refreshes install-source and release-channel data for one Provider instance. */
-  async refresh(config: ProviderInstanceConfig, currentVersion: string | null): Promise<void> {
+  async refresh(
+    config: ProviderInstanceConfig,
+    currentVersion: string | null,
+    options: { force?: boolean } = {},
+  ): Promise<void> {
+    const previous = this.refreshTails.get(config.instanceId) ?? Promise.resolve();
+    const task = previous
+      .catch(() => undefined)
+      .then(() => this.refreshNow(config, currentVersion, options.force === true));
+    this.refreshTails.set(config.instanceId, task);
+    try {
+      await task;
+    } finally {
+      if (this.refreshTails.get(config.instanceId) === task)
+        this.refreshTails.delete(config.instanceId);
+    }
+  }
+
+  private async refreshNow(
+    config: ProviderInstanceConfig,
+    currentVersion: string | null,
+    force: boolean,
+  ): Promise<void> {
     const current = normalizeVersion(currentVersion);
     const cached = this.currentDiscovery(config, current);
-    if (cached && cached.expiresAt > Date.now()) return;
+    if (!force && cached && cached.expiresAt > Date.now()) return;
     this.checking.add(config.instanceId);
     try {
       const command = await this.resolveUpdateCommand(config);
@@ -280,12 +328,23 @@ export class ProviderMaintenanceManager {
         'PROVIDER_DISABLED',
         'Enable the Provider before running maintenance.',
       );
-    const result = await this.serialize(resolution.command.packageManager, async () => {
+    let command = resolution.command;
+    if (resolution.input.action === 'update') {
+      const currentCommand = await this.resolveUpdateCommand(config);
+      if (!currentCommand || commandFingerprint(currentCommand) !== commandFingerprint(command)) {
+        throw new HearthRuntimeError(
+          'PROVIDER_MAINTENANCE_STALE',
+          'The Provider installation changed before maintenance started.',
+        );
+      }
+      command = currentCommand;
+    }
+    const result = await this.serialize(command.packageManager, async () => {
       try {
-        return resolution.command.scriptUrl
-          ? await this.executeInstallerScript(resolution.command, config)
-          : await execFileAsync(resolution.command.command, [...resolution.command.args], {
-              env: providerEnvironment(config),
+        return command.scriptUrl
+          ? await this.executeInstallerScript(command, config)
+          : await execFileAsync(command.command, [...command.args], {
+              env: providerEnvironment(config, command.environment),
               timeout: MAINTENANCE_TIMEOUT_MS,
               maxBuffer: MAINTENANCE_OUTPUT_LIMIT,
               windowsHide: true,
@@ -347,26 +406,18 @@ export class ProviderMaintenanceManager {
     ]);
   }
 
-  private fallbackUpdateCommand(config: ProviderInstanceConfig): MaintenanceCommand {
-    return nativeCommand(config, config.kind === 'opencode' ? 'upgrade' : 'update');
-  }
-
-  private async resolveUpdateCommand(config: ProviderInstanceConfig): Promise<MaintenanceCommand> {
+  private async resolveUpdateCommand(
+    config: ProviderInstanceConfig,
+  ): Promise<MaintenanceCommand | null> {
     if (config.kind === 'pi') return nativeCommand(config, 'update');
-    const executable = await resolveExecutable(config.binaryPath, providerEnvironment(config));
-    const normalized = executable.replaceAll('\\', '/').toLowerCase();
+    const environment = providerEnvironment(config);
+    const executable = await resolveExecutable(config.binaryPath, environment);
+    if (!executable) return null;
+    const normalized = normalizeCommandPath(executable.realPath);
     if (config.kind === 'opencode') {
-      if (normalized.includes('/cellar/opencode/')) {
-        return {
-          id: 'update-official',
-          label: 'Homebrew',
-          packageManager: 'homebrew',
-          actions: ['update'],
-          command: 'brew',
-          args: ['upgrade', 'opencode'],
-          direct: true,
-        };
-      }
+      const homebrew = homebrewOwnershipFromCommandPath(executable.realPath);
+      if (homebrew?.kind === 'formula' && homebrew.name.toLowerCase() === 'opencode')
+        return this.homebrewCommand(config, homebrew, ['upgrade', homebrew.name]);
       const nodeManager = detectNodeManager(normalized, PACKAGE_NAMES.opencode);
       if (nodeManager) return managerPackageCommand(config, nodeManager, PACKAGE_NAMES.opencode);
       if (normalized.includes('/.opencode/bin/opencode')) {
@@ -381,47 +432,71 @@ export class ProviderMaintenanceManager {
           commandPreview: `curl -fsSL https://opencode.ai/install | bash -s -- --version ${targetVersion} --no-modify-path`,
           scriptUrl: 'https://opencode.ai/install',
           targetVersion,
+          ownershipKey: `standalone:opencode:${executable.realPath}`,
           direct: true,
         };
       }
       return nativeCommand(config, 'upgrade');
     }
     if (config.kind === 'codex') {
-      if (normalized.includes('/caskroom/codex/'))
+      const commandPaths = [executable.resolvedPath, executable.realPath].map(normalizeCommandPath);
+      if (commandPaths.some((path) => path.includes('/packages/standalone/')))
+        return this.codexStandaloneCommand(config, executable);
+      if (commandPaths.some(isVitePlusGlobalCommandPath))
         return {
           id: 'update-official',
-          label: 'Homebrew',
-          packageManager: 'homebrew',
+          label: 'Vite+',
+          packageManager: 'vite-plus',
           actions: ['update'],
-          command: 'brew',
-          args: ['upgrade', '--cask', 'codex'],
+          command: 'vp',
+          args: ['i', '-g', PACKAGE_NAMES.codex],
+          ownershipKey: 'vite-plus-global:codex',
           direct: true,
         };
-      const nodeManager = detectNodeManager(normalized, PACKAGE_NAMES.codex);
-      if (nodeManager) return managerPackageCommand(config, nodeManager, PACKAGE_NAMES.codex);
-      if (
-        normalized.includes('/.local/bin/codex') ||
-        normalized.includes('/programs/openai/codex/') ||
-        normalized.includes('/packages/standalone/')
-      )
-        return this.codexStandaloneCommand();
-      return nativeCommand(config, 'update');
+      if (commandPaths.some(isBunGlobalCommandPath))
+        return managerPackageCommand(
+          config,
+          'bun',
+          `${PACKAGE_NAMES.codex}@latest`,
+          'bun-global:codex',
+        );
+      if (commandPaths.some(isPnpmGlobalCommandPath))
+        return managerPackageCommand(
+          config,
+          'pnpm',
+          `${PACKAGE_NAMES.codex}@latest`,
+          'pnpm-global:codex',
+        );
+      const npmPrefix = await resolveNpmGlobalPrefix(executable, PACKAGE_NAMES.codex);
+      if (npmPrefix)
+        return {
+          id: 'update-official',
+          label: 'npm',
+          packageManager: 'npm',
+          actions: ['update'],
+          command: 'npm',
+          args: [
+            'install',
+            '--global',
+            '--prefix',
+            npmPrefix,
+            `--allow-scripts=${PACKAGE_NAMES.codex}`,
+            `${PACKAGE_NAMES.codex}@latest`,
+          ],
+          ownershipKey: `npm-global:${normalizeCommandPath(npmPrefix)}`,
+          direct: true,
+        };
+      const homebrew = homebrewOwnershipFromCommandPath(executable.realPath);
+      if (homebrew?.kind === 'cask' && homebrew.name.toLowerCase() === 'codex')
+        return this.homebrewCommand(config, homebrew, ['upgrade', '--cask', homebrew.name]);
+      return null;
     }
-    const claudeCask = normalized.includes('/caskroom/claude-code@latest/')
-      ? 'claude-code@latest'
-      : normalized.includes('/caskroom/claude-code/')
-        ? 'claude-code'
-        : undefined;
-    if (claudeCask)
-      return {
-        id: 'update-official',
-        label: 'Homebrew',
-        packageManager: 'homebrew',
-        actions: ['update'],
-        command: 'brew',
-        args: ['upgrade', '--cask', claudeCask],
-        direct: true,
-      };
+    const homebrew = homebrewOwnershipFromCommandPath(executable.realPath);
+    if (
+      homebrew?.kind === 'cask' &&
+      ['claude-code', 'claude-code@latest'].includes(homebrew.name.toLowerCase())
+    )
+      return this.homebrewCommand(config, homebrew, ['upgrade', '--cask', homebrew.name]);
     const nodeManager = detectNodeManager(normalized, PACKAGE_NAMES.claude);
     if (nodeManager) {
       const releaseTag = await claudeReleaseChannel(config);
@@ -441,102 +516,108 @@ export class ProviderMaintenanceManager {
         actions: ['update'],
         command: 'winget',
         args: ['upgrade', '--id', 'Anthropic.ClaudeCode', '--exact'],
+        ownershipKey: 'winget:claude-code',
         direct: true,
       };
     }
-    if (await ownsPackage('dpkg-query', ['--search', executable], 'claude-code', config))
+    if (await ownsPackage('dpkg-query', ['--search', executable.realPath], 'claude-code', config))
       return manualCommand('apt', 'sudo apt update && sudo apt upgrade claude-code');
     if (
       await ownsPackage(
         'rpm',
-        ['-qf', executable, '--queryformat', '%{NAME}'],
+        ['-qf', executable.realPath, '--queryformat', '%{NAME}'],
         'claude-code',
         config,
       )
     )
       return manualCommand('dnf', 'sudo dnf upgrade claude-code');
-    if (await ownsPackage('apk', ['info', '--who-owns', executable], 'claude-code', config))
+    if (
+      await ownsPackage('apk', ['info', '--who-owns', executable.realPath], 'claude-code', config)
+    )
       return manualCommand('apk', 'sudo apk update && sudo apk upgrade claude-code');
     return nativeCommand(config, 'update');
   }
 
-  private codexStandaloneCommand(): MaintenanceCommand {
-    if (process.platform === 'win32') {
-      return {
-        id: 'update-official',
-        label: 'Codex installer',
-        packageManager: 'standalone',
-        actions: ['update'],
-        command: 'powershell',
-        args: [
-          '-ExecutionPolicy',
-          'ByPass',
-          '-Command',
-          'irm https://chatgpt.com/codex/install.ps1 | iex',
-        ],
-        commandPreview:
-          'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"',
-        direct: true,
-      };
-    }
+  private codexStandaloneCommand(
+    config: ProviderInstanceConfig,
+    executable: ResolvedExecutable,
+  ): MaintenanceCommand {
     return {
       id: 'update-official',
       label: 'Codex installer',
       packageManager: 'standalone',
       actions: ['update'],
-      command: 'sh',
-      args: [],
-      commandPreview: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh',
-      scriptUrl: 'https://chatgpt.com/codex/install.sh',
+      command: executable.resolvedPath,
+      args: ['update'],
+      ownershipKey: `standalone:codex:${normalizeCommandPath(executable.realPath)}`,
+      environment: { CODEX_HOME: resolve(expandHome(config.homePath || '~/.codex')) },
+      direct: true,
+    };
+  }
+
+  private async homebrewCommand(
+    config: ProviderInstanceConfig,
+    ownership: HomebrewOwnership,
+    args: readonly string[],
+  ): Promise<MaintenanceCommand | null> {
+    const brew = await resolveExecutable('brew', providerEnvironment(config));
+    if (!brew) return null;
+    const prefix = normalizeVersionSourcePath(
+      (await probeCommand(brew.resolvedPath, ['--prefix'], config)).trim(),
+    );
+    const ownedPrefix = normalizeVersionSourcePath(ownership.prefix);
+    if (!prefix || prefix !== ownedPrefix) return null;
+    return {
+      id: 'update-official',
+      label: 'Homebrew',
+      packageManager: 'homebrew',
+      actions: ['update'],
+      command: brew.resolvedPath,
+      args,
+      commandPreview: ['brew', ...args].join(' '),
+      ownershipKey: `homebrew:${ownedPrefix}:${ownership.kind}:${ownership.name.toLowerCase()}`,
+      homebrew: { kind: ownership.kind, name: ownership.name },
       direct: true,
     };
   }
 
   private async latestVersion(
     config: ProviderInstanceConfig,
-    command: MaintenanceCommand,
+    command: MaintenanceCommand | null,
   ): Promise<string | null> {
     if (config.kind === 'pi') {
       const body = (await fetchJson('https://pi.dev/api/latest-version')) as { version?: unknown };
       return typeof body.version === 'string' ? body.version : null;
     }
-    if (command.packageManager === 'homebrew') {
-      const packageName =
-        command.args.at(-1) ?? (config.kind === 'codex' ? 'codex' : 'claude-code');
-      const cask = command.args.includes('--cask');
-      const output = await probeCommand(
-        'brew',
-        ['info', '--json=v2', ...(cask ? ['--cask'] : []), packageName],
-        config,
-      );
-      const body = JSON.parse(output) as {
-        casks?: Array<{ version?: unknown }>;
-        formulae?: Array<{ versions?: { stable?: unknown } }>;
-      };
-      const version = cask ? body.casks?.[0]?.version : body.formulae?.[0]?.versions?.stable;
-      return typeof version === 'string' ? version : null;
+    if (command?.homebrew) {
+      const source = command.homebrew;
+      const body = (await fetchJson(
+        `https://formulae.brew.sh/api/${source.kind}/${encodeURIComponent(source.name)}.json`,
+      )) as { version?: unknown; versions?: { stable?: unknown } };
+      const version = source.kind === 'cask' ? body.version : body.versions?.stable;
+      return typeof version === 'string' ? normalizeVersion(version) : null;
     }
     if (config.kind === 'opencode') {
-      if (command.targetVersion) return command.targetVersion;
+      if (command?.targetVersion) return command.targetVersion;
       return latestPackageVersion(PACKAGE_NAMES.opencode);
     }
-    if (command.packageManager === 'apt')
+    if (command?.packageManager === 'apt')
       return parseCandidateVersion(
         await probeCommand('apt-cache', ['policy', 'claude-code'], config),
       );
-    if (command.packageManager === 'dnf')
+    if (command?.packageManager === 'dnf')
       return parseLabeledVersion(
         await probeCommand('dnf', ['info', 'claude-code'], config),
         'Version',
       );
-    if (command.packageManager === 'apk') return null;
+    if (command?.packageManager === 'apk') return null;
     const tag =
-      command.releaseTag ??
+      command?.releaseTag ??
       (config.kind === 'claude' ? await claudeReleaseChannel(config) : 'latest');
     const body = (await fetchJson(
       `https://registry.npmjs.org/${encodeURIComponent(PACKAGE_NAMES[config.kind])}/${tag}`,
     )) as { version?: unknown };
-    return typeof body.version === 'string' ? body.version : null;
+    return typeof body.version === 'string' ? normalizeVersion(body.version) : null;
   }
 
   private preview(command: MaintenanceCommand): string {
@@ -584,7 +665,7 @@ export class ProviderMaintenanceManager {
     }
     return new Promise((resolveResult, reject) => {
       const child = spawn(command.command, [...command.args], {
-        env: providerEnvironment(config),
+        env: providerEnvironment(config, command.environment),
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
@@ -628,8 +709,19 @@ export class ProviderMaintenanceManager {
   }
 }
 
-async function resolveExecutable(command: string, environment: NodeJS.ProcessEnv): Promise<string> {
-  if (isAbsolute(command)) return realpath(command).catch(() => resolve(command));
+async function resolveExecutable(
+  command: string,
+  environment: NodeJS.ProcessEnv,
+): Promise<ResolvedExecutable | null> {
+  if (isAbsolute(command)) {
+    const resolvedPath = resolve(command);
+    try {
+      await access(resolvedPath, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
+      return { resolvedPath, realPath: await realpath(resolvedPath) };
+    } catch {
+      return null;
+    }
+  }
   const extensions =
     process.platform === 'win32' ? (environment.PATHEXT ?? '.EXE;.CMD;.BAT').split(';') : [''];
   for (const directory of (environment.PATH ?? '').split(delimiter).filter(Boolean)) {
@@ -637,13 +729,91 @@ async function resolveExecutable(command: string, environment: NodeJS.ProcessEnv
       const candidate = join(directory, `${command}${extension}`);
       try {
         await access(candidate, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
-        return await realpath(candidate).catch(() => resolve(candidate));
+        return { resolvedPath: resolve(candidate), realPath: await realpath(candidate) };
       } catch {
         /* Continue through PATH in launch order. */
       }
     }
   }
-  return command;
+  return null;
+}
+
+function normalizeCommandPath(value: string): string {
+  return value.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+}
+
+function normalizeVersionSourcePath(value: string): string | null {
+  const trimmed = value.trim();
+  return trimmed ? normalizeCommandPath(resolve(trimmed)) : null;
+}
+
+function homebrewOwnershipFromCommandPath(value: string): HomebrewOwnership | null {
+  const normalized = value.replaceAll('\\', '/');
+  const match = normalized.match(/^(.*)\/(Cellar|Caskroom)\/([^/]+)\/[^/]+\//i);
+  if (!match) return null;
+  return {
+    prefix: match[1]!,
+    kind: match[2]!.toLowerCase() === 'caskroom' ? 'cask' : 'formula',
+    name: match[3]!,
+  };
+}
+
+function isVitePlusGlobalCommandPath(value: string): boolean {
+  return value.includes('/.vite-plus/bin/');
+}
+
+function isBunGlobalCommandPath(value: string): boolean {
+  return value.includes('/.bun/bin/') || value.includes('/bun/install/');
+}
+
+function isPnpmGlobalCommandPath(value: string): boolean {
+  return [
+    '/.local/share/pnpm/',
+    '/library/pnpm/',
+    '/local/share/pnpm/',
+    '/appdata/local/pnpm/',
+    '/pnpm/global/',
+  ].some((fragment) => value.includes(fragment));
+}
+
+export function npmGlobalPrefixFromCommandPath(value: string, packageName: string): string | null {
+  const normalized = value.replaceAll('\\', '/');
+  const packageMarker = `/lib/node_modules/${packageName}/`;
+  const packageIndex = normalized.toLowerCase().indexOf(packageMarker.toLowerCase());
+  if (packageIndex < 1) return null;
+  const prefix = normalized.slice(0, packageIndex);
+  if (prefix.toLowerCase().includes('/node_modules/')) return null;
+  const miseMatch = prefix.match(/\/mise\/installs\/([^/]+)\//i);
+  if (miseMatch && miseMatch[1]?.toLowerCase() !== 'node') return null;
+  return prefix;
+}
+
+async function resolveNpmGlobalPrefix(
+  executable: ResolvedExecutable,
+  packageName: string,
+): Promise<string | null> {
+  const prefix = npmGlobalPrefixFromCommandPath(executable.realPath, packageName);
+  if (prefix) return prefix;
+  if (process.platform !== 'win32') return null;
+  const windowsPrefix = dirname(executable.resolvedPath);
+  const manifest = join(windowsPrefix, 'node_modules', ...packageName.split('/'), 'package.json');
+  try {
+    await access(manifest, constants.F_OK);
+    return windowsPrefix;
+  } catch {
+    return null;
+  }
+}
+
+function commandFingerprint(command: MaintenanceCommand): string {
+  return JSON.stringify([
+    command.ownershipKey,
+    command.packageManager,
+    command.command,
+    command.args,
+    command.environment ?? null,
+    command.scriptUrl ?? null,
+  ]);
 }
 
 function detectNodeManager(

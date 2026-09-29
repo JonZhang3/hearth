@@ -486,7 +486,8 @@ export class ProviderRegistry {
   /** Refreshes Provider status and returns the complete settings list. */
   async refreshSettings(instanceId?: ProviderInstanceId): Promise<ProviderSettingsEntry[]> {
     await this.refresh(instanceId);
-    if (this.getApplicationSettings().checkForUpdates) await this.refreshMaintenance(instanceId);
+    if (this.getApplicationSettings().checkForUpdates)
+      await this.refreshMaintenance(instanceId, true);
     return this.listSettings();
   }
 
@@ -1184,7 +1185,7 @@ export class ProviderRegistry {
   }
 
   /** Refreshes installation-channel-aware update metadata per Provider instance. */
-  private async refreshMaintenance(instanceId?: ProviderInstanceId): Promise<void> {
+  private async refreshMaintenance(instanceId?: ProviderInstanceId, force = false): Promise<void> {
     const configs = instanceId
       ? this.storage.listProviders().filter((config) => config.instanceId === instanceId)
       : this.storage.listProviders();
@@ -1193,7 +1194,7 @@ export class ProviderRegistry {
         .filter(({ enabled }) => enabled)
         .map(async (config) => {
           const snapshot = this.snapshots.get(config.instanceId);
-          await this.maintenance.refresh(config, snapshot?.version ?? null);
+          await this.maintenance.refresh(config, snapshot?.version ?? null, { force });
           if (snapshot) this.publishSnapshot(snapshot, config);
         }),
     );

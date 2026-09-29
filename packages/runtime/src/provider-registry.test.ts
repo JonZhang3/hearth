@@ -662,19 +662,19 @@ describe('Provider settings registry', () => {
           checkedAt: '2026-08-31T01:00:00.000Z',
         }),
       }) as unknown as ProviderAdapter;
-    const checkedInstances: Array<string | undefined> = [];
+    const checkedInstances: Array<[string | undefined, boolean | undefined]> = [];
     const internal = registry as unknown as {
       adapters: Map<ProviderInstanceId, ProviderAdapter>;
-      refreshMaintenance(instanceId?: ProviderInstanceId): Promise<void>;
+      refreshMaintenance(instanceId?: ProviderInstanceId, force?: boolean): Promise<void>;
     };
     for (const config of configs) internal.adapters.set(config.instanceId, createAdapter(config));
-    internal.refreshMaintenance = async (instanceId) => {
-      checkedInstances.push(instanceId);
+    internal.refreshMaintenance = async (instanceId, force) => {
+      checkedInstances.push([instanceId, force]);
     };
 
     await registry.refreshSettings(configs[0]!.instanceId);
 
-    expect(checkedInstances).toEqual(['codex']);
+    expect(checkedInstances).toEqual([['codex', true]]);
   });
 
   test('hydrates a cached catalog and retains it when live discovery is empty', async () => {
