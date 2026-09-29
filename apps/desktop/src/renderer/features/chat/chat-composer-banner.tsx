@@ -1,7 +1,9 @@
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowDown01Icon, Cancel01Icon } from '@hugeicons/core-free-icons';
 import type { ComponentProps, ReactNode } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Button } from '@hearth/ui/components/button';
+import { EASE_OUT } from '@hearth/ui/lib/ease';
 import { cn } from '@hearth/ui/lib/utils';
 
 export type ChatComposerBannerVariant = 'default' | 'error' | 'warning';
@@ -24,6 +26,29 @@ function Root({
       )}
       {...props}
     />
+  );
+}
+
+/** Adds restrained enter and exit feedback without delaying Composer interaction. */
+function Presence({ present, children }: { present: boolean; children: ReactNode }) {
+  const reducedMotion = useReducedMotion();
+  return (
+    <AnimatePresence initial={false}>
+      {present ? (
+        <motion.div
+          key="banner"
+          initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{
+            opacity: 0,
+            transition: { duration: reducedMotion ? 0 : 0.09, ease: EASE_OUT },
+          }}
+          transition={{ duration: reducedMotion ? 0 : 0.15, ease: EASE_OUT }}
+        >
+          {children}
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
   );
 }
 
@@ -116,6 +141,7 @@ function Dismiss(props: Omit<ComponentProps<typeof Button>, 'children'>) {
 
 export const ChatComposerBanner = {
   Root,
+  Presence,
   Row,
   Icon,
   Content,

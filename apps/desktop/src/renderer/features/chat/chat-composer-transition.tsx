@@ -2,6 +2,27 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react';
 import { EASE_OUT } from '@hearth/ui/lib/ease';
 
+/** Keys the transition from the surface actually rendered, not from state retained behind it. */
+export function chatComposerSurfaceKey({
+  threadId,
+  writerBlocked,
+  pendingRequestId,
+  actionablePlanId,
+  showingPlanDecision,
+}: {
+  threadId: string;
+  writerBlocked: boolean;
+  pendingRequestId?: string;
+  actionablePlanId?: string;
+  showingPlanDecision: boolean;
+}): string {
+  const surface = writerBlocked
+    ? 'writer-blocked'
+    : (pendingRequestId ??
+      (showingPlanDecision && actionablePlanId ? actionablePlanId : 'composer'));
+  return `${threadId}:${surface}`;
+}
+
 /** Removes outgoing controls from interaction before the next surface enters. */
 function ComposerSurface({ children }: { children: ReactNode }) {
   const present = useIsPresent();

@@ -54,10 +54,18 @@ function QuestionMotionPage({
     <motion.div
       inert={!present}
       aria-hidden={!present || undefined}
-      initial={reducedMotion ? false : { opacity: 0, x: direction * 8, filter: 'blur(3px)' }}
-      animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
-      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: direction * -8, filter: 'blur(3px)' }}
-      transition={{ duration: reducedMotion ? 0 : 0.2, ease: EASE_OUT }}
+      initial={reducedMotion ? false : { opacity: 0, x: direction * 4 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={
+        reducedMotion
+          ? { opacity: 0 }
+          : {
+              opacity: 0,
+              x: direction * -4,
+              transition: { duration: 0.09, ease: EASE_OUT },
+            }
+      }
+      transition={{ duration: reducedMotion ? 0 : 0.15, ease: EASE_OUT }}
       onAnimationComplete={() => {
         if (present) onEntered();
       }}
@@ -301,16 +309,18 @@ export function ChatInteractionPanel({
               key={question?.id ?? 'unavailable'}
               id={question ? `question-${activity.id}-${question.id}` : undefined}
               custom={direction}
-              initial={
-                reducedMotion ? false : { opacity: 0, x: direction * 8, filter: 'blur(3px)' }
-              }
-              animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
+              initial={reducedMotion ? false : { opacity: 0, x: direction * 4 }}
+              animate={{ opacity: 1, x: 0 }}
               exit={
                 reducedMotion
                   ? { opacity: 0 }
-                  : { opacity: 0, x: direction * -8, filter: 'blur(3px)' }
+                  : {
+                      opacity: 0,
+                      x: direction * -4,
+                      transition: { duration: 0.09, ease: EASE_OUT },
+                    }
               }
-              transition={{ duration: reducedMotion ? 0 : 0.2, ease: EASE_OUT }}
+              transition={{ duration: reducedMotion ? 0 : 0.15, ease: EASE_OUT }}
               className="break-words font-medium leading-5 text-foreground"
             >
               {question?.title ?? t('chatResponse.question')}
@@ -366,7 +376,7 @@ export function ChatInteractionPanel({
       {question ? (
         <motion.div
           layout={reducedMotion ? false : 'size'}
-          transition={{ duration: reducedMotion ? 0 : 0.2, ease: EASE_OUT }}
+          transition={{ duration: reducedMotion ? 0 : 0.18, ease: EASE_OUT }}
           className="min-w-0"
         >
           <AnimatePresence initial={false} mode="wait" custom={direction}>

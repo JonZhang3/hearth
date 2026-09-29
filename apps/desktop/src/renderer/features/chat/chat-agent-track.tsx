@@ -179,10 +179,7 @@ export function ChatAgentTrack({ agents, onOpen, onAction }: ChatAgentTrackProps
     onOpen(agent);
   };
 
-  const requestAction = (
-    agent: ChatAgentDescriptor,
-    action: ChatAgentActionInput['action'],
-  ) => {
+  const requestAction = (agent: ChatAgentDescriptor, action: ChatAgentActionInput['action']) => {
     if (action === 'cancel') {
       onAction(agent, action);
       return;
@@ -197,9 +194,7 @@ export function ChatAgentTrack({ agents, onOpen, onAction }: ChatAgentTrackProps
     setConfirmation(undefined);
   };
 
-  const confirmationRunning = confirmation
-    ? ACTIVE_STATUSES.has(confirmation.agent.status)
-    : false;
+  const confirmationRunning = confirmation ? ACTIVE_STATUSES.has(confirmation.agent.status) : false;
 
   return (
     <>
@@ -223,7 +218,7 @@ export function ChatAgentTrack({ agents, onOpen, onAction }: ChatAgentTrackProps
           align="start"
           side="top"
           sideOffset={8}
-          className="w-[min(28rem,calc(100vw-2rem))] gap-0 p-1.5"
+          className="w-[min(28rem,calc(100vw-2rem))] gap-0 p-1.5 duration-200 data-closed:duration-100 motion-reduce:animate-none motion-reduce:duration-0"
         >
           <div className="flex items-center justify-between px-2 py-1.5">
             <span className="text-sm font-medium">{t('chat.agents.title')}</span>
@@ -310,11 +305,7 @@ export function ChatAgentTrack({ agents, onOpen, onAction }: ChatAgentTrackProps
               variant={confirmation?.action === 'archive' ? 'destructive' : 'default'}
               onClick={confirmAction}
             >
-              {t(
-                confirmation?.action === 'detach'
-                  ? 'chat.agents.detach'
-                  : 'chat.agents.archive',
-              )}
+              {t(confirmation?.action === 'detach' ? 'chat.agents.detach' : 'chat.agents.archive')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

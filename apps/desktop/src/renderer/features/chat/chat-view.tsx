@@ -1,6 +1,6 @@
 import { ChatWriterNotice } from './chat-writer-notice';
 import { isChatWriterConflict } from '@hearth/core';
-import { ChatComposerTransition } from './chat-composer-transition';
+import { ChatComposerTransition, chatComposerSurfaceKey } from './chat-composer-transition';
 import { ChatQuestionHistory } from './chat-question-history';
 import { toolAwaitsApproval } from './chat-interaction-state';
 import {
@@ -1731,7 +1731,13 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             ) : (
               <>
                 <ChatComposerTransition
-                  surfaceKey={`${tab.threadId}:${writerBlocked ? 'writer-blocked' : (pendingRequest?.id ?? visibleActionablePlan?.id ?? 'composer')}`}
+                  surfaceKey={chatComposerSurfaceKey({
+                    threadId: tab.threadId,
+                    writerBlocked,
+                    pendingRequestId: pendingRequest?.id,
+                    actionablePlanId: visibleActionablePlan?.id,
+                    showingPlanDecision,
+                  })}
                 >
                   {writerBlocked ? (
                     <ChatWriterNotice
@@ -1762,7 +1768,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                       onStop={() => void interruptChatThread(tab.threadId)}
                     />
                   ) : null}
-                  {accountMissing && !pendingRequest && !writerBlocked ? (
+                  <ChatComposerBanner.Presence
+                    present={accountMissing && !pendingRequest && !writerBlocked}
+                  >
                     <ChatComposerBanner.Root variant="warning">
                       <ChatComposerBanner.Row>
                         <ChatComposerBanner.Icon>
@@ -1773,8 +1781,10 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                         </ChatComposerBanner.Content>
                       </ChatComposerBanner.Row>
                     </ChatComposerBanner.Root>
-                  ) : null}
-                  {error && !pendingRequest && !writerBlocked ? (
+                  </ChatComposerBanner.Presence>
+                  <ChatComposerBanner.Presence
+                    present={Boolean(error && !pendingRequest && !writerBlocked)}
+                  >
                     <ChatComposerBanner.Root variant="error">
                       <ChatComposerBanner.Row>
                         <ChatComposerBanner.Icon>
@@ -1785,10 +1795,14 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                         </ChatComposerBanner.Content>
                       </ChatComposerBanner.Row>
                     </ChatComposerBanner.Root>
-                  ) : null}
+                  </ChatComposerBanner.Presence>
+                  <ChatComposerBanner.Presence
+                    present={Boolean(!pendingRequest && !writerBlocked && !error && activeTaskPlan)}
+                  >
+                    {activeTaskPlan ? <ChatTaskPlan activity={activeTaskPlan} /> : null}
+                  </ChatComposerBanner.Presence>
                   {!pendingRequest && !writerBlocked ? (
                     <>
-                      {!error && activeTaskPlan ? <ChatTaskPlan activity={activeTaskPlan} /> : null}
                       {showingPlanDecision && visibleActionablePlan ? (
                         <ChatPlanActions
                           threadId={tab.threadId}
