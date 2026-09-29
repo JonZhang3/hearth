@@ -55,10 +55,10 @@ export function ChatPlanActions({
     <div className="text-[length:var(--ui-font-size)]">
       <div
         aria-label={t('chatResponse.planFollowUp')}
-        className="rounded-[22px] border border-border/80 bg-card p-4 shadow-sm dark:shadow-none"
+        className="rounded-[22px] border border-border/80 bg-card p-3 shadow-sm dark:shadow-none"
       >
-        <div className="mb-3 grid min-h-7 grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
-          <h3 className="min-w-0 pt-1 font-medium leading-6 text-foreground">
+        <div className="mb-2 grid min-h-6 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+          <h3 className="min-w-0 pt-0.5 font-medium leading-5 text-foreground">
             {t('planUi.implementQuestion')}
           </h3>
           <ChatComposerBanner.Dismiss
@@ -72,10 +72,10 @@ export function ChatPlanActions({
             type="button"
             variant="ghost"
             disabled={disabled}
-            className="h-auto min-h-11 justify-start gap-3 rounded-xl px-3 py-2.5 text-left font-normal"
+            className="h-auto min-h-9 justify-start gap-2 rounded-xl px-2.5 py-1.5 text-left font-normal"
             onClick={() => void run(false)}
           >
-            <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border bg-background text-xs text-muted-foreground tabular-nums">
+            <span className="grid size-6 shrink-0 place-items-center rounded-full border border-border bg-background text-xs text-muted-foreground tabular-nums">
               1
             </span>
             <span className="font-medium">{t('planUi.implementCurrent')}</span>
@@ -84,18 +84,18 @@ export function ChatPlanActions({
             type="button"
             variant="ghost"
             disabled={disabled}
-            className="h-auto min-h-11 justify-start gap-3 rounded-xl px-3 py-2.5 text-left font-normal"
+            className="h-auto min-h-9 justify-start gap-2 rounded-xl px-2.5 py-1.5 text-left font-normal"
             onClick={() => void run(true)}
           >
-            <span className="grid size-7 shrink-0 place-items-center rounded-full border border-border bg-background text-xs text-muted-foreground tabular-nums">
+            <span className="grid size-6 shrink-0 place-items-center rounded-full border border-border bg-background text-xs text-muted-foreground tabular-nums">
               2
             </span>
             <span className="font-medium">{t('planUi.implementNew')}</span>
           </Button>
         </div>
-        <div className="mt-3 flex items-end gap-3 rounded-xl bg-muted/45 px-3 py-2.5">
+        <div className="mt-2 flex items-end gap-2 rounded-xl bg-muted/45 px-2.5 py-1.5">
           <span
-            className="mb-1 grid size-7 shrink-0 place-items-center rounded-full border border-border bg-background text-muted-foreground"
+            className="mb-1 grid size-6 shrink-0 place-items-center rounded-full border border-border bg-background text-muted-foreground"
             aria-hidden="true"
           >
             <HugeiconsIcon icon={Edit02Icon} className="size-3.5" />
@@ -106,7 +106,7 @@ export function ChatPlanActions({
             disabled={disabled}
             aria-label={t('planUi.feedbackPlaceholder')}
             placeholder={t('planUi.feedbackPlaceholder')}
-            className="max-h-28 min-h-9 flex-1 resize-none border-0 bg-transparent px-1 py-2 shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
+            className="max-h-24 min-h-8 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 shadow-none focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
             onChange={(event) => useAppStore.getState().setChatDraft(threadId, event.target.value)}
             onKeyDown={handleFeedbackKeyDown}
           />
@@ -122,7 +122,7 @@ export function ChatPlanActions({
           </Button>
         </div>
         {error ? (
-          <p role="alert" className="pt-3 text-xs text-destructive">
+          <p role="alert" className="pt-2 text-xs text-destructive">
             {error}
           </p>
         ) : null}

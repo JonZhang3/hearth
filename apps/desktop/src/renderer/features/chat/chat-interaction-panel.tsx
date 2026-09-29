@@ -291,11 +291,11 @@ export function ChatInteractionPanel({
         }
       }}
       data-chat-interaction
-      className="min-w-0 overflow-hidden rounded-[22px] border border-border/80 bg-card p-4 text-[length:var(--ui-font-size)] shadow-sm dark:shadow-none"
+      className="min-w-0 overflow-hidden rounded-[22px] border border-border/80 bg-card p-3 text-[length:var(--ui-font-size)] shadow-sm dark:shadow-none"
     >
       <legend className="sr-only">{t('chatComposer.pending')}</legend>
-      <div className="mb-3 grid min-h-7 grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
-        <div className="min-w-0 pt-1">
+      <div className="mb-2 grid min-h-6 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+        <div className="min-w-0 pt-0.5">
           <AnimatePresence initial={false} mode="wait" custom={direction}>
             <motion.p
               key={question?.id ?? 'unavailable'}
@@ -311,7 +311,7 @@ export function ChatInteractionPanel({
                   : { opacity: 0, x: direction * -8, filter: 'blur(3px)' }
               }
               transition={{ duration: reducedMotion ? 0 : 0.2, ease: EASE_OUT }}
-              className="break-words font-medium leading-6 text-foreground"
+              className="break-words font-medium leading-5 text-foreground"
             >
               {question?.title ?? t('chatResponse.question')}
             </motion.p>
@@ -376,14 +376,14 @@ export function ChatInteractionPanel({
               reducedMotion={Boolean(reducedMotion)}
               onEntered={focusQuestionControl}
             >
-              <div className="space-y-3">
+              <div className="space-y-2">
                 {question.description ? (
-                  <p className="text-muted-foreground">{question.description}</p>
+                  <p className="leading-5 text-muted-foreground">{question.description}</p>
                 ) : null}
                 <div
                   role={question.multiple ? 'group' : 'radiogroup'}
                   aria-labelledby={`question-${activity.id}-${question.id}`}
-                  className="app-scrollbar max-h-56 space-y-1 overflow-auto"
+                  className="app-scrollbar max-h-48 space-y-0.5 overflow-auto"
                 >
                   {question.options?.map((option, index) => {
                     const selected = answer?.selected.includes(option.value) ?? false;
@@ -395,7 +395,7 @@ export function ChatInteractionPanel({
                           htmlFor={optionId}
                           data-selected={selected || undefined}
                           className={cn(
-                            'flex cursor-pointer items-start gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-muted/70 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                            'flex cursor-pointer items-start gap-2 rounded-xl px-2.5 py-1.5 transition-colors hover:bg-muted/70 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
                             selected && 'bg-muted/70',
                             busy && 'pointer-events-none opacity-50',
                           )}
@@ -443,7 +443,7 @@ export function ChatInteractionPanel({
                         tabIndex={selected || (!answer?.selected.length && index === 0) ? 0 : -1}
                         disabled={busy}
                         className={cn(
-                          'group flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                          'group flex w-full items-start gap-2 rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                           selected && 'bg-muted/70',
                         )}
                         onClick={() => {
@@ -475,12 +475,12 @@ export function ChatInteractionPanel({
                         <span
                           aria-hidden="true"
                           className={cn(
-                            'flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-background text-xs text-muted-foreground tabular-nums transition-colors',
+                            'flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-background text-xs text-muted-foreground tabular-nums transition-colors',
                             selected && 'border-primary bg-primary text-primary-foreground',
                           )}
                         >
                           {selected ? (
-                            <HugeiconsIcon icon={Tick02Icon} className="size-4" strokeWidth={2} />
+                            <HugeiconsIcon icon={Tick02Icon} className="size-3.5" strokeWidth={2} />
                           ) : (
                             index + 1
                           )}
@@ -508,10 +508,10 @@ export function ChatInteractionPanel({
                 </div>
                 {question.allowCustom !== false ? (
                   question.multiline ? (
-                    <div className="flex min-w-0 items-start gap-3 px-3">
+                    <div className="flex min-w-0 items-start gap-2 px-2.5">
                       <span
                         aria-hidden="true"
-                        className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground"
+                        className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground"
                       >
                         <HugeiconsIcon icon={Edit02Icon} className="size-3.5" />
                       </span>
@@ -521,7 +521,7 @@ export function ChatInteractionPanel({
                           disabled={busy}
                           aria-labelledby={`question-${activity.id}-${question.id}`}
                           value={answer?.custom ?? ''}
-                          className="app-scrollbar min-h-28 max-h-56 w-full rounded-xl border bg-transparent p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="app-scrollbar min-h-20 max-h-48 w-full rounded-xl border bg-transparent p-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           onChange={(event) =>
                             save({
                               answers: {
@@ -535,10 +535,10 @@ export function ChatInteractionPanel({
                       </div>
                     </div>
                   ) : (
-                    <div className="flex min-w-0 items-center gap-3 px-3">
+                    <div className="flex min-w-0 items-center gap-2 px-2.5">
                       <span
                         aria-hidden="true"
-                        className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground"
+                        className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground"
                       >
                         <HugeiconsIcon icon={Edit02Icon} className="size-3.5" />
                       </span>
@@ -550,7 +550,7 @@ export function ChatInteractionPanel({
                         autoComplete="off"
                         placeholder={t('chatResponse.customAnswer')}
                         value={answer?.custom ?? ''}
-                        className="h-9 min-w-0 flex-1 rounded-xl border bg-transparent px-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="h-8 min-w-0 flex-1 rounded-xl border bg-transparent px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         onChange={(event) =>
                           save({
                             answers: {
@@ -574,7 +574,7 @@ export function ChatInteractionPanel({
         <p>{t('chatResponse.unavailable')}</p>
       )}
       {error ? (
-        <p role="alert" className="mt-3 text-destructive">
+        <p role="alert" className="mt-2 text-destructive">
           {error}
         </p>
       ) : null}
