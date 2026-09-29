@@ -17,6 +17,7 @@ import {
 import './index.css';
 import { ThemeProvider } from './theme/theme-provider';
 import { ScrollbarProvider } from './theme/scrollbar-provider';
+import { scheduleGpuEffectWarmup } from './gpu-effect-warmup';
 import { desktopI18n, initializeI18n, readPreferredLanguages } from './i18n';
 import { resolveLanguagePreference, useAppStore } from './store/app-store';
 import {
@@ -372,6 +373,7 @@ async function renderApplication(container: HTMLElement): Promise<void> {
       </I18nextProvider>
     </StrictMode>,
   );
+  scheduleGpuEffectWarmup();
 }
 
 void renderApplication(root);
