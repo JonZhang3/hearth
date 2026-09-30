@@ -11,6 +11,7 @@ import type {
   SendTurnInput,
   StartSessionInput,
   ThreadId,
+  TurnId,
   TurnStartResult,
   UserInputResponse,
 } from '@hearth/contracts';
@@ -91,6 +92,8 @@ interface CodexContext {
   client: CodexAppServerClient;
   providerThreadId: string;
   providerTurnId?: string;
+  turnIds?: Map<string, TurnId>;
+  itemTurnIds?: Map<string, TurnId>;
   compactionItemIds: Set<string>;
   manualCompaction: boolean;
   manualCompactionCompletion?: { resolve(): void; reject(error: Error): void };
@@ -823,6 +826,7 @@ export class CodexAdapter implements ProviderAdapter {
     const providerTurnId = response.turn.id;
     const turnId = TurnIdSchema.parse(id());
     context.providerTurnId = providerTurnId;
+    (context.turnIds ??= new Map()).set(providerTurnId, turnId);
     context.session = {
       ...context.session,
       status: 'running',
@@ -1614,6 +1618,24 @@ export class CodexAdapter implements ProviderAdapter {
     );
   }
 
+  /** Keeps background item events attached to their originating Turn after it settles. */
+  private resolveEventTurn(
+    context: CodexContext,
+    nativeTurnId?: string,
+    itemId?: string,
+  ): TurnId | undefined {
+    const turns = (context.turnIds ??= new Map());
+    const items = (context.itemTurnIds ??= new Map());
+    if (context.providerTurnId && context.session.activeTurnId)
+      turns.set(context.providerTurnId, context.session.activeTurnId);
+    const turnId =
+      (nativeTurnId ? turns.get(nativeTurnId) : undefined) ??
+      (itemId ? items.get(itemId) : undefined) ??
+      (!nativeTurnId ? context.session.activeTurnId : undefined);
+    if (itemId && turnId) items.set(itemId, turnId);
+    return turnId;
+  }
+
   private handleNotification(context: CodexContext, method: string, params: unknown): void {
     const parsed = CodexObjectResultSchema.safeParse(params);
     if (!parsed.success) {
@@ -1641,8 +1663,18 @@ export class CodexAdapter implements ProviderAdapter {
       readString(asRecord(record?.turn), 'id') ??
       context.providerTurnId;
     const turnId =
-      context.session.activeTurnId ??
-      (childThread && sourceThreadId ? TurnIdSchema.parse(`agent:${sourceThreadId}`) : undefined);
+      childThread && sourceThreadId
+        ? (context.session.activeTurnId ?? TurnIdSchema.parse(`agent:${sourceThreadId}`))
+        : this.resolveEventTurn(
+            context,
+            readString(record, 'turnId') ?? readString(asRecord(record.turn), 'id'),
+            itemId,
+          );
+    const ownedProviderTurnId =
+      turnId && turnId !== context.session.activeTurnId && !childThread
+        ? ([...(context.turnIds ?? [])].find(([, localId]) => localId === turnId)?.[0] ??
+          providerTurnId)
+        : providerTurnId;
     const refs = {
       threadId: context.session.threadId,
       ...(turnId ? { turnId } : {}),
@@ -1653,8 +1685,8 @@ export class CodexAdapter implements ProviderAdapter {
           }
         : {}),
       ...(itemId ? { itemId } : {}),
-      ...(providerTurnId
-        ? { providerRefs: { threadId: context.providerThreadId, turnId: providerTurnId } }
+      ...(ownedProviderTurnId
+        ? { providerRefs: { threadId: context.providerThreadId, turnId: ownedProviderTurnId } }
         : {}),
     };
     if (method === 'thread/name/updated') {
@@ -1729,6 +1761,8 @@ export class CodexAdapter implements ProviderAdapter {
         return;
       }
       if (providerTurnId && context.manualCompactionTurnIds?.delete(providerTurnId)) return;
+      // A repeated completion for an earlier Turn must not stop the current one.
+      if (!turnId || turnId !== context.session.activeTurnId) return;
       const eventType =
         providerStatus === 'interrupted'
           ? 'turn.interrupted'

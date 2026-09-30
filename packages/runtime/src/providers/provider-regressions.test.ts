@@ -2797,3 +2797,135 @@ test('OpenCode context usage includes generated and cached tokens with a total f
   ).toEqual({ usedTokens: 18, maxTokens: 100 });
   expect(projectOpenCodeContextUsage({ tokens: { total: 23 } })).toEqual({ usedTokens: 23 });
 });
+
+test('Claude reconciles parent and child content independently and resets native identities between Turns', async () => {
+  const adapter = new ClaudeAdapter(config('claude')) as any;
+  const emitted: any[] = [];
+  adapter.queue.push = (event: unknown) => emitted.push(event);
+  const context = {
+    session: { ...session('claude'), activeTurnId: 'turn-first' },
+    activeTools: new Map(),
+  };
+  for (const parent of [undefined, 'child-1']) {
+    for (const frame of [
+      { type: 'stream_event', event: { type: 'message_start', message: { id: 'msg_shared' } } },
+      {
+        type: 'assistant',
+        uuid: 'empty',
+        message: { id: 'msg_shared', content: [{ type: 'thinking', thinking: '' }] },
+      },
+      {
+        type: 'stream_event',
+        event: {
+          type: 'content_block_delta',
+          index: 1,
+          delta: { type: 'text_delta', text: 'Answer' },
+        },
+      },
+      { type: 'stream_event', event: { type: 'content_block_stop', index: 1 } },
+      {
+        type: 'assistant',
+        uuid: 'text',
+        message: { id: 'msg_shared', content: [{ type: 'text', text: 'Answer' }] },
+      },
+    ])
+      await adapter.handleMessage(context, { ...frame, parent_tool_use_id: parent });
+  }
+  const content = emitted.filter((event) => event.type.startsWith('content.'));
+  expect(content.map((event) => [event.agentId, event.type, event.payload.blockId])).toEqual([
+    [undefined, 'content.delta', 'msg_shared:1'],
+    [undefined, 'content.completed', 'msg_shared:1'],
+    ['child-1', 'content.delta', 'msg_shared:1'],
+    ['child-1', 'content.completed', 'msg_shared:1'],
+  ]);
+  context.session.activeTurnId = 'turn-second';
+  await adapter.handleMessage(context, {
+    type: 'assistant',
+    uuid: 'text',
+    message: { id: 'msg_shared', content: [{ type: 'text', text: 'Answer' }] },
+  });
+  expect(emitted.at(-1)).toMatchObject({
+    type: 'content.completed',
+    turnId: 'turn-second',
+    payload: { delta: 'Answer', stream: 'assistant' },
+  });
+});
+
+test('Claude keeps snapshot-only text and tool order for both parent and child timelines', async () => {
+  for (const parent of [undefined, 'child']) {
+    const adapter = new ClaudeAdapter(config('claude')) as any;
+    const emitted: any[] = [];
+    adapter.queue.push = (event: unknown) => emitted.push(event);
+    await adapter.handleMessage(
+      { session: { ...session('claude'), activeTurnId: 'turn-1' }, activeTools: new Map() },
+      {
+        type: 'assistant',
+        parent_tool_use_id: parent,
+        uuid: 'snapshot',
+        message: {
+          id: 'msg_order',
+          content: [
+            { type: 'text', text: 'Before' },
+            { type: 'tool_use', id: 'tool-1', name: 'Read', input: { file_path: 'file.ts' } },
+            { type: 'text', text: 'After' },
+          ],
+        },
+      },
+    );
+    expect(
+      emitted
+        .filter((event) => event.type === 'content.completed' || event.type === 'item.started')
+        .map((event) => event.payload.delta ?? event.payload.toolCallId),
+    ).toEqual(['Before', 'tool-1', 'After']);
+  }
+});
+
+test('Codex retains background command ownership after completion and across the next Turn', () => {
+  const adapter = new CodexAdapter(config('codex')) as any;
+  const emitted: any[] = [];
+  adapter.queue.push = (event: unknown) => emitted.push(event);
+  const context: any = {
+    session: { ...session('codex'), activeTurnId: 'turn-old' },
+    providerThreadId: 'native-thread',
+    providerTurnId: 'native-old',
+  };
+  const command = {
+    id: 'background-command',
+    type: 'commandExecution',
+    command: 'dev-server',
+    status: 'inProgress',
+  };
+  const frame = { threadId: 'native-thread', turnId: 'native-old', item: command };
+  adapter.handleNotification(context, 'item/started', frame);
+  adapter.handleNotification(context, 'turn/completed', {
+    threadId: 'native-thread',
+    turn: { id: 'native-old', status: 'completed' },
+  });
+  adapter.handleNotification(context, 'item/completed', {
+    ...frame,
+    item: { ...command, status: 'completed', exitCode: 0 },
+  });
+  expect(emitted.at(-1)).toMatchObject({ type: 'item.completed', turnId: 'turn-old' });
+  context.session.activeTurnId = 'turn-new';
+  context.session.status = 'running';
+  context.providerTurnId = 'native-new';
+  adapter.handleNotification(context, 'item/commandExecution/outputDelta', {
+    threadId: 'native-thread',
+    itemId: command.id,
+    delta: 'late output',
+  });
+  expect(emitted.at(-1)).toMatchObject({ type: 'item.updated', turnId: 'turn-old' });
+  adapter.handleNotification(context, 'item/completed', {
+    ...frame,
+    item: { ...command, status: 'completed', exitCode: 0 },
+  });
+  expect(emitted.at(-1)).toMatchObject({ type: 'item.completed', turnId: 'turn-old' });
+  const count = emitted.length;
+  adapter.handleNotification(context, 'turn/completed', {
+    threadId: 'native-thread',
+    turn: { id: 'native-old', status: 'completed' },
+  });
+  expect(emitted).toHaveLength(count);
+  expect(context.session).toMatchObject({ activeTurnId: 'turn-new', status: 'running' });
+  expect(context.providerTurnId).toBe('native-new');
+});

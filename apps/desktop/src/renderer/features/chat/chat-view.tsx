@@ -1546,7 +1546,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                     <WorkingRow startedAt={row.startedAt} />
                   ) : row.type === 'thinking' ? (
                     <div className="flex h-8 items-center text-sm text-muted-foreground">
-                      <ThinkingShimmer>{t('chat.thinking')}</ThinkingShimmer>
+                      <ThinkingShimmer>{t('chat.processing')}</ThinkingShimmer>
                     </div>
                   ) : row.type === 'turn-fold' ? (
                     <TurnFoldRow
@@ -2296,8 +2296,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
   const presentation = useChatStreamingPresentation(
     message.id,
     message.content,
-    !user && message.status === 'streaming',
-    user || message.status === 'failed' || Boolean(message.interrupted),
+    !user && message.stream !== 'reasoning' && message.status === 'streaming',
+    user ||
+      message.stream === 'reasoning' ||
+      message.status === 'failed' ||
+      Boolean(message.interrupted),
   );
   useLayoutEffect(() => {
     onPresentationChange(message.id, message.turnId, !presentation.settled);
@@ -2311,7 +2314,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
     [message, presentation.content, presentation.settled],
   );
   if (message.stream === 'reasoning') {
-    return <ReasoningMessage message={presentedMessage} settled={presentation.settled} />;
+    return <ReasoningMessage message={message} />;
   }
   const displayContent = user
     ? stripPastedContentTags(presentedMessage.content)
@@ -2622,11 +2625,12 @@ function UserContextAttachment({ context }: { context: ChatContext }) {
 }
 
 /** Keeps completed reasoning compact while retaining its full text in an animated disclosure. */
-function ReasoningMessage({ message, settled }: { message: ChatMessage; settled: boolean }) {
+function ReasoningMessage({ message }: { message: ChatMessage }) {
   const { t } = useTranslation();
   const [expandedItems, setExpandedItems] = useChatDisclosureIds(message.threadId);
   const disclosureId = `reasoning:${message.id}`;
   const expanded = expandedItems.has(disclosureId);
+  if (!message.content.trim()) return null;
   return (
     <div className="text-muted-foreground">
       <button
@@ -2642,7 +2646,7 @@ function ReasoningMessage({ message, settled }: { message: ChatMessage; settled:
           })
         }
       >
-        {message.status === 'streaming' || !settled ? (
+        {message.status === 'streaming' ? (
           <ThinkingShimmer>{t('chat.thinking')}</ThinkingShimmer>
         ) : (
           <span>{t('chatResponse.thought')}</span>
@@ -3515,7 +3519,7 @@ export function ReadOnlyChatTimeline({
             <WorkingRow startedAt={row.startedAt} />
           ) : row.type === 'thinking' ? (
             <div className="flex h-8 items-center text-sm text-muted-foreground">
-              <ThinkingShimmer>{t('chat.thinking')}</ThinkingShimmer>
+              <ThinkingShimmer>{t('chat.processing')}</ThinkingShimmer>
             </div>
           ) : row.type === 'turn-fold' ? (
             <TurnFoldRow

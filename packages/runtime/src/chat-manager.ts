@@ -3627,8 +3627,20 @@ export class ChatManager {
       current.activeTurnId &&
       event.turnId !== current.activeTurnId &&
       event.type !== 'turn.started'
-    )
+    ) {
+      // Only reconcile an already-known tool. Late content, requests, and Turn
+      // lifecycle events must not change the active response or open new rows.
+      if (event.type === 'item.updated' || event.type === 'item.completed') {
+        const tool = ProviderToolActivityPayloadSchema.safeParse(event.payload);
+        const itemId = tool.success ? (tool.data.toolCallId ?? event.itemId) : undefined;
+        const existing = itemId
+          ? this.storage.getChatActivity(`${current.id}:${event.turnId}:${itemId}`)
+          : undefined;
+        if (existing?.kind === 'tool' && existing.turnId === event.turnId)
+          this.applyActivity(current, event);
+      }
       return;
+    }
     if (
       event.type === 'runtime.error' &&
       isChatWriterConflict(chatNotificationDetail(event.payload))
@@ -4553,13 +4565,16 @@ export class ChatManager {
         : (currentTool.data.detail ?? existing?.detail)
       : (interaction?.description ?? chatNotificationDetail(payload));
     if (detail && detail.length > CHAT_ACTIVITY_DETAIL_MAX_LENGTH) payload.detailTruncated = true;
+    const logicalTurnId =
+      existing?.logicalTurnId ??
+      (event.turnId && event.turnId !== thread.activeTurnId
+        ? event.turnId
+        : thread.agentTurn?.logicalTurnId);
     const activity = ChatActivitySchema.parse({
       id: existing?.id ?? identity,
       threadId: thread.id,
       ...((event.turnId ?? existing?.turnId) ? { turnId: event.turnId ?? existing?.turnId } : {}),
-      ...((thread.agentTurn?.logicalTurnId ?? existing?.logicalTurnId)
-        ? { logicalTurnId: thread.agentTurn?.logicalTurnId ?? existing?.logicalTurnId }
-        : {}),
+      ...(logicalTurnId ? { logicalTurnId } : {}),
       ...((event.itemId ?? existing?.itemId) ? { itemId: event.itemId ?? existing?.itemId } : {}),
       ...(event.requestId ? { requestId: event.requestId } : {}),
       ...(normalizedTool.success && normalizedTool.data.toolCallId

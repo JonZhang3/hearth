@@ -810,6 +810,7 @@
     "closeDescription": "关闭此标签页将中断正在进行的响应或待处理交互。Thread 和消息仍会保留。",
     "stopAndClose": "停止并关闭",
     "thinking": "正在思考…",
+    "processing": "处理中…",
     "workingFor": "已工作 {{duration}}",
     "worked": "已完成",
     "workedFor": "工作了 {{duration}}",

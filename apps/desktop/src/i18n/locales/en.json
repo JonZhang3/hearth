@@ -827,6 +827,7 @@
     "closeDescription": "Closing this tab will interrupt its active response or pending interaction. The Thread and messages will remain available.",
     "stopAndClose": "Stop and close",
     "thinking": "Thinking…",
+    "processing": "Processing…",
     "workingFor": "Working for {{duration}}",
     "worked": "Worked",
     "workedFor": "Worked for {{duration}}",

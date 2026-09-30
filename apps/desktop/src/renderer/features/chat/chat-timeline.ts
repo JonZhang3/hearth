@@ -2,6 +2,7 @@ import { extractProposedPlan, isChatWriterConflict } from '@hearth/core';
 import type { ChatActivity, ChatMessage, ChatThreadSnapshot, TurnId } from '@hearth/contracts';
 import { isChatToolActivity, resolveChatToolPresentation } from './chat-tool-presentation';
 import { chatCommandActionKind, resolveChatCommandActions } from './chat-tool-command';
+import { visibleChatMessages } from './chat-visible-messages';
 
 const AGENT_TOOL_NAMES = new Set([
   'create_agent',
@@ -126,7 +127,9 @@ function orderedRows(
     optimisticMessage && !snapshot.messages.some(({ id }) => id === optimisticMessage.id)
       ? [...snapshot.messages, optimisticMessage]
       : snapshot.messages;
-  const messages = sourceMessages.filter((message) => message.source !== 'agent-notification');
+  const messages = visibleChatMessages(sourceMessages).filter(
+    (message) => message.source !== 'agent-notification',
+  );
   const terminalIds = terminalAssistantMessageIds(messages);
   return [
     ...messages.map((value) => ({
@@ -207,10 +210,42 @@ function canFold(row: OrderedTimelineRow): boolean {
 function collapseToolLifecycles(rows: OrderedTimelineRow[]): OrderedTimelineRow[] {
   const result: OrderedTimelineRow[] = [];
   const indexByCall = new Map<string, number>();
+  const nativeOwners = new Map<string, ChatActivity | null>();
+  const nativeKey = (activity: ChatActivity): string | undefined => {
+    const data = activity.payload?.data;
+    if (!data || typeof data !== 'object' || !('params' in data)) return;
+    const params = data.params;
+    if (!params || typeof params !== 'object' || !('turnId' in params) || !('threadId' in params))
+      return;
+    const callId = activity.toolCallId ?? activity.itemId;
+    if (callId && typeof params.turnId === 'string' && typeof params.threadId === 'string')
+      return JSON.stringify([params.threadId, params.turnId, callId]);
+  };
   for (const row of rows) {
+    if (row.type !== 'activity' || !isChatToolActivity(row.value) || !row.value.turnId) continue;
+    const key = nativeKey(row.value);
+    if (!key) continue;
+    const owner = nativeOwners.get(key);
+    nativeOwners.set(
+      key,
+      owner === null || (owner && owner.turnId !== row.value.turnId) ? null : row.value,
+    );
+  }
+  for (let row of rows) {
     if (row.type !== 'activity' || !isChatToolActivity(row.value)) {
       result.push(row);
       continue;
+    }
+    // Older Codex adapters lost local Turn ownership on background completion.
+    // Repair only pairs with the same native thread, Turn, and tool identity.
+    if (!row.value.turnId) {
+      const key = nativeKey(row.value);
+      const owner = key ? nativeOwners.get(key) : undefined;
+      if (owner)
+        row = {
+          ...row,
+          value: { ...row.value, turnId: owner.turnId, logicalTurnId: owner.logicalTurnId },
+        };
     }
     const tool = resolveChatToolPresentation(row.value);
     const callId = row.value.toolCallId ?? tool?.toolCallId ?? row.value.itemId;

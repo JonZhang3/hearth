@@ -1558,3 +1558,80 @@ test('writer conflicts are hidden without suppressing unrelated errors', () => {
     );
   expect(buildChatTimeline(value).map((row) => row.id)).toEqual(['activity:network']);
 });
+
+test('folds a legacy unscoped completion into its original native tool lifecycle', () => {
+  const value = snapshot();
+  const at = '2026-09-30T00:00:00.000Z';
+  value.messages = [
+    ChatMessageSchema.parse({
+      id: 'final-background',
+      threadId,
+      turnId,
+      role: 'assistant',
+      stream: 'assistant',
+      content: 'Finished',
+      status: 'done',
+      ordinal: 3,
+      createdAt: at,
+      updatedAt: at,
+    }),
+  ];
+  const original = ChatActivitySchema.parse({
+    id: 'original-command',
+    threadId,
+    turnId,
+    logicalTurnId: turnId,
+    itemId: 'exec-background',
+    toolCallId: 'exec-background',
+    ordinal: 1,
+    kind: 'tool',
+    eventType: 'item.started',
+    status: 'resolved',
+    title: 'Command',
+    payload: {
+      toolName: 'commandExecution',
+      itemType: 'command',
+      action: 'run',
+      toolCallId: 'exec-background',
+      status: 'stopped',
+      data: { params: { threadId: 'native-thread', turnId: 'native-turn' } },
+    },
+    createdAt: at,
+    updatedAt: at,
+  });
+  const orphan = ChatActivitySchema.parse({
+    ...original,
+    id: 'orphan-command',
+    turnId: undefined,
+    logicalTurnId: undefined,
+    ordinal: 4,
+    eventType: 'item.completed',
+    status: 'done',
+    payload: { ...original.payload, status: 'completed', exitCode: 0 },
+  });
+  value.activities = [original, orphan];
+  const rows = buildChatTimeline(value);
+  expect(rows.map((row) => row.type)).toEqual(['turn-fold', 'message']);
+  const fold = rows.find((row) => row.type === 'turn-fold');
+  const group =
+    fold?.type === 'turn-fold' ? fold.hidden.find((row) => row.type === 'tool-group') : undefined;
+  expect(group?.type === 'tool-group' ? group.values : []).toMatchObject([
+    { id: original.id, turnId, status: 'done' },
+  ]);
+  expect(orphan.turnId).toBeUndefined();
+  value.activities = [
+    original,
+    {
+      ...orphan,
+      payload: {
+        ...orphan.payload,
+        data: { params: { threadId: 'native-thread', turnId: 'unrelated-turn' } },
+      },
+    },
+  ];
+  expect(buildChatTimeline(value).map((row) => row.type)).toEqual([
+    'turn-fold',
+    'message',
+    'tool-group',
+  ]);
+});

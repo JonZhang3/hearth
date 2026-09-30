@@ -52,7 +52,6 @@ import { AsyncQueue } from '../async-queue';
 import { HearthRuntimeError } from '../errors';
 import {
   asRecord,
-  contentDeltaEvent,
   contextUsageEvent,
   id,
   makeEventQueue,
@@ -77,13 +76,14 @@ import {
 import { inspectNativeSessionProcess } from './native-session-access.ts';
 import { CLAUDE_ULTRACODE_EFFORT, claudeModelsFromSdk } from './claude-model-catalog.ts';
 import { scanProviderSkillRoots } from '../provider-skill-discovery.ts';
+import { ClaudeContentStream } from './claude-content-stream';
 
 type DecisionResolver = (value: unknown) => void;
 type ClaudeHistoryReader = typeof getSessionMessages;
 interface ClaudeContext {
   planToolIds?: Set<string>;
-  streamingMessageId?: string;
-  sidechainMessageIds: Map<string, string>;
+  contentTurnId?: string;
+  contentStreams?: Map<string, ClaudeContentStream>;
   session: ProviderSession;
   promptQueue: AsyncQueue<unknown>;
   queryRuntime: any;
@@ -795,7 +795,6 @@ export class ClaudeAdapter implements ProviderAdapter {
       pendingUserInputs,
       activeTools: new Map(),
       taskAgentIds: new Map(),
-      sidechainMessageIds: new Map(),
       consumeTask: Promise.resolve(),
     } as ClaudeContext;
     this.sessions.set(input.threadId, context);
@@ -1305,6 +1304,43 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (usedTokens !== undefined) this.emitContextUsage(context, usedTokens, turnId, maxTokens);
   }
 
+  /** Shares content reconciliation without mixing parent and child native message state. */
+  private prepareContent(
+    context: ClaudeContext,
+    record: Record<string, unknown>,
+    turnId: TurnId | undefined,
+    agentId?: string,
+  ): Map<number, ProviderRuntimeEvent[]> {
+    if (context.contentTurnId !== context.session.activeTurnId) {
+      context.contentTurnId = context.session.activeTurnId;
+      context.contentStreams = new Map();
+    }
+    const streams = (context.contentStreams ??= new Map());
+    const key = agentId ?? '';
+    let stream = streams.get(key);
+    if (!stream) {
+      stream = new ClaudeContentStream();
+      streams.set(key, stream);
+    }
+    const snapshots = new Map<number, ProviderRuntimeEvent[]>();
+    for (const { type, itemId, snapshotIndex, ...payload } of stream.consume(record)) {
+      const event = runtimeEvent(this.config, type, payload, {
+        threadId: context.session.threadId,
+        turnId,
+        itemId,
+        ...(agentId ? { agentId } : {}),
+      });
+      // Snapshot-only responses may interleave text and tools. Defer those text
+      // events to the matching content entry so ordinal assignment keeps that order.
+      if (snapshotIndex !== undefined) {
+        const events = snapshots.get(snapshotIndex) ?? [];
+        events.push(event);
+        snapshots.set(snapshotIndex, events);
+      } else this.queue.push(event);
+    }
+    return snapshots;
+  }
+
   /** Routes one Claude sidechain frame into the owning Provider child timeline. */
   private handleSidechainMessage(
     context: ClaudeContext,
@@ -1318,14 +1354,10 @@ export class ClaudeAdapter implements ProviderAdapter {
       turnId,
       agentId,
     };
-    const sidechainMessageIds = (context.sidechainMessageIds ??= new Map());
+    const contentEvents = this.prepareContent(context, record, turnId, agentId);
     if (type === 'stream_event') {
       const event = asRecord(record.event) ?? {};
       const eventType = readString(event, 'type');
-      if (eventType === 'message_start') {
-        const messageId = readString(asRecord(event.message), 'id') ?? readString(record, 'uuid');
-        if (messageId) sidechainMessageIds.set(agentId, messageId);
-      }
       const block = asRecord(event.content_block);
       if (eventType === 'content_block_start' && block?.type === 'tool_use') {
         const itemId = readString(block, 'id');
@@ -1347,64 +1379,18 @@ export class ClaudeAdapter implements ProviderAdapter {
           ),
         );
       }
-      const delta = asRecord(event.delta);
-      const deltaType = readString(delta, 'type');
-      const text =
-        deltaType === 'text_delta'
-          ? readString(delta, 'text')
-          : deltaType === 'thinking_delta'
-            ? readString(delta, 'thinking')
-            : undefined;
-      if (text) {
-        const messageId = sidechainMessageIds.get(agentId) ?? readString(record, 'uuid') ?? agentId;
-        const blockIndex = typeof event.index === 'number' ? String(event.index) : '0';
-        this.queue.push(
-          contentDeltaEvent(
-            this.config,
-            {
-              delta: text,
-              stream: deltaType === 'thinking_delta' ? 'reasoning' : 'assistant',
-              blockId: `${messageId}:${blockIndex}`,
-            },
-            { ...refs, itemId: messageId },
-          ),
-        );
-      }
       return;
     }
 
     const messageBody = asRecord(record.message);
     const content = Array.isArray(messageBody?.content) ? messageBody.content : [];
     if (type === 'assistant') {
-      const messageId =
-        readString(messageBody, 'id') ??
-        sidechainMessageIds.get(agentId) ??
-        readString(record, 'uuid') ??
-        agentId;
       const progress: string[] = [];
       for (const [index, value] of content.entries()) {
+        for (const event of contentEvents.get(index) ?? []) this.queue.push(event);
         const item = asRecord(value);
-        const text =
-          item?.type === 'text'
-            ? readString(item, 'text')
-            : item?.type === 'thinking'
-              ? readString(item, 'thinking')
-              : undefined;
-        if (text !== undefined) {
-          this.queue.push(
-            runtimeEvent(
-              this.config,
-              'content.completed',
-              {
-                delta: text,
-                stream: item?.type === 'thinking' ? 'reasoning' : 'assistant',
-                blockId: `${messageId}:${index}`,
-              },
-              { ...refs, itemId: messageId },
-            ),
-          );
-          if (item?.type === 'text' && text.trim()) progress.push(text.trim());
-        }
+        const text = item?.type === 'text' ? readString(item, 'text') : undefined;
+        if (text?.trim()) progress.push(text.trim());
         if (item?.type === 'tool_use') {
           const itemId = readString(item, 'id');
           const toolName = readString(item, 'name') ?? 'Tool';
@@ -1551,11 +1537,13 @@ export class ClaudeAdapter implements ProviderAdapter {
         );
       }
     }
+    const contentEvents =
+      type === 'stream_event' || type === 'assistant'
+        ? this.prepareContent(context, record, turnId)
+        : new Map<number, ProviderRuntimeEvent[]>();
     if (type === 'stream_event') {
       const event = asRecord(record.event) ?? {};
       if (event?.type === 'message_start') {
-        context.streamingMessageId =
-          readString(asRecord(event.message), 'id') ?? readString(record, 'uuid');
         const usage = asRecord(asRecord(event.message)?.usage);
         context.requestInputTokens = claudeInputTokens(usage);
         context.requestOutputTokens = claudeOutputTokens(usage) ?? 0;
@@ -1566,33 +1554,6 @@ export class ClaudeAdapter implements ProviderAdapter {
             turnId,
           );
       }
-      const delta = asRecord(event?.delta);
-      const deltaType = readString(delta, 'type');
-      const blockIndex = typeof event?.index === 'number' ? String(event.index) : undefined;
-      const messageId = context.streamingMessageId ?? readString(record, 'uuid');
-      const blockId = [messageId, blockIndex].filter(Boolean).join(':') || undefined;
-      const text =
-        deltaType === 'text_delta'
-          ? readString(delta, 'text')
-          : deltaType === 'thinking_delta'
-            ? readString(delta, 'thinking')
-            : undefined;
-      if (text)
-        this.queue.push(
-          contentDeltaEvent(
-            this.config,
-            {
-              delta: text,
-              stream: deltaType === 'thinking_delta' ? 'reasoning' : 'assistant',
-              ...(blockId ? { blockId } : {}),
-            },
-            {
-              threadId: context.session.threadId,
-              turnId,
-              ...(messageId ? { itemId: messageId } : {}),
-            },
-          ),
-        );
       if (readString(event, 'type') === 'message_delta') {
         const outputTokens = claudeOutputTokens(asRecord(event.usage));
         if (outputTokens !== undefined) context.requestOutputTokens = outputTokens;
@@ -1613,31 +1574,8 @@ export class ClaudeAdapter implements ProviderAdapter {
         if (usedTokens !== undefined) this.emitContextUsage(context, usedTokens, turnId);
       }
       for (const [index, block] of content.entries()) {
+        for (const event of contentEvents.get(index) ?? []) this.queue.push(event);
         const item = asRecord(block);
-        const text =
-          item?.type === 'text'
-            ? readString(item, 'text')
-            : item?.type === 'thinking'
-              ? readString(item, 'thinking')
-              : undefined;
-        if (text !== undefined) {
-          const messageId =
-            readString(messageBody, 'id') ??
-            context.streamingMessageId ??
-            readString(record, 'uuid');
-          this.queue.push(
-            runtimeEvent(
-              this.config,
-              'content.completed',
-              {
-                delta: text,
-                stream: item?.type === 'thinking' ? 'reasoning' : 'assistant',
-                blockId: [messageId, String(index)].filter(Boolean).join(':'),
-              },
-              { threadId: context.session.threadId, turnId },
-            ),
-          );
-        }
         if (item?.type === 'tool_use') {
           const itemId = readString(item, 'id');
           const toolName = readString(item, 'name') ?? 'Tool';

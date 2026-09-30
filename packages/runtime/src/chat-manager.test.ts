@@ -3415,3 +3415,139 @@ test('exposes only completions observed by the current Runtime', () => {
   restarted.close();
   bus.close();
 });
+
+test.each(['idle', 'running'] as const)(
+  'reconciles a late tool completion while %s without changing its original Turn or ordinal',
+  (status) => {
+    const at = '2026-09-30T00:00:00.000Z';
+    const oldTurn = TurnIdSchema.parse('turn-background');
+    const newTurn = TurnIdSchema.parse('turn-followup');
+    let thread = ChatThreadSchema.parse({
+      id: 'thread-background',
+      workspaceId: 'workspace-background',
+      title: 'Background command',
+      providerInstanceId: 'codex',
+      modelId: 'model',
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 0,
+      configurationLocked: true,
+      draft: '',
+      status,
+      activeTurnId: status === 'running' ? newTurn : null,
+      agentTurn:
+        status === 'running' ? { logicalTurnId: newTurn, phase: 'provider-running' } : undefined,
+      nextOrdinal: 10,
+      createdAt: at,
+      updatedAt: at,
+    });
+    const oldActivity = ChatActivitySchema.parse({
+      id: `${thread.id}:${oldTurn}:exec-background`,
+      threadId: thread.id,
+      turnId: oldTurn,
+      logicalTurnId: oldTurn,
+      itemId: 'exec-background',
+      toolCallId: 'exec-background',
+      kind: 'tool',
+      eventType: 'item.started',
+      status: 'resolved',
+      ordinal: 2,
+      title: 'Run command',
+      payload: {
+        toolName: 'commandExecution',
+        toolCallId: 'exec-background',
+        itemType: 'command',
+        action: 'run',
+        status: 'stopped',
+      },
+      createdAt: at,
+      updatedAt: at,
+    });
+    const activities = new Map([[oldActivity.id, oldActivity]]);
+    const storage = {
+      getChatThreadSequence: () => 1,
+      getChatThread: () => thread,
+      getChatActivity: (id: string) => activities.get(id),
+      getChatSnapshot: () => ({ thread, messages: [], activities: [...activities.values()] }),
+      saveChatActivityProjection: (next: ChatThread, activity: typeof oldActivity) => {
+        thread = next;
+        activities.set(activity.id, activity);
+      },
+    };
+    const bus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-background'));
+    const manager = new ChatManager(storage as never, {} as never, bus);
+    const previous = thread;
+    bus.publish({
+      eventId: 'late-output',
+      type: 'item.updated',
+      provider: 'codex',
+      providerInstanceId: ProviderInstanceIdSchema.parse('codex'),
+      threadId: thread.id,
+      turnId: oldTurn,
+      itemId: 'exec-background',
+      createdAt: at,
+      payload: {
+        toolName: 'commandExecution',
+        toolCallId: 'exec-background',
+        itemType: 'command',
+        action: 'run',
+        status: 'inProgress',
+        outputDelta: 'Finished',
+      },
+    });
+    bus.publish({
+      eventId: 'late-completion',
+      type: 'item.completed',
+      provider: 'codex',
+      providerInstanceId: ProviderInstanceIdSchema.parse('codex'),
+      threadId: thread.id,
+      turnId: oldTurn,
+      itemId: 'exec-background',
+      createdAt: at,
+      payload: {
+        toolName: 'commandExecution',
+        toolCallId: 'exec-background',
+        itemType: 'command',
+        action: 'run',
+        status: 'completed',
+        exitCode: 0,
+      },
+    });
+    expect([...activities.values()]).toHaveLength(1);
+    expect(activities.get(oldActivity.id)).toMatchObject({
+      turnId: oldTurn,
+      logicalTurnId: oldTurn,
+      ordinal: 2,
+      status: 'done',
+      detail: 'Finished',
+    });
+    expect(thread).toMatchObject({
+      activeTurnId: previous.activeTurnId,
+      agentTurn: previous.agentTurn,
+      status,
+      nextOrdinal: 10,
+    });
+    if (status === 'running') {
+      bus.publish({
+        eventId: 'unknown-old-tool',
+        type: 'item.completed',
+        provider: 'codex',
+        providerInstanceId: ProviderInstanceIdSchema.parse('codex'),
+        threadId: thread.id,
+        turnId: oldTurn,
+        itemId: 'unknown',
+        createdAt: at,
+        payload: {
+          toolName: 'commandExecution',
+          toolCallId: 'unknown',
+          itemType: 'command',
+          action: 'run',
+          status: 'completed',
+        },
+      });
+      expect(activities.size).toBe(1);
+    }
+    manager.close();
+    bus.close();
+  },
+);
