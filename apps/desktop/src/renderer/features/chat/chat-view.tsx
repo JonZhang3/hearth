@@ -1637,7 +1637,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                     <WorkingRow startedAt={row.startedAt} />
                   ) : row.type === 'thinking' ? (
                     <div className="flex h-8 items-center text-sm text-muted-foreground">
-                      <ThinkingShimmer>{t('chat.processing')}</ThinkingShimmer>
+                      <ThinkingShimmer className="font-normal">{t('chat.processing')}</ThinkingShimmer>
                     </div>
                   ) : row.type === 'turn-fold' ? (
                     <TurnFoldRow
@@ -2738,9 +2738,9 @@ function ReasoningMessage({ message }: { message: ChatMessage }) {
         }
       >
         {message.status === 'streaming' ? (
-          <ThinkingShimmer>{t('chat.thinking')}</ThinkingShimmer>
+          <ThinkingShimmer className="font-normal">{t('chat.thinking')}</ThinkingShimmer>
         ) : (
-          <span>{t('chatResponse.thought')}</span>
+          <span className="font-normal">{t('chatResponse.thought')}</span>
         )}
         <HugeiconsIcon
           icon={ArrowRight01Icon}
@@ -2977,12 +2977,8 @@ function ToolActivityList({
       >
         <div ref={contentRef}>
           {activities.map((activity, index) => (
-            <div
-              key={activity.id}
-              className="chat-tool-tree-step pb-2 last:pb-0"
-              data-last={index === activities.length - 1 || undefined}
-            >
-              <ToolActivityRow activity={activity} />
+            <div key={activity.id} className="pb-2 last:pb-0">
+              <ToolActivityRow activity={activity} treeLast={index === activities.length - 1} />
             </div>
           ))}
         </div>
@@ -3059,7 +3055,13 @@ function ToolPathChip({ path }: { path: ChatToolPathPresentation }) {
 }
 
 /** Renders normalized and legacy tool Activities with the same compact visual vocabulary. */
-const ToolActivityRow = memo(function ToolActivityRow({ activity }: { activity: ChatActivity }) {
+const ToolActivityRow = memo(function ToolActivityRow({
+  activity,
+  treeLast,
+}: {
+  activity: ChatActivity;
+  treeLast?: boolean;
+}) {
   const { t } = useTranslation();
   const [expandedItems, setExpandedItems] = useChatDisclosureIds(activity.threadId);
   const expanded = expandedItems.has(activity.id);
@@ -3173,6 +3175,7 @@ const ToolActivityRow = memo(function ToolActivityRow({ activity }: { activity: 
       <CommandActivityRows
         activity={activity}
         actions={commandActions}
+        treeLast={treeLast}
         detail={detail}
         expanded={expanded}
         shimmering={shimmering}
@@ -3180,7 +3183,10 @@ const ToolActivityRow = memo(function ToolActivityRow({ activity }: { activity: 
       />
     );
   return (
-    <div className="min-w-0">
+    <div
+      className={cn('min-w-0', treeLast !== undefined && 'chat-tool-tree-step')}
+      data-last={treeLast || undefined}
+    >
       <div
         role={expandable ? 'button' : undefined}
         tabIndex={expandable ? 0 : undefined}
@@ -3205,7 +3211,7 @@ const ToolActivityRow = memo(function ToolActivityRow({ activity }: { activity: 
             'cursor-pointer hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         )}
       >
-        <span className="flex min-w-0 items-center gap-1.5 rounded-md text-left">
+        <span className="flex shrink-0 items-center gap-1.5 rounded-md text-left">
           <span className="flex size-6 shrink-0 items-center justify-center">
             <HugeiconsIcon
               icon={icon}
@@ -3218,7 +3224,7 @@ const ToolActivityRow = memo(function ToolActivityRow({ activity }: { activity: 
             data-approval-shimmer={waiting || undefined}
             data-tool-running={activity.status === 'running' || undefined}
             className={cn(
-              'shrink-0 font-medium',
+              'shrink-0 font-normal',
               shimmering ? TEXT_SHIMMER_CLASS_NAME : 'text-muted-foreground',
             )}
             style={shimmering ? textShimmerStyle(1.8) : undefined}
@@ -3292,6 +3298,7 @@ const ToolActivityRow = memo(function ToolActivityRow({ activity }: { activity: 
 function CommandActivityRows({
   activity,
   actions,
+  treeLast,
   detail,
   expanded,
   shimmering,
@@ -3299,6 +3306,7 @@ function CommandActivityRows({
 }: {
   activity: ChatActivity;
   actions: ChatCommandAction[];
+  treeLast?: boolean;
   detail: string;
   expanded: boolean;
   shimmering: boolean;
@@ -3337,83 +3345,90 @@ function CommandActivityRows({
         return (
           <div
             key={index}
-            role="button"
-            tabIndex={0}
-            aria-expanded={expanded}
-            aria-label={t('chatResponse.toggleToolDetails', {
-              tool: t(chatToolActionLabel(action.kind, activity.status)),
-            })}
-            onClick={onExpandedChange}
-            onKeyDown={(event) => {
-              if (event.target !== event.currentTarget) return;
-              if (event.key !== 'Enter' && event.key !== ' ') return;
-              event.preventDefault();
-              onExpandedChange();
-            }}
-            className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className={cn('min-w-0', treeLast !== undefined && 'chat-tool-tree-step')}
+            data-last={(treeLast && index === actions.length - 1) || undefined}
           >
-            <span className="flex min-w-0 items-center gap-1.5 rounded-md text-left">
-              <span className="flex size-6 shrink-0 items-center justify-center">
+            <div
+              role="button"
+              tabIndex={0}
+              aria-expanded={expanded}
+              aria-label={t('chatResponse.toggleToolDetails', {
+                tool: t(chatToolActionLabel(action.kind, activity.status)),
+              })}
+              onClick={onExpandedChange}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return;
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                onExpandedChange();
+              }}
+              className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="flex shrink-0 items-center gap-1.5 rounded-md text-left">
+                <span className="flex size-6 shrink-0 items-center justify-center">
+                  <HugeiconsIcon
+                    icon={icon}
+                    className="size-4 text-muted-foreground/70"
+                    aria-hidden="true"
+                  />
+                </span>
+                <span
+                  data-tool-running={activity.status === 'running' || undefined}
+                  className={cn(
+                    'shrink-0 font-normal',
+                    shimmering ? TEXT_SHIMMER_CLASS_NAME : 'text-muted-foreground',
+                  )}
+                  style={shimmering ? textShimmerStyle(1.8) : undefined}
+                >
+                  {t(chatToolActionLabel(action.kind, activity.status))}
+                </span>
+              </span>
+              {path ? (
+                <ToolPathChip path={path} />
+              ) : (
+                <span className="min-w-0 flex-1 truncate text-muted-foreground" title={target}>
+                  {target}
+                </span>
+              )}
+              {index === actions.length - 1 && outputLines ? (
+                <span className="ml-auto shrink-0 whitespace-nowrap text-muted-foreground">
+                  {t(
+                    outputLines.truncated
+                      ? 'chatResponse.shownOutputLines'
+                      : 'chatResponse.outputLines',
+                    { count: outputLines.count },
+                  )}
+                </span>
+              ) : null}
+              <span className="sr-only">{t(`chatResponse.${activity.status}`)}</span>
+              {activity.status === 'failed' ? (
                 <HugeiconsIcon
-                  icon={icon}
-                  className="size-4 text-muted-foreground/70"
+                  icon={CancelCircleIcon}
+                  className="size-4 shrink-0 text-destructive"
+                  aria-label={t('chatResponse.failed')}
+                />
+              ) : null}
+              <span
+                className={cn(
+                  'shrink-0 rounded p-0.5 text-muted-foreground',
+                  !(index === actions.length - 1 && outputLines) && 'ml-auto',
+                )}
+              >
+                <HugeiconsIcon
+                  icon={ArrowRight01Icon}
+                  className={cn('t-acc-chevron size-3.5', expanded && 'rotate-90')}
                   aria-hidden="true"
                 />
               </span>
-              <span
-                data-tool-running={activity.status === 'running' || undefined}
-                className={cn(
-                  'shrink-0 font-medium',
-                  shimmering ? TEXT_SHIMMER_CLASS_NAME : 'text-muted-foreground',
-                )}
-                style={shimmering ? textShimmerStyle(1.8) : undefined}
-              >
-                {t(chatToolActionLabel(action.kind, activity.status))}
-              </span>
-            </span>
-            {path ? (
-              <ToolPathChip path={path} />
-            ) : (
-              <span className="min-w-0 flex-1 truncate text-muted-foreground" title={target}>
-                {target}
-              </span>
-            )}
-            {index === actions.length - 1 && outputLines ? (
-              <span className="ml-auto shrink-0 whitespace-nowrap text-muted-foreground">
-                {t(
-                  outputLines.truncated
-                    ? 'chatResponse.shownOutputLines'
-                    : 'chatResponse.outputLines',
-                  { count: outputLines.count },
-                )}
-              </span>
+            </div>
+            {index === actions.length - 1 ? (
+              <ChatDisclosureMotion open={expanded}>
+                <ChatToolDetails activity={activity} detail={detail} />
+              </ChatDisclosureMotion>
             ) : null}
-            <span className="sr-only">{t(`chatResponse.${activity.status}`)}</span>
-            {activity.status === 'failed' ? (
-              <HugeiconsIcon
-                icon={CancelCircleIcon}
-                className="size-4 shrink-0 text-destructive"
-                aria-label={t('chatResponse.failed')}
-              />
-            ) : null}
-            <span
-              className={cn(
-                'shrink-0 rounded p-0.5 text-muted-foreground',
-                !(index === actions.length - 1 && outputLines) && 'ml-auto',
-              )}
-            >
-              <HugeiconsIcon
-                icon={ArrowRight01Icon}
-                className={cn('t-acc-chevron size-3.5', expanded && 'rotate-90')}
-                aria-hidden="true"
-              />
-            </span>
           </div>
         );
       })}
-      <ChatDisclosureMotion open={expanded}>
-        <ChatToolDetails activity={activity} detail={detail} />
-      </ChatDisclosureMotion>
     </div>
   );
 }
@@ -3540,7 +3555,7 @@ function ChatCompactionRow({ activity }: { activity: ChatActivity }) {
         aria-hidden="true"
       />
       {activity.status === 'running' ? (
-        <ThinkingShimmer>{label}</ThinkingShimmer>
+        <ThinkingShimmer className="font-normal">{label}</ThinkingShimmer>
       ) : (
         <span>{label}</span>
       )}
@@ -3610,7 +3625,7 @@ export function ReadOnlyChatTimeline({
             <WorkingRow startedAt={row.startedAt} />
           ) : row.type === 'thinking' ? (
             <div className="flex h-8 items-center text-sm text-muted-foreground">
-              <ThinkingShimmer>{t('chat.processing')}</ThinkingShimmer>
+              <ThinkingShimmer className="font-normal">{t('chat.processing')}</ThinkingShimmer>
             </div>
           ) : row.type === 'turn-fold' ? (
             <TurnFoldRow
