@@ -71,6 +71,7 @@ import {
 } from './chat-composer-document';
 import { ComposerMenu, composerMenuItemId, type ComposerMenuItem } from './chat-composer-menu';
 import { commitComposerSelection } from './chat-composer-selection';
+import { recallComposerMessage } from './chat-composer-history';
 import { chatFileTypeLabel } from './chat-file-type-label';
 import { ComposerClipboardPlugin } from './chat-composer-clipboard';
 import { AGENTS_INIT_PROMPT } from './chat-composer-init-prompt';
@@ -766,6 +767,21 @@ function ComposerEditor(props: ChatComposerProps) {
         if (item) selectItem(item);
       }
       return true;
+    }
+    if (event.key === 'ArrowUp' && !props.readOnly) {
+      const current = useAppStore.getState().chatThreads[props.threadId];
+      if (current?.mutation !== 'move' && current?.mutation !== 'send') {
+        const messages = current?.snapshot?.messages ?? [];
+        if (
+          recallComposerMessage(
+            event,
+            current?.optimisticMessage ? [...messages, current.optimisticMessage] : messages,
+          )
+        ) {
+          pendingNativeCommand.current = null;
+          return true;
+        }
+      }
     }
     if (
       ['ArrowLeft', 'ArrowRight', 'Backspace', 'Delete'].includes(event.key) &&
