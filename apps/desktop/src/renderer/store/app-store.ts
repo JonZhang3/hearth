@@ -3245,9 +3245,23 @@ export const useAppStore = create<AppStore>()((set, get) => {
           (tab): tab is GitDiffTab =>
             tab.kind === 'git-diff' &&
             tab.status === 'ready' &&
-            JSON.stringify(tab.source) === sourceKey,
+            (JSON.stringify(tab.source) === sourceKey ||
+              (source.kind === 'chat-checkpoint' &&
+                Boolean(source.reviewTurnId) &&
+                tab.source.kind === 'chat-checkpoint' &&
+                tab.source.threadId === source.threadId &&
+                tab.source.reviewTurnId === source.reviewTurnId)),
         );
-        if (existing) return activateWorkspaceTab(latest, existing.id);
+        if (existing)
+          return activateWorkspaceTab(
+            {
+              ...latest,
+              tabs: latest.tabs.map((tab) =>
+                tab.id === existing.id ? { ...existing, source } : tab,
+              ),
+            },
+            existing.id,
+          );
         const tab: GitDiffTab = {
           id: tabId,
           kind: 'git-diff',

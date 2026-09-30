@@ -1,6 +1,8 @@
+import { realpath } from 'node:fs/promises';
 import { isChatWriterConflict } from '@hearth/core';
 import { projectChatInteraction, chatNotificationDetail } from './chat-interaction.ts';
 import { createHash, randomUUID } from 'node:crypto';
+import * as pathApi from 'node:path';
 import { posix, win32 } from 'node:path';
 import type {
   ChatAction,
@@ -9,7 +11,7 @@ import type {
   ChatResource,
 } from '@hearth/contracts';
 import type { ChatAttachments } from './chat-attachments.ts';
-import type { ChatCheckpoints } from './chat-checkpoints.ts';
+import type { ChatCheckpoint, ChatCheckpoints } from './chat-checkpoints.ts';
 import { mergeChatUsage, projectChatUsage } from './chat-usage.ts';
 import { projectChatPlan } from './chat-plan.ts';
 import { searchChatFiles } from './chat-resources.ts';
@@ -400,7 +402,9 @@ export class ChatManager {
   >();
   private readonly checkpointBegins = new Map<ChatMessageId, Promise<void>>();
   private readonly pendingCheckpointNativeTurns = new Map<ThreadId, string>();
+  private readonly checkpointSettlements = new Map<ChatMessageId, Promise<void>>();
   private readonly checkpointFinishes = new Map<ThreadId, Promise<void>>();
+  private readonly workspaceCanonicalPaths = new Map<string, string>();
   private readonly revertingWorkspaces = new Set<string>();
   private readonly checkpointOverlaps = new Set<ThreadId>();
   private readonly agentParentInvalidations = new Map<ThreadId, ReturnType<typeof setTimeout>>();
@@ -621,6 +625,17 @@ export class ChatManager {
   }
 
   async start(snapshots?: SessionSnapshotStore): Promise<void> {
+    await Promise.all(
+      this.storage
+        .listProjects()
+        .flatMap((project) => project.workspaces)
+        .map(async (workspace) => {
+          this.workspaceCanonicalPaths.set(
+            workspace.id,
+            await realpath(workspace.path).catch(() => pathApi.resolve(workspace.path)),
+          );
+        }),
+    );
     await this.attachments?.collect(this.storage.listChatAttachmentReferences());
     await this.checkpoints?.backfill();
     await this.checkpoints?.collect();
@@ -1222,9 +1237,19 @@ export class ChatManager {
           existingImages.length > 0 || !this.attachments
             ? []
             : await Promise.allSettled(
-                (message.images ?? []).map((image) =>
-                  this.attachments!.import(threadId, image.name, image.data),
-                ),
+                [
+                  ...(message.images ?? []).map((image) => ({ ...image, kind: 'data' as const })),
+                  ...(message.localImages ?? []).map((image) => ({
+                    ...image,
+                    kind: 'path' as const,
+                  })),
+                ]
+                  .slice(0, 8)
+                  .map((image) =>
+                    image.kind === 'data'
+                      ? this.attachments!.import(threadId, image.name, image.data)
+                      : this.attachments!.importHistoryImage(threadId, image.name, image.path),
+                  ),
               );
         const images =
           existingImages.length > 0
@@ -2094,28 +2119,28 @@ export class ChatManager {
         canRevert: available.has(message.id),
       }));
       const messages = new Map(snapshot.messages.map((message) => [message.id, message]));
-      snapshot.turnFileChanges = checkpoints
-        .flatMap((checkpoint) => {
-          const user =
-            messages.get(checkpoint.messageId) ?? this.storage.getChatMessage(checkpoint.messageId);
-          if (!user?.turnId || !checkpoint.files?.length) return [];
-          const assistant = snapshot.messages.findLast(
-            (message) =>
-              message.turnId === user.turnId &&
-              message.role === 'assistant' &&
-              message.stream === 'assistant',
-          );
-          return [
-            ChatTurnFileSummarySchema.parse({
-              turnId: user.turnId,
-              messageId: user.id,
-              ...(assistant ? { assistantMessageId: assistant.id } : {}),
-              source: 'checkpoint',
-              files: checkpoint.files,
-            }),
-          ];
-        })
-        .slice(-100);
+      const assistants = new Map<TurnId, ChatMessage>();
+      for (const message of snapshot.messages)
+        if (message.turnId && message.role === 'assistant' && message.stream === 'assistant')
+          assistants.set(message.turnId, message);
+      // Keep summaries for the loaded history page, even beyond the recent-summary window.
+      const visible = checkpoints.filter((point) => messages.has(point.messageId));
+      const selected = [
+        ...checkpoints.filter((point) => !messages.has(point.messageId)),
+        ...visible,
+      ]
+        .slice(-100)
+        .sort((left, right) => left.ordinal - right.ordinal);
+      snapshot.turnFileChanges = selected.flatMap((checkpoint) => {
+        const user =
+          messages.get(checkpoint.messageId) ?? this.storage.getChatMessage(checkpoint.messageId);
+        const summary = this.checkpointSummary(
+          checkpoint,
+          user,
+          user?.turnId ? assistants.get(user.turnId)?.id : undefined,
+        );
+        return summary ? [summary] : [];
+      });
     }
     if ((this.attachments || this.checkpoints) && snapshot.thread.providerInstanceId) {
       const provider = this.providers
@@ -2159,7 +2184,11 @@ export class ChatManager {
             payload: activity.payload,
           }),
       }));
-    const checkpointTurns = new Set(snapshot.turnFileChanges?.map(({ turnId }) => turnId) ?? []);
+    const checkpointTurns = new Set(
+      snapshot.turnFileChanges
+        ?.filter((summary) => summary.state === 'ready')
+        .map(({ turnId }) => turnId) ?? [],
+    );
     const providerFiles = new Map<TurnId, Map<string, { activityId?: string; diff?: string }>>();
     const workspacePath = this.storage.getWorkspace?.(snapshot.thread.workspaceId)?.path;
     for (const activity of snapshot.activities ?? []) {
@@ -2189,6 +2218,7 @@ export class ChatManager {
       }
     }
     for (const [turnId, files] of providerFiles) {
+      const pending = snapshot.turnFileChanges?.find((summary) => summary.turnId === turnId);
       const assistant = snapshot.messages.findLast(
         (message) =>
           message.turnId === turnId &&
@@ -2196,12 +2226,15 @@ export class ChatManager {
           message.stream === 'assistant',
       );
       snapshot.turnFileChanges = [
-        ...(snapshot.turnFileChanges ?? []),
+        ...(snapshot.turnFileChanges ?? []).filter((summary) => summary.turnId !== turnId),
         ChatTurnFileSummarySchema.parse({
+          ...pending,
           turnId,
           ...(assistant ? { assistantMessageId: assistant.id } : {}),
           source: 'provider',
+          ...(files.size > 1_000 ? { truncated: true } : {}),
           files: [...files]
+            .slice(0, 1_000)
             .sort(([left], [right]) => left.localeCompare(right))
             .map(([path, file]) => {
               const stats = file.diff ? summarizeProviderPatch(file.diff) : undefined;
@@ -2216,6 +2249,7 @@ export class ChatManager {
         }),
       ].slice(-100);
     }
+    if (snapshot.turnFileChanges) snapshot.turnFileChanges = snapshot.turnFileChanges.slice(-100);
     snapshot.agents = [
       ...this.listAgentDescriptors(threadId),
       ...this.listProviderAgentDescriptors(snapshot),
@@ -2231,6 +2265,41 @@ export class ChatManager {
       (agent) => agent.id !== nativeRootId,
     );
     return stored;
+  }
+
+  private checkpointSummary(
+    checkpoint: ChatCheckpoint,
+    user: ChatMessage | undefined,
+    assistantMessageId?: ChatMessageId,
+  ): ChatTurnFileSummary | null {
+    if (!user?.turnId) return null;
+    return ChatTurnFileSummarySchema.parse({
+      turnId: user.turnId,
+      messageId: user.id,
+      assistantMessageId,
+      source: 'checkpoint',
+      files: checkpoint.files ?? [],
+      state: checkpoint.summaryFailed
+        ? 'failed'
+        : checkpoint.after && checkpoint.files !== undefined
+          ? 'ready'
+          : 'pending',
+      truncated: checkpoint.truncated ?? false,
+      canRetry: Boolean(checkpoint.after && checkpoint.summaryFailed),
+      canUndo: Boolean(
+        checkpoint.after &&
+        !checkpoint.overlapped &&
+        !checkpoint.operation &&
+        checkpoint.fileUndo?.phase !== 'done' &&
+        checkpoint.files?.length,
+      ),
+      undoState:
+        checkpoint.fileUndo?.phase === 'done'
+          ? 'done'
+          : checkpoint.fileUndo
+            ? 'pending'
+            : 'available',
+    });
   }
 
   /** Reads a durable Turn checkpoint through the existing read-only Diff surface. */
@@ -2513,9 +2582,212 @@ export class ChatManager {
     });
   }
 
+  private pathsOverlap(first: string, second: string): boolean {
+    const contains = (parent: string, child: string) => {
+      const path = pathApi.relative(pathApi.resolve(parent), pathApi.resolve(child));
+      return (
+        !path ||
+        (!pathApi.isAbsolute(path) && path !== '..' && !path.startsWith(`..${pathApi.sep}`))
+      );
+    };
+    return contains(first, second) || contains(second, first);
+  }
+
+  /** Pending file recovery blocks overlapping workspaces until the user retries it. */
+  private fileUndoBlocks(workspaceId: WorkspaceId): boolean {
+    const workspace = this.storage.getWorkspace(workspaceId);
+    if (!workspace) return false;
+    const canonical =
+      this.workspaceCanonicalPaths.get(workspace.id) ?? pathApi.resolve(workspace.path);
+    const ids = new Set([...this.revertingWorkspaces]);
+    for (const point of this.storage.listChatCheckpoints?.() ?? [])
+      if (point.fileUndo && point.fileUndo.phase !== 'done') ids.add(point.workspaceId);
+    for (const id of ids) {
+      const other = this.storage.getWorkspace(id as WorkspaceId);
+      if (!other) continue;
+      const path = this.workspaceCanonicalPaths.get(other.id) ?? pathApi.resolve(other.path);
+      if (this.pathsOverlap(canonical, path)) return true;
+    }
+    return false;
+  }
+
   /** Resolves trusted Composer resources and conversation-owned images through Runtime. */
   async action(threadId: ThreadId, input: ChatAction): Promise<ChatActionResult> {
     const thread = this.requireActiveThread(threadId);
+    if (input.action === 'turn.files.undo.preview' || input.action === 'turn.files.undo.execute')
+      return this.enqueueCommand(() =>
+        this.enqueue(threadId, async () => {
+          const workspace = this.storage.getWorkspace(thread.workspaceId);
+          const checkpoint = this.storage.getChatCheckpointForTurn(threadId, input.turnId);
+          if (
+            !workspace ||
+            !checkpoint ||
+            checkpoint.workspaceId !== workspace.id ||
+            checkpoint.threadId !== threadId ||
+            !this.checkpoints
+          )
+            throw new HearthRuntimeError(
+              'CHAT_CHECKPOINT_UNAVAILABLE',
+              'The file checkpoint is unavailable.',
+            );
+          const canonical = await realpath(workspace.path);
+          const candidates = this.storage.listProjects().flatMap((project) => project.workspaces);
+          const resolvedWorkspaces = await Promise.all(
+            candidates.map(async (item) => ({
+              ...item,
+              canonicalPath: await realpath(item.path).catch(() => pathApi.resolve(item.path)),
+            })),
+          );
+          resolvedWorkspaces.forEach((item) =>
+            this.workspaceCanonicalPaths.set(item.id, item.canonicalPath),
+          );
+          const workspaces = resolvedWorkspaces.filter((item) =>
+            this.pathsOverlap(item.canonicalPath, canonical),
+          );
+          if (
+            this.storage
+              .listChatCheckpoints()
+              .some(
+                (point) =>
+                  point.messageId !== checkpoint.messageId &&
+                  point.fileUndo &&
+                  point.fileUndo.phase !== 'done' &&
+                  workspaces.some((item) => item.id === point.workspaceId),
+              )
+          )
+            throw new HearthRuntimeError(
+              'CHAT_UNDO_RECOVERY_PENDING',
+              'Recover the pending file restore first.',
+            );
+          if (
+            workspaces.some(
+              (item) =>
+                this.revertingWorkspaces.has(item.id) ||
+                this.storage
+                  .listChatThreads(item.id)
+                  .some(
+                    (chat) =>
+                      chat.status === 'running' ||
+                      Boolean(chat.activeTurnId) ||
+                      chat.agentTurn?.phase === 'waiting-agents',
+                  ),
+            )
+          )
+            throw new HearthRuntimeError(
+              'CHAT_REVERT_BUSY',
+              'Stop running conversations before restoring files.',
+            );
+          this.revertingWorkspaces.add(workspace.id);
+          try {
+            await Promise.all(
+              workspaces.flatMap((item) =>
+                this.storage
+                  .listChatThreads(item.id)
+                  .map((chat) => this.checkpointFinishes.get(chat.id)),
+              ),
+            );
+            const preview = await this.checkpoints.previewFileUndo(
+              checkpoint.messageId,
+              workspace.path,
+            );
+            const dirty = workspaces.flatMap((item) =>
+              (this.storage.getWorkspaceSession(item.id)?.tabs ?? []).flatMap((tab) => {
+                if (!('dirtyDraftContent' in tab) || tab.dirtyDraftContent === undefined) return [];
+                const path =
+                  'relativePath' in tab
+                    ? tab.relativePath
+                    : tab.kind === 'git-diff'
+                      ? (tab as import('@hearth/contracts').GitDiffTab).source.path
+                      : undefined;
+                if (typeof path !== 'string') return [];
+                const absolute = pathApi.resolve(item.canonicalPath, path);
+                return preview.paths.filter(
+                  (target) => absolute === pathApi.resolve(canonical, target),
+                );
+              }),
+            );
+            const conflicts = [...new Set([...preview.conflicts, ...dirty])];
+            const sequence = this.storage.getChatThreadSequence(threadId);
+            if (input.action === 'turn.files.undo.preview')
+              return {
+                action: input.action,
+                paths: preview.paths,
+                conflicts,
+                basedOnSequence: sequence,
+              };
+            if (sequence !== input.basedOnSequence)
+              throw new HearthRuntimeError('CHAT_THREAD_CHANGED', 'Review the file undo again.');
+            if (conflicts.length)
+              throw new HearthRuntimeError(
+                'CHAT_REVERT_CONFLICT',
+                `Files changed: ${conflicts.join(', ')}`,
+              );
+            try {
+              await this.checkpoints.undoFiles(checkpoint.messageId, workspace.path);
+            } finally {
+              const next = this.storage.saveChatThread(this.requireActiveThread(threadId));
+              this.publish(next, 'immediate', {
+                turnFileChanges: this.get(threadId).turnFileChanges ?? [],
+                invalidate: true,
+              });
+              for (const item of workspaces) {
+                this.events.publish({
+                  type: 'files.changed',
+                  eventId: randomUUID(),
+                  createdAt: new Date().toISOString(),
+                  workspaceId: item.id,
+                  overflow: true,
+                  changes: [],
+                });
+                this.events.publish({
+                  type: 'git.changed',
+                  eventId: randomUUID(),
+                  createdAt: new Date().toISOString(),
+                  workspaceId: item.id,
+                  origin: 'mutation',
+                });
+              }
+            }
+            const summary = this.checkpointSummary(
+              this.storage.getChatCheckpoint(checkpoint.messageId)!,
+              this.storage.getChatMessage(checkpoint.messageId),
+            );
+            if (!summary)
+              throw new HearthRuntimeError(
+                'CHAT_CHECKPOINT_UNAVAILABLE',
+                'The Turn is unavailable.',
+              );
+            return { action: input.action, summary };
+          } finally {
+            this.revertingWorkspaces.delete(workspace.id);
+          }
+        }),
+      );
+    if (input.action === 'turn.files' || input.action === 'turn.files.retry') {
+      const checkpoint = this.storage.getChatCheckpointForTurn(threadId, input.turnId);
+      if (!checkpoint) return { action: input.action, summary: null };
+      const user = this.storage.getChatMessage(checkpoint.messageId);
+      if (input.action === 'turn.files.retry') {
+        // Retrying a summary must never move the original after-boundary forward.
+        if (!checkpoint.after || thread.status === 'running')
+          throw new HearthRuntimeError(
+            'CHAT_CHECKPOINT_UNAVAILABLE',
+            'The immutable file boundary is unavailable.',
+          );
+        this.finishLogicalTurnCheckpoint(thread, input.turnId, {
+          ...this.storage.getChatSnapshot(threadId)!,
+          messages: user ? [user] : [],
+        });
+        await this.checkpointSettlements.get(checkpoint.messageId);
+      }
+      return {
+        action: input.action,
+        summary: this.checkpointSummary(
+          this.storage.getChatCheckpoint(checkpoint.messageId) ?? checkpoint,
+          user,
+        ),
+      };
+    }
     if (input.action === 'session.compact')
       return this.enqueue(threadId, async () => {
         const current = this.requireActiveThread(threadId);
@@ -2670,16 +2942,21 @@ export class ChatManager {
         return { action: 'plan.dismiss', sequence: this.storage.getChatThreadSequence(threadId) };
       });
     if (input.action === 'revert.preview' || input.action === 'revert.execute')
-      return this.enqueue(threadId, async () => {
-        if (this.revertingWorkspaces.has(thread.workspaceId))
-          throw new HearthRuntimeError('CHAT_REVERT_BUSY', 'Another rollback is in progress.');
-        this.revertingWorkspaces.add(thread.workspaceId);
-        try {
-          return await this.revert(threadId, input);
-        } finally {
-          this.revertingWorkspaces.delete(thread.workspaceId);
-        }
-      });
+      return this.enqueueCommand(() =>
+        this.enqueue(threadId, async () => {
+          if (this.fileUndoBlocks(thread.workspaceId))
+            throw new HearthRuntimeError(
+              'CHAT_REVERT_BUSY',
+              'Another rollback needs to finish first.',
+            );
+          this.revertingWorkspaces.add(thread.workspaceId);
+          try {
+            return await this.revert(threadId, input);
+          } finally {
+            this.revertingWorkspaces.delete(thread.workspaceId);
+          }
+        }),
+      );
     if (input.action === 'image.import' || input.action === 'image.read') {
       if (!this.attachments)
         throw new HearthRuntimeError('CHAT_IMAGES_UNAVAILABLE', 'Image storage is unavailable.');
@@ -2911,7 +3188,7 @@ export class ChatManager {
         true,
       );
     if (
-      this.revertingWorkspaces.has(before.workspaceId) ||
+      this.fileUndoBlocks(before.workspaceId) ||
       this.storage
         .listChatCheckpoints?.()
         .some((point) => point.workspaceId === before.workspaceId && point.operation)
@@ -2985,7 +3262,7 @@ export class ChatManager {
         'CHAT_MESSAGE_EMPTY',
         'Add text, context, or an image before sending.',
       );
-    if (this.revertingWorkspaces.has(before.workspaceId))
+    if (this.fileUndoBlocks(before.workspaceId))
       throw new HearthRuntimeError('CHAT_REVERT_BUSY', 'A Workspace rollback is in progress.');
     if (before.providerInstanceId && before.modelId)
       this.resolveModelSelection(
@@ -3216,17 +3493,11 @@ export class ChatManager {
           `command:${activeCommand.id}:failed:${error instanceof Error ? error.message : String(error)}`,
           activeCommand,
         );
-      if (this.checkpoints && checkpointWorkspacePath && input.source !== 'agent-notification') {
-        const completion = (this.checkpointBegins.get(message.id) ?? Promise.resolve())
-          .then(() => this.checkpoints!.finish(message.id, checkpointWorkspacePath!))
-          .catch(() => undefined);
-        this.checkpointFinishes.set(thread.id, completion);
-        void completion.finally(() => {
-          this.pendingCheckpointNativeTurns.delete(thread.id);
-          if (this.checkpointFinishes.get(thread.id) === completion)
-            this.checkpointFinishes.delete(thread.id);
+      if (this.checkpoints && checkpointWorkspacePath && input.source !== 'agent-notification')
+        this.finishLogicalTurnCheckpoint(failed, message.logicalTurnId ?? message.turnId!, {
+          ...this.storage.getChatSnapshot(thread.id)!,
+          messages: [message],
         });
-      }
     } finally {
       const planId = input.document?.sourcePlan?.messageId;
       if (planId) this.planExecutions.delete(planId);
@@ -4344,7 +4615,7 @@ export class ChatManager {
         (item.logicalTurnId ?? item.turnId) === logicalTurnId,
     );
     const workspace = this.storage.getWorkspace(thread.workspaceId);
-    if (!message || !workspace) return;
+    if (!message || !workspace || this.checkpointSettlements.has(message.id)) return;
     const completion = (this.checkpointBegins.get(message.id) ?? Promise.resolve())
       .then(() => this.checkpoints!.finish(message.id, workspace.path))
       .then(() => {
@@ -4353,12 +4624,25 @@ export class ChatManager {
           const checkpoint = this.storage.getChatCheckpoint(message.id);
           if (checkpoint) this.storage.saveChatCheckpoint({ ...checkpoint, overlapped: true });
         }
-        const current = this.storage.getChatThread(thread.id);
-        if (current) this.publish(this.storage.saveChatThread(current));
       })
-      .catch(() => undefined);
+      .catch(() => {
+        const checkpoint = this.storage.getChatCheckpoint(message.id);
+        if (checkpoint) this.storage.saveChatCheckpoint({ ...checkpoint, summaryFailed: true });
+      })
+      .then(() => {
+        const current = this.storage.getChatThread(thread.id);
+        if (!current) return;
+        const next = this.storage.saveChatThread(current);
+        const updated = this.get(thread.id);
+        this.publish(next, 'immediate', {
+          turnFileChanges: updated.turnFileChanges ?? [],
+          messages: updated.messages.filter((item) => item.role === 'user'),
+        });
+      });
+    this.checkpointSettlements.set(message.id, completion);
     this.checkpointFinishes.set(thread.id, completion);
     void completion.finally(() => {
+      this.checkpointSettlements.delete(message.id);
       if (this.checkpointFinishes.get(thread.id) === completion)
         this.checkpointFinishes.delete(thread.id);
     });

@@ -36,7 +36,7 @@ import { Button } from '@hearth/ui/components/button';
 import { Button as MotionButton } from '@hearth/ui/components/motion/button/index';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { SPRING_SWAP } from '@hearth/ui/lib/ease';
-import { Dialog, DialogContent, DialogTitle } from '@hearth/ui/components/dialog';
+import { ChatImageLightbox } from './chat-image-lightbox';
 import { cn } from '@hearth/ui/lib/utils';
 import { modelHasFastMode, modelHasReasoningEffort, toggleFastModeSelection } from '@hearth/core';
 import type {
@@ -1074,7 +1074,6 @@ export function ChatImagePreview({
 }) {
   const [url, setUrl] = useState('');
   const [expanded, setExpanded] = useState(false);
-  const { t } = useTranslation();
   useEffect(() => {
     let active = true;
     void window.hearth.chat
@@ -1119,16 +1118,12 @@ export function ChatImagePreview({
           </span>
         )}
       </button>
-      <Dialog open={expanded} onOpenChange={setExpanded}>
-        <DialogContent
-          closeLabel={t('chatComposer.close')}
-          aria-describedby={undefined}
-          className="max-h-[90vh] max-w-[90vw]"
-        >
-          <DialogTitle>{image.name}</DialogTitle>
-          <img src={url} alt={image.name} className="max-h-[80vh] max-w-full object-contain" />
-        </DialogContent>
-      </Dialog>
+      <ChatImageLightbox
+        open={expanded}
+        onOpenChange={setExpanded}
+        source={url}
+        name={image.name}
+      />
     </>
   );
 }

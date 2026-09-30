@@ -1,5 +1,13 @@
 {
-  "toolDetails": { "command": "命令", "input": "输入", "output": "输出", "result": "结果" },
+  "chatImagePreview": {
+    "download": "下载图片"
+  },
+  "toolDetails": {
+    "command": "命令",
+    "input": "输入",
+    "output": "输出",
+    "result": "结果"
+  },
   "scripts": {
     "title": "命令",
     "add": "添加命令",
@@ -16,7 +24,11 @@
     "deleteDescription": "此命令将从项目中移除。",
     "stop": "停止 {{name}}",
     "stopTimeout": "命令未能停止，请打开对应终端继续处理。",
-    "state": { "starting": "正在启动", "running": "运行中", "stopping": "正在停止" }
+    "state": {
+      "starting": "正在启动",
+      "running": "运行中",
+      "stopping": "正在停止"
+    }
   },
   "planUi": {
     "label": "计划",
@@ -32,12 +44,36 @@
     "outputLines": "{{count}} 行",
     "shownOutputLines": "已显示 {{count}} 行",
     "actions": {
-      "list-files": { "active": "正在列出", "complete": "已列出", "idle": "列出" },
-      "read": { "active": "正在读取", "complete": "已读取", "idle": "读取" },
-      "search": { "active": "正在搜索", "complete": "已搜索", "idle": "搜索" },
-      "run": { "active": "正在运行", "complete": "已运行", "idle": "运行" },
-      "edit": { "active": "正在编辑", "complete": "已编辑", "idle": "编辑" },
-      "tool": { "active": "正在调用", "complete": "已调用", "idle": "工具" }
+      "list-files": {
+        "active": "正在列出",
+        "complete": "已列出",
+        "idle": "列出"
+      },
+      "read": {
+        "active": "正在读取",
+        "complete": "已读取",
+        "idle": "读取"
+      },
+      "search": {
+        "active": "正在搜索",
+        "complete": "已搜索",
+        "idle": "搜索"
+      },
+      "run": {
+        "active": "正在运行",
+        "complete": "已运行",
+        "idle": "运行"
+      },
+      "edit": {
+        "active": "正在编辑",
+        "complete": "已编辑",
+        "idle": "编辑"
+      },
+      "tool": {
+        "active": "正在调用",
+        "complete": "已调用",
+        "idle": "工具"
+      }
     },
     "truncated": "输出过长，仅显示最后一部分。",
     "previewImage": "预览图片",
@@ -201,7 +237,11 @@
     "reasoningEffortDescription": "调整模型回答前的思考程度"
   },
   "agentNotification": {
-    "actions": { "done": "已完成", "permission": "请求授权", "question": "请求输入" },
+    "actions": {
+      "done": "已完成",
+      "permission": "请求授权",
+      "question": "请求输入"
+    },
     "conversation": "会话：{{title}}"
   },
   "notifications": {
@@ -246,8 +286,16 @@
   },
   "nativeDialogs": {
     "providerMaintenance": {
-      "install": { "title": "安装智能体", "message": "确认安装此智能体？", "confirm": "安装" },
-      "update": { "title": "更新智能体", "message": "确认更新此智能体？", "confirm": "更新" },
+      "install": {
+        "title": "安装智能体",
+        "message": "确认安装此智能体？",
+        "confirm": "安装"
+      },
+      "update": {
+        "title": "更新智能体",
+        "message": "确认更新此智能体？",
+        "confirm": "更新"
+      },
       "commandIntroduction": "将执行以下命令：",
       "cancel": "取消"
     }
@@ -433,7 +481,11 @@
     "historyRangeAuto": "自动",
     "historyRangeAll": "所有引用",
     "historyNoRefs": "没有匹配的引用",
-    "historyRefGroup": { "local": "本地分支", "remote": "远程分支", "tag": "标签" },
+    "historyRefGroup": {
+      "local": "本地分支",
+      "remote": "远程分支",
+      "tag": "标签"
+    },
     "historyFollowComparison": "使用对比分支范围",
     "historyFollowingComparison": "提交历史对比",
     "historyFollowingCurrent": "当前分支的提交历史",
@@ -477,10 +529,22 @@
       "commitSource": "提交 {{commit}}"
     },
     "diff": {
-      "binary": { "title": "二进制文件", "description": "此文件无法显示文本差异。" },
-      "too-large": { "title": "差异过大", "description": "差异超过安全预览限制。" },
-      "missing": { "title": "文件不可用", "description": "无法读取其中一个文件快照。" },
-      "loadFailed": { "title": "差异不可用", "description": "无法加载此差异。" }
+      "binary": {
+        "title": "二进制文件",
+        "description": "此文件无法显示文本差异。"
+      },
+      "too-large": {
+        "title": "差异过大",
+        "description": "差异超过安全预览限制。"
+      },
+      "missing": {
+        "title": "文件不可用",
+        "description": "无法读取其中一个文件快照。"
+      },
+      "loadFailed": {
+        "title": "差异不可用",
+        "description": "无法加载此差异。"
+      }
     }
   },
   "fileExplorer": {
@@ -691,7 +755,10 @@
     "unreadAgent": "智能体已完成",
     "agentModelUnknown": "模型未知",
     "agentProviderUnknown": "智能体",
-    "agentSource": { "chat": "Chat", "terminal": "终端" },
+    "agentSource": {
+      "chat": "Chat",
+      "terminal": "终端"
+    },
     "agentTime": {
       "justNow": "刚刚",
       "minutes": "{{count}}m",
@@ -1046,8 +1113,15 @@
       "partialFailure": "有 {{count}} 条聊天未能删除。"
     },
     "title": "设置",
-    "search": { "placeholder": "搜索设置", "noResults": "未找到设置" },
-    "groups": { "general": "常规", "workflow": "工作流", "aiCapabilities": "AI 能力" },
+    "search": {
+      "placeholder": "搜索设置",
+      "noResults": "未找到设置"
+    },
+    "groups": {
+      "general": "常规",
+      "workflow": "工作流",
+      "aiCapabilities": "AI 能力"
+    },
     "sections": {
       "archived-chats": "已归档的聊天",
       "general": "通用",
@@ -1123,7 +1197,11 @@
       "question": "启用问题通知",
       "questionDescription": "需要输入才能继续时显示提醒"
     },
-    "language": { "title": "语言", "description": "选择应用界面使用的语言。", "label": "应用语言" },
+    "language": {
+      "title": "语言",
+      "description": "选择应用界面使用的语言。",
+      "label": "应用语言"
+    },
     "autoSave": {
       "title": "自动保存",
       "description": "自动保存普通文件和可编辑 Git 差异中的更改。",
@@ -1156,8 +1234,14 @@
       "always": "始终显示",
       "when-scrolling": "滚动时显示"
     },
-    "pointerCursor": { "title": "使用指针光标", "description": "悬停交互元素时切换为指针光标" },
-    "uiFontSize": { "title": "UI 字号", "description": "调整 Hearth 界面使用的基准字号。" },
+    "pointerCursor": {
+      "title": "使用指针光标",
+      "description": "悬停交互元素时切换为指针光标"
+    },
+    "uiFontSize": {
+      "title": "UI 字号",
+      "description": "调整 Hearth 界面使用的基准字号。"
+    },
     "codeFontSize": {
       "title": "代码字体大小",
       "description": "调整源代码、代码内容和终端输出使用的字号。"
@@ -1296,5 +1380,39 @@
         "disabled": "已停用"
       }
     }
+  },
+  "chatReview": {
+    "expandAll": "展开全部目录",
+    "collapseAll": "折叠全部目录",
+    "pending": "正在统计变更…",
+    "temporary": "临时结果",
+    "failed": "变更统计失败",
+    "retry": "重试",
+    "empty": "本轮没有文件变更",
+    "truncated": "仅显示前 1,000 个文件",
+    "added": "新增",
+    "modified": "修改",
+    "deleted": "删除",
+    "renamed": "重命名",
+    "actionFailed": "操作失败",
+    "viewDiff": "查看本轮差异",
+    "openFile": "打开当前文件",
+    "copyRelative": "复制相对路径",
+    "copyAbsolute": "复制绝对路径",
+    "reveal": "在文件管理器中显示",
+    "title": "本轮变更",
+    "previous": "上一个文件",
+    "next": "下一个文件",
+    "unavailable": "本轮变更暂不可用",
+    "undo": "撤销",
+    "undone": "已撤销",
+    "retryUndo": "重试撤销",
+    "undoTitle": "撤销本轮文件变更？",
+    "undoDescription": "将下列文件恢复至本轮开始前的状态，保留聊天记录。",
+    "undoPreparing": "正在检查文件…",
+    "undoConflicts": "这些文件存在后续修改或未保存草稿，请先处理后再撤销。",
+    "currentTurn": "本轮变更",
+    "expandAllFiles": "展开全部文件",
+    "collapseAllFiles": "折叠全部文件"
   }
 }

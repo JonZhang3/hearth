@@ -88,6 +88,7 @@ export interface GitDiffToolbarConfig {
   defaultLayout: DiffLayoutPreference;
   sourceLabel: string;
   tabId: string;
+  viewStateKey?: string;
   onOpenFile(): void;
 }
 
@@ -116,6 +117,12 @@ function DiffToolbarButton({
   );
 }
 
+export interface TurnDiffPresentation {
+  layout: DiffLayoutPreference;
+  wordWrap: boolean;
+  onHeightChange(height: number): void;
+}
+
 /** Compares immutable disk content with the current editable draft. */
 export function FileDiffViewer({
   original,
@@ -123,6 +130,7 @@ export function FileDiffViewer({
   language,
   modelPath,
   toolbar,
+  review,
   editable = false,
   onContentChange,
   onBlur,
@@ -132,6 +140,7 @@ export function FileDiffViewer({
   language: SyntaxLanguageId;
   modelPath: string;
   toolbar?: GitDiffToolbarConfig;
+  review?: TurnDiffPresentation;
   editable?: boolean;
   onContentChange?(content: string): void;
   onBlur?(): void;
@@ -152,6 +161,8 @@ export function FileDiffViewer({
   const focusedSideRef = useRef<'original' | 'modified'>('modified');
   const onContentChangeRef = useRef(onContentChange);
   const onBlurRef = useRef(onBlur);
+  const reviewRef = useRef(review);
+  reviewRef.current = review;
   const scrollbarCleanupRef = useRef<(() => void) | undefined>(undefined);
   onContentChangeRef.current = onContentChange;
   onBlurRef.current = onBlur;
@@ -188,10 +199,21 @@ export function FileDiffViewer({
       if (!host) return;
       editorRef.current = instance;
       setEditorReady(true);
-      const viewStateKey = toolbar?.tabId;
+      const viewStateKey = toolbar?.viewStateKey ?? toolbar?.tabId;
       const savedViewState = viewStateKey ? readDiffViewState(viewStateKey) : undefined;
       if (savedViewState) requestAnimationFrame(() => instance.restoreViewState(savedViewState));
-      const syncChanges = (): void => setHasChanges(Boolean(instance.getLineChanges()?.length));
+      const syncHeight = () => {
+        if (!reviewRef.current) return;
+        const height = Math.max(
+          instance.getOriginalEditor().getContentHeight(),
+          instance.getModifiedEditor().getContentHeight(),
+        );
+        reviewRef.current.onHeightChange(Math.max(60, height));
+      };
+      const syncChanges = (): void => {
+        setHasChanges(Boolean(instance.getLineChanges()?.length));
+        syncHeight();
+      };
       const modifiedEditor = instance.getModifiedEditor();
       const originalFocus = instance.getOriginalEditor().onDidFocusEditorText(() => {
         focusedSideRef.current = 'original';
@@ -204,6 +226,8 @@ export function FileDiffViewer({
         host,
       );
       const disposeDiffUpdate = instance.onDidUpdateDiff(syncChanges);
+      const originalSize = instance.getOriginalEditor().onDidContentSizeChange(syncHeight);
+      const modifiedSize = modifiedEditor.onDidContentSizeChange(syncHeight);
       const disposeContentChange = editable
         ? modifiedEditor.onDidChangeModelContent(() =>
             onContentChangeRef.current?.(modifiedEditor.getValue()),
@@ -219,13 +243,31 @@ export function FileDiffViewer({
         originalFocus.dispose();
         modifiedFocus.dispose();
         disposeDiffUpdate.dispose();
+        originalSize.dispose();
+        modifiedSize.dispose();
         disposeContentChange?.dispose();
         disposeBlur?.dispose();
         if (editorRef.current === instance) editorRef.current = null;
       };
     },
-    [editable, toolbar?.tabId],
+    [editable, toolbar?.tabId, toolbar?.viewStateKey],
   );
+
+  useEffect(() => {
+    const instance = editorRef.current;
+    if (!review || !instance) return;
+    instance.updateOptions({ ...gitDiffEditorViewOptions(review), fontSize: codeFontSize });
+    const frame = requestAnimationFrame(() =>
+      review.onHeightChange(
+        Math.max(
+          60,
+          instance.getOriginalEditor().getContentHeight(),
+          instance.getModifiedEditor().getContentHeight(),
+        ),
+      ),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [review?.layout, review?.wordWrap, codeFontSize, editorReady]);
 
   /** Applies a tab-local view override without recreating either Monaco model. */
   const applyToolbarState = useCallback(
@@ -248,7 +290,11 @@ export function FileDiffViewer({
       ? 'sourceControl.diffToolbar.disableWordWrap'
       : 'sourceControl.diffToolbar.enableWordWrap',
   );
-  const viewOptions = toolbar ? gitDiffEditorViewOptions(toolbarState) : {};
+  const viewOptions = review
+    ? gitDiffEditorViewOptions(review)
+    : toolbar
+      ? gitDiffEditorViewOptions(toolbarState)
+      : {};
 
   const editorContent = oversized ? (
     <div className="grid h-full min-h-0 grid-cols-2 divide-x">
@@ -282,13 +328,15 @@ export function FileDiffViewer({
           automaticLayout: true,
           readOnly: !editable,
           originalEditable: false,
+          renderOverviewRuler: !review,
           renderMarginRevertIcon: editable,
           fontSize: codeFontSize,
           minimap: { enabled: false },
           scrollBeyondLastLine: false,
           scrollbar: {
             // Keep both sides on the host's shared visibility clock without a second auto-hide timer.
-            vertical: 'visible',
+            vertical: review ? 'hidden' : 'visible',
+            handleMouseWheel: !review,
             horizontal: 'visible',
             verticalScrollbarSize: SCROLLBAR_TRACK_SIZE,
             verticalSliderSize: SCROLLBAR_THUMB_SIZE,
@@ -303,7 +351,7 @@ export function FileDiffViewer({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden">
-      {toolbar ? (
+      {toolbar && !review ? (
         <header className="flex h-10 shrink-0 items-center gap-3 border-b border-border/60 px-2">
           <span
             className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground"

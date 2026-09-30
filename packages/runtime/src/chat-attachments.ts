@@ -1,3 +1,4 @@
+import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   chmod,
@@ -11,7 +12,7 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises';
-import { basename, extname, join } from 'node:path';
+import { basename, extname, isAbsolute, join } from 'node:path';
 import {
   CHAT_FILE_MAX_BYTES,
   CHAT_IMAGE_MAX_BYTES,
@@ -178,6 +179,38 @@ export class ChatAttachments {
       throw new HearthRuntimeError('CHAT_IMAGE_ENCODING', 'Invalid image encoding.');
     const bytes = Buffer.from(base64, 'base64');
     return this.importImageBytes(threadId, name, bytes);
+  }
+
+  /** Imports a bounded regular image from native history without following file symlinks. */
+  async importHistoryImage(threadId: ThreadId, name: string, path: string): Promise<ChatImage> {
+    if (!isAbsolute(path) || basename(path) !== name)
+      throw new HearthRuntimeError('CHAT_IMAGE_PATH', 'Invalid historical image path.');
+    const handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size < 1 || info.size > CHAT_IMAGE_MAX_BYTES)
+        throw new HearthRuntimeError('CHAT_IMAGE_SIZE', 'Invalid historical image size or type.');
+      // Reading at most the limit also bounds memory if the source grows after stat.
+      const bytes = Buffer.alloc(info.size);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const result = await handle.read(bytes, offset, bytes.length - offset, offset);
+        if (!result.bytesRead) break;
+        offset += result.bytesRead;
+      }
+      const after = await handle.stat();
+      if (offset !== bytes.length || after.size !== info.size || after.mtimeMs !== info.mtimeMs)
+        throw new HearthRuntimeError(
+          'CHAT_IMAGE_CHANGED',
+          'Historical image changed during import.',
+        );
+      return await this.importImageBytes(threadId, name, bytes);
+    } finally {
+      await handle.close();
+    }
   }
 
   private async importImageBytes(

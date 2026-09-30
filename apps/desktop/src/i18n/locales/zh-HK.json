@@ -1,5 +1,13 @@
 {
-  "toolDetails": { "command": "命令", "input": "輸入", "output": "輸出", "result": "結果" },
+  "chatImagePreview": {
+    "download": "下載圖片"
+  },
+  "toolDetails": {
+    "command": "命令",
+    "input": "輸入",
+    "output": "輸出",
+    "result": "結果"
+  },
   "scripts": {
     "title": "命令",
     "add": "新增命令",
@@ -16,7 +24,11 @@
     "deleteDescription": "此命令將從專案中移除。",
     "stop": "停止 {{name}}",
     "stopTimeout": "命令未能停止，請開啟對應終端繼續處理。",
-    "state": { "starting": "正在啟動", "running": "執行中", "stopping": "正在停止" }
+    "state": {
+      "starting": "正在啟動",
+      "running": "執行中",
+      "stopping": "正在停止"
+    }
   },
   "planUi": {
     "label": "計畫",
@@ -32,12 +44,36 @@
     "outputLines": "{{count}} 行",
     "shownOutputLines": "已顯示 {{count}} 行",
     "actions": {
-      "list-files": { "active": "正在列出", "complete": "已列出", "idle": "列出" },
-      "read": { "active": "正在讀取", "complete": "已讀取", "idle": "讀取" },
-      "search": { "active": "正在搜尋", "complete": "已搜尋", "idle": "搜尋" },
-      "run": { "active": "正在執行", "complete": "已執行", "idle": "執行" },
-      "edit": { "active": "正在編輯", "complete": "已編輯", "idle": "編輯" },
-      "tool": { "active": "正在呼叫", "complete": "已呼叫", "idle": "工具" }
+      "list-files": {
+        "active": "正在列出",
+        "complete": "已列出",
+        "idle": "列出"
+      },
+      "read": {
+        "active": "正在讀取",
+        "complete": "已讀取",
+        "idle": "讀取"
+      },
+      "search": {
+        "active": "正在搜尋",
+        "complete": "已搜尋",
+        "idle": "搜尋"
+      },
+      "run": {
+        "active": "正在執行",
+        "complete": "已執行",
+        "idle": "執行"
+      },
+      "edit": {
+        "active": "正在編輯",
+        "complete": "已編輯",
+        "idle": "編輯"
+      },
+      "tool": {
+        "active": "正在呼叫",
+        "complete": "已呼叫",
+        "idle": "工具"
+      }
     },
     "truncated": "輸出過長，僅顯示最後一部分。",
     "previewImage": "預覽圖片",
@@ -201,7 +237,11 @@
     "reasoningEffortDescription": "調整模型回答前的思考程度"
   },
   "agentNotification": {
-    "actions": { "done": "已完成", "permission": "請求授權", "question": "請求輸入" },
+    "actions": {
+      "done": "已完成",
+      "permission": "請求授權",
+      "question": "請求輸入"
+    },
     "conversation": "會話：{{title}}"
   },
   "notifications": {
@@ -246,8 +286,16 @@
   },
   "nativeDialogs": {
     "providerMaintenance": {
-      "install": { "title": "安裝智能體", "message": "確認安裝此智能體？", "confirm": "安裝" },
-      "update": { "title": "更新智能體", "message": "確認更新此智能體？", "confirm": "更新" },
+      "install": {
+        "title": "安裝智能體",
+        "message": "確認安裝此智能體？",
+        "confirm": "安裝"
+      },
+      "update": {
+        "title": "更新智能體",
+        "message": "確認更新此智能體？",
+        "confirm": "更新"
+      },
       "commandIntroduction": "將執行以下命令：",
       "cancel": "取消"
     }
@@ -433,7 +481,11 @@
     "historyRangeAuto": "自動",
     "historyRangeAll": "所有引用",
     "historyNoRefs": "沒有相符的引用",
-    "historyRefGroup": { "local": "本地分支", "remote": "遠端分支", "tag": "標籤" },
+    "historyRefGroup": {
+      "local": "本地分支",
+      "remote": "遠端分支",
+      "tag": "標籤"
+    },
     "historyFollowComparison": "使用比較分支範圍",
     "historyFollowingComparison": "提交歷史比較",
     "historyFollowingCurrent": "目前分支的提交歷史",
@@ -477,10 +529,22 @@
       "commitSource": "提交 {{commit}}"
     },
     "diff": {
-      "binary": { "title": "二進位檔案", "description": "此檔案無法顯示文字差異。" },
-      "too-large": { "title": "差異過大", "description": "差異超過安全預覽限制。" },
-      "missing": { "title": "檔案無法使用", "description": "無法讀取其中一個檔案快照。" },
-      "loadFailed": { "title": "差異無法使用", "description": "無法載入此差異。" }
+      "binary": {
+        "title": "二進位檔案",
+        "description": "此檔案無法顯示文字差異。"
+      },
+      "too-large": {
+        "title": "差異過大",
+        "description": "差異超過安全預覽限制。"
+      },
+      "missing": {
+        "title": "檔案無法使用",
+        "description": "無法讀取其中一個檔案快照。"
+      },
+      "loadFailed": {
+        "title": "差異無法使用",
+        "description": "無法載入此差異。"
+      }
     }
   },
   "fileExplorer": {
@@ -691,7 +755,10 @@
     "unreadAgent": "智能體已完成",
     "agentModelUnknown": "模型未知",
     "agentProviderUnknown": "智能體",
-    "agentSource": { "chat": "Chat", "terminal": "終端" },
+    "agentSource": {
+      "chat": "Chat",
+      "terminal": "終端"
+    },
     "agentTime": {
       "justNow": "剛剛",
       "minutes": "{{count}}m",
@@ -1046,8 +1113,15 @@
       "partialFailure": "有 {{count}} 個聊天無法刪除。"
     },
     "title": "設定",
-    "search": { "placeholder": "搜尋設定", "noResults": "找不到設定" },
-    "groups": { "general": "一般", "workflow": "工作流程", "aiCapabilities": "AI 能力" },
+    "search": {
+      "placeholder": "搜尋設定",
+      "noResults": "找不到設定"
+    },
+    "groups": {
+      "general": "一般",
+      "workflow": "工作流程",
+      "aiCapabilities": "AI 能力"
+    },
     "sections": {
       "archived-chats": "已封存的聊天",
       "general": "一般",
@@ -1164,7 +1238,10 @@
       "title": "使用指標游標",
       "description": "將游標移至互動元素上時切換為指標游標。"
     },
-    "uiFontSize": { "title": "UI 字號", "description": "調整 Hearth 介面使用的基準字號。" },
+    "uiFontSize": {
+      "title": "UI 字號",
+      "description": "調整 Hearth 介面使用的基準字號。"
+    },
     "codeFontSize": {
       "title": "程式碼字體大小",
       "description": "調整原始碼、程式碼內容和終端輸出使用的字號。"
@@ -1303,5 +1380,39 @@
         "disabled": "已停用"
       }
     }
+  },
+  "chatReview": {
+    "expandAll": "展開全部目錄",
+    "collapseAll": "摺疊全部目錄",
+    "pending": "正在統計變更…",
+    "temporary": "暫時結果",
+    "failed": "變更統計失敗",
+    "retry": "重試",
+    "empty": "本輪沒有檔案變更",
+    "truncated": "僅顯示前 1,000 個檔案",
+    "added": "新增",
+    "modified": "修改",
+    "deleted": "刪除",
+    "renamed": "重新命名",
+    "actionFailed": "操作失敗",
+    "viewDiff": "檢視本輪差異",
+    "openFile": "開啟目前檔案",
+    "copyRelative": "複製相對路徑",
+    "copyAbsolute": "複製絕對路徑",
+    "reveal": "在檔案管理員中顯示",
+    "title": "本輪變更",
+    "previous": "上一個檔案",
+    "next": "下一個檔案",
+    "unavailable": "本輪變更暫不可用",
+    "undo": "撤銷",
+    "undone": "已撤銷",
+    "retryUndo": "重試撤銷",
+    "undoTitle": "撤銷本輪檔案變更？",
+    "undoDescription": "將下列檔案還原至本輪開始前的狀態，保留聊天記錄。",
+    "undoPreparing": "正在檢查檔案…",
+    "undoConflicts": "這些檔案存在後續修改或未儲存草稿，請先處理再撤銷。",
+    "currentTurn": "本輪變更",
+    "expandAllFiles": "展開全部檔案",
+    "collapseAllFiles": "摺疊全部檔案"
   }
 }

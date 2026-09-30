@@ -1991,6 +1991,21 @@ export class RuntimeStorage {
     return row ? (JSON.parse(row.snapshot_json) as ChatCheckpoint) : undefined;
   }
 
+  /** Resolves one historical Turn without loading every checkpoint or its message separately. */
+  getChatCheckpointForTurn(threadId: ThreadId, turnId: TurnId): ChatCheckpoint | undefined {
+    const row = this.database
+      .prepare(
+        `
+      SELECT c.snapshot_json FROM chat_checkpoints c
+      JOIN chat_messages m ON m.message_id = c.message_id AND m.thread_id = c.thread_id
+      WHERE c.thread_id = ? AND json_extract(m.snapshot_json, '$.turnId') = ?
+      LIMIT 1
+    `,
+      )
+      .get(threadId, turnId) as { snapshot_json: string } | undefined;
+    return row ? (JSON.parse(row.snapshot_json) as ChatCheckpoint) : undefined;
+  }
+
   /** Finds the newest user turn that cannot safely participate in an aggregate rollback. */
   latestIncompleteChatCheckpointOrdinal(threadId: ThreadId): number {
     const row = this.database

@@ -1,3 +1,4 @@
+import { ChatTurnFileSummarySchema } from './chat-file-changes.ts';
 import { z } from 'zod';
 import { ChatDraftDocumentSchema } from './chat-content.ts';
 import { AgentActivitySchema } from './agent.ts';
@@ -140,24 +141,12 @@ export const ChatActivitySchema = z.object({
 });
 export type ChatActivity = z.infer<typeof ChatActivitySchema>;
 
-export const ChatTurnFileChangeSchema = z.object({
-  path: FileRelativePathSchema,
-  previousPath: FileRelativePathSchema.optional(),
-  kind: z.enum(['added', 'modified', 'deleted']),
-  additions: z.number().int().nonnegative().nullable(),
-  deletions: z.number().int().nonnegative().nullable(),
-  activityId: z.string().min(1).optional(),
-});
-export type ChatTurnFileChange = z.infer<typeof ChatTurnFileChangeSchema>;
-
-export const ChatTurnFileSummarySchema = z.object({
-  turnId: TurnIdSchema,
-  messageId: ChatMessageIdSchema.optional(),
-  assistantMessageId: ChatMessageIdSchema.optional(),
-  source: z.enum(['checkpoint', 'provider']),
-  files: z.array(ChatTurnFileChangeSchema).max(1_000),
-});
-export type ChatTurnFileSummary = z.infer<typeof ChatTurnFileSummarySchema>;
+export {
+  ChatTurnFileChangeSchema,
+  ChatTurnFileSummarySchema,
+  type ChatTurnFileChange,
+  type ChatTurnFileSummary,
+} from './chat-file-changes.ts';
 
 export const ChatThreadStatusSchema = z.enum([
   'idle',

@@ -39,6 +39,11 @@ function DialogOverlay({
   );
 }
 
+/** Unstyled content for specialized dialogs that supply their own layout and overlay. */
+function DialogSurface(props: React.ComponentProps<typeof DialogPrimitive.Content>) {
+  return <DialogPrimitive.Content data-slot="dialog-content" {...props} />;
+}
+
 function DialogContent({
   className,
   children,
@@ -140,6 +145,7 @@ export {
   DialogHeader,
   DialogOverlay,
   DialogPortal,
+  DialogSurface,
   DialogTitle,
   DialogTrigger,
 };

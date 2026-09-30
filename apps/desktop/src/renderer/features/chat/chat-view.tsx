@@ -1,3 +1,4 @@
+import { chatUserContent, type UserMentionedFile } from './chat-user-content';
 import { ChatWriterNotice } from './chat-writer-notice';
 import { isChatWriterConflict } from '@hearth/core';
 import { ChatComposerTransition, chatComposerSurfaceKey } from './chat-composer-transition';
@@ -1637,7 +1638,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                     <WorkingRow startedAt={row.startedAt} />
                   ) : row.type === 'thinking' ? (
                     <div className="flex h-8 items-center text-sm text-muted-foreground">
-                      <ThinkingShimmer className="font-normal">{t('chat.processing')}</ThinkingShimmer>
+                      <ThinkingShimmer className="font-normal">
+                        {t('chat.processing')}
+                      </ThinkingShimmer>
                     </div>
                   ) : row.type === 'turn-fold' ? (
                     <TurnFoldRow
@@ -2343,15 +2346,6 @@ function TurnFoldRow({
   );
 }
 
-/** Resumed Claude Code sessions can carry paste-wrapper markers verbatim in User content; strip them, and the newline each tag introduces, for display. */
-const PASTED_CONTENT_OPEN_TAG = /<pasted_content(?:\s+id="[^"]*")?>\n?/g;
-const PASTED_CONTENT_CLOSE_TAG = /\n?<\/pasted_content(?:\s+id="[^"]*")?>/g;
-function stripPastedContentTags(content: string): string {
-  return content.includes('<pasted_content')
-    ? content.replace(PASTED_CONTENT_OPEN_TAG, '').replace(PASTED_CONTENT_CLOSE_TAG, '')
-    : content;
-}
-
 const ChatMessageRow = memo(function ChatMessageRow({
   onPresentationChange,
   message,
@@ -2404,12 +2398,14 @@ const ChatMessageRow = memo(function ChatMessageRow({
         : { ...message, content: presentation.content, status: 'streaming' as const },
     [message, presentation.content, presentation.settled],
   );
+  const userPresentation = useMemo(
+    () => (user ? chatUserContent(presentedMessage.content) : undefined),
+    [user, presentedMessage.content],
+  );
   if (message.stream === 'reasoning') {
     return <ReasoningMessage message={message} />;
   }
-  const displayContent = user
-    ? stripPastedContentTags(presentedMessage.content)
-    : presentedMessage.content;
+  const displayContent = userPresentation?.content ?? presentedMessage.content;
   const showMessageBubble = !user || displayContent.trim().length > 0;
   const collapsible =
     user && (displayContent.length > 420 || displayContent.split('\n').length > 6);
@@ -2548,7 +2544,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
           codeBlockStateKey={`${message.id}:body`}
           workspaceId={workspaceId}
           workspacePath={workspacePath}
-          document={user ? message.document : undefined}
+          document={user && !userPresentation?.wrapped ? message.document : undefined}
           onOpenFile={onOpenFile}
         />
       )}
@@ -2573,7 +2569,12 @@ const ChatMessageRow = memo(function ChatMessageRow({
       className="group/message"
     >
       <MessageContent>
-        {user ? <UserMessageAttachments message={message} /> : null}
+        {user ? (
+          <UserMessageAttachments
+            message={message}
+            mentionedFiles={userPresentation?.mentionedFiles}
+          />
+        ) : null}
         {showMessageBubble ? (
           <MessageBubble
             variant={user && !agentNotification ? 'soft' : 'ghost'}
@@ -2618,7 +2619,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
             />
             {showMessageBubble ? (
               <CopyMessageButton
-                content={user ? stripPastedContentTags(message.content) : message.content}
+                content={user ? displayContent : message.content}
                 label={t('chat.copyMessage')}
               />
             ) : null}
@@ -2630,9 +2631,19 @@ const ChatMessageRow = memo(function ChatMessageRow({
 });
 
 /** Keeps durable attachments above the user bubble while inline references remain in the message text. */
-function UserMessageAttachments({ message }: { message: ChatMessage }) {
-  const document = message.document;
-  if (!document) return null;
+function UserMessageAttachments({
+  message,
+  mentionedFiles = [],
+}: {
+  message: ChatMessage;
+  mentionedFiles?: UserMentionedFile[];
+}) {
+  const document = message.document ?? { version: 1, contexts: [], images: [] };
+  const existingNames = new Set([
+    ...document.images.map((image) => image.name),
+    ...(document.files ?? []).map((file) => file.name),
+  ]);
+  const fallbackFiles = mentionedFiles.filter((file) => !existingNames.has(file.name));
   const inlineContextIds = new Set(
     resolveInlineRanges(message.content, document).map(({ contextId }) => contextId),
   );
@@ -2641,12 +2652,28 @@ function UserMessageAttachments({ message }: { message: ChatMessage }) {
   const browserAnnotationImageIds = new Set(
     browserAnnotations.map((context) => context.browserAnnotation?.imageId).filter(Boolean),
   );
-  if (!document.images.length && !document.files?.length && !attachments.length) return null;
+  if (
+    !document.images.length &&
+    !document.files?.length &&
+    !attachments.length &&
+    !fallbackFiles.length
+  )
+    return null;
   return (
     <div
       data-slot="chat-message-attachments"
       className="app-scrollbar flex max-w-[82%] items-end gap-2 overflow-x-auto pb-0.5"
     >
+      {fallbackFiles.map((file) => (
+        <span
+          key={file.name}
+          className="flex h-12 max-w-72 shrink-0 items-center gap-2 rounded-lg border border-border/70 bg-muted/45 px-3 text-xs text-foreground"
+          title={file.name}
+        >
+          <FileTypeIcon path={file.name} className="size-4 shrink-0" />
+          <span className="truncate">{file.name}</span>
+        </span>
+      ))}
       {document.images
         .filter((image) => !browserAnnotationImageIds.has(image.id))
         .map((image) => (

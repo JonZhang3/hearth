@@ -18,6 +18,9 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   ChatThreadSchema,
+  ChatMessageSchema,
+  TurnIdSchema,
+  ThreadIdSchema,
   ProjectIdSchema,
   WorkspaceIdSchema,
   type ChatMessageId,
@@ -142,6 +145,31 @@ test('checkpoint rollback preserves the index and unrelated edits, and retries r
     aggregate.checkpoint.operation.phase = 'native-done';
     await checkpoints.restoreFiles(workspace, aggregate.checkpoint);
     assert.equal(await readFile(join(workspace, 'between.txt'), 'utf8'), 'user baseline');
+    const historicalTurn = TurnIdSchema.parse('historical-turn');
+    storage.saveChatMessageProjection(
+      thread,
+      ChatMessageSchema.parse({
+        id: messageId,
+        threadId: thread.id,
+        turnId: historicalTurn,
+        role: 'user',
+        source: 'user',
+        stream: 'assistant',
+        ordinal: 0,
+        content: 'Edit',
+        status: 'done',
+        createdAt: now,
+        updatedAt: now,
+      }),
+      'checkpoint-message',
+      'content.completed',
+    );
+    assert.equal(storage.getChatCheckpointForTurn(thread.id, historicalTurn)?.messageId, messageId);
+    assert.equal(
+      storage.getChatCheckpointForTurn(ThreadIdSchema.parse('other-thread'), historicalTurn),
+      undefined,
+    );
+
     assert.equal(await readFile(join(workspace, 'unrelated.txt'), 'utf8'), 'user change');
   } finally {
     storage.close();
@@ -426,6 +454,132 @@ test('attachment collection removes incomplete uploads after ten minutes', async
     await store.collect([]);
 
     await assert.rejects(stat(uploadDirectory), { code: 'ENOENT' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('batch summaries preserve special paths and use constant diff invocations', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hearth-summary-'));
+  try {
+    const workspace = join(root, 'workspace');
+    execFileSync('git', ['init', workspace]);
+    let point: import('./chat-checkpoints.ts').ChatCheckpoint | undefined;
+    const storage = {
+      getChatCheckpoint: () => point,
+      saveChatCheckpoint: (value: typeof point) => {
+        point = value;
+      },
+    };
+    const checkpoints = new ChatCheckpoints(join(root, 'blobs'), storage as never);
+    const internal = checkpoints as unknown as { git: (...args: any[]) => Promise<any> };
+    const original = internal.git.bind(checkpoints);
+    let calls: string[][] = [];
+    internal.git = async (...args) => {
+      if (args[1][0] === 'diff') calls.push(args[1]);
+      return original(...args);
+    };
+    for (const count of [10, 100, 1000]) {
+      const messageId = `batch-${count}` as ChatMessageId;
+      await checkpoints.begin(
+        {
+          messageId,
+          threadId: 'batch-thread' as never,
+          workspaceId: 'batch-workspace' as never,
+          ordinal: count,
+          native: {},
+        },
+        workspace,
+      );
+      for (let i = 0; i < count; i++)
+        await writeFile(join(workspace, `file-${i}.txt`), `version ${count}\n`);
+      await writeFile(join(workspace, 'tab\tand\nnewline.txt'), `version ${count}\n`);
+      calls = [];
+      const started = performance.now();
+      await checkpoints.finish(messageId, workspace);
+      const elapsed = performance.now() - started;
+      assert.equal(calls.filter((args) => args.includes('--numstat')).length, 1);
+      assert.equal(calls.filter((args) => args.includes('--name-status')).length, 1);
+      assert.equal(point?.truncated, count === 1000);
+      assert.equal(point?.files?.length, Math.min(count + 1, 1000));
+      if (count < 1000)
+        assert.ok(
+          point?.files?.some(
+            (file) => file.path === 'tab\tand\nnewline.txt' && file.additions === 1,
+          ),
+        );
+      console.log(
+        `summary benchmark: files=${count}, diff calls=${calls.length}, finish ms=${Math.round(elapsed)}`,
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('summary retry keeps the captured boundary and preserves rename, binary, deletion and mode changes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hearth-summary-retry-'));
+  try {
+    const workspace = join(root, 'workspace');
+    execFileSync('git', ['init', workspace]);
+    await writeFile(join(workspace, 'old.txt'), 'rename contents\n'.repeat(20));
+    await writeFile(join(workspace, 'delete.txt'), 'delete\n');
+    await writeFile(join(workspace, 'mode.txt'), 'mode\n');
+    await chmod(join(workspace, 'mode.txt'), 0o644);
+    let point: import('./chat-checkpoints.ts').ChatCheckpoint | undefined;
+    const storage = {
+      getChatCheckpoint: () => point,
+      saveChatCheckpoint: (value: typeof point) => {
+        point = value;
+      },
+    };
+    const checkpoints = new ChatCheckpoints(join(root, 'blobs'), storage as never);
+    const id = 'retry' as ChatMessageId;
+    await checkpoints.begin(
+      {
+        messageId: id,
+        threadId: 'thread' as never,
+        workspaceId: 'workspace' as never,
+        ordinal: 0,
+        native: {},
+      },
+      workspace,
+    );
+    await import('node:fs/promises').then((fs) =>
+      fs.rename(join(workspace, 'old.txt'), join(workspace, 'new\tname.txt')),
+    );
+    await rm(join(workspace, 'delete.txt'));
+    await chmod(join(workspace, 'mode.txt'), 0o755);
+    await writeFile(join(workspace, 'binary.bin'), Buffer.from([0, 1, 2, 3]));
+    const internal = checkpoints as unknown as { summarize: (...args: any[]) => Promise<any> };
+    const original = internal.summarize.bind(checkpoints);
+    internal.summarize = async () => {
+      throw new Error('temporary summary failure');
+    };
+    await assert.rejects(checkpoints.finish(id, workspace));
+    const captured = JSON.stringify(point?.after);
+    assert.ok(point?.after);
+    await writeFile(join(workspace, 'later.txt'), 'unrelated subsequent edit');
+    internal.summarize = original;
+    await checkpoints.finish(id, workspace);
+    assert.equal(JSON.stringify(point?.after), captured);
+    assert.ok(!point?.files?.some((file) => file.path === 'later.txt'));
+    assert.ok(
+      point?.files?.some(
+        (file) => file.path === 'new\tname.txt' && file.previousPath === 'old.txt',
+      ),
+    );
+    assert.ok(point?.files?.some((file) => file.path === 'delete.txt' && file.kind === 'deleted'));
+    assert.ok(
+      point?.files?.some(
+        (file) => file.path === 'binary.bin' && file.additions === null && file.deletions === null,
+      ),
+    );
+    assert.ok(
+      point?.files?.some(
+        (file) => file.path === 'mode.txt' && file.additions === 0 && file.deletions === 0,
+      ),
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

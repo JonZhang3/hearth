@@ -1,5 +1,13 @@
 {
-  "toolDetails": { "command": "Command", "input": "Input", "output": "Output", "result": "Result" },
+  "chatImagePreview": {
+    "download": "Download image"
+  },
+  "toolDetails": {
+    "command": "Command",
+    "input": "Input",
+    "output": "Output",
+    "result": "Result"
+  },
   "scripts": {
     "title": "Commands",
     "add": "Add Command",
@@ -16,7 +24,11 @@
     "deleteDescription": "This command will be removed from the Project.",
     "stop": "Stop {{name}}",
     "stopTimeout": "The command did not stop. Open its Terminal to continue.",
-    "state": { "starting": "Starting", "running": "Running", "stopping": "Stopping" }
+    "state": {
+      "starting": "Starting",
+      "running": "Running",
+      "stopping": "Stopping"
+    }
   },
   "planUi": {
     "label": "Plan",
@@ -32,12 +44,36 @@
     "outputLines": "{{count}} lines",
     "shownOutputLines": "{{count}} lines shown",
     "actions": {
-      "list-files": { "active": "Listing", "complete": "Listed", "idle": "List" },
-      "read": { "active": "Reading", "complete": "Read", "idle": "Read" },
-      "search": { "active": "Searching", "complete": "Searched", "idle": "Search" },
-      "run": { "active": "Running", "complete": "Ran", "idle": "Run" },
-      "edit": { "active": "Editing", "complete": "Edited", "idle": "Edit" },
-      "tool": { "active": "Calling", "complete": "Called", "idle": "Tool" }
+      "list-files": {
+        "active": "Listing",
+        "complete": "Listed",
+        "idle": "List"
+      },
+      "read": {
+        "active": "Reading",
+        "complete": "Read",
+        "idle": "Read"
+      },
+      "search": {
+        "active": "Searching",
+        "complete": "Searched",
+        "idle": "Search"
+      },
+      "run": {
+        "active": "Running",
+        "complete": "Ran",
+        "idle": "Run"
+      },
+      "edit": {
+        "active": "Editing",
+        "complete": "Edited",
+        "idle": "Edit"
+      },
+      "tool": {
+        "active": "Calling",
+        "complete": "Called",
+        "idle": "Tool"
+      }
     },
     "truncated": "Output is too long. Showing the latest portion.",
     "previewImage": "Preview image",
@@ -201,7 +237,11 @@
     "reasoningEffortDescription": "Adjust how much the model thinks before responding"
   },
   "agentNotification": {
-    "actions": { "done": "finished", "permission": "needs permission", "question": "needs input" },
+    "actions": {
+      "done": "finished",
+      "permission": "needs permission",
+      "question": "needs input"
+    },
     "conversation": "Conversation: {{title}}"
   },
   "notifications": {
@@ -251,7 +291,11 @@
         "message": "Install this Agent?",
         "confirm": "Install"
       },
-      "update": { "title": "Update Agent", "message": "Update this Agent?", "confirm": "Update" },
+      "update": {
+        "title": "Update Agent",
+        "message": "Update this Agent?",
+        "confirm": "Update"
+      },
       "commandIntroduction": "The following command will run:",
       "cancel": "Cancel"
     }
@@ -497,7 +541,10 @@
         "title": "File unavailable",
         "description": "One or both snapshots could not be read."
       },
-      "loadFailed": { "title": "Diff unavailable", "description": "The diff could not be loaded." }
+      "loadFailed": {
+        "title": "Diff unavailable",
+        "description": "The diff could not be loaded."
+      }
     }
   },
   "fileExplorer": {
@@ -708,7 +755,10 @@
     "unreadAgent": "Agent done",
     "agentModelUnknown": "Unknown model",
     "agentProviderUnknown": "Agent",
-    "agentSource": { "chat": "Chat", "terminal": "Terminal" },
+    "agentSource": {
+      "chat": "Chat",
+      "terminal": "Terminal"
+    },
     "agentTime": {
       "justNow": "now",
       "minutes": "{{count}}m",
@@ -1063,8 +1113,15 @@
       "partialFailure": "{{count}} chats could not be deleted."
     },
     "title": "Settings",
-    "search": { "placeholder": "Search settings", "noResults": "No settings found" },
-    "groups": { "general": "General", "workflow": "Workflow", "aiCapabilities": "AI capabilities" },
+    "search": {
+      "placeholder": "Search settings",
+      "noResults": "No settings found"
+    },
+    "groups": {
+      "general": "General",
+      "workflow": "Workflow",
+      "aiCapabilities": "AI capabilities"
+    },
     "sections": {
       "archived-chats": "Archived chats",
       "general": "General",
@@ -1323,5 +1380,39 @@
         "disabled": "Disabled"
       }
     }
+  },
+  "chatReview": {
+    "expandAll": "Expand all folders",
+    "collapseAll": "Collapse all folders",
+    "pending": "Computing changes…",
+    "temporary": "Temporary results",
+    "failed": "Could not compute changes",
+    "retry": "Retry",
+    "empty": "No file changes in this turn",
+    "truncated": "Showing the first 1,000 files",
+    "added": "Added",
+    "modified": "Modified",
+    "deleted": "Deleted",
+    "renamed": "Renamed",
+    "actionFailed": "Action failed",
+    "viewDiff": "View turn diff",
+    "openFile": "Open current file",
+    "copyRelative": "Copy relative path",
+    "copyAbsolute": "Copy absolute path",
+    "reveal": "Reveal in file manager",
+    "title": "Turn changes",
+    "previous": "Previous file",
+    "next": "Next file",
+    "unavailable": "Turn changes are unavailable",
+    "undo": "Undo",
+    "undone": "Undone",
+    "retryUndo": "Retry undo",
+    "undoTitle": "Undo this turn’s file changes?",
+    "undoDescription": "Restore the listed files to their state before this turn. Conversation history will be retained.",
+    "undoPreparing": "Checking files…",
+    "undoConflicts": "These files have later changes or unsaved drafts. Resolve them before undoing.",
+    "currentTurn": "This turn",
+    "expandAllFiles": "Expand all files",
+    "collapseAllFiles": "Collapse all files"
   }
 }

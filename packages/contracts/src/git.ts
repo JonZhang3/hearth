@@ -312,6 +312,7 @@ export const GitDiffSourceSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('chat-checkpoint'),
+    reviewTurnId: z.string().min(1).brand<'TurnId'>().optional(),
     threadId: ThreadIdSchema,
     messageId: ChatMessageIdSchema,
     path: FileRelativePathSchema,

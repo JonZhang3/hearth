@@ -1,3 +1,5 @@
+import { basename, isAbsolute } from 'node:path';
+import { parseUserAttachmentEnvelope } from '@hearth/core';
 import {
   ProviderToolActivityPayloadSchema,
   type ProviderToolActivityPayload,
@@ -164,6 +166,7 @@ export function normalizeHistoryMessage(
   const messages: NativeHistoryMessage[] = [];
   const activities: NativeHistoryActivity[] = [];
   const images: NonNullable<NativeHistoryMessage['images']> = [];
+  const localImages: NonNullable<NativeHistoryMessage['localImages']> = [];
   let textIndex = 0;
   let nextSourceOrdinal = sourceOrdinal;
 
@@ -179,6 +182,11 @@ export function normalizeHistoryMessage(
       block && typeof block === 'object' ? (block as Record<string, unknown>) : undefined;
     const type = typeof record?.type === 'string' ? record.type : '';
     const blockKey = typeof record?.id === 'string' ? record.id : `${key}:${textIndex++}`;
+    if (type === 'localImage') {
+      if (normalizedRole === 'user' && typeof record?.path === 'string' && isAbsolute(record.path))
+        localImages.push({ name: basename(record.path), path: record.path });
+      continue;
+    }
     if (
       type === 'image' ||
       type === 'input_image' ||
@@ -261,6 +269,12 @@ export function normalizeHistoryMessage(
       continue;
     }
     const text = historyText(block);
+    if (normalizedRole === 'user') {
+      for (const file of parseUserAttachmentEnvelope(text).mentionedFiles) {
+        if (file.image && isAbsolute(file.path) && basename(file.path) === file.name)
+          localImages.push({ name: file.name, path: file.path });
+      }
+    }
     if (normalizedRole && text)
       messages.push({
         key: blockKey,
@@ -274,7 +288,7 @@ export function normalizeHistoryMessage(
       });
   }
   if (
-    images.length > 0 &&
+    (images.length > 0 || localImages.length > 0) &&
     normalizedRole &&
     !messages.some((message) => message.role === normalizedRole)
   )
@@ -288,6 +302,13 @@ export function normalizeHistoryMessage(
   if (images.length > 0) {
     const target = [...messages].reverse().find((message) => message.role === normalizedRole);
     if (target) target.images = images.slice(0, 8);
+  }
+  if (localImages.length > 0) {
+    const target = [...messages].reverse().find((message) => message.role === 'user');
+    if (target)
+      target.localImages = [
+        ...new Map(localImages.map((image) => [image.path, image])).values(),
+      ].slice(0, 8);
   }
   return { messages, activities, nextSourceOrdinal };
 }

@@ -59,9 +59,18 @@ export interface ChatCheckpoint {
   before: CheckpointSnapshot;
   after?: CheckpointSnapshot;
   files?: ChatTurnFileChange[];
+  summaryFailed?: boolean;
+  truncated?: boolean;
   overlapped?: boolean;
   native: Record<string, unknown>;
   operation?: CheckpointOperation;
+  /** File-only recovery journal, independent of native conversation rollback. */
+  fileUndo?: {
+    phase: 'prepared' | 'rolling-back' | 'done';
+    operation: CheckpointOperation;
+    completedAt?: string;
+    lastError?: string;
+  };
 }
 
 function isGitSnapshot(value: CheckpointSnapshot | undefined): value is GitSnapshot {
@@ -119,7 +128,15 @@ export class ChatCheckpoints {
                 workspace.path,
               )
             : migrated.files;
-        this.storage.saveChatCheckpoint({ ...migrated, ...(files ? { files } : {}) });
+        this.storage.saveChatCheckpoint({
+          ...migrated,
+          ...(files
+            ? {
+                files: files.slice(0, 1_000),
+                truncated: files.length > 1_000 || migrated.truncated,
+              }
+            : {}),
+        });
       } catch {
         // A damaged legacy checkpoint must not prevent Runtime startup.
       }
@@ -158,7 +175,12 @@ export class ChatCheckpoints {
     }
     const retainedRefs = new Set(
       checkpoints.flatMap((checkpoint) =>
-        [checkpoint.before, checkpoint.after, checkpoint.operation?.backup].flatMap((value) =>
+        [
+          checkpoint.before,
+          checkpoint.after,
+          checkpoint.operation?.backup,
+          checkpoint.fileUndo?.operation.backup,
+        ].flatMap((value) =>
           isGitSnapshot(value as CheckpointSnapshot) ? [(value as GitSnapshot).ref] : [],
         ),
       ),
@@ -190,7 +212,12 @@ export class ChatCheckpoints {
     const root = await this.root(cwd);
     const refs = new Set(
       checkpoints.flatMap((checkpoint) =>
-        [checkpoint.before, checkpoint.after, checkpoint.operation?.backup].flatMap((value) =>
+        [
+          checkpoint.before,
+          checkpoint.after,
+          checkpoint.operation?.backup,
+          checkpoint.fileUndo?.operation.backup,
+        ].flatMap((value) =>
           isGitSnapshot(value as CheckpointSnapshot) ? [(value as GitSnapshot).ref] : [],
         ),
       ),
@@ -210,15 +237,22 @@ export class ChatCheckpoints {
   /** Finalizes the Git boundary and derives the Turn's net file changes. */
   async finish(messageId: ChatMessageId, cwd: string): Promise<void> {
     const stored = this.storage.getChatCheckpoint(messageId);
-    if (!stored || stored.after) return;
+    if (!stored || (stored.after && stored.files !== undefined)) return;
     const checkpoint = await this.migrate(stored, cwd);
     const exact = (checkpoint.before as GitSnapshot).raw === true;
-    const after = await this.capture(cwd, this.ref(checkpoint, 'after'), exact);
+    const after =
+      (checkpoint.after as GitSnapshot | undefined) ??
+      (await this.capture(cwd, this.ref(checkpoint, 'after'), exact));
+    // Persist the immutable boundary before summarizing so retries cannot capture later edits.
+    this.storage.saveChatCheckpoint({ ...checkpoint, after });
+    const files = await this.summarize(checkpoint.before as GitSnapshot, after, cwd);
     this.storage.saveChatCheckpoint({
       ...checkpoint,
       version: exact ? 3 : 2,
       after,
-      files: await this.summarize(checkpoint.before as GitSnapshot, after, cwd),
+      files: files.slice(0, 1_000),
+      truncated: files.length > 1_000,
+      summaryFailed: false,
     });
   }
 
@@ -270,6 +304,114 @@ export class ChatCheckpoints {
       original: original?.toString('utf8') ?? '',
       modified: modified?.toString('utf8') ?? '',
     });
+  }
+
+  /** Previews only this Turn's paths; later edits to those paths are conflicts. */
+  async previewFileUndo(messageId: ChatMessageId, cwd: string) {
+    const stored = this.storage.getChatCheckpoint(messageId);
+    if (
+      !stored?.after ||
+      stored.overlapped ||
+      stored.operation ||
+      stored.fileUndo?.phase === 'done'
+    )
+      throw new HearthRuntimeError('CHAT_CHECKPOINT_UNAVAILABLE', 'This Turn cannot be undone.');
+    const checkpoint = await this.migrate(stored, cwd);
+    const paths =
+      checkpoint.fileUndo?.operation.paths ??
+      (await this.changedPaths(
+        cwd,
+        checkpoint.before as GitSnapshot,
+        checkpoint.after as GitSnapshot,
+      ));
+    const root = await this.root(cwd);
+    const conflicts: string[] = [];
+    for (const path of paths) {
+      const current = await this.readWorkingState(root, path);
+      const expected = await this.readFileState(root, checkpoint.after as GitSnapshot, path);
+      const desired = await this.readFileState(root, checkpoint.before as GitSnapshot, path);
+      const recovery = checkpoint.fileUndo;
+      // An interrupted operation may already have restored some paths. A fresh request may not.
+      if (
+        !(await this.workingStateMatches(root, path, current, expected ?? null)) &&
+        !(recovery && (await this.workingStateMatches(root, path, current, desired ?? null)))
+      )
+        conflicts.push(path);
+    }
+    return { checkpoint, paths, conflicts };
+  }
+
+  /** Journals before writing and rolls back partial writes without changing chat history or index. */
+  async undoFiles(messageId: ChatMessageId, cwd: string): Promise<void> {
+    const preview = await this.previewFileUndo(messageId, cwd);
+    if (preview.conflicts.length)
+      throw new HearthRuntimeError(
+        'CHAT_REVERT_CONFLICT',
+        `Files changed: ${preview.conflicts.join(', ')}`,
+      );
+    let checkpoint = preview.checkpoint;
+    if (!checkpoint.fileUndo) {
+      const restore: RestoreMap = {};
+      for (const path of preview.paths)
+        restore[path] =
+          (await this.readFileState(cwd, checkpoint.before as GitSnapshot, path)) ?? null;
+      const backup = await this.capture(cwd, this.ref(checkpoint, 'recovery'));
+      for (const path of preview.paths) {
+        const captured = await this.readFileState(cwd, backup, path);
+        const expected = await this.readFileState(cwd, checkpoint.after as GitSnapshot, path);
+        if (!sameState(captured, expected))
+          throw new HearthRuntimeError(
+            'CHAT_REVERT_CONFLICT',
+            `File changed during preparation: ${path}`,
+          );
+      }
+      checkpoint = {
+        ...checkpoint,
+        fileUndo: {
+          phase: 'prepared',
+          operation: { phase: 'prepared', paths: preview.paths, backup, restore },
+        },
+      };
+      this.storage.saveChatCheckpoint(checkpoint);
+    }
+    const operation = checkpoint.fileUndo!.operation;
+    const rollback = async () => {
+      const restore: RestoreMap = {};
+      for (const path of operation.paths)
+        restore[path] =
+          (await this.readFileState(cwd, operation.backup as GitSnapshot, path)) ?? null;
+      await this.restoreFiles(cwd, {
+        ...checkpoint,
+        operation: { ...operation, backup: checkpoint.before, restore },
+      });
+      const clean = { ...checkpoint, fileUndo: undefined };
+      this.storage.saveChatCheckpoint(clean);
+    };
+    if (checkpoint.fileUndo!.phase === 'rolling-back') {
+      await rollback();
+      return this.undoFiles(messageId, cwd);
+    }
+    try {
+      await this.restoreFiles(cwd, { ...checkpoint, operation });
+      this.storage.saveChatCheckpoint({
+        ...checkpoint,
+        fileUndo: { ...checkpoint.fileUndo!, phase: 'done', completedAt: new Date().toISOString() },
+      });
+    } catch (error) {
+      checkpoint.fileUndo!.phase = 'rolling-back';
+      this.storage.saveChatCheckpoint(checkpoint);
+      try {
+        await rollback();
+      } catch (rollbackError) {
+        checkpoint.fileUndo!.lastError = String(rollbackError);
+        this.storage.saveChatCheckpoint(checkpoint);
+        throw new HearthRuntimeError(
+          'CHAT_UNDO_RECOVERY_PENDING',
+          `File restore needs recovery: ${String(rollbackError)}`,
+        );
+      }
+      throw error;
+    }
   }
 
   /** Builds a safe rollback preview across the selected Turn and every later Turn. */
@@ -595,16 +737,34 @@ export class ChatCheckpoints {
     cwd: string,
   ): Promise<ChatTurnFileChange[]> {
     const root = await this.root(cwd);
-    const status = (
-      await this.git(root, [
+    const [statusResult, statsResult] = await Promise.all([
+      this.git(root, [
         'diff',
         '--name-status',
         '-z',
         '--find-renames',
         before.commit,
         after.commit,
-      ])
-    ).stdout.split('\0');
+      ]),
+      this.git(root, ['diff', '--numstat', '-z', '--find-renames', before.commit, after.commit]),
+    ]);
+    const status = statusResult.stdout.split('\0');
+    const stats = new Map<string, [string, string]>();
+    const tokens = statsResult.stdout.split('\0');
+    for (let i = 0; i < tokens.length;) {
+      const record = tokens[i++];
+      if (!record) continue;
+      const first = record.indexOf('\t');
+      const second = record.indexOf('\t', first + 1);
+      if (first < 0 || second < 0) continue;
+      let path = record.slice(second + 1);
+      // Rename records carry two separate NUL-delimited paths after an empty path field.
+      if (!path) {
+        i++;
+        path = tokens[i++]!;
+      }
+      stats.set(path, [record.slice(0, first), record.slice(first + 1, second)]);
+    }
     const files: ChatTurnFileChange[] = [];
     for (let index = 0; index < status.length;) {
       const code = status[index++];
@@ -612,17 +772,7 @@ export class ChatCheckpoints {
       const previousPath = status[index++]!;
       const renamed = code.startsWith('R') || code.startsWith('C');
       const path = renamed ? status[index++]! : previousPath;
-      const stat = await this.git(root, [
-        'diff',
-        '--numstat',
-        '--find-renames',
-        before.commit,
-        after.commit,
-        '--',
-        previousPath,
-        ...(renamed ? [path] : []),
-      ]);
-      const [additions, deletions] = stat.stdout.trim().split(/\s+/, 2);
+      const [additions, deletions] = stats.get(path) ?? [];
       files.push({
         path: FileRelativePathSchema.parse(path),
         kind: code.startsWith('A') ? 'added' : code.startsWith('D') ? 'deleted' : 'modified',
@@ -630,7 +780,6 @@ export class ChatCheckpoints {
         deletions: /^\d+$/.test(deletions ?? '') ? Number(deletions) : null,
         ...(renamed ? { previousPath: FileRelativePathSchema.parse(previousPath) } : {}),
       });
-      if (files.length >= 1_000) break;
     }
     const included = new Set(
       files.flatMap((file) =>
@@ -638,7 +787,7 @@ export class ChatCheckpoints {
       ),
     );
     for (const path of this.permissionChanges(before, after)) {
-      if (included.has(path) || files.length >= 1_000) continue;
+      if (included.has(path)) continue;
       files.push({
         path: FileRelativePathSchema.parse(path),
         kind: 'modified',

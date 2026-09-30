@@ -3,20 +3,8 @@ import { z } from 'zod';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { WorkspaceIdSchema } from './workspace.ts';
 
-export const FileRelativePathSchema = z
-  .string()
-  .max(4096)
-  .refine(
-    (value) =>
-      value === '' ||
-      (!value.startsWith('/') &&
-        !value.startsWith('\\') &&
-        !/^[A-Za-z]:/.test(value) &&
-        !value.split(/[\\/]/).includes('..') &&
-        !value.includes('\0')),
-    { message: 'File path must stay relative to its Workspace.' },
-  );
-export type FileRelativePath = z.infer<typeof FileRelativePathSchema>;
+import { FileRelativePathSchema } from './file-relative-path.ts';
+export { FileRelativePathSchema, type FileRelativePath } from './file-relative-path.ts';
 
 export const FileReferenceResolutionSchema = z.object({
   requestedPath: FileRelativePathSchema,

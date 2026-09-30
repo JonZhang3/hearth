@@ -523,6 +523,7 @@ const GitDiffTabBodySchema = z.object({
     }),
     z.object({
       kind: z.literal('chat-checkpoint'),
+      reviewTurnId: z.string().min(1).brand<'TurnId'>().optional(),
       threadId: ThreadIdSchema,
       messageId: z.string().min(1).brand<'ChatMessageId'>(),
       path: z.string().min(1).max(4096),

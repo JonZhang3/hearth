@@ -1,41 +1,14 @@
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-} from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useReducedMotion } from 'motion/react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import {
-  ArrowDown01Icon,
-  Copy01Icon,
-  Download01Icon,
-  EllipsisIcon,
-  FolderDownloadIcon,
-} from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, Download01Icon } from '@hugeicons/core-free-icons';
 import type { ChatActivity, ChatMessage, WorkspaceId } from '@hearth/contracts';
 import { Badge } from '@hearth/ui/components/badge';
 import { Button } from '@hearth/ui/components/button';
 import { CollapsibleHeightPanel } from '@hearth/ui/components/agents/collapsible-height-panel';
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuGroup,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from '@hearth/ui/components/context-menu';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@hearth/ui/components/dialog';
-import { Input } from '@hearth/ui/components/input';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
+import { CopyFeedbackButton } from '../../components/copy-feedback-button';
 import { useCollapsibleHeight } from '@hearth/ui/hooks/use-collapsible-height';
 import { EASE_OUT } from '@hearth/ui/lib/ease';
 import { cn } from '@hearth/ui/lib/utils';
@@ -151,10 +124,6 @@ export function ChatPlanCard({
       });
   };
   const filename = chatPlanFilename(content);
-  const [saving, setSaving] = useState(false);
-  const [actionsOpen, setActionsOpen] = useState(false);
-  const [path, setPath] = useState(filename);
-  const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const complete = message.status === 'done' && !('interrupted' in message && message.interrupted);
   const body = chatPlanBody(content);
@@ -205,19 +174,6 @@ export function ChatPlanCard({
   const showFade =
     clamped && fullHeight !== null && collapsedHeight !== null && fullHeight > collapsedHeight + 1;
 
-  /** Reports export failures locally without changing conversation state. */
-  const perform = async (action: () => Promise<unknown>) => {
-    setBusy(true);
-    setFeedback('');
-    try {
-      await action();
-    } catch (error) {
-      setFeedback(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   /** Downloads the complete Plan with a title-derived filename. */
   const download = () => {
     const url = URL.createObjectURL(
@@ -228,23 +184,6 @@ export function ChatPlanCard({
     link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1_000);
-  };
-
-  /** Opens the shared Context Menu below the actions button on ordinary click. */
-  const toggleActions = (event: ReactMouseEvent<HTMLButtonElement>) => {
-    if (actionsOpen) {
-      setActionsOpen(false);
-      return;
-    }
-    const rect = event.currentTarget.getBoundingClientRect();
-    event.currentTarget.dispatchEvent(
-      new MouseEvent('contextmenu', {
-        bubbles: true,
-        cancelable: true,
-        clientX: rect.right - 4,
-        clientY: rect.bottom + 4,
-      }),
-    );
   };
 
   return (
@@ -275,7 +214,42 @@ export function ChatPlanCard({
               </span>
             ) : null}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1 text-muted-foreground">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={t('chatResponse.download')}
+                  disabled={!complete}
+                  onClick={download}
+                >
+                  <HugeiconsIcon icon={Download01Icon} className="size-4" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t('chatResponse.download')}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <CopyFeedbackButton
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  iconClassName="size-4"
+                  aria-label={t('chatResponse.copy')}
+                  disabled={!complete}
+                  onCopy={() => {
+                    setFeedback('');
+                    return window.hearth.clipboard.writeText(`${content.trimEnd()}\n`);
+                  }}
+                  onCopyError={(error) =>
+                    setFeedback(error instanceof Error ? error.message : String(error))
+                  }
+                />
+              </TooltipTrigger>
+              <TooltipContent>{t('chatResponse.copy')}</TooltipContent>
+            </Tooltip>
             {long ? (
               <Button
                 type="button"
@@ -293,48 +267,6 @@ export function ChatPlanCard({
                 />
               </Button>
             ) : null}
-            <ContextMenu open={actionsOpen} onOpenChange={setActionsOpen}>
-              <ContextMenuTrigger asChild>
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="outline"
-                  aria-label={t('chatResponse.planActions')}
-                  aria-haspopup="menu"
-                  aria-expanded={actionsOpen}
-                  onClick={toggleActions}
-                >
-                  <HugeiconsIcon icon={EllipsisIcon} className="size-4" aria-hidden="true" />
-                </Button>
-              </ContextMenuTrigger>
-              <ContextMenuContent style={{ translate: 'calc(-100% + 4px) 0' }}>
-                <ContextMenuGroup>
-                  <ContextMenuItem
-                    disabled={!complete || busy}
-                    onSelect={() =>
-                      void perform(() =>
-                        window.hearth.clipboard.writeText(`${content.trimEnd()}\n`),
-                      )
-                    }
-                  >
-                    <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} aria-hidden="true" />
-                    {t('chatResponse.copy')}
-                  </ContextMenuItem>
-                  <ContextMenuItem disabled={!complete} onSelect={download}>
-                    <HugeiconsIcon icon={Download01Icon} strokeWidth={1.75} aria-hidden="true" />
-                    {t('chatResponse.download')}
-                  </ContextMenuItem>
-                  <ContextMenuItem disabled={!complete || busy} onSelect={() => setSaving(true)}>
-                    <HugeiconsIcon
-                      icon={FolderDownloadIcon}
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                    {t('chatResponse.save')}
-                  </ContextMenuItem>
-                </ContextMenuGroup>
-              </ContextMenuContent>
-            </ContextMenu>
           </div>
         </div>
       </div>
@@ -375,81 +307,11 @@ export function ChatPlanCard({
           />
         </CollapsibleHeightPanel>
       ) : null}
-      {long ? (
-        <div className="mt-4 flex justify-center">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-expanded={open}
-            aria-controls={contentId}
-            onClick={toggle}
-          >
-            {t(open ? 'chatResponse.collapsePlan' : 'chatResponse.expandPlan')}
-          </Button>
-        </div>
-      ) : null}
       {feedback ? (
         <p role="status" className="mt-2 text-sm text-muted-foreground">
           {feedback}
         </p>
       ) : null}
-      <Dialog
-        open={saving}
-        onOpenChange={(open) => {
-          if (!busy) setSaving(open);
-        }}
-      >
-        <DialogContent closeLabel={t('chatComposer.close')} className="sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>{t('chatResponse.save')}</DialogTitle>
-            <DialogDescription>{workspacePath ?? t('chatResponse.savePath')}</DialogDescription>
-          </DialogHeader>
-          <label className="grid gap-1.5">
-            <span className="text-xs font-medium text-foreground">
-              {t('chatResponse.savePath')}
-            </span>
-            <Input
-              value={path}
-              onChange={(event) => setPath(event.target.value)}
-              placeholder={filename}
-              spellCheck={false}
-              disabled={busy}
-            />
-          </label>
-          <DialogFooter>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => setSaving(false)}
-            >
-              {t('chatResponse.cancel')}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy || !path.trim()}
-              onClick={() =>
-                void perform(async () => {
-                  const result = await window.hearth.files.writeTextConditional(
-                    workspaceId,
-                    path.trim(),
-                    `${content.trimEnd()}\n`,
-                    { kind: 'missing' },
-                  );
-                  if (result.status !== 'saved') throw new Error(t('chatResponse.fileExists'));
-                  setFeedback(t('chatResponse.saved'));
-                  setSaving(false);
-                })
-              }
-            >
-              {busy ? t('chatResponse.running') : t('chatResponse.save')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </section>
   );
 }

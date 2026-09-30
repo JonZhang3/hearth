@@ -507,6 +507,7 @@ describe('Chat manager recovery', () => {
     const storage = {
       getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
+      listProjects: () => [],
       listRecoverableSessions: () => [session],
       saveTurn: () => undefined,
       saveSession: (next: ProviderSession) => {
@@ -685,6 +686,7 @@ describe('Chat manager recovery', () => {
     const storage = {
       getChatThreadSequence: () => 1,
       listPendingChatActivities: () => [],
+      listProjects: () => [],
       listRecoverableSessions: () => [session],
       saveTurn: () => undefined,
       saveSession: (next: ProviderSession) => {
@@ -2415,6 +2417,10 @@ describe('Agent history import', () => {
               sourceOrdinal: 0,
               role: 'user' as const,
               content: 'Continue this work',
+              localImages: [
+                { name: 'photo.png', path: '/tmp/photo.png' },
+                { name: 'missing.png', path: '/tmp/missing.png' },
+              ],
               createdAt,
             },
             {
@@ -2504,6 +2510,17 @@ describe('Agent history import', () => {
         ],
       } as never,
       eventBus,
+      {
+        importHistoryImage: async (_threadId: string, name: string) => {
+          if (name === 'missing.png') throw new Error('Missing file');
+          return {
+            id: '00000000-0000-4000-8000-000000000001',
+            name,
+            mimeType: 'image/png',
+            sizeBytes: 68,
+          };
+        },
+      } as never,
     );
     let historyInvalidated = false;
     eventBus.on(({ event }) => {
@@ -2550,6 +2567,9 @@ describe('Agent history import', () => {
         content: '# Proposed work',
       }),
     );
+    expect(importedMessages[0]?.document?.images).toEqual([
+      expect.objectContaining({ name: 'photo.png', mimeType: 'image/png' }),
+    ]);
     expect(importedActivities.map(({ ordinal }) => ordinal)).toEqual([2]);
     expect(importedMessages.slice(0, 3).map(({ turnId }) => turnId)).toEqual([
       importedMessages[0]!.turnId,

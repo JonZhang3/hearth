@@ -67,6 +67,8 @@ export interface NativeHistoryMessage {
   /** Preserves the native completion boundary when it differs from creation. */
   updatedAt?: string;
   images?: Array<{ name: string; data: string }>;
+  /** Native local image references, resolved into owned storage only by Runtime. */
+  localImages?: Array<{ name: string; path: string }>;
 }
 
 export interface NativeHistoryActivity {
