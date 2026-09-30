@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { chatFollowStep } from '../src/renderer/features/chat/chat-scroll';
+import { chatFollowStep, chatSendScrollStep } from '../src/renderer/features/chat/chat-scroll';
 
 test('continuous following is monotonic and independent of display refresh rate', () => {
   const follow = (hz: number) => {
@@ -163,4 +163,104 @@ test('minimap keyboard navigation uses line, page, and boundary steps', () => {
   expect(chatMinimapKeyboardScrollTop('Home', 1_000, 2_600, 600)).toBe(0);
   expect(chatMinimapKeyboardScrollTop('End', 1_000, 2_600, 600)).toBe(2_000);
   expect(chatMinimapKeyboardScrollTop('Enter', 1_000, 2_600, 600)).toBeUndefined();
+});
+
+import {
+  chatShouldShowScrollToBottom,
+  chatChildConsumesScroll,
+} from '../src/renderer/features/chat/chat-scroll';
+
+test('early tools consume send-anchor space gradually instead of collapsing the scroll range', () => {
+  const viewport = 800;
+  const composer = 200;
+  const anchor = 1000;
+  const ends = [1120, 1180, 1300, 1450, 1700];
+  const offsets = ends.map(
+    (end) => end + chatEndPadding(viewport - composer, anchor, end) + composer - viewport,
+  );
+  expect(offsets.slice(0, 4)).toEqual([976, 976, 976, 976]);
+  expect(offsets[4]).toBeGreaterThan(976);
+});
+
+test('return-to-bottom stays available after a small manual scroll during streaming', () => {
+  expect(chatFollowOutputAfterScroll(true, 400, 1000, 380, 600)).toBe(false);
+  expect(chatShouldShowScrollToBottom(false, 1000, 380, 600)).toBe(true);
+  expect(chatShouldShowScrollToBottom(false, 1010, 380, 600)).toBe(true);
+  expect(chatShouldShowScrollToBottom(false, 1000, 399.6, 600)).toBe(false);
+  expect(chatShouldShowScrollToBottom(true, 1200, 380, 600)).toBe(false);
+});
+
+test('nested scroll navigation stays local until its scroll range is exhausted', () => {
+  const originalElement = globalThis.Element;
+  const originalStyle = globalThis.getComputedStyle;
+  class ScrollElement {
+    parentElement: ScrollElement | null = null;
+    scrollHeight = 400;
+    clientHeight = 100;
+    scrollTop = 100;
+    style = { overflowY: 'auto', overscrollBehaviorY: 'auto' };
+  }
+  Object.assign(globalThis, {
+    Element: ScrollElement,
+    getComputedStyle: (element: ScrollElement) => element.style,
+  });
+  try {
+    const viewport = new ScrollElement();
+    const child = new ScrollElement();
+    child.parentElement = viewport;
+    const target = new ScrollElement();
+    target.scrollHeight = target.clientHeight;
+    target.parentElement = child;
+    const consumes = (delta?: number) =>
+      chatChildConsumesScroll(
+        target as unknown as EventTarget,
+        viewport as unknown as HTMLElement,
+        delta,
+      );
+    expect(consumes(-1)).toBe(true);
+    expect(consumes(1)).toBe(true);
+    expect(consumes()).toBe(true);
+    child.scrollTop = 0;
+    expect(consumes(-1)).toBe(false);
+    child.scrollTop = 300;
+    expect(consumes(1)).toBe(false);
+    child.style.overscrollBehaviorY = 'contain';
+    expect(consumes(1)).toBe(true);
+    child.style.overflowY = 'hidden';
+    expect(consumes()).toBe(false);
+    expect(
+      chatChildConsumesScroll(
+        viewport as unknown as EventTarget,
+        viewport as unknown as HTMLElement,
+        -1,
+      ),
+    ).toBe(false);
+  } finally {
+    Object.assign(globalThis, { Element: originalElement, getComputedStyle: originalStyle });
+  }
+});
+
+test('following terminates when the browser rounds each scroll write to whole pixels', () => {
+  for (const hz of [60, 120, 240]) {
+    let position = 990;
+    for (let frame = 0; frame < hz; frame++)
+      position = Math.round(chatFollowStep(position, 1000, 1000 / hz));
+    expect(position).toBe(1000);
+  }
+});
+
+test('send scrolling has intermediate frames and settles exactly at 300ms', () => {
+  for (const hz of [60, 120, 240]) {
+    let previous = 100;
+    for (let frame = 0; frame <= hz; frame++) {
+      const next = chatSendScrollStep(100, 1000, (frame * 1000) / hz);
+      expect(next).toBeGreaterThanOrEqual(previous);
+      expect(next).toBeLessThanOrEqual(1000);
+      previous = next;
+    }
+    expect(previous).toBe(1000);
+  }
+  expect(chatSendScrollStep(100, 1000, 150)).toBe(887.5);
+  expect(chatSendScrollStep(100, 100, 150)).toBe(100);
+  expect(chatSendScrollStep(1000, 100, 300)).toBe(100);
 });

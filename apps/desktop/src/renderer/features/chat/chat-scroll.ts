@@ -4,12 +4,52 @@ export const CHAT_ANCHOR_OFFSET = 24;
 /** Frame-rate independent, monotonic following without overshoot or restarting on new output. */
 export function chatFollowStep(current: number, target: number, elapsedMs: number): number {
   if (target <= current || target - current <= 0.5) return target;
-  const next = current + (target - current) * -Math.expm1(-Math.max(0, elapsedMs) / 70);
+  if (elapsedMs <= 0) return current;
+  // Chromium may quantize scrollTop to whole CSS pixels. Subpixel-only progress
+  // can otherwise stall forever near the end, especially on high-refresh displays.
+  const next = Math.min(
+    target,
+    current + Math.max(1, (target - current) * -Math.expm1(-elapsedMs / 70)),
+  );
   return target - next <= 0.5 ? target : next;
 }
 
 /** Treats a small trailing gap as the bottom so fractional layout changes do not disable following. */
 export const CHAT_FOLLOW_OUTPUT_THRESHOLD = 96;
+
+/** Uses the same exact-end boundary as resuming manual bottom following. */
+export function chatShouldShowScrollToBottom(
+  following: boolean,
+  scrollHeight: number,
+  scrollTop: number,
+  clientHeight: number,
+): boolean {
+  return !following && scrollHeight - scrollTop - clientHeight > 0.5;
+}
+
+/** Lets nested scrollers consume navigation before the Timeline changes follow mode.
+ * An exhausted child with normal overscroll behavior still chains to the Timeline. */
+export function chatChildConsumesScroll(
+  target: EventTarget | null,
+  viewport: HTMLElement,
+  deltaY?: number,
+): boolean {
+  let element = target instanceof Element ? target : null;
+  while (element && element !== viewport) {
+    const style = getComputedStyle(element);
+    if (/^(auto|scroll)$/.test(style.overflowY) && element.scrollHeight > element.clientHeight) {
+      if (
+        deltaY === undefined ||
+        (deltaY < 0 && element.scrollTop > 0) ||
+        (deltaY > 0 && element.scrollTop + element.clientHeight < element.scrollHeight) ||
+        /^(contain|none)$/.test(style.overscrollBehaviorY)
+      )
+        return true;
+    }
+    element = element.parentElement;
+  }
+  return false;
+}
 
 /** Reports whether the viewport is close enough to the end to keep following output. */
 export function chatShouldFollowOutput(
@@ -148,4 +188,10 @@ export function chatMinimapKeyboardScrollTop(
                 ? maximum
                 : undefined;
   return target === undefined ? undefined : Math.max(0, Math.min(maximum, target));
+}
+
+/** A bounded send transition, independent of frame rate and exact at its deadline. */
+export function chatSendScrollStep(start: number, target: number, elapsedMs: number): number {
+  const progress = Math.min(1, Math.max(0, elapsedMs / 300));
+  return start + (target - start) * (1 - (1 - progress) ** 3);
 }

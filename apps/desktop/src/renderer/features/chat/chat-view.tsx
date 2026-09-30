@@ -131,9 +131,11 @@ import {
   chatDisclosureAnchorPlan,
   chatEndPadding,
   chatFollowStep,
+  chatSendScrollStep,
   chatFollowOutputAfterScroll,
   chatInitialScrollOffset,
-  chatShouldFollowOutput,
+  chatShouldShowScrollToBottom,
+  chatChildConsumesScroll,
   chatShouldPinToBottom,
 } from './chat-scroll';
 import { ChatToolDetails, DiffStats } from './chat-tool-details';
@@ -390,6 +392,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const restoredScrollRef = useRef(false);
   const historyAnchorRef = useRef<{ id: string; offset: number } | null>(null);
   const positionedSendAnchorRef = useRef<ChatMessageId | null>(null);
+  const sendMotionCleanup = useRef<(() => void) | null>(null);
+  // A restored send anchor is history, not a new send in this mounted view.
+  const initialSendAnchor = useRef(chatState?.sendAnchorMessageId);
   const followScrollFrameRef = useRef<number | null>(null);
   const followTargetRef = useRef(0);
   const followFrameTimeRef = useRef<number | null>(null);
@@ -451,9 +456,48 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     followFrameTimeRef.current = null;
   }, []);
 
+  /** Writes `scrollTop` and marks the write as the component's own, so `onScroll` cannot read it
+   * as the reader taking the viewport over — which would otherwise hand bottom-following back and
+   * let this write and the follow loop fight over the same frame. */
+  const writeScrollTop = useCallback((viewport: HTMLElement, value: number) => {
+    viewport.scrollTop = value;
+    previousScrollTopRef.current = viewport.scrollTop;
+    programmaticScrollRef.current = viewport.scrollTop;
+  }, []);
+
+  const syncScrollButton = useCallback(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const shouldShow = chatShouldShowScrollToBottom(
+      followOutputRef.current,
+      viewport.scrollHeight,
+      viewport.scrollTop,
+      viewport.clientHeight,
+    );
+    if (!shouldShow) {
+      clearTimeout(scrollButtonTimer.current);
+      scrollButtonTimer.current = undefined;
+      setShowScrollToBottom(false);
+    } else if (!scrollButtonTimer.current) {
+      scrollButtonTimer.current = setTimeout(() => {
+        scrollButtonTimer.current = undefined;
+        const current = viewportRef.current;
+        if (current)
+          setShowScrollToBottom(
+            chatShouldShowScrollToBottom(
+              followOutputRef.current,
+              current.scrollHeight,
+              current.scrollTop,
+              current.clientHeight,
+            ),
+          );
+      }, 150);
+    }
+  }, []);
+
   const scheduleFollowScroll = useCallback(() => {
     const element = viewportRef.current;
-    if (!element) return;
+    if (!element || sendMotionCleanup.current) return;
     followTargetRef.current = Math.max(0, element.scrollHeight - element.clientHeight);
     if (followScrollFrameRef.current !== null) return;
     const tick = (now: number) => {
@@ -468,34 +512,19 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         const next = matchMedia('(prefers-reduced-motion: reduce)').matches
           ? target
           : chatFollowStep(viewport.scrollTop, target, elapsed);
-        viewport.scrollTop = next;
-        previousScrollTopRef.current = viewport.scrollTop;
-        programmaticScrollRef.current = viewport.scrollTop;
+        writeScrollTop(viewport, next);
         if (Math.abs(viewport.scrollTop - target) > 0.5)
           followScrollFrameRef.current = requestAnimationFrame(tick);
         else followFrameTimeRef.current = null;
       }
-      const atBottom = chatShouldFollowOutput(
-        viewport.scrollHeight,
-        viewport.scrollTop,
-        viewport.clientHeight,
-      );
       updateTimelineMinimap(viewport, minimapThumbRef.current, minimapTrackRef.current);
-      if (atBottom) {
-        clearTimeout(scrollButtonTimer.current);
-        scrollButtonTimer.current = undefined;
-        setShowScrollToBottom(false);
-      } else if (!followOutputRef.current && !scrollButtonTimer.current) {
-        scrollButtonTimer.current = setTimeout(() => {
-          setShowScrollToBottom(true);
-          scrollButtonTimer.current = undefined;
-        }, 150);
-      }
+      syncScrollButton();
     };
     followScrollFrameRef.current = requestAnimationFrame(tick);
-  }, []);
+  }, [syncScrollButton, writeScrollTop]);
 
   const interruptAutomaticPositioning = useCallback(() => {
+    sendMotionCleanup.current?.();
     cancelFollowScroll();
     programmaticScrollRef.current = null;
     positioningCleanup.current?.();
@@ -515,15 +544,6 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     const viewport = viewportRef.current;
     if (viewport) virtualizerRef.current?.scrollToOffset(viewport.scrollTop);
   }, [cancelFollowScroll]);
-
-  /** Writes `scrollTop` and marks the write as the component's own, so `onScroll` cannot read it
-   * as the reader taking the viewport over — which would otherwise hand bottom-following back and
-   * let this write and the follow loop fight over the same frame. */
-  const writeScrollTop = useCallback((viewport: HTMLElement, value: number) => {
-    viewport.scrollTop = value;
-    previousScrollTopRef.current = value;
-    programmaticScrollRef.current = value;
-  }, []);
 
   /** Holds a row at a chosen reading offset while a disclosure animates its height.
    *
@@ -729,6 +749,11 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => viewportRef.current,
+    // All virtualizer corrections are programmatic, including ResizeObserver compensation.
+    // Smooth output following is owned by our frame loop, so these writes stay immediate.
+    scrollToFn: (offset, { adjustments = 0 }, instance) => {
+      if (instance.scrollElement) writeScrollTop(instance.scrollElement, offset + adjustments);
+    },
     // Start a following conversation at its estimated bottom. Waiting for the restoration frame
     // here would paint the first virtual range at offset zero before jumping to the latest rows.
     initialOffset: () => chatInitialScrollOffset(followOutputRef.current),
@@ -1034,7 +1059,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     return () => observer.disconnect();
   }, [Boolean(snapshot)]);
 
-  /** Retains first-message scroll range until tool activity or an explicit return to the end. */
+  /** Lets response content consume send-anchor space without a discontinuity when tools arrive. */
   useLayoutEffect(() => {
     const messageId = chatState?.sendAnchorMessageId;
     if (messageId && releasedSendAnchor.current !== messageId)
@@ -1054,22 +1079,10 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     if (padding !== endPadding) setEndPadding(padding);
   });
 
-  /** Tool activity takes ownership of live following once work begins below the first message. */
-  useLayoutEffect(() => {
-    const anchor = retainedSendAnchor.current;
-    if (!anchor || !followOutputRef.current || !activeTurnId) return;
-    const hasToolActivity = snapshot?.activities.some(
-      (activity) => activity.turnId === activeTurnId && activity.kind === 'tool',
-    );
-    if (!hasToolActivity) return;
-    releasedSendAnchor.current = anchor;
-    retainedSendAnchor.current = null;
-    setEndPadding(CHAT_ANCHOR_OFFSET);
-  }, [activeTurnId, snapshot?.activities]);
-
   /** Resets restoration before StrictMode replays layout effects or the Chat view unmounts. */
   useLayoutEffect(
     () => () => {
+      sendMotionCleanup.current?.();
       positioningCleanup.current?.();
       clearTimeout(scrollButtonTimer.current);
       clearTimeout(timelineDisclosureMotionTimer.current);
@@ -1154,9 +1167,16 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     queueRestoreFrame(() => {
       const viewport = viewportRef.current;
       const item = virtualizer.getVirtualItems().find((candidate) => candidate.index === index);
-      if (viewport && item) viewport.scrollTop = item.start + anchor.offset;
+      if (viewport && item) writeScrollTop(viewport, item.start + anchor.offset);
     });
-  }, [chatState?.loading, queueRestoreFrame, rows, scrollTimelineToIndex, virtualizer]);
+  }, [
+    chatState?.loading,
+    queueRestoreFrame,
+    rows,
+    scrollTimelineToIndex,
+    virtualizer,
+    writeScrollTop,
+  ]);
 
   /** Positions each submitted user message once while retaining live follow until user navigation. */
   useLayoutEffect(() => {
@@ -1189,10 +1209,66 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     positioningCleanup.current?.();
     const viewport = viewportRef.current;
     if (!viewport) return;
-    const scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-    viewport.scrollTop = scrollTop;
-    previousScrollTopRef.current = scrollTop;
+    cancelFollowScroll();
+    sendMotionCleanup.current?.();
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const target = () => {
+      const anchor = virtualizer.measurementsCache.find(
+        (row) => row.key === `message:${messageId}`,
+      );
+      return Math.min(
+        Math.max(0, viewport.scrollHeight - viewport.clientHeight),
+        Math.max(0, (anchor?.start ?? 0) - CHAT_ANCHOR_OFFSET),
+      );
+    };
+    if (reduced || initialSendAnchor.current === messageId) {
+      writeScrollTop(viewport, target());
+      return;
+    }
+    const start = viewport.scrollTop;
+    const startedAt = performance.now();
+    let frame = 0;
+    let entrance: Animation | undefined;
+    let revealed = false;
+    const cleanup = () => {
+      cancelAnimationFrame(frame);
+      entrance?.cancel();
+      sendMotionCleanup.current = null;
+    };
+    sendMotionCleanup.current = cleanup;
+    const tick = (now: number) => {
+      if (viewport.closest('[inert]') || document.hidden) {
+        cleanup();
+        return;
+      }
+      writeScrollTop(viewport, chatSendScrollStep(start, target(), now - startedAt));
+      // Animate inside the measured row; transforms must not affect virtual row geometry.
+      const row = viewport.querySelector<HTMLElement>(`[data-chat-row="message:${messageId}"]`);
+      if (
+        !revealed &&
+        row &&
+        row.getBoundingClientRect().top < viewport.getBoundingClientRect().bottom
+      ) {
+        revealed = true;
+        entrance = row.querySelector<HTMLElement>('[data-slot="message"]')?.animate(
+          [
+            { opacity: 0, transform: 'translateY(8px)' },
+            { opacity: 1, transform: 'translateY(0)' },
+          ],
+          { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        );
+      }
+      updateTimelineMinimap(viewport, minimapThumbRef.current, minimapTrackRef.current);
+      if (now - startedAt < 300) frame = requestAnimationFrame(tick);
+      else {
+        sendMotionCleanup.current = null;
+        scheduleFollowScroll();
+      }
+    };
+    frame = requestAnimationFrame(tick);
   }, [
+    cancelFollowScroll,
+    scheduleFollowScroll,
     availableTimelineHeight,
     chatState?.sendAnchorMessageId,
     endPadding,
@@ -1200,6 +1276,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     setChatScroll,
     tab.threadId,
     virtualizer,
+    writeScrollTop,
   ]);
 
   /** Coalesces Timeline growth into at most one bottom-follow write per animation frame. */
@@ -1402,18 +1479,40 @@ export function ChatView({ tab }: { tab: ChatTab }) {
           className="app-scrollbar h-full overflow-auto"
           style={{ overflowAnchor: 'none' }}
           onWheel={(event) => {
+            if (
+              !event.deltaY ||
+              chatChildConsumesScroll(event.target, event.currentTarget, event.deltaY)
+            )
+              return;
             interruptAutomaticPositioning();
             if (event.deltaY < 0) {
               followOutputRef.current = false;
               persistScroll({ followOutput: false }, true);
+              syncScrollButton();
             }
           }}
-          onTouchStart={() => {
+          onTouchStart={(event) => {
+            if (chatChildConsumesScroll(event.target, event.currentTarget)) return;
             interruptAutomaticPositioning();
             followOutputRef.current = false;
+            syncScrollButton();
           }}
-          onPointerDown={interruptAutomaticPositioning}
+          onPointerDown={(event) => {
+            if (!chatChildConsumesScroll(event.target, event.currentTarget))
+              interruptAutomaticPositioning();
+          }}
           onKeyDown={(event) => {
+            if (
+              event.target instanceof Element &&
+              event.target.closest('input, textarea, [contenteditable="true"]')
+            )
+              return;
+            const direction =
+              ['ArrowUp', 'PageUp', 'Home'].includes(event.key) ||
+              (event.key === ' ' && event.shiftKey)
+                ? -1
+                : 1;
+            if (chatChildConsumesScroll(event.target, event.currentTarget, direction)) return;
             if (
               ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
             ) {
@@ -1425,6 +1524,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             ) {
               followOutputRef.current = false;
               persistScroll({ followOutput: false }, true);
+              syncScrollButton();
             }
           }}
           onScroll={(event) => {
@@ -1447,16 +1547,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             previousScrollTopRef.current = viewport.scrollTop;
             followOutputRef.current = followOutput;
             finishProcessRef.current?.();
-            if (followOutput) {
-              clearTimeout(scrollButtonTimer.current);
-              scrollButtonTimer.current = undefined;
-              setShowScrollToBottom(false);
-            } else if (!scrollButtonTimer.current) {
-              scrollButtonTimer.current = setTimeout(() => {
-                setShowScrollToBottom(true);
-                scrollButtonTimer.current = undefined;
-              }, 150);
-            }
+            syncScrollButton();
             if (positioningCleanup.current) return;
             if (followOutput) {
               persistScroll({ followOutput: true }, wasFollowing !== followOutput);
@@ -2478,7 +2569,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
   return (
     <Message
       from={agentNotification ? 'assistant' : message.role}
-      animateIn={message.status === 'pending'}
+      animateIn={false}
       className="group/message"
     >
       <MessageContent>
