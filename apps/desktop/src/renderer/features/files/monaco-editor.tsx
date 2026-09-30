@@ -247,7 +247,16 @@ export function FileMonacoEditor({
   }, [language]);
 
   const handleMount = useCallback<OnMount>(
-    (instance) => {
+    (instance, monaco) => {
+      // Application routing owns these commands, including explicitly unassigned defaults.
+      for (const key of [
+        monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyF,
+        monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyH,
+        monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.KeyF,
+        monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
+      ]) {
+        instance.addCommand(key, () => undefined);
+      }
       editorRef.current = instance;
       // React state tracks only a primitive generation; the imperative Monaco instance remains Ref-owned.
       setEditorGeneration((generation) => generation + 1);

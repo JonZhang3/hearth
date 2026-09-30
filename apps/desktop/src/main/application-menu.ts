@@ -1,25 +1,38 @@
 import type { MenuItemConstructorOptions } from 'electron';
 
-/** Keeps native editing/window commands while removing development-only production commands. */
+/** App-owned bindings must never fall through to native window close or host reload/zoom. */
 export function createApplicationMenuTemplate(
   isPackaged: boolean,
   platform: NodeJS.Platform,
 ): MenuItemConstructorOptions[] | undefined {
-  if (!isPackaged) return undefined;
-
   return [
-    platform === 'darwin' ? { role: 'appMenu' } : { role: 'fileMenu' },
+    platform === 'darwin' ? { role: 'appMenu' } : { role: 'fileMenu', submenu: [{ role: 'quit' }] },
     { role: 'editMenu' },
     {
       label: 'View',
       submenu: [
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
+        ...(isPackaged
+          ? []
+          : [
+              { role: 'reload' as const, accelerator: '', registerAccelerator: false },
+              { role: 'forceReload' as const, accelerator: '', registerAccelerator: false },
+              { role: 'toggleDevTools' as const },
+            ]),
+        { role: 'resetZoom', accelerator: '', registerAccelerator: false },
+        { role: 'zoomIn', accelerator: '', registerAccelerator: false },
+        { role: 'zoomOut', accelerator: '', registerAccelerator: false },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],
     },
-    { role: 'windowMenu' },
+    {
+      role: 'windowMenu',
+      submenu: [
+        { role: 'minimize' },
+        { role: 'zoom' },
+        { role: 'close', accelerator: '', registerAccelerator: false },
+        ...(platform === 'darwin' ? [{ role: 'front' as const }] : []),
+      ],
+    },
   ];
 }

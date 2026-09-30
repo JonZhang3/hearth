@@ -1,3 +1,5 @@
+import { ApplicationShortcuts } from './features/shortcuts/application-shortcuts';
+import { useShortcutHandler } from './features/shortcuts/shortcut-dispatch';
 import { WorkspaceShell } from './features/shell/workspace-shell';
 import { Toaster } from '@hearth/ui/components/sonner';
 import { useTheme } from './theme/theme-provider';
@@ -27,6 +29,10 @@ export function App() {
   const activeView = useAppStore((state) => state.activeView);
   const workspaceLoading = useAppStore((state) => state.workspaceLoading);
   const [searchOpen, setSearchOpen] = useState(false);
+  useShortcutHandler('navigation.quickOpen', () => {
+    setSearchOpen((open) => !open);
+    return true;
+  });
   const openSearch = useCallback(() => setSearchOpen(true), []);
 
   useEffect(() => {
@@ -54,6 +60,7 @@ export function App() {
           </div>
         ) : null}
       </div>
+      <ApplicationShortcuts />
       <Toaster theme={resolvedTheme} richColors closeButton />
       <ChatContextTargetDialog />
       <GlobalSearchPalette open={searchOpen} onOpenChange={setSearchOpen} />

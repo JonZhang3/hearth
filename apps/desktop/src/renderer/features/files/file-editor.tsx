@@ -13,7 +13,6 @@ import { toast } from '@hearth/ui/components/sonner';
 
 import { useAppStore } from '../../store/app-store';
 import { desktopI18n } from '../../i18n';
-import { matchesKeyboardShortcut } from '../shortcuts/shortcut-registry';
 import { absoluteFilePath } from './file-path';
 import { detectLanguage, editorKind } from './language';
 import { MarkdownPreview } from './markdown-preview';
@@ -222,17 +221,6 @@ export function FileEditor({ tab, workspacePath }: { tab: FileTab; workspacePath
     if (autoSaveMode === 'on-focus-change' && dirty) void save();
   }, [autoSaveMode, dirty, save]);
 
-  useEffect(() => {
-    const platform = window.hearth.getPlatform();
-    const handleSaveShortcut = (event: KeyboardEvent): void => {
-      if (!matchesKeyboardShortcut('file.save', event, platform)) return;
-      event.preventDefault();
-      if (result?.kind === 'text' && dirty) void save();
-    };
-    window.addEventListener('keydown', handleSaveShortcut, true);
-    return () => window.removeEventListener('keydown', handleSaveShortcut, true);
-  }, [dirty, result?.kind, save]);
-
   const preview =
     result?.kind === 'text' && kind === 'markdown' && !markdownPreviewTooLarge ? (
       <MarkdownPreview
@@ -315,7 +303,11 @@ export function FileEditor({ tab, workspacePath }: { tab: FileTab; workspacePath
     );
 
   return (
-    <div className="file-editor-surface relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+    <div
+      data-editor-shortcut-surface
+      data-workspace-tab-anchor={tab.id}
+      className="file-editor-surface relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
+    >
       <div className="flex h-10 shrink-0 items-center gap-2 border-b px-2">
         <span
           className="file-scroll-surface min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-xs text-muted-foreground"

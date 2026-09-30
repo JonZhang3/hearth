@@ -1,3 +1,5 @@
+import { toast } from '@hearth/ui/components/sonner';
+import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
 import { RichTextPlugin } from '@lexical/react/LexicalRichTextPlugin';
@@ -666,6 +668,77 @@ function ComposerEditor(props: ChatComposerProps) {
     !uploading &&
     Boolean(props.value.trim() || doc?.images.length || doc?.files?.length || doc?.contexts.length);
   // Consume completion and send keys before Lexical inserts a paragraph or changes the active trigger.
+  useShortcutHandler('chat.focus', (context) => {
+    const root = editor.getRootElement();
+    const owner = root?.closest<HTMLElement>('[data-chat-thread]')?.dataset.chatThread;
+    const tab = useAppStore
+      .getState()
+      .workspaceSession?.tabs.find((tab) => tab.id === context.tabId);
+    if (tab?.kind !== 'chat' || tab.status !== 'ready' || tab.threadId !== owner) return false;
+    editor.focus();
+    return true;
+  });
+  const modeShortcutPending = useRef(false);
+  useShortcutHandler('chat.mode', (context) => {
+    if (!editor.getRootElement()?.contains(context.target) || trigger) return false;
+    const state = useAppStore.getState();
+    const snapshot = state.chatThreads[props.threadId]?.snapshot;
+    if (
+      snapshot?.capabilities?.plan !== true ||
+      props.loading ||
+      modeShortcutPending.current ||
+      state.chatThreads[props.threadId]?.configurationPendingFields?.includes('interactionMode')
+    )
+      return false;
+    const selected = state.providerEntries.find(
+      (entry) => entry.config.instanceId === snapshot.thread.providerInstanceId,
+    );
+    modeShortcutPending.current = true;
+    void (async () => {
+      try {
+        if (selected?.config.kind === 'opencode') {
+          const result = await window.hearth.chat.action(props.threadId, { action: 'resources' });
+          if (
+            result.action !== 'resources' ||
+            !result.resources.some(
+              (resource) => resource.kind === 'agent' && resource.name.toLowerCase() === 'plan',
+            )
+          )
+            return;
+        }
+        const current = useAppStore.getState().chatThreads[props.threadId]?.snapshot;
+        if (!current || current.thread.providerInstanceId !== snapshot.thread.providerInstanceId)
+          return;
+        await useAppStore
+          .getState()
+          .configureChatThread(props.threadId, {
+            field: 'interactionMode',
+            value: current.thread.interactionMode === 'plan' ? 'default' : 'plan',
+          });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : String(error));
+      } finally {
+        modeShortcutPending.current = false;
+      }
+    })();
+    return true;
+  });
+  useShortcutHandler('chat.stop', (context) => {
+    const tab = useAppStore
+      .getState()
+      .workspaceSession?.tabs.find((tab) => tab.id === context.tabId);
+    if (
+      tab?.kind !== 'chat' ||
+      tab.status !== 'ready' ||
+      tab.threadId !== props.threadId ||
+      trigger ||
+      !props.loading ||
+      (context.editable && !editor.getRootElement()?.contains(context.target))
+    )
+      return false;
+    props.onStop();
+    return true;
+  });
   keyHandler.current = (event) => {
     if (event.isComposing || editor.isComposing()) return false;
     if (

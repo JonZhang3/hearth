@@ -1,3 +1,4 @@
+import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import {
   ArrowDown01Icon,
   ArrowRight01Icon,
@@ -18,7 +19,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useTranslation } from 'react-i18next';
 import type { editor } from 'monaco-editor';
 
-import { matchesKeyboardShortcut } from '../shortcuts/shortcut-registry';
 import {
   getMonacoFindController,
   isValidMonacoFindRegex,
@@ -85,6 +85,34 @@ export function MonacoFindWidget({
     });
   }, []);
 
+  useShortcutHandler('editor.find', (context) => {
+    if (
+      !instance ||
+      !controller ||
+      !context.target ||
+      !instance.getContainerDomNode().closest('.file-monaco-editor-host')?.contains(context.target)
+    )
+      return false;
+    void instance
+      .getAction('actions.find')
+      ?.run()
+      .then(() => focusInput('find'));
+    return true;
+  });
+  useShortcutHandler('editor.replace', (context) => {
+    if (
+      !instance ||
+      !controller ||
+      !context.target ||
+      !instance.getContainerDomNode().closest('.file-monaco-editor-host')?.contains(context.target)
+    )
+      return false;
+    void instance
+      .getAction('editor.action.startFindReplaceAction')
+      ?.run()
+      .then(() => focusInput('replace'));
+    return true;
+  });
   useEffect(() => {
     if (!controller) return;
     setSnapshot(readMonacoFindSnapshot(controller));
@@ -107,25 +135,6 @@ export function MonacoFindWidget({
 
     /** Keeps native editor shortcuts active while routing focus into the custom inputs. */
     const onKeyDown = (event: KeyboardEvent): void => {
-      const shortcut = matchesKeyboardShortcut('editor.find', event, platform)
-        ? 'find'
-        : matchesKeyboardShortcut('editor.replace', event, platform)
-          ? 'replace'
-          : null;
-      if (shortcut) {
-        event.preventDefault();
-        event.stopPropagation();
-        const actionId =
-          shortcut === 'find' ? 'actions.find' : 'editor.action.startFindReplaceAction';
-        const action = instance.getAction(actionId);
-        if (!action) return;
-        void action.run().then(() => {
-          const current = readMonacoFindSnapshot(controller);
-          focusInput(shortcut === 'replace' && current.searchString ? 'replace' : 'find');
-        });
-        return;
-      }
-
       const current = snapshotRef.current;
       if (!current.isRevealed || !panelRef.current?.contains(event.target as Node)) return;
       const targetIsFind = event.target === findInputRef.current;

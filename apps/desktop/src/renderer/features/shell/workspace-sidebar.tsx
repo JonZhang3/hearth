@@ -1,3 +1,5 @@
+import { shortcutIndex } from '../shortcuts/shortcut-registry';
+import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import {
   ContextMenu,
   ContextMenuTrigger,
@@ -1646,6 +1648,39 @@ export function WorkspaceSidebar({
       }),
     [projects, collapsedProjects, closingProjects],
   );
+  const navigateWorkspaceShortcut = (
+    id: 'workspace.previous' | 'workspace.next' | 'workspace.index',
+    key: string,
+    code?: string,
+  ) => {
+    const entries = projectRows.flatMap((row) => (row.workspace ? [row.workspace] : []));
+    const current = entries.findIndex(
+      (workspace) => workspace.id === useAppStore.getState().application?.currentWorkspaceId,
+    );
+    const index =
+      id === 'workspace.index'
+        ? shortcutIndex({ key, code })
+        : (current + (id === 'workspace.next' ? 1 : -1) + entries.length) % entries.length;
+    if (entries[index]) void onSelectWorkspace(entries[index]);
+    return true;
+  };
+  useShortcutHandler('workspace.previous', (_context, event) =>
+    navigateWorkspaceShortcut('workspace.previous', event.key, event.code),
+  );
+  useShortcutHandler('workspace.next', (_context, event) =>
+    navigateWorkspaceShortcut('workspace.next', event.key, event.code),
+  );
+  useShortcutHandler('workspace.index', (_context, event) =>
+    navigateWorkspaceShortcut('workspace.index', event.key, event.code),
+  );
+  useShortcutHandler('workspace.new', () => {
+    const current = projects.find(
+      (entry) => entry.project.id === useAppStore.getState().application?.currentProjectId,
+    );
+    if (!current || current.project.vcs !== 'git') return false;
+    void openWorkspaceCreate(current);
+    return true;
+  });
   const workspaceRemovalBlockers = removeWorkspaceState?.inspection?.blockers ?? [];
   const projectRemovalBlockers = removeProjectState?.inspection?.blockers ?? [];
 

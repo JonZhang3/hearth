@@ -10,8 +10,14 @@ function collectRoles(items: readonly MenuItemConstructorOptions[]): string[] {
 }
 
 describe('application menu', () => {
-  test('keeps the Electron development menu unchanged', () => {
-    expect(createApplicationMenuTemplate(false, 'darwin')).toBeUndefined();
+  test('keeps developer tools but disables host reload and close accelerators on every platform', () => {
+    for (const platform of ['darwin', 'win32', 'linux'] as const) {
+      const template = createApplicationMenuTemplate(false, platform)!;
+      expect(collectRoles(template)).toContain('toggleDevTools');
+      const items = template.flatMap((item) => (Array.isArray(item.submenu) ? item.submenu : []));
+      for (const role of ['close', 'reload', 'forceReload', 'resetZoom', 'zoomIn', 'zoomOut'])
+        expect(items.find((item) => item.role === role)?.registerAccelerator).toBe(false);
+    }
   });
 
   test('removes reload and DevTools commands from packaged builds', () => {

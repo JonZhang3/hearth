@@ -1,3 +1,10 @@
+import {
+  SettingsPageHeader,
+  SettingsSearchInput,
+  SettingsSectionPanel,
+  SettingsRow,
+} from './settings-section';
+import { ShortcutSettings } from '../shortcuts/shortcut-settings';
 import { ArchivedChatsSettings } from './archived-chats-settings';
 import { Archive02Icon } from '@hugeicons/core-free-icons';
 import {
@@ -26,6 +33,7 @@ import {
   GitCompareArrowsIcon,
   FolderOpenIcon,
   InformationCircleIcon,
+  KeyboardIcon,
   LayoutTwoColumnIcon,
   LayoutTwoRowIcon,
   Loading03Icon,
@@ -203,6 +211,7 @@ const SECTIONS: ReadonlyArray<{ id: SettingsSection; icon: SettingsIcon }> = [
   { id: 'general', icon: Settings02Icon },
   { id: 'notifications', icon: Notification01Icon },
   { id: 'appearance', icon: PaintBoardIcon },
+  { id: 'shortcuts', icon: KeyboardIcon },
   { id: 'git-source-control', icon: GitCompareArrowsIcon },
   { id: 'providers', icon: BotIcon },
   { id: 'skills', icon: BookOpen02Icon },
@@ -319,7 +328,13 @@ export function SettingsPage() {
             className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-6 pb-20 sm:p-8 sm:pb-20"
           >
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+              {['general', 'notifications', 'appearance', 'git-source-control'].includes(
+                section,
+              ) ? (
+                <SettingsPageHeader title={t(`settings.sections.${section}`)} />
+              ) : null}
               {section === 'archived-chats' ? <ArchivedChatsSettings /> : null}
+              {section === 'shortcuts' ? <ShortcutSettings /> : null}
               {section === 'general' ? <GeneralSettings /> : null}
               {section === 'notifications' ? <NotificationSettings /> : null}
               {section === 'appearance' ? <AppearanceSettings /> : null}
@@ -495,7 +510,7 @@ function GeneralSettings() {
 
   return (
     <>
-      <SettingsSection title={t('settings.sections.general')}>
+      <SettingsSectionPanel>
         <SettingsRow
           id="general-language"
           label={t('settings.language.title')}
@@ -615,7 +630,7 @@ function GeneralSettings() {
             </SelectContent>
           </Select>
         </SettingsRow>
-      </SettingsSection>
+      </SettingsSectionPanel>
     </>
   );
 }
@@ -679,9 +694,8 @@ function NotificationSettings() {
   };
 
   return (
-    <SettingsSection
+    <SettingsSectionPanel
       id="notifications-system-permission"
-      title={t('settings.sections.notifications')}
       notice={
         <NotificationPermissionNotice
           presentation={permissionPresentation}
@@ -789,7 +803,7 @@ function NotificationSettings() {
           aria-label={t('settings.notifications.question')}
         />
       </SettingsRow>
-    </SettingsSection>
+    </SettingsSectionPanel>
   );
 }
 
@@ -878,7 +892,7 @@ function AppearanceSettings() {
   );
 
   return (
-    <SettingsSection title={t('settings.sections.appearance')}>
+    <SettingsSectionPanel>
       <SettingsRow
         id="appearance-theme"
         label={t('settings.theme.title')}
@@ -964,7 +978,7 @@ function AppearanceSettings() {
           onChange={setCodeFontSize}
         />
       </SettingsRow>
-    </SettingsSection>
+    </SettingsSectionPanel>
   );
 }
 
@@ -997,7 +1011,7 @@ function GitSourceControlSettings() {
   );
 
   return (
-    <SettingsSection title={t('settings.sections.git-source-control')}>
+    <SettingsSectionPanel>
       <SettingsRow
         id="git-source-control-default-layout"
         label={t('settings.gitSourceControl.defaultDiffLayoutTitle')}
@@ -1089,7 +1103,7 @@ function GitSourceControlSettings() {
           }}
         />
       ) : null}
-    </SettingsSection>
+    </SettingsSectionPanel>
   );
 }
 
@@ -1206,13 +1220,54 @@ function ProviderSettings() {
 
   return (
     <div className="flex flex-col gap-8">
+      <SettingsPageHeader
+        title={t('settings.sections.providers')}
+        actions={
+          <>
+            {latestCheckedAt ? (
+              <span className="text-muted-foreground">
+                {t('settings.providers.lastChecked', {
+                  time: new Date(latestCheckedAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  }),
+                })}
+              </span>
+            ) : null}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={refreshingAll || refreshingOne}
+                  aria-label={t('settings.providers.refreshAll')}
+                  onClick={() => void refreshProviders()}
+                >
+                  <HugeiconsIcon
+                    icon={Refresh01Icon}
+                    className={cn(refreshingAll && 'animate-spin')}
+                    aria-hidden="true"
+                  />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent
+                className="settings-ui-font-size pointer-events-none"
+                side="bottom"
+                sideOffset={6}
+              >
+                {t('settings.providers.refreshAll')}
+              </TooltipContent>
+            </Tooltip>
+          </>
+        }
+      />
       {error ? (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
 
-      <SettingsSection title={t('settings.providers.general')}>
+      <SettingsSectionPanel title={t('settings.providers.general')}>
         <SettingsRow
           id="provider-default-chat-model"
           label={t('settings.providers.defaultChatModel')}
@@ -1269,49 +1324,9 @@ function ProviderSettings() {
             }
           />
         </SettingsRow>
-      </SettingsSection>
+      </SettingsSectionPanel>
 
-      <SettingsSection
-        title={t('settings.sections.providers')}
-        headerAction={
-          <div className="flex items-center gap-2">
-            {latestCheckedAt ? (
-              <span className="text-muted-foreground">
-                {t('settings.providers.lastChecked', {
-                  time: new Date(latestCheckedAt).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  }),
-                })}
-              </span>
-            ) : null}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={refreshingAll || refreshingOne}
-                  aria-label={t('settings.providers.refreshAll')}
-                  onClick={() => void refreshProviders()}
-                >
-                  <HugeiconsIcon
-                    icon={Refresh01Icon}
-                    className={cn(refreshingAll && 'animate-spin')}
-                    aria-hidden="true"
-                  />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent
-                className="settings-ui-font-size pointer-events-none"
-                side="bottom"
-                sideOffset={6}
-              >
-                {t('settings.providers.refreshAll')}
-              </TooltipContent>
-            </Tooltip>
-          </div>
-        }
-      >
+      <SettingsSectionPanel title={t('settings.sections.providers')}>
         {loading && entries.length === 0 ? (
           <div className="space-y-3 p-5" aria-label={t('settings.providers.loading')}>
             <Skeleton className="h-10 w-full" />
@@ -1323,11 +1338,11 @@ function ProviderSettings() {
         ) : (
           <p className="p-5 text-muted-foreground">{t('settings.providers.empty')}</p>
         )}
-      </SettingsSection>
+      </SettingsSectionPanel>
 
-      <SettingsSection id="provider-accounts" title={t('settings.providerAccounts.title')}>
+      <SettingsSectionPanel id="provider-accounts" title={t('settings.providerAccounts.title')}>
         <ProviderAccountsSectionContent />
-      </SettingsSection>
+      </SettingsSectionPanel>
     </div>
   );
 }
@@ -1398,55 +1413,56 @@ function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
 
   return (
     <div className="flex flex-col gap-8">
-      <header id="skills-overview" tabIndex={-1} className="scroll-mt-24 space-y-6 outline-none">
-        <div className="space-y-2">
-          <h1 className="text-2xl font-semibold tracking-tight">{t('settings.skills.title')}</h1>
-          <p className="max-w-2xl text-muted-foreground">{t('settings.skills.description')}</p>
-        </div>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <span className="shrink-0 text-[length:var(--ui-font-size)] font-normal text-muted-foreground tabular-nums">
-            {t('settings.skills.count', { count: inventory?.skills.length ?? 0 })}
-          </span>
-          <InputGroup className="min-w-0 flex-1">
-            <InputGroupAddon>
-              <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
-            </InputGroupAddon>
-            <InputGroupInput
-              value={filter}
-              placeholder={t('settings.skills.filterPlaceholder')}
-              aria-label={t('settings.skills.filterPlaceholder')}
-              onChange={(event) => setFilter(event.target.value)}
-            />
-          </InputGroup>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                disabled={loading}
-                aria-label={t('settings.skills.refresh')}
-                onClick={() => void loadSkills(true)}
-              >
-                <HugeiconsIcon
-                  icon={Refresh01Icon}
-                  className={cn(loading && 'animate-spin')}
-                  aria-hidden="true"
-                />
+      <div
+        id="skills-overview"
+        tabIndex={-1}
+        className="scroll-mt-24 flex flex-col gap-8 outline-none"
+      >
+        <SettingsPageHeader
+          title={t('settings.skills.title')}
+          description={t('settings.skills.description')}
+          actions={
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={loading}
+                    aria-label={t('settings.skills.refresh')}
+                    onClick={() => void loadSkills(true)}
+                  >
+                    <HugeiconsIcon
+                      icon={Refresh01Icon}
+                      className={cn(loading && 'animate-spin')}
+                      aria-hidden="true"
+                    />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent
+                  className="settings-ui-font-size pointer-events-none"
+                  side="bottom"
+                  sideOffset={6}
+                >
+                  {t('settings.skills.refresh')}
+                </TooltipContent>
+              </Tooltip>
+              <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
+                <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
+                {t('settings.skills.add')}
               </Button>
-            </TooltipTrigger>
-            <TooltipContent
-              className="settings-ui-font-size pointer-events-none"
-              side="bottom"
-              sideOffset={6}
-            >
-              {t('settings.skills.refresh')}
-            </TooltipContent>
-          </Tooltip>
-          <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
-            <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
-            {t('settings.skills.add')}
-          </Button>
-        </div>
+            </>
+          }
+        />
+        <SettingsSearchInput
+          value={filter}
+          placeholder={t('settings.skills.filterPlaceholder')}
+          aria-label={t('settings.skills.filterPlaceholder')}
+          onChange={(event) => setFilter(event.target.value)}
+        />
+        <p className="text-muted-foreground tabular-nums">
+          {t('settings.skills.count', { count: inventory?.skills.length ?? 0 })}
+        </p>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <ToggleGroup
             type="single"
@@ -1537,7 +1553,7 @@ function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
             </AlertDescription>
           </Alert>
         ) : null}
-      </header>
+      </div>
 
       {loading && !inventory ? (
         <div className="space-y-3" aria-label={t('settings.skills.loading')}>
@@ -1554,7 +1570,7 @@ function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
       ) : null}
 
       {groups.map(({ scope, skills }) => (
-        <SettingsSection
+        <SettingsSectionPanel
           key={scope}
           title={t(`settings.skills.groups.${scope}`, { count: skills.length })}
         >
@@ -1595,7 +1611,7 @@ function SkillsSettings({ inventory, onInventoryChange }: SkillsSettingsProps) {
               </button>
             );
           })}
-        </SettingsSection>
+        </SettingsSectionPanel>
       ))}
 
       <SkillDetailDialog
@@ -2576,84 +2592,6 @@ function AutoSaveTextareaRow({
         }}
       />
     </SettingsRow>
-  );
-}
-
-interface SettingsSectionProps {
-  id?: string;
-  title: ReactNode;
-  headerAction?: ReactNode;
-  notice?: ReactNode;
-  children: ReactNode;
-}
-
-/** Groups related settings into one visually bounded section. */
-function SettingsSection({ id, title, headerAction, notice, children }: SettingsSectionProps) {
-  return (
-    <section
-      id={id}
-      tabIndex={id ? -1 : undefined}
-      className="scroll-mt-24 flex flex-col gap-2.5 outline-none"
-    >
-      <div className="flex min-h-5 items-center justify-between gap-4 px-1">
-        <h2 className="flex min-w-0 items-center gap-2 font-normal tracking-normal text-foreground/50">
-          <span className="inline-block h-px w-3 shrink-0 bg-border" aria-hidden="true" />
-          {title}
-        </h2>
-        {headerAction ? (
-          <div className="flex shrink-0 items-center justify-end">{headerAction}</div>
-        ) : null}
-      </div>
-      {notice}
-      <div className="relative overflow-visible rounded-2xl border bg-card text-card-foreground shadow-sm/4">
-        {children}
-      </div>
-    </section>
-  );
-}
-
-interface SettingsRowProps {
-  id: string;
-  label: ReactNode;
-  description?: ReactNode;
-  stacked?: boolean;
-  children: ReactNode;
-}
-
-/** Provides the shared label, description, and control alignment for one setting. */
-function SettingsRow({ id, label, description, stacked = false, children }: SettingsRowProps) {
-  return (
-    <div
-      id={id}
-      tabIndex={-1}
-      className="scroll-mt-24 border-t border-border/60 px-4 py-3.5 outline-none first:border-t-0 sm:px-5"
-    >
-      <div
-        className={cn(
-          'flex flex-col gap-3',
-          !stacked && 'sm:flex-row sm:items-center sm:justify-between',
-        )}
-      >
-        <div className="min-w-0 flex-1 space-y-1">
-          <h3 id={`${id}-label`} className="font-normal tracking-normal text-foreground">
-            {label}
-          </h3>
-          {description ? (
-            <p className="settings-setting-description leading-5 text-muted-foreground/80">
-              {description}
-            </p>
-          ) : null}
-        </div>
-        <div
-          className={cn(
-            'flex w-full shrink-0 items-center',
-            !stacked && 'sm:w-auto sm:justify-end',
-          )}
-        >
-          {children}
-        </div>
-      </div>
-    </div>
   );
 }
 

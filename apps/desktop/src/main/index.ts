@@ -1,3 +1,4 @@
+import { BrowserShortcutPolicySchema } from '@hearth/contracts';
 import {
   app,
   BrowserWindow,
@@ -1093,6 +1094,11 @@ function registerDesktopHandlers(): void {
       session: ApplicationSessionSchema.parse(session),
     }),
   );
+  ipcMain.handle('hearth:browser:shortcut-policy', (event, value: unknown) => {
+    assertTrustedSender(event);
+    browserGuests.setShortcutPolicy(event.sender, BrowserShortcutPolicySchema.parse(value));
+    return null;
+  });
   ipcMain.handle('hearth:browser:register', async (event, input: unknown) => {
     assertTrustedSender(event);
     await browserGuests.register(event.sender, BrowserGuestRegistrationSchema.parse(input));
@@ -2071,6 +2077,11 @@ function createWindow(): void {
   });
   if (initialState.maximized) window.maximize();
   mainWindow = window;
+  window.webContents.on('before-input-event', (_event, input) => {
+    window.webContents.setIgnoreMenuShortcuts(
+      browserGuests.suppressHostMenuShortcut(window.webContents, input),
+    );
+  });
   const detachNativeTextContextMenu = installNativeTextContextMenu(window.webContents, window);
   window.once('closed', detachNativeTextContextMenu);
   window.once('ready-to-show', () => {

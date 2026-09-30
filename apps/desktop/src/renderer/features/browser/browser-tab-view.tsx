@@ -1,3 +1,4 @@
+import { useShortcutHandler, type ShortcutContext } from '../shortcuts/shortcut-dispatch';
 import {
   ArrowLeft02Icon,
   ArrowRight02Icon,
@@ -60,7 +61,6 @@ import { useAppStore } from '../../store/app-store';
 import { useBrowserWorkspaceState } from './browser-workspace-state';
 import { replaceBrowserAnnotationInChatDraft } from './browser-annotation-chat-draft';
 import { ContentFindBar } from '../shortcuts/content-find-bar';
-import { matchesKeyboardShortcut } from '../shortcuts/shortcut-registry';
 
 const ZOOM_STEP = 0.1;
 const NAVIGATION_METADATA_DELAY_MS = 250;
@@ -204,6 +204,53 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   const removeBrowserRecentEntry = useAppStore((state) => state.removeBrowserRecentEntry);
   const [displayUrl, setDisplayUrl] = useState(tab.url);
   const [address, setAddress] = useState(tab.url === 'about:blank' ? '' : tab.url);
+  const acceptsShortcut = (context: ShortcutContext) => visible && context.tabId === tab.id;
+  useShortcutHandler('browser.find', (context) => {
+    if (!acceptsShortcut(context)) return false;
+    setFindOpen(true);
+    return true;
+  });
+  useShortcutHandler('browser.address', (context) => {
+    if (!acceptsShortcut(context)) return false;
+    addressRef.current?.focus();
+    addressRef.current?.select();
+    return true;
+  });
+  useShortcutHandler('browser.reload', (context) => {
+    if (!acceptsShortcut(context)) return false;
+    void runCommand({ tabId: tab.id, action: 'reload' });
+    return true;
+  });
+  useShortcutHandler('browser.hardReload', (context) => {
+    if (!acceptsShortcut(context)) return false;
+    void runCommand({ tabId: tab.id, action: 'hard-reload' });
+    return true;
+  });
+  useShortcutHandler('browser.back', (context) => {
+    if (!acceptsShortcut(context)) return false;
+    void runCommand({ tabId: tab.id, action: 'back' });
+    return true;
+  });
+  useShortcutHandler('browser.forward', (context) => {
+    if (!acceptsShortcut(context)) return false;
+    void runCommand({ tabId: tab.id, action: 'forward' });
+    return true;
+  });
+  useShortcutHandler('browser.zoomIn', (context) => {
+    if (!acceptsShortcut(context)) return false;
+    changeZoom(tab.zoom + ZOOM_STEP);
+    return true;
+  });
+  useShortcutHandler('browser.zoomOut', (context) => {
+    if (!acceptsShortcut(context)) return false;
+    changeZoom(tab.zoom - ZOOM_STEP);
+    return true;
+  });
+  useShortcutHandler('browser.zoomReset', (context) => {
+    if (!acceptsShortcut(context)) return false;
+    changeZoom(1);
+    return true;
+  });
   const [inputFocused, setInputFocused] = useState(false);
   const [loading, setLoading] = useState(false);
   const [guestReady, setGuestReady] = useState(false);
@@ -792,14 +839,9 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
 
   return (
     <div
+      data-workspace-tab-anchor={tab.id}
+      data-browser-shortcut-surface
       className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background"
-      onKeyDownCapture={(event) => {
-        if (matchesKeyboardShortcut('browser.find', event, window.hearth.getPlatform())) {
-          event.preventDefault();
-          event.stopPropagation();
-          setFindOpen(true);
-        }
-      }}
     >
       {captureFlash ? (
         <div

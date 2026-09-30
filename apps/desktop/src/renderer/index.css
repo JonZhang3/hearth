@@ -235,6 +235,11 @@ body,
   font-size: var(--ui-font-size);
 }
 
+.settings-ui-font-size .settings-page-title {
+  font-size: calc(var(--ui-font-size) * 2);
+  line-height: 1.2;
+}
+
 .settings-ui-font-size .settings-setting-description,
 .settings-ui-font-size .settings-setting-description * {
   font-size: calc(var(--ui-font-size) - 2px);

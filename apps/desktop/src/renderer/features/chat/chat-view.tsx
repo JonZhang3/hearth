@@ -1469,6 +1469,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   return (
     <section
       ref={chatViewRef}
+      data-workspace-tab-anchor={tab.id}
       data-chat-thread={tab.threadId}
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
     >

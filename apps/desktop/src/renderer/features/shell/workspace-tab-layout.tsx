@@ -1,3 +1,4 @@
+import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
 import type {
   WorkspaceSession,
   WorkspaceTab,
@@ -350,7 +351,10 @@ function DraggableTabFrame({
       <ContextMenuContent>
         {preview ? (
           <ContextMenuGroup>
-            <ContextMenuItem onSelect={onPin}>{t('workspace.pinTab')}</ContextMenuItem>
+            <ContextMenuItem onSelect={onPin}>
+              {t('workspace.pinTab')}
+              <ShortcutKbd className="ml-auto" commandId="tab.pin" />
+            </ContextMenuItem>
           </ContextMenuGroup>
         ) : null}
         {preview && hasMoveActions ? <ContextMenuSeparator /> : null}
@@ -396,7 +400,10 @@ function DraggableTabFrame({
         ) : null}
         {hasMoveActions ? <ContextMenuSeparator /> : null}
         <ContextMenuGroup>
-          <ContextMenuItem onSelect={onClose}>{t('workspace.closeTab')}</ContextMenuItem>
+          <ContextMenuItem onSelect={onClose}>
+            {t('workspace.closeTab')}
+            <ShortcutKbd className="ml-auto" commandId="tab.close" />
+          </ContextMenuItem>
         </ContextMenuGroup>
       </ContextMenuContent>
     </ContextMenu>

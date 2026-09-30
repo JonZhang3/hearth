@@ -3,6 +3,8 @@ import {
   ApplicationSessionSchema,
   AvailableExternalApplicationSchema,
   BrowserGuestRegistrationSchema,
+  BrowserShortcutPolicySchema,
+  BrowserShortcutEventSchema,
   BrowserPreviewFrameSchema,
   ChatAttachmentImportResultSchema,
   ChatDraftDocumentSchema,
@@ -1699,5 +1701,35 @@ describe('runtime contracts', () => {
     expect(parse('-resume')).toBeFalse();
     expect(parse('   ')).toBeFalse();
     expect(parse('session\ncommand')).toBeFalse();
+  });
+});
+
+describe('browser keyboard contracts', () => {
+  test('accepts only single combinations and rejects malformed modifiers and guest identifiers', () => {
+    const step = { key: 'k', modifiers: ['meta'] };
+    const policy = {
+      recording: false,
+      bindings: [{ id: 'tab.new', guest: true, chord: [step] }],
+    };
+    expect(BrowserShortcutPolicySchema.safeParse(policy).success).toBe(true);
+    expect(
+      BrowserShortcutPolicySchema.safeParse({
+        ...policy,
+        bindings: [{ ...policy.bindings[0], chord: [step, step] }],
+      }).success,
+    ).toBe(false);
+    expect(
+      BrowserShortcutPolicySchema.safeParse({
+        ...policy,
+        bindings: [{ ...policy.bindings[0], chord: [{ key: 'k', modifiers: ['invalid'] }] }],
+      }).success,
+    ).toBe(false);
+    expect(
+      BrowserShortcutEventSchema.safeParse({
+        tabId: 'tab',
+        webContentsId: -1,
+        input: { key: 'k', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false },
+      }).success,
+    ).toBe(false);
   });
 });

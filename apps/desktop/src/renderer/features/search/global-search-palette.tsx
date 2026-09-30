@@ -37,7 +37,6 @@ import { useShallow } from 'zustand/react/shallow';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { useAppStore } from '../../store/app-store';
 import { terminalSessionDisplayTitle } from '../providers/provider-presentation';
-import { matchesKeyboardShortcut } from '../shortcuts/shortcut-registry';
 import { getTabDisplayTitle } from '../workspace/tab-titles';
 
 const TAB_RESULT_LIMIT = 12;
@@ -79,18 +78,6 @@ export function GlobalSearchPalette({
   open: boolean;
   onOpenChange(open: boolean): void;
 }) {
-  useEffect(() => {
-    const platform = window.hearth.getPlatform();
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.repeat || !matchesKeyboardShortcut('navigation.quickOpen', event, platform)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      onOpenChange(!open);
-    };
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [onOpenChange, open]);
-
   return open ? <GlobalSearchContent open={open} onOpenChange={onOpenChange} /> : null;
 }
 
@@ -305,7 +292,7 @@ function GlobalSearchContent({
       description={t('quickSearch.description')}
       className="top-[20%] sm:max-w-2xl"
     >
-      <Command shouldFilter={false}>
+      <Command data-shortcut-search shouldFilter={false}>
         <CommandInput
           autoFocus
           value={query}

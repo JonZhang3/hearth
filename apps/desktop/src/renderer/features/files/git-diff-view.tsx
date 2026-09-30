@@ -8,7 +8,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useAppStore } from '../../store/app-store';
-import { matchesKeyboardShortcut } from '../shortcuts/shortcut-registry';
 import { detectLanguage } from './language';
 import { FileDiffViewer, UnifiedPatchViewer, type TurnDiffPresentation } from './diff-viewer';
 import { isEditableGitDiffSource } from './git-diff-edit-state';
@@ -202,18 +201,6 @@ export function SingleGitDiffView({
     if (dirty) void saveWorkingCopy(tab.id);
   }, [dirty, saveWorkingCopy, tab.id]);
 
-  useEffect(() => {
-    if (!editable) return;
-    const platform = window.hearth.getPlatform();
-    const handleSaveShortcut = (event: KeyboardEvent): void => {
-      if (!matchesKeyboardShortcut('file.save', event, platform)) return;
-      event.preventDefault();
-      save();
-    };
-    window.addEventListener('keydown', handleSaveShortcut, true);
-    return () => window.removeEventListener('keydown', handleSaveShortcut, true);
-  }, [editable, save]);
-
   const sourceSummary = gitDiffSourceSummary(tab.source);
   const sourceLabel =
     sourceSummary.key === 'sourceControl.comparisonAgainst'
@@ -225,7 +212,7 @@ export function SingleGitDiffView({
   if (state.status === 'loading') return <Skeleton className="m-4 min-h-0 flex-1" />;
   if (state.status === 'patch') {
     return (
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div data-editor-shortcut-surface data-workspace-tab-anchor={tab.id} className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-2">
           <span
             className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground"
@@ -260,7 +247,7 @@ export function SingleGitDiffView({
     );
   }
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+    <div data-editor-shortcut-surface data-workspace-tab-anchor={tab.id} className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {workingCopy?.conflict && conflictContent !== undefined ? (
         <div className="flex shrink-0 items-center gap-2 border-b bg-muted px-3 py-2 text-xs">
           <span className="mr-auto">{t('editor.saveConflict')}</span>

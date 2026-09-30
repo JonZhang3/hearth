@@ -1,3 +1,5 @@
+import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
+import { ShortcutKbd } from '../shortcuts/shortcut-kbd';
 import {
   useCallback,
   useEffect,
@@ -96,7 +98,6 @@ import { workspaceNeedsFileWatch, workspaceNeedsGitWatch } from '../files/file-w
 import { useWorkspaceFileWatch } from '../files/use-workspace-file-watch';
 import { useWorkspaceGitWatch } from '../files/use-workspace-git-watch';
 import { AddProjectPalette } from '../projects/add-project-palette';
-import { matchesKeyboardShortcut } from '../shortcuts/shortcut-registry';
 import {
   MIN_WORKSPACE_MAIN_WIDTH,
   clampSidebarWidth,
@@ -153,7 +154,7 @@ function openCreateResourceMenu(event: ReactMouseEvent<HTMLButtonElement>): void
 }
 
 /** Owns one Group-local resource menu so multiple split headers do not share open state. */
-function CreateResourceControl({
+export function CreateResourceControl({
   groupId,
   onCreate,
   onCreateProviderTerminal,
@@ -171,11 +172,25 @@ function CreateResourceControl({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  useShortcutHandler('tab.new', (context) => {
+    const session = useAppStore.getState().workspaceSession;
+    const group =
+      context.groupId ??
+      session?.tabGroups.find((group) => group.tabIds.includes(context.tabId ?? ''))?.id ??
+      session?.focusedGroupId;
+    if (group !== groupId || !triggerRef.current) return false;
+    openCreateResourceMenu({
+      currentTarget: triggerRef.current,
+    } as ReactMouseEvent<HTMLButtonElement>);
+    return true;
+  });
   return (
     <ContextMenu open={open} onOpenChange={setOpen}>
       <ContextMenuTrigger asChild>
         <Button
           className={cn('window-no-drag shrink-0', TOOLBAR_ICON_BUTTON_CLASS)}
+          ref={triggerRef}
           aria-label={t('workspace.createResource')}
           aria-expanded={open}
           aria-haspopup="menu"
@@ -193,6 +208,10 @@ function CreateResourceControl({
             <ContextMenuItem key={action.kind} onSelect={() => onCreate(action.kind, groupId)}>
               <HugeiconsIcon icon={action.icon} aria-hidden="true" strokeWidth={1.75} />
               {t(TAB_TITLE_KEYS[action.kind])}
+              <ShortcutKbd
+                className="ml-auto"
+                commandId={`tab.${action.kind}` as 'tab.chat' | 'tab.terminal' | 'tab.browser'}
+              />
             </ContextMenuItem>
           ))}
         </ContextMenuGroup>
@@ -244,17 +263,18 @@ function WorkspaceSidebarShortcut() {
   const { toggleSidebar } = useSidebar();
   const active = useAppStore((state) => state.activeView === 'workbench');
 
-  useEffect(() => {
-    if (!active) return;
-    const platform = window.hearth.getPlatform();
-    const handleSidebarShortcut = (event: KeyboardEvent): void => {
-      if (!matchesKeyboardShortcut('view.toggleSidebar', event, platform)) return;
-      event.preventDefault();
-      toggleSidebar();
-    };
-    window.addEventListener('keydown', handleSidebarShortcut);
-    return () => window.removeEventListener('keydown', handleSidebarShortcut);
-  }, [active, toggleSidebar]);
+  useShortcutHandler('view.toggleSidebar', () => {
+    if (!active) return false;
+    toggleSidebar();
+    return true;
+  });
+  useShortcutHandler('view.toggleSidebars', () => {
+    if (!active) return false;
+    toggleSidebar();
+    const state = useAppStore.getState();
+    void state.setWorkspaceSidebarVisible(!state.workspaceSession?.sidebar.visible);
+    return true;
+  });
 
   return null;
 }

@@ -1,3 +1,4 @@
+import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import { requestChatContext } from '../chat/chat-context-target';
 import { WorkspaceIdSchema } from '@hearth/contracts';
 import { DiffEditor, type DiffOnMount } from '@monaco-editor/react';
@@ -158,6 +159,23 @@ export function FileDiffViewer({
   );
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<editor.IStandaloneDiffEditor | null>(null);
+  useShortcutHandler('editor.find', (context) => {
+    if (!context.target || !hostRef.current?.contains(context.target)) return false;
+    const target =
+      focusedSideRef.current === 'original'
+        ? editorRef.current?.getOriginalEditor()
+        : editorRef.current?.getModifiedEditor();
+    void target?.getAction('actions.find')?.run();
+    return !!target;
+  });
+  useShortcutHandler('editor.replace', (context) => {
+    if (!context.target || !hostRef.current?.contains(context.target) || !editable) return false;
+    void editorRef.current
+      ?.getModifiedEditor()
+      .getAction('editor.action.startFindReplaceAction')
+      ?.run();
+    return !!editorRef.current;
+  });
   const focusedSideRef = useRef<'original' | 'modified'>('modified');
   const onContentChangeRef = useRef(onContentChange);
   const onBlurRef = useRef(onBlur);
@@ -193,7 +211,16 @@ export function FileDiffViewer({
     setHasChanges(false);
   }, [oversized, ready]);
   const handleMount = useCallback<DiffOnMount>(
-    (instance) => {
+    (instance, monaco) => {
+      for (const editor of [instance.getOriginalEditor(), instance.getModifiedEditor()]) {
+        for (const key of [
+          monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyF,
+          monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyH,
+          monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.KeyF,
+          monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
+        ])
+          editor.addCommand(key, () => undefined);
+      }
       scrollbarCleanupRef.current?.();
       const host = hostRef.current;
       if (!host) return;

@@ -1,3 +1,8 @@
+import { type BrowserShortcutPolicy } from '@hearth/contracts';
+import {
+  matchesBinding,
+  type KeyboardShortcutBinding,
+} from '../renderer/features/shortcuts/shortcut-registry';
 import {
   BrowserWindow,
   clipboard,
@@ -58,6 +63,75 @@ export class BrowserGuestManager {
   private readonly lifecycleOperations = new Map<string, Promise<void>>();
   private readonly closedTabIds = new Set<string>();
   private shuttingDown = false;
+  private shortcutPolicies = new WeakMap<WebContents, BrowserShortcutPolicy>();
+  /** Policy is owner-scoped; guest pages never choose privileged commands. */
+  setShortcutPolicy(owner: WebContents, policy: BrowserShortcutPolicy): void {
+    this.shortcutPolicies.set(owner, policy);
+  }
+  suppressHostMenuShortcut(owner: WebContents, input: Electron.Input): boolean {
+    const policy = this.shortcutPolicies.get(owner);
+    if (!policy) return false;
+    if (policy.recording) return true;
+    return policy.bindings.some(
+      (binding) =>
+        binding.chord.length === 1 &&
+        matchesBinding(
+          { type: 'keyboard', ...binding.chord[0]! } as KeyboardShortcutBinding,
+          this.shortcutInput(input),
+        ),
+    );
+  }
+
+  private shortcutInput(input: Electron.Input) {
+    return {
+      key: input.key,
+      code: input.code,
+      altKey: input.alt,
+      ctrlKey: input.control,
+      metaKey: input.meta,
+      shiftKey: input.shift,
+    };
+  }
+
+  private forwardShortcut(
+    owner: WebContents,
+    guest: WebContents,
+    tabId: string,
+    event: Electron.Event,
+    input: Electron.Input,
+  ): boolean {
+    const policy = this.shortcutPolicies.get(owner);
+    if (!policy || input.type !== 'keyDown' || input.isComposing) return false;
+    if (['Control', 'Meta', 'Alt', 'Shift'].includes(input.key)) return false;
+    const matched = policy.bindings.some(
+      (binding) =>
+        binding.guest &&
+        binding.chord.length === 1 &&
+        matchesBinding(
+          { type: 'keyboard', ...binding.chord[0]! } as KeyboardShortcutBinding,
+          this.shortcutInput(input),
+        ),
+    );
+    if (!matched) return false;
+    event.preventDefault();
+    if (input.isAutoRepeat) return true;
+    if (!owner.isDestroyed())
+      owner.send('hearth:browser:shortcut', {
+        tabId,
+        webContentsId: guest.id,
+        input: {
+          key: input.key,
+          code: input.code,
+          altKey: input.alt,
+          ctrlKey: input.control,
+          metaKey: input.meta,
+          shiftKey: input.shift,
+          repeat: input.isAutoRepeat,
+          isComposing: input.isComposing,
+        },
+      });
+    return true;
+  }
 
   constructor(private readonly artifactDirectory: string) {}
 
@@ -94,7 +168,9 @@ export class BrowserGuestManager {
         nativeTextContextMenuDetached: () => undefined,
       };
       const onFindShortcut = (event: Electron.Event, key: Electron.Input): void => {
-        if (!isBrowserFindShortcut(key, process.platform)) return;
+        if (this.forwardShortcut(owner, guest, input.tabId, event, key)) return;
+        if (this.shortcutPolicies.has(owner) || !isBrowserFindShortcut(key, process.platform))
+          return;
         event.preventDefault();
         if (!owner.isDestroyed())
           owner.send('hearth:browser:find-shortcut', {

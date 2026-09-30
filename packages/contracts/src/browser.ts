@@ -97,3 +97,41 @@ export const BrowserLocalServerSchema = z.object({
   pid: z.number().int().positive(),
 });
 export type BrowserLocalServer = z.infer<typeof BrowserLocalServerSchema>;
+
+/** Bounded keyboard policy published only by the trusted owner Renderer. */
+const BrowserShortcutInputSchema = z.object({
+  key: z.string().min(1).max(32),
+  code: z.string().max(64).optional(),
+  altKey: z.boolean(),
+  ctrlKey: z.boolean(),
+  metaKey: z.boolean(),
+  shiftKey: z.boolean(),
+  repeat: z.boolean().optional(),
+  isComposing: z.boolean().optional(),
+});
+export const BrowserShortcutPolicySchema = z.object({
+  recording: z.boolean(),
+  bindings: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(80),
+        guest: z.boolean(),
+        chord: z
+          .array(
+            z.object({
+              key: z.string().min(1).max(32),
+              modifiers: z.array(z.enum(['ctrl', 'alt', 'shift', 'meta'])).max(4),
+            }),
+          )
+          .length(1),
+      }),
+    )
+    .max(100),
+});
+export type BrowserShortcutPolicy = z.infer<typeof BrowserShortcutPolicySchema>;
+export const BrowserShortcutEventSchema = z.object({
+  tabId: BrowserTabIdSchema,
+  webContentsId: z.number().int().positive(),
+  input: BrowserShortcutInputSchema,
+});
+export type BrowserShortcutEvent = z.infer<typeof BrowserShortcutEventSchema>;

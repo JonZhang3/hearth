@@ -4,7 +4,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { Delete02Icon, Folder01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons';
 import type { ArchivedChat, ThreadId } from '@hearth/contracts';
 import { Button } from '@hearth/ui/components/button';
-import { Input } from '@hearth/ui/components/input';
+import { SettingsPageHeader, SettingsSearchInput } from './settings-section';
 import {
   Select,
   SelectContent,
@@ -167,29 +167,28 @@ export function ArchivedChatsSettings() {
   );
 
   return (
-    <section id="archived-chats" className="flex flex-col gap-6 text-[length:var(--ui-font-size)]">
-      <header className="flex items-center justify-between gap-3">
-        <h1 className="text-[calc(var(--ui-font-size)*1.4)] font-medium">
-          {t('settings.archive.title')}
-        </h1>
-        <Button
-          variant="destructive"
-          size="sm"
-          disabled={busy || !rows.length}
-          onClick={() => requestDelete(t('settings.archive.allChats'), rows)}
-        >
-          <HugeiconsIcon icon={Delete02Icon} className="size-3.5" />
-          {t('settings.archive.deleteAll')}
-        </Button>
-      </header>
+    <section id="archived-chats" className="flex flex-col gap-8 text-[length:var(--ui-font-size)]">
+      <SettingsPageHeader
+        title={t('settings.archive.title')}
+        actions={
+          <Button
+            variant="destructive"
+            size="sm"
+            disabled={busy || !rows.length}
+            onClick={() => requestDelete(t('settings.archive.allChats'), rows)}
+          >
+            <HugeiconsIcon icon={Delete02Icon} className="size-3.5" />
+            {t('settings.archive.deleteAll')}
+          </Button>
+        }
+      />
+      <SettingsSearchInput
+        aria-label={t('settings.archive.search')}
+        placeholder={t('settings.archive.search')}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
       <div className="flex flex-wrap gap-2">
-        <Input
-          className="min-w-48 flex-1"
-          aria-label={t('settings.archive.search')}
-          placeholder={t('settings.archive.search')}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
         <Select
           className="w-full min-w-0 sm:w-48"
           value={project === undefined ? 'all' : `id:${project}`}

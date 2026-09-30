@@ -1,3 +1,8 @@
+import {
+  BrowserShortcutEventSchema,
+  type BrowserShortcutPolicy,
+  type BrowserShortcutEvent,
+} from '@hearth/contracts';
 import type { ChatAction, ChatActionResult, ChatAttachmentImportResult } from '@hearth/contracts';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import {
@@ -457,6 +462,8 @@ export interface HearthChatApi {
 }
 
 export interface HearthBrowserApi {
+  setShortcutPolicy(policy: BrowserShortcutPolicy): Promise<null>;
+  onShortcut(listener: (event: BrowserShortcutEvent) => void): () => void;
   /** Registers a guest only after Chromium has attached it to the trusted Renderer. */
   register(input: BrowserGuestRegistration): Promise<null>;
   /** Releases Main-owned resources before the Renderer removes a Browser tab. */
@@ -749,6 +756,15 @@ const chat: HearthChatApi = {
 };
 
 const browser: HearthBrowserApi = {
+  setShortcutPolicy: (policy) => ipcRenderer.invoke('hearth:browser:shortcut-policy', policy),
+  onShortcut: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = BrowserShortcutEventSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on('hearth:browser:shortcut', handler);
+    return () => ipcRenderer.removeListener('hearth:browser:shortcut', handler);
+  },
   register: (input) => ipcRenderer.invoke('hearth:browser:register', input),
   closeTab: (tabId) => ipcRenderer.invoke('hearth:browser:close-tab', tabId),
   command: (input) => ipcRenderer.invoke('hearth:browser:command', input),

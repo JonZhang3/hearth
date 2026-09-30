@@ -179,6 +179,7 @@ import { clearProviderSettingsSessionState } from '../features/settings/settings
 
 export type TopLevelView = 'workbench' | 'settings';
 export type SettingsSection =
+  | 'shortcuts'
   | 'general'
   | 'notifications'
   | 'appearance'

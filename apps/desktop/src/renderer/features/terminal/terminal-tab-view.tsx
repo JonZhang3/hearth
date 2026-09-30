@@ -1,3 +1,5 @@
+import { shortcutRecording } from '../shortcuts/shortcut-preferences';
+import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import { requestChatContext } from '../chat/chat-context-target';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
@@ -215,6 +217,11 @@ export function TerminalTabView({
   const [menuMode, setMenuMode] = useState<TerminalMenuMode>({ kind: 'terminal' });
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  useShortcutHandler('terminal.find', (context) => {
+    if (!active || context.tabId !== tab.id) return false;
+    setSearchOpen(true);
+    return true;
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResult, setSearchResult] = useState({ current: 0, total: 0 });
   const { resolvedTheme } = useTheme();
@@ -512,6 +519,8 @@ export function TerminalTabView({
       },
     );
     terminal.attachCustomKeyEventHandler((event) => {
+      if (shortcutRecording || document.querySelector('[role="dialog"],[role="alertdialog"]'))
+        return false;
       if (event.isComposing || event.key === 'Process') return true;
       if (isTerminalPasteShortcut(event, platform)) return false;
       const action = resolveTerminalShortcutAction(
@@ -527,7 +536,7 @@ export function TerminalTabView({
       if (event.repeat && action.kind !== 'input') return false;
       if (action.kind === 'copy') void copySelection();
       else if (action.kind === 'select-all') terminal.selectAll();
-      else if (action.kind === 'find') setSearchOpen(true);
+      else if (action.kind === 'find') return false;
       else if (action.kind === 'scroll') {
         if (action.position === 'top') terminal.scrollToTop();
         else terminal.scrollToBottom();
@@ -1166,6 +1175,7 @@ export function TerminalTabView({
       <ContextMenu open={contextMenuOpen} onOpenChange={setContextMenuOpen}>
         <ContextMenuTrigger asChild>
           <section
+            data-workspace-tab-anchor={tab.id}
             ref={menuTriggerRef}
             className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
             style={{ backgroundColor: 'var(--background)', color: terminalTheme.foreground }}

@@ -1,3 +1,4 @@
+import { useShortcutPreferences } from './shortcut-preferences';
 import { Kbd } from '@hearth/ui/components/kbd';
 import type { ComponentProps } from 'react';
 
@@ -8,5 +9,8 @@ export function ShortcutKbd({
   commandId,
   ...props
 }: Omit<ComponentProps<typeof Kbd>, 'children'> & { commandId: ShortcutCommandId }) {
-  return <Kbd {...props}>{formatShortcut(commandId, window.hearth.getPlatform())}</Kbd>;
+  useShortcutPreferences();
+  const label = formatShortcut(commandId, window.hearth.getPlatform());
+  if (!label) return null;
+  return <Kbd {...props}>{label}</Kbd>;
 }
