@@ -83,6 +83,56 @@ async function run() {
       check(`${width}: branch exists`, getComputedStyle(row, '::after').content === '""');
     }
   }
+  for (const status of ['failed', 'done', 'running'] as const) {
+    const state = useAppStore.getState().chatThreads[threadId]!;
+    useAppStore.setState({
+      chatThreads: {
+        [threadId]: {
+          ...state,
+          snapshot: {
+            ...state.snapshot!,
+            activities: [
+              {
+                ...activity,
+                status,
+                payload: {
+                  ...activity.payload,
+                  status:
+                    status === 'done'
+                      ? 'completed'
+                      : status === 'running'
+                        ? 'inProgress'
+                        : 'failed',
+                  exitCode: status === 'failed' ? 1 : 0,
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+    await wait();
+    const summary = host.querySelector<HTMLElement>('[data-command-summary]');
+    check(`${status}: compound command owns result summary`, !!summary);
+    check(`${status}: summary owns output count`, !!summary?.textContent?.includes('2'));
+    const rows = [...host.querySelectorAll<HTMLElement>('.chat-tool-tree-step > [role="button"]')];
+    check(
+      `${status}: actions do not inherit failure markers`,
+      rows.every((row) => !row.querySelector('.text-destructive')),
+    );
+    check(
+      `${status}: actions do not inherit execution status`,
+      rows.every((row) => !row.querySelector('.sr-only, [data-tool-running]')),
+    );
+    check(
+      `${status}: actions do not inherit aggregate output count`,
+      rows.every((row) => !row.querySelector(':scope > .whitespace-nowrap')),
+    );
+    check(
+      `${status}: overall failure stays visible`,
+      !!summary?.querySelector('.text-destructive') === (status === 'failed'),
+    );
+  }
   const buttons = host.querySelectorAll<HTMLElement>('.chat-tool-tree-step > [role="button"]');
   buttons[0]!.click();
   await wait();
@@ -90,6 +140,43 @@ async function run() {
     'all action rows share disclosure state',
     [...buttons].every((button) => button.getAttribute('aria-expanded') === 'true'),
   );
+  const state = useAppStore.getState().chatThreads[threadId]!;
+  useAppStore.setState({
+    chatThreads: {
+      [threadId]: {
+        ...state,
+        snapshot: {
+          ...state.snapshot!,
+          activities: [
+            {
+              ...activity,
+              status: 'failed',
+              payload: {
+                ...activity.payload,
+                status: 'failed',
+                exitCode: 1,
+                data: {
+                  item: {
+                    commandActions: [
+                      { type: 'read', command: 'cat missing.ts', path: 'missing.ts' },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    },
+  });
+  await wait();
+  const single = host.querySelector<HTMLElement>('.chat-tool-tree-step > [role="button"]')!;
+  check('single command retains failure marker', !!single.querySelector('.text-destructive'));
+  check(
+    'single command retains output count',
+    !!single.querySelector(':scope > .whitespace-nowrap'),
+  );
+  check('single command does not duplicate summary', !host.querySelector('[data-command-summary]'));
 }
 run()
   .then(() => console.log(`TOOL_LAYOUT:PASS ${checks.length} checks`))

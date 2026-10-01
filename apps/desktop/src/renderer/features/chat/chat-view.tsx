@@ -3358,10 +3358,35 @@ function CommandActivityRows({
         .flatMap((project) => project.workspaces)
         .find((workspace) => workspace.id === workspaceId)?.path,
   );
+  // Structured actions describe a command; they do not carry individual execution results.
+  const compound = actions.length > 1;
+  const actionStatus = compound ? 'pending' : activity.status;
+  const actionShimmering = !compound && shimmering;
   const outputLines = chatToolOutputLines(activity, resolveChatToolPresentation(activity));
   return (
     <div className="min-w-0">
       <style>{TEXT_SHIMMER_KEYFRAMES}</style>
+      {compound ? (
+        <div
+          className="flex min-h-7 items-center gap-1.5 px-0.5 text-muted-foreground"
+          data-command-summary
+        >
+          <span>{t('toolDetails.command')}</span>
+          <span className={cn(activity.status === 'failed' && 'text-destructive')}>
+            {t(`chatResponse.${activity.status}`)}
+          </span>
+          {outputLines ? (
+            <span className="ml-auto shrink-0 whitespace-nowrap">
+              {t(
+                outputLines.truncated
+                  ? 'chatResponse.shownOutputLines'
+                  : 'chatResponse.outputLines',
+                { count: outputLines.count },
+              )}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       {actions.map((action, index) => {
         const path =
           action.kind === 'read' || action.kind === 'list-files'
@@ -3389,7 +3414,7 @@ function CommandActivityRows({
               tabIndex={0}
               aria-expanded={expanded}
               aria-label={t('chatResponse.toggleToolDetails', {
-                tool: t(chatToolActionLabel(action.kind, activity.status)),
+                tool: t(chatToolActionLabel(action.kind, actionStatus)),
               })}
               onClick={onExpandedChange}
               onKeyDown={(event) => {
@@ -3409,14 +3434,14 @@ function CommandActivityRows({
                   />
                 </span>
                 <span
-                  data-tool-running={activity.status === 'running' || undefined}
+                  data-tool-running={actionStatus === 'running' || undefined}
                   className={cn(
                     'shrink-0 font-normal',
-                    shimmering ? TEXT_SHIMMER_CLASS_NAME : 'text-muted-foreground',
+                    actionShimmering ? TEXT_SHIMMER_CLASS_NAME : 'text-muted-foreground',
                   )}
-                  style={shimmering ? textShimmerStyle(1.8) : undefined}
+                  style={actionShimmering ? textShimmerStyle(1.8) : undefined}
                 >
-                  {t(chatToolActionLabel(action.kind, activity.status))}
+                  {t(chatToolActionLabel(action.kind, actionStatus))}
                 </span>
               </span>
               {path ? (
@@ -3426,7 +3451,7 @@ function CommandActivityRows({
                   {target}
                 </span>
               )}
-              {index === actions.length - 1 && outputLines ? (
+              {!compound && outputLines ? (
                 <span className="ml-auto shrink-0 whitespace-nowrap text-muted-foreground">
                   {t(
                     outputLines.truncated
@@ -3436,8 +3461,10 @@ function CommandActivityRows({
                   )}
                 </span>
               ) : null}
-              <span className="sr-only">{t(`chatResponse.${activity.status}`)}</span>
-              {activity.status === 'failed' ? (
+              {!compound ? (
+                <span className="sr-only">{t(`chatResponse.${activity.status}`)}</span>
+              ) : null}
+              {!compound && activity.status === 'failed' ? (
                 <HugeiconsIcon
                   icon={CancelCircleIcon}
                   className="size-4 shrink-0 text-destructive"
@@ -3447,7 +3474,7 @@ function CommandActivityRows({
               <span
                 className={cn(
                   'shrink-0 rounded p-0.5 text-muted-foreground',
-                  !(index === actions.length - 1 && outputLines) && 'ml-auto',
+                  (compound || !outputLines) && 'ml-auto',
                 )}
               >
                 <HugeiconsIcon
