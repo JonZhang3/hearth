@@ -72,6 +72,7 @@ import {
 import { ComposerMenu, composerMenuItemId, type ComposerMenuItem } from './chat-composer-menu';
 import { commitComposerSelection } from './chat-composer-selection';
 import { recallComposerMessage } from './chat-composer-history';
+import { isComposerMenuKey } from './chat-composer-keyboard';
 import { chatFileTypeLabel } from './chat-file-type-label';
 import { ComposerClipboardPlugin } from './chat-composer-clipboard';
 import { AGENTS_INIT_PROMPT } from './chat-composer-init-prompt';
@@ -727,12 +728,9 @@ function ComposerEditor(props: ChatComposerProps) {
   });
   keyHandler.current = (event) => {
     if (event.isComposing || editor.isComposing()) return false;
-    if (
-      trigger?.source === 'button' &&
-      !['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)
-    )
-      setTrigger(null);
-    if (trigger && ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) {
+    const menuKey = isComposerMenuKey(event);
+    if (trigger?.source === 'button' && !menuKey) setTrigger(null);
+    if (trigger && menuKey) {
       event.preventDefault();
       if (event.key === 'Escape') {
         dismissedTrigger.current = JSON.stringify(trigger);

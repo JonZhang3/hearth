@@ -90,6 +90,18 @@ export class ShortcutMatcher {
   ): { id?: ShortcutCommandId; consumed: boolean } {
     if (event.isComposing || ['Process', 'Control', 'Meta', 'Alt', 'Shift'].includes(event.key))
       return { consumed: false };
+    // Chat text selection takes precedence over the default macOS group-focus bindings.
+    if (
+      platform === 'darwin' &&
+      context.scope === 'chat' &&
+      context.editable &&
+      event.metaKey &&
+      event.shiftKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)
+    )
+      return { consumed: false };
     const command = SHORTCUT_COMMANDS.find(({ id }) => {
       const binding = getShortcutChord(id, platform);
       return (

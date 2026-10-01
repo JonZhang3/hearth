@@ -198,6 +198,42 @@ describe('application shortcuts', () => {
     expect(commandAllowed('group.focusLeft', { ...context, editable: true }, 'darwin')).toBe(true);
     expect(commandAllowed('tab.new', { ...context, workbench: false }, 'darwin')).toBe(false);
   });
+  test('reserves macOS line and document selection while editing Chat text', () => {
+    const matcher = new ShortcutMatcher();
+    const chat = { ...context, scope: 'chat' as const, editable: true };
+    for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']) {
+      for (const repeat of [false, true])
+        expect(matcher.match(input(key, { shiftKey: true, repeat }), chat, 'darwin')).toEqual({
+          consumed: false,
+        });
+      expect(
+        matcher.match(input(key, { shiftKey: true }), { ...chat, editable: false }, 'darwin').id,
+      ).toMatch(/^group\.focus/);
+      for (const scope of ['editor', 'terminal'] as const)
+        expect(
+          matcher.match(input(key, { shiftKey: true }), { ...chat, scope }, 'darwin').id,
+        ).toMatch(/^group\.focus/);
+      expect(
+        matcher.match(input(key, { shiftKey: true, altKey: true }), chat, 'darwin').id,
+      ).toMatch(/^group\.move/);
+    }
+  });
+  test('keeps custom group navigation and unrelated Chat commands available', () => {
+    const matcher = new ShortcutMatcher();
+    const chat = { ...context, scope: 'chat' as const, editable: true };
+    setShortcutOverrides({ 'group.focusLeft': [binding('j', ['meta', 'shift'])] });
+    expect(matcher.match(input('j', { shiftKey: true }), chat, 'darwin').id).toBe(
+      'group.focusLeft',
+    );
+    expect(matcher.match(input('l'), chat, 'darwin').id).toBe('chat.focus');
+    expect(matcher.match(input('t'), chat, 'darwin').id).toBe('tab.new');
+    for (const platform of ['win32', 'linux']) {
+      setShortcutOverrides({ 'group.focusLeft': [binding('ArrowLeft', ['meta', 'shift'])] });
+      expect(matcher.match(input('ArrowLeft', { shiftKey: true }), chat, platform).id).toBe(
+        'group.focusLeft',
+      );
+    }
+  });
   test('rejects legacy sequences, falls back to defaults and ignores IME and modifier keys', () => {
     const legacy = { 'tab.new': [binding('k'), binding('j')] };
     expect(validateShortcutOverrides(legacy)).toEqual({});
