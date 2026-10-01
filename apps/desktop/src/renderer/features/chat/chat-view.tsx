@@ -396,6 +396,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const followTargetRef = useRef(0);
   const followFrameTimeRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef<number | null>(null);
+  const touchClientYRef = useRef<number | null>(null);
   /** Retains the reading position a Plan was opened from, so collapsing it returns there. */
   const planDisclosureAnchors = useRef(
     new Map<string, { offset: number; wasFollowing: boolean }>(),
@@ -1490,10 +1491,28 @@ export function ChatView({ tab }: { tab: ChatTab }) {
             }
           }}
           onTouchStart={(event) => {
-            if (chatChildConsumesScroll(event.target, event.currentTarget)) return;
+            touchClientYRef.current = event.touches[0]?.clientY ?? null;
+          }}
+          onTouchMove={(event) => {
+            const clientY = event.touches[0]?.clientY;
+            const previousClientY = touchClientYRef.current;
+            touchClientYRef.current = clientY ?? null;
+            if (clientY === undefined || previousClientY === null) return;
+            const deltaY = previousClientY - clientY;
+            if (!deltaY || chatChildConsumesScroll(event.target, event.currentTarget, deltaY))
+              return;
             interruptAutomaticPositioning();
-            followOutputRef.current = false;
-            syncScrollButton();
+            if (deltaY < 0) {
+              followOutputRef.current = false;
+              persistScroll({ followOutput: false }, true);
+              syncScrollButton();
+            }
+          }}
+          onTouchEnd={() => {
+            touchClientYRef.current = null;
+          }}
+          onTouchCancel={() => {
+            touchClientYRef.current = null;
           }}
           onPointerDown={(event) => {
             if (!chatChildConsumesScroll(event.target, event.currentTarget))

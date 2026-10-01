@@ -166,7 +166,23 @@ async function run() {
     useAppStore.getState().chatScrollByThread[threadId]?.followOutput === true,
     useAppStore.getState().chatScrollByThread[threadId],
   );
+  child.scrollTop = 0;
+  child.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true }));
+  await wait();
+  check(
+    'exhausted nested wheel exits following through Timeline',
+    useAppStore.getState().chatScrollByThread[threadId]?.followOutput === false,
+    useAppStore.getState().chatScrollByThread[threadId],
+  );
   child.remove();
+  viewport.scrollTop = viewport.scrollHeight;
+  viewport.dispatchEvent(new Event('scroll'));
+  await wait();
+  check(
+    'returning to the Timeline end resumes following',
+    useAppStore.getState().chatScrollByThread[threadId]?.followOutput === true,
+    useAppStore.getState().chatScrollByThread[threadId],
+  );
   // A burst grows the real streamed Markdown row and exercises ResizeObserver follow writes.
   const state = useAppStore.getState().chatThreads[threadId]!;
   const answer = ChatMessageSchema.parse({

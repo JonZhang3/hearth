@@ -219,7 +219,7 @@ function ToolCodeSection({
         ) : undefined
       }
     >
-      <div className="app-scrollbar max-h-96 min-h-0 overflow-auto overscroll-contain rounded-lg border border-border/70 bg-muted/45 px-3 py-2.5 [scrollbar-gutter:stable]">
+      <div className="app-scrollbar max-h-96 min-h-0 overflow-auto overscroll-x-contain overscroll-y-auto rounded-lg border border-border/70 bg-muted/45 px-3 py-2.5 [scrollbar-gutter:stable]">
         <AgentCode
           code={code}
           language={language}
@@ -270,7 +270,7 @@ function CommandToolDetails({
             </>
           }
         >
-          <div className="app-scrollbar max-h-96 min-h-0 overflow-auto overscroll-contain rounded-lg border border-border/70 bg-muted/45 px-3 py-2.5 [scrollbar-gutter:stable]">
+          <div className="app-scrollbar max-h-96 min-h-0 overflow-auto overscroll-x-contain overscroll-y-auto rounded-lg border border-border/70 bg-muted/45 px-3 py-2.5 [scrollbar-gutter:stable]">
             {output ? (
               <AgentCode
                 code={output}
@@ -360,7 +360,7 @@ function FileChangeToolDetails({
               ) : null}
             </div>
             {change.diff ? (
-              <div className="app-scrollbar code-font-size max-h-96 min-h-0 overscroll-contain overflow-auto font-mono [scrollbar-gutter:stable]">
+              <div className="app-scrollbar code-font-size max-h-96 min-h-0 overflow-auto overscroll-x-contain overscroll-y-auto font-mono [scrollbar-gutter:stable]">
                 {parseChatDiffLines(change.diff).map((line, lineIndex) => (
                   <div
                     key={lineIndex}
