@@ -33,12 +33,25 @@ async function run() {
     ctx.fillRect(item.width * 0.15, item.height * 0.15, item.width * 0.7, item.height * 0.7);
     return { ...item, data: canvas.toDataURL('image/png').split(',')[1]! };
   });
+  let resolveUserMessageImage!: (value: {
+    action: 'image.read';
+    image: { mimeType: 'image/png'; data: string };
+  }) => void;
+  const userMessageImage = new Promise<{
+    action: 'image.read';
+    image: { mimeType: 'image/png'; data: string };
+  }>((resolve) => {
+    resolveUserMessageImage = resolve;
+  });
   window.hearth = {
     chat: {
-      action: async (_threadId: string, action: { id: string }) => ({
-        action: 'image.read',
-        image: { mimeType: 'image/png', data: fixtures[Number(action.id)]!.data },
-      }),
+      action: async (_threadId: string, action: { id: string }) =>
+        action.id === '1'
+          ? userMessageImage
+          : {
+              action: 'image.read',
+              image: { mimeType: 'image/png', data: fixtures[Number(action.id)]!.data },
+            },
     },
   } as unknown as typeof window.hearth;
   const host = document.createElement('main');
@@ -49,7 +62,7 @@ async function run() {
         <ChatImagePreview
           key={item.name}
           threadId={ThreadIdSchema.parse('image-fixture')}
-          variant={i === 1 ? 'message' : 'composer'}
+          variant={i === 1 ? 'user-message' : i === 2 ? 'message' : 'composer'}
           image={
             { id: String(i), name: item.name, mimeType: 'image/png', sizeBytes: 100 } as ChatImage
           }
@@ -57,8 +70,39 @@ async function run() {
       ))}
     </div>,
   );
+  await wait();
+  let triggers = [...host.querySelectorAll<HTMLButtonElement>(':scope button')];
+  const loadingUserMessageBounds = triggers[1]!.getBoundingClientRect();
+  check(
+    'user message image reserves a square before loading',
+    loadingUserMessageBounds.width === 48 && loadingUserMessageBounds.height === 48,
+  );
+  resolveUserMessageImage({
+    action: 'image.read',
+    image: { mimeType: 'image/png', data: fixtures[1]!.data },
+  });
   await wait(400);
-  const triggers = [...host.querySelectorAll<HTMLButtonElement>('button')];
+  triggers = [...host.querySelectorAll<HTMLButtonElement>(':scope button')];
+  const loadedUserMessageBounds = triggers[1]!.getBoundingClientRect();
+  const userMessagePreview = triggers[1]!.querySelector('img')!;
+  check(
+    'user message image keeps the reserved square after loading',
+    loadedUserMessageBounds.width === loadingUserMessageBounds.width &&
+      loadedUserMessageBounds.height === loadingUserMessageBounds.height,
+  );
+  check(
+    'user message image fills its square',
+    getComputedStyle(userMessagePreview).objectFit === 'cover' &&
+      userMessagePreview.getBoundingClientRect().width === triggers[1]!.clientWidth &&
+      userMessagePreview.getBoundingClientRect().height === triggers[1]!.clientHeight,
+  );
+  check(
+    'other image preview variants keep their existing geometry',
+    triggers[0]!.getBoundingClientRect().height === 64 &&
+      triggers[2]!.querySelector('img')!.getBoundingClientRect().width === fixtures[2]!.width &&
+      triggers[2]!.querySelector('img')!.getBoundingClientRect().height === fixtures[2]!.height &&
+      getComputedStyle(triggers[2]!.querySelector('img')!).objectFit === 'contain',
+  );
   const open = async (index: number) => {
     triggers[index]!.focus();
     triggers[index]!.click();

@@ -1142,7 +1142,7 @@ export function ChatImagePreview({
 }: {
   threadId: ThreadId;
   image: ChatImage;
-  variant?: 'composer' | 'message';
+  variant?: 'composer' | 'message' | 'user-message';
 }) {
   const [url, setUrl] = useState('');
   const [expanded, setExpanded] = useState(false);
@@ -1160,14 +1160,21 @@ export function ChatImagePreview({
     };
   }, [image.id, threadId]);
   const compact = variant === 'composer';
-  const previewFrameSize = compact ? 'h-16 max-w-28' : 'max-h-48 max-w-80';
+  const userMessage = variant === 'user-message';
+  const previewFrameSize = compact
+    ? 'h-16 max-w-28'
+    : userMessage
+      ? 'size-12'
+      : 'max-h-48 max-w-80';
   const previewContentSize = compact ? 'max-h-16 max-w-28' : 'max-h-48 max-w-80';
   return (
     <>
       <button
         type="button"
+        data-chat-image-preview={variant}
         onClick={() => setExpanded(true)}
         disabled={!url}
+        title={image.name}
         className={cn(
           'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted/30',
           previewFrameSize,
@@ -1177,13 +1184,18 @@ export function ChatImagePreview({
           <img
             src={url}
             alt={image.name}
-            className={cn('block h-auto w-auto object-contain', previewContentSize)}
+            className={cn(
+              'block',
+              userMessage
+                ? 'size-full object-cover'
+                : ['h-auto w-auto object-contain', previewContentSize],
+            )}
           />
         ) : (
           <span
             className={cn(
               'truncate px-3 py-2 text-xs text-muted-foreground',
-              compact ? 'max-w-28' : 'max-w-80',
+              userMessage ? 'w-full px-1' : compact ? 'max-w-28' : 'max-w-80',
             )}
           >
             {image.name}

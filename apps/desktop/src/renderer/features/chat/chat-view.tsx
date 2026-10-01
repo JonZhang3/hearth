@@ -2690,7 +2690,7 @@ function UserMessageAttachments({
             key={image.id}
             threadId={message.threadId}
             image={image}
-            variant="message"
+            variant="user-message"
           />
         ))}
       {browserAnnotations.length ? (
@@ -2698,6 +2698,7 @@ function UserMessageAttachments({
           threadId={message.threadId}
           contexts={browserAnnotations}
           images={document.images}
+          variant="message"
         />
       ) : null}
       {document.files?.map((file) => (
@@ -2730,7 +2731,7 @@ function UserFileAttachment({ file }: { file: ChatFile }) {
 function UserContextAttachment({ context }: { context: ChatContext }) {
   return (
     <span
-      className="flex h-9 max-w-72 shrink-0 items-center gap-2 rounded-lg border border-border/70 bg-muted/45 px-3 text-xs text-foreground"
+      className="flex h-12 max-w-72 shrink-0 items-center gap-2 rounded-lg border border-border/70 bg-muted/45 px-3 text-xs text-foreground"
       title={context.label}
     >
       {context.kind === 'file' ? (

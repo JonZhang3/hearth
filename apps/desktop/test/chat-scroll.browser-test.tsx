@@ -249,6 +249,113 @@ async function run() {
     Math.abs(viewport.scrollTop - readingTop) < 2,
     { readingTop, after: viewport.scrollTop },
   );
+  let resolveImageRead!: (value: Awaited<ReturnType<typeof window.hearth.chat.action>>) => void;
+  const imageRead = new Promise<Awaited<ReturnType<typeof window.hearth.chat.action>>>(
+    (resolve) => {
+      resolveImageRead = resolve;
+    },
+  );
+  window.hearth.chat.action = async () => imageRead;
+  const beforeAttachment = useAppStore.getState().chatThreads[threadId]!;
+  useAppStore.setState({
+    chatThreads: {
+      [threadId]: {
+        ...beforeAttachment,
+        snapshot: {
+          ...beforeAttachment.snapshot!,
+          messages: beforeAttachment.snapshot!.messages.map((message) =>
+            message.id === userId
+              ? {
+                  ...message,
+                  document: {
+                    version: 1 as const,
+                    contexts: [
+                      {
+                        id: '22222222-2222-4222-8222-222222222222',
+                        kind: 'file' as const,
+                        label: 'context.ts',
+                        text: 'context',
+                        pathKind: 'file' as const,
+                      },
+                      {
+                        id: '33333333-3333-4333-8333-333333333333',
+                        kind: 'browser' as const,
+                        label: 'Annotated element',
+                        text: 'annotation',
+                        browserAnnotation: {
+                          comment: 'Check this element',
+                          targetLabel: 'main',
+                          baseText: 'Main content',
+                        },
+                      },
+                    ],
+                    images: [
+                      {
+                        id: '11111111-1111-4111-8111-111111111111',
+                        name: 'delayed.png',
+                        mimeType: 'image/png' as const,
+                        sizeBytes: 68,
+                      },
+                    ],
+                    files: [
+                      {
+                        id: '44444444-4444-4444-8444-444444444444',
+                        name: 'notes.txt',
+                        mimeType: 'text/plain',
+                        sizeBytes: 32,
+                      },
+                    ],
+                  },
+                }
+              : message,
+          ),
+        },
+      },
+    },
+  });
+  await wait(500);
+  const imageTrigger = userRow().querySelector<HTMLElement>(
+    '[data-chat-image-preview="user-message"]',
+  )!;
+  const attachmentItems = [
+    ...userRow().querySelector<HTMLElement>('[data-slot="chat-message-attachments"]')!.children,
+  ] as HTMLElement[];
+  check(
+    'user message attachment types share one height',
+    attachmentItems.length === 4 &&
+      attachmentItems.every((item) => item.getBoundingClientRect().height === 48),
+    attachmentItems.map((item) => item.getBoundingClientRect().height),
+  );
+  const beforeImageLoad = {
+    scrollTop: viewport.scrollTop,
+    rowHeight: userRow().getBoundingClientRect().height,
+    width: imageTrigger.getBoundingClientRect().width,
+    height: imageTrigger.getBoundingClientRect().height,
+  };
+  resolveImageRead({
+    action: 'image.read',
+    image: {
+      mimeType: 'image/png',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+Y9ZFAAAAAElFTkSuQmCC',
+    },
+  });
+  await wait(500);
+  check(
+    'image loading preserves attachment geometry and reading position',
+    beforeImageLoad.width === 48 &&
+      beforeImageLoad.height === 48 &&
+      Math.abs(userRow().getBoundingClientRect().height - beforeImageLoad.rowHeight) < 1 &&
+      Math.abs(viewport.scrollTop - beforeImageLoad.scrollTop) < 2,
+    {
+      before: beforeImageLoad,
+      after: {
+        scrollTop: viewport.scrollTop,
+        rowHeight: userRow().getBoundingClientRect().height,
+        width: imageTrigger.getBoundingClientRect().width,
+        height: imageTrigger.getBoundingClientRect().height,
+      },
+    },
+  );
   const button = viewport.parentElement!.querySelector('button[aria-label="滚动到底部"]');
   check(
     'small manual scroll offers return button',

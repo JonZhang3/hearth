@@ -21,6 +21,7 @@ interface BrowserAnnotationAttachmentsProps {
   threadId: ThreadId;
   contexts: ChatContext[];
   images: ChatImage[];
+  variant?: 'composer' | 'message';
   onEdit?: (contextId: string, comment: string) => void;
   onRemove?: (contextId: string) => void;
   onRemoveAll?: () => void;
@@ -31,6 +32,7 @@ export function BrowserAnnotationAttachments({
   threadId,
   contexts,
   images,
+  variant = 'composer',
   onEdit,
   onRemove,
   onRemoveAll,
@@ -116,7 +118,7 @@ export function BrowserAnnotationAttachments({
             type="button"
             variant="outline"
             size="sm"
-            className="h-9 rounded-xl"
+            className={cn(variant === 'message' ? 'h-12' : 'h-9', 'rounded-xl')}
             aria-haspopup="dialog"
             aria-expanded={open}
             onClick={() => setOpen(true)}
