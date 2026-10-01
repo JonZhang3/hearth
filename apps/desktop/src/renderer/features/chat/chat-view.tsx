@@ -255,7 +255,7 @@ function disclosureCollapseOffsets(
 }
 
 /** Renders one durable Thread while keeping Workspace resources outside the Chat lifecycle. */
-export function ChatView({ tab }: { tab: ChatTab }) {
+export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportReady?: () => void }) {
   const { t } = useTranslation();
   const timelineViewportId = useId();
   const providerEntries = useAppStore((state) => state.providerEntries);
@@ -397,6 +397,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const followFrameTimeRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef<number | null>(null);
   const touchClientYRef = useRef<number | null>(null);
+  const viewportReadyRef = useRef(false);
+  const reportViewportReady = useCallback(() => {
+    if (viewportReadyRef.current) return;
+    viewportReadyRef.current = true;
+    onViewportReady?.();
+  }, [onViewportReady]);
   /** Retains the reading position a Plan was opened from, so collapsing it returns there. */
   const planDisclosureAnchors = useRef(
     new Map<string, { offset: number; wasFollowing: boolean }>(),
@@ -1099,17 +1105,17 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   /** Restores a semantic Timeline anchor after the virtual list has measured its rows. */
   useLayoutEffect(() => {
     const saved = useAppStore.getState().chatScrollByThread[tab.threadId] ?? { followOutput: true };
-    if (
-      restoredScrollRef.current ||
-      rows.length === 0 ||
-      (chatState?.sendAnchorMessageId && saved.followOutput)
-    )
+    if (!snapshot || rows.length === 0) {
+      if (snapshot || error) reportViewportReady();
       return;
+    }
+    if (restoredScrollRef.current || (chatState?.sendAnchorMessageId && saved.followOutput)) return;
     restoredScrollRef.current = true;
     followOutputRef.current = saved.followOutput;
     queueRestoreFrame(() => {
       if (saved.followOutput) {
         scrollTimelineToIndex(rows.length - 1, { align: 'end' });
+        queueRestoreFrame(reportViewportReady);
         return;
       }
       const anchorIndex = saved.anchorId ? rows.findIndex(({ id }) => id === saved.anchorId) : -1;
@@ -1117,6 +1123,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         followOutputRef.current = true;
         setChatScroll(tab.threadId, { followOutput: true });
         scrollTimelineToIndex(rows.length - 1, { align: 'end' });
+        queueRestoreFrame(reportViewportReady);
         return;
       }
       scrollTimelineToIndex(anchorIndex, { align: 'start' });
@@ -1128,8 +1135,10 @@ export function ChatView({ tab }: { tab: ChatTab }) {
           if (stopped) return;
           const viewport = viewportRef.current;
           const anchor = virtualizer.measurementsCache[anchorIndex];
-          if (viewport && anchor)
+          if (viewport && anchor) {
             writeScrollTop(viewport, anchor.start + (saved.anchorOffset ?? 0));
+            reportViewportReady();
+          }
           if (performance.now() < expiresAt) queueRestoreFrame(settle);
           else stop();
         };
@@ -1144,12 +1153,15 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     });
   }, [
     queueRestoreFrame,
+    error,
+    reportViewportReady,
     rows,
     scrollTimelineToIndex,
     setChatScroll,
     tab.threadId,
     virtualizer,
     writeScrollTop,
+    snapshot,
   ]);
 
   /** Restores the first visible row after older Turn rows are prepended. */
@@ -1219,8 +1231,9 @@ export function ChatView({ tab }: { tab: ChatTab }) {
         Math.max(0, (anchor?.start ?? 0) - CHAT_ANCHOR_OFFSET),
       );
     };
-    if (reduced || initialSendAnchor.current === messageId) {
+    if (reduced || initialSendAnchor.current === messageId || !viewportReadyRef.current) {
       writeScrollTop(viewport, target());
+      reportViewportReady();
       return;
     }
     const start = viewport.scrollTop;
@@ -1270,6 +1283,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
     availableTimelineHeight,
     chatState?.sendAnchorMessageId,
     endPadding,
+    reportViewportReady,
     rows,
     setChatScroll,
     tab.threadId,

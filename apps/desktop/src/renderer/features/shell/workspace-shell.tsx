@@ -83,7 +83,7 @@ import { RetainedTerminalLayer } from '../terminal/retained-terminal-layer';
 import { FileExplorer } from '../files/file-explorer';
 import { FileEditor } from '../files/file-editor';
 import { GitDiffView } from '../files/git-diff-view';
-import { ChatView } from '../chat/chat-view';
+import { RetainedChatLayer } from '../chat/retained-chat-layer';
 import { SubagentView } from '../chat/provider-agent-view';
 import { ChatAgentAvatar } from '../chat/chat-agent-avatar';
 import { ProviderHistoryDialog } from '../chat/provider-history-dialog';
@@ -684,7 +684,11 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
       hiddenTabIds,
     ).filter((tabId) => {
       const tab = tabsById.get(tabId);
-      return tab?.kind === 'browser' || (tab?.kind === 'terminal' && terminalLayoutVisible);
+      return (
+        (tab ? isReadyChatTab(tab) : false) ||
+        tab?.kind === 'browser' ||
+        (tab?.kind === 'terminal' && terminalLayoutVisible)
+      );
     });
     const floatingTab = floatingPreview ? tabsById.get(floatingPreview.tabId) : undefined;
     if (floatingTab && isReadyBrowserTab(floatingTab)) visible.push(floatingTab.id);
@@ -709,6 +713,12 @@ export function WorkspaceShell({ onOpenSearch }: { onOpenSearch(): void }) {
   const retainedContent = useMemo(
     () => (
       <>
+        <RetainedChatLayer
+          projects={model.projects}
+          currentSession={model.workspaceSession}
+          hiddenTabIds={hiddenTabIds}
+          workbenchVisible={!standalone}
+        />
         <ActiveRetainedTerminalLayer
           projects={model.projects}
           currentSession={model.workspaceSession}
@@ -1380,7 +1390,7 @@ function renderTabContent(
     return <FileEditor tab={tab} workspacePath={workspacePath} />;
   }
   if (isReadyGitDiffTab(tab)) return <GitDiffView tab={tab} />;
-  if (isReadyChatTab(tab)) return <ChatView tab={tab} />;
+  if (isReadyChatTab(tab)) return null;
   if (isReadySubagentTab(tab)) return <SubagentView tab={tab} workspacePath={workspacePath} />;
   if (isReadyBrowserTab(tab)) return null;
   const placeholder = tab as { kind: string; title: string };
