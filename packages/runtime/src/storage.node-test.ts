@@ -3535,3 +3535,112 @@ test('navigation ranks user sends and retains closed conversations across archiv
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('removes running local chats and their messages atomically across restart', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-archive-storage-'));
+  const path = join(directory, 'runtime.sqlite3');
+  try {
+    const storage = new RuntimeStorage(path);
+    const projectId = ProjectIdSchema.parse('archive-project');
+    const workspaceId = WorkspaceIdSchema.parse('archive-workspace');
+    const now = new Date(0).toISOString();
+    storage.saveProject({
+      id: projectId,
+      name: 'Archive',
+      rootPath: directory,
+      vcs: 'none',
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: directory,
+        branch: null,
+        head: null,
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+    const thread = storage.createChatThread(
+      ChatThreadSchema.parse({
+        id: 'archive-storage',
+        workspaceId,
+        title: 'History',
+        providerInstanceId: 'codex',
+        modelId: 'model',
+        runtimeMode: 'provider-default',
+        interactionMode: 'default',
+        messageCount: 0,
+        configurationLocked: false,
+        status: 'idle',
+        activeTurnId: null,
+        draft: '',
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
+    const populated = acceptUserMessage(
+      storage,
+      ChatMessageSchema.parse({
+        id: 'archive-message',
+        threadId: thread.id,
+        role: 'user',
+        content: 'Keep history',
+        status: 'done',
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
+    storage.saveChatThread({ ...populated, status: 'running' });
+    const child = storage.createChatThread(
+      ChatThreadSchema.parse({
+        ...thread,
+        id: 'retained-child',
+        parentThreadId: thread.id,
+      }),
+    );
+    acceptUserMessage(
+      storage,
+      ChatMessageSchema.parse({
+        id: 'child-message',
+        threadId: child.id,
+        role: 'user',
+        content: 'Keep child',
+        status: 'done',
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
+    assert.throws(() =>
+      storage.removeChat(thread.id, {
+        ...emptyWorkspaceSession(workspaceId),
+        schemaVersion: -1,
+      } as never),
+    );
+    assert.equal(storage.getChatThread(thread.id)?.status, 'running');
+    assert.equal(storage.getChatThread(child.id)?.parentThreadId, thread.id);
+    assert.equal(storage.getChatSnapshot(thread.id)?.messages.length, 1);
+    storage.removeChat(thread.id, emptyWorkspaceSession(workspaceId));
+    storage.close();
+    const reopened = new RuntimeStorage(path);
+    assert.equal(reopened.getChatThread(thread.id), undefined);
+    assert.equal(reopened.listChatThreads(workspaceId).length, 1);
+    assert.equal(reopened.getChatThread(child.id)?.parentThreadId, null);
+    assert.equal(reopened.listArchivedChatThreads().length, 0);
+    reopened.close();
+    const database = new DatabaseSync(path);
+    assert.equal(
+      (
+        database
+          .prepare('SELECT count(*) AS total FROM chat_messages WHERE thread_id = ?')
+          .get(thread.id) as { total: number }
+      ).total,
+      0,
+    );
+    database.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

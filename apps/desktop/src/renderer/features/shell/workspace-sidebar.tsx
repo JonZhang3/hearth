@@ -589,7 +589,7 @@ interface AgentSidebarContextValue {
   busyAgent?: string;
   runAgentAction(
     summary: WorkspaceAgentSummary,
-    action: 'rename' | 'archive' | 'close',
+    action: 'rename' | 'archive' | 'remove' | 'close',
     title?: string,
   ): Promise<void>;
   setRenameTitle(title: string): void;
@@ -1113,6 +1113,15 @@ function WorkspaceAgentSection({
             ) : null}
           </ContextMenuGroup>
           <ContextMenuSeparator />
+          {summary.kind === 'chat' ? (
+            <ContextMenuItem
+              disabled={disabled}
+              onSelect={() => void runAgentAction(summary, 'remove')}
+            >
+              <HugeiconsIcon icon={Delete02Icon} className="size-3.5" />
+              {t('navigation.removeChat')}
+            </ContextMenuItem>
+          ) : null}
           <ContextMenuItem
             disabled={disabled || (summary.kind === 'chat' ? !summary.tabId : !summary.sessionId)}
             onSelect={() => void runAgentAction(summary, 'close')}
@@ -1416,7 +1425,7 @@ export function WorkspaceSidebar({
   /** Keeps rename errors in the dialog and reports other action failures through Sonner. */
   const runAgentAction = async (
     summary: WorkspaceAgentSummary,
-    action: 'rename' | 'archive' | 'close',
+    action: 'rename' | 'archive' | 'remove' | 'close',
     title?: string,
   ): Promise<void> => {
     setOpenAgentCardKey(undefined);

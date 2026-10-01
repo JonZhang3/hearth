@@ -326,3 +326,40 @@ describe('session manager invariants', () => {
     expect(sessions.get(running.threadId)?.status).toBe('running');
   });
 });
+
+for (const operation of ['start', 'sendTurn'] as const) {
+  test(`local removal during ${operation} does not recreate Provider session state`, async () => {
+    let exists = true;
+    let writes = 0;
+    const adapter = {
+      startSession: async () => {
+        exists = false;
+        return session();
+      },
+      sendTurn: async () => {
+        exists = false;
+        return { threadId, turnId };
+      },
+    };
+    const manager = new SessionManager(
+      { get: () => adapter } as never,
+      {
+        getChatThread: () => (exists ? {} : undefined),
+        getSession: () => (operation === 'sendTurn' && exists ? session() : undefined),
+        saveSession: () => {
+          writes++;
+        },
+      } as never,
+      {} as never,
+    );
+    if (operation === 'start')
+      await manager.start({
+        threadId,
+        providerInstanceId,
+        cwd: '/workspace',
+        runtimeMode: 'provider-default',
+      });
+    else await manager.sendTurn({ threadId, input: 'continue' });
+    expect(writes).toBe(0);
+  });
+}

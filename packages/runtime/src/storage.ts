@@ -3051,6 +3051,42 @@ export class RuntimeStorage {
     }
   }
 
+  /** Atomically removes a local conversation and its views without contacting the Provider. */
+  removeChat(threadId: ThreadId, session: WorkspaceSession): void {
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      this.requireChatThread(threadId);
+      for (const child of this.listChatChildThreads(threadId)) {
+        const detached = { ...child, parentThreadId: null, updatedAt: new Date().toISOString() };
+        this.writeChatThread(detached);
+        this.database
+          .prepare(
+            `UPDATE chat_agent_commands
+          SET parent_thread_id = thread_id, root_thread_id = thread_id,
+            root_turn_id = NULL, owner_turn_id = NULL, updated_at = ?
+          WHERE thread_id = ? AND status IN ('pending', 'running')`,
+          )
+          .run(detached.updatedAt, child.id);
+        this.writeChatEvent(randomUUID(), child.id, 'thread.updated', {}, detached.updatedAt);
+      }
+      this.database.prepare('DELETE FROM chat_threads WHERE thread_id = ?').run(threadId);
+      this.database
+        .prepare(
+          'INSERT INTO workspace_sessions(workspace_id, schema_version, snapshot_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET snapshot_json=excluded.snapshot_json, updated_at=excluded.updated_at, schema_version=excluded.schema_version',
+        )
+        .run(
+          session.workspaceId,
+          session.schemaVersion,
+          JSON.stringify(WorkspaceSessionSchema.parse(session)),
+          session.updatedAt,
+        );
+      this.database.exec('COMMIT');
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   /** Permanently deletes only an archived local conversation and its cascading child records. */
   deleteArchivedChat(threadId: ThreadId): void {
     const result = this.database

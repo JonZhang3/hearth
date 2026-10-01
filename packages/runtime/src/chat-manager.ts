@@ -472,10 +472,42 @@ export class ChatManager {
     return result;
   }
 
-  /** Reconciles native archive work with the local Thread and Workspace projection. */
+  /** Applies local management and reconciles native archive work with Workspace views. */
   manage(input: ChatManageInput, snapshots: SessionSnapshotStore): Promise<ChatManageResult> {
     return this.enqueue(input.threadId, async () => {
       let thread = this.get(input.threadId).thread;
+      if (input.action === 'remove') {
+        let workspaceSession = snapshots.getWorkspace(thread.workspaceId);
+        for (const tab of workspaceSession.tabs) {
+          if (
+            (tab.kind === 'chat' && tab.threadId === thread.id) ||
+            (tab.kind === 'subagent' && tab.parentThreadId === thread.id)
+          )
+            workspaceSession =
+              removeWorkspaceTabFromSession(workspaceSession, tab.id) ?? workspaceSession;
+        }
+        // Provider state must never gate local removal or trigger native archive/delete calls.
+        const children = this.storage.listChatChildThreads?.(thread.id) ?? [];
+        this.storage.removeChat(thread.id, workspaceSession);
+        for (const child of children) {
+          const detached = this.storage.getChatThread(child.id);
+          if (detached) this.publish(detached);
+        }
+        clearTimeout(this.contentFlushTimers.get(thread.id));
+        this.contentFlushTimers.delete(thread.id);
+        this.contentBuffer.forget(thread.id);
+        this.completions.delete(thread.id);
+        snapshots.adoptPersistedWorkspace(workspaceSession);
+        this.events.publish({
+          type: 'chat.removed',
+          eventId: randomUUID(),
+          createdAt: new Date().toISOString(),
+          workspaceId: thread.workspaceId,
+          threadId: thread.id,
+        });
+        return { thread, workspaceSession };
+      }
+
       if (input.action === 'rename') {
         this.requireActiveThread(thread.id);
         thread = this.storage.saveChatThread({ ...thread, title: input.title, manualTitle: true });
@@ -3005,7 +3037,9 @@ export class ChatManager {
         false,
         true,
       );
+      if (!this.storage.getChatThread(thread.id)) return;
       await this.ensureProviderSession(thread, workspace.path, modelSelection);
+      if (!this.storage.getChatThread(thread.id)) return;
       const result = await this.sessions.sendTurn({
         threadId: thread.id,
         input: providerContent,
@@ -3016,7 +3050,8 @@ export class ChatManager {
         interactionMode: thread.interactionMode,
         autoAcceptPermissions: thread.autoAcceptPermissions,
       });
-      const current = this.get(thread.id).thread;
+      const current = this.storage.getChatThread(thread.id);
+      if (!current) return;
       if (current.status === 'running' && current.activeTurnId === null) {
         const startedAt = new Date().toISOString();
         const continuation =
@@ -3075,7 +3110,8 @@ export class ChatManager {
         );
       }
     } catch (error) {
-      const current = this.get(thread.id).thread;
+      const current = this.storage.getChatThread(thread.id);
+      if (!current) return;
       const completedAt = new Date().toISOString();
       const failed = ChatThreadSchema.parse({
         ...current,

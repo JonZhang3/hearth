@@ -213,7 +213,16 @@ export const ChatUpdatedEventSchema = z.object({
   summaryChange: z.enum(['immediate', 'response', 'none']).optional(),
 });
 export type ChatUpdatedEvent = z.infer<typeof ChatUpdatedEventSchema>;
+/** A local removal invalidates navigation without changing the native Provider session. */
+export const ChatRemovedEventSchema = z.object({
+  eventId: z.string().min(1),
+  type: z.literal('chat.removed'),
+  createdAt: z.string().datetime(),
+  workspaceId: WorkspaceIdSchema,
+  threadId: ThreadIdSchema,
+});
 export const RuntimeEventSchema = z.union([
+  ChatRemovedEventSchema,
   ProviderRuntimeEventSchema,
   ChatUpdatedEventSchema,
   AgentNavigationEventSchema,

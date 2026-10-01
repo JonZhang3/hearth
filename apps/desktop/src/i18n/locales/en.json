@@ -640,6 +640,7 @@
   "navigation": {
     "noAgents": "No conversations",
     "expandAllAgents": "Show all chats",
+    "removeChat": "Remove",
     "archiveChat": "Archive chat",
     "renameAgent": "Rename",
     "agentTitle": "Title",

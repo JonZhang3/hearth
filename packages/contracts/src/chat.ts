@@ -683,6 +683,7 @@ export const ChatManageInputSchema = z.discriminatedUnion('action', [
   }),
   z.object({ action: z.literal('archive'), threadId: ThreadIdSchema }),
   z.object({ action: z.literal('restore'), threadId: ThreadIdSchema }),
+  z.object({ action: z.literal('remove'), threadId: ThreadIdSchema }),
 ]);
 export type ChatManageInput = z.infer<typeof ChatManageInputSchema>;
 export const ChatManageResultSchema = z.object({

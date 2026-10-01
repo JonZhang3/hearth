@@ -427,7 +427,7 @@ interface ChatSlice {
   createContextChat(workspaceId: WorkspaceId): Promise<ThreadId>;
   manageAgent(
     summary: WorkspaceAgentSummary,
-    action: 'rename' | 'archive' | 'close',
+    action: 'rename' | 'archive' | 'remove' | 'close',
     title?: string,
   ): Promise<void>;
   manageChatAgent(input: ChatAgentActionInput): Promise<void>;
@@ -2883,14 +2883,24 @@ export const useAppStore = create<AppStore>()((set, get) => {
                 set({ workspaceSession: next });
             }
           } else {
-            await flushChatDraft(summary.threadId);
+            if (action === 'remove') {
+              clearTimeout(chatDraftTimers.get(summary.threadId));
+              chatDraftTimers.delete(summary.threadId);
+              await chatDraftFlushes.get(summary.threadId)?.catch(() => undefined);
+            } else await flushChatDraft(summary.threadId);
             const result = await window.hearth.chat.manage(
               action === 'rename'
                 ? { action, threadId: summary.threadId, title: title! }
                 : { action, threadId: summary.threadId },
             );
             const cached = get().chatThreads[summary.threadId]?.snapshot;
-            if (cached) applyChatSnapshot({ ...cached, thread: result.thread });
+            if (action === 'remove') {
+              set((state) => {
+                const chatThreads = { ...state.chatThreads };
+                delete chatThreads[summary.threadId];
+                return { chatThreads };
+              });
+            } else if (cached) applyChatSnapshot({ ...cached, thread: result.thread });
             if (
               result.workspaceSession &&
               get().workspaceSession?.workspaceId === summary.workspaceId
@@ -2898,7 +2908,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
               set({ workspaceSession: result.workspaceSession });
           }
         } else {
-          if (!summary.sessionId || action === 'archive') return;
+          if (!summary.sessionId || action === 'archive' || action === 'remove') return;
           const nativeId = summary.providerSessionId;
           const next = await window.hearth.terminal.manageAgent({
             sessionId: summary.sessionId,

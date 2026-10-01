@@ -728,6 +728,7 @@
     "removalBlocked": "削除前に次の問題を解決してください: {{blockers}}",
     "expandAllAgents": "すべてのチャットを表示",
     "noAgents": "会話はありません",
+    "removeChat": "取り除く",
     "archiveChat": "チャットをアーカイブ",
     "renameAgent": "名前を変更",
     "agentTitle": "タイトル",

@@ -728,6 +728,7 @@
     "removalBlocked": "請先處理以下阻止項目：{{blockers}}",
     "expandAllAgents": "展開所有聊天",
     "noAgents": "沒有對話",
+    "removeChat": "移除",
     "archiveChat": "封存聊天",
     "renameAgent": "重新命名",
     "agentTitle": "標題",

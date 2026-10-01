@@ -61,7 +61,10 @@ export class AgentNavigation {
     );
     this.dispose.push(
       this.events.on(({ event }) => {
-        if (event.type === 'chat.updated') {
+        if (event.type === 'chat.removed') {
+          this.dirty.delete(event.threadId);
+          this.emit(this.refreshThread(event.threadId, event.workspaceId), true);
+        } else if (event.type === 'chat.updated') {
           if (event.summaryChange === 'none') return;
           if (event.summaryChange === 'response') {
             this.dirty.set(event.threadId, event.workspaceId);

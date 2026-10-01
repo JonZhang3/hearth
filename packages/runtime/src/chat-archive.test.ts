@@ -69,11 +69,13 @@ function fixture(native = true) {
     workspace.focusedGroupId,
   );
   const calls: boolean[] = [];
+  let removed = false;
+  let stopped = false;
   let durableSequence = 0;
   let nativeFailure = false,
     commitFailure = false;
   const storage = {
-    getChatThread: () => thread,
+    getChatThread: () => (removed ? undefined : thread),
     getChatThreadSequence: () => durableSequence,
     getChatSnapshot: () => ({
       snapshotSequence: durableSequence,
@@ -94,6 +96,11 @@ function fixture(native = true) {
       thread = value;
       return value;
     },
+    removeChat: (_threadId: string, next: WorkspaceSession) => {
+      if (commitFailure) throw new Error('commit failed');
+      removed = true;
+      workspace = next;
+    },
     commitChatArchive: (value: ChatThread, next?: WorkspaceSession) => {
       if (commitFailure) throw new Error('commit failed');
       durableSequence += 1;
@@ -108,7 +115,9 @@ function fixture(native = true) {
     },
   };
   const adapter = {
-    stopSession: async () => undefined,
+    stopSession: async () => {
+      stopped = true;
+    },
     ...(native
       ? {
           setSessionArchived: async (_session: unknown, archived: boolean) => {
@@ -129,6 +138,12 @@ function fixture(native = true) {
     events,
     snapshots,
     calls,
+    get removed() {
+      return removed;
+    },
+    get stopped() {
+      return stopped;
+    },
     get thread() {
       return thread;
     },
@@ -238,6 +253,56 @@ test('manual titles survive later Provider metadata updates', async () => {
     expect(f.thread.title).toBe('Chosen title');
     expect(f.thread.modelId).toBe('new-model');
     expect(f.thread.manualTitle).toBeTrue();
+  } finally {
+    f.close();
+  }
+});
+
+for (const status of ['idle', 'running', 'failed', 'recovery-failed'] as const) {
+  test(`removes a ${status} chat locally without Provider calls or resurrection`, async () => {
+    const f = fixture();
+    f.thread = { ...f.thread, status, archiveOperation: { archived: true, nativeDone: false } };
+    f.failNative();
+    const removedEvents: string[] = [];
+    f.events.on(({ event }) => {
+      if (event.type === 'chat.removed') removedEvents.push(event.threadId);
+    });
+    try {
+      const result = await f.manager.manage(
+        { action: 'remove', threadId: f.thread.id },
+        f.snapshots as never,
+      );
+      expect(f.removed).toBeTrue();
+      expect(result.workspaceSession?.tabs).toHaveLength(0);
+      expect(f.calls).toEqual([]);
+      expect(f.stopped).toBeFalse();
+      expect(removedEvents).toEqual([f.thread.id]);
+      f.events.publish({
+        type: 'thread.metadata.updated',
+        eventId: 'late-title',
+        threadId: f.thread.id,
+        provider: 'codex',
+        providerInstanceId: f.thread.providerInstanceId!,
+        createdAt: new Date().toISOString(),
+        payload: { title: 'Late title' },
+      });
+      expect(f.thread.title).toBe('Conversation');
+    } finally {
+      f.close();
+    }
+  });
+}
+
+test('a failed local removal preserves the conversation and tabs', async () => {
+  const f = fixture();
+  f.failCommit(true);
+  try {
+    await expect(
+      f.manager.manage({ action: 'remove', threadId: f.thread.id }, f.snapshots as never),
+    ).rejects.toThrow('commit failed');
+    expect(f.removed).toBeFalse();
+    expect(f.workspace.tabs).toHaveLength(2);
+    expect(f.calls).toEqual([]);
   } finally {
     f.close();
   }

@@ -4078,3 +4078,58 @@ describe('Renderer application store', () => {
     }
   });
 });
+
+test('removes a running chat and its cached draft without requiring a draft save', async () => {
+  const previous = globalThis.window;
+  const { session, tab } = chatSession();
+  const snapshot = chatSnapshot(0, 'unsaved', 'running');
+  const calls: unknown[] = [];
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      hearth: {
+        chat: {
+          manage: async (input: unknown) => {
+            calls.push(input);
+            return {
+              thread: snapshot.thread,
+              workspaceSession: createWorkspaceSession(WORKSPACE_ID),
+            };
+          },
+        },
+      },
+    },
+  });
+  try {
+    useAppStore.setState({
+      workspaceSession: session,
+      chatThreads: {
+        [CHAT_THREAD_ID]: {
+          snapshot,
+          draft: 'unsaved',
+          draftDirty: true,
+          draftSaving: false,
+          loading: false,
+          status: 'idle',
+          observedSequence: 0,
+        },
+      },
+    });
+    await useAppStore.getState().manageAgent(
+      {
+        kind: 'chat',
+        threadId: CHAT_THREAD_ID,
+        workspaceId: WORKSPACE_ID,
+        tabId: tab.id,
+        canArchive: false,
+      } as WorkspaceAgentSummary,
+      'remove',
+    );
+    expect(calls).toEqual([{ action: 'remove', threadId: CHAT_THREAD_ID }]);
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toBeUndefined();
+    expect(useAppStore.getState().workspaceSession?.tabs).toHaveLength(0);
+  } finally {
+    if (previous === undefined) delete (globalThis as { window?: Window }).window;
+    else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+  }
+});

@@ -640,6 +640,7 @@
   "navigation": {
     "expandAllAgents": "展开所有聊天",
     "noAgents": "没有对话",
+    "removeChat": "移除",
     "archiveChat": "归档聊天",
     "renameAgent": "重命名",
     "agentTitle": "标题",

@@ -59,7 +59,8 @@ test('10,000 streamed deltas across 20 active threads never trigger global summa
       list: () => threads.map(row),
       get: (id: string) => {
         reads++;
-        return row(threads.find((thread) => thread.id === id)!);
+        const thread = threads.find((thread) => thread.id === id);
+        return thread ? row(thread) : undefined;
       },
       setOpen: () => undefined,
       version: () => 1,
@@ -134,6 +135,21 @@ test('10,000 streamed deltas across 20 active threads never trigger global summa
     });
     assert.equal(navigation.diagnostics().active, 19);
     assert.equal(batches, 2);
+    threads.splice(threads.indexOf(completed), 1);
+    events.publish({
+      type: 'chat.removed',
+      eventId: 'remove-closed',
+      createdAt,
+      workspaceId,
+      threadId: completed.id,
+    });
+    assert.equal(
+      navigation
+        .list({ workspaceId })
+        .items.some((item) => item.kind === 'chat' && item.threadId === completed.id),
+      false,
+    );
+    assert.equal(batches, 3);
   } finally {
     unsubscribe();
     navigation.close();

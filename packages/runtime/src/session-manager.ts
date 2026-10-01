@@ -15,6 +15,7 @@ import { HearthRuntimeError } from './errors';
 import { isChatWriterConflict } from '@hearth/core';
 
 interface ProviderSessionStorage {
+  getChatThread?(threadId: ThreadId): unknown;
   getSession(threadId: ThreadId): ProviderSession | undefined;
   saveSession(session: ProviderSession): void;
   saveTurn(threadId: ThreadId, turnId: TurnId, status: string, createdAt: string): void;
@@ -64,9 +65,12 @@ export class SessionManager {
           ? this.providers.activeAccountId(input.providerInstanceId)
           : null;
     const adapter = this.providers.get(input.providerInstanceId, providerAccountId);
+    const hadLocalThread = Boolean(this.storage.getChatThread?.(threadId));
     const started = await adapter.startSession({ ...input, threadId });
     const session = { ...started, providerAccountId };
-    this.storage.saveSession(session);
+    // A local removal may finish while the Provider is starting the session.
+    if (!hadLocalThread || this.storage.getChatThread?.(threadId))
+      this.storage.saveSession(session);
     return session;
   }
 
@@ -89,7 +93,8 @@ export class SessionManager {
       session.providerAccountId ?? null,
     );
     const result = await adapter.sendTurn(input);
-    const latest = this.storage.getSession(input.threadId) ?? session;
+    const latest = this.storage.getSession(input.threadId);
+    if (!latest) return result;
     const turnStatus = this.storage.getTurnStatus(input.threadId, result.turnId);
     const turnSettled =
       turnStatus === 'completed' || turnStatus === 'interrupted' || turnStatus === 'failed';
