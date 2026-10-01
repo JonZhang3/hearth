@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { FileDiskBaselineSchema } from './file-baseline.ts';
 import { FileRelativePathSchema } from './files.ts';
 import { WorkspaceIdSchema } from './workspace.ts';
-import { ChatMessageIdSchema } from './chat.ts';
 import { ThreadIdSchema } from './provider.ts';
 
 export const GitRefSchema = z
@@ -307,14 +306,6 @@ export const GitDiffSourceSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('commit'),
     commit: GitRefSchema,
-    path: FileRelativePathSchema,
-    previousPath: FileRelativePathSchema.optional(),
-  }),
-  z.object({
-    kind: z.literal('chat-checkpoint'),
-    reviewTurnId: z.string().min(1).brand<'TurnId'>().optional(),
-    threadId: ThreadIdSchema,
-    messageId: ChatMessageIdSchema,
     path: FileRelativePathSchema,
     previousPath: FileRelativePathSchema.optional(),
   }),

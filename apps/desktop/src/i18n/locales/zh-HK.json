@@ -191,7 +191,6 @@
     "implement": "執行計劃",
     "implementNew": "在新 Chat 中執行",
     "context": "上下文用量",
-    "review": "檢視變更",
     "pending": "等待回覆",
     "addContext": "加入 Chat",
     "newChat": "新增 Chat",
@@ -219,8 +218,6 @@
     "planModeDescription": "先調查並提出計劃",
     "exitPlanMode": "退出計劃模式",
     "initDescription": "讓 agent 建立 AGENTS.md",
-    "reviewDescription": "附加未提交的變更以供檢視",
-    "reviewInstruction": "請檢視此工作區中未提交的變更，並分享你的發現。",
     "mcp": "MCP 伺服器",
     "mcpDescription": "查看 MCP 伺服器狀態",
     "mcpEmpty": "尚未設定任何 MCP 伺服器。",
@@ -1382,40 +1379,6 @@
       }
     }
   },
-  "chatReview": {
-    "expandAll": "展開全部目錄",
-    "collapseAll": "摺疊全部目錄",
-    "pending": "正在統計變更…",
-    "temporary": "暫時結果",
-    "failed": "變更統計失敗",
-    "retry": "重試",
-    "empty": "本輪沒有檔案變更",
-    "truncated": "僅顯示前 1,000 個檔案",
-    "added": "新增",
-    "modified": "修改",
-    "deleted": "刪除",
-    "renamed": "重新命名",
-    "actionFailed": "操作失敗",
-    "viewDiff": "檢視本輪差異",
-    "openFile": "開啟目前檔案",
-    "copyRelative": "複製相對路徑",
-    "copyAbsolute": "複製絕對路徑",
-    "reveal": "在檔案管理員中顯示",
-    "title": "本輪變更",
-    "previous": "上一個檔案",
-    "next": "下一個檔案",
-    "unavailable": "本輪變更暫不可用",
-    "undo": "撤銷",
-    "undone": "已撤銷",
-    "retryUndo": "重試撤銷",
-    "undoTitle": "撤銷本輪檔案變更？",
-    "undoDescription": "將下列檔案還原至本輪開始前的狀態，保留聊天記錄。",
-    "undoPreparing": "正在檢查檔案…",
-    "undoConflicts": "這些檔案存在後續修改或未儲存草稿，請先處理再撤銷。",
-    "currentTurn": "本輪變更",
-    "expandAllFiles": "展開全部檔案",
-    "collapseAllFiles": "摺疊全部檔案"
-  },
   "shortcuts": {
     "description": "修改鍵位會立即生效。系統編輯鍵和 Terminal 協議按鍵唯讀。",
     "search": "搜索命令或快捷鍵",
@@ -1516,5 +1479,23 @@
       "other": "其他"
     },
     "indexInvalid": "必須使用 1–9 數字鍵；設定將套用至全部九個位置。"
+  },
+  "chatQueue": {
+    "title": "待傳送",
+    "resume": "繼續傳送",
+    "edit": "移回輸入框修改",
+    "remove": "刪除待傳送訊息",
+    "editUnavailable": "請先傳送或清空草稿，並開啟輸入框後再修改。",
+    "attachmentsOnly": "附件與上下文",
+    "attachments": "附件：{{count}}",
+    "contexts": "上下文：{{count}}",
+    "reasons": {
+      "stopped": "已停止，佇列暫停傳送。",
+      "failed": "上一輪執行失敗，佇列暫停傳送。",
+      "restarted": "已還原待傳送訊息，佇列暫停傳送。",
+      "blocked": "佇列暫停傳送，請處理問題後繼續。",
+      "plan": "請先確認或關閉計畫，再繼續傳送。",
+      "archived": "此 Chat 已封存，佇列暫停傳送。"
+    }
   }
 }

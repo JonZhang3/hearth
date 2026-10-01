@@ -191,7 +191,6 @@
     "implement": "Implement plan",
     "implementNew": "Implement in a new Chat",
     "context": "Context usage",
-    "review": "Review changes",
     "pending": "Pending response",
     "addContext": "Add to Chat",
     "newChat": "New Chat",
@@ -219,8 +218,6 @@
     "planModeDescription": "Research and propose a plan first",
     "exitPlanMode": "Exit plan mode",
     "initDescription": "Ask the agent to create an AGENTS.md",
-    "reviewDescription": "Attach uncommitted changes for review",
-    "reviewInstruction": "Review the uncommitted changes in this workspace and share your findings.",
     "mcp": "MCP servers",
     "mcpDescription": "Show MCP server status",
     "mcpEmpty": "No MCP servers are configured.",
@@ -1382,40 +1379,6 @@
       }
     }
   },
-  "chatReview": {
-    "expandAll": "Expand all folders",
-    "collapseAll": "Collapse all folders",
-    "pending": "Computing changes…",
-    "temporary": "Temporary results",
-    "failed": "Could not compute changes",
-    "retry": "Retry",
-    "empty": "No file changes in this turn",
-    "truncated": "Showing the first 1,000 files",
-    "added": "Added",
-    "modified": "Modified",
-    "deleted": "Deleted",
-    "renamed": "Renamed",
-    "actionFailed": "Action failed",
-    "viewDiff": "View turn diff",
-    "openFile": "Open current file",
-    "copyRelative": "Copy relative path",
-    "copyAbsolute": "Copy absolute path",
-    "reveal": "Reveal in file manager",
-    "title": "Turn changes",
-    "previous": "Previous file",
-    "next": "Next file",
-    "unavailable": "Turn changes are unavailable",
-    "undo": "Undo",
-    "undone": "Undone",
-    "retryUndo": "Retry undo",
-    "undoTitle": "Undo this turn’s file changes?",
-    "undoDescription": "Restore the listed files to their state before this turn. Conversation history will be retained.",
-    "undoPreparing": "Checking files…",
-    "undoConflicts": "These files have later changes or unsaved drafts. Resolve them before undoing.",
-    "currentTurn": "This turn",
-    "expandAllFiles": "Expand all files",
-    "collapseAllFiles": "Collapse all files"
-  },
   "shortcuts": {
     "description": "Changes apply immediately. System editing and terminal protocol keys are read-only.",
     "search": "Search commands or shortcuts",
@@ -1516,5 +1479,23 @@
       "other": "Other"
     },
     "indexInvalid": "Use a number from 1 to 9. The binding applies to all nine positions."
+  },
+  "chatQueue": {
+    "title": "Pending messages",
+    "resume": "Continue sending",
+    "edit": "Move to Composer to edit",
+    "remove": "Remove pending message",
+    "editUnavailable": "Send or clear the draft and open the Composer before editing.",
+    "attachmentsOnly": "Attachments and context",
+    "attachments": "Attachments: {{count}}",
+    "contexts": "Context: {{count}}",
+    "reasons": {
+      "stopped": "Paused after stopping.",
+      "failed": "Paused after a failed turn.",
+      "restarted": "Restored after restart. Sending is paused.",
+      "blocked": "Sending is paused. Resolve the issue and continue.",
+      "plan": "Confirm or dismiss the plan before continuing.",
+      "archived": "Sending is paused while this Chat is archived."
+    }
   }
 }

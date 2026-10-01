@@ -1,4 +1,3 @@
-import { ChatTurnFileSummarySchema } from './chat-file-changes.ts';
 import { z } from 'zod';
 import { BrowserAnnotationSchema } from './browser-annotation.ts';
 
@@ -131,17 +130,6 @@ export const ChatMcpServerStatusSchema = z.object({
 export type ChatMcpServerStatus = z.infer<typeof ChatMcpServerStatusSchema>;
 
 export const ChatActionSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('turn.files'), turnId: z.string().min(1).brand<'TurnId'>() }),
-  z.object({
-    action: z.literal('turn.files.undo.preview'),
-    turnId: z.string().min(1).brand<'TurnId'>(),
-  }),
-  z.object({
-    action: z.literal('turn.files.undo.execute'),
-    turnId: z.string().min(1).brand<'TurnId'>(),
-    basedOnSequence: z.number().int().nonnegative(),
-  }),
-  z.object({ action: z.literal('turn.files.retry'), turnId: z.string().min(1).brand<'TurnId'>() }),
   z.object({ action: z.literal('session.retry') }),
   z.object({ action: z.literal('session.compact') }),
   z.object({
@@ -153,28 +141,10 @@ export const ChatActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('resources') }),
   z.object({ action: z.literal('files.search'), query: z.string().max(512) }),
   z.object({ action: z.literal('plan.dismiss'), messageId: z.string().min(1) }),
-  z.object({ action: z.literal('revert.preview'), messageId: z.string().min(1) }),
-  z.object({
-    action: z.literal('revert.execute'),
-    messageId: z.string().min(1),
-    basedOnSequence: z.number().int().nonnegative(),
-  }),
   z.object({ action: z.literal('mcp.status') }),
 ]);
 export type ChatAction = z.infer<typeof ChatActionSchema>;
 export const ChatActionResultSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('turn.files'), summary: ChatTurnFileSummarySchema.nullable() }),
-  z.object({
-    action: z.literal('turn.files.undo.preview'),
-    paths: z.array(z.string()),
-    conflicts: z.array(z.string()),
-    basedOnSequence: z.number().int().nonnegative(),
-  }),
-  z.object({ action: z.literal('turn.files.undo.execute'), summary: ChatTurnFileSummarySchema }),
-  z.object({
-    action: z.literal('turn.files.retry'),
-    summary: ChatTurnFileSummarySchema.nullable(),
-  }),
   z.object({ action: z.literal('session.retry'), status: z.enum(['ready', 'blocked']) }),
   z.object({ action: z.literal('session.compact'), status: z.literal('accepted') }),
   z.object({ action: z.literal('image.import'), image: ChatImageSchema }),
@@ -188,13 +158,6 @@ export const ChatActionResultSchema = z.discriminatedUnion('action', [
       .optional(),
   }),
   z.object({ action: z.literal('plan.dismiss'), sequence: z.number().int().nonnegative() }),
-  z.object({
-    action: z.literal('revert.preview'),
-    paths: z.array(z.string()),
-    conflicts: z.array(z.string()),
-    basedOnSequence: z.number().int().nonnegative(),
-  }),
-  z.object({ action: z.literal('revert.execute') }),
   z.object({ action: z.literal('mcp.status'), servers: z.array(ChatMcpServerStatusSchema) }),
 ]);
 export type ChatActionResult = z.infer<typeof ChatActionResultSchema>;

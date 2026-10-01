@@ -744,7 +744,7 @@ describe('runtime contracts', () => {
         messageId: 'message-1',
         path: 'src/file.ts',
       }).success,
-    ).toBeTrue();
+    ).toBeFalse();
     expect(
       GitDiffSourceSchema.safeParse({
         kind: 'chat-activity',
@@ -1569,7 +1569,7 @@ describe('runtime contracts', () => {
       ProviderCapabilitiesSchema.safeParse({
         provider: 'codex',
         resume: true,
-        features: ['thread.revert'],
+        features: ['thread.read'],
       }).success,
     ).toBeTrue();
     for (const provider of ['codex', 'claude', 'opencode', 'pi'] as const)
@@ -1610,6 +1610,58 @@ describe('runtime contracts', () => {
         },
       }).success,
     ).toBeFalse();
+  });
+
+  test('rejects removed history rollback and turn file actions', () => {
+    for (const action of ['revert.preview', 'revert.execute']) {
+      expect(
+        RuntimeRequestSchema.safeParse({
+          kind: 'request',
+          id: 'history-rollback',
+          method: 'chat.action',
+          params: {
+            threadId: 'thread',
+            input: { action, messageId: 'message', basedOnSequence: 1 },
+          },
+        }).success,
+      ).toBeFalse();
+    }
+    for (const method of [
+      'codex.thread.revert',
+      'opencode.session.revert',
+      'opencode.session.unrevert',
+      'pi.session.navigateTree',
+    ]) {
+      expect(
+        RuntimeRequestSchema.safeParse({
+          kind: 'request',
+          id: 'native-history-rollback',
+          method,
+          params: {
+            threadId: 'thread',
+            beforeTurnId: 'turn',
+            messageId: 'message',
+            entryId: 'entry',
+          },
+        }).success,
+      ).toBeFalse();
+    }
+    for (const action of [
+      'turn.files',
+      'turn.files.retry',
+      'turn.files.keep',
+      'turn.files.undo.preview',
+      'turn.files.undo.execute',
+    ]) {
+      expect(
+        RuntimeRequestSchema.safeParse({
+          kind: 'request',
+          id: 'file-undo',
+          method: 'chat.action',
+          params: { threadId: 'thread', input: { action, turnId: 'turn', basedOnSequence: 1 } },
+        }).success,
+      ).toBeFalse();
+    }
   });
 
   test('treats cancelled commit-message generation as a normal result', () => {

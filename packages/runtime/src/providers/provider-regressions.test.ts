@@ -1497,50 +1497,6 @@ describe('provider regression coverage', () => {
     expect(emitted.some(({ type }) => type === 'approval.requested')).toBe(true);
   });
 
-  test('Codex falls back to rollback using the exact number of affected turns', async () => {
-    const adapter = new CodexAdapter(config('codex'));
-    const requests: Array<{ method: string; params: any }> = [];
-    const context = {
-      session: session('codex'),
-      providerThreadId: 'native-thread',
-      pending: new Map(),
-      client: {
-        async request(method: string, params: unknown) {
-          requests.push({ method, params });
-          if (method === 'thread/revert')
-            throw new HearthRuntimeError(
-              'CODEX_RPC_METHOD_NOT_FOUND',
-              'Method not found.',
-              false,
-              'codex',
-            );
-          if (method === 'thread/read')
-            return {
-              thread: {
-                id: 'native-thread',
-                turns: [{ id: 'turn-a' }, { id: 'turn-b' }, { id: 'turn-c' }],
-              },
-            };
-          if (method === 'thread/rollback') return { thread: { id: 'native-thread' } };
-          throw new Error(`Unexpected request ${method}`);
-        },
-      },
-    };
-    (adapter as any).sessions.set(threadId, context);
-
-    await adapter.revertThread({ threadId, beforeTurnId: 'turn-b' });
-
-    expect(requests.map((request) => request.method)).toEqual([
-      'thread/revert',
-      'thread/read',
-      'thread/rollback',
-    ]);
-    expect(requests[2]?.params).toEqual({
-      threadId: 'native-thread',
-      numTurns: 2,
-    });
-  });
-
   test('Codex identifies JSON-RPC method-not-found responses for compatibility fallback', async () => {
     const client = Object.create(CodexAppServerClient.prototype) as any;
     const response = new Promise((resolve, reject) => {

@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./chat-plan": "./src/chat-plan.ts"
+    "./chat-plan": "./src/chat-plan.ts",
+    "./chat-draft": "./src/chat-draft.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

@@ -81,7 +81,6 @@ export class PiAdapter implements ProviderAdapter {
       'turn.followUp',
       'turn.clearQueue',
       'session.fork',
-      'session.navigateTree',
       'session.compact',
       'session.stats',
       'session.setModel',
@@ -476,54 +475,6 @@ export class PiAdapter implements ProviderAdapter {
       ),
     );
     return child;
-  }
-
-  async navigateTree(input: {
-    threadId: ThreadId;
-    entryId: string;
-    summarize?: boolean;
-  }): Promise<unknown> {
-    const context = this.requireSession(input.threadId);
-    const result = await context.sdkSession.navigateTree(input.entryId, {
-      summarize: input.summarize ?? false,
-    });
-    if (!result.cancelled)
-      this.queue.push(
-        runtimeEvent(
-          this.config,
-          'thread.history.changed',
-          { operation: 'navigateTree', entryId: input.entryId },
-          { threadId: input.threadId },
-        ),
-      );
-    return result;
-  }
-
-  /** Captures the leaf before a new branch of messages is appended. */
-  async captureHistory(threadId: ThreadId): Promise<Record<string, unknown>> {
-    return { leaf: this.requireSession(threadId).sdkSession.sessionManager.getLeafId() };
-  }
-
-  /** Rebuilds the Agent context from the saved tree boundary without summarizing discarded work. */
-  async restoreHistory(
-    threadId: ThreadId,
-    point: Record<string, unknown>,
-  ): Promise<ProviderSession> {
-    const context = this.requireSession(threadId);
-    const manager = context.sdkSession.sessionManager;
-    const session = context.session;
-    await this.stopSession(threadId);
-    if (typeof point.leaf === 'string') manager.branch(point.leaf);
-    else manager.resetLeaf();
-    const sdk = await import('@earendil-works/pi-coding-agent');
-    const input = {
-      threadId,
-      providerInstanceId: session.providerInstanceId,
-      cwd: session.cwd,
-      runtimeMode: session.runtimeMode,
-      modelSelection: session.modelSelection,
-    };
-    return this.attachRuntime(input, await this.createSessionRuntime(sdk, input, manager));
   }
 
   async compact(input: { threadId: ThreadId; instructions?: string }): Promise<void> {

@@ -736,7 +736,6 @@ export class ClaudeAdapter implements ProviderAdapter {
         env: providerEnvironment(this.config, this.environmentOverrides),
         settingSources: ['user', 'project', 'local'],
         includePartialMessages: true,
-        enableFileCheckpointing: true,
         canUseTool,
         permissionMode,
         ...(this.chatAgentTools
@@ -998,43 +997,6 @@ export class ClaudeAdapter implements ProviderAdapter {
       ),
     );
     return child;
-  }
-
-  /** Captures the last persisted assistant boundary, including an empty first-turn session. */
-  async captureHistory(threadId: ThreadId): Promise<Record<string, unknown>> {
-    return { cursor: this.requireSession(threadId).session.resumeCursor };
-  }
-
-  /** Forks at the saved message before rebinding the same product Thread to the restored session. */
-  async restoreHistory(
-    threadId: ThreadId,
-    point: Record<string, unknown>,
-  ): Promise<ProviderSession> {
-    const session = this.requireSession(threadId).session;
-    const cursor = point.cursor as {
-      provider: string;
-      sessionId: string;
-      resumeSessionAt?: string;
-    };
-    if (cursor.provider !== 'claude')
-      throw new HearthRuntimeError('RECOVERY_CURSOR_INVALID', 'Invalid conversation checkpoint.');
-    const fork = cursor.resumeSessionAt
-      ? await forkSession(cursor.sessionId, {
-          dir: session.cwd,
-          upToMessageId: cursor.resumeSessionAt,
-        })
-      : undefined;
-    await this.stopSession(threadId, false);
-    return this.openSession(
-      {
-        threadId,
-        providerInstanceId: session.providerInstanceId,
-        cwd: session.cwd,
-        runtimeMode: session.runtimeMode,
-        modelSelection: session.modelSelection,
-      },
-      fork?.sessionId,
-    );
   }
 
   async rewindFiles(input: {
@@ -1452,6 +1414,7 @@ export class ClaudeAdapter implements ProviderAdapter {
             ...(itemId ? { toolCallId: itemId } : {}),
             itemType: toolItemType(toolName),
             ...toolPresentation(toolName, activeTool?.input),
+            input: activeTool?.input,
             status: item?.is_error === true ? 'failed' : 'completed',
             ...toolResultDetail(item),
             data: { item },
@@ -1658,6 +1621,7 @@ export class ClaudeAdapter implements ProviderAdapter {
                 ...(itemId ? { toolCallId: itemId } : {}),
                 itemType: toolItemType(toolName),
                 ...toolPresentation(toolName, activeTool?.input),
+                input: activeTool?.input,
                 status: item?.is_error === true ? 'failed' : 'completed',
                 ...toolResultDetail(item),
                 data: { item },
@@ -1692,6 +1656,7 @@ export class ClaudeAdapter implements ProviderAdapter {
               ...(itemId ? { toolCallId: itemId } : {}),
               itemType: toolItemType(toolName),
               ...toolPresentation(toolName, activeTool?.input),
+              input: activeTool?.input,
               status: 'inProgress',
               ...(readString(record, 'summary') ? { detail: readString(record, 'summary') } : {}),
               data: { message: record },

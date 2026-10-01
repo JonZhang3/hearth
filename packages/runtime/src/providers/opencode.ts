@@ -32,8 +32,6 @@ import type {
   RecoverSessionInput,
 } from '../provider-adapter';
 import {
-  historyDetail,
-  historyText,
   historyTimestamp,
   historyToolActivity,
   normalizeHistoryMessage,
@@ -112,8 +110,6 @@ export class OpenCodeAdapter implements ProviderAdapter {
       'session.compact',
       'session.messages',
       'session.fork',
-      'session.revert',
-      'session.unrevert',
       'session.diff',
       'commands.list',
       'commands.run',
@@ -725,26 +721,6 @@ export class OpenCodeAdapter implements ProviderAdapter {
     );
   }
 
-  /** Captures native message identifiers before the next asynchronous prompt is submitted. */
-  async captureHistory(threadId: ThreadId): Promise<Record<string, unknown>> {
-    const messages = (await this.messages(threadId)) as Array<{ info: { id: string } }>;
-    return { messages: messages.map(({ info }) => info.id) };
-  }
-
-  /** Restores the native conversation at the first message outside the saved prefix. */
-  async restoreHistory(
-    threadId: ThreadId,
-    point: Record<string, unknown>,
-  ): Promise<ProviderSession> {
-    const before = new Set(point.messages as string[]);
-    const messages = (await this.messages(threadId)) as Array<{
-      info: { id: string; role: string };
-    }>;
-    const first = messages.find(({ info }) => info.role === 'user' && !before.has(info.id));
-    if (first) await this.revert({ threadId, messageId: first.info.id });
-    return this.requireSession(threadId).session;
-  }
-
   async forkThread(input: { threadId: ThreadId; messageId?: string }): Promise<ProviderSession> {
     const source = this.requireSession(input.threadId);
     if (source.session.activeTurnId)
@@ -789,49 +765,6 @@ export class OpenCodeAdapter implements ProviderAdapter {
       ),
     );
     return child;
-  }
-
-  async revert(input: {
-    threadId: ThreadId;
-    messageId: string;
-    partId?: string;
-  }): Promise<unknown> {
-    const context = this.requireSession(input.threadId);
-    const result = this.data(
-      await context.client.session.revert({
-        sessionID: context.sessionId,
-        directory: context.session.cwd,
-        messageID: input.messageId,
-        ...(input.partId ? { partID: input.partId } : {}),
-      }),
-    );
-    this.queue.push(
-      runtimeEvent(
-        this.config,
-        'thread.history.changed',
-        {
-          operation: 'revert',
-          messageId: input.messageId,
-          partId: input.partId,
-        },
-        { threadId: input.threadId },
-      ),
-    );
-    return result;
-  }
-
-  async unrevert(threadId: ThreadId): Promise<unknown> {
-    const context = this.requireSession(threadId);
-    const result = this.data(
-      await context.client.session.unrevert({
-        sessionID: context.sessionId,
-        directory: context.session.cwd,
-      }),
-    );
-    this.queue.push(
-      runtimeEvent(this.config, 'thread.history.changed', { operation: 'unrevert' }, { threadId }),
-    );
-    return result;
   }
 
   async diff(input: { threadId: ThreadId; messageId?: string }): Promise<unknown> {

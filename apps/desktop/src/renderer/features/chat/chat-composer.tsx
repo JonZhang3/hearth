@@ -1,3 +1,4 @@
+import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import { toast } from '@hearth/ui/components/sonner';
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -27,7 +28,6 @@ import {
   Cancel01Icon,
   ChartHistogramIcon,
   CpuIcon,
-  DocumentValidationIcon,
   FileEditIcon,
   PlugIcon,
   ShrinkIcon,
@@ -88,6 +88,7 @@ interface ChatComposerProps {
   onSubmit(): void;
   onStop(): void;
   loading?: boolean;
+  allowQueue?: boolean;
   readOnly?: boolean;
   submitDisabled?: boolean;
   placeholder?: string;
@@ -414,17 +415,6 @@ function ComposerEditor(props: ChatComposerProps) {
           icon: CpuIcon,
           group: 'primary',
         },
-        ...((snapshot?.turnFileChanges?.length ?? 0) > 0
-          ? [
-              {
-                label: t('chatComposer.review'),
-                description: t('chatComposer.reviewDescription'),
-                kind: 'review',
-                icon: DocumentValidationIcon,
-                group: 'primary',
-              } satisfies ComposerMenuItem,
-            ]
-          : []),
         {
           id: 'init',
           label: t('chatComposer.init'),
@@ -641,9 +631,7 @@ function ComposerEditor(props: ChatComposerProps) {
           const text =
             item.kind === 'file'
               ? `${item.pathKind === 'directory' ? 'Directory' : 'File'}: ${item.label}`
-              : item.kind === 'review'
-                ? t('chatComposer.reviewInstruction')
-                : item.label;
+              : item.label;
           const context: ChatContext = {
             id: crypto.randomUUID(),
             kind: item.kind,
@@ -664,10 +652,9 @@ function ComposerEditor(props: ChatComposerProps) {
     editor.focus();
   };
 
-  const canSend =
-    !props.submitDisabled &&
-    !uploading &&
-    Boolean(props.value.trim() || doc?.images.length || doc?.files?.length || doc?.contexts.length);
+  const hasContent = hasChatDraftContent(props.value, doc);
+  const showStop = Boolean(props.loading && (!props.allowQueue || !hasContent));
+  const canSend = !props.submitDisabled && !props.readOnly && !uploading && hasContent;
   // Consume completion and send keys before Lexical inserts a paragraph or changes the active trigger.
   useShortcutHandler('chat.focus', (context) => {
     const root = editor.getRootElement();
@@ -710,12 +697,10 @@ function ComposerEditor(props: ChatComposerProps) {
         const current = useAppStore.getState().chatThreads[props.threadId]?.snapshot;
         if (!current || current.thread.providerInstanceId !== snapshot.thread.providerInstanceId)
           return;
-        await useAppStore
-          .getState()
-          .configureChatThread(props.threadId, {
-            field: 'interactionMode',
-            value: current.thread.interactionMode === 'plan' ? 'default' : 'plan',
-          });
+        await useAppStore.getState().configureChatThread(props.threadId, {
+          field: 'interactionMode',
+          value: current.thread.interactionMode === 'plan' ? 'default' : 'plan',
+        });
       } catch (error) {
         toast.error(error instanceof Error ? error.message : String(error));
       } finally {
@@ -811,7 +796,7 @@ function ComposerEditor(props: ChatComposerProps) {
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      if (canSend && !props.loading) props.onSubmit();
+      if (canSend && (!props.loading || props.allowQueue)) props.onSubmit();
       return true;
     }
     return false;
@@ -1113,10 +1098,10 @@ function ComposerEditor(props: ChatComposerProps) {
           type="button"
           size="icon"
           className=" size-8 shrink-0 rounded-full"
-          disabled={props.loading ? false : !canSend}
-          aria-label={props.loading ? props.stopLabel : props.submitLabel}
+          disabled={showStop ? false : !canSend}
+          aria-label={showStop ? props.stopLabel : props.submitLabel}
           onClick={() => {
-            if (props.loading) props.onStop();
+            if (showStop) props.onStop();
             else props.onSubmit();
             editor.focus();
           }}
@@ -1124,14 +1109,14 @@ function ComposerEditor(props: ChatComposerProps) {
           {/* Keep the action swap within its fixed slot and honor reduced motion. */}
           <AnimatePresence initial={false} mode="popLayout">
             <motion.span
-              key={props.loading ? 'stop' : 'send'}
+              key={showStop ? 'stop' : 'send'}
               initial={reduceMotion ? { opacity: 1 } : { opacity: 0, y: 3, scale: 0.8 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -3, scale: 0.8 }}
               transition={reduceMotion ? { duration: 0 } : SPRING_SWAP}
               className="grid place-items-center"
             >
-              {props.loading ? <ComposerStopIcon /> : <ComposerSendIcon />}
+              {showStop ? <ComposerStopIcon /> : <ComposerSendIcon />}
             </motion.span>
           </AnimatePresence>
         </MotionButton>

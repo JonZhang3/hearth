@@ -1,3 +1,5 @@
+import { hasChatDraftContent } from '@hearth/core/chat-draft';
+import { ChatPendingMessages } from './chat-message-queue';
 import { chatUserContent, type UserMentionedFile } from './chat-user-content';
 import { ChatWriterNotice } from './chat-writer-notice';
 import { isChatWriterConflict } from '@hearth/core';
@@ -47,7 +49,6 @@ import type {
   ChatMessageId,
   ChatTab,
   ChatThreadSnapshot,
-  ChatTurnFileSummary,
   ModelSelection,
   TurnId,
   WorkspaceId,
@@ -153,7 +154,6 @@ import {
 } from './chat-tool-presentation';
 import { ChatComposerBanner } from './chat-composer-banner';
 import { ChatComposerSurface } from './chat-composer-surface';
-import { ChatChangedFilesCard } from './chat-changed-files-card';
 import {
   CHAT_DISCLOSURE_ENTER_DURATION_MS,
   CHAT_DISCLOSURE_EXIT_DURATION_MS,
@@ -360,10 +360,6 @@ export function ChatView({ tab }: { tab: ChatTab }) {
   const [composerHeight, setComposerHeight] = useState(0);
   const [expandedItems, setExpandedItems] = useChatDisclosureIds(tab.threadId);
   const expandedTurns = expandedItems as Set<TurnId>;
-  const turnFileChanges = useMemo(
-    () => new Map(snapshot?.turnFileChanges?.map((summary) => [summary.turnId, summary]) ?? []),
-    [snapshot?.turnFileChanges],
-  );
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [timelineDisclosureMotionDuration, setTimelineDisclosureMotionDuration] = useState<
     number | null
@@ -1623,12 +1619,6 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                       onPresentationChange={onPresentationChange}
                       message={row.value}
                       terminal={row.terminal}
-                      turnFileSummary={
-                        row.terminal && row.value.turnId
-                          ? turnFileChanges.get(row.value.turnId)
-                          : undefined
-                      }
-                      latestFileTurnId={snapshot?.turnFileChanges?.at(-1)?.turnId}
                       workspaceId={tab.workspaceId}
                       workspacePath={workspacePath}
                       onOpenFile={onOpenChatFile}
@@ -1896,6 +1886,36 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                   >
                     {activeTaskPlan ? <ChatTaskPlan activity={activeTaskPlan} /> : null}
                   </ChatComposerBanner.Presence>
+                  <ChatComposerBanner.Presence
+                    present={Boolean(snapshot.thread.messageQueue?.items.length)}
+                  >
+                    {snapshot.thread.messageQueue?.items.length ? (
+                      <ChatPendingMessages
+                        queue={snapshot.thread.messageQueue}
+                        busy={Boolean(chatState?.mutation)}
+                        editDisabled={
+                          hasChatDraftContent(draft, chatState?.draftDocument) ||
+                          Boolean(
+                            pendingRequest ||
+                            writerBlocked ||
+                            showingPlanDecision ||
+                            compactingContext,
+                          )
+                        }
+                        onAction={(action, messageId) => {
+                          void useAppStore
+                            .getState()
+                            .manageChatMessageQueue({ threadId: tab.threadId, action, messageId })
+                            .then(() => {
+                              if (action === 'edit')
+                                composerRef.current
+                                  ?.querySelector<HTMLElement>('[contenteditable="true"]')
+                                  ?.focus();
+                            });
+                        }}
+                      />
+                    ) : null}
+                  </ChatComposerBanner.Presence>
                   {!pendingRequest && !writerBlocked ? (
                     <>
                       {showingPlanDecision && visibleActionablePlan ? (
@@ -1941,6 +1961,7 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                             onValueChange={changeDraft}
                             onSubmit={() => send()}
                             loading={running || compactingContext}
+                            allowQueue={!compactingContext}
                             onStop={() => void interruptChatThread(tab.threadId)}
                             submitDisabled={
                               !selected ||
@@ -1949,7 +1970,12 @@ export function ChatView({ tab }: { tab: ChatTab }) {
                               configurationPending ||
                               accountMissing
                             }
-                            readOnly={submitting || moving || compactingContext}
+                            readOnly={
+                              submitting ||
+                              moving ||
+                              compactingContext ||
+                              chatState?.mutation === 'queue'
+                            }
                             placeholder={t('chat.placeholder')}
                             aria-label={t('chat.placeholder')}
                             submitLabel={t('chat.send')}
@@ -2351,8 +2377,6 @@ const ChatMessageRow = memo(function ChatMessageRow({
   onPresentationChange,
   message,
   terminal,
-  turnFileSummary,
-  latestFileTurnId,
   workspaceId,
   workspacePath,
   onOpenFile,
@@ -2367,8 +2391,6 @@ const ChatMessageRow = memo(function ChatMessageRow({
   ) => void;
   message: ChatMessage;
   terminal: boolean;
-  turnFileSummary?: ChatTurnFileSummary;
-  latestFileTurnId?: TurnId;
   workspaceId: WorkspaceId;
   workspacePath?: string;
   onOpenFile: (relativePath: string, line?: number, column?: number) => void;
@@ -2491,13 +2513,6 @@ const ChatMessageRow = memo(function ChatMessageRow({
           />
         ) : null}
         {supplemental}
-        {turnFileSummary ? (
-          <ChatChangedFilesCard
-            summary={turnFileSummary}
-            threadId={message.threadId}
-            defaultExpanded={turnFileSummary.turnId === latestFileTurnId}
-          />
-        ) : null}
         {showFooter ? (
           <MessageFooter className="opacity-100 transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/message:opacity-100 [@media(hover:hover)]:group-focus-within/message:opacity-100">
             <MessageTimestamp value={message.updatedAt} locale={i18n.resolvedLanguage} />
@@ -2604,13 +2619,6 @@ const ChatMessageRow = memo(function ChatMessageRow({
               )}
             </MessageBubbleContent>
           </MessageBubble>
-        ) : null}
-        {turnFileSummary ? (
-          <ChatChangedFilesCard
-            summary={turnFileSummary}
-            threadId={message.threadId}
-            defaultExpanded={turnFileSummary.turnId === latestFileTurnId}
-          />
         ) : null}
         {showFooter ? (
           <MessageFooter className="opacity-100 transition-opacity duration-150 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/message:opacity-100 [@media(hover:hover)]:group-focus-within/message:opacity-100">

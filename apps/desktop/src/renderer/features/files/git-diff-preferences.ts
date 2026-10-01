@@ -98,8 +98,7 @@ export function gitDiffSourceSummary(source: GitDiffSource): GitDiffSourceSummar
   if (source.kind === 'committed') {
     return { key: 'sourceControl.comparisonAgainst', values: { target: source.target } };
   }
-  if (source.kind === 'chat-checkpoint' || source.kind === 'chat-activity')
-    return { key: 'chatResponse.changedFiles' };
+  if (source.kind === 'chat-activity') return { key: 'chatResponse.changedFiles' };
   return {
     key: 'sourceControl.diffToolbar.commitSource',
     values: { commit: source.commit.slice(0, 7) },

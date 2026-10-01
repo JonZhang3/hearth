@@ -699,10 +699,7 @@ export class GitManager {
   }
 
   /** Reads two bounded textual snapshots for a typed Source Control diff. */
-  async diff(
-    workspaceId: WorkspaceId,
-    source: Exclude<GitDiffSource, { kind: 'chat-checkpoint' } | { kind: 'chat-activity' }>,
-  ) {
+  async diff(workspaceId: WorkspaceId, source: Exclude<GitDiffSource, { kind: 'chat-activity' }>) {
     const root = this.requireRoot(workspaceId);
     const originalPath = source.previousPath ?? source.path;
     let original: DiffSnapshot;

@@ -454,6 +454,192 @@ afterEach(() => {
 });
 
 describe('Renderer application store', () => {
+  test('queues a running Chat submission without an optimistic Timeline message or scroll change', async () => {
+    const previous = globalThis.window;
+    const reply = deferredValue<{ commandId: string; sequence: number; disposition: 'queued' }>();
+    const snapshot = chatSnapshot(0, '', 'running');
+    const scroll = { followOutput: false, anchorId: 'old-message', anchorOffset: 42 };
+    let sent: { content: string; allowQueue?: boolean } | undefined;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat: {
+            send: async (input: { content: string; allowQueue?: boolean }) => {
+              sent = input;
+              return reply.promise;
+            },
+            getThread: async () => chatSnapshot(1, '', 'running'),
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: {
+            snapshot,
+            draft: 'Next task',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'running',
+            observedSequence: 0,
+          },
+        },
+        chatScrollByThread: { [CHAT_THREAD_ID]: scroll },
+      });
+      const sending = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.optimisticMessage).toBeUndefined();
+      expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toBe(scroll);
+      await Promise.resolve();
+      await Promise.resolve();
+      reply.resolve({ commandId: 'queued', sequence: 1, disposition: 'queued' });
+      await sending;
+      expect(sent).toMatchObject({ content: 'Next task', allowQueue: true });
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('');
+      expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toBe(scroll);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('retains a draft when queue acceptance fails', async () => {
+    const previous = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat: {
+            send: async () => {
+              throw new Error('Queue unavailable');
+            },
+            getThread: async () => chatSnapshot(1, 'Keep this', 'running'),
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: {
+            snapshot: chatSnapshot(0, 'Keep this', 'running'),
+            draft: 'Keep this',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'running',
+            observedSequence: 0,
+          },
+        },
+      });
+      await useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+        draft: 'Keep this',
+        error: 'Queue unavailable',
+      });
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('does not clear a newer draft when an earlier queue submission is acknowledged', async () => {
+    const previous = globalThis.window;
+    const reply = deferredValue<{ commandId: string; sequence: number; disposition: 'queued' }>();
+    let called = false;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat: {
+            send: async () => {
+              called = true;
+              return reply.promise;
+            },
+            getThread: async () => chatSnapshot(1, '', 'running'),
+            updateDraft: async ({ draft }: { draft: string }) => chatSnapshot(2, draft, 'running'),
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: {
+            snapshot: chatSnapshot(0, '', 'running'),
+            draft: 'First',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'running',
+            observedSequence: 0,
+          },
+        },
+      });
+      const sending = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      while (!called) await Promise.resolve();
+      useAppStore.setState((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [CHAT_THREAD_ID]: {
+            ...state.chatThreads[CHAT_THREAD_ID]!,
+            draft: 'Later draft',
+            draftDirty: true,
+          },
+        },
+      }));
+      reply.resolve({ commandId: 'queued', sequence: 1, disposition: 'queued' });
+      await sending;
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('Later draft');
+      await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('an empty synchronous draft flush does not block the next draft save', async () => {
+    const previous = globalThis.window;
+    const writes: string[] = [];
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat: {
+            updateDraft: async ({ draft }: { draft: string }) => {
+              writes.push(draft);
+              return chatSnapshot(1, draft);
+            },
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: {
+            snapshot: chatSnapshot(),
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
+          },
+        },
+      });
+      await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+      useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'New draft');
+      await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+      expect(writes).toEqual(['New draft']);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
   test('deduplicates concurrent Provider session access inspections', async () => {
     const previous = globalThis.window;
     const response = deferredValue<{
@@ -937,7 +1123,7 @@ describe('Renderer application store', () => {
             send: async ({ commandId }: { commandId: string }) => {
               const message =
                 useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.optimisticMessage!;
-              const accepted = chatSnapshot(1, '', 'running');
+              const accepted = chatSnapshot(2, '', 'running');
               queueMicrotask(() =>
                 useAppStore.getState().applyChatUpdated({
                   eventId: `accepted-${commandId}`,

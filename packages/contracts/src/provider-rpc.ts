@@ -34,10 +34,6 @@ export const ProviderSpecificRequestSchema = z.discriminatedUnion('method', [
     z.object({ threadId: ThreadIdSchema, lastTurnId: z.string().min(1).optional() }),
   ),
   request(
-    'codex.thread.revert',
-    z.object({ threadId: ThreadIdSchema, beforeTurnId: z.string().min(1) }),
-  ),
-  request(
     'codex.model.list',
     z.object({ instanceId: ProviderInstanceIdSchema, includeHidden: z.boolean().optional() }),
   ),
@@ -99,15 +95,6 @@ export const ProviderSpecificRequestSchema = z.discriminatedUnion('method', [
     z.object({ threadId: ThreadIdSchema, messageId: z.string().min(1).optional() }),
   ),
   request(
-    'opencode.session.revert',
-    z.object({
-      threadId: ThreadIdSchema,
-      messageId: z.string().min(1),
-      partId: z.string().min(1).optional(),
-    }),
-  ),
-  request('opencode.session.unrevert', thread),
-  request(
     'opencode.session.diff',
     z.object({ threadId: ThreadIdSchema, messageId: z.string().min(1).optional() }),
   ),
@@ -149,14 +136,6 @@ export const ProviderSpecificRequestSchema = z.discriminatedUnion('method', [
       threadId: ThreadIdSchema,
       entryId: z.string().min(1),
       position: z.enum(['before', 'at']).optional(),
-    }),
-  ),
-  request(
-    'pi.session.navigateTree',
-    z.object({
-      threadId: ThreadIdSchema,
-      entryId: z.string().min(1),
-      summarize: z.boolean().optional(),
     }),
   ),
   request(

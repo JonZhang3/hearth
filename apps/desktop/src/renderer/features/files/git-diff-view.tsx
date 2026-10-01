@@ -1,4 +1,3 @@
-import { ChatTurnReview } from './chat-turn-review';
 import type { GitDiffTab } from '@hearth/contracts';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@hearth/ui/components/empty';
 import { Skeleton } from '@hearth/ui/components/skeleton';
@@ -9,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useAppStore } from '../../store/app-store';
 import { detectLanguage } from './language';
-import { FileDiffViewer, UnifiedPatchViewer, type TurnDiffPresentation } from './diff-viewer';
+import { FileDiffViewer, UnifiedPatchViewer } from './diff-viewer';
 import { isEditableGitDiffSource } from './git-diff-edit-state';
 import { gitDiffSourceSummary } from './git-diff-preferences';
 import {
@@ -19,68 +18,8 @@ import {
   type GitDiffViewState,
 } from './git-diff-state';
 
-/** Loads one bounded Git snapshot pair and renders it in the existing Monaco diff surface. */
+/** Renders workspace Git changes and Provider tool patches in the shared Diff Editor. */
 export function GitDiffView({ tab }: { tab: GitDiffTab }) {
-  return tab.source.kind === 'chat-checkpoint' && tab.source.reviewTurnId ? (
-    <ChatTurnReview tab={tab} />
-  ) : (
-    <SingleGitDiffView tab={tab} />
-  );
-}
-
-// Immutable text pairs are cached within a bounded byte and entry budget.
-const turnDiffCache = new Map<string, GitDiffViewState>();
-function cacheTurnDiff(key: string, value: GitDiffViewState) {
-  turnDiffCache.delete(key);
-  turnDiffCache.set(key, value);
-  let bytes = 0;
-  for (const item of turnDiffCache.values())
-    bytes +=
-      item.status === 'ready'
-        ? (item.original.length + item.modified.length) * 2
-        : item.status === 'patch'
-          ? item.patch.length * 2
-          : 0;
-  while (turnDiffCache.size > 12 || bytes > 12_000_000) {
-    const oldest = turnDiffCache.keys().next().value!;
-    const item = turnDiffCache.get(oldest)!;
-    bytes -=
-      item.status === 'ready'
-        ? (item.original.length + item.modified.length) * 2
-        : item.status === 'patch'
-          ? item.patch.length * 2
-          : 0;
-    turnDiffCache.delete(oldest);
-  }
-}
-
-const turnDiffRequests = new Map<string, ReturnType<typeof window.hearth.git.diff>>();
-function loadTurnDiff(
-  workspaceId: GitDiffTab['workspaceId'],
-  source: GitDiffTab['source'],
-  identity: string,
-) {
-  const pending = turnDiffRequests.get(identity);
-  if (pending) return pending;
-  const request = window.hearth.git
-    .diff(workspaceId, source)
-    .then((result) => {
-      const next = mergeGitDiffResult({ status: 'loading' }, result);
-      if (next.status !== 'error') cacheTurnDiff(identity, next);
-      return result;
-    })
-    .finally(() => turnDiffRequests.delete(identity));
-  turnDiffRequests.set(identity, request);
-  return request;
-}
-
-export function SingleGitDiffView({
-  tab,
-  review,
-}: {
-  tab: GitDiffTab;
-  review?: TurnDiffPresentation;
-}) {
   const { t } = useTranslation();
   const defaultDiffLayout = useAppStore((store) => store.defaultDiffLayout);
   const openFile = useAppStore((store) => store.openFile);
@@ -103,28 +42,15 @@ export function SingleGitDiffView({
     (initial: boolean) => {
       const generation = requestGenerationRef.current + 1;
       requestGenerationRef.current = generation;
-      const cached =
-        tab.source.kind === 'chat-checkpoint' ? turnDiffCache.get(requestIdentity) : undefined;
-      if (initial && cached) {
-        cacheTurnDiff(requestIdentity, cached);
-        setState(cached);
-        return;
-      }
       if (initial) setState({ status: 'loading' });
       // Session preference writes reparse tab objects. Only a semantic source change may restart this request.
       const source = sourceRef.current;
       if (gitDiffRequestIdentity({ workspaceId: tab.workspaceId, source }) !== requestIdentity)
         return;
-      const request =
-        source.kind === 'chat-checkpoint'
-          ? loadTurnDiff(tab.workspaceId, source, requestIdentity)
-          : window.hearth.git.diff(tab.workspaceId, source);
+      const request = window.hearth.git.diff(tab.workspaceId, source);
       void request
         .then((result) => {
           if (requestGenerationRef.current !== generation) return;
-          const next = mergeGitDiffResult({ status: 'loading' }, result);
-          if (source.kind === 'chat-checkpoint' && next.status !== 'error')
-            cacheTurnDiff(requestIdentity, next);
           setState((current) => mergeGitDiffResult(current, result));
         })
         .catch(() => {
@@ -141,12 +67,7 @@ export function SingleGitDiffView({
   useEffect(() => load(true), [load]);
 
   useEffect(() => {
-    if (
-      tab.source.kind === 'commit' ||
-      tab.source.kind === 'chat-checkpoint' ||
-      tab.source.kind === 'chat-activity'
-    )
-      return;
+    if (tab.source.kind === 'commit' || tab.source.kind === 'chat-activity') return;
     let cancelLoad: (() => void) | undefined;
     let timer: number | undefined;
     const refresh = (): void => {
@@ -212,7 +133,11 @@ export function SingleGitDiffView({
   if (state.status === 'loading') return <Skeleton className="m-4 min-h-0 flex-1" />;
   if (state.status === 'patch') {
     return (
-      <div data-editor-shortcut-surface data-workspace-tab-anchor={tab.id} className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div
+        data-editor-shortcut-surface
+        data-workspace-tab-anchor={tab.id}
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
         <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-2">
           <span
             className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground"
@@ -247,7 +172,11 @@ export function SingleGitDiffView({
     );
   }
   return (
-    <div data-editor-shortcut-surface data-workspace-tab-anchor={tab.id} className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+    <div
+      data-editor-shortcut-surface
+      data-workspace-tab-anchor={tab.id}
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+    >
       {workingCopy?.conflict && conflictContent !== undefined ? (
         <div className="flex shrink-0 items-center gap-2 border-b bg-muted px-3 py-2 text-xs">
           <span className="mr-auto">{t('editor.saveConflict')}</span>
@@ -281,16 +210,12 @@ export function SingleGitDiffView({
             defaultLayout: defaultDiffLayout,
             sourceLabel,
             tabId: tab.id,
-            viewStateKey:
-              tab.source.kind === 'chat-checkpoint' && tab.source.reviewTurnId
-                ? `${tab.id}:${tab.source.path}`
-                : tab.id,
+            viewStateKey: tab.id,
             onOpenFile: () => {
               const title = tab.source.path.split('/').at(-1) ?? tab.source.path;
               void openFile(tab.source.path, title);
             },
           }}
-          review={review}
           editable={editable}
           onContentChange={editable ? (content) => updateWorkingCopy(tab.id, content) : undefined}
           onBlur={editable && autoSaveMode === 'on-focus-change' ? save : undefined}

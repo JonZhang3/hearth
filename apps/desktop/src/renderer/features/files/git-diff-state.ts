@@ -21,9 +21,7 @@ export function gitDiffSourceIdentity(source: GitDiffSource): string {
         ? source.target
         : source.kind === 'commit'
           ? source.commit
-          : source.kind === 'chat-checkpoint'
-            ? `${source.threadId}:${source.messageId}`
-            : `${source.threadId}:${source.activityId}`;
+          : `${source.threadId}:${source.activityId}`;
   return JSON.stringify([
     source.kind,
     reference,

@@ -191,7 +191,6 @@
     "implement": "計画を実行",
     "implementNew": "新しい Chat で実行",
     "context": "コンテキスト使用量",
-    "review": "変更を確認",
     "pending": "回答待ち",
     "addContext": "Chat に追加",
     "newChat": "新しい Chat",
@@ -219,8 +218,6 @@
     "planModeDescription": "まず調査して計画を提案",
     "exitPlanMode": "プランモードを終了",
     "initDescription": "エージェントに AGENTS.md の作成を依頼",
-    "reviewDescription": "未コミットの変更をレビュー用に添付",
-    "reviewInstruction": "このワークスペースの未コミットの変更を確認し、気づいた点を共有してください。",
     "mcp": "MCP サーバー",
     "mcpDescription": "MCP サーバーの状態を表示",
     "mcpEmpty": "MCP サーバーは設定されていません。",
@@ -1382,40 +1379,6 @@
       }
     }
   },
-  "chatReview": {
-    "expandAll": "すべてのフォルダーを展開",
-    "collapseAll": "すべてのフォルダーを折りたたむ",
-    "pending": "変更を集計中…",
-    "temporary": "暫定結果",
-    "failed": "変更の集計に失敗しました",
-    "retry": "再試行",
-    "empty": "このターンにファイル変更はありません",
-    "truncated": "最初の 1,000 ファイルを表示",
-    "added": "追加",
-    "modified": "変更",
-    "deleted": "削除",
-    "renamed": "名前変更",
-    "actionFailed": "操作に失敗しました",
-    "viewDiff": "このターンの差分を表示",
-    "openFile": "現在のファイルを開く",
-    "copyRelative": "相対パスをコピー",
-    "copyAbsolute": "絶対パスをコピー",
-    "reveal": "ファイルマネージャーで表示",
-    "title": "ターンの変更",
-    "previous": "前のファイル",
-    "next": "次のファイル",
-    "unavailable": "このターンの変更は利用できません",
-    "undo": "元に戻す",
-    "undone": "取り消し済み",
-    "retryUndo": "取り消しを再試行",
-    "undoTitle": "このターンのファイル変更を取り消しますか？",
-    "undoDescription": "次のファイルをこのターンの開始前の状態に戻します。会話履歴は保持されます。",
-    "undoPreparing": "ファイルを確認中…",
-    "undoConflicts": "これらのファイルには後続の変更または未保存の下書きがあります。先に解決してください。",
-    "currentTurn": "このターンの変更",
-    "expandAllFiles": "すべてのファイルを展開",
-    "collapseAllFiles": "すべてのファイルを折りたたむ"
-  },
   "shortcuts": {
     "description": "変更はすぐに反映されます。システム編集キーとターミナルのプロトコルキーは変更できません。",
     "search": "コマンドやショートカットを検索",
@@ -1516,5 +1479,23 @@
       "other": "その他"
     },
     "indexInvalid": "1〜9 の数字キーを使用してください。設定は9つすべての位置に適用されます。"
+  },
+  "chatQueue": {
+    "title": "送信待ち",
+    "resume": "送信を再開",
+    "edit": "入力欄に戻して編集",
+    "remove": "送信待ちのメッセージを削除",
+    "editUnavailable": "下書きを送信または消去し、入力欄を開いてから編集してください。",
+    "attachmentsOnly": "添付とコンテキスト",
+    "attachments": "添付：{{count}}",
+    "contexts": "コンテキスト：{{count}}",
+    "reasons": {
+      "stopped": "停止したため、送信を一時停止しています。",
+      "failed": "前のターンが失敗したため、送信を一時停止しています。",
+      "restarted": "送信待ちを復元しました。送信は一時停止しています。",
+      "blocked": "問題を解決して送信を再開してください。",
+      "plan": "計画を確認または閉じてから送信を再開してください。",
+      "archived": "この Chat はアーカイブされているため、送信を一時停止しています。"
+    }
   }
 }

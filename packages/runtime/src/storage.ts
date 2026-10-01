@@ -1,3 +1,4 @@
+import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import { extractProposedPlan } from '@hearth/core/chat-plan';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -13,6 +14,7 @@ import {
   ChatMessageIdSchema,
   ChatMessageSchema,
   ChatThreadSchema,
+  ChatQueuedMessageSchema,
   DEFAULT_COMMIT_MESSAGE_PROMPT,
   ProjectAutomaticIconSchema,
   ProjectIconPreferenceSchema,
@@ -42,6 +44,8 @@ import {
   type ChatMessage,
   type ChatThread,
   type ChatThreadSnapshot,
+  type ChatQueuedMessage,
+  type ChatQueueActionInput,
   type Project,
   type ProjectAutomaticIcon,
   type ProjectIconPreference,
@@ -69,7 +73,6 @@ import {
 import { HearthRuntimeError } from './errors.ts';
 import { ChatNavigationStorage } from './chat-navigation-storage.ts';
 import { isChatSystemMessage } from './chat-system-message.ts';
-import type { ChatCheckpoint } from './chat-checkpoints.ts';
 import { providerHistoryAccountScope } from './provider-history-scope.ts';
 
 export interface StoredProviderAccount extends ProviderManagedAccountSummary {
@@ -137,6 +140,7 @@ export interface ChatCommandReceipt {
   threadId: ThreadId;
   sequence: number;
   acceptedAt: string;
+  disposition?: 'started' | 'queued';
 }
 
 export interface ChatAgentCommand {
@@ -386,11 +390,6 @@ export class RuntimeStorage {
             native_refs_json TEXT,
             created_at TEXT NOT NULL,
             PRIMARY KEY(thread_id, turn_id)
-          );
-          CREATE TABLE chat_checkpoints (
-            message_id TEXT PRIMARY KEY,
-            thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
-            snapshot_json TEXT NOT NULL
           );
           CREATE TABLE provider_history_imports (
             provider_instance_id TEXT NOT NULL,
@@ -1960,129 +1959,18 @@ export class RuntimeStorage {
         'SELECT thread_id, snapshot_json FROM chat_threads UNION ALL SELECT thread_id, snapshot_json FROM chat_messages',
       )
       .all() as Array<{ thread_id: ThreadId; snapshot_json: string }>;
-    return rows.map((row) => {
+    return rows.flatMap((row) => {
       const snapshot = JSON.parse(row.snapshot_json);
-      return {
+      return [snapshot, ...(snapshot.messageQueue?.items ?? [])].map((reference) => ({
         threadId: row.thread_id,
-        imageIds: (snapshot.document?.images ?? snapshot.draftDocument?.images ?? []).map(
+        imageIds: (reference.document?.images ?? reference.draftDocument?.images ?? []).map(
           (image: { id: string }) => image.id,
         ),
-        fileIds: (snapshot.document?.files ?? snapshot.draftDocument?.files ?? []).map(
+        fileIds: (reference.document?.files ?? reference.draftDocument?.files ?? []).map(
           (file: { id: string }) => file.id,
         ),
-      };
+      }));
     });
-  }
-
-  /** Persists a checkpoint or recovery phase before any externally visible destructive operation. */
-  saveChatCheckpoint(checkpoint: ChatCheckpoint): void {
-    this.database
-      .prepare(
-        'INSERT INTO chat_checkpoints VALUES (?, ?, ?) ON CONFLICT(message_id) DO UPDATE SET snapshot_json = excluded.snapshot_json',
-      )
-      .run(checkpoint.messageId, checkpoint.threadId, JSON.stringify(checkpoint));
-  }
-
-  /** Reads an application-owned checkpoint by its stable user message identity. */
-  getChatCheckpoint(messageId: string): ChatCheckpoint | undefined {
-    const row = this.database
-      .prepare('SELECT snapshot_json FROM chat_checkpoints WHERE message_id = ?')
-      .get(messageId) as { snapshot_json: string } | undefined;
-    return row ? (JSON.parse(row.snapshot_json) as ChatCheckpoint) : undefined;
-  }
-
-  /** Resolves one historical Turn without loading every checkpoint or its message separately. */
-  getChatCheckpointForTurn(threadId: ThreadId, turnId: TurnId): ChatCheckpoint | undefined {
-    const row = this.database
-      .prepare(
-        `
-      SELECT c.snapshot_json FROM chat_checkpoints c
-      JOIN chat_messages m ON m.message_id = c.message_id AND m.thread_id = c.thread_id
-      WHERE c.thread_id = ? AND json_extract(m.snapshot_json, '$.turnId') = ?
-      LIMIT 1
-    `,
-      )
-      .get(threadId, turnId) as { snapshot_json: string } | undefined;
-    return row ? (JSON.parse(row.snapshot_json) as ChatCheckpoint) : undefined;
-  }
-
-  /** Finds the newest user turn that cannot safely participate in an aggregate rollback. */
-  latestIncompleteChatCheckpointOrdinal(threadId: ThreadId): number {
-    const row = this.database
-      .prepare(
-        `SELECT max(CAST(json_extract(m.snapshot_json, '$.ordinal') AS INTEGER)) AS ordinal
-      FROM chat_messages m LEFT JOIN chat_checkpoints c ON c.message_id = m.message_id
-      WHERE m.thread_id = ? AND json_extract(m.snapshot_json, '$.role') = 'user'
-      AND COALESCE(json_extract(m.snapshot_json, '$.source'), 'user') <> 'agent-notification'
-      AND (c.message_id IS NULL OR json_extract(c.snapshot_json, '$.after') IS NULL OR json_extract(c.snapshot_json, '$.overlapped') = 1)`,
-      )
-      .get(threadId) as { ordinal: number | null };
-    return row.ordinal ?? -1;
-  }
-
-  /** Lists checkpoints in message order for aggregate rollback and startup recovery. */
-  listChatCheckpoints(threadId?: ThreadId): ChatCheckpoint[] {
-    const rows = this.database
-      .prepare(
-        "SELECT snapshot_json FROM chat_checkpoints WHERE (? IS NULL OR thread_id = ?) ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER)",
-      )
-      .all(threadId ?? null, threadId ?? null) as Array<{ snapshot_json: string }>;
-    return rows.map((row) => JSON.parse(row.snapshot_json) as ChatCheckpoint);
-  }
-
-  /** Commits the visible history only after native and filesystem restoration have completed. */
-  completeChatRevert(checkpoint: ChatCheckpoint): ChatThread {
-    this.database.exec('BEGIN IMMEDIATE');
-    try {
-      const current = this.requireChatThread(checkpoint.threadId);
-      const retiredTurnIds = [
-        ...new Set([
-          ...(current.retiredTurnIds ?? []),
-          ...(this.getChatSnapshot(checkpoint.threadId)
-            ?.messages.filter((message) => message.ordinal >= checkpoint.ordinal)
-            .flatMap((message) => (message.turnId ? [message.turnId] : [])) ?? []),
-        ]),
-      ];
-      for (const table of ['chat_messages', 'chat_activities'])
-        this.database
-          .prepare(
-            `DELETE FROM ${table} WHERE thread_id = ? AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?`,
-          )
-          .run(checkpoint.threadId, checkpoint.ordinal);
-      this.database
-        .prepare(
-          "DELETE FROM chat_checkpoints WHERE thread_id = ? AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?",
-        )
-        .run(checkpoint.threadId, checkpoint.ordinal);
-      const count = this.database
-        .prepare(
-          "SELECT count(*) AS count FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user' AND COALESCE(json_extract(snapshot_json, '$.source'), 'user') <> 'agent-notification'",
-        )
-        .get(checkpoint.threadId) as { count: number };
-      const next = ChatThreadSchema.parse({
-        ...current,
-        retiredTurnIds,
-        messageCount: count.count,
-        latestTurn: null,
-        activeTurnId: null,
-        agentTurn: null,
-        status: 'idle',
-        updatedAt: new Date().toISOString(),
-      });
-      this.writeChatThread(next);
-      this.writeChatEvent(
-        randomUUID(),
-        next.id,
-        'thread.reverted',
-        { messageId: checkpoint.messageId },
-        next.updatedAt,
-      );
-      this.database.exec('COMMIT');
-      return next;
-    } catch (error) {
-      this.database.exec('ROLLBACK');
-      throw error;
-    }
   }
 
   /** Loads the newest bounded Timeline window and restores chronological order. */
@@ -2761,12 +2649,19 @@ export class RuntimeStorage {
     const row = this.database
       .prepare(
         `
-      SELECT command_id, thread_id, result_sequence, accepted_at
-      FROM chat_command_receipts WHERE command_id = ?
+      SELECT r.command_id, r.thread_id, r.result_sequence, r.accepted_at, e.event_type
+      FROM chat_command_receipts r LEFT JOIN chat_events e ON e.sequence = r.result_sequence
+      WHERE r.command_id = ?
     `,
       )
       .get(commandId) as
-      | { command_id: string; thread_id: string; result_sequence: number; accepted_at: string }
+      | {
+          command_id: string;
+          thread_id: string;
+          result_sequence: number;
+          accepted_at: string;
+          event_type: string;
+        }
       | undefined;
     return row
       ? {
@@ -2774,8 +2669,127 @@ export class RuntimeStorage {
           threadId: ThreadIdSchema.parse(row.thread_id),
           sequence: row.result_sequence,
           acceptedAt: row.accepted_at,
+          disposition: row.event_type === 'thread.message-queued' ? 'queued' : 'started',
         }
       : undefined;
+  }
+
+  /** Persists a queue decision and its event in the same transaction as any draft transfer. */
+  updateChatMessageQueue(
+    threadId: ThreadId,
+    update: (thread: ChatThread) => ChatThread,
+    queued?: ChatQueuedMessage,
+  ): ChatThread {
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      const current = this.requireChatThread(threadId);
+      const next = ChatThreadSchema.parse(update(current));
+      this.writeChatThread(next);
+      const event = this.database
+        .prepare(
+          'INSERT INTO chat_events(event_id, thread_id, event_type, payload_json, created_at, command_id) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run(
+          randomUUID(),
+          threadId,
+          queued ? 'thread.message-queued' : 'thread.queue-updated',
+          JSON.stringify({ messageId: queued?.messageId }),
+          new Date().toISOString(),
+          queued?.commandId ?? null,
+        );
+      if (queued)
+        this.database
+          .prepare(
+            'INSERT INTO chat_command_receipts(command_id, thread_id, result_sequence, accepted_at) VALUES (?, ?, ?, ?)',
+          )
+          .run(queued.commandId, threadId, Number(event.lastInsertRowid), queued.createdAt);
+      this.database.exec('COMMIT');
+      return next;
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  /** Accepts a submission without creating a user Message or changing the active Turn. */
+  enqueueChatMessage(
+    threadId: ThreadId,
+    input: ChatQueuedMessage,
+    expectedDraftRevision?: number,
+  ): ChatThread {
+    const item = ChatQueuedMessageSchema.parse(input);
+    return this.updateChatMessageQueue(
+      threadId,
+      (current) => {
+        if (current.archivedAt || current.archiveOperation)
+          throw new HearthRuntimeError(
+            'CHAT_ARCHIVED',
+            'Restore this conversation before sending messages.',
+          );
+        if (
+          current.messageQueue?.items.some((message) => message.messageId === item.messageId) ||
+          this.getChatMessage(item.messageId)
+        )
+          throw new HearthRuntimeError(
+            'CHAT_MESSAGE_ALREADY_EXISTS',
+            'This message already exists.',
+          );
+        const clearDraft =
+          expectedDraftRevision === undefined || current.draftRevision === expectedDraftRevision;
+        return {
+          ...current,
+          messageQueue: {
+            ...(current.messageQueue ?? { paused: false }),
+            items: [...(current.messageQueue?.items ?? []), item],
+          },
+          ...(clearDraft
+            ? { draft: '', draftDocument: undefined, draftRevision: current.draftRevision + 1 }
+            : {}),
+        };
+      },
+      item,
+    );
+  }
+
+  /** Moves queued content back to an empty draft atomically, or removes it without touching the draft. */
+  manageChatMessageQueue(input: ChatQueueActionInput): ChatThread {
+    return this.updateChatMessageQueue(input.threadId, (current) => {
+      const queue = current.messageQueue ?? { items: [], paused: false };
+      if (input.action === 'resume')
+        return {
+          ...current,
+          messageQueue: { ...queue, paused: false, reason: undefined, error: undefined },
+        };
+      const item = queue.items.find((message) => message.messageId === input.messageId);
+      if (!item)
+        throw new HearthRuntimeError(
+          'CHAT_QUEUE_CHANGED',
+          'The queued message has already been removed or sent.',
+        );
+      if (
+        input.action === 'edit' &&
+        (hasChatDraftContent(current.draft, current.draftDocument) ||
+          current.draftRevision !== input.expectedDraftRevision)
+      )
+        throw new HearthRuntimeError(
+          'CHAT_DRAFT_BUSY',
+          'Send or clear the current draft before editing a queued message.',
+        );
+      return {
+        ...current,
+        messageQueue: {
+          ...queue,
+          items: queue.items.filter((message) => message.messageId !== item.messageId),
+        },
+        ...(input.action === 'edit'
+          ? {
+              draft: item.content,
+              draftDocument: item.document,
+              draftRevision: current.draftRevision + 1,
+            }
+          : {}),
+      };
+    });
   }
 
   /** Atomically accepts one turn command and records its idempotency receipt. */
@@ -2785,6 +2799,8 @@ export class RuntimeStorage {
     requestEventId: string;
     message: ChatMessage;
     allowRunning?: boolean;
+    queuedMessageId?: ChatMessage['id'];
+    expectedDraftRevision?: number;
   }): { receipt: ChatCommandReceipt; thread: ChatThread; replayed: boolean } {
     this.database.exec('BEGIN IMMEDIATE');
     try {
@@ -2825,8 +2841,20 @@ export class RuntimeStorage {
           `Message ${input.message.id} already exists.`,
         );
 
+      if (
+        input.queuedMessageId &&
+        current.messageQueue?.items[0]?.messageId !== input.queuedMessageId
+      )
+        throw new HearthRuntimeError('CHAT_QUEUE_CHANGED', 'The next queued message has changed.');
+
       this.writeChatMessage(input.message);
       const visibleUserMessage = input.message.source !== 'agent-notification';
+      // Queue consumption must never erase a draft entered while the preceding Turn was running.
+      const clearDraft =
+        visibleUserMessage &&
+        !input.queuedMessageId &&
+        (input.expectedDraftRevision === undefined ||
+          input.expectedDraftRevision === current.draftRevision);
       const next = ChatThreadSchema.parse({
         ...current,
         title:
@@ -2842,9 +2870,15 @@ export class RuntimeStorage {
         nextOrdinal: Math.max(current.nextOrdinal, input.message.ordinal + 1),
         configurationLocked: true,
         status: 'running',
-        draft: visibleUserMessage ? '' : current.draft,
-        draftDocument: visibleUserMessage ? undefined : current.draftDocument,
-        draftRevision: current.draftRevision + (visibleUserMessage ? 1 : 0),
+        draft: clearDraft ? '' : current.draft,
+        draftDocument: clearDraft ? undefined : current.draftDocument,
+        draftRevision: current.draftRevision + (clearDraft ? 1 : 0),
+        messageQueue:
+          input.queuedMessageId && current.messageQueue
+            ? { ...current.messageQueue, items: current.messageQueue.items.slice(1) }
+            : current.messageQueue && !current.messageQueue.items.length && visibleUserMessage
+              ? { items: [], paused: false }
+              : current.messageQueue,
         updatedAt: input.message.updatedAt,
       });
       this.writeChatThread(next);
@@ -2904,6 +2938,7 @@ export class RuntimeStorage {
           threadId: next.id,
           sequence,
           acceptedAt: input.message.createdAt,
+          disposition: 'started',
         },
         thread: next,
         replayed: false,
@@ -3032,7 +3067,13 @@ export class RuntimeStorage {
 
   /** Persists an updated Thread state without mutating its fixed identity. */
   saveChatThread(thread: ChatThread): ChatThread {
-    const value = ChatThreadSchema.parse(thread);
+    const value = ChatThreadSchema.parse({
+      ...thread,
+      messageQueue:
+        thread.messageQueue && (thread.archivedAt || thread.archiveOperation)
+          ? { ...thread.messageQueue, paused: true, reason: 'archived' }
+          : thread.messageQueue,
+    });
     const current = this.requireChatThread(value.id);
     if (current.workspaceId !== value.workspaceId)
       throw new HearthRuntimeError(

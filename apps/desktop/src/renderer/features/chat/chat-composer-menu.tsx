@@ -21,7 +21,7 @@ export interface ComposerMenuItem {
   id?: string;
   label: string;
   description: string;
-  kind: 'file' | 'skill' | 'review' | 'command' | 'action';
+  kind: 'file' | 'skill' | 'command' | 'action';
   pathKind?: 'file' | 'directory';
   icon?: IconSvgElement;
   group?: ComposerMenuGroup;

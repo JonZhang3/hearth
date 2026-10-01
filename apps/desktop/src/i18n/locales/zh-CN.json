@@ -191,7 +191,6 @@
     "implement": "执行计划",
     "implementNew": "在新 Chat 中执行",
     "context": "上下文用量",
-    "review": "查看变更",
     "pending": "等待回复",
     "addContext": "添加到 Chat",
     "newChat": "新建 Chat",
@@ -219,8 +218,6 @@
     "planModeDescription": "先调研并提出计划",
     "exitPlanMode": "计划模式",
     "initDescription": "让 agent 创建 AGENTS.md",
-    "reviewDescription": "附加未提交的改动以供审查",
-    "reviewInstruction": "请审查此工作区中未提交的改动，并分享你的发现。",
     "mcp": "MCP 服务器",
     "mcpDescription": "查看 MCP 服务器状态",
     "mcpEmpty": "尚未配置任何 MCP 服务器。",
@@ -1382,40 +1379,6 @@
       }
     }
   },
-  "chatReview": {
-    "expandAll": "展开全部目录",
-    "collapseAll": "折叠全部目录",
-    "pending": "正在统计变更…",
-    "temporary": "临时结果",
-    "failed": "变更统计失败",
-    "retry": "重试",
-    "empty": "本轮没有文件变更",
-    "truncated": "仅显示前 1,000 个文件",
-    "added": "新增",
-    "modified": "修改",
-    "deleted": "删除",
-    "renamed": "重命名",
-    "actionFailed": "操作失败",
-    "viewDiff": "查看本轮差异",
-    "openFile": "打开当前文件",
-    "copyRelative": "复制相对路径",
-    "copyAbsolute": "复制绝对路径",
-    "reveal": "在文件管理器中显示",
-    "title": "本轮变更",
-    "previous": "上一个文件",
-    "next": "下一个文件",
-    "unavailable": "本轮变更暂不可用",
-    "undo": "撤销",
-    "undone": "已撤销",
-    "retryUndo": "重试撤销",
-    "undoTitle": "撤销本轮文件变更？",
-    "undoDescription": "将下列文件恢复至本轮开始前的状态，保留聊天记录。",
-    "undoPreparing": "正在检查文件…",
-    "undoConflicts": "这些文件存在后续修改或未保存草稿，请先处理后再撤销。",
-    "currentTurn": "本轮变更",
-    "expandAllFiles": "展开全部文件",
-    "collapseAllFiles": "折叠全部文件"
-  },
   "shortcuts": {
     "description": "修改键位会立即生效。系统编辑键和 Terminal 协议按键只读。",
     "search": "搜索命令或快捷键",
@@ -1516,5 +1479,23 @@
       "other": "其他"
     },
     "indexInvalid": "必须使用 1–9 数字键；设置将应用于全部九个位置。"
+  },
+  "chatQueue": {
+    "title": "待发送",
+    "resume": "继续发送",
+    "edit": "移回输入框修改",
+    "remove": "删除待发送消息",
+    "editUnavailable": "请先发送或清空草稿，并打开输入框后再修改。",
+    "attachmentsOnly": "附件与上下文",
+    "attachments": "附件：{{count}}",
+    "contexts": "上下文：{{count}}",
+    "reasons": {
+      "stopped": "已停止，队列暂停发送。",
+      "failed": "上一轮运行失败，队列暂停发送。",
+      "restarted": "已恢复待发送消息，队列暂停发送。",
+      "blocked": "队列暂停发送，请处理问题后继续。",
+      "plan": "请先确认或关闭计划，再继续发送。",
+      "archived": "此 Chat 已归档，队列暂停发送。"
+    }
   }
 }

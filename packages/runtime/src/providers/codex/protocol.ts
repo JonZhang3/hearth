@@ -63,13 +63,6 @@ export const CodexThreadResultSchema = z.looseObject({
   thread: z.looseObject({ id: z.string().min(1) }),
 });
 
-export const CodexThreadWithTurnsResultSchema = z.looseObject({
-  thread: z.looseObject({
-    id: z.string().min(1),
-    turns: z.array(z.looseObject({ id: z.string().min(1) })),
-  }),
-});
-
 export const CodexTurnResultSchema = z.looseObject({
   turn: z.looseObject({ id: z.string().min(1) }),
 });

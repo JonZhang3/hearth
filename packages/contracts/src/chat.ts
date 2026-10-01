@@ -1,4 +1,3 @@
-import { ChatTurnFileSummarySchema } from './chat-file-changes.ts';
 import { z } from 'zod';
 import { ChatDraftDocumentSchema } from './chat-content.ts';
 import { AgentActivitySchema } from './agent.ts';
@@ -33,6 +32,50 @@ export type ChatMessageId = z.infer<typeof ChatMessageIdSchema>;
 export const ChatCommandIdSchema = z.string().min(1).max(256).brand<'ChatCommandId'>();
 export type ChatCommandId = z.infer<typeof ChatCommandIdSchema>;
 
+/** A user submission retained until the current logical Turn has finished. */
+export const ChatQueuedMessageSchema = z.object({
+  commandId: ChatCommandIdSchema,
+  messageId: ChatMessageIdSchema,
+  content: z
+    .string()
+    .trim()
+    .max(256 * 1024),
+  document: ChatDraftDocumentSchema.optional(),
+  createdAt: z.string().datetime(),
+});
+export type ChatQueuedMessage = z.infer<typeof ChatQueuedMessageSchema>;
+
+export const ChatMessageQueueSchema = z.object({
+  items: z.array(ChatQueuedMessageSchema),
+  paused: z.boolean(),
+  reason: z.enum(['stopped', 'failed', 'restarted', 'blocked', 'plan', 'archived']).optional(),
+  error: z.string().optional(),
+});
+export type ChatMessageQueue = z.infer<typeof ChatMessageQueueSchema>;
+
+export const ChatQueueActionInputSchema = z
+  .object({
+    threadId: ThreadIdSchema,
+    action: z.enum(['remove', 'edit', 'resume']),
+    messageId: ChatMessageIdSchema.optional(),
+    expectedDraftRevision: z.number().int().nonnegative().optional(),
+  })
+  .superRefine((input, context) => {
+    if (input.action !== 'resume' && !input.messageId)
+      context.addIssue({
+        code: 'custom',
+        path: ['messageId'],
+        message: 'Select a queued message.',
+      });
+    if (input.action === 'edit' && input.expectedDraftRevision === undefined)
+      context.addIssue({
+        code: 'custom',
+        path: ['expectedDraftRevision'],
+        message: 'Provide the draft revision.',
+      });
+  });
+export type ChatQueueActionInput = z.infer<typeof ChatQueueActionInputSchema>;
+
 export const ChatLatestTurnSchema = z.object({
   turnId: TurnIdSchema,
   state: z.enum(['running', 'interrupted', 'done', 'failed']),
@@ -57,7 +100,6 @@ export const ChatMessageSchema = z.object({
   stream: z.enum(['assistant', 'reasoning']).default('assistant'),
   content: z.string().max(4 * 1024 * 1024),
   document: ChatDraftDocumentSchema.optional(),
-  canRevert: z.boolean().optional(),
   interactionMode: z.enum(['default', 'plan']).optional(),
   status: z.enum(['pending', 'streaming', 'done', 'failed']),
   interrupted: z.boolean().optional(),
@@ -141,13 +183,6 @@ export const ChatActivitySchema = z.object({
 });
 export type ChatActivity = z.infer<typeof ChatActivitySchema>;
 
-export {
-  ChatTurnFileChangeSchema,
-  ChatTurnFileSummarySchema,
-  type ChatTurnFileChange,
-  type ChatTurnFileSummary,
-} from './chat-file-changes.ts';
-
 export const ChatThreadStatusSchema = z.enum([
   'idle',
   'running',
@@ -197,7 +232,6 @@ export const ChatThreadSchema = z.object({
     )
     .optional(),
   dismissedPlanMessageIds: z.array(ChatMessageIdSchema).max(100).optional(),
-  retiredTurnIds: z.array(TurnIdSchema).optional(),
   usage: z
     .object({
       usedTokens: z.number().nonnegative(),
@@ -210,6 +244,7 @@ export const ChatThreadSchema = z.object({
   draft: z.string().max(256 * 1024),
   draftDocument: ChatDraftDocumentSchema.optional(),
   draftRevision: z.number().int().nonnegative().default(0),
+  messageQueue: ChatMessageQueueSchema.optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -384,11 +419,9 @@ export const ChatThreadSnapshotSchema = z.object({
       skills: z.boolean(),
       commands: z.boolean(),
       compact: z.boolean(),
-      revert: z.boolean(),
       mcp: z.boolean(),
     })
     .optional(),
-  turnFileChanges: z.array(ChatTurnFileSummarySchema).max(100).optional(),
   messages: z.array(ChatMessageSchema).max(CHAT_SNAPSHOT_MESSAGE_LIMIT),
   activities: z.array(ChatActivitySchema).max(CHAT_SNAPSHOT_ACTIVITY_LIMIT),
   page: z
@@ -607,6 +640,9 @@ export const ChatSendInputSchema = z.object({
   source: z.enum(['user', 'agent-notification']).optional(),
   document: ChatDraftDocumentSchema.optional(),
   createdAt: z.string().datetime(),
+  /** Ordinary Composer submissions may be queued; internal and Plan commands remain explicit. */
+  allowQueue: z.boolean().optional(),
+  expectedDraftRevision: z.number().int().nonnegative().optional(),
 });
 export type ChatSendInput = z.infer<typeof ChatSendInputSchema>;
 
@@ -621,6 +657,7 @@ export type ChatDraftUpdateInput = z.infer<typeof ChatDraftUpdateInputSchema>;
 export const ChatTurnStartResultSchema = z.object({
   commandId: ChatCommandIdSchema,
   sequence: z.number().int().positive(),
+  disposition: z.enum(['started', 'queued']).optional(),
 });
 export type ChatTurnStartResult = z.infer<typeof ChatTurnStartResultSchema>;
 

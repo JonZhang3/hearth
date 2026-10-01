@@ -94,7 +94,10 @@ export function toolActivityEvent(
   return runtimeEvent(
     config,
     type,
-    ProviderToolActivityPayloadSchema.parse({ ...toolResultPresentation(payload), ...payload }),
+    ProviderToolActivityPayloadSchema.parse({
+      ...toolResultPresentation(payload),
+      ...payload,
+    }),
     refs,
   );
 }

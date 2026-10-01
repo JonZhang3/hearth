@@ -2,7 +2,7 @@
 <html>
   <head>
     <meta charset="utf-8" />
-    <title>Chat review regression</title>
+    <title>Chat message queue fixture</title>
     <style>
       html,
       body {
@@ -13,13 +13,14 @@
         display: flex;
         flex-direction: column;
       }
-      output {
+      #report {
+        padding: 8px;
         white-space: pre-wrap;
       }
     </style>
   </head>
   <body>
-    <output id="report">Running review regression…</output>
-    <script type="module" src="./chat-review.browser-test.tsx"></script>
+    <output id="report">Preparing…</output>
+    <script type="module" src="./chat-message-queue.browser-test.tsx"></script>
   </body>
 </html>

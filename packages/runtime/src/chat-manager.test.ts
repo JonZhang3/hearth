@@ -1293,7 +1293,7 @@ describe('Chat context compaction', () => {
 });
 
 describe('Chat command acceptance', () => {
-  test('acknowledges a durable send before checkpoint and Provider work complete', async () => {
+  test('acknowledges a durable send before Provider work completes', async () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-command-acceptance');
     const threadId = ThreadIdSchema.parse('thread-command-acceptance');
     const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
@@ -1342,7 +1342,6 @@ describe('Chat command acceptance', () => {
         historyReads += 1;
         throw new Error('unexpected history replay');
       },
-      captureHistory: async () => ({}),
       sendTurn: async () => {
         sendTurnCalled = true;
         return never;
@@ -1354,7 +1353,6 @@ describe('Chat command acceptance', () => {
       getChatThread: () => thread,
       getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
       listPendingChatActivities: () => [],
-      listChatCheckpoints: () => [],
       listChatThreads: () => [thread],
       getWorkspace: () => ({ id: workspaceId, path: '/workspace', availability: 'available' }),
       getSession: () => session,
@@ -1408,17 +1406,10 @@ describe('Chat command acceptance', () => {
         },
       ],
     };
-    const checkpoints = { begin: () => never, finish: async () => undefined };
     const eventBus = new RuntimeEventBus(
       RuntimeInstanceIdSchema.parse('runtime-command-acceptance'),
     );
-    const manager = new ChatManager(
-      storage as never,
-      providers as never,
-      eventBus,
-      undefined,
-      checkpoints as never,
-    );
+    const manager = new ChatManager(storage as never, providers as never, eventBus);
 
     const input = {
       commandId: 'command-acceptance' as never,
@@ -1435,6 +1426,7 @@ describe('Chat command acceptance', () => {
 
     expect(String(result.commandId)).toBe('command-acceptance');
     expect(result.sequence).toBe(1);
+    for (let i = 0; i < 30 && !sendTurnCalled; i++) await Promise.resolve();
     expect(sendTurnCalled).toBe(true);
     expect(historyReads).toBe(0);
     manager.close();
@@ -1798,7 +1790,6 @@ describe('empty Chat Workspace moves', () => {
       getChatThreadSequence: () => 1,
       getChatSnapshot: () => ({ thread, messages: [], activities: [] }),
       listPendingChatActivities: () => [],
-      listChatCheckpoints: () => [],
       getSession: () => undefined,
       getWorkspace: (workspaceId: typeof sourceWorkspaceId) => ({
         id: workspaceId,
@@ -1975,7 +1966,6 @@ describe('Chat Plan implementation', () => {
       kind: 'codex' as const,
       config: { instanceId: providerInstanceId, displayName: 'Codex' },
       hasSession: () => true,
-      captureHistory: async () => ({}),
       sendTurn: async (turn: { input: string }) => {
         sentInput = turn.input;
         return never;
@@ -1993,7 +1983,6 @@ describe('Chat Plan implementation', () => {
         activities: [],
       }),
       listPendingChatActivities: () => [],
-      listChatCheckpoints: () => [],
       listChatThreads: () => [...threads.values()],
       getWorkspace: () => ({
         id: input.workspaceId,
@@ -2047,17 +2036,10 @@ describe('Chat Plan implementation', () => {
         },
       ],
     };
-    const checkpoints = { begin: () => never, finish: async () => undefined };
     const eventBus = new RuntimeEventBus(
       RuntimeInstanceIdSchema.parse(`runtime-plan-implement-${input.targetThreadId}`),
     );
-    const manager = new ChatManager(
-      storage as never,
-      providers as never,
-      eventBus,
-      undefined,
-      checkpoints as never,
-    );
+    const manager = new ChatManager(storage as never, providers as never, eventBus);
     return { manager, eventBus, plan, getSentInput: () => sentInput };
   }
 
@@ -2999,7 +2981,7 @@ describe('Chat snapshot pagination', () => {
   });
 });
 
-describe('Chat Provider file summaries', () => {
+describe('Chat Provider tool patches', () => {
   test('normalizes Workspace-contained absolute paths and rejects paths outside the Workspace', () => {
     expect(
       normalizeProviderChangedFilePath('/workspace/project', '/workspace/project/src/app.ts'),
@@ -3015,7 +2997,7 @@ describe('Chat Provider file summaries', () => {
     ).toBe('src/app.ts');
   });
 
-  test('projects only valid changed files and accumulates repeated edits within one Turn', () => {
+  test('reads valid provider patches from tool activity records', () => {
     const workspaceId = WorkspaceIdSchema.parse('workspace-file-summary');
     const threadId = ThreadIdSchema.parse('thread-file-summary');
     const turnId = TurnIdSchema.parse('turn-file-summary');
@@ -3100,24 +3082,7 @@ describe('Chat Provider file summaries', () => {
     };
     const eventBus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-file-summary'));
     const manager = new ChatManager(storage as never, {} as never, eventBus);
-
-    expect(manager.get(threadId).turnFileChanges).toBeUndefined();
     activities = [workspaceActivity];
-    expect(manager.get(threadId).turnFileChanges).toEqual([
-      {
-        turnId,
-        source: 'provider',
-        files: [
-          {
-            path: 'src/app.ts',
-            kind: 'modified',
-            additions: 1,
-            deletions: 1,
-            activityId: 'workspace-file-change',
-          },
-        ],
-      },
-    ]);
     expect(
       manager.activityDiff(workspaceId, {
         kind: 'chat-activity',
@@ -3127,21 +3092,6 @@ describe('Chat Provider file summaries', () => {
       }),
     ).toMatchObject({ state: 'patch', patch: '@@ -1 +1 @@\n-old\n+new' });
     activities = [workspaceActivity, followupActivity];
-    expect(manager.get(threadId).turnFileChanges).toEqual([
-      {
-        turnId,
-        source: 'provider',
-        files: [
-          {
-            path: 'src/app.ts',
-            kind: 'modified',
-            additions: 3,
-            deletions: 2,
-            activityId: 'workspace-file-change',
-          },
-        ],
-      },
-    ]);
     expect(
       manager.activityDiff(workspaceId, {
         kind: 'chat-activity',

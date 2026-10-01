@@ -1,5 +1,4 @@
 import { ChatAttachments } from './chat-attachments.ts';
-import { ChatCheckpoints } from './chat-checkpoints.ts';
 import {
   RUNTIME_PROTOCOL_VERSION,
   type ProjectId,
@@ -128,7 +127,6 @@ export class RuntimeHost {
       this.providers,
       this.events,
       new ChatAttachments(join(dirname(databasePath), 'chat-attachments')),
-      new ChatCheckpoints(join(dirname(databasePath), 'chat-checkpoints'), this.storage),
     );
     this.browserLocalServers = new BrowserLocalServerManager(this.storage, this.internalProcesses);
     this.terminals = new TerminalManager(
@@ -523,6 +521,8 @@ export class RuntimeHost {
         return this.chat.updateConfiguration(request.params);
       case 'chat.draft.update':
         return this.chat.updateDraft(request.params);
+      case 'chat.queue.action':
+        return this.chat.manageMessageQueue(request.params);
       case 'chat.turn.start':
         return this.chat.send(request.params);
       case 'chat.turn.interrupt':
@@ -620,11 +620,9 @@ export class RuntimeHost {
       case 'git.remotes':
         return this.git.remotes(request.params.workspaceId);
       case 'git.diff':
-        return request.params.source.kind === 'chat-checkpoint'
-          ? this.chat.checkpointDiff(request.params.workspaceId, request.params.source)
-          : request.params.source.kind === 'chat-activity'
-            ? this.chat.activityDiff(request.params.workspaceId, request.params.source)
-            : this.git.diff(request.params.workspaceId, request.params.source);
+        return request.params.source.kind === 'chat-activity'
+          ? this.chat.activityDiff(request.params.workspaceId, request.params.source)
+          : this.git.diff(request.params.workspaceId, request.params.source);
       case 'git.change':
         return this.git.change(request.params);
       case 'git.commit':

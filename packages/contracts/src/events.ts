@@ -20,7 +20,6 @@ import {
   ChatMessageIdSchema,
   ChatMessageSchema,
   ChatThreadSchema,
-  ChatTurnFileSummarySchema,
   AgentNavigationEventSchema,
 } from './chat.ts';
 
@@ -47,7 +46,6 @@ export const RuntimeEventTypeSchema = z.enum([
   'userInput.requested',
   'userInput.resolved',
   'thread.forked',
-  'thread.history.changed',
   'turn.steer.accepted',
   'turn.steer.rejected',
   'agent.started',
@@ -211,7 +209,6 @@ export const ChatUpdatedEventSchema = z.object({
   agents: z.array(ChatAgentDescriptorSchema).optional(),
   removedMessageIds: z.array(ChatMessageIdSchema).optional(),
   removedActivityIds: z.array(z.string().min(1)).optional(),
-  turnFileChanges: z.array(ChatTurnFileSummarySchema).max(100).optional(),
   invalidate: z.boolean().optional(),
   summaryChange: z.enum(['immediate', 'response', 'none']).optional(),
 });

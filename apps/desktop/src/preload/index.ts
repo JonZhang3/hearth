@@ -183,6 +183,7 @@ import {
   type ChatAgentDetailSnapshot,
   type ChatAgentDescriptor,
   type ChatSendInput,
+  type ChatQueueActionInput,
   type ChatThreadConfigurationInput,
   type TerminalAgentManageInput,
   type ChatManageInput,
@@ -455,6 +456,7 @@ export interface HearthChatApi {
   updateConfiguration(input: ChatThreadConfigurationInput): Promise<ChatThreadSnapshot>;
   updateDraft(input: ChatDraftUpdateInput): Promise<ChatThreadSnapshot>;
   send(input: ChatSendInput): Promise<ChatTurnStartResult>;
+  queueAction(input: ChatQueueActionInput): Promise<ChatThreadSnapshot>;
   interrupt(threadId: ThreadId): Promise<ChatThreadSnapshot>;
   respondApproval(input: ApprovalResponseInput): Promise<ChatThreadSnapshot>;
   respondUserInput(input: UserInputResponse): Promise<ChatThreadSnapshot>;
@@ -742,6 +744,7 @@ const chat: HearthChatApi = {
     ipcRenderer.invoke('hearth:chat:thread-update-configuration', input),
   updateDraft: (input) => ipcRenderer.invoke('hearth:chat:draft-update', input),
   send: (input) => ipcRenderer.invoke('hearth:chat:turn-start', input),
+  queueAction: (input) => ipcRenderer.invoke('hearth:chat:queue-action', input),
   interrupt: (threadId) => ipcRenderer.invoke('hearth:chat:turn-interrupt', threadId),
   respondApproval: (input) => ipcRenderer.invoke('hearth:chat:approval-respond', input),
   respondUserInput: (input) => ipcRenderer.invoke('hearth:chat:user-input-respond', input),

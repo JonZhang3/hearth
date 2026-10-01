@@ -115,10 +115,6 @@ export interface ProviderAdapter {
   listHistory?(cwd: string): Promise<NativeHistorySession[]>;
   /** Reads and normalizes one selected native transcript for durable import. */
   readHistory?(session: NativeHistorySession, cwd: string): Promise<NativeHistoryTranscript>;
-  /** Captures an opaque, durable conversation boundary before a Chat turn starts. */
-  captureHistory?(threadId: ThreadId): Promise<Record<string, unknown>>;
-  /** Restores a captured conversation boundary and returns its current resume cursor. */
-  restoreHistory?(threadId: ThreadId, point: Record<string, unknown>): Promise<ProviderSession>;
   readonly kind: ProviderKind;
   readonly config: ProviderInstanceConfig;
   readonly capabilities: ProviderCapabilities;

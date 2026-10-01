@@ -1,0 +1,531 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import {
+  ChatCommandIdSchema,
+  ChatMessageIdSchema,
+  ChatMessageSchema,
+  ChatThreadSchema,
+  ProjectIdSchema,
+  ProviderInstanceIdSchema,
+  ProviderSessionSchema,
+  RuntimeInstanceIdSchema,
+  ThreadIdSchema,
+  TurnIdSchema,
+  WorkspaceIdSchema,
+  ChatAgentDescriptorSchema,
+  type ChatSendInput,
+  type ChatDraftDocument,
+  type ProviderRuntimeEvent,
+} from '@hearth/contracts';
+import { RuntimeStorage } from './storage.ts';
+import { RuntimeEventBus } from './event-bus.ts';
+import { ChatManager } from './chat-manager.ts';
+import { ChatAttachments } from './chat-attachments.ts';
+
+function fixture() {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-message-queue-'));
+  const databasePath = join(directory, 'runtime.sqlite');
+  const storage = new RuntimeStorage(databasePath);
+  const threadId = ThreadIdSchema.parse('queue-thread');
+  const projectId = ProjectIdSchema.parse('queue-project');
+  const workspaceId = WorkspaceIdSchema.parse('queue-workspace');
+  const providerInstanceId = ProviderInstanceIdSchema.parse('queue-provider');
+  const createdAt = new Date().toISOString();
+  storage.saveProject({
+    id: projectId,
+    name: 'Queue',
+    rootPath: directory,
+    vcs: 'git',
+    createdAt,
+    updatedAt: createdAt,
+  });
+  storage.syncWorkspaces(projectId, [
+    {
+      id: workspaceId,
+      projectId,
+      path: directory,
+      branch: 'main',
+      head: null,
+      isMainWorktree: true,
+      availability: 'available',
+    },
+  ]);
+  storage.createChatThread(
+    ChatThreadSchema.parse({
+      id: threadId,
+      workspaceId,
+      title: 'Queue',
+      providerInstanceId,
+      modelId: 'model',
+      runtimeMode: 'provider-default',
+      interactionMode: 'default',
+      messageCount: 0,
+      configurationLocked: true,
+      status: 'running',
+      activeTurnId: 'initial-turn',
+      agentTurn: { logicalTurnId: 'initial-turn', phase: 'provider-running' },
+      draft: '',
+      createdAt,
+      updatedAt: createdAt,
+    }),
+  );
+  const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('queue-runtime'));
+  const attachments = new ChatAttachments(join(directory, 'attachments'));
+  const providers = {
+    list: () => [
+      {
+        instanceId: providerInstanceId,
+        kind: 'codex',
+        status: 'ready',
+        models: [
+          { id: 'model', reasoningEfforts: [], serviceTiers: [], availability: 'available' },
+        ],
+      },
+    ],
+    get: () => ({ kind: 'codex' }),
+  };
+  const manager = new ChatManager(storage, providers as never, events, attachments);
+  const sent: string[] = [];
+  manager.sessions.ensureReady = async () =>
+    ProviderSessionSchema.parse({
+      threadId,
+      providerInstanceId,
+      provider: 'codex',
+      status: 'ready',
+      runtimeMode: 'provider-default',
+      cwd: directory,
+      createdAt,
+      updatedAt: createdAt,
+    });
+  manager.sessions.sendTurn = async (input) => {
+    sent.push(input.input);
+    return { threadId, turnId: TurnIdSchema.parse(`queued-turn-${sent.length}`) };
+  };
+  manager.sessions.interrupt = async () => {};
+  const submit = (content: string, document?: ChatDraftDocument): ChatSendInput => ({
+    commandId: ChatCommandIdSchema.parse(randomUUID()),
+    messageId: ChatMessageIdSchema.parse(randomUUID()),
+    threadId,
+    content,
+    document,
+    createdAt: new Date().toISOString(),
+    allowQueue: true,
+  });
+  const finish = (
+    type: 'turn.completed' | 'turn.failed' | 'turn.interrupted' = 'turn.completed',
+  ) => {
+    events.publish({
+      eventId: randomUUID(),
+      type,
+      createdAt: new Date().toISOString(),
+      provider: 'codex',
+      providerInstanceId,
+      threadId,
+      turnId: storage.getChatThread(threadId)?.activeTurnId ?? TurnIdSchema.parse('initial-turn'),
+      payload: {},
+    } as ProviderRuntimeEvent);
+  };
+  const tick = async () => {
+    for (let i = 0; i < 5; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  const cleanup = async () => {
+    manager.close();
+    events.close();
+    await tick();
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  };
+  return {
+    directory,
+    databasePath,
+    storage,
+    threadId,
+    workspaceId,
+    manager,
+    events,
+    attachments,
+    sent,
+    submit,
+    finish,
+    tick,
+    cleanup,
+  };
+}
+
+test('accepts multiple queued messages idempotently and dispatches FIFO without clearing a newer draft', async () => {
+  const f = fixture();
+  try {
+    const first = f.submit('First');
+    const second = f.submit('Second');
+    const [receipt, replay] = await Promise.all([f.manager.send(first), f.manager.send(first)]);
+    assert.deepEqual(receipt, replay);
+    assert.equal(receipt.disposition, 'queued');
+    await f.manager.send(second);
+    assert.equal(f.storage.getChatSnapshot(f.threadId)?.messages.length, 0);
+    assert.equal(f.storage.getChatThread(f.threadId)?.status, 'running');
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.items.length, 2);
+    f.storage.updateChatDraft(
+      f.threadId,
+      f.storage.getChatThread(f.threadId)!.draftRevision,
+      'Unsent new draft',
+    );
+    f.finish();
+    await f.tick();
+    assert.deepEqual(f.sent, ['First']);
+    assert.equal(f.storage.getChatThread(f.threadId)?.draft, 'Unsent new draft');
+    assert.equal(
+      f.storage.getChatThread(f.threadId)?.messageQueue?.items[0]?.messageId,
+      second.messageId,
+    );
+    f.finish();
+    await f.tick();
+    assert.deepEqual(f.sent, ['First', 'Second']);
+    assert.deepEqual(
+      f.manager.get(f.threadId).messages.map((message) => message.id),
+      [first.messageId, second.messageId],
+    );
+    assert.equal((await f.manager.send(first)).disposition, 'queued');
+    assert.deepEqual(f.sent, ['First', 'Second']);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('pauses before interrupting even if completion races the stop and resumes explicitly', async () => {
+  const f = fixture();
+  try {
+    await f.manager.send(f.submit('Next'));
+    f.manager.sessions.interrupt = async () => {
+      f.finish();
+    };
+    await f.manager.interrupt(f.threadId);
+    await f.tick();
+    assert.equal(f.sent.length, 0);
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.reason, 'stopped');
+    await f.manager.manageMessageQueue({ threadId: f.threadId, action: 'resume' });
+    await f.tick();
+    assert.deepEqual(f.sent, ['Next']);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('turn failure retains pending messages and allows a manual resume', async () => {
+  const f = fixture();
+  try {
+    await f.manager.send(f.submit('Next'));
+    f.finish('turn.failed');
+    await f.tick();
+    assert.equal(f.sent.length, 0);
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.reason, 'failed');
+    await f.manager.send(f.submit('Last'));
+    await f.tick();
+    assert.equal(f.sent.length, 0);
+    await f.manager.manageMessageQueue({ threadId: f.threadId, action: 'resume' });
+    await f.tick();
+    assert.deepEqual(f.sent, ['Next']);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('blocked acceptance keeps the message pending and reports a recoverable queue error', async () => {
+  const f = fixture();
+  try {
+    await f.manager.send(f.submit('Next'));
+    f.storage.saveChatThread({
+      ...f.storage.getChatThread(f.threadId)!,
+      composerBlock: 'active-writer',
+    });
+    f.finish();
+    await f.tick();
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.reason, 'blocked');
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.items.length, 1);
+    assert.equal(f.storage.getChatSnapshot(f.threadId)?.messages.length, 0);
+    f.storage.saveChatThread({ ...f.storage.getChatThread(f.threadId)!, composerBlock: undefined });
+    await f.manager.manageMessageQueue({ threadId: f.threadId, action: 'resume' });
+    await f.tick();
+    assert.deepEqual(f.sent, ['Next']);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('edits transfer full documents atomically and reject occupied or changed drafts', async () => {
+  const f = fixture();
+  try {
+    const image = await f.attachments.import(
+      f.threadId,
+      'image.gif',
+      Buffer.from('GIF89a').toString('base64'),
+    );
+    const item = f.submit('/skill:test', {
+      version: 1,
+      images: [image],
+      contexts: [],
+      nativeCommand: 'skill:test',
+    });
+    await f.manager.send(item);
+    f.storage.updateChatDraft(
+      f.threadId,
+      f.storage.getChatThread(f.threadId)!.draftRevision,
+      'Keep me',
+    );
+    await assert.rejects(
+      f.manager.manageMessageQueue({
+        threadId: f.threadId,
+        action: 'edit',
+        messageId: item.messageId,
+        expectedDraftRevision: f.storage.getChatThread(f.threadId)!.draftRevision,
+      }),
+      /current draft/,
+    );
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.items.length, 1);
+    const empty = f.storage.updateChatDraft(
+      f.threadId,
+      f.storage.getChatThread(f.threadId)!.draftRevision,
+      '',
+    );
+    await assert.rejects(
+      f.manager.manageMessageQueue({
+        threadId: f.threadId,
+        action: 'edit',
+        messageId: item.messageId,
+        expectedDraftRevision: empty.draftRevision - 1,
+      }),
+      /current draft/,
+    );
+    await f.manager.manageMessageQueue({
+      threadId: f.threadId,
+      action: 'edit',
+      messageId: item.messageId,
+      expectedDraftRevision: empty.draftRevision,
+    });
+    assert.equal(f.storage.getChatThread(f.threadId)?.draft, item.content);
+    assert.deepEqual(f.storage.getChatThread(f.threadId)?.draftDocument, item.document);
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.items.length, 0);
+    await assert.rejects(
+      f.manager.manageMessageQueue({
+        threadId: f.threadId,
+        action: 'remove',
+        messageId: item.messageId,
+      }),
+      /already been removed/,
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('persists pending content, protects its attachments, and pauses when Runtime restarts', async () => {
+  const f = fixture();
+  try {
+    const image = await f.attachments.import(
+      f.threadId,
+      'image.gif',
+      Buffer.from('GIF89a').toString('base64'),
+    );
+    await f.manager.send(f.submit('', { version: 1, images: [image], contexts: [] }));
+    await f.attachments.collect(f.storage.listChatAttachmentReferences());
+    assert.equal((await f.attachments.read(f.threadId, image.id)).mimeType, 'image/gif');
+    const reopened = new RuntimeStorage(f.databasePath);
+    assert.equal(
+      reopened.getChatThread(f.threadId)?.messageQueue?.items[0]?.document?.images[0]?.id,
+      image.id,
+    );
+    reopened.close();
+    f.storage.saveChatThread({
+      ...f.storage.getChatThread(f.threadId)!,
+      status: 'idle',
+      activeTurnId: null,
+      agentTurn: null,
+    });
+    await f.manager.start();
+    await f.tick();
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.reason, 'restarted');
+    assert.equal(f.sent.length, 0);
+    assert.equal((await f.attachments.read(f.threadId, image.id)).mimeType, 'image/gif');
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('waits for a logical Turn with active Provider children instead of consuming on native completion', async () => {
+  const f = fixture();
+  try {
+    await f.manager.send(f.submit('Next'));
+    f.storage.saveChatProviderAgentProjection(
+      ChatAgentDescriptorSchema.parse({
+        id: 'child',
+        kind: 'provider',
+        workspaceId: f.workspaceId,
+        parentThreadId: f.threadId,
+        originTurnId: 'initial-turn',
+        threadId: null,
+        providerKind: 'codex',
+        providerInstanceId: 'queue-provider',
+        modelId: 'model',
+        title: 'Child',
+        detailMode: 'provider-summary',
+        status: 'running',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }),
+      randomUUID(),
+      'agent.updated',
+    );
+    f.finish();
+    await f.tick();
+    assert.equal(f.storage.getChatThread(f.threadId)?.agentTurn?.phase, 'waiting-agents');
+    assert.equal(f.sent.length, 0);
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.items.length, 1);
+    f.events.publish({
+      eventId: randomUUID(),
+      type: 'agent.completed',
+      provider: 'codex',
+      providerInstanceId: ProviderInstanceIdSchema.parse('queue-provider'),
+      threadId: f.threadId,
+      turnId: TurnIdSchema.parse('initial-turn'),
+      agentId: 'child',
+      createdAt: new Date().toISOString(),
+      payload: { status: 'completed' },
+    });
+    await f.tick();
+    assert.deepEqual(f.sent, ['Next']);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('keeps a proposed Plan pending until it is dismissed and the queue is resumed', async () => {
+  const f = fixture();
+  try {
+    await f.manager.send(f.submit('Next'));
+    f.storage.saveChatMessageProjection(
+      f.storage.getChatThread(f.threadId)!,
+      ChatMessageSchema.parse({
+        id: 'plan',
+        threadId: f.threadId,
+        turnId: 'initial-turn',
+        role: 'assistant',
+        content: 'A proposed plan',
+        proposedPlan: true,
+        status: 'done',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }),
+      randomUUID(),
+      'message.completed',
+    );
+    f.finish();
+    await f.tick();
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.reason, 'plan');
+    assert.equal(f.sent.length, 0);
+    f.storage.saveChatThread({
+      ...f.storage.getChatThread(f.threadId)!,
+      dismissedPlanMessageIds: [ChatMessageIdSchema.parse('plan')],
+    });
+    await f.manager.manageMessageQueue({ threadId: f.threadId, action: 'resume' });
+    await f.tick();
+    assert.deepEqual(f.sent, ['Next']);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('serializes deletion against completion without dispatching the removed message', async () => {
+  const f = fixture();
+  try {
+    const first = f.submit('Remove');
+    await f.manager.send(first);
+    await f.manager.send(f.submit('Keep'));
+    const remove = f.manager.manageMessageQueue({
+      threadId: f.threadId,
+      action: 'remove',
+      messageId: first.messageId,
+    });
+    f.finish();
+    await remove;
+    await f.tick();
+    assert.deepEqual(f.sent, ['Keep']);
+    assert.equal(f.storage.getChatMessage(first.messageId), undefined);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('serializes completion against submission without bypassing existing queued messages', async () => {
+  const f = fixture();
+  try {
+    await f.manager.send(f.submit('First'));
+    const send = f.manager.send(f.submit('Second'));
+    f.finish();
+    await send;
+    await f.tick();
+    assert.deepEqual(f.sent, ['First']);
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.items[0]?.content, 'Second');
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('a Provider failure after acceptance leaves a failed history message and pauses the remaining queue', async () => {
+  const f = fixture();
+  try {
+    await f.manager.send(f.submit('First'));
+    await f.manager.send(f.submit('Second'));
+    f.manager.sessions.sendTurn = async () => {
+      throw new Error('Provider unavailable');
+    };
+    f.finish();
+    await f.tick();
+    assert.equal(f.storage.getChatSnapshot(f.threadId)?.messages[0]?.status, 'failed');
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.items[0]?.content, 'Second');
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.reason, 'failed');
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('enqueuing an earlier draft revision preserves a concurrently saved draft', async () => {
+  const f = fixture();
+  try {
+    const previous = f.storage.getChatThread(f.threadId)!.draftRevision;
+    f.storage.updateChatDraft(f.threadId, previous, 'Newer draft');
+    await f.manager.send({ ...f.submit('Earlier submission'), expectedDraftRevision: previous });
+    assert.equal(f.storage.getChatThread(f.threadId)?.draft, 'Newer draft');
+    assert.equal(
+      f.storage.getChatThread(f.threadId)?.messageQueue?.items[0]?.content,
+      'Earlier submission',
+    );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('archiving preserves the queue and restoring does not authorize automatic execution', async () => {
+  const f = fixture();
+  try {
+    await f.manager.send(f.submit('Next'));
+    f.storage.saveChatThread({
+      ...f.storage.getChatThread(f.threadId)!,
+      archivedAt: new Date().toISOString(),
+      status: 'idle',
+      activeTurnId: null,
+      agentTurn: null,
+    });
+    assert.equal(f.storage.getChatThread(f.threadId)?.messageQueue?.reason, 'archived');
+    f.storage.saveChatThread({ ...f.storage.getChatThread(f.threadId)!, archivedAt: null });
+    await f.tick();
+    assert.equal(f.sent.length, 0);
+    await f.manager.manageMessageQueue({ threadId: f.threadId, action: 'resume' });
+    await f.tick();
+    assert.deepEqual(f.sent, ['Next']);
+  } finally {
+    await f.cleanup();
+  }
+});

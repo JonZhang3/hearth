@@ -55,7 +55,6 @@ import {
   toolItemType,
   toolPresentation,
 } from '../shared';
-import { collectNamedRecords } from '../../record-walker.ts';
 import { CodexAppServerClient } from './client';
 import type { InternalProcessRegistry } from '../../internal-process-registry.ts';
 import {
@@ -70,7 +69,6 @@ import {
   CodexModelListResultSchema,
   CodexObjectResultSchema,
   CodexThreadResultSchema,
-  CodexThreadWithTurnsResultSchema,
   CodexTurnResultSchema,
 } from './protocol';
 
@@ -260,7 +258,6 @@ export class CodexAdapter implements ProviderAdapter {
       'session.compact',
       'thread.read',
       'thread.fork',
-      'thread.revert',
       'model.list',
       'skills.list',
       'mcp.status',
@@ -1008,96 +1005,6 @@ export class CodexAdapter implements ProviderAdapter {
       ),
     );
     return child;
-  }
-
-  async revertThread(input: { threadId: ThreadId; beforeTurnId: string }): Promise<unknown> {
-    const context = this.requireSession(input.threadId);
-    if (context.session.activeTurnId)
-      throw new HearthRuntimeError(
-        'TURN_ALREADY_ACTIVE',
-        'Cannot revert a running Codex turn.',
-        false,
-        'codex',
-      );
-    let result: unknown;
-    try {
-      result = CodexObjectResultSchema.parse(
-        await context.client.request('thread/revert', {
-          threadId: context.providerThreadId,
-          beforeTurnId: input.beforeTurnId,
-        }),
-      );
-    } catch (error) {
-      if (!(error instanceof HearthRuntimeError) || error.code !== 'CODEX_RPC_METHOD_NOT_FOUND')
-        throw error;
-      result = await this.rollbackBeforeTurn(context, input.beforeTurnId);
-    }
-    this.queue.push(
-      runtimeEvent(
-        this.config,
-        'thread.history.changed',
-        { operation: 'revert', beforeTurnId: input.beforeTurnId },
-        { threadId: input.threadId },
-      ),
-    );
-    return result;
-  }
-
-  /** Reserves a checkpoint whose exact boundary is filled by the turn.started event. */
-  async captureHistory(threadId: ThreadId): Promise<Record<string, unknown>> {
-    this.requireSession(threadId);
-    return { beforeTurnId: null };
-  }
-
-  /** Uses the persisted native boundary without depending on optional history-listing support. */
-  async restoreHistory(
-    threadId: ThreadId,
-    point: Record<string, unknown>,
-  ): Promise<ProviderSession> {
-    if (typeof point.beforeTurnId !== 'string')
-      throw new HearthRuntimeError(
-        'CHAT_CHECKPOINT_UNAVAILABLE',
-        'The native Turn boundary is missing.',
-      );
-    await this.revertThread({ threadId, beforeTurnId: point.beforeTurnId });
-    return this.requireSession(threadId).session;
-  }
-
-  /** Uses the deprecated rollback RPC only when an older app-server has no revert method. */
-  private async rollbackBeforeTurn(context: CodexContext, beforeTurnId: string): Promise<unknown> {
-    const current = CodexThreadWithTurnsResultSchema.parse(
-      await context.client.request('thread/read', {
-        threadId: context.providerThreadId,
-        includeTurns: true,
-      }),
-    );
-    const turnIndex = current.thread.turns.findIndex((turn) => turn.id === beforeTurnId);
-    if (turnIndex < 0)
-      throw new HearthRuntimeError(
-        'CODEX_TURN_NOT_FOUND',
-        `Codex turn ${beforeTurnId} does not exist.`,
-        false,
-        'codex',
-      );
-    const numTurns = current.thread.turns.length - turnIndex;
-    try {
-      return CodexThreadResultSchema.parse(
-        await context.client.request('thread/rollback', {
-          threadId: context.providerThreadId,
-          numTurns,
-        }),
-      );
-    } catch (error) {
-      if (error instanceof HearthRuntimeError && error.code === 'CODEX_RPC_METHOD_NOT_FOUND') {
-        throw new HearthRuntimeError(
-          'CODEX_REVERT_UNSUPPORTED',
-          'This Codex app-server supports neither thread/revert nor thread/rollback.',
-          false,
-          'codex',
-        );
-      }
-      throw error;
-    }
   }
 
   async listSkills(input: { threadId: ThreadId; forceReload?: boolean }): Promise<unknown> {

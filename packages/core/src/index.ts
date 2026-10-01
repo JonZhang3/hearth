@@ -10,3 +10,5 @@ export * from './chat-writer-conflict.ts';
 export * from './terminal-keyboard-mode.ts';
 
 export * from './chat-user-attachments.ts';
+
+export * from './chat-draft.ts';

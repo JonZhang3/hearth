@@ -63,15 +63,7 @@ describe('provider adapter contract', () => {
     const nativeMethods = new Map<string, string[]>([
       [
         'codex',
-        [
-          'steerTurn',
-          'readThread',
-          'forkThread',
-          'revertThread',
-          'listSkills',
-          'startMcpOAuth',
-          'accountUsage',
-        ],
+        ['steerTurn', 'readThread', 'forkThread', 'listSkills', 'startMcpOAuth', 'accountUsage'],
       ],
       [
         'claude',
@@ -86,19 +78,7 @@ describe('provider adapter contract', () => {
           'contextUsage',
         ],
       ],
-      [
-        'opencode',
-        [
-          'steerTurn',
-          'messages',
-          'forkThread',
-          'revert',
-          'unrevert',
-          'diff',
-          'runCommand',
-          'mcpConnect',
-        ],
-      ],
+      ['opencode', ['steerTurn', 'messages', 'forkThread', 'diff', 'runCommand', 'mcpConnect']],
       [
         'pi',
         [
@@ -106,7 +86,6 @@ describe('provider adapter contract', () => {
           'followUp',
           'clearQueue',
           'forkThread',
-          'navigateTree',
           'compact',
           'setThinkingLevel',
           'reloadResources',
