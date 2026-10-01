@@ -3213,9 +3213,9 @@ const ToolActivityRow = memo(function ToolActivityRow({
         actions={commandActions}
         treeLast={treeLast}
         detail={detail}
-        expanded={expanded}
+        expandedItems={expandedItems}
         shimmering={shimmering}
-        onExpandedChange={() => setExpanded((value) => !value)}
+        setExpandedItems={setExpandedItems}
       />
     );
   return (
@@ -3336,17 +3336,17 @@ function CommandActivityRows({
   actions,
   treeLast,
   detail,
-  expanded,
+  expandedItems,
   shimmering,
-  onExpandedChange,
+  setExpandedItems,
 }: {
   activity: ChatActivity;
   actions: ChatCommandAction[];
   treeLast?: boolean;
   detail: string;
-  expanded: boolean;
+  expandedItems: ReadonlySet<string>;
   shimmering: boolean;
-  onExpandedChange: () => void;
+  setExpandedItems: (update: (current: Set<string>) => Set<string>) => void;
 }) {
   const { t } = useTranslation();
   const workspaceId = useAppStore(
@@ -3363,6 +3363,18 @@ function CommandActivityRows({
   const actionStatus = compound ? 'pending' : activity.status;
   const actionShimmering = !compound && shimmering;
   const outputLines = chatToolOutputLines(activity, resolveChatToolPresentation(activity));
+  const disclosureIds = actions.map((_, index) => `${activity.id}:command-action:${index}`);
+  const toggleAction = (disclosureId: string) =>
+    setExpandedItems((items) => {
+      const next = new Set(items);
+      const closing = items.has(disclosureId);
+      // One command has one result. Keep it attached to the selected parsed action instead of
+      // duplicating the result or leaving it below the final action regardless of the click target.
+      for (const id of disclosureIds) next.delete(id);
+      next.delete(activity.id);
+      if (!closing) next.add(disclosureId);
+      return next;
+    });
   return (
     <div className="min-w-0">
       <style>{TEXT_SHIMMER_KEYFRAMES}</style>
@@ -3388,6 +3400,8 @@ function CommandActivityRows({
         </div>
       ) : null}
       {actions.map((action, index) => {
+        const disclosureId = disclosureIds[index]!;
+        const expanded = expandedItems.has(disclosureId);
         const path =
           action.kind === 'read' || action.kind === 'list-files'
             ? resolveChatToolPath(
@@ -3405,7 +3419,7 @@ function CommandActivityRows({
           kind === 'read' ? File01Icon : kind === 'search' ? Search01Icon : ComputerTerminal01Icon;
         return (
           <div
-            key={index}
+            key={disclosureId}
             className={cn('min-w-0', treeLast !== undefined && 'chat-tool-tree-step')}
             data-last={(treeLast && index === actions.length - 1) || undefined}
           >
@@ -3416,12 +3430,12 @@ function CommandActivityRows({
               aria-label={t('chatResponse.toggleToolDetails', {
                 tool: t(chatToolActionLabel(action.kind, actionStatus)),
               })}
-              onClick={onExpandedChange}
+              onClick={() => toggleAction(disclosureId)}
               onKeyDown={(event) => {
                 if (event.target !== event.currentTarget) return;
                 if (event.key !== 'Enter' && event.key !== ' ') return;
                 event.preventDefault();
-                onExpandedChange();
+                toggleAction(disclosureId);
               }}
               className="flex min-h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
@@ -3484,11 +3498,9 @@ function CommandActivityRows({
                 />
               </span>
             </div>
-            {index === actions.length - 1 ? (
-              <ChatDisclosureMotion open={expanded}>
-                <ChatToolDetails activity={activity} detail={detail} />
-              </ChatDisclosureMotion>
-            ) : null}
+            <ChatDisclosureMotion open={expanded} className="command-action-details">
+              <ChatToolDetails activity={activity} detail={detail} />
+            </ChatDisclosureMotion>
           </div>
         );
       })}

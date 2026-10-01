@@ -137,8 +137,26 @@ async function run() {
   buttons[0]!.click();
   await wait();
   check(
-    'all action rows share disclosure state',
-    [...buttons].every((button) => button.getAttribute('aria-expanded') === 'true'),
+    'only clicked action row owns disclosure state',
+    [...buttons].every(
+      (button, index) => button.getAttribute('aria-expanded') === String(index === 0),
+    ),
+  );
+  const branches = [...host.querySelectorAll<HTMLElement>('.chat-tool-tree-step')];
+  check(
+    'details render directly below clicked action row',
+    !!branches[0]!.querySelector('.command-action-details') &&
+      branches.slice(1).every((branch) => !branch.querySelector('.command-action-details')),
+  );
+  buttons[2]!.click();
+  await wait();
+  check(
+    'selecting another action moves the shared result',
+    [...buttons].every(
+      (button, index) => button.getAttribute('aria-expanded') === String(index === 2),
+    ) &&
+      !!branches[2]!.querySelector('.command-action-details') &&
+      !branches[0]!.querySelector('.command-action-details'),
   );
   const state = useAppStore.getState().chatThreads[threadId]!;
   useAppStore.setState({
