@@ -3412,7 +3412,9 @@ function CommandActivityRows({
   return (
     <div className="min-w-0">
       <style>{TEXT_SHIMMER_KEYFRAMES}</style>
-      {compound ? (
+      {/* Successful commands are already represented by their parsed actions. Keep the
+          aggregate row only while its execution state still needs attention. */}
+      {compound && activity.status !== 'done' ? (
         <div
           className="flex min-h-7 items-center gap-1.5 px-0.5 text-muted-foreground"
           data-command-summary

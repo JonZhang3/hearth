@@ -14,11 +14,15 @@ import {
   type RangeSelection,
 } from 'lexical';
 import type { ReactElement } from 'react';
-import { HugeiconsIcon } from '@hugeicons/react';
-import { BookOpen02Icon } from '@hugeicons/core-free-icons';
+import { ChatSkillChip } from './chat-skill-chip';
 import { ChatContextSchema, type ChatContext, type ChatDraftDocument } from '@hearth/contracts';
 import { FileTypeIcon } from '../../components/file-type-icon';
-import { referenceText, resolveInlineRanges, type InlineRange } from './chat-composer-document';
+import {
+  referenceText,
+  resolveInlineRanges,
+  resolveInlineSkills,
+  type InlineRange,
+} from './chat-composer-document';
 
 /** An immutable inline reference whose display label never changes its serialized path. */
 export class ChatMentionNode extends DecoratorNode<ReactElement> {
@@ -118,17 +122,7 @@ export class ChatSkillNode extends DecoratorNode<ReactElement> {
     return false;
   }
   decorate(): ReactElement {
-    return (
-      <span
-        title={`/${this.__invocation}`}
-        contentEditable={false}
-        spellCheck={false}
-        className="inline-flex max-w-full select-none items-center gap-1 rounded-md bg-primary px-1.5 py-0.5 align-[-0.125em] text-[length:var(--ui-font-size)] leading-none text-primary-foreground"
-      >
-        <HugeiconsIcon icon={BookOpen02Icon} className="size-[1em] shrink-0" strokeWidth={2} />
-        <span className="max-w-[30ch] truncate">{this.__invocation}</span>
-      </span>
-    );
+    return <ChatSkillChip invocation={this.__invocation} />;
   }
 }
 
@@ -205,22 +199,31 @@ export function selectComposerRange(start: number, end = start): RangeSelection 
 }
 
 /** Collects current node identities and positions after edits, including undo and paste. */
-export function readComposerReferences(): { contexts: ChatContext[]; ranges: InlineRange[] } {
+export function readComposerReferences(): {
+  contexts: ChatContext[];
+  ranges: InlineRange[];
+  skills: NonNullable<ChatDraftDocument['inlineSkills']>;
+} {
   const contexts: ChatContext[] = [];
   const ranges: InlineRange[] = [];
+  const skills: NonNullable<ChatDraftDocument['inlineSkills']> = [];
   for (const { node, start, end } of composerLeaves())
     if (node instanceof ChatMentionNode) {
       contexts.push(node.__context);
       ranges.push({ contextId: node.__context.id, start, end });
-    }
-  return { contexts, ranges };
+    } else if (node instanceof ChatSkillNode)
+      skills.push({ invocation: node.__invocation, start, end });
+  return { contexts, ranges, skills };
 }
 
 /** Restores an external document only; normal edits never rebuild the editor tree. */
 export function restoreComposerDocument(text: string, document?: ChatDraftDocument): void {
   const root = $getRoot();
   root.clear();
-  const ranges = resolveInlineRanges(text, document);
+  const ranges = [
+    ...resolveInlineRanges(text, document),
+    ...resolveInlineSkills(text, document),
+  ].sort((a, b) => a.start - b.start);
   const paragraph = $createParagraphNode();
   root.append(paragraph);
   const append = (value: string) => {
@@ -233,7 +236,9 @@ export function restoreComposerDocument(text: string, document?: ChatDraftDocume
   for (const range of ranges) {
     append(text.slice(cursor, range.start));
     paragraph.append(
-      new ChatMentionNode(document!.contexts.find(({ id }) => id === range.contextId)!),
+      'invocation' in range
+        ? new ChatSkillNode(range.invocation)
+        : new ChatMentionNode(document!.contexts.find(({ id }) => id === range.contextId)!),
     );
     cursor = range.end;
   }

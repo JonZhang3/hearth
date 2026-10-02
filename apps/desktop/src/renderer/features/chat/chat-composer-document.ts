@@ -95,3 +95,58 @@ export function resolveInlineRanges(text: string, document?: ChatDraftDocument):
 export function referenceText(context: ChatContext): string {
   return `@${context.label}`;
 }
+
+/** Accepts only persisted Skill spans that still match the submitted text. */
+export function resolveInlineSkills(text: string, document?: ChatDraftDocument) {
+  const references = resolveInlineRanges(text, document);
+  let previousEnd = 0;
+  return [...(document?.inlineSkills ?? [])]
+    .sort((a, b) => a.start - b.start)
+    .filter((range) => {
+      if (
+        range.start < previousEnd ||
+        range.start < 0 ||
+        range.end > text.length ||
+        range.end <= range.start ||
+        text.slice(range.start, range.end) !== `/${range.invocation}` ||
+        references.some((reference) => range.start < reference.end && range.end > reference.start)
+      )
+        return false;
+      previousEnd = range.end;
+      return true;
+    });
+}
+
+/** Rebases semantic spans when submission trims the draft's leading whitespace. */
+export function submittedComposerDocument(
+  text: string,
+  document?: ChatDraftDocument,
+): ChatDraftDocument | undefined {
+  if (!document) return undefined;
+  const offset = text.length - text.trimStart().length;
+  if (!offset) return document;
+  return {
+    ...document,
+    ...(document.inlineReferences
+      ? {
+          inlineReferences: {
+            version: 1,
+            ranges: resolveInlineRanges(text, document).map((range) => ({
+              ...range,
+              start: range.start - offset,
+              end: range.end - offset,
+            })),
+          },
+        }
+      : {}),
+    ...(document.inlineSkills
+      ? {
+          inlineSkills: resolveInlineSkills(text, document).map((range) => ({
+            ...range,
+            start: range.start - offset,
+            end: range.end - offset,
+          })),
+        }
+      : {}),
+  };
+}

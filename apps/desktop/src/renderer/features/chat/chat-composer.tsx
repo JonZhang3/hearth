@@ -187,7 +187,12 @@ function ComposerEditor(props: ChatComposerProps) {
 
   /** Applies only external draft revisions; local edits preserve selection and history. */
   useEffect(() => {
-    const signature = JSON.stringify([props.value, doc?.inlineReferences, doc?.contexts]);
+    const signature = JSON.stringify([
+      props.value,
+      doc?.inlineReferences,
+      doc?.contexts,
+      doc?.inlineSkills,
+    ]);
     if (lastDocument.current === signature) return;
     lastDocument.current = signature;
     inlineIds.current = new Set(
@@ -196,7 +201,7 @@ function ComposerEditor(props: ChatComposerProps) {
     editor.update(() => restoreComposerDocument(props.value, doc), { tag: 'external-draft' });
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
     setTrigger(null);
-  }, [doc?.inlineReferences, doc?.contexts, editor, props.value]);
+  }, [doc?.inlineReferences, doc?.contexts, doc?.inlineSkills, editor, props.value]);
 
   useEffect(() => {
     editor.setEditable(!props.readOnly);
@@ -987,7 +992,7 @@ function ComposerEditor(props: ChatComposerProps) {
             editorState.read(() => {
               const text = $getRoot().getTextContent();
               const current = useAppStore.getState().chatThreads[props.threadId];
-              const { contexts: mentions, ranges } = readComposerReferences();
+              const { contexts: mentions, ranges, skills } = readComposerReferences();
               const nativeCommand =
                 pendingNativeCommand.current === undefined
                   ? current?.draftDocument?.nativeCommand
@@ -1006,12 +1011,14 @@ function ComposerEditor(props: ChatComposerProps) {
                 images: current?.draftDocument?.images ?? [],
                 contexts: [...new Map(contexts.map((context) => [context.id, context])).values()],
                 inlineReferences: { version: 1 as const, ranges },
+                inlineSkills: skills,
                 nativeCommand,
               };
               lastDocument.current = JSON.stringify([
                 text,
                 document.inlineReferences,
                 document.contexts,
+                document.inlineSkills,
               ]);
               if (
                 text !== current?.draft ||

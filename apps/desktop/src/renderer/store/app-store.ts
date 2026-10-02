@@ -1,3 +1,4 @@
+import { submittedComposerDocument } from '../features/chat/chat-composer-document';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import type { ChatDraftDocument, ChatSessionAccessResult } from '@hearth/contracts';
 import {
@@ -2463,6 +2464,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const current = get().chatThreads[threadId];
       const content = current?.draft.trim();
       const document = current?.draftDocument;
+      const submittedDocument = submittedComposerDocument(current?.draft ?? '', document);
       if (
         !current?.snapshot ||
         (!content &&
@@ -2486,7 +2488,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         source: 'user',
         stream: 'assistant',
         content: content ?? '',
-        document,
+        document: submittedDocument,
         status: 'pending',
         createdAt: sendStartedAt,
         updatedAt: sendStartedAt,
@@ -2539,7 +2541,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           threadId,
           messageId,
           content: content ?? '',
-          document,
+          document: submittedDocument,
           createdAt: sendStartedAt,
           allowQueue: !document?.sourcePlan,
           expectedDraftRevision,

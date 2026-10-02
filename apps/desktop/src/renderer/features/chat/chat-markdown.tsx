@@ -44,7 +44,8 @@ import {
   resolveChatInlineCodeFileLink,
   type ChatFileLink,
 } from './chat-file-links';
-import { resolveInlineRanges } from './chat-composer-document';
+import { resolveInlineRanges, resolveInlineSkills } from './chat-composer-document';
+import { ChatSkillChip } from './chat-skill-chip';
 
 interface ChatMarkdownProps {
   content: string;
@@ -61,7 +62,7 @@ const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
   ...defaultSchema,
   protocols: {
     ...defaultSchema.protocols,
-    href: [...(defaultSchema.protocols?.href ?? []), 'file', 'chat-reference'],
+    href: [...(defaultSchema.protocols?.href ?? []), 'file', 'chat-reference', 'chat-skill'],
   },
 };
 
@@ -168,6 +169,7 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
   sourceOffset,
 }: ChatMarkdownProps & { sourceOffset: number }) {
   const inlineRanges = useMemo(() => resolveInlineRanges(content, document), [content, document]);
+  const inlineSkills = useMemo(() => resolveInlineSkills(content, document), [content, document]);
   const referencedContexts = useMemo(
     () => new Map((document?.contexts ?? []).map((context) => [context.id, context])),
     [document?.contexts],
@@ -249,7 +251,9 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
     <MarkdownBlockContext.Provider value={{ streaming, threadId, codeBlockStateKey, sourceOffset }}>
       <ReactMarkdown
         urlTransform={(url) =>
-          url.startsWith('file:') || url.startsWith('chat-reference:')
+          url.startsWith('file:') ||
+          url.startsWith('chat-reference:') ||
+          url.startsWith('chat-skill:')
             ? url
             : defaultUrlTransform(url)
         }
@@ -257,6 +261,8 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
         rehypePlugins={[rehypeRaw, [rehypeSanitize, CHAT_MARKDOWN_SANITIZE_SCHEMA], rehypeKatex]}
         components={{
           a: ({ href, children }) => {
+            const skill = inlineSkills.find((range) => href === `chat-skill:${range.start}`);
+            if (skill) return <ChatSkillChip invocation={skill.invocation} />;
             const context = chatReferenceContext(href, referencedContexts);
             if (context) {
               if (context.kind !== 'file') return <InlineChatReference context={context} />;
@@ -384,9 +390,18 @@ const CHAT_REFERENCE_SCHEME = 'chat-reference:';
 /** Turns persisted Composer reference ranges into semantic Markdown links without guessing from visible text. */
 export function createChatReferencePlugin(content: string, document?: ChatDraftDocument) {
   const contexts = new Map((document?.contexts ?? []).map((context) => [context.id, context]));
-  const ranges = resolveInlineRanges(content, document)
-    .map((range) => ({ ...range, context: contexts.get(range.contextId) }))
-    .filter((range): range is typeof range & { context: ChatContext } => Boolean(range.context));
+  const ranges = [
+    ...resolveInlineRanges(content, document).map((range) => ({
+      ...range,
+      text: `@${contexts.get(range.contextId)!.label}`,
+      url: `${CHAT_REFERENCE_SCHEME}${encodeURIComponent(range.contextId)}`,
+    })),
+    ...resolveInlineSkills(content, document).map((range) => ({
+      ...range,
+      text: `/${range.invocation}`,
+      url: `chat-skill:${range.start}`,
+    })),
+  ].sort((a, b) => a.start - b.start);
   return () => (tree: MarkdownAstNode) => {
     const visit = (parent: MarkdownAstNode): void => {
       if (!parent.children) return;
@@ -403,7 +418,7 @@ export function createChatReferencePlugin(content: string, document?: ChatDraftD
 
 function splitReferenceTextNode(
   node: MarkdownAstNode,
-  ranges: Array<{ start: number; end: number; contextId: string; context: ChatContext }>,
+  ranges: Array<{ start: number; end: number; text: string; url: string }>,
 ): MarkdownAstNode[] {
   const start = node.position?.start?.offset;
   const end = node.position?.end?.offset;
@@ -415,13 +430,12 @@ function splitReferenceTextNode(
   for (const match of matches) {
     const relativeStart = match.start - start;
     const relativeEnd = match.end - start;
-    if (node.value.slice(relativeStart, relativeEnd) !== contentSliceReference(match.context))
-      continue;
+    if (node.value.slice(relativeStart, relativeEnd) !== match.text) continue;
     if (relativeStart > cursor)
       result.push({ type: 'text', value: node.value.slice(cursor, relativeStart) });
     result.push({
       type: 'link',
-      url: `${CHAT_REFERENCE_SCHEME}${encodeURIComponent(match.context.id)}`,
+      url: match.url,
       children: [{ type: 'text', value: node.value.slice(relativeStart, relativeEnd) }],
     });
     cursor = relativeEnd;
@@ -429,10 +443,6 @@ function splitReferenceTextNode(
   if (!result.length) return [node];
   if (cursor < node.value.length) result.push({ type: 'text', value: node.value.slice(cursor) });
   return result;
-}
-
-function contentSliceReference(context: ChatContext): string {
-  return `@${context.label}`;
 }
 
 function chatReferenceContext(

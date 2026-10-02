@@ -113,8 +113,12 @@ async function run() {
     });
     await wait();
     const summary = host.querySelector<HTMLElement>('[data-command-summary]');
-    check(`${status}: compound command owns result summary`, !!summary);
-    check(`${status}: summary owns output count`, !!summary?.textContent?.includes('2'));
+    check(
+      `${status}: completed commands do not add a redundant heading`,
+      !!summary === (status !== 'done'),
+    );
+    if (status !== 'done')
+      check(`${status}: summary owns output count`, !!summary?.textContent?.includes('2'));
     const rows = [...host.querySelectorAll<HTMLElement>('.chat-tool-tree-step > [role="button"]')];
     check(
       `${status}: actions do not inherit failure markers`,

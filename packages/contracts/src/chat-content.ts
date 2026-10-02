@@ -74,6 +74,17 @@ export const ChatDraftDocumentSchema = z.object({
         .max(100),
     })
     .optional(),
+  /** Semantic Skill spans survive submission without persisting editor-private state. */
+  inlineSkills: z
+    .array(
+      z.object({
+        invocation: z.string().min(1).max(256),
+        start: z.number().int().nonnegative(),
+        end: z.number().int().positive(),
+      }),
+    )
+    .max(100)
+    .optional(),
   sourcePlan: z.object({ threadId: z.string().min(1), messageId: z.string().min(1) }).optional(),
   nativeCommand: z.string().min(1).max(256).optional(),
   interactions: z
