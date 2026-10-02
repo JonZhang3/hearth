@@ -700,7 +700,7 @@ export class CodexAdapter implements ProviderAdapter {
         'codex',
       );
     await this.stopSession(input.threadId).catch(() => undefined);
-    const client = this.createClient(input.cwd);
+    const client = this.createClient(input.cwd, input.threadId);
     try {
       await this.initialize(client);
       const effort = getReasoningEffort(input.modelSelection);
@@ -1264,13 +1264,14 @@ export class CodexAdapter implements ProviderAdapter {
     this.queue.close();
   }
 
-  private createClient(cwd: string): CodexAppServerClient {
+  private createClient(cwd: string, threadId?: ThreadId): CodexAppServerClient {
     const home = this.config.homePath ? { CODEX_HOME: this.config.homePath } : {};
     return new CodexAppServerClient(
       this.config.binaryPath,
       cwd,
       { ...providerEnvironment(this.config, this.environmentOverrides), ...home },
       this.processRegistry,
+      { threadId, label: this.config.displayName },
     );
   }
 

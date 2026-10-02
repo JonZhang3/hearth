@@ -1498,5 +1498,33 @@
       "plan": "Confirm or dismiss the plan before continuing.",
       "archived": "Sending is paused while this Chat is archived."
     }
+  },
+  "resources": {
+    "title": "Resource Manager",
+    "process": "Process",
+    "memory": "Memory",
+    "current": "Current",
+    "attention": "!",
+    "loading": "Collecting process usage…",
+    "noProcesses": "No running processes in this workspace.",
+    "unsupported": "Resource monitoring is not available for this platform or SSH / WSL session.",
+    "unavailable": "Process usage is unavailable. Retrying automatically.",
+    "stale": "Showing the last successful sample. Refreshing automatically.",
+    "emptyTitle": "No workspaces",
+    "emptyDescription": "Open a workspace and start a Terminal, Script, or Agent to see its processes.",
+    "metrics": "CPU: percentage of one core, may exceed 100%. Memory: {{metric}}, shared pages may be counted more than once. — means unavailable or awaiting a second sample.",
+    "sharedExplanation": "Other includes Runtime, shared services and background processes. Workspace processes are counted separately.",
+    "updated": "Updated {{time}}",
+    "kinds": {
+      "terminal": "Terminal",
+      "script": "Script",
+      "agent": "Agent",
+      "chat": "Chat",
+      "service": "Service",
+      "runtime": "Runtime",
+      "main": "Main process",
+      "renderer": "Renderers",
+      "other": "Other"
+    }
   }
 }

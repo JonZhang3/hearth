@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ApplicationResourceProcessSchema, ResourceUsageSnapshotSchema } from './resources.ts';
 import {
   ChatActionSchema,
   ChatActionResultSchema,
@@ -262,6 +263,10 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('applicationSession.get', EmptyParamsSchema),
   request('applicationSession.update', z.object({ session: ApplicationSessionSchema })),
   request('browser.localServers.list', z.object({ workspaceId: WorkspaceIdSchema })),
+  request(
+    'resources.getSnapshot',
+    z.object({ applicationProcesses: z.array(ApplicationResourceProcessSchema).optional() }),
+  ),
   request('provider.list', EmptyParamsSchema),
   request('provider.skills.list', z.object({ forceReload: z.boolean().optional() })),
   request('provider.skills.read', z.object({ skillId: z.string().min(1) })),
@@ -521,6 +526,7 @@ export const RuntimeResultSchemas = {
   'applicationSession.get': ApplicationSessionSchema,
   'applicationSession.update': ApplicationSessionSchema,
   'browser.localServers.list': z.array(BrowserLocalServerSchema).max(8),
+  'resources.getSnapshot': ResourceUsageSnapshotSchema,
   'sshTarget.list': z.array(SshTargetSchema),
   'provider.list': z.array(ProviderSettingsEntrySchema),
   'provider.skills.list': ProviderSkillInventorySchema,

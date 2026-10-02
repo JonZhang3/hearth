@@ -24,6 +24,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import started from 'electron-squirrel-startup';
+import { createApplicationResourceSampler } from './application-resource-sampler';
 
 import {
   ApplicationSessionSchema,
@@ -1154,6 +1155,14 @@ function registerDesktopHandlers(): void {
     assertTrustedSender(event);
     return (await requireRuntimeClient()).request('browser.localServers.list', {
       workspaceId: WorkspaceIdSchema.parse(workspaceId),
+    });
+  });
+  const sampleApplicationResources = createApplicationResourceSampler(() => app.getAppMetrics());
+  ipcMain.handle('hearth:resources:snapshot', async (event) => {
+    assertTrustedSender(event);
+    const client = await requireRuntimeClient();
+    return client.request('resources.getSnapshot', {
+      applicationProcesses: sampleApplicationResources(),
     });
   });
   ipcMain.handle('hearth:provider:list', async () =>

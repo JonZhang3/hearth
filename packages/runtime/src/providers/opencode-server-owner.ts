@@ -31,7 +31,7 @@ export class OpenCodeServerOwner {
     private readonly idleTimeoutMs = 30_000,
     private readonly onUnexpectedExit?: (code: number | null) => void,
   ) {
-    this.supervisor = new ProcessSupervisor(processRegistry);
+    this.supervisor = new ProcessSupervisor(processRegistry, { label: config.displayName });
   }
 
   /** Acquires a cancellable lease without allowing an interrupted waiter to leak ownership. */

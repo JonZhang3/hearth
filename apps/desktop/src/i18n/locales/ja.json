@@ -1498,5 +1498,33 @@
       "plan": "計画を確認または閉じてから送信を再開してください。",
       "archived": "この Chat はアーカイブされているため、送信を一時停止しています。"
     }
+  },
+  "resources": {
+    "title": "リソースマネージャー",
+    "process": "プロセス",
+    "memory": "メモリ",
+    "current": "現在",
+    "attention": "!",
+    "loading": "プロセス使用量を取得中…",
+    "noProcesses": "この workspace には実行中のプロセスがありません。",
+    "unsupported": "このプラットフォームまたは SSH / WSL セッションの監視には対応していません。",
+    "unavailable": "プロセス使用量を取得できません。自動的に再試行します。",
+    "stale": "前回取得したデータを表示しています。自動的に更新します。",
+    "emptyTitle": "workspace がありません",
+    "emptyDescription": "workspace を開き、Terminal、Script または エージェント を起動するとプロセスを確認できます。",
+    "metrics": "CPU は 1 コアを基準とし、100% を超える場合があります。メモリは {{metric}} で、共有ページは重複計上される場合があります。— は取得不可または次回の取得待ちです。",
+    "sharedExplanation": "その他には Runtime、共有サービス、バックグラウンドプロセスが含まれます。Workspace のプロセスは別に集計されます。",
+    "updated": "更新: {{time}}",
+    "kinds": {
+      "terminal": "Terminal",
+      "script": "Script",
+      "agent": "エージェント",
+      "chat": "Chat",
+      "service": "サービス",
+      "runtime": "Runtime",
+      "main": "メインプロセス",
+      "renderer": "レンダラー",
+      "other": "その他"
+    }
   }
 }

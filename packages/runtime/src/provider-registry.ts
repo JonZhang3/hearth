@@ -701,6 +701,7 @@ export class ProviderRegistry {
           undefined,
           this.chatAgentTools?.execute,
           environmentOverrides,
+          this.processRegistry,
         );
       case 'opencode':
         return new OpenCodeAdapter(

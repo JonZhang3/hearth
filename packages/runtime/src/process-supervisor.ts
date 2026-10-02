@@ -1,17 +1,20 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import type { InternalProcessRegistry } from './internal-process-registry.ts';
+import type { InternalProcessRegistry, InternalProcessOwner } from './internal-process-registry.ts';
 
 /** Owns long-lived Provider processes and guarantees bounded shutdown. */
 export class ProcessSupervisor {
   private readonly children = new Set<ChildProcess>();
 
-  constructor(private readonly processRegistry?: InternalProcessRegistry) {}
+  constructor(
+    private readonly processRegistry?: InternalProcessRegistry,
+    private readonly owner?: InternalProcessOwner,
+  ) {}
 
   /** Starts and tracks a child process until it exits. */
   spawn(command: string, args: ReadonlyArray<string>, options: SpawnOptions): ChildProcess {
     const child = spawn(command, args, options);
     this.children.add(child);
-    const releasePid = this.processRegistry?.track(child);
+    const releasePid = this.processRegistry?.track(child, this.owner);
     const release = (): void => {
       this.children.delete(child);
       releasePid?.();

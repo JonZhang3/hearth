@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import type { InternalProcessRegistry } from '../internal-process-registry.ts';
+import { createTrackedClaudeProcess } from './claude-process.ts';
 import { homedir, platform } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import {
@@ -87,6 +89,7 @@ interface ClaudeContext {
   session: ProviderSession;
   promptQueue: AsyncQueue<unknown>;
   queryRuntime: any;
+  processObserver?: ReturnType<typeof createTrackedClaudeProcess>;
   pendingApprovals: Map<string, DecisionResolver>;
   pendingUserInputs: Map<string, DecisionResolver>;
   activeTools: Map<string, { toolName: string; input: unknown }>;
@@ -338,6 +341,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     private readonly historyReader: ClaudeHistoryReader = getSessionMessages,
     private readonly chatAgentTools?: ChatAgentToolExecutor,
     private readonly environmentOverrides: NodeJS.ProcessEnv = {},
+    private readonly processRegistry?: InternalProcessRegistry,
   ) {}
 
   /** Lists top-level sessions scoped by the SDK to the selected Workspace directory. */
@@ -633,10 +637,14 @@ export class ClaudeAdapter implements ProviderAdapter {
         abortController.signal.addEventListener('abort', () => resolve(), { once: true }),
       );
     })();
+    const processObserver = this.processRegistry
+      ? createTrackedClaudeProcess(this.processRegistry, { label: this.config.displayName })
+      : undefined;
     const runtime: any = query({
       prompt,
       options: {
         cwd: process.cwd(),
+        ...(processObserver ? { spawnClaudeCodeProcess: processObserver.spawn } : {}),
         pathToClaudeCodeExecutable: this.config.binaryPath,
         env: providerEnvironment(this.config, this.environmentOverrides),
         settingSources: ['user', 'project', 'local'],
@@ -659,6 +667,8 @@ export class ClaudeAdapter implements ProviderAdapter {
         account: initialization?.account,
         models: claudeModelsFromSdk(nativeModels),
       };
+    } catch (error) {
+      throw processObserver ? await processObserver.withDiagnostics(error) : error;
     } finally {
       signal.removeEventListener('abort', abort);
       if (!abortController.signal.aborted) abortController.abort();
@@ -728,10 +738,17 @@ export class ClaudeAdapter implements ProviderAdapter {
         : thinkingDisabled
           ? { type: 'disabled' as const }
           : undefined;
+    const processObserver = this.processRegistry
+      ? createTrackedClaudeProcess(this.processRegistry, {
+          threadId: input.threadId,
+          label: this.config.displayName,
+        })
+      : undefined;
     const queryRuntime: any = query({
       prompt,
       options: {
         cwd: input.cwd,
+        ...(processObserver ? { spawnClaudeCodeProcess: processObserver.spawn } : {}),
         pathToClaudeCodeExecutable: this.config.binaryPath,
         env: providerEnvironment(this.config, this.environmentOverrides),
         settingSources: ['user', 'project', 'local'],
@@ -790,6 +807,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       session,
       promptQueue,
       queryRuntime,
+      processObserver,
       pendingApprovals,
       pendingUserInputs,
       activeTools: new Map(),
@@ -1178,13 +1196,18 @@ export class ClaudeAdapter implements ProviderAdapter {
       for await (const message of context.queryRuntime as AsyncIterable<any>)
         await this.handleMessage(context, message);
     } catch (error) {
-      context.compaction?.reject(error instanceof Error ? error : new Error(String(error)));
+      const failure = context.processObserver
+        ? await context.processObserver.withDiagnostics(error)
+        : error instanceof Error
+          ? error
+          : new Error(String(error));
+      context.compaction?.reject(failure);
       context.compaction = undefined;
       this.queue.push(
         runtimeEvent(
           this.config,
           'runtime.error',
-          { message: error instanceof Error ? error.message : String(error) },
+          { message: failure.message },
           {
             threadId: context.session.threadId,
             turnId: context.session.activeTurnId,

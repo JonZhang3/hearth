@@ -1498,5 +1498,33 @@
       "plan": "请先确认或关闭计划，再继续发送。",
       "archived": "此 Chat 已归档，队列暂停发送。"
     }
+  },
+  "resources": {
+    "title": "资源管理器",
+    "process": "进程",
+    "memory": "内存",
+    "current": "当前",
+    "attention": "!",
+    "loading": "正在采集进程占用…",
+    "noProcesses": "此 workspace 没有运行中的进程。",
+    "unsupported": "暂不支持此平台或 SSH / WSL 会话的资源监控。",
+    "unavailable": "暂时无法获取进程占用，正在自动重试。",
+    "stale": "正在显示上次成功采样的数据，将自动刷新。",
+    "emptyTitle": "暂无 workspace",
+    "emptyDescription": "打开 workspace 并启动 Terminal、Script 或 智能体，即可查看相关进程。",
+    "metrics": "CPU 按单核计算，可超过 100%。内存采用 {{metric}}，共享内存页可能重复计算。— 表示暂不可用或正在等待第二次采样。",
+    "sharedExplanation": "其他包含 Runtime、共享服务及后台进程。Workspace 进程单独统计。",
+    "updated": "更新于 {{time}}",
+    "kinds": {
+      "terminal": "终端",
+      "script": "脚本",
+      "agent": "智能体",
+      "chat": "Chat",
+      "service": "服务",
+      "runtime": "Runtime",
+      "main": "主进程",
+      "renderer": "渲染器",
+      "other": "其他"
+    }
   }
 }

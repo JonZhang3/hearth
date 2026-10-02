@@ -41,6 +41,8 @@ import { ProjectIconCache } from './project-icon-cache.ts';
 import type { ChatAgentToolName } from './chat-agent-tools.ts';
 import { ChatAgentMcpServer } from './chat-agent-mcp-server.ts';
 import { ScriptManager } from './script-manager.ts';
+import { ResourceMonitor } from './resource-monitor.ts';
+import { collectResourceInventory } from './resource-inventory.ts';
 
 /** Coordinates the first-stage product modules exposed over the runtime seam. */
 export class RuntimeHost {
@@ -52,6 +54,7 @@ export class RuntimeHost {
   readonly sshTargets: SshTargetManager;
   readonly terminals: TerminalManager;
   readonly scripts: ScriptManager;
+  readonly resources: ResourceMonitor;
   readonly agentSessions: AgentSessionBridge;
   readonly providers: ProviderRegistry;
   readonly providerAccounts: ProviderAccountService;
@@ -140,6 +143,16 @@ export class RuntimeHost {
     );
     this.scripts = new ScriptManager(this.storage, this.events, this.sessions, this.terminals);
     this.terminals.setScriptLifecycle(this.scripts);
+    this.resources = new ResourceMonitor({
+      runtimeInstanceId,
+      inventory: () =>
+        collectResourceInventory(
+          this.storage,
+          this.terminals,
+          this.scripts,
+          this.internalProcesses,
+        ),
+    });
     this.navigation = new AgentNavigation(
       this.storage,
       this.events,
@@ -384,6 +397,8 @@ export class RuntimeHost {
         return this.sessions.updateApplication(request.params.session);
       case 'browser.localServers.list':
         return this.browserLocalServers.list(request.params.workspaceId);
+      case 'resources.getSnapshot':
+        return this.resources.getSnapshot(request.params.applicationProcesses);
       case 'provider.list':
         return this.providers.listSettings();
       case 'provider.skills.list':
@@ -750,6 +765,7 @@ export class RuntimeHost {
   }
 
   async close(): Promise<void> {
+    await this.resources.close();
     this.navigation.close();
     await this.providerAccountUsage.close();
     await this.terminals.closeAll();

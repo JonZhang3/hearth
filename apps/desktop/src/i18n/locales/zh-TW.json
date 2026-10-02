@@ -1498,5 +1498,33 @@
       "plan": "請先確認或關閉計畫，再繼續傳送。",
       "archived": "此 Chat 已封存，佇列暫停傳送。"
     }
+  },
+  "resources": {
+    "title": "資源管理員",
+    "process": "進程",
+    "memory": "記憶體",
+    "current": "目前",
+    "attention": "!",
+    "loading": "正在採集進程用量…",
+    "noProcesses": "此 workspace 沒有執行中的進程。",
+    "unsupported": "暫不支援此平台或 SSH / WSL 工作階段的資源監控。",
+    "unavailable": "暫時無法取得進程用量，正在自動重試。",
+    "stale": "正在顯示上次成功採樣的資料，將自動更新。",
+    "emptyTitle": "尚無 workspace",
+    "emptyDescription": "開啟 workspace 並啟動 Terminal、Script 或 智能體，即可查看相關進程。",
+    "metrics": "CPU 按單核計算，可超過 100%。記憶體採用 {{metric}}，共用記憶體頁可能重複計算。— 表示暫不可用或正在等待第二次採樣。",
+    "sharedExplanation": "其他包含 Runtime、共用服務及背景程序。Workspace 程序獨立統計。",
+    "updated": "更新於 {{time}}",
+    "kinds": {
+      "terminal": "終端",
+      "script": "指令碼",
+      "agent": "智能體",
+      "chat": "Chat",
+      "service": "服務",
+      "runtime": "Runtime",
+      "main": "主程序",
+      "renderer": "轉譯器",
+      "other": "其他"
+    }
   }
 }

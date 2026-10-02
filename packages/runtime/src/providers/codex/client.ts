@@ -1,7 +1,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { HearthRuntimeError } from '../../errors';
 import { CodexJsonRpcMessageSchema } from './protocol';
-import type { InternalProcessRegistry } from '../../internal-process-registry.ts';
+import type {
+  InternalProcessRegistry,
+  InternalProcessOwner,
+} from '../../internal-process-registry.ts';
 
 interface PendingRequest {
   timeout: ReturnType<typeof setTimeout>;
@@ -31,6 +34,7 @@ export class CodexAppServerClient {
     cwd: string,
     environment: NodeJS.ProcessEnv,
     processRegistry?: InternalProcessRegistry,
+    owner?: InternalProcessOwner,
   ) {
     this.child = spawn(binaryPath, ['app-server'], {
       cwd,
@@ -41,7 +45,7 @@ export class CodexAppServerClient {
     this.termination = new Promise<void>((resolve) => {
       this.resolveTermination = resolve;
     });
-    processRegistry?.track(this.child);
+    processRegistry?.track(this.child, owner);
     let buffered = '';
     this.child.stdout.setEncoding('utf8');
     this.child.stdout.on('data', (chunk: string) => {
