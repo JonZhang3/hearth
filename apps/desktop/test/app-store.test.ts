@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { ChatMessageSchema, WorkspaceAgentSummarySchema } from '@hearth/contracts';
+import {
+  ChatMessageSchema,
+  ChatQueuedMessageSchema,
+  WorkspaceAgentSummarySchema,
+} from '@hearth/contracts';
 import type {
   ApplicationSession,
   BrowserTab,
@@ -499,6 +503,240 @@ describe('Renderer application store', () => {
       expect(sent).toMatchObject({ content: 'Next task', allowQueue: true });
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('');
       expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toBe(scroll);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  for (const delivery of ['event', 'snapshot'] as const) {
+    test(`anchors a dispatched queue message through ${delivery} without repeating on refresh`, async () => {
+      const previous = globalThis.window;
+      const message = ChatMessageSchema.parse({
+        id: 'dispatched-queue',
+        threadId: CHAT_THREAD_ID,
+        ordinal: 5,
+        role: 'user',
+        source: 'user',
+        stream: 'assistant',
+        content: 'Next task',
+        status: 'done',
+        createdAt: new Date(10).toISOString(),
+        updatedAt: new Date(10).toISOString(),
+      });
+      const before = chatSnapshot();
+      before.thread.messageQueue = {
+        paused: true,
+        items: [
+          ChatQueuedMessageSchema.parse({
+            commandId: 'queued-command',
+            messageId: message.id,
+            content: message.content,
+            createdAt: new Date(0).toISOString(),
+          }),
+        ],
+      };
+      const after = chatSnapshot(1, '', 'running');
+      after.thread.messageQueue = { paused: false, items: [] };
+      after.messages = [message];
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          hearth: {
+            chat: {
+              queueAction: async () => structuredClone(after),
+            },
+          },
+        },
+      });
+      try {
+        useAppStore.setState({
+          chatThreads: {
+            [CHAT_THREAD_ID]: {
+              snapshot: before,
+              draft: '',
+              draftDirty: false,
+              draftSaving: false,
+              loading: false,
+              status: 'idle',
+              observedSequence: 0,
+            },
+          },
+          chatScrollByThread: {
+            [CHAT_THREAD_ID]: { followOutput: false, anchorId: 'old', anchorOffset: 80 },
+          },
+        });
+        const apply = async () => {
+          if (delivery === 'snapshot')
+            await useAppStore
+              .getState()
+              .manageChatMessageQueue({ threadId: CHAT_THREAD_ID, action: 'resume' });
+          else
+            useAppStore.getState().applyChatUpdated({
+              eventId: `dispatch-${after.snapshotSequence}`,
+              type: 'chat.updated',
+              createdAt: message.createdAt,
+              workspaceId: WORKSPACE_ID,
+              threadId: CHAT_THREAD_ID,
+              sequence: after.snapshotSequence,
+              thread: after.thread,
+              messages: after.messages,
+              summaryChange: 'none',
+            });
+        };
+        await apply();
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+          sendAnchorMessageId: message.id,
+          sendStartedAt: message.createdAt,
+        });
+        expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toEqual({
+          followOutput: true,
+          anchorId: `message:${message.id}`,
+          anchorOffset: -24,
+        });
+        const stopped = { followOutput: false, anchorId: 'reading-history', anchorOffset: 50 };
+        useAppStore.setState({ chatScrollByThread: { [CHAT_THREAD_ID]: stopped } });
+        after.snapshotSequence++;
+        await apply();
+        expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toBe(stopped);
+      } finally {
+        if (previous === undefined) delete (globalThis as { window?: Window }).window;
+        else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+      }
+    });
+  }
+
+  test('removing a queued item without a user message does not change the scroll anchor', () => {
+    const snapshot = chatSnapshot();
+    snapshot.thread.messageQueue = {
+      paused: true,
+      items: [
+        ChatQueuedMessageSchema.parse({
+          commandId: 'remove-command',
+          messageId: 'removed-item',
+          content: 'Remove me',
+          createdAt: new Date(0).toISOString(),
+        }),
+      ],
+    };
+    const scroll = { followOutput: false, anchorId: 'history', anchorOffset: 10 };
+    useAppStore.setState({
+      chatThreads: {
+        [CHAT_THREAD_ID]: {
+          snapshot,
+          draft: '',
+          draftDirty: false,
+          draftSaving: false,
+          loading: false,
+          observedSequence: 0,
+        },
+      },
+      chatScrollByThread: { [CHAT_THREAD_ID]: scroll },
+    });
+    useAppStore.getState().applyChatUpdated({
+      eventId: 'removed',
+      type: 'chat.updated',
+      createdAt: new Date(1).toISOString(),
+      workspaceId: WORKSPACE_ID,
+      threadId: CHAT_THREAD_ID,
+      sequence: 1,
+      thread: { ...snapshot.thread, messageQueue: { paused: true, items: [] } },
+      summaryChange: 'none',
+    });
+    expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toBe(scroll);
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sendAnchorMessageId).toBeUndefined();
+  });
+
+  test('a late enqueue acknowledgment preserves the already dispatched message anchor', async () => {
+    const previous = globalThis.window;
+    let backend = chatSnapshot(0, '', 'running');
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat: {
+            getThread: async () => backend,
+            send: async (input: {
+              commandId: string;
+              messageId: ChatMessageId;
+              content: string;
+              createdAt: string;
+            }) => {
+              const publish = () =>
+                useAppStore.getState().applyChatUpdated({
+                  eventId: `race-${backend.snapshotSequence}`,
+                  type: 'chat.updated',
+                  createdAt: input.createdAt,
+                  workspaceId: WORKSPACE_ID,
+                  threadId: CHAT_THREAD_ID,
+                  sequence: backend.snapshotSequence,
+                  thread: backend.thread,
+                  messages: backend.messages,
+                  summaryChange: 'none',
+                });
+              backend = {
+                ...backend,
+                snapshotSequence: 1,
+                thread: {
+                  ...backend.thread,
+                  messageQueue: {
+                    paused: false,
+                    items: [ChatQueuedMessageSchema.parse(input)],
+                  },
+                },
+              };
+              publish();
+              backend = {
+                ...backend,
+                snapshotSequence: 2,
+                thread: { ...backend.thread, messageQueue: { paused: false, items: [] } },
+                messages: [
+                  ChatMessageSchema.parse({
+                    id: input.messageId,
+                    threadId: CHAT_THREAD_ID,
+                    ordinal: 1,
+                    role: 'user',
+                    source: 'user',
+                    stream: 'assistant',
+                    content: input.content,
+                    status: 'done',
+                    createdAt: input.createdAt,
+                    updatedAt: input.createdAt,
+                  }),
+                ],
+              };
+              publish();
+              return { commandId: input.commandId, sequence: 1, disposition: 'queued' };
+            },
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: {
+            snapshot: backend,
+            draft: 'Next task',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'running',
+            observedSequence: 0,
+          },
+        },
+        chatScrollByThread: { [CHAT_THREAD_ID]: { followOutput: false } },
+      });
+      await useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      const messageId = backend.messages[0]!.id;
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.sendAnchorMessageId).toBe(
+        messageId,
+      );
+      expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toEqual({
+        followOutput: true,
+        anchorId: `message:${messageId}`,
+        anchorOffset: -24,
+      });
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });

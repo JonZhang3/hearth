@@ -2,6 +2,7 @@ import '../src/renderer/index.css';
 import {
   ChatActivitySchema,
   ChatMessageSchema,
+  ChatQueuedMessageSchema,
   ThreadIdSchema,
   TurnIdSchema,
 } from '@hearth/contracts';
@@ -441,6 +442,71 @@ async function run() {
   } finally {
     window.matchMedia = matchMedia;
   }
+  // Queue dispatch must enter the same positioning path as a manual submission.
+  const queuedId = 'queued-scroll-request';
+  const queued = ChatQueuedMessageSchema.parse({
+    commandId: 'queued-scroll-command',
+    messageId: queuedId,
+    content: 'Queued scroll request',
+    createdAt: at,
+  });
+  const beforeQueue = useAppStore.getState().chatThreads[threadId]!;
+  useAppStore.setState({
+    chatThreads: {
+      [threadId]: {
+        ...beforeQueue,
+        snapshot: {
+          ...beforeQueue.snapshot!,
+          thread: {
+            ...beforeQueue.snapshot!.thread,
+            messageQueue: { paused: false, items: [queued] },
+          },
+        },
+      },
+    },
+    chatScrollByThread: { [threadId]: { followOutput: false } },
+  });
+  await wait();
+  const queuedMessage = ChatMessageSchema.parse({
+    id: queuedId,
+    threadId,
+    ordinal: 100,
+    role: 'user',
+    source: 'user',
+    stream: 'assistant',
+    content: queued.content,
+    status: 'done',
+    createdAt: at,
+    updatedAt: at,
+  });
+  const queuedState = useAppStore.getState().chatThreads[threadId]!;
+  useAppStore.getState().applyChatUpdated({
+    eventId: 'queued-scroll-dispatched',
+    type: 'chat.updated',
+    createdAt: at,
+    workspaceId: queuedState.snapshot!.thread.workspaceId,
+    threadId,
+    sequence: queuedState.observedSequence + 1,
+    thread: {
+      ...queuedState.snapshot!.thread,
+      status: 'running',
+      messageQueue: { paused: false, items: [] },
+    },
+    messages: [queuedMessage],
+    summaryChange: 'none',
+  });
+  userId = queuedId;
+  await wait(650);
+  check(
+    'queue dispatch resumes following',
+    useAppStore.getState().chatScrollByThread[threadId]?.followOutput === true,
+    useAppStore.getState().chatScrollByThread[threadId],
+  );
+  check(
+    'queue dispatch positions user at the same top inset',
+    Boolean(userRow()) && Math.abs(offset() - 24) < 3,
+    userRow() ? offset() : 'missing queued row',
+  );
 }
 run()
   .then(() => {

@@ -397,6 +397,28 @@ export interface ChatThreadState {
   sendAnchorMessageId?: ChatMessageId;
 }
 
+/** Recognizes actual queue dispatch, never queue edits/removals or historical message refreshes. */
+function dispatchedQueueMessage(
+  previous: ChatThreadSnapshot | undefined,
+  messages: readonly ChatMessage[],
+): ChatMessage | undefined {
+  const queued = new Set(previous?.thread.messageQueue?.items.map((item) => item.messageId));
+  if (!queued.size) return undefined;
+  const existing = new Set(previous?.messages.map((message) => message.id));
+  return messages
+    .filter(
+      (message) =>
+        queued.has(message.id) &&
+        !existing.has(message.id) &&
+        message.role === 'user' &&
+        message.source === 'user',
+    )
+    .reduce<ChatMessage | undefined>(
+      (latest, message) => (!latest || message.ordinal > latest.ordinal ? message : latest),
+      undefined,
+    );
+}
+
 export interface ChatScrollState {
   followOutput: boolean;
   anchorId?: string;
@@ -1042,6 +1064,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       );
       if (snapshot.snapshotSequence < requiredSequence) return state;
       accepted = true;
+      const dispatched = dispatchedQueueMessage(current?.snapshot, snapshot.messages);
       const currentMessages = current?.snapshot?.messages ?? [];
       const currentActivities = current?.snapshot?.activities ?? [];
       const nextMessageIds = new Set(snapshot.messages.map(({ id }) => id));
@@ -1061,6 +1084,18 @@ export const useAppStore = create<AppStore>()((set, get) => {
           }
         : snapshot;
       return {
+        ...(dispatched
+          ? {
+              chatScrollByThread: {
+                ...state.chatScrollByThread,
+                [threadId]: {
+                  followOutput: true,
+                  anchorId: `message:${dispatched.id}`,
+                  anchorOffset: -24,
+                },
+              },
+            }
+          : {}),
         chatThreads: {
           ...state.chatThreads,
           [threadId]: {
@@ -1098,8 +1133,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
                 ? current.optimisticMessage
                 : undefined,
             sendStartedAt:
-              snapshot.thread.status === 'running' ? current?.sendStartedAt : undefined,
-            sendAnchorMessageId: current?.sendAnchorMessageId,
+              snapshot.thread.status === 'running'
+                ? (dispatched?.createdAt ?? current?.sendStartedAt)
+                : undefined,
+            sendAnchorMessageId: dispatched?.id ?? current?.sendAnchorMessageId,
           },
         },
       };
@@ -1853,6 +1890,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
               event.messages,
             )
           : [];
+        const dispatched = dispatchedQueueMessage(snapshot, messages);
         const activities = snapshot
           ? upsert(
               snapshot.activities.filter((item) => !event.removedActivityIds?.includes(item.id)),
@@ -1883,6 +1921,18 @@ export const useAppStore = create<AppStore>()((set, get) => {
             }
           : undefined;
         return {
+          ...(dispatched
+            ? {
+                chatScrollByThread: {
+                  ...state.chatScrollByThread,
+                  [event.threadId]: {
+                    followOutput: true,
+                    anchorId: `message:${dispatched.id}`,
+                    anchorOffset: -24,
+                  },
+                },
+              }
+            : {}),
           chatThreads: {
             ...state.chatThreads,
             [event.threadId]: {
@@ -1901,8 +1951,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
               draftSaving: current?.draftSaving ?? false,
               loading: current?.loading ?? false,
               status: event.thread.status,
-              sendStartedAt: event.thread.status === 'running' ? current?.sendStartedAt : undefined,
-              sendAnchorMessageId: current?.sendAnchorMessageId,
+              sendStartedAt:
+                event.thread.status === 'running'
+                  ? (dispatched?.createdAt ?? current?.sendStartedAt)
+                  : undefined,
+              sendAnchorMessageId: dispatched?.id ?? current?.sendAnchorMessageId,
               observedSequence: event.sequence,
               requiredSnapshotSequence: requiresSnapshot
                 ? Math.max(current?.requiredSnapshotSequence ?? 0, event.sequence)
@@ -2547,25 +2600,29 @@ export const useAppStore = create<AppStore>()((set, get) => {
           expectedDraftRevision,
         });
         if (result.disposition === 'queued') {
-          set((state) => ({
-            chatThreads: {
-              ...state.chatThreads,
-              [threadId]: {
-                ...state.chatThreads[threadId]!,
-                optimisticMessage: undefined,
-                sendStartedAt: current.sendStartedAt,
-                sendAnchorMessageId: current.sendAnchorMessageId,
+          set((state) => {
+            // Dispatch events can arrive before the enqueue acknowledgment.
+            if (
+              queueSubmission ||
+              state.chatThreads[threadId]?.snapshot?.messages.some(({ id }) => id === messageId)
+            )
+              return state;
+            return {
+              chatThreads: {
+                ...state.chatThreads,
+                [threadId]: {
+                  ...state.chatThreads[threadId]!,
+                  optimisticMessage: undefined,
+                  sendStartedAt: current.sendStartedAt,
+                  sendAnchorMessageId: current.sendAnchorMessageId,
+                },
               },
-            },
-            ...(!queueSubmission
-              ? {
-                  chatScrollByThread: {
-                    ...state.chatScrollByThread,
-                    [threadId]: previousScroll ?? { followOutput: false },
-                  },
-                }
-              : {}),
-          }));
+              chatScrollByThread: {
+                ...state.chatScrollByThread,
+                [threadId]: previousScroll ?? { followOutput: false },
+              },
+            };
+          });
         }
         set((state) => ({
           chatThreads: {
