@@ -2175,49 +2175,135 @@ describe('Renderer application store', () => {
     }
   });
 
-  test('serializes independent Chat configuration updates without blocking unrelated controls', async () => {
+  test.each(['idle', 'running'] as const)(
+    'serializes independent Chat configuration updates while %s',
+    async (status) => {
+      const previous = globalThis.window;
+      const firstUpdate = deferredValue<ChatThreadSnapshot>();
+      const requests: Array<{
+        threadId: ThreadId;
+        providerInstanceId: ProviderInstanceId;
+        modelId: string;
+        modelOptions: Record<string, string | number | boolean>;
+        runtimeMode: RuntimeMode;
+        interactionMode: 'default' | 'plan';
+        autoAcceptPermissions: boolean;
+      }> = [];
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          hearth: {
+            chat: {
+              updateConfiguration: async (input: (typeof requests)[number]) => {
+                requests.push(input);
+                if (requests.length === 1) return firstUpdate.promise;
+                return {
+                  ...chatSnapshot(2),
+                  thread: {
+                    ...chatSnapshot(2).thread,
+                    providerInstanceId: input.providerInstanceId,
+                    modelId: input.modelId,
+                    modelOptions: input.modelOptions,
+                    runtimeMode: input.runtimeMode,
+                    interactionMode: input.interactionMode,
+                    autoAcceptPermissions: input.autoAcceptPermissions,
+                  },
+                };
+              },
+            },
+          },
+        },
+      });
+      try {
+        const providerInstanceId = 'provider-chat-store' as ProviderInstanceId;
+        const snapshot = chatSnapshot();
+        snapshot.thread.status = status;
+        snapshot.thread.providerInstanceId = providerInstanceId;
+        snapshot.thread.modelId = 'model-a';
+        snapshot.thread.modelOptions = { reasoningEffort: 'low' };
+        useAppStore.setState({
+          chatThreads: {
+            [CHAT_THREAD_ID]: {
+              snapshot,
+              draft: '',
+              draftDirty: false,
+              draftSaving: false,
+              loading: false,
+              status,
+              observedSequence: 0,
+            },
+          },
+        });
+
+        const modelUpdate = useAppStore.getState().configureChatThread(CHAT_THREAD_ID, {
+          field: 'model',
+          selection: {
+            instanceId: providerInstanceId,
+            model: 'model-b',
+            options: { reasoningEffort: 'high' },
+          },
+        });
+        while (requests.length === 0) await Promise.resolve();
+        const runtimeUpdate = useAppStore.getState().configureChatThread(CHAT_THREAD_ID, {
+          field: 'runtimeMode',
+          value: 'codex-full-access',
+        });
+        const autoAcceptUpdate = useAppStore.getState().configureChatThread(CHAT_THREAD_ID, {
+          field: 'autoAcceptPermissions',
+          value: true,
+        });
+
+        expect(requests).toHaveLength(1);
+        expect(
+          useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.configurationPendingFields,
+        ).toEqual(['model', 'runtimeMode', 'autoAcceptPermissions']);
+
+        const firstSnapshot = chatSnapshot(1);
+        firstSnapshot.thread.providerInstanceId = providerInstanceId;
+        firstSnapshot.thread.modelId = 'model-b';
+        firstSnapshot.thread.modelOptions = { reasoningEffort: 'high' };
+        firstUpdate.resolve(firstSnapshot);
+        while (requests.length < 2) await Promise.resolve();
+        await Promise.all([modelUpdate, runtimeUpdate, autoAcceptUpdate]);
+
+        expect(requests.at(-1)).toMatchObject({
+          providerInstanceId,
+          modelId: 'model-b',
+          modelOptions: { reasoningEffort: 'high' },
+          runtimeMode: 'codex-full-access',
+          autoAcceptPermissions: true,
+        });
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+          mutation: undefined,
+          configurationPendingFields: undefined,
+        });
+      } finally {
+        if (previous === undefined) delete (globalThis as { window?: Window }).window;
+        else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+      }
+    },
+  );
+
+  test('keeps running turn settings and restores saved choices after a configuration failure', async () => {
     const previous = globalThis.window;
-    const firstUpdate = deferredValue<ChatThreadSnapshot>();
-    const requests: Array<{
-      threadId: ThreadId;
-      providerInstanceId: ProviderInstanceId;
-      modelId: string;
-      modelOptions: Record<string, string | number | boolean>;
-      runtimeMode: RuntimeMode;
-      interactionMode: 'default' | 'plan';
-      autoAcceptPermissions: boolean;
-    }> = [];
+    const snapshot = chatSnapshot();
+    snapshot.thread.status = 'running';
+    snapshot.thread.providerInstanceId = 'provider-chat-store' as ProviderInstanceId;
+    snapshot.thread.modelId = 'model-a';
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: {
         hearth: {
           chat: {
-            updateConfiguration: async (input: (typeof requests)[number]) => {
-              requests.push(input);
-              if (requests.length === 1) return firstUpdate.promise;
-              return {
-                ...chatSnapshot(2),
-                thread: {
-                  ...chatSnapshot(2).thread,
-                  providerInstanceId: input.providerInstanceId,
-                  modelId: input.modelId,
-                  modelOptions: input.modelOptions,
-                  runtimeMode: input.runtimeMode,
-                  interactionMode: input.interactionMode,
-                  autoAcceptPermissions: input.autoAcceptPermissions,
-                },
-              };
+            updateConfiguration: async () => {
+              throw new Error('Configuration unavailable');
             },
+            getThread: async () => snapshot,
           },
         },
       },
     });
     try {
-      const providerInstanceId = 'provider-chat-store' as ProviderInstanceId;
-      const snapshot = chatSnapshot();
-      snapshot.thread.providerInstanceId = providerInstanceId;
-      snapshot.thread.modelId = 'model-a';
-      snapshot.thread.modelOptions = { reasoningEffort: 'low' };
       useAppStore.setState({
         chatThreads: {
           [CHAT_THREAD_ID]: {
@@ -2226,54 +2312,20 @@ describe('Renderer application store', () => {
             draftDirty: false,
             draftSaving: false,
             loading: false,
-            status: 'idle',
+            status: 'running',
             observedSequence: 0,
           },
         },
       });
-
-      const modelUpdate = useAppStore.getState().configureChatThread(CHAT_THREAD_ID, {
-        field: 'model',
-        selection: {
-          instanceId: providerInstanceId,
-          model: 'model-b',
-          options: { reasoningEffort: 'high' },
-        },
-      });
-      while (requests.length === 0) await Promise.resolve();
-      const runtimeUpdate = useAppStore.getState().configureChatThread(CHAT_THREAD_ID, {
+      await useAppStore.getState().configureChatThread(CHAT_THREAD_ID, {
         field: 'runtimeMode',
         value: 'codex-full-access',
       });
-      const autoAcceptUpdate = useAppStore.getState().configureChatThread(CHAT_THREAD_ID, {
-        field: 'autoAcceptPermissions',
-        value: true,
-      });
-
-      expect(requests).toHaveLength(1);
-      expect(
-        useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.configurationPendingFields,
-      ).toEqual(['model', 'runtimeMode', 'autoAcceptPermissions']);
-
-      const firstSnapshot = chatSnapshot(1);
-      firstSnapshot.thread.providerInstanceId = providerInstanceId;
-      firstSnapshot.thread.modelId = 'model-b';
-      firstSnapshot.thread.modelOptions = { reasoningEffort: 'high' };
-      firstUpdate.resolve(firstSnapshot);
-      while (requests.length < 2) await Promise.resolve();
-      await Promise.all([modelUpdate, runtimeUpdate, autoAcceptUpdate]);
-
-      expect(requests.at(-1)).toMatchObject({
-        providerInstanceId,
-        modelId: 'model-b',
-        modelOptions: { reasoningEffort: 'high' },
-        runtimeMode: 'codex-full-access',
-        autoAcceptPermissions: true,
-      });
-      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
-        mutation: undefined,
-        configurationPendingFields: undefined,
-      });
+      const state = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!;
+      expect(state.snapshot?.thread.runtimeMode).toBe(snapshot.thread.runtimeMode);
+      expect(state.snapshot?.thread.status).toBe('running');
+      expect(state.mutation).toBeUndefined();
+      expect(state.configurationPendingFields).toBeUndefined();
     } finally {
       if (previous === undefined) delete (globalThis as { window?: Window }).window;
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });

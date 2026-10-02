@@ -1637,18 +1637,34 @@ test('runtime storage locks Provider identity with the first durable Message', (
   assert.equal(locked.messageCount, 1);
   assert.equal(locked.title, 'hello');
   assert.equal(storage.listChatThreads(workspaceId)[0]?.title, 'hello');
+  const runningUpdated = storage.updateChatThreadConfiguration(threadId, {
+    providerInstanceId: configured.providerInstanceId,
+    modelId: configured.modelId,
+    modelOptions: {},
+    runtimeMode: 'codex-full-access',
+    interactionMode: 'plan',
+  });
+  assert.equal(runningUpdated.status, 'running');
+  assert.equal(runningUpdated.runtimeMode, 'codex-full-access');
+  assert.equal(runningUpdated.turnConfiguration?.runtimeMode, 'provider-default');
+  assert.equal(runningUpdated.turnConfiguration?.interactionMode, 'default');
   assert.throws(
     () =>
-      storage.updateChatThreadConfiguration(threadId, {
-        providerInstanceId: configured.providerInstanceId,
-        modelId: configured.modelId,
-        modelOptions: {},
-        runtimeMode: 'codex-full-access',
-        interactionMode: 'plan',
-      }),
-    /Stop the current turn/,
+      storage.updateChatThreadConfiguration(
+        threadId,
+        {
+          providerInstanceId: configured.providerInstanceId,
+          providerAccountId: 'another-account' as never,
+          modelId: configured.modelId,
+          modelOptions: {},
+          runtimeMode: 'provider-default',
+          interactionMode: 'default',
+        },
+        { allowProviderChange: true },
+      ),
+    /Start a new conversation/,
   );
-  storage.saveChatThread({ ...locked, status: 'idle' });
+  storage.saveChatThread({ ...runningUpdated, status: 'idle' });
   const modesUpdated = storage.updateChatThreadConfiguration(threadId, {
     providerInstanceId: configured.providerInstanceId,
     modelId: 'gpt-5.1',

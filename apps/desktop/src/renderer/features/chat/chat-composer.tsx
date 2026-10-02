@@ -679,7 +679,7 @@ function ComposerEditor(props: ChatComposerProps) {
     const snapshot = state.chatThreads[props.threadId]?.snapshot;
     if (
       snapshot?.capabilities?.plan !== true ||
-      props.loading ||
+      props.readOnly ||
       modeShortcutPending.current ||
       state.chatThreads[props.threadId]?.configurationPendingFields?.includes('interactionMode')
     )

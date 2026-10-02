@@ -1747,7 +1747,11 @@ export class ChatManager {
 
   /** Creates one independently resumable child conversation and starts its first task. */
   createAgent(input: ChatAgentCreateInput): ChatAgentDescriptor {
-    const parent = this.requireActiveThread(input.parentThreadId);
+    const storedParent = this.requireActiveThread(input.parentThreadId);
+    const parent =
+      storedParent.status === 'running'
+        ? { ...storedParent, ...storedParent.turnConfiguration }
+        : storedParent;
     if ((input.providerInstanceId === undefined) !== (input.modelId === undefined))
       throw new HearthRuntimeError(
         'CHAT_THREAD_CONFIGURATION_REQUIRED',
@@ -1772,7 +1776,7 @@ export class ChatManager {
     });
     this.storage.createChatThread(child);
     this.enqueueAgentCommand(parent.id, child.id, input.prompt, 'task');
-    this.publish(parent, 'immediate', { invalidate: true });
+    this.publish(storedParent, 'immediate', { invalidate: true });
     void this.drainAgentQueue(child.id);
     return this.agentDescriptor(parent.id, child);
   }
@@ -2209,7 +2213,7 @@ export class ChatManager {
         );
         const session = this.storage.getSession(thread.id);
         const planReady =
-          thread.interactionMode === 'plan' &&
+          (thread.turnConfiguration?.interactionMode ?? thread.interactionMode) === 'plan' &&
           thread.latestTurn?.state === 'done' &&
           this.storage.hasCompletedChatPlan(thread.id, thread.latestTurn.turnId);
         return [
@@ -2243,7 +2247,9 @@ export class ChatManager {
       (candidate) => candidate.kind === 'chat' && candidate.threadId === thread.id,
     );
     const planReady =
-      row.planReady && thread.interactionMode === 'plan' && thread.latestTurn?.state === 'done';
+      row.planReady &&
+      (thread.turnConfiguration?.interactionMode ?? thread.interactionMode) === 'plan' &&
+      thread.latestTurn?.state === 'done';
     const activity: WorkspaceAgentActivity = row.permission
       ? 'waiting-permission'
       : row.input
@@ -2920,11 +2926,13 @@ export class ChatManager {
         'CHAT_MESSAGE_EMPTY',
         'Add text, context, or an image before sending.',
       );
-    if (before.providerInstanceId && before.modelId)
+    const execution =
+      internalContinuation && before.turnConfiguration ? before.turnConfiguration : before;
+    if (execution.providerInstanceId && execution.modelId)
       this.resolveModelSelection(
-        before.providerInstanceId,
-        before.modelId,
-        before.modelOptions,
+        execution.providerInstanceId,
+        execution.modelId,
+        execution.modelOptions,
         false,
         true,
       );
@@ -2938,7 +2946,7 @@ export class ChatManager {
         : {}),
       content: input.content,
       document: input.document,
-      interactionMode: before.interactionMode,
+      interactionMode: execution.interactionMode,
       ordinal: before.nextOrdinal,
       status: 'done',
       createdAt: input.createdAt,
@@ -2961,7 +2969,9 @@ export class ChatManager {
       };
     const thread = accepted.thread;
     this.publish(thread, 'immediate', { messages: [message] });
-    this.enqueueProviderOperation(thread.id, () => this.runAcceptedTurn(input, message, content));
+    this.enqueueProviderOperation(thread.id, () =>
+      this.runAcceptedTurn(input, message, content, thread),
+    );
     return {
       commandId: accepted.receipt.commandId,
       sequence: accepted.receipt.sequence,
@@ -2974,8 +2984,9 @@ export class ChatManager {
     input: ChatSendInput,
     message: ChatMessage,
     content: string,
+    acceptedThread: ChatThread,
   ): Promise<void> {
-    let thread = this.requireActiveThread(input.threadId);
+    let thread = { ...acceptedThread, ...acceptedThread.turnConfiguration };
     try {
       const workspace = this.storage.getWorkspace(thread.workspaceId);
       if (!workspace || workspace.availability !== 'available')
@@ -3658,7 +3669,7 @@ export class ChatManager {
       modelId:
         typeof event.payload.modelId === 'string'
           ? event.payload.modelId
-          : (existing?.modelId ?? thread.modelId),
+          : (existing?.modelId ?? thread.turnConfiguration?.modelId ?? thread.modelId),
       title: title ?? 'Agent',
       description,
       subtitle:
@@ -3948,7 +3959,7 @@ export class ChatManager {
             proposedPlan: plan,
             phase: event.payload.phase,
             status: complete ? 'done' : 'streaming',
-            interactionMode: thread.interactionMode,
+            interactionMode: thread.turnConfiguration?.interactionMode ?? thread.interactionMode,
             createdAt: event.createdAt,
             updatedAt: event.createdAt,
             ...(lastContentAt ? { lastContentAt } : {}),

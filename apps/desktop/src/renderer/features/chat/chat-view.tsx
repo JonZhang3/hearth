@@ -1333,8 +1333,8 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
       )
     : persistedRuntimeMode;
   const locked = snapshot?.thread.configurationLocked ?? false;
-  const providerSelectionLocked = locked && !accountMissing;
   const running = (chatState?.status ?? snapshot?.thread.status) === 'running';
+  const providerSelectionLocked = locked && (running || !accountMissing);
   const compactingContext = Boolean(
     snapshot?.activities.some(
       (activity) =>
@@ -1370,11 +1370,10 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   const { compactControls: compactComposer, compactModelPicker } =
     chatComposerLayout(composerWidth);
 
-  /** Saves a new selection before the first Message locks the Provider binding. */
+  /** Saves the next turn selection while preserving the conversation's Provider binding. */
   const selectModel = (selection: ModelSelection) => {
     if (
       !snapshot ||
-      running ||
       modelPending ||
       (providerSelectionLocked && selection.instanceId !== selected?.instanceId)
     )
@@ -1407,7 +1406,7 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   const selectModelOption =
     (field: 'effort' | 'fastMode' | 'reasoningAuto' | 'variant', pending: boolean) =>
     (selection: ModelSelection) => {
-      if (!snapshot || running || pending) return;
+      if (!snapshot || pending) return;
       void configureChatThread(tab.threadId, { field, selection });
     };
   const selectEffort = selectModelOption('effort', effortPending);
@@ -1421,7 +1420,7 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     runtimeMode?: RuntimeMode;
     autoAcceptPermissions?: boolean;
   }) => {
-    if (!snapshot || !selected || running || providerPending) return;
+    if (!snapshot || !selected || providerPending) return;
     if (patch.interactionMode && !interactionModePending) {
       void configureChatThread(tab.threadId, {
         field: 'interactionMode',
@@ -2085,7 +2084,7 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                   }
                                   value={selected}
                                   ariaLabel={t('chat.model')}
-                                  disabled={running || effortPending}
+                                  disabled={effortPending}
                                   compact={compactModelPicker}
                                   collisionBoundaryRef={chatViewRef}
                                   onSelectModel={(value) => void selectModel(value)}
@@ -2113,7 +2112,7 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                 {snapshot.thread.interactionMode === 'plan' ? (
                                   <BubbleBurst
                                     className="text-blue-600 dark:text-blue-400"
-                                    disabled={running || interactionModePending}
+                                    disabled={interactionModePending}
                                     onBurst={() =>
                                       configureChatThread(tab.threadId, {
                                         field: 'interactionMode',
@@ -2128,7 +2127,7 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                             variant="ghost"
                                             size="icon-sm"
                                             className="rounded-full bg-muted text-current hover:text-current"
-                                            disabled={running || interactionModePending || bursting}
+                                            disabled={interactionModePending || bursting}
                                             onClick={burst}
                                             aria-label={t('chatComposer.exitPlanMode')}
                                             aria-pressed="true"
@@ -2158,7 +2157,7 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                           snapshot.thread.autoAcceptPermissions &&
                                             'bg-muted text-emerald-600 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400',
                                         )}
-                                        disabled={running || autoAcceptPermissionsPending}
+                                        disabled={autoAcceptPermissionsPending}
                                         aria-label={t('chat.autoAcceptPermissions')}
                                         aria-pressed={snapshot.thread.autoAcceptPermissions}
                                         onClick={() =>
@@ -2183,7 +2182,7 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                 {!compactComposer && permissionOptions.length > 0 ? (
                                   <Select
                                     value={runtimeMode}
-                                    disabled={!providerKind || running || runtimeModePending}
+                                    disabled={!providerKind || runtimeModePending}
                                     onValueChange={(value) => {
                                       void updateModes({ runtimeMode: value as RuntimeMode });
                                     }}
@@ -2275,7 +2274,7 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                         variant="ghost"
                                         size="icon-sm"
                                         className="shrink-0"
-                                        disabled={!providerKind || running || runtimeModePending}
+                                        disabled={!providerKind || runtimeModePending}
                                         aria-label={t('chat.moreControls')}
                                       >
                                         <HugeiconsIcon

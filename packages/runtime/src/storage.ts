@@ -14,6 +14,7 @@ import {
   ChatMessageIdSchema,
   ChatMessageSchema,
   ChatThreadSchema,
+  ChatTurnConfigurationSchema,
   ChatQueuedMessageSchema,
   DEFAULT_COMMIT_MESSAGE_PROMPT,
   ProjectAutomaticIconSchema,
@@ -2584,13 +2585,9 @@ export class RuntimeStorage {
     this.database.exec('BEGIN IMMEDIATE');
     try {
       const current = this.requireChatThread(threadId);
-      if (current.status === 'running')
-        throw new HearthRuntimeError(
-          'TURN_ALREADY_ACTIVE',
-          'Stop the current turn before changing its settings.',
-        );
       const locked =
-        !options.allowProviderChange && (current.configurationLocked || current.messageCount > 0);
+        (current.status === 'running' || !options.allowProviderChange) &&
+        (current.configurationLocked || current.messageCount > 0);
       if (locked && current.providerInstanceId !== patch.providerInstanceId)
         throw new HearthRuntimeError(
           'CHAT_THREAD_CONFIGURATION_LOCKED',
@@ -2605,6 +2602,10 @@ export class RuntimeStorage {
       const next = ChatThreadSchema.parse({
         ...current,
         ...patch,
+        // Older running records have no snapshot; freeze their settings before the first edit.
+        turnConfiguration:
+          current.turnConfiguration ??
+          (current.status === 'running' ? ChatTurnConfigurationSchema.parse(current) : undefined),
         providerAccountId: patch.providerAccountId,
         updatedAt,
       });
@@ -2870,6 +2871,10 @@ export class RuntimeStorage {
         nextOrdinal: Math.max(current.nextOrdinal, input.message.ordinal + 1),
         configurationLocked: true,
         status: 'running',
+        turnConfiguration:
+          input.allowRunning && current.turnConfiguration
+            ? current.turnConfiguration
+            : ChatTurnConfigurationSchema.parse(current),
         draft: clearDraft ? '' : current.draft,
         draftDocument: clearDraft ? undefined : current.draftDocument,
         draftRevision: current.draftRevision + (clearDraft ? 1 : 0),

@@ -9,6 +9,7 @@ import {
   ChatMessageIdSchema,
   ChatMessageSchema,
   ChatThreadSchema,
+  ChatTurnConfigurationSchema,
   ProjectIdSchema,
   ProviderInstanceIdSchema,
   ProviderSessionSchema,
@@ -81,8 +82,19 @@ function fixture() {
         instanceId: providerInstanceId,
         kind: 'codex',
         status: 'ready',
+        supportsPlan: true,
+        supportsAutoAcceptPermissions: true,
+        runtimeModes: ['provider-default', 'codex-full-access'],
         models: [
           { id: 'model', reasoningEfforts: [], serviceTiers: [], availability: 'available' },
+          {
+            id: 'next-model',
+            supportsAutoReasoning: true,
+            variantOptions: ['standard', 'extended'],
+            reasoningEfforts: ['high'],
+            serviceTiers: ['fast'],
+            availability: 'available',
+          },
         ],
       },
     ],
@@ -90,6 +102,7 @@ function fixture() {
   };
   const manager = new ChatManager(storage, providers as never, events, attachments);
   const sent: string[] = [];
+  const turnInputs: Parameters<typeof manager.sessions.sendTurn>[0][] = [];
   manager.sessions.ensureReady = async () =>
     ProviderSessionSchema.parse({
       threadId,
@@ -103,6 +116,7 @@ function fixture() {
     });
   manager.sessions.sendTurn = async (input) => {
     sent.push(input.input);
+    turnInputs.push(structuredClone(input));
     return { threadId, turnId: TurnIdSchema.parse(`queued-turn-${sent.length}`) };
   };
   manager.sessions.interrupt = async () => {};
@@ -149,6 +163,7 @@ function fixture() {
     events,
     attachments,
     sent,
+    turnInputs,
     submit,
     finish,
     tick,
@@ -525,6 +540,143 @@ test('archiving preserves the queue and restoring does not authorize automatic e
     await f.manager.manageMessageQueue({ threadId: f.threadId, action: 'resume' });
     await f.tick();
     assert.deepEqual(f.sent, ['Next']);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('freezes configuration before async setup and adopts saved choices only for the next queued turn', async () => {
+  const f = fixture();
+  try {
+    f.finish();
+    await f.tick();
+    const originalEnsure = f.manager.sessions.ensureReady.bind(f.manager.sessions);
+    let release!: () => void;
+    const setupGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    f.manager.sessions.ensureReady = async (...args) => {
+      await setupGate;
+      return originalEnsure(...args);
+    };
+    await f.manager.send(f.submit('Current'));
+    const original = f.storage.getChatThread(f.threadId)!.turnConfiguration!;
+    assert.equal(original.modelId, 'model');
+    const saved = f.manager.updateConfiguration({
+      threadId: f.threadId,
+      providerInstanceId: original.providerInstanceId!,
+      modelId: 'next-model',
+      modelOptions: {
+        reasoningEffort: 'high',
+        fastMode: 'fast',
+        reasoningAuto: true,
+        variant: 'extended',
+      },
+      runtimeMode: 'codex-full-access',
+      interactionMode: 'plan',
+      autoAcceptPermissions: true,
+    });
+    assert.equal(saved.thread.modelId, 'next-model');
+    assert.deepEqual(saved.thread.turnConfiguration, original);
+    await f.manager.send(f.submit('Next'));
+    release();
+    await f.tick();
+    assert.equal(f.turnInputs.length, 1);
+    assert.equal(f.turnInputs[0]?.modelSelection?.model, 'model');
+    assert.equal(f.turnInputs[0]?.runtimeMode, 'provider-default');
+    assert.equal(f.turnInputs[0]?.interactionMode, 'default');
+    assert.equal(f.turnInputs[0]?.autoAcceptPermissions, false);
+    f.finish();
+    await f.tick();
+    assert.equal(f.turnInputs.length, 2);
+    assert.equal(f.turnInputs[1]?.modelSelection?.model, 'next-model');
+    assert.deepEqual(f.turnInputs[1]?.modelSelection?.options, {
+      reasoningEffort: 'high',
+      fastMode: 'fast',
+      reasoningAuto: true,
+      variant: 'extended',
+    });
+    assert.equal(f.turnInputs[1]?.runtimeMode, 'codex-full-access');
+    assert.equal(f.turnInputs[1]?.interactionMode, 'plan');
+    assert.equal(f.turnInputs[1]?.autoAcceptPermissions, true);
+    assert.equal(f.storage.getChatSnapshot(f.threadId)?.messages.at(-1)?.interactionMode, 'plan');
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('keeps logical turn continuations and assistant messages on the original configuration', async () => {
+  const f = fixture();
+  try {
+    const thread = f.storage.getChatThread(f.threadId)!;
+    f.storage.saveChatThread({
+      ...thread,
+      interactionMode: 'plan',
+      turnConfiguration: ChatTurnConfigurationSchema.parse({ ...thread, interactionMode: 'plan' }),
+      activeTurnId: null,
+      agentTurn: { logicalTurnId: TurnIdSchema.parse('initial-turn'), phase: 'waiting-agents' },
+    });
+    f.manager.updateConfiguration({
+      threadId: f.threadId,
+      providerInstanceId: thread.providerInstanceId!,
+      modelId: 'next-model',
+      interactionMode: 'default',
+      runtimeMode: 'codex-full-access',
+      autoAcceptPermissions: true,
+    });
+    await f.manager.send({ ...f.submit('Agent result'), source: 'agent-notification' });
+    await f.tick();
+    assert.equal(f.turnInputs[0]?.modelSelection?.model, 'model');
+    assert.equal(f.turnInputs[0]?.interactionMode, 'plan');
+    assert.equal(f.turnInputs[0]?.runtimeMode, 'provider-default');
+    assert.equal(f.turnInputs[0]?.autoAcceptPermissions, false);
+    assert.equal(f.storage.getChatSnapshot(f.threadId)?.messages[0]?.interactionMode, 'plan');
+    f.events.publish({
+      eventId: randomUUID(),
+      type: 'content.delta',
+      provider: 'codex',
+      providerInstanceId: thread.providerInstanceId!,
+      threadId: f.threadId,
+      turnId: f.storage.getChatThread(f.threadId)!.activeTurnId!,
+      createdAt: new Date().toISOString(),
+      payload: { delta: 'Still planning' },
+    } as ProviderRuntimeEvent);
+    await f.tick();
+    const assistant = f.storage
+      .getChatSnapshot(f.threadId)
+      ?.messages.find((m) => m.role === 'assistant');
+    assert.equal(assistant?.interactionMode, 'plan');
+    const reopened = new RuntimeStorage(f.databasePath);
+    assert.equal(reopened.getChatThread(f.threadId)?.turnConfiguration?.interactionMode, 'plan');
+    assert.equal(reopened.getChatThread(f.threadId)?.interactionMode, 'default');
+    reopened.close();
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('inherits the active turn settings when creating a managed child without reverting Composer choices', async () => {
+  const f = fixture();
+  try {
+    const thread = f.storage.getChatThread(f.threadId)!;
+    f.manager.updateConfiguration({
+      threadId: f.threadId,
+      providerInstanceId: thread.providerInstanceId!,
+      modelId: 'next-model',
+      runtimeMode: 'codex-full-access',
+      autoAcceptPermissions: true,
+    });
+    const child = f.manager.createAgent({
+      parentThreadId: f.threadId,
+      title: 'Child',
+      prompt: 'Task',
+    });
+    const childThread = f.storage.getChatThread(child.threadId!)!;
+    assert.equal(childThread.modelId, 'model');
+    assert.equal(childThread.runtimeMode, 'provider-default');
+    assert.equal(childThread.autoAcceptPermissions, false);
+    assert.equal(f.storage.getChatThread(f.threadId)?.modelId, 'next-model');
+    await f.tick();
   } finally {
     await f.cleanup();
   }

@@ -192,6 +192,18 @@ export const ChatThreadStatusSchema = z.enum([
 ]);
 export type ChatThreadStatus = z.infer<typeof ChatThreadStatusSchema>;
 
+/** Immutable settings captured when a logical turn is accepted, including its continuations. */
+export const ChatTurnConfigurationSchema = z.object({
+  providerInstanceId: ProviderInstanceIdSchema.nullable(),
+  providerAccountId: ProviderAccountIdSchema.nullable().optional(),
+  modelId: z.string().min(1).nullable(),
+  modelOptions: ModelSelectionOptionsSchema.default({}),
+  runtimeMode: RuntimeModeSchema,
+  interactionMode: z.enum(['default', 'plan']),
+  autoAcceptPermissions: z.boolean().default(false),
+});
+export type ChatTurnConfiguration = z.infer<typeof ChatTurnConfigurationSchema>;
+
 export const ChatThreadSchema = z.object({
   composerBlock: z.literal('active-writer').optional(),
   id: ThreadIdSchema,
@@ -219,6 +231,8 @@ export const ChatThreadSchema = z.object({
   status: ChatThreadStatusSchema,
   activeTurnId: TurnIdSchema.nullable(),
   latestTurn: ChatLatestTurnSchema.nullable().default(null),
+  /** Retained after completion so result projections do not use the next turn's settings. */
+  turnConfiguration: ChatTurnConfigurationSchema.optional(),
   agentTurn: z
     .object({
       logicalTurnId: TurnIdSchema,
