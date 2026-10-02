@@ -84,14 +84,18 @@ export function ComposerMenu({
   const pointerActiveId = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const element = anchor.current;
-    if (!element) return;
+    const shell = element?.closest<HTMLElement>('[data-slot="chat-composer-shell"]');
+    if (!element || !shell) return;
     const measure = () => {
       const rect = element.getBoundingClientRect();
+      const shellRect = shell.getBoundingClientRect();
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
       const overlap = rem + 1;
       const next = {
-        left: rect.left + rem * 1.375,
-        bottom: innerHeight - rect.top - overlap,
+        // Retained workspace surfaces are transformed, so viewport coordinates cannot
+        // position a fixed descendant. Keep the drawer in its portal shell's coordinates.
+        left: rect.left - shellRect.left + rem * 1.375,
+        bottom: shellRect.bottom - rect.top - overlap,
         width: Math.max(0, rect.width - rem * 2.75),
         maxHeight: Math.max(0, Math.min(rem * 18, rect.top - 8 + overlap)),
         overlap,
@@ -179,7 +183,7 @@ export function ComposerMenu({
   return createPortal(
     <div
       data-chat-composer-menu
-      className="pointer-events-none fixed z-0"
+      className="pointer-events-none absolute z-0"
       style={{ left: geometry.left, bottom: geometry.bottom, width: geometry.width }}
     >
       <Command
