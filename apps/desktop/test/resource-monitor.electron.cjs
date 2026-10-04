@@ -22,6 +22,7 @@ let worker;
 let window;
 let snapshotCalls = 0;
 let failSnapshots = false;
+let multipleProjects = false;
 let finishing = false;
 const protectedFiles = [
   '.claude/settings.json',
@@ -90,9 +91,19 @@ app
     ipcMain.handle('hearth:resources:snapshot', async () => {
       snapshotCalls++;
       if (failSnapshots) throw new Error('Injected sampling failure');
-      return client.request('resources.getSnapshot', {
+      const snapshot = await client.request('resources.getSnapshot', {
         applicationProcesses: sampleApplicationResources(),
       });
+      return multipleProjects
+        ? {
+            ...snapshot,
+            workspaces: snapshot.workspaces.map((workspace) =>
+              workspace.workspaceId === 'resource-b'
+                ? { ...workspace, projectId: 'second-project', projectName: 'Second project' }
+                : workspace,
+            ),
+          }
+        : snapshot;
     });
     window = new BrowserWindow({
       width: 1000,
@@ -104,6 +115,8 @@ app
       },
     });
     window.webContents.on('console-message', async (event) => {
+      if (event.message === 'RESOURCE_UI: MULTI_PROJECT') multipleProjects = true;
+      if (event.message === 'RESOURCE_UI: SINGLE_PROJECT') multipleProjects = false;
       if (event.level >= 2) console.error(event.message);
       if (event.message.startsWith('RESOURCE_UI: FAIL'))
         return void finish(new Error(event.message));

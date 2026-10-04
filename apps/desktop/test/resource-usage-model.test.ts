@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import {
   formatResourceCpu,
   formatResourceMemory,
-  resourceProcessTree,
   resourceProjects,
   applicationResourceGroups,
   totalResourceUsage,
@@ -96,24 +95,5 @@ describe('Resource usage presentation', () => {
     expect(formatResourceCpu(220.25)).toBe('220.3%');
     expect(formatResourceMemory(undefined)).toBe('—');
     expect(formatResourceMemory(1048576)).toBe('1.0 MiB');
-  });
-  test('preserves tree structure and stable PID order as CPU measurements change', () => {
-    const result = resourceProcessTree([
-      row(1, 0, 0),
-      row(4, 1, 10),
-      row(3, 1, 10),
-      row(5, 3, 100),
-      row(2, 0, null),
-    ]);
-    expect(result.map(({ process }) => process.pid)).toEqual([1, 3, 5, 4, 2]);
-    expect(result.map(({ depth }) => depth)).toEqual([0, 1, 2, 1, 0]);
-    expect(
-      resourceProcessTree(
-        result.map(({ process }) => ({ ...process, cpu: 100 - process.pid })),
-      ).map(({ process }) => process.pid),
-    ).toEqual([1, 3, 5, 4, 2]);
-  });
-  test('handles cycles and orphaned children without losing rows or looping', () => {
-    expect(resourceProcessTree([row(1, 2, 0), row(2, 1, 1), row(3, 99, 2)])).toHaveLength(3);
   });
 });

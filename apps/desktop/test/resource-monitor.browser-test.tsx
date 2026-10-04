@@ -40,7 +40,7 @@ async function run() {
     ),
   );
   (document.querySelector('[data-resource-monitor-trigger]') as HTMLButtonElement).click();
-  await until(() => document.querySelectorAll('[data-resource-process]').length >= 2);
+  await until(() => document.querySelectorAll('[data-resource-source]').length > 0);
   assert(
     document.querySelector('[data-resource-monitor]')?.textContent?.includes('Workspace A'),
     'Workspace A missing',
@@ -49,7 +49,34 @@ async function run() {
     document.querySelector('[data-resource-monitor]')?.textContent?.includes('Workspace B'),
     'Workspace B missing',
   );
+  assert(
+    !document.querySelector('[data-resource-process]'),
+    'System process rows must stay hidden',
+  );
+  assert(
+    !document.querySelector('[data-resource-project]'),
+    'Single project should omit its header',
+  );
+  assert(
+    !document.querySelector('[data-resource-monitor]')?.textContent?.includes('PID'),
+    'PID column should be removed',
+  );
+  assert(
+    [...document.querySelectorAll('[data-resource-source]')].every(
+      (row) => !row.querySelector('button'),
+    ),
+    'Session rows must not expose another disclosure',
+  );
   const snapshot = await window.hearth.resources.getSnapshot();
+  const currentSources = snapshot.workspaces.find(
+    (workspace) => workspace.workspaceId === 'resource-a',
+  )!.sources;
+  assert(currentSources[0]!.processes.length > 1, 'Expected a session with descendants');
+  assert(
+    document.querySelectorAll('[data-resource-source]').length === currentSources.length,
+    'Each session should render exactly one row regardless of descendants',
+  );
+
   assert(
     snapshot.shared.some((group) => group.kind === 'main' && group.memory! > 0),
     'Main process metrics missing',
@@ -114,7 +141,7 @@ async function run() {
       ?.textContent?.includes('Workspace B'),
     'Switching workspace did not expand the current group',
   );
-  for (const label of ['Workspace B', 'zsh', 'Hearth']) {
+  for (const label of ['Workspace B', 'Hearth']) {
     const button = [
       ...document.querySelectorAll<HTMLButtonElement>(
         '[data-resource-monitor] button[aria-expanded=true]',
@@ -125,14 +152,14 @@ async function run() {
     await wait(300);
     const height = content.getBoundingClientRect().height;
     flushSync(() => button.click());
-    await wait(60);
+    await wait(100);
     assert(
       getComputedStyle(content).animationName === 'resource-disclosure-close',
       'Missing close animation',
     );
     assert(
       content.getBoundingClientRect().height > 0 && content.getBoundingClientRect().height < height,
-      'Close did not animate height',
+      `Close did not animate height: ${label} before=${height} after=${content.getBoundingClientRect().height} variable=${getComputedStyle(content).getPropertyValue('--radix-collapsible-content-height')} play=${getComputedStyle(content).animationPlayState}`,
     );
     await wait(300);
     assert(
@@ -140,7 +167,7 @@ async function run() {
       `Closed ${label} retained height: ${content.getBoundingClientRect().height}; hidden=${content.hidden}; animation=${getComputedStyle(content).animationName}; state=${content.dataset.state}`,
     );
     flushSync(() => button.click());
-    await wait(60);
+    await wait(100);
     assert(
       getComputedStyle(content).animationName === 'resource-disclosure-open',
       'Missing open animation',
@@ -163,6 +190,25 @@ async function run() {
       'Interrupted animation lost its expanded state',
     );
   }
+  console.log('RESOURCE_UI: MULTI_PROJECT');
+  await until(() => document.querySelectorAll('[data-resource-project]').length === 2);
+  const project = document.querySelector<HTMLElement>('[data-resource-project]')!;
+  const projectButton = project.querySelector<HTMLButtonElement>('button')!;
+  const projectContent = document.getElementById(projectButton.getAttribute('aria-controls')!)!;
+  await wait(300);
+  flushSync(() => projectButton.click());
+  await wait(100);
+  assert(
+    getComputedStyle(projectContent).animationName === 'resource-disclosure-close',
+    'Project close animation missing',
+  );
+  await wait(300);
+  assert(projectContent.getBoundingClientRect().height === 0, 'Collapsed project retained content');
+  flushSync(() => projectButton.click());
+  await wait(300);
+  assert(projectContent.getBoundingClientRect().height > 0, 'Project did not expand');
+  console.log('RESOURCE_UI: SINGLE_PROJECT');
+  await until(() => !document.querySelector('[data-resource-project]'));
   for (const fontSize of [11, 16]) {
     document.documentElement.style.setProperty('--ui-font-size', `${fontSize}px`);
     document.documentElement.classList.toggle('dark', fontSize === 16);
