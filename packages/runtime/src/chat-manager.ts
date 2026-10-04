@@ -3505,6 +3505,15 @@ export class ChatManager {
     this.closed = true;
     clearInterval(this.idleCleanupTimer);
     this.flushContent();
+    // Settle active turns before Provider disposal so durable projections cannot stay running.
+    await Promise.allSettled(
+      this.sessions.residentSessions().map(async (session) => {
+        const current = this.storage.getChatThread(session.threadId);
+        if (current?.status === 'running' || current?.activeTurnId)
+          await this.interrupt(session.threadId);
+      }),
+    );
+    this.flushContent();
     this.committedMessages.clear();
     this.committedMessageBytes = 0;
     for (const timer of this.agentParentInvalidations.values()) clearTimeout(timer);

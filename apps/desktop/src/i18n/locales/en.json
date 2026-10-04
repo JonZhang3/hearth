@@ -1525,6 +1525,19 @@
       "main": "Main process",
       "renderer": "Renderers",
       "other": "Other"
+    },
+    "actions": {
+      "restart": "Restart daemon",
+      "terminate": "Terminate all sessions",
+      "restartDescription": "Restarting stops terminal tasks and ongoing conversations. Projects and chat history are kept.",
+      "terminateDescription": "Closes all terminals and their running tasks. Chats are unaffected.",
+      "cancel": "Cancel",
+      "confirm": "Confirm",
+      "working": "Working…",
+      "restarted": "Runtime restarted.",
+      "terminated": "Terminated {{count}} sessions.",
+      "partial": "Terminated {{count}} sessions; {{remaining}} terminal tabs could not be closed.",
+      "failed": "Operation failed. Please try again."
     }
   }
 }

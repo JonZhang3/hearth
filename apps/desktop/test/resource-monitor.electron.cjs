@@ -3,6 +3,7 @@
 // bun build apps/desktop/src/main/runtime-client.ts --target=node --format=cjs --outfile apps/desktop/.vite/resource-test/client.cjs
 // bun build apps/desktop/src/preload/index.ts --target=node --format=cjs --external electron --outfile apps/desktop/.vite/resource-test/preload.cjs
 // bun build apps/desktop/src/main/application-resource-sampler.ts --target=node --format=cjs --outfile apps/desktop/.vite/resource-test/application-sampler.cjs
+// bun build apps/desktop/src/main/runtime-restart.ts --target=node --format=cjs --outfile apps/desktop/.vite/resource-test/runtime-restart.cjs
 // Run this file with the desktop development Electron binary.
 const { app, BrowserWindow, ipcMain, utilityProcess, MessageChannelMain } = require('electron');
 const { mkdtempSync, writeFileSync, readFileSync, rmSync } = require('node:fs');
@@ -14,16 +15,22 @@ const { RuntimeClient } = require('../.vite/resource-test/client.cjs');
 const {
   createApplicationResourceSampler,
 } = require('../.vite/resource-test/application-sampler.cjs');
+const { restartManagedRuntime } = require('../.vite/resource-test/runtime-restart.cjs');
 const sampleApplicationResources = createApplicationResourceSampler(() => app.getAppMetrics());
 const directory = mkdtempSync(path.join(tmpdir(), 'hearth-resource-ui-'));
 app.setPath('userData', path.join(directory, 'electron'));
 app.setName('Hearth Resource Monitor Verification');
 let worker;
+let client;
+let runtimeIdentity;
+let replacing = false;
+let managementCalls = 0;
 let window;
 let snapshotCalls = 0;
 let failSnapshots = false;
 let multipleProjects = false;
 let finishing = false;
+let hiddenTerminalCreates = 0;
 const protectedFiles = [
   '.claude/settings.json',
   '.codex/hooks.json',
@@ -41,7 +48,7 @@ const fingerprint = (file) => {
 };
 const protectedFingerprints = protectedFiles.map(fingerprint);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const timeout = setTimeout(() => finish(new Error('Resource fixture timeout')), 60000);
+const timeout = setTimeout(() => finish(new Error('Resource fixture timeout')), 90000);
 
 async function finish(error) {
   if (finishing) return;
@@ -72,22 +79,71 @@ async function finish(error) {
 app
   .whenReady()
   .then(async () => {
-    worker = utilityProcess.fork(
-      path.resolve(__dirname, '../.vite/resource-test/runtime.cjs'),
-      [],
-      {
-        env: { ...process.env, HEARTH_RESOURCE_TEST_DIR: directory },
-        stdio: 'pipe',
-      },
-    );
-    worker.stderr.on('data', (data) => process.stderr.write(data));
-    worker.once('exit', (code) => {
-      if (!finishing) void finish(new Error(`Runtime exited early: ${code}`));
+    async function boot() {
+      const child = utilityProcess.fork(
+        path.resolve(__dirname, '../.vite/resource-test/runtime.cjs'),
+        [],
+        { env: { ...process.env, HEARTH_RESOURCE_TEST_DIR: directory }, stdio: 'pipe' },
+      );
+      worker = child;
+      child.stderr.on('data', (data) => process.stderr.write(data));
+      child.once('exit', (code) => {
+        if (!finishing && !replacing) void finish(new Error(`Runtime exited early: ${code}`));
+      });
+      const ready = await new Promise((resolve, reject) => {
+        child.once('message', resolve);
+        child.once('exit', (code) => reject(new Error(`Fixture startup exited: ${code}`)));
+      });
+      runtimeIdentity = ready.runtimeInstanceId;
+      const { port1, port2 } = new MessageChannelMain();
+      client?.close();
+      client = new RuntimeClient(port1);
+      child.postMessage({ type: 'runtime.connect' }, [port2]);
+    }
+    await boot();
+    for (const [channel, method] of [
+      ['create', 'terminal.create'],
+      ['get-snapshot', 'terminal.getSnapshot'],
+      ['ready', 'terminal.ready'],
+      ['resize', 'terminal.resize'],
+      ['ack-data', 'terminal.ackData'],
+      ['set-visibility', 'terminal.setVisibility'],
+    ])
+      ipcMain.handle(`hearth:terminal:${channel}`, async (_, params) => {
+        if (method === 'terminal.create' && params.tabId === 'retained-hidden-tab')
+          hiddenTerminalCreates++;
+        return client.request(method, params);
+      });
+    ipcMain.handle('hearth:resources:terminate-all', async () => {
+      managementCalls++;
+      return client.request('terminal.terminateAll', {});
     });
-    await new Promise((resolve) => worker.once('message', resolve));
-    const { port1, port2 } = new MessageChannelMain();
-    const client = new RuntimeClient(port1);
-    worker.postMessage({ type: 'runtime.connect' }, [port2]);
+    ipcMain.handle('hearth:resources:restart', async () => {
+      managementCalls++;
+      replacing = true;
+      try {
+        let readiness;
+        const result = await restartManagedRuntime({
+          child: worker,
+          flush: async () => client.request('runtime.flush', {}),
+          owns: (child) => child === worker,
+          forceKill: (pid) => process.kill(pid, 'SIGKILL'),
+          quitting: () => finishing,
+          start: () => {
+            readiness = boot();
+          },
+          ready: async () => {
+            await readiness;
+            return runtimeIdentity;
+          },
+        });
+        window.webContents.send('hearth:lifecycle:runtime-restart');
+        window.webContents.send('hearth:terminal:event', { type: 'terminal.runtimeLost' });
+        return result;
+      } finally {
+        replacing = false;
+      }
+    });
     ipcMain.handle('hearth:resources:snapshot', async () => {
       snapshotCalls++;
       if (failSnapshots) throw new Error('Injected sampling failure');
@@ -112,6 +168,7 @@ app
         preload: path.resolve(__dirname, '../.vite/resource-test/preload.cjs'),
         contextIsolation: true,
         nodeIntegration: false,
+        backgroundThrottling: false,
       },
     });
     window.webContents.on('console-message', async (event) => {
@@ -122,6 +179,23 @@ app
         return void finish(new Error(event.message));
       if (event.message !== 'RESOURCE_UI: READY') return;
       try {
+        await window.webContents.executeJavaScript(
+          `document.querySelector('[data-resource-monitor]').focus()`,
+        );
+        window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+        window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+        await delay(100);
+        assert.ok(
+          await window.webContents.executeJavaScript(`
+          document.activeElement?.getAttribute('aria-label') === '重启守护进程'
+          && document.querySelector('[data-slot="tooltip-content"]')?.textContent.includes('重启守护进程')
+        `),
+          'Keyboard navigation must still reveal the focused action tooltip',
+        );
+        await window.webContents.executeJavaScript(
+          `document.querySelector('[data-resource-monitor]').focus()`,
+        );
+        await delay(100);
         window.webContents.debugger.attach('1.3');
         await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
           features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
@@ -161,7 +235,7 @@ app
         );
         assert.ok(
           await window.webContents.executeJavaScript(
-            "document.querySelector('[data-resource-monitor-trigger]').textContent.includes('MiB')",
+            "/(?:MiB|GiB)/.test(document.querySelector('[data-resource-monitor-trigger]').textContent)",
           ),
           'Failure must not replace memory with zero',
         );
@@ -178,6 +252,7 @@ app
           false,
           'Escape must close popover',
         );
+        window.webContents.setBackgroundThrottling(true);
         window.hide();
         await delay(500);
         const hiddenCalls = snapshotCalls;
@@ -193,8 +268,86 @@ app
           snapshotCalls > beforeRestart,
           'Runtime restart did not request a fresh snapshot',
         );
+        await window.webContents.executeJavaScript(
+          `document.querySelector('[data-resource-monitor-trigger]').click()`,
+        );
+        await delay(300);
+        const invokeAction = async (label, confirm) => {
+          await window.webContents.executeJavaScript(`
+            [...document.querySelectorAll('[data-resource-monitor] button')].find(button => button.getAttribute('aria-label') === '${label}').click()
+          `);
+          await delay(100);
+          assert.ok(
+            await window.webContents.executeJavaScript(
+              `Boolean(document.querySelector('[data-slot="alert-dialog-content"]'))`,
+            ),
+            'Confirmation dialog missing',
+          );
+          await window.webContents.executeJavaScript(`
+            [...document.querySelectorAll('[data-slot="alert-dialog-content"] button')].find(button => button.textContent === '${confirm ? '确认' : '取消'}').click()
+          `);
+        };
+        await invokeAction('重启守护进程', false);
+        await delay(200);
+        assert.equal(managementCalls, 0, 'Cancel executed management');
+        const oldIdentity = runtimeIdentity;
+        await invokeAction('重启守护进程', true);
+        for (let i = 0; i < 150 && runtimeIdentity === oldIdentity; i++) await delay(100);
+        assert.notEqual(runtimeIdentity, oldIdentity, 'Restart did not replace the Runtime');
+        await delay(500);
+        assert.equal(managementCalls, 1);
+        await window.webContents.executeJavaScript('window.prepareHiddenTerminalTest()');
+        assert.ok(
+          hiddenTerminalCreates >= 2,
+          'Retained terminal never attached through production view',
+        );
+        await invokeAction('终止所有会话', true);
+        await delay(1500);
+        const stopped = await client.request('resources.getSnapshot', {
+          applicationProcesses: sampleApplicationResources(),
+        });
+        assert.ok(
+          stopped.workspaces.every((workspace) => workspace.sources.length === 0),
+          'Terminal trees survived termination',
+        );
+        assert.equal(managementCalls, 2);
+        assert.equal(
+          await window.webContents.executeJavaScript(
+            'document.querySelectorAll("[data-terminal-view-key]").length',
+          ),
+          0,
+          'Terminated hidden terminal view remained mounted',
+        );
+        const hiddenCreatesBeforeRestart = hiddenTerminalCreates;
+        const stoppedIdentity = runtimeIdentity;
+        await invokeAction('重启守护进程', true);
+        for (let i = 0; i < 150 && runtimeIdentity === stoppedIdentity; i++) await delay(100);
+        assert.notEqual(runtimeIdentity, stoppedIdentity);
+        await delay(1000);
+        assert.equal(
+          hiddenTerminalCreates,
+          hiddenCreatesBeforeRestart,
+          'Terminated hidden terminal reattached after Runtime restart',
+        );
+        await client.request('terminal.create', {
+          workspaceId: 'resource-a',
+          tabId: 'after-management',
+          paneId: 'after-management-pane',
+          target: { kind: 'local' },
+          cwd: { kind: 'workspace' },
+          cols: 80,
+          rows: 24,
+        });
+        await delay(1100);
+        const resumed = await client.request('resources.getSnapshot', {
+          applicationProcesses: sampleApplicationResources(),
+        });
+        assert.ok(
+          resumed.workspaces.some((workspace) => workspace.sources.length > 0),
+          'Cannot create terminal after management',
+        );
         console.log(
-          'RESOURCE_UI: PASS (real PTYs, UtilityProcess RPC, production Preload, grouping, workspace switch, typography, themes, locales, Escape, hidden polling, restart, failure recovery)',
+          'RESOURCE_UI: PASS (real PTYs, UtilityProcess RPC, production Preload, grouping, workspace switch, typography, themes, locales, Escape, hidden polling, restart, failure recovery, terminated hidden views stay closed after restart)',
         );
         await finish();
       } catch (error) {

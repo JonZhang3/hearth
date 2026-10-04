@@ -19,7 +19,7 @@ import {
 } from '@hearth/ui/components/popover';
 import { Skeleton } from '@hearth/ui/components/skeleton';
 import { cn } from '@hearth/ui/lib/utils';
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   formatResourceCpu,
@@ -28,6 +28,7 @@ import {
   resourceProjects,
   totalResourceUsage,
 } from './resource-usage-model';
+import { ResourceManagementActions } from './resource-management-actions';
 import { useResourceUsage } from './use-resource-usage';
 
 const rowClass = 'grid grid-cols-[minmax(0,1fr)_7ch_10ch] items-center gap-2';
@@ -186,8 +187,9 @@ function ApplicationRows({ sources }: { sources: ResourceSource[] }) {
 export function ResourceUsageStatus({ workspaceId }: { workspaceId?: string }) {
   const { t } = useTranslation();
   const titleId = useId();
+  const popoverRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const { snapshot, failed } = useResourceUsage(open);
+  const { snapshot, failed, refresh } = useResourceUsage(open);
   const total = snapshot
     ? totalResourceUsage([...snapshot.workspaces, ...snapshot.shared])
     : undefined;
@@ -222,14 +224,22 @@ export function ResourceUsageStatus({ workspaceId }: { workspaceId?: string }) {
         </Button>
       </PopoverTrigger>
       <PopoverContent
+        ref={popoverRef}
+        tabIndex={-1}
+        onOpenAutoFocus={(event) => {
+          // Focus the panel before its controls so opening it does not trigger an action tooltip.
+          event.preventDefault();
+          popoverRef.current?.focus({ preventScroll: true });
+        }}
         align="end"
         side="top"
         className="max-h-[calc(100vh-48px)] w-[min(480px,calc(100vw-24px))]"
         aria-labelledby={titleId}
         data-resource-monitor
       >
-        <PopoverHeader>
+        <PopoverHeader className="flex flex-row items-center justify-between">
           <PopoverTitle id={titleId}>{t('resources.title')}</PopoverTitle>
+          <ResourceManagementActions onSettled={refresh} />
         </PopoverHeader>
         {status && status !== 'ready' ? (
           <Alert>

@@ -1525,6 +1525,19 @@
       "main": "主程序",
       "renderer": "轉譯器",
       "other": "其他"
+    },
+    "actions": {
+      "restart": "重新啟動守護程序",
+      "terminate": "終止所有工作階段",
+      "restartDescription": "重新啟動後，終端任務和進行中的對話將停止。專案和聊天記錄會保留。",
+      "terminateDescription": "將關閉所有終端及其中執行的任務，不影響聊天。",
+      "cancel": "取消",
+      "confirm": "確認",
+      "working": "處理中…",
+      "restarted": "Runtime 已重新啟動。",
+      "terminated": "已終止 {{count}} 個工作階段。",
+      "partial": "已終止 {{count}} 個工作階段；{{remaining}} 個終端分頁無法關閉。",
+      "failed": "操作失敗，請重試。"
     }
   }
 }

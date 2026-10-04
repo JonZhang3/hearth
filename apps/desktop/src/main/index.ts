@@ -1,3 +1,5 @@
+import { restartManagedRuntime, ResourceManagementQueue } from './runtime-restart';
+import { prepareRuntimeForceKill } from './runtime-process-tree';
 import { BrowserShortcutPolicySchema } from '@hearth/contracts';
 import {
   app,
@@ -548,9 +550,44 @@ app.on('second-instance', () => {
   mainWindow.focus();
 });
 
-/**
- * Starts the isolated application runtime and tracks its lifecycle.
- */
+const resourceManagement = new ResourceManagementQueue();
+let manualRuntimeRestart = false;
+
+async function restartApplicationRuntime() {
+  manualRuntimeRestart = true;
+  if (restartTimer) clearTimeout(restartTimer);
+  restartTimer = undefined;
+  const child = runtimeProcess;
+  const client = runtimeClient;
+  try {
+    let forceKill: Awaited<ReturnType<typeof prepareRuntimeForceKill>> | undefined;
+    return await restartManagedRuntime({
+      child,
+      prepareForceKill: async () => {
+        if (child?.pid) forceKill = await prepareRuntimeForceKill(child.pid);
+      },
+      flush: async () => client?.request('runtime.flush', {}, 3_000),
+      owns: (target) => runtimeProcess === target,
+      forceKill: async () => forceKill?.(() => runtimeProcess === child),
+      quitting: () => quitting,
+      start: () => {
+        restartAttempt = 0;
+        startRuntime();
+      },
+      ready: async () => {
+        await requireRuntimeClient(15_000);
+        if (!activeRuntimeInstanceId) throw new Error('Runtime restart was interrupted.');
+        return activeRuntimeInstanceId;
+      },
+    });
+  } finally {
+    manualRuntimeRestart = false;
+    // A failed replacement still retains the normal supervised recovery path.
+    if (!quitting && !runtimeProcess && !restartTimer) restartTimer = setTimeout(startRuntime, 250);
+  }
+}
+
+/** Starts the isolated application Runtime and tracks its lifecycle. */
 function startRuntime(): void {
   const child = utilityProcess.fork(path.join(__dirname, 'runtime.js'), [], {
     serviceName: 'Hearth Runtime',
@@ -575,7 +612,7 @@ function startRuntime(): void {
   );
 
   child.on('message', (message: unknown) => {
-    if (isRuntimeReadyEvent(message)) {
+    if (runtimeProcess === child && isRuntimeReadyEvent(message)) {
       const recovering = runtimeReadyCount > 0;
       runtimeReadyCount += 1;
       terminalLinkAccess.clear();
@@ -625,6 +662,7 @@ function startRuntime(): void {
   });
 
   child.on('exit', (code) => {
+    if (runtimeProcess !== child) return;
     terminalLinkAccess.clear();
     if (runtimeStabilityTimer) {
       clearTimeout(runtimeStabilityTimer);
@@ -649,7 +687,7 @@ function startRuntime(): void {
     }
     activeRuntimeInstanceId = undefined;
     console.info(`Hearth runtime exited with code ${code}.`);
-    if (!quitting) {
+    if (!quitting && !manualRuntimeRestart) {
       const delay = Math.min(10_000, 250 * 2 ** restartAttempt++);
       restartTimer = setTimeout(startRuntime, delay);
     }
@@ -1161,6 +1199,18 @@ function registerDesktopHandlers(): void {
     });
   });
   const sampleApplicationResources = createApplicationResourceSampler(() => app.getAppMetrics());
+  ipcMain.handle('hearth:resources:restart', async (event) => {
+    assertTrustedSender(event);
+    if (quitting) throw new Error('Application is shutting down.');
+    return resourceManagement.run('restart', restartApplicationRuntime);
+  });
+  ipcMain.handle('hearth:resources:terminate-all', async (event) => {
+    assertTrustedSender(event);
+    if (quitting) throw new Error('Application is shutting down.');
+    return resourceManagement.run('terminate', async () =>
+      (await requireRuntimeClient()).request('terminal.terminateAll', {}),
+    );
+  });
   ipcMain.handle('hearth:resources:snapshot', async (event) => {
     assertTrustedSender(event);
     const client = await requireRuntimeClient();

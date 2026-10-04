@@ -5,7 +5,14 @@ import {
 } from '@hearth/contracts';
 import type { ChatAction, ChatActionResult, ChatAttachmentImportResult } from '@hearth/contracts';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import { ResourceUsageSnapshotSchema, type ResourceUsageSnapshot } from '@hearth/contracts';
+import {
+  ResourceUsageSnapshotSchema,
+  ResourceTerminateResultSchema,
+  ResourceRestartResultSchema,
+  type ResourceTerminateResult,
+  type ResourceRestartResult,
+  type ResourceUsageSnapshot,
+} from '@hearth/contracts';
 import {
   AgentNavigationEnvelopeSchema,
   type AgentNavigationEnvelope,
@@ -501,7 +508,11 @@ export interface HearthBrowserApi {
 
 export interface HearthDesktopApi {
   /** Reads resource usage for Runtime-owned processes without exposing process control. */
-  readonly resources: { getSnapshot(): Promise<ResourceUsageSnapshot> };
+  readonly resources: {
+    getSnapshot(): Promise<ResourceUsageSnapshot>;
+    terminateAll(): Promise<ResourceTerminateResult>;
+    restart(): Promise<ResourceRestartResult>;
+  };
   /** Returns the operating system platform hosting the desktop application. */
   getPlatform(): NodeJS.Platform;
   /** Returns the operating system languages in the user's preferred order. */
@@ -1035,6 +1046,12 @@ const desktopApi: HearthDesktopApi = {
   chat,
   browser,
   resources: {
+    terminateAll: async () =>
+      ResourceTerminateResultSchema.parse(
+        await ipcRenderer.invoke('hearth:resources:terminate-all'),
+      ),
+    restart: async () =>
+      ResourceRestartResultSchema.parse(await ipcRenderer.invoke('hearth:resources:restart')),
     getSnapshot: async () =>
       ResourceUsageSnapshotSchema.parse(await ipcRenderer.invoke('hearth:resources:snapshot')),
   },

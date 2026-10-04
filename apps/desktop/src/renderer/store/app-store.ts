@@ -231,6 +231,8 @@ interface WorkspaceSlice {
   workspaceSession?: WorkspaceSession;
   /** Tabs hidden from the workbench while their owned resources finish closing. */
   pendingTabClosures: Record<string, true>;
+  /** Prevents closed Terminal views in inactive Workspaces from reattaching after recovery. */
+  closedTerminalViewKeys: Record<string, true>;
   workspaceLoading: boolean;
   projectsRefreshing: boolean;
   workspaceError?: string;
@@ -1783,6 +1785,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     application: undefined,
     workspaceSession: undefined,
     pendingTabClosures: {},
+    closedTerminalViewKeys: {},
     workspaceLoading: true,
     projectsRefreshing: false,
     workspaceError: undefined,

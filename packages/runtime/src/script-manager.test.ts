@@ -59,10 +59,30 @@ function createHarness(interruptScriptRun = () => true) {
     session: () => workspaceSession,
     launches,
     cancelled,
+    terminals,
   };
 }
 
 describe('ScriptManager', () => {
+  test('rolls back a rejected launch so a later retry creates a real run', () => {
+    const harness = createHarness();
+    const register = harness.terminals.registerScriptLaunch;
+    harness.terminals.registerScriptLaunch = () => {
+      throw new Error('Terminal management is in progress.');
+    };
+    const input = {
+      scriptId: harness.scriptId,
+      workspaceId: harness.workspaceId,
+      targetGroupId: harness.session().focusedGroupId,
+    };
+    expect(() => harness.manager.run(input)).toThrow('management is in progress');
+    expect(harness.manager.listRuns()).toHaveLength(0);
+    expect(harness.session().tabs).toHaveLength(0);
+    harness.terminals.registerScriptLaunch = register;
+    expect(harness.manager.run(input).disposition).toBe('created');
+    expect(harness.manager.listRuns()).toHaveLength(1);
+    expect(harness.session().tabs).toHaveLength(1);
+  });
   test('preserves multiline command syntax before terminal injection', () => {
     const harness = createHarness();
     const command = `cat <<'EOF'

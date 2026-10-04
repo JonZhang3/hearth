@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ProjectWithWorkspacesSchema } from '@hearth/contracts';
 import { createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';
+import { applyTerminatedTerminalTabs } from '../src/renderer/features/resources/terminated-terminal-tabs';
 
 import {
   projectRetainedTerminalViews,
@@ -77,6 +78,47 @@ describe('Terminal hidden view retention', () => {
 
     expect(first.get(key)?.tab).toBe(tab);
     expect(second.get(key)?.tab).toBe(first.get(key)?.tab);
+
+    const otherWorkspace = {
+      ...project.workspaces[0]!,
+      id: 'workspace-2' as typeof session.workspaceId,
+    };
+    const projects = [{ ...project, workspaces: [...project.workspaces, otherWorkspace] }];
+    const active = createWorkspaceSession(otherWorkspace.id);
+    const hidden = projectRetainedTerminalViews(first, projects, active, []);
+    expect(hidden.has(key)).toBe(true);
+    const closures = applyTerminatedTerminalTabs(
+      { workspaceSession: active, closedTerminalViewKeys: {} },
+      [{ workspaceId: session.workspaceId, tabId: tab.id }],
+    );
+    expect(closures.workspaceSession).toBe(active);
+    const removed = projectRetainedTerminalViews(
+      hidden,
+      projects,
+      active,
+      [],
+      new Set(),
+      new Set(),
+      closures.closedTerminalViewKeys,
+    );
+    expect(removed.has(key)).toBe(false);
+    // A stale snapshot must not recreate the closed view during Runtime recovery.
+    expect(
+      projectRetainedTerminalViews(
+        removed,
+        projects,
+        session,
+        [tab.id],
+        new Set(),
+        new Set(),
+        closures.closedTerminalViewKeys,
+      ).has(key),
+    ).toBe(false);
+    const currentClosed = applyTerminatedTerminalTabs(
+      { workspaceSession: session, closedTerminalViewKeys: {} },
+      [{ workspaceId: session.workspaceId, tabId: tab.id }],
+    );
+    expect(currentClosed.workspaceSession?.tabs).toHaveLength(0);
   });
 
   test('keeps views mounted before the cold park delay', () => {

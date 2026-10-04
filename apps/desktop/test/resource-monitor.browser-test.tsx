@@ -1,9 +1,29 @@
 import '../src/renderer/index.css';
+import { TooltipProvider } from '@hearth/ui/components/tooltip';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { ResourceUsageStatus } from '../src/renderer/features/resources/resource-usage-status';
 import { desktopI18n, initializeI18n } from '../src/renderer/i18n';
+import { ProjectWithWorkspacesSchema, WorkspaceIdSchema } from '@hearth/contracts';
+import { createTerminalTab, createWorkspaceSession, insertWorkspaceTab } from '@hearth/core';
+import { RetainedTerminalLayer } from '../src/renderer/features/terminal/retained-terminal-layer';
+import { useAppStore } from '../src/renderer/store/app-store';
+
+function RetainedFixture() {
+  const projects = useAppStore((state) => state.projects);
+  const currentSession = useAppStore((state) => state.workspaceSession);
+  return (
+    <RetainedTerminalLayer
+      projects={projects}
+      currentSession={currentSession}
+      foregroundActive={false}
+      workbenchVisible={true}
+      onDefaultTitleResolved={() => {}}
+      onTitleChange={async () => {}}
+    />
+  );
+}
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(predicate: () => boolean) {
@@ -21,26 +41,107 @@ async function run() {
   await initializeI18n(['en']);
   const root = createRoot(document.getElementById('root')!);
   let switchWorkspace!: (id: string) => void;
+  let showRetained!: () => void;
   function Fixture() {
     const [workspace, setWorkspace] = useState('resource-a');
+    const [retained, setRetained] = useState(false);
+    showRetained = () => setRetained(true);
     switchWorkspace = setWorkspace;
     return (
       <div className="fixed inset-0 flex flex-col bg-background text-foreground">
-        <main className="flex-1 p-6">Resource Monitor verification</main>
+        <main className="relative flex-1 p-6">
+          Resource Monitor verification
+          {retained && <RetainedFixture />}
+        </main>
         <footer className="flex h-8 justify-end">
           <ResourceUsageStatus workspaceId={workspace} />
         </footer>
       </div>
     );
   }
-  flushSync(() => root.render(<Fixture />));
+  flushSync(() =>
+    root.render(
+      <TooltipProvider>
+        <Fixture />
+      </TooltipProvider>,
+    ),
+  );
+  Object.assign(window, {
+    prepareHiddenTerminalTest: async () => {
+      const workspaceId = WorkspaceIdSchema.parse('resource-b');
+      const tab = createTerminalTab({
+        id: 'retained-hidden-tab',
+        paneId: 'retained-hidden-pane',
+        title: 'Retained terminal',
+      });
+      const created = await window.hearth.terminal.create({
+        workspaceId,
+        tabId: tab.id,
+        paneId: tab.activePaneId,
+        target: { kind: 'local' },
+        cwd: { kind: 'workspace' },
+        cols: 80,
+        rows: 24,
+      });
+      const timestamp = new Date().toISOString();
+      const project = ProjectWithWorkspacesSchema.parse({
+        project: {
+          id: 'resource-project',
+          name: 'Resource verification',
+          rootPath: created.session.cwd,
+          vcs: 'none',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+        workspaces: ['resource-a', 'resource-b'].map((id) => ({
+          id,
+          projectId: 'resource-project',
+          path: created.session.cwd,
+          branch: null,
+          head: null,
+          isMainWorktree: id === 'resource-a',
+          availability: 'available',
+        })),
+      });
+      const style = document.createElement('style');
+      style.textContent = '[data-terminal-view-key] { width: 800px; height: 400px; }';
+      document.head.append(style);
+      flushSync(() => {
+        useAppStore.setState({
+          projects: [project],
+          workspaceSession: insertWorkspaceTab(createWorkspaceSession(workspaceId), tab),
+        });
+        showRetained();
+      });
+      await until(() => Boolean(document.querySelector('[data-terminal-view-key] .xterm-screen')));
+      await wait(800);
+      flushSync(() =>
+        useAppStore.setState({
+          workspaceSession: createWorkspaceSession(WorkspaceIdSchema.parse('resource-a')),
+        }),
+      );
+      assert(
+        Boolean(document.querySelector('[data-terminal-view-key]')),
+        'Hidden terminal was not retained',
+      );
+    },
+  });
   await until(() =>
     Boolean(
-      document.querySelector('[data-resource-monitor-trigger]')?.textContent?.includes('MiB'),
+      document.querySelector('[data-resource-monitor-trigger]')?.textContent?.match(/(?:MiB|GiB)/),
     ),
   );
   (document.querySelector('[data-resource-monitor-trigger]') as HTMLButtonElement).click();
   await until(() => document.querySelectorAll('[data-resource-source]').length > 0);
+  await wait(200);
+  assert(
+    document.activeElement?.matches('[data-resource-monitor]'),
+    'Opening must focus the panel',
+  );
+  assert(
+    !document.querySelector('[data-slot="tooltip-content"]'),
+    'Opening unexpectedly displayed an action tooltip',
+  );
   assert(
     document.querySelector('[data-resource-monitor]')?.textContent?.includes('Workspace A'),
     'Workspace A missing',

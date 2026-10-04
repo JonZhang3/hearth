@@ -390,7 +390,9 @@ export class RuntimeHost {
       case 'workspaceSession.listDirtyDrafts':
         return this.sessions.listDirtyDrafts();
       case 'workspaceSession.update':
-        return this.sessions.updateWorkspace(request.params.session);
+        return this.sessions.updateWorkspace(
+          this.terminals.reconcileWorkspace(request.params.session),
+        );
       case 'applicationSession.get':
         return this.sessions.getApplication();
       case 'applicationSession.update':
@@ -737,6 +739,8 @@ export class RuntimeHost {
         return this.terminals.classifyLinkTarget(request.params);
       case 'terminal.resolveLinkTarget':
         return this.terminals.resolveLinkTarget(request.params);
+      case 'terminal.terminateAll':
+        return this.terminals.terminateAll(this.sessions);
       case 'terminal.shutdownAll':
         return this.terminals.shutdownAll();
     }

@@ -1525,6 +1525,19 @@
       "main": "主进程",
       "renderer": "渲染器",
       "other": "其他"
+    },
+    "actions": {
+      "restart": "重启守护进程",
+      "terminate": "终止所有会话",
+      "restartDescription": "重启后，终端任务和正在进行的对话将停止。项目和聊天记录会保留。",
+      "terminateDescription": "将关闭所有终端及其中运行的任务，不影响聊天。",
+      "cancel": "取消",
+      "confirm": "确认",
+      "working": "处理中…",
+      "restarted": "Runtime 已重启。",
+      "terminated": "已终止 {{count}} 个会话。",
+      "partial": "已终止 {{count}} 个会话；{{remaining}} 个终端标签未能关闭。",
+      "failed": "操作失败，请重试。"
     }
   }
 }

@@ -1525,6 +1525,19 @@
       "main": "メインプロセス",
       "renderer": "レンダラー",
       "other": "その他"
+    },
+    "actions": {
+      "restart": "デーモンを再起動",
+      "terminate": "すべてのセッションを終了",
+      "restartDescription": "再起動すると、ターミナルのタスクと進行中の会話が停止します。プロジェクトとチャット履歴は保持されます。",
+      "terminateDescription": "すべてのターミナルと実行中のタスクを終了します。チャットには影響しません。",
+      "cancel": "キャンセル",
+      "confirm": "確認",
+      "working": "処理中…",
+      "restarted": "Runtime を再起動しました。",
+      "terminated": "{{count}} 件のセッションを終了しました。",
+      "partial": "{{count}} 件を終了しました。{{remaining}} 件のターミナルタブを閉じられませんでした。",
+      "failed": "操作に失敗しました。もう一度お試しください。"
     }
   }
 }

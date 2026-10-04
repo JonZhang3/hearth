@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ResourceUsageSnapshot } from '@hearth/contracts';
 
 /** Polling belongs to this small surface, never to the workbench's shared rendering state. */
 export function useResourceUsage(expanded: boolean) {
   const [snapshot, setSnapshot] = useState<ResourceUsageSnapshot>();
   const [failed, setFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision((value) => value + 1), []);
   const pending = useRef<Promise<ResourceUsageSnapshot> | undefined>(undefined);
 
   useEffect(() => {
@@ -75,7 +77,7 @@ export function useResourceUsage(expanded: boolean) {
       stopRuntimeListener();
       stopResumeListener();
     };
-  }, [expanded]);
+  }, [expanded, revision]);
 
-  return { snapshot, failed };
+  return { snapshot, failed, refresh };
 }

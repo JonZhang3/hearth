@@ -8,6 +8,8 @@ import {
   TerminalTabIdSchema,
   WorkspaceIdSchema,
 } from '@hearth/contracts';
+import { SessionSnapshotStore } from '../../../packages/runtime/src/session-store';
+import { registerRuntimeSignalHandlers } from '../src/runtime-signals';
 import { RuntimeStorage } from '../../../packages/runtime/src/storage';
 import { TerminalManager } from '../../../packages/runtime/src/terminal-manager';
 import type { AgentSessionBridge } from '../../../packages/runtime/src/agent-session-bridge';
@@ -22,7 +24,8 @@ import type { RuntimeHost } from '../../../packages/runtime/src/host';
 // The fixture uses real PTYs and SQLite in an isolated UtilityProcess, with no Provider launches.
 const directory = process.env.HEARTH_RESOURCE_TEST_DIR!;
 const storage = new RuntimeStorage(join(directory, 'test.sqlite3'));
-const runtimeId = RuntimeInstanceIdSchema.parse('resource-test-runtime');
+const runtimeId = RuntimeInstanceIdSchema.parse(crypto.randomUUID());
+const snapshots = new SessionSnapshotStore(storage);
 const events = new RuntimeEventBus(runtimeId);
 // Agent hooks are outside this fixture's scope. Never start the real bridge: it reconciles user CLI settings.
 const bridge = {
@@ -65,7 +68,7 @@ storage.saveProject({
 });
 const workspaces = ['a', 'b'].map((suffix) => {
   const path = join(directory, suffix);
-  mkdirSync(path);
+  mkdirSync(path, { recursive: true });
   return {
     id: WorkspaceIdSchema.parse(`resource-${suffix}`),
     projectId,
@@ -96,9 +99,11 @@ async function start() {
   }
   const deadline = Date.now() + 15000;
   while (
-    !(await monitor.getSnapshot()).workspaces.every((workspace) =>
-      workspace.sources[0]?.processes.some((process) => process.name === 'sleep'),
-    )
+    !(await monitor.getSnapshot()).workspaces
+      .filter((workspace) => ['resource-a', 'resource-b'].includes(workspace.workspaceId))
+      .every((workspace) =>
+        workspace.sources[0]?.processes.some((process) => process.name === 'sleep'),
+      )
   ) {
     if (Date.now() > deadline) throw new Error('PTY command did not start');
     await delay(1100);
@@ -137,6 +142,21 @@ async function start() {
         {
           events,
           handle: (request) => {
+            if (request.method === 'terminal.terminateAll')
+              return terminals.terminateAll(snapshots);
+            if (request.method === 'terminal.create') return terminals.create(request.params);
+            if (request.method === 'terminal.getSnapshot')
+              return terminals.getSnapshot(request.params);
+            if (request.method === 'terminal.ready') return terminals.ready(request.params);
+            if (request.method === 'terminal.resize') return terminals.resize(request.params);
+            if (request.method === 'terminal.ackData') return terminals.acknowledge(request.params);
+            if (request.method === 'terminal.setVisibility')
+              return terminals.setVisibility(request.params);
+            if (request.method === 'runtime.flush') {
+              snapshots.flush();
+              terminals.flush();
+              return null;
+            }
             if (request.method !== 'resources.getSnapshot') throw new Error('Unexpected test RPC');
             return monitor.getSnapshot(request.params.applicationProcesses);
           },
@@ -145,17 +165,22 @@ async function start() {
       ).start();
     }
     if (event.data?.type === 'shutdown') {
-      await monitor.close();
-      await terminals.closeAll();
-      events.close();
-      storage.close();
+      await shutdown();
       process.exit(0);
     }
   });
   // Let the startup-only snapshot expire before the host adds native application metrics.
   await delay(1100);
-  process.parentPort!.postMessage({ type: 'ready' });
+  process.parentPort!.postMessage({ type: 'ready', runtimeInstanceId: runtimeId });
 }
+async function shutdown() {
+  await monitor.close();
+  await terminals.closeAll();
+  snapshots.close();
+  events.close();
+  storage.close();
+}
+registerRuntimeSignalHandlers(process, shutdown);
 void start().catch((error) => {
   console.error(error);
   process.exit(1);

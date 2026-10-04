@@ -1,3 +1,4 @@
+import type { ResourceTerminateResult } from '@hearth/contracts';
 import { removeWorkspaceTabFromSession } from '@hearth/core';
 import { randomUUID } from 'node:crypto';
 import { access } from 'node:fs/promises';
@@ -213,6 +214,8 @@ export class TerminalManager {
   private recoveryAuditRunning = false;
   // Shutdown owns recovery checkpoints once process teardown can begin.
   private shuttingDown = false;
+  private termination?: Promise<ResourceTerminateResult>;
+  private readonly retiredTabs = new Set<string>();
   private scriptLifecycle?: TerminalScriptLifecycle;
 
   constructor(
@@ -357,6 +360,12 @@ export class TerminalManager {
   registerScriptLaunch(
     input: Pick<TerminalCreateParams, 'workspaceId' | 'tabId' | 'paneId'> & PendingScriptLaunch,
   ): void {
+    if (this.termination || this.shuttingDown)
+      throw new HearthRuntimeError(
+        'TERMINAL_SERVICE_BUSY',
+        'Terminal management is in progress.',
+        true,
+      );
     this.pendingScriptLaunches.set(this.paneKey(input), {
       runId: input.runId,
       command: input.command,
@@ -464,6 +473,12 @@ export class TerminalManager {
     sessions: SessionSnapshotStore,
     title: string,
   ): TerminalProviderTabCreateResult {
+    if (this.termination || this.shuttingDown)
+      throw new HearthRuntimeError(
+        'TERMINAL_SERVICE_BUSY',
+        'Terminal management is in progress.',
+        true,
+      );
     const workspace = this.storage.getWorkspace(input.workspaceId);
     if (!workspace || workspace.availability !== 'available') {
       throw new HearthRuntimeError(
@@ -505,6 +520,16 @@ export class TerminalManager {
   }
 
   async create(input: TerminalCreateParams): Promise<TerminalCreateResult> {
+    if (
+      this.termination ||
+      this.shuttingDown ||
+      this.retiredTabs.has(`${input.workspaceId}\0${input.tabId}`)
+    )
+      throw new HearthRuntimeError(
+        'TERMINAL_SERVICE_BUSY',
+        'Terminal management is in progress.',
+        true,
+      );
     const paneKey = this.paneKey(input);
     const existingId = this.sessionsByPane.get(paneKey);
     const existing = existingId ? this.sessions.get(existingId) : undefined;
@@ -955,6 +980,90 @@ export class TerminalManager {
       resolution.cwd,
       this.storage.listProjects().flatMap(({ workspaces }) => workspaces),
     );
+  }
+
+  /** Late Renderer persistence cannot resurrect a terminal surface retired by bulk management. */
+  reconcileWorkspace(session: WorkspaceSession): WorkspaceSession {
+    let result = session;
+    for (const tab of session.tabs)
+      if (tab.kind === 'terminal' && this.retiredTabs.has(`${session.workspaceId}\0${tab.id}`))
+        result = removeWorkspaceTabFromSession(result, tab.id) ?? result;
+    return result;
+  }
+
+  /** Ends the current inventory without disabling subsequent Terminal creation. */
+  terminateAll(snapshots: SessionSnapshotStore): Promise<ResourceTerminateResult> {
+    if (this.termination) return this.termination;
+    const targets = new Map<
+      string,
+      { workspaceId: TerminalSession['workspaceId']; tabId: TerminalSession['tabId'] }
+    >();
+    for (const workspace of snapshots.listWorkspaces())
+      for (const tab of workspace.tabs)
+        if (tab.kind === 'terminal')
+          targets.set(`${workspace.workspaceId}\0${tab.id}`, {
+            workspaceId: workspace.workspaceId,
+            tabId: tab.id as TerminalSession['tabId'],
+          });
+    for (const { session } of this.sessions.values())
+      targets.set(`${session.workspaceId}\0${session.tabId}`, {
+        workspaceId: session.workspaceId,
+        tabId: session.tabId,
+      });
+    // Defer work until the admission guard is installed, including in-flight creates.
+    const operation = Promise.resolve().then(async () => {
+      await Promise.allSettled([...this.creates.values()]);
+      const original = [...this.sessions.values()].map(({ session }) => session);
+      for (const session of original)
+        targets.set(`${session.workspaceId}\0${session.tabId}`, {
+          workspaceId: session.workspaceId,
+          tabId: session.tabId,
+        });
+      const closedTabs: ResourceTerminateResult['closedTabs'] = [];
+      let remainingTabs = 0;
+      await Promise.all(
+        [...targets.values()].map(async (target) => {
+          try {
+            await this.closeTab({ ...target, confirmedRunningProcess: true });
+            const current = snapshots.getWorkspace(target.workspaceId);
+            const next = removeWorkspaceTabFromSession(current, target.tabId);
+            this.retiredTabs.add(`${target.workspaceId}\0${target.tabId}`);
+            if (next) snapshots.updateWorkspace(next);
+            closedTabs.push(target);
+          } catch {
+            remainingTabs++;
+            // A rejected close promise must not permanently prevent a later retry.
+            for (const managed of this.sessions.values())
+              if (
+                managed.session.workspaceId === target.workspaceId &&
+                managed.session.tabId === target.tabId &&
+                managed.session.state !== 'exited'
+              )
+                managed.closePromise = undefined;
+          }
+        }),
+      );
+      snapshots.flush();
+      return {
+        closedTabs,
+        remainingTabs,
+        sessions: original.map((session) => ({
+          sessionId: session.id,
+          state:
+            !this.sessions.has(session.id) ||
+            this.sessions.get(session.id)?.session.state === 'exited'
+              ? ('exited' as const)
+              : ('closing' as const),
+        })),
+      };
+    });
+    this.termination = operation;
+    void operation
+      .finally(() => {
+        if (this.termination === operation) this.termination = undefined;
+      })
+      .catch(() => undefined);
+    return operation;
   }
 
   async shutdownAll(): Promise<TerminalShutdownAllResult> {

@@ -498,7 +498,12 @@ describe('agent session recovery', () => {
       JSON.stringify({ statusLine: { type: 'command', command: '/usr/local/bin/my-statusline' } }),
     );
     const probe: AgentRuntimeProbe = {
-      environment: { CLAUDE_CONFIG_DIR: claudeHome },
+      environment: {
+        CLAUDE_CONFIG_DIR: claudeHome,
+        CODEX_HOME: join(directory, 'codex'),
+        OPENCODE_CONFIG_DIR: join(directory, 'opencode'),
+        PI_CODING_AGENT_DIR: join(directory, 'pi'),
+      },
       executables: { claude: '/bin/sh' },
     };
     try {

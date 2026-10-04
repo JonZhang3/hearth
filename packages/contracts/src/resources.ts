@@ -64,3 +64,13 @@ export const ResourceUsageSnapshotSchema = z.object({
   shared: z.array(ResourceSourceSchema),
 });
 export type ResourceUsageSnapshot = z.infer<typeof ResourceUsageSnapshotSchema>;
+
+/** Batch termination reports only the sessions and surfaces targeted when the operation began. */
+export const ResourceTerminateResultSchema = z.object({
+  sessions: z.array(z.object({ sessionId: z.string(), state: z.enum(['exited', 'closing']) })),
+  closedTabs: z.array(z.object({ workspaceId: z.string(), tabId: z.string() })),
+  remainingTabs: z.number().int().nonnegative(),
+});
+export type ResourceTerminateResult = z.infer<typeof ResourceTerminateResultSchema>;
+export const ResourceRestartResultSchema = z.object({ runtimeInstanceId: z.string() });
+export type ResourceRestartResult = z.infer<typeof ResourceRestartResultSchema>;

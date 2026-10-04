@@ -144,14 +144,14 @@ export class ScriptManager implements TerminalScriptLifecycle {
     });
     const tab = createTerminalTab({ id: tabId, paneId, title: script.name });
     this.runs.set(run.id, run);
-    this.terminals.registerScriptLaunch({
-      workspaceId: input.workspaceId,
-      tabId,
-      paneId,
-      runId,
-      command: script.command,
-    });
     try {
+      this.terminals.registerScriptLaunch({
+        workspaceId: input.workspaceId,
+        tabId,
+        paneId,
+        runId,
+        command: script.command,
+      });
       const workspaceSession = this.sessions.updateWorkspace(
         insertWorkspaceTab(current, tab, input.targetGroupId),
       );

@@ -3772,3 +3772,31 @@ test('streaming emits bounded append events and retains durable full projections
     events.close();
   }
 });
+
+test('Runtime close flushes received content and interrupts active resident Chats before disposal', async () => {
+  const active = ThreadIdSchema.parse('active-at-restart');
+  const idle = ThreadIdSchema.parse('idle-at-restart');
+  const calls: string[] = [];
+  const storage = {
+    getChatThread: (id: ThreadId) => ({ status: id === active ? 'running' : 'idle' }),
+  };
+  const bus = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('runtime-close-test'));
+  const manager = new ChatManager(storage as never, { list: () => [] } as never, bus);
+  const internals = manager as unknown as {
+    sessions: { residentSessions(): unknown[] };
+    closed: boolean;
+    flushContent(): void;
+  };
+  internals.sessions.residentSessions = () => [{ threadId: active }, { threadId: idle }];
+  internals.flushContent = () => {
+    calls.push('flush');
+  };
+  manager.interrupt = async (id) => {
+    expect(internals.closed).toBeTrue();
+    calls.push(id);
+    return {} as never;
+  };
+  await manager.close();
+  expect(calls).toEqual(['flush', active, 'flush']);
+  bus.close();
+});

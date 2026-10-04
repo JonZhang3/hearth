@@ -14,6 +14,9 @@ import {
   type TerminalRetentionView,
 } from './terminal-view-retention';
 import { visibleWorkspaceTabIds } from '../shell/workspace-tab-surfaces';
+import { useAppStore } from '../../store/app-store';
+import { terminalViewKey } from '../resources/terminated-terminal-tabs';
+export { terminalViewKey } from '../resources/terminated-terminal-tabs';
 
 export interface RetainedTerminalView {
   key: string;
@@ -30,11 +33,6 @@ interface RetainedTerminalLayerProps {
   workbenchVisible: boolean;
   onDefaultTitleResolved: (workspaceId: WorkspaceId, tabId: string, title: string) => void;
   onTitleChange: (workspaceId: WorkspaceId, tabId: string, title: string) => Promise<void>;
-}
-
-/** Builds a collision-free Renderer identity without changing persisted tab identifiers. */
-export function terminalViewKey(workspaceId: WorkspaceId, tabId: string): string {
-  return `${workspaceId}\0${tabId}`;
 }
 
 /** Narrows recoverable Workspace entries to concrete Terminal tabs. */
@@ -71,6 +69,7 @@ export function projectRetainedTerminalViews(
   visibleTabIds: readonly string[],
   closingTabIds: ReadonlySet<string> = new Set(),
   closedTabIds: ReadonlySet<string> = new Set(),
+  closedViewKeys: Readonly<Record<string, true>> = {},
 ): Map<string, RetainedTerminalView> {
   const workspacePaths = new Map<WorkspaceId, string>();
   for (const project of projects) {
@@ -79,7 +78,10 @@ export function projectRetainedTerminalViews(
 
   const next = new Map(
     [...retained].filter(
-      ([, view]) => workspacePaths.has(view.workspaceId) && !closedTabIds.has(view.tab.id),
+      ([key, view]) =>
+        workspacePaths.has(view.workspaceId) &&
+        !closedTabIds.has(view.tab.id) &&
+        !closedViewKeys[key],
     ),
   );
   if (!currentSession) return next;
@@ -102,6 +104,7 @@ export function projectRetainedTerminalViews(
     const tab = currentTabsById.get(tabId);
     if (!tab) continue;
     const key = terminalViewKey(currentSession.workspaceId, tab.id);
+    if (closedViewKeys[key]) continue;
     next.set(key, {
       key,
       workspaceId: currentSession.workspaceId,
@@ -202,6 +205,7 @@ function RetainedTerminalLayerComponent({
   onDefaultTitleResolved,
   onTitleChange,
 }: RetainedTerminalLayerProps) {
+  const closedViewKeys = useAppStore((state) => state.closedTerminalViewKeys);
   const [retained, setRetained] = useState<Map<string, RetainedTerminalView>>(() => new Map());
   const [parkReadyKeys, setParkReadyKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [parkingRevision, setParkingRevision] = useState(0);
@@ -231,8 +235,9 @@ function RetainedTerminalLayerComponent({
         visibleTabIds,
         hiddenTabIds,
         closedTabIds,
+        closedViewKeys,
       ),
-    [closedTabIds, currentSession, hiddenTabIds, projects, retained, visibleTabIds],
+    [closedTabIds, closedViewKeys, currentSession, hiddenTabIds, projects, retained, visibleTabIds],
   );
   const viewList = useMemo(() => [...views.values()], [views]);
   const activeWorkspaceId = workbenchVisible ? currentSession?.workspaceId : undefined;

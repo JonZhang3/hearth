@@ -48,6 +48,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { notifySyncTerminalFit, onSyncTerminalFit } from '../../terminal-fit-events';
 import { useAppStore } from '../../store/app-store';
+import { terminalViewKey } from '../resources/terminated-terminal-tabs';
 import { useTheme } from '../../theme/theme-provider';
 import { SCROLLBAR_TRACK_SIZE } from '../../theme/scrollbar-state';
 import { createScrollbarActivity } from '../../theme/scrollbar-activity';
@@ -1030,7 +1031,11 @@ export function TerminalTabView({
 
     const attach = async (config: TerminalPaneConfig) => {
       await waitForInitialGeometry();
-      if (disposed) return;
+      if (
+        disposed ||
+        useAppStore.getState().closedTerminalViewKeys[terminalViewKey(workspaceId, tab.id)]
+      )
+        return;
       const created = await window.hearth.terminal.create({
         workspaceId,
         tabId: tab.id,

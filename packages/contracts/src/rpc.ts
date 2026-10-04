@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { ApplicationResourceProcessSchema, ResourceUsageSnapshotSchema } from './resources.ts';
+import {
+  ApplicationResourceProcessSchema,
+  ResourceUsageSnapshotSchema,
+  ResourceTerminateResultSchema,
+} from './resources.ts';
 import {
   ChatActionSchema,
   ChatActionResultSchema,
@@ -491,6 +495,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('terminal.classifyLinkTarget', TerminalClassifyLinkTargetParamsSchema),
   request('terminal.resolveLinkTarget', TerminalResolveLinkTargetParamsSchema),
   request('terminal.shutdownAll', EmptyParamsSchema),
+  request('terminal.terminateAll', EmptyParamsSchema),
 ]);
 export type RuntimeRequest = z.infer<typeof RuntimeRequestSchema>;
 export type RuntimeMethod = RuntimeRequest['method'];
@@ -660,6 +665,7 @@ export const RuntimeResultSchemas = {
   'terminal.classifyLinkTarget': TerminalLinkClassificationSchema,
   'terminal.resolveLinkTarget': TerminalLinkTargetSchema,
   'terminal.shutdownAll': TerminalShutdownAllResultSchema,
+  'terminal.terminateAll': ResourceTerminateResultSchema,
 } satisfies Record<RuntimeMethod, z.ZodType>;
 
 export type RuntimeResult<M extends RuntimeMethod> = z.infer<(typeof RuntimeResultSchemas)[M]>;
