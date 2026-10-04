@@ -2866,6 +2866,8 @@ export class RuntimeStorage {
       // Queue consumption must never erase a draft entered while the preceding Turn was running.
       const clearDraft =
         visibleUserMessage &&
+        // Plan implementation is an independent command, not a submission of the Composer draft.
+        !input.message.document?.sourcePlan &&
         !input.queuedMessageId &&
         (input.expectedDraftRevision === undefined ||
           input.expectedDraftRevision === current.draftRevision);

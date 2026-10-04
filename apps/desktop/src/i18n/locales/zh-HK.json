@@ -33,6 +33,7 @@
   "planUi": {
     "label": "計畫",
     "generating": "正在產生計畫…",
+    "implementationFailed": "無法開始實施計劃，請重試。",
     "implementQuestion": "實施此計畫？",
     "implementCurrent": "是，實施此計畫",
     "implementNew": "是，在新 Chat 中實施此計畫",

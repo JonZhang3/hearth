@@ -33,6 +33,7 @@
   "planUi": {
     "label": "Plan",
     "generating": "Generating plan…",
+    "implementationFailed": "Could not start implementing the plan. Please try again.",
     "implementQuestion": "Implement this plan?",
     "implementCurrent": "Yes, implement this plan",
     "implementNew": "Yes, implement in a new Chat",

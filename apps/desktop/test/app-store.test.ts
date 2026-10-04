@@ -31,6 +31,7 @@ import {
   insertWorkspacePreviewTab,
   insertWorkspaceTab,
   moveWorkspaceTab,
+  removeWorkspaceTabFromSession,
 } from '@hearth/core';
 
 import {
@@ -4617,4 +4618,442 @@ test('snapshot count and byte budgets do not evict mounted consumers', () => {
   expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.snapshot).toBe(big);
   release();
   expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.snapshot).toBeUndefined();
+});
+
+describe('Independent Plan implementation', () => {
+  const planId = 'plan-independent' as ChatMessageId;
+  const targetId = 'thread-plan-target' as ThreadId;
+  const originalWindow = globalThis.window;
+  let sent: Array<import('@hearth/contracts').ChatSendInput>;
+  let source: ChatThreadSnapshot;
+  let target: ChatThreadSnapshot;
+  let draftDocument: import('@hearth/contracts').ChatDraftDocument;
+
+  afterEach(() => {
+    if (originalWindow === undefined) delete (globalThis as { window?: Window }).window;
+    else Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+  });
+
+  function setup(
+    options: {
+      sendFails?: boolean;
+      configureFails?: boolean;
+      createFails?: boolean;
+      pinFails?: boolean;
+      removeFails?: boolean;
+    } = {},
+  ) {
+    sent = [];
+    draftDocument = { version: 1, contexts: [], images: [], files: [] };
+    source = chatSnapshot(0, 'Keep my feedback');
+    source.thread = {
+      ...source.thread,
+      providerInstanceId: 'codex' as ProviderInstanceId,
+      modelId: 'gpt-5',
+      interactionMode: 'plan',
+      draftDocument,
+    };
+    source.activePlan = ChatMessageSchema.parse({
+      id: planId,
+      threadId: CHAT_THREAD_ID,
+      role: 'assistant',
+      content: '### Complete the task',
+      proposedPlan: true,
+      status: 'done',
+      ordinal: 0,
+      createdAt: new Date(0).toISOString(),
+      updatedAt: new Date(0).toISOString(),
+    });
+    source.messages = [source.activePlan];
+    target = {
+      ...chatSnapshot(),
+      thread: {
+        ...source.thread,
+        id: targetId,
+        interactionMode: 'default',
+        draft: '',
+        draftDocument: undefined,
+      },
+      messages: [],
+      activePlan: undefined,
+    };
+    const session = insertWorkspacePreviewTab(
+      createWorkspaceSession(WORKSPACE_ID),
+      chatSession().tab,
+    );
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          updateWorkspaceSession: async (next: WorkspaceSession) => {
+            if (options.pinFails) throw new Error('Pinning failed');
+            return next;
+          },
+          chat: {
+            get: async (id: ThreadId) => (id === CHAT_THREAD_ID ? source : target),
+            manage: async (input: { threadId: ThreadId }) => {
+              if (options.removeFails) throw new Error('Removal failed');
+              return {
+                thread: input.threadId === CHAT_THREAD_ID ? source.thread : target.thread,
+                workspaceSession: removeWorkspaceTabFromSession(
+                  useAppStore.getState().workspaceSession!,
+                  input.threadId === CHAT_THREAD_ID ? 'chat-tab' : 'plan-target-tab',
+                ),
+              };
+            },
+            updateConfiguration: async () => {
+              if (options.configureFails) throw new Error('Configuration failed');
+              source = {
+                ...source,
+                snapshotSequence: 1,
+                thread: { ...source.thread, interactionMode: 'default' },
+              };
+              return source;
+            },
+            createTab: async (input: { openMode: 'preview' | 'pinned' }) => {
+              if (options.createFails) throw new Error('Creation failed');
+              const currentSession = useAppStore.getState().workspaceSession!;
+              const newTab = { ...chatSession().tab, id: 'plan-target-tab', threadId: targetId };
+              return {
+                snapshot: target,
+                workspaceSession:
+                  input.openMode === 'pinned'
+                    ? insertWorkspaceTab(currentSession, newTab)
+                    : insertWorkspacePreviewTab(currentSession, newTab),
+              };
+            },
+            send: async (input: import('@hearth/contracts').ChatSendInput) => {
+              sent.push(input);
+              if (options.sendFails) throw new Error('Submission failed');
+              return { commandId: input.commandId, sequence: 1, disposition: 'started' };
+            },
+          },
+        },
+      },
+    });
+    useAppStore.setState({
+      workspaceSession: session,
+      chatThreads: {
+        [CHAT_THREAD_ID]: {
+          snapshot: source,
+          draft: source.thread.draft,
+          draftDocument,
+          draftDirty: true,
+          draftSaving: false,
+          loading: false,
+          status: 'idle',
+          observedSequence: 0,
+        },
+      },
+    });
+  }
+
+  function project(
+    snapshot: ChatThreadSnapshot,
+    messages?: import('@hearth/contracts').ChatMessage[],
+  ) {
+    useAppStore.getState().applyChatUpdated({
+      eventId: crypto.randomUUID(),
+      type: 'chat.updated',
+      createdAt: new Date().toISOString(),
+      workspaceId: WORKSPACE_ID,
+      threadId: snapshot.thread.id,
+      sequence: 2,
+      thread: snapshot.thread,
+      messages,
+      summaryChange: 'immediate',
+    });
+  }
+
+  test('hides immediately, fences duplicate clicks, and submits without writing the draft', async () => {
+    setup();
+    const operation = useAppStore
+      .getState()
+      .implementChatPlan(CHAT_THREAD_ID, planId, source.activePlan!.content, false);
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.planSubmission?.messageId).toBe(
+      planId,
+    );
+    await useAppStore
+      .getState()
+      .implementChatPlan(CHAT_THREAD_ID, planId, source.activePlan!.content, false);
+    await operation;
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.content).toBe('Proceed with the plan above.');
+    expect(sent[0]?.allowQueue).toBe(false);
+    expect(sent[0]?.document?.sourcePlan).toEqual({ threadId: CHAT_THREAD_ID, messageId: planId });
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('Keep my feedback');
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draftDocument).toBe(draftDocument);
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.planSubmission).toBeDefined();
+    project({
+      ...source,
+      thread: {
+        ...source.thread,
+        implementedPlans: [
+          {
+            messageId: planId,
+            targetThreadId: CHAT_THREAD_ID,
+            targetMessageId: sent[0]!.messageId,
+          },
+        ],
+      },
+    });
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.planSubmission).toBeUndefined();
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.mutation).toBeUndefined();
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('Keep my feedback');
+  });
+
+  for (const failure of ['configureFails', 'sendFails', 'createFails', 'pinFails'] as const) {
+    test(`restores the source decision after ${failure}`, async () => {
+      setup({ [failure]: true });
+      await useAppStore
+        .getState()
+        .implementChatPlan(
+          CHAT_THREAD_ID,
+          planId,
+          source.activePlan!.content,
+          failure === 'createFails' || failure === 'pinFails',
+        );
+      const state = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!;
+      expect(state.planSubmission).toBeUndefined();
+      expect(state.planSubmissionError?.messageId).toBe(planId);
+      expect(state.error).toBeUndefined();
+      expect(state.draft).toBe('Keep my feedback');
+      expect(state.draftDocument).toBe(draftDocument);
+    });
+  }
+
+  test('new Chat submission failure returns to the pinned source and keeps the destination', async () => {
+    setup({ sendFails: true });
+    await useAppStore
+      .getState()
+      .implementChatPlan(CHAT_THREAD_ID, planId, source.activePlan!.content, true);
+    const state = useAppStore.getState();
+    expect(state.workspaceSession?.activeTabId).toBe('chat-tab');
+    expect(state.workspaceSession?.tabs.some((tab) => tab.id === 'plan-target-tab')).toBe(true);
+    expect(state.chatThreads[CHAT_THREAD_ID]?.planSubmissionError?.message).toBe(
+      'Submission failed',
+    );
+    expect(state.chatThreads[CHAT_THREAD_ID]?.draftDocument).toBe(draftDocument);
+    expect(sent[0]?.threadId).toBe(targetId);
+    expect(sent[0]?.content).toBe(`Implement the following plan:\n\n${source.activePlan!.content}`);
+    expect(state.chatThreads[targetId]?.mutation).toBeUndefined();
+  });
+
+  test('new Chat startup success settles the source and later execution failures do not restore it', async () => {
+    setup();
+    await useAppStore
+      .getState()
+      .implementChatPlan(CHAT_THREAD_ID, planId, source.activePlan!.content, true);
+    const input = sent[0]!;
+    project({
+      ...source,
+      thread: {
+        ...source.thread,
+        implementedPlans: [
+          { messageId: planId, targetThreadId: targetId, targetMessageId: input.messageId },
+        ],
+      },
+    });
+    const failed = ChatMessageSchema.parse({
+      id: input.messageId,
+      threadId: input.threadId,
+      role: 'user',
+      content: input.content,
+      status: 'failed',
+      ordinal: 1,
+      createdAt: input.createdAt,
+      updatedAt: input.createdAt,
+    });
+    project({ ...target, thread: { ...target.thread, status: 'failed' } }, [failed]);
+    const state = useAppStore.getState();
+    expect(state.chatThreads[CHAT_THREAD_ID]?.planSubmission).toBeUndefined();
+    expect(state.chatThreads[CHAT_THREAD_ID]?.planSubmissionError).toBeUndefined();
+    expect(state.chatThreads[CHAT_THREAD_ID]?.draftDocument).toBe(draftDocument);
+    expect(state.chatThreads[targetId]?.mutation).toBeUndefined();
+    expect(state.workspaceSession?.activeTabId).toBe('plan-target-tab');
+  });
+
+  for (const removeFails of [false, true]) {
+    test(`handles source removal during destination startup (removal fails: ${removeFails})`, async () => {
+      setup({ removeFails });
+      await useAppStore
+        .getState()
+        .implementChatPlan(CHAT_THREAD_ID, planId, source.activePlan!.content, true);
+      const input = sent[0]!;
+      const summary = WorkspaceAgentSummarySchema.parse({
+        kind: 'chat',
+        threadId: CHAT_THREAD_ID,
+        workspaceId: WORKSPACE_ID,
+        title: 'Plan source',
+        tabId: 'chat-tab',
+        providerKind: 'codex',
+        providerInstanceId: 'codex',
+        modelId: 'gpt-5',
+        activity: 'idle',
+        createdAt: new Date(0).toISOString(),
+        updatedAt: new Date(0).toISOString(),
+        sortAt: new Date(0).toISOString(),
+        lastResponseAt: null,
+        completionId: null,
+        sequence: 1,
+      });
+      const removal = useAppStore.getState().manageAgent(summary, 'remove');
+      if (removeFails) {
+        await expect(removal).rejects.toThrow('Removal failed');
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.planSubmission).toBeDefined();
+        expect(useAppStore.getState().chatThreads[targetId]?.mutation).toBe('send');
+        return;
+      }
+      await removal;
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toBeUndefined();
+      expect(useAppStore.getState().chatThreads[targetId]?.mutation).toBeUndefined();
+      expect(useAppStore.getState().chatThreads[targetId]?.sendStartedAt).toBeUndefined();
+      expect(useAppStore.getState().chatThreads[targetId]?.sendAnchorMessageId).toBeUndefined();
+      const failed = ChatMessageSchema.parse({
+        id: input.messageId,
+        threadId: targetId,
+        role: 'user',
+        content: input.content,
+        status: 'failed',
+        ordinal: 0,
+        createdAt: input.createdAt,
+        updatedAt: input.createdAt,
+      });
+      project({ ...target, thread: { ...target.thread, status: 'failed' } }, [failed]);
+      useAppStore.setState((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [targetId]: { ...state.chatThreads[targetId]!, draft: 'Next message' },
+        },
+      }));
+      await useAppStore.getState().sendChatMessage(targetId);
+      expect(sent).toHaveLength(2);
+      expect(sent[1]?.content).toBe('Next message');
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toBeUndefined();
+    });
+  }
+
+  for (const removeFails of [false, true]) {
+    test(`handles destination removal during startup (removal fails: ${removeFails})`, async () => {
+      setup({ removeFails });
+      await useAppStore
+        .getState()
+        .implementChatPlan(CHAT_THREAD_ID, planId, source.activePlan!.content, true);
+      const summary = WorkspaceAgentSummarySchema.parse({
+        kind: 'chat',
+        threadId: targetId,
+        workspaceId: WORKSPACE_ID,
+        title: 'Plan destination',
+        tabId: 'plan-target-tab',
+        providerKind: 'codex',
+        providerInstanceId: 'codex',
+        modelId: 'gpt-5',
+        activity: 'connecting',
+        createdAt: new Date(0).toISOString(),
+        updatedAt: new Date(0).toISOString(),
+        sortAt: new Date(0).toISOString(),
+        lastResponseAt: null,
+        completionId: null,
+        sequence: 1,
+      });
+      const removal = useAppStore.getState().manageAgent(summary, 'remove');
+      if (removeFails) {
+        await expect(removal).rejects.toThrow('Removal failed');
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.planSubmission).toBeDefined();
+        expect(useAppStore.getState().chatThreads[targetId]?.mutation).toBe('send');
+        return;
+      }
+      await removal;
+      const state = useAppStore.getState();
+      expect(state.chatThreads[targetId]).toBeUndefined();
+      expect(state.chatThreads[CHAT_THREAD_ID]?.planSubmission).toBeUndefined();
+      expect(state.chatThreads[CHAT_THREAD_ID]?.planSubmissionError?.messageId).toBe(planId);
+      expect(state.chatThreads[CHAT_THREAD_ID]?.draft).toBe('Keep my feedback');
+      expect(state.chatThreads[CHAT_THREAD_ID]?.draftDocument).toBe(draftDocument);
+      expect(state.workspaceSession?.tabs.some((tab) => tab.id === 'chat-tab')).toBe(true);
+      await useAppStore
+        .getState()
+        .implementChatPlan(CHAT_THREAD_ID, planId, source.activePlan!.content, false);
+      expect(sent).toHaveLength(2);
+      expect(sent[1]?.threadId).toBe(CHAT_THREAD_ID);
+      expect(useAppStore.getState().chatThreads[targetId]).toBeUndefined();
+    });
+  }
+
+  test('keeps the implementation destination open when another preview is opened', async () => {
+    setup();
+    await useAppStore
+      .getState()
+      .implementChatPlan(CHAT_THREAD_ID, planId, source.activePlan!.content, true);
+    const session = useAppStore.getState().workspaceSession!;
+    expect(session.tabGroups.some((group) => group.previewTabId === 'plan-target-tab')).toBe(false);
+    const preview = {
+      ...chatSession().tab,
+      id: 'next-preview',
+      threadId: 'next-thread' as ThreadId,
+    };
+    const next = insertWorkspacePreviewTab(session, preview);
+    expect(next.tabs.some((tab) => tab.id === 'plan-target-tab')).toBe(true);
+    expect(next.tabs.some((tab) => tab.id === 'chat-tab')).toBe(true);
+  });
+
+  for (const newChat of [false, true]) {
+    test(`restores the source when startup is interrupted with a done user message (new Chat: ${newChat})`, async () => {
+      setup();
+      await useAppStore
+        .getState()
+        .implementChatPlan(CHAT_THREAD_ID, planId, source.activePlan!.content, newChat);
+      const input = sent[0]!;
+      const accepted = ChatMessageSchema.parse({
+        id: input.messageId,
+        threadId: input.threadId,
+        role: 'user',
+        content: input.content,
+        status: 'done',
+        ordinal: 1,
+        createdAt: input.createdAt,
+        updatedAt: input.createdAt,
+      });
+      const snapshot = newChat ? target : source;
+      project({ ...snapshot, thread: { ...snapshot.thread, status: 'interrupted' } }, [accepted]);
+      const state = useAppStore.getState();
+      expect(state.chatThreads[CHAT_THREAD_ID]?.planSubmission).toBeUndefined();
+      expect(state.chatThreads[input.threadId]?.mutation).toBeUndefined();
+      expect(state.workspaceSession?.activeTabId).toBe('chat-tab');
+      expect(state.chatThreads[CHAT_THREAD_ID]?.draft).toBe('Keep my feedback');
+      expect(state.chatThreads[CHAT_THREAD_ID]?.draftDocument).toBe(draftDocument);
+      await useAppStore
+        .getState()
+        .implementChatPlan(CHAT_THREAD_ID, planId, source.activePlan!.content, newChat);
+      expect(sent).toHaveLength(2);
+    });
+  }
+
+  for (const newChat of [false, true]) {
+    test(`restores the source after Provider startup failure (new Chat: ${newChat})`, async () => {
+      setup();
+      await useAppStore
+        .getState()
+        .implementChatPlan(CHAT_THREAD_ID, planId, source.activePlan!.content, newChat);
+      const input = sent[0]!;
+      const failed = ChatMessageSchema.parse({
+        id: input.messageId,
+        threadId: input.threadId,
+        role: 'user',
+        content: input.content,
+        status: 'failed',
+        ordinal: 1,
+        createdAt: input.createdAt,
+        updatedAt: input.createdAt,
+      });
+      const snapshot = newChat ? target : source;
+      project({ ...snapshot, thread: { ...snapshot.thread, status: 'failed' } }, [failed]);
+      const state = useAppStore.getState();
+      expect(state.chatThreads[CHAT_THREAD_ID]?.planSubmission).toBeUndefined();
+      expect(state.chatThreads[CHAT_THREAD_ID]?.planSubmissionError?.messageId).toBe(planId);
+      expect(state.workspaceSession?.activeTabId).toBe('chat-tab');
+      expect(state.chatThreads[CHAT_THREAD_ID]?.draft).toBe('Keep my feedback');
+      expect(state.chatThreads[input.threadId]?.mutation).toBeUndefined();
+    });
+  }
 });

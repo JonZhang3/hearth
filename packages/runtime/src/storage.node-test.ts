@@ -1815,6 +1815,70 @@ test('runtime storage accepts turn commands atomically and fences stale draft wr
   assert.equal(continued.draft, 'keep this draft');
   assert.equal(continued.draftRevision, waiting.draftRevision);
   assert.equal(storage.getLatestChatUserMessageAt(threadId), message.createdAt);
+
+  const feedbackDocument = {
+    version: 1 as const,
+    contexts: [
+      {
+        id: '4f4269d0-1150-43d3-b8ce-289881933367',
+        kind: 'file' as const,
+        label: 'file.ts',
+        text: 'Feedback context',
+      },
+    ],
+    images: [
+      {
+        id: '4f4269d0-1150-43d3-b8ce-289881933368',
+        name: 'feedback.png',
+        mimeType: 'image/png' as const,
+        sizeBytes: 100,
+      },
+    ],
+    files: [
+      {
+        id: '4f4269d0-1150-43d3-b8ce-289881933369',
+        name: 'feedback.txt',
+        mimeType: 'text/plain',
+        sizeBytes: 10,
+      },
+    ],
+  };
+  for (const withRevision of [false, true]) {
+    const idle = storage.saveChatThread({
+      ...storage.getChatThread(threadId)!,
+      status: 'idle',
+      agentTurn: null,
+      activeTurnId: null,
+    });
+    const feedback = storage.updateChatDraft(
+      threadId,
+      idle.draftRevision,
+      'Keep feedback and attachments',
+      feedbackDocument,
+    );
+    const implemented = storage.acceptChatTurnCommand({
+      commandId: ChatCommandIdSchema.parse(`plan-independent-${withRevision}`),
+      messageEventId: `plan-message-${withRevision}`,
+      requestEventId: `plan-request-${withRevision}`,
+      expectedDraftRevision: withRevision ? feedback.draftRevision : undefined,
+      message: ChatMessageSchema.parse({
+        ...message,
+        id: `plan-submit-${withRevision}`,
+        ordinal: feedback.nextOrdinal,
+        content: 'Proceed with the plan above.',
+        document: {
+          version: 1,
+          contexts: [],
+          images: [],
+          sourcePlan: { threadId, messageId: 'source-plan' },
+        },
+      }),
+    }).thread;
+    assert.equal(implemented.draft, feedback.draft);
+    assert.deepEqual(implemented.draftDocument, feedbackDocument);
+    assert.equal(implemented.draftRevision, feedback.draftRevision);
+    assert.deepEqual(storage.getChatSnapshot(threadId)?.thread.draftDocument, feedbackDocument);
+  }
   storage.close();
 });
 

@@ -25,22 +25,21 @@ export function ChatPlanActions({
   const { t } = useTranslation();
   const state = useAppStore((store) => store.chatThreads[threadId]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   /** Starts implementation in the selected destination while keeping failures inside the decision panel. */
   const run = async (newChat: boolean) => {
     if (busy) return;
     setBusy(true);
-    setError('');
     try {
       await useAppStore.getState().implementChatPlan(threadId, messageId, content, newChat);
-    } catch (reason) {
-      setError(String(reason));
     } finally {
       setBusy(false);
     }
   };
   const disabled = busy || Boolean(state?.mutation) || state?.status === 'running';
   const feedback = state?.draft ?? '';
+  const failure = state?.planSubmissionError;
+  const error =
+    failure?.messageId === messageId ? failure.message || t('planUi.implementationFailed') : '';
   /** Sends feedback as the next Plan turn without exposing the full Composer tool strip. */
   const sendFeedback = () => {
     if (disabled || !feedback.trim()) return;

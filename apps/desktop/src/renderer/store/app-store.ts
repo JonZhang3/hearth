@@ -370,6 +370,13 @@ export interface ChatThreadState {
   wrappedCodeBlocks?: string[];
   codeBlockScrollLeft?: Map<string, number>;
   dismissedPlanMessageId?: ChatMessageId;
+  /** Hides the source decision until Runtime confirms Provider startup or reports failure. */
+  planSubmission?: {
+    messageId: ChatMessageId;
+    targetThreadId?: ThreadId;
+    targetMessageId?: ChatMessageId;
+  };
+  planSubmissionError?: { messageId: ChatMessageId; message?: string };
   snapshot?: ChatThreadSnapshot;
   sessionAccess?: ChatSessionAccessResult;
   sessionAccessInspecting?: boolean;
@@ -1082,6 +1089,71 @@ function writeLanguagePreference(preference: LanguagePreference): void {
 
 /** Owns all Renderer state that is shared across product surfaces. */
 export const useAppStore = create<AppStore>()((set, get) => {
+  /** Releases the submission lock and restores the source decision on failure. */
+  const settlePlanSubmission = (
+    threadId: ThreadId,
+    messageId: ChatMessageId,
+    failure?: { message?: string },
+  ) => {
+    const submission = get().chatThreads[threadId]?.planSubmission;
+    if (submission?.messageId !== messageId) return;
+    set((state) => {
+      const chatThreads = { ...state.chatThreads };
+      const targetId = submission.targetThreadId;
+      if (targetId && chatThreads[targetId]?.mutation === 'send')
+        chatThreads[targetId] = {
+          ...chatThreads[targetId]!,
+          mutation: undefined,
+          ...(failure ? { sendStartedAt: undefined, sendAnchorMessageId: undefined } : {}),
+        };
+      chatThreads[threadId] = {
+        ...chatThreads[threadId]!,
+        planSubmission: undefined,
+        planSubmissionError: failure ? { messageId, message: failure.message } : undefined,
+      };
+      return { chatThreads };
+    });
+    if (failure && submission.targetThreadId && submission.targetThreadId !== threadId) {
+      const tab = get().workspaceSession?.tabs.find(
+        (tab) => tab.kind === 'chat' && tab.threadId === threadId,
+      );
+      if (tab)
+        void get()
+          .activateTab(tab.id)
+          .catch(() => undefined);
+    }
+  };
+
+  /** The send acknowledgment precedes Provider startup, so settle from authoritative projections. */
+  const reconcilePlanSubmissions = () => {
+    for (const [id, source] of Object.entries(get().chatThreads)) {
+      const submission = source.planSubmission;
+      if (!submission) continue;
+      const threadId = id as ThreadId;
+      const thread = source.snapshot?.thread;
+      if (
+        thread?.implementedPlans?.some((plan) => plan.messageId === submission.messageId) ||
+        thread?.dismissedPlanMessageIds?.includes(submission.messageId) ||
+        (source.snapshot?.activePlan && source.snapshot.activePlan.id !== submission.messageId)
+      ) {
+        settlePlanSubmission(threadId, submission.messageId);
+        continue;
+      }
+      const target = submission.targetThreadId
+        ? get().chatThreads[submission.targetThreadId]
+        : undefined;
+      const submittedMessage = target?.snapshot?.messages.find(
+        (message) => message.id === submission.targetMessageId,
+      );
+      // Stopping during Provider setup leaves the accepted user message done, not failed.
+      if (
+        submittedMessage &&
+        (submittedMessage.status === 'failed' || target?.snapshot?.thread.status === 'interrupted')
+      )
+        settlePlanSubmission(threadId, submission.messageId, {});
+    }
+  };
+
   /** Merges a Runtime snapshot without replacing a newer local draft. */
   const applyChatSnapshot = (snapshot: ChatThreadSnapshot): boolean => {
     const threadId = snapshot.thread.id;
@@ -1137,6 +1209,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
               !snapshot.thread.dismissedPlanMessageIds?.includes(current.dismissedPlanMessageId)
                 ? current.dismissedPlanMessageId
                 : undefined,
+            planSubmission: current?.planSubmission,
+            planSubmissionError: current?.planSubmissionError,
             snapshot: mergedSnapshot,
             draft: current?.draftDirty ? current.draft : snapshot.thread.draft,
             draftDocument: current?.draftDirty
@@ -1173,6 +1247,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     });
     if (accepted && !chatSnapshotConsumers.has(snapshot.thread.id))
       retainChatThread(snapshot.thread.id);
+    if (accepted) reconcilePlanSubmissions();
     return accepted;
   };
 
@@ -1192,6 +1267,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         current.draftDirty ||
         current.draftSaving ||
         current.mutation ||
+        current.planSubmission ||
         current.loading
       )
         return [];
@@ -2082,6 +2158,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           },
         };
       });
+      reconcilePlanSubmissions();
       if ((event.invalidate || appendMismatch) && get().chatThreads[event.threadId]?.snapshot)
         void refreshChatThread(event.threadId).catch(() => undefined);
     },
@@ -2493,52 +2570,133 @@ export const useAppStore = create<AppStore>()((set, get) => {
       });
     },
 
-    /** Starts a plan turn with its own durable draft and preserves the source when opening another Chat. */
+    /** Submits implementation independently of the Composer draft and tracks Provider startup. */
     async implementChatPlan(threadId, messageId, markdown, newChat) {
-      const source = get().chatThreads[threadId]?.snapshot?.thread;
+      const current = get().chatThreads[threadId];
+      const source = current?.snapshot?.thread;
       if (
         !source?.providerInstanceId ||
         !source.modelId ||
         source.status === 'running' ||
+        current?.mutation ||
+        current?.planSubmission ||
         !markdown.trim()
       )
         return;
+      set((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: {
+            ...state.chatThreads[threadId]!,
+            planSubmission: { messageId },
+            planSubmissionError: undefined,
+          },
+        },
+      }));
       let targetId = threadId;
-      if (newChat) {
-        await enqueueWorkspaceMutation(source.workspaceId, async () => {
-          const workspace =
-            get().workspaceSession?.workspaceId === source.workspaceId
-              ? get().workspaceSession!
-              : await window.hearth.getWorkspaceSession(source.workspaceId);
-          const replacedPreviewTab = previewTabForGroup(workspace, workspace.focusedGroupId);
-          const result = await window.hearth.chat.createTab({
-            workspaceId: source.workspaceId,
-            tabId: crypto.randomUUID(),
-            targetGroupId: workspace.focusedGroupId,
-            openMode: 'preview',
-            providerInstanceId: source.providerInstanceId!,
-            modelId: source.modelId!,
-            modelOptions: source.modelOptions,
-            runtimeMode: source.runtimeMode,
-            interactionMode: 'default',
+      try {
+        const sourceTab = get().workspaceSession?.tabs.find(
+          (tab) => tab.kind === 'chat' && tab.threadId === threadId,
+        );
+        // Finish pinning before creating a preview; both operations use the same Workspace queue.
+        if (sourceTab)
+          await mutateWorkspace(
+            source.workspaceId,
+            (workspace) => {
+              const next = pinWorkspaceTab(workspace, sourceTab.id);
+              return next === workspace ? undefined : next;
+            },
+            { propagateErrors: true },
+          );
+        if (newChat) {
+          await enqueueWorkspaceMutation(source.workspaceId, async () => {
+            const workspace =
+              get().workspaceSession?.workspaceId === source.workspaceId
+                ? get().workspaceSession!
+                : await window.hearth.getWorkspaceSession(source.workspaceId);
+            const result = await window.hearth.chat.createTab({
+              workspaceId: source.workspaceId,
+              tabId: crypto.randomUUID(),
+              targetGroupId: workspace.focusedGroupId,
+              openMode: 'pinned',
+              providerInstanceId: source.providerInstanceId!,
+              modelId: source.modelId!,
+              modelOptions: source.modelOptions,
+              runtimeMode: source.runtimeMode,
+              interactionMode: 'default',
+            });
+            targetId = result.snapshot.thread.id;
+            applyChatSnapshot(result.snapshot);
+            if (get().workspaceSession?.workspaceId === source.workspaceId)
+              set({ workspaceSession: result.workspaceSession });
           });
-          targetId = result.snapshot.thread.id;
-          applyChatSnapshot(result.snapshot);
-          if (get().workspaceSession?.workspaceId === source.workspaceId)
-            set({ workspaceSession: result.workspaceSession });
-          releaseReplacedPreviewState(replacedPreviewTab);
+        } else {
+          await get().configureChatThread(threadId, { field: 'interactionMode', value: 'default' });
+        }
+        const target = get().chatThreads[targetId];
+        if (target?.error) throw new Error(target.error);
+        if (target?.snapshot?.thread.interactionMode !== 'default')
+          throw new Error('The Chat is not ready to implement the plan.');
+        const targetMessageId = crypto.randomUUID() as ChatMessageId;
+        const createdAt = new Date().toISOString();
+        set((state) => ({
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: {
+              ...state.chatThreads[threadId]!,
+              planSubmission: { messageId, targetThreadId: targetId, targetMessageId },
+            },
+          },
+        }));
+        set((state) => ({
+          chatThreads: {
+            ...state.chatThreads,
+            [targetId]: {
+              ...state.chatThreads[targetId]!,
+              mutation: 'send',
+              sendStartedAt: createdAt,
+              sendAnchorMessageId: targetMessageId,
+            },
+          },
+          chatScrollByThread: {
+            ...state.chatScrollByThread,
+            [targetId]: {
+              followOutput: true,
+              anchorId: `message:${targetMessageId}`,
+              anchorOffset: -24,
+            },
+          },
+        }));
+        await window.hearth.chat.send({
+          commandId: crypto.randomUUID() as ChatCommandId,
+          threadId: targetId,
+          messageId: targetMessageId,
+          content: newChat
+            ? `Implement the following plan:\n\n${markdown}`
+            : 'Proceed with the plan above.',
+          document: { version: 1, contexts: [], images: [], sourcePlan: { threadId, messageId } },
+          createdAt,
+          allowQueue: false,
         });
-      } else
-        await get().configureChatThread(threadId, { field: 'interactionMode', value: 'default' });
-      const target = get().chatThreads[targetId];
-      if (target?.snapshot?.thread.interactionMode !== 'default' || target.error) return;
-      get().setChatDraft(targetId, `Implement the following plan:\n\n${markdown}`, {
-        version: 1,
-        contexts: [],
-        images: [],
-        sourcePlan: { threadId, messageId },
-      });
-      await get().sendChatMessage(targetId);
+        reconcilePlanSubmissions();
+      } catch (reason) {
+        // Record the destination even when creation succeeds but submission fails.
+        set((state) => {
+          const latest = state.chatThreads[threadId];
+          if (!latest?.planSubmission) return state;
+          return {
+            chatThreads: {
+              ...state.chatThreads,
+              [threadId]: {
+                ...latest,
+                error: undefined,
+                planSubmission: { ...latest.planSubmission, targetThreadId: targetId },
+              },
+            },
+          };
+        });
+        settlePlanSubmission(threadId, messageId, { message: errorMessage(reason) });
+      }
     },
 
     /** Persists one dismissed Plan while hiding it immediately in the active Renderer. */
@@ -2670,6 +2828,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           !document?.files?.length &&
           !document?.contexts.length) ||
         current.mutation ||
+        current.planSubmission ||
         (current.status === 'running' && Boolean(document?.sourcePlan))
       )
         return;
@@ -3101,6 +3260,31 @@ export const useAppStore = create<AppStore>()((set, get) => {
             if (action === 'remove') {
               set((state) => {
                 const chatThreads = { ...state.chatThreads };
+                const submission = chatThreads[summary.threadId]?.planSubmission;
+                const targetId = submission?.targetThreadId;
+                const target = targetId ? chatThreads[targetId] : undefined;
+                // Removing the source also removes its startup observer; release only its own send lock.
+                if (
+                  targetId &&
+                  target?.mutation === 'send' &&
+                  target.sendAnchorMessageId === submission?.targetMessageId
+                ) {
+                  chatThreads[targetId] = {
+                    ...target,
+                    mutation: undefined,
+                    sendStartedAt: undefined,
+                    sendAnchorMessageId: undefined,
+                  };
+                }
+                // A deleted destination cannot emit a startup outcome for its surviving sources.
+                for (const [sourceId, source] of Object.entries(chatThreads)) {
+                  if (source.planSubmission?.targetThreadId !== summary.threadId) continue;
+                  chatThreads[sourceId] = {
+                    ...source,
+                    planSubmission: undefined,
+                    planSubmissionError: { messageId: source.planSubmission.messageId },
+                  };
+                }
                 delete chatThreads[summary.threadId];
                 return { chatThreads };
               });

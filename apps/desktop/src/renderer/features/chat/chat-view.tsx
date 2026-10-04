@@ -370,7 +370,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   );
   const sessionAccessPending =
     !snapshot || (hasConversation && !chatState?.sessionAccess && !writerBlocked);
-  const submitting = chatState?.mutation === 'send';
+  const submitting = chatState?.mutation === 'send' || Boolean(chatState?.planSubmission);
   const moving = chatState?.mutation === 'move';
   const configurationPending = chatState?.mutation === 'configuration';
   const pendingConfigurationFields = chatState?.configurationPendingFields;
@@ -1386,7 +1386,12 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     ),
   );
   const showingPlanDecision = Boolean(
-    !error && visibleActionablePlan && !running && !pendingRequest && !writerBlocked,
+    (!error || chatState?.planSubmissionError?.messageId === visibleActionablePlan?.id) &&
+    visibleActionablePlan &&
+    !chatState?.planSubmission &&
+    !running &&
+    !pendingRequest &&
+    !writerBlocked,
   );
   const draftHero = rows.length === 0 && !running && !pendingRequest && !writerBlocked;
   const draftDocument = chatState?.draftDocument ?? snapshot?.thread.draftDocument;
