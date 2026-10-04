@@ -42,6 +42,7 @@ export type SessionStartInput = StartSessionInput & {
 };
 
 export class SessionManager {
+  private readonly residentIds = new Set<ThreadId>();
   constructor(
     private readonly providers: ProviderRegistry,
     private readonly storage: ProviderSessionStorage,
@@ -68,6 +69,7 @@ export class SessionManager {
     const hadLocalThread = Boolean(this.storage.getChatThread?.(threadId));
     const started = await adapter.startSession({ ...input, threadId });
     const session = { ...started, providerAccountId };
+    this.residentIds.add(threadId);
     // A local removal may finish while the Provider is starting the session.
     if (!hadLocalThread || this.storage.getChatThread?.(threadId))
       this.storage.saveSession(session);
@@ -133,10 +135,12 @@ export class SessionManager {
     const session = this.requireStoredSession(threadId);
     const adapter = this.sessionAdapter(session);
     if (!adapter) {
+      this.residentIds.delete(threadId);
       this.stopPersistedSession(session);
       return;
     }
     await adapter.stopSession(threadId);
+    this.residentIds.delete(threadId);
     this.storage.saveSession({
       ...session,
       status: 'stopped',
@@ -212,7 +216,10 @@ export class SessionManager {
         'PROVIDER_ACCOUNT_REMOVED',
         'This conversation uses a Provider account that has been removed. Change Provider or start a new conversation.',
       );
-    if (existingAdapter.hasSession(input.threadId)) return existing;
+    if (existingAdapter.hasSession(input.threadId)) {
+      this.residentIds.add(input.threadId);
+      return existing;
+    }
 
     const candidate: ProviderSession = {
       ...existing,
@@ -267,10 +274,22 @@ export class SessionManager {
     }
   }
 
-  /** Stops inactive sessions while preserving running turns and pending interactions. */
+  /** Lists only sessions made resident by this Runtime, without scanning historical records. */
+  residentSessions(): ProviderSession[] {
+    const sessions: ProviderSession[] = [];
+    for (const id of this.residentIds) {
+      const session = this.storage.getSession(id);
+      if (!session || !this.sessionAdapter(session)?.hasSession(id)) this.residentIds.delete(id);
+      else sessions.push(session);
+    }
+    return sessions;
+  }
+
+  /** ChatManager adds command, interaction, and child-work guards before calling stop. */
   async cleanupIdle(maxIdleMs: number, currentTime = Date.now()): Promise<number> {
     let stopped = 0;
-    for (const session of this.storage.listSessions()) {
+    for (const session of this.residentSessions()) {
+      if (!session.resumeCursor || session.activeTurnId) continue;
       if (session.status !== 'ready' && session.status !== 'interrupted') continue;
       if (currentTime - Date.parse(session.updatedAt) < maxIdleMs) continue;
       await this.stop(session.threadId);
@@ -317,6 +336,7 @@ export class SessionManager {
       lastError: undefined,
     };
     this.storage.saveSession(next);
+    this.residentIds.add(next.threadId);
     return next;
   }
 

@@ -7,6 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/t
 import { useReducedMotion } from 'motion/react';
 import {
   type ReactNode,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -16,10 +17,13 @@ import {
 } from 'react';
 import {
   type AgentCodeLanguage,
+  type AgentCodeTokenLines,
   AgentCodeLine,
   useAgentCodeTokens,
 } from '@hearth/ui/components/agents/agent-code';
 import { cn } from '@hearth/ui/lib/utils';
+
+const EMPTY_HIGHLIGHT_LINES: number[] = [];
 
 export type CodeBlockStatus = 'streaming' | 'complete';
 
@@ -43,7 +47,7 @@ export function CodeBlock({
   language = 'typescript',
   filename,
   status = 'complete',
-  highlightLines = [],
+  highlightLines = EMPTY_HIGHLIGHT_LINES,
   wrap = false,
   initialScrollLeft,
   onScrollLeftChange,
@@ -60,12 +64,14 @@ export function CodeBlock({
   // Streaming prefixes are short-lived; retain the last valid prefix and highlight once settled.
   const tokens = useAgentCodeTokens(code, language, !streaming);
   const highlighted = useMemo(() => new Set(highlightLines), [highlightLines]);
-  let offset = 0;
-  const lines = code.split('\n').map((content) => {
-    const line = { content, offset };
-    offset += content.length + 1;
-    return line;
-  });
+  const lines = useMemo(() => {
+    let offset = 0;
+    return code.split('\n').map((content) => {
+      const line = { content, offset };
+      offset += content.length + 1;
+      return line;
+    });
+  }, [code]);
 
   useEffect(
     () => () => {
@@ -168,24 +174,16 @@ export function CodeBlock({
           )}
         >
           <code className="!rounded-none !bg-transparent !p-0 !text-[length:inherit]">
-            {lines.map((line, index) => {
-              const lineNumber = index + 1;
-              return (
-                <span
-                  key={line.offset}
-                  className={cn(
-                    'block min-h-5 px-5',
-                    highlighted.has(lineNumber) && 'bg-blue-500/[0.07]',
-                  )}
-                >
-                  <AgentCodeLine
-                    code={line.content}
-                    tokens={tokens?.[index]}
-                    className={cn(wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre')}
-                  />
-                </span>
-              );
-            })}
+            {Array.from({ length: Math.ceil(lines.length / 64) }, (_, index) => (
+              <CodeLineChunk
+                key={index}
+                lines={lines}
+                start={index * 64}
+                tokens={tokens}
+                wrap={wrap}
+                highlighted={highlighted}
+              />
+            ))}
           </code>
         </pre>
       </div>
@@ -203,3 +201,47 @@ function languageLabel(language: AgentCodeLanguage): string {
   if (language === 'diff') return 'Diff';
   return 'Plain Text';
 }
+
+interface CodeLineChunkProps {
+  lines: Array<{ content: string; offset: number }>;
+  start: number;
+  tokens: AgentCodeTokenLines | null;
+  wrap: boolean;
+  highlighted: ReadonlySet<number>;
+}
+
+/** Stable chunks keep each token batch from recreating thousands of already painted line nodes. */
+const CodeLineChunk = memo(
+  function CodeLineChunk({ lines, start, tokens, wrap, highlighted }: CodeLineChunkProps) {
+    return (
+      <>
+        {lines.slice(start, start + 64).map((line, index) => (
+          <span
+            key={line.offset}
+            className={cn(
+              'block min-h-5 px-5',
+              highlighted.has(start + index + 1) && 'bg-blue-500/[0.07]',
+            )}
+          >
+            <AgentCodeLine
+              code={line.content}
+              tokens={tokens?.[start + index]}
+              className={cn(wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre')}
+            />
+          </span>
+        ))}
+      </>
+    );
+  },
+  (previous, next) =>
+    previous.lines === next.lines &&
+    previous.start === next.start &&
+    previous.wrap === next.wrap &&
+    previous.highlighted === next.highlighted &&
+    previous.lines
+      .slice(previous.start, previous.start + 64)
+      .every(
+        (_, index) =>
+          previous.tokens?.[previous.start + index] === next.tokens?.[next.start + index],
+      ),
+);

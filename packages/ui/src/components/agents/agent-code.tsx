@@ -1,7 +1,17 @@
 'use client';
 
-import { type CSSProperties, Fragment, useEffect, useState } from 'react';
-import { createHighlighter, type Highlighter } from 'shiki';
+import {
+  type CSSProperties,
+  Fragment,
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { agentCodeKey, cachedAgentCode, requestAgentCode } from './agent-code-resource';
 import { cn } from '@hearth/ui/lib/utils';
 
 export type AgentCodeLanguage =
@@ -15,6 +25,8 @@ export interface AgentCodeToken {
 }
 
 export type AgentCodeTokenLines = AgentCodeToken[][];
+/** Retained offscreen surfaces keep their text but release pending highlighting work. */
+export const AgentCodeActivityContext = createContext(true);
 
 export interface AgentCodeProps {
   code: string;
@@ -28,88 +40,67 @@ export interface AgentCodeLineProps {
   className?: string;
 }
 
-const LIGHT_THEME = 'github-light-high-contrast';
-const DARK_THEME = 'github-dark-high-contrast';
-const TOKEN_CACHE_LIMIT = 160;
-let agentCodeHighlighter: Promise<Highlighter> | null = null;
-const tokenCache = new Map<string, AgentCodeTokenLines>();
-
-function getAgentCodeHighlighter() {
-  if (!agentCodeHighlighter) {
-    agentCodeHighlighter = createHighlighter({
-      themes: [LIGHT_THEME, DARK_THEME],
-      langs: ['bash', 'diff', 'json', 'markdown', 'tsx', 'typescript'],
-    });
-  }
-  return agentCodeHighlighter;
-}
-
-function tokenCacheKey(code: string, language: AgentCodeLanguage) {
-  return `${language}\u0000${code}`;
-}
-
-function readTokenCache(key: string) {
-  const value = tokenCache.get(key);
-  if (!value) return undefined;
-  tokenCache.delete(key);
-  tokenCache.set(key, value);
-  return value;
-}
-
-function writeTokenCache(key: string, value: AgentCodeTokenLines) {
-  tokenCache.delete(key);
-  tokenCache.set(key, value);
-  while (tokenCache.size > TOKEN_CACHE_LIMIT) {
-    const oldest = tokenCache.keys().next().value as string | undefined;
-    if (!oldest) break;
-    tokenCache.delete(oldest);
-  }
-}
-
 export function useAgentCodeTokens(code: string, language: AgentCodeLanguage, refresh = true) {
-  const key = tokenCacheKey(code, language);
-  const cached = tokenCache.get(key);
+  const active = useContext(AgentCodeActivityContext);
+  const key = useMemo(() => agentCodeKey(code, language), [code, language]);
   const [result, setResult] = useState<{
     key: string;
     code: string;
     language: AgentCodeLanguage;
     lines: AgentCodeTokenLines;
-  } | null>(cached ? { key, code, language, lines: cached } : null);
+  } | null>(null);
+  const progressRef = useRef<{
+    key: string;
+    code: string;
+    language: AgentCodeLanguage;
+    lines: AgentCodeTokenLines;
+    count: number;
+    complete: boolean;
+  } | null>(null);
 
   useEffect(() => {
-    const current = readTokenCache(key);
-    if (current) {
-      setResult({ key, code, language, lines: current });
-      return;
-    }
-    if (!refresh) return;
+    if (!active) return;
+    const retained = progressRef.current;
+    if (retained?.key === key && retained.complete) return;
+    const current = cachedAgentCode(key);
+    if (!refresh && !current && retained?.key !== key) return;
 
     let cancelled = false;
-    getAgentCodeHighlighter().then((highlighter) => {
-      if (cancelled) return;
-      const lines = highlighter
-        .codeToTokensWithThemes(code, {
-          lang: language,
-          themes: {
-            light: LIGHT_THEME,
-            dark: DARK_THEME,
-          },
-        })
-        .map((line) =>
-          line.map((token) => ({
-            content: token.content,
-            offset: token.offset,
-            light: token.variants.light?.color,
-            dark: token.variants.dark?.color,
-          })),
-        );
-      writeTokenCache(key, lines);
-      setResult({ key, code, language, lines });
+    let frame = 0;
+    const request =
+      retained?.key === key
+        ? { promise: Promise.resolve(retained.lines), release() {} }
+        : current
+          ? { promise: Promise.resolve(current), release() {} }
+          : requestAgentCode(code, language);
+    request.promise.then((lines) => {
+      if (cancelled || !lines) return;
+      let progress = progressRef.current;
+      if (progress?.key !== key || progress.lines !== lines) {
+        progress = { key, code, language, lines, count: 0, complete: false };
+        progressRef.current = progress;
+      }
+      const apply = () => {
+        if (cancelled) return;
+        const start = performance.now();
+        let tokens = 0;
+        // Bound both token work and bookkeeping; unchanged lines are memoized below.
+        do {
+          tokens += lines[progress.count]?.length ?? 0;
+          progress.count++;
+        } while (progress.count < lines.length && tokens < 256 && performance.now() - start < 8);
+        progress.complete = progress.count >= lines.length;
+        setResult({ key, code, language, lines: lines.slice(0, progress.count) });
+        if (!progress.complete) frame = requestAnimationFrame(apply);
+      };
+      if (!progress.complete) frame = requestAnimationFrame(apply);
     });
     return () => {
       cancelled = true;
+      cancelAnimationFrame(frame);
+      request.release();
     };
-  }, [code, key, language, refresh]);
+  }, [active, code, key, language, refresh]);
 
   if (result?.key === key) return result.lines;
   if (result?.language === language && code.startsWith(result.code)) {
@@ -118,13 +109,20 @@ export function useAgentCodeTokens(code: string, language: AgentCodeLanguage, re
   return null;
 }
 
-export function AgentCodeLine({ code, tokens, className }: AgentCodeLineProps) {
+export const AgentCodeLine = memo(function AgentCodeLine({
+  code,
+  tokens,
+  className,
+}: AgentCodeLineProps) {
+  if (tokens && tokens.length > 256)
+    return <ProgressiveCodeLine code={code} tokens={tokens} className={className} />;
+  const covered = tokens?.reduce((sum, token) => sum + token.content.length, 0) ?? 0;
   return (
     <span className={className}>
       {tokens
         ? tokens.map((token) => (
             <span
-              key={`${token.offset}-${token.content}`}
+              key={token.offset}
               style={
                 {
                   '--agent-code-light': token.light ?? 'currentColor',
@@ -137,9 +135,52 @@ export function AgentCodeLine({ code, tokens, className }: AgentCodeLineProps) {
             </span>
           ))
         : code}
+      {tokens ? code.slice(covered) : null}
+    </span>
+  );
+});
+
+/** A minified single line also receives a token budget instead of one unbounded React commit. */
+function ProgressiveCodeLine({
+  code,
+  tokens,
+  className,
+}: AgentCodeLineProps & { tokens: AgentCodeToken[] }) {
+  const active = useContext(AgentCodeActivityContext);
+  const [progress, setProgress] = useState({ tokens, count: 0 });
+  const count = progress.tokens === tokens ? progress.count : 0;
+  useEffect(() => {
+    if (!active) return;
+    let frame = 0;
+    let count = progress.tokens === tokens ? progress.count : 0;
+    const apply = () => {
+      count = Math.min(tokens.length, count + 128);
+      setProgress({ tokens, count });
+      if (count < tokens.length) frame = requestAnimationFrame(apply);
+    };
+    frame = requestAnimationFrame(apply);
+    return () => cancelAnimationFrame(frame);
+  }, [active, tokens]);
+  const covered = tokens.slice(0, count).reduce((sum, token) => sum + token.content.length, 0);
+  return (
+    <span className={className}>
+      {Array.from({ length: Math.ceil(count / 128) }, (_, index) => (
+        <CodeTokenChunk key={index} tokens={tokens} start={index * 128} />
+      ))}
+      {code.slice(covered)}
     </span>
   );
 }
+
+const CodeTokenChunk = memo(function CodeTokenChunk({
+  tokens,
+  start,
+}: {
+  tokens: AgentCodeToken[];
+  start: number;
+}) {
+  return <AgentCodeLine code="" tokens={tokens.slice(start, start + 128)} />;
+});
 
 export function AgentCode({ code, language = 'bash', className }: AgentCodeProps) {
   const tokens = useAgentCodeTokens(code, language);

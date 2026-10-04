@@ -3660,3 +3660,46 @@ test('removes running local chats and their messages atomically across restart',
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('additive timeline indexes upgrade existing databases and support ordered range reads', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-query-index-'));
+  const path = join(directory, 'runtime.sqlite');
+  try {
+    new RuntimeStorage(path).close();
+    const previous = new DatabaseSync(path);
+    previous.exec(
+      'DROP INDEX chat_events_thread_sequence; DROP INDEX chat_messages_thread_ordinal; DROP INDEX chat_activities_thread_ordinal; DROP INDEX chat_messages_user_ordinal;',
+    );
+    const versions = previous.prepare('SELECT * FROM schema_migrations').all();
+    previous.close();
+    new RuntimeStorage(path).close();
+    new RuntimeStorage(path).close();
+    const database = new DatabaseSync(path);
+    assert.deepEqual(database.prepare('SELECT * FROM schema_migrations').all(), versions);
+    const plans = [
+      [
+        'SELECT MAX(sequence) FROM chat_events WHERE thread_id = ?',
+        ['thread'],
+        'chat_events_thread_sequence',
+      ],
+      [
+        "SELECT CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) AS ordinal FROM chat_messages WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user' AND COALESCE(json_extract(snapshot_json, '$.source'), 'user') <> 'agent-notification' AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ? ORDER BY ordinal DESC LIMIT 25",
+        ['thread', 100],
+        'chat_messages_user_ordinal',
+      ],
+      [
+        "SELECT snapshot_json FROM chat_activities WHERE thread_id = ? AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ? AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ? ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) DESC, created_at DESC, activity_id DESC",
+        ['thread', 1, 100],
+        'chat_activities_thread_ordinal',
+      ],
+    ] as const;
+    for (const [query, params, index] of plans) {
+      const plan = JSON.stringify(database.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...params));
+      assert.ok(plan.includes(index), plan);
+      assert.ok(!plan.includes('TEMP B-TREE'), plan);
+    }
+    database.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

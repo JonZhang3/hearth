@@ -556,6 +556,26 @@ export class RuntimeHost {
         );
       case 'files.read':
         return this.files.read(request.params.workspaceId, request.params.relativePath);
+      case 'files.preview.open':
+        return this.files.openPreview(
+          request.params.workspaceId,
+          request.params.relativePath,
+          request.params.ownerId,
+        );
+      case 'files.preview.read':
+        return this.files.readPreview(
+          request.params.ownerId,
+          request.params.resourceId,
+          request.params.version,
+          request.params.offset,
+          request.params.length,
+        );
+      case 'files.preview.close':
+        await this.files.closePreview(request.params.ownerId, request.params.resourceId);
+        return null;
+      case 'files.preview.closeOwner':
+        await this.files.closePreviewOwner(request.params.ownerId);
+        return null;
       case 'files.resolveReferences':
         return this.files.resolveReferences(
           request.params.workspaceId,
@@ -769,7 +789,7 @@ export class RuntimeHost {
     this.navigation.close();
     await this.providerAccountUsage.close();
     await this.terminals.closeAll();
-    this.chat.close();
+    await this.chat.close();
     await this.commitMessageTextGenerator.close();
     await this.providers.dispose();
     await this.chatAgentToolServer.close();

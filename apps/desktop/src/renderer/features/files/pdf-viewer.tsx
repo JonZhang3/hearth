@@ -1,3 +1,9 @@
+import { FILE_PREVIEW_CHUNK_BYTES, type WorkspaceId } from '@hearth/contracts';
+import {
+  openFilePreview,
+  usePreviewRuntimeRevision,
+  type OpenFilePreview,
+} from './file-preview-resource';
 import { Search01Icon, ZoomInAreaIcon, ZoomOutAreaIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Button } from '@hearth/ui/components/button';
@@ -19,12 +25,17 @@ const MIN_SCALE = 0.25;
 const MAX_SCALE = 5;
 /** Renders PDF.js with local workers and tears down document, search, and layout resources. */
 export function PdfViewer({
-  contentBase64,
+  workspaceId,
+  relativePath,
+  version,
   stateKey,
 }: {
-  contentBase64: string;
+  workspaceId: WorkspaceId;
+  relativePath: string;
+  version: string;
   stateKey: string;
 }) {
+  const runtimeRevision = usePreviewRuntimeRevision();
   const restored = useMemo(() => readPdfViewerSessionState(stateKey), [stateKey]);
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
@@ -37,16 +48,14 @@ export function PdfViewer({
   const scaleRef = useRef(scale);
   queryRef.current = query;
   scaleRef.current = scale;
-  const bytes = useMemo(() => {
-    const binary = atob(contentBase64.replace(/\s/g, ''));
-    return Uint8Array.from(binary, (char) => char.charCodeAt(0));
-  }, [contentBase64]);
 
   useEffect(() => {
+    setError(undefined);
     const container = containerRef.current;
     const viewerElement = viewerRef.current;
     if (!container || !viewerElement) return;
     let cancelled = false;
+    const saved = readPdfViewerSessionState(stateKey) ?? restored;
     const eventBus = new EventBus();
     const linkService = new PDFLinkService({ eventBus });
     const find = new PDFFindController({ eventBus, linkService });
@@ -61,7 +70,43 @@ export function PdfViewer({
     linkService.setViewer(viewer);
     findRef.current = find;
     pdfViewerRef.current = viewer;
-    const loadingTask = pdfjs.getDocument({ data: bytes });
+    let loadingTask: pdfjs.PDFDocumentLoadingTask | undefined;
+    let preview: OpenFilePreview | undefined;
+    const opening = openFilePreview(workspaceId, relativePath).then(async (opened) => {
+      preview = opened;
+      if (cancelled) {
+        await opened.close();
+        return;
+      }
+      const fail = (reason: unknown) => {
+        if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+        void loadingTask?.destroy();
+        void opened.close();
+      };
+      const range = new pdfjs.PDFDataRangeTransport(opened.resource.size, null);
+      range.requestDataRange = (begin, end) => {
+        void (async () => {
+          for (let offset = begin; offset < end; offset += FILE_PREVIEW_CHUNK_BYTES) {
+            const chunk = await opened.read(
+              offset,
+              Math.min(FILE_PREVIEW_CHUNK_BYTES, end - offset),
+            );
+            if (cancelled) return;
+            range.onDataRange(offset, chunk);
+          }
+        })().catch(fail);
+      };
+      range.abort = () => {
+        void opened.close();
+      };
+      loadingTask = pdfjs.getDocument({
+        range,
+        rangeChunkSize: FILE_PREVIEW_CHUNK_BYTES,
+        disableAutoFetch: true,
+        disableStream: true,
+      });
+      return loadingTask.promise;
+    });
     const onScroll = (): void =>
       writePdfViewerSessionState(stateKey, {
         page: viewer.currentPageNumber,
@@ -74,24 +119,28 @@ export function PdfViewer({
       if (container.clientWidth > 0 && viewer.pdfDocument) viewer.currentScaleValue = 'page-width';
     });
     observer.observe(container);
-    void loadingTask.promise
+    void opening
       .then((document) => {
-        if (cancelled) return loadingTask.destroy();
+        if (!document) return;
+        if (cancelled) return loadingTask?.destroy();
         viewer.setDocument(document);
         linkService.setDocument(document);
         find.setDocument(document);
-        if (restored) viewer.currentScale = restored.scale;
+        if (saved) viewer.currentScale = saved.scale;
         else viewer.currentScaleValue = 'page-width';
-        if (restored)
+        if (saved)
           requestAnimationFrame(() => {
-            viewer.currentPageNumber = Math.min(restored.page, document.numPages);
-            container.scrollTop = restored.top;
+            if (cancelled) return;
+            viewer.currentPageNumber = Math.min(saved.page, document.numPages);
+            container.scrollTop = saved.top;
           });
         setScale(viewer.currentScale);
         return undefined;
       })
       .catch((reason) => {
         if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+        void loadingTask?.destroy();
+        void preview?.close();
       });
     return () => {
       cancelled = true;
@@ -102,12 +151,15 @@ export function PdfViewer({
         scale: viewer.currentScale || scaleRef.current,
       });
       observer.disconnect();
+      viewer.cleanup();
+      linkService.setDocument(null);
       container.removeEventListener('scroll', onScroll);
-      void loadingTask.destroy();
+      void loadingTask?.destroy();
+      void preview?.close();
       pdfViewerRef.current = null;
       findRef.current = null;
     };
-  }, [bytes, restored, stateKey]);
+  }, [runtimeRevision, workspaceId, relativePath, version, restored, stateKey]);
 
   const zoom = (factor: number): void => {
     const viewer = pdfViewerRef.current;
@@ -130,14 +182,13 @@ export function PdfViewer({
       matchDiacritics: false,
     });
   };
-  if (error)
-    return (
-      <div className="flex h-full items-center justify-center p-4 text-sm text-destructive">
-        {error}
-      </div>
-    );
   return (
     <div className="relative flex h-full min-h-0 flex-col">
+      {error ? (
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-background p-4 text-sm text-destructive">
+          {error}
+        </div>
+      ) : null}
       <div className="flex items-center gap-2 border-b px-3 py-1.5">
         <Input
           className="h-8 max-w-64"

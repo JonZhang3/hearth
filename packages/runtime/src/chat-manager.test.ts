@@ -3521,3 +3521,254 @@ test.each(['idle', 'running'] as const)(
     bus.close();
   },
 );
+
+test('idle reclamation rechecks approvals and queued work, then resumes the same cursor', async () => {
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const threadId = ThreadIdSchema.parse('idle-test');
+  const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
+  let thread = ChatThreadSchema.parse({
+    id: threadId,
+    workspaceId: 'idle-workspace',
+    title: 'Idle',
+    providerInstanceId,
+    modelId: 'model',
+    runtimeMode: 'provider-default',
+    interactionMode: 'default',
+    messageCount: 1,
+    configurationLocked: true,
+    status: 'idle',
+    activeTurnId: null,
+    draft: '',
+    createdAt,
+    updatedAt: createdAt,
+  });
+  let session = ProviderSessionSchema.parse({
+    threadId,
+    providerInstanceId,
+    provider: 'codex',
+    status: 'ready',
+    cwd: '/tmp',
+    runtimeMode: 'provider-default',
+    resumeCursor: { provider: 'codex', threadId: 'native-idle' },
+    createdAt,
+    updatedAt: createdAt,
+  });
+  let resident = true;
+  let stopped = 0;
+  let pending = false;
+  let childRunning = false;
+  const adapter = {
+    hasSession: () => resident,
+    stopSession: async () => {
+      resident = false;
+      stopped++;
+    },
+    recoverSession: async (input: { session: ProviderSession }) => {
+      expect(input.session.resumeCursor).toEqual({ provider: 'codex', threadId: 'native-idle' });
+      resident = true;
+      return { ...input.session, status: 'ready' };
+    },
+  };
+  const storage = {
+    getSession: () => session,
+    saveSession: (next: ProviderSession) => {
+      session = next;
+    },
+    getChatThread: () => thread,
+    listPendingChatActivities: () => (pending ? [{}] : []),
+    listChatChildThreads: () => (childRunning ? [{ id: 'child', status: 'running' }] : []),
+    listChatProviderAgents: () => [],
+  };
+  const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('idle-test-runtime'));
+  const manager = new ChatManager(storage as never, { get: () => adapter } as never, events);
+  const ready = () =>
+    manager.sessions.ensureReady({
+      threadId,
+      providerInstanceId,
+      cwd: '/tmp',
+      runtimeMode: 'provider-default',
+    });
+  try {
+    await ready();
+    expect(await manager.cleanupIdleSessions(Date.parse(createdAt) + 29 * 60_000)).toBe(0);
+    const now = Date.parse(createdAt) + 31 * 60_000;
+    pending = true;
+    expect(await manager.cleanupIdleSessions(now)).toBe(0);
+    pending = false;
+    childRunning = true;
+    expect(await manager.cleanupIdleSessions(now)).toBe(0);
+    childRunning = false;
+    // Simulate a newly accepted turn between scheduling and entering the command queue.
+    const race = manager.cleanupIdleSessions(now);
+    thread = { ...thread, status: 'running' };
+    expect(await race).toBe(0);
+    thread = { ...thread, status: 'idle' };
+    const first = manager.cleanupIdleSessions(now);
+    expect(manager.cleanupIdleSessions(now)).toBe(first);
+    expect(await first).toBe(1);
+    expect(stopped).toBe(1);
+    expect(thread.status).toBe('idle');
+    await ready();
+    expect(resident).toBeTrue();
+    expect(session.status).toBe('ready');
+  } finally {
+    await manager.close();
+    events.close();
+  }
+});
+
+test('idle Provider shutdown does not hold the global command queue', async () => {
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const threadId = ThreadIdSchema.parse('idle-slow-stop');
+  const providerInstanceId = ProviderInstanceIdSchema.parse('codex');
+  const thread = ChatThreadSchema.parse({
+    id: threadId,
+    workspaceId: 'idle-workspace',
+    title: 'Idle',
+    providerInstanceId,
+    modelId: 'model',
+    runtimeMode: 'provider-default',
+    interactionMode: 'default',
+    messageCount: 1,
+    configurationLocked: true,
+    status: 'idle',
+    activeTurnId: null,
+    draft: '',
+    createdAt,
+    updatedAt: createdAt,
+  });
+  let session = ProviderSessionSchema.parse({
+    threadId,
+    providerInstanceId,
+    provider: 'codex',
+    status: 'ready',
+    cwd: '/tmp',
+    runtimeMode: 'provider-default',
+    resumeCursor: { provider: 'codex', threadId: 'native-idle' },
+    createdAt,
+    updatedAt: createdAt,
+  });
+  let releaseStop!: () => void;
+  const stopping = new Promise<void>((resolve) => {
+    releaseStop = resolve;
+  });
+  let stopStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    stopStarted = resolve;
+  });
+  const adapter = {
+    hasSession: () => true,
+    stopSession: async () => {
+      stopStarted();
+      await stopping;
+    },
+  };
+  const storage = {
+    getSession: () => session,
+    saveSession: (next: ProviderSession) => {
+      session = next;
+    },
+    getChatThread: () => thread,
+    listPendingChatActivities: () => [],
+    listChatChildThreads: () => [],
+    listChatProviderAgents: () => [],
+  };
+  const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('idle-slow-stop-runtime'));
+  const manager = new ChatManager(storage as never, { get: () => adapter } as never, events);
+  try {
+    await manager.sessions.ensureReady({
+      threadId,
+      providerInstanceId,
+      cwd: '/tmp',
+      runtimeMode: 'provider-default',
+    });
+    const cleanup = manager.cleanupIdleSessions(Date.parse(createdAt) + 31 * 60_000);
+    await started;
+    await expect(
+      (
+        manager as unknown as { enqueueCommand: <T>(operation: () => T) => Promise<T> }
+      ).enqueueCommand(() => 'other-thread'),
+    ).resolves.toBe('other-thread');
+    releaseStop();
+    await expect(cleanup).resolves.toBe(1);
+  } finally {
+    releaseStop();
+    await manager.close();
+    events.close();
+  }
+});
+
+test('streaming emits bounded append events and retains durable full projections', async () => {
+  const createdAt = new Date().toISOString();
+  const threadId = ThreadIdSchema.parse('append-runtime');
+  const turnId = TurnIdSchema.parse('append-turn');
+  const providerInstanceId = ProviderInstanceIdSchema.parse('pi');
+  let thread = ChatThreadSchema.parse({
+    id: threadId,
+    workspaceId: 'append-workspace',
+    title: 'Append',
+    providerInstanceId,
+    modelId: 'model',
+    runtimeMode: 'provider-default',
+    interactionMode: 'default',
+    messageCount: 1,
+    configurationLocked: true,
+    status: 'running',
+    activeTurnId: turnId,
+    draft: '',
+    createdAt,
+    updatedAt: createdAt,
+  });
+  let sequence = 0;
+  let reads = 0;
+  let committed: ChatMessage | undefined;
+  const storage = {
+    getChatThread: () => thread,
+    getChatThreadSequence: () => sequence,
+    getChatMessage: () => {
+      reads++;
+      return committed;
+    },
+    saveChatMessageProjection: (next: ChatThread, message: ChatMessage) => {
+      thread = next;
+      committed = message;
+      sequence++;
+    },
+  };
+  const events = new RuntimeEventBus(RuntimeInstanceIdSchema.parse('append-test-runtime'));
+  const manager = new ChatManager(storage as never, {} as never, events);
+  const published: Array<import('@hearth/contracts').ChatUpdatedEvent> = [];
+  events.on(({ event }) => {
+    if (event.type === 'chat.updated') published.push(event);
+  });
+  const send = (type: string, delta: string) =>
+    events.publish({
+      eventId: crypto.randomUUID(),
+      type,
+      createdAt,
+      provider: 'pi',
+      providerInstanceId,
+      threadId,
+      turnId,
+      payload: { delta, stream: 'assistant', blockId: '0' },
+    } as never);
+  try {
+    send('content.delta', 'a'.repeat(2048));
+    send('content.delta', 'b'.repeat(2048));
+    expect(committed?.content).toBe('a'.repeat(2048) + 'b'.repeat(2048));
+    expect(published[0]?.messages).toHaveLength(1);
+    expect(published[1]?.messages).toBeUndefined();
+    expect(published[1]?.messageAppends?.[0]).toMatchObject({
+      text: 'b'.repeat(2048),
+      contentLength: 2048,
+    });
+    expect(published[1]?.baseSequence).toBe(published[0]?.sequence);
+    expect(reads).toBe(1);
+    send('content.completed', 'final correction');
+    expect(published.at(-1)?.messages?.[0]?.content).toBe('final correction');
+    expect(committed?.status).toBe('done');
+  } finally {
+    await manager.close();
+    events.close();
+  }
+});

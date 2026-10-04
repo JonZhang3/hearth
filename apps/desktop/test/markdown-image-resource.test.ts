@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { FileReadResult, WorkspaceId } from '@hearth/contracts';
+import type { FilePreviewResource, WorkspaceId } from '@hearth/contracts';
 
 import {
   getMarkdownImageSnapshot,
@@ -20,20 +20,13 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve };
 }
 
-function imageResult(contentBase64 = 'YQ=='): FileReadResult {
-  return {
-    kind: 'binary-preview',
-    relativePath: IMAGE_PATH,
-    size: 1,
-    modifiedAt: new Date().toISOString(),
-    signature: 'b'.repeat(64),
-    contentBase64,
-    mimeType: 'image/png',
-  };
+function imageResult(_content = 'a'): FilePreviewResource {
+  return { resourceId: crypto.randomUUID(), version: 'version', size: 1, mimeType: 'image/png' };
 }
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 interface InstalledImageWindow {
-  reads: Array<ReturnType<typeof deferred<FileReadResult>>>;
+  reads: Array<ReturnType<typeof deferred<FilePreviewResource>>>;
   revoked: string[];
   restore: () => void;
 }
@@ -42,7 +35,7 @@ function installImageWindow(): InstalledImageWindow {
   const previousWindow = globalThis.window;
   const originalCreate = URL.createObjectURL;
   const originalRevoke = URL.revokeObjectURL;
-  const reads: Array<ReturnType<typeof deferred<FileReadResult>>> = [];
+  const reads: Array<ReturnType<typeof deferred<FilePreviewResource>>> = [];
   const revoked: string[] = [];
   let sequence = 0;
   Object.defineProperty(URL, 'createObjectURL', {
@@ -58,10 +51,14 @@ function installImageWindow(): InstalledImageWindow {
     value: {
       hearth: {
         files: {
-          read: () => {
-            const read = deferred<FileReadResult>();
-            reads.push(read);
-            return read.promise;
+          preview: {
+            open: () => {
+              const read = deferred<FilePreviewResource>();
+              reads.push(read);
+              return read.promise;
+            },
+            read: async (input: { length: number }) => new Uint8Array(input.length).fill(97),
+            close: async () => null,
           },
         },
       },
@@ -105,7 +102,7 @@ describe('Markdown image resources', () => {
       expect(getMarkdownImageSnapshot(WORKSPACE_ID, IMAGE_PATH)).toBe('blob:image-1');
       installed.reads[1]!.resolve(imageResult('Yg=='));
       await installed.reads[1]!.promise;
-      await Promise.resolve();
+      await settle();
       expect(getMarkdownImageSnapshot(WORKSPACE_ID, IMAGE_PATH)).toBe('blob:image-2');
       expect(notifications).toHaveLength(2);
       unsubscribe();
@@ -125,10 +122,61 @@ describe('Markdown image resources', () => {
       await expect(stale).resolves.toBeUndefined();
       installed.reads[1]!.resolve(imageResult('Yg=='));
       await installed.reads[1]!.promise;
-      await Promise.resolve();
-      expect(getMarkdownImageSnapshot(WORKSPACE_ID, IMAGE_PATH)).toBe('blob:image-2');
-      expect(installed.revoked).toContain('blob:image-1');
+      await settle();
+      expect(getMarkdownImageSnapshot(WORKSPACE_ID, IMAGE_PATH)).toBe('blob:image-1');
+      expect(installed.revoked).toHaveLength(0);
       unsubscribe();
+    } finally {
+      installed.restore();
+    }
+  });
+
+  test('starts a fresh read when a canceled image is immediately resubscribed', async () => {
+    const installed = installImageWindow();
+    try {
+      const unsubscribe = subscribeMarkdownImage(WORKSPACE_ID, IMAGE_PATH, () => undefined);
+      const canceled = loadMarkdownImage(WORKSPACE_ID, IMAGE_PATH);
+      expect(installed.reads).toHaveLength(1);
+      unsubscribe();
+
+      const unsubscribeAgain = subscribeMarkdownImage(WORKSPACE_ID, IMAGE_PATH, () => undefined);
+      const fresh = loadMarkdownImage(WORKSPACE_ID, IMAGE_PATH);
+      expect(fresh).not.toBe(canceled);
+      expect(installed.reads).toHaveLength(2);
+
+      installed.reads[1]!.resolve(imageResult());
+      await expect(fresh).resolves.toBe('blob:image-1');
+      installed.reads[0]!.resolve(imageResult());
+      await expect(canceled).resolves.toBeUndefined();
+      expect(getMarkdownImageSnapshot(WORKSPACE_ID, IMAGE_PATH)).toBe('blob:image-1');
+      unsubscribeAgain();
+    } finally {
+      installed.restore();
+    }
+  });
+
+  test('refreshes a stale URL after its replacement read is canceled and resubscribed', async () => {
+    const installed = installImageWindow();
+    try {
+      const unsubscribe = subscribeMarkdownImage(WORKSPACE_ID, IMAGE_PATH, () => undefined);
+      const initial = loadMarkdownImage(WORKSPACE_ID, IMAGE_PATH);
+      installed.reads[0]!.resolve(imageResult());
+      await expect(initial).resolves.toBe('blob:image-1');
+
+      invalidateMarkdownImage(WORKSPACE_ID, IMAGE_PATH);
+      expect(installed.reads).toHaveLength(2);
+      unsubscribe();
+
+      const unsubscribeAgain = subscribeMarkdownImage(WORKSPACE_ID, IMAGE_PATH, () => undefined);
+      const fresh = loadMarkdownImage(WORKSPACE_ID, IMAGE_PATH);
+      expect(installed.reads).toHaveLength(3);
+      installed.reads[2]!.resolve(imageResult());
+      await expect(fresh).resolves.toBe('blob:image-2');
+
+      installed.reads[1]!.resolve(imageResult());
+      await settle();
+      expect(getMarkdownImageSnapshot(WORKSPACE_ID, IMAGE_PATH)).toBe('blob:image-2');
+      unsubscribeAgain();
     } finally {
       installed.restore();
     }
@@ -148,4 +196,21 @@ describe('Markdown image resources', () => {
       installed.restore();
     }
   });
+});
+
+test('an oversized image remains valid for its consumer and is released on unsubscribe', async () => {
+  const installed = installImageWindow();
+  try {
+    const unsubscribe = subscribeMarkdownImage(WORKSPACE_ID, IMAGE_PATH, () => undefined);
+    const loading = loadMarkdownImage(WORKSPACE_ID, IMAGE_PATH);
+    installed.reads[0]!.resolve({ ...imageResult(), size: 9 * 1024 * 1024 });
+    await loading;
+    expect(getMarkdownImageSnapshot(WORKSPACE_ID, IMAGE_PATH)).toBe('blob:image-1');
+    expect(installed.revoked).toHaveLength(0);
+    unsubscribe();
+    expect(getMarkdownImageSnapshot(WORKSPACE_ID, IMAGE_PATH)).toBeUndefined();
+    expect(installed.revoked).toEqual(['blob:image-1']);
+  } finally {
+    installed.restore();
+  }
 });

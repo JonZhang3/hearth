@@ -4423,3 +4423,198 @@ test('removes a running chat and its cached draft without requiring a draft save
     else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
   }
 });
+
+test('metadata updates preserve timeline arrays and append gaps recover authoritative content', async () => {
+  const previousWindow = globalThis.window;
+  const initial = chatSnapshot(1, '', 'running');
+  initial.messages = [
+    ChatMessageSchema.parse({
+      id: 'append-message',
+      threadId: CHAT_THREAD_ID,
+      role: 'assistant',
+      content: 'hello',
+      status: 'streaming',
+      ordinal: 1,
+      createdAt: initial.thread.createdAt,
+      updatedAt: initial.thread.updatedAt,
+    }),
+  ];
+  const recovered = {
+    ...initial,
+    snapshotSequence: 5,
+    messages: [{ ...initial.messages[0]!, content: 'authoritative' }],
+  };
+  let reads = 0;
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      hearth: {
+        chat: {
+          getThread: async () => {
+            reads++;
+            return recovered;
+          },
+        },
+      },
+    },
+  });
+  useAppStore.setState({
+    chatThreads: {
+      [CHAT_THREAD_ID]: {
+        snapshot: initial,
+        draft: 'local draft',
+        draftDirty: true,
+        draftSaving: false,
+        loading: false,
+        observedSequence: 1,
+      },
+    },
+  });
+  const event = (sequence: number) => ({
+    type: 'chat.updated' as const,
+    eventId: `append-${sequence}`,
+    sequence,
+    threadId: CHAT_THREAD_ID,
+    workspaceId: WORKSPACE_ID,
+    thread: initial.thread,
+    createdAt: initial.thread.createdAt,
+  });
+  try {
+    useAppStore.getState().applyChatUpdated(event(2));
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.snapshot!.messages).toBe(
+      initial.messages,
+    );
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.snapshot!.activities).toBe(
+      initial.activities,
+    );
+    const append = {
+      ...event(3),
+      baseSequence: 2,
+      messageAppends: [
+        {
+          messageId: initial.messages[0]!.id,
+          contentLength: 5,
+          text: ' world',
+          updatedAt: initial.thread.createdAt,
+        },
+      ],
+    };
+    useAppStore.getState().applyChatUpdated(append);
+    useAppStore.getState().applyChatUpdated(append);
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.snapshot!.messages[0]!.content).toBe(
+      'hello world',
+    );
+    expect(reads).toBe(0);
+    useAppStore.getState().applyChatUpdated({ ...append, sequence: 5, baseSequence: 4 });
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.requiredSnapshotSequence).toBe(5);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reads).toBe(1);
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.snapshot!.messages[0]!.content).toBe(
+      'authoritative',
+    );
+    expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.draft).toBe('local draft');
+  } finally {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: previousWindow });
+  }
+});
+
+test('snapshot leases and protected drafts survive TTL while unused history is reclaimed', () => {
+  const snapshot = chatSnapshot(7);
+  useAppStore.setState({
+    chatThreads: {
+      [CHAT_THREAD_ID]: {
+        snapshot,
+        draft: 'draft',
+        draftDirty: true,
+        draftSaving: false,
+        loading: false,
+        observedSequence: 7,
+        expandedItems: ['tool'],
+        wrappedCodeBlocks: ['code'],
+      },
+    },
+  });
+  const release = useAppStore.getState().acquireChatSnapshot(CHAT_THREAD_ID);
+  useAppStore.getState().collectChatSnapshots(Date.now() + 600_000);
+  expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.snapshot).toBe(snapshot);
+  release();
+  useAppStore.getState().collectChatSnapshots(Date.now() + 600_000);
+  expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.snapshot).toBe(snapshot);
+  useAppStore.setState((state) => ({
+    chatThreads: {
+      ...state.chatThreads,
+      [CHAT_THREAD_ID]: { ...state.chatThreads[CHAT_THREAD_ID]!, draftDirty: false },
+    },
+  }));
+  useAppStore.getState().collectChatSnapshots(Date.now() + 600_000);
+  expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+    snapshot: undefined,
+    observedSequence: 7,
+    draft: 'draft',
+    expandedItems: ['tool'],
+    wrappedCodeBlocks: ['code'],
+  });
+});
+
+test('snapshot count and byte budgets do not evict mounted consumers', () => {
+  const snapshots = Array.from({ length: 10 }, (_, index) => {
+    const initial = chatSnapshot(index);
+    const id = `budget-thread-${index}` as ThreadId;
+    return { ...initial, thread: { ...initial.thread, id } };
+  });
+  useAppStore.setState({
+    chatThreads: Object.fromEntries(
+      snapshots.map((snapshot) => [
+        snapshot.thread.id,
+        {
+          snapshot,
+          draft: '',
+          draftDirty: false,
+          draftSaving: false,
+          loading: false,
+          observedSequence: snapshot.snapshotSequence,
+        },
+      ]),
+    ),
+  });
+  const protectedRelease = useAppStore.getState().acquireChatSnapshot(snapshots[0]!.thread.id);
+  for (const snapshot of snapshots.slice(1))
+    useAppStore.getState().acquireChatSnapshot(snapshot.thread.id)();
+  expect(
+    Object.values(useAppStore.getState().chatThreads).filter((state) => state.snapshot),
+  ).toHaveLength(9);
+  expect(useAppStore.getState().chatThreads[snapshots[0]!.thread.id]!.snapshot).toBe(snapshots[0]);
+  protectedRelease();
+  expect(
+    Object.values(useAppStore.getState().chatThreads).filter((state) => state.snapshot),
+  ).toHaveLength(8);
+  const big = chatSnapshot();
+  big.messages = Array.from({ length: 9 }, (_, index) =>
+    ChatMessageSchema.parse({
+      id: `big-budget-${index}`,
+      threadId: CHAT_THREAD_ID,
+      role: 'assistant',
+      content: 'x'.repeat(4 * 1024 * 1024),
+      ordinal: index,
+      status: 'done',
+      createdAt: big.thread.createdAt,
+      updatedAt: big.thread.updatedAt,
+    }),
+  );
+  useAppStore.setState({
+    chatThreads: {
+      [CHAT_THREAD_ID]: {
+        snapshot: big,
+        draft: '',
+        draftDirty: false,
+        draftSaving: false,
+        loading: false,
+        observedSequence: 0,
+      },
+    },
+  });
+  const release = useAppStore.getState().acquireChatSnapshot(CHAT_THREAD_ID);
+  expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.snapshot).toBe(big);
+  release();
+  expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.snapshot).toBeUndefined();
+});

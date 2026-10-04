@@ -17,7 +17,10 @@ import { absoluteFilePath } from './file-path';
 import { detectLanguage, editorKind } from './language';
 import { MarkdownPreview } from './markdown-preview';
 import { consumeFileRead, invalidateFileResource } from './file-resource-cache';
-import { disposeFileModels, ensureMonacoLanguage, FileMonacoEditor } from './monaco-editor';
+import { disposeFileModels, ensureMonacoLanguage } from './monaco-lazy';
+const FileMonacoEditor = lazy(() =>
+  import('./monaco-editor').then((module) => ({ default: module.FileMonacoEditor })),
+);
 
 const MermaidViewer = lazy(() =>
   import('./mermaid-viewer').then((module) => ({ default: module.MermaidViewer })),
@@ -274,13 +277,15 @@ export function FileEditor({ tab, workspacePath }: { tab: FileTab; workspacePath
       <Suspense fallback={<ViewerFallback />}>
         {result.mimeType === 'application/pdf' ? (
           <PdfViewer
-            contentBase64={result.contentBase64}
+            workspaceId={tab.workspaceId}
+            relativePath={tab.relativePath}
+            version={result.etag}
             stateKey={`${tab.workspaceId}:${tab.id}:pdf`}
           />
         ) : (
           <ImageViewer
-            contentBase64={result.contentBase64}
-            mimeType={result.mimeType}
+            workspaceId={tab.workspaceId}
+            version={result.etag}
             filePath={tab.relativePath}
             stateKey={`${tab.workspaceId}:${tab.id}:image`}
           />
@@ -292,14 +297,16 @@ export function FileEditor({ tab, workspacePath }: { tab: FileTab; workspacePath
     body = showingPreview ? (
       <Suspense fallback={<ViewerFallback />}>{preview}</Suspense>
     ) : (
-      <FileMonacoEditor
-        modelPath={modelPath}
-        language={language}
-        content={content}
-        navigationTarget={navigationTarget}
-        onChange={applyContentChange}
-        onBlur={saveOnFocusChange}
-      />
+      <Suspense fallback={<ViewerFallback />}>
+        <FileMonacoEditor
+          modelPath={modelPath}
+          language={language}
+          content={content}
+          navigationTarget={navigationTarget}
+          onChange={applyContentChange}
+          onBlur={saveOnFocusChange}
+        />
+      </Suspense>
     );
 
   return (

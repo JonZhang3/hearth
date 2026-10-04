@@ -370,6 +370,11 @@ export class ChatManager {
   private readonly completions = new Map<ThreadId, string>();
   private readonly contentBuffer = new ChatContentBuffer();
   private readonly contentFlushTimers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
+  private readonly committedMessages = new Map<
+    string,
+    { message: ChatMessage; sequence: number; bytes: number }
+  >();
+  private committedMessageBytes = 0;
 
   private readonly planExecutions = new Set<string>();
   private readonly operations = new Map<ThreadId, Promise<unknown>>();
@@ -380,6 +385,8 @@ export class ChatManager {
     { activityId: string; cancelled: boolean; promise: Promise<void> }
   >();
   private closed = false;
+  private idleCleanupTimer?: ReturnType<typeof setInterval>;
+  private idleCleanup?: Promise<number>;
   private readonly pendingMessageDrains = new Set<ThreadId>();
   private readonly messageQueueWakeups = new Set<ThreadId>();
   private readonly agentParentInvalidations = new Map<ThreadId, ReturnType<typeof setTimeout>>();
@@ -496,6 +503,7 @@ export class ChatManager {
         clearTimeout(this.contentFlushTimers.get(thread.id));
         this.contentFlushTimers.delete(thread.id);
         this.contentBuffer.forget(thread.id);
+        this.forgetCommittedMessages(thread.id);
         this.completions.delete(thread.id);
         snapshots.adoptPersistedWorkspace(workspaceSession);
         this.events.publish({
@@ -626,6 +634,12 @@ export class ChatManager {
   }
 
   async start(snapshots?: SessionSnapshotStore): Promise<void> {
+    if (!this.idleCleanupTimer) {
+      this.idleCleanupTimer = setInterval(() => {
+        void this.cleanupIdleSessions().catch(() => undefined);
+      }, 60_000);
+      this.idleCleanupTimer.unref?.();
+    }
     // Restoring pending messages never authorizes unattended execution after a Runtime restart.
     for (const project of this.storage.listProjects())
       for (const workspace of project.workspaces)
@@ -3423,12 +3437,80 @@ export class ChatManager {
     return this.get(input.threadId);
   }
 
-  close(): void {
+  /** Reclaims only resumable, resident sessions after thirty minutes without Provider work. */
+  cleanupIdleSessions(now = Date.now()): Promise<number> {
+    if (this.idleCleanup) return this.idleCleanup;
+    if (this.closed) return Promise.resolve(0);
+    const canStop = (threadId: ThreadId): boolean => {
+      const session = this.storage.getSession(threadId);
+      const thread = this.storage.getChatThread(threadId);
+      if (
+        this.closed ||
+        !session?.resumeCursor ||
+        session.activeTurnId ||
+        !thread ||
+        !['ready', 'interrupted'].includes(session.status) ||
+        now - Math.max(Date.parse(session.updatedAt), Date.parse(thread.updatedAt)) < 30 * 60_000 ||
+        thread.status === 'running' ||
+        thread.activeTurnId ||
+        thread.archiveOperation ||
+        thread.messageQueue?.items.length ||
+        this.providerOperations.has(threadId) ||
+        this.compactions.has(threadId) ||
+        this.pendingMessageDrains.has(threadId) ||
+        this.messageQueueWakeups.has(threadId)
+      )
+        return false;
+      if (this.storage.listPendingChatActivities(threadId).length) return false;
+      if (
+        (this.storage.listChatChildThreads?.(threadId) ?? []).some(
+          (child) =>
+            child.status === 'running' ||
+            child.activeTurnId ||
+            this.providerOperations.has(child.id) ||
+            this.storage.nextChatAgentCommand?.(child.id),
+        )
+      )
+        return false;
+      return !(this.storage.listChatProviderAgents?.(threadId) ?? []).some((agent) =>
+        ['pending', 'running', 'waiting'].includes(agent.status),
+      );
+    };
+    const cleanup = (async () => {
+      let stopped = 0;
+      for (const session of this.sessions.residentSessions()) {
+        if (this.operations.has(session.threadId) || !canStop(session.threadId)) continue;
+        // The same queue order as send prevents reclamation from racing a newly accepted turn.
+        await this.enqueue(session.threadId, async () => {
+          const shouldStop = await this.enqueueCommand(() => canStop(session.threadId));
+          if (!shouldStop) return;
+          // Provider shutdown can wait on processes or network cleanup. The Thread queue keeps
+          // this conversation serialized without blocking durable commands for other Threads.
+          await this.sessions.stop(session.threadId);
+          stopped++;
+        }).catch(() => undefined);
+      }
+      return stopped;
+    })();
+    this.idleCleanup = cleanup;
+    void cleanup
+      .finally(() => {
+        if (this.idleCleanup === cleanup) this.idleCleanup = undefined;
+      })
+      .catch(() => undefined);
+    return cleanup;
+  }
+
+  async close(): Promise<void> {
     this.closed = true;
+    clearInterval(this.idleCleanupTimer);
     this.flushContent();
+    this.committedMessages.clear();
+    this.committedMessageBytes = 0;
     for (const timer of this.agentParentInvalidations.values()) clearTimeout(timer);
     this.agentParentInvalidations.clear();
     this.unsubscribe();
+    await this.idleCleanup;
   }
 
   private flushContent(threadId?: ThreadId, turnId?: ProviderRuntimeEvent['turnId']): void {
@@ -3928,7 +4010,10 @@ export class ChatManager {
     const blockId =
       typeof event.payload.blockId === 'string' ? event.payload.blockId : (event.itemId ?? stream);
     const id = ChatMessageIdSchema.parse(`${event.turnId}:${stream}:${blockId}`);
-    const existing = this.storage.getChatMessage(id);
+    const baseSequence = this.storage.getChatThreadSequence(thread.id);
+    const cached = this.committedMessages.get(id);
+    const existing =
+      cached?.sequence === baseSequence ? cached.message : this.storage.getChatMessage(id);
     const complete = event.type.endsWith('.completed');
     const plan = event.type.startsWith('plan.');
     const delta = typeof event.payload.delta === 'string' ? event.payload.delta : '';
@@ -3990,16 +4075,64 @@ export class ChatManager {
       updatedAt: event.createdAt,
     });
     this.storage.saveChatMessageProjection(next, message, event.eventId, event.type);
+    if (cached) {
+      this.committedMessages.delete(id);
+      this.committedMessageBytes -= cached.bytes;
+    }
+    if (message.status === 'streaming') {
+      const bytes = message.content.length * 2 + 1024;
+      if (bytes <= 16 * 1024 * 1024) {
+        this.committedMessages.set(id, {
+          message,
+          sequence: this.storage.getChatThreadSequence(thread.id),
+          bytes,
+        });
+        this.committedMessageBytes += bytes;
+      }
+      while (this.committedMessages.size > 32 || this.committedMessageBytes > 16 * 1024 * 1024) {
+        const key = this.committedMessages.keys().next().value!;
+        this.committedMessageBytes -= this.committedMessages.get(key)!.bytes;
+        this.committedMessages.delete(key);
+      }
+    }
+    const append =
+      existing?.status === 'streaming' &&
+      message.status === 'streaming' &&
+      !complete &&
+      existing.phase === message.phase &&
+      existing.proposedPlan === message.proposedPlan;
     this.publish(
       this.storage.getChatThread(thread.id)!,
       stream === 'reasoning' || !delta ? 'none' : 'response',
-      { messages: [message] },
+      append
+        ? {
+            baseSequence,
+            messageAppends: [
+              {
+                messageId: id,
+                contentLength: existing.content.length,
+                text: delta,
+                updatedAt: message.updatedAt,
+                lastContentAt: message.lastContentAt,
+              },
+            ],
+          }
+        : { messages: [message] },
     );
+  }
+
+  private forgetCommittedMessages(threadId: ThreadId): void {
+    for (const [key, entry] of this.committedMessages)
+      if (entry.message.threadId === threadId) {
+        this.committedMessages.delete(key);
+        this.committedMessageBytes -= entry.bytes;
+      }
   }
 
   private applyTurnState(thread: ChatThread, event: ProviderRuntimeEvent): void {
     this.flushContent(thread.id, event.turnId ?? thread.activeTurnId ?? undefined);
     this.contentBuffer.forget(thread.id, event.turnId ?? thread.activeTurnId ?? undefined);
+    this.forgetCommittedMessages(thread.id);
     thread = this.storage.getChatThread(thread.id)!;
     const terminalStatus =
       event.type === 'turn.completed'
@@ -4590,12 +4723,28 @@ export class ChatManager {
     summaryChange: 'immediate' | 'response' | 'none' = 'immediate',
     patch?: {
       messages?: ChatMessage[];
+      baseSequence?: number;
+      messageAppends?: Array<{
+        messageId: ChatMessageId;
+        contentLength: number;
+        text: string;
+        updatedAt: string;
+        lastContentAt?: string;
+      }>;
       activities?: ChatActivity[];
       agents?: ChatAgentDescriptor[];
       invalidate?: boolean;
     },
   ): void {
     this.scheduleMessageQueue(thread);
+    if (
+      patch?.invalidate ||
+      patch?.messages?.some((message) => {
+        const cached = this.committedMessages.get(message.id);
+        return cached && cached.message !== message;
+      })
+    )
+      this.forgetCommittedMessages(thread.id);
     this.events.publish({
       eventId: randomUUID(),
       type: 'chat.updated',

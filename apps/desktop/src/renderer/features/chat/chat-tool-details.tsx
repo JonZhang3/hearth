@@ -1,3 +1,4 @@
+import { openFilePreview, readPreviewBlob } from '../files/file-preview-resource';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatActivity } from '@hearth/contracts';
@@ -42,24 +43,23 @@ export function ChatToolDetails({
       ? resolveChatFileLink(tool.target, workspace.path)?.relativePath
       : undefined;
   useEffect(() => {
-    let mounted = true;
+    const controller = new AbortController();
+    let url: string | undefined;
     setNativeImage(undefined);
     if (active && thread?.workspaceId && imagePath)
-      void window.hearth.files
-        .read(thread.workspaceId, imagePath)
-        .then((file) => {
-          if (
-            mounted &&
-            file.kind === 'binary-preview' &&
-            /^image\/(png|jpeg|gif|webp)$/.test(file.mimeType)
-          )
-            setNativeImage(`data:${file.mimeType};base64,${file.contentBase64}`);
+      void openFilePreview(thread.workspaceId, imagePath)
+        .then((preview) => readPreviewBlob(preview, controller.signal))
+        .then((blob) => {
+          if (controller.signal.aborted || !/^image\/(png|jpeg|gif|webp)$/.test(blob.type)) return;
+          url = URL.createObjectURL(blob);
+          setNativeImage(url);
         })
         .catch(() => {
-          if (mounted) setError(t('chatResponse.imageUnavailable'));
+          if (!controller.signal.aborted) setError(t('chatResponse.imageUnavailable'));
         });
     return () => {
-      mounted = false;
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
     };
   }, [active, thread?.workspaceId, imagePath, t]);
   if (tool?.itemType === 'command') {

@@ -11,7 +11,6 @@ interface CachedTextFile {
 
 const inflightReads = new Map<string, Promise<FileReadResult>>();
 const textFiles = new Map<string, CachedTextFile>();
-const resourceVersions = new Map<string, number>();
 let retainedBytes = 0;
 
 function cacheKey(workspaceId: WorkspaceId, relativePath: string): string {
@@ -49,12 +48,10 @@ export function prefetchFileRead(
   }
   const inflight = inflightReads.get(key);
   if (inflight) return inflight;
-  const version = resourceVersions.get(key) ?? 0;
   const reading = window.hearth.files
     .read(workspaceId, relativePath)
     .then((result) => {
-      if (result.kind === 'text' && (resourceVersions.get(key) ?? 0) === version)
-        retainText(key, result);
+      if (result.kind === 'text' && inflightReads.get(key) === reading) retainText(key, result);
       return result;
     })
     .finally(() => {
@@ -79,6 +76,7 @@ export function cacheSavedText(
   content: string,
   write: FileWriteResult,
 ): void {
+  inflightReads.delete(cacheKey(workspaceId, relativePath));
   retainText(cacheKey(workspaceId, relativePath), {
     kind: 'text',
     relativePath,
@@ -93,7 +91,6 @@ export function cacheSavedText(
 /** Invalidates one file or every retained resource owned by a Workspace. */
 export function invalidateFileResource(workspaceId: WorkspaceId, relativePath?: string): void {
   const prefix = `${workspaceId}\0`;
-  const invalidatedKeys = new Set<string>();
   for (const [key, cached] of [...textFiles]) {
     if (
       relativePath === undefined
@@ -102,7 +99,6 @@ export function invalidateFileResource(workspaceId: WorkspaceId, relativePath?: 
     ) {
       retainedBytes -= cached.bytes;
       textFiles.delete(key);
-      invalidatedKeys.add(key);
     }
   }
   for (const key of [...inflightReads.keys()]) {
@@ -112,10 +108,6 @@ export function invalidateFileResource(workspaceId: WorkspaceId, relativePath?: 
         : key === cacheKey(workspaceId, relativePath)
     ) {
       inflightReads.delete(key);
-      invalidatedKeys.add(key);
     }
   }
-  if (relativePath !== undefined) invalidatedKeys.add(cacheKey(workspaceId, relativePath));
-  for (const key of invalidatedKeys)
-    resourceVersions.set(key, (resourceVersions.get(key) ?? 0) + 1);
 }

@@ -1,3 +1,4 @@
+import { registerMonacoDisposer } from './monaco-lazy';
 import Editor, { type OnMount } from '@monaco-editor/react';
 import {
   ContextMenu,
@@ -484,3 +485,5 @@ export function FileMonacoEditor({
     </ContextMenu>
   );
 }
+
+registerMonacoDisposer(disposeFileModels);

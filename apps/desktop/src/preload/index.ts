@@ -135,6 +135,9 @@ import {
   type DesktopLocale,
   type FileChangedEvent,
   type FileReadResult,
+  type FilePreviewResource,
+  type FilePreviewReadInput,
+  FilePreviewResourceSchema,
   type FileReferenceResolution,
   type FileSearchInput,
   type FileSearchResult,
@@ -219,6 +222,11 @@ export interface HearthFilesApi {
   listDirectory(workspaceId: WorkspaceId, relativePath: string): Promise<DirectoryEntry[]>;
   search(input: FileSearchInput): Promise<FileSearchResult>;
   read(workspaceId: WorkspaceId, relativePath: string): Promise<FileReadResult>;
+  preview: {
+    open(workspaceId: WorkspaceId, relativePath: string): Promise<FilePreviewResource>;
+    read(input: FilePreviewReadInput): Promise<Uint8Array>;
+    close(resourceId: string): Promise<null>;
+  };
   resolveReferences(
     workspaceId: WorkspaceId,
     relativePaths: readonly string[],
@@ -823,6 +831,14 @@ const browser: HearthBrowserApi = {
 };
 
 const files: HearthFilesApi = {
+  preview: {
+    open: async (workspaceId, relativePath) =>
+      FilePreviewResourceSchema.parse(
+        await ipcRenderer.invoke('hearth:files:preview:open', { workspaceId, relativePath }),
+      ),
+    read: (input) => ipcRenderer.invoke('hearth:files:preview:read', input),
+    close: (resourceId) => ipcRenderer.invoke('hearth:files:preview:close', { resourceId }),
+  },
   search: (input) => ipcRenderer.invoke('hearth:files:search', input),
   listDirectory: (workspaceId, relativePath) =>
     ipcRenderer.invoke('hearth:files:list-directory', {

@@ -124,6 +124,10 @@ import {
   FileEntryNameSchema,
   FileMutationResultSchema,
   FileReadResultSchema,
+  FilePreviewResourceSchema,
+  FilePreviewOpenInputSchema,
+  FilePreviewReadInputSchema,
+  FilePreviewCloseInputSchema,
   FileReferenceResolutionSchema,
   FileRelativePathSchema,
   FileRenameResultSchema,
@@ -211,7 +215,7 @@ import {
   ScriptUpdateInputSchema,
 } from './script.ts';
 
-export const RUNTIME_PROTOCOL_VERSION = 1 as const;
+export const RUNTIME_PROTOCOL_VERSION = 2 as const;
 export const RuntimeReadyEventSchema = z.object({
   type: z.literal('runtime.ready'),
   protocolVersion: z.literal(RUNTIME_PROTOCOL_VERSION),
@@ -343,6 +347,13 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
     }),
   ),
   request('files.search', FileSearchInputSchema),
+  request('files.preview.open', FilePreviewOpenInputSchema.extend({ ownerId: z.string().min(1) })),
+  request('files.preview.read', FilePreviewReadInputSchema.extend({ ownerId: z.string().min(1) })),
+  request(
+    'files.preview.close',
+    FilePreviewCloseInputSchema.extend({ ownerId: z.string().min(1) }),
+  ),
+  request('files.preview.closeOwner', z.object({ ownerId: z.string().min(1) })),
   request(
     'files.read',
     z.object({
@@ -584,6 +595,10 @@ export const RuntimeResultSchemas = {
   'files.listDirectory': z.array(DirectoryEntrySchema),
   'files.search': FileSearchResultSchema,
   'files.read': FileReadResultSchema,
+  'files.preview.open': FilePreviewResourceSchema,
+  'files.preview.read': z.instanceof(Uint8Array),
+  'files.preview.close': z.null(),
+  'files.preview.closeOwner': z.null(),
   'files.resolveReferences': z.array(FileReferenceResolutionSchema),
   'files.writeText': FileWriteResultSchema,
   'files.writeTextConditional': FileConditionalWriteResultSchema,

@@ -12,7 +12,13 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@hearth/ui/components/dialog';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { WorkspaceId } from '@hearth/contracts';
+import {
+  openFilePreview,
+  readPreviewBlob,
+  usePreviewRuntimeRevision,
+} from './file-preview-resource';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   readImageViewerSessionState,
   writeImageViewerSessionState,
@@ -24,16 +30,17 @@ const ZOOM_STEP = 1.25;
 
 /** Displays a bounded binary image with shared inline and modal zoom controls. */
 export function ImageViewer({
-  contentBase64,
-  mimeType,
+  workspaceId,
+  version,
   filePath,
   stateKey,
 }: {
-  contentBase64: string;
-  mimeType: string;
+  workspaceId: WorkspaceId;
+  version: string;
   filePath: string;
   stateKey: string;
 }) {
+  const runtimeRevision = usePreviewRuntimeRevision();
   const restored = useMemo(() => readImageViewerSessionState(stateKey), [stateKey]);
   const [zoom, setZoom] = useState(restored?.zoom ?? 1);
   const [open, setOpen] = useState(false);
@@ -53,10 +60,28 @@ export function ImageViewer({
         zoom: zoomRef.current,
       });
   }, [restored, stateKey]);
-  const source = useMemo(
-    () => `data:${mimeType};base64,${contentBase64.replace(/\s/g, '')}`,
-    [contentBase64, mimeType],
-  );
+  const [source, setSource] = useState<string>();
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    const controller = new AbortController();
+    let url: string | undefined;
+    setSource(undefined);
+    setError(undefined);
+    void openFilePreview(workspaceId, filePath)
+      .then((preview) => readPreviewBlob(preview, controller.signal))
+      .then((blob) => {
+        if (controller.signal.aborted) return;
+        url = URL.createObjectURL(blob);
+        setSource(url);
+      })
+      .catch((reason) => {
+        if (!controller.signal.aborted) setError(String(reason));
+      });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [runtimeRevision, workspaceId, filePath, version]);
   const name = filePath.replaceAll('\\', '/').split('/').at(-1) ?? filePath;
   const adjust = (factor: number): void =>
     setZoom((current) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, current * factor)));
@@ -81,12 +106,16 @@ export function ImageViewer({
   );
   const image = (
     <div className="flex min-h-full min-w-full items-center justify-center p-4">
-      <img
-        src={source}
-        alt={name}
-        className="block max-w-none object-contain"
-        style={{ width: `${zoom * 100}%`, maxHeight: zoom <= 1 ? '100%' : undefined }}
-      />
+      {error ? (
+        <span className="text-sm text-destructive">{error}</span>
+      ) : source ? (
+        <img
+          src={source}
+          alt={name}
+          className="block max-w-none object-contain"
+          style={{ width: `${zoom * 100}%`, maxHeight: zoom <= 1 ? '100%' : undefined }}
+        />
+      ) : null}
     </div>
   );
   return (

@@ -76,9 +76,11 @@ export interface StreamingMarkdownBlock {
 interface StreamingMarkdownCacheEntry {
   content: string;
   blocks: StreamingMarkdownBlock[];
+  bytes: number;
 }
 
 const STREAMING_MARKDOWN_CACHE_LIMIT = 200;
+let streamingMarkdownBytes = 0;
 const streamingMarkdownCache = new Map<string, StreamingMarkdownCacheEntry>();
 const streamingMarkdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
 
@@ -120,11 +122,23 @@ export function streamingMarkdownBlocks(key: string, content: string): Streaming
   } else {
     blocks = parseStreamingMarkdownSuffix(content, 0);
   }
+  if (previous) streamingMarkdownBytes -= previous.bytes;
   streamingMarkdownCache.delete(key);
-  streamingMarkdownCache.set(key, { content, blocks });
-  while (streamingMarkdownCache.size > STREAMING_MARKDOWN_CACHE_LIMIT) {
+  const bytes =
+    (key.length + content.length + blocks.reduce((sum, block) => sum + block.content.length, 0)) *
+      2 +
+    blocks.length * 64;
+  if (bytes <= 256 * 1024) {
+    streamingMarkdownCache.set(key, { content, blocks, bytes });
+    streamingMarkdownBytes += bytes;
+  }
+  while (
+    streamingMarkdownCache.size > STREAMING_MARKDOWN_CACHE_LIMIT ||
+    streamingMarkdownBytes > 8 * 1024 * 1024
+  ) {
     const oldest = streamingMarkdownCache.keys().next().value as string | undefined;
     if (!oldest) break;
+    streamingMarkdownBytes -= streamingMarkdownCache.get(oldest)!.bytes;
     streamingMarkdownCache.delete(oldest);
   }
   return blocks;

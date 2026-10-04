@@ -317,6 +317,7 @@ useAppStore.subscribe((state, previous) => {
   }
 });
 window.hearth.lifecycle.onRuntimeRestart(() => {
+  useAppStore.getState().restartChatSnapshots();
   void useAppStore.getState().restartWorkspaceAgentSummaries();
   clearSourceControlData();
   clearFileExplorerGitData();

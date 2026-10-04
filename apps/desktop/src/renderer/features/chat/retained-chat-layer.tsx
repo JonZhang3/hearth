@@ -95,6 +95,7 @@ function RetainedChatLayerComponent({
 
   const evictedKeys = selectChatEvictions({
     activeWorkspaceId: workbenchVisible ? currentSession?.workspaceId : undefined,
+    visibleKeys,
     clocks: clocksRef.current,
     nowMs: Date.now(),
     views: [...views.values()],
@@ -106,7 +107,7 @@ function RetainedChatLayerComponent({
   }, [evictedKeys, evictionIdentity]);
 
   const nextExpiry = [...views.values()].reduce<number | undefined>((deadline, view) => {
-    if (view.workspaceId === currentSession?.workspaceId) return deadline;
+    if (visibleKeys.has(view.key)) return deadline;
     const clock = clocksRef.current.get(view.key);
     if (!clock) return deadline;
     const candidate = clock.hiddenSinceMs + CHAT_RETAIN_TTL_MS;
@@ -155,7 +156,11 @@ function RetainedChatLayerComponent({
             data-chat-view-key={view.key}
             data-workspace-retained-surface={view.tab.id}
           >
-            <ChatView tab={view.tab} onViewportReady={() => markReady(view.key)} />
+            <ChatView
+              tab={view.tab}
+              foregroundActive={visible}
+              onViewportReady={() => markReady(view.key)}
+            />
           </div>
         );
       })}

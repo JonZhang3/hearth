@@ -83,6 +83,9 @@ import {
   WorkspaceSessionSchema,
   FileDiskBaselineSchema,
   FileRelativePathSchema,
+  FilePreviewOpenInputSchema,
+  FilePreviewReadInputSchema,
+  FilePreviewCloseInputSchema,
   FileSearchInputSchema,
   type DesktopLocale,
   type FileOperationFailureReason,
@@ -1643,6 +1646,54 @@ function registerDesktopHandlers(): void {
   ipcMain.handle('hearth:files:search', async (_event, input: unknown) =>
     (await requireRuntimeClient()).request('files.search', FileSearchInputSchema.parse(input)),
   );
+  const previewOwners = new WeakMap<Electron.WebContents, RuntimeClient>();
+  ipcMain.handle('hearth:files:preview:open', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const frame = event.senderFrame;
+    const client = await requireRuntimeClient();
+    const ownerId = String(event.sender.id);
+    if (!previewOwners.has(event.sender)) {
+      const owner = event.sender;
+      const release = () => {
+        void previewOwners
+          .get(owner)
+          ?.request('files.preview.closeOwner', { ownerId })
+          .catch(() => undefined);
+      };
+      owner.once('destroyed', () => {
+        release();
+        previewOwners.delete(owner);
+      });
+      owner.on('render-process-gone', release);
+      owner.on('did-navigate', release);
+    }
+    previewOwners.set(event.sender, client);
+    const resource = await client.request('files.preview.open', {
+      ...FilePreviewOpenInputSchema.parse(input),
+      ownerId,
+    });
+    if (event.sender.isDestroyed() || !frame || frame.isDestroyed()) {
+      await client
+        .request('files.preview.close', { ownerId, resourceId: resource.resourceId })
+        .catch(() => undefined);
+      throw new Error('Preview window closed.');
+    }
+    return resource;
+  });
+  ipcMain.handle('hearth:files:preview:read', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('files.preview.read', {
+      ...FilePreviewReadInputSchema.parse(input),
+      ownerId: String(event.sender.id),
+    });
+  });
+  ipcMain.handle('hearth:files:preview:close', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('files.preview.close', {
+      ...FilePreviewCloseInputSchema.parse(input),
+      ownerId: String(event.sender.id),
+    });
+  });
   ipcMain.handle('hearth:files:read', async (_event, input: unknown) => {
     const value = input as { workspaceId?: unknown; relativePath?: unknown };
     return (await requireRuntimeClient()).request('files.read', {

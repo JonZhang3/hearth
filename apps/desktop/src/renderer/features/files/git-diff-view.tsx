@@ -3,12 +3,17 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@hearth/ui/com
 import { Skeleton } from '@hearth/ui/components/skeleton';
 import { Button } from '@hearth/ui/components/button';
 import { CopyFeedbackButton } from '../../components/copy-feedback-button';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useAppStore } from '../../store/app-store';
 import { detectLanguage } from './language';
-import { FileDiffViewer, UnifiedPatchViewer } from './diff-viewer';
+const FileDiffViewer = lazy(() =>
+  import('./diff-viewer').then((module) => ({ default: module.FileDiffViewer })),
+);
+const UnifiedPatchViewer = lazy(() =>
+  import('./diff-viewer').then((module) => ({ default: module.UnifiedPatchViewer })),
+);
 import { isEditableGitDiffSource } from './git-diff-edit-state';
 import { gitDiffSourceSummary } from './git-diff-preferences';
 import {
@@ -155,7 +160,9 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
           />
         </header>
         <div className="min-h-0 flex-1 overflow-hidden">
-          <UnifiedPatchViewer patch={state.patch} />
+          <Suspense fallback={<Skeleton className="h-full w-full" />}>
+            <UnifiedPatchViewer patch={state.patch} />
+          </Suspense>
         </div>
       </div>
     );
@@ -201,25 +208,27 @@ export function GitDiffView({ tab }: { tab: GitDiffTab }) {
         </div>
       ) : null}
       <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-        <FileDiffViewer
-          original={state.original}
-          modified={editable ? (workingCopy?.content ?? state.modified) : state.modified}
-          language={detectLanguage(tab.source.path)}
-          modelPath={`hearth-git-diff://${tab.workspaceId}/${encodeURIComponent(tab.source.path)}/${tab.id}`}
-          toolbar={{
-            defaultLayout: defaultDiffLayout,
-            sourceLabel,
-            tabId: tab.id,
-            viewStateKey: tab.id,
-            onOpenFile: () => {
-              const title = tab.source.path.split('/').at(-1) ?? tab.source.path;
-              void openFile(tab.source.path, title);
-            },
-          }}
-          editable={editable}
-          onContentChange={editable ? (content) => updateWorkingCopy(tab.id, content) : undefined}
-          onBlur={editable && autoSaveMode === 'on-focus-change' ? save : undefined}
-        />
+        <Suspense fallback={<Skeleton className="h-full w-full" />}>
+          <FileDiffViewer
+            original={state.original}
+            modified={editable ? (workingCopy?.content ?? state.modified) : state.modified}
+            language={detectLanguage(tab.source.path)}
+            modelPath={`hearth-git-diff://${tab.workspaceId}/${encodeURIComponent(tab.source.path)}/${tab.id}`}
+            toolbar={{
+              defaultLayout: defaultDiffLayout,
+              sourceLabel,
+              tabId: tab.id,
+              viewStateKey: tab.id,
+              onOpenFile: () => {
+                const title = tab.source.path.split('/').at(-1) ?? tab.source.path;
+                void openFile(tab.source.path, title);
+              },
+            }}
+            editable={editable}
+            onContentChange={editable ? (content) => updateWorkingCopy(tab.id, content) : undefined}
+            onBlur={editable && autoSaveMode === 'on-focus-change' ? save : undefined}
+          />
+        </Suspense>
       </div>
     </div>
   );

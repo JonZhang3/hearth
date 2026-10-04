@@ -135,9 +135,48 @@ async function run() {
   viewportA.dispatchEvent(new Event('scroll'));
   await wait();
   const savedScrollTop = viewportA.scrollTop;
+  const visibleMessageId = [...viewportA.querySelectorAll<HTMLElement>('[data-chat-row]')]
+    .find(
+      (row) =>
+        row.dataset.chatRow?.startsWith('message:') &&
+        row.getBoundingClientRect().bottom > viewportA.getBoundingClientRect().top,
+    )
+    ?.dataset.chatRow?.slice('message:'.length);
 
   selectWorkspace('b');
   await wait(600);
+  const hiddenText = surfaceA.textContent;
+  const hiddenState = useAppStore.getState().chatThreads[threadA]!;
+  const changedMessage = hiddenState.snapshot!.messages.find(
+    (message) => message.id === visibleMessageId,
+  );
+  if (!changedMessage) throw new Error('No visible message for background update');
+  // Authoritative updates continue while the retained presentation remains frozen.
+  useAppStore.getState().applyChatUpdated({
+    type: 'chat.updated',
+    eventId: 'background-metadata',
+    sequence: hiddenState.observedSequence + 1,
+    threadId: threadA,
+    workspaceId: workspaceA,
+    createdAt: new Date().toISOString(),
+    thread: {
+      ...hiddenState.snapshot!.thread,
+      title: 'Updated in background',
+      draft: 'background draft',
+    },
+    messages: [
+      {
+        ...changedMessage,
+        content: changedMessage.content.replace(
+          'Workspace retention row',
+          'Background updated row',
+        ),
+      },
+    ],
+  });
+  await wait(100);
+  if (surfaceA.textContent !== hiddenText)
+    throw new Error('Hidden Chat presentation continued rendering');
   selectWorkspace('a');
   await wait(50);
   const returnedSurface = [...document.querySelectorAll<HTMLElement>('[data-chat-view-key]')].find(
@@ -146,6 +185,8 @@ async function run() {
   const immediateScrollTop = viewportA.scrollTop;
   await wait(600);
   const finalScrollTop = viewportA.scrollTop;
+  if (!surfaceA.textContent?.includes('Background updated row'))
+    throw new Error('Foreground Chat did not apply the latest snapshot');
   const passed =
     returnedSurface === surfaceA &&
     Math.abs(immediateScrollTop - savedScrollTop) < 1 &&

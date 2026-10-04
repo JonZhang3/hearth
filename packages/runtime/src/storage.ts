@@ -235,6 +235,18 @@ export class RuntimeStorage {
       'PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;',
     );
     this.migrate();
+    // Additive indexes also benefit existing databases without changing their data format.
+    this.database.exec(`
+      CREATE INDEX IF NOT EXISTS chat_events_thread_sequence ON chat_events(thread_id, sequence);
+      CREATE INDEX IF NOT EXISTS chat_messages_thread_ordinal ON chat_messages(
+        thread_id, CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, message_id);
+      CREATE INDEX IF NOT EXISTS chat_activities_thread_ordinal ON chat_activities(
+        thread_id, CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, activity_id);
+      CREATE INDEX IF NOT EXISTS chat_messages_user_ordinal ON chat_messages(
+        thread_id, CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER))
+        WHERE json_extract(snapshot_json, '$.role') = 'user'
+          AND COALESCE(json_extract(snapshot_json, '$.source'), 'user') <> 'agent-notification';
+    `);
     this.pruneClosedEmptyChatThreads();
     this.navigation = new ChatNavigationStorage(this.database);
   }
@@ -1993,12 +2005,14 @@ export class RuntimeStorage {
         FROM chat_messages
         WHERE thread_id = ? AND json_extract(snapshot_json, '$.role') = 'user'
           AND COALESCE(json_extract(snapshot_json, '$.source'), 'user') <> 'agent-notification'
-          AND (? IS NULL OR CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?)
+          ${beforeOrdinal === null ? '' : "AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?"}
         ORDER BY ordinal DESC
         LIMIT ?
       `,
         )
-        .all(threadId, beforeOrdinal, beforeOrdinal, turnLimit) as Array<{ ordinal: number }>;
+        .all(threadId, ...(beforeOrdinal === null ? [] : [beforeOrdinal]), turnLimit) as Array<{
+        ordinal: number;
+      }>;
       const lowerOrdinal = boundaries.at(-1)?.ordinal ?? 0;
       const hasMore = Boolean(
         this.database
@@ -2019,7 +2033,7 @@ export class RuntimeStorage {
         SELECT snapshot_json FROM chat_messages
         WHERE thread_id = ?
           AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?
-          AND (? IS NULL OR CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?)
+          ${beforeOrdinal === null ? '' : "AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?"}
         ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER), created_at, message_id
         LIMIT ?
       `,
@@ -2027,8 +2041,7 @@ export class RuntimeStorage {
         .all(
           threadId,
           lowerOrdinal,
-          beforeOrdinal,
-          beforeOrdinal,
+          ...(beforeOrdinal === null ? [] : [beforeOrdinal]),
           CHAT_SNAPSHOT_MESSAGE_LIMIT,
         ) as Array<{ snapshot_json: string }>;
       const activities = this.database
@@ -2037,8 +2050,8 @@ export class RuntimeStorage {
         SELECT snapshot_json FROM chat_activities
         WHERE thread_id = ?
           AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) >= ?
-          AND (? IS NULL OR CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?)
-          AND (? IS NULL OR CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?)
+          ${beforeOrdinal === null ? '' : "AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?"}
+          ${page.beforeActivityCursor === undefined ? '' : "AND CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) < ?"}
         ORDER BY CAST(json_extract(snapshot_json, '$.ordinal') AS INTEGER) DESC, created_at DESC, activity_id DESC
         LIMIT ?
       `,
@@ -2046,10 +2059,10 @@ export class RuntimeStorage {
         .all(
           threadId,
           lowerOrdinal,
-          beforeOrdinal,
-          beforeOrdinal,
-          page.beforeActivityCursor ?? null,
-          page.beforeActivityCursor ?? null,
+          ...(beforeOrdinal === null ? [] : [beforeOrdinal]),
+          ...(page.beforeActivityCursor === undefined
+            ? []
+            : [Number.parseInt(page.beforeActivityCursor, 10)]),
           CHAT_SNAPSHOT_ACTIVITY_LIMIT + 1,
         ) as Array<{ snapshot_json: string }>;
       const moreActivities = activities.length > CHAT_SNAPSHOT_ACTIVITY_LIMIT;

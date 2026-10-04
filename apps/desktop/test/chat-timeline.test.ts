@@ -1635,3 +1635,40 @@ test('folds a legacy unscoped completion into its original native tool lifecycle
     'tool-group',
   ]);
 });
+
+test('incremental projection preserves settled rows and falls back for structural changes', async () => {
+  const { createChatTimelineProjector } =
+    await import('../src/renderer/features/chat/chat-timeline-projector');
+  const project = createChatTimelineProjector();
+  let value = snapshot('running');
+  value.messages = [
+    ChatMessageSchema.parse({
+      id: 'live',
+      threadId,
+      turnId,
+      role: 'assistant',
+      stream: 'assistant',
+      content: 'prefix',
+      ordinal: 1,
+      status: 'streaming',
+      createdAt: value.thread.createdAt,
+      updatedAt: value.thread.updatedAt,
+    }),
+  ];
+  const initial = project(value);
+  const metadata = {
+    ...value,
+    thread: { ...value.thread, title: 'Changed title', draft: 'draft' },
+  };
+  expect(project(metadata)).toBe(initial);
+  for (const content of [
+    'prefix appended',
+    'prefix appended\n<proposed_plan>plan</proposed_plan>',
+    'replacement',
+  ]) {
+    value = { ...value, messages: [{ ...value.messages[0]!, content }] };
+    const projected = project(value);
+    expect(projected).toEqual(buildChatTimeline(value));
+    expect(projected[0]).toBe(initial[0]);
+  }
+});

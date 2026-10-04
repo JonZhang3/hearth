@@ -62,16 +62,19 @@ export function projectRetainedChatViews(
   return next;
 }
 
-/** Selects expired and least-recently-used background Chats without touching the active Workspace. */
+/** Selects expired and least-recently-used background Chats while protecting visible surfaces. */
 export function selectChatEvictions(input: {
   activeWorkspaceId?: WorkspaceId;
+  visibleKeys?: ReadonlySet<string>;
   clocks: ReadonlyMap<string, ChatRetentionClock>;
   nowMs: number;
   views: readonly RetainedChatView[];
 }): ReadonlySet<string> {
   const { activeWorkspaceId, clocks, nowMs, views } = input;
   const evicted = new Set<string>();
-  const background = views.filter((view) => view.workspaceId !== activeWorkspaceId);
+  const background = views.filter((view) =>
+    input.visibleKeys ? !input.visibleKeys.has(view.key) : view.workspaceId !== activeWorkspaceId,
+  );
 
   for (const view of background) {
     const clock = clocks.get(view.key);
@@ -81,6 +84,7 @@ export function selectChatEvictions(input: {
   const workspaceRecency = new Map<WorkspaceId, number>();
   for (const view of background) {
     if (evicted.has(view.key)) continue;
+    if (view.workspaceId === activeWorkspaceId) continue;
     workspaceRecency.set(
       view.workspaceId,
       Math.max(workspaceRecency.get(view.workspaceId) ?? 0, clocks.get(view.key)?.sequence ?? 0),
@@ -97,7 +101,8 @@ export function selectChatEvictions(input: {
       .map(([workspaceId]) => workspaceId),
   );
   for (const view of background)
-    if (!retainedWorkspaceIds.has(view.workspaceId)) evicted.add(view.key);
+    if (view.workspaceId !== activeWorkspaceId && !retainedWorkspaceIds.has(view.workspaceId))
+      evicted.add(view.key);
 
   const retainedBackground = background
     .filter((view) => !evicted.has(view.key))

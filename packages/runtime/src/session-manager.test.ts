@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import {
   ProviderInstanceIdSchema,
   ProviderAccountIdSchema,
@@ -302,6 +304,7 @@ describe('session manager invariants', () => {
       [running.threadId, running],
     ]);
     const adapter = {
+      hasSession: () => true,
       stopSession: (id: string) => {
         stopped.push(id);
         return Promise.resolve();
@@ -318,6 +321,18 @@ describe('session manager invariants', () => {
       {} as never,
     );
 
+    await manager.ensureReady({
+      threadId: idle.threadId,
+      providerInstanceId,
+      cwd: '/workspace',
+      runtimeMode: 'provider-default',
+    });
+    await manager.ensureReady({
+      threadId: running.threadId,
+      providerInstanceId,
+      cwd: '/workspace',
+      runtimeMode: 'provider-default',
+    });
     expect(await manager.cleanupIdle(30 * 60 * 1000, Date.parse('2026-01-01T01:00:00.000Z'))).toBe(
       1,
     );
@@ -325,6 +340,64 @@ describe('session manager invariants', () => {
     expect(sessions.get(idle.threadId)?.status).toBe('stopped');
     expect(sessions.get(running.threadId)?.status).toBe('running');
   });
+});
+
+test('idle cleanup exits a resident process and recovery retains the native session identity', async () => {
+  let stored: ProviderSession | undefined;
+  let child: ChildProcess | undefined;
+  const launch = async () => {
+    child = spawn(process.execPath, ['-e', 'console.log("ready"); setInterval(() => {}, 1000)'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    await once(child.stdout!, 'data');
+  };
+  const adapter = {
+    hasSession: () => Boolean(child && child.exitCode === null && !child.killed),
+    startSession: async () => {
+      await launch();
+      return session();
+    },
+    stopSession: async () => {
+      const exiting = child!;
+      const exited = once(exiting, 'exit');
+      exiting.kill('SIGTERM');
+      await exited;
+    },
+    recoverSession: async ({ session: previous }: { session: ProviderSession }) => {
+      expect(previous.resumeCursor).toEqual(session().resumeCursor);
+      await launch();
+      return { ...previous, status: 'ready' };
+    },
+  };
+  const manager = new SessionManager(
+    { get: () => adapter } as never,
+    {
+      getSession: () => stored,
+      saveSession: (value: ProviderSession) => {
+        stored = value;
+      },
+    } as never,
+    {} as never,
+  );
+  const input = {
+    threadId,
+    providerInstanceId,
+    cwd: '/tmp',
+    runtimeMode: 'provider-default' as const,
+  };
+  try {
+    await manager.start(input);
+    const firstPid = child!.pid;
+    expect(
+      await manager.cleanupIdle(30 * 60_000, Date.parse(session().updatedAt) + 31 * 60_000),
+    ).toBe(1);
+    expect(child!.signalCode).toBe('SIGTERM');
+    await manager.ensureReady(input);
+    expect(child!.pid).not.toBe(firstPid);
+    expect(stored?.resumeCursor).toEqual(session().resumeCursor);
+  } finally {
+    if (adapter.hasSession()) await manager.stop(threadId);
+  }
 });
 
 for (const operation of ['start', 'sendTurn'] as const) {

@@ -1,3 +1,4 @@
+import { openFilePreview, readPreviewBlob } from './file-preview-resource';
 import type { WorkspaceId } from '@hearth/contracts';
 
 const MAX_CACHED_IMAGES = 100;
@@ -5,13 +6,16 @@ const REVOKE_DELAY_MS = 30_000;
 
 interface ImageResource {
   url?: string;
+  bytes?: number;
+  abort?: AbortController;
+  stale?: boolean;
   version: number;
   loading?: Promise<string | undefined>;
   listeners: Set<() => void>;
 }
 
 const resources = new Map<string, ImageResource>();
-const pendingRevocations = new Set<string>();
+const pendingRevocations = new Map<string, number>();
 let revocationTimer: number | undefined;
 
 function resourceKey(workspaceId: WorkspaceId, relativePath: string): string {
@@ -23,24 +27,36 @@ function workspacePrefix(workspaceId: WorkspaceId): string {
 }
 
 /** Defers Blob URL release so mounted images keep rendering while replacement data loads. */
-function scheduleRevocation(url: string): void {
-  pendingRevocations.add(url);
+function scheduleRevocation(url: string, bytes = 0): void {
+  pendingRevocations.set(url, bytes);
   if (revocationTimer !== undefined) return;
   revocationTimer = window.setTimeout(() => {
     revocationTimer = undefined;
-    for (const staleUrl of pendingRevocations) URL.revokeObjectURL(staleUrl);
+    for (const staleUrl of pendingRevocations.keys()) URL.revokeObjectURL(staleUrl);
     pendingRevocations.clear();
   }, REVOKE_DELAY_MS);
 }
 
 /** Keeps inactive image resources bounded without evicting mounted consumers. */
 function evictUnusedResources(): void {
-  if (resources.size <= MAX_CACHED_IMAGES) return;
-  for (const [key, resource] of resources) {
-    if (resources.size <= MAX_CACHED_IMAGES) break;
-    if (resource.listeners.size > 0 || resource.loading) continue;
+  const unused = [...resources].filter(
+    ([, resource]) => resource.listeners.size === 0 && !resource.loading,
+  );
+  let count = unused.length;
+  let bytes =
+    unused.reduce((sum, [, resource]) => sum + (resource.bytes ?? 0), 0) +
+    [...pendingRevocations.values()].reduce((sum, value) => sum + value, 0);
+  for (const [key, resource] of unused) {
+    if (
+      count <= MAX_CACHED_IMAGES &&
+      bytes <= 64 * 1024 * 1024 &&
+      (resource.bytes ?? 0) <= 8 * 1024 * 1024
+    )
+      continue;
+    count--;
+    bytes -= resource.bytes ?? 0;
     resources.delete(key);
-    if (resource.url) scheduleRevocation(resource.url);
+    if (resource.url) URL.revokeObjectURL(resource.url);
   }
 }
 
@@ -69,8 +85,18 @@ export function subscribeMarkdownImage(
     resources.set(key, resource);
   }
   resource.listeners.add(listener);
+  resources.delete(key);
+  resources.set(key, resource);
   return () => {
     resource?.listeners.delete(listener);
+    if (resource?.listeners.size === 0 && resource.loading) {
+      const abort = resource.abort;
+      if (resource.url) resource.stale = true;
+      resource.version += 1;
+      resource.loading = undefined;
+      resource.abort = undefined;
+      abort?.abort();
+    }
     evictUnusedResources();
   };
 }
@@ -87,52 +113,59 @@ export function loadMarkdownImage(
     resource = { version: 0, listeners: new Set() };
     resources.set(key, resource);
   }
-  if (resource.url && !force) return Promise.resolve(resource.url);
+  if (resource.url && !resource.stale && !force) return Promise.resolve(resource.url);
   if (resource.loading) return resource.loading;
+  if (force && resource.url) resource.stale = true;
   const version = resource.version;
-  const loading = window.hearth.files
-    .read(workspaceId, relativePath)
-    .then((result) => {
-      if (result.kind !== 'binary-preview' || !result.mimeType.startsWith('image/')) {
-        const latest = resources.get(key);
-        if (latest?.version === version) {
-          const previousUrl = latest.url;
-          latest.url = undefined;
-          notify(latest);
-          if (previousUrl) scheduleRevocation(previousUrl);
-        }
-        return undefined;
+  const abort = new AbortController();
+  resource.abort = abort;
+  const loading = openFilePreview(workspaceId, relativePath)
+    .then(async (preview) => {
+      if (!preview.resource.mimeType.startsWith('image/')) {
+        await preview.close();
+        throw new Error('Preview is not an image.');
       }
-      const binary = atob(result.contentBase64.replace(/\s/g, ''));
-      const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([bytes], { type: result.mimeType }));
+      return readPreviewBlob(preview, abort.signal);
+    })
+    .then((blob) => {
+      const url = URL.createObjectURL(blob);
       const latest = resources.get(key);
-      if (!latest || latest.version !== version) {
+      if (latest !== resource || latest.version !== version) {
         URL.revokeObjectURL(url);
         return undefined;
       }
       const previousUrl = latest.url;
+      const previousBytes = latest.bytes;
       latest.url = url;
+      latest.bytes = blob.size;
+      latest.stale = false;
       resources.delete(key);
       resources.set(key, latest);
       notify(latest);
-      if (previousUrl && previousUrl !== url) scheduleRevocation(previousUrl);
+      if (previousUrl && previousUrl !== url) scheduleRevocation(previousUrl, previousBytes);
       evictUnusedResources();
       return url;
     })
     .catch(() => {
       const latest = resources.get(key);
-      if (latest?.version === version) {
+      if (latest === resource && latest.version === version) {
         const previousUrl = latest.url;
+        const previousBytes = latest.bytes;
         latest.url = undefined;
+        latest.bytes = 0;
+        latest.stale = false;
         notify(latest);
-        if (previousUrl) scheduleRevocation(previousUrl);
+        if (previousUrl) scheduleRevocation(previousUrl, previousBytes);
       }
       return undefined;
     })
     .finally(() => {
       const latest = resources.get(key);
-      if (latest?.loading === loading) latest.loading = undefined;
+      if (latest?.loading === loading) {
+        latest.loading = undefined;
+        latest.abort = undefined;
+      }
+      evictUnusedResources();
     });
   resource.loading = loading;
   return loading;
@@ -148,15 +181,24 @@ export function invalidateMarkdownImage(
   const resource = resources.get(key);
   if (!resource) return;
   resource.version += 1;
+  resource.abort?.abort();
   resource.loading = undefined;
   if (deleted) {
     const previousUrl = resource.url;
+    const previousBytes = resource.bytes;
     resource.url = undefined;
+    resource.bytes = 0;
+    resource.stale = false;
     notify(resource);
-    if (previousUrl) scheduleRevocation(previousUrl);
+    if (previousUrl) scheduleRevocation(previousUrl, previousBytes);
     return;
   }
+  resource.stale = true;
   if (resource.listeners.size > 0) void reloadMarkdownImage(workspaceId, relativePath);
+  else {
+    resources.delete(key);
+    if (resource.url) URL.revokeObjectURL(resource.url);
+  }
 }
 
 /** Invalidates every cached image for watcher overflow or window-focus recovery. */
@@ -165,10 +207,15 @@ export function invalidateWorkspaceMarkdownImages(workspaceId: WorkspaceId): voi
   for (const [key, resource] of resources) {
     if (!key.startsWith(prefix)) continue;
     resource.version += 1;
+    resource.abort?.abort();
     resource.loading = undefined;
+    resource.stale = true;
     if (resource.listeners.size > 0) {
       const relativePath = key.slice(prefix.length);
       void reloadMarkdownImage(workspaceId, relativePath);
+    } else {
+      resources.delete(key);
+      if (resource.url) URL.revokeObjectURL(resource.url);
     }
   }
 }
@@ -182,8 +229,11 @@ async function reloadMarkdownImage(workspaceId: WorkspaceId, relativePath: strin
 export function resetMarkdownImageResourcesForTests(): void {
   if (revocationTimer !== undefined) window.clearTimeout(revocationTimer);
   revocationTimer = undefined;
-  for (const resource of resources.values()) if (resource.url) URL.revokeObjectURL(resource.url);
-  for (const url of pendingRevocations) URL.revokeObjectURL(url);
+  for (const resource of resources.values()) {
+    resource.abort?.abort();
+    if (resource.url) URL.revokeObjectURL(resource.url);
+  }
+  for (const url of pendingRevocations.keys()) URL.revokeObjectURL(url);
   resources.clear();
   pendingRevocations.clear();
 }

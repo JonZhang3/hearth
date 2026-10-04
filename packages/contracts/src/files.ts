@@ -65,12 +65,32 @@ export const FileReadResultSchema = z.discriminatedUnion('kind', [
   FileReadBaseSchema.extend({ kind: z.literal('text'), content: z.string() }),
   FileReadBaseSchema.extend({
     kind: z.literal('binary-preview'),
-    contentBase64: z.string(),
     mimeType: z.string().min(1),
   }),
   FileReadBaseSchema.extend({ kind: z.literal('unsupported-binary') }),
 ]);
 export type FileReadResult = z.infer<typeof FileReadResultSchema>;
+
+export const FILE_PREVIEW_CHUNK_BYTES = 1024 * 1024;
+export const FilePreviewResourceSchema = z.object({
+  resourceId: z.string().uuid(),
+  size: z.number().int().nonnegative(),
+  mimeType: z.string().min(1),
+  version: z.string().min(1),
+});
+export type FilePreviewResource = z.infer<typeof FilePreviewResourceSchema>;
+export const FilePreviewOpenInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  relativePath: FileRelativePathSchema,
+});
+export const FilePreviewReadInputSchema = z.object({
+  resourceId: z.string().uuid(),
+  version: z.string().min(1),
+  offset: z.number().int().nonnegative(),
+  length: z.number().int().min(1).max(FILE_PREVIEW_CHUNK_BYTES),
+});
+export const FilePreviewCloseInputSchema = z.object({ resourceId: z.string().uuid() });
+export type FilePreviewReadInput = z.infer<typeof FilePreviewReadInputSchema>;
 
 export const FileWriteResultSchema = z.object({
   relativePath: FileRelativePathSchema,

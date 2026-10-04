@@ -662,3 +662,64 @@ describe('Workspace file manager', () => {
     events.close();
   });
 });
+
+test('binary previews enforce owner, range, file version, and close lifetimes', async () => {
+  const { root, manager } = await createFixture();
+  const bytes = Buffer.alloc(50 * 1024 * 1024, 97);
+  const path = join(root, 'large.pdf');
+  await writeFile(path, bytes);
+  try {
+    const metadata = await manager.read(workspaceId, 'large.pdf');
+    expect(metadata.kind).toBe('binary-preview');
+    expect('contentBase64' in metadata).toBeFalse();
+    const resource = await manager.openPreview(workspaceId, 'large.pdf', 'window-a');
+    const range = () =>
+      manager.readPreview(
+        'window-a',
+        resource.resourceId,
+        resource.version,
+        bytes.length - 1024,
+        1024,
+      );
+    expect(await range()).toEqual(new Uint8Array(bytes.subarray(bytes.length - 1024)));
+    await expect(
+      manager.readPreview('window-b', resource.resourceId, resource.version, 0, 1),
+    ).rejects.toThrow('unavailable');
+    await expect(
+      manager.readPreview('window-a', resource.resourceId, 'stale', 0, 1),
+    ).rejects.toThrow('unavailable');
+    await expect(
+      manager.readPreview('window-a', resource.resourceId, resource.version, 0, 1024 * 1024 + 1),
+    ).rejects.toThrow('range');
+    await expect(
+      manager.readPreview('window-a', resource.resourceId, resource.version, bytes.length, 1),
+    ).rejects.toThrow('range');
+    await manager.closePreview('window-b', resource.resourceId);
+    expect((await range()).length).toBe(1024);
+    const oldTime = (await stat(path)).mtime;
+    await writeFile(path, Buffer.alloc(bytes.length, 98));
+    await utimes(path, oldTime, oldTime);
+    await expect(range()).rejects.toThrow('changed');
+    const second = await manager.openPreview(workspaceId, 'large.pdf', 'window-a');
+    const reading = manager.readPreview(
+      'window-a',
+      second.resourceId,
+      second.version,
+      0,
+      1024 * 1024,
+    );
+    const closed = manager.closePreviewOwner('window-a');
+    await expect(reading).rejects.toThrow();
+    await closed;
+    await expect(
+      manager.readPreview('window-a', second.resourceId, second.version, 0, 1),
+    ).rejects.toThrow('unavailable');
+    await symlink(path, join(root, 'link.pdf'));
+    await expect(manager.openPreview(workspaceId, 'link.pdf', 'window-a')).rejects.toThrow(
+      'Symbolic',
+    );
+    await expect(manager.openPreview(workspaceId, '../outside.pdf', 'window-a')).rejects.toThrow();
+  } finally {
+    await manager.close();
+  }
+});

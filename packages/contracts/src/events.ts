@@ -205,6 +205,19 @@ export const ChatUpdatedEventSchema = z.object({
   sequence: z.number().int().nonnegative(),
   thread: ChatThreadSchema,
   messages: z.array(ChatMessageSchema).optional(),
+  /** Appends require this complete snapshot sequence and the exact prior content length. */
+  baseSequence: z.number().int().nonnegative().optional(),
+  messageAppends: z
+    .array(
+      z.object({
+        messageId: ChatMessageIdSchema,
+        contentLength: z.number().int().nonnegative(),
+        text: z.string(),
+        updatedAt: z.string().datetime(),
+        lastContentAt: z.string().datetime().optional(),
+      }),
+    )
+    .optional(),
   activities: z.array(ChatActivitySchema).optional(),
   agents: z.array(ChatAgentDescriptorSchema).optional(),
   removedMessageIds: z.array(ChatMessageIdSchema).optional(),

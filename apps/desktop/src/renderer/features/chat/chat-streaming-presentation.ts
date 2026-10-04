@@ -1,4 +1,5 @@
 import { startTransition, useEffect, useRef, useState } from 'react';
+import { useChatForeground } from './chat-foreground';
 
 export const CHAT_STREAMING_PRESENTATION_INTERVAL_MS = 1000 / 30;
 export const CHAT_STREAMING_PRESENTATION_DEADLINE_MS = 300;
@@ -92,6 +93,7 @@ export function useChatStreamingPresentation(
   live: boolean,
   immediate = false,
 ): ChatStreamingPresentation {
+  const foregroundActive = useChatForeground();
   // A remounted virtual row starts from the latest snapshot instead of replaying stale buffered text.
   const [initial] = useState(() => initialEntry(canonical));
   const entryRef = useRef<PresentationEntry>(initial);
@@ -163,6 +165,7 @@ export function useChatStreamingPresentation(
       frameRef.current = requestAnimationFrame(tick);
     };
     scheduleRef.current = () => {
+      if (!foregroundActive) return;
       if (frameRef.current === null) frameRef.current = requestAnimationFrame(tick);
     };
     scheduleRef.current();
@@ -170,7 +173,7 @@ export function useChatStreamingPresentation(
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
       frameRef.current = null;
     };
-  }, [key]);
+  }, [foregroundActive, key]);
 
   useEffect(() => {
     const entry = entryRef.current;
@@ -186,6 +189,7 @@ export function useChatStreamingPresentation(
     }
     if (
       immediate ||
+      !foregroundActive ||
       !canAnimate ||
       !append ||
       document.visibilityState !== 'visible' ||
@@ -202,7 +206,7 @@ export function useChatStreamingPresentation(
       setDisplayed(canonical);
     }
     if (entry.displayed !== canonical) scheduleRef.current();
-  }, [canonical, immediate, key, live]);
+  }, [canonical, foregroundActive, immediate, key, live]);
 
   return immediate
     ? { content: canonical, settled: true }

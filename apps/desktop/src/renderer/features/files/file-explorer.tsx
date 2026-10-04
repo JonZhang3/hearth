@@ -114,7 +114,7 @@ import {
 import { parentRelativePath, reconcileFileExplorerChanges } from './file-explorer-watch-reconcile';
 import { prefetchFileRead } from './file-resource-cache';
 import { detectLanguage, editorKind } from './language';
-import { ensureMonacoLanguage } from './monaco-editor';
+import { ensureMonacoLanguage } from './monaco-lazy';
 
 const TREE_ROW_HEIGHT = 32;
 /** Pre-renders twenty 32px rows, or 640px, on each side to prevent gaps during fast scrolling. */

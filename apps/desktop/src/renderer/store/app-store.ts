@@ -429,6 +429,9 @@ interface ChatSlice {
   chatThreads: Record<string, ChatThreadState>;
   chatScrollByThread: Record<string, ChatScrollState>;
   applyChatUpdated(event: ChatUpdatedEvent): void;
+  restartChatSnapshots(): void;
+  acquireChatSnapshot(threadId: ThreadId): () => void;
+  collectChatSnapshots(now?: number): void;
   loadChatThread(threadId: ThreadId): Promise<void>;
   inspectChatSessionAccess(threadId: ThreadId): Promise<void>;
   retryChatSession(threadId: ThreadId): Promise<void>;
@@ -745,8 +748,33 @@ function mergeRefreshedProjects(
 }
 const chatDraftFlushes = new Map<ThreadId, Promise<void>>();
 const chatRefreshes = new Map<ThreadId, Promise<void>>();
+let chatSnapshotGeneration = 0;
 const CHAT_THREAD_IDLE_TTL_MS = 5 * 60_000;
-const chatThreadRetentionTimers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
+const chatSnapshotConsumers = new Map<ThreadId, number>();
+const chatSnapshotIdleSince = new Map<ThreadId, number>();
+let chatSnapshotSweep: ReturnType<typeof setTimeout> | undefined;
+const chatSnapshotSizes = new WeakMap<object, number>();
+/** Estimates retained values without allocating a second transcript-sized JSON string. */
+function retainedChatValueBytes(value: unknown, seen = new WeakSet<object>()): number {
+  if (typeof value === 'string') return value.length * 2;
+  if (value === null || value === undefined) return 0;
+  if (typeof value !== 'object') return 8;
+  const cached = chatSnapshotSizes.get(value);
+  if (cached !== undefined) return cached;
+  if (seen.has(value)) return 0;
+  seen.add(value);
+  let bytes = 32;
+  for (const [key, child] of Object.entries(value))
+    bytes += key.length * 2 + retainedChatValueBytes(child, seen);
+  chatSnapshotSizes.set(value, bytes);
+  return bytes;
+}
+function chatSnapshotBytes(snapshot: ChatThreadSnapshot): number {
+  return [snapshot.messages, snapshot.activities, snapshot.agents].reduce(
+    (total, items) => total + retainedChatValueBytes(items),
+    0,
+  );
+}
 const chatSessionAccessInspections = new Map<ThreadId, Promise<void>>();
 const chatConfigurationQueues = new Map<ThreadId, Promise<void>>();
 const chatConfigurationPendingCounts = new Map<ThreadId, Map<ChatConfigurationField, number>>();
@@ -1141,43 +1169,78 @@ export const useAppStore = create<AppStore>()((set, get) => {
         },
       };
     });
+    if (accepted && !chatSnapshotConsumers.has(snapshot.thread.id))
+      retainChatThread(snapshot.thread.id);
     return accepted;
   };
 
-  /** Keeps a recently closed Thread available for immediate back navigation. */
-  const retainChatThread = (threadId: ThreadId): void => {
-    const existing = chatThreadRetentionTimers.get(threadId);
-    if (existing !== undefined) globalThis.clearTimeout(existing);
-    const timer = globalThis.setTimeout(() => {
-      chatThreadRetentionTimers.delete(threadId);
+  /** Evicts only reloadable history; drafts, disclosure state, anchors, and watermarks survive. */
+  const collectChatSnapshots = (now = Date.now()): void => {
+    const candidates = [...chatSnapshotIdleSince].sort((a, b) => a[1] - b[1]);
+    const available = candidates.flatMap(([threadId, idleSince]) => {
+      const current = get().chatThreads[threadId];
+      if (!current?.snapshot) {
+        chatSnapshotIdleSince.delete(threadId);
+        return [];
+      }
+      if (
+        chatSnapshotConsumers.has(threadId) ||
+        current.status === 'running' ||
+        current.snapshot.thread.status === 'running' ||
+        current.draftDirty ||
+        current.draftSaving ||
+        current.mutation ||
+        current.loading
+      )
+        return [];
+      return [{ threadId, idleSince, bytes: chatSnapshotBytes(current.snapshot) }];
+    });
+    let count = available.length;
+    let bytes = available.reduce((sum, entry) => sum + entry.bytes, 0);
+    const evicted = available.filter((entry) => {
+      if (
+        now - entry.idleSince < CHAT_THREAD_IDLE_TTL_MS &&
+        count <= 8 &&
+        bytes <= 64 * 1024 * 1024
+      )
+        return false;
+      count--;
+      bytes -= entry.bytes;
+      return true;
+    });
+    if (evicted.length)
       set((state) => {
-        const current = state.chatThreads[threadId];
-        const stillOpen = state.workspaceSession?.tabs.some(
-          (tab) => tab.kind === 'chat' && tab.status === 'ready' && tab.threadId === threadId,
-        );
-        if (!current || stillOpen || current.draftDirty || current.draftSaving || current.mutation)
-          return state;
         const chatThreads = { ...state.chatThreads };
-        delete chatThreads[threadId];
+        for (const { threadId } of evicted) {
+          chatSnapshotIdleSince.delete(threadId);
+          chatThreads[threadId] = { ...chatThreads[threadId]!, snapshot: undefined };
+        }
         return { chatThreads };
       });
-    }, CHAT_THREAD_IDLE_TTL_MS);
-    (timer as unknown as { unref?: () => void }).unref?.();
-    chatThreadRetentionTimers.set(threadId, timer);
+    if (chatSnapshotSweep !== undefined) globalThis.clearTimeout(chatSnapshotSweep);
+    chatSnapshotSweep = undefined;
+    if (chatSnapshotIdleSince.size) {
+      // Protected entries remain candidates and are retried once their operation settles.
+      chatSnapshotSweep = globalThis.setTimeout(collectChatSnapshots, 60_000);
+      (chatSnapshotSweep as unknown as { unref?: () => void }).unref?.();
+    }
   };
 
-  /** Cancels idle eviction when a Thread becomes visible or otherwise active again. */
+  const retainChatThread = (threadId: ThreadId): void => {
+    if (chatSnapshotConsumers.has(threadId)) return;
+    if (!chatSnapshotIdleSince.has(threadId)) chatSnapshotIdleSince.set(threadId, Date.now());
+    collectChatSnapshots();
+  };
+
   const resumeChatThread = (threadId: ThreadId): void => {
-    const timer = chatThreadRetentionTimers.get(threadId);
-    if (timer === undefined) return;
-    globalThis.clearTimeout(timer);
-    chatThreadRetentionTimers.delete(threadId);
+    chatSnapshotIdleSince.delete(threadId);
   };
 
   /** Reads one authoritative snapshot for initial load or explicit recovery. */
   const refreshChatThread = (threadId: ThreadId, clearError = false): Promise<void> => {
     const existing = chatRefreshes.get(threadId);
     if (existing) return existing;
+    const generation = chatSnapshotGeneration;
     set((state) => ({
       chatThreads: {
         ...state.chatThreads,
@@ -1193,8 +1256,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
     }));
     const operation = (async () => {
       try {
-        while (!applyChatSnapshot(await window.hearth.chat.getThread(threadId))) {
-          // An event overtook the request. Read one projection that includes it.
+        for (;;) {
+          const snapshot = await window.hearth.chat.getThread(threadId);
+          if (generation !== chatSnapshotGeneration) return;
+          if (applyChatSnapshot(snapshot)) break;
         }
         set((state) => ({
           chatThreads: {
@@ -1207,6 +1272,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           },
         }));
       } catch (reason) {
+        if (generation !== chatSnapshotGeneration) return;
         set((state) => ({
           chatThreads: {
             ...state.chatThreads,
@@ -1219,7 +1285,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         }));
         throw reason;
       } finally {
-        chatRefreshes.delete(threadId);
+        if (generation === chatSnapshotGeneration) chatRefreshes.delete(threadId);
       }
     })();
     chatRefreshes.set(threadId, operation);
@@ -1869,6 +1935,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     restartWorkspaceAgentSummaries: () => refreshWorkspaceAgentSummaries(true),
 
     applyChatUpdated(event) {
+      let appendMismatch = false;
       set((state) => {
         const current = state.chatThreads[event.threadId];
         if (event.sequence <= (current?.observedSequence ?? 0)) return state;
@@ -1876,29 +1943,66 @@ export const useAppStore = create<AppStore>()((set, get) => {
         const upsert = <T extends { id: string }>(
           items: readonly T[],
           changes: readonly T[] | undefined,
+          removed?: readonly string[],
         ): T[] => {
-          if (!changes?.length) return items as T[];
-          const byId = new Map(changes.map((item) => [item.id, item]));
-          const merged = items.map((item) => byId.get(item.id) ?? item);
-          const existing = new Set(items.map((item) => item.id));
-          for (const item of changes) if (!existing.has(item.id)) merged.push(item);
+          if (!changes?.length && !removed?.length) return items as T[];
+          const byId = new Map(changes?.map((item) => [item.id, item]));
+          const removedIds = new Set(removed);
+          const merged: T[] = [];
+          for (const item of items) {
+            if (removedIds.has(item.id)) continue;
+            merged.push(byId.get(item.id) ?? item);
+            byId.delete(item.id);
+          }
+          merged.push(...byId.values());
           return merged;
         };
-        const messages = snapshot
-          ? upsert(
-              snapshot.messages.filter((item) => !event.removedMessageIds?.includes(item.id)),
-              event.messages,
-            )
+        let messages = snapshot
+          ? upsert(snapshot.messages, event.messages, event.removedMessageIds)
           : [];
+        if (event.messageAppends?.length) {
+          const appends = new Map(event.messageAppends.map((append) => [append.messageId, append]));
+          appendMismatch =
+            !snapshot ||
+            snapshot.snapshotSequence !== event.baseSequence ||
+            current?.requiredSnapshotSequence !== undefined ||
+            appends.size !== event.messageAppends.length ||
+            event.messageAppends.some(
+              (append) =>
+                !messages.some(
+                  (message) =>
+                    message.id === append.messageId &&
+                    message.status === 'streaming' &&
+                    message.content.length === append.contentLength,
+                ),
+            );
+          if (!appendMismatch)
+            messages = messages.map((message) => {
+              const append = appends.get(message.id);
+              return append
+                ? {
+                    ...message,
+                    content: message.content + append.text,
+                    updatedAt: append.updatedAt,
+                    lastContentAt: append.lastContentAt ?? message.lastContentAt,
+                  }
+                : message;
+            });
+        }
         const dispatched = dispatchedQueueMessage(snapshot, messages);
         const activities = snapshot
-          ? upsert(
-              snapshot.activities.filter((item) => !event.removedActivityIds?.includes(item.id)),
-              event.activities,
-            )
+          ? upsert(snapshot.activities, event.activities, event.removedActivityIds)
           : [];
         const requiresSnapshot =
-          event.invalidate || !snapshot || current?.requiredSnapshotSequence !== undefined;
+          event.invalidate ||
+          appendMismatch ||
+          !snapshot ||
+          current?.requiredSnapshotSequence !== undefined;
+        const dismissedPlans = event.thread.dismissedPlanMessageIds ?? [];
+        const previousDismissedPlans = snapshot?.thread.dismissedPlanMessageIds ?? [];
+        const sameDismissedPlans =
+          dismissedPlans.length === previousDismissedPlans.length &&
+          dismissedPlans.every((id, index) => id === previousDismissedPlans[index]);
         const nextSnapshot = snapshot
           ? {
               ...snapshot,
@@ -1907,17 +2011,23 @@ export const useAppStore = create<AppStore>()((set, get) => {
               messages,
               activities,
               agents: upsert(snapshot.agents ?? [], event.agents),
-              activePlan: messages.findLast(
-                (message) =>
-                  message.proposedPlan &&
-                  message.status === 'done' &&
-                  !event.thread.dismissedPlanMessageIds?.includes(message.id),
-              ),
-              pendingInteractions: activities.filter(
-                (activity) =>
-                  (activity.kind === 'approval' || activity.kind === 'user-input') &&
-                  (activity.status === 'pending' || activity.status === 'running'),
-              ),
+              activePlan:
+                messages === snapshot.messages && sameDismissedPlans
+                  ? snapshot.activePlan
+                  : messages.findLast(
+                      (message) =>
+                        message.proposedPlan &&
+                        message.status === 'done' &&
+                        !event.thread.dismissedPlanMessageIds?.includes(message.id),
+                    ),
+              pendingInteractions:
+                activities === snapshot.activities
+                  ? snapshot.pendingInteractions
+                  : activities.filter(
+                      (activity) =>
+                        (activity.kind === 'approval' || activity.kind === 'user-input') &&
+                        (activity.status === 'pending' || activity.status === 'running'),
+                    ),
             }
           : undefined;
         return {
@@ -1969,8 +2079,23 @@ export const useAppStore = create<AppStore>()((set, get) => {
           },
         };
       });
-      if (event.invalidate && get().chatThreads[event.threadId]?.snapshot)
+      if ((event.invalidate || appendMismatch) && get().chatThreads[event.threadId]?.snapshot)
         void refreshChatThread(event.threadId).catch(() => undefined);
+    },
+
+    restartChatSnapshots() {
+      chatSnapshotGeneration++;
+      chatRefreshes.clear();
+      set((state) => ({
+        chatThreads: Object.fromEntries(
+          Object.entries(state.chatThreads).map(([id, current]) => [
+            id,
+            { ...current, requiredSnapshotSequence: current.observedSequence, loading: false },
+          ]),
+        ),
+      }));
+      for (const threadId of chatSnapshotConsumers.keys())
+        void refreshChatThread(threadId).catch(() => undefined);
     },
 
     /** Reopens the existing native conversation without sending another user message. */
@@ -2002,6 +2127,23 @@ export const useAppStore = create<AppStore>()((set, get) => {
           },
         }));
       }
+    },
+
+    collectChatSnapshots,
+    acquireChatSnapshot(threadId) {
+      resumeChatThread(threadId);
+      chatSnapshotConsumers.set(threadId, (chatSnapshotConsumers.get(threadId) ?? 0) + 1);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const remaining = (chatSnapshotConsumers.get(threadId) ?? 1) - 1;
+        if (remaining > 0) chatSnapshotConsumers.set(threadId, remaining);
+        else {
+          chatSnapshotConsumers.delete(threadId);
+          retainChatThread(threadId);
+        }
+      };
     },
 
     async loadChatThread(threadId) {

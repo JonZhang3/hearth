@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, type Stats } from 'node:fs';
 import {
   copyFile,
   link,
@@ -15,6 +15,7 @@ import {
   rm,
   stat,
   symlink,
+  type FileHandle,
 } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { subscribe, type AsyncSubscription, type Event as WatcherEvent } from '@parcel/watcher';
@@ -27,6 +28,7 @@ import type {
   FileDiskBaseline,
   FileMutationResult,
   FileReadResult,
+  FilePreviewResource,
   FileReferenceResolution,
   FileRenameResult,
   FileSearchResult,
@@ -110,6 +112,20 @@ interface LoadingFileSearchIndex {
 
 /** Owns Workspace-scoped file access and prevents Renderer-provided paths from escaping their root. */
 export class FileManager {
+  private readonly previews = new Map<
+    string,
+    {
+      ownerId: string;
+      path: string;
+      workspaceId: WorkspaceId;
+      relativePath: string;
+      handle: FileHandle;
+      metadata: Stats;
+      version: string;
+    }
+  >();
+  private readonly previewReads = new Map<string, number>();
+  private previewsClosed = false;
   private readonly watchers = new Map<WorkspaceId, WatchState>();
   private readonly watcherStarts = new Map<WorkspaceId, Promise<void>>();
   private readonly ignoreFiles = new Map<
@@ -239,6 +255,17 @@ export class FileManager {
     assertFileSize(metadata.size);
     const mimeType = PREVIEW_MIME_TYPES[extname(filePath).toLowerCase()];
 
+    if (mimeType)
+      return {
+        kind: 'binary-preview',
+        relativePath,
+        mimeType,
+        size: metadata.size,
+        mtime: metadata.mtimeMs,
+        modifiedAt: metadata.mtime.toISOString(),
+        etag: fileEtag(metadata.mtimeMs, metadata.size),
+      };
+
     if (!mimeType) {
       const handle = await open(filePath, 'r');
       try {
@@ -282,14 +309,121 @@ export class FileManager {
       modifiedAt: after.mtime.toISOString(),
       etag: fileEtag(after.mtimeMs, content.byteLength),
     };
-    if (mimeType)
-      return {
-        ...base,
-        kind: 'binary-preview',
-        contentBase64: content.toString('base64'),
-        mimeType,
-      };
     return { ...base, kind: 'text', content: content.toString('utf8') };
+  }
+
+  /** Grants a window-owned, versioned resource after resolving the Workspace boundary. */
+  async openPreview(
+    workspaceId: WorkspaceId,
+    relativePath: string,
+    ownerId: string,
+  ): Promise<FilePreviewResource> {
+    if (this.previewsClosed || this.previews.size >= 128)
+      throw new Error('Preview resource limit reached.');
+    const path = await this.resolveExistingPath(workspaceId, relativePath, 'file');
+    const mimeType = PREVIEW_MIME_TYPES[extname(path).toLowerCase()];
+    if (!mimeType) throw new Error('This file does not support a binary preview.');
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const metadata = await handle.stat();
+      assertFileSize(metadata.size);
+      if (
+        this.previewsClosed ||
+        this.previews.size >= 128 ||
+        !metadata.isFile() ||
+        !sameFileVersion(metadata, await lstat(path)) ||
+        path !== (await this.resolveExistingPath(workspaceId, relativePath, 'file'))
+      )
+        throw new Error('Preview file changed while opening.');
+      // Other opens or shutdown can complete while the path checks above await filesystem IO.
+      if (this.previewsClosed || this.previews.size >= 128)
+        throw new Error('Preview resource limit reached.');
+      const resourceId = randomUUID();
+      const version = randomUUID();
+      this.previews.set(resourceId, {
+        ownerId,
+        path,
+        workspaceId,
+        relativePath,
+        handle,
+        metadata,
+        version,
+      });
+      return { resourceId, version, mimeType, size: metadata.size };
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
+  }
+
+  /** Reads a bounded chunk without Base64 copies and rejects replacements between ranges. */
+  async readPreview(
+    ownerId: string,
+    resourceId: string,
+    version: string,
+    offset: number,
+    length: number,
+  ): Promise<Uint8Array> {
+    const resource = this.previews.get(resourceId);
+    if (!resource || resource.ownerId !== ownerId || resource.version !== version)
+      throw new Error('Preview resource is unavailable.');
+    if (
+      !Number.isSafeInteger(offset) ||
+      !Number.isSafeInteger(length) ||
+      offset < 0 ||
+      length <= 0 ||
+      length > 1024 * 1024 ||
+      offset + length > resource.metadata.size
+    )
+      throw new Error('Invalid preview range.');
+    const concurrent = this.previewReads.get(ownerId) ?? 0;
+    if (concurrent >= 4) throw new Error('Too many concurrent preview reads.');
+    this.previewReads.set(ownerId, concurrent + 1);
+    const valid = async () => {
+      const [opened, current, path] = await Promise.all([
+        resource.handle.stat(),
+        lstat(resource.path),
+        this.resolveExistingPath(resource.workspaceId, resource.relativePath, 'file'),
+      ]);
+      if (
+        !this.previews.has(resourceId) ||
+        path !== resource.path ||
+        !sameFileVersion(resource.metadata, opened) ||
+        !sameFileVersion(opened, current) ||
+        opened.ctimeMs !== resource.metadata.ctimeMs
+      )
+        throw new Error('Preview file changed.');
+    };
+    try {
+      await valid();
+      const bytes = new Uint8Array(length);
+      const { bytesRead } = await resource.handle.read(bytes, 0, length, offset);
+      await valid();
+      if (bytesRead !== length) throw new Error('Incomplete preview range.');
+      return bytes;
+    } catch (error) {
+      await this.closePreview(ownerId, resourceId);
+      throw error;
+    } finally {
+      const remaining = (this.previewReads.get(ownerId) ?? 1) - 1;
+      if (remaining) this.previewReads.set(ownerId, remaining);
+      else this.previewReads.delete(ownerId);
+    }
+  }
+
+  async closePreview(ownerId: string, resourceId: string): Promise<void> {
+    const resource = this.previews.get(resourceId);
+    if (!resource || resource.ownerId !== ownerId) return;
+    this.previews.delete(resourceId);
+    await resource.handle.close();
+  }
+
+  async closePreviewOwner(ownerId: string): Promise<void> {
+    await Promise.all(
+      [...this.previews]
+        .filter(([, resource]) => resource.ownerId === ownerId)
+        .map(([id]) => this.closePreview(ownerId, id)),
+    );
   }
 
   /** Writes bounded UTF-8 content only after resolving the existing file inside the Workspace. */
@@ -695,6 +829,10 @@ export class FileManager {
 
   /** Closes all retained file watchers during Runtime shutdown. */
   async close(): Promise<void> {
+    this.previewsClosed = true;
+    await Promise.all(
+      [...this.previews].map(([id, resource]) => this.closePreview(resource.ownerId, id)),
+    );
     const closing = [...this.watchers.values()].map(async (state) => {
       if (state.timer) clearTimeout(state.timer);
       await state.watcher.unsubscribe();

@@ -792,3 +792,8 @@ html[data-scrollbar-visibility="transient"]
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* Retained Chat geometry stays live; decorative motion pauses offscreen. */
+[data-chat-foreground="false"] * {
+  animation-play-state: paused !important;
+}

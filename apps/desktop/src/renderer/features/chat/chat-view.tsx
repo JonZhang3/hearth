@@ -1,3 +1,6 @@
+import { createChatTimelineProjector } from './chat-timeline-projector';
+import { ChatForegroundContext, useChatForeground } from './chat-foreground';
+import { AgentCodeActivityContext } from '@hearth/ui/components/agents/agent-code';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import { ChatPendingMessages } from './chat-message-queue';
 import { chatUserContent, type UserMentionedFile } from './chat-user-content';
@@ -121,7 +124,6 @@ import {
   buildChatTimeline,
   formatChatDuration,
   formatWorkingDuration,
-  reconcileChatTimeline,
   workingTimerDelay,
   type ChatToolGroupSummary,
   type ChatTimelineRow,
@@ -255,12 +257,36 @@ function disclosureCollapseOffsets(
 }
 
 /** Renders one durable Thread while keeping Workspace resources outside the Chat lifecycle. */
-export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportReady?: () => void }) {
+export function ChatView(props: {
+  tab: ChatTab;
+  onViewportReady?: () => void;
+  foregroundActive?: boolean;
+}) {
+  const active = props.foregroundActive ?? true;
+  return (
+    <ChatForegroundContext value={active}>
+      <AgentCodeActivityContext value={active}>
+        <ChatViewContent {...props} />
+      </AgentCodeActivityContext>
+    </ChatForegroundContext>
+  );
+}
+
+function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportReady?: () => void }) {
+  const foregroundActive = useChatForeground();
   const { t } = useTranslation();
   const timelineViewportId = useId();
   const providerEntries = useAppStore((state) => state.providerEntries);
   const providerAccountStates = useAppStore((state) => state.providerAccountStates);
-  const chatState = useAppStore((state) => state.chatThreads[tab.threadId]);
+  const presentedState = useRef(useAppStore.getState().chatThreads[tab.threadId]);
+  const chatState = useAppStore(
+    useCallback(
+      (state) => (foregroundActive ? state.chatThreads[tab.threadId] : presentedState.current),
+      [foregroundActive, tab.threadId],
+    ),
+  );
+  if (foregroundActive) presentedState.current = chatState;
+  useEffect(() => useAppStore.getState().acquireChatSnapshot(tab.threadId), [tab.threadId]);
   const loadChatThread = useAppStore((state) => state.loadChatThread);
   const inspectChatSessionAccess = useAppStore((state) => state.inspectChatSessionAccess);
   const loadEarlierChatTurns = useAppStore((state) => state.loadEarlierChatTurns);
@@ -290,16 +316,20 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   );
   const showLoadEarlier = Boolean(snapshot?.page?.hasMore || snapshot?.page?.beforeActivityCursor);
   const loadEarlierOffset = showLoadEarlier ? CHAT_LOAD_EARLIER_HEIGHT : 0;
-  const pendingRequests = (snapshot?.pendingInteractions ?? snapshot?.activities ?? [])
-    .filter(
-      (activity) =>
-        (activity.kind === 'approval' || activity.kind === 'user-input') &&
-        activity.status === 'pending',
-    )
-    .sort(
-      (a, b) =>
-        Number(b.kind === 'approval') - Number(a.kind === 'approval') || a.ordinal - b.ordinal,
-    );
+  const pendingRequests = useMemo(
+    () =>
+      (snapshot?.pendingInteractions ?? snapshot?.activities ?? [])
+        .filter(
+          (activity) =>
+            (activity.kind === 'approval' || activity.kind === 'user-input') &&
+            activity.status === 'pending',
+        )
+        .sort(
+          (a, b) =>
+            Number(b.kind === 'approval') - Number(a.kind === 'approval') || a.ordinal - b.ordinal,
+        ),
+    [snapshot?.pendingInteractions, snapshot?.activities],
+  );
   const pendingRequest = pendingRequests[0];
   const activePlan = snapshot?.activePlan;
   const actionablePlan =
@@ -315,15 +345,18 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     (snapshot?.thread.latestTurn?.state === 'running'
       ? snapshot.thread.latestTurn.turnId
       : undefined);
-  const activeTaskPlan =
-    snapshot?.thread.status === 'running'
-      ? snapshot.activities.findLast(
-          (activity) =>
-            activity.kind === 'plan' &&
-            activity.turnId === activeTurnId &&
-            Boolean(activity.steps?.length),
-        )
-      : undefined;
+  const activeTaskPlan = useMemo(
+    () =>
+      snapshot?.thread.status === 'running'
+        ? snapshot.activities.findLast(
+            (activity) =>
+              activity.kind === 'plan' &&
+              activity.turnId === activeTurnId &&
+              Boolean(activity.steps?.length),
+          )
+        : undefined,
+    [snapshot?.thread.status, snapshot?.activities, activeTurnId],
+  );
   const draft = chatState?.draft ?? '';
   const error = chatState?.error;
   const inspectedWriterBlocked = chatState?.sessionAccess?.status === 'occupied';
@@ -632,6 +665,7 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
 
   /** Tracks Composer geometry after the asynchronous Thread snapshot mounts its surface. */
   useLayoutEffect(() => {
+    if (!foregroundActive) return;
     const composer = composerRef.current;
     if (!composer) return;
     const measure = () => {
@@ -643,8 +677,8 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     const observer = new ResizeObserver(measure);
     observer.observe(composer);
     return () => observer.disconnect();
-  }, [snapshot?.thread.id]);
-  const previousRowsRef = useRef<ChatTimelineRow[]>([]);
+  }, [foregroundActive, snapshot?.thread.id]);
+  const [projectTimeline] = useState(createChatTimelineProjector);
   const liveProcessTurnsRef = useRef(new Set<TurnId>());
   const pendingPresentationTurnsRef = useRef(new Map<string, TurnId>());
   const finishProcessRef = useRef<(() => void) | null>(null);
@@ -660,20 +694,21 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   if (snapshot?.thread.status === 'running' && snapshot.thread.activeTurnId)
     liveProcessTurnsRef.current.add(snapshot.thread.activeTurnId);
   const rows = useMemo(() => {
-    const projected = snapshot
-      ? buildChatTimeline(snapshot, {
-          ...(chatState?.optimisticMessage
-            ? { optimisticMessage: chatState.optimisticMessage }
-            : {}),
-          ...(chatState?.sendStartedAt ? { sendStartedAt: chatState.sendStartedAt } : {}),
-          expandedTurnIds: expandedTurns,
-          retainProcessTurnIds: liveProcessTurnsRef.current,
-          ...(activeTaskPlan ? { activePlanActivityId: activeTaskPlan.id } : {}),
-        })
+    return snapshot
+      ? projectTimeline(
+          snapshot,
+          {
+            ...(chatState?.optimisticMessage
+              ? { optimisticMessage: chatState.optimisticMessage }
+              : {}),
+            ...(chatState?.sendStartedAt ? { sendStartedAt: chatState.sendStartedAt } : {}),
+            expandedTurnIds: expandedTurns,
+            retainProcessTurnIds: liveProcessTurnsRef.current,
+            ...(activeTaskPlan ? { activePlanActivityId: activeTaskPlan.id } : {}),
+          },
+          processRevision,
+        )
       : [];
-    const reconciled = reconcileChatTimeline(previousRowsRef.current, projected);
-    previousRowsRef.current = reconciled;
-    return reconciled;
   }, [
     activeTaskPlan,
     chatState?.optimisticMessage,
@@ -1055,13 +1090,14 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
 
   /** Measures the actual viewport after panel resizing and Composer height changes. */
   useLayoutEffect(() => {
+    if (!foregroundActive) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
     const observer = new ResizeObserver(() => setViewportHeight(viewport.clientHeight));
     setViewportHeight(viewport.clientHeight);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [Boolean(snapshot)]);
+  }, [foregroundActive, Boolean(snapshot)]);
 
   /** Lets response content consume send-anchor space without a discontinuity when tools arrive. */
   useLayoutEffect(() => {
@@ -1293,17 +1329,22 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
 
   /** Coalesces Timeline growth into at most one bottom-follow write per animation frame. */
   useLayoutEffect(() => {
+    if (!foregroundActive) {
+      cancelFollowScroll();
+      return;
+    }
     const content = timelineContentRef.current;
     if (!content || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(scheduleFollowScroll);
     observer.observe(content);
     scheduleFollowScroll();
     return () => observer.disconnect();
-  }, [rows.length, scheduleFollowScroll]);
+  }, [foregroundActive, cancelFollowScroll, rows.length, scheduleFollowScroll]);
 
   useLayoutEffect(() => {
+    if (!foregroundActive) return;
     scheduleFollowScroll();
-  }, [composerHeight, endPadding, rows, scheduleFollowScroll]);
+  }, [foregroundActive, composerHeight, endPadding, rows, scheduleFollowScroll]);
 
   const selected: ModelSelection | null =
     snapshot?.thread.providerInstanceId && snapshot.thread.modelId
@@ -1481,6 +1522,7 @@ export function ChatView({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
       ref={chatViewRef}
       data-workspace-tab-anchor={tab.id}
       data-chat-thread={tab.threadId}
+      data-chat-foreground={foregroundActive}
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
     >
       <div className="relative min-h-0 flex-1">
@@ -2342,11 +2384,13 @@ function permissionIcon(mode: RuntimeMode) {
 
 /** Displays active Turn elapsed time without causing the virtual Timeline to re-render each second. */
 function WorkingRow({ startedAt }: { startedAt: string }) {
+  const foregroundActive = useChatForeground();
   const { t } = useTranslation();
   const textRef = useRef<HTMLSpanElement>(null);
   const label = (now = Date.now()) =>
     t('chat.workingFor', { duration: formatWorkingDuration(now - Date.parse(startedAt)) });
   useEffect(() => {
+    if (!foregroundActive) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const update = () => {
       const elapsed = Date.now() - Date.parse(startedAt);
@@ -2355,7 +2399,7 @@ function WorkingRow({ startedAt }: { startedAt: string }) {
     };
     update();
     return () => globalThis.clearTimeout(timer);
-  }, [startedAt, t]);
+  }, [foregroundActive, startedAt, t]);
   return (
     <div className="flex h-8 items-center gap-3 text-sm text-muted-foreground before:h-px before:flex-1 before:bg-border/60 after:h-px after:flex-1 after:bg-border/60">
       <span ref={textRef} className="tabular-nums">
