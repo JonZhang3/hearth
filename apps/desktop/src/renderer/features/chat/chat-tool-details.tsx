@@ -8,7 +8,7 @@ import { AgentCode, type AgentCodeLanguage } from '@hearth/ui/components/agents/
 import { cn } from '@hearth/ui/lib/utils';
 import { resolveChatFileLink } from './chat-file-links';
 import { ChatMarkdown } from './chat-markdown';
-import { useAppStore } from '../../store/app-store';
+import { useChatToolWorkspace } from './chat-tool-context';
 import { resolveChatToolPresentation } from './chat-tool-presentation';
 import {
   parseChatDiffLines,
@@ -29,25 +29,20 @@ export function ChatToolDetails({
 }) {
   const { t } = useTranslation();
   const tool = resolveChatToolPresentation(activity);
-  const thread = useAppStore((state) => state.chatThreads[activity.threadId]?.snapshot?.thread);
-  const projects = useAppStore((state) => state.projects);
-  const openFile = useAppStore((state) => state.openFile);
-  const workspace = projects
-    .flatMap((project) => project.workspaces)
-    .find((workspace) => workspace.id === thread?.workspaceId);
+  const { workspaceId, workspacePath, onOpenFile } = useChatToolWorkspace(activity.threadId);
   const [preview, setPreview] = useState<string>();
   const [error, setError] = useState('');
   const [nativeImage, setNativeImage] = useState<string>();
   const imagePath =
-    tool?.itemType === 'image-view' && tool.target && workspace?.path
-      ? resolveChatFileLink(tool.target, workspace.path)?.relativePath
+    tool?.itemType === 'image-view' && tool.target && workspacePath
+      ? resolveChatFileLink(tool.target, workspacePath)?.relativePath
       : undefined;
   useEffect(() => {
     const controller = new AbortController();
     let url: string | undefined;
     setNativeImage(undefined);
-    if (active && thread?.workspaceId && imagePath)
-      void openFilePreview(thread.workspaceId, imagePath)
+    if (active && workspaceId && imagePath)
+      void openFilePreview(workspaceId, imagePath)
         .then((preview) => readPreviewBlob(preview, controller.signal))
         .then((blob) => {
           if (controller.signal.aborted || !/^image\/(png|jpeg|gif|webp)$/.test(blob.type)) return;
@@ -61,7 +56,7 @@ export function ChatToolDetails({
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [active, thread?.workspaceId, imagePath, t]);
+  }, [active, workspaceId, imagePath, t]);
   if (tool?.itemType === 'command') {
     const output = tool.detail ?? activity.detail ?? tool.outputDelta ?? '';
     return (
@@ -74,10 +69,10 @@ export function ChatToolDetails({
       <FileChangeToolDetails
         changes={changes}
         onOpenFile={(path) => {
-          const relativePath = workspace?.path
-            ? (resolveChatFileLink(path, workspace.path)?.relativePath ?? path)
+          const relativePath = workspacePath
+            ? (resolveChatFileLink(path, workspacePath)?.relativePath ?? path)
             : path;
-          void openFile(relativePath, relativePath.split('/').at(-1) ?? relativePath);
+          onOpenFile(relativePath);
         }}
       />
     );
@@ -134,11 +129,9 @@ export function ChatToolDetails({
           key={path}
           content={`[${path.replace(/[\[\]]/g, '')}](<${path.replace(/[<>]/g, '')}>)`}
           streaming={false}
-          workspaceId={thread?.workspaceId}
-          workspacePath={workspace?.path}
-          onOpenFile={(relativePath) =>
-            void openFile(relativePath, relativePath.split('/').at(-1) ?? relativePath)
-          }
+          workspaceId={workspaceId}
+          workspacePath={workspacePath}
+          onOpenFile={(relativePath) => onOpenFile(relativePath)}
         />
       ))}
       {tool?.result?.links?.map((link) => (

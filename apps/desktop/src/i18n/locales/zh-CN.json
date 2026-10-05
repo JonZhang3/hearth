@@ -110,6 +110,13 @@
     "interrupted": "已中断",
     "toolsMore": "之前的 {{count}} 次工具调用",
     "toolsLess": "收起工具调用",
+    "toolSummaryActive": {
+      "read": "读取 {{count}} 个文件",
+      "edit": "修改 {{count}} 个文件",
+      "run": "执行 {{count}} 条命令",
+      "search": "搜索 {{count}} 次",
+      "tool": "调用 {{count}} 个工具"
+    },
     "toolSummary": {
       "read": "读取了 {{count}} 个文件",
       "edit": "修改了 {{count}} 个文件",

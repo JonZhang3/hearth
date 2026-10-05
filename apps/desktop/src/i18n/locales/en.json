@@ -110,6 +110,13 @@
     "interrupted": "Interrupted",
     "toolsMore": "{{count}} previous tool calls",
     "toolsLess": "Show fewer tool calls",
+    "toolSummaryActive": {
+      "read": "File reads: {{count}}",
+      "edit": "File edits: {{count}}",
+      "run": "Commands: {{count}}",
+      "search": "Searches: {{count}}",
+      "tool": "Tool calls: {{count}}"
+    },
     "toolSummary": {
       "read": "Read {{count}} files",
       "edit": "Changed {{count}} files",

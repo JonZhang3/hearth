@@ -119,6 +119,11 @@ async function run() {
     );
     if (status !== 'done')
       check(`${status}: summary owns output count`, !!summary?.textContent?.includes('2'));
+    check(
+      `${status}: command summary owns the running indicator`,
+      !!summary?.querySelector('[data-tool-running]') === (status === 'running'),
+    );
+
     const rows = [...host.querySelectorAll<HTMLElement>('.chat-tool-tree-step > [role="button"]')];
     check(
       `${status}: actions do not inherit failure markers`,
@@ -161,6 +166,24 @@ async function run() {
     ) &&
       !!branches[2]!.querySelector('.command-action-details') &&
       !branches[0]!.querySelector('.command-action-details'),
+  );
+  header.click();
+  await wait();
+  check(
+    'closing the group clears parsed command details',
+    !useAppStore
+      .getState()
+      .chatThreads[threadId]!.expandedItems?.some((id) =>
+        id.startsWith('compound:command-action:'),
+      ),
+  );
+  header.click();
+  await wait();
+  check(
+    'reopening the group leaves every parsed command detail closed',
+    [...host.querySelectorAll('.chat-tool-tree-step > [role="button"]')].every(
+      (button) => button.getAttribute('aria-expanded') === 'false',
+    ) && !host.querySelector('.command-action-details'),
   );
   const state = useAppStore.getState().chatThreads[threadId]!;
   useAppStore.setState({

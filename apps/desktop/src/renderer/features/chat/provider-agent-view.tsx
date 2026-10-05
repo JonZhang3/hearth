@@ -1,24 +1,15 @@
-import type {
-  ChatAgentDescriptor,
-  ChatAgentDetailSnapshot,
-  SubagentTab,
-} from '@hearth/contracts';
+import type { ChatAgentDescriptor, ChatAgentDetailSnapshot, SubagentTab } from '@hearth/contracts';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '../../store/app-store';
 import { ChatAgentAvatar } from './chat-agent-avatar';
+import { ChatDisclosureScope } from './chat-disclosure';
 import { ReadOnlyChatTimeline } from './chat-view';
 
 const ACTIVE_STATUSES = new Set<ChatAgentDescriptor['status']>(['pending', 'running', 'waiting']);
 
 /** Renders a child execution without exposing parent Chat controls. */
-export function SubagentView({
-  tab,
-  workspacePath,
-}: {
-  tab: SubagentTab;
-  workspacePath: string;
-}) {
+export function SubagentView({ tab, workspacePath }: { tab: SubagentTab; workspacePath: string }) {
   const { t } = useTranslation();
   const openFile = useAppStore((state) => state.openFile);
   const observedSequence = useAppStore(
@@ -92,14 +83,19 @@ export function SubagentView({
       </header>
 
       <div className="app-scrollbar min-h-0 flex-1 overflow-auto">
-        <ReadOnlyChatTimeline
-          messages={snapshot.messages}
-          activities={snapshot.activities}
-          running={ACTIVE_STATUSES.has(snapshot.agent.status)}
-          workspaceId={tab.workspaceId}
-          workspacePath={workspacePath}
-          onOpenFile={onOpenFile}
-        />
+        <ChatDisclosureScope.Provider
+          value={{ threadId: tab.parentThreadId, prefix: `agent:${tab.agentId}:` }}
+        >
+          <ReadOnlyChatTimeline
+            threadId={tab.parentThreadId}
+            messages={snapshot.messages}
+            activities={snapshot.activities}
+            running={ACTIVE_STATUSES.has(snapshot.agent.status)}
+            workspaceId={tab.workspaceId}
+            workspacePath={workspacePath}
+            onOpenFile={onOpenFile}
+          />
+        </ChatDisclosureScope.Provider>
       </div>
     </section>
   );

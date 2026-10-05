@@ -11,6 +11,7 @@ import {
 } from '@hearth/contracts';
 import {
   buildChatTimeline,
+  updateChatToolGroupDisclosure,
   formatChatDuration,
   formatWorkingDuration,
   reconcileChatTimeline,
@@ -295,11 +296,12 @@ describe('Chat Timeline', () => {
       id: 'tool-group:tool-1',
       values: [{ id: 'tool-1' }, { id: 'tool-2' }],
     });
-    expect(buildChatTimeline(value).filter((row) => row.type === 'tool-group')).toHaveLength(0);
+    // A stale running call remains accessible even after the thread settles.
+    expect(buildChatTimeline(value).filter((row) => row.type === 'tool-group')).toHaveLength(1);
     expect(first[0]?.id).toBe(`turn-fold:${turnId}`);
   });
 
-  test('keeps active and failed calls in a stable Tool group preview', () => {
+  test('keeps full history while previewing only unfinished calls', () => {
     const value = snapshot('running');
     const createdAt = '2026-09-04T00:00:00.000Z';
     const tool = (
@@ -342,7 +344,7 @@ describe('Chat Timeline', () => {
     ).toEqual(['first', 'second', 'third', 'failed', 'resolved']);
     expect(
       appendedGroup?.type === 'tool-group' ? appendedGroup.previewValues.map(({ id }) => id) : [],
-    ).toEqual(['second', 'third', 'failed']);
+    ).toEqual(['second', 'third']);
     expect(appendedGroup?.type === 'tool-group' ? appendedGroup.summary : null).toEqual({
       actions: [{ action: 'tool', count: 5 }],
       failed: true,
@@ -370,11 +372,12 @@ describe('Chat Timeline', () => {
     const fold = folded.find((row) => row.type === 'turn-fold');
     const hiddenGroup =
       fold?.type === 'turn-fold' ? fold.hidden.find((row) => row.id === groupId) : undefined;
-    expect(hiddenGroup?.type === 'tool-group' ? hiddenGroup.values : []).toHaveLength(5);
+    expect(hiddenGroup).toBeUndefined();
+    expect(folded.find((row) => row.id === groupId)?.type).toBe('tool-group');
     expect(hiddenGroup?.type === 'tool-group' ? hiddenGroup.previewValues : []).toEqual([]);
   });
 
-  test('retains the latest completed Tool until later Turn output replaces it', () => {
+  test('closes completed previews before later Turn output arrives', () => {
     const value = snapshot('running');
     const createdAt = '2026-09-04T00:00:00.000Z';
     const tool = (id: string, ordinal: number, status: 'running' | 'done') =>
@@ -400,13 +403,13 @@ describe('Chat Timeline', () => {
     expect(previewIds()).toEqual(['first']);
 
     value.activities = [tool('first', 1, 'done')];
-    expect(previewIds()).toEqual(['first']);
+    expect(previewIds()).toEqual([]);
 
     value.activities = [tool('first', 1, 'done'), tool('second', 2, 'running')];
     expect(previewIds()).toEqual(['second']);
 
     value.activities = [tool('first', 1, 'done'), tool('second', 2, 'done')];
-    expect(previewIds()).toEqual(['second']);
+    expect(previewIds()).toEqual([]);
 
     value.messages = [
       ChatMessageSchema.parse({
@@ -607,7 +610,6 @@ describe('Chat Timeline', () => {
     const rows = buildChatTimeline(value);
     const groups = rows.filter((row) => row.type === 'tool-group');
     expect(groups.map((row) => row.values.map(({ id }) => id))).toEqual([
-      ['before-message'],
       ['after-message', 'after-approval', 'after-diff'],
       ['after-question'],
       ['after-warning'],
@@ -1162,14 +1164,12 @@ describe('Chat Timeline', () => {
     ]);
     const fold = buildChatTimeline(value).find((row) => row.type === 'turn-fold');
     expect(fold?.type === 'turn-fold' ? fold.hidden.map(({ type }) => type) : []).toEqual([
-      'message',
       'tool-group',
     ]);
     const expanded = buildChatTimeline(value, { expandedTurnIds: new Set([turnId]) });
     expect(expanded.map(({ type }) => type)).toEqual([
       'message',
       'turn-fold',
-      'message',
       'tool-group',
       'message',
     ]);
@@ -1177,7 +1177,6 @@ describe('Chat Timeline', () => {
       'message:user-1',
       `turn-fold:${turnId}`,
       'message:reasoning-1',
-      'tool-group:tool-1',
       'message:assistant-1',
     ]);
     expect(terminalAssistantMessageIds(value.messages)).toEqual(new Set(['assistant-1']));
@@ -1485,54 +1484,70 @@ describe('Chat Timeline', () => {
     expect(workingTimerDelay(1_100)).toBe(900);
   });
 
-  test('keeps the completed Turn header above tool activity when no terminal response exists', () => {
-    const value = snapshot();
-    value.messages.push(
-      ChatMessageSchema.parse({
-        id: 'user-1',
-        threadId,
-        turnId,
-        role: 'user',
-        content: 'Work',
-        ordinal: 0,
-        status: 'done',
-        createdAt: '2026-09-04T00:00:00.000Z',
-        updatedAt: '2026-09-04T00:00:00.000Z',
-      }),
-    );
-    value.activities.push(
-      ChatActivitySchema.parse({
-        id: 'tool-1',
-        threadId,
-        turnId,
-        ordinal: 1,
-        kind: 'tool',
-        eventType: 'item.completed',
-        status: 'failed',
-        title: 'Ran command',
-        payload: {},
-        createdAt: '2026-09-04T00:00:01.000Z',
-        updatedAt: '2026-09-04T00:00:01.000Z',
-      }),
-    );
-    value.thread = {
-      ...value.thread,
-      latestTurn: {
-        turnId,
-        state: 'failed',
-        requestedAt: value.messages[0]!.createdAt,
-        startedAt: value.messages[0]!.createdAt,
-        completedAt: value.activities[0]!.updatedAt,
-        assistantMessageId: null,
-      },
-    };
+  test.each([false, true])(
+    'keeps the completed Turn header above tool activity without a terminal response (trailing error: %s)',
+    (trailingError) => {
+      const value = snapshot();
+      value.messages.push(
+        ChatMessageSchema.parse({
+          id: 'user-1',
+          threadId,
+          turnId,
+          role: 'user',
+          content: 'Work',
+          ordinal: 0,
+          status: 'done',
+          createdAt: '2026-09-04T00:00:00.000Z',
+          updatedAt: '2026-09-04T00:00:00.000Z',
+        }),
+      );
+      value.activities.push(
+        ChatActivitySchema.parse({
+          id: 'tool-1',
+          threadId,
+          turnId,
+          ordinal: 1,
+          kind: 'tool',
+          eventType: 'item.completed',
+          status: 'failed',
+          title: 'Ran command',
+          payload: {},
+          createdAt: '2026-09-04T00:00:01.000Z',
+          updatedAt: '2026-09-04T00:00:01.000Z',
+        }),
+      );
+      if (trailingError)
+        value.activities.push(
+          ChatActivitySchema.parse({
+            ...value.activities[0]!,
+            id: 'error-1',
+            ordinal: 2,
+            kind: 'error',
+            eventType: 'turn.failed',
+            title: 'Provider disconnected',
+            detail: 'Connection lost',
+          }),
+        );
+      value.thread = {
+        ...value.thread,
+        latestTurn: {
+          turnId,
+          state: 'failed',
+          requestedAt: value.messages[0]!.createdAt,
+          startedAt: value.messages[0]!.createdAt,
+          completedAt: value.activities[0]!.updatedAt,
+          assistantMessageId: null,
+        },
+      };
 
-    expect(buildChatTimeline(value).map(({ type }) => type)).toEqual([
-      'message',
-      'turn-fold',
-      'tool-group',
-    ]);
-  });
+      expect(buildChatTimeline(value).map(({ type }) => type)).toEqual([
+        'message',
+        'turn-fold',
+        'tool-group',
+        ...(trailingError ? ['activity'] : []),
+      ]);
+    },
+  );
 });
 
 test('writer conflicts are hidden without suppressing unrelated errors', () => {
@@ -1671,4 +1686,289 @@ test('incremental projection preserves settled rows and falls back for structura
     expect(projected).toEqual(buildChatTimeline(value));
     expect(projected[0]).toBe(initial[0]);
   }
+});
+
+/** Exercises streaming boundaries with real contract defaults, including absent phase metadata. */
+describe('live work disclosure', () => {
+  const at = '2026-10-05T00:00:00.000Z';
+  const message = (id: string, ordinal: number, extra = {}) =>
+    ChatMessageSchema.parse({
+      id,
+      threadId,
+      turnId,
+      ordinal,
+      role: 'assistant',
+      content: id,
+      status: 'streaming',
+      createdAt: at,
+      updatedAt: at,
+      ...extra,
+    });
+  const tool = (id: string, ordinal: number, extra = {}) =>
+    ChatActivitySchema.parse({
+      id,
+      threadId,
+      turnId,
+      ordinal,
+      kind: 'tool',
+      title: 'Run',
+      eventType: 'item.updated',
+      status: 'done',
+      payload: {
+        toolName: 'commandExecution',
+        itemType: 'command',
+        action: 'run',
+        status: 'completed',
+      },
+      createdAt: at,
+      updatedAt: at,
+      ...extra,
+    });
+  const fixture = () => {
+    const value = snapshot('running');
+    value.activities = [tool('first', 1)];
+    value.messages = [message('prose', 2)];
+    return value;
+  };
+  test.each([undefined, 'commentary', 'final_answer'])(
+    'folds answered work during %s prose',
+    (phase) => {
+      const value = fixture();
+      value.messages = [message('prose', 2, { phase })];
+      const rows = buildChatTimeline(value);
+      expect(rows.map((row) => row.type)).toEqual(['turn-fold', 'message']);
+      expect(rows[0]).toMatchObject({
+        id: `turn-fold:${turnId}`,
+        startedAt: value.thread.createdAt,
+        expanded: false,
+        hidden: [{ id: 'tool-group:first' }],
+      });
+      expect(
+        buildChatTimeline(value, { expandedTurnIds: new Set([turnId]) }).map((row) => row.type),
+      ).toEqual(['turn-fold', 'tool-group', 'message']);
+    },
+  );
+  test.each([
+    { content: '' },
+    { stream: 'reasoning' },
+    { proposedPlan: true },
+    { content: '<proposed_plan>unfinished' },
+  ])('does not treat non-prose as an answer: %j', (extra) => {
+    const value = fixture();
+    value.messages = [message('prose', 2, extra)];
+    expect(buildChatTimeline(value).some((row) => row.type === 'turn-fold')).toBe(false);
+  });
+  test('running tools, reasoning and late approval remain visible', () => {
+    const value = fixture();
+    value.activities = [tool('first', 1, { status: 'running' })];
+    expect(buildChatTimeline(value).some((row) => row.type === 'turn-fold')).toBe(false);
+    value.activities = [tool('first', 1)];
+    value.messages.unshift(message('thinking', 0, { stream: 'reasoning' }));
+    expect(buildChatTimeline(value).some((row) => row.type === 'turn-fold')).toBe(false);
+    value.messages = [message('prose', 2)];
+    value.pendingInteractions = [tool('approval', 3, { kind: 'approval', status: 'pending' })];
+    expect(buildChatTimeline(value).some((row) => row.type === 'turn-fold')).toBe(false);
+  });
+  test.each(['tool-group:first', 'first', 'reading:tool-group:first', 'first:command-action:0'])(
+    'protects reading state %s and respects an explicit outer collapse',
+    (id) => {
+      const value = fixture();
+      value.activities[0]!.payload.data = {
+        item: { commandActions: [{ type: 'read', path: 'a.ts', command: 'cat a.ts' }] },
+      };
+      const options = { disclosureIds: new Set([id]) };
+      expect(buildChatTimeline(value, options).some((row) => row.type === 'tool-group')).toBe(true);
+      options.disclosureIds.add(`collapsed:${turnId}`);
+      expect(buildChatTimeline(value, options).some((row) => row.type === 'tool-group')).toBe(
+        false,
+      );
+    },
+  );
+  test('a collapsed group does not retain its previously opened detail', () => {
+    expect(
+      buildChatTimeline(fixture(), {
+        disclosureIds: new Set(['first', 'collapsed:tool-group:first']),
+      }).some((row) => row.type === 'tool-group'),
+    ).toBe(false);
+  });
+  test('reasoning joins work without inflating tool counts or changing archive identity', () => {
+    const value = fixture();
+    value.messages = [message('thought', 2, { stream: 'reasoning', status: 'done' })];
+    value.activities.push(tool('second', 3));
+    const live = buildChatTimeline(value).find((row) => row.type === 'tool-group')!;
+    expect(live).toMatchObject({
+      id: 'tool-group:first',
+      members: [{ id: 'activity:first' }, { id: 'message:thought' }, { id: 'activity:second' }],
+      summary: { actions: [{ action: 'run', count: 2 }] },
+    });
+    value.messages.push(message('answer', 4));
+    const fold = buildChatTimeline(value).find((row) => row.type === 'turn-fold')!;
+    expect(fold.type === 'turn-fold' && fold.hidden[0]?.id).toBe(live.id);
+    value.thread.status = 'idle';
+    value.messages[1] = { ...value.messages[1]!, status: 'done' };
+    const archived = buildChatTimeline(value).find((row) => row.type === 'turn-fold')!;
+    expect(archived.type === 'turn-fold' && archived.hidden[0]?.id).toBe(live.id);
+  });
+  test('keeps a leading reasoning row key when a tool arrives', () => {
+    const value = fixture();
+    value.activities = [];
+    value.messages = [message('thought', 0, { stream: 'reasoning' })];
+    const before = buildChatTimeline(value).find((row) => row.type === 'message')!;
+    value.activities = [tool('first', 1)];
+    expect(buildChatTimeline(value).find((row) => row.type === 'tool-group')?.id).toBe(before.id);
+  });
+  test('new work stays outside the answered prefix and folds after later prose', async () => {
+    const { createChatTimelineProjector } =
+      await import('../src/renderer/features/chat/chat-timeline-projector');
+    const project = createChatTimelineProjector();
+    let value = fixture();
+    value.activities.push(tool('second', 3, { status: 'running' }));
+    expect(project(value).map((row) => row.type)).toEqual(['turn-fold', 'message', 'tool-group']);
+    value = {
+      ...value,
+      activities: value.activities.map((activity) => ({ ...activity, status: 'done' })),
+      messages: [...value.messages, message('next', 4)],
+    };
+    expect(project(value)).toEqual(buildChatTimeline(value));
+    expect(project(value).map((row) => row.type)).toEqual(['turn-fold', 'message']);
+    value = {
+      ...value,
+      messages: [value.messages[0]!, { ...value.messages[1]!, content: 'next token' }],
+    };
+    expect(project(value)).toEqual(buildChatTimeline(value));
+  });
+  test('plans and errors separate live folding segments', () => {
+    const value = fixture();
+    value.activities.push(tool('error', 2, { kind: 'error', status: 'failed' }), tool('second', 3));
+    value.messages = [message('prose', 4)];
+    const rows = buildChatTimeline(value);
+    expect(rows.map((row) => row.type)).toEqual(['turn-fold', 'tool-group', 'activity', 'message']);
+    expect(rows[0]).toMatchObject({ hidden: [{ id: 'tool-group:second' }] });
+  });
+  test('parallel completions leave history intact and remove settled previews', () => {
+    const value = fixture();
+    value.messages = [];
+    value.activities = [
+      tool('first', 1, { status: 'running' }),
+      tool('second', 2, { status: 'running' }),
+    ];
+    for (const statuses of [
+      ['running', 'done'],
+      ['done', 'done'],
+      ['done', 'failed'],
+    ] as const) {
+      value.activities = value.activities.map((activity, index) => ({
+        ...activity,
+        status: statuses[index]!,
+      }));
+      const group = buildChatTimeline(value).find((row) => row.type === 'tool-group')!;
+      expect(group.type === 'tool-group' && group.live).toBe(statuses[0] === 'running');
+      expect(
+        group.type === 'tool-group' && group.previewValues.map((activity) => activity.id),
+      ).toEqual(statuses[0] === 'running' ? ['first'] : []);
+      expect(group.type === 'tool-group' && group.values.map(({ id }) => id)).toEqual([
+        'first',
+        'second',
+      ]);
+    }
+    value.activities.push(tool('third', 3, { status: 'running' }));
+    expect(buildChatTimeline(value).find((row) => row.type === 'tool-group')).toMatchObject({
+      live: true,
+      previewValues: [{ id: 'third' }],
+    });
+  });
+  test('prose cannot close the current phase while a tool is still running', () => {
+    const value = fixture();
+    value.activities.push(tool('second', 2, { status: 'running' }));
+    value.messages = [message('prose', 3)];
+    expect(buildChatTimeline(value).find((row) => row.type === 'tool-group')).toMatchObject({
+      live: true,
+      previewValues: [{ id: 'second' }],
+    });
+    value.activities = value.activities.map((activity) => ({ ...activity, status: 'done' }));
+    const rows = buildChatTimeline(value, { expandedTurnIds: new Set([turnId]) });
+    expect(rows.find((row) => row.type === 'tool-group')).toMatchObject({
+      live: false,
+      previewValues: [],
+    });
+  });
+  test('new phases retain only unfinished calls in earlier automatic groups', () => {
+    const value = fixture();
+    value.messages = [];
+    value.activities = [tool('finished', 1), tool('background', 2, { status: 'running' })];
+    const before = buildChatTimeline(value);
+    value.activities.push(
+      tool('boundary', 3, { kind: 'warning' }),
+      tool('new', 4, { status: 'running' }),
+    );
+    const rows = reconcileChatTimeline(before, buildChatTimeline(value));
+    const groups = rows.filter((row) => row.type === 'tool-group');
+    expect(groups[0]).toMatchObject({ live: false, previewValues: [{ id: 'background' }] });
+    expect(groups[1]).toMatchObject({ live: true, previewValues: [{ id: 'new' }] });
+    value.activities[1] = { ...value.activities[1]!, status: 'done' };
+    expect(buildChatTimeline(value).find((row) => row.type === 'tool-group')).toMatchObject({
+      live: false,
+      previewValues: [],
+    });
+  });
+  test('phase transitions invalidate reconciled rows even when visible calls are unchanged', () => {
+    const value = fixture();
+    value.messages = [];
+    value.activities = [tool('first', 1, { status: 'running' })];
+    const before = buildChatTimeline(value);
+    const previous = before.find((row) => row.type === 'tool-group');
+    value.activities.push(
+      tool('boundary', 2, { kind: 'warning' }),
+      tool('second', 3, { status: 'running' }),
+    );
+    const next = reconcileChatTimeline(before, buildChatTimeline(value)).find(
+      (row) => row.type === 'tool-group',
+    );
+    expect(next).not.toBe(previous);
+    expect(next).toMatchObject({ live: false, previewValues: [{ id: 'first' }] });
+  });
+  test('closing a group clears every nested disclosure and leaves other groups unchanged', () => {
+    const value = fixture();
+    value.messages = [message('thought', 2, { stream: 'reasoning', status: 'done' })];
+    value.activities.push(tool('command', 3));
+    const group = buildChatTimeline(value).find((row) => row.type === 'tool-group')!;
+    if (group.type !== 'tool-group') throw new Error('Expected work group');
+    const original = new Set([
+      group.id,
+      `reading:${group.id}`,
+      `held:${group.id}:activity:first`,
+      'first',
+      'command:command-action:0',
+      'command:command-action:99',
+      'reasoning:thought',
+      'other-tool',
+      'other-tool:command-action:0',
+      'reasoning:other',
+      'tool-group:other',
+    ]);
+    const closed = updateChatToolGroupDisclosure(original, group, false);
+    expect([...closed].sort()).toEqual(
+      [
+        `collapsed:${group.id}`,
+        'other-tool',
+        'other-tool:command-action:0',
+        'reasoning:other',
+        'tool-group:other',
+      ].sort(),
+    );
+    expect(original.has('first')).toBe(true);
+    const reopened = updateChatToolGroupDisclosure(closed, group, true);
+    expect(reopened.has(group.id)).toBe(true);
+    expect(reopened.has(`collapsed:${group.id}`)).toBe(false);
+    expect(reopened.has('first')).toBe(false);
+    expect(reopened.has('command:command-action:0')).toBe(false);
+    expect(reopened.has('reasoning:thought')).toBe(false);
+  });
+  test.each([100, 500, 1000])('summarizes %s calls without changing action counts', (count) => {
+    const value = fixture();
+    value.messages = [];
+    value.activities = Array.from({ length: count }, (_, index) => tool(`call-${index}`, index));
+    const row = buildChatTimeline(value).find((row) => row.type === 'tool-group');
+    expect(row).toMatchObject({ summary: { actions: [{ action: 'run', count }] } });
+  });
 });

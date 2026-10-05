@@ -110,6 +110,13 @@
     "interrupted": "中断",
     "toolsMore": "以前のツール呼び出し {{count}} 件",
     "toolsLess": "ツール呼び出しを折りたたむ",
+    "toolSummaryActive": {
+      "read": "ファイル読み取り {{count}} 件",
+      "edit": "ファイル変更 {{count}} 件",
+      "run": "コマンド実行 {{count}} 件",
+      "search": "検索 {{count}} 回",
+      "tool": "ツール呼び出し {{count}} 件"
+    },
     "toolSummary": {
       "read": "{{count}} 件のファイルを読み取り",
       "edit": "{{count}} 件のファイルを変更",
