@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Task01Icon } from '@hugeicons/core-free-icons';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useReducedMotion } from 'motion/react';
+import { AgentDisclosure } from '@hearth/ui/components/agents/agent-disclosure';
 import type { ChatActivity } from '@hearth/contracts';
 import { EASE_OUT } from '@hearth/ui/lib/ease';
 import { cn } from '@hearth/ui/lib/utils';
@@ -69,67 +70,57 @@ export function ChatTaskPlan({ activity }: { activity: ChatActivity }) {
           </ChatComposerBanner.Actions>
         </ChatComposerBanner.Row>
       </button>
-      <AnimatePresence initial={false}>
-        {expanded ? (
-          <motion.div
-            key="steps"
-            initial={reducedMotion ? false : { opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{
-              opacity: 0,
-              transition: { duration: reducedMotion ? 0 : 0.09, ease: EASE_OUT },
-            }}
-            transition={{ duration: reducedMotion ? 0 : 0.15, ease: EASE_OUT }}
-          >
-            <ChatComposerBanner.Scroll className="pb-1">
-              <ul role="list" className="grid gap-px">
-                {steps.map((step) => (
-                  <li
-                    key={step.id}
-                    className="grid min-h-6 grid-cols-[1.75rem_minmax(0,1fr)] items-center gap-x-1"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'text-center font-mono text-[10px]',
-                        step.status === 'completed'
-                          ? 'text-emerald-500'
-                          : step.status === 'in-progress'
-                            ? 'text-primary'
-                            : step.status === 'cancelled'
-                              ? 'text-destructive'
-                              : 'text-muted-foreground/40',
-                      )}
-                    >
-                      {step.status === 'completed'
-                        ? '✓'
-                        : step.status === 'in-progress'
-                          ? '●'
-                          : step.status === 'cancelled'
-                            ? '×'
-                            : '○'}
-                    </span>
-                    <span
-                      className={cn(
-                        'min-w-0 text-xs',
-                        step.status === 'completed'
-                          ? 'text-muted-foreground/55'
-                          : step.status === 'in-progress'
-                            ? 'text-foreground/90'
-                            : step.status === 'cancelled'
-                              ? 'text-destructive/70 line-through'
-                              : 'text-muted-foreground/70',
-                      )}
-                    >
-                      {step.title}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </ChatComposerBanner.Scroll>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+      <AgentDisclosure
+        open={expanded}
+        transition={{ duration: reducedMotion ? 0 : expanded ? 0.15 : 0.09, ease: EASE_OUT }}
+      >
+        <ChatComposerBanner.Scroll className="pb-1">
+          <ul role="list" className="grid gap-px">
+            {steps.map((step) => (
+              <li
+                key={step.id}
+                className="grid min-h-6 grid-cols-[1.75rem_minmax(0,1fr)] items-center gap-x-1"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'text-center font-mono text-[10px]',
+                    step.status === 'completed'
+                      ? 'text-emerald-500'
+                      : step.status === 'in-progress'
+                        ? 'text-primary'
+                        : step.status === 'cancelled'
+                          ? 'text-destructive'
+                          : 'text-muted-foreground/40',
+                  )}
+                >
+                  {step.status === 'completed'
+                    ? '✓'
+                    : step.status === 'in-progress'
+                      ? '●'
+                      : step.status === 'cancelled'
+                        ? '×'
+                        : '○'}
+                </span>
+                <span
+                  className={cn(
+                    'min-w-0 text-xs',
+                    step.status === 'completed'
+                      ? 'text-muted-foreground/55'
+                      : step.status === 'in-progress'
+                        ? 'text-foreground/90'
+                        : step.status === 'cancelled'
+                          ? 'text-destructive/70 line-through'
+                          : 'text-muted-foreground/70',
+                  )}
+                >
+                  {step.title}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </ChatComposerBanner.Scroll>
+      </AgentDisclosure>
     </ChatComposerBanner.Root>
   );
 }

@@ -48,6 +48,8 @@ export type VirtualTreeViewportProps<Row, Slot> = HTMLAttributes<HTMLDivElement>
   horizontalScroll?: boolean;
   lookAhead: number;
   overscan: number;
+  /** Runs after rebinding the complete pool, exposing the native scroll viewport's geometry. */
+  onRowsBound?: (viewport: HTMLDivElement) => void;
   rowHeight: number;
   rows: readonly Row[];
   viewportRef?: Ref<VirtualTreeViewportHandle>;
@@ -70,6 +72,7 @@ function VirtualTreeViewportInner<Row, Slot>(
     horizontalScroll = true,
     lookAhead,
     overscan,
+    onRowsBound,
     rowHeight,
     rows,
     viewportRef: viewportHandleRef,
@@ -284,7 +287,18 @@ function VirtualTreeViewportInner<Row, Slot>(
     previousRowsRef.current = props.rows;
     activeIndicesRef.current = Array.from({ length: poolSize }, () => -1);
     applyScrollPositionRef.current();
+    if (
+      poolSize ===
+      calculateVirtualTreePoolSize(
+        props.rows.length,
+        viewport.clientHeight,
+        props.rowHeight,
+        props.overscan,
+      )
+    )
+      onRowsBound?.(viewport);
   }, [
+    onRowsBound,
     poolSize,
     props.adapter.getRowKey,
     props.adapter.getRowWidth,

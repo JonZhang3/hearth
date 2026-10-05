@@ -86,7 +86,6 @@ interface SourceControlRowAdapterOptions {
   closingAreas: ReadonlySet<GitFileArea>;
   formatNumber: (value: number) => string;
   labels: SourceControlRowLabels;
-  openingAreas: ReadonlySet<GitFileArea>;
 }
 
 /** Measures row labels without querying recycled slot layout. */
@@ -247,7 +246,6 @@ export function useSourceControlRowAdapter({
   closingAreas,
   formatNumber,
   labels,
-  openingAreas,
 }: SourceControlRowAdapterOptions): VirtualTreeRowAdapter<
   SourceControlTreeRow,
   SourceControlRowSlot
@@ -270,6 +268,7 @@ export function useSourceControlRowAdapter({
       const hasUnstage = row.actions.unstage.length > 0;
 
       slot.root.dataset.changeRowId = row.id;
+      slot.root.inert = !isArea && closingAreas.has(row.area);
       slot.root.setAttribute('role', 'treeitem');
       slot.root.setAttribute('aria-level', String(row.depth + 1));
       slot.root.style.paddingInlineStart = `${row.depth * TREE_LEVEL_INDENT}px`;
@@ -280,9 +279,6 @@ export function useSourceControlRowAdapter({
       slot.label.classList.toggle('h-[30px]', hasGroupSpacing);
       slot.label.classList.toggle('mt-0.5', hasGroupSpacing);
       slot.name.classList.toggle('text-muted-foreground', isArea);
-      if (!isArea && openingAreas.has(row.area)) slot.label.dataset.areaMotion = 'opening';
-      else if (!isArea && closingAreas.has(row.area)) slot.label.dataset.areaMotion = 'closing';
-      else delete slot.label.dataset.areaMotion;
       slot.chevron.hidden = !isExpandable;
       slot.chevron.classList.toggle('-rotate-90', isExpandable && !expanded);
       slot.folderClosedIcon.hidden = !isDirectory || row.expanded;
@@ -325,7 +321,7 @@ export function useSourceControlRowAdapter({
       bindAction(slot.actionUnstage, hasUnstage, busy, labels.unstage);
       return true;
     },
-    [busy, closingAreas, formatNumber, labels, openingAreas, resolvedTheme],
+    [busy, closingAreas, formatNumber, labels, resolvedTheme],
   );
 
   const getRowWidth = useCallback(

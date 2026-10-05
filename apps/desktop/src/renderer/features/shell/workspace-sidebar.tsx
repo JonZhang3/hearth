@@ -651,7 +651,7 @@ function ProjectNavigationRow({
       </SidebarMenuButton>
       <span
         className={cn(
-          'pointer-events-none flex w-16 shrink-0 translate-x-1 items-center justify-end gap-0.5 pr-1 opacity-0 transition-[opacity,transform] duration-150 ease-in-out group-hover/project:pointer-events-auto group-hover/project:translate-x-0 group-hover/project:opacity-100 group-hover/project:duration-200 group-hover/project:ease-[cubic-bezier(0.22,1,0.36,1)] group-has-[:focus-visible]/project:pointer-events-auto group-has-[:focus-visible]/project:translate-x-0 group-has-[:focus-visible]/project:opacity-100 group-has-[:focus-visible]/project:duration-200 group-has-[:focus-visible]/project:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transform-none motion-reduce:transition-none',
+          'pointer-events-none flex w-16 shrink-0 translate-x-1 items-center justify-end gap-0.5 pr-1 opacity-0 transition-[opacity,translate] duration-150 ease-in-out group-hover/project:pointer-events-auto group-hover/project:translate-x-0 group-hover/project:opacity-100 group-hover/project:duration-200 group-hover/project:ease-[cubic-bezier(0.22,1,0.36,1)] group-has-[:focus-visible]/project:pointer-events-auto group-has-[:focus-visible]/project:translate-x-0 group-has-[:focus-visible]/project:opacity-100 group-has-[:focus-visible]/project:duration-200 group-has-[:focus-visible]/project:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:translate-none motion-reduce:transition-none',
           projectActionsOpen &&
             'pointer-events-auto translate-x-0 opacity-100 duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
         )}

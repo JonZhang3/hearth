@@ -277,6 +277,7 @@ export function ChatView(props: {
 
 function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportReady?: () => void }) {
   const foregroundActive = useChatForeground();
+  const reduceMotion = useReducedMotion() ?? false;
   const { t } = useTranslation();
   const timelineViewportId = useId();
   const providerEntries = useAppStore((state) => state.providerEntries);
@@ -978,20 +979,23 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
         return;
       }
       setCollapsingTurns((current) => new Set(current).add(turnId));
-      const timer = setTimeout(() => {
-        turnCollapseTimers.current.delete(turnId);
-        setExpandedItems((current) => {
-          const next = new Set(current);
-          next.delete(turnId);
-          next.add(`collapsed:${turnId}`);
-          return next;
-        });
-        setCollapsingTurns((current) => {
-          const next = new Set(current);
-          next.delete(turnId);
-          return next;
-        });
-      }, CHAT_DISCLOSURE_EXIT_DURATION_MS);
+      const timer = setTimeout(
+        () => {
+          turnCollapseTimers.current.delete(turnId);
+          setExpandedItems((current) => {
+            const next = new Set(current);
+            next.delete(turnId);
+            next.add(`collapsed:${turnId}`);
+            return next;
+          });
+          setCollapsingTurns((current) => {
+            const next = new Set(current);
+            next.delete(turnId);
+            return next;
+          });
+        },
+        reduceMotion ? 0 : CHAT_DISCLOSURE_EXIT_DURATION_MS,
+      );
       turnCollapseTimers.current.set(turnId, timer);
     },
     [
@@ -1002,6 +1006,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
       setChatScroll,
       setExpandedItems,
       tab.threadId,
+      reduceMotion,
     ],
   );
 
@@ -1737,6 +1742,8 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                             'chat-turn-disclosure-content',
                             collapsingTurnRow && 'is-collapsing',
                           )}
+                          inert={collapsingTurnRow}
+                          aria-hidden={collapsingTurnRow || undefined}
                         >
                           {content}
                         </div>

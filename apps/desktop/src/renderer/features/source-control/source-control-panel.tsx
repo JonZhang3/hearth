@@ -148,6 +148,7 @@ import {
   type SourceControlSectionPair,
 } from './source-control-section-layout';
 import { projectSourceControlRows } from './source-control-tree-model';
+import { getClosingChangeRowOffsets } from './source-control-change-motion';
 import {
   cancelSourceControlCommitMessage,
   consumeSourceControlComposerError,
@@ -167,9 +168,7 @@ const ROW_HEIGHT = 30;
 const CHANGE_ROW_HEIGHT = 32;
 const CHANGE_TREE_OVERSCAN = 20;
 const CHANGE_TREE_LOOK_AHEAD = 520;
-const CHANGE_AREA_OPEN_DURATION_MS = 160;
-const CHANGE_AREA_CLOSE_DURATION_MS = 120;
-const CHANGE_AREA_LAYOUT_DURATION_MS = 180;
+const CHANGE_AREA_DURATION_MS = 180;
 const SECTION_EXPAND_DURATION_MS = 180;
 const WORKTREE_HISTORY_SCOPE = 'worktree';
 const SECTION_COLLAPSE_DURATION_MS = 140;
@@ -814,12 +813,13 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
   const changesViewportRef = useRef<HTMLDivElement>(null);
   const restoredScrollRef = useRef(false);
   const sectionsContainerRef = useRef<HTMLDivElement>(null);
-  const areaTransitionTimersRef = useRef(new Map<GitFileArea, number>());
   const areaLayoutAnimationsRef = useRef<Animation[]>([]);
   const sectionLayoutAnimationsRef = useRef<Animation[]>([]);
   const tagNameId = useId();
   const tagMessageId = useId();
-  const previousChangeRowTopsRef = useRef<Map<string, number> | undefined>(undefined);
+  const previousChangeRowTopsRef = useRef<
+    Map<string, { top: number; opacity: string; transform: string }> | undefined
+  >(undefined);
   const previousSectionLayoutRef = useRef<
     { heights: Map<SectionId, number>; duration: number } | undefined
   >(undefined);
@@ -1048,8 +1048,6 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
       setHistoryFilesLoading(new Set());
       setWorktreeHistoryExpanded(false);
     }
-    for (const timer of areaTransitionTimersRef.current.values()) window.clearTimeout(timer);
-    areaTransitionTimersRef.current.clear();
     for (const animation of areaLayoutAnimationsRef.current) animation.cancel();
     areaLayoutAnimationsRef.current = [];
     for (const animation of sectionLayoutAnimationsRef.current) animation.cancel();
@@ -1066,8 +1064,8 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
 
   useEffect(
     () => () => {
-      for (const timer of areaTransitionTimersRef.current.values()) window.clearTimeout(timer);
       for (const animation of areaLayoutAnimationsRef.current) animation.cancel();
+      areaLayoutAnimationsRef.current = [];
       for (const animation of sectionLayoutAnimationsRef.current) animation.cancel();
       window.clearTimeout(mutationRefreshSuppressionTimerRef.current);
     },
@@ -1372,89 +1370,54 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
       return;
     }
     previousChangeRowTopsRef.current = new Map(
-      [...viewport.querySelectorAll<HTMLElement>('[data-change-row-id]')].map((element) => [
-        element.dataset.changeRowId ?? '',
-        element.getBoundingClientRect().top,
-      ]),
+      [...viewport.querySelectorAll<HTMLElement>('[data-change-row-id]:not([hidden])')].map(
+        (element) => {
+          const label = element.querySelector<HTMLElement>(
+            '[data-slot="source-control-tree-item"]',
+          );
+          const style = label ? getComputedStyle(label) : undefined;
+          return [
+            element.dataset.changeRowId ?? '',
+            {
+              top: element.getBoundingClientRect().top,
+              opacity: style?.opacity ?? '1',
+              transform: style?.transform ?? 'none',
+            },
+          ];
+        },
+      ),
     );
   }, []);
 
-  /** Cancels presentation-only row movement without touching the authoritative scroll model. */
-  const cancelChangeRowLayoutAnimations = useCallback((): void => {
-    for (const animation of areaLayoutAnimationsRef.current) animation.cancel();
-    areaLayoutAnimationsRef.current = [];
-    previousChangeRowTopsRef.current = undefined;
+  /** Finishes presentation before scrolling can recycle the animated physical slots. */
+  const finishChangeRowAnimations = useCallback((): void => {
+    for (const animation of areaLayoutAnimationsRef.current) animation.finish();
   }, []);
 
-  /** Reverses or starts one area transition without changing virtual row geometry mid-animation. */
+  /** Keeps exiting rows mounted while opacity and sibling movement run on one timeline. */
   const toggleChangeArea = useCallback(
     (area: GitFileArea): void => {
-      const activeTimer = areaTransitionTimersRef.current.get(area);
-      if (activeTimer !== undefined) window.clearTimeout(activeTimer);
-      areaTransitionTimersRef.current.delete(area);
-
+      captureChangeRowLayout();
       const shouldExpand = collapsedChangeAreasRef.current.has(area) || closingAreas.has(area);
-      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (shouldExpand) {
-        captureChangeRowLayout();
-        const nextCollapsed = new Set(collapsedChangeAreasRef.current);
-        nextCollapsed.delete(area);
-        collapsedChangeAreasRef.current = nextCollapsed;
-        setCollapsedChangeAreas(nextCollapsed);
-        setClosingAreas((current) => {
-          const next = new Set(current);
-          next.delete(area);
-          return next;
-        });
-        if (!reduceMotion) {
-          setOpeningAreas((current) => new Set(current).add(area));
-          const timer = window.setTimeout(() => {
-            areaTransitionTimersRef.current.delete(area);
-            setOpeningAreas((current) => {
-              const next = new Set(current);
-              next.delete(area);
-              return next;
-            });
-          }, CHANGE_AREA_OPEN_DURATION_MS);
-          areaTransitionTimersRef.current.set(area, timer);
-        } else {
-          setOpeningAreas((current) => {
-            const next = new Set(current);
-            next.delete(area);
-            return next;
-          });
-        }
-        persistCollapsedChangeAreas(nextCollapsed);
-        return;
-      }
-
+      const animate = previousChangeRowTopsRef.current !== undefined;
+      const nextCollapsed = new Set(collapsedChangeAreasRef.current);
+      if (shouldExpand) nextCollapsed.delete(area);
+      else if (!animate) nextCollapsed.add(area);
+      collapsedChangeAreasRef.current = nextCollapsed;
+      setCollapsedChangeAreas(nextCollapsed);
       setOpeningAreas((current) => {
         const next = new Set(current);
         next.delete(area);
+        if (shouldExpand && animate) next.add(area);
         return next;
       });
-      if (reduceMotion) {
-        const nextCollapsed = new Set(collapsedChangeAreasRef.current).add(area);
-        collapsedChangeAreasRef.current = nextCollapsed;
-        setCollapsedChangeAreas(nextCollapsed);
-        persistCollapsedChangeAreas(nextCollapsed);
-        return;
-      }
-      setClosingAreas((current) => new Set(current).add(area));
-      const timer = window.setTimeout(() => {
-        areaTransitionTimersRef.current.delete(area);
-        captureChangeRowLayout();
-        const nextCollapsed = new Set(collapsedChangeAreasRef.current).add(area);
-        collapsedChangeAreasRef.current = nextCollapsed;
-        setCollapsedChangeAreas(nextCollapsed);
-        setClosingAreas((current) => {
-          const next = new Set(current);
-          next.delete(area);
-          return next;
-        });
-        persistCollapsedChangeAreas(nextCollapsed);
-      }, CHANGE_AREA_CLOSE_DURATION_MS);
-      areaTransitionTimersRef.current.set(area, timer);
+      setClosingAreas((current) => {
+        const next = new Set(current);
+        next.delete(area);
+        if (!shouldExpand && animate) next.add(area);
+        return next;
+      });
+      if (shouldExpand || !animate) persistCollapsedChangeAreas(nextCollapsed);
     },
     [captureChangeRowLayout, closingAreas, persistCollapsedChangeAreas],
   );
@@ -1524,37 +1487,109 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     [allEntries, collapsedBranchPaths, collapsedChangeAreas, preferences?.viewMode],
   );
 
-  useLayoutEffect(() => {
-    const previousTops = previousChangeRowTopsRef.current;
-    previousChangeRowTopsRef.current = undefined;
-    if (!previousTops?.size) return;
-    const viewport = changesViewportRef.current;
-    if (
-      !viewport ||
-      viewport.dataset.scrolling === 'true' ||
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    )
-      return;
+  const animateChangeRows = useCallback(
+    (scrollViewport: HTMLDivElement) => {
+      const previousTops = previousChangeRowTopsRef.current;
+      previousChangeRowTopsRef.current = undefined;
+      if (!previousTops?.size) {
+        // A data refresh or resize may rebind physical slots during an active transition.
+        // Settle it before a recycled slot can carry another logical row's presentation.
+        if (closingAreas.size > 0 || openingAreas.size > 0) {
+          for (const animation of areaLayoutAnimationsRef.current) animation.finish();
+        }
+        if (closingAreas.size === 0 && openingAreas.size === 0) {
+          for (const animation of areaLayoutAnimationsRef.current) animation.cancel();
+          areaLayoutAnimationsRef.current = [];
+        }
+        return;
+      }
+      const viewport = changesViewportRef.current;
+      if (!viewport) return;
 
-    for (const animation of areaLayoutAnimationsRef.current) animation.cancel();
-    const animations: Animation[] = [];
-    for (const element of viewport.querySelectorAll<HTMLElement>('[data-change-row-id]')) {
-      const previousTop = previousTops.get(element.dataset.changeRowId ?? '');
-      if (previousTop === undefined) continue;
-      const offset = previousTop - element.getBoundingClientRect().top;
-      if (Math.abs(offset) < 0.5) continue;
-      animations.push(
-        element.animate([{ translate: `0 ${offset}px` }, { translate: '0 0' }], {
-          duration: CHANGE_AREA_LAYOUT_DURATION_MS,
-          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-        }),
-      );
-    }
-    areaLayoutAnimationsRef.current = animations;
-    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
-      if (areaLayoutAnimationsRef.current === animations) areaLayoutAnimationsRef.current = [];
-    });
-  }, [rows]);
+      for (const animation of areaLayoutAnimationsRef.current) animation.cancel();
+      const closingOffsets = getClosingChangeRowOffsets(rows, closingAreas, CHANGE_ROW_HEIGHT, {
+        scrollTop: scrollViewport.scrollTop,
+        height: scrollViewport.clientHeight,
+      });
+      const rowById = new Map(rows.map((row) => [row.id, row]));
+      // Measure all final positions before any animation writes affect sibling measurements.
+      const measurements = [
+        ...viewport.querySelectorAll<HTMLElement>('[data-change-row-id]:not([hidden])'),
+      ].map((element) => {
+        const id = element.dataset.changeRowId ?? '';
+        return {
+          element,
+          row: rowById.get(id),
+          previous: previousTops.get(id),
+          top: element.getBoundingClientRect().top,
+          offset: closingOffsets.get(id) ?? 0,
+          label: element.querySelector<HTMLElement>('[data-slot="source-control-tree-item"]'),
+        };
+      });
+      const animations: Animation[] = [];
+      const options: KeyframeAnimationOptions = {
+        duration: CHANGE_AREA_DURATION_MS,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        fill: 'both',
+      };
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!reduceMotion && viewport.dataset.scrolling !== 'true') {
+        for (const { element, row, previous, top, offset, label } of measurements) {
+          if (previous && Math.abs(previous.top - top - offset) >= 0.5) {
+            animations.push(
+              element.animate(
+                [{ translate: `0 ${previous.top - top}px` }, { translate: `0 ${offset}px` }],
+                options,
+              ),
+            );
+          }
+          if (!row || row.kind === 'area' || !label) continue;
+          const closing = closingAreas.has(row.area);
+          if (!closing && !openingAreas.has(row.area)) continue;
+          animations.push(
+            label.animate(
+              [
+                {
+                  opacity: previous?.opacity ?? '0',
+                  transform: previous?.transform ?? 'translateX(-4px)',
+                },
+                {
+                  opacity: closing ? '0' : '1',
+                  transform: closing ? 'translateX(-4px)' : 'none',
+                },
+              ],
+              options,
+            ),
+          );
+        }
+        // A shared start time keeps opacity and all translations at the same progress.
+        const startTime = document.timeline.currentTime;
+        if (startTime !== null) for (const animation of animations) animation.startTime = startTime;
+      }
+      areaLayoutAnimationsRef.current = animations;
+      void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+        if (areaLayoutAnimationsRef.current !== animations) return;
+        // Capture settled visual positions before removing exiting rows from the scroll model.
+        captureChangeRowLayout();
+        const nextCollapsed = new Set(collapsedChangeAreasRef.current);
+        for (const area of closingAreas) nextCollapsed.add(area);
+        collapsedChangeAreasRef.current = nextCollapsed;
+        if (closingAreas.size > 0) {
+          setCollapsedChangeAreas(nextCollapsed);
+          persistCollapsedChangeAreas(nextCollapsed);
+        }
+        setClosingAreas(new Set());
+        setOpeningAreas(new Set());
+        // With no exiting rows, final styles are already the normal row styles.
+        if (closingAreas.size === 0) {
+          for (const animation of animations) animation.cancel();
+          areaLayoutAnimationsRef.current = [];
+          previousChangeRowTopsRef.current = undefined;
+        }
+      });
+    },
+    [rows, closingAreas, openingAreas, captureChangeRowLayout, persistCollapsedChangeAreas],
+  );
 
   const rowById = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows]);
   const rowLabels = useMemo(
@@ -1580,14 +1615,13 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
     closingAreas,
     formatNumber,
     labels: rowLabels,
-    openingAreas,
   });
 
   /** Delegates recycled row interactions without attaching handlers to every physical slot. */
   const handleChangesClick = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>): void => {
       const targetElement = event.target instanceof Element ? event.target : null;
-      const rowElement = targetElement?.closest<HTMLElement>('[data-change-row-id]');
+      const rowElement = targetElement?.closest<HTMLElement>('[data-change-row-id]:not([hidden])');
       const row = rowElement ? rowById.get(rowElement.dataset.changeRowId ?? '') : undefined;
       if (!row) return;
 
@@ -2822,7 +2856,9 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                   tabIndex={0}
                   className="min-h-32 min-w-0 flex-1 overflow-hidden p-1 outline-none data-[scrolling=true]:[&_[data-slot=source-control-tree-item]]:animate-none data-[scrolling=true]:[&_[data-slot=source-control-tree-item]]:transition-none"
                   onClick={handleChangesClick}
-                  onWheelCapture={cancelChangeRowLayoutAnimations}
+                  onWheelCapture={finishChangeRowAnimations}
+                  onScrollCapture={finishChangeRowAnimations}
+                  onRowsBound={animateChangeRows}
                 />
               ) : (
                 <div className="p-4 text-center text-xs text-muted-foreground">

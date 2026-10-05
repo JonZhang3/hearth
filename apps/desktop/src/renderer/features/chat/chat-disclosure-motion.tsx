@@ -4,9 +4,12 @@ import { EASE_OUT } from '@hearth/ui/lib/ease';
 import { cn } from '@hearth/ui/lib/utils';
 
 export const CHAT_DISCLOSURE_ENTER_DURATION_MS = 220;
-export const CHAT_DISCLOSURE_ENTER_OPACITY_DURATION_MS = 180;
+export const CHAT_DISCLOSURE_ENTER_OPACITY_DURATION_MS = CHAT_DISCLOSURE_ENTER_DURATION_MS;
 export const CHAT_DISCLOSURE_EXIT_DURATION_MS = 160;
 export const CHAT_DISCLOSURE_EXIT_OPACITY_DURATION_MS = CHAT_DISCLOSURE_EXIT_DURATION_MS;
+
+// Height is animated on Motion's JS clock; keep opacity and movement on the same frame.
+const synchronizeLayoutFrame = () => {};
 
 /** Keeps compact disclosure content mounted through a visible enter and exit transition. */
 export function ChatDisclosureMotion({
@@ -24,6 +27,7 @@ export function ChatDisclosureMotion({
       {open ? (
         <motion.div
           key="content"
+          onUpdate={synchronizeLayoutFrame}
           initial={reduceMotion ? { opacity: 1 } : { height: 0, opacity: 0, y: -4 }}
           animate={{ height: 'auto', opacity: 1, y: 0 }}
           exit={
