@@ -930,6 +930,8 @@
   "chatTimeline": {
     "overview": "会話の概要",
     "jumpToUserMessage": "ユーザーメッセージに移動",
+    "loadedQuestion": "読み込み済みの質問 {{number}}",
+    "questionGroup": "読み込み済みの質問 {{count}} 件",
     "messageWithoutText": "このメッセージにはテキストがありません"
   },
   "chatCloseUnavailable": {

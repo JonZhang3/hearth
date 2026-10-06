@@ -930,6 +930,8 @@
   "chatTimeline": {
     "overview": "Conversation overview",
     "jumpToUserMessage": "Jump to user message",
+    "loadedQuestion": "Loaded question {{number}}",
+    "questionGroup": "{{count}} loaded questions",
     "messageWithoutText": "Message has no text content"
   },
   "chatCloseUnavailable": {

@@ -930,6 +930,8 @@
   "chatTimeline": {
     "overview": "对话概览",
     "jumpToUserMessage": "定位到用户消息",
+    "loadedQuestion": "已加载提问 {{number}}",
+    "questionGroup": "{{count}} 个已加载提问",
     "messageWithoutText": "该消息没有文本内容"
   },
   "chatCloseUnavailable": {

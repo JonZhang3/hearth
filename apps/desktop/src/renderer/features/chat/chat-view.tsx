@@ -1810,9 +1810,11 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
             <HugeiconsIcon icon={ArrowDown01Icon} className="size-4" aria-hidden="true" />
           </Button>
         ) : null}
-        {rows.length >= 24 ? (
+        {rows.length > 0 ? (
           <TimelineMinimap
             rows={rows}
+            measurements={virtualizer.measurementsCache}
+            contentRef={timelineContentRef}
             viewportRef={viewportRef}
             thumbRef={minimapThumbRef}
             trackRef={minimapTrackRef}
@@ -1821,15 +1823,40 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
             onInteractionStart={() => {
               interruptAutomaticPositioning();
               followOutputRef.current = false;
+              persistScroll({ followOutput: false }, true);
+              syncScrollButton();
             }}
-            onSelectRow={(index) =>
+            onScrollToOffset={(offset) => {
+              // Replace the virtualizer's reconciliation target as well as the DOM offset.
+              virtualizerScrollPendingRef.current = true;
+              virtualizer.scrollToOffset(offset, { behavior: 'auto' });
+              const viewport = viewportRef.current;
+              const anchor = virtualizer.measurementsCache.find(
+                (item) => item.end >= (viewport?.scrollTop ?? offset),
+              );
+              persistScroll({
+                followOutput: false,
+                ...(anchor
+                  ? {
+                      anchorId: rows[anchor.index]?.id,
+                      anchorOffset: (viewport?.scrollTop ?? offset) - anchor.start,
+                    }
+                  : {}),
+              });
+              syncScrollButton();
+            }}
+            onSelectRow={(index) => {
+              persistScroll(
+                { followOutput: false, anchorId: rows[index]?.id, anchorOffset: 0 },
+                true,
+              );
               scrollTimelineToIndex(index, {
                 align: 'start',
                 behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
                   ? 'auto'
                   : 'smooth',
-              })
-            }
+              });
+            }}
           />
         ) : null}
       </div>

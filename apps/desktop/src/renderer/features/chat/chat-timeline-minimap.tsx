@@ -1,250 +1,522 @@
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@hearth/ui/components/hover-card';
+import { Popover, PopoverAnchor, PopoverContent } from '@hearth/ui/components/popover';
 import { cn } from '@hearth/ui/lib/utils';
 import {
+  cloneElement,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
+  type ReactNode,
+  type ReactElement,
+  type ComponentProps,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { chatMinimapKeyboardScrollTop, chatMinimapScrollTop } from './chat-scroll';
+import { chatMinimapKeyboardScrollTop } from './chat-scroll';
+import {
+  buildMinimapLayout,
+  minimapThumbGeometry,
+  minimapContentPosition,
+  minimapPointerScrollTop,
+  type MinimapLayout,
+  type MinimapAnchor,
+  type MinimapMeasurement,
+} from './chat-minimap-layout';
 import type { ChatTimelineRow } from './chat-timeline';
 
-const TIMELINE_MINIMAP_ROW_LIMIT = 64;
+// Scroll feedback uses the latest layout without rerendering on each scroll event.
+const trackLayouts = new WeakMap<HTMLElement, MinimapLayout>();
+
+/** Interactive groups use Popover because HoverCard intentionally removes tab stops. */
+function MarkerPreview({
+  grouped,
+  open,
+  onOpenChange,
+  previewId,
+  trigger,
+  children,
+}: {
+  grouped: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  previewId: string;
+  trigger: ReactElement<ComponentProps<'button'>>;
+  children: ReactNode;
+}) {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancel = () => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+  };
+  useEffect(() => cancel, []);
+  const enter = () => {
+    cancel();
+    timer.current = setTimeout(() => onOpenChange(true), 250);
+  };
+  const leave = () => {
+    cancel();
+    if (document.getElementById(previewId)?.contains(document.activeElement)) return;
+    timer.current = setTimeout(() => onOpenChange(false), 100);
+  };
+  const className =
+    'app-scrollbar max-h-64 w-[min(24rem,var(--radix-popper-available-width))] overflow-auto text-[length:var(--ui-font-size)]';
+  if (grouped)
+    return (
+      <Popover open={open} onOpenChange={onOpenChange}>
+        <PopoverAnchor asChild>
+          {cloneElement(trigger, {
+            onPointerEnter: (event) => {
+              if (event.pointerType !== 'touch') enter();
+            },
+            onPointerLeave: leave,
+          })}
+        </PopoverAnchor>
+        <PopoverContent
+          id={previewId}
+          side="right"
+          align="center"
+          sideOffset={6}
+          collisionPadding={8}
+          className={className}
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => event.preventDefault()}
+          onPointerEnter={cancel}
+          onPointerLeave={leave}
+          onFocusCapture={cancel}
+          onBlurCapture={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) leave();
+          }}
+        >
+          {children}
+        </PopoverContent>
+      </Popover>
+    );
+  return (
+    <HoverCard open={open} onOpenChange={onOpenChange} openDelay={250} closeDelay={100}>
+      <HoverCardTrigger asChild>{trigger}</HoverCardTrigger>
+      <HoverCardContent
+        id={previewId}
+        side="right"
+        align="center"
+        sideOffset={6}
+        collisionPadding={8}
+        className={className}
+      >
+        {children}
+      </HoverCardContent>
+    </HoverCard>
+  );
+}
 
 interface TimelineMinimapProps {
   rows: readonly ChatTimelineRow[];
+  /** Includes virtualizer estimates and measured rows in viewport content coordinates. */
+  measurements: readonly MinimapMeasurement[];
   viewportRef: RefObject<HTMLDivElement | null>;
+  contentRef: RefObject<HTMLDivElement | null>;
   thumbRef: RefObject<HTMLDivElement | null>;
   trackRef: RefObject<HTMLDivElement | null>;
   viewportId: string;
   bottomInset: number;
   onInteractionStart: () => void;
   onSelectRow: (index: number) => void;
+  onScrollToOffset: (offset: number) => void;
 }
 
-interface DragState {
-  pointerId: number;
-  capture: HTMLElement;
-  trackTop: number;
-  trackHeight: number;
-  thumbHeight: number;
-  grabOffset: number;
-}
-
-/** Renders a compact conversation overview with native scrollbar interaction semantics. */
+/** Compact conversation structure with scroll feedback projected through virtual row measurements. */
 export function TimelineMinimap({
   rows,
+  measurements,
   viewportRef,
+  contentRef,
   thumbRef,
   trackRef,
   viewportId,
   bottomInset,
   onInteractionStart,
   onSelectRow,
+  onScrollToOffset,
 }: TimelineMinimapProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const rootRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<DragState | null>(null);
-  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const cleanupRef = useRef<(() => void) | null>(null);
+  const highlightCleanupRef = useRef<(() => void) | null>(null);
+  const suppressClickRef = useRef(false);
   const [dragging, setDragging] = useState(false);
-  const [openMarkerId, setOpenMarkerId] = useState<string>();
-  const markerRows = useMemo(() => {
-    const start = Math.max(0, rows.length - TIMELINE_MINIMAP_ROW_LIMIT);
-    return rows.slice(start).map((row, offset) => ({ row, index: start + offset }));
-  }, [rows]);
+  const [openId, setOpenId] = useState<string>();
+  const [metrics, setMetrics] = useState({ height: 0, scrollHeight: 1, scrollable: false });
+  const layout = useMemo(
+    () => buildMinimapLayout(rows, measurements, metrics.height),
+    [rows, measurements, metrics.scrollHeight, metrics.height],
+  );
 
-  useEffect(() => () => dragCleanupRef.current?.(), []);
-
-  const scrollFromPointer = (clientY: number) => {
+  const syncMetrics = () => {
     const viewport = viewportRef.current;
-    const drag = dragRef.current;
-    if (!viewport || !drag) return;
-    viewport.scrollTo({
-      top: chatMinimapScrollTop(
-        clientY - drag.trackTop,
-        drag.trackHeight,
-        drag.thumbHeight,
-        drag.grabOffset,
-        viewport.scrollHeight,
-        viewport.clientHeight,
-      ),
-      behavior: 'auto',
-    });
+    const track = trackRef.current;
+    if (!viewport || !track) return;
+    const next = {
+      height: rootRef.current?.clientHeight ?? 0,
+      scrollHeight: viewport.scrollHeight,
+      scrollable: viewport.scrollHeight > viewport.clientHeight + 1,
+    };
+    setMetrics((old) =>
+      old.height === next.height &&
+      old.scrollHeight === next.scrollHeight &&
+      old.scrollable === next.scrollable
+        ? old
+        : next,
+    );
+    updateTimelineMinimap(viewport, thumbRef.current, track);
+  };
+  // Measurements may change without a viewport resize (streaming and disclosures).
+  // Publish layouts only from committed renders; the long-lived observer reads the latest map.
+  useLayoutEffect(() => {
+    const track = trackRef.current;
+    if (track) trackLayouts.set(track, layout);
+    syncMetrics();
+  });
+  useEffect(() => {
+    const observer = new ResizeObserver(syncMetrics);
+    for (const element of [rootRef.current, viewportRef.current, contentRef.current])
+      if (element) observer.observe(element);
+    return () => observer.disconnect();
+  }, [viewportRef, contentRef]);
+  useEffect(
+    () => () => {
+      cleanupRef.current?.();
+      highlightCleanupRef.current?.();
+    },
+    [],
+  );
+
+  const selectAnchor = (anchor: MinimapAnchor) => {
+    highlightCleanupRef.current?.();
+    setOpenId(undefined);
+    onInteractionStart();
+    onSelectRow(anchor.index);
+    let frame = 0;
+    let animation: Animation | undefined;
+    const started = performance.now();
+    const cleanup = () => {
+      cancelAnimationFrame(frame);
+      animation?.cancel();
+    };
+    highlightCleanupRef.current = cleanup;
+    const reveal = () => {
+      const viewport = viewportRef.current;
+      const target = viewport?.querySelector<HTMLElement>(
+        `[data-chat-row="${CSS.escape(anchor.row.id)}"]`,
+      );
+      const bounds = target?.getBoundingClientRect();
+      const view = viewport?.getBoundingClientRect();
+      if (
+        target &&
+        bounds &&
+        view &&
+        bounds.bottom > view.top &&
+        bounds.top < view.bottom - bottomInset
+      ) {
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        animation = target.animate(
+          reduced
+            ? [{ backgroundColor: 'var(--accent)' }, { backgroundColor: 'var(--accent)' }]
+            : [{ backgroundColor: 'var(--accent)' }, { backgroundColor: 'transparent' }],
+          { duration: 800 },
+        );
+      } else if (performance.now() - started < 2500) frame = requestAnimationFrame(reveal);
+    };
+    frame = requestAnimationFrame(reveal);
   };
 
-  const startDrag = (event: ReactPointerEvent<HTMLElement>, grabThumb: boolean) => {
-    if (event.button !== 0 || dragRef.current) return;
+  const startDrag = (event: ReactPointerEvent<HTMLElement>, pendingAnchor = false) => {
+    if (event.button !== 0 || cleanupRef.current) return;
     const track = trackRef.current;
     const thumb = thumbRef.current;
-    if (!track || !thumb || !viewportRef.current) return;
+    const viewport = viewportRef.current;
+    const capture = rootRef.current;
+    if (!track || !thumb || !viewport || !capture) return;
     const trackRect = track.getBoundingClientRect();
     const thumbRect = thumb.getBoundingClientRect();
-    const capture = event.currentTarget;
     const pointerId = event.pointerId;
-    dragRef.current = {
-      pointerId,
-      capture,
-      trackTop: trackRect.top,
-      trackHeight: trackRect.height,
-      thumbHeight: thumbRect.height,
-      grabOffset: grabThumb ? event.clientY - thumbRect.top : thumbRect.height / 2,
+    const originX = event.clientX;
+    const originY = event.clientY;
+    const insideThumb = originY >= thumbRect.top && originY <= thumbRect.bottom;
+    const grabRatio = insideThumb ? (originY - thumbRect.top) / Math.max(1, thumbRect.height) : 0.5;
+    let active = !pendingAnchor;
+    suppressClickRef.current = false;
+    const scroll = (y: number) =>
+      onScrollToOffset(
+        minimapPointerScrollTop(
+          trackLayouts.get(track) ?? layout,
+          y - trackRect.top,
+          viewport.scrollHeight,
+          viewport.clientHeight,
+          grabRatio,
+        ),
+      );
+    const activate = () => {
+      onInteractionStart();
+      highlightCleanupRef.current?.();
+      setOpenId(undefined);
+      setDragging(true);
+      capture.dataset.dragging = '';
+      capture.setPointerCapture(pointerId);
     };
-    onInteractionStart();
-    setOpenMarkerId(undefined);
-    setDragging(true);
-    capture.setPointerCapture(pointerId);
-    capture.dataset.dragging = '';
-    if (rootRef.current) rootRef.current.dataset.dragging = '';
-
-    const move = (pointerEvent: PointerEvent) => {
-      if (pointerEvent.pointerId === pointerId) scrollFromPointer(pointerEvent.clientY);
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      if (!active && Math.hypot(e.clientX - originX, e.clientY - originY) >= 4) {
+        active = true;
+        suppressClickRef.current = true;
+        activate();
+      }
+      if (active) {
+        scroll(e.clientY);
+        e.preventDefault();
+      }
     };
     const cleanup = () => {
-      capture.removeEventListener('pointermove', move);
-      capture.removeEventListener('pointerup', finish);
-      capture.removeEventListener('pointercancel', finish);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
       capture.removeEventListener('lostpointercapture', finish);
+      cleanupRef.current = null;
       delete capture.dataset.dragging;
-      if (rootRef.current) delete rootRef.current.dataset.dragging;
-      dragRef.current = null;
-      dragCleanupRef.current = null;
       if (capture.hasPointerCapture(pointerId)) capture.releasePointerCapture(pointerId);
     };
-    const finish = (pointerEvent: PointerEvent) => {
-      if (pointerEvent.pointerId !== pointerId) return;
+    const finish = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      // Keep an ongoing gesture captured when Chromium drops capture before button release.
+      if (e.type === 'lostpointercapture' && e.buttons & 1 && capture.isConnected) {
+        capture.setPointerCapture(pointerId);
+        return;
+      }
+      if (e.type === 'pointercancel' || e.type === 'lostpointercapture')
+        suppressClickRef.current = true;
       cleanup();
       setDragging(false);
     };
-    dragCleanupRef.current = cleanup;
-    capture.addEventListener('pointermove', move);
-    capture.addEventListener('pointerup', finish);
-    capture.addEventListener('pointercancel', finish);
+    cleanupRef.current = cleanup;
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
     capture.addEventListener('lostpointercapture', finish);
-    scrollFromPointer(event.clientY);
-    event.preventDefault();
+    if (active) {
+      activate();
+      // Compressed padding may share a thumb position; grabbing must not reposition it.
+      if (!insideThumb) scroll(originY);
+      event.preventDefault();
+    }
     event.stopPropagation();
+  };
+
+  const preview = (anchor: MinimapAnchor) => {
+    const text = anchor.row.value.content.trim();
+    const summary = Array.from(text.slice(0, 600)).slice(0, 300).join('');
+    return (
+      <>
+        <span className="flex justify-between gap-4 text-muted-foreground">
+          <span>{t('chatTimeline.loadedQuestion', { number: anchor.number })}</span>
+          <time dateTime={anchor.row.createdAt}>
+            {new Date(anchor.row.createdAt).toLocaleString(i18n.language, {
+              month: 'short',
+              day: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </time>
+        </span>
+        <span className="mt-1 block whitespace-pre-wrap break-words">
+          {summary
+            ? summary + (text.length > summary.length ? '…' : '')
+            : t('chatTimeline.messageWithoutText')}
+        </span>
+      </>
+    );
   };
 
   return (
     <div
       ref={rootRef}
-      className="absolute left-1.5 top-4 z-10 hidden w-3 rounded-full opacity-35 transition-opacity hover:opacity-80 focus-within:opacity-80 data-[dragging]:opacity-80 sm:block"
+      data-chat-minimap=""
+      className={cn(
+        'pointer-events-none absolute left-0 top-4 z-10 hidden w-6 opacity-60 transition-opacity hover:opacity-100 focus-within:opacity-100 data-[dragging]:opacity-100 sm:block',
+        !metrics.scrollable && 'invisible',
+      )}
       style={{ bottom: bottomInset }}
     >
       <div
-        ref={trackRef}
-        role="scrollbar"
-        tabIndex={0}
-        aria-controls={viewportId}
-        aria-label={t('chatTimeline.overview')}
-        aria-orientation="vertical"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={0}
-        className="absolute inset-0 z-10 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[dragging]:cursor-grabbing"
-        onPointerDown={(event) => startDrag(event, false)}
-        onKeyDown={(event) => {
-          const viewport = viewportRef.current;
-          if (!viewport) return;
-          const top = chatMinimapKeyboardScrollTop(
-            event.key,
-            viewport.scrollTop,
-            viewport.scrollHeight,
-            viewport.clientHeight,
-          );
-          if (top === undefined) return;
-          onInteractionStart();
-          viewport.scrollTo({ top, behavior: 'auto' });
-          event.preventDefault();
-        }}
-      />
-      <span
-        className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-center gap-px overflow-hidden rounded-full bg-muted/60 px-[3px] py-1"
-        aria-hidden="true"
+        data-minimap-content=""
+        className="absolute inset-x-0 top-1/2 -translate-y-1/2"
+        style={{ height: layout.height }}
       >
-        {markerRows.map(({ row }) => (
-          <span
-            key={row.id}
-            className={cn(
-              'min-h-px flex-1 rounded-full',
-              row.type === 'message' && row.value.role === 'user'
-                ? 'bg-primary/70'
-                : row.type === 'tool-group'
-                  ? 'bg-muted-foreground/55'
-                  : row.type === 'activity' && row.value.kind === 'error'
-                    ? 'bg-destructive/70'
+        <div
+          ref={trackRef}
+          role="scrollbar"
+          tabIndex={metrics.scrollable ? 0 : -1}
+          aria-controls={viewportId}
+          aria-label={t('chatTimeline.overview')}
+          aria-orientation="vertical"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={0}
+          style={{ height: layout.height }}
+          className="pointer-events-auto absolute inset-x-0 top-0 cursor-grab rounded-full touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [[data-dragging]_&]:cursor-grabbing"
+          onPointerDown={(event) => startDrag(event)}
+          onKeyDown={(event) => {
+            const viewport = viewportRef.current;
+            if (!viewport) return;
+            const top = chatMinimapKeyboardScrollTop(
+              event.key,
+              viewport.scrollTop,
+              viewport.scrollHeight,
+              viewport.clientHeight,
+            );
+            if (top === undefined) return;
+            onInteractionStart();
+            onScrollToOffset(top);
+            event.preventDefault();
+          }}
+        />
+        <div
+          className="pointer-events-none absolute left-1.5 top-0 w-3 rounded-full bg-foreground/[0.07] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_6%,transparent)]"
+          style={{ height: layout.height }}
+          aria-hidden="true"
+        >
+          {layout.bands.map((band) => (
+            <span
+              key={band.position}
+              className={cn(
+                'absolute left-1 h-px w-1 rounded-full',
+                band.kind === 'error'
+                  ? 'bg-destructive/75'
+                  : band.kind === 'reply'
+                    ? 'bg-muted-foreground/40'
                     : 'bg-muted-foreground/25',
-            )}
+              )}
+              style={{ top: band.position }}
+            />
+          ))}
+          <div
+            ref={thumbRef}
+            className="chat-minimap-thumb absolute left-0 top-0 w-full rounded-full will-change-transform"
           />
-        ))}
-      </span>
-      <span className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-center gap-px overflow-hidden rounded-full px-[3px] py-1">
-        {markerRows.map(({ row, index }) =>
-          row.type === 'message' && row.value.role === 'user' ? (
-            <HoverCard
-              key={row.id}
-              open={!dragging && openMarkerId === row.id}
-              onOpenChange={(open) => setOpenMarkerId(open ? row.id : undefined)}
-              openDelay={250}
-              closeDelay={100}
-            >
-              <HoverCardTrigger asChild>
-                <button
-                  type="button"
-                  className="pointer-events-auto min-h-px flex-1 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  aria-label={t('chatTimeline.jumpToUserMessage')}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={() => {
-                    onInteractionStart();
-                    onSelectRow(index);
-                  }}
-                />
-              </HoverCardTrigger>
-              <HoverCardContent
-                side="right"
-                align="center"
-                sideOffset={10}
-                collisionPadding={8}
-                className="app-scrollbar max-h-64 w-[min(24rem,var(--radix-hover-card-content-available-width))] overflow-auto whitespace-pre-wrap break-words text-sm"
+        </div>
+        {layout.groups.map((group) => (
+          <MarkerPreview
+            key={group.id}
+            open={!dragging && openId === group.id}
+            onOpenChange={(open) =>
+              setOpenId((current) => (open ? group.id : current === group.id ? undefined : current))
+            }
+            grouped={group.anchors.length > 1}
+            previewId={`minimap-preview-${viewportId}-${group.id}`}
+            trigger={
+              <button
+                type="button"
+                data-minimap-position={group.position}
+                className="pointer-events-auto absolute left-0 flex h-3 w-6 touch-none items-center justify-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                style={{
+                  top: group.hitStart,
+                  height: Math.min(12, layout.height - group.hitStart),
+                }}
+                aria-label={
+                  group.anchors.length === 1
+                    ? t('chatTimeline.loadedQuestion', { number: group.anchors[0]!.number })
+                    : t('chatTimeline.questionGroup', { count: group.anchors.length })
+                }
+                onFocus={() => setOpenId(group.id)}
+                onKeyDown={(event) => {
+                  if (
+                    group.anchors.length > 1 &&
+                    (event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey))
+                  ) {
+                    const first = document
+                      .getElementById(`minimap-preview-${viewportId}-${group.id}`)
+                      ?.querySelector<HTMLButtonElement>('button');
+                    if (first) {
+                      event.preventDefault();
+                      first.focus();
+                    }
+                  }
+                }}
+                onPointerDown={(event) => startDrag(event, true)}
+                onClick={(event) => {
+                  if (event.detail !== 0 && suppressClickRef.current) {
+                    suppressClickRef.current = false;
+                    return;
+                  }
+                  if (group.anchors.length === 1) selectAnchor(group.anchors[0]!);
+                  else setOpenId(group.id);
+                }}
               >
-                {row.value.content.trim() || t('chatTimeline.messageWithoutText')}
-              </HoverCardContent>
-            </HoverCard>
-          ) : (
-            <span key={row.id} className="min-h-px flex-1" />
-          ),
-        )}
-      </span>
-      <div
-        ref={thumbRef}
-        className="absolute left-0 top-0 z-30 w-full cursor-grab rounded-full border border-foreground/30 will-change-transform active:cursor-grabbing"
-        aria-hidden="true"
-        onPointerDown={(event) => startDrag(event, true)}
-      />
+                <span
+                  className="pointer-events-none absolute left-1/2 h-[3px] w-2 -translate-x-1/2 rounded-full bg-primary/60 [[data-in-view]_&]:bg-primary [[data-in-view]_&]:w-3"
+                  style={{ top: Math.max(0, group.position - group.hitStart - 1.5) }}
+                />
+              </button>
+            }
+          >
+            {!dragging && openId === group.id ? (
+              group.anchors.length === 1 ? (
+                preview(group.anchors[0]!)
+              ) : (
+                <div className="flex flex-col gap-1">
+                  {group.anchors.map((anchor) => (
+                    <button
+                      key={anchor.row.id}
+                      type="button"
+                      className="rounded-md p-2 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => selectAnchor(anchor)}
+                    >
+                      {preview(anchor)}
+                    </button>
+                  ))}
+                </div>
+              )
+            ) : null}
+          </MarkerPreview>
+        ))}
+      </div>
     </div>
   );
 }
 
-/** Updates the viewport thumb and accessible scrollbar value without rendering on every scroll. */
+/** Updates scroll feedback without scheduling a React render on every scroll. */
 export function updateTimelineMinimap(
   viewport: HTMLDivElement,
   thumb: HTMLDivElement | null,
   track: HTMLDivElement | null,
 ) {
-  if (!thumb) return;
-  const visibleRatio = Math.max(
-    0.08,
-    Math.min(1, viewport.clientHeight / Math.max(1, viewport.scrollHeight)),
+  if (!thumb || !track) return;
+  const geometry = minimapThumbGeometry(
+    track.clientHeight,
+    viewport.scrollHeight,
+    viewport.clientHeight,
+    viewport.scrollTop,
+    trackLayouts.get(track),
   );
-  const scrollRatio = Math.max(
-    0,
-    Math.min(1, viewport.scrollTop / Math.max(1, viewport.scrollHeight - viewport.clientHeight)),
-  );
-  thumb.style.height = `${visibleRatio * 100}%`;
-  thumb.style.transform = `translateY(${scrollRatio * ((1 - visibleRatio) / visibleRatio) * 100}%)`;
-  track?.setAttribute('aria-valuenow', String(Math.round(scrollRatio * 100)));
+  thumb.style.height = `${geometry.height}px`;
+  thumb.style.transform = `translateY(${geometry.top}px)`;
+  track.setAttribute('aria-valuenow', String(Math.round(geometry.ratio * 100)));
+  const layout = trackLayouts.get(track);
+  const start = layout
+    ? minimapContentPosition(layout, viewport.scrollTop, viewport.scrollHeight)
+    : 0;
+  const end = layout
+    ? minimapContentPosition(
+        layout,
+        viewport.scrollTop + viewport.clientHeight,
+        viewport.scrollHeight,
+      )
+    : track.clientHeight;
+  for (const marker of track.parentElement?.querySelectorAll<HTMLElement>(
+    '[data-minimap-position]',
+  ) ?? []) {
+    const position = Number(marker.dataset.minimapPosition);
+    marker.toggleAttribute('data-in-view', position >= start && position <= end);
+  }
 }
