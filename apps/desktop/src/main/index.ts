@@ -111,6 +111,8 @@ import {
   ApprovalResponseInputSchema,
   ChatDraftUpdateInputSchema,
   ChatSendInputSchema,
+  ChatSubmissionKeySchema,
+  ChatSubmissionRestoreInputSchema,
   ChatQueueActionInputSchema,
   ChatThreadConfigurationInputSchema,
   ChatThreadReadInputSchema,
@@ -1556,6 +1558,27 @@ function registerDesktopHandlers(): void {
     return (await requireRuntimeClient()).request(
       'chat.queue.action',
       ChatQueueActionInputSchema.parse(input),
+    );
+  });
+  ipcMain.handle('hearth:chat:submission-get', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'chat.submission.get',
+      ChatSubmissionKeySchema.parse(input),
+    );
+  });
+  ipcMain.handle('hearth:chat:submission-cancel', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'chat.submission.cancel',
+      ChatSendInputSchema.parse(input),
+    );
+  });
+  ipcMain.handle('hearth:chat:submission-restore', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request(
+      'chat.submission.restore',
+      ChatSubmissionRestoreInputSchema.parse(input),
     );
   });
   ipcMain.handle('hearth:chat:turn-start', async (event, input: unknown) => {

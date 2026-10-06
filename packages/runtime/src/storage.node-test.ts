@@ -1083,7 +1083,7 @@ test('runtime storage creates the current schema from an empty database', () => 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
     );
     inspected.close();
   } finally {
@@ -1225,7 +1225,7 @@ test('runtime storage migration preserves commands while removing legacy Script 
           version: number;
         }>
       ).map(({ version }) => version),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
     );
     inspected.close();
   } finally {
@@ -1491,7 +1491,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
     const unsupported = new DatabaseSync(path);
     unsupported.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-      INSERT INTO schema_migrations VALUES (11, datetime('now'));
+      INSERT INTO schema_migrations VALUES (12, datetime('now'));
     `);
     unsupported.close();
 
@@ -1507,7 +1507,7 @@ test('runtime storage rejects unsupported migration versions without rewriting t
           version: number;
         }>
       ).map(({ version }) => version),
-      [11],
+      [12],
     );
     assert.equal(
       inspected
@@ -1880,6 +1880,139 @@ test('runtime storage accepts turn commands atomically and fences stale draft wr
     assert.deepEqual(storage.getChatSnapshot(threadId)?.thread.draftDocument, feedbackDocument);
   }
   storage.close();
+});
+
+test('persists recovered Composer drafts and validated failure markers across database reopen', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-composer-recovery-'));
+  const path = join(directory, 'runtime.sqlite3');
+  const now = new Date(0).toISOString();
+  const projectId = ProjectIdSchema.parse('project-composer-recovery');
+  const workspaceId = WorkspaceIdSchema.parse('workspace-composer-recovery');
+  const threadId = ThreadIdSchema.parse('thread-composer-recovery');
+  let storage = new RuntimeStorage(path);
+  try {
+    storage.saveProject({
+      id: projectId,
+      name: 'Recovery',
+      rootPath: directory,
+      vcs: 'git',
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.syncWorkspaces(projectId, [
+      {
+        id: workspaceId,
+        projectId,
+        path: directory,
+        branch: 'main',
+        head: 'abc',
+        isMainWorktree: true,
+        availability: 'available',
+      },
+    ]);
+    const thread = storage.createChatThread(
+      ChatThreadSchema.parse({
+        id: threadId,
+        workspaceId,
+        title: 'New Chat',
+        providerInstanceId: 'codex',
+        modelId: 'gpt-5',
+        runtimeMode: 'provider-default',
+        interactionMode: 'default',
+        messageCount: 0,
+        configurationLocked: false,
+        status: 'failed',
+        activeTurnId: null,
+        draft: '',
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
+    const document = {
+      version: 1 as const,
+      contexts: [],
+      images: [],
+      files: [
+        {
+          id: '4f4269d0-1150-43d3-b8ce-289881933369',
+          name: 'recovered.txt',
+          mimeType: 'text/plain',
+          sizeBytes: 10,
+        },
+      ],
+    };
+    const failed = ChatMessageSchema.parse({
+      id: 'failed-startup',
+      threadId,
+      role: 'user',
+      content: 'Recover me',
+      document,
+      status: 'failed',
+      ordinal: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+    storage.saveChatMessageProjection(thread, failed, 'failed-startup-event', 'message.failed');
+    const recovered = storage.updateChatDraft(threadId, 0, 'Recover me', document, [failed.id]);
+    assert.deepEqual(recovered.failedComposerMessageIds, [failed.id]);
+    assert.deepEqual(recovered.draftDocument, document);
+    storage.close();
+    storage = new RuntimeStorage(path);
+    const restored = storage.getChatThread(threadId)!;
+    assert.equal(restored.draft, 'Recover me');
+    assert.deepEqual(restored.draftDocument, document);
+    assert.deepEqual(restored.failedComposerMessageIds, [failed.id]);
+    // Later autosaves must retain existing markers even when callers omit them.
+    const newer = storage.updateChatDraft(threadId, restored.draftRevision, 'New draft');
+    assert.deepEqual(newer.failedComposerMessageIds, [failed.id]);
+    const assigned = ChatMessageSchema.parse({
+      ...failed,
+      id: 'failed-after-start',
+      ordinal: 1,
+      turnId: 'accepted-turn',
+    });
+    storage.saveChatMessageProjection(newer, assigned, 'assigned-event', 'message.failed');
+    const revision = storage.getChatThread(threadId)!.draftRevision;
+    for (const id of [assigned.id, ChatMessageIdSchema.parse('missing-message')]) {
+      assert.throws(
+        () => storage.updateChatDraft(threadId, revision, 'Rejected recovery', undefined, [id]),
+        /Only failed startup messages/,
+      );
+      assert.equal(storage.getChatThread(threadId)?.draft, 'New draft');
+      assert.equal(storage.getChatThread(threadId)?.draftRevision, revision);
+    }
+    assert.throws(
+      () => storage.updateChatDraft(threadId, 0, 'Stale recovery', document, [failed.id]),
+      /draft changed/,
+    );
+    const deduplicated = storage.updateChatDraft(threadId, revision, 'Retry', document, [
+      failed.id,
+      failed.id,
+    ]);
+    assert.deepEqual(deduplicated.failedComposerMessageIds, [failed.id]);
+    const accepted = storage.acceptChatTurnCommand({
+      commandId: ChatCommandIdSchema.parse('recovery-retry'),
+      messageEventId: 'retry-message',
+      requestEventId: 'retry-request',
+      expectedDraftRevision: deduplicated.draftRevision,
+      message: ChatMessageSchema.parse({
+        ...failed,
+        id: 'retried-message',
+        ordinal: 2,
+        status: 'done',
+      }),
+    });
+    assert.deepEqual(accepted.thread.failedComposerMessageIds, [failed.id]);
+    assert.equal(accepted.thread.draft, '');
+    storage.close();
+    storage = new RuntimeStorage(path);
+    assert.deepEqual(storage.getChatSnapshot(threadId)?.thread.failedComposerMessageIds, [
+      failed.id,
+    ]);
+  } finally {
+    storage.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('runtime storage creates Chat Threads and Tab bindings atomically', () => {

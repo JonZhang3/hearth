@@ -194,6 +194,9 @@ import {
   type ChatAgentDetailSnapshot,
   type ChatAgentDescriptor,
   type ChatSendInput,
+  type ChatComposerSubmission,
+  type ChatSubmissionKey,
+  type ChatSubmissionRestoreInput,
   type ChatQueueActionInput,
   type ChatThreadConfigurationInput,
   type TerminalAgentManageInput,
@@ -472,6 +475,11 @@ export interface HearthChatApi {
   updateConfiguration(input: ChatThreadConfigurationInput): Promise<ChatThreadSnapshot>;
   updateDraft(input: ChatDraftUpdateInput): Promise<ChatThreadSnapshot>;
   send(input: ChatSendInput): Promise<ChatTurnStartResult>;
+  getSubmission(
+    input: ChatSubmissionKey,
+  ): Promise<{ submission: ChatComposerSubmission | null; snapshot: ChatThreadSnapshot }>;
+  cancelSubmission(input: ChatSendInput): Promise<ChatThreadSnapshot>;
+  restoreSubmission(input: ChatSubmissionRestoreInput): Promise<ChatThreadSnapshot>;
   queueAction(input: ChatQueueActionInput): Promise<ChatThreadSnapshot>;
   interrupt(threadId: ThreadId): Promise<ChatThreadSnapshot>;
   respondApproval(input: ApprovalResponseInput): Promise<ChatThreadSnapshot>;
@@ -766,6 +774,9 @@ const chat: HearthChatApi = {
     ipcRenderer.invoke('hearth:chat:thread-update-configuration', input),
   updateDraft: (input) => ipcRenderer.invoke('hearth:chat:draft-update', input),
   send: (input) => ipcRenderer.invoke('hearth:chat:turn-start', input),
+  getSubmission: (input) => ipcRenderer.invoke('hearth:chat:submission-get', input),
+  cancelSubmission: (input) => ipcRenderer.invoke('hearth:chat:submission-cancel', input),
+  restoreSubmission: (input) => ipcRenderer.invoke('hearth:chat:submission-restore', input),
   queueAction: (input) => ipcRenderer.invoke('hearth:chat:queue-action', input),
   interrupt: (threadId) => ipcRenderer.invoke('hearth:chat:turn-interrupt', threadId),
   respondApproval: (input) => ipcRenderer.invoke('hearth:chat:approval-respond', input),

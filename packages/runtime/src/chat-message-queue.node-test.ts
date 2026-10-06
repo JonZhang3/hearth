@@ -681,3 +681,295 @@ test('inherits the active turn settings when creating a managed child without re
     await f.cleanup();
   }
 });
+
+test('Composer registration is durable and idempotent before Provider work, and cancellation fences acceptance', async () => {
+  const f = fixture();
+  try {
+    const input = { ...f.submit('Draft'), composerDraft: { text: '  Draft  ' } };
+    const first = f.storage.registerComposerSubmission(input);
+    assert.equal(first.submission.status, 'preparing');
+    assert.equal(f.storage.registerComposerSubmission(input).replayed, true);
+    assert.throws(
+      () => f.storage.registerComposerSubmission({ ...input, content: 'Other' }),
+      /different/,
+    );
+    f.storage.updateComposerSubmission(input.commandId, {
+      status: 'cancelled',
+      recovery: 'pending',
+    });
+    const restored = f.storage.restoreComposerSubmission({
+      threadId: f.threadId,
+      commandId: input.commandId,
+      expectedDraftRevision: f.storage.getChatThread(f.threadId)!.draftRevision,
+    });
+    assert.equal(restored.draft, '  Draft  ');
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.recovery, 'restored');
+    assert.equal((await f.manager.send(input)).disposition, 'preparing');
+    await f.tick();
+    assert.deepEqual(f.sent, []);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('Composer queue startup failures retain a recoverable original draft across database reopen', async () => {
+  const f = fixture();
+  try {
+    const input = { ...f.submit('Queued'), composerDraft: { text: '  Queued  ' } };
+    assert.equal((await f.manager.send(input)).disposition, 'preparing');
+    await f.tick();
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.status, 'queued');
+    f.manager.sessions.sendTurn = async () => {
+      throw new Error('Startup rejected');
+    };
+    f.finish();
+    await f.tick();
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.status, 'failed');
+    const reopened = new RuntimeStorage(f.databasePath);
+    try {
+      const restored = reopened.restoreComposerSubmission({
+        threadId: f.threadId,
+        commandId: input.commandId,
+        expectedDraftRevision: reopened.getChatThread(f.threadId)!.draftRevision,
+      });
+      assert.equal(restored.draft, '  Queued  ');
+      assert.deepEqual(restored.failedComposerMessageIds, [input.messageId]);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    await f.cleanup();
+  }
+});
+
+for (const action of ['edit', 'remove'] as const) {
+  test(`settles Composer ownership when a queued message is ${action}`, async () => {
+    const f = fixture();
+    try {
+      const input = { ...f.submit('Queued'), composerDraft: { text: 'Queued' } };
+      await f.manager.send(input);
+      await f.tick();
+      const thread = f.storage.getChatThread(f.threadId)!;
+      f.storage.manageChatMessageQueue({
+        threadId: f.threadId,
+        messageId: input.messageId,
+        action,
+        expectedDraftRevision: thread.draftRevision,
+      });
+      assert.equal(f.storage.getComposerSubmission(input.commandId)?.recovery, 'retained');
+      assert.deepEqual(f.storage.listComposerSubmissions(f.threadId), []);
+      assert.equal(f.storage.getChatThread(f.threadId)?.draft, action === 'edit' ? 'Queued' : '');
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
+
+test('Stop during Provider preparation fences dispatch even after the draft has been restored', async () => {
+  const f = fixture();
+  try {
+    f.storage.saveChatThread({
+      ...f.storage.getChatThread(f.threadId)!,
+      status: 'idle',
+      activeTurnId: null,
+      agentTurn: null,
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const original = f.manager.sessions.ensureReady.bind(f.manager.sessions);
+    f.manager.sessions.ensureReady = async (...args) => {
+      await gate;
+      return original(...args);
+    };
+    const input = { ...f.submit('Original'), composerDraft: { text: '  Original  ' } };
+    await f.manager.send(input);
+    await f.tick();
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.status, 'starting');
+    await f.manager.interrupt(f.threadId);
+    f.manager.restoreSubmission({
+      threadId: f.threadId,
+      commandId: input.commandId,
+      expectedDraftRevision: f.storage.getChatThread(f.threadId)!.draftRevision,
+    });
+    release();
+    await f.tick();
+    assert.deepEqual(f.sent, []);
+    assert.equal(f.storage.getChatThread(f.threadId)?.draft, '  Original  ');
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('restoration cannot overwrite a newer durable draft and does not hide its failed message', async () => {
+  const f = fixture();
+  try {
+    const input = { ...f.submit('Original'), composerDraft: { text: 'Original' } };
+    await f.manager.send(input);
+    await f.tick();
+    f.manager.sessions.sendTurn = async () => {
+      throw new Error('Rejected');
+    };
+    f.finish();
+    await f.tick();
+    const revision = f.storage.getChatThread(f.threadId)!.draftRevision;
+    f.storage.updateChatDraft(f.threadId, revision, 'Newer');
+    assert.throws(
+      () =>
+        f.manager.restoreSubmission({
+          threadId: f.threadId,
+          commandId: input.commandId,
+          expectedDraftRevision: revision,
+        }),
+      /newer draft/,
+    );
+    assert.equal(f.storage.getChatThread(f.threadId)?.draft, 'Newer');
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.recovery, 'pending');
+    assert.equal(f.storage.getChatThread(f.threadId)?.failedComposerMessageIds, undefined);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('startup cancels an unstarted durable submission without unattended dispatch', async () => {
+  const f = fixture();
+  try {
+    const input = { ...f.submit('Unstarted'), composerDraft: { text: 'Unstarted' } };
+    f.storage.registerComposerSubmission(input);
+    f.manager.sessions.prepareForStartup = async () => {};
+    await f.manager.start();
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.status, 'cancelled');
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.recovery, 'pending');
+    assert.deepEqual(f.sent, []);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('Provider transport timeout stays unresolved instead of restoring a possibly executed message', async () => {
+  const f = fixture();
+  try {
+    f.storage.saveChatThread({
+      ...f.storage.getChatThread(f.threadId)!,
+      status: 'idle',
+      activeTurnId: null,
+      agentTurn: null,
+    });
+    f.manager.sessions.sendTurn = async () => {
+      throw new Error('Codex request turn/start timed out.');
+    };
+    const input = { ...f.submit('Once'), composerDraft: { text: 'Once' } };
+    await f.manager.send(input);
+    await f.tick();
+    const submission = f.storage.getComposerSubmission(input.commandId)!;
+    assert.equal(submission.status, 'starting');
+    assert.equal(submission.dispatched, true);
+    assert.equal(submission.recovery, undefined);
+    assert.equal(f.storage.getChatThread(f.threadId)?.draft, '');
+    await f.manager.send(input);
+    await f.tick();
+    assert.equal(f.storage.getChatSnapshot(f.threadId)?.messages.length, 1);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('a turn finishing before command acceptance changes a predicted queue submission into a direct send', async () => {
+  const f = fixture();
+  let release!: () => void;
+  try {
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const original = f.manager.sessions.ensureReady.bind(f.manager.sessions);
+    f.manager.sessions.ensureReady = async (...args) => {
+      await gate;
+      return original(...args);
+    };
+    const input = { ...f.submit('Next'), composerDraft: { text: 'Next' } };
+    const accepted = f.manager.send(input);
+    f.finish();
+    await accepted;
+    await f.tick();
+    const submission = f.storage.getComposerSubmission(input.commandId)!;
+    assert.equal(submission.status, 'starting');
+    assert.equal(submission.wasQueued, false);
+    release();
+    await f.tick();
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.status, 'started');
+  } finally {
+    release?.();
+    await f.cleanup();
+  }
+});
+
+test('retaining a pre-acceptance failure preserves its message alongside a newer draft', async () => {
+  const f = fixture();
+  try {
+    const input = { ...f.submit('Original'), composerDraft: { text: 'Original' } };
+    f.storage.registerComposerSubmission(input);
+    f.storage.updateComposerSubmission(input.commandId, { status: 'failed', recovery: 'pending' });
+    const thread = f.storage.getChatThread(f.threadId)!;
+    f.storage.updateChatDraft(f.threadId, thread.draftRevision, 'Newer');
+    f.storage.restoreComposerSubmission({
+      threadId: f.threadId,
+      commandId: input.commandId,
+      expectedDraftRevision: thread.draftRevision,
+      retain: true,
+    });
+    assert.equal(f.storage.getChatThread(f.threadId)?.draft, 'Newer');
+    assert.equal(f.storage.getChatMessage(input.messageId)?.content, 'Original');
+    assert.equal(f.storage.getChatMessage(input.messageId)?.status, 'failed');
+    assert.equal(f.storage.getComposerSubmission(input.commandId)?.recovery, 'retained');
+  } finally {
+    await f.cleanup();
+  }
+});
+
+for (const exitBeforeRejection of [false, true])
+  test(`Provider exit settles Composer ownership (exit before rejection: ${exitBeforeRejection})`, async () => {
+    const f = fixture();
+    try {
+      f.storage.saveChatThread({
+        ...f.storage.getChatThread(f.threadId)!,
+        status: 'idle',
+        activeTurnId: null,
+        agentTurn: null,
+      });
+      let rejectStartup!: (reason: Error) => void;
+      f.manager.sessions.sendTurn = () =>
+        new Promise((_, reject) => {
+          rejectStartup = reject;
+        });
+      const input = { ...f.submit('Once'), composerDraft: { text: 'Once' } };
+      await f.manager.send(input);
+      await f.tick();
+      assert.equal(f.storage.getComposerSubmission(input.commandId)?.status, 'starting');
+      if (!exitBeforeRejection) {
+        rejectStartup(new Error('Codex app-server exited with code 1.'));
+        await f.tick();
+      }
+      f.events.publish({
+        eventId: randomUUID(),
+        type: 'session.exited',
+        createdAt: new Date().toISOString(),
+        provider: 'codex',
+        providerInstanceId: ProviderInstanceIdSchema.parse('queue-provider'),
+        threadId: f.threadId,
+        payload: { reason: 'crashed' },
+      } as ProviderRuntimeEvent);
+      await f.tick();
+      if (exitBeforeRejection) {
+        rejectStartup(new Error('Codex app-server exited with code 1.'));
+        await f.tick();
+      }
+      assert.equal(f.storage.getChatThread(f.threadId)?.status, 'interrupted');
+      assert.equal(f.storage.getComposerSubmission(input.commandId)?.recovery, 'retained');
+      await f.manager.interrupt(f.threadId);
+      assert.deepEqual(f.storage.listComposerSubmissions(f.threadId), []);
+      assert.equal(f.storage.getChatMessage(input.messageId)?.content, 'Once');
+    } finally {
+      await f.cleanup();
+    }
+  });

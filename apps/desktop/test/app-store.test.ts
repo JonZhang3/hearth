@@ -41,6 +41,7 @@ import {
   isAgentPaneVisible,
   selectWorkspaceBrowserReferences,
   useAppStore,
+  isChatComposerSubmitting,
 } from '../src/renderer/store/app-store';
 import {
   useAgentNavigation,
@@ -458,6 +459,471 @@ afterEach(() => {
   useAgentNavigation.setState({ workspaces: {} });
 });
 
+describe('Durable Composer lifecycle', () => {
+  function bridge(mode: 'starting' | 'queued' = 'starting') {
+    const previous = globalThis.window;
+    let snapshot = chatSnapshot();
+    snapshot.thread.composerSubmissions = [];
+    const commands = new Map<string, import('@hearth/contracts').ChatSendInput>();
+    const records = new Map<string, import('@hearth/contracts').ChatComposerSubmission>();
+    const calls: import('@hearth/contracts').ChatSendInput[] = [];
+    const close: boolean[] = [];
+    const publish = () => {
+      snapshot = {
+        ...snapshot,
+        snapshotSequence: snapshot.snapshotSequence + 1,
+        thread: {
+          ...snapshot.thread,
+          composerSubmissions: [...records.values()].filter(
+            (record) =>
+              ['preparing', 'queued', 'starting'].includes(record.status) ||
+              record.recovery === 'pending',
+          ),
+        },
+      };
+      useAppStore.getState().applyChatUpdated({
+        eventId: crypto.randomUUID(),
+        type: 'chat.updated',
+        createdAt: snapshot.thread.updatedAt,
+        workspaceId: WORKSPACE_ID,
+        threadId: CHAT_THREAD_ID,
+        sequence: snapshot.snapshotSequence,
+        thread: snapshot.thread,
+        messages: snapshot.messages,
+        summaryChange: 'immediate',
+      });
+    };
+    const register = (input: import('@hearth/contracts').ChatSendInput) => {
+      calls.push(input);
+      if (!commands.has(input.commandId)) {
+        commands.set(input.commandId, structuredClone(input));
+        records.set(input.commandId, {
+          ...input,
+          status: mode,
+          wasQueued: mode === 'queued',
+          dispatched: false,
+        });
+        snapshot.thread = {
+          ...snapshot.thread,
+          draft: '',
+          draftDocument: undefined,
+          draftRevision: snapshot.thread.draftRevision + 1,
+        };
+        publish();
+      }
+      return {
+        commandId: input.commandId,
+        sequence: snapshot.snapshotSequence,
+        disposition: 'preparing' as const,
+      };
+    };
+    const chat = {
+      send: async (input: import('@hearth/contracts').ChatSendInput) => register(input),
+      getSubmission: async (input: import('@hearth/contracts').ChatSubmissionKey) => ({
+        submission: records.get(input.commandId) ?? null,
+        snapshot,
+      }),
+      getThread: async () => snapshot,
+      updateDraft: async (input: import('@hearth/contracts').ChatDraftUpdateInput) => {
+        snapshot.thread = {
+          ...snapshot.thread,
+          draft: input.draft,
+          draftDocument: input.document,
+          draftRevision: snapshot.thread.draftRevision + 1,
+        };
+        publish();
+        return snapshot;
+      },
+      restoreSubmission: async (input: import('@hearth/contracts').ChatSubmissionRestoreInput) => {
+        const record = records.get(input.commandId)!;
+        if (!input.retain) {
+          const original = commands.get(input.commandId)!.composerDraft!;
+          expect(input.expectedDraftRevision).toBe(snapshot.thread.draftRevision);
+          snapshot.thread = {
+            ...snapshot.thread,
+            draft: original.text,
+            draftDocument: original.document,
+            draftRevision: snapshot.thread.draftRevision + 1,
+            failedComposerMessageIds: [record.messageId],
+          };
+        }
+        records.set(record.commandId, {
+          ...record,
+          recovery: input.retain ? 'retained' : 'restored',
+        });
+        publish();
+        return snapshot;
+      },
+      cancelSubmission: async (input: import('@hearth/contracts').ChatSendInput) => {
+        register(input);
+        const record = records.get(input.commandId)!;
+        records.set(input.commandId, { ...record, status: 'cancelled', recovery: 'pending' });
+        publish();
+        return snapshot;
+      },
+      interrupt: async () => {
+        snapshot.thread = { ...snapshot.thread, status: 'interrupted' };
+        publish();
+        return snapshot;
+      },
+    };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat,
+          listDirtyWorkspaceDrafts: async () => [],
+          lifecycle: { respondToClose: (_id: number, proceed: boolean) => close.push(proceed) },
+        },
+      },
+    });
+    useAppStore.setState({
+      chatThreads: {
+        [CHAT_THREAD_ID]: {
+          snapshot,
+          draft: '  Original  ',
+          draftDirty: true,
+          draftSaving: false,
+          loading: false,
+          status: 'idle',
+          observedSequence: 0,
+        },
+      },
+    });
+    const settle = (status: 'started' | 'failed') => {
+      const record = [...records.values()][0]!;
+      records.set(record.commandId, {
+        ...record,
+        status,
+        ...(status === 'failed' ? { recovery: 'pending' as const, error: 'Startup failed' } : {}),
+      });
+      snapshot.messages = [
+        ChatMessageSchema.parse({
+          id: record.messageId,
+          threadId: CHAT_THREAD_ID,
+          content: record.content,
+          status: status === 'failed' ? 'failed' : 'done',
+          turnId: status === 'started' ? 'confirmed-turn' : undefined,
+          role: 'user',
+          createdAt: record.createdAt,
+          updatedAt: record.createdAt,
+        }),
+      ];
+      publish();
+    };
+    return {
+      chat,
+      calls,
+      commands,
+      records,
+      close,
+      register,
+      settle,
+      snapshot: () => snapshot,
+      restore: () => {
+        if (previous === undefined) delete (globalThis as { window?: Window }).window;
+        else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+      },
+    };
+  }
+  const tick = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+
+  test('autosaves new input when enqueue events precede the send receipt', async () => {
+    const f = bridge('queued');
+    const reply = deferredValue<Awaited<ReturnType<typeof f.chat.send>>>();
+    try {
+      let receipt: Awaited<ReturnType<typeof f.chat.send>>;
+      f.chat.send = async (input) => {
+        receipt = f.register(input);
+        return reply.promise;
+      };
+      const sending = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      await tick();
+      expect(isChatComposerSubmitting(useAppStore.getState().chatThreads[CHAT_THREAD_ID])).toBe(
+        false,
+      );
+      const writes: string[] = [];
+      const save = f.chat.updateDraft;
+      f.chat.updateDraft = async (input) => {
+        writes.push(input.draft);
+        if (writes.length > 2) throw new Error('Repeated draft write');
+        return save(input);
+      };
+      useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'New draft');
+      await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+      expect(writes).toEqual(['New draft']);
+      expect(f.snapshot().thread.draft).toBe('New draft');
+      reply.resolve(receipt!);
+      await sending;
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('New draft');
+    } finally {
+      f.restore();
+    }
+  });
+
+  for (const unavailable of [false, true])
+    test(`reconciles a committed recovery with a lost response (query unavailable: ${unavailable})`, async () => {
+      const f = bridge();
+      try {
+        await useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+        const restore = f.chat.restoreSubmission;
+        const query = f.chat.getSubmission;
+        let offline = unavailable;
+        f.chat.restoreSubmission = async (input) => {
+          if (offline && [...f.records.values()][0]?.recovery === 'restored')
+            throw new Error('Offline');
+          if ([...f.records.values()][0]?.recovery !== 'restored') await restore(input);
+          throw new Error('Response lost');
+        };
+        f.chat.getSubmission = async (input) => {
+          if (offline) throw new Error('Offline');
+          return query(input);
+        };
+        f.settle('failed');
+        await tick();
+        if (unavailable) {
+          expect(isChatComposerSubmitting(useAppStore.getState().chatThreads[CHAT_THREAD_ID])).toBe(
+            true,
+          );
+          useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'Must not overwrite');
+          expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('');
+          offline = false;
+          await new Promise((resolve) => setTimeout(resolve, 1100));
+        }
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('  Original  ');
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.messages).toEqual([]);
+        expect(isChatComposerSubmitting(useAppStore.getState().chatThreads[CHAT_THREAD_ID])).toBe(
+          false,
+        );
+      } finally {
+        f.restore();
+      }
+    });
+
+  for (const saving of [false, true])
+    test(`persists a local clear before recovering a queue failure (save in flight: ${saving})`, async () => {
+      const f = bridge('queued');
+      const gate = deferredValue<void>();
+      try {
+        await useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+        useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'Deleted draft');
+        await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+        const save = f.chat.updateDraft;
+        const restore = f.chat.restoreSubmission;
+        const calls: string[] = [];
+        f.chat.updateDraft = async (input) => {
+          calls.push(`save:${input.draft}`);
+          if (saving) await gate.promise;
+          return save(input);
+        };
+        f.chat.restoreSubmission = async (input) => {
+          calls.push(input.retain ? 'retain' : 'restore');
+          if (!input.retain && f.snapshot().thread.draft) throw new Error('CHAT_DRAFT_BUSY');
+          return restore(input);
+        };
+        useAppStore.getState().setChatDraft(CHAT_THREAD_ID, '');
+        const flushing = saving ? useAppStore.getState().flushChatDraft(CHAT_THREAD_ID) : undefined;
+        f.settle('failed');
+        await tick();
+        if (saving) {
+          expect(calls).toEqual(['save:']);
+          gate.resolve();
+          await flushing;
+          await tick();
+        }
+        expect(calls).toEqual(['save:', 'restore']);
+        const current = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!;
+        expect(current.draft).toBe('  Original  ');
+        expect(current.draftDirty).toBe(false);
+        expect(current.snapshot?.messages).toEqual([]);
+        expect(f.snapshot().thread.draft).toBe('  Original  ');
+        expect([...f.records.values()][0]?.recovery).toBe('restored');
+      } finally {
+        gate.resolve();
+        f.restore();
+      }
+    });
+
+  test('keeps direct sends disabled after persistence until Provider startup', async () => {
+    const f = bridge();
+    try {
+      await useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      expect(isChatComposerSubmitting(useAppStore.getState().chatThreads[CHAT_THREAD_ID])).toBe(
+        true,
+      );
+      useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'Too early');
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('');
+      f.settle('started');
+      expect(isChatComposerSubmitting(useAppStore.getState().chatThreads[CHAT_THREAD_ID])).toBe(
+        false,
+      );
+      useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'Next');
+      await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+      expect(f.snapshot().thread.draft).toBe('Next');
+    } finally {
+      f.restore();
+    }
+  });
+
+  for (const reload of [false, true])
+    test(`restores a durable startup failure after reload: ${reload}`, async () => {
+      const f = bridge();
+      try {
+        await useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+        if (reload) {
+          useAppStore.setState({ chatThreads: {} });
+          await useAppStore.getState().loadChatThread(CHAT_THREAD_ID);
+        }
+        f.settle('failed');
+        await tick();
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('  Original  ');
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.messages).toEqual([]);
+        expect(isChatComposerSubmitting(useAppStore.getState().chatThreads[CHAT_THREAD_ID])).toBe(
+          false,
+        );
+      } finally {
+        f.restore();
+      }
+    });
+
+  for (const newer of [false, true])
+    test(`queue startup failure preserves newer input: ${newer}`, async () => {
+      const f = bridge('queued');
+      try {
+        await useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+        expect(
+          useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.optimisticMessage,
+        ).toBeUndefined();
+        expect(isChatComposerSubmitting(useAppStore.getState().chatThreads[CHAT_THREAD_ID])).toBe(
+          false,
+        );
+        if (newer) useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'New draft');
+        f.settle('failed');
+        await tick();
+        const current = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!;
+        expect(current.draft).toBe(newer ? 'New draft' : '  Original  ');
+        expect(current.snapshot?.messages.length).toBe(newer ? 1 : 0);
+        await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+      } finally {
+        f.restore();
+      }
+    });
+
+  test('reconciles a timeout with the same command instead of creating a second submission', async () => {
+    const f = bridge();
+    try {
+      let first = true;
+      f.chat.send = async (input) => {
+        if (first) {
+          first = false;
+          f.calls.push(input);
+          throw new Error('Transport timed out');
+        }
+        return f.register(input);
+      };
+      await useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      expect(f.calls.length).toBe(2);
+      expect(new Set(f.calls.map((input) => input.commandId)).size).toBe(1);
+      expect(f.commands.size).toBe(1);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('');
+      f.settle('started');
+    } finally {
+      f.restore();
+    }
+  });
+
+  test('application close checkpoints an unacknowledged submission before approving shutdown', async () => {
+    const f = bridge();
+    const reply = deferredValue<Awaited<ReturnType<typeof f.chat.send>>>();
+    try {
+      let first = true;
+      f.chat.send = async (input) => {
+        if (first) {
+          first = false;
+          return reply.promise;
+        }
+        return f.register(input);
+      };
+      const sending = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      await tick();
+      await useAppStore.getState().requestApplicationClose({ requestId: 321, isQuitting: true });
+      expect(f.commands.size).toBe(1);
+      expect([...f.commands.values()][0]?.composerDraft?.text).toBe('  Original  ');
+      expect(f.close).toEqual([true]);
+      const input = [...f.commands.values()][0]!;
+      reply.resolve({
+        commandId: input.commandId,
+        sequence: f.snapshot().snapshotSequence,
+        disposition: 'preparing',
+      });
+      await sending;
+    } finally {
+      f.restore();
+    }
+  });
+
+  test('an uncertain Stop retries cancellation without resending the message', async () => {
+    const f = bridge();
+    const save = deferredValue<ChatThreadSnapshot>();
+    try {
+      f.chat.updateDraft = async () => save.promise;
+      const send = f.chat.send;
+      let sends = 0;
+      f.chat.send = async (input) => {
+        sends += 1;
+        return send(input);
+      };
+      const cancel = f.chat.cancelSubmission;
+      let attempts = 0;
+      f.chat.cancelSubmission = async (input) => {
+        if (++attempts === 1) throw new Error('Transport timed out');
+        return cancel(input);
+      };
+      const saving = useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+      const sending = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      const stopping = useAppStore.getState().interruptChatThread(CHAT_THREAD_ID);
+      save.resolve(f.snapshot());
+      await Promise.all([saving, sending, stopping]);
+      expect(isChatComposerSubmitting(useAppStore.getState().chatThreads[CHAT_THREAD_ID])).toBe(
+        true,
+      );
+      await useAppStore.getState().flushAllChatDrafts();
+      await tick();
+      expect(attempts).toBe(2);
+      expect(sends).toBe(0);
+      expect([...f.records.values()][0]?.status).toBe('cancelled');
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('  Original  ');
+    } finally {
+      f.restore();
+    }
+  });
+
+  test('Stop cancels before a pending draft save can release the send', async () => {
+    const f = bridge();
+    const save = deferredValue<ChatThreadSnapshot>();
+    try {
+      f.chat.updateDraft = async () => save.promise;
+      const saving = useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+      const sending = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      const stopping = useAppStore.getState().interruptChatThread(CHAT_THREAD_ID);
+      save.resolve(f.snapshot());
+      await saving;
+      await sending;
+      await stopping;
+      await tick();
+      expect([...f.records.values()][0]?.status).toBe('cancelled');
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('  Original  ');
+      expect(isChatComposerSubmitting(useAppStore.getState().chatThreads[CHAT_THREAD_ID])).toBe(
+        false,
+      );
+    } finally {
+      f.restore();
+    }
+  });
+});
+
 describe('Renderer application store', () => {
   test('queues a running Chat submission without an optimistic Timeline message or scroll change', async () => {
     const previous = globalThis.window;
@@ -496,6 +962,7 @@ describe('Renderer application store', () => {
       });
       const sending = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.optimisticMessage).toBeUndefined();
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('');
       expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toBe(scroll);
       await Promise.resolve();
       await Promise.resolve();
@@ -509,6 +976,94 @@ describe('Renderer application store', () => {
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
     }
   });
+
+  for (const stopFails of [false, true]) {
+    for (const sendFails of [false, true]) {
+      test(`retains pending send ownership across Stop (Stop fails: ${stopFails}, send fails: ${sendFails})`, async () => {
+        const previous = globalThis.window;
+        const save = deferredValue<ChatThreadSnapshot>();
+        const sendStarted = deferredValue<void>();
+        const reply = deferredValue<void>();
+        const writes: string[] = [];
+        let snapshot = chatSnapshot(0, '', 'running');
+        Object.defineProperty(globalThis, 'window', {
+          configurable: true,
+          value: {
+            hearth: {
+              chat: {
+                updateDraft: async ({ draft }: { draft: string }) => {
+                  writes.push(draft);
+                  if (writes.length === 1) return save.promise;
+                  snapshot = chatSnapshot(snapshot.snapshotSequence + 1, draft);
+                  return snapshot;
+                },
+                interrupt: async () => {
+                  if (stopFails) throw new Error('Stop unavailable');
+                  snapshot = chatSnapshot(1, 'Queued B');
+                  return snapshot;
+                },
+                send: async () => {
+                  sendStarted.resolve();
+                  await reply.promise;
+                  if (sendFails) throw new Error('Send unavailable');
+                  snapshot = chatSnapshot(3);
+                  return { commandId: 'sent', sequence: 3, disposition: 'started' };
+                },
+                getThread: async () => snapshot,
+              },
+            },
+          },
+        });
+        try {
+          useAppStore.setState({
+            chatThreads: {
+              [CHAT_THREAD_ID]: {
+                snapshot,
+                draft: 'Queued B',
+                draftDirty: true,
+                draftSaving: false,
+                loading: false,
+                status: 'running',
+                observedSequence: 0,
+              },
+            },
+          });
+          const saving = useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+          const sending = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+          await useAppStore.getState().interruptChatThread(CHAT_THREAD_ID);
+          expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.mutation).toBe('send');
+          expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('');
+          useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'Premature draft');
+          expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('');
+
+          snapshot = chatSnapshot(2, 'Queued B');
+          save.resolve(snapshot);
+          await saving;
+          await sendStarted.promise;
+          expect(writes).toEqual(['Queued B']);
+          expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.mutation).toBe('send');
+          reply.resolve();
+          await sending;
+          expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.mutation).toBeUndefined();
+          expect(
+            useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.pendingComposerSend,
+          ).toBeUndefined();
+          expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe(
+            sendFails ? 'Queued B' : '',
+          );
+
+          useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'New draft C');
+          await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+          expect(writes).toEqual(['Queued B', 'New draft C']);
+          expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draftDirty).toBe(false);
+          expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('New draft C');
+        } finally {
+          if (previous === undefined) delete (globalThis as { window?: Window }).window;
+          else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+        }
+      });
+    }
+  }
 
   for (const delivery of ['event', 'snapshot'] as const) {
     test(`anchors a dispatched queue message through ${delivery} without repeating on refresh`, async () => {
@@ -838,6 +1393,678 @@ describe('Renderer application store', () => {
       else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
     }
   });
+
+  for (const fail of [false, true]) {
+    test(`clears the complete Composer immediately while an older draft save finishes (send fails: ${fail})`, async () => {
+      const previous = globalThis.window;
+      const save = deferredValue<ChatThreadSnapshot>();
+      const reply = deferredValue<{
+        commandId: string;
+        sequence: number;
+        disposition: 'started';
+      }>();
+      const document = {
+        version: 1 as const,
+        contexts: [{ id: 'context', kind: 'file' as const, label: 'file.ts', path: '/file.ts' }],
+        images: [],
+        files: [],
+      };
+      let input:
+        { content: string; expectedDraftRevision?: number; document?: unknown } | undefined;
+      let writes = 0;
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          hearth: {
+            chat: {
+              updateDraft: async () => {
+                writes++;
+                return save.promise;
+              },
+              send: async (value: typeof input) => {
+                input = value;
+                const result = await reply.promise;
+                if (fail) throw new Error('Send unavailable');
+                return result;
+              },
+              getThread: async () => chatSnapshot(3, 'stale Runtime draft'),
+            },
+          },
+        },
+      });
+      try {
+        useAppStore.setState({
+          chatThreads: {
+            [CHAT_THREAD_ID]: {
+              snapshot: chatSnapshot(),
+              draft: '  Hello  ',
+              draftDocument: document,
+              draftDirty: true,
+              draftSaving: false,
+              loading: false,
+              status: 'idle',
+              observedSequence: 0,
+            },
+          },
+        });
+        const saving = useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+        const sending = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+        expect(input).toBeUndefined();
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+          draft: '',
+          draftDirty: false,
+          optimisticMessage: { content: 'Hello' },
+        });
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draftDocument).toBeUndefined();
+        const saved = chatSnapshot(1, '  Hello  ');
+        save.resolve({ ...saved, thread: { ...saved.thread, draftDocument: document } });
+        await saving;
+        while (!input) await Promise.resolve();
+        expect(writes).toBe(1);
+        expect(input).toMatchObject({ content: 'Hello', expectedDraftRevision: 1 });
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('');
+        reply.resolve({ commandId: 'sent', sequence: 2, disposition: 'started' });
+        await sending;
+        const current = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!;
+        if (fail) {
+          expect(current).toMatchObject({
+            draft: '  Hello  ',
+            draftDirty: true,
+            error: 'Send unavailable',
+          });
+          expect(current.draftDocument).toEqual(document);
+          expect(current.optimisticMessage).toBeUndefined();
+          expect(current.composerSubmission).toBeUndefined();
+          expect(current.sendAnchorMessageId).toBeUndefined();
+        } else {
+          expect(current.draft).toBe('');
+          expect(current.draftDocument).toBeUndefined();
+        }
+      } finally {
+        if (previous === undefined) delete (globalThis as { window?: Window }).window;
+        else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+      }
+    });
+  }
+
+  for (const delivery of ['event', 'snapshot'] as const) {
+    for (const started of [false, true]) {
+      test(`handles a failed user message through ${delivery} (Provider started: ${started})`, async () => {
+        const previous = globalThis.window;
+        let message: import('@hearth/contracts').ChatMessage | undefined;
+        let snapshot = chatSnapshot();
+        const saved = deferredValue<ChatThreadSnapshot>();
+        Object.defineProperty(globalThis, 'window', {
+          configurable: true,
+          value: {
+            hearth: {
+              chat: {
+                send: async () => {
+                  message = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.optimisticMessage!;
+                  return { commandId: 'sent', sequence: 1, disposition: 'started' };
+                },
+                getThread: async () => snapshot,
+                updateDraft: async (input: import('@hearth/contracts').ChatDraftUpdateInput) => {
+                  snapshot = {
+                    ...snapshot,
+                    snapshotSequence: snapshot.snapshotSequence + 1,
+                    thread: {
+                      ...snapshot.thread,
+                      draft: input.draft,
+                      draftDocument: input.document,
+                      draftRevision: input.expectedDraftRevision + 1,
+                      failedComposerMessageIds: input.failedComposerMessageIds,
+                    },
+                  };
+                  saved.resolve(snapshot);
+                  return snapshot;
+                },
+              },
+            },
+          },
+        });
+        try {
+          useAppStore.setState({
+            chatThreads: {
+              [CHAT_THREAD_ID]: {
+                snapshot,
+                draft: 'Try again',
+                draftDirty: true,
+                draftSaving: false,
+                loading: false,
+                status: 'idle',
+                observedSequence: 0,
+              },
+            },
+          });
+          await useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+          expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('');
+          if (started) {
+            message = {
+              ...message!,
+              turnId: 'accepted-turn' as NonNullable<
+                import('@hearth/contracts').ChatMessage['turnId']
+              >,
+            };
+            const accepted = chatSnapshot(1, '', 'running');
+            useAppStore.getState().applyChatUpdated({
+              eventId: 'provider-started',
+              type: 'chat.updated',
+              createdAt: accepted.thread.updatedAt,
+              workspaceId: WORKSPACE_ID,
+              threadId: CHAT_THREAD_ID,
+              sequence: 1,
+              thread: accepted.thread,
+              messages: [message],
+              summaryChange: 'immediate',
+            });
+            expect(
+              useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.composerSubmission,
+            ).toBeUndefined();
+          }
+          snapshot = {
+            ...chatSnapshot(2, '', 'failed'),
+            messages: [{ ...message!, status: 'failed' }],
+          };
+          if (delivery === 'event')
+            useAppStore.getState().applyChatUpdated({
+              eventId: 'startup-failed',
+              type: 'chat.updated',
+              createdAt: snapshot.thread.updatedAt,
+              workspaceId: WORKSPACE_ID,
+              threadId: CHAT_THREAD_ID,
+              sequence: 2,
+              thread: snapshot.thread,
+              messages: snapshot.messages,
+              summaryChange: 'immediate',
+            });
+          else {
+            useAppStore.setState((state) => ({
+              chatThreads: {
+                ...state.chatThreads,
+                [CHAT_THREAD_ID]: {
+                  ...state.chatThreads[CHAT_THREAD_ID]!,
+                  requiredSnapshotSequence: 2,
+                },
+              },
+            }));
+            await useAppStore.getState().loadChatThread(CHAT_THREAD_ID);
+          }
+          expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+            draft: started ? '' : 'Try again',
+            draftDirty: !started,
+            snapshot: { messages: started ? snapshot.messages : [] },
+          });
+          expect(
+            useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.optimisticMessage,
+          ).toBeUndefined();
+          expect(
+            useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.composerSubmission,
+          ).toBeUndefined();
+          snapshot = { ...snapshot, snapshotSequence: 3 };
+          useAppStore.setState((state) => ({
+            chatThreads: {
+              ...state.chatThreads,
+              [CHAT_THREAD_ID]: {
+                ...state.chatThreads[CHAT_THREAD_ID]!,
+                requiredSnapshotSequence: 3,
+              },
+            },
+          }));
+          await useAppStore.getState().loadChatThread(CHAT_THREAD_ID);
+          expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.messages).toEqual(
+            started ? snapshot.messages : [],
+          );
+          if (!started) {
+            // Wait for trailing autosave rather than manually flushing the recovery.
+            const durable = await saved.promise;
+            await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+            expect(durable.thread.failedComposerMessageIds).toEqual([message!.id]);
+            expect(durable.thread.draft).toBe('Try again');
+            useAppStore.setState({ chatThreads: {} });
+            await useAppStore.getState().loadChatThread(CHAT_THREAD_ID);
+            expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+              draft: 'Try again',
+              draftDirty: false,
+              failedComposerMessageIds: [message!.id],
+              snapshot: { messages: [] },
+            });
+          }
+        } finally {
+          if (previous === undefined) delete (globalThis as { window?: Window }).window;
+          else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+        }
+      });
+    }
+  }
+
+  test('keeps a failed startup message visible when a newer Composer draft prevents recovery', async () => {
+    const previous = globalThis.window;
+    let message: import('@hearth/contracts').ChatMessage | undefined;
+    const document = { version: 1 as const, contexts: [], images: [] };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat: {
+            send: async () => {
+              message = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.optimisticMessage!;
+              return { commandId: 'sent', sequence: 1, disposition: 'started' };
+            },
+            updateDraft: async (input: import('@hearth/contracts').ChatDraftUpdateInput) => ({
+              ...chatSnapshot(3, input.draft, 'failed'),
+              thread: {
+                ...chatSnapshot(3, input.draft, 'failed').thread,
+                draftDocument: input.document,
+              },
+            }),
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: {
+            snapshot: chatSnapshot(),
+            draft: 'Original message',
+            draftDocument: document,
+            draftDirty: true,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
+          },
+        },
+      });
+      await useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      const newerDocument = {
+        ...document,
+        files: [
+          {
+            id: crypto.randomUUID(),
+            name: 'new.txt',
+            mimeType: 'text/plain',
+            sizeBytes: 12,
+          },
+        ],
+      };
+      useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'Next message', newerDocument);
+      const failed = { ...message!, status: 'failed' as const };
+      const snapshot = chatSnapshot(2, '', 'failed');
+      useAppStore.getState().applyChatUpdated({
+        eventId: 'startup-failed',
+        type: 'chat.updated',
+        createdAt: snapshot.thread.updatedAt,
+        workspaceId: WORKSPACE_ID,
+        threadId: CHAT_THREAD_ID,
+        sequence: 2,
+        thread: snapshot.thread,
+        messages: [failed],
+        summaryChange: 'immediate',
+      });
+      const current = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!;
+      expect(current.draft).toBe('Next message');
+      expect(current.draftDocument).toEqual(newerDocument);
+      expect(current.snapshot?.messages).toEqual([failed]);
+      expect(current.failedComposerMessageIds).toBeUndefined();
+      expect(current.snapshot?.messages[0]?.document).toEqual(document);
+      await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  test('keeps the recovered draft durable during an immediate retry and Renderer reload', async () => {
+    const previous = globalThis.window;
+    const failed = ChatMessageSchema.parse({
+      id: 'failed-retry',
+      threadId: CHAT_THREAD_ID,
+      role: 'user',
+      content: 'Retry me',
+      status: 'failed',
+      createdAt: new Date(0).toISOString(),
+      updatedAt: new Date(0).toISOString(),
+    });
+    let durable = { ...chatSnapshot(1, '', 'failed'), messages: [failed] };
+    const calls: string[] = [];
+    const accepted = deferredValue<{
+      commandId: string;
+      sequence: number;
+      disposition: 'started';
+    }>();
+    const document = {
+      version: 1 as const,
+      contexts: [],
+      images: [],
+      files: [
+        {
+          id: crypto.randomUUID(),
+          name: 'recovered.txt',
+          mimeType: 'text/plain',
+          sizeBytes: 10,
+        },
+      ],
+    };
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat: {
+            updateDraft: async (input: import('@hearth/contracts').ChatDraftUpdateInput) => {
+              calls.push('save');
+              durable = {
+                ...durable,
+                snapshotSequence: 2,
+                thread: {
+                  ...durable.thread,
+                  draft: input.draft,
+                  draftDocument: input.document,
+                  draftRevision: 2,
+                  failedComposerMessageIds: input.failedComposerMessageIds,
+                },
+              };
+              return durable;
+            },
+            send: async () => {
+              calls.push('send');
+              expect(durable.thread.failedComposerMessageIds).toEqual([failed.id]);
+              return accepted.promise;
+            },
+            getThread: async () => durable,
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: {
+            snapshot: { ...durable, messages: [] },
+            failedComposerMessageIds: [failed.id],
+            draft: 'Retry me',
+            draftDocument: document,
+            draftDirty: true,
+            draftSaving: false,
+            loading: false,
+            status: 'failed',
+            observedSequence: 1,
+          },
+        },
+      });
+      const sending = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('');
+      while (!calls.includes('send')) await Promise.resolve();
+      expect(durable.thread.draft).toBe('Retry me');
+      expect(durable.thread.draftDocument).toEqual(document);
+      expect(calls).toEqual(['save', 'send']);
+      useAppStore.setState({ chatThreads: {} });
+      await useAppStore.getState().loadChatThread(CHAT_THREAD_ID);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.messages).toEqual([]);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
+        draft: 'Retry me',
+        draftDocument: document,
+        draftDirty: false,
+      });
+      accepted.resolve({ commandId: 'retry', sequence: 3, disposition: 'started' });
+      await sending;
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('Retry me');
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  for (const queued of [false, true]) {
+    test(`keeps separate drafts when startup fails during another send (queue accepted: ${queued})`, async () => {
+      const previous = globalThis.window;
+      const reply = deferredValue<{ commandId: string; sequence: number; disposition: 'queued' }>();
+      let first: import('@hearth/contracts').ChatMessage | undefined;
+      let second: import('@hearth/contracts').ChatSendInput | undefined;
+      let backend = chatSnapshot();
+      const firstDocument = {
+        version: 1 as const,
+        contexts: [],
+        images: [],
+        files: [
+          {
+            id: crypto.randomUUID(),
+            name: 'first.txt',
+            mimeType: 'text/plain',
+            sizeBytes: 10,
+          },
+        ],
+      };
+      const secondDocument = {
+        ...firstDocument,
+        files: [
+          {
+            id: crypto.randomUUID(),
+            name: 'second.txt',
+            mimeType: 'text/plain',
+            sizeBytes: 20,
+          },
+        ],
+      };
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          hearth: {
+            chat: {
+              send: async (input: import('@hearth/contracts').ChatSendInput) => {
+                if (!first) {
+                  first = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!.optimisticMessage!;
+                  return { commandId: input.commandId, sequence: 1, disposition: 'started' };
+                }
+                second = input;
+                const result = await reply.promise;
+                if (!queued) throw new Error('Writer conflict');
+                return result;
+              },
+              getThread: async () => backend,
+              updateDraft: async (input: import('@hearth/contracts').ChatDraftUpdateInput) => {
+                backend = {
+                  ...backend,
+                  snapshotSequence: backend.snapshotSequence + 1,
+                  thread: {
+                    ...backend.thread,
+                    draft: input.draft,
+                    draftDocument: input.document,
+                    draftRevision: input.expectedDraftRevision + 1,
+                    failedComposerMessageIds: input.failedComposerMessageIds,
+                  },
+                };
+                return backend;
+              },
+            },
+          },
+        },
+      });
+      const publish = () =>
+        useAppStore.getState().applyChatUpdated({
+          eventId: `send-race-${backend.snapshotSequence}`,
+          type: 'chat.updated',
+          createdAt: backend.thread.updatedAt,
+          workspaceId: WORKSPACE_ID,
+          threadId: CHAT_THREAD_ID,
+          sequence: backend.snapshotSequence,
+          thread: backend.thread,
+          messages: backend.messages,
+          summaryChange: 'immediate',
+        });
+      try {
+        useAppStore.setState({
+          chatThreads: {
+            [CHAT_THREAD_ID]: {
+              snapshot: backend,
+              draft: 'First task',
+              draftDocument: firstDocument,
+              draftDirty: true,
+              draftSaving: false,
+              loading: false,
+              status: 'idle',
+              observedSequence: 0,
+            },
+          },
+        });
+        await useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+        backend = { ...chatSnapshot(1, '', 'running'), messages: [{ ...first!, status: 'done' }] };
+        publish();
+        useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'Second task', secondDocument);
+        const sending = useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+        while (!second) await Promise.resolve();
+        const failed = { ...first!, status: 'failed' as const };
+        backend = { ...chatSnapshot(2, '', 'failed'), messages: [failed] };
+        if (queued)
+          backend.thread.messageQueue = {
+            items: [
+              {
+                commandId: second.commandId,
+                messageId: second.messageId,
+                content: second.content,
+                document: second.document,
+                createdAt: second.createdAt,
+              },
+            ],
+            paused: true,
+            reason: 'failed',
+          };
+        publish();
+        // The first failure must not claim the Composer reserved by the second request.
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draft).toBe('');
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.messages).toEqual([
+          failed,
+        ]);
+        reply.resolve({ commandId: second.commandId, sequence: 2, disposition: 'queued' });
+        await sending;
+        const current = useAppStore.getState().chatThreads[CHAT_THREAD_ID]!;
+        expect(current.draft).toBe(queued ? '' : 'Second task');
+        expect(current.draftDocument).toEqual(queued ? undefined : secondDocument);
+        expect(current.snapshot?.messages).toEqual([failed]);
+        expect(current.failedComposerMessageIds).toBeUndefined();
+        expect(current.composerSubmission).toBeUndefined();
+        expect(current.pendingComposerSend).toBeUndefined();
+        expect(current.sendStartedAt).toBeUndefined();
+        if (queued)
+          expect(current.snapshot?.thread.messageQueue?.items[0]?.content).toBe('Second task');
+        else {
+          await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+          expect(backend.thread.draft).toBe('Second task');
+          expect(backend.thread.draftDocument).toEqual(secondDocument);
+        }
+      } finally {
+        if (previous === undefined) delete (globalThis as { window?: Window }).window;
+        else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+      }
+    });
+  }
+
+  test('automatically persists a recently typed draft after send rejection', async () => {
+    const previous = globalThis.window;
+    const saved = deferredValue<import('@hearth/contracts').ChatDraftUpdateInput>();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          chat: {
+            send: async () => {
+              throw new Error('Send unavailable');
+            },
+            getThread: async () => chatSnapshot(1),
+            updateDraft: async (input: import('@hearth/contracts').ChatDraftUpdateInput) => {
+              saved.resolve(input);
+              return chatSnapshot(2, input.draft);
+            },
+          },
+        },
+      },
+    });
+    try {
+      useAppStore.setState({
+        chatThreads: {
+          [CHAT_THREAD_ID]: {
+            snapshot: chatSnapshot(),
+            draft: '',
+            draftDirty: false,
+            draftSaving: false,
+            loading: false,
+            status: 'idle',
+            observedSequence: 0,
+          },
+        },
+      });
+      useAppStore.getState().setChatDraft(CHAT_THREAD_ID, 'Just typed');
+      await useAppStore.getState().sendChatMessage(CHAT_THREAD_ID);
+      expect((await saved.promise).draft).toBe('Just typed');
+      await useAppStore.getState().flushChatDraft(CHAT_THREAD_ID);
+      expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.draftDirty).toBe(false);
+    } finally {
+      if (previous === undefined) delete (globalThis as { window?: Window }).window;
+      else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+    }
+  });
+
+  for (const persisted of [false, true]) {
+    test(`filters restored failures when merging older Timeline pages (persisted: ${persisted})`, async () => {
+      const previous = globalThis.window;
+      const failed = ChatMessageSchema.parse({
+        id: 'restored-failure',
+        threadId: CHAT_THREAD_ID,
+        role: 'user',
+        content: 'Restored',
+        status: 'failed',
+        createdAt: new Date(0).toISOString(),
+        updatedAt: new Date(0).toISOString(),
+      });
+      const visible = {
+        ...failed,
+        id: 'visible-message' as ChatMessageId,
+        status: 'done' as const,
+      };
+      const page = { ...chatSnapshot(2), messages: [failed, visible] };
+      if (persisted) page.thread.failedComposerMessageIds = [failed.id];
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { hearth: { chat: { getThread: async () => page } } },
+      });
+      try {
+        useAppStore.setState({
+          chatThreads: {
+            [CHAT_THREAD_ID]: {
+              snapshot: {
+                ...chatSnapshot(1),
+                page: {
+                  beforeCursor: '2',
+                  hasMore: true,
+                  beforeActivityCursor: null,
+                  activityPageBeforeCursor: null,
+                  threadSequence: 1,
+                },
+              },
+              failedComposerMessageIds: persisted ? undefined : [failed.id],
+              draft: '',
+              draftDirty: false,
+              draftSaving: false,
+              loading: false,
+              status: 'idle',
+              observedSequence: 1,
+            },
+          },
+        });
+        await useAppStore.getState().loadEarlierChatTurns(CHAT_THREAD_ID);
+        expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.snapshot?.messages).toEqual([
+          visible,
+        ]);
+        expect(
+          useAppStore.getState().chatThreads[CHAT_THREAD_ID]?.failedComposerMessageIds,
+        ).toEqual([failed.id]);
+      } finally {
+        if (previous === undefined) delete (globalThis as { window?: Window }).window;
+        else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+      }
+    });
+  }
 
   test('an empty synchronous draft flush does not block the next draft save', async () => {
     const previous = globalThis.window;
@@ -1403,6 +2630,8 @@ describe('Renderer application store', () => {
       expect(useAppStore.getState().chatThreads[CHAT_THREAD_ID]).toMatchObject({
         mutation: 'send',
         optimisticMessage: { role: 'user', content: 'Hello' },
+        draft: '',
+        draftDirty: false,
         sendAnchorMessageId: expect.any(String),
       });
       expect(useAppStore.getState().chatScrollByThread[CHAT_THREAD_ID]).toMatchObject({

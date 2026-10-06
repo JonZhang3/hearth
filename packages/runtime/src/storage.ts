@@ -1,6 +1,6 @@
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import { extractProposedPlan } from '@hearth/core/chat-plan';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,6 +11,10 @@ import {
   ChatActivitySchema,
   ChatAgentDescriptorSchema,
   ChatCommandIdSchema,
+  ChatComposerSubmissionSchema,
+  type ChatComposerSubmission,
+  type ChatSendInput,
+  type ChatSubmissionRestoreInput,
   ChatMessageIdSchema,
   ChatMessageSchema,
   ChatThreadSchema,
@@ -43,6 +47,7 @@ import {
   type ChatAgentDetailSnapshot,
   type ChatCommandId,
   type ChatMessage,
+  type ChatMessageId,
   type ChatThread,
   type ChatThreadSnapshot,
   type ChatQueuedMessage,
@@ -267,7 +272,7 @@ export class RuntimeStorage {
         .all() as Array<{ version: number }>;
       const unsupportedVersions = appliedVersions
         .map(({ version }) => version)
-        .filter((version) => version < 1 || version > 10);
+        .filter((version) => version < 1 || version > 11);
       if (unsupportedVersions.length > 0) {
         throw new Error(
           `Unsupported Hearth SQLite schema migration version(s): ${unsupportedVersions.join(', ')}.`,
@@ -648,6 +653,20 @@ export class RuntimeStorage {
             PRIMARY KEY(provider_instance_id, provider_account_id)
           );
           INSERT INTO schema_migrations(version, applied_at) VALUES (10, datetime('now'));
+        `);
+      }
+      if (!appliedVersions.some(({ version }) => version === 11)) {
+        this.database.exec(`
+          CREATE TABLE chat_composer_submissions (
+            command_id TEXT PRIMARY KEY,
+            thread_id TEXT NOT NULL REFERENCES chat_threads(thread_id) ON DELETE CASCADE,
+            message_id TEXT NOT NULL UNIQUE,
+            fingerprint TEXT NOT NULL,
+            snapshot_json TEXT NOT NULL,
+            original_json TEXT
+          );
+          CREATE INDEX chat_composer_submissions_thread ON chat_composer_submissions(thread_id);
+          INSERT INTO schema_migrations(version, applied_at) VALUES (11, datetime('now'));
         `);
       }
       this.database.exec('COMMIT');
@@ -1958,7 +1977,12 @@ export class RuntimeStorage {
     const row = this.database
       .prepare('SELECT snapshot_json FROM chat_threads WHERE thread_id = ?')
       .get(threadId) as { snapshot_json: string } | undefined;
-    return row ? ChatThreadSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
+    return row
+      ? {
+          ...ChatThreadSchema.parse(JSON.parse(row.snapshot_json)),
+          composerSubmissions: this.listComposerSubmissions(threadId),
+        }
+      : undefined;
   }
 
   /** Enumerates attachment ownership across complete histories and drafts, including archived threads. */
@@ -1969,20 +1993,23 @@ export class RuntimeStorage {
   }> {
     const rows = this.database
       .prepare(
-        'SELECT thread_id, snapshot_json FROM chat_threads UNION ALL SELECT thread_id, snapshot_json FROM chat_messages',
+        `SELECT thread_id, snapshot_json FROM chat_threads UNION ALL SELECT thread_id, snapshot_json FROM chat_messages
+         UNION ALL SELECT thread_id, original_json AS snapshot_json FROM chat_composer_submissions WHERE original_json IS NOT NULL`,
       )
       .all() as Array<{ thread_id: ThreadId; snapshot_json: string }>;
     return rows.flatMap((row) => {
       const snapshot = JSON.parse(row.snapshot_json);
-      return [snapshot, ...(snapshot.messageQueue?.items ?? [])].map((reference) => ({
-        threadId: row.thread_id,
-        imageIds: (reference.document?.images ?? reference.draftDocument?.images ?? []).map(
-          (image: { id: string }) => image.id,
-        ),
-        fileIds: (reference.document?.files ?? reference.draftDocument?.files ?? []).map(
-          (file: { id: string }) => file.id,
-        ),
-      }));
+      return [snapshot, snapshot.composerDraft ?? {}, ...(snapshot.messageQueue?.items ?? [])].map(
+        (reference) => ({
+          threadId: row.thread_id,
+          imageIds: (reference.document?.images ?? reference.draftDocument?.images ?? []).map(
+            (image: { id: string }) => image.id,
+          ),
+          fileIds: (reference.document?.files ?? reference.draftDocument?.files ?? []).map(
+            (file: { id: string }) => file.id,
+          ),
+        }),
+      );
     });
   }
 
@@ -2632,12 +2659,235 @@ export class RuntimeStorage {
     }
   }
 
+  /** Savepoints keep submission updates atomic both alone and inside command transactions. */
+  private composerTransaction<T>(operation: () => T): T {
+    this.database.exec('SAVEPOINT composer_submission');
+    try {
+      const result = operation();
+      this.database.exec('RELEASE composer_submission');
+      return result;
+    } catch (error) {
+      this.database.exec('ROLLBACK TO composer_submission');
+      this.database.exec('RELEASE composer_submission');
+      throw error;
+    }
+  }
+
+  getComposerSubmission(commandId: ChatCommandId): ChatComposerSubmission | undefined {
+    const row = this.database
+      .prepare('SELECT snapshot_json FROM chat_composer_submissions WHERE command_id = ?')
+      .get(commandId) as { snapshot_json: string } | undefined;
+    return row ? ChatComposerSubmissionSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
+  }
+
+  /** Only unsettled submissions travel with Thread snapshots; terminal receipts remain queryable. */
+  listComposerSubmissions(threadId: ThreadId): ChatComposerSubmission[] {
+    const rows = this.database
+      .prepare(
+        `SELECT snapshot_json FROM chat_composer_submissions
+      WHERE thread_id = ? AND (json_extract(snapshot_json, '$.status') IN ('preparing', 'queued', 'starting')
+        OR json_extract(snapshot_json, '$.recovery') = 'pending') ORDER BY rowid`,
+      )
+      .all(threadId) as Array<{ snapshot_json: string }>;
+    return rows.map((row) => ChatComposerSubmissionSchema.parse(JSON.parse(row.snapshot_json)));
+  }
+
+  registerComposerSubmission(input: ChatSendInput): {
+    submission: ChatComposerSubmission;
+    replayed: boolean;
+  } {
+    if (!input.composerDraft || input.document?.sourcePlan || input.source === 'agent-notification')
+      throw new HearthRuntimeError(
+        'CHAT_SUBMISSION_INVALID',
+        'Only Composer messages can retain a draft.',
+      );
+    // Draft revisions may advance while the identical command is being reconciled.
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify({ ...input, expectedDraftRevision: undefined }))
+      .digest('hex');
+    return this.composerTransaction(() => {
+      const old = this.database
+        .prepare('SELECT fingerprint FROM chat_composer_submissions WHERE command_id = ?')
+        .get(input.commandId) as { fingerprint: string } | undefined;
+      if (old) {
+        if (old.fingerprint !== fingerprint)
+          throw new HearthRuntimeError(
+            'CHAT_COMMAND_ID_CONFLICT',
+            'This command contains different content.',
+          );
+        return { submission: this.getComposerSubmission(input.commandId)!, replayed: true };
+      }
+      const thread = this.requireChatThread(input.threadId);
+      if (thread.archivedAt || thread.archiveOperation)
+        throw new HearthRuntimeError(
+          'CHAT_ARCHIVED',
+          'Restore this conversation before sending messages.',
+        );
+      if (
+        input.expectedDraftRevision !== undefined &&
+        input.expectedDraftRevision !== thread.draftRevision
+      )
+        throw new HearthRuntimeError(
+          'CHAT_DRAFT_REVISION_CONFLICT',
+          'The draft changed before submission.',
+          true,
+        );
+      const submission = ChatComposerSubmissionSchema.parse({ ...input, status: 'preparing' });
+      this.database
+        .prepare(
+          `INSERT INTO chat_composer_submissions
+        (command_id, thread_id, message_id, fingerprint, snapshot_json, original_json) VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          input.commandId,
+          input.threadId,
+          input.messageId,
+          fingerprint,
+          JSON.stringify(submission),
+          JSON.stringify(input),
+        );
+      this.writeChatThread({
+        ...thread,
+        draft: '',
+        draftDocument: undefined,
+        draftRevision: thread.draftRevision + 1,
+      });
+      this.writeChatEvent(
+        randomUUID(),
+        input.threadId,
+        'submission.preparing',
+        {},
+        new Date().toISOString(),
+      );
+      return { submission, replayed: false };
+    });
+  }
+
+  updateComposerSubmission(
+    commandId: ChatCommandId,
+    patch: Partial<ChatComposerSubmission>,
+  ): ChatComposerSubmission | undefined {
+    return this.composerTransaction(() => {
+      const current = this.getComposerSubmission(commandId);
+      if (!current) return undefined;
+      if (
+        ['started', 'cancelled'].includes(current.status) &&
+        patch.status &&
+        patch.status !== current.status
+      )
+        return current;
+      const next = ChatComposerSubmissionSchema.parse({ ...current, ...patch });
+      const release =
+        next.status === 'started' || next.recovery === 'restored' || next.recovery === 'retained';
+      if (release) {
+        next.content = '';
+        next.document = undefined;
+      }
+      this.database
+        .prepare(
+          `UPDATE chat_composer_submissions SET snapshot_json = ?,
+        original_json = CASE WHEN ? THEN NULL ELSE original_json END WHERE command_id = ?`,
+        )
+        .run(JSON.stringify(next), Number(release), commandId);
+      this.writeChatEvent(
+        randomUUID(),
+        next.threadId,
+        'submission.updated',
+        {},
+        new Date().toISOString(),
+      );
+      return next;
+    });
+  }
+
+  getComposerSubmissionForMessage(messageId: ChatMessageId): ChatComposerSubmission | undefined {
+    const row = this.database
+      .prepare('SELECT snapshot_json FROM chat_composer_submissions WHERE message_id = ?')
+      .get(messageId) as { snapshot_json: string } | undefined;
+    return row ? ChatComposerSubmissionSchema.parse(JSON.parse(row.snapshot_json)) : undefined;
+  }
+
+  updateComposerMessage(messageId: ChatMessageId, patch: Partial<ChatComposerSubmission>): void {
+    const submission = this.getComposerSubmissionForMessage(messageId);
+    if (submission) this.updateComposerSubmission(submission.commandId, patch);
+  }
+
+  restoreComposerSubmission(input: ChatSubmissionRestoreInput): ChatThread {
+    return this.composerTransaction(() => {
+      const submission = this.getComposerSubmission(input.commandId);
+      const thread = this.requireChatThread(input.threadId);
+      if (!submission || submission.threadId !== thread.id)
+        throw new HearthRuntimeError('CHAT_SUBMISSION_NOT_FOUND', 'Submission not found.');
+      if (submission.recovery !== 'pending') return thread;
+      if (!['failed', 'cancelled'].includes(submission.status))
+        throw new HearthRuntimeError('CHAT_SUBMISSION_PENDING', 'The submission has not settled.');
+      if (input.retain) {
+        // Pre-acceptance failures have no Timeline projection yet. Preserve their content
+        // there before releasing the backup when a newer draft owns the Composer.
+        if (!this.getChatMessage(submission.messageId)) {
+          this.writeChatMessage(
+            ChatMessageSchema.parse({
+              id: submission.messageId,
+              threadId: thread.id,
+              role: 'user',
+              ordinal: thread.nextOrdinal,
+              content: submission.content,
+              document: submission.document,
+              status: 'failed',
+              createdAt: submission.createdAt,
+              updatedAt: new Date().toISOString(),
+            }),
+          );
+          this.writeChatThread({
+            ...thread,
+            messageCount: thread.messageCount + 1,
+            nextOrdinal: thread.nextOrdinal + 1,
+          });
+        }
+        this.updateComposerSubmission(input.commandId, { recovery: 'retained' });
+        return this.requireChatThread(thread.id);
+      }
+      if (
+        thread.draftRevision !== input.expectedDraftRevision ||
+        hasChatDraftContent(thread.draft, thread.draftDocument)
+      )
+        throw new HearthRuntimeError(
+          'CHAT_DRAFT_BUSY',
+          'The Composer contains a newer draft.',
+          true,
+        );
+      const row = this.database
+        .prepare('SELECT original_json FROM chat_composer_submissions WHERE command_id = ?')
+        .get(input.commandId) as { original_json: string | null };
+      const original = row.original_json
+        ? (JSON.parse(row.original_json) as ChatSendInput)
+        : undefined;
+      if (!original?.composerDraft)
+        throw new HearthRuntimeError('CHAT_SUBMISSION_NOT_FOUND', 'Original draft not found.');
+      const message = this.getChatMessage(submission.messageId);
+      const next = {
+        ...thread,
+        draft: original.composerDraft.text,
+        draftDocument: original.composerDraft.document,
+        draftRevision: thread.draftRevision + 1,
+        failedComposerMessageIds:
+          message && !message.turnId
+            ? [...new Set([...(thread.failedComposerMessageIds ?? []), message.id])]
+            : thread.failedComposerMessageIds,
+      };
+      this.writeChatThread(next);
+      this.updateComposerSubmission(input.commandId, { recovery: 'restored' });
+      return this.requireChatThread(thread.id);
+    });
+  }
+
   /** Persists a draft without locking Provider or model selection. */
   updateChatDraft(
     threadId: ThreadId,
     expectedDraftRevision: number,
     draft: string,
     draftDocument?: ChatThread['draftDocument'],
+    failedComposerMessageIds?: ChatThread['failedComposerMessageIds'],
   ): ChatThread {
     const current = this.requireChatThread(threadId);
     if (current.draftRevision !== expectedDraftRevision)
@@ -2646,10 +2896,28 @@ export class RuntimeStorage {
         'The draft changed before it could be saved.',
         true,
       );
+    for (const id of failedComposerMessageIds ?? []) {
+      if (current.failedComposerMessageIds?.includes(id)) continue;
+      const message = this.getChatMessage(id);
+      if (
+        message?.threadId !== threadId ||
+        message.role !== 'user' ||
+        message.source === 'agent-notification' ||
+        message.status !== 'failed' ||
+        message.turnId
+      )
+        throw new HearthRuntimeError(
+          'CHAT_MESSAGE_NOT_RESTORABLE',
+          'Only failed startup messages from this Chat can be restored to the Composer.',
+        );
+    }
     const next = ChatThreadSchema.parse({
       ...current,
       draft,
       draftDocument,
+      failedComposerMessageIds: failedComposerMessageIds?.length
+        ? [...new Set([...(current.failedComposerMessageIds ?? []), ...failedComposerMessageIds])]
+        : current.failedComposerMessageIds,
       draftRevision: current.draftRevision + 1,
       updatedAt: new Date().toISOString(),
     });
@@ -2699,6 +2967,8 @@ export class RuntimeStorage {
       const current = this.requireChatThread(threadId);
       const next = ChatThreadSchema.parse(update(current));
       this.writeChatThread(next);
+      if (queued)
+        this.updateComposerMessage(queued.messageId, { status: 'queued', wasQueued: true });
       const event = this.database
         .prepare(
           'INSERT INTO chat_events(event_id, thread_id, event_type, payload_json, created_at, command_id) VALUES (?, ?, ?, ?, ?, ?)',
@@ -2749,7 +3019,8 @@ export class RuntimeStorage {
             'This message already exists.',
           );
         const clearDraft =
-          expectedDraftRevision === undefined || current.draftRevision === expectedDraftRevision;
+          !this.getComposerSubmission(item.commandId) &&
+          (expectedDraftRevision === undefined || current.draftRevision === expectedDraftRevision);
         return {
           ...current,
           messageQueue: {
@@ -2789,6 +3060,7 @@ export class RuntimeStorage {
           'CHAT_DRAFT_BUSY',
           'Send or clear the current draft before editing a queued message.',
         );
+      this.updateComposerMessage(item.messageId, { status: 'cancelled', recovery: 'retained' });
       return {
         ...current,
         messageQueue: {
@@ -2861,6 +3133,12 @@ export class RuntimeStorage {
       )
         throw new HearthRuntimeError('CHAT_QUEUE_CHANGED', 'The next queued message has changed.');
 
+      const submission = this.getComposerSubmissionForMessage(input.message.id);
+      if (submission && ['cancelled', 'failed'].includes(submission.status))
+        throw new HearthRuntimeError(
+          'CHAT_SUBMISSION_CANCELLED',
+          'This submission has been cancelled.',
+        );
       this.writeChatMessage(input.message);
       const visibleUserMessage = input.message.source !== 'agent-notification';
       // Queue consumption must never erase a draft entered while the preceding Turn was running.
@@ -2869,6 +3147,7 @@ export class RuntimeStorage {
         // Plan implementation is an independent command, not a submission of the Composer draft.
         !input.message.document?.sourcePlan &&
         !input.queuedMessageId &&
+        !this.getComposerSubmissionForMessage(input.message.id) &&
         (input.expectedDraftRevision === undefined ||
           input.expectedDraftRevision === current.draftRevision);
       const next = ChatThreadSchema.parse({
@@ -2932,6 +3211,7 @@ export class RuntimeStorage {
           input.message.createdAt,
           input.commandId,
         );
+      this.updateComposerMessage(input.message.id, { status: 'starting' });
       const sequence = Number(eventResult.lastInsertRowid);
       this.database
         .prepare(
@@ -2984,6 +3264,13 @@ export class RuntimeStorage {
         .prepare('SELECT 1 FROM chat_messages WHERE message_id = ?')
         .get(messageValue.id);
       this.writeChatMessage(messageValue);
+      if (messageValue.role === 'user') {
+        if (messageValue.turnId)
+          this.updateComposerMessage(messageValue.id, { status: 'started', recovery: undefined });
+        else if (messageValue.status === 'failed')
+          this.updateComposerMessage(messageValue.id, { status: 'failed', recovery: 'pending' });
+      }
+
       const next = existing
         ? threadValue
         : ChatThreadSchema.parse({ ...threadValue, messageCount: threadValue.messageCount + 1 });
@@ -3411,7 +3698,11 @@ export class RuntimeStorage {
       UPDATE chat_threads SET snapshot_json = ?, updated_at = ? WHERE thread_id = ?
     `,
       )
-      .run(JSON.stringify(thread), thread.updatedAt, thread.id);
+      .run(
+        JSON.stringify({ ...thread, composerSubmissions: undefined }),
+        thread.updatedAt,
+        thread.id,
+      );
   }
 
   private writeChatMessage(message: ChatMessage): void {

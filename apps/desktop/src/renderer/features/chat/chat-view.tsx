@@ -118,6 +118,7 @@ import { ProviderModelEffortPicker } from '../providers/provider-model-effort-pi
 import { WorkspaceTitle } from '../workspace/workspace-title';
 import {
   selectWorkspaceBrowserReferences,
+  isChatComposerSubmitting,
   useAppStore,
   type ChatConfigurationField,
   type ChatScrollState,
@@ -374,7 +375,10 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
   );
   const sessionAccessPending =
     !snapshot || (hasConversation && !chatState?.sessionAccess && !writerBlocked);
-  const submitting = chatState?.mutation === 'send' || Boolean(chatState?.planSubmission);
+  const submitting =
+    isChatComposerSubmitting(chatState) ||
+    chatState?.mutation === 'send' ||
+    Boolean(chatState?.planSubmission);
   const moving = chatState?.mutation === 'move';
   const configurationPending = chatState?.mutation === 'configuration';
   const pendingConfigurationFields = chatState?.configurationPendingFields;
@@ -1463,7 +1467,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
     void removeBrowserReference(reference.id);
   };
 
-  /** Flushes the draft revision before sending so Runtime can enforce optimistic concurrency. */
+  /** Captures the Timeline viewport before optimistically submitting the Composer draft. */
   const send = () => {
     flushScrollPersistence();
     void sendChatMessage(tab.threadId);
@@ -1998,7 +2002,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                             value={draft}
                             onValueChange={changeDraft}
                             onSubmit={() => send()}
-                            loading={running || compactingContext}
+                            loading={running || compactingContext || submitting}
                             allowQueue={!compactingContext}
                             onStop={() => void interruptChatThread(tab.threadId)}
                             submitDisabled={

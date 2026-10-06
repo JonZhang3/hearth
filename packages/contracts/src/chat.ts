@@ -32,6 +32,32 @@ export type ChatMessageId = z.infer<typeof ChatMessageIdSchema>;
 export const ChatCommandIdSchema = z.string().min(1).max(256).brand<'ChatCommandId'>();
 export type ChatCommandId = z.infer<typeof ChatCommandIdSchema>;
 
+/** Durable ownership of a Composer draft, independent of transport acknowledgments. */
+export const ChatComposerSubmissionSchema = z.object({
+  commandId: ChatCommandIdSchema,
+  messageId: ChatMessageIdSchema,
+  threadId: ThreadIdSchema,
+  status: z.enum(['preparing', 'queued', 'starting', 'started', 'failed', 'cancelled']),
+  wasQueued: z.boolean().default(false),
+  dispatched: z.boolean().default(false),
+  recovery: z.enum(['pending', 'restored', 'retained']).optional(),
+  error: z.string().optional(),
+  createdAt: z.string().datetime(),
+  content: z.string(),
+  document: ChatDraftDocumentSchema.optional(),
+});
+export type ChatComposerSubmission = z.infer<typeof ChatComposerSubmissionSchema>;
+export const ChatSubmissionKeySchema = z.object({
+  threadId: ThreadIdSchema,
+  commandId: ChatCommandIdSchema,
+});
+export type ChatSubmissionKey = z.infer<typeof ChatSubmissionKeySchema>;
+export const ChatSubmissionRestoreInputSchema = ChatSubmissionKeySchema.extend({
+  expectedDraftRevision: z.number().int().nonnegative(),
+  retain: z.boolean().optional(),
+});
+export type ChatSubmissionRestoreInput = z.infer<typeof ChatSubmissionRestoreInputSchema>;
+
 /** A user submission retained until the current logical Turn has finished. */
 export const ChatQueuedMessageSchema = z.object({
   commandId: ChatCommandIdSchema,
@@ -257,6 +283,9 @@ export const ChatThreadSchema = z.object({
     .optional(),
   draft: z.string().max(256 * 1024),
   draftDocument: ChatDraftDocumentSchema.optional(),
+  /** Failed startup messages whose content was restored to the Composer draft. */
+  failedComposerMessageIds: z.array(ChatMessageIdSchema).optional(),
+  composerSubmissions: z.array(ChatComposerSubmissionSchema).optional(),
   draftRevision: z.number().int().nonnegative().default(0),
   messageQueue: ChatMessageQueueSchema.optional(),
   createdAt: z.string().datetime(),
@@ -657,6 +686,13 @@ export const ChatSendInputSchema = z.object({
   /** Ordinary Composer submissions may be queued; internal and Plan commands remain explicit. */
   allowQueue: z.boolean().optional(),
   expectedDraftRevision: z.number().int().nonnegative().optional(),
+  /** Original editor payload; only ordinary Composer sends participate in draft recovery. */
+  composerDraft: z
+    .object({
+      text: z.string().max(256 * 1024),
+      document: ChatDraftDocumentSchema.optional(),
+    })
+    .optional(),
 });
 export type ChatSendInput = z.infer<typeof ChatSendInputSchema>;
 
@@ -665,13 +701,16 @@ export const ChatDraftUpdateInputSchema = z.object({
   draft: z.string().max(256 * 1024),
   document: ChatDraftDocumentSchema.optional(),
   expectedDraftRevision: z.number().int().nonnegative(),
+  /** Persist restoration markers atomically with their recovered draft. */
+  failedComposerMessageIds: z.array(ChatMessageIdSchema).optional(),
 });
 export type ChatDraftUpdateInput = z.infer<typeof ChatDraftUpdateInputSchema>;
 
 export const ChatTurnStartResultSchema = z.object({
   commandId: ChatCommandIdSchema,
   sequence: z.number().int().positive(),
-  disposition: z.enum(['started', 'queued']).optional(),
+  disposition: z.enum(['preparing', 'started', 'queued', 'rejected']).optional(),
+  error: z.string().optional(),
 });
 export type ChatTurnStartResult = z.infer<typeof ChatTurnStartResultSchema>;
 

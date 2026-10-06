@@ -68,6 +68,8 @@ import {
   type ChatThreadReadInput,
   type ChatThreadStatesResult,
   type ChatTurnStartResult,
+  type ChatSubmissionKey,
+  type ChatSubmissionRestoreInput,
   type GitDiffResult,
   type GitDiffSource,
   type ProviderHistoryImportInput,
@@ -645,6 +647,29 @@ export class ChatManager {
       for (const workspace of project.workspaces)
         for (const thread of this.storage.listChatThreads(workspace.id))
           if (thread.messageQueue?.items.length) this.pauseMessageQueue(thread.id, 'restarted');
+    for (const project of this.storage.listProjects()) {
+      for (const workspace of project.workspaces) {
+        for (const thread of this.storage.listChatThreads(workspace.id)) {
+          for (const submission of this.storage.listComposerSubmissions?.(thread.id) ?? []) {
+            if (!['preparing', 'starting'].includes(submission.status)) continue;
+            this.storage.updateComposerSubmission(submission.commandId, {
+              status: 'cancelled',
+              recovery: submission.dispatched ? 'retained' : 'pending',
+              error: submission.dispatched
+                ? 'Provider startup was interrupted. Check the conversation before sending again.'
+                : undefined,
+            });
+            if (thread.status === 'running' && !thread.activeTurnId)
+              this.settleInterruptedThread(
+                thread.id,
+                undefined,
+                new Date().toISOString(),
+                randomUUID(),
+              );
+          }
+        }
+      }
+    }
     await this.attachments?.collect(this.storage.listChatAttachmentReferences());
     if (snapshots)
       for (const thread of this.storage.listArchivedChatThreads(true)) {
@@ -2394,12 +2419,82 @@ export class ChatManager {
       input.expectedDraftRevision,
       input.draft,
       input.document,
+      input.failedComposerMessageIds,
     );
     this.publish(thread);
     return this.get(thread.id);
   }
 
+  /** Register before slow history/session work; retries observe the same durable command. */
   send(input: ChatSendInput): Promise<ChatTurnStartResult> {
+    if (!input.composerDraft) return this.sendCommand(input);
+    let registered: ReturnType<RuntimeStorage['registerComposerSubmission']>;
+    try {
+      registered = this.storage.registerComposerSubmission(input);
+    } catch (error) {
+      return Promise.resolve({
+        commandId: input.commandId,
+        sequence: Math.max(1, this.storage.getChatThreadSequence(input.threadId)),
+        disposition: 'rejected',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    this.publish(this.storage.getChatThread(input.threadId)!);
+    if (!registered.replayed) {
+      void this.sendCommand(input).catch((error) => {
+        const current = this.storage.getComposerSubmission(input.commandId);
+        if (!current || current.status === 'cancelled' || current.status === 'started') return;
+        this.storage.updateComposerSubmission(input.commandId, {
+          status: 'failed',
+          recovery: 'pending',
+          error: error instanceof Error ? error.message : String(error),
+        });
+        const thread = this.storage.getChatThread(input.threadId);
+        if (thread) this.publish(thread);
+      });
+    }
+    return Promise.resolve({
+      commandId: input.commandId,
+      sequence: this.storage.getChatThreadSequence(input.threadId),
+      disposition: 'preparing',
+    });
+  }
+
+  getSubmission(input: ChatSubmissionKey) {
+    const submission = this.storage.getComposerSubmission(input.commandId);
+    if (submission && submission.threadId !== input.threadId)
+      throw new HearthRuntimeError(
+        'CHAT_COMMAND_ID_CONFLICT',
+        'The command belongs to another Chat.',
+      );
+    return { submission: submission ?? null, snapshot: this.get(input.threadId) };
+  }
+
+  /** Cancellation shares the synchronous storage boundary with acceptance, not its slow setup queue. */
+  cancelSubmission(input: ChatSendInput): ChatThreadSnapshot {
+    const { submission } = this.storage.registerComposerSubmission(input);
+    if (
+      submission.status === 'preparing' ||
+      (submission.status === 'starting' && !submission.dispatched)
+    ) {
+      this.storage.updateComposerSubmission(input.commandId, {
+        status: 'cancelled',
+        recovery: 'pending',
+      });
+    } else if (submission.status === 'queued') {
+      this.pauseMessageQueue(input.threadId, 'stopped');
+    }
+    const thread = this.storage.getChatThread(input.threadId)!;
+    this.publish(thread);
+    return this.get(input.threadId);
+  }
+
+  restoreSubmission(input: ChatSubmissionRestoreInput): ChatThreadSnapshot {
+    this.publish(this.storage.restoreComposerSubmission(input));
+    return this.get(input.threadId);
+  }
+
+  private sendCommand(input: ChatSendInput): Promise<ChatTurnStartResult> {
     const previous = this.storage.getChatCommandReceipt?.(input.commandId);
     if (previous) {
       if (previous.threadId !== input.threadId)
@@ -2422,10 +2517,17 @@ export class ChatManager {
       );
     if (planId) this.planExecutions.add(planId);
     return this.enqueue(input.threadId, async () => {
+      const cancelled = () =>
+        input.composerDraft &&
+        this.storage.getComposerSubmission(input.commandId)?.status === 'cancelled';
+      if (this.closed || cancelled())
+        throw new HearthRuntimeError('CHAT_SUBMISSION_CANCELLED', 'Submission cancelled.');
       const binding = this.storage.getProviderHistoryBinding?.(input.threadId);
       if (binding && binding.activatedAt === null)
         await this.synchronizeImportedProviderHistory(input.threadId, true);
       return this.enqueueCommand(() => {
+        if (this.closed || cancelled())
+          throw new HearthRuntimeError('CHAT_SUBMISSION_CANCELLED', 'Submission cancelled.');
         if (
           input.allowQueue &&
           input.source !== 'agent-notification' &&
@@ -3001,7 +3103,10 @@ export class ChatManager {
     acceptedThread: ChatThread,
   ): Promise<void> {
     let thread = { ...acceptedThread, ...acceptedThread.turnConfiguration };
+    const submission = () => this.storage.getComposerSubmissionForMessage?.(message.id);
+    const cancelled = () => submission()?.status === 'cancelled' || this.closed;
     try {
+      if (cancelled()) return;
       const workspace = this.storage.getWorkspace(thread.workspaceId);
       if (!workspace || workspace.availability !== 'available')
         throw new HearthRuntimeError(
@@ -3065,6 +3170,8 @@ export class ChatManager {
       if (!this.storage.getChatThread(thread.id)) return;
       await this.ensureProviderSession(thread, workspace.path, modelSelection);
       if (!this.storage.getChatThread(thread.id)) return;
+      if (cancelled()) return;
+      this.storage.updateComposerMessage?.(message.id, { dispatched: true });
       const result = await this.sessions.sendTurn({
         threadId: thread.id,
         input: providerContent,
@@ -3116,6 +3223,25 @@ export class ChatManager {
         );
         this.publish(thread, 'immediate', { messages: [assignedMessage] });
       }
+      if (
+        !this.storage.getChatMessage?.(message.id)?.turnId &&
+        this.storage.getComposerSubmissionForMessage?.(message.id)
+      ) {
+        const assigned = ChatMessageSchema.parse({
+          ...message,
+          turnId: result.turnId,
+          logicalTurnId: result.turnId,
+        });
+        this.storage.saveChatMessageProjection(
+          this.storage.getChatThread(thread.id)!,
+          assigned,
+          `${result.turnId}:composer-started`,
+          'message.turn-assigned',
+        );
+        this.publish(this.storage.getChatThread(thread.id)!, 'immediate', { messages: [assigned] });
+      }
+      const settled = this.storage.getChatThread(thread.id);
+      if (settled) this.publish(settled);
       if (input.document?.sourcePlan) {
         const source = this.storage.getChatThread(
           ThreadIdSchema.parse(input.document.sourcePlan.threadId),
@@ -3135,6 +3261,21 @@ export class ChatManager {
         );
       }
     } catch (error) {
+      if (cancelled()) return;
+      const pendingSubmission = submission();
+      const failureText = error instanceof Error ? error.message : String(error);
+      if (
+        pendingSubmission?.dispatched &&
+        /timed out|timeout|connection.*(?:closed|lost)|disconnected|app-server exited|EPIPE/i.test(
+          failureText,
+        )
+      ) {
+        // A Provider transport failure is not proof that the native turn was rejected.
+        this.storage.updateComposerSubmission(pendingSubmission.commandId, { error: failureText });
+        const uncertain = this.storage.getChatThread(thread.id);
+        if (uncertain) this.publish(uncertain);
+        return;
+      }
       const current = this.storage.getChatThread(thread.id);
       if (!current) return;
       const completedAt = new Date().toISOString();
@@ -3154,11 +3295,21 @@ export class ChatManager {
       });
       this.storage.saveChatThread(failed);
       const failedMessage = ChatMessageSchema.parse({
-        ...message,
+        ...(this.storage.getChatMessage?.(message.id) ?? message),
         status: 'failed',
         updatedAt: failed.updatedAt,
       });
       this.storage.saveChatMessageProjection(failed, failedMessage, randomUUID(), 'message.failed');
+      this.storage.updateComposerMessage?.(
+        message.id,
+        failedMessage.turnId
+          ? { status: 'started' }
+          : {
+              status: 'failed',
+              recovery: 'pending',
+              error: error instanceof Error ? error.message : String(error),
+            },
+      );
       this.publish(failed, 'immediate', { messages: [failedMessage] });
       const activeCommand = this.storage.activeChatAgentCommand?.(thread.id);
       if (activeCommand) this.storage.updateChatAgentCommand?.(activeCommand.id, 'failed');
@@ -3178,6 +3329,16 @@ export class ChatManager {
   async interrupt(threadId: ThreadId): Promise<ChatThreadSnapshot> {
     let current = this.storage.getChatThread(threadId);
     if (!current) throw new HearthRuntimeError('CHAT_THREAD_NOT_FOUND', 'Chat not found.');
+    for (const submission of this.storage.listComposerSubmissions?.(threadId) ?? []) {
+      if (
+        submission.status === 'preparing' ||
+        (submission.status === 'starting' && !submission.dispatched)
+      )
+        this.storage.updateComposerSubmission(submission.commandId, {
+          status: 'cancelled',
+          recovery: 'pending',
+        });
+    }
     current = await this.enqueueCommand(() => this.pauseMessageQueue(threadId, 'stopped'));
     this.publish(current, 'none');
     const compaction = this.compactions.get(threadId);
@@ -3227,8 +3388,21 @@ export class ChatManager {
           `interrupt:${logicalTurnId}:${agent.id}`,
           'agent.canceled',
         );
-    } else if (current.status === 'running' && current.activeTurnId) {
-      await this.sessions.interrupt(threadId, current.activeTurnId);
+    } else if (
+      current.status === 'running' &&
+      (current.activeTurnId ||
+        this.storage
+          .listComposerSubmissions?.(threadId)
+          .some((s) => s.status === 'starting' && s.dispatched))
+    ) {
+      await this.sessions.interrupt(threadId, current.activeTurnId ?? undefined);
+      for (const submission of this.storage.listComposerSubmissions?.(threadId) ?? []) {
+        if (submission.status === 'starting' && submission.dispatched)
+          this.storage.updateComposerSubmission(submission.commandId, {
+            status: 'cancelled',
+            recovery: 'retained',
+          });
+      }
     }
     this.settleInterruptedThread(
       threadId,
@@ -4605,6 +4779,15 @@ export class ChatManager {
     const current = this.storage.getChatThread(threadId);
     if (!current) return;
     const logicalTurnId = current.agentTurn?.logicalTurnId ?? turnId;
+    // An exited/interrupted session cannot leave its Composer submission permanently starting.
+    // Retain dispatched messages because process exit alone does not prove non-execution.
+    for (const submission of this.storage.listComposerSubmissions?.(threadId) ?? []) {
+      if (submission.status === 'starting' && submission.dispatched)
+        this.storage.updateComposerSubmission(submission.commandId, {
+          status: 'cancelled',
+          recovery: 'retained',
+        });
+    }
     let next = ChatThreadSchema.parse({
       ...current,
       status: current.status === 'running' ? 'interrupted' : current.status,
@@ -4761,7 +4944,7 @@ export class ChatManager {
       workspaceId: thread.workspaceId,
       threadId: thread.id,
       sequence: this.storage.getChatThreadSequence(thread.id),
-      thread,
+      thread: { ...thread, composerSubmissions: this.storage.listComposerSubmissions?.(thread.id) },
       ...patch,
       summaryChange,
     });

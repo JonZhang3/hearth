@@ -15,6 +15,7 @@ import {
   type ChatAgentDescriptor,
   type ChatAgentActionInput,
   type ChatMessage,
+  type ChatSendInput,
   type ChatMessageId,
   type ChatTab,
   type ChatThreadSnapshot,
@@ -402,8 +403,47 @@ export interface ChatThreadState {
   requiredSnapshotSequence?: number;
   error?: string;
   optimisticMessage?: ChatMessage;
+  /** Retains the submitted draft independently of the cleared Composer until command acceptance. */
+  pendingComposerSend?: {
+    messageId: ChatMessageId;
+    draft: string;
+    document?: ChatDraftDocument;
+    input?: ChatSendInput;
+    persisted?: boolean;
+    cancelling?: boolean;
+    previousScroll?: ChatScrollState;
+  };
+  composerRecovery?: ChatCommandId;
+  /** Keeps the original Composer draft until Provider startup confirms delivery. */
+  composerSubmission?: { messageId: ChatMessageId; draft: string; document?: ChatDraftDocument };
+  /** Hides failed submissions restored to the Composer from subsequent Runtime refreshes. */
+  failedComposerMessageIds?: ChatMessageId[];
   sendStartedAt?: string;
   sendAnchorMessageId?: ChatMessageId;
+}
+
+/** Queued submissions unlock on persistence; direct submissions unlock on Provider startup. */
+export function isChatComposerSubmitting(current?: ChatThreadState): boolean {
+  return Boolean(
+    current?.composerRecovery ||
+    (current?.pendingComposerSend &&
+      (!current.pendingComposerSend.persisted || current.pendingComposerSend.cancelling)) ||
+    current?.snapshot?.thread.composerSubmissions?.some(
+      (submission) =>
+        !submission.wasQueued && ['preparing', 'starting'].includes(submission.status),
+    ),
+  );
+}
+
+/** Retains pending local restoration markers while accepting their durable Runtime copy. */
+function mergeFailedComposerMessageIds(
+  local?: ChatMessageId[],
+  persisted?: ChatMessageId[],
+): ChatMessageId[] | undefined {
+  if (!persisted?.length) return local;
+  if (!local?.length) return persisted;
+  const missing = persisted.filter((id) => !local.includes(id));
+  return missing.length ? [...local, ...missing] : local;
 }
 
 /** Recognizes actual queue dispatch, never queue edits/removals or historical message refreshes. */
@@ -1212,10 +1252,18 @@ export const useAppStore = create<AppStore>()((set, get) => {
             planSubmission: current?.planSubmission,
             planSubmissionError: current?.planSubmissionError,
             snapshot: mergedSnapshot,
-            draft: current?.draftDirty ? current.draft : snapshot.thread.draft,
-            draftDocument: current?.draftDirty
-              ? current.draftDocument
-              : snapshot.thread.draftDocument,
+            draft:
+              current?.draftDirty ||
+              current?.mutation === 'send' ||
+              isChatComposerSubmitting(current)
+                ? current.draft
+                : snapshot.thread.draft,
+            draftDocument:
+              current?.draftDirty ||
+              current?.mutation === 'send' ||
+              isChatComposerSubmitting(current)
+                ? current.draftDocument
+                : snapshot.thread.draftDocument,
             draftDirty: current?.draftDirty ?? false,
             draftSaving: current?.draftSaving ?? false,
             loading: current?.loading ?? false,
@@ -1231,6 +1279,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
             observedSequence: Math.max(current?.observedSequence ?? 0, snapshot.snapshotSequence),
             requiredSnapshotSequence: undefined,
             error: current?.error,
+            pendingComposerSend: current?.pendingComposerSend,
+            composerRecovery: current?.composerRecovery,
+            composerSubmission: current?.composerSubmission,
+            failedComposerMessageIds: mergeFailedComposerMessageIds(
+              current?.failedComposerMessageIds,
+              snapshot.thread.failedComposerMessageIds,
+            ),
             optimisticMessage:
               current?.optimisticMessage &&
               !snapshot.messages.some(({ id }) => id === current.optimisticMessage?.id)
@@ -1247,8 +1302,427 @@ export const useAppStore = create<AppStore>()((set, get) => {
     });
     if (accepted && !chatSnapshotConsumers.has(snapshot.thread.id))
       retainChatThread(snapshot.thread.id);
-    if (accepted) reconcilePlanSubmissions();
+    if (accepted) {
+      reconcileComposerSubmissions(snapshot.thread.id);
+      reconcilePlanSubmissions();
+    }
     return accepted;
+  };
+
+  /** Uses the normal trailing autosave for recovered drafts as well as user edits. */
+  const scheduleChatDraftSave = (threadId: ThreadId): void => {
+    const existing = chatDraftTimers.get(threadId);
+    if (existing !== undefined) globalThis.clearTimeout(existing);
+    chatDraftTimers.set(
+      threadId,
+      globalThis.setTimeout(() => {
+        chatDraftTimers.delete(threadId);
+        void flushChatDraft(threadId).catch(() => undefined);
+      }, 350),
+    );
+  };
+
+  const composerRecoveries = new Map<ThreadId, Promise<void>>();
+  const composerReconciliationTimers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
+
+  const cancelPendingComposer = async (threadId: ThreadId, input: ChatSendInput): Promise<void> => {
+    await chatDraftFlushes.get(threadId);
+    const snapshot = await window.hearth.chat.cancelSubmission({
+      ...input,
+      expectedDraftRevision: get().chatThreads[threadId]?.snapshot?.thread.draftRevision,
+    });
+    set((state) => {
+      const current = state.chatThreads[threadId];
+      if (current?.pendingComposerSend?.messageId !== input.messageId) return state;
+      return {
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: {
+            ...current,
+            pendingComposerSend: undefined,
+          },
+        },
+      };
+    });
+    applyChatSnapshot(snapshot);
+  };
+
+  /** Retries transport uncertainty with the original identity, never as a second user command. */
+  const scheduleComposerReconciliation = (threadId: ThreadId): void => {
+    if (composerReconciliationTimers.has(threadId)) return;
+    const timer = setTimeout(() => {
+      composerReconciliationTimers.delete(threadId);
+      const pending = get().chatThreads[threadId]?.pendingComposerSend;
+      if (!pending?.input || (pending.persisted && !pending.cancelling)) return;
+      const reconciliation = pending.cancelling
+        ? cancelPendingComposer(threadId, pending.input).then(() =>
+            get().interruptChatThread(threadId),
+          )
+        : reconcileComposerTransport(threadId, pending.input);
+      void reconciliation.catch(() => scheduleComposerReconciliation(threadId));
+    }, 1_000);
+    composerReconciliationTimers.set(threadId, timer);
+  };
+
+  const reconcileComposerTransport = async (
+    threadId: ThreadId,
+    input: ChatSendInput,
+  ): Promise<void> => {
+    if (get().chatThreads[threadId]?.pendingComposerSend?.cancelling) return;
+    const result = await window.hearth.chat.getSubmission({ threadId, commandId: input.commandId });
+    const pending = get().chatThreads[threadId]?.pendingComposerSend;
+    if (pending?.messageId !== input.messageId || pending.cancelling) return;
+    if (!result.submission) {
+      // An absent receipt does not prove a timed-out request was rejected. Register idempotently.
+      const accepted = await window.hearth.chat.send(input);
+      if (accepted.disposition === 'rejected') {
+        restoreUnregisteredComposer(
+          threadId,
+          input,
+          accepted.error ?? 'The message could not be sent.',
+        );
+        return;
+      }
+      return reconcileComposerTransport(threadId, input);
+    }
+    set((state) => {
+      const current = state.chatThreads[threadId];
+      if (current?.pendingComposerSend?.messageId !== input.messageId) return state;
+      const queued =
+        result.submission?.status === 'queued' && current.optimisticMessage?.id === input.messageId;
+      return {
+        ...(queued
+          ? {
+              chatScrollByThread: {
+                ...state.chatScrollByThread,
+                [threadId]: current.pendingComposerSend.previousScroll ?? { followOutput: false },
+              },
+            }
+          : {}),
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: {
+            ...current,
+            ...(queued
+              ? {
+                  optimisticMessage: undefined,
+                  sendStartedAt: undefined,
+                  sendAnchorMessageId: undefined,
+                }
+              : {}),
+            pendingComposerSend: undefined,
+            error: result.submission?.error,
+            mutation: current.mutation === 'send' ? undefined : current.mutation,
+          },
+        },
+      };
+    });
+    applyChatSnapshot(result.snapshot);
+  };
+
+  const restoreUnregisteredComposer = (
+    threadId: ThreadId,
+    input: ChatSendInput,
+    error: string,
+  ): void => {
+    set((state) => {
+      const current = state.chatThreads[threadId];
+      if (current?.pendingComposerSend?.messageId !== input.messageId) return state;
+      return {
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: {
+            ...current,
+            pendingComposerSend: undefined,
+            composerSubmission: undefined,
+            optimisticMessage: undefined,
+            mutation: undefined,
+            draft: input.composerDraft!.text,
+            draftDocument: input.composerDraft!.document,
+            draftDirty: true,
+            error,
+            sendStartedAt: undefined,
+            sendAnchorMessageId: undefined,
+          },
+        },
+      };
+    });
+    scheduleChatDraftSave(threadId);
+  };
+
+  /** Restore only while the local editor is reserved; Runtime checks the durable draft revision too. */
+  const reconcileDurableComposer = (threadId: ThreadId): void => {
+    const current = get().chatThreads[threadId];
+    const submissions = current?.snapshot?.thread.composerSubmissions;
+    if (!current || !submissions) return;
+    const preparing = submissions.find((s) => !s.wasQueued && s.status === 'preparing');
+    if (
+      preparing &&
+      !current.optimisticMessage &&
+      !current.snapshot?.messages.some((m) => m.id === preparing.messageId)
+    ) {
+      set((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: {
+            ...state.chatThreads[threadId]!,
+            optimisticMessage: {
+              id: preparing.messageId,
+              threadId,
+              ordinal: current.snapshot!.thread.nextOrdinal,
+              role: 'user',
+              source: 'user',
+              stream: 'assistant',
+              content: preparing.content,
+              document: preparing.document,
+              status: 'pending',
+              createdAt: preparing.createdAt,
+              updatedAt: preparing.createdAt,
+            },
+          },
+        },
+      }));
+    }
+    const queuedOptimistic = submissions.some(
+      (s) => s.status === 'queued' && s.messageId === current.optimisticMessage?.id,
+    );
+    if (queuedOptimistic)
+      set((state) => ({
+        chatScrollByThread: {
+          ...state.chatScrollByThread,
+          [threadId]: current.pendingComposerSend?.previousScroll ?? { followOutput: false },
+        },
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: {
+            ...state.chatThreads[threadId]!,
+            optimisticMessage: undefined,
+            sendStartedAt: undefined,
+            sendAnchorMessageId: undefined,
+          },
+        },
+      }));
+    const pending = current.pendingComposerSend;
+    if (pending && submissions.some((s) => s.messageId === pending.messageId)) {
+      set((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: {
+            ...state.chatThreads[threadId]!,
+            pendingComposerSend: { ...pending, persisted: true },
+            composerSubmission: undefined,
+          },
+        },
+      }));
+    }
+    set((state) => {
+      const latest = state.chatThreads[threadId]!;
+      const busy = isChatComposerSubmitting(latest);
+      return {
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: {
+            ...latest,
+            mutation: busy ? 'send' : latest.mutation === 'send' ? undefined : latest.mutation,
+            error: submissions.find((s) => s.error)?.error ?? latest.error,
+          },
+        },
+      };
+    });
+    if (composerRecoveries.has(threadId)) return;
+    const failure = submissions.find((s) => s.recovery === 'pending');
+    if (!failure) return;
+    const latest = get().chatThreads[threadId]!;
+    const retain =
+      hasChatDraftContent(latest.draft, latest.draftDocument) ||
+      Boolean(
+        latest.pendingComposerSend && latest.pendingComposerSend.messageId !== failure.messageId,
+      ) ||
+      submissions.some(
+        (s) =>
+          s.commandId !== failure.commandId &&
+          !s.wasQueued &&
+          ['preparing', 'starting'].includes(s.status),
+      );
+    if (!retain)
+      set((state) => ({
+        chatThreads: {
+          ...state.chatThreads,
+          [threadId]: {
+            ...state.chatThreads[threadId]!,
+            composerRecovery: failure.commandId,
+            mutation: 'send',
+          },
+        },
+      }));
+    // Defer the operation so its ownership is installed before snapshot/event callbacks run.
+    const recover = async (): Promise<void> => {
+      let settled = false;
+      try {
+        // A locally empty editor can still have a dirty clear or an older save in flight.
+        // Finish that edit before Runtime decides whether the Composer is available.
+        if (!retain) {
+          await flushChatDraft(threadId);
+          const current = get().chatThreads[threadId];
+          if (!current) {
+            settled = true;
+            return;
+          }
+          if (current.draftDirty)
+            throw new Error('The current draft could not be saved before message recovery.');
+        }
+        let restoreToComposer = !retain;
+        let snapshot: ChatThreadSnapshot;
+        try {
+          snapshot = await window.hearth.chat.restoreSubmission({
+            threadId,
+            commandId: failure.commandId,
+            expectedDraftRevision: get().chatThreads[threadId]!.snapshot!.thread.draftRevision,
+            retain,
+          });
+        } catch (reason) {
+          // A lost response must not release the editor before its durable outcome is known.
+          const result = await window.hearth.chat.getSubmission({
+            threadId,
+            commandId: failure.commandId,
+          });
+          if (result.submission?.recovery === 'pending') {
+            const retainFailure =
+              retain ||
+              hasChatDraftContent(
+                result.snapshot.thread.draft,
+                result.snapshot.thread.draftDocument,
+              );
+            restoreToComposer = !retainFailure;
+            snapshot = await window.hearth.chat.restoreSubmission({
+              threadId,
+              commandId: failure.commandId,
+              expectedDraftRevision: result.snapshot.thread.draftRevision,
+              retain: retainFailure,
+            });
+          } else if (['restored', 'retained'].includes(result.submission?.recovery ?? '')) {
+            restoreToComposer = !retain && result.submission?.recovery === 'restored';
+            snapshot = result.snapshot;
+          } else throw reason;
+        }
+        settled = true;
+        const stillCurrent = get().chatThreads[threadId];
+        if (!stillCurrent) return;
+        if (restoreToComposer && stillCurrent.composerRecovery === failure.commandId) {
+          set((state) => ({
+            chatThreads: {
+              ...state.chatThreads,
+              [threadId]: {
+                ...state.chatThreads[threadId]!,
+                draft: snapshot.thread.draft,
+                draftDocument: snapshot.thread.draftDocument,
+                draftDirty: false,
+                optimisticMessage:
+                  state.chatThreads[threadId]?.optimisticMessage?.id === failure.messageId
+                    ? undefined
+                    : state.chatThreads[threadId]?.optimisticMessage,
+                error: failure.error,
+                sendStartedAt: undefined,
+                sendAnchorMessageId: undefined,
+              },
+            },
+          }));
+        }
+        applyChatSnapshot(snapshot);
+      } catch (reason) {
+        set((state) =>
+          state.chatThreads[threadId]
+            ? {
+                chatThreads: {
+                  ...state.chatThreads,
+                  [threadId]: {
+                    ...state.chatThreads[threadId]!,
+                    error: errorMessage(reason),
+                  },
+                },
+              }
+            : state,
+        );
+      } finally {
+        composerRecoveries.delete(threadId);
+        set((state) => {
+          const stateThread = state.chatThreads[threadId];
+          if (!settled || !stateThread || stateThread.composerRecovery !== failure.commandId)
+            return state;
+          const next = { ...stateThread, composerRecovery: undefined };
+          return {
+            chatThreads: {
+              ...state.chatThreads,
+              [threadId]: {
+                ...next,
+                mutation: isChatComposerSubmitting(next) ? 'send' : undefined,
+              },
+            },
+          };
+        });
+        if (!settled) {
+          setTimeout(() => {
+            const current = get().chatThreads[threadId];
+            if (!current || composerRecoveries.has(threadId)) return;
+            if (!retain && current.composerRecovery !== failure.commandId) return;
+            const retry = Promise.resolve().then(recover);
+            composerRecoveries.set(threadId, retry);
+          }, 1_000);
+        }
+      }
+    };
+    const operation = Promise.resolve().then(recover);
+    composerRecoveries.set(threadId, operation);
+  };
+
+  /** Rolls back startup failures without restoring drafts after an accepted Provider turn fails. */
+  const reconcileComposerSubmissions = (threadId: ThreadId): void => {
+    const durable = get().chatThreads[threadId]?.snapshot?.thread.composerSubmissions !== undefined;
+    if (durable) reconcileDurableComposer(threadId);
+    let restored = false;
+    set((state) => {
+      const current = state.chatThreads[threadId];
+      if (!current) return state;
+      const submission = durable ? undefined : current.composerSubmission;
+      const message = submission
+        ? current.snapshot?.messages.find(({ id }) => id === submission.messageId)
+        : undefined;
+      let next = current;
+      if (message?.status === 'failed' && !message.turnId && submission) {
+        restored =
+          (!current.pendingComposerSend ||
+            current.pendingComposerSend.messageId === submission.messageId) &&
+          !hasChatDraftContent(current.draft, current.draftDocument);
+        next = {
+          ...current,
+          composerSubmission: undefined,
+          optimisticMessage: undefined,
+          sendStartedAt: undefined,
+          sendAnchorMessageId: undefined,
+          // Another pending send owns the empty Composer until its acceptance or rollback.
+          // Keep this failure visible whenever newer input prevents recovery.
+          ...(restored
+            ? {
+                failedComposerMessageIds: [...(current.failedComposerMessageIds ?? []), message.id],
+                draft: submission.draft,
+                draftDocument: submission.document,
+                draftDirty: true,
+              }
+            : {}),
+          error: 'The message could not be sent. Please try again.',
+        };
+      } else if (message?.turnId) {
+        next = { ...current, composerSubmission: undefined };
+      }
+      if (next.snapshot && next.failedComposerMessageIds?.length) {
+        const hidden = new Set(next.failedComposerMessageIds);
+        const messages = next.snapshot.messages.filter(({ id }) => !hidden.has(id));
+        if (messages.length !== next.snapshot.messages.length)
+          next = { ...next, snapshot: { ...next.snapshot, messages } };
+      }
+      return next !== current ? { chatThreads: { ...state.chatThreads, [threadId]: next } } : state;
+    });
+    if (restored) scheduleChatDraftSave(threadId);
   };
 
   /** Evicts only reloadable history; drafts, disclosure state, anchors, and watermarks survive. */
@@ -1386,8 +1860,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
       });
       try {
         while (get().chatThreads[threadId]?.draftDirty) {
-          const value = get().chatThreads[threadId]!.draft;
-          const document = get().chatThreads[threadId]!.draftDocument;
+          const submission = get().chatThreads[threadId]!.pendingComposerSend;
+          // Durable acceptance transfers ownership away from the local submission backup.
+          const pending = submission?.persisted ? undefined : submission;
+          const value = pending ? pending.draft : get().chatThreads[threadId]!.draft;
+          const document = pending ? pending.document : get().chatThreads[threadId]!.draftDocument;
+          const failedComposerMessageIds = get().chatThreads[threadId]!.failedComposerMessageIds;
           const expectedDraftRevision = get().chatThreads[threadId]!.snapshot?.thread.draftRevision;
           if (expectedDraftRevision === undefined) return;
           const snapshot = await window.hearth.chat.updateDraft({
@@ -1395,11 +1873,24 @@ export const useAppStore = create<AppStore>()((set, get) => {
             draft: value,
             document,
             expectedDraftRevision,
+            failedComposerMessageIds,
           });
           applyChatSnapshot(snapshot);
           set((state) => {
             const current = state.chatThreads[threadId];
-            if (!current || current.draft !== value || current.draftDocument !== document)
+            if (
+              !current ||
+              !(
+                (current.draft === value && current.draftDocument === document) ||
+                (pending &&
+                  current.pendingComposerSend?.messageId === pending.messageId &&
+                  current.draft === '' &&
+                  current.draftDocument === undefined)
+              ) ||
+              current.failedComposerMessageIds?.some(
+                (id) => !failedComposerMessageIds?.includes(id),
+              )
+            )
               return state;
             return {
               chatThreads: {
@@ -1470,8 +1961,18 @@ export const useAppStore = create<AppStore>()((set, get) => {
           const current = chatThreads[thread.id];
           chatThreads[thread.id] = {
             ...current,
-            draft: current?.draftDirty ? current.draft : thread.draft,
-            draftDocument: current?.draftDirty ? current.draftDocument : thread.draftDocument,
+            draft:
+              current?.draftDirty ||
+              current?.mutation === 'send' ||
+              isChatComposerSubmitting(current)
+                ? current.draft
+                : thread.draft,
+            draftDocument:
+              current?.draftDirty ||
+              current?.mutation === 'send' ||
+              isChatComposerSubmitting(current)
+                ? current.draftDocument
+                : thread.draftDocument,
             draftDirty: current?.draftDirty ?? false,
             draftSaving: current?.draftSaving ?? false,
             loading: current?.loading ?? false,
@@ -2132,10 +2633,22 @@ export const useAppStore = create<AppStore>()((set, get) => {
                   ? current.dismissedPlanMessageId
                   : undefined,
               snapshot: nextSnapshot,
-              draft: current?.draftDirty ? current.draft : event.thread.draft,
-              draftDocument: current?.draftDirty
-                ? current.draftDocument
-                : event.thread.draftDocument,
+              failedComposerMessageIds: mergeFailedComposerMessageIds(
+                current?.failedComposerMessageIds,
+                event.thread.failedComposerMessageIds,
+              ),
+              draft:
+                current?.draftDirty ||
+                current?.mutation === 'send' ||
+                isChatComposerSubmitting(current)
+                  ? current.draft
+                  : event.thread.draft,
+              draftDocument:
+                current?.draftDirty ||
+                current?.mutation === 'send' ||
+                isChatComposerSubmitting(current)
+                  ? current.draftDocument
+                  : event.thread.draftDocument,
               draftDirty: current?.draftDirty ?? false,
               draftSaving: current?.draftSaving ?? false,
               loading: current?.loading ?? false,
@@ -2158,6 +2671,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           },
         };
       });
+      reconcileComposerSubmissions(event.threadId);
       reconcilePlanSubmissions();
       if ((event.invalidate || appendMismatch) && get().chatThreads[event.threadId]?.snapshot)
         void refreshChatThread(event.threadId).catch(() => undefined);
@@ -2321,6 +2835,11 @@ export const useAppStore = create<AppStore>()((set, get) => {
         set((state) => {
           const latest = state.chatThreads[threadId];
           if (!latest?.snapshot) return state;
+          const failedComposerMessageIds = mergeFailedComposerMessageIds(
+            latest.failedComposerMessageIds,
+            page.thread.failedComposerMessageIds,
+          );
+          const hidden = new Set(failedComposerMessageIds);
           const messageIds = new Set(latest.snapshot.messages.map(({ id }) => id));
           const activityIds = new Set(latest.snapshot.activities.map(({ id }) => id));
           return {
@@ -2329,6 +2848,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
               [threadId]: {
                 ...latest,
                 loading: false,
+                failedComposerMessageIds,
                 snapshot: {
                   ...latest.snapshot,
                   thread:
@@ -2336,8 +2856,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
                       ? latest.snapshot.thread
                       : page.thread,
                   messages: [
-                    ...page.messages.filter(({ id }) => !messageIds.has(id)),
-                    ...latest.snapshot.messages,
+                    ...page.messages.filter(({ id }) => !messageIds.has(id) && !hidden.has(id)),
+                    ...latest.snapshot.messages.filter(({ id }) => !hidden.has(id)),
                   ],
                   activities: [
                     ...page.activities.filter(({ id }) => !activityIds.has(id)),
@@ -2495,7 +3015,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
     setChatDraft(threadId, draft, document) {
       if (
         get().chatThreads[threadId]?.mutation === 'move' ||
-        get().chatThreads[threadId]?.mutation === 'send'
+        get().chatThreads[threadId]?.mutation === 'send' ||
+        isChatComposerSubmitting(get().chatThreads[threadId])
       )
         return;
       set((state) => ({
@@ -2525,20 +3046,25 @@ export const useAppStore = create<AppStore>()((set, get) => {
         )?.id;
         if (tabId) void get().pinTab(tabId);
       }
-      const existing = chatDraftTimers.get(threadId);
-      if (existing !== undefined) globalThis.clearTimeout(existing);
-      chatDraftTimers.set(
-        threadId,
-        globalThis.setTimeout(() => {
-          chatDraftTimers.delete(threadId);
-          void flushChatDraft(threadId).catch(() => undefined);
-        }, 350),
-      );
+      scheduleChatDraftSave(threadId);
     },
 
     flushChatDraft,
 
     async flushAllChatDrafts() {
+      for (const [id, current] of Object.entries(get().chatThreads)) {
+        const pending = current.pendingComposerSend;
+        if (pending?.input && (!pending.persisted || pending.cancelling)) {
+          await chatDraftFlushes.get(id as ThreadId);
+          if (pending.cancelling) {
+            await cancelPendingComposer(id as ThreadId, pending.input);
+            await get().interruptChatThread(id as ThreadId);
+          } else {
+            await reconcileComposerTransport(id as ThreadId, pending.input);
+          }
+        }
+      }
+      await Promise.all([...composerRecoveries.values()]);
       const threadIds = Object.entries(get().chatThreads)
         .filter(([, state]) => state.draftDirty || state.draftSaving)
         .map(([threadId]) => threadId as ThreadId);
@@ -2828,14 +3354,20 @@ export const useAppStore = create<AppStore>()((set, get) => {
           !document?.files?.length &&
           !document?.contexts.length) ||
         current.mutation ||
+        isChatComposerSubmitting(current) ||
         current.planSubmission ||
         (current.status === 'running' && Boolean(document?.sourcePlan))
       )
         return;
+      const persistRecovery =
+        current.failedComposerMessageIds?.some(
+          (id) => !current.snapshot!.thread.failedComposerMessageIds?.includes(id),
+        ) ?? false;
       const queueSubmission =
         current.status === 'running' || Boolean(current.snapshot.thread.messageQueue?.items.length);
       const previousScroll = get().chatScrollByThread[threadId];
       const messageId = crypto.randomUUID() as ChatMessageId;
+      const commandId = crypto.randomUUID() as ChatCommandId;
       const sendStartedAt = new Date().toISOString();
       const optimisticMessage: ChatMessage = {
         id: messageId,
@@ -2850,6 +3382,17 @@ export const useAppStore = create<AppStore>()((set, get) => {
         createdAt: sendStartedAt,
         updatedAt: sendStartedAt,
       };
+      const submissionInput: ChatSendInput = {
+        commandId,
+        threadId,
+        messageId,
+        content: content ?? '',
+        document: submittedDocument,
+        createdAt: sendStartedAt,
+        allowQueue: !document?.sourcePlan,
+        composerDraft: { text: current.draft, document },
+        expectedDraftRevision: current.snapshot.thread.draftRevision,
+      };
       const tabId = get().workspaceSession?.tabs.find(
         (tab) => tab.kind === 'chat' && tab.threadId === threadId,
       )?.id;
@@ -2860,6 +3403,19 @@ export const useAppStore = create<AppStore>()((set, get) => {
             ...state.chatThreads[threadId]!,
             mutation: 'send',
             error: undefined,
+            draft: '',
+            draftDocument: undefined,
+            draftDirty: persistRecovery,
+            pendingComposerSend: {
+              messageId,
+              draft: current.draft,
+              document,
+              input: submissionInput,
+              previousScroll,
+            },
+            composerSubmission: queueSubmission
+              ? current.composerSubmission
+              : { messageId, draft: current.draft, document },
             optimisticMessage: queueSubmission ? undefined : optimisticMessage,
             sendStartedAt: queueSubmission ? current.sendStartedAt : sendStartedAt,
             sendAnchorMessageId: queueSubmission ? current.sendAnchorMessageId : messageId,
@@ -2886,23 +3442,37 @@ export const useAppStore = create<AppStore>()((set, get) => {
         const draftTimer = chatDraftTimers.get(threadId);
         if (draftTimer !== undefined) globalThis.clearTimeout(draftTimer);
         chatDraftTimers.delete(threadId);
-        await flushChatDraft(threadId);
+        // Recovery saves read pendingComposerSend so the durable backup remains intact
+        // until Runtime atomically accepts the command and clears its draft.
+        if (persistRecovery) await flushChatDraft(threadId);
+        else await chatDraftFlushes.get(threadId);
         const latest = get().chatThreads[threadId];
-        const expectedDraftRevision =
-          latest?.draft === current.draft &&
-          JSON.stringify(latest.draftDocument) === JSON.stringify(document)
-            ? latest.snapshot?.thread.draftRevision
-            : current.snapshot.thread.draftRevision;
-        const result = await window.hearth.chat.send({
-          commandId: crypto.randomUUID() as ChatCommandId,
-          threadId,
-          messageId,
-          content: content ?? '',
-          document: submittedDocument,
-          createdAt: sendStartedAt,
-          allowQueue: !document?.sourcePlan,
-          expectedDraftRevision,
-        });
+        if (
+          persistRecovery &&
+          current.failedComposerMessageIds?.some(
+            (id) => !latest?.snapshot?.thread.failedComposerMessageIds?.includes(id),
+          )
+        )
+          throw new Error('The recovered draft could not be saved. Please try again.');
+        const expectedDraftRevision = latest?.draftDirty
+          ? current.snapshot.thread.draftRevision
+          : latest?.snapshot?.thread.draftRevision;
+        const pending = get().chatThreads[threadId]?.pendingComposerSend;
+        if (pending?.messageId !== messageId || pending.cancelling) return;
+        submissionInput.expectedDraftRevision = expectedDraftRevision;
+        const result = await window.hearth.chat.send(submissionInput);
+        if (result.disposition === 'rejected') {
+          restoreUnregisteredComposer(
+            threadId,
+            submissionInput,
+            result.error ?? 'The message could not be sent.',
+          );
+          return;
+        }
+        if (result.disposition === 'preparing') {
+          await reconcileComposerTransport(threadId, submissionInput);
+          return;
+        }
         if (result.disposition === 'queued') {
           set((state) => {
             // Dispatch events can arrive before the enqueue acknowledgment.
@@ -2916,6 +3486,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
                 ...state.chatThreads,
                 [threadId]: {
                   ...state.chatThreads[threadId]!,
+                  composerSubmission: undefined,
                   optimisticMessage: undefined,
                   sendStartedAt: current.sendStartedAt,
                   sendAnchorMessageId: current.sendAnchorMessageId,
@@ -2928,44 +3499,116 @@ export const useAppStore = create<AppStore>()((set, get) => {
             };
           });
         }
-        set((state) => ({
-          chatThreads: {
-            ...state.chatThreads,
-            [threadId]: {
-              ...state.chatThreads[threadId]!,
-              ...(state.chatThreads[threadId]?.draft === current.draft &&
-              JSON.stringify(state.chatThreads[threadId]?.draftDocument) ===
-                JSON.stringify(document)
-                ? { draft: '', draftDocument: undefined, draftDirty: false }
-                : {}),
-            },
-          },
-        }));
-        if (result.disposition === 'queued') await refreshChatThread(threadId);
+        if (result.disposition === 'queued')
+          await refreshChatThread(threadId).catch(() => undefined);
       } catch (reason) {
+        if (typeof window.hearth.chat.getSubmission === 'function') {
+          try {
+            await reconcileComposerTransport(threadId, submissionInput);
+          } catch {
+            set((state) =>
+              state.chatThreads[threadId]
+                ? {
+                    chatThreads: {
+                      ...state.chatThreads,
+                      [threadId]: {
+                        ...state.chatThreads[threadId]!,
+                        error: 'Waiting for confirmation of the submitted message.',
+                      },
+                    },
+                  }
+                : state,
+            );
+            scheduleComposerReconciliation(threadId);
+          }
+          return;
+        }
         set((state) => ({
           chatThreads: {
             ...state.chatThreads,
             [threadId]: {
               ...state.chatThreads[threadId]!,
+              composerSubmission:
+                state.chatThreads[threadId]?.composerSubmission?.messageId === messageId
+                  ? undefined
+                  : state.chatThreads[threadId]?.composerSubmission,
               optimisticMessage: undefined,
+              sendStartedAt: queueSubmission
+                ? state.chatThreads[threadId]?.sendStartedAt
+                : current.sendStartedAt,
+              sendAnchorMessageId: queueSubmission
+                ? state.chatThreads[threadId]?.sendAnchorMessageId
+                : current.sendAnchorMessageId,
+              ...(!hasChatDraftContent(
+                state.chatThreads[threadId]?.draft ?? '',
+                state.chatThreads[threadId]?.draftDocument,
+              )
+                ? { draft: current.draft, draftDocument: document, draftDirty: true }
+                : {}),
               error: errorMessage(reason),
             },
           },
         }));
+        if (!queueSubmission)
+          set((state) => ({
+            chatScrollByThread: {
+              ...state.chatScrollByThread,
+              [threadId]: previousScroll ?? { followOutput: false },
+            },
+          }));
+        scheduleChatDraftSave(threadId);
         await refreshChatThread(threadId).catch(() => undefined);
       } finally {
-        set((state) => ({
-          chatThreads: {
-            ...state.chatThreads,
-            [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined },
-          },
-        }));
+        set((state) => {
+          const latest = state.chatThreads[threadId];
+          if (latest?.pendingComposerSend?.messageId !== messageId) return state;
+          if (typeof window.hearth.chat.getSubmission === 'function') return state;
+          return {
+            chatThreads: {
+              ...state.chatThreads,
+              [threadId]: { ...latest, pendingComposerSend: undefined, mutation: undefined },
+            },
+          };
+        });
       }
     },
 
     async interruptChatThread(threadId) {
       const current = get().chatThreads[threadId];
+      const pending = current?.pendingComposerSend;
+      if (pending?.input && typeof window.hearth.chat.cancelSubmission === 'function') {
+        if (pending.cancelling) return;
+        set((state) => ({
+          chatThreads: {
+            ...state.chatThreads,
+            [threadId]: {
+              ...state.chatThreads[threadId]!,
+              pendingComposerSend: { ...pending, cancelling: true },
+            },
+          },
+        }));
+        try {
+          await cancelPendingComposer(threadId, pending.input);
+        } catch (reason) {
+          set((state) =>
+            state.chatThreads[threadId]
+              ? {
+                  chatThreads: {
+                    ...state.chatThreads,
+                    [threadId]: {
+                      ...state.chatThreads[threadId]!,
+                      error: errorMessage(reason),
+                      pendingComposerSend: { ...pending, cancelling: true },
+                    },
+                  },
+                }
+              : state,
+          );
+          scheduleComposerReconciliation(threadId);
+          return;
+        }
+      }
+
       if (current?.mutation === 'interrupt') return;
       if (current)
         set((state) => ({
@@ -2973,7 +3616,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
             ...state.chatThreads,
             [threadId]: {
               ...state.chatThreads[threadId]!,
-              mutation: 'interrupt',
+              // Stop must not release the Composer while a send still owns its draft backup.
+              mutation: state.chatThreads[threadId]!.pendingComposerSend ? 'send' : 'interrupt',
               error: undefined,
             },
           },
@@ -2989,13 +3633,20 @@ export const useAppStore = create<AppStore>()((set, get) => {
             },
           }));
       } finally {
-        if (get().chatThreads[threadId])
-          set((state) => ({
+        set((state) => {
+          const latest = state.chatThreads[threadId];
+          if (latest?.mutation !== 'interrupt') return state;
+          if (isChatComposerSubmitting(latest))
+            return {
+              chatThreads: { ...state.chatThreads, [threadId]: { ...latest, mutation: 'send' } },
+            };
+          return {
             chatThreads: {
               ...state.chatThreads,
-              [threadId]: { ...state.chatThreads[threadId]!, mutation: undefined },
+              [threadId]: { ...latest, mutation: undefined },
             },
-          }));
+          };
+        });
       }
     },
 

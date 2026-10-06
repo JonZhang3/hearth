@@ -540,6 +540,12 @@ export class RuntimeHost {
         return this.chat.updateDraft(request.params);
       case 'chat.queue.action':
         return this.chat.manageMessageQueue(request.params);
+      case 'chat.submission.get':
+        return this.chat.getSubmission(request.params);
+      case 'chat.submission.cancel':
+        return this.chat.cancelSubmission(request.params);
+      case 'chat.submission.restore':
+        return this.chat.restoreSubmission(request.params);
       case 'chat.turn.start':
         return this.chat.send(request.params);
       case 'chat.turn.interrupt':
