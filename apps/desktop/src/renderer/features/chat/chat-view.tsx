@@ -29,6 +29,7 @@ import {
   ArrowDown01Icon,
   ArrowRight01Icon,
   Attachment01Icon,
+  Cancel01Icon,
   CancelCircleIcon,
   CheckmarkCircle02Icon,
   ComputerTerminal01Icon,
@@ -2121,6 +2122,7 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                 />
                                 {snapshot.thread.interactionMode === 'plan' ? (
                                   <BubbleBurst
+                                    animateEnter
                                     className="text-blue-600 dark:text-blue-400"
                                     disabled={interactionModePending}
                                     onBurst={() =>
@@ -2134,12 +2136,12 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                       <Tooltip>
                                         <TooltipTrigger asChild>
                                           <Button
-                                            variant="ghost"
+                                            variant="secondary"
                                             size="icon-sm"
-                                            className="rounded-full bg-muted text-current hover:text-current"
+                                            className="relative rounded-full bg-muted text-current hover:text-current"
                                             disabled={interactionModePending || bursting}
                                             onClick={burst}
-                                            aria-label={t('chatComposer.exitPlanMode')}
+                                            aria-label={t('chatComposer.exitPlanModeLabel')}
                                             aria-pressed="true"
                                           >
                                             <HugeiconsIcon
@@ -2147,6 +2149,13 @@ function ChatViewContent({ tab, onViewportReady }: { tab: ChatTab; onViewportRea
                                               className="size-4"
                                               aria-hidden="true"
                                             />
+                                            <span
+                                              className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-background text-foreground opacity-0 transition-opacity duration-150 group-hover/button:opacity-100 group-focus-visible/button:opacity-100 motion-reduce:transition-none"
+                                              style={{ transitionTimingFunction: EASE_OUT_CSS }}
+                                              aria-hidden="true"
+                                            >
+                                              <HugeiconsIcon icon={Cancel01Icon} />
+                                            </span>
                                           </Button>
                                         </TooltipTrigger>
                                         <TooltipContent side="top">

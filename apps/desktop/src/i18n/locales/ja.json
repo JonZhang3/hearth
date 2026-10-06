@@ -225,6 +225,7 @@
     "init": "初期化",
     "planModeDescription": "まず調査して計画を提案",
     "exitPlanMode": "プランモードを終了",
+    "exitPlanModeLabel": "プランモードを終了",
     "initDescription": "エージェントに AGENTS.md の作成を依頼",
     "mcp": "MCP サーバー",
     "mcpDescription": "MCP サーバーの状態を表示",

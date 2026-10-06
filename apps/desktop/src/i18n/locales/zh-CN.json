@@ -225,6 +225,7 @@
     "init": "初始化",
     "planModeDescription": "先调研并提出计划",
     "exitPlanMode": "计划模式",
+    "exitPlanModeLabel": "退出计划模式",
     "initDescription": "让 agent 创建 AGENTS.md",
     "mcp": "MCP 服务器",
     "mcpDescription": "查看 MCP 服务器状态",

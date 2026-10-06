@@ -225,6 +225,7 @@
     "init": "Init",
     "planModeDescription": "Research and propose a plan first",
     "exitPlanMode": "Exit plan mode",
+    "exitPlanModeLabel": "Exit plan mode",
     "initDescription": "Ask the agent to create an AGENTS.md",
     "mcp": "MCP servers",
     "mcpDescription": "Show MCP server status",

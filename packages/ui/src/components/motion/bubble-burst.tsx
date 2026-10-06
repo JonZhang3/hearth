@@ -31,6 +31,8 @@ export interface BubbleBurstProps {
   children: (state: BubbleBurstRenderState) => ReactNode;
   /** Runs after the decorative burst finishes, or immediately when reduced motion is enabled. */
   onBurst: () => void | Promise<void>;
+  /** Fades and scales the control in on mount, unless reduced motion is enabled. */
+  animateEnter?: boolean;
   disabled?: boolean;
   className?: string;
 }
@@ -41,7 +43,13 @@ const wait = (duration: number) =>
   });
 
 /** Adds a replayable bubble-pop effect around an arbitrary interactive control. */
-export function BubbleBurst({ children, onBurst, disabled = false, className }: BubbleBurstProps) {
+export function BubbleBurst({
+  children,
+  onBurst,
+  animateEnter = false,
+  disabled = false,
+  className,
+}: BubbleBurstProps) {
   const reduce = useReducedMotion();
   const [bursting, setBursting] = useState(false);
   const burstingRef = useRef(false);
@@ -73,7 +81,13 @@ export function BubbleBurst({ children, onBurst, disabled = false, className }: 
   }, [disabled, onBurst, reduce]);
 
   return (
-    <span className={cn('relative inline-flex shrink-0', className)} data-bursting={bursting}>
+    <motion.span
+      className={cn('relative inline-flex shrink-0', className)}
+      data-bursting={bursting}
+      initial={animateEnter && !reduce ? { opacity: 0, scale: 0.8 } : false}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ duration: reduce ? 0 : 0.2, ease: EASE_OUT }}
+    >
       <motion.span
         className="inline-flex"
         animate={
@@ -134,6 +148,6 @@ export function BubbleBurst({ children, onBurst, disabled = false, className }: 
           </motion.span>
         ) : null}
       </AnimatePresence>
-    </span>
+    </motion.span>
   );
 }
