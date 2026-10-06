@@ -1,5 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DEFAULT_WORKSPACE_SIDEBAR_WIDTH } from '@hearth/core';
 
 import {
   MIN_WORKSPACE_SIDEBAR_WIDTH,
@@ -166,6 +167,9 @@ export function WorkspaceToolsResizeHandle({
       onPointerUp={finishPointerResize}
       onPointerCancel={finishPointerResize}
       onLostPointerCapture={finishPointerResize}
+      onDoubleClick={() =>
+        onWidthCommit(clampWorkspaceSidebarWidth(DEFAULT_WORKSPACE_SIDEBAR_WIDTH, maxWidth))
+      }
       onKeyDown={handleKeyDown}
     />
   );
