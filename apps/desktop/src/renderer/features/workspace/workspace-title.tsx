@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Tick02Icon } from '@hugeicons/core-free-icons';
-import type { ProjectWithWorkspaces, Workspace, WorkspaceId } from '@hearth/contracts';
+import { GitBranchIcon, Tick02Icon } from '@hugeicons/core-free-icons';
+import type {
+  ProjectIconImage,
+  ProjectWithWorkspaces,
+  Workspace,
+  WorkspaceId,
+} from '@hearth/contracts';
 import {
   MorphPopover,
   MorphPopoverContent,
@@ -11,6 +16,7 @@ import {
   MorphPopoverTrigger,
 } from '@hearth/ui/components/motion/popover-morph';
 import { cn } from '@hearth/ui/lib/utils';
+import { ProjectIconView } from '../projects/project-icon';
 
 export function workspaceDisplayName(workspace: Workspace): string {
   return (
@@ -46,6 +52,9 @@ export function WorkspaceTitle({
 }: WorkspaceTitleProps) {
   const { t } = useTranslation();
   const [projectOpen, setProjectOpen] = useState(false);
+  const [automaticProjectIcons, setAutomaticProjectIcons] = useState<
+    Record<string, ProjectIconImage | null>
+  >({});
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [pendingProjectId, setPendingProjectId] = useState<string>();
   const openingWorkspaceRef = useRef(false);
@@ -61,6 +70,31 @@ export function WorkspaceTitle({
   const selectedWorkspaceValue = availableWorkspaces.some(({ id }) => id === workspace.id)
     ? workspace.id
     : '';
+
+  useEffect(() => {
+    if (!projectOpen) return;
+    let active = true;
+    const missingIcons = projects.filter(
+      ({ project, workspaces }) =>
+        project.iconPreference.kind === 'automatic' &&
+        project.automaticIcon &&
+        !(project.id in automaticProjectIcons) &&
+        workspaces.some(({ availability }) => availability === 'available'),
+    );
+    if (missingIcons.length === 0) return;
+    void Promise.all(
+      missingIcons.map(
+        async ({ project }) =>
+          [project.id, await window.hearth.readProjectIcon(project.id).catch(() => null)] as const,
+      ),
+    ).then((entries) => {
+      if (active)
+        setAutomaticProjectIcons((current) => ({ ...current, ...Object.fromEntries(entries) }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [automaticProjectIcons, projectOpen, projects]);
 
   useEffect(
     () => () => {
@@ -129,6 +163,10 @@ export function WorkspaceTitle({
                     className="relative z-10 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[length:var(--ui-font-size)] outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() => openWorkspaceAfterProject(entry.project.id)}
                   >
+                    <ProjectIconView
+                      preference={entry.project.iconPreference}
+                      automatic={automaticProjectIcons[entry.project.id]}
+                    />
                     <span className="min-w-0 flex-1 truncate">{entry.project.name}</span>
                     <HugeiconsIcon
                       icon={Tick02Icon}
@@ -191,6 +229,11 @@ export function WorkspaceTitle({
                       onMove(candidate.id);
                     }}
                   >
+                    <HugeiconsIcon
+                      icon={GitBranchIcon}
+                      className="size-4 shrink-0"
+                      aria-hidden="true"
+                    />
                     <span className="min-w-0 flex-1 truncate">
                       {workspaceDisplayName(candidate)}
                     </span>
