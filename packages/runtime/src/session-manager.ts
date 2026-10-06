@@ -43,6 +43,7 @@ export type SessionStartInput = StartSessionInput & {
 
 export class SessionManager {
   private readonly residentIds = new Set<ThreadId>();
+  private readonly pendingCleanup = new Map<ThreadId, number>();
   constructor(
     private readonly providers: ProviderRegistry,
     private readonly storage: ProviderSessionStorage,
@@ -131,15 +132,30 @@ export class SessionManager {
     });
   }
 
-  async stop(threadId: ThreadId): Promise<void> {
+  /** Cleanup ownership survives projection changes caused by a failed recovery. */
+  cleanupRetryAt(threadId: ThreadId): number | undefined {
+    return this.pendingCleanup.get(threadId);
+  }
+
+  async stop(threadId: ThreadId, currentTime = Date.now()): Promise<void> {
     const session = this.requireStoredSession(threadId);
     const adapter = this.sessionAdapter(session);
     if (!adapter) {
+      this.pendingCleanup.delete(threadId);
       this.residentIds.delete(threadId);
       this.stopPersistedSession(session);
       return;
     }
-    await adapter.stopSession(threadId);
+    try {
+      await adapter.stopSession(threadId);
+    } catch (error) {
+      if (adapter.hasSession(threadId)) {
+        this.residentIds.add(threadId);
+        this.pendingCleanup.set(threadId, currentTime + 60_000);
+      }
+      throw error;
+    }
+    this.pendingCleanup.delete(threadId);
     this.residentIds.delete(threadId);
     this.storage.saveSession({
       ...session,
@@ -200,7 +216,7 @@ export class SessionManager {
 
   /** Restores or recreates the native Session needed by a new Chat turn. */
   async ensureReady(input: SessionStartInput & { threadId: ThreadId }): Promise<ProviderSession> {
-    const existing = this.storage.getSession(input.threadId);
+    let existing = this.storage.getSession(input.threadId);
     if (!existing) return this.start(input);
     const accountChanged =
       input.providerAccountId !== undefined &&
@@ -216,7 +232,18 @@ export class SessionManager {
         'PROVIDER_ACCOUNT_REMOVED',
         'This conversation uses a Provider account that has been removed. Change Provider or start a new conversation.',
       );
-    if (existingAdapter.hasSession(input.threadId)) {
+    if (
+      existingAdapter.hasSession(input.threadId) &&
+      existingAdapter.isSessionReady?.(input.threadId) === false
+    ) {
+      // Cleanup failure is not a native recovery failure. Keep its independent retry state.
+      await this.stop(input.threadId);
+      existing = this.storage.getSession(input.threadId) ?? existing;
+    }
+    if (
+      existingAdapter.hasSession(input.threadId) &&
+      (existingAdapter.isSessionReady?.(input.threadId) ?? true)
+    ) {
       this.residentIds.add(input.threadId);
       return existing;
     }
@@ -279,8 +306,10 @@ export class SessionManager {
     const sessions: ProviderSession[] = [];
     for (const id of this.residentIds) {
       const session = this.storage.getSession(id);
-      if (!session || !this.sessionAdapter(session)?.hasSession(id)) this.residentIds.delete(id);
-      else sessions.push(session);
+      if (!session || !this.sessionAdapter(session)?.hasSession(id)) {
+        this.residentIds.delete(id);
+        this.pendingCleanup.delete(id);
+      } else sessions.push(session);
     }
     return sessions;
   }
@@ -290,9 +319,14 @@ export class SessionManager {
     let stopped = 0;
     for (const session of this.residentSessions()) {
       if (!session.resumeCursor || session.activeTurnId) continue;
-      if (session.status !== 'ready' && session.status !== 'interrupted') continue;
-      if (currentTime - Date.parse(session.updatedAt) < maxIdleMs) continue;
-      await this.stop(session.threadId);
+      const retryAt = this.cleanupRetryAt(session.threadId);
+      if (retryAt !== undefined) {
+        if (currentTime < retryAt) continue;
+      } else {
+        if (session.status !== 'ready' && session.status !== 'interrupted') continue;
+        if (currentTime - Date.parse(session.updatedAt) < maxIdleMs) continue;
+      }
+      await this.stop(session.threadId, currentTime);
       stopped += 1;
     }
     return stopped;

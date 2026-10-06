@@ -283,6 +283,10 @@ export class CodexAdapter implements ProviderAdapter {
     return this.sessions.has(threadId);
   }
 
+  isSessionReady(threadId: ThreadId): boolean {
+    return this.sessions.get(threadId)?.client.isReady !== false && this.sessions.has(threadId);
+  }
+
   /** Checks the rollout's native file owner without resuming or subscribing to the Thread. */
   async inspectSessionAccess(
     session: ProviderSession,
@@ -568,7 +572,8 @@ export class CodexAdapter implements ProviderAdapter {
       installed = true;
       const client = this.createClient(process.cwd());
       const handleAbort = (): void => {
-        void client.close();
+        // The finally block awaits cleanup and retries an unsuccessful abort-time close.
+        void client.close().catch(() => undefined);
       };
       signal.addEventListener('abort', handleAbort, { once: true });
       try {
@@ -699,7 +704,7 @@ export class CodexAdapter implements ProviderAdapter {
         false,
         'codex',
       );
-    await this.stopSession(input.threadId).catch(() => undefined);
+    await this.stopSession(input.threadId);
     const client = this.createClient(input.cwd, input.threadId);
     try {
       await this.initialize(client);
@@ -1023,7 +1028,8 @@ export class CodexAdapter implements ProviderAdapter {
   ): Promise<ProviderDiscoveredSkill[]> {
     const client = this.createClient(input.cwd);
     const handleAbort = (): void => {
-      void client.close();
+      // The finally block awaits cleanup and retries an unsuccessful abort-time close.
+      void client.close().catch(() => undefined);
     };
     signal.addEventListener('abort', handleAbort, { once: true });
     try {

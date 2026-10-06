@@ -122,7 +122,7 @@ const AGENT_SUMMARY_MAX_LENGTH = 2_000;
 const SESSION_CLEANUP_INTERVAL_MS = 5_000;
 const CLOSED_SESSION_GRACE_MS = 60_000;
 const SESSION_CLEANUP_RETRY_MS = 60_000;
-const IDLE_SESSION_TIMEOUT_MS = 30 * 60_000;
+const IDLE_SESSION_TIMEOUT_MS = 5 * 60_000;
 
 /** Resolves persisted command metadata only while it still matches the submitted text. */
 export function activeNativeCommand(
@@ -3649,12 +3649,13 @@ export class ChatManager {
     const canStop = (threadId: ThreadId, openIds = openThreads): boolean => {
       const session = this.storage.getSession(threadId);
       const thread = this.storage.getChatThread(threadId);
+      const retryAt = this.sessions.cleanupRetryAt(threadId);
       if (
         this.closed ||
         !session?.resumeCursor ||
         session.activeTurnId ||
         !thread ||
-        !['ready', 'interrupted'].includes(session.status) ||
+        (retryAt === undefined && !['ready', 'interrupted'].includes(session.status)) ||
         thread.status === 'running' ||
         thread.activeTurnId ||
         thread.archiveOperation ||
@@ -3696,6 +3697,10 @@ export class ChatManager {
         this.closedSessionCandidates.delete(threadId);
         return false;
       }
+      if (retryAt !== undefined) {
+        this.closedSessionCandidates.delete(threadId);
+        return now >= retryAt;
+      }
       if (this.workspaceSnapshots && !openIds.has(threadId)) {
         const activityAt = `${session.updatedAt}:${thread.updatedAt}`;
         let candidate = this.closedSessionCandidates.get(threadId);
@@ -3725,6 +3730,7 @@ export class ChatManager {
         }
         if (!canStop(session.threadId)) continue;
         const candidate = this.closedSessionCandidates.get(session.threadId);
+        const retryAt = this.sessions.cleanupRetryAt(session.threadId);
         // The same queue order as send prevents reclamation from racing a newly accepted turn.
         await this.enqueue(session.threadId, async () => {
           const stillEligible = () =>
@@ -3734,10 +3740,17 @@ export class ChatManager {
           if (!shouldStop || !stillEligible()) return;
           // Provider shutdown can wait on processes or network cleanup. The Thread queue keeps
           // this conversation serialized without blocking durable commands for other Threads.
-          await this.sessions.stop(session.threadId);
+          const startedAt = Date.now();
+          await this.sessions.stop(session.threadId, now);
+          console.info('[session-reclamation] completed', {
+            threadId: session.threadId,
+            reason: retryAt !== undefined ? 'cleanup-retry' : candidate ? 'closed-tab' : 'idle',
+            durationMs: Date.now() - startedAt,
+          });
           this.closedSessionCandidates.delete(session.threadId);
           stopped++;
-        }).catch(() => {
+        }).catch((error: unknown) => {
+          console.warn('[session-reclamation] failed', { threadId: session.threadId, error });
           const candidate = this.closedSessionCandidates.get(session.threadId);
           if (candidate) candidate.retryAfter = now + SESSION_CLEANUP_RETRY_MS;
         });

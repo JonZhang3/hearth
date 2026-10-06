@@ -123,6 +123,8 @@ export interface ProviderAdapter {
   readonly skillCatalogMode?: 'file' | 'native';
   /** Reports whether this adapter currently owns the Thread's live runtime. */
   hasSession(threadId: ThreadId): boolean;
+  /** Whether a resident session can be reused; cleanup-only sessions must be recovered. */
+  isSessionReady?(threadId: ThreadId): boolean;
   /** Checks native ownership without starting or resuming the conversation. */
   inspectSessionAccess?(session: ProviderSession): Promise<ChatSessionAccessResult>;
   /** Discovers Composer resources without acquiring a conversation writer. */

@@ -1,4 +1,5 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { OwnedProcessTree } from '../../owned-process-tree';
 import { HearthRuntimeError } from '../../errors';
 import { CodexJsonRpcMessageSchema } from './protocol';
 import type {
@@ -25,9 +26,10 @@ export class CodexAppServerClient {
   private exitHandler?: ExitHandler;
   private closing = false;
   private closeTask?: Promise<void>;
-  private readonly termination: Promise<void>;
-  private resolveTermination!: () => void;
   private terminated = false;
+  private readonly processTree?: OwnedProcessTree;
+  private readonly identityReady: Promise<void>;
+  private identityError?: unknown;
 
   constructor(
     binaryPath: string,
@@ -40,11 +42,10 @@ export class CodexAppServerClient {
       cwd,
       env: environment,
       stdio: ['pipe', 'pipe', 'pipe'],
+      // Isolate owned tool descendants so shutdown can signal them after the leader exits.
+      detached: process.platform !== 'win32',
     });
-    // Observe termination for the entire process lifetime so close never waits for an event that already occurred.
-    this.termination = new Promise<void>((resolve) => {
-      this.resolveTermination = resolve;
-    });
+    if (this.child.pid) this.processTree = new OwnedProcessTree(this.child.pid);
     processRegistry?.track(this.child, owner);
     let buffered = '';
     this.child.stdout.setEncoding('utf8');
@@ -65,6 +66,10 @@ export class CodexAppServerClient {
       this.markTerminated();
       if (!this.closing) this.handleExit(new Error(`Codex app-server exited with code ${code}.`));
     });
+    // Capture before callers can issue protocol requests; failure is retried while the handle is live.
+    this.identityReady = this.captureIdentity().catch((error: unknown) => {
+      this.identityError = error;
+    });
   }
 
   onNotification(handler: NotificationHandler): void {
@@ -77,7 +82,15 @@ export class CodexAppServerClient {
     this.exitHandler = handler;
   }
 
-  request(method: string, params: unknown, timeoutMs = 30_000): Promise<unknown> {
+  async request(method: string, params: unknown, timeoutMs = 30_000): Promise<unknown> {
+    await this.ensureIdentity();
+    if (!this.isReady)
+      throw new HearthRuntimeError(
+        'CODEX_PROCESS_CLOSED',
+        'Codex app-server is closed.',
+        true,
+        'codex',
+      );
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
@@ -166,45 +179,131 @@ export class CodexAppServerClient {
     this.pending.clear();
   }
 
+  private captureIdentity(): Promise<void> {
+    return (
+      this.processTree?.initialize(
+        () => !this.terminated && this.child.exitCode === null && this.child.signalCode === null,
+      ) ?? Promise.resolve()
+    );
+  }
+
+  private async ensureIdentity(): Promise<void> {
+    await this.identityReady;
+    if (this.identityError !== undefined) {
+      await this.captureIdentity();
+      this.identityError = undefined;
+    }
+  }
+
+  /** A closing client retains cleanup ownership but cannot accept another turn. */
+  get isReady(): boolean {
+    return !this.closing && !this.terminated;
+  }
+
   async close(): Promise<void> {
     if (this.closeTask) return this.closeTask;
     this.closing = true;
     this.failAll(
       new HearthRuntimeError('CODEX_PROCESS_CLOSED', 'Codex app-server was closed.', true, 'codex'),
     );
-    if (this.child.stdin.writable) this.child.stdin.end();
     if (this.child.exitCode !== null || this.child.signalCode !== null) this.markTerminated();
-    this.closeTask = this.closeProcess();
+    this.closeTask = this.closeProcess().catch((error: unknown) => {
+      this.closeTask = undefined;
+      throw error;
+    });
     return this.closeTask;
   }
 
-  /** Terminates the process with a bounded graceful period and a bounded forced period. */
+  /** Closes the owned process group, including tools whose leader has already exited. */
   private async closeProcess(): Promise<void> {
-    if (this.terminated) return;
-    this.child.kill('SIGTERM');
-    if (await this.waitForTermination(2_000)) return;
-    this.child.kill('SIGKILL');
-    await this.waitForTermination(2_000);
+    const pid = this.child.pid;
+    if (!pid) return;
+    await this.ensureIdentity();
+    await this.processTree?.live();
+    if (this.child.stdin.writable) this.child.stdin.end();
+    await this.signalTree(pid, 'SIGTERM');
+    if (await this.waitForTreeExit(pid, 2_000)) return;
+    console.info('[codex-process] escalating shutdown', { pid });
+    await this.signalTree(pid, 'SIGKILL');
+    if (await this.waitForTreeExit(pid, 2_000)) return;
+    throw new HearthRuntimeError(
+      'CODEX_PROCESS_CLOSE_FAILED',
+      `Codex process tree ${pid} did not exit within the shutdown deadline.`,
+      true,
+      'codex',
+    );
   }
 
-  /** Waits for the construction-time termination signal without leaving a timer behind. */
-  private async waitForTermination(timeoutMs: number): Promise<boolean> {
-    if (this.terminated) return true;
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<false>((resolve) => {
-      timeout = setTimeout(() => resolve(false), timeoutMs);
-      timeout.unref();
-    });
-    const terminated = await Promise.race([this.termination.then(() => true as const), expired]);
-    if (timeout) clearTimeout(timeout);
-    return terminated;
+  private async signalTree(pid: number, signal: NodeJS.Signals): Promise<void> {
+    const live = (await this.processTree?.live()) ?? [];
+    if (process.platform === 'win32') {
+      // Capture before stdin EOF; descendants remain addressable if the root exits first.
+      for (const row of live.reverse()) {
+        await new Promise<void>((resolve, reject) => {
+          execFile(
+            'taskkill',
+            ['/PID', String(row.pid), '/T', '/F'],
+            { timeout: 2_000 },
+            (error) => {
+              if (!error) resolve();
+              else
+                this.processTree!.live().then((remaining) => {
+                  if (remaining.some((item) => item.pid === row.pid)) reject(error);
+                  else resolve();
+                }, reject);
+            },
+          );
+        });
+      }
+      return;
+    }
+    // Once the root identity is known, never signal a group through a recycled leader PID.
+    if (this.processTree?.hasCapturedRoot && live.some((row) => row.pid === pid))
+      this.signalGroup(pid, signal);
+    for (const row of live.reverse()) {
+      try {
+        process.kill(row.pid, signal);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      }
+    }
   }
 
-  /** Settles the shared termination signal exactly once for exit, signal, and spawn-error paths. */
+  private signalGroup(pid: number, signal: NodeJS.Signals): void {
+    try {
+      process.kill(-pid, signal);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+    }
+  }
+
+  private async waitForTreeExit(pid: number, timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    do {
+      const descendants = (await this.processTree?.live()) ?? [];
+      let groupAlive = false;
+      if (
+        process.platform !== 'win32' &&
+        this.processTree?.hasCapturedRoot &&
+        descendants.some((row) => row.pid === pid)
+      ) {
+        try {
+          process.kill(-pid, 0);
+          groupAlive = true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+        }
+      }
+      if (!descendants.length && !groupAlive) return true;
+      if (Date.now() >= deadline) return false;
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    } while (true);
+  }
+
+  /** Records exit and spawn failure before callers decide whether the client can be reused. */
   private markTerminated(): void {
     if (this.terminated) return;
     this.terminated = true;
-    this.resolveTermination();
   }
 
   private handleExit(error: Error): void {

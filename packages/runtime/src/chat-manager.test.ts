@@ -3590,8 +3590,8 @@ test('idle reclamation rechecks approvals and queued work, then resumes the same
     });
   try {
     await ready();
-    expect(await manager.cleanupIdleSessions(Date.parse(createdAt) + 29 * 60_000)).toBe(0);
-    const now = Date.parse(createdAt) + 31 * 60_000;
+    expect(await manager.cleanupIdleSessions(Date.parse(createdAt) + 5 * 60_000 - 1)).toBe(0);
+    const now = Date.parse(createdAt) + 5 * 60_000;
     pending = true;
     expect(await manager.cleanupIdleSessions(now)).toBe(0);
     pending = false;
@@ -3682,7 +3682,7 @@ test('idle Provider shutdown does not hold the global command queue', async () =
       cwd: '/tmp',
       runtimeMode: 'provider-default',
     });
-    const cleanup = manager.cleanupIdleSessions(Date.parse(createdAt) + 31 * 60_000);
+    const cleanup = manager.cleanupIdleSessions(Date.parse(createdAt) + 5 * 60_000);
     await started;
     await expect(
       (

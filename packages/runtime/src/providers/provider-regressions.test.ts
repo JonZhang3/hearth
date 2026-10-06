@@ -2910,3 +2910,116 @@ test('OpenCode releases its server lease when asynchronous client loading fails'
   expect(adapter.sessions.size).toBe(0);
   await adapter.dispose();
 });
+
+test('Codex retains cleanup ownership while refusing to reuse a closing client', async () => {
+  const adapter = new CodexAdapter(config('codex')) as any;
+  let closing = false;
+  let attempts = 0;
+  let created = 0;
+  const oldClient = {
+    get isReady() {
+      return !closing;
+    },
+    async close() {
+      closing = true;
+      attempts++;
+      if (attempts < 3) throw new Error('Injected cleanup failure');
+    },
+  };
+  adapter.sessions.set(threadId, {
+    session: {
+      ...session('codex'),
+      resumeCursor: { provider: 'codex', threadId: 'native-thread' },
+    },
+    client: oldClient,
+  });
+  adapter.createClient = () => {
+    created++;
+    return {
+      isReady: true,
+      request: async (method: string, params: any) =>
+        method === 'initialize' ? {} : { thread: { id: params.threadId } },
+      notify() {},
+      onNotification() {},
+      onServerRequest() {},
+      onExit() {},
+    };
+  };
+  await expect(adapter.stopSession(threadId)).rejects.toThrow('Injected cleanup failure');
+  expect(adapter.hasSession(threadId)).toBe(true);
+  expect(adapter.isSessionReady(threadId)).toBe(false);
+  await expect(
+    adapter.recoverSession({
+      session: {
+        ...session('codex'),
+        resumeCursor: { provider: 'codex', threadId: 'native-thread' },
+      },
+    }),
+  ).rejects.toThrow('Injected cleanup failure');
+  expect(created).toBe(0);
+  await adapter.recoverSession({
+    session: {
+      ...session('codex'),
+      resumeCursor: { provider: 'codex', threadId: 'native-thread' },
+    },
+  });
+  expect(attempts).toBe(3);
+  expect(created).toBe(1);
+  expect(adapter.isSessionReady(threadId)).toBe(true);
+});
+
+for (const operation of ['probe', 'discoverSkills'] as const) {
+  for (const finalCleanupFails of [false, true]) {
+    test(`Codex ${operation} handles abort-time close failure when final cleanup ${finalCleanupFails ? 'fails' : 'succeeds'}`, async () => {
+      const adapter = new CodexAdapter({ ...config('codex'), binaryPath: process.execPath }) as any;
+      const controller = new AbortController();
+      let initialized!: () => void;
+      const started = new Promise<void>((resolve) => {
+        initialized = resolve;
+      });
+      let finish!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      let closeCalls = 0;
+      adapter.createClient = () => ({
+        async close() {
+          closeCalls++;
+          if (closeCalls === 1 || finalCleanupFails) throw new Error('Injected cleanup failure');
+        },
+      });
+      adapter.initialize = async () => {
+        initialized();
+        await blocked;
+        throw new Error('Cancelled initialization');
+      };
+      const result = (
+        operation === 'probe'
+          ? adapter.probe(controller.signal)
+          : adapter.discoverSkills(controller.signal, { cwd: '/tmp', forceReload: false })
+      ).catch((error: unknown) => error);
+      await started;
+      try {
+        controller.abort();
+        // Allow an ignored rejection to surface before finally performs its cleanup retry.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(closeCalls).toBe(1);
+      } finally {
+        finish();
+      }
+      const outcome = await result;
+      expect(closeCalls).toBe(2);
+      if (operation === 'probe') {
+        expect(outcome).toMatchObject({ status: 'incompatible', installed: true });
+        expect(outcome.message).toBe(
+          finalCleanupFails ? 'Injected cleanup failure' : 'Cancelled initialization',
+        );
+      } else {
+        expect(outcome).toBeInstanceOf(Error);
+        expect(outcome.message).toBe(
+          finalCleanupFails ? 'Injected cleanup failure' : 'Cancelled initialization',
+        );
+      }
+    });
+  }
+}

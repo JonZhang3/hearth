@@ -135,6 +135,13 @@ async function fixture() {
     get session() {
       return session;
     },
+    recoveryFailed() {
+      session = {
+        ...session,
+        status: 'recoveryFailed',
+        updatedAt: new Date(now + 61_000).toISOString(),
+      };
+    },
     get thread() {
       return thread!;
     },
@@ -331,11 +338,11 @@ describe('closed Chat session reclamation', () => {
     });
   }
 
-  test('open tabs retain the existing thirty-minute idle policy', async () => {
+  test('open tabs retain the existing five-minute idle policy', async () => {
     const f = await fixture();
     try {
-      expect(await f.manager.cleanupIdleSessions(f.now + 29 * 60_000)).toBe(0);
-      expect(await f.manager.cleanupIdleSessions(f.now + 30 * 60_000)).toBe(1);
+      expect(await f.manager.cleanupIdleSessions(f.now + 5 * 60_000 - 1)).toBe(0);
+      expect(await f.manager.cleanupIdleSessions(f.now + 5 * 60_000)).toBe(1);
     } finally {
       await f.dispose();
     }
@@ -481,3 +488,32 @@ describe('closed Chat session reclamation', () => {
     }
   });
 });
+
+for (const closed of [false, true]) {
+  test(`cleanup retries survive recovery failure with ${closed ? 'closed' : 'open'} tabs`, async () => {
+    const f = await fixture();
+    try {
+      if (closed) f.close();
+      await f.manager.cleanupIdleSessions(f.now);
+      f.fail(true);
+      const firstAttemptAt = f.now + (closed ? 60_000 : 5 * 60_000);
+      expect(await f.manager.cleanupIdleSessions(firstAttemptAt)).toBe(0);
+      f.recoveryFailed();
+      expect(await f.manager.cleanupIdleSessions(firstAttemptAt + 59_999)).toBe(0);
+      expect(f.stopped).toBe(1);
+      expect(await f.manager.cleanupIdleSessions(firstAttemptAt + 60_000)).toBe(0);
+      expect(f.stopped).toBe(2);
+      f.fail(false);
+      f.pending(true);
+      expect(await f.manager.cleanupIdleSessions(firstAttemptAt + 120_000)).toBe(0);
+      f.pending(false);
+      expect(await f.manager.cleanupIdleSessions(firstAttemptAt + 125_000)).toBe(1);
+      expect(f.session.status).toBe('stopped');
+      expect(f.manager.sessions.cleanupRetryAt(f.thread.id)).toBeUndefined();
+      await f.ready();
+      expect(f.resident).toBe(true);
+    } finally {
+      await f.dispose();
+    }
+  });
+}

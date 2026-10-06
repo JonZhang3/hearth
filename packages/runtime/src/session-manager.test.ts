@@ -436,3 +436,67 @@ for (const operation of ['start', 'sendTurn'] as const) {
     expect(writes).toBe(0);
   });
 }
+
+test('a closing resident session retries cleanup and resumes before the next turn', async () => {
+  let stored = session();
+  let ready = true;
+  let resident = true;
+  let closeCalls = 0;
+  let recoverCalls = 0;
+  let sends = 0;
+  const adapter = {
+    hasSession: () => resident,
+    isSessionReady: () => ready,
+    stopSession: async () => {
+      ready = false;
+      closeCalls++;
+      if (closeCalls <= 2) throw new Error('Injected cleanup failure');
+      resident = false;
+    },
+    recoverSession: async (input: { session: ProviderSession }) => {
+      expect(input.session.resumeCursor).toEqual(stored.resumeCursor);
+      recoverCalls++;
+      ready = true;
+      resident = true;
+      return { ...input.session, status: 'ready' as const };
+    },
+    sendTurn: async () => {
+      expect(ready).toBe(true);
+      sends++;
+      return { threadId, turnId };
+    },
+  };
+  const manager = new SessionManager(
+    { get: () => adapter } as never,
+    {
+      getSession: () => stored,
+      saveSession: (next: ProviderSession) => {
+        stored = next;
+      },
+      getTurnStatus: () => undefined,
+    } as never,
+    { publish: () => undefined } as never,
+  );
+  await expect(manager.stop(threadId)).rejects.toThrow('Injected cleanup failure');
+  expect(stored.status).toBe('ready');
+  await expect(
+    manager.ensureReady({
+      threadId,
+      providerInstanceId,
+      cwd: '/workspace',
+      runtimeMode: 'provider-default',
+    }),
+  ).rejects.toThrow('Injected cleanup failure');
+  expect(stored.status).toBe('ready');
+  expect(manager.cleanupRetryAt(threadId)).toBeDefined();
+  await manager.ensureReady({
+    threadId,
+    providerInstanceId,
+    cwd: '/workspace',
+    runtimeMode: 'provider-default',
+  });
+  await manager.sendTurn({ threadId, input: 'continue' });
+  expect(closeCalls).toBe(3);
+  expect(recoverCalls).toBe(1);
+  expect(sends).toBe(1);
+});
