@@ -2,6 +2,7 @@ import {
   ApplicationSessionSchema,
   WorkspaceSessionSchema,
   type ApplicationSession,
+  type ThreadId,
   type WorkspaceDirtyDraftRef,
   type WorkspaceId,
   type WorkspaceSession,
@@ -23,6 +24,7 @@ const MAX_WRITE_DELAY_MS = 5_000;
  */
 export class SessionSnapshotStore {
   private readonly workspaceSessions = new Map<WorkspaceId, WorkspaceSession>();
+  private chatThreadsByWorkspace?: Map<WorkspaceId, Set<ThreadId>>;
   private applicationSession?: ApplicationSession;
   private readonly dirtyWorkspaceIds = new Set<WorkspaceId>();
   private applicationDirty = false;
@@ -46,6 +48,7 @@ export class SessionSnapshotStore {
       ? normalizeWorkspaceSession(persisted)
       : createWorkspaceSession(workspaceId);
     this.workspaceSessions.set(workspaceId, session);
+    this.indexChatThreads(session);
     // Persist only when structural migration or reference repair changed the durable snapshot.
     if (persisted && JSON.stringify(session) !== JSON.stringify(persisted)) {
       this.dirtyWorkspaceIds.add(workspaceId);
@@ -63,6 +66,28 @@ export class SessionSnapshotStore {
     }
     for (const [workspaceId, session] of this.workspaceSessions) sessions.set(workspaceId, session);
     return [...sessions.values()];
+  }
+
+  /** Seeds Chat references once, then reads the index maintained by accepted Workspace changes. */
+  listOpenChatThreadIds(): Set<ThreadId> {
+    if (!this.chatThreadsByWorkspace) {
+      const workspaces = this.listWorkspaces();
+      this.chatThreadsByWorkspace = new Map();
+      for (const session of workspaces) this.indexChatThreads(session);
+    }
+    const ids = new Set<ThreadId>();
+    for (const threads of this.chatThreadsByWorkspace.values())
+      for (const threadId of threads) ids.add(threadId);
+    return ids;
+  }
+
+  private indexChatThreads(session: WorkspaceSession): void {
+    if (!this.chatThreadsByWorkspace) return;
+    const ids = new Set<ThreadId>();
+    for (const tab of session.tabs)
+      if (tab.kind === 'chat' && tab.status === 'ready') ids.add(tab.threadId);
+    if (ids.size) this.chatThreadsByWorkspace.set(session.workspaceId, ids);
+    else this.chatThreadsByWorkspace.delete(session.workspaceId);
   }
 
   updateWorkspace(input: WorkspaceSession): WorkspaceSession {
@@ -86,6 +111,7 @@ export class SessionSnapshotStore {
       }
     }
     this.workspaceSessions.set(session.workspaceId, session);
+    this.indexChatThreads(session);
     this.dirtyWorkspaceIds.add(session.workspaceId);
     this.scheduleFlush();
     for (const listener of this.listeners) listener(session);
@@ -96,6 +122,7 @@ export class SessionSnapshotStore {
   adoptPersistedWorkspace(input: WorkspaceSession): WorkspaceSession {
     const session = normalizeWorkspaceSession(input);
     this.workspaceSessions.set(session.workspaceId, session);
+    this.indexChatThreads(session);
     this.dirtyWorkspaceIds.delete(session.workspaceId);
     for (const listener of this.listeners) listener(session);
     return session;
@@ -105,6 +132,7 @@ export class SessionSnapshotStore {
   forgetWorkspaces(workspaceIds: readonly WorkspaceId[]): void {
     for (const workspaceId of workspaceIds) {
       this.workspaceSessions.delete(workspaceId);
+      this.chatThreadsByWorkspace?.delete(workspaceId);
       this.dirtyWorkspaceIds.delete(workspaceId);
     }
   }
@@ -179,6 +207,7 @@ export class SessionSnapshotStore {
   close(): void {
     this.flush();
     this.listeners.clear();
+    this.chatThreadsByWorkspace = undefined;
   }
 
   private scheduleFlush(): void {

@@ -1,13 +1,90 @@
 import { describe, expect, test } from 'bun:test';
 import {
   WorkspaceIdSchema,
+  ThreadIdSchema,
   type ApplicationSession,
   type WorkspaceSession,
 } from '@hearth/contracts';
-import { createWorkspaceSession } from '@hearth/core';
+import { createWorkspaceSession, insertWorkspacePreviewTab } from '@hearth/core';
 import { SessionSnapshotStore } from './session-store';
 
 describe('session snapshot store', () => {
+  test('Chat references seed once and follow unsaved updates, adoption and Workspace removal', () => {
+    const firstId = WorkspaceIdSchema.parse('first');
+    const secondId = WorkspaceIdSchema.parse('second');
+    const sharedThread = ThreadIdSchema.parse('shared-thread');
+    const otherThread = ThreadIdSchema.parse('other-thread');
+    const withChat = (workspaceId: typeof firstId, threadId: typeof sharedThread) =>
+      insertWorkspacePreviewTab(createWorkspaceSession(workspaceId), {
+        id: `chat-${workspaceId}`,
+        kind: 'chat',
+        status: 'ready',
+        title: 'Chat',
+        workspaceId,
+        threadId,
+        createdAt: new Date(0).toISOString(),
+      });
+    const persisted = [withChat(firstId, sharedThread), withChat(secondId, sharedThread)];
+    let reads = 0;
+    const store = new SessionSnapshotStore({
+      listWorkspaceSessions: () => {
+        reads++;
+        return persisted;
+      },
+      getWorkspaceSession: (id: typeof firstId) =>
+        persisted.find((item) => item.workspaceId === id),
+      saveWorkspaceSessions: () => undefined,
+    } as never);
+    try {
+      // Seed from the latest memory snapshot even while the durable snapshot still has its tab.
+      store.updateWorkspace(createWorkspaceSession(firstId));
+      expect([...store.listOpenChatThreadIds()]).toEqual([sharedThread]);
+      store.adoptPersistedWorkspace(withChat(firstId, otherThread));
+      expect(store.listOpenChatThreadIds()).toEqual(new Set([sharedThread, otherThread]));
+      store.forgetWorkspaces([secondId]);
+      expect([...store.listOpenChatThreadIds()]).toEqual([otherThread]);
+      store.updateWorkspace(createWorkspaceSession(firstId));
+      expect(store.listOpenChatThreadIds().size).toBe(0);
+      expect(reads).toBe(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  test('Chat references retain another Workspace owner and callers cannot mutate the index', () => {
+    const firstId = WorkspaceIdSchema.parse('first');
+    const secondId = WorkspaceIdSchema.parse('second');
+    const threadId = ThreadIdSchema.parse('shared-thread');
+    const store = new SessionSnapshotStore({
+      listWorkspaceSessions: () => [],
+      getWorkspaceSession: () => undefined,
+      saveWorkspaceSessions: () => undefined,
+    } as never);
+    try {
+      expect(store.listOpenChatThreadIds().size).toBe(0);
+      for (const workspaceId of [firstId, secondId]) {
+        store.updateWorkspace(
+          insertWorkspacePreviewTab(createWorkspaceSession(workspaceId), {
+            id: `chat-${workspaceId}`,
+            kind: 'chat',
+            status: 'ready',
+            title: 'Chat',
+            workspaceId,
+            threadId,
+            createdAt: new Date(0).toISOString(),
+          }),
+        );
+      }
+      store.listOpenChatThreadIds().clear();
+      store.forgetWorkspaces([firstId]);
+      expect([...store.listOpenChatThreadIds()]).toEqual([threadId]);
+      store.forgetWorkspaces([secondId]);
+      expect(store.listOpenChatThreadIds().size).toBe(0);
+    } finally {
+      store.close();
+    }
+  });
+
   test('updates memory immediately and persists only when flushed', () => {
     const saved: WorkspaceSession[][] = [];
     const applications: ApplicationSession[] = [];

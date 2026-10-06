@@ -119,6 +119,10 @@ import {
 const AGENT_PARENT_INVALIDATE_MS = 250;
 const AGENT_TITLE_MAX_LENGTH = 160;
 const AGENT_SUMMARY_MAX_LENGTH = 2_000;
+const SESSION_CLEANUP_INTERVAL_MS = 5_000;
+const CLOSED_SESSION_GRACE_MS = 60_000;
+const SESSION_CLEANUP_RETRY_MS = 60_000;
+const IDLE_SESSION_TIMEOUT_MS = 30 * 60_000;
 
 /** Resolves persisted command metadata only while it still matches the submitted text. */
 export function activeNativeCommand(
@@ -389,6 +393,12 @@ export class ChatManager {
   private closed = false;
   private idleCleanupTimer?: ReturnType<typeof setInterval>;
   private idleCleanup?: Promise<number>;
+  private workspaceSnapshots?: SessionSnapshotStore;
+  private unsubscribeWorkspaces?: () => void;
+  private readonly closedSessionCandidates = new Map<
+    ThreadId,
+    { eligibleSince: number; activityAt: string; retryAfter: number }
+  >();
   private readonly pendingMessageDrains = new Set<ThreadId>();
   private readonly messageQueueWakeups = new Set<ThreadId>();
   private readonly agentParentInvalidations = new Map<ThreadId, ReturnType<typeof setTimeout>>();
@@ -636,10 +646,21 @@ export class ChatManager {
   }
 
   async start(snapshots?: SessionSnapshotStore): Promise<void> {
+    if (snapshots && snapshots !== this.workspaceSnapshots) {
+      this.unsubscribeWorkspaces?.();
+      this.workspaceSnapshots = snapshots;
+      this.closedSessionCandidates.clear();
+      this.unsubscribeWorkspaces = snapshots.onWorkspaceChanged((workspace) => {
+        // A brief reopen must cancel reclamation even if it happens between cleanup sweeps.
+        for (const tab of workspace.tabs)
+          if (tab.kind === 'chat' && tab.status === 'ready')
+            this.closedSessionCandidates.delete(tab.threadId);
+      });
+    }
     if (!this.idleCleanupTimer) {
       this.idleCleanupTimer = setInterval(() => {
         void this.cleanupIdleSessions().catch(() => undefined);
-      }, 60_000);
+      }, SESSION_CLEANUP_INTERVAL_MS);
       this.idleCleanupTimer.unref?.();
     }
     // Restoring pending messages never authorizes unattended execution after a Runtime restart.
@@ -3611,11 +3632,21 @@ export class ChatManager {
     return this.get(input.threadId);
   }
 
-  /** Reclaims only resumable, resident sessions after thirty minutes without Provider work. */
+  private openChatThreadIds(): Set<ThreadId> {
+    return this.workspaceSnapshots?.listOpenChatThreadIds() ?? new Set();
+  }
+
+  /** Reclaims closed, resumable sessions after a grace period, retaining the general idle policy. */
   cleanupIdleSessions(now = Date.now()): Promise<number> {
     if (this.idleCleanup) return this.idleCleanup;
     if (this.closed) return Promise.resolve(0);
-    const canStop = (threadId: ThreadId): boolean => {
+    const resident = this.sessions.residentSessions();
+    if (!resident.length) {
+      this.closedSessionCandidates.clear();
+      return Promise.resolve(0);
+    }
+    const openThreads = this.openChatThreadIds();
+    const canStop = (threadId: ThreadId, openIds = openThreads): boolean => {
       const session = this.storage.getSession(threadId);
       const thread = this.storage.getChatThread(threadId);
       if (
@@ -3624,7 +3655,6 @@ export class ChatManager {
         session.activeTurnId ||
         !thread ||
         !['ready', 'interrupted'].includes(session.status) ||
-        now - Math.max(Date.parse(session.updatedAt), Date.parse(thread.updatedAt)) < 30 * 60_000 ||
         thread.status === 'running' ||
         thread.activeTurnId ||
         thread.archiveOperation ||
@@ -3632,37 +3662,85 @@ export class ChatManager {
         this.providerOperations.has(threadId) ||
         this.compactions.has(threadId) ||
         this.pendingMessageDrains.has(threadId) ||
-        this.messageQueueWakeups.has(threadId)
-      )
+        this.messageQueueWakeups.has(threadId) ||
+        this.storage.nextChatAgentCommand?.(threadId)
+      ) {
+        this.closedSessionCandidates.delete(threadId);
         return false;
-      if (this.storage.listPendingChatActivities(threadId).length) return false;
+      }
+      if (this.storage.listPendingChatActivities(threadId).length) {
+        this.closedSessionCandidates.delete(threadId);
+        return false;
+      }
       if (
         (this.storage.listChatChildThreads?.(threadId) ?? []).some(
           (child) =>
             child.status === 'running' ||
             child.activeTurnId ||
             this.providerOperations.has(child.id) ||
+            this.compactions.has(child.id) ||
+            this.operations.has(child.id) ||
+            child.messageQueue?.items.length ||
+            this.storage.listPendingChatActivities(child.id).length ||
             this.storage.nextChatAgentCommand?.(child.id),
         )
-      )
+      ) {
+        this.closedSessionCandidates.delete(threadId);
         return false;
-      return !(this.storage.listChatProviderAgents?.(threadId) ?? []).some((agent) =>
-        ['pending', 'running', 'waiting'].includes(agent.status),
+      }
+      if (
+        (this.storage.listChatProviderAgents?.(threadId) ?? []).some((agent) =>
+          ['pending', 'running', 'waiting'].includes(agent.status),
+        )
+      ) {
+        this.closedSessionCandidates.delete(threadId);
+        return false;
+      }
+      if (this.workspaceSnapshots && !openIds.has(threadId)) {
+        const activityAt = `${session.updatedAt}:${thread.updatedAt}`;
+        let candidate = this.closedSessionCandidates.get(threadId);
+        if (!candidate || candidate.activityAt !== activityAt) {
+          candidate = { eligibleSince: now, activityAt, retryAfter: 0 };
+          this.closedSessionCandidates.set(threadId, candidate);
+        }
+        return (
+          now - candidate.eligibleSince >= CLOSED_SESSION_GRACE_MS && now >= candidate.retryAfter
+        );
+      }
+      this.closedSessionCandidates.delete(threadId);
+      return (
+        now - Math.max(Date.parse(session.updatedAt), Date.parse(thread.updatedAt)) >=
+        IDLE_SESSION_TIMEOUT_MS
       );
     };
     const cleanup = (async () => {
       let stopped = 0;
-      for (const session of this.sessions.residentSessions()) {
-        if (this.operations.has(session.threadId) || !canStop(session.threadId)) continue;
+      const residentIds = new Set(resident.map((session) => session.threadId));
+      for (const threadId of this.closedSessionCandidates.keys())
+        if (!residentIds.has(threadId)) this.closedSessionCandidates.delete(threadId);
+      for (const session of resident) {
+        if (this.operations.has(session.threadId)) {
+          this.closedSessionCandidates.delete(session.threadId);
+          continue;
+        }
+        if (!canStop(session.threadId)) continue;
+        const candidate = this.closedSessionCandidates.get(session.threadId);
         // The same queue order as send prevents reclamation from racing a newly accepted turn.
         await this.enqueue(session.threadId, async () => {
-          const shouldStop = await this.enqueueCommand(() => canStop(session.threadId));
-          if (!shouldStop) return;
+          const stillEligible = () =>
+            (!candidate || this.closedSessionCandidates.get(session.threadId) === candidate) &&
+            canStop(session.threadId, this.openChatThreadIds());
+          const shouldStop = await this.enqueueCommand(stillEligible);
+          if (!shouldStop || !stillEligible()) return;
           // Provider shutdown can wait on processes or network cleanup. The Thread queue keeps
           // this conversation serialized without blocking durable commands for other Threads.
           await this.sessions.stop(session.threadId);
+          this.closedSessionCandidates.delete(session.threadId);
           stopped++;
-        }).catch(() => undefined);
+        }).catch(() => {
+          const candidate = this.closedSessionCandidates.get(session.threadId);
+          if (candidate) candidate.retryAfter = now + SESSION_CLEANUP_RETRY_MS;
+        });
       }
       return stopped;
     })();
@@ -3678,6 +3756,9 @@ export class ChatManager {
   async close(): Promise<void> {
     this.closed = true;
     clearInterval(this.idleCleanupTimer);
+    this.unsubscribeWorkspaces?.();
+    this.workspaceSnapshots = undefined;
+    this.closedSessionCandidates.clear();
     this.flushContent();
     // Settle active turns before Provider disposal so durable projections cannot stay running.
     await Promise.allSettled(
