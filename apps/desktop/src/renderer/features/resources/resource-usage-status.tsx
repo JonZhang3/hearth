@@ -105,11 +105,9 @@ function WorkspaceRows({
 function ProjectRows({
   project,
   workspaceId,
-  grouped,
 }: {
   project: ReturnType<typeof resourceProjects>[number][1];
   workspaceId?: string;
-  grouped: boolean;
 }) {
   const workspaces = project.workspaces.map((workspace) => (
     <WorkspaceRows
@@ -118,7 +116,6 @@ function ProjectRows({
       current={workspace.workspaceId === workspaceId}
     />
   ));
-  if (!grouped) return <section className="py-1">{workspaces}</section>;
   return (
     <Collapsible defaultOpen className="py-1" data-resource-project>
       <CollapsibleTrigger asChild>
@@ -265,12 +262,7 @@ export function ResourceUsageStatus({ workspaceId }: { workspaceId?: string }) {
                 </div>
                 {projects.length ? (
                   projects.map(([id, project]) => (
-                    <ProjectRows
-                      key={id}
-                      project={project}
-                      workspaceId={workspaceId}
-                      grouped={projects.length > 1}
-                    />
+                    <ProjectRows key={id} project={project} workspaceId={workspaceId} />
                   ))
                 ) : !snapshot.shared.length ? (
                   <Empty>

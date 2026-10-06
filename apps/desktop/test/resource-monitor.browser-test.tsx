@@ -155,8 +155,8 @@ async function run() {
     'System process rows must stay hidden',
   );
   assert(
-    !document.querySelector('[data-resource-project]'),
-    'Single project should omit its header',
+    document.querySelectorAll('[data-resource-project]').length === 1,
+    'Single project must retain its group',
   );
   assert(
     !document.querySelector('[data-resource-monitor]')?.textContent?.includes('PID'),
@@ -309,7 +309,7 @@ async function run() {
   await wait(300);
   assert(projectContent.getBoundingClientRect().height > 0, 'Project did not expand');
   console.log('RESOURCE_UI: SINGLE_PROJECT');
-  await until(() => !document.querySelector('[data-resource-project]'));
+  await until(() => document.querySelectorAll('[data-resource-project]').length === 1);
   for (const fontSize of [11, 16]) {
     document.documentElement.style.setProperty('--ui-font-size', `${fontSize}px`);
     document.documentElement.classList.toggle('dark', fontSize === 16);
