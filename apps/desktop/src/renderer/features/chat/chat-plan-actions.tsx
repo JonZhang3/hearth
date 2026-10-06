@@ -77,7 +77,7 @@ export function ChatPlanActions({
             <span className="grid size-6 shrink-0 place-items-center rounded-full border border-border bg-background text-xs text-muted-foreground tabular-nums">
               1
             </span>
-            <span className="font-medium">{t('planUi.implementCurrent')}</span>
+            <span>{t('planUi.implementCurrent')}</span>
           </Button>
           <Button
             type="button"
@@ -89,7 +89,7 @@ export function ChatPlanActions({
             <span className="grid size-6 shrink-0 place-items-center rounded-full border border-border bg-background text-xs text-muted-foreground tabular-nums">
               2
             </span>
-            <span className="font-medium">{t('planUi.implementNew')}</span>
+            <span>{t('planUi.implementNew')}</span>
           </Button>
         </div>
         <div className="mt-2 flex items-end gap-2 rounded-xl bg-muted/45 px-2.5 py-1.5">
