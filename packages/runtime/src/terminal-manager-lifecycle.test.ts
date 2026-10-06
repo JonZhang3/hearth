@@ -1,8 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { TerminalHistoryStore } from './terminal-history.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  ProviderAccountIdSchema,
   RuntimeInstanceIdSchema,
   TerminalPaneIdSchema,
   TerminalSessionIdSchema,
@@ -733,4 +737,226 @@ describe('Terminal close lifecycle', () => {
       'zsh in hearth',
     );
   });
+});
+
+test('publishes live Terminal output despite another pane failing history eviction', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'hearth-terminal-history-failure-'));
+  const workspaceId = WorkspaceIdSchema.parse('workspace-history-failure');
+  const tabId = TerminalTabIdSchema.parse('tab-history-failure');
+  const paneId = TerminalPaneIdSchema.parse('pane-history-failure');
+  let emitData: (data: string) => void = () => {};
+  const events: Array<{ type: string; data?: string; sequence?: number }> = [];
+  const manager = new TerminalManager(
+    RuntimeInstanceIdSchema.parse('runtime-history-failure'),
+    {
+      getWorkspace: () => ({ id: workspaceId, path: directory, availability: 'available' }),
+      getTerminalAgentRecovery: () => undefined,
+      listWorkspaceSessions: () => [],
+    } as never,
+    { publish: (event: { type: string }) => events.push(event) } as never,
+    {} as never,
+    directory,
+    {
+      getConfigurationEnvironment: () => ({}),
+      getLaunchEnvironment: () => ({}),
+      register: () => undefined,
+      unregister: () => undefined,
+    } as never,
+    () => {
+      throw new Error('No Provider launch expected.');
+    },
+  );
+  const internals = manager as unknown as {
+    adapters: Map<string, unknown>;
+    sessions: Map<string, { session: { state: string } }>;
+    history: TerminalHistoryStore;
+  };
+  internals.history.close();
+  internals.history = new TerminalHistoryStore(directory, { memoryLimitBytes: 8 });
+  internals.adapters.set('local', {
+    kind: 'local',
+    spawn: async () => ({
+      identity: { pid: 100, creationTime: 1 },
+      ownershipScope: { kind: 'windows-job', id: 'job:history-test' },
+      target: { kind: 'local' },
+      shellName: 'cmd.exe',
+      commandMarkers: false,
+      resolveCwd: async () => directory,
+      inspectClose: async () => ({ requiresConfirmation: false }),
+      inspectForeground: async () => ({ kind: 'shell' }),
+      onData: (listener: (data: string) => void) => {
+        emitData = listener;
+        return () => {};
+      },
+      onExit: () => () => {},
+      write: () => {},
+      resize: () => {},
+      pause: () => {},
+      resume: () => {},
+      clear: () => {},
+      releaseAgentLaunch: () => {},
+      signal: () => {},
+      releaseOwnershipHelper: () => {},
+    }),
+  });
+  const report = spyOn(console, 'error').mockImplementation(() => {});
+  let createdId: string | undefined;
+  const blockedKey = createHash('sha256').update(`${workspaceId}\0blocked-pane`).digest('hex');
+  const blockedPath = join(directory, `${blockedKey}.ansi`);
+  try {
+    const created = await manager.create({
+      workspaceId,
+      tabId,
+      paneId,
+      target: { kind: 'local' },
+      cwd: { kind: 'workspace' },
+      cols: 80,
+      rows: 24,
+    });
+    createdId = created.session.id;
+    mkdirSync(blockedPath);
+    internals.history.append(workspaceId, 'blocked-pane', '12345678');
+    emitData('b');
+    emitData('c');
+    const snapshot = await manager.getSnapshot({ sessionId: created.session.id });
+    expect(snapshot.ansi).toBe('bc');
+    expect(snapshot.throughSequence).toBe(2);
+    const data = events.filter((event) => event.type === 'terminal.data');
+    expect(data.map((event) => event.data).join('')).toBe('bc');
+    expect(data.map((event) => event.sequence)).toEqual([1, 2]);
+    expect(report).toHaveBeenCalledTimes(1);
+    await rm(blockedPath, { recursive: true });
+    internals.history.flush();
+    expect(internals.history.read(workspaceId, 'blocked-pane')).toBe('12345678');
+    expect(internals.history.read(workspaceId, paneId)).toBe('bc');
+  } finally {
+    await rm(blockedPath, { recursive: true, force: true });
+    if (createdId) internals.sessions.get(createdId)!.session.state = 'exited';
+    await manager.closeAll();
+    report.mockRestore();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('rejects unreadable recovery history before allocating a Terminal process', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'hearth-terminal-history-read-failure-'));
+  const workspaceId = WorkspaceIdSchema.parse('workspace-unreadable-history');
+  const paneId = TerminalPaneIdSchema.parse('pane-unreadable-history');
+  const manager = new TerminalManager(
+    RuntimeInstanceIdSchema.parse('runtime-unreadable-history'),
+    {
+      getWorkspace: () => ({ id: workspaceId, path: directory, availability: 'available' }),
+      getTerminalAgentRecovery: () => undefined,
+      listWorkspaceSessions: () => [],
+    } as never,
+    { publish: () => {} } as never,
+    {} as never,
+    directory,
+    {} as never,
+    () => {
+      throw new Error('No Provider launch expected.');
+    },
+  );
+  const spawn = () => {
+    throw new Error('Unexpected Terminal allocation.');
+  };
+  const adapter = { kind: 'local', spawn };
+  (manager as unknown as { adapters: Map<string, unknown> }).adapters.set('local', adapter);
+  const allocation = spyOn(adapter, 'spawn');
+  const key = createHash('sha256').update(`${workspaceId}\0${paneId}`).digest('hex');
+  mkdirSync(join(directory, `${key}.ansi`));
+  try {
+    await expect(
+      manager.create({
+        workspaceId,
+        tabId: TerminalTabIdSchema.parse('tab-unreadable-history'),
+        paneId,
+        target: { kind: 'local' },
+        cwd: { kind: 'workspace' },
+        cols: 80,
+        rows: 24,
+      }),
+    ).rejects.toThrow();
+    expect(allocation).not.toHaveBeenCalled();
+  } finally {
+    allocation.mockRestore();
+    await rm(join(directory, `${key}.ansi`), { recursive: true });
+    await manager.closeAll();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('removes account recovery after session cleanup even when history persistence fails', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'hearth-account-history-failure-'));
+  const workspaceId = WorkspaceIdSchema.parse('workspace-account-history');
+  const tabId = TerminalTabIdSchema.parse('tab-account-history');
+  const paneId = TerminalPaneIdSchema.parse('pane-account-history');
+  const instanceId = 'provider-account-history' as ProviderInstanceId;
+  const accountId = ProviderAccountIdSchema.parse('00000000-0000-4000-8000-000000000001');
+  let recoveryPresent = true;
+  let modelDisposed = false;
+  let bridgeUnregistered = false;
+  const manager = new TerminalManager(
+    RuntimeInstanceIdSchema.parse('runtime-account-history'),
+    {
+      listWorkspaceSessions: () => [],
+      deleteTerminalAgentRecovery: (workspace: string, tab: string, pane: string) => {
+        expect([workspace, tab, pane]).toEqual([workspaceId, tabId, paneId]);
+        recoveryPresent = false;
+      },
+    } as never,
+    { publish: () => {} } as never,
+    {} as never,
+    directory,
+    { unregister: () => (bridgeUnregistered = true) } as never,
+    () => {
+      throw new Error('No Provider launch expected.');
+    },
+  );
+  const internals = manager as unknown as {
+    sessions: Map<string, unknown>;
+    sessionsByPane: Map<string, string>;
+    history: TerminalHistoryStore;
+  };
+  const sessionId = 'session-account-history';
+  const paneKey = `${workspaceId}\0${tabId}\0${paneId}`;
+  internals.sessions.set(sessionId, {
+    session: { id: sessionId, workspaceId, tabId, paneId, state: 'exited' },
+    providerAccount: { instanceId, accountId },
+    disposeData: () => {},
+    disposeExit: () => {},
+    disposeTitle: () => {},
+    model: { dispose: () => (modelDisposed = true) },
+    process: { releaseOwnershipHelper: () => {} },
+  });
+  internals.sessionsByPane.set(paneKey, sessionId);
+  internals.history.setActive(workspaceId, paneId, true);
+  internals.history.append(workspaceId, paneId, 'retained pending output');
+  const key = createHash('sha256').update(`${workspaceId}\0${paneId}`).digest('hex');
+  const blockedPath = join(directory, `${key}.ansi`);
+  mkdirSync(blockedPath);
+  const report = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await manager.closeProviderAccount(instanceId, accountId);
+    expect(recoveryPresent).toBeFalse();
+    expect(modelDisposed).toBeTrue();
+    expect(bridgeUnregistered).toBeTrue();
+    expect(internals.sessions.size).toBe(0);
+    expect(internals.sessionsByPane.has(paneKey)).toBeFalse();
+    expect(report).toHaveBeenCalledTimes(1);
+    await rm(blockedPath, { recursive: true });
+    expect(internals.history.read(workspaceId, paneId)).toBe('retained pending output');
+    internals.history.flush();
+    const restored = new TerminalHistoryStore(directory);
+    try {
+      expect(restored.read(workspaceId, paneId)).toBe('retained pending output');
+    } finally {
+      restored.close();
+    }
+  } finally {
+    await rm(blockedPath, { recursive: true, force: true });
+    await manager.closeAll();
+    report.mockRestore();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

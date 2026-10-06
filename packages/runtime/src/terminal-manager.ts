@@ -1266,6 +1266,10 @@ export class TerminalManager {
       );
     this.pendingScriptLaunches.delete(paneKey);
     try {
+      // Validate durable history before allocating a PTY or registering its ownership bridge.
+      let priorHistory = shouldReplayPriorTerminalHistory(Boolean(recovery), false)
+        ? this.history.read(input.workspaceId, input.paneId)
+        : '';
       const bridgeInput = {
         workspaceId: input.workspaceId,
         tabId: input.tabId,
@@ -1320,6 +1324,8 @@ export class TerminalManager {
           this.agentBridge.clearProviderIdentity(bridgeBinding?.token);
         }
         try {
+          if (recoveryLaunchFailed)
+            priorHistory = this.history.read(input.workspaceId, input.paneId);
           processHandle = await adapter.spawn(input, cwd, {
             environment: { ...this.agentBridge.getLaunchEnvironment(), ...bridgeBinding?.env },
           });
@@ -1331,9 +1337,6 @@ export class TerminalManager {
       const model = new HeadlessTerminalModel(input.cols, input.rows);
       // A Provider-native resume redraws its own conversation. Replaying the old
       // terminal ANSI first would duplicate the complete TUI and its transcript.
-      const priorHistory = shouldReplayPriorTerminalHistory(Boolean(recovery), recoveryLaunchFailed)
-        ? this.history.read(input.workspaceId, input.paneId)
-        : '';
       if (priorHistory)
         model.write(`${priorHistory}\r\n\x1b[2m── previous session ended ──\x1b[0m\r\n`);
       if (providerLaunchFailureMessage) {
@@ -1450,11 +1453,16 @@ export class TerminalManager {
         managed.output.enqueue(async () => {
           try {
             await model.write(data);
-            this.history.append(input.workspaceId, input.paneId, data);
             flow.commit(data, reservedBytes);
           } catch (error) {
             flow.release(reservedBytes);
             throw error;
+          }
+          try {
+            this.history.append(input.workspaceId, input.paneId, data);
+          } catch {
+            // HistoryStore reports persistence failures and retains pending bytes for retry.
+            // The authoritative model and live output must keep advancing independently.
           }
         });
       });
@@ -1660,7 +1668,12 @@ export class TerminalManager {
     this.sessions.delete(managed.session.id);
     this.sessionsByPane.delete(this.paneKey(managed.session));
     this.ownership.remove(managed.session.id);
-    this.history.setActive(managed.session.workspaceId, managed.session.paneId, false);
+    try {
+      this.history.setActive(managed.session.workspaceId, managed.session.paneId, false);
+    } catch {
+      // HistoryStore reports the failure and retains pending bytes for retry.
+      // Persistence must not turn completed process cleanup into a failed close.
+    }
   }
 
   private finishScriptRun(managed: ManagedSession): void {

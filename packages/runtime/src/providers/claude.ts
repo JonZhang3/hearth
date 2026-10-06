@@ -3,14 +3,7 @@ import type { InternalProcessRegistry } from '../internal-process-registry.ts';
 import { createTrackedClaudeProcess } from './claude-process.ts';
 import { homedir, platform } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import {
-  forkSession,
-  getSessionMessages,
-  listSessions,
-  query,
-  createSdkMcpServer,
-  tool,
-} from '@anthropic-ai/claude-agent-sdk';
+import { loadClaudeSdk } from './sdk-loader';
 import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import type {
   ApprovalResponseInput,
@@ -81,7 +74,11 @@ import { scanProviderSkillRoots } from '../provider-skill-discovery.ts';
 import { ClaudeContentStream } from './claude-content-stream';
 
 type DecisionResolver = (value: unknown) => void;
-type ClaudeHistoryReader = typeof getSessionMessages;
+type ClaudeSdk = Awaited<ReturnType<typeof loadClaudeSdk>>;
+type ClaudeHistoryReader = ClaudeSdk['getSessionMessages'];
+
+const readClaudeHistory: ClaudeHistoryReader = async (...args) =>
+  (await loadClaudeSdk()).getSessionMessages(...args);
 interface ClaudeContext {
   planToolIds?: Set<string>;
   contentTurnId?: string;
@@ -338,7 +335,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   /** Creates a Claude adapter with an overridable native history reader for isolated transcript parsing. */
   constructor(
     readonly config: ProviderInstanceConfig,
-    private readonly historyReader: ClaudeHistoryReader = getSessionMessages,
+    private readonly historyReader: ClaudeHistoryReader = readClaudeHistory,
     private readonly chatAgentTools?: ChatAgentToolExecutor,
     private readonly environmentOverrides: NodeJS.ProcessEnv = {},
     private readonly processRegistry?: InternalProcessRegistry,
@@ -346,6 +343,7 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   /** Lists top-level sessions scoped by the SDK to the selected Workspace directory. */
   async listHistory(cwd: string): Promise<NativeHistorySession[]> {
+    const { listSessions } = await loadClaudeSdk();
     const sessions = await listSessions({ dir: cwd, limit: 200, includeWorktrees: false });
     return sessions.map((session) => ({
       nativeSessionId: session.sessionId,
@@ -629,6 +627,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   private async discoverModels(
     signal: AbortSignal,
   ): Promise<{ account: unknown; models: ProviderModel[] }> {
+    const { query } = await loadClaudeSdk();
+    signal.throwIfAborted();
     const abortController = new AbortController();
     const abort = () => abortController.abort(signal.reason);
     signal.addEventListener('abort', abort, { once: true });
@@ -706,6 +706,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     resume?: string,
     resumeSessionAt?: string,
   ): Promise<ProviderSession> {
+    const sdk = await loadClaudeSdk();
     await this.stopSession(input.threadId).catch(() => undefined);
     const promptQueue = new AsyncQueue<unknown>();
     const pendingApprovals = new Map<string, DecisionResolver>();
@@ -744,7 +745,7 @@ export class ClaudeAdapter implements ProviderAdapter {
           label: this.config.displayName,
         })
       : undefined;
-    const queryRuntime: any = query({
+    const queryRuntime: any = sdk.query({
       prompt,
       options: {
         cwd: input.cwd,
@@ -778,7 +779,9 @@ export class ClaudeAdapter implements ProviderAdapter {
         ...(thinking ? { thinking } : {}),
         ...(this.chatAgentTools
           ? {
-              mcpServers: { [CLAUDE_AGENT_MCP_SERVER]: this.managedAgentMcpServer(input.threadId) },
+              mcpServers: {
+                [CLAUDE_AGENT_MCP_SERVER]: this.managedAgentMcpServer(input.threadId, sdk),
+              },
             }
           : {}),
         ...(this.extraArgs() ? { extraArgs: this.extraArgs() } : {}),
@@ -827,7 +830,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     return session;
   }
 
-  private managedAgentMcpServer(threadId: ThreadId) {
+  private managedAgentMcpServer(threadId: ThreadId, { createSdkMcpServer, tool }: ClaudeSdk) {
     const execute = this.chatAgentTools!;
     return createSdkMcpServer({
       name: 'hearth-agents',
@@ -990,6 +993,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         false,
         'claude',
       );
+    const { forkSession } = await loadClaudeSdk();
     const result = await forkSession(cursor.sessionId, {
       dir: source.session.cwd,
       ...(input.upToMessageId ? { upToMessageId: input.upToMessageId } : {}),

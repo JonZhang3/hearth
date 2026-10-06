@@ -1,5 +1,5 @@
 import { normalizeChatPlanSteps } from '../chat-plan';
-import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
+import { loadOpenCodeSdk } from './sdk-loader';
 import type {
   ApprovalResponseInput,
   ChatResource,
@@ -138,7 +138,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
     if (session.resumeCursor?.provider !== 'opencode' || !this.config.serverUrl)
       return { status: 'unknown' as const, checkedAt };
     try {
-      const response = await this.createClient(this.config.serverUrl, session.cwd).session.status({
+      const response = await (
+        await this.createClient(this.config.serverUrl, session.cwd)
+      ).session.status({
         directory: session.cwd,
       });
       if (response.error || !response.data || typeof response.data !== 'object')
@@ -173,7 +175,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async listHistory(cwd: string): Promise<NativeHistorySession[]> {
     const lease = await this.serverOwner.acquire();
     try {
-      const response = await this.createClient(lease.server.url, cwd).session.list({
+      const response = await (
+        await this.createClient(lease.server.url, cwd)
+      ).session.list({
         directory: cwd,
       });
       if (response.error) throw new Error('The Agent could not list sessions.');
@@ -208,7 +212,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async readHistory(session: NativeHistorySession, cwd: string): Promise<NativeHistoryTranscript> {
     const lease = await this.serverOwner.acquire();
     try {
-      const client = this.createClient(lease.server.url, cwd);
+      const client = await this.createClient(lease.server.url, cwd);
       const [messageResult, diffResult, todoResult] = await Promise.allSettled([
         client.session.messages({
           sessionID: session.nativeSessionId,
@@ -321,9 +325,11 @@ export class OpenCodeAdapter implements ProviderAdapter {
         installed = true;
         version = output.stdout.trim() || output.stderr.trim() || null;
       }
-      const models = await this.serverOwner.withServer(signal, async (server) =>
-        this.readModels(this.createClient(server.url)),
-      );
+      const models = await this.serverOwner.withServer(signal, async (server) => {
+        const client = await this.createClient(server.url);
+        signal.throwIfAborted();
+        return this.readModels(client);
+      });
       return {
         instanceId: this.config.instanceId,
         kind: 'opencode',
@@ -370,7 +376,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     if (session.resumeCursor?.provider !== 'opencode') return;
     const lease = await this.serverOwner.acquire();
     try {
-      const client = this.createClient(lease.server.url, session.cwd);
+      const client = await this.createClient(lease.server.url, session.cwd);
       const result = await client.session.update({
         sessionID: session.resumeCursor.sessionId,
         time: { archived: archived ? Date.now() : 0 },
@@ -424,10 +430,11 @@ export class OpenCodeAdapter implements ProviderAdapter {
           )
         : undefined;
     const lease = await (dedicatedOwner ?? this.serverOwner).acquire();
-    const client: any = this.createClient(lease.server.url, input.cwd);
+    let client: any;
     let providerSession: Record<string, unknown> | undefined;
     let agentMcpName: string | undefined;
     try {
+      client = await this.createClient(lease.server.url, input.cwd);
       const endpoint = await this.chatAgentToolEndpoint?.(input.threadId);
       if (endpoint) {
         agentMcpName = `hearth-agents-${input.threadId}`;
@@ -814,7 +821,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async discoverResources(cwd: string, signal: AbortSignal): Promise<ChatResource[]> {
     return this.serverOwner
       .withServer(signal, async (server) => {
-        const client = this.createClient(server.url, cwd);
+        const client = await this.createClient(server.url, cwd);
         const [commandsResult, agentsResult] = await Promise.allSettled([
           Promise.resolve().then(() => client.command.list({ directory: cwd })),
           Promise.resolve().then(() => client.app.agents({ directory: cwd })),
@@ -1014,7 +1021,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
   }
 
   /** Creates an authenticated client for external servers without persisting the password value. */
-  private createClient(baseUrl: string, directory?: string): any {
+  private async createClient(baseUrl: string, directory?: string): Promise<any> {
+    const { createOpencodeClient } = await loadOpenCodeSdk();
     const password = providerEnvironment(this.config).OPENCODE_SERVER_PASSWORD;
     return createOpencodeClient({
       baseUrl,

@@ -2885,3 +2885,28 @@ test('Codex retains background command ownership after completion and across the
   expect(context.session).toMatchObject({ activeTurnId: 'turn-new', status: 'running' });
   expect(context.providerTurnId).toBe('native-new');
 });
+
+test('OpenCode releases its server lease when asynchronous client loading fails', async () => {
+  const adapter = new OpenCodeAdapter(config('opencode')) as any;
+  const releases: boolean[] = [];
+  adapter.serverOwner.acquire = async () => ({
+    server: { url: 'http://localhost:4096' },
+    release: async (immediate: boolean) => {
+      releases.push(immediate);
+    },
+  });
+  adapter.createClient = async () => {
+    throw new Error('SDK unavailable');
+  };
+  await expect(
+    adapter.startSession({
+      threadId,
+      providerInstanceId: config('opencode').instanceId,
+      cwd: '/workspace',
+      runtimeMode: 'provider-default',
+    }),
+  ).rejects.toThrow('SDK unavailable');
+  expect(releases).toEqual([true]);
+  expect(adapter.sessions.size).toBe(0);
+  await adapter.dispose();
+});
