@@ -30,6 +30,14 @@
       "stopping": "Stopping"
     }
   },
+  "providerUpdates": {
+    "title": "Agent updates",
+    "available": "{{count}} available",
+    "updateAll": "Update all",
+    "update": "Update {{name}}",
+    "updating": "Updating {{name}}",
+    "manual": "Update {{name}} manually in Settings"
+  },
   "planUi": {
     "label": "Plan",
     "generating": "Generating plan…",

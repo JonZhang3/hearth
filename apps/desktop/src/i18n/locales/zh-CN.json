@@ -30,6 +30,14 @@
       "stopping": "正在停止"
     }
   },
+  "providerUpdates": {
+    "title": "Agent 更新",
+    "available": "{{count}} 个可用更新",
+    "updateAll": "更新全部",
+    "update": "更新 {{name}}",
+    "updating": "正在更新 {{name}}",
+    "manual": "在设置中手动更新 {{name}}"
+  },
   "planUi": {
     "label": "计划",
     "generating": "正在生成计划…",

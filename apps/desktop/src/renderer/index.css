@@ -10,6 +10,39 @@
   --chat-content-swap: 150ms;
 }
 
+/* Agent updates use a secondary accent so an application release can retain its own emphasis. */
+.provider-updates-notice [data-slot="button"],
+.provider-updates-notice [data-slot="collapsible-trigger"] {
+  color: inherit;
+}
+
+.provider-updates-notice [data-slot="collapsible-trigger"] {
+  background-color: transparent;
+}
+
+@media (hover: hover) {
+  .provider-updates-notice [data-slot="button"]:hover,
+  .provider-updates-notice [data-slot="collapsible-trigger"]:hover {
+    background: color-mix(in oklch, var(--update-accent-foreground) 8%, var(--update-accent));
+  }
+}
+
+.provider-updates-chevron {
+  transition: transform 180ms var(--acc-ease);
+}
+
+.provider-updates-notice
+  [data-slot="collapsible-trigger"][data-state="open"]
+  .provider-updates-chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .provider-updates-chevron {
+    transition: none;
+  }
+}
+
 .t-acc-chevron {
   display: inline-flex;
   transform-origin: center;

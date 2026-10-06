@@ -1,4 +1,8 @@
 import { submittedComposerDocument } from '../features/chat/chat-composer-document';
+import {
+  availableProviderUpdates,
+  providerUpdateMethod,
+} from '../features/providers/provider-updates';
 import { hasChatDraftContent } from '@hearth/core/chat-draft';
 import type { ChatDraftDocument, ChatSessionAccessResult } from '@hearth/contracts';
 import {
@@ -601,6 +605,7 @@ interface ProvidersSlice {
   providerRefreshingIds: ProviderInstanceId[];
   providerSavingIds: ProviderInstanceId[];
   providerMaintainingIds: ProviderInstanceId[];
+  providersUpdatingAll: boolean;
   providersError?: string;
   applyProviderChanged(event: ProviderChangedEvent): void;
   applyProviderAccountUsageUpdated(event: ProviderAccountUsageUpdatedEvent): void;
@@ -630,6 +635,7 @@ interface ProvidersSlice {
     accountId: ProviderAccountId,
   ): Promise<void>;
   maintainProvider(input: ProviderMaintenancePrepareInput): Promise<void>;
+  updateAllProviders(): Promise<void>;
 }
 
 export type AppStore = WorkspaceSlice & UiSlice & PreferencesSlice & ProvidersSlice & ChatSlice;
@@ -5634,6 +5640,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     providerRefreshingIds: [],
     providerSavingIds: [],
     providerMaintainingIds: [],
+    providersUpdatingAll: false,
     providersError: undefined,
     applyProviderChanged(event) {
       set((state) => ({
@@ -5865,6 +5872,31 @@ export const useAppStore = create<AppStore>()((set, get) => {
           ]),
         ),
       }));
+    },
+    async updateAllProviders() {
+      if (get().providersUpdatingAll || get().providerMaintainingIds.length) return;
+      const ids = availableProviderUpdates(get().providerEntries)
+        .filter((entry) => providerUpdateMethod(entry)?.direct)
+        .map((entry) => entry.config.instanceId);
+      if (!ids.length) return;
+      set({ providersUpdatingAll: true });
+      try {
+        // Serial execution preserves the existing native command confirmation for each Provider.
+        for (const instanceId of ids) {
+          const entry = availableProviderUpdates(get().providerEntries).find(
+            (item) => item.config.instanceId === instanceId,
+          );
+          const method = entry && providerUpdateMethod(entry);
+          if (!method?.direct) continue;
+          await get()
+            .maintainProvider({ instanceId, action: 'update', methodId: method.id })
+            .catch(() => {
+              // The single-Provider action already reports the failure; other updates can proceed.
+            });
+        }
+      } finally {
+        set({ providersUpdatingAll: false });
+      }
     },
     async maintainProvider(input) {
       const current = get();

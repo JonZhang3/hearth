@@ -307,6 +307,8 @@
   --sidebar-accent-foreground: oklch(0.1908 0.002 106.5859);
   --sidebar-border: oklch(0 0 0 / 10%);
   --sidebar-ring: oklch(0.7731 0 0);
+  --update-accent: oklch(0.93 0.028 175);
+  --update-accent-foreground: oklch(0.37 0.07 175);
 }
 
 .dark {
@@ -361,6 +363,8 @@
   --sidebar-accent-foreground: oklch(0.9818 0.0054 95.0986);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.7731 0 0);
+  --update-accent: oklch(0.3 0.026 175);
+  --update-accent-foreground: oklch(0.8 0.085 175);
 }
 
 @theme inline {
@@ -416,6 +420,8 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-update-accent: var(--update-accent);
+  --color-update-accent-foreground: var(--update-accent-foreground);
 }
 
 @layer base {

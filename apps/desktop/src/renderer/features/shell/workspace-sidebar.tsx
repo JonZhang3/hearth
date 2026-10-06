@@ -131,6 +131,7 @@ import {
   type WorkspaceAgentNavigation,
 } from '../../store/agent-navigation';
 import { SidebarVirtualList } from './sidebar-virtual-list';
+import { ProviderUpdatesNotice } from './provider-updates-notice';
 import { ProviderIcon } from '../providers/provider-icons';
 import { providerDisplayName } from '../providers/provider-presentation';
 import { clearFileExplorerSessionState } from '../files/file-explorer-session-state';
@@ -2391,6 +2392,7 @@ export function WorkspaceSidebar({
           </AlertDialogContent>
         </AlertDialog>
         <SidebarFooter>
+          <ProviderUpdatesNotice />
           <SidebarMenu>
             <SidebarMenuItem>
               <Button

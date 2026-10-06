@@ -30,6 +30,14 @@
       "stopping": "停止中"
     }
   },
+  "providerUpdates": {
+    "title": "Agent の更新",
+    "available": "{{count}} 件の更新",
+    "updateAll": "すべて更新",
+    "update": "{{name}} を更新",
+    "updating": "{{name}} を更新中",
+    "manual": "設定で {{name}} を手動更新"
+  },
   "planUi": {
     "label": "計画",
     "generating": "計画を生成中…",
