@@ -1182,15 +1182,16 @@ export function TerminalTabView({
           <section
             data-workspace-tab-anchor={tab.id}
             ref={menuTriggerRef}
-            className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+            className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden p-1 pb-[var(--radius-2xl)]"
             style={{ backgroundColor: 'var(--background)', color: terminalTheme.foreground }}
             onContextMenu={() => {
               if (!linkMenuInvocationRef.current) setMenuMode({ kind: 'terminal' });
             }}
           >
+            {/* Keep padding outside the host so FitAddon measures only the usable terminal area. */}
             <div
               ref={hostRef}
-              className="terminal-host min-h-0 min-w-0 flex-1 p-1"
+              className="terminal-host min-h-0 min-w-0 flex-1"
               style={{ backgroundColor: 'var(--background)', color: terminalTheme.foreground }}
             />
             <ContentFindBar
