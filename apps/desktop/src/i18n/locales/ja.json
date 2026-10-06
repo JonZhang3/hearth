@@ -253,6 +253,7 @@
   "notifications": {
     "agent": {
       "workspace": "Workspace",
+      "assistant": "アシスタント",
       "done": "エージェントが現在のターンを完了しました。",
       "permission": "エージェントが続行するための許可を必要としています。",
       "question": "エージェントが続行するための入力を必要としています。"

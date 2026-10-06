@@ -253,6 +253,7 @@
   "notifications": {
     "agent": {
       "workspace": "Workspace",
+      "assistant": "Assistant",
       "done": "The Agent finished its current turn.",
       "permission": "The Agent needs permission to continue.",
       "question": "The Agent needs your input to continue."

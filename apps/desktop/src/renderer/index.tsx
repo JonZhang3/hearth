@@ -32,7 +32,9 @@ import {
   buildChatAgentNotification,
   buildChatAgentNotificationId,
   resolveNotificationWorkspaceName,
-  type AgentNotificationLabels,
+  createAgentNotificationLabels,
+  chatNotificationInteractionMessage,
+  resolveChatAgentNotificationSummary,
 } from './features/agent-notification';
 import { dispatchConfiguredSystemNotification } from './features/notification-sound';
 
@@ -50,23 +52,6 @@ let lastProviderInteractionAt = Date.now();
 const AGENT_COMPLETION_NOTIFICATION_DELAY_MS = 1_500;
 const pendingAgentCompletionNotifications = new Map<string, ReturnType<typeof setTimeout>>();
 
-/** Shares one localized action/fallback vocabulary across Terminal and Chat notifications. */
-function agentNotificationLabels(): AgentNotificationLabels {
-  return {
-    actions: {
-      done: desktopI18n.t('agentNotification.actions.done'),
-      'waiting-input': desktopI18n.t('agentNotification.actions.question'),
-      'waiting-permission': desktopI18n.t('agentNotification.actions.permission'),
-    },
-    conversation: (title) => desktopI18n.t('agentNotification.conversation', { title }),
-    fallbacks: {
-      done: desktopI18n.t('notifications.agent.done'),
-      'waiting-input': desktopI18n.t('notifications.agent.question'),
-      'waiting-permission': desktopI18n.t('notifications.agent.permission'),
-    },
-  };
-}
-
 function isNotifiableChatActivity(
   activity: WorkspaceAgentSummary['activity'],
 ): activity is 'done' | 'waiting-input' | 'waiting-permission' {
@@ -74,9 +59,15 @@ function isNotifiableChatActivity(
 }
 
 /** Dispatches notification copy for a Chat Thread transition surfaced by Agent navigation. */
-function dispatchChatAgentStatusNotification(
-  summary: Extract<WorkspaceAgentSummary, { kind: 'chat' }>,
-): void {
+async function dispatchChatAgentStatusNotification(
+  observed: Extract<WorkspaceAgentSummary, { kind: 'chat' }>,
+): Promise<void> {
+  const summary = await resolveChatAgentNotificationSummary(observed, chatNotificationReady, () =>
+    workspaceAgentNavigationSummaries(useAgentNavigation.getState().workspaces).find(
+      (item) => agentKey(item) === agentKey(observed),
+    ),
+  );
+  if (!summary) return;
   const activity = summary.activity as 'done' | 'waiting-input' | 'waiting-permission';
   const state = useAppStore.getState();
   const preferences = state.notificationPreferences;
@@ -98,17 +89,18 @@ function dispatchChatAgentStatusNotification(
   const pendingInteraction = snapshot?.pendingInteractions?.find((item) =>
     isPermission ? item.kind === 'approval' : isQuestion ? item.kind === 'user-input' : false,
   );
+  const labels = createAgentNotificationLabels(desktopI18n.getFixedT(state.locale));
   const content = buildChatAgentNotification({
     activity,
     providerKind: summary.providerKind,
     chatTitle: summary.title,
     projectName: owner?.project.name,
     workspaceName: workspace
-      ? resolveNotificationWorkspaceName(workspace.branch, workspace.path)
+      ? resolveNotificationWorkspaceName(workspace.branch, workspace.path, labels.workspace)
       : undefined,
     lastAssistantMessage,
-    interactionMessage: pendingInteraction?.interaction?.description ?? pendingInteraction?.title,
-    labels: agentNotificationLabels(),
+    interactionMessage: chatNotificationInteractionMessage(pendingInteraction?.interaction),
+    labels,
   });
   void dispatchConfiguredSystemNotification(
     {
@@ -123,12 +115,13 @@ function dispatchChatAgentStatusNotification(
 }
 
 /** Dispatches notification copy from the newest matching Agent snapshot after transcript enrichment. */
-function dispatchAgentStatusNotification(
+async function dispatchAgentStatusNotification(
   sessionId: string,
   generation: number,
   notificationSequence: number,
   activity: 'done' | 'waiting-input' | 'waiting-permission',
-): void {
+): Promise<void> {
+  await applicationReady;
   const state = useAppStore.getState();
   const session = state.terminalSessions[sessionId];
   const agent = session?.agent;
@@ -137,13 +130,14 @@ function dispatchAgentStatusNotification(
     workspaces.some(({ id }) => id === session.workspaceId),
   );
   const workspace = owner?.workspaces.find(({ id }) => id === session.workspaceId);
+  const labels = createAgentNotificationLabels(desktopI18n.getFixedT(state.locale));
   const content = buildAgentNotification({
     agent,
     projectName: owner?.project.name,
     workspaceName: workspace
-      ? resolveNotificationWorkspaceName(workspace.branch, workspace.path)
+      ? resolveNotificationWorkspaceName(workspace.branch, workspace.path, labels.workspace)
       : undefined,
-    labels: agentNotificationLabels(),
+    labels,
   });
   if (!content) return;
   const preferences = state.notificationPreferences;
@@ -220,7 +214,7 @@ window.hearth.onAgentNavigation((event) => {
     if (!isNotifiableChatActivity(change.summary.activity)) continue;
     const previous = previousByKey.get(agentKey(change.summary));
     if (previous?.activity === change.summary.activity) continue;
-    dispatchChatAgentStatusNotification(change.summary);
+    void dispatchChatAgentStatusNotification(change.summary).catch(() => undefined);
   }
 });
 window.hearth.terminal.onEvent((event) => {
@@ -257,22 +251,22 @@ window.hearth.terminal.onEvent((event) => {
     if (existingTimer) clearTimeout(existingTimer);
     const timer = setTimeout(() => {
       pendingAgentCompletionNotifications.delete(event.session.id);
-      dispatchAgentStatusNotification(
+      void dispatchAgentStatusNotification(
         event.session.id,
         agent.generation,
         agent.statusSequence,
         activity,
-      );
+      ).catch(() => undefined);
     }, AGENT_COMPLETION_NOTIFICATION_DELAY_MS);
     pendingAgentCompletionNotifications.set(event.session.id, timer);
     return;
   }
-  dispatchAgentStatusNotification(
+  void dispatchAgentStatusNotification(
     event.session.id,
     agent.generation,
     agent.statusSequence,
     activity,
-  );
+  ).catch(() => undefined);
 });
 window.hearth.scripts.onRunsChanged((event) =>
   useAppStore.getState().applyScriptRunsChanged(event),
@@ -380,4 +374,9 @@ async function renderApplication(container: HTMLElement): Promise<void> {
   scheduleGpuEffectWarmup();
 }
 
-void renderApplication(root);
+// Native status events can arrive before React mounts; wait for the saved locale first.
+const applicationReady = renderApplication(root);
+// Replay buffered navigation events before deciding whether a startup notification is still valid.
+const chatNotificationReady = applicationReady
+  .then(() => agentNavigation.refresh())
+  .catch(() => undefined);

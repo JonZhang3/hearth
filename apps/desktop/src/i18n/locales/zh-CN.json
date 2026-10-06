@@ -253,6 +253,7 @@
   "notifications": {
     "agent": {
       "workspace": "Workspace",
+      "assistant": "助手",
       "done": "智能体已完成当前轮次。",
       "permission": "智能体需要授权才能继续。",
       "question": "智能体需要你的输入才能继续。"

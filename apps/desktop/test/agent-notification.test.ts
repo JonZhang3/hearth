@@ -7,6 +7,8 @@ import {
 } from '../src/renderer/features/agent-notification';
 
 const labels = {
+  assistant: 'Assistant',
+  workspace: 'Workspace',
   actions: {
     done: 'finished',
     'waiting-input': 'needs input',

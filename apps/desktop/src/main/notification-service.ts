@@ -72,16 +72,17 @@ export class NotificationService {
     if (this.recentIds.has(request.id) || this.inFlight.has(request.id))
       return { state: 'skipped-duplicate' };
     if (!Notification.isSupported()) return { state: 'unsupported' };
-    if (process.platform === 'darwin') {
-      let permission = await this.getPermissionStatus();
-      if (permission.authorization === 'not-determined')
-        permission = await this.requestPermission();
-      if (permission.authorization === 'denied' || permission.alert === 'disabled')
-        return { state: 'permission-blocked' };
-      if (this.isPolicyBlocked(request)) return { state: 'skipped-policy' };
-    }
+    // Reserve the identity before permission IPC yields so concurrent copies cannot both show.
     this.inFlight.add(request.id);
     try {
+      if (process.platform === 'darwin') {
+        let permission = await this.getPermissionStatus();
+        if (permission.authorization === 'not-determined')
+          permission = await this.requestPermission();
+        if (permission.authorization === 'denied' || permission.alert === 'disabled')
+          return { state: 'permission-blocked' };
+        if (this.isPolicyBlocked(request)) return { state: 'skipped-policy' };
+      }
       return await this.show(request);
     } finally {
       this.inFlight.delete(request.id);
