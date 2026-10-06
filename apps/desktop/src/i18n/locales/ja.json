@@ -834,7 +834,7 @@
     "chooseWorkspace": "この Chat の Workspace を選択",
     "workspaceMoveBlocked": "Project または Workspace を変更する前に、追加済みの Workspace コンテキストを削除してください。",
     "emptyDescription": "エージェントとモデルを選び、タスクを入力してください。最初のメッセージ送信後はエージェントとモデルが固定されます。",
-    "placeholder": "世界を変えよう",
+    "placeholder": "世界を変えよう。 / でコマンド、 @ で参照を追加",
     "model": "エージェントとモデル",
     "attachmentsDeferred": "添付ファイルはまだ利用できません",
     "moreControls": "その他のコントロール",

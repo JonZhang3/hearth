@@ -834,7 +834,7 @@
     "chooseWorkspace": "为此 Chat 选择 Workspace",
     "workspaceMoveBlocked": "移除已添加的 Workspace 上下文后才能更改项目或 Workspace。",
     "emptyDescription": "选择智能体和模型，然后描述任务。发送第一条消息后智能体和模型将被锁定。",
-    "placeholder": "来改变这个世界吧",
+    "placeholder": "来改变这个世界吧。 / 使用命令， @ 添加引用",
     "model": "智能体和模型",
     "attachmentsDeferred": "附件功能暂不可用",
     "moreControls": "更多控制",

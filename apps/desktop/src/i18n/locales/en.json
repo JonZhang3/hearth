@@ -834,7 +834,7 @@
     "chooseWorkspace": "Choose Workspace for this Chat",
     "workspaceMoveBlocked": "Remove attached Workspace context before changing Project or Workspace.",
     "emptyDescription": "Choose a Agent and model, then describe the task. The Agent and model are locked after the first message.",
-    "placeholder": "Let's change the world",
+    "placeholder": "Let's change the world。 / for commands， @ for references",
     "model": "Agent and model",
     "attachmentsDeferred": "Attachments are not available yet",
     "moreControls": "More controls",
