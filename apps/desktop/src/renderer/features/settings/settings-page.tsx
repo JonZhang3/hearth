@@ -892,93 +892,99 @@ function AppearanceSettings() {
   );
 
   return (
-    <SettingsSectionPanel>
-      <SettingsRow
-        id="appearance-theme"
-        label={t('settings.theme.title')}
-        description={t('settings.theme.description')}
-      >
-        <Select
-          className="w-full sm:w-40"
-          value={theme}
-          onValueChange={(value) => setTheme(value as Theme)}
+    <>
+      <SettingsSectionPanel title={t('settings.appearanceGroups.theme')}>
+        <SettingsRow
+          id="appearance-theme"
+          label={t('settings.theme.title')}
+          description={t('settings.theme.description')}
         >
-          <SelectTrigger className="w-full" aria-label={t('settings.theme.title')}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="w-full settings-ui-font-size">
-            <SelectGroup>
-              {THEMES.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {t(`settings.theme.${value}`)}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </SettingsRow>
-      <SettingsRow
-        id="appearance-scrollbars"
-        label={t('settings.scrollbars.title')}
-        description={t('settings.scrollbars.description')}
-      >
-        <Select
-          className="w-full sm:w-40"
-          value={scrollbarPreference}
-          onValueChange={(value) => setScrollbarPreference(value as ScrollbarPreference)}
-        >
-          <SelectTrigger className="w-full" aria-label={t('settings.scrollbars.title')}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="w-full settings-ui-font-size">
-            <SelectGroup>
-              {SCROLLBAR_PREFERENCES.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {t(`settings.scrollbars.${value}`)}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </SettingsRow>
-      <SettingsRow
-        id="appearance-pointer-cursor"
-        label={t('settings.pointerCursor.title')}
-        description={t('settings.pointerCursor.description')}
-      >
-        <Switch
-          checked={pointerCursorEnabled}
-          onCheckedChange={setPointerCursorEnabled}
-          aria-label={t('settings.pointerCursor.title')}
-        />
-      </SettingsRow>
-      <SettingsRow
-        id="appearance-ui-font-size"
-        label={t('settings.uiFontSize.title')}
-        description={t('settings.uiFontSize.description')}
-      >
-        <FontSizeInput
-          value={uiFontSize}
-          minimum={MIN_UI_FONT_SIZE}
-          maximum={MAX_UI_FONT_SIZE}
+          <Select
+            className="w-full sm:w-40"
+            value={theme}
+            onValueChange={(value) => setTheme(value as Theme)}
+          >
+            <SelectTrigger className="w-full" aria-label={t('settings.theme.title')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="w-full settings-ui-font-size">
+              <SelectGroup>
+                {THEMES.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {t(`settings.theme.${value}`)}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </SettingsRow>
+      </SettingsSectionPanel>
+      <SettingsSectionPanel title={t('settings.appearanceGroups.fonts')}>
+        <SettingsRow
+          id="appearance-ui-font-size"
           label={t('settings.uiFontSize.title')}
-          onChange={setUiFontSize}
-        />
-      </SettingsRow>
-      <SettingsRow
-        id="appearance-code-font-size"
-        label={t('settings.codeFontSize.title')}
-        description={t('settings.codeFontSize.description')}
-      >
-        <FontSizeInput
-          value={codeFontSize}
-          minimum={MIN_CODE_FONT_SIZE}
-          maximum={MAX_CODE_FONT_SIZE}
+          description={t('settings.uiFontSize.description')}
+        >
+          <FontSizeInput
+            value={uiFontSize}
+            minimum={MIN_UI_FONT_SIZE}
+            maximum={MAX_UI_FONT_SIZE}
+            label={t('settings.uiFontSize.title')}
+            onChange={setUiFontSize}
+          />
+        </SettingsRow>
+        <SettingsRow
+          id="appearance-code-font-size"
           label={t('settings.codeFontSize.title')}
-          onChange={setCodeFontSize}
-        />
-      </SettingsRow>
-    </SettingsSectionPanel>
+          description={t('settings.codeFontSize.description')}
+        >
+          <FontSizeInput
+            value={codeFontSize}
+            minimum={MIN_CODE_FONT_SIZE}
+            maximum={MAX_CODE_FONT_SIZE}
+            label={t('settings.codeFontSize.title')}
+            onChange={setCodeFontSize}
+          />
+        </SettingsRow>
+      </SettingsSectionPanel>
+      <SettingsSectionPanel title={t('settings.appearanceGroups.other')}>
+        <SettingsRow
+          id="appearance-scrollbars"
+          label={t('settings.scrollbars.title')}
+          description={t('settings.scrollbars.description')}
+        >
+          <Select
+            className="w-full sm:w-40"
+            value={scrollbarPreference}
+            onValueChange={(value) => setScrollbarPreference(value as ScrollbarPreference)}
+          >
+            <SelectTrigger className="w-full" aria-label={t('settings.scrollbars.title')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="w-full settings-ui-font-size">
+              <SelectGroup>
+                {SCROLLBAR_PREFERENCES.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {t(`settings.scrollbars.${value}`)}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </SettingsRow>
+        <SettingsRow
+          id="appearance-pointer-cursor"
+          label={t('settings.pointerCursor.title')}
+          description={t('settings.pointerCursor.description')}
+        >
+          <Switch
+            checked={pointerCursorEnabled}
+            onCheckedChange={setPointerCursorEnabled}
+            aria-label={t('settings.pointerCursor.title')}
+          />
+        </SettingsRow>
+      </SettingsSectionPanel>
+    </>
   );
 }
 

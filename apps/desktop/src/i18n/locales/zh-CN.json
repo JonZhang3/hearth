@@ -1239,9 +1239,14 @@
       "empty": "没有可用应用",
       "error": "无法检测已安装的应用。"
     },
+    "appearanceGroups": {
+      "theme": "主题",
+      "fonts": "字体",
+      "other": "其他"
+    },
     "theme": {
-      "title": "主题",
-      "description": "选择 Hearth 如何跟随桌面外观。",
+      "title": "模式",
+      "description": "选择浅色、深色或跟随系统。",
       "system": "跟随系统",
       "light": "浅色",
       "dark": "深色"
@@ -1258,7 +1263,7 @@
       "description": "悬停交互元素时切换为指针光标"
     },
     "uiFontSize": {
-      "title": "UI 字号",
+      "title": "界面字体大小",
       "description": "调整 Hearth 界面使用的基准字号。"
     },
     "codeFontSize": {

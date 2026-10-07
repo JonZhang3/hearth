@@ -1239,9 +1239,14 @@
       "empty": "沒有可用的應用程式",
       "error": "無法偵測已安裝的應用程式。"
     },
+    "appearanceGroups": {
+      "theme": "主題",
+      "fonts": "字體",
+      "other": "其他"
+    },
     "theme": {
-      "title": "主題",
-      "description": "選擇 Hearth 如何配合桌面外觀。",
+      "title": "模式",
+      "description": "選擇淺色、深色或跟隨系統。",
       "system": "跟隨系統",
       "light": "淺色",
       "dark": "深色"
@@ -1258,7 +1263,7 @@
       "description": "將游標移至互動元素上時切換為指標游標。"
     },
     "uiFontSize": {
-      "title": "UI 字號",
+      "title": "介面字體大小",
       "description": "調整 Hearth 介面使用的基準字號。"
     },
     "codeFontSize": {

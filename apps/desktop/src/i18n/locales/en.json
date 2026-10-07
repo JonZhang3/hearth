@@ -1239,9 +1239,14 @@
       "empty": "No applications available",
       "error": "Installed applications could not be detected."
     },
+    "appearanceGroups": {
+      "theme": "Theme",
+      "fonts": "Fonts",
+      "other": "Other"
+    },
     "theme": {
-      "title": "Theme",
-      "description": "Choose how Hearth follows your desktop appearance.",
+      "title": "Mode",
+      "description": "Choose light, dark, or system mode.",
       "system": "System",
       "light": "Light",
       "dark": "Dark"
