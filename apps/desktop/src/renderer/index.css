@@ -11,8 +11,7 @@
 }
 
 /* Agent updates use a secondary accent so an application release can retain its own emphasis. */
-.provider-updates-notice [data-slot="button"],
-.provider-updates-notice [data-slot="collapsible-trigger"] {
+.provider-updates-notice [data-variant="ghost"] {
   color: inherit;
 }
 
@@ -20,10 +19,16 @@
   background-color: transparent;
 }
 
+.provider-updates-notice [data-size="icon-sm"] {
+  border-radius: 50%;
+  transition-property: background-color, box-shadow;
+  transition-duration: 150ms;
+}
+
 @media (hover: hover) {
-  .provider-updates-notice [data-slot="button"]:hover,
-  .provider-updates-notice [data-slot="collapsible-trigger"]:hover {
-    background: color-mix(in oklch, var(--update-accent-foreground) 8%, var(--update-accent));
+  /* Tooltip and Collapsible triggers replace data-slot when composed with Button. */
+  .provider-updates-notice [data-variant="ghost"]:hover:not(:disabled) {
+    background-color: color-mix(in oklch, var(--update-accent-foreground) 8%, var(--update-accent));
   }
 }
 
@@ -38,6 +43,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .provider-updates-notice [data-variant="ghost"],
   .provider-updates-chevron {
     transition: none;
   }

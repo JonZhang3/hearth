@@ -39,14 +39,45 @@ app
           window.webContents.executeJavaScript(
             'new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 250)))',
           );
+        const verifyHover = async (theme) => {
+          const point = await window.webContents.executeJavaScript(`(() => {
+            const button = document.querySelector('[data-provider-update="claude"] button');
+            const rect = button.getBoundingClientRect();
+            return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+          })()`);
+          window.webContents.sendInputEvent({ type: 'mouseMove', ...point });
+          await paint();
+          const valid = await window.webContents.executeJavaScript(`(() => {
+            const button = document.querySelector('[data-provider-update="claude"] button');
+            const notice = document.querySelector('[data-provider-updates]');
+            const probe = document.createElement('span');
+            probe.style.backgroundColor = 'color-mix(in oklch, var(--update-accent-foreground) 8%, var(--update-accent))';
+            notice.append(probe);
+            const style = getComputedStyle(button);
+            const valid = button.matches(':hover') &&
+              style.backgroundColor === getComputedStyle(probe).backgroundColor &&
+              style.color === getComputedStyle(notice).color && style.borderRadius === '50%';
+            probe.remove();
+            return valid;
+          })()`);
+          if (!valid) throw new Error(`${theme} update-button hover styling failed`);
+          writeFileSync(
+            path.join(output, `${theme}-hover.png`),
+            (await window.capturePage()).toPNG(),
+          );
+          window.webContents.sendInputEvent({ type: 'mouseMove', x: 800, y: 100 });
+          await paint();
+        };
         await window.webContents.executeJavaScript('document.activeElement?.blur()');
         await paint();
         writeFileSync(path.join(output, 'dark.png'), (await window.capturePage()).toPNG());
+        await verifyHover('dark');
         await window.webContents.executeJavaScript(
           'document.documentElement.classList.remove("dark")',
         );
         await paint();
         writeFileSync(path.join(output, 'light.png'), (await window.capturePage()).toPNG());
+        await verifyHover('light');
         await window.webContents.executeJavaScript(
           'document.querySelector("[data-provider-updates] [data-slot=collapsible-trigger]").click()',
         );
