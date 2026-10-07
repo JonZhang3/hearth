@@ -1,3 +1,4 @@
+import { fontFamilyStack } from '../../theme/typography-state';
 import { shortcutRecording } from '../shortcuts/shortcut-preferences';
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import { requestChatContext } from '../chat/chat-context-target';
@@ -191,6 +192,8 @@ export function TerminalTabView({
   const platform = window.hearth.getPlatform();
   const { t } = useTranslation();
   const codeFontSize = useAppStore((state) => state.codeFontSize);
+  const codeFontFamilies = useAppStore((state) => state.codeFontFamilies);
+  const codeFontFamily = fontFamilyStack(codeFontFamilies, TERMINAL_FONT_FAMILY);
   const pointerCursorEnabled = useAppStore((state) => state.pointerCursorEnabled);
   const hostRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLElement>(null);
@@ -200,6 +203,7 @@ export function TerminalTabView({
   const searchQueryRef = useRef('');
   const searchOpenRef = useRef(false);
   const codeFontSizeRef = useRef(codeFontSize);
+  const codeFontFamilyRef = useRef(codeFontFamily);
   const pointerCursorEnabledRef = useRef(pointerCursorEnabled);
   const fitTerminalRef = useRef<() => void>(() => undefined);
   const sessionIdRef = useRef<TerminalSessionId | undefined>(undefined);
@@ -263,6 +267,7 @@ export function TerminalTabView({
   searchQueryRef.current = searchQuery;
   searchOpenRef.current = searchOpen;
   codeFontSizeRef.current = codeFontSize;
+  codeFontFamilyRef.current = codeFontFamily;
   pointerCursorEnabledRef.current = pointerCursorEnabled;
   onDefaultTitleResolvedRef.current = onDefaultTitleResolved;
   onParkReadyChangeRef.current = onParkReadyChange;
@@ -351,9 +356,10 @@ export function TerminalTabView({
     const terminal = terminalRef.current;
     if (!terminal) return;
     terminal.options.fontSize = codeFontSize;
+    terminal.options.fontFamily = codeFontFamily;
     terminal.refresh(0, Math.max(0, terminal.rows - 1));
     fitTerminalRef.current();
-  }, [codeFontSize]);
+  }, [codeFontSize, codeFontFamily]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -392,7 +398,7 @@ export function TerminalTabView({
     const terminal = new Terminal({
       vtExtensions: { kittyKeyboard: platform !== 'win32' || pane.target.kind !== 'local' },
       cursorBlink: true,
-      fontFamily: TERMINAL_FONT_FAMILY,
+      fontFamily: codeFontFamilyRef.current,
       fontSize: codeFontSizeRef.current,
       fontWeight: '400',
       fontWeightBold: '600',

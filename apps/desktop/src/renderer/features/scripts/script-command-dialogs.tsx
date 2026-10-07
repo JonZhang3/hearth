@@ -124,7 +124,7 @@ export function ScriptCommandDialogs({
               <FieldLabel htmlFor="script-command">{t('scripts.command')}</FieldLabel>
               <Textarea
                 id="script-command"
-                className="min-h-28 font-mono text-[length:var(--code-font-size)]"
+                className="min-h-28 font-mono [font-family:var(--code-font-family)] text-[length:var(--code-font-size)]"
                 value={command}
                 maxLength={4000}
                 onChange={(event) => setCommand(event.target.value)}

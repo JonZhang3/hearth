@@ -1,3 +1,5 @@
+import { DEFAULT_UI_FONT_FAMILY, DEFAULT_CODE_FONT_FAMILY } from '../../theme/typography-state';
+import { FontFamilyInput } from './font-family-input';
 import {
   SettingsPageHeader,
   SettingsSearchInput,
@@ -869,6 +871,10 @@ function AppearanceSettings() {
     theme,
     scrollbarPreference,
     pointerCursorEnabled,
+    uiFontFamilies,
+    codeFontFamilies,
+    setUiFontFamilies,
+    setCodeFontFamilies,
     uiFontSize,
     codeFontSize,
     setTheme,
@@ -881,6 +887,10 @@ function AppearanceSettings() {
       theme: state.theme,
       scrollbarPreference: state.scrollbarPreference,
       pointerCursorEnabled: state.pointerCursorEnabled,
+      uiFontFamilies: state.uiFontFamilies,
+      codeFontFamilies: state.codeFontFamilies,
+      setUiFontFamilies: state.setUiFontFamilies,
+      setCodeFontFamilies: state.setCodeFontFamilies,
       uiFontSize: state.uiFontSize,
       codeFontSize: state.codeFontSize,
       setTheme: state.setTheme,
@@ -921,6 +931,18 @@ function AppearanceSettings() {
       </SettingsSectionPanel>
       <SettingsSectionPanel title={t('settings.appearanceGroups.fonts')}>
         <SettingsRow
+          id="appearance-ui-font"
+          label={t('settings.uiFont.title')}
+          description={t('settings.uiFont.description')}
+        >
+          <FontFamilyInput
+            families={uiFontFamilies}
+            defaultFontFamily={DEFAULT_UI_FONT_FAMILY}
+            label={t('settings.uiFont.title')}
+            onChange={setUiFontFamilies}
+          />
+        </SettingsRow>
+        <SettingsRow
           id="appearance-ui-font-size"
           label={t('settings.uiFontSize.title')}
           description={t('settings.uiFontSize.description')}
@@ -931,6 +953,18 @@ function AppearanceSettings() {
             maximum={MAX_UI_FONT_SIZE}
             label={t('settings.uiFontSize.title')}
             onChange={setUiFontSize}
+          />
+        </SettingsRow>
+        <SettingsRow
+          id="appearance-code-font"
+          label={t('settings.codeFont.title')}
+          description={t('settings.codeFont.description')}
+        >
+          <FontFamilyInput
+            families={codeFontFamilies}
+            defaultFontFamily={DEFAULT_CODE_FONT_FAMILY}
+            label={t('settings.codeFont.title')}
+            onChange={setCodeFontFamilies}
           />
         </SettingsRow>
         <SettingsRow
@@ -2251,7 +2285,7 @@ const ProviderEditor = memo(function ProviderEditor({ entry }: { entry: Provider
                       t('settings.providers.manualUpdateDescription')}
                   </p>
                   <div className="flex items-center gap-2">
-                    <code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-[length:var(--code-font-size)]">
+                    <code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 font-mono [font-family:var(--code-font-family)] text-[length:var(--code-font-size)]">
                       {maintenanceMethod.commandPreview}
                     </code>
                     <CopyFeedbackButton
@@ -2721,6 +2755,14 @@ function buildSettingsSearchItems(
       keywords: THEMES.map((theme) => t(`settings.theme.${theme}`)),
     },
     {
+      id: 'appearance-ui-font',
+      section: 'appearance',
+      sectionLabel: sectionLabel('appearance'),
+      label: t('settings.uiFont.title'),
+      description: t('settings.uiFont.description'),
+      keywords: ['font', 'family', 'ui', 'system'],
+    },
+    {
       id: 'appearance-ui-font-size',
       section: 'appearance',
       sectionLabel: sectionLabel('appearance'),
@@ -2743,6 +2785,14 @@ function buildSettingsSearchItems(
       label: t('settings.pointerCursor.title'),
       description: t('settings.pointerCursor.description'),
       keywords: ['pointer', 'cursor'],
+    },
+    {
+      id: 'appearance-code-font',
+      section: 'appearance',
+      sectionLabel: sectionLabel('appearance'),
+      label: t('settings.codeFont.title'),
+      description: t('settings.codeFont.description'),
+      keywords: ['font', 'family', 'code', 'editor', 'terminal', 'system'],
     },
     {
       id: 'appearance-code-font-size',

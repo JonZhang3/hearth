@@ -501,6 +501,8 @@ export interface HearthBrowserApi {
   captureFrame(tabId: string): Promise<BrowserPreviewFrame>;
   /** Resolves when the continuous annotation session ends. */
   pickElement(input: BrowserPickInput): Promise<null>;
+  /** Updates the active isolated annotation surface without restarting the picker. */
+  setAnnotationTheme(tabId: string, theme: BrowserPickInput['theme']): Promise<null>;
   /** Streams each saved annotation while the picker remains active. */
   onAnnotationSaved(
     listener: (event: { tabId: string; result: BrowserAnnotationResult }) => void,
@@ -575,6 +577,8 @@ export interface HearthDesktopApi {
   readonly externalApplications: HearthExternalApplicationsApi;
   readonly notebook: HearthNotebookApi;
   readonly system: {
+    /** Lists installed font families on the desktop host without exposing filesystem paths. */
+    listFontFamilies(): Promise<string[]>;
     getScrollbarVisibility(): Promise<SystemScrollbarVisibility>;
     /** Returns whether the native application window currently occupies macOS full screen. */
     getWindowFullScreen(): Promise<boolean>;
@@ -821,6 +825,8 @@ const browser: HearthBrowserApi = {
     ipcRenderer.invoke('hearth:browser:capture', { tabId, options }),
   captureFrame: (tabId) => ipcRenderer.invoke('hearth:browser:capture-frame', tabId),
   pickElement: (input) => ipcRenderer.invoke('hearth:browser:pick-element', input),
+  setAnnotationTheme: (tabId, theme) =>
+    ipcRenderer.invoke('hearth:browser:set-annotation-theme', { tabId, theme }),
   onAnnotationSaved: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
       if (!value || typeof value !== 'object') return;
@@ -1084,6 +1090,7 @@ const desktopApi: HearthDesktopApi = {
     runPythonCell: (input) => ipcRenderer.invoke('hearth:notebook:run-python-cell', input),
   },
   system: {
+    listFontFamilies: () => ipcRenderer.invoke('hearth:system:font-families'),
     getScrollbarVisibility: async () =>
       SystemScrollbarVisibilitySchema.parse(
         await ipcRenderer.invoke('hearth:system:scrollbar-visibility'),

@@ -78,6 +78,8 @@ const BROWSER_ANNOTATION_THEME_PROPERTIES = [
   '--primary',
   '--primary-foreground',
   '--ring',
+  '--ui-font-family',
+  '--ui-font-size',
 ] as const;
 
 /** Copies the semantic Hearth tokens required by the isolated Browser annotation surface. */
@@ -86,7 +88,7 @@ export function readBrowserAnnotationTheme(
 ): Record<string, string> {
   return Object.fromEntries(
     BROWSER_ANNOTATION_THEME_PROPERTIES.flatMap((name) => {
-      const value = styles.getPropertyValue(name).trim().slice(0, 256);
+      const value = styles.getPropertyValue(name).trim().slice(0, 4096);
       return value ? [[name, value]] : [];
     }),
   );
@@ -279,6 +281,14 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   const floating = useBrowserWorkspaceState(
     (state) => state.floatingByWorkspace[tab.workspaceId]?.tabId === tab.id,
   );
+  const uiFontFamilies = useAppStore((state) => state.uiFontFamilies);
+  const uiFontSize = useAppStore((state) => state.uiFontSize);
+  useEffect(() => {
+    const theme = readBrowserAnnotationTheme(getComputedStyle(document.documentElement));
+    void window.hearth.browser.setAnnotationTheme(tab.id, theme).catch(() => {
+      // A Guest may close while its annotation typography is being synchronized.
+    });
+  }, [tab.id, uiFontFamilies, uiFontSize]);
   const editRequest = useBrowserWorkspaceState(
     (state) => state.annotationEditByWorkspace[tab.workspaceId],
   );

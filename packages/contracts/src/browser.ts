@@ -71,7 +71,7 @@ export const BrowserAnnotationThemeSchema = z
       .string()
       .regex(/^--[A-Za-z0-9_-]+$/)
       .max(64),
-    z.string().max(256),
+    z.string().max(4096),
   )
   .refine((value) => Object.keys(value).length <= 128);
 

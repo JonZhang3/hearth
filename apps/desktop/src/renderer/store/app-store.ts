@@ -143,6 +143,12 @@ import {
 } from '../theme/theme-state';
 import {
   CODE_FONT_SIZE_STORAGE_KEY,
+  CODE_FONT_FAMILIES_STORAGE_KEY,
+  UI_FONT_FAMILIES_STORAGE_KEY,
+  applyFontFamilies,
+  normalizeFontFamilies,
+  readStoredFontFamilies,
+  writeStoredFontFamilies,
   MAX_CODE_FONT_SIZE,
   MAX_UI_FONT_SIZE,
   MIN_CODE_FONT_SIZE,
@@ -552,6 +558,8 @@ interface UiSlice {
 interface PreferencesSlice {
   theme: Theme;
   resolvedTheme: ResolvedTheme;
+  uiFontFamilies: string[];
+  codeFontFamilies: string[];
   uiFontSize: number;
   codeFontSize: number;
   pointerCursorEnabled: boolean;
@@ -577,6 +585,8 @@ interface PreferencesSlice {
   syncSystemTheme(): void;
   setTheme(theme: Theme): void;
   initializeTypography(): void;
+  setUiFontFamilies(families: readonly string[]): void;
+  setCodeFontFamilies(families: readonly string[]): void;
   setUiFontSize(size: number): void;
   setCodeFontSize(size: number): void;
   initializePointerCursor(): void;
@@ -5482,6 +5492,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     theme: readStoredTheme(),
     resolvedTheme: 'light',
+    uiFontFamilies: readStoredFontFamilies(UI_FONT_FAMILIES_STORAGE_KEY),
+    codeFontFamilies: readStoredFontFamilies(CODE_FONT_FAMILIES_STORAGE_KEY),
     uiFontSize: readStoredUiFontSize(),
     codeFontSize: readStoredCodeFontSize(),
     pointerCursorEnabled: readStoredPointerCursor(),
@@ -5516,7 +5528,20 @@ export const useAppStore = create<AppStore>()((set, get) => {
       set({ theme, resolvedTheme: applyTheme(theme) });
     },
     initializeTypography() {
+      applyFontFamilies(get().uiFontFamilies, get().codeFontFamilies);
       applyTypography(get().uiFontSize, get().codeFontSize);
+    },
+    setUiFontFamilies(families) {
+      const uiFontFamilies = normalizeFontFamilies(families);
+      writeStoredFontFamilies(UI_FONT_FAMILIES_STORAGE_KEY, uiFontFamilies);
+      applyFontFamilies(uiFontFamilies, get().codeFontFamilies);
+      set({ uiFontFamilies });
+    },
+    setCodeFontFamilies(families) {
+      const codeFontFamilies = normalizeFontFamilies(families);
+      writeStoredFontFamilies(CODE_FONT_FAMILIES_STORAGE_KEY, codeFontFamilies);
+      applyFontFamilies(get().uiFontFamilies, codeFontFamilies);
+      set({ codeFontFamilies });
     },
     setUiFontSize(size) {
       const uiFontSize = clampFontSize(size, MIN_UI_FONT_SIZE, MAX_UI_FONT_SIZE);

@@ -22,8 +22,8 @@ import {
 import { bindFileTypeIcon, ensureFileTypeIconSprite } from '../../components/file-type-icon';
 import { useTheme } from '../../theme/theme-provider';
 import type { SourceControlTreeRow } from './source-control-tree-model';
+import { useUiTextMeasurement } from '../../theme/use-ui-text-measurement';
 
-const SOURCE_CONTROL_ROW_FONT = '14px ui-sans-serif, system-ui, sans-serif';
 const SOURCE_CONTROL_ROW_FIXED_WIDTH = 158;
 
 const STATUS_LABELS: Record<GitFileStatus, string> = {
@@ -47,9 +47,6 @@ const STATUS_CLASSES: Record<GitFileStatus, string> = {
   unmerged: 'text-git-conflict',
   unknown: 'text-muted-foreground',
 };
-
-let textMeasureContext: CanvasRenderingContext2D | null | undefined;
-const measuredTextWidths = new Map<string, number>();
 
 export interface SourceControlRowLabels {
   areas: Record<GitFileArea, string>;
@@ -86,19 +83,6 @@ interface SourceControlRowAdapterOptions {
   closingAreas: ReadonlySet<GitFileArea>;
   formatNumber: (value: number) => string;
   labels: SourceControlRowLabels;
-}
-
-/** Measures row labels without querying recycled slot layout. */
-function measureLabel(label: string): number {
-  const cached = measuredTextWidths.get(label);
-  if (cached !== undefined) return cached;
-  if (textMeasureContext === undefined) {
-    textMeasureContext = document.createElement('canvas').getContext('2d');
-    if (textMeasureContext) textMeasureContext.font = SOURCE_CONTROL_ROW_FONT;
-  }
-  const width = textMeasureContext?.measureText(label).width ?? label.length * 8;
-  measuredTextWidths.set(label, width);
-  return width;
 }
 
 /** Renders one tooltip-enabled action whose row binding is supplied by the adapter. */
@@ -251,6 +235,7 @@ export function useSourceControlRowAdapter({
   SourceControlRowSlot
 > {
   const { resolvedTheme } = useTheme();
+  const measureLabel = useUiTextMeasurement();
   useInsertionEffect(ensureFileTypeIconSprite, []);
   const bindSlot = useCallback(
     (slot: SourceControlRowSlot, row: SourceControlTreeRow, index: number): boolean => {
@@ -327,8 +312,8 @@ export function useSourceControlRowAdapter({
   const getRowWidth = useCallback(
     (row: SourceControlTreeRow): number => {
       const statsWidth =
-        (row.change?.additions ? formatNumber(row.change.additions).length * 8 + 12 : 0) +
-        (row.change?.deletions ? formatNumber(row.change.deletions).length * 8 + 12 : 0);
+        (row.change?.additions ? measureLabel(formatNumber(row.change.additions)) + 12 : 0) +
+        (row.change?.deletions ? measureLabel(formatNumber(row.change.deletions)) + 12 : 0);
       const secondaryLabelWidth = row.secondaryLabel ? measureLabel(row.secondaryLabel) + 4 : 0;
       return (
         Math.ceil(measureLabel(row.label) + secondaryLabelWidth) +
@@ -338,7 +323,7 @@ export function useSourceControlRowAdapter({
         statsWidth
       );
     },
-    [formatNumber],
+    [formatNumber, measureLabel],
   );
   const renderSlot = useCallback(() => renderSourceControlRowSlot(labels), [labels]);
 

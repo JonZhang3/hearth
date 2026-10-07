@@ -1,3 +1,4 @@
+import { createNativeFontCatalog } from './system-fonts';
 import { WebsiteFaviconInputSchema } from '@hearth/contracts';
 import { restartManagedRuntime, ResourceManagementQueue } from './runtime-restart';
 import { prepareRuntimeForceKill } from './runtime-process-tree';
@@ -133,6 +134,7 @@ import {
   BrowserGuestRegistrationSchema,
   BrowserCaptureOptionsSchema,
   BrowserPickInputSchema,
+  BrowserAnnotationThemeSchema,
   BrowserTabIdSchema,
   ThreadIdSchema,
   UserInputResponseSchema,
@@ -534,6 +536,7 @@ if (applicationMenuTemplate)
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate));
 
 // Hearth-owned Runtime data remains independent from Electron's platform-managed profile.
+const listSystemFontFamilies = createNativeFontCatalog(app.isPackaged, process.resourcesPath);
 const hearthDataRoot = resolveHearthDataRoot(homedir(), app.isPackaged);
 const hearthWorkRoot = resolveHearthWorkRoot(homedir(), app.isPackaged);
 const browserGuests = new BrowserGuestManager(path.join(hearthDataRoot, 'browser-artifacts'));
@@ -933,6 +936,10 @@ function registerDesktopHandlers(): void {
     if (isQuitting) app.quit();
     else mainWindow.close();
   });
+  ipcMain.handle('hearth:system:font-families', (event) => {
+    assertTrustedSender(event);
+    return listSystemFontFamilies();
+  });
   ipcMain.handle('hearth:system:preferred-languages', () => app.getPreferredSystemLanguages());
   ipcMain.handle('hearth:system:scrollbar-visibility', (event) => {
     assertTrustedSender(event);
@@ -1182,6 +1189,16 @@ function registerDesktopHandlers(): void {
   ipcMain.handle('hearth:browser:pick-element', async (event, input: unknown) => {
     assertTrustedSender(event);
     return browserGuests.pickElement(event.sender, BrowserPickInputSchema.parse(input));
+  });
+  ipcMain.handle('hearth:browser:set-annotation-theme', (event, input: unknown) => {
+    assertTrustedSender(event);
+    const value = input as { tabId?: unknown; theme?: unknown };
+    browserGuests.setAnnotationTheme(
+      event.sender,
+      BrowserTabIdSchema.parse(value.tabId),
+      BrowserAnnotationThemeSchema.parse(value.theme),
+    );
+    return null;
   });
   ipcMain.handle('hearth:browser:cancel-pick-element', async (event, tabId: unknown) => {
     assertTrustedSender(event);

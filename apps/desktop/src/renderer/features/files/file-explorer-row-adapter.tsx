@@ -6,15 +6,12 @@ import type { VirtualTreeRowAdapter } from '../../components/virtual-tree/virtua
 import { bindFileTypeIcon, ensureFileTypeIconSprite } from '../../components/file-type-icon';
 import type { FileExplorerRow } from './file-explorer-tree-model';
 import type { FileExplorerGitDecoration } from './file-explorer-git-decoration';
+import { useUiTextMeasurement } from '../../theme/use-ui-text-measurement';
 
-const FILE_NAME_FONT = '14px ui-sans-serif, system-ui, sans-serif';
 const TREE_RENAME_INPUT_WIDTH = 128;
 /** Accounts for row padding, icons, gaps, and trailing scrollbar clearance. */
 const TREE_ROW_FIXED_CONTENT_WIDTH = 68;
 const TREE_STATUS_COLUMN_WIDTH = 24;
-
-let textMeasureContext: CanvasRenderingContext2D | null | undefined;
-const measuredTextWidths = new Map<string, number>();
 
 interface FileExplorerRowSlot {
   chevron: HTMLElement;
@@ -49,25 +46,12 @@ function getFileExplorerRowKey(row: FileExplorerRow): string {
   return row.key;
 }
 
-/** Measures label text without reading layout from a scrolling row. */
-function measureFileName(name: string): number {
-  const cached = measuredTextWidths.get(name);
-  if (cached !== undefined) return cached;
-  if (textMeasureContext === undefined) {
-    textMeasureContext = document.createElement('canvas').getContext('2d');
-    if (textMeasureContext) textMeasureContext.font = FILE_NAME_FONT;
-  }
-  const width = textMeasureContext?.measureText(name).width ?? name.length * 8;
-  measuredTextWidths.set(name, width);
-  return width;
-}
-
 /** Calculates row width without reading a mounted row or its scroll extent. */
 export function calculateFileExplorerRowWidth(
   row: FileExplorerRow,
   indent: number,
   renamingItem: string | undefined,
-  measureName: (name: string) => number = measureFileName,
+  measureName: (name: string) => number,
 ): number {
   const usesInputWidth =
     row.type === 'create' || (row.type === 'entry' && row.entry.relativePath === renamingItem);
@@ -149,6 +133,7 @@ export function useFileExplorerRowAdapter(
     renamingItem,
     theme,
   } = options;
+  const measureName = useUiTextMeasurement();
   useInsertionEffect(ensureFileTypeIconSprite, []);
 
   /** Binds one flattened file row to an existing physical slot. */
@@ -204,8 +189,9 @@ export function useFileExplorerRowAdapter(
 
   /** Calculates the horizontal extent, including the active inline editor. */
   const getRowWidth = useCallback(
-    (row: FileExplorerRow): number => calculateFileExplorerRowWidth(row, indent, renamingItem),
-    [indent, renamingItem],
+    (row: FileExplorerRow): number =>
+      calculateFileExplorerRowWidth(row, indent, renamingItem, measureName),
+    [indent, renamingItem, measureName],
   );
 
   return useMemo(

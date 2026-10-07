@@ -52,6 +52,7 @@ interface PickSession {
   owner: WebContents;
   registered: RegisteredGuest;
   sessionId: string;
+  setTheme(theme: BrowserPickInput['theme']): void;
   cancel(): void;
 }
 
@@ -462,6 +463,9 @@ export class BrowserGuestManager {
         owner,
         registered,
         sessionId,
+        setTheme: (theme) => {
+          input.theme = theme;
+        },
         cancel: () => {
           stopBrowserAnnotationSession(guest, sessionId);
           finish(null);
@@ -479,6 +483,20 @@ export class BrowserGuestManager {
       failAfter(2_000, 'Browser annotation preload is unavailable.');
       guest.send(BROWSER_ANNOTATION_CHANNELS.bootstrap, { sessionId });
     });
+  }
+
+  /** Synchronizes only the requesting window's active annotation session. */
+  setAnnotationTheme(owner: WebContents, tabId: string, theme: BrowserPickInput['theme']): void {
+    const current = this.pickSessions.get(tabId);
+    if (!current) return;
+    if (current.owner !== owner)
+      throw new Error('Browser annotation session is not owned by this window.');
+    current.setTheme(theme);
+    if (!current.registered.guest.isDestroyed())
+      current.registered.guest.send(BROWSER_ANNOTATION_CHANNELS.theme, {
+        sessionId: current.sessionId,
+        theme,
+      });
   }
 
   /** Cancels only the current owner session and treats an absent session as settled. */

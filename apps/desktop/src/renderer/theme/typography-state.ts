@@ -7,9 +7,78 @@ export const MAX_CODE_FONT_SIZE = 24;
 
 export const UI_FONT_SIZE_STORAGE_KEY = 'hearth-ui-font-size';
 export const CODE_FONT_SIZE_STORAGE_KEY = 'hearth-code-font-size';
+export const UI_FONT_FAMILIES_STORAGE_KEY = 'hearth-ui-font-families';
+export const CODE_FONT_FAMILIES_STORAGE_KEY = 'hearth-code-font-families';
+
+export const DEFAULT_UI_FONT_FAMILY = 'ui-sans-serif, system-ui, sans-serif';
+export const DEFAULT_CODE_FONT_FAMILY =
+  'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
 
 type TypographyStorage = Pick<Storage, 'getItem' | 'setItem'>;
 type TypographyRoot = Pick<HTMLElement, 'style'>;
+
+/** Keeps each entry a literal family name rather than accepting CSS declarations or lists. */
+export function normalizeFontFamilies(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  return value.flatMap((entry) => {
+    if (typeof entry !== 'string') return [];
+    const family = entry.trim();
+    const key = family.toLowerCase();
+    if (!family || /[\u0000-\u001f\u007f]/.test(family) || seen.has(key)) return [];
+    seen.add(key);
+    return [family];
+  });
+}
+
+/** Quotes names individually so commas, quotes, and backslashes cannot change the CSS stack. */
+export function fontFamilyStack(families: readonly string[], fallback: string): string {
+  const names = normalizeFontFamilies(families).map(
+    (family) => `"${family.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`,
+  );
+  return [...names, fallback].filter(Boolean).join(', ');
+}
+
+/** Missing or malformed preferences preserve the surface's existing default fonts. */
+export function readStoredFontFamilies(
+  key: typeof UI_FONT_FAMILIES_STORAGE_KEY | typeof CODE_FONT_FAMILIES_STORAGE_KEY,
+  storage?: TypographyStorage,
+): string[] {
+  try {
+    const raw = (storage ?? window.localStorage).getItem(key);
+    return raw ? normalizeFontFamilies(JSON.parse(raw)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Applies family preferences independently from sizes, retaining platform fallback fonts. */
+export function applyFontFamilies(
+  ui: readonly string[],
+  code: readonly string[],
+  root: TypographyRoot = document.documentElement,
+): void {
+  root.style.setProperty('--ui-font-family', fontFamilyStack(ui, DEFAULT_UI_FONT_FAMILY));
+  // UI identifiers retain their monospace default while following the UI preference.
+  root.style.setProperty(
+    '--ui-monospace-font-family',
+    fontFamilyStack(ui, DEFAULT_CODE_FONT_FAMILY),
+  );
+  root.style.setProperty('--code-font-family', fontFamilyStack(code, DEFAULT_CODE_FONT_FAMILY));
+}
+
+/** Persistence failure does not prevent the live in-memory preference from taking effect. */
+export function writeStoredFontFamilies(
+  key: typeof UI_FONT_FAMILIES_STORAGE_KEY | typeof CODE_FONT_FAMILIES_STORAGE_KEY,
+  families: readonly string[],
+  storage?: TypographyStorage,
+): void {
+  try {
+    (storage ?? window.localStorage).setItem(key, JSON.stringify(normalizeFontFamilies(families)));
+  } catch {
+    // Keep the current session usable when local preference storage is unavailable.
+  }
+}
 
 /** Restricts a font-size preference to an integer supported by its visual surface. */
 export function clampFontSize(value: number, minimum: number, maximum: number): number {

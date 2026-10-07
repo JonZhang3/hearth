@@ -1262,13 +1262,42 @@
       "title": "使用指標游標",
       "description": "將游標移至互動元素上時切換為指標游標。"
     },
+    "uiFont": {
+      "title": "介面字體",
+      "description": "選擇你喜歡的介面字體，也可以搭配多種字體使用。"
+    },
+    "codeFont": {
+      "title": "程式碼字體",
+      "description": "選擇程式碼和終端文字使用的字體。"
+    },
+    "fontFamilies": {
+      "default": "系統預設",
+      "add": "新增字體",
+      "addTo": "為{{label}}新增字體",
+      "search": "搜尋系統字體或輸入字體名稱",
+      "loading": "正在讀取字體…",
+      "failed": "無法讀取系統字體",
+      "systemFonts": "系統字體",
+      "retry": "重試",
+      "refresh": "重新整理",
+      "empty": "沒有符合的系統字體",
+      "addName": "新增「{{font}}」",
+      "reset": "恢復預設",
+      "reorder": "調整 {{font}} 的順序",
+      "remove": "移除 {{font}}",
+      "keyboardInstructions": "按空白鍵開始排序，使用方向鍵移動，再按空白鍵確認，或按 Escape 取消。",
+      "dragStart": "開始移動 {{font}}",
+      "dragOver": "移至第 {{position}} 位",
+      "dragEnd": "{{font}} 排序完成",
+      "dragCancel": "已取消排序"
+    },
     "uiFontSize": {
       "title": "介面字體大小",
-      "description": "調整 Hearth 介面使用的基準字號。"
+      "description": "調整介面文字的大小，讓閱讀更舒適。"
     },
     "codeFontSize": {
       "title": "程式碼字體大小",
-      "description": "調整原始碼、程式碼內容和終端輸出使用的字號。"
+      "description": "調整程式碼和終端文字的大小，方便查看。"
     },
     "reasoningEffort": "推理強度",
     "agentStatusHooks": {

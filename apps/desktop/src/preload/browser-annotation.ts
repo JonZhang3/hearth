@@ -13,7 +13,6 @@ import {
 
 const MARKER = 'data-hearth-browser-annotation';
 const MAX_CONTEXT_WAIT_MS = 3_000;
-const ANNOTATION_UI_FONT_SIZE = 12;
 type StyleBaseline = { value: string; priority: string };
 type Selected = {
   id: string;
@@ -24,6 +23,7 @@ type Selected = {
 };
 let activeSession: {
   id: string;
+  setTheme: (theme: BrowserPickInput['theme']) => void;
   stop: (notify: boolean) => void;
   captured: (annotationId: string) => void;
   removeMarker: (annotationId: string) => void;
@@ -185,12 +185,15 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
   host.setAttribute(MARKER, '');
   host.style.cssText = 'position:fixed;inset:0;z-index:2147483646;pointer-events:none';
   // Namespace copied Hearth values so the inspected page cannot supply or override annotation tokens.
-  for (const [name, value] of Object.entries(input.theme))
-    host.style.setProperty(`--hearth-browser-${name.slice(2)}`, value, 'important');
+  const setTheme = (theme: BrowserPickInput['theme']) => {
+    for (const [name, value] of Object.entries(theme))
+      host.style.setProperty(`--hearth-browser-${name.slice(2)}`, value, 'important');
+  };
+  setTheme(input.theme);
   const shadow = host.attachShadow({ mode: 'closed' });
   const style = document.createElement('style');
   style.textContent = `
-    .annotation-root { all: initial; font: ${ANNOTATION_UI_FONT_SIZE}px / 1.4 system-ui, sans-serif; color: var(--hearth-browser-foreground); }
+    .annotation-root { all: initial; font: var(--hearth-browser-ui-font-size, 14px) / 1.4 var(--hearth-browser-ui-font-family, system-ui, sans-serif); color: var(--hearth-browser-foreground); }
     * { box-sizing: border-box; }
     button, input, textarea { font: inherit; color: inherit; }
     .chrome { pointer-events: auto; position: fixed; border: 1px solid var(--hearth-browser-border); background: var(--hearth-browser-popover); color: var(--hearth-browser-popover-foreground); box-shadow: 0 14px 38px color-mix(in srgb, var(--hearth-browser-foreground) 20%, transparent); }
@@ -713,6 +716,7 @@ function startAnnotation(input: BrowserPickInput & { sessionId: string }): void 
     comment.focus();
   }
   activeSession = {
+    setTheme,
     id: input.sessionId,
     stop,
     captured: (annotationId) => {
@@ -791,6 +795,13 @@ ipcRenderer.on(
         message: error instanceof Error ? error.message : String(error),
       });
     }
+  },
+);
+ipcRenderer.on(
+  BROWSER_ANNOTATION_CHANNELS.theme,
+  (_event, message: { sessionId?: string; theme: BrowserPickInput['theme'] }) => {
+    const session = activeSession;
+    if (session && session.id === message.sessionId) session.setTheme(message.theme);
   },
 );
 ipcRenderer.on(BROWSER_ANNOTATION_CHANNELS.stop, (_event, message: { sessionId?: unknown }) => {

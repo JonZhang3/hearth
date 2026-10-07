@@ -1262,13 +1262,42 @@
       "title": "Use pointer cursor",
       "description": "Switch to the pointer cursor when hovering over interactive elements."
     },
+    "uiFont": {
+      "title": "UI font",
+      "description": "Choose your preferred interface font, or combine several fonts."
+    },
+    "codeFont": {
+      "title": "Code font",
+      "description": "Choose the font used for code and terminal text."
+    },
+    "fontFamilies": {
+      "default": "System default",
+      "add": "Add font",
+      "addTo": "Add a font to {{label}}",
+      "search": "Search system fonts or enter a family name",
+      "loading": "Loading fonts…",
+      "failed": "Could not read system fonts",
+      "systemFonts": "System fonts",
+      "retry": "Retry",
+      "refresh": "Refresh",
+      "empty": "No matching system fonts",
+      "addName": "Add “{{font}}”",
+      "reset": "Restore default",
+      "reorder": "Reorder {{font}}",
+      "remove": "Remove {{font}}",
+      "keyboardInstructions": "Press Space to start sorting, use arrow keys to move, and press Space to confirm or Escape to cancel.",
+      "dragStart": "Moving {{font}}",
+      "dragOver": "Move to position {{position}}",
+      "dragEnd": "Finished sorting {{font}}",
+      "dragCancel": "Sorting cancelled"
+    },
     "uiFontSize": {
       "title": "UI font size",
-      "description": "Adjust the base font size used throughout the Hearth interface."
+      "description": "Adjust interface text size for comfortable reading."
     },
     "codeFontSize": {
       "title": "Code font size",
-      "description": "Adjust the font size used for source code, code content, and Terminal output."
+      "description": "Adjust code and terminal text size for easier reading."
     },
     "reasoningEffort": "Reasoning effort",
     "agentStatusHooks": {

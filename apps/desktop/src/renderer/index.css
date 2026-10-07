@@ -712,6 +712,7 @@ html[data-scrollbar-visibility="transient"]
 }
 
 .markdown-preview {
+  font-family: var(--ui-font-family);
   --tw-prose-body: var(--foreground);
   --tw-prose-headings: var(--foreground);
   --tw-prose-lead: var(--muted-foreground);
@@ -757,6 +758,7 @@ html[data-scrollbar-visibility="transient"]
 
 .markdown-preview :where(pre),
 .markdown-preview :where(pre code) {
+  font-family: var(--code-font-family);
   font-size: var(--code-font-size);
 }
 
@@ -769,6 +771,7 @@ html[data-scrollbar-visibility="transient"]
 }
 
 .markdown-preview :where(.markdown-inline-code) {
+  font-family: var(--ui-monospace-font-family);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
   border-radius: 0.375em;

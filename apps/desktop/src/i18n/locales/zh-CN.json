@@ -1262,13 +1262,42 @@
       "title": "使用指针光标",
       "description": "悬停交互元素时切换为指针光标"
     },
+    "uiFont": {
+      "title": "界面字体",
+      "description": "选择你喜欢的界面字体，也可以搭配多种字体使用。"
+    },
+    "codeFont": {
+      "title": "代码字体",
+      "description": "选择代码和终端文字使用的字体。"
+    },
+    "fontFamilies": {
+      "default": "系统默认",
+      "add": "添加字体",
+      "addTo": "为{{label}}添加字体",
+      "search": "搜索系统字体或输入字体名称",
+      "loading": "正在读取字体…",
+      "failed": "无法读取系统字体",
+      "systemFonts": "系统字体",
+      "retry": "重试",
+      "refresh": "刷新",
+      "empty": "没有匹配的系统字体",
+      "addName": "添加“{{font}}”",
+      "reset": "恢复默认",
+      "reorder": "调整 {{font}} 的顺序",
+      "remove": "移除 {{font}}",
+      "keyboardInstructions": "按空格开始排序，使用方向键移动，再按空格确认，或按 Escape 取消。",
+      "dragStart": "开始移动 {{font}}",
+      "dragOver": "移动到第 {{position}} 位",
+      "dragEnd": "{{font}} 排序完成",
+      "dragCancel": "已取消排序"
+    },
     "uiFontSize": {
       "title": "界面字体大小",
-      "description": "调整 Hearth 界面使用的基准字号。"
+      "description": "调整界面文字的大小，让阅读更舒适。"
     },
     "codeFontSize": {
       "title": "代码字体大小",
-      "description": "调整源代码、代码内容和终端输出使用的字号。"
+      "description": "调整代码和终端文字的大小，方便查看。"
     },
     "reasoningEffort": "推理强度",
     "agentStatusHooks": {

@@ -2,7 +2,9 @@ import DOMPurify from 'dompurify';
 import { useEffect, useId, useRef, useState } from 'react';
 import type mermaidType from 'mermaid';
 
+import { useAppStore } from '../../store/app-store';
 import { useTheme } from '../../theme/theme-provider';
+import { DEFAULT_UI_FONT_FAMILY, fontFamilyStack } from '../../theme/typography-state';
 import {
   readFileScrollSessionState,
   writeFileScrollSessionState,
@@ -19,6 +21,9 @@ function loadMermaid(): Promise<typeof mermaidType> {
 /** Serializes Mermaid's global renderer and sanitizes every generated SVG. */
 export function MermaidViewer({ content, stateKey }: { content: string; stateKey?: string }) {
   const { resolvedTheme } = useTheme();
+  const uiFontFamilies = useAppStore((state) => state.uiFontFamilies);
+  const uiFontSize = useAppStore((state) => state.uiFontSize);
+  const uiFontFamily = fontFamilyStack(uiFontFamilies, DEFAULT_UI_FONT_FAMILY);
   const id = useId().replaceAll(':', '_');
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string>();
@@ -35,6 +40,12 @@ export function MermaidViewer({ content, stateKey }: { content: string; stateKey
           suppressErrorRendering: true,
           theme: resolvedTheme === 'dark' ? 'dark' : 'default',
           htmlLabels: false,
+          // Mermaid keys text measurements by the literal font family, not resolved CSS variables.
+          fontFamily: uiFontFamily,
+          themeVariables: {
+            fontFamily: uiFontFamily,
+            fontSize: `${uiFontSize}px`,
+          },
         });
         const result = await mermaid.render(`hearth-mermaid-${id}`, content);
         if (!cancelled && ref.current) {
@@ -56,7 +67,7 @@ export function MermaidViewer({ content, stateKey }: { content: string; stateKey
           top: ref.current?.scrollTop ?? 0,
         });
     };
-  }, [content, id, resolvedTheme, stateKey]);
+  }, [content, id, resolvedTheme, stateKey, uiFontFamily, uiFontSize]);
 
   if (error)
     return (

@@ -1,8 +1,9 @@
-export const BROWSER_ANNOTATION_PROTOCOL_VERSION = 3;
+export const BROWSER_ANNOTATION_PROTOCOL_VERSION = 4;
 
 export const BROWSER_ANNOTATION_CHANNELS = Object.freeze({
   bootstrap: 'hearth:browser-annotation:bootstrap',
   bootstrapReady: 'hearth:browser-annotation:bootstrap-ready',
+  theme: 'hearth:browser-annotation:theme',
   start: 'hearth:browser-annotation:start',
   ready: 'hearth:browser-annotation:ready',
   failed: 'hearth:browser-annotation:failed',

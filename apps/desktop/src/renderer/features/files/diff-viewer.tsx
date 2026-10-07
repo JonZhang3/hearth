@@ -1,3 +1,4 @@
+import { fontFamilyStack } from '../../theme/typography-state';
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import { requestChatContext } from '../chat/chat-context-target';
 import { WorkspaceIdSchema } from '@hearth/contracts';
@@ -34,7 +35,12 @@ import {
   type DiffLayoutPreference,
   type GitDiffToolbarState,
 } from './git-diff-preferences';
-import { ensureMonacoLanguage, MONACO_DARK_THEME, MONACO_LIGHT_THEME } from './monaco-setup';
+import {
+  ensureMonacoLanguage,
+  MONACO_DARK_THEME,
+  MONACO_LIGHT_THEME,
+  monaco,
+} from './monaco-setup';
 import type { SyntaxLanguageId } from './language';
 import { installMonacoScrollbarActivity } from './monaco-scrollbar-activity';
 import { readDiffViewState, writeDiffViewState } from './diff-view-state';
@@ -141,6 +147,11 @@ export function FileDiffViewer({
   const { t } = useTranslation();
   const { resolvedTheme } = useTheme();
   const codeFontSize = useAppStore((state) => state.codeFontSize);
+  const codeFontFamilies = useAppStore((state) => state.codeFontFamilies);
+  const codeFontFamily = fontFamilyStack(
+    codeFontFamilies,
+    monaco.editor.EditorOptions.fontFamily.defaultValue,
+  );
   const [ready, setReady] = useState(language === 'text');
   const [editorReady, setEditorReady] = useState(false);
   const [hasChanges, setHasChanges] = useState(false);
@@ -315,6 +326,7 @@ export function FileDiffViewer({
           renderOverviewRuler: true,
           renderMarginRevertIcon: editable,
           fontSize: codeFontSize,
+          fontFamily: codeFontFamily,
           minimap: { enabled: false },
           scrollBeyondLastLine: false,
           scrollbar: {

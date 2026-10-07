@@ -12,10 +12,13 @@ import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { AutoUnpackNativesPlugin } from '@electron-forge/plugin-auto-unpack-natives';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 
+// Preserve the font package's platform helpers alongside the application resources.
+const fontListResource = dirname(createRequire(__filename).resolve('font-list'));
 const nodePtyResource = join(__dirname, '.native', 'node-pty');
 const runtimeNodeModulesResource = join(__dirname, '.native', 'node_modules');
 const appIconBase = join(__dirname, 'assets', 'Hearth');
@@ -137,6 +140,7 @@ const config: ForgeConfig = {
     // The extensionless base lets Electron Packager select .icon/.icns on macOS and .ico on Windows.
     icon: appIconBase,
     extraResource: [
+      fontListResource,
       nodePtyResource,
       runtimeNodeModulesResource,
       appIconPng,

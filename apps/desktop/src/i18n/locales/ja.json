@@ -1262,13 +1262,42 @@
       "title": "ポインターカーソルを使用",
       "description": "操作可能な要素にカーソルを合わせたときにポインターカーソルへ切り替えます。"
     },
+    "uiFont": {
+      "title": "UI フォント",
+      "description": "好みの UI フォントを選べます。複数のフォントを組み合わせることもできます。"
+    },
+    "codeFont": {
+      "title": "コードフォント",
+      "description": "コードとターミナルの文字に使うフォントを選びます。"
+    },
+    "fontFamilies": {
+      "default": "システム既定",
+      "add": "フォントを追加",
+      "addTo": "{{label}}にフォントを追加",
+      "search": "システムフォントを検索、またはフォント名を入力",
+      "loading": "フォントを読み込み中…",
+      "failed": "システムフォントを読み込めませんでした",
+      "systemFonts": "システムフォント",
+      "retry": "再試行",
+      "refresh": "更新",
+      "empty": "一致するシステムフォントがありません",
+      "addName": "「{{font}}」を追加",
+      "reset": "既定に戻す",
+      "reorder": "{{font}}の順序を変更",
+      "remove": "{{font}}を削除",
+      "keyboardInstructions": "スペースキーで並べ替えを開始し、矢印キーで移動します。スペースキーで確定、Escapeキーでキャンセルします。",
+      "dragStart": "{{font}}を移動中",
+      "dragOver": "{{position}}番目に移動",
+      "dragEnd": "{{font}}の並べ替えが完了しました",
+      "dragCancel": "並べ替えをキャンセルしました"
+    },
     "uiFontSize": {
       "title": "UI フォントサイズ",
-      "description": "Hearth インターフェースで使用する基準フォントサイズを調整します。"
+      "description": "画面の文字を読みやすい大きさに調整します。"
     },
     "codeFontSize": {
       "title": "コードフォントサイズ",
-      "description": "ソースコード、コードコンテンツ、ターミナル出力のフォントサイズを調整します。"
+      "description": "コードとターミナルの文字を読みやすい大きさに調整します。"
     },
     "reasoningEffort": "推論 Effort",
     "agentStatusHooks": {

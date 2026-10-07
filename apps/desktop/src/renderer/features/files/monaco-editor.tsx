@@ -1,3 +1,4 @@
+import { fontFamilyStack } from '../../theme/typography-state';
 import { registerMonacoDisposer } from './monaco-lazy';
 import Editor, { type OnMount } from '@monaco-editor/react';
 import {
@@ -179,6 +180,11 @@ export function FileMonacoEditor({
   onBlur?: () => void;
 }) {
   const codeFontSize = useAppStore((state) => state.codeFontSize);
+  const codeFontFamilies = useAppStore((state) => state.codeFontFamilies);
+  const codeFontFamily = fontFamilyStack(
+    codeFontFamilies,
+    monaco.editor.EditorOptions.fontFamily.defaultValue,
+  );
   const { t } = useTranslation();
   const { resolvedTheme } = useTheme();
   const [syntaxReady, setSyntaxReady] = useState(false);
@@ -405,6 +411,7 @@ export function FileMonacoEditor({
               minimap: { enabled: false },
               scrollBeyondLastLine: false,
               fontSize: codeFontSize,
+              fontFamily: codeFontFamily,
               largeFileOptimizations: true,
               quickSuggestions: false,
               parameterHints: { enabled: false },

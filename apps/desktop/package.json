@@ -75,6 +75,7 @@
     "dompurify": "^3.4.14",
     "electron-squirrel-startup": "1.0.1",
     "emoji-picker-react": "4.22.2",
+    "font-list": "2.1.0",
     "hast-util-sanitize": "^5.0.2",
     "html-parse-stringify": "^4.0.1",
     "i18next": "^26.4.0",

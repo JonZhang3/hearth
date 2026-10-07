@@ -180,7 +180,7 @@ export function ProjectIconPicker({
                   }
                 >
                   <EmojiPicker
-                    className="[&_.epr-cat-btn.epr-active]:!text-primary [&_.epr-cat-btn:hover]:!text-primary [&_.epr-cat-btn_svg]:size-4 [&_.epr-emoji-category-label]:!text-[length:var(--ui-font-size)]"
+                    className="[&_*]:![font-family:var(--ui-font-family)] [&_.epr-cat-btn.epr-active]:!text-primary [&_.epr-cat-btn:hover]:!text-primary [&_.epr-cat-btn_svg]:size-4 [&_.epr-emoji-category-label]:!text-[length:var(--ui-font-size)]"
                     style={EMOJI_PICKER_STYLE}
                     emojiData={filteredEmojiData}
                     emojiStyle={'native' as EmojiStyle}

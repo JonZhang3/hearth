@@ -239,6 +239,13 @@
 }
 
 :root {
+  --ui-font-family: ui-sans-serif, system-ui, sans-serif;
+  --ui-monospace-font-family:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
+    monospace;
+  --code-font-family:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
+    monospace;
   --ui-font-size: 14px;
   --code-font-size: 14px;
   --ui-font-size-offset: calc(var(--ui-font-size) - 14px);
@@ -368,6 +375,8 @@
 }
 
 @theme inline {
+  --font-sans: var(--ui-font-family);
+  --font-mono: var(--ui-monospace-font-family);
   --text-xs: calc(0.75rem + var(--ui-font-size-offset));
   --text-xs--line-height: calc(1rem + var(--ui-font-size-offset));
   --text-sm: calc(0.875rem + var(--ui-font-size-offset));
@@ -442,7 +451,7 @@
     margin: 0;
     min-width: 320px;
     min-height: 100vh;
-    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--ui-font-family);
     font-size: var(--ui-font-size);
     font-synthesis: none;
     text-rendering: optimizeLegibility;
@@ -460,8 +469,14 @@
   }
 }
 
-/** Applies the user-controlled code size without coupling it to the UI text scale. */
+/** Code surfaces override UI monospace labels, including nested highlighted code. */
+.code-font-size :where(code) {
+  font-family: var(--code-font-family);
+}
+
+/** Applies code family and size independently from the UI preferences. */
 .code-font-size {
+  font-family: var(--code-font-family);
   font-size: var(--code-font-size);
   line-height: calc(var(--code-font-size) + 8px);
 }
