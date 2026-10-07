@@ -391,18 +391,14 @@ export function TimelineMinimap({
               key={band.position}
               className={cn(
                 'absolute left-1 h-px w-1 rounded-full',
-                band.kind === 'error'
-                  ? 'bg-destructive/75'
-                  : band.kind === 'reply'
-                    ? 'bg-muted-foreground/40'
-                    : 'bg-muted-foreground/25',
+                band.kind === 'reply' ? 'bg-muted-foreground/40' : 'bg-muted-foreground/25',
               )}
               style={{ top: band.position }}
             />
           ))}
           <div
             ref={thumbRef}
-            className="chat-minimap-thumb absolute left-0 top-0 w-full rounded-full will-change-transform"
+            className="chat-minimap-thumb absolute top-0 rounded-full will-change-transform"
           />
         </div>
         {layout.groups.map((group) => (

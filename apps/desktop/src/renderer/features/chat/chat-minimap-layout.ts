@@ -19,18 +19,10 @@ export interface MinimapGroup {
   anchors: MinimapAnchor[];
 }
 
-/** Includes failures hidden inside collapsed process rows. */
-export function minimapRowFailed(row: ChatTimelineRow): boolean {
-  if (row.type === 'activity') return row.value.kind === 'error';
-  if (row.type === 'tool-group') return row.summary.failed;
-  if (row.type === 'turn-fold') return row.hidden.some(minimapRowFailed);
-  return row.type === 'message' && row.value.status === 'failed';
-}
-
 export interface MinimapLayout {
   height: number;
   groups: MinimapGroup[];
-  bands: Array<{ position: number; kind: 'reply' | 'tool' | 'error' }>;
+  bands: Array<{ position: number; kind: 'reply' | 'tool' }>;
   segments: Array<{ start: number; end: number; miniStart: number; miniEnd: number }>;
 }
 
@@ -58,7 +50,7 @@ export function buildMinimapLayout(
   const naturalHeight = units.reduce((sum, count) => sum + count * 12, 0);
   const height = Math.max(0, Math.min(availableHeight, naturalHeight));
   const scale = height / Math.max(1, naturalHeight);
-  const bands = new Map<number, 'reply' | 'tool' | 'error'>();
+  const bands = new Map<number, 'reply' | 'tool'>();
   const groups: MinimapGroup[] = [];
   const segments: MinimapLayout['segments'] = [];
   let number = 0;
@@ -79,12 +71,11 @@ export function buildMinimapLayout(
         previous.position = (previous.anchors[0]!.position + position) / 2;
       } else groups.push({ id: row.id, position, hitStart, anchors: [anchor] });
     }
-    const kind = minimapRowFailed(row) ? 'error' : row.type === 'message' ? 'reply' : 'tool';
+    const kind = row.type === 'message' ? 'reply' : 'tool';
     for (let unit = 0; unit < count; unit++) {
       const y = Math.floor((((slot + unit) * 12 + 6) * scale) / 2) * 2;
       const current = bands.get(y);
-      if (!current || kind === 'error' || (current === 'tool' && kind === 'reply'))
-        bands.set(y, kind);
+      if (!current || (current === 'tool' && kind === 'reply')) bands.set(y, kind);
     }
     slot += count;
   });

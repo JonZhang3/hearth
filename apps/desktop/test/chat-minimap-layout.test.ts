@@ -3,7 +3,6 @@ import { ChatActivitySchema, ChatMessageSchema } from '@hearth/contracts';
 import type { ChatTimelineRow } from '../src/renderer/features/chat/chat-timeline';
 import {
   buildMinimapLayout,
-  minimapRowFailed,
   minimapThumbGeometry,
   minimapContentPosition,
   minimapPointerScrollTop,
@@ -80,7 +79,7 @@ test('dense anchors use disjoint hit bins without losing individual questions', 
   expect(layout.groups.map((group) => group.hitStart)).toEqual([0, 12]);
 });
 
-test('collapsed Provider items retain their density and failures remain visible', () => {
+test('collapsed Provider items retain density without highlighting failures', () => {
   const failed = message(0);
   if (failed.type !== 'message') throw new Error('fixture');
   failed.value.status = 'failed';
@@ -116,11 +115,10 @@ test('collapsed Provider items retain their density and failures remain visible'
     durationMs: null,
     hidden: [tool, failed],
   };
-  expect(minimapRowFailed(fold)).toBe(true);
-  expect(minimapRowFailed(tool)).toBe(true);
   const layout = buildMinimapLayout([message(1), fold, message(2)], [], 800);
   expect(layout.height).toBe(72);
-  expect(layout.bands.filter((band) => band.kind === 'error').length).toBe(4);
+  expect(layout.bands.filter((band) => band.kind === 'tool')).toHaveLength(4);
+  expect(buildMinimapLayout([failed], [], 800).bands[0]?.kind).toBe('reply');
 });
 
 test('estimated measurements work and aggregation bounds long-history DOM', () => {
