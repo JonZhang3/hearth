@@ -1,3 +1,4 @@
+import { WebsiteFaviconCache } from './website-favicon.ts';
 import { ChatAttachments } from './chat-attachments.ts';
 import {
   RUNTIME_PROTOCOL_VERSION,
@@ -50,6 +51,7 @@ export class RuntimeHost {
   readonly events: RuntimeEventBus;
   readonly worktrees: WorktreeManager;
   readonly projectIcons: ProjectIconCache;
+  private readonly websiteFavicons = new WebsiteFaviconCache();
   readonly sessions: SessionSnapshotStore;
   readonly sshTargets: SshTargetManager;
   readonly terminals: TerminalManager;
@@ -271,6 +273,8 @@ export class RuntimeHost {
         return this.enqueueProjectOperation(request.params.projectId, () =>
           this.worktrees.updateProject(request.params),
         );
+      case 'website.favicon':
+        return this.websiteFavicons.read(request.params.origin, request.params.rejectedUrls);
       case 'project.icon.read': {
         const project = this.storage.getProject(request.params.projectId);
         if (!project)

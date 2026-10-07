@@ -1,3 +1,4 @@
+import type { WebsiteFaviconResult } from '@hearth/contracts';
 import {
   BrowserShortcutEventSchema,
   type BrowserShortcutPolicy,
@@ -558,6 +559,8 @@ export interface HearthDesktopApi {
   updateWorkspaceSession(session: WorkspaceSession): Promise<WorkspaceSession>;
   getApplicationSession(): Promise<ApplicationSession>;
   updateApplicationSession(session: ApplicationSession): Promise<ApplicationSession>;
+  /** Returns icon data, an unavailable result, or a pending status for an HTTP(S) origin. */
+  readWebsiteFavicon(origin: string, rejectedUrls?: string[]): Promise<WebsiteFaviconResult>;
   openExternal(url: string): Promise<void>;
   readonly clipboard: HearthClipboardApi;
   readonly terminal: HearthTerminalApi;
@@ -1048,6 +1051,8 @@ const desktopApi: HearthDesktopApi = {
   getApplicationSession: () => ipcRenderer.invoke('hearth:application-session:get'),
   updateApplicationSession: (session) =>
     ipcRenderer.invoke('hearth:application-session:update', session),
+  readWebsiteFavicon: (origin, rejectedUrls) =>
+    ipcRenderer.invoke('hearth:website:favicon', { origin, rejectedUrls }),
   openExternal: (url) => ipcRenderer.invoke('hearth:external:open', url),
   clipboard: clipboardApi,
   terminal,

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { WebsiteFaviconInputSchema, WebsiteFaviconResultSchema } from './website.ts';
 import {
   ApplicationResourceProcessSchema,
   ResourceUsageSnapshotSchema,
@@ -250,6 +251,7 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
   request('project.sync', z.object({ projectId: ProjectIdSchema })),
   request('project.update', ProjectUpdateInputSchema),
   request('project.icon.read', ProjectIconReadInputSchema),
+  request('website.favicon', WebsiteFaviconInputSchema),
   request('project.remove.inspect', z.object({ projectId: ProjectIdSchema })),
   request('project.remove', z.object({ projectId: ProjectIdSchema })),
   request('script.list', z.object({ projectId: ProjectIdSchema })),
@@ -524,6 +526,7 @@ export const RuntimeResultSchemas = {
   'project.sync': ProjectWithWorkspacesSchema,
   'project.update': ProjectWithWorkspacesSchema,
   'project.icon.read': ProjectIconImageSchema.nullable(),
+  'website.favicon': WebsiteFaviconResultSchema,
   'project.remove.inspect': ProjectRemoveInspectionSchema,
   'project.remove': z.array(ProjectWithWorkspacesSchema),
   'script.list': z.array(ScriptDefinitionSchema),

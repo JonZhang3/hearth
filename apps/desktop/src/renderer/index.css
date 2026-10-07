@@ -798,11 +798,24 @@ html[data-scrollbar-visibility="transient"]
   text-underline-offset: 0.16em;
 }
 
-.markdown-preview :where(.markdown-inline-link) > svg {
+.markdown-preview :where(.markdown-inline-link) > svg,
+.markdown-preview :where(.markdown-inline-link) > .website-link-icon {
   width: 1em;
   height: 1em;
   flex: none;
   align-self: center;
+}
+
+.website-link-icon {
+  display: inline-grid;
+}
+
+.website-link-icon > :is(svg, img) {
+  grid-area: 1 / 1;
+  width: 1em;
+  height: 1em;
+  margin: 0;
+  object-fit: contain;
 }
 
 .markdown-preview :where(.markdown-inline-link-label) {

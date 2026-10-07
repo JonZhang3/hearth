@@ -1,3 +1,4 @@
+import { WebsiteFaviconInputSchema } from '@hearth/contracts';
 import { restartManagedRuntime, ResourceManagementQueue } from './runtime-restart';
 import { prepareRuntimeForceKill } from './runtime-process-tree';
 import { BrowserShortcutPolicySchema } from '@hearth/contracts';
@@ -1020,6 +1021,12 @@ function registerDesktopHandlers(): void {
   );
   ipcMain.handle('hearth:project:update', async (_event, input: unknown) =>
     (await requireRuntimeClient()).request('project.update', ProjectUpdateInputSchema.parse(input)),
+  );
+  ipcMain.handle('hearth:website:favicon', async (_event, input: unknown) =>
+    (await requireRuntimeClient()).request(
+      'website.favicon',
+      WebsiteFaviconInputSchema.parse(input),
+    ),
   );
   ipcMain.handle('hearth:project:icon-read', async (_event, input: unknown) =>
     (await requireRuntimeClient()).request(

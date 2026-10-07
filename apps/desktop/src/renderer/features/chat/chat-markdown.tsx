@@ -17,7 +17,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
-import { Attachment01Icon, LinkSquare01Icon, TextWrapIcon } from '@hugeicons/core-free-icons';
+import { Attachment01Icon, TextWrapIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useTranslation } from 'react-i18next';
 
@@ -34,6 +34,7 @@ import { Toggle } from '@hearth/ui/components/toggle';
 import { cn } from '@hearth/ui/lib/utils';
 import type { ChatContext, ChatDraftDocument, ThreadId, WorkspaceId } from '@hearth/contracts';
 
+import { WebsiteLinkIcon } from '../../components/website-link-icon';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { useChatCodeScrollLeft, useChatCodeWrapIds } from './chat-disclosure';
 import {
@@ -261,81 +262,98 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
     );
   };
 
+  const renderLink = (href: string | undefined, children: ReactNode) => {
+    const skill = inlineSkills.find((range) => href === `chat-skill:${range.start}`);
+    if (skill) return <ChatSkillChip invocation={skill.invocation} />;
+    const context = chatReferenceContext(href, referencedContexts);
+    if (context) {
+      if (context.kind !== 'file') return <InlineChatReference context={context} />;
+      return fileTag(chatContextFileLink(context, workspacePath), children);
+    }
+    const target = href && workspacePath ? resolveChatFileLink(href, workspacePath) : undefined;
+    return target ? (
+      fileTag(target, children)
+    ) : (
+      <ExternalMarkdownLink href={href}>{children}</ExternalMarkdownLink>
+    );
+  };
+
   return (
     <MarkdownBlockContext.Provider value={{ streaming, threadId, codeBlockStateKey, sourceOffset }}>
-      <ReactMarkdown
-        urlTransform={(url) =>
-          url.startsWith('file:') ||
-          url.startsWith('chat-reference:') ||
-          url.startsWith('chat-skill:')
-            ? url
-            : defaultUrlTransform(url)
-        }
-        remarkPlugins={[remarkGfm, remarkBreaks, remarkMath, referencePlugin]}
-        rehypePlugins={[rehypeRaw, [rehypeSanitize, CHAT_MARKDOWN_SANITIZE_SCHEMA], rehypeKatex]}
-        components={{
-          a: ({ href, children }) => {
-            const skill = inlineSkills.find((range) => href === `chat-skill:${range.start}`);
-            if (skill) return <ChatSkillChip invocation={skill.invocation} />;
-            const context = chatReferenceContext(href, referencedContexts);
-            if (context) {
-              if (context.kind !== 'file') return <InlineChatReference context={context} />;
-              return fileTag(chatContextFileLink(context, workspacePath), children);
-            }
-            const target =
-              href && workspacePath ? resolveChatFileLink(href, workspacePath) : undefined;
-            return target ? (
-              fileTag(target, children)
-            ) : (
-              <ExternalMarkdownLink href={href}>{children}</ExternalMarkdownLink>
-            );
-          },
-          pre: MarkdownPre,
-          code: ({ className, children }) => {
-            const value = plainText(children).replace(/\n$/, '');
-            const target = workspacePath
-              ? resolveChatInlineCodeFileLink(value, workspacePath)
-              : undefined;
-            return target ? (
-              fileTag(target, children)
-            ) : (
-              <code className={cn('markdown-inline-code', className)}>{children}</code>
-            );
-          },
-          table: ({ children }) => (
-            <div className="app-scrollbar my-4 overflow-x-auto">
-              <table>{children}</table>
-            </div>
-          ),
-          details: ({ children, ...props }) => (
-            <details
-              {...props}
-              className="group my-3 rounded-lg border border-border/70 px-3 open:pb-3"
-            >
-              {children}
-            </details>
-          ),
-          summary: ({ children, ...props }) => (
-            <summary
-              {...props}
-              className="select-none py-2 font-medium marker:text-muted-foreground"
-            >
-              {children}
-            </summary>
-          ),
-          input: ({ type, ...props }) =>
-            type === 'checkbox' ? (
-              <input {...props} type="checkbox" disabled aria-readonly="true" />
-            ) : (
-              <input {...props} type={type} />
+      <MarkdownLinkContext.Provider value={renderLink}>
+        <ReactMarkdown
+          urlTransform={(url) =>
+            url.startsWith('file:') ||
+            url.startsWith('chat-reference:') ||
+            url.startsWith('chat-skill:')
+              ? url
+              : defaultUrlTransform(url)
+          }
+          remarkPlugins={[remarkGfm, remarkBreaks, remarkMath, referencePlugin]}
+          rehypePlugins={[rehypeRaw, [rehypeSanitize, CHAT_MARKDOWN_SANITIZE_SCHEMA], rehypeKatex]}
+          components={{
+            a: MarkdownLink,
+            pre: MarkdownPre,
+            code: ({ className, children }) => {
+              const value = plainText(children).replace(/\n$/, '');
+              const target = workspacePath
+                ? resolveChatInlineCodeFileLink(value, workspacePath)
+                : undefined;
+              return target ? (
+                fileTag(target, children)
+              ) : (
+                <code className={cn('markdown-inline-code', className)}>{children}</code>
+              );
+            },
+            table: ({ children }) => (
+              <div className="app-scrollbar my-4 overflow-x-auto">
+                <table>{children}</table>
+              </div>
             ),
-        }}
-      >
-        {content}
-      </ReactMarkdown>
+            details: ({ children, ...props }) => (
+              <details
+                {...props}
+                className="group my-3 rounded-lg border border-border/70 px-3 open:pb-3"
+              >
+                {children}
+              </details>
+            ),
+            summary: ({ children, ...props }) => (
+              <summary
+                {...props}
+                className="select-none py-2 font-medium marker:text-muted-foreground"
+              >
+                {children}
+              </summary>
+            ),
+            input: ({ type, ...props }) =>
+              type === 'checkbox' ? (
+                <input {...props} type="checkbox" disabled aria-readonly="true" />
+              ) : (
+                <input {...props} type={type} />
+              ),
+          }}
+        >
+          {content}
+        </ReactMarkdown>
+      </MarkdownLinkContext.Provider>
     </MarkdownBlockContext.Provider>
   );
 });
+
+const MarkdownLinkContext = createContext<
+  ((href: string | undefined, children: ReactNode) => ReactNode) | null
+>(null);
+
+/** Keep the component type stable while the surrounding Markdown and link metadata change. */
+function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const renderLink = useContext(MarkdownLinkContext);
+  return renderLink ? (
+    renderLink(href, children)
+  ) : (
+    <ExternalMarkdownLink href={href}>{children}</ExternalMarkdownLink>
+  );
+}
 
 const MarkdownBlockContext = createContext<{
   streaming: boolean;
@@ -603,7 +621,7 @@ function ExternalMarkdownLink({ href, children }: { href?: string; children: Rea
             if (href) void window.hearth.openExternal(href);
           }}
         >
-          {href ? <HugeiconsIcon icon={LinkSquare01Icon} aria-hidden="true" /> : null}
+          {href ? <WebsiteLinkIcon href={href} /> : null}
           <span className="markdown-inline-link-label">{children}</span>
         </a>
       </ContextMenuTrigger>
