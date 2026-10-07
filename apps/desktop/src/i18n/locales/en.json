@@ -31,7 +31,7 @@
     }
   },
   "providerUpdates": {
-    "title": "Agent updates",
+    "title": "Agent updates available",
     "available": "{{count}} available",
     "updateAll": "Update all",
     "update": "Update {{name}}",

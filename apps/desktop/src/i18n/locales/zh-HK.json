@@ -31,7 +31,7 @@
     }
   },
   "providerUpdates": {
-    "title": "Agent 更新",
+    "title": "智能體有更新",
     "available": "{{count}} 個可用更新",
     "updateAll": "更新全部",
     "update": "更新 {{name}}",
@@ -234,7 +234,7 @@
     "planModeDescription": "先調查並提出計劃",
     "exitPlanMode": "退出計劃模式",
     "exitPlanModeLabel": "退出計劃模式",
-    "initDescription": "讓 agent 建立 AGENTS.md",
+    "initDescription": "讓智能體建立 AGENTS.md",
     "mcp": "MCP 伺服器",
     "mcpDescription": "查看 MCP 伺服器狀態",
     "mcpEmpty": "尚未設定任何 MCP 伺服器。",
@@ -335,7 +335,7 @@
     "annotationEditUnavailable": "這則標註已不在 Chat 草稿中。",
     "annotationCopyFailed": "複製瀏覽器標註失敗。",
     "annotationSendFailed": "傳送瀏覽器標註失敗。",
-    "annotationNoActiveAgent": "請切換到啟用的 Chat 或 智能代理終端 Tab。",
+    "annotationNoActiveAgent": "請切換到啟用的 Chat 或 智能體終端 Tab。",
     "annotationScreenshotRequired": "傳送到終端需要每則標註都有截圖。",
     "annotationsAddedToChat": "標註已加入 Chat 草稿。",
     "annotationsFilledTerminal": "標註已填入終端。",

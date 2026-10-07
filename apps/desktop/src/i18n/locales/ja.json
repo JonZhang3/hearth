@@ -31,7 +31,7 @@
     }
   },
   "providerUpdates": {
-    "title": "Agent の更新",
+    "title": "エージェントの更新があります",
     "available": "{{count}} 件の更新",
     "updateAll": "すべて更新",
     "update": "{{name}} を更新",

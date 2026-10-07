@@ -31,7 +31,7 @@
     }
   },
   "providerUpdates": {
-    "title": "Agent 更新",
+    "title": "智能体有更新",
     "available": "{{count}} 个可用更新",
     "updateAll": "更新全部",
     "update": "更新 {{name}}",
@@ -234,7 +234,7 @@
     "planModeDescription": "先调研并提出计划",
     "exitPlanMode": "计划模式",
     "exitPlanModeLabel": "退出计划模式",
-    "initDescription": "让 agent 创建 AGENTS.md",
+    "initDescription": "让智能体创建 AGENTS.md",
     "mcp": "MCP 服务器",
     "mcpDescription": "查看 MCP 服务器状态",
     "mcpEmpty": "尚未配置任何 MCP 服务器。",
