@@ -214,7 +214,7 @@ export class FileManager {
     return { matches, incomplete: index.incomplete };
   }
 
-  /** Resolves file references exactly first, then by one unambiguous Workspace-relative suffix. */
+  /** Resolves file and directory references exactly first, then by one unambiguous Workspace-relative suffix. */
   async resolveReferences(
     workspaceId: WorkspaceId,
     relativePaths: readonly string[],
@@ -222,11 +222,14 @@ export class FileManager {
     const rootPath = await this.workspaceRoot(workspaceId);
     const requestedPaths = relativePaths.map(normalizeReferencePath);
     const uniquePaths = [...new Set(requestedPaths)];
-    const resolvedByRequest = new Map<string, string | null>();
+    const resolvedByRequest = new Map<
+      string,
+      { resolvedPath: string; pathKind: 'file' | 'directory' }
+    >();
     const unresolved: string[] = [];
 
     for (const requestedPath of uniquePaths) {
-      const exact = await resolveExactWorkspaceFile(rootPath, requestedPath);
+      const exact = await resolveExactWorkspaceReference(rootPath, requestedPath);
       if (exact) resolvedByRequest.set(requestedPath, exact);
       else unresolved.push(requestedPath);
     }
@@ -234,13 +237,16 @@ export class FileManager {
     if (unresolved.length > 0) {
       const suffixMatches = await findWorkspaceSuffixMatches(rootPath, unresolved);
       for (const requestedPath of unresolved) {
-        resolvedByRequest.set(requestedPath, suffixMatches.get(requestedPath) ?? null);
+        const matchedPath = suffixMatches.get(requestedPath);
+        const matched =
+          matchedPath && (await resolveExactWorkspaceReference(rootPath, matchedPath));
+        if (matched) resolvedByRequest.set(requestedPath, matched);
       }
     }
 
     return requestedPaths.map((requestedPath) => ({
       requestedPath,
-      resolvedPath: resolvedByRequest.get(requestedPath) ?? null,
+      ...(resolvedByRequest.get(requestedPath) ?? { resolvedPath: null }),
     }));
   }
 
@@ -1139,16 +1145,16 @@ function yieldToEventLoop(): Promise<void> {
   return new Promise((resolveYield) => setImmediate(resolveYield));
 }
 
-/** Returns one existing regular file without following a symbolic-link endpoint. */
-async function resolveExactWorkspaceFile(
+/** Returns one existing file or directory without following a symbolic-link endpoint. */
+async function resolveExactWorkspaceReference(
   rootPath: string,
   relativePath: string,
-): Promise<string | null> {
+): Promise<{ resolvedPath: string; pathKind: 'file' | 'directory' } | null> {
   if (!relativePath) return null;
   const candidate = resolveContainedPath(rootPath, relativePath);
   try {
     const metadata = await lstat(candidate);
-    if (metadata.isSymbolicLink() || !metadata.isFile()) return null;
+    if (metadata.isSymbolicLink() || (!metadata.isFile() && !metadata.isDirectory())) return null;
     const canonical = await realpath(candidate);
     const canonicalRelativePath = relative(rootPath, canonical);
     if (
@@ -1157,14 +1163,22 @@ async function resolveExactWorkspaceFile(
       isAbsolute(canonicalRelativePath)
     )
       return null;
-    return canonicalRelativePath.split(sep).join('/');
+    return {
+      resolvedPath: canonicalRelativePath.split(sep).join('/'),
+      pathKind: metadata.isDirectory() ? 'directory' : 'file',
+    };
   } catch (error) {
-    if (isMissingPathError(error)) return null;
+    // A file used as a parent segment is one unmatched reference, not a failed batch.
+    if (
+      isMissingPathError(error) ||
+      (error instanceof Error && 'code' in error && error.code === 'ENOTDIR')
+    )
+      return null;
     throw error;
   }
 }
 
-/** Scans the Workspace once and accepts only suffixes that identify one file. */
+/** Scans the Workspace once and accepts only suffixes that identify one file or directory. */
 async function findWorkspaceSuffixMatches(
   rootPath: string,
   requestedPaths: readonly string[],
@@ -1184,11 +1198,8 @@ async function findWorkspaceSuffixMatches(
       }
       if (shouldExcludeFromFileSearch(entry.name)) continue;
       const candidate = directory ? `${directory}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        directories.push(candidate);
-        continue;
-      }
-      if (!entry.isFile()) continue;
+      if (entry.isDirectory()) directories.push(candidate);
+      if (!entry.isFile() && !entry.isDirectory()) continue;
       for (const requestedPath of requestedPaths) {
         const exact = exactMatches.get(requestedPath);
         if (exact && exact.size < 2 && pathHasSuffix(candidate, requestedPath))

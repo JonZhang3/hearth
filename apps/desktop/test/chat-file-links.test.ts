@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildChatFileParentSuffixes,
+  chatFileReferencePaths,
   confirmChatFileLink,
   extractChatFileLinks,
   resolveChatFileLink,
+  resolveChatDirectoryCandidate,
   resolveChatInlineCodeFileLink,
 } from '../src/renderer/features/chat/chat-file-links';
 
@@ -32,6 +34,51 @@ describe('Chat file links', () => {
       line: 8,
       openable: true,
     });
+  });
+
+  test('confirms directory icons without making directories openable as files', () => {
+    const target = resolveChatDirectoryCandidate('apps', workspace)!;
+    expect(target).toMatchObject({ relativePath: 'apps', openable: false });
+    expect(confirmChatFileLink(target, 'apps', workspace, 'directory')).toMatchObject({
+      path: `${workspace}/apps`,
+      pathKind: 'directory',
+      openable: false,
+    });
+    for (const value of [
+      'https://example.com',
+      '/api/v1',
+      '../apps',
+      'npm run',
+      '*.ts',
+      'node.meta',
+    ])
+      expect(resolveChatDirectoryCandidate(value, workspace)).toBeUndefined();
+    expect(
+      extractChatFileLinks('[Apps](apps) and `apps` and `apps/desktop`', workspace).map(
+        ({ relativePath }) => relativePath,
+      ),
+    ).toEqual(['apps', 'apps', 'apps/desktop']);
+  });
+
+  test('keeps explicit links and Composer references ahead of 100 ordinary code probes', () => {
+    const code = Array.from({ length: 100 }, (_, index) => `\`symbol${index}\``).join(' ');
+    const links = extractChatFileLinks(
+      `${code} [File](AGENTS.md) [Folder](apps) \`src/main.ts\``,
+      workspace,
+    );
+    const context = {
+      path: 'selected',
+      sourcePath: 'selected',
+      relativePath: 'selected',
+      openable: false,
+    };
+    const paths = chatFileReferencePaths([context, ...links]);
+    expect(paths).toHaveLength(100);
+    expect(paths.slice(0, 4)).toEqual(['selected', 'AGENTS.md', 'apps', 'src/main.ts']);
+    expect(paths).not.toContain('symbol99');
+    expect(
+      chatFileReferencePaths(extractChatFileLinks('`apps` [Folder](apps)', workspace)),
+    ).toEqual(['apps']);
   });
 
   test('supports file URLs and keeps outside-Workspace files non-openable', () => {

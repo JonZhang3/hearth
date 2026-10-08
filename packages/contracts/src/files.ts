@@ -9,6 +9,7 @@ export { FileRelativePathSchema, type FileRelativePath } from './file-relative-p
 export const FileReferenceResolutionSchema = z.object({
   requestedPath: FileRelativePathSchema,
   resolvedPath: FileRelativePathSchema.nullable(),
+  pathKind: z.enum(['file', 'directory']).optional(),
 });
 export type FileReferenceResolution = z.infer<typeof FileReferenceResolutionSchema>;
 

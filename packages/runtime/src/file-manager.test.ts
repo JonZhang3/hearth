@@ -236,8 +236,13 @@ describe('Workspace file manager', () => {
       {
         requestedPath: 'apps/desktop/src/main/index.ts',
         resolvedPath: 'apps/desktop/src/main/index.ts',
+        pathKind: 'file',
       },
-      { requestedPath: 'preload/index.ts', resolvedPath: 'apps/desktop/src/preload/index.ts' },
+      {
+        requestedPath: 'preload/index.ts',
+        resolvedPath: 'apps/desktop/src/preload/index.ts',
+        pathKind: 'file',
+      },
       { requestedPath: 'index.ts', resolvedPath: null },
       { requestedPath: 'missing.ts', resolvedPath: null },
     ]);
@@ -267,12 +272,82 @@ describe('Workspace file manager', () => {
         'external/escaped.ts',
       ]),
     ).toEqual([
-      { requestedPath: 'file.ts', resolvedPath: 'other/file.ts' },
+      { requestedPath: 'file.ts', resolvedPath: 'other/file.ts', pathKind: 'file' },
       { requestedPath: 'FILE.ts', resolvedPath: null },
       { requestedPath: 'hidden.ts', resolvedPath: null },
       { requestedPath: 'linked.ts', resolvedPath: null },
       { requestedPath: 'external/escaped.ts', resolvedPath: null },
     ]);
+    await manager.close();
+  });
+
+  test('resolves directories including dotted names, suffixes and casing without following symlinks', async () => {
+    const { root, manager } = await createFixture();
+    await mkdir(join(root, 'apps', 'desktop', 'src'), { recursive: true });
+    await mkdir(join(root, 'apps', 'shared'), { recursive: true });
+    await mkdir(join(root, 'packages', 'shared'), { recursive: true });
+    await mkdir(join(root, 'assets.json'));
+    await writeFile(join(root, 'LICENSE'), 'file without an extension');
+    await symlink(join(root, 'apps'), join(root, 'linked-apps'));
+    const outside = await mkdtemp(join(tmpdir(), 'hearth-reference-directory-outside-'));
+    temporaryDirectories.push(outside);
+    await mkdir(join(outside, 'secret'));
+    await symlink(outside, join(root, 'external'));
+    expect(
+      await manager.resolveReferences(workspaceId, [
+        'apps',
+        'apps/',
+        'desktop/src',
+        'APPS',
+        'shared',
+        'assets.json',
+        'LICENSE',
+        'linked-apps',
+        'external/secret',
+        'missing',
+      ]),
+    ).toEqual([
+      { requestedPath: 'apps', resolvedPath: 'apps', pathKind: 'directory' },
+      { requestedPath: 'apps', resolvedPath: 'apps', pathKind: 'directory' },
+      { requestedPath: 'desktop/src', resolvedPath: 'apps/desktop/src', pathKind: 'directory' },
+      { requestedPath: 'APPS', resolvedPath: 'apps', pathKind: 'directory' },
+      { requestedPath: 'shared', resolvedPath: null },
+      { requestedPath: 'assets.json', resolvedPath: 'assets.json', pathKind: 'directory' },
+      { requestedPath: 'LICENSE', resolvedPath: 'LICENSE', pathKind: 'file' },
+      { requestedPath: 'linked-apps', resolvedPath: null },
+      { requestedPath: 'external/secret', resolvedPath: null },
+      { requestedPath: 'missing', resolvedPath: null },
+    ]);
+    await manager.close();
+  });
+
+  test('treats file parent segments as unmatched references without failing valid siblings', async () => {
+    const { root, manager } = await createFixture();
+    await mkdir(join(root, 'scripts'));
+    await mkdir(join(root, 'apps'));
+    await writeFile(join(root, 'scripts', 'run.cjs'), 'script');
+    await writeFile(join(root, 'AGENTS.md'), 'instructions');
+    const invalid = 'scripts/run.cjs/options';
+    for (const paths of [
+      [invalid, 'AGENTS.md', 'apps'],
+      ['AGENTS.md', 'apps', invalid],
+    ]) {
+      const result = await manager.resolveReferences(workspaceId, paths);
+      expect(result.find(({ requestedPath }) => requestedPath === invalid)).toEqual({
+        requestedPath: invalid,
+        resolvedPath: null,
+      });
+      expect(result.find(({ requestedPath }) => requestedPath === 'AGENTS.md')).toEqual({
+        requestedPath: 'AGENTS.md',
+        resolvedPath: 'AGENTS.md',
+        pathKind: 'file',
+      });
+      expect(result.find(({ requestedPath }) => requestedPath === 'apps')).toEqual({
+        requestedPath: 'apps',
+        resolvedPath: 'apps',
+        pathKind: 'directory',
+      });
+    }
     await manager.close();
   });
 

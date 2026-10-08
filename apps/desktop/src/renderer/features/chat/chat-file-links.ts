@@ -11,6 +11,9 @@ export interface ChatFileLink {
   line?: number;
   column?: number;
   openable: boolean;
+  pathKind?: 'file' | 'directory';
+  /** Unconfirmed inline directory probes must not displace explicit references. */
+  directoryProbe?: boolean;
 }
 
 interface MarkdownSyntaxNode {
@@ -137,11 +140,22 @@ export function resolveChatInlineCodeFileLink(
   return candidate ? resolveChatFileLink(candidate, workspacePath) : undefined;
 }
 
+/** Probes plain relative directory names without treating unconfirmed code as a file tag. */
+export function resolveChatDirectoryCandidate(
+  value: string,
+  workspacePath: string,
+): ChatFileLink | undefined {
+  const candidate = decodeLinkValue(value);
+  if (!/^[\p{L}\p{N}_-]+(?:[\/][\p{L}\p{N}_.-]+)*[\/]?$/u.test(candidate)) return undefined;
+  return resolveChatFileLink(`./${candidate}`, workspacePath);
+}
+
 /** Applies one Runtime-confirmed Workspace path to a parsed file reference. */
 export function confirmChatFileLink(
   target: ChatFileLink,
   relativePath: string,
   workspacePath: string,
+  pathKind: 'file' | 'directory' = 'file',
 ): ChatFileLink {
   const normalizedRelativePath = normalizePath(relativePath);
   const root = normalizePath(workspacePath).replace(/\/$/, '');
@@ -149,7 +163,8 @@ export function confirmChatFileLink(
     ...target,
     path: normalizeRelativePath(`${root}/${normalizedRelativePath}`),
     relativePath: normalizedRelativePath,
-    openable: true,
+    pathKind,
+    openable: pathKind === 'file',
   };
 }
 
@@ -168,16 +183,36 @@ export function extractChatFileLinks(content: string, workspacePath: string): Ch
     if (node.type === 'element' && node.tagName === 'a') {
       const href = node.properties?.href;
       const target =
-        typeof href === 'string' ? resolveChatFileLink(href, workspacePath) : undefined;
+        typeof href === 'string'
+          ? (resolveChatFileLink(href, workspacePath) ??
+            resolveChatDirectoryCandidate(href, workspacePath))
+          : undefined;
       if (target) links.push(target);
     } else if (node.type === 'element' && node.tagName === 'code' && parent?.tagName !== 'pre') {
-      const target = resolveChatInlineCodeFileLink(markdownNodeText(node), workspacePath);
+      const value = markdownNodeText(node);
+      const target = resolveChatInlineCodeFileLink(value, workspacePath);
       if (target) links.push(target);
+      else {
+        const directory = resolveChatDirectoryCandidate(value, workspacePath);
+        if (directory) links.push({ ...directory, directoryProbe: true });
+      }
     }
     for (const child of node.children ?? []) visit(child, node);
   };
   visit(root);
   return links;
+}
+
+/** Keeps explicit references ahead of speculative directory probes within the RPC limit. */
+export function chatFileReferencePaths(links: readonly ChatFileLink[]): string[] {
+  const paths = new Set<string>();
+  for (const directoryProbe of [false, true]) {
+    for (const link of links) {
+      if (Boolean(link.directoryProbe) === directoryProbe && link.relativePath)
+        paths.add(link.relativePath);
+    }
+  }
+  return [...paths].slice(0, 100);
 }
 
 /** Reads the text represented by one rendered Markdown syntax node. */

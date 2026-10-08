@@ -32,16 +32,24 @@ import { Popover, PopoverAnchor, PopoverContent } from '@hearth/ui/components/po
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hearth/ui/components/tooltip';
 import { Toggle } from '@hearth/ui/components/toggle';
 import { cn } from '@hearth/ui/lib/utils';
-import type { ChatContext, ChatDraftDocument, ThreadId, WorkspaceId } from '@hearth/contracts';
+import type {
+  FileReferenceResolution,
+  ChatContext,
+  ChatDraftDocument,
+  ThreadId,
+  WorkspaceId,
+} from '@hearth/contracts';
 
 import { WebsiteLinkIcon } from '../../components/website-link-icon';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { useChatCodeScrollLeft, useChatCodeWrapIds } from './chat-disclosure';
 import {
   buildChatFileParentSuffixes,
+  chatFileReferencePaths,
   confirmChatFileLink,
   extractChatFileLinks,
   resolveChatFileLink,
+  resolveChatDirectoryCandidate,
   resolveChatInlineCodeFileLink,
   type ChatFileLink,
 } from './chat-file-links';
@@ -197,25 +205,19 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
     () =>
       workspacePath && !streaming
         ? [
-            ...extractChatFileLinks(content, workspacePath),
             ...inlineRanges.flatMap(({ contextId }) => {
               const context = referencedContexts.get(contextId);
               return context?.kind === 'file' ? [chatContextFileLink(context, workspacePath)] : [];
             }),
+            ...extractChatFileLinks(content, workspacePath),
           ]
         : [],
     [content, inlineRanges, referencedContexts, streaming, workspacePath],
   );
-  const requestedPaths = useMemo(
-    () =>
-      [
-        ...new Set(
-          parsedFileLinks.flatMap((target) => (target.relativePath ? [target.relativePath] : [])),
-        ),
-      ].slice(0, 100),
-    [parsedFileLinks],
+  const requestedPaths = useMemo(() => chatFileReferencePaths(parsedFileLinks), [parsedFileLinks]);
+  const [resolvedPaths, setResolvedPaths] = useState<Map<string, FileReferenceResolution>>(
+    () => new Map(),
   );
-  const [resolvedPaths, setResolvedPaths] = useState<Map<string, string | null>>(() => new Map());
 
   useEffect(() => {
     if (streaming || !workspaceId || requestedPaths.length === 0) return;
@@ -225,13 +227,16 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
       .then((resolutions) => {
         if (!active) return;
         setResolvedPaths(
-          new Map(
-            resolutions.map(({ requestedPath, resolvedPath }) => [requestedPath, resolvedPath]),
-          ),
+          new Map(resolutions.map((resolution) => [resolution.requestedPath, resolution])),
         );
       })
       .catch(() => {
-        if (active) setResolvedPaths(new Map(requestedPaths.map((path) => [path, null])));
+        if (active)
+          setResolvedPaths(
+            new Map(
+              requestedPaths.map((path) => [path, { requestedPath: path, resolvedPath: null }]),
+            ),
+          );
       });
     return () => {
       active = false;
@@ -271,6 +276,15 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
       return fileTag(chatContextFileLink(context, workspacePath), children);
     }
     const target = href && workspacePath ? resolveChatFileLink(href, workspacePath) : undefined;
+    const directory =
+      !target && href && workspacePath
+        ? resolveChatDirectoryCandidate(href, workspacePath)
+        : undefined;
+    if (
+      directory &&
+      materializeChatFileLink(directory, resolvedPaths, workspacePath).pathKind === 'directory'
+    )
+      return fileTag(directory, children);
     return target ? (
       fileTag(target, children)
     ) : (
@@ -299,8 +313,16 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
               const target = workspacePath
                 ? resolveChatInlineCodeFileLink(value, workspacePath)
                 : undefined;
+              const directory =
+                !target && workspacePath
+                  ? resolveChatDirectoryCandidate(value, workspacePath)
+                  : undefined;
               return target ? (
                 fileTag(target, children)
+              ) : directory &&
+                materializeChatFileLink(directory, resolvedPaths, workspacePath).pathKind ===
+                  'directory' ? (
+                fileTag(directory, children)
               ) : (
                 <code className={cn('markdown-inline-code', className)}>{children}</code>
               );
@@ -384,13 +406,18 @@ function MarkdownPre({ children, node }: { children?: ReactNode; node?: unknown 
 /** Uses only Runtime-confirmed paths as openable file targets. */
 function materializeChatFileLink(
   target: ChatFileLink,
-  resolvedPaths: ReadonlyMap<string, string | null>,
+  resolvedPaths: ReadonlyMap<string, FileReferenceResolution>,
   workspacePath?: string,
 ): ChatFileLink {
   if (!target.relativePath || !workspacePath) return target;
-  const resolvedPath = resolvedPaths.get(target.relativePath);
-  if (!resolvedPath) return { ...target, path: target.sourcePath, openable: false };
-  return confirmChatFileLink(target, resolvedPath, workspacePath);
+  const resolution = resolvedPaths.get(target.relativePath);
+  if (!resolution?.resolvedPath) return { ...target, path: target.sourcePath, openable: false };
+  return confirmChatFileLink(
+    target,
+    resolution.resolvedPath,
+    workspacePath,
+    resolution.pathKind ?? target.pathKind,
+  );
 }
 
 /** Extracts Markdown text without serializing React element objects. */
@@ -492,8 +519,9 @@ function chatReferenceContext(
 /** Builds a Runtime-resolved target even for directory references that path heuristics intentionally reject. */
 function chatContextFileLink(context: ChatContext, workspacePath?: string): ChatFileLink {
   const inferred = workspacePath ? resolveChatFileLink(context.label, workspacePath) : undefined;
-  if (inferred) return inferred;
+  if (inferred) return { ...inferred, pathKind: context.pathKind };
   return {
+    pathKind: context.pathKind,
     path: context.label,
     sourcePath: context.label,
     relativePath: context.label,
@@ -551,7 +579,8 @@ function MarkdownFileTag({
 }) {
   const [pathOpen, setPathOpen] = useState(false);
   const normalizedPath = target.path.replaceAll('\\', '/');
-  const basename = normalizedPath.split('/').at(-1) || plainText(children).trim() || target.path;
+  const basename =
+    normalizedPath.split('/').filter(Boolean).at(-1) || plainText(children).trim() || target.path;
   const location = target.line
     ? `L${target.line}${target.column ? `:C${target.column}` : ''}`
     : undefined;
@@ -576,7 +605,7 @@ function MarkdownFileTag({
               onBlur={() => setPathOpen(false)}
               className="markdown-inline-link not-prose border-0 bg-transparent p-0 align-baseline font-mono text-[length:var(--ui-font-size)]"
             >
-              <FileTypeIcon path={target.path} />
+              <FileTypeIcon path={target.path} directory={target.pathKind === 'directory'} />
               <span className="markdown-inline-link-label">{label}</span>
             </button>
           </ContextMenuTrigger>

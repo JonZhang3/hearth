@@ -605,6 +605,16 @@ describe('runtime contracts', () => {
     for (const request of requests)
       expect(RuntimeRequestSchema.safeParse(request).success).toBeTrue();
     expect(parseRuntimeResult('project.refreshAll', [])).toEqual([]);
+    const directoryResolution = [
+      { requestedPath: 'apps', resolvedPath: 'apps', pathKind: 'directory' as const },
+    ];
+    expect(parseRuntimeResult('files.resolveReferences', directoryResolution)).toEqual(
+      directoryResolution,
+    );
+    const legacyResolution = [{ requestedPath: 'main.ts', resolvedPath: 'src/main.ts' }];
+    expect(parseRuntimeResult('files.resolveReferences', legacyResolution)).toEqual(
+      legacyResolution,
+    );
     expect(
       RuntimeRequestSchema.safeParse({
         kind: 'request',
