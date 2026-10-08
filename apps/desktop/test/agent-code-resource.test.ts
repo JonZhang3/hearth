@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHighlighter } from 'shiki';
+import { COLOR_THEMES } from '@hearth/ui/lib/color-themes';
 import type { AgentCodeTokenLines } from '../../../packages/ui/src/components/agents/agent-code';
 import {
   agentCodeKey,
@@ -7,13 +8,13 @@ import {
   requestAgentCode,
 } from '../../../packages/ui/src/components/agents/agent-code-resource';
 
-test('Worker highlighting matches the previous complete tokens and both themes', async () => {
+test('Worker highlighting matches the selected palette and both modes', async () => {
   const worker = new Worker(
     new URL('../../../packages/ui/src/components/agents/agent-code.worker.ts', import.meta.url),
     { type: 'module' },
   );
   const engine = await createHighlighter({
-    themes: ['github-light-high-contrast', 'github-dark-high-contrast'],
+    themes: ['github-light', 'github-dark'],
     langs: ['typescript'],
   });
   try {
@@ -26,14 +27,20 @@ test('Worker highlighting matches the previous complete tokens and both themes',
     const expected = engine
       .codeToTokensWithThemes(code, {
         lang: 'typescript',
-        themes: { light: 'github-light-high-contrast', dark: 'github-dark-high-contrast' },
+        themes: { light: 'github-light', dark: 'github-dark' },
       })
       .map((line) =>
         line.map((token) => ({
           content: token.content,
           offset: token.offset,
-          light: token.variants.light?.color,
-          dark: token.variants.dark?.color,
+          light:
+            token.variants.light?.color === engine.getTheme('github-light').fg
+              ? undefined
+              : token.variants.light?.color,
+          dark:
+            token.variants.dark?.color === engine.getTheme('github-dark').fg
+              ? undefined
+              : token.variants.dark?.color,
         })),
       );
     const colors = (lines: AgentCodeTokenLines) =>
@@ -48,6 +55,63 @@ test('Worker highlighting matches the previous complete tokens and both themes',
         ),
       );
     expect(colors(await received)).toEqual(colors(expected));
+  } finally {
+    worker.terminate();
+    engine.dispose();
+  }
+});
+
+test('Worker switches all theme families without reusing another family tokens', async () => {
+  const worker = new Worker(
+    new URL('../../../packages/ui/src/components/agents/agent-code.worker.ts', import.meta.url),
+    { type: 'module' },
+  );
+  const themes = [
+    ...new Set(COLOR_THEMES.flatMap((theme) => [theme.light.syntax, theme.dark.syntax])),
+  ];
+  const engine = await createHighlighter({ themes, langs: ['typescript'] });
+  try {
+    for (const theme of COLOR_THEMES) {
+      const code = 'const greeting = "你好";';
+      const received = new Promise<AgentCodeTokenLines>((resolve, reject) => {
+        worker.onmessage = (event) =>
+          event.data.error ? reject(new Error(theme.id)) : resolve(event.data.lines);
+        worker.onerror = reject;
+      });
+      worker.postMessage({ id: 1, language: 'typescript', code, theme: theme.id });
+      const expected = engine.codeToTokensWithThemes(code, {
+        lang: 'typescript',
+        themes: { light: theme.light.syntax, dark: theme.dark.syntax },
+      });
+      const flatten = (lines: AgentCodeTokenLines) =>
+        lines.flatMap((line) =>
+          line.flatMap((token) =>
+            [...token.content].map((content) => ({
+              content,
+              light: token.light,
+              dark: token.dark,
+            })),
+          ),
+        );
+      expect(flatten(await received)).toEqual(
+        flatten(
+          expected.map((line) =>
+            line.map((token) => ({
+              content: token.content,
+              offset: token.offset,
+              light:
+                token.variants.light?.color === engine.getTheme(theme.light.syntax).fg
+                  ? undefined
+                  : token.variants.light?.color,
+              dark:
+                token.variants.dark?.color === engine.getTheme(theme.dark.syntax).fg
+                  ? undefined
+                  : token.variants.dark?.color,
+            })),
+          ),
+        ),
+      );
+    }
   } finally {
     worker.terminate();
     engine.dispose();
@@ -89,6 +153,12 @@ test('highlight jobs deduplicate, cancel queued work, recover failure, and obey 
     await canceled.promise;
     expect(workers[0]!.sent).toHaveLength(1);
     expect(cachedAgentCode(agentCodeKey('dedup', 'text'))).toBeDefined();
+    expect(cachedAgentCode(agentCodeKey('dedup', 'text', 'catppuccin'))).toBeUndefined();
+    const themed = requestAgentCode('dedup', 'text', 'catppuccin');
+    workers[0]!.finish();
+    await themed.promise;
+    themed.release();
+    expect(cachedAgentCode(agentCodeKey('dedup', 'text', 'catppuccin'))).toBeDefined();
     first.release();
     duplicate.release();
     const failed = requestAgentCode('failed-job', 'text');

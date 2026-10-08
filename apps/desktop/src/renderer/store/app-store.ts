@@ -1,3 +1,12 @@
+import { getColorTheme, type ColorField } from '@hearth/ui/lib/color-themes';
+import {
+  applyAppearance,
+  readAppearance,
+  saveAppearance,
+  updateAppearanceColor,
+  normalizeThemeColor,
+  type AppearancePreferences,
+} from '../theme/color-theme-state';
 import { submittedComposerDocument } from '../features/chat/chat-composer-document';
 import {
   availableProviderUpdates,
@@ -556,6 +565,10 @@ interface UiSlice {
 }
 
 interface PreferencesSlice {
+  appearance: AppearancePreferences;
+  setColorTheme(series: string): void;
+  setThemeColor(field: ColorField, value?: string): void;
+  resetThemeColors(): void;
   theme: Theme;
   resolvedTheme: ResolvedTheme;
   uiFontFamilies: string[];
@@ -5490,6 +5503,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     },
     setAddProjectOpen: (addProjectOpen) => set({ addProjectOpen }),
 
+    appearance: readAppearance(),
     theme: readStoredTheme(),
     resolvedTheme: 'light',
     uiFontFamilies: readStoredFontFamilies(UI_FONT_FAMILIES_STORAGE_KEY),
@@ -5518,14 +5532,42 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }));
     },
     initializeTheme() {
-      set({ resolvedTheme: applyTheme(get().theme) });
+      const resolvedTheme = applyTheme(get().theme);
+      applyAppearance(get().appearance, resolvedTheme);
+      set({ resolvedTheme });
     },
     syncSystemTheme() {
-      if (get().theme === 'system') set({ resolvedTheme: applyTheme('system') });
+      if (get().theme === 'system') {
+        const resolvedTheme = applyTheme('system');
+        applyAppearance(get().appearance, resolvedTheme);
+        set({ resolvedTheme });
+      }
     },
     setTheme(theme) {
       writeStoredTheme(theme);
-      set({ theme, resolvedTheme: applyTheme(theme) });
+      const resolvedTheme = applyTheme(theme);
+      applyAppearance(get().appearance, resolvedTheme);
+      set({ theme, resolvedTheme });
+    },
+    setColorTheme(series) {
+      const appearance = { ...get().appearance, series: getColorTheme(series).id };
+      saveAppearance(appearance);
+      applyAppearance(appearance, get().resolvedTheme);
+      set({ appearance });
+    },
+    setThemeColor(field, value) {
+      const color = value === undefined ? undefined : normalizeThemeColor(value);
+      if (value !== undefined && !color) return;
+      const appearance = updateAppearanceColor(get().appearance, get().resolvedTheme, field, color);
+      saveAppearance(appearance);
+      applyAppearance(appearance, get().resolvedTheme);
+      set({ appearance });
+    },
+    resetThemeColors() {
+      const appearance = updateAppearanceColor(get().appearance, get().resolvedTheme);
+      saveAppearance(appearance);
+      applyAppearance(appearance, get().resolvedTheme);
+      set({ appearance });
     },
     initializeTypography() {
       applyFontFamilies(get().uiFontFamilies, get().codeFontFamilies);

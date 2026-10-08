@@ -1,3 +1,4 @@
+import { resolveAppearance } from '../../theme/color-theme-state';
 import DOMPurify from 'dompurify';
 import { useEffect, useId, useRef, useState } from 'react';
 import type mermaidType from 'mermaid';
@@ -21,6 +22,7 @@ function loadMermaid(): Promise<typeof mermaidType> {
 /** Serializes Mermaid's global renderer and sanitizes every generated SVG. */
 export function MermaidViewer({ content, stateKey }: { content: string; stateKey?: string }) {
   const { resolvedTheme } = useTheme();
+  const appearance = useAppStore((state) => state.appearance);
   const uiFontFamilies = useAppStore((state) => state.uiFontFamilies);
   const uiFontSize = useAppStore((state) => state.uiFontSize);
   const uiFontFamily = fontFamilyStack(uiFontFamilies, DEFAULT_UI_FONT_FAMILY);
@@ -34,17 +36,37 @@ export function MermaidViewer({ content, stateKey }: { content: string; stateKey
       try {
         const mermaid = await loadMermaid();
         if (cancelled) return;
+        const { colors, tokens, custom } = resolveAppearance(appearance, resolvedTheme);
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: 'strict',
           suppressErrorRendering: true,
-          theme: resolvedTheme === 'dark' ? 'dark' : 'default',
+          theme:
+            appearance.series === 'hearth' && !custom
+              ? resolvedTheme === 'dark'
+                ? 'dark'
+                : 'default'
+              : 'base',
           htmlLabels: false,
           // Mermaid keys text measurements by the literal font family, not resolved CSS variables.
           fontFamily: uiFontFamily,
           themeVariables: {
             fontFamily: uiFontFamily,
             fontSize: `${uiFontSize}px`,
+            ...(appearance.series !== 'hearth' || custom
+              ? {
+                  darkMode: resolvedTheme === 'dark',
+                  background: colors.background,
+                  mainBkg: tokens.card,
+                  primaryColor: tokens.card,
+                  primaryTextColor: colors.foreground,
+                  primaryBorderColor: tokens.border,
+                  secondaryColor: tokens.secondary,
+                  tertiaryColor: tokens.accent,
+                  textColor: colors.foreground,
+                  lineColor: tokens['muted-foreground'],
+                }
+              : {}),
           },
         });
         const result = await mermaid.render(`hearth-mermaid-${id}`, content);
@@ -67,7 +89,7 @@ export function MermaidViewer({ content, stateKey }: { content: string; stateKey
           top: ref.current?.scrollTop ?? 0,
         });
     };
-  }, [content, id, resolvedTheme, stateKey, uiFontFamily, uiFontSize]);
+  }, [content, id, resolvedTheme, stateKey, uiFontFamily, uiFontSize, appearance]);
 
   if (error)
     return (

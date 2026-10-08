@@ -1,3 +1,4 @@
+import { resolveAppearance } from '../../theme/color-theme-state';
 import { fontFamilyStack } from '../../theme/typography-state';
 import { shortcutRecording } from '../shortcuts/shortcut-preferences';
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
@@ -191,6 +192,7 @@ export function TerminalTabView({
 }: TerminalTabViewProps) {
   const platform = window.hearth.getPlatform();
   const { t } = useTranslation();
+  const appearance = useAppStore((state) => state.appearance);
   const codeFontSize = useAppStore((state) => state.codeFontSize);
   const codeFontFamilies = useAppStore((state) => state.codeFontFamilies);
   const codeFontFamily = fontFamilyStack(codeFontFamilies, TERMINAL_FONT_FAMILY);
@@ -256,10 +258,22 @@ export function TerminalTabView({
   );
   const searchOptionsRef = useRef(searchOptions);
   searchOptionsRef.current = searchOptions;
-  const terminalTheme = useMemo(
-    () => getBuiltinTerminalTheme(defaultTerminalThemeId(resolvedTheme)),
-    [resolvedTheme],
-  );
+  const terminalTheme = useMemo(() => {
+    const { colors, tokens } = resolveAppearance(appearance, resolvedTheme);
+    const ansi =
+      appearance.series === 'hearth'
+        ? getBuiltinTerminalTheme(defaultTerminalThemeId(resolvedTheme))
+        : colors.ansi;
+    return {
+      ...ansi,
+      background: colors.background,
+      foreground: colors.foreground,
+      cursor: colors.foreground,
+      cursorAccent: colors.background,
+      selectionBackground: tokens.selection,
+      selectionInactiveBackground: tokens['selection-inactive'],
+    };
+  }, [resolvedTheme, appearance]);
   const pane = tab.panes.find((candidate) => candidate.id === tab.activePaneId) ?? tab.panes[0];
   const executionKey = useMemo(() => (pane ? terminalPaneExecutionKey(pane) : undefined), [pane]);
 

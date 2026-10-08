@@ -1432,6 +1432,21 @@
         "error": "错误",
         "disabled": "已停用"
       }
+    },
+    "colors": {
+      "theme": "主题",
+      "themeDescription": "选择喜欢的风格，浅色和深色会自动切换。",
+      "accent": "强调色",
+      "background": "背景",
+      "foreground": "前景",
+      "backgroundDescription": "界面主要区域的背景颜色。",
+      "foregroundDescription": "主要文字的颜色。",
+      "editing": "正在调整{{mode}}配色。",
+      "default": "主题默认",
+      "custom": "自定义",
+      "reset": "重置",
+      "resetAll": "恢复当前配色",
+      "accentNames": ["橙色", "蓝色", "绿色", "紫色", "粉色", "黄色"]
     }
   },
   "shortcuts": {

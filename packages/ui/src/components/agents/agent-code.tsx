@@ -27,6 +27,8 @@ export interface AgentCodeToken {
 export type AgentCodeTokenLines = AgentCodeToken[][];
 /** Retained offscreen surfaces keep their text but release pending highlighting work. */
 export const AgentCodeActivityContext = createContext(true);
+/** The host supplies its selected family without coupling shared UI to application state. */
+export const AgentCodeThemeContext = createContext('hearth');
 
 export interface AgentCodeProps {
   code: string;
@@ -42,17 +44,20 @@ export interface AgentCodeLineProps {
 
 export function useAgentCodeTokens(code: string, language: AgentCodeLanguage, refresh = true) {
   const active = useContext(AgentCodeActivityContext);
-  const key = useMemo(() => agentCodeKey(code, language), [code, language]);
+  const theme = useContext(AgentCodeThemeContext);
+  const key = useMemo(() => agentCodeKey(code, language, theme), [code, language, theme]);
   const [result, setResult] = useState<{
     key: string;
     code: string;
     language: AgentCodeLanguage;
+    theme: string;
     lines: AgentCodeTokenLines;
   } | null>(null);
   const progressRef = useRef<{
     key: string;
     code: string;
     language: AgentCodeLanguage;
+    theme: string;
     lines: AgentCodeTokenLines;
     count: number;
     complete: boolean;
@@ -72,12 +77,12 @@ export function useAgentCodeTokens(code: string, language: AgentCodeLanguage, re
         ? { promise: Promise.resolve(retained.lines), release() {} }
         : current
           ? { promise: Promise.resolve(current), release() {} }
-          : requestAgentCode(code, language);
+          : requestAgentCode(code, language, theme);
     request.promise.then((lines) => {
       if (cancelled || !lines) return;
       let progress = progressRef.current;
       if (progress?.key !== key || progress.lines !== lines) {
-        progress = { key, code, language, lines, count: 0, complete: false };
+        progress = { key, code, language, theme, lines, count: 0, complete: false };
         progressRef.current = progress;
       }
       const apply = () => {
@@ -90,7 +95,7 @@ export function useAgentCodeTokens(code: string, language: AgentCodeLanguage, re
           progress.count++;
         } while (progress.count < lines.length && tokens < 256 && performance.now() - start < 8);
         progress.complete = progress.count >= lines.length;
-        setResult({ key, code, language, lines: lines.slice(0, progress.count) });
+        setResult({ key, code, language, theme, lines: lines.slice(0, progress.count) });
         if (!progress.complete) frame = requestAnimationFrame(apply);
       };
       if (!progress.complete) frame = requestAnimationFrame(apply);
@@ -100,10 +105,10 @@ export function useAgentCodeTokens(code: string, language: AgentCodeLanguage, re
       cancelAnimationFrame(frame);
       request.release();
     };
-  }, [active, code, key, language, refresh]);
+  }, [active, code, key, language, refresh, theme]);
 
   if (result?.key === key) return result.lines;
-  if (result?.language === language && code.startsWith(result.code)) {
+  if (result?.theme === theme && result?.language === language && code.startsWith(result.code)) {
     return result.lines;
   }
   return null;

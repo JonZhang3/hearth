@@ -281,6 +281,8 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
   const floating = useBrowserWorkspaceState(
     (state) => state.floatingByWorkspace[tab.workspaceId]?.tabId === tab.id,
   );
+  const appearance = useAppStore((state) => state.appearance);
+  const resolvedTheme = useAppStore((state) => state.resolvedTheme);
   const uiFontFamilies = useAppStore((state) => state.uiFontFamilies);
   const uiFontSize = useAppStore((state) => state.uiFontSize);
   useEffect(() => {
@@ -288,7 +290,7 @@ function BrowserTabViewComponent({ tab, visible, recentEntries }: BrowserTabView
     void window.hearth.browser.setAnnotationTheme(tab.id, theme).catch(() => {
       // A Guest may close while its annotation typography is being synchronized.
     });
-  }, [tab.id, uiFontFamilies, uiFontSize]);
+  }, [tab.id, uiFontFamilies, uiFontSize, appearance, resolvedTheme]);
   const editRequest = useBrowserWorkspaceState(
     (state) => state.annotationEditByWorkspace[tab.workspaceId],
   );

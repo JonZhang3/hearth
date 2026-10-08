@@ -1,3 +1,5 @@
+import { resolveAppearance } from '../../theme/color-theme-state';
+import { ensureMonacoColorTheme } from './monaco-setup';
 import { fontFamilyStack } from '../../theme/typography-state';
 import { registerMonacoDisposer } from './monaco-lazy';
 import Editor, { type OnMount } from '@monaco-editor/react';
@@ -179,6 +181,9 @@ export function FileMonacoEditor({
   onChange: (content: string) => void;
   onBlur?: () => void;
 }) {
+  const appearance = useAppStore((state) => state.appearance);
+  const series = appearance.series;
+  const [paletteTheme, setPaletteTheme] = useState<string>();
   const codeFontSize = useAppStore((state) => state.codeFontSize);
   const codeFontFamilies = useAppStore((state) => state.codeFontFamilies);
   const codeFontFamily = fontFamilyStack(
@@ -187,6 +192,24 @@ export function FileMonacoEditor({
   );
   const { t } = useTranslation();
   const { resolvedTheme } = useTheme();
+  useEffect(() => {
+    let active = true;
+    void ensureMonacoColorTheme(
+      series,
+      resolvedTheme,
+      resolveAppearance(appearance, resolvedTheme).colors,
+    )
+      .then((name) => {
+        if (active) {
+          monaco.editor.setTheme(name);
+          setPaletteTheme(name);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [series, resolvedTheme, appearance]);
   const [syntaxReady, setSyntaxReady] = useState(false);
   const [editorGeneration, setEditorGeneration] = useState(0);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
@@ -368,13 +391,15 @@ export function FileMonacoEditor({
 
   // Syntax highlighting enhances an already usable editor and must never block its first paint.
   const editorLanguage = syntaxReady && language !== 'text' ? language : 'plaintext';
-  const editorTheme = syntaxReady
-    ? resolvedTheme === 'dark'
-      ? MONACO_DARK_THEME
-      : MONACO_LIGHT_THEME
-    : resolvedTheme === 'dark'
-      ? 'vs-dark'
-      : 'vs';
+  const editorTheme =
+    paletteTheme ??
+    (syntaxReady
+      ? resolvedTheme === 'dark'
+        ? MONACO_DARK_THEME
+        : MONACO_LIGHT_THEME
+      : resolvedTheme === 'dark'
+        ? 'vs-dark'
+        : 'vs');
 
   return (
     <ContextMenu>

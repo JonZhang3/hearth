@@ -1432,6 +1432,21 @@
         "error": "Error",
         "disabled": "Disabled"
       }
+    },
+    "colors": {
+      "theme": "Theme",
+      "themeDescription": "Choose a style; light and dark modes switch automatically.",
+      "accent": "Accent",
+      "background": "Background",
+      "foreground": "Foreground",
+      "backgroundDescription": "The main background color.",
+      "foregroundDescription": "The color of the main text.",
+      "editing": "Editing {{mode}} colors.",
+      "default": "Theme default",
+      "custom": "Custom",
+      "reset": "Reset",
+      "resetAll": "Restore current colors",
+      "accentNames": ["Orange", "Blue", "Green", "Purple", "Pink", "Yellow"]
     }
   },
   "shortcuts": {

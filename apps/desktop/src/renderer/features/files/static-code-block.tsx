@@ -1,3 +1,4 @@
+import { useAppStore } from '../../store/app-store';
 import { useEffect, useState } from 'react';
 import { cn } from '@hearth/ui/lib/utils';
 
@@ -35,11 +36,15 @@ function getWorker(): Worker {
 }
 
 /** Highlights bounded static snippets off the Renderer main thread. */
-function highlight(code: string, language: SyntaxLanguageId): Promise<HighlightResult> {
+function highlight(
+  code: string,
+  language: SyntaxLanguageId,
+  theme: string,
+): Promise<HighlightResult> {
   const id = ++requestId;
   return new Promise((resolve, reject) => {
     requests.set(id, { resolve, reject });
-    getWorker().postMessage({ id, code, language });
+    getWorker().postMessage({ id, code, language, theme });
   });
 }
 
@@ -83,11 +88,13 @@ export function StaticCodeBlock({
   language?: string;
   className?: string;
 }) {
+  const theme = useAppStore((state) => state.appearance.series);
   const languageId = language ? resolveLanguageId(language) : 'text';
   const [result, setResult] = useState<HighlightResult>();
   useEffect(() => {
     let active = true;
-    void highlight(code, languageId)
+    setResult(undefined);
+    void highlight(code, languageId, theme)
       .then((next) => {
         if (active) setResult(next);
       })
@@ -95,7 +102,7 @@ export function StaticCodeBlock({
     return () => {
       active = false;
     };
-  }, [code, languageId]);
+  }, [code, languageId, theme]);
   const codeClassName = cn('code-font-size', className);
   if (!result) return <code className={codeClassName}>{code}</code>;
   return (

@@ -17,7 +17,7 @@ export function SettingsPageHeader({
   return (
     <header className="flex flex-wrap items-center justify-between gap-4">
       <div className="min-w-0">
-        <h1 className="settings-page-title text-[calc(var(--ui-font-size)*2)] leading-tight font-semibold tracking-tight">
+        <h1 className="settings-page-title text-[calc(var(--ui-font-size)*2)] leading-tight font-semibold tracking-tight text-foreground">
           {title}
         </h1>
         {description ? <p className="mt-2 max-w-2xl text-muted-foreground">{description}</p> : null}

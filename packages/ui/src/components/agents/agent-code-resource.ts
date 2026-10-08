@@ -5,6 +5,7 @@ interface Job {
   key: string;
   code: string;
   language: AgentCodeLanguage;
+  theme: string;
   consumers: number;
   promise: Promise<AgentCodeTokenLines | undefined>;
   resolve: (lines?: AgentCodeTokenLines) => void;
@@ -17,7 +18,8 @@ const jobs = new Map<string, Job>();
 const cache = new Map<string, { lines: AgentCodeTokenLines; bytes: number }>();
 let cachedBytes = 0;
 
-export const agentCodeKey = (code: string, language: AgentCodeLanguage) => `${language}\0${code}`;
+export const agentCodeKey = (code: string, language: AgentCodeLanguage, theme = 'hearth') =>
+  `${theme}\0${language}\0${code}`;
 
 export function cachedAgentCode(key: string): AgentCodeTokenLines | undefined {
   const entry = cache.get(key);
@@ -96,22 +98,22 @@ function pump(): void {
       };
     }
     active = job;
-    worker.postMessage({ id: job.id, code: job.code, language: job.language });
+    worker.postMessage({ id: job.id, code: job.code, language: job.language, theme: job.theme });
   } catch {
     disposeWorker();
   }
 }
 
 /** Deduplicates consumers and keeps canceled queued work out of the single lazy Worker. */
-export function requestAgentCode(code: string, language: AgentCodeLanguage) {
-  const key = agentCodeKey(code, language);
+export function requestAgentCode(code: string, language: AgentCodeLanguage, theme = 'hearth') {
+  const key = agentCodeKey(code, language, theme);
   let job = jobs.get(key);
   if (!job) {
     let resolve!: Job['resolve'];
     const promise = new Promise<AgentCodeTokenLines | undefined>((done) => {
       resolve = done;
     });
-    job = { id: ++sequence, key, code, language, consumers: 0, promise, resolve };
+    job = { id: ++sequence, key, code, language, theme, consumers: 0, promise, resolve };
     jobs.set(key, job);
   }
   job.consumers++;

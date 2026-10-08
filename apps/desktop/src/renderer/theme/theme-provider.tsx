@@ -1,3 +1,4 @@
+import { AgentCodeThemeContext } from '@hearth/ui/components/agents/agent-code';
 import { useEffect, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -27,7 +28,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => media.removeEventListener('change', syncSystemTheme);
   }, [syncSystemTheme, theme]);
 
-  return children;
+  const series = useAppStore((state) => state.appearance.series);
+  return <AgentCodeThemeContext.Provider value={series}>{children}</AgentCodeThemeContext.Provider>;
 }
 
 /** Returns the active theme controller from the shared Renderer store. */

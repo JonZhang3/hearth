@@ -1432,6 +1432,21 @@
         "error": "錯誤",
         "disabled": "已停用"
       }
+    },
+    "colors": {
+      "theme": "主題",
+      "themeDescription": "選擇喜歡的風格，淺色和深色會自動切換。",
+      "accent": "強調色",
+      "background": "背景",
+      "foreground": "前景",
+      "backgroundDescription": "介面主要區域的背景顏色。",
+      "foregroundDescription": "主要文字的顏色。",
+      "editing": "正在調整{{mode}}配色。",
+      "default": "主題預設",
+      "custom": "自訂",
+      "reset": "重設",
+      "resetAll": "還原目前配色",
+      "accentNames": ["橙色", "藍色", "綠色", "紫色", "粉色", "黃色"]
     }
   },
   "shortcuts": {

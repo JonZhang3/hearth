@@ -1,28 +1,55 @@
-import { createHighlighter } from 'shiki';
+import { getColorTheme, loadSyntaxTheme } from '@hearth/ui/lib/color-themes';
+import { createHighlighterCore } from 'shiki/core';
+import { createOnigurumaEngine } from 'shiki/engine/oniguruma';
 import type { AgentCodeLanguage, AgentCodeToken, AgentCodeTokenLines } from './agent-code';
 
-const highlighter = createHighlighter({
-  themes: ['github-light-high-contrast', 'github-dark-high-contrast'],
-  langs: ['bash', 'diff', 'json', 'markdown', 'tsx', 'typescript'],
-});
+// Explicit resources keep unused theme files out of the distributed Worker bundle.
+const highlighter = Promise.all([
+  loadSyntaxTheme('github-light'),
+  loadSyntaxTheme('github-dark'),
+  import('shiki/langs/bash.mjs'),
+  import('shiki/langs/diff.mjs'),
+  import('shiki/langs/json.mjs'),
+  import('shiki/langs/markdown.mjs'),
+  import('shiki/langs/tsx.mjs'),
+  import('shiki/langs/typescript.mjs'),
+]).then(([light, dark, ...languages]) =>
+  createHighlighterCore({
+    themes: [light, dark],
+    langs: languages.flatMap((language) => language.default),
+    engine: createOnigurumaEngine(import('shiki/wasm')),
+  }),
+);
 
 self.onmessage = async (
-  event: MessageEvent<{ id: number; code: string; language: AgentCodeLanguage }>,
+  event: MessageEvent<{ id: number; code: string; language: AgentCodeLanguage; theme?: string }>,
 ) => {
-  const { id, code, language } = event.data;
+  const { id, code, language, theme } = event.data;
   try {
     const engine = await highlighter;
+    const palette = getColorTheme(theme ?? 'hearth');
+    const light = palette.light.syntax,
+      dark = palette.dark.syntax;
+    if (!engine.getLoadedThemes().includes(light))
+      await engine.loadTheme(await loadSyntaxTheme(light));
+    if (!engine.getLoadedThemes().includes(dark))
+      await engine.loadTheme(await loadSyntaxTheme(dark));
     const lines: AgentCodeTokenLines = engine
       .codeToTokensWithThemes(code, {
         lang: language,
-        themes: { light: 'github-light-high-contrast', dark: 'github-dark-high-contrast' },
+        themes: { light, dark },
       })
       .map((line) => {
         const result: AgentCodeToken[] = [];
         // Adjacent equal colors share one span without changing either theme or text offsets.
         for (const token of line) {
-          const light = token.variants.light?.color;
-          const dark = token.variants.dark?.color;
+          // Inherit the host foreground for plain text so custom colors reach code blocks.
+          const lightColor = token.variants.light?.color;
+          const darkColor = token.variants.dark?.color;
+          const light =
+            lightColor === engine.getTheme(palette.light.syntax).fg ? undefined : lightColor;
+          const dark =
+            darkColor === engine.getTheme(palette.dark.syntax).fg ? undefined : darkColor;
           const previous = result.at(-1);
           if (
             previous &&

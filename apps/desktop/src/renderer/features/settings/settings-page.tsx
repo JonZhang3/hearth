@@ -1,3 +1,5 @@
+import { COLOR_THEMES } from '@hearth/ui/lib/color-themes';
+import { ColorThemeSettings } from './color-theme-settings';
 import { DEFAULT_UI_FONT_FAMILY, DEFAULT_CODE_FONT_FAMILY } from '../../theme/typography-state';
 import { FontFamilyInput } from './font-family-input';
 import {
@@ -928,6 +930,7 @@ function AppearanceSettings() {
             </SelectContent>
           </Select>
         </SettingsRow>
+        <ColorThemeSettings />
       </SettingsSectionPanel>
       <SettingsSectionPanel title={t('settings.appearanceGroups.fonts')}>
         <SettingsRow
@@ -2754,6 +2757,17 @@ function buildSettingsSearchItems(
       description: t('settings.theme.description'),
       keywords: THEMES.map((theme) => t(`settings.theme.${theme}`)),
     },
+    ...(['theme', 'accent', 'background', 'foreground'] as const).map((field) => ({
+      id: field === 'theme' ? 'appearance-color-theme' : `appearance-color-${field}`,
+      section: 'appearance' as const,
+      sectionLabel: sectionLabel('appearance'),
+      label: t(`settings.colors.${field}`),
+      description:
+        field === 'accent'
+          ? t('settings.colors.editing', { mode: t('settings.theme.light') })
+          : t(`settings.colors.${field}Description`),
+      keywords: field === 'theme' ? COLOR_THEMES.map((theme) => theme.name) : ['HEX'],
+    })),
     {
       id: 'appearance-ui-font',
       section: 'appearance',

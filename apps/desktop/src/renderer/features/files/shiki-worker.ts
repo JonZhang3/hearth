@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { getColorTheme, loadSyntaxTheme } from '@hearth/ui/lib/color-themes';
 
 import githubDark from '@shikijs/themes/github-dark';
 import githubLight from '@shikijs/themes/github-light';
@@ -11,6 +12,7 @@ interface HighlightRequest {
   id: number;
   code: string;
   language: SyntaxLanguageId;
+  theme?: string;
 }
 interface HighlightToken {
   content: string;
@@ -60,11 +62,30 @@ self.onmessage = async ({ data }: MessageEvent<HighlightRequest>) => {
     }
     await ensureLanguage(data.language);
     const highlighter = await highlighterPromise;
+    const palette = getColorTheme(data.theme ?? 'hearth');
+    const lightTheme = palette.light.syntax,
+      darkTheme = palette.dark.syntax;
+    if (!highlighter.getLoadedThemes().includes(lightTheme))
+      await highlighter.loadTheme(await loadSyntaxTheme(lightTheme));
+    if (!highlighter.getLoadedThemes().includes(darkTheme))
+      await highlighter.loadTheme(await loadSyntaxTheme(darkTheme));
     const [light, dark] = await Promise.all([
-      highlighter.codeToTokens(code, { lang: data.language, theme: 'github-light' }),
-      highlighter.codeToTokens(code, { lang: data.language, theme: 'github-dark' }),
+      highlighter.codeToTokens(code, { lang: data.language, theme: lightTheme }),
+      highlighter.codeToTokens(code, { lang: data.language, theme: darkTheme }),
     ]);
-    self.postMessage({ id: data.id, light: compact(light.tokens), dark: compact(dark.tokens) });
+    // Plain text inherits the customized foreground; syntax colors stay theme-specific.
+    const inheritForeground = (result: typeof light, theme: string) =>
+      compact(result.tokens).map((line) =>
+        line.map((token) => ({
+          ...token,
+          color: token.color === highlighter.getTheme(theme).fg ? undefined : token.color,
+        })),
+      );
+    self.postMessage({
+      id: data.id,
+      light: inheritForeground(light, lightTheme),
+      dark: inheritForeground(dark, darkTheme),
+    });
   } catch (error) {
     self.postMessage({
       id: data.id,

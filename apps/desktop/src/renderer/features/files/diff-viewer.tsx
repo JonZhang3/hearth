@@ -1,3 +1,5 @@
+import { resolveAppearance } from '../../theme/color-theme-state';
+import { ensureMonacoColorTheme } from './monaco-setup';
 import { fontFamilyStack } from '../../theme/typography-state';
 import { useShortcutHandler } from '../shortcuts/shortcut-dispatch';
 import { requestChatContext } from '../chat/chat-context-target';
@@ -146,6 +148,27 @@ export function FileDiffViewer({
 }) {
   const { t } = useTranslation();
   const { resolvedTheme } = useTheme();
+  const appearance = useAppStore((state) => state.appearance);
+  const series = appearance.series;
+  const [paletteTheme, setPaletteTheme] = useState<string>();
+  useEffect(() => {
+    let active = true;
+    void ensureMonacoColorTheme(
+      series,
+      resolvedTheme,
+      resolveAppearance(appearance, resolvedTheme).colors,
+    )
+      .then((name) => {
+        if (active) {
+          monaco.editor.setTheme(name);
+          setPaletteTheme(name);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [series, resolvedTheme, appearance]);
   const codeFontSize = useAppStore((state) => state.codeFontSize);
   const codeFontFamilies = useAppStore((state) => state.codeFontFamilies);
   const codeFontFamily = fontFamilyStack(
@@ -311,7 +334,7 @@ export function FileDiffViewer({
         width="100%"
         height="100%"
         onMount={handleMount}
-        theme={resolvedTheme === 'dark' ? MONACO_DARK_THEME : MONACO_LIGHT_THEME}
+        theme={paletteTheme ?? (resolvedTheme === 'dark' ? MONACO_DARK_THEME : MONACO_LIGHT_THEME)}
         original={original}
         modified={modified}
         language={language}

@@ -1,3 +1,4 @@
+import { getColorTheme, loadSyntaxTheme, type ColorMode } from '@hearth/ui/lib/color-themes';
 import { loader } from '@monaco-editor/react';
 import { textmateThemeToMonacoTheme } from '@shikijs/monaco';
 import githubDark from '@shikijs/themes/github-dark';
@@ -18,6 +19,7 @@ import 'monaco-editor/features/codicon/register.js';
 import 'monaco-editor/features/find/register.js';
 
 import { LANGUAGE_LOADERS, type SyntaxLanguageId } from './language';
+import { createMonacoColorTheme } from './monaco-color-theme';
 
 export const MONACO_LIGHT_THEME = 'github-light';
 export const MONACO_DARK_THEME = 'github-dark';
@@ -50,9 +52,11 @@ const highlighterPromise = createHighlighterCore({
   engine: createJavaScriptRegexEngine(),
 });
 
+const themeSyntaxNames = new Map<string, string>();
+const paletteColors = new Map<string, string>();
+const themeRules = new Map<string, MonacoApi.editor.IStandaloneThemeData>();
 const setupPromise = highlighterPromise.then((highlighter) => {
   const themes = [MONACO_LIGHT_THEME, MONACO_DARK_THEME] as const;
-  const themeRules = new Map<string, MonacoApi.editor.IStandaloneThemeData>();
   for (const themeName of themes) {
     const theme = textmateThemeToMonacoTheme(
       highlighter.getTheme(themeName),
@@ -62,16 +66,21 @@ const setupPromise = highlighterPromise.then((highlighter) => {
       'scrollbar.shadow': '#00000000',
     };
     themeRules.set(themeName, theme);
+    themeSyntaxNames.set(themeName, themeName);
     monaco.editor.defineTheme(themeName, theme);
   }
 
   const nativeSetTheme = monaco.editor.setTheme.bind(monaco.editor);
   monaco.editor.setTheme = (themeName: string): void => {
-    if (themeName === MONACO_LIGHT_THEME || themeName === MONACO_DARK_THEME) {
-      const active = highlighter.setTheme(themeName);
+    if (themeRules.has(themeName)) {
+      const active = highlighter.setTheme(themeSyntaxNames.get(themeName) ?? themeName);
       colorMap.splice(0, colorMap.length, ...active.colorMap);
       colorStyleToScope.clear();
-      for (const rule of themeRules.get(themeName)?.rules ?? []) {
+      // Token metadata uses syntax colors, even when the displayed foreground is customized.
+      const syntaxRules = (
+        textmateThemeToMonacoTheme(active.theme) as MonacoApi.editor.IStandaloneThemeData
+      ).rules;
+      for (const rule of syntaxRules) {
         const foreground = normalizeColor(rule.foreground);
         if (!foreground) continue;
         const key = colorStyleKey(foreground, normalizeFontStyle(rule.fontStyle));
@@ -83,6 +92,28 @@ const setupPromise = highlighterPromise.then((highlighter) => {
   monaco.editor.setTheme(MONACO_LIGHT_THEME);
   return highlighter;
 });
+
+/** Defines a selected palette lazily while retaining the existing TextMate tokenizer. */
+export async function ensureMonacoColorTheme(
+  series: string,
+  mode: ColorMode,
+  colors?: { background: string; foreground: string; accent: string },
+): Promise<string> {
+  const syntax = getColorTheme(series)[mode].syntax;
+  const name = `hearth-${series}-${mode}`;
+  const fingerprint = JSON.stringify(colors ?? {});
+  const highlighter = await setupPromise;
+  if (paletteColors.get(name) !== fingerprint) {
+    if (!highlighter.getLoadedThemes().includes(syntax))
+      await highlighter.loadTheme(await loadSyntaxTheme(syntax));
+    const rules = createMonacoColorTheme(highlighter.getTheme(syntax), colors);
+    paletteColors.set(name, fingerprint);
+    themeSyntaxNames.set(name, syntax);
+    themeRules.set(name, rules);
+    monaco.editor.defineTheme(name, rules);
+  }
+  return name;
+}
 
 function normalizeColor(color?: string): string | undefined {
   if (!color) return undefined;

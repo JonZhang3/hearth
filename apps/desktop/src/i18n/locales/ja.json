@@ -1432,6 +1432,21 @@
         "error": "エラー",
         "disabled": "無効"
       }
+    },
+    "colors": {
+      "theme": "テーマ",
+      "themeDescription": "好みのスタイルを選べます。ライトとダークは自動で切り替わります。",
+      "accent": "アクセント",
+      "background": "背景",
+      "foreground": "文字色",
+      "backgroundDescription": "画面の主な背景色。",
+      "foregroundDescription": "主な文字の色。",
+      "editing": "{{mode}}の配色を編集中。",
+      "default": "テーマの既定",
+      "custom": "カスタム",
+      "reset": "リセット",
+      "resetAll": "現在の配色をリセット",
+      "accentNames": ["オレンジ", "青", "緑", "紫", "ピンク", "黄"]
     }
   },
   "shortcuts": {
