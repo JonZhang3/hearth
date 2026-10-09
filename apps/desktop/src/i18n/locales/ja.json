@@ -1251,13 +1251,6 @@
       "light": "ライト",
       "dark": "ダーク"
     },
-    "scrollbars": {
-      "title": "スクロールバー",
-      "description": "スクロールバーを表示するタイミングを選択します。",
-      "system": "システム設定に従う",
-      "always": "常に表示",
-      "when-scrolling": "スクロール時に表示"
-    },
     "pointerCursor": {
       "title": "ポインターカーソルを使用",
       "description": "操作可能な要素にカーソルを合わせたときにポインターカーソルへ切り替えます。"

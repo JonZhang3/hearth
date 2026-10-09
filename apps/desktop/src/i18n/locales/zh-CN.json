@@ -1251,13 +1251,6 @@
       "light": "浅色",
       "dark": "深色"
     },
-    "scrollbars": {
-      "title": "滚动条",
-      "description": "选择滚动条何时保持显示。",
-      "system": "跟随系统",
-      "always": "始终显示",
-      "when-scrolling": "滚动时显示"
-    },
     "pointerCursor": {
       "title": "使用指针光标",
       "description": "悬停交互元素时切换为指针光标"

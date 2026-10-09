@@ -345,10 +345,10 @@ if (!root) {
 
 /** Mounts React only after the initial locale is ready, preventing a language flash. */
 async function renderApplication(container: HTMLElement): Promise<void> {
-  const [preferredLanguages, systemScrollbarVisibility] = await Promise.all([
-    readPreferredLanguages(() => window.hearth.getPreferredSystemLanguages(), navigator.languages),
-    window.hearth.system.getScrollbarVisibility().catch(() => 'transient' as const),
-  ]);
+  const preferredLanguages = await readPreferredLanguages(
+    () => window.hearth.getPreferredSystemLanguages(),
+    navigator.languages,
+  );
   const locale = resolveLanguagePreference(
     useAppStore.getState().languagePreference,
     preferredLanguages,
@@ -356,7 +356,6 @@ async function renderApplication(container: HTMLElement): Promise<void> {
   await initializeI18n([locale]);
   await window.hearth.setLocale(locale).catch(() => null);
   useAppStore.getState().initializeLanguage(preferredLanguages, locale);
-  useAppStore.getState().initializeScrollbarPreference(systemScrollbarVisibility);
 
   createRoot(container).render(
     <StrictMode>

@@ -1251,13 +1251,6 @@
       "light": "淺色",
       "dark": "深色"
     },
-    "scrollbars": {
-      "title": "捲動軸",
-      "description": "選擇捲動軸何時保持顯示。",
-      "system": "跟隨系統",
-      "always": "永遠顯示",
-      "when-scrolling": "捲動時顯示"
-    },
     "pointerCursor": {
       "title": "使用指標游標",
       "description": "將游標移至互動元素上時切換為指標游標。"

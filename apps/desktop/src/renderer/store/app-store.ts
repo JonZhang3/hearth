@@ -84,7 +84,6 @@ import {
   type WorkspaceSidebarTool,
   type WorkspaceTabGroupId,
   type ExternalApplicationId,
-  type SystemScrollbarVisibility,
 } from '@hearth/contracts';
 import { TerminalTabSchema, ThreadIdSchema, WorkspaceSessionSchema } from '@hearth/contracts';
 import {
@@ -169,14 +168,6 @@ import {
   readStoredUiFontSize,
   writeStoredFontSize,
 } from '../theme/typography-state';
-import {
-  applyScrollbarVisibility,
-  readStoredScrollbarPreference,
-  resolveScrollbarVisibility,
-  writeStoredScrollbarPreference,
-  type ResolvedScrollbarVisibility,
-  type ScrollbarPreference,
-} from '../theme/scrollbar-state';
 import {
   applyPointerCursor,
   readStoredPointerCursor,
@@ -579,9 +570,6 @@ interface PreferencesSlice {
   autoSaveMode: AutoSaveMode;
   autoSaveDelayMs: number;
   defaultDiffLayout: DiffLayoutPreference;
-  scrollbarPreference: ScrollbarPreference;
-  resolvedScrollbarVisibility: ResolvedScrollbarVisibility;
-  systemScrollbarVisibility: SystemScrollbarVisibility;
   languagePreference: LanguagePreference;
   locale: SupportedLocale;
   preferredSystemLanguages: readonly string[];
@@ -607,9 +595,6 @@ interface PreferencesSlice {
   setAutoSaveMode(mode: AutoSaveMode): void;
   setAutoSaveDelayMs(delayMs: number): void;
   setDefaultDiffLayout(layout: DiffLayoutPreference): void;
-  initializeScrollbarPreference(systemVisibility: SystemScrollbarVisibility): void;
-  setScrollbarPreference(preference: ScrollbarPreference): void;
-  syncSystemScrollbarVisibility(visibility: SystemScrollbarVisibility): void;
   initializeLanguage(preferredLanguages: readonly string[], locale: SupportedLocale): void;
   setLanguagePreference(preference: LanguagePreference): Promise<void>;
   loadExternalApplications(): Promise<void>;
@@ -5514,9 +5499,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
     autoSaveMode: readStoredAutoSaveMode(),
     autoSaveDelayMs: readStoredAutoSaveDelay(),
     defaultDiffLayout: readStoredDefaultDiffLayout(),
-    scrollbarPreference: readStoredScrollbarPreference(),
-    resolvedScrollbarVisibility: 'transient',
-    systemScrollbarVisibility: 'transient',
     languagePreference: readLanguagePreference(),
     locale: 'en',
     preferredSystemLanguages: [],
@@ -5630,35 +5612,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
     setDefaultDiffLayout(defaultDiffLayout) {
       writeStoredDefaultDiffLayout(defaultDiffLayout);
       set({ defaultDiffLayout });
-    },
-    initializeScrollbarPreference(systemScrollbarVisibility) {
-      const resolvedScrollbarVisibility = resolveScrollbarVisibility(
-        get().scrollbarPreference,
-        systemScrollbarVisibility,
-      );
-      applyScrollbarVisibility(resolvedScrollbarVisibility);
-      set({ systemScrollbarVisibility, resolvedScrollbarVisibility });
-    },
-    setScrollbarPreference(scrollbarPreference) {
-      const resolvedScrollbarVisibility = resolveScrollbarVisibility(
-        scrollbarPreference,
-        get().systemScrollbarVisibility,
-      );
-      writeStoredScrollbarPreference(scrollbarPreference);
-      applyScrollbarVisibility(resolvedScrollbarVisibility);
-      set({ scrollbarPreference, resolvedScrollbarVisibility });
-    },
-    syncSystemScrollbarVisibility(systemScrollbarVisibility) {
-      if (get().scrollbarPreference !== 'system') {
-        set({ systemScrollbarVisibility });
-        return;
-      }
-      const resolvedScrollbarVisibility = resolveScrollbarVisibility(
-        'system',
-        systemScrollbarVisibility,
-      );
-      applyScrollbarVisibility(resolvedScrollbarVisibility);
-      set({ systemScrollbarVisibility, resolvedScrollbarVisibility });
     },
     initializeLanguage(preferredSystemLanguages, locale) {
       set({ preferredSystemLanguages, locale });

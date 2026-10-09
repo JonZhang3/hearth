@@ -1,28 +1,9 @@
 import fs from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 
-import {
-  SCROLLBAR_PREFERENCE_STORAGE_KEY,
-  SCROLLBAR_THUMB_SIZE,
-  SCROLLBAR_TRACK_SIZE,
-  applyScrollbarVisibility,
-  readStoredScrollbarPreference,
-  resolveScrollbarVisibility,
-  writeStoredScrollbarPreference,
-} from '../src/renderer/theme/scrollbar-state';
+import { SCROLLBAR_THUMB_SIZE, SCROLLBAR_TRACK_SIZE } from '../src/renderer/theme/scrollbar-state';
 
-function memoryStorage(initial: Record<string, string> = {}) {
-  const values = new Map(Object.entries(initial));
-  return {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      values.set(key, value);
-    },
-    values,
-  };
-}
-
-describe('Renderer scrollbar preferences', () => {
+describe('Renderer transient scrollbars', () => {
   test('shares one scrollbar geometry across custom surfaces', () => {
     expect(SCROLLBAR_TRACK_SIZE).toBe(12);
     expect(SCROLLBAR_THUMB_SIZE).toBe(6);
@@ -51,7 +32,7 @@ describe('Renderer scrollbar preferences', () => {
     expect(themeCss).toContain('--scrollbar-thumb-min-size: 28px;');
     expect(themeCss).toContain('--scrollbar-thumb-radius: 3px;');
     expect(rendererCss).toContain(':where(*) {');
-    expect(rendererCss).toContain('html[data-scrollbar-visibility="transient"] :where(*)');
+    expect(rendererCss).not.toContain('data-scrollbar-visibility');
     expect(rendererCss).toContain(':where([data-scrollbar-active])');
     expect(rendererCss).toContain(
       ':where(.no-scrollbar, .no-scrollbar *, .scrollbar-hide, .scrollbar-hide *)',
@@ -71,40 +52,5 @@ describe('Renderer scrollbar preferences', () => {
     );
     expect(virtualTreeSource).not.toContain("addEventListener('wheel'");
     expect(virtualTreeSource).not.toContain('preventDefault()');
-  });
-
-  test('accepts only supported stored preferences and otherwise follows the system', () => {
-    expect(readStoredScrollbarPreference(memoryStorage())).toBe('system');
-    expect(
-      readStoredScrollbarPreference(
-        memoryStorage({ [SCROLLBAR_PREFERENCE_STORAGE_KEY]: 'always' }),
-      ),
-    ).toBe('always');
-    expect(
-      readStoredScrollbarPreference(
-        memoryStorage({ [SCROLLBAR_PREFERENCE_STORAGE_KEY]: 'when-scrolling' }),
-      ),
-    ).toBe('when-scrolling');
-    expect(
-      readStoredScrollbarPreference(
-        memoryStorage({ [SCROLLBAR_PREFERENCE_STORAGE_KEY]: 'invalid' }),
-      ),
-    ).toBe('system');
-  });
-
-  test('resolves explicit choices independently from the latest system value', () => {
-    expect(resolveScrollbarVisibility('system', 'always')).toBe('always');
-    expect(resolveScrollbarVisibility('system', 'transient')).toBe('transient');
-    expect(resolveScrollbarVisibility('always', 'transient')).toBe('always');
-    expect(resolveScrollbarVisibility('when-scrolling', 'always')).toBe('transient');
-  });
-
-  test('applies and persists the selected policy without requiring browser storage', () => {
-    const root = { dataset: {} } as unknown as HTMLElement;
-    const storage = memoryStorage();
-    applyScrollbarVisibility('always', root);
-    writeStoredScrollbarPreference('when-scrolling', storage);
-    expect(root.dataset.scrollbarVisibility).toBe('always');
-    expect(storage.values.get(SCROLLBAR_PREFERENCE_STORAGE_KEY)).toBe('when-scrolling');
   });
 });

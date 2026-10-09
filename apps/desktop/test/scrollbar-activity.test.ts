@@ -123,7 +123,7 @@ describe('Scrollbar activity hot path', () => {
     expect(target.writes).toBe(2);
   });
 
-  test('unmount or preference change clears every attribute and pending callback', () => {
+  test('dispose clears every attribute and pending callback', () => {
     const time = testClock();
     const activity = createScrollbarActivity(time.clock);
     const targets = [surface(), surface()];

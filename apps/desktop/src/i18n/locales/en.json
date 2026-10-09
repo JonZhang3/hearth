@@ -1251,13 +1251,6 @@
       "light": "Light",
       "dark": "Dark"
     },
-    "scrollbars": {
-      "title": "Scroll bars",
-      "description": "Choose when scroll bars remain visible.",
-      "system": "System",
-      "always": "Always",
-      "when-scrolling": "When scrolling"
-    },
     "pointerCursor": {
       "title": "Use pointer cursor",
       "description": "Switch to the pointer cursor when hovering over interactive elements."

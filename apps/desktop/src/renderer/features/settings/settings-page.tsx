@@ -137,7 +137,6 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { useAppStore, type LanguagePreference, type SettingsSection } from '../../store/app-store';
 import type { Theme } from '../../theme/theme-state';
-import type { ScrollbarPreference } from '../../theme/scrollbar-state';
 import {
   MAX_CODE_FONT_SIZE,
   MAX_UI_FONT_SIZE,
@@ -232,11 +231,6 @@ const LANGUAGES: ReadonlyArray<{ value: LanguagePreference; label: string }> = [
 ];
 
 const THEMES: readonly Theme[] = ['system', 'light', 'dark'];
-const SCROLLBAR_PREFERENCES: readonly ScrollbarPreference[] = [
-  'system',
-  'always',
-  'when-scrolling',
-];
 const DIFF_LAYOUTS: readonly DiffLayoutPreference[] = ['side-by-side', 'inline'];
 /** Maps each diff layout to the same visual language used by the diff editor. */
 const DIFF_LAYOUT_ICONS = {
@@ -871,7 +865,6 @@ function AppearanceSettings() {
   const { t } = useTranslation();
   const {
     theme,
-    scrollbarPreference,
     pointerCursorEnabled,
     uiFontFamilies,
     codeFontFamilies,
@@ -880,14 +873,12 @@ function AppearanceSettings() {
     uiFontSize,
     codeFontSize,
     setTheme,
-    setScrollbarPreference,
     setPointerCursorEnabled,
     setUiFontSize,
     setCodeFontSize,
   } = useAppStore(
     useShallow((state) => ({
       theme: state.theme,
-      scrollbarPreference: state.scrollbarPreference,
       pointerCursorEnabled: state.pointerCursorEnabled,
       uiFontFamilies: state.uiFontFamilies,
       codeFontFamilies: state.codeFontFamilies,
@@ -896,7 +887,6 @@ function AppearanceSettings() {
       uiFontSize: state.uiFontSize,
       codeFontSize: state.codeFontSize,
       setTheme: state.setTheme,
-      setScrollbarPreference: state.setScrollbarPreference,
       setPointerCursorEnabled: state.setPointerCursorEnabled,
       setUiFontSize: state.setUiFontSize,
       setCodeFontSize: state.setCodeFontSize,
@@ -985,30 +975,6 @@ function AppearanceSettings() {
         </SettingsRow>
       </SettingsSectionPanel>
       <SettingsSectionPanel title={t('settings.appearanceGroups.other')}>
-        <SettingsRow
-          id="appearance-scrollbars"
-          label={t('settings.scrollbars.title')}
-          description={t('settings.scrollbars.description')}
-        >
-          <Select
-            className="w-full sm:w-40"
-            value={scrollbarPreference}
-            onValueChange={(value) => setScrollbarPreference(value as ScrollbarPreference)}
-          >
-            <SelectTrigger className="w-full" aria-label={t('settings.scrollbars.title')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="w-full settings-ui-font-size">
-              <SelectGroup>
-                {SCROLLBAR_PREFERENCES.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {t(`settings.scrollbars.${value}`)}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </SettingsRow>
         <SettingsRow
           id="appearance-pointer-cursor"
           label={t('settings.pointerCursor.title')}
@@ -2783,14 +2749,6 @@ function buildSettingsSearchItems(
       label: t('settings.uiFontSize.title'),
       description: t('settings.uiFontSize.description'),
       keywords: ['font', 'size', 'px'],
-    },
-    {
-      id: 'appearance-scrollbars',
-      section: 'appearance',
-      sectionLabel: sectionLabel('appearance'),
-      label: t('settings.scrollbars.title'),
-      description: t('settings.scrollbars.description'),
-      keywords: SCROLLBAR_PREFERENCES.map((preference) => t(`settings.scrollbars.${preference}`)),
     },
     {
       id: 'appearance-pointer-cursor',

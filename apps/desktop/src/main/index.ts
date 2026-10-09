@@ -16,7 +16,6 @@ import {
   powerMonitor,
   screen,
   shell,
-  systemPreferences,
   utilityProcess,
 } from 'electron';
 import { execFile, spawn } from 'node:child_process';
@@ -167,7 +166,6 @@ import {
 } from './terminal-link-access';
 import { resolveTerminalLinkLocale, terminalLinkMessages } from './terminal-link-messages';
 import { readWindowState, writeWindowState, type WindowSize } from './window-size';
-import { resolveSystemScrollbarVisibility } from './system-scrollbar-visibility';
 import { matchesPendingCloseRequest, resolveWindowCloseAction } from './window-close-decision';
 import { isAllowedBrowserGuestUrl, isAllowedBrowserPartition } from './browser-guest-policy';
 import { BrowserGuestManager } from './browser-guest-manager';
@@ -941,18 +939,6 @@ function registerDesktopHandlers(): void {
     return listSystemFontFamilies();
   });
   ipcMain.handle('hearth:system:preferred-languages', () => app.getPreferredSystemLanguages());
-  ipcMain.handle('hearth:system:scrollbar-visibility', (event) => {
-    assertTrustedSender(event);
-    let macPreference: unknown;
-    if (process.platform === 'darwin') {
-      try {
-        macPreference = systemPreferences.getUserDefault('AppleShowScrollBars', 'string');
-      } catch {
-        macPreference = undefined;
-      }
-    }
-    return resolveSystemScrollbarVisibility(process.platform, macPreference);
-  });
   ipcMain.handle('hearth:system:window-full-screen', (event) => {
     assertTrustedSender(event);
     return mainWindow?.isFullScreen() ?? false;

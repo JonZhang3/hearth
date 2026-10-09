@@ -185,8 +185,6 @@ import {
   type NotebookRunResult,
   FileChangedEventSchema,
   GitChangedEventSchema,
-  SystemScrollbarVisibilitySchema,
-  type SystemScrollbarVisibility,
   ChatUpdatedEventSchema,
   type ApprovalResponseInput,
   type ChatDraftUpdateInput,
@@ -579,7 +577,6 @@ export interface HearthDesktopApi {
   readonly system: {
     /** Lists installed font families on the desktop host without exposing filesystem paths. */
     listFontFamilies(): Promise<string[]>;
-    getScrollbarVisibility(): Promise<SystemScrollbarVisibility>;
     /** Returns whether the native application window currently occupies macOS full screen. */
     getWindowFullScreen(): Promise<boolean>;
     /** Observes native full-screen transitions that change the macOS title-bar controls. */
@@ -1091,10 +1088,6 @@ const desktopApi: HearthDesktopApi = {
   },
   system: {
     listFontFamilies: () => ipcRenderer.invoke('hearth:system:font-families'),
-    getScrollbarVisibility: async () =>
-      SystemScrollbarVisibilitySchema.parse(
-        await ipcRenderer.invoke('hearth:system:scrollbar-visibility'),
-      ),
     getWindowFullScreen: async () =>
       (await ipcRenderer.invoke('hearth:system:window-full-screen')) === true,
     onWindowFullScreenChange: (listener) => {
