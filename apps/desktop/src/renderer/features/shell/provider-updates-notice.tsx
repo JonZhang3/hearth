@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
-import { ArrowDown01Icon, UploadCircle01Icon } from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, ArrowRight02Icon, UploadCircle01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Button } from '@hearth/ui/components/button';
 import {
@@ -123,10 +123,17 @@ export function ProviderUpdatesNotice() {
                   {current || latest ? (
                     <p
                       className="truncate text-muted-foreground"
-                      title={`${current ?? ''} → ${latest ?? ''}`}
+                      title={[current, latest].filter(Boolean).join(' / ')}
                     >
                       {current}
-                      {current && latest && current !== latest ? ' → ' : ''}
+                      {current && latest && current !== latest ? (
+                        <HugeiconsIcon
+                          icon={ArrowRight02Icon}
+                          strokeWidth={1.75}
+                          className="mx-1 inline-block size-3 align-text-bottom"
+                          aria-hidden="true"
+                        />
+                      ) : null}
                       {current === latest ? '' : latest}
                     </p>
                   ) : null}

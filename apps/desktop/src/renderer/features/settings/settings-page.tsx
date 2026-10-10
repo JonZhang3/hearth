@@ -2446,7 +2446,12 @@ function EnvironmentBindingsEditor({
         {bindings.map((binding) => (
           <div key={binding.targetName} className="flex items-center gap-2">
             <code className="min-w-0 flex-1 truncate">{binding.targetName}</code>
-            <span className="text-muted-foreground">→</span>
+            <HugeiconsIcon
+              icon={ArrowRight02Icon}
+              strokeWidth={1.75}
+              className="size-4 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
             <code className="min-w-0 flex-1 truncate">{binding.sourceName}</code>
             <Button
               variant="ghost"
