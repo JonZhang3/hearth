@@ -1,8 +1,10 @@
 import {
   Add01Icon,
   ArrowDown01Icon,
+  ArrowDown02Icon,
   ArrowLeftRightIcon,
   ArrowRight01Icon,
+  ArrowUp02Icon,
   ArrowUpDoubleIcon,
   CloudDownloadIcon,
   CloudIcon,
@@ -2498,8 +2500,28 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                       <>
                         {compareAhead || compareBehind ? (
                           <div className="flex items-center gap-1.5 text-muted-foreground">
-                            {compareAhead ? <span>↑{formatNumber(compareAhead)}</span> : null}
-                            {compareBehind ? <span>↓{formatNumber(compareBehind)}</span> : null}
+                            {compareAhead ? (
+                              <span className="inline-flex items-center gap-0.5">
+                                <HugeiconsIcon
+                                  icon={ArrowUp02Icon}
+                                  strokeWidth={1.75}
+                                  className="size-3 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                {formatNumber(compareAhead)}
+                              </span>
+                            ) : null}
+                            {compareBehind ? (
+                              <span className="inline-flex items-center gap-0.5">
+                                <HugeiconsIcon
+                                  icon={ArrowDown02Icon}
+                                  strokeWidth={1.75}
+                                  className="size-3 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                {formatNumber(compareBehind)}
+                              </span>
+                            ) : null}
                           </div>
                         ) : null}
                         {compareAdditions || compareDeletions ? (
@@ -3139,13 +3161,25 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                             </span>
                           ) : null}
                           {branch.ahead ? (
-                            <span className="text-xs tabular-nums text-muted-foreground">
-                              ↑{formatNumber(branch.ahead)}
+                            <span className="inline-flex items-center gap-0.5 text-xs tabular-nums text-muted-foreground">
+                              <HugeiconsIcon
+                                icon={ArrowUp02Icon}
+                                strokeWidth={1.75}
+                                className="size-3 shrink-0"
+                                aria-hidden="true"
+                              />
+                              {formatNumber(branch.ahead)}
                             </span>
                           ) : null}
                           {branch.behind ? (
-                            <span className="text-xs tabular-nums text-muted-foreground">
-                              ↓{formatNumber(branch.behind)}
+                            <span className="inline-flex items-center gap-0.5 text-xs tabular-nums text-muted-foreground">
+                              <HugeiconsIcon
+                                icon={ArrowDown02Icon}
+                                strokeWidth={1.75}
+                                className="size-3 shrink-0"
+                                aria-hidden="true"
+                              />
+                              {formatNumber(branch.behind)}
                             </span>
                           ) : null}
                           {branch.checkedOutWorkspaceId && !branch.current ? (
