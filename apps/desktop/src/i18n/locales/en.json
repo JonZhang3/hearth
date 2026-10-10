@@ -313,6 +313,11 @@
       },
       "commandIntroduction": "The following command will run:",
       "cancel": "Cancel"
+    },
+    "externalFileAccess": {
+      "title": "Allow external file access?",
+      "message": "Allow this workspace to read files in this folder?",
+      "duration": "Access is limited to this window and workspace, and expires when the window closes or the app restarts."
     }
   },
   "browser": {
@@ -1601,5 +1606,17 @@
       "partial": "Terminated {{count}} sessions; {{remaining}} terminal tabs could not be closed.",
       "failed": "Operation failed. Please try again."
     }
+  },
+  "chatFileLink": {
+    "open": "Open",
+    "copyRelativePath": "Copy relative path",
+    "copyFullPath": "Copy full path",
+    "notFound": "File not found.",
+    "accessCancelled": "File access was cancelled.",
+    "readOnly": "Read-only",
+    "retry": "Retry",
+    "unsupportedBinary": "Binary file preview is not supported.",
+    "viewSource": "View source",
+    "viewPreview": "View preview"
   }
 }

@@ -169,6 +169,7 @@ export function FileMonacoEditor({
   language,
   content,
   readOnly = false,
+  workspaceFileContext = true,
   navigationTarget,
   onChange,
   onBlur,
@@ -177,6 +178,7 @@ export function FileMonacoEditor({
   language: SyntaxLanguageId;
   content: string;
   readOnly?: boolean;
+  workspaceFileContext?: boolean;
   navigationTarget?: { line: number; column?: number; nonce: number };
   onChange: (content: string) => void;
   onBlur?: () => void;
@@ -484,6 +486,7 @@ export function FileMonacoEditor({
             <ShortcutKbd className="ml-auto" commandId="editor.copy" />
           </ContextMenuItem>
           <ContextMenuItem
+            disabled={!workspaceFileContext}
             onSelect={() => {
               const editor = editorRef.current;
               const selection = editor?.getSelection();

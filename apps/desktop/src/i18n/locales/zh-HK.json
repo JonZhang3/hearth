@@ -313,6 +313,11 @@
       },
       "commandIntroduction": "將執行以下命令：",
       "cancel": "取消"
+    },
+    "externalFileAccess": {
+      "title": "允許存取外部檔案？",
+      "message": "允許此工作區讀取該資料夾中的檔案嗎？",
+      "duration": "存取權限僅限目前視窗和工作區，關閉視窗或重新啟動應用程式後失效。"
     }
   },
   "browser": {
@@ -1601,5 +1606,17 @@
       "partial": "已終止 {{count}} 個工作階段；{{remaining}} 個終端分頁無法關閉。",
       "failed": "操作失敗，請重試。"
     }
+  },
+  "chatFileLink": {
+    "open": "開啟",
+    "copyRelativePath": "複製相對路徑",
+    "copyFullPath": "複製完整路徑",
+    "notFound": "找不到檔案。",
+    "accessCancelled": "已取消檔案存取。",
+    "readOnly": "唯讀",
+    "retry": "重試",
+    "unsupportedBinary": "不支援預覽此二進位檔案。",
+    "viewSource": "查看原始碼",
+    "viewPreview": "查看預覽"
   }
 }

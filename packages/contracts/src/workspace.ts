@@ -158,7 +158,7 @@ export type ProjectAddResult = z.infer<typeof ProjectAddResultSchema>;
 
 const PROJECT_CLONE_URL_PROTOCOLS = new Set(['http:', 'https:', 'ssh:', 'git:', 'file:']);
 const PROJECT_CLONE_SCP_URL = /^(?:[^@\s/:]+@)?(?:\[[^\]]+\]|[^\s/:]+):([^\s]+)$/;
-const PROJECT_ABSOLUTE_PATH = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
+const ABSOLUTE_FILESYSTEM_PATH = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
 const WINDOWS_RESERVED_PROJECT_NAME =
   /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 
@@ -231,7 +231,7 @@ export const ProjectParentPathSchema = z
   .string()
   .min(1)
   .max(4096)
-  .refine((parentPath) => parentPath.startsWith('~/') || PROJECT_ABSOLUTE_PATH.test(parentPath), {
+  .refine((parentPath) => parentPath.startsWith('~/') || ABSOLUTE_FILESYSTEM_PATH.test(parentPath), {
     message: 'Project parent path must be absolute or start with ~/.',
   });
 
@@ -489,6 +489,13 @@ export const FileTabSchema = z.object({
   status: z.literal('ready'),
   workspaceId: WorkspaceIdSchema,
   relativePath: z.string().min(1).max(4096),
+  /** External read-only identity; relativePath holds a display basename and is never used for external IO. */
+  externalPath: z
+    .string()
+    .min(1)
+    .max(32_768)
+    .refine((path) => !path.includes('\0') && ABSOLUTE_FILESYSTEM_PATH.test(path))
+    .optional(),
   viewMode: FileTabViewModeSchema,
   dirtyDraftContent: z.string().optional(),
   diskBaseline: FileDiskBaselineSchema.optional(),

@@ -29,11 +29,13 @@ export function PdfViewer({
   relativePath,
   version,
   stateKey,
+  openPreview,
 }: {
   workspaceId: WorkspaceId;
   relativePath: string;
   version: string;
   stateKey: string;
+  openPreview?: () => Promise<import('./file-preview-resource').OpenFilePreview>;
 }) {
   const runtimeRevision = usePreviewRuntimeRevision();
   const restored = useMemo(() => readPdfViewerSessionState(stateKey), [stateKey]);
@@ -72,41 +74,43 @@ export function PdfViewer({
     pdfViewerRef.current = viewer;
     let loadingTask: pdfjs.PDFDocumentLoadingTask | undefined;
     let preview: OpenFilePreview | undefined;
-    const opening = openFilePreview(workspaceId, relativePath).then(async (opened) => {
-      preview = opened;
-      if (cancelled) {
-        await opened.close();
-        return;
-      }
-      const fail = (reason: unknown) => {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
-        void loadingTask?.destroy();
-        void opened.close();
-      };
-      const range = new pdfjs.PDFDataRangeTransport(opened.resource.size, null);
-      range.requestDataRange = (begin, end) => {
-        void (async () => {
-          for (let offset = begin; offset < end; offset += FILE_PREVIEW_CHUNK_BYTES) {
-            const chunk = await opened.read(
-              offset,
-              Math.min(FILE_PREVIEW_CHUNK_BYTES, end - offset),
-            );
-            if (cancelled) return;
-            range.onDataRange(offset, chunk);
-          }
-        })().catch(fail);
-      };
-      range.abort = () => {
-        void opened.close();
-      };
-      loadingTask = pdfjs.getDocument({
-        range,
-        rangeChunkSize: FILE_PREVIEW_CHUNK_BYTES,
-        disableAutoFetch: true,
-        disableStream: true,
-      });
-      return loadingTask.promise;
-    });
+    const opening = (openPreview ? openPreview() : openFilePreview(workspaceId, relativePath)).then(
+      async (opened) => {
+        preview = opened;
+        if (cancelled) {
+          await opened.close();
+          return;
+        }
+        const fail = (reason: unknown) => {
+          if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
+          void loadingTask?.destroy();
+          void opened.close();
+        };
+        const range = new pdfjs.PDFDataRangeTransport(opened.resource.size, null);
+        range.requestDataRange = (begin, end) => {
+          void (async () => {
+            for (let offset = begin; offset < end; offset += FILE_PREVIEW_CHUNK_BYTES) {
+              const chunk = await opened.read(
+                offset,
+                Math.min(FILE_PREVIEW_CHUNK_BYTES, end - offset),
+              );
+              if (cancelled) return;
+              range.onDataRange(offset, chunk);
+            }
+          })().catch(fail);
+        };
+        range.abort = () => {
+          void opened.close();
+        };
+        loadingTask = pdfjs.getDocument({
+          range,
+          rangeChunkSize: FILE_PREVIEW_CHUNK_BYTES,
+          disableAutoFetch: true,
+          disableStream: true,
+        });
+        return loadingTask.promise;
+      },
+    );
     const onScroll = (): void =>
       writePdfViewerSessionState(stateKey, {
         page: viewer.currentPageNumber,
@@ -159,7 +163,7 @@ export function PdfViewer({
       pdfViewerRef.current = null;
       findRef.current = null;
     };
-  }, [runtimeRevision, workspaceId, relativePath, version, restored, stateKey]);
+  }, [openPreview, runtimeRevision, workspaceId, relativePath, version, restored, stateKey]);
 
   const zoom = (factor: number): void => {
     const viewer = pdfViewerRef.current;

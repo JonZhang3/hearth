@@ -119,10 +119,15 @@ export class FileManager {
       path: string;
       workspaceId: WorkspaceId;
       relativePath: string;
+      externalAccessId?: string;
       handle: FileHandle;
       metadata: Stats;
       version: string;
     }
+  >();
+  private readonly externalFiles = new Map<
+    string,
+    { ownerId: string; workspaceId: WorkspaceId; path: string; device: number; inode: number }
   >();
   private readonly previewReads = new Map<string, number>();
   private previewsClosed = false;
@@ -257,65 +262,138 @@ export class FileManager {
     retry = true,
   ): Promise<FileReadResult> {
     const filePath = await this.resolveExistingPath(workspaceId, relativePath, 'file');
-    const metadata = await lstat(filePath);
-    assertFileSize(metadata.size);
-    const mimeType = PREVIEW_MIME_TYPES[extname(filePath).toLowerCase()];
+    return this.readPath(filePath, relativePath, retry, () =>
+      this.resolveExistingPath(workspaceId, relativePath, 'file'),
+    );
+  }
 
-    if (mimeType)
-      return {
-        kind: 'binary-preview',
-        relativePath,
-        mimeType,
-        size: metadata.size,
-        mtime: metadata.mtimeMs,
-        modifiedAt: metadata.mtime.toISOString(),
-        etag: fileEtag(metadata.mtimeMs, metadata.size),
-      };
-
-    if (!mimeType) {
-      const handle = await open(filePath, 'r');
-      try {
-        const probe = Buffer.allocUnsafe(Math.min(BINARY_PROBE_BYTES, metadata.size));
+  /** Reads through a no-follow handle and checks the path again before releasing any content. */
+  private async readPath(
+    filePath: string,
+    relativePath: string,
+    retry = true,
+    resolvePath: () => Promise<string> = () => realpath(filePath),
+  ): Promise<FileReadResult> {
+    if ((await resolvePath()) !== filePath) throw new Error('File path changed.');
+    const handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const before = await handle.stat();
+      if (!before.isFile()) throw new Error('File is unavailable.');
+      assertFileSize(before.size);
+      const mimeType = PREVIEW_MIME_TYPES[extname(filePath).toLowerCase()];
+      let content: Buffer | undefined;
+      let binary = false;
+      if (!mimeType) {
+        const probe = Buffer.alloc(Math.min(BINARY_PROBE_BYTES, before.size));
         const { bytesRead } = await handle.read(probe, 0, probe.byteLength, 0);
-        if (isBinary(probe.subarray(0, bytesRead))) {
-          const [after, current] = await Promise.all([handle.stat(), lstat(filePath)]);
-          if (
-            !sameFileVersion(metadata, after) ||
-            !sameFileVersion(after, current) ||
-            current.isSymbolicLink()
-          ) {
-            if (retry) return this.read(workspaceId, relativePath, false);
-            throw new Error('File changed while it was being read.');
+        binary = isBinary(probe.subarray(0, bytesRead));
+        if (!binary) {
+          content = Buffer.alloc(before.size);
+          let offset = 0;
+          while (offset < content.length) {
+            const read = await handle.read(
+              content,
+              offset,
+              Math.min(1024 * 1024, content.length - offset),
+              offset,
+            );
+            if (!read.bytesRead) throw new Error('File changed while reading.');
+            offset += read.bytesRead;
           }
-          return {
-            relativePath,
-            size: metadata.size,
-            mtime: metadata.mtimeMs,
-            modifiedAt: metadata.mtime.toISOString(),
-            etag: fileEtag(metadata.mtimeMs, metadata.size),
-            kind: 'unsupported-binary',
-          };
         }
-      } finally {
-        await handle.close();
       }
+      const [after, current, path] = await Promise.all([
+        handle.stat(),
+        lstat(filePath),
+        resolvePath(),
+      ]);
+      if (
+        path !== filePath ||
+        current.isSymbolicLink() ||
+        !sameFileVersion(before, after) ||
+        !sameFileVersion(after, current) ||
+        before.ctimeMs !== after.ctimeMs
+      ) {
+        if (retry) return this.readPath(await resolvePath(), relativePath, false, resolvePath);
+        throw new Error('File changed while reading.');
+      }
+      const base = {
+        relativePath,
+        size: after.size,
+        mtime: after.mtimeMs,
+        modifiedAt: after.mtime.toISOString(),
+        etag: fileEtag(after.mtimeMs, after.size),
+      };
+      if (mimeType) return { ...base, kind: 'binary-preview', mimeType };
+      if (binary) return { ...base, kind: 'unsupported-binary' };
+      return { ...base, kind: 'text', content: content!.toString('utf8') };
+    } finally {
+      await handle.close();
     }
+  }
 
-    const content = await readFile(filePath);
-    assertFileSize(content.byteLength);
-    const after = await lstat(filePath);
-    if (!sameFileVersion(metadata, after) || after.isSymbolicLink()) {
-      if (retry) return this.read(workspaceId, relativePath, false);
-      throw new Error('File changed while it was being read.');
-    }
-    const base = {
-      relativePath,
-      size: content.byteLength,
-      mtime: after.mtimeMs,
-      modifiedAt: after.mtime.toISOString(),
-      etag: fileEtag(after.mtimeMs, content.byteLength),
-    };
-    return { ...base, kind: 'text', content: content.toString('utf8') };
+  /** Only Main may call this after authorizing the canonical path; no external write API exists. */
+  async openExternal(workspaceId: WorkspaceId, path: string, ownerId: string) {
+    await this.workspaceRoot(workspaceId);
+    if (this.previewsClosed || this.externalFiles.size >= 128)
+      throw new Error('External file limit reached.');
+    if (!isAbsolute(path) || path !== (await realpath(path)))
+      throw new Error('External path is not canonical.');
+    const before = await lstat(path);
+    if (!before.isFile() || before.isSymbolicLink())
+      throw new Error('External file is unavailable.');
+    const result = await this.readPath(path, basename(path));
+    const after = await lstat(path);
+    if (!sameFileVersion(before, after) || this.previewsClosed || this.externalFiles.size >= 128)
+      throw new Error('External file changed while opening.');
+    const accessId = randomUUID();
+    this.externalFiles.set(accessId, {
+      ownerId,
+      workspaceId,
+      path,
+      device: after.dev,
+      inode: after.ino,
+    });
+    return { accessId, absolutePath: path, result };
+  }
+
+  /** Revalidates ownership and file identity before every external action. */
+  async externalTarget(ownerId: string, accessId: string): Promise<NativeFileTarget> {
+    const grant = this.externalFiles.get(accessId);
+    if (!grant || grant.ownerId !== ownerId) throw new Error('External file access expired.');
+    await this.workspaceRoot(grant.workspaceId);
+    const metadata = await lstat(grant.path);
+    if (
+      !metadata.isFile() ||
+      metadata.isSymbolicLink() ||
+      metadata.dev !== grant.device ||
+      metadata.ino !== grant.inode ||
+      (await realpath(grant.path)) !== grant.path
+    )
+      throw new Error('External file changed.');
+    return { absolutePath: grant.path, kind: 'file' };
+  }
+
+  async closeExternal(ownerId: string, accessId: string): Promise<void> {
+    if (this.externalFiles.get(accessId)?.ownerId !== ownerId) return;
+    this.externalFiles.delete(accessId);
+    await Promise.all(
+      [...this.previews]
+        .filter(([, value]) => value.externalAccessId === accessId)
+        .map(([id]) => this.closePreview(ownerId, id)),
+    );
+  }
+
+  async openExternalPreview(ownerId: string, accessId: string): Promise<FilePreviewResource> {
+    const target = await this.externalTarget(ownerId, accessId);
+    const grant = this.externalFiles.get(accessId)!;
+    return this.openPreviewPath(
+      grant.workspaceId,
+      basename(target.absolutePath),
+      ownerId,
+      target.absolutePath,
+      accessId,
+    );
   }
 
   /** Grants a window-owned, versioned resource after resolving the Workspace boundary. */
@@ -324,9 +402,19 @@ export class FileManager {
     relativePath: string,
     ownerId: string,
   ): Promise<FilePreviewResource> {
+    const path = await this.resolveExistingPath(workspaceId, relativePath, 'file');
+    return this.openPreviewPath(workspaceId, relativePath, ownerId, path);
+  }
+
+  private async openPreviewPath(
+    workspaceId: WorkspaceId,
+    relativePath: string,
+    ownerId: string,
+    path: string,
+    externalAccessId?: string,
+  ): Promise<FilePreviewResource> {
     if (this.previewsClosed || this.previews.size >= 128)
       throw new Error('Preview resource limit reached.');
-    const path = await this.resolveExistingPath(workspaceId, relativePath, 'file');
     const mimeType = PREVIEW_MIME_TYPES[extname(path).toLowerCase()];
     if (!mimeType) throw new Error('This file does not support a binary preview.');
     const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -338,7 +426,10 @@ export class FileManager {
         this.previews.size >= 128 ||
         !metadata.isFile() ||
         !sameFileVersion(metadata, await lstat(path)) ||
-        path !== (await this.resolveExistingPath(workspaceId, relativePath, 'file'))
+        path !==
+          (externalAccessId
+            ? (await this.externalTarget(ownerId, externalAccessId)).absolutePath
+            : await this.resolveExistingPath(workspaceId, relativePath, 'file'))
       )
         throw new Error('Preview file changed while opening.');
       // Other opens or shutdown can complete while the path checks above await filesystem IO.
@@ -351,6 +442,7 @@ export class FileManager {
         path,
         workspaceId,
         relativePath,
+        externalAccessId,
         handle,
         metadata,
         version,
@@ -389,7 +481,11 @@ export class FileManager {
       const [opened, current, path] = await Promise.all([
         resource.handle.stat(),
         lstat(resource.path),
-        this.resolveExistingPath(resource.workspaceId, resource.relativePath, 'file'),
+        resource.externalAccessId
+          ? this.externalTarget(ownerId, resource.externalAccessId).then(
+              (target) => target.absolutePath,
+            )
+          : this.resolveExistingPath(resource.workspaceId, resource.relativePath, 'file'),
       ]);
       if (
         !this.previews.has(resourceId) ||
@@ -425,10 +521,24 @@ export class FileManager {
   }
 
   async closePreviewOwner(ownerId: string): Promise<void> {
+    for (const [id, grant] of this.externalFiles)
+      if (grant.ownerId === ownerId) this.externalFiles.delete(id);
     await Promise.all(
       [...this.previews]
         .filter(([, resource]) => resource.ownerId === ownerId)
         .map(([id]) => this.closePreview(ownerId, id)),
+    );
+  }
+
+  /** Revokes file access and open descriptors when their workspace is removed. */
+  async closeWorkspaceResources(workspaceIds: readonly WorkspaceId[]): Promise<void> {
+    const removed = new Set(workspaceIds);
+    for (const [id, grant] of this.externalFiles)
+      if (removed.has(grant.workspaceId)) this.externalFiles.delete(id);
+    await Promise.all(
+      [...this.previews]
+        .filter(([, resource]) => removed.has(resource.workspaceId))
+        .map(([id, resource]) => this.closePreview(resource.ownerId, id)),
     );
   }
 
@@ -836,6 +946,7 @@ export class FileManager {
   /** Closes all retained file watchers during Runtime shutdown. */
   async close(): Promise<void> {
     this.previewsClosed = true;
+    this.externalFiles.clear();
     await Promise.all(
       [...this.previews].map(([id, resource]) => this.closePreview(resource.ownerId, id)),
     );

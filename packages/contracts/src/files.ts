@@ -171,3 +171,20 @@ export const NotebookRunResultSchema = z.object({
   error: z.string().optional(),
 });
 export type NotebookRunResult = z.infer<typeof NotebookRunResultSchema>;
+
+/** Window-owned read-only access granted by Main after a user opens an external reference. */
+export const ExternalFileAccessSchema = z.object({
+  accessId: z.string().uuid(),
+  absolutePath: z.string().min(1).max(32_768),
+  result: FileReadResultSchema,
+});
+export type ExternalFileAccess = z.infer<typeof ExternalFileAccessSchema>;
+export const ExternalFileOpenInputSchema = z.object({
+  workspaceId: WorkspaceIdSchema,
+  absolutePath: z
+    .string()
+    .min(1)
+    .max(32_768)
+    .refine((value) => !value.includes('\0')),
+});
+export const ExternalFileAccessInputSchema = z.object({ accessId: z.string().uuid() });

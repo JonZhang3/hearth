@@ -875,3 +875,9 @@ body[data-sidebar-resizing="right"] .workspace-tools-sidebar {
     display: none;
   }
 }
+
+.markdown-preview .markdown-file-link .markdown-inline-code {
+  color: inherit;
+  background: transparent;
+  padding: 0;
+}

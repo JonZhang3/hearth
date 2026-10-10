@@ -1,3 +1,4 @@
+import { adoptExternalFileAccess, releasePendingExternalFileAccess } from '../features/files/external-file-resource';
 import { getColorTheme, type ColorField } from '@hearth/ui/lib/color-themes';
 import {
   applyAppearance,
@@ -307,6 +308,7 @@ interface WorkspaceSlice {
     title: string,
     target?: Omit<FileNavigationTarget, 'nonce'>,
   ): Promise<void>;
+  openExternalFile(absolutePath: string, target?: Omit<FileNavigationTarget, 'nonce'>, workspaceId?: WorkspaceId): Promise<void>;
   openGitDiff(source: GitDiffSource, title: string): Promise<void>;
   setSourceControlPreferences(
     preferences: WorkspaceSession['sidebar']['sourceControl'],
@@ -932,6 +934,7 @@ export function workspaceAgentSummaryKey(summary: WorkspaceAgentSummary): string
 
 /** Returns whether the live Working Copy or its persisted fallback contains unsaved content. */
 function isFileTabDirty(state: Pick<AppStore, 'fileWorkingCopies'>, tab: FileTab): boolean {
+  if (tab.externalPath) return false;
   const workingCopy = state.fileWorkingCopies[tab.id];
   return workingCopy
     ? workingCopy.content !== workingCopy.savedContent
@@ -2141,6 +2144,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     const autoSaveTimer = autoSaveTimers.get(tabId);
     if (autoSaveTimer !== undefined) globalThis.clearTimeout(autoSaveTimer);
     autoSaveTimers.delete(tabId);
+    releasePendingExternalFileAccess(tabId);
     deleteGitDiffToolbarState(tabId);
     clearDiffViewState(tabId);
     set((state) => {
@@ -4361,7 +4365,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
       await mutateWorkspace(session.workspaceId, (latest) => {
         const existing = latest.tabs.find(
           (tab): tab is FileTab =>
-            tab.kind === 'file' && tab.status === 'ready' && tab.relativePath === relativePath,
+            tab.kind === 'file' &&
+            tab.status === 'ready' &&
+            !tab.externalPath &&
+            tab.relativePath === relativePath,
         );
         if (existing) {
           openedTabId = existing.id;
@@ -4399,6 +4406,77 @@ export const useAppStore = create<AppStore>()((set, get) => {
           },
         }));
       releaseReplacedPreviewState(replacedPreviewTab);
+    },
+
+    async openExternalFile(absolutePath, target, workspaceId) {
+      const session = get().workspaceSession;
+      if (!session || (workspaceId && workspaceId !== session.workspaceId)) return;
+      const access = await window.hearth.files.external.open(session.workspaceId, absolutePath);
+      if (!access) return;
+      let adopted = false;
+      let openedTabId: string | undefined;
+      let replacedPreviewTab: WorkspaceSession['tabs'][number] | undefined;
+      const tabId = crypto.randomUUID();
+      try {
+        if (get().workspaceSession?.workspaceId !== session.workspaceId) return;
+        await mutateWorkspace(session.workspaceId, (latest) => {
+          if (get().workspaceSession?.workspaceId !== session.workspaceId) return;
+          const existing = latest.tabs.find(
+            (tab): tab is FileTab =>
+              tab.kind === 'file' && tab.externalPath === access.absolutePath,
+          );
+          if (existing) {
+            openedTabId = existing.id;
+            if (!adopted) {
+              adoptExternalFileAccess(existing.id, access);
+              adopted = true;
+            }
+            return activateWorkspaceTab(
+              {
+                ...latest,
+                tabs: target
+                  ? latest.tabs.map((tab) =>
+                      tab.id === existing.id ? { ...existing, viewMode: 'source' as const } : tab,
+                    )
+                  : latest.tabs,
+              },
+              existing.id,
+            );
+          }
+          const title = access.absolutePath.replaceAll('\\', '/').split('/').at(-1)!;
+          const tab: FileTab = {
+            id: tabId,
+            kind: 'file',
+            title,
+            status: 'ready',
+            workspaceId: session.workspaceId,
+            relativePath: title,
+            externalPath: access.absolutePath,
+            viewMode: target ? 'source' : 'preview',
+            createdAt: new Date().toISOString(),
+          };
+          openedTabId = tabId;
+          if (!adopted) {
+            adoptExternalFileAccess(tabId, access);
+            adopted = true;
+          }
+          replacedPreviewTab = previewTabForGroup(latest, latest.focusedGroupId);
+          return insertWorkspacePreviewTab(latest, tab);
+        });
+        if (target && openedTabId)
+          set((state) => ({
+            fileNavigationTargets: {
+              ...state.fileNavigationTargets,
+              [openedTabId!]: { ...target, nonce: Date.now() },
+            },
+          }));
+        releaseReplacedPreviewState(replacedPreviewTab);
+      } finally {
+        if (!adopted)
+          await window.hearth.files.external.close(access.accessId).catch(() => undefined);
+        else if (!get().workspaceSession?.tabs.some((tab) => tab.id === openedTabId))
+          releasePendingExternalFileAccess(openedTabId!);
+      }
     },
 
     async openGitDiff(source, title) {
@@ -4522,6 +4600,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
     },
 
     async updateFileTab(tabId, patch) {
+      const owner = get().workspaceSession?.tabs.find((tab) => tab.id === tabId);
+      if (owner?.kind === 'file' && owner.status === 'ready' && owner.externalPath)
+        patch = { viewMode: patch.viewMode ?? owner.viewMode };
       const session = get().workspaceSession;
       if (!session) return;
       const current = session.tabs.find(
@@ -4545,6 +4626,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     },
 
     initializeFileWorkingCopy(tab, diskContent, diskBaseline) {
+      if (tab.externalPath) return;
       set((state) => {
         const current = state.fileWorkingCopies[tab.id];
         if (current?.workspaceId === tab.workspaceId && current.relativePath === tab.relativePath)
@@ -4684,7 +4766,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             isEditableGitDiffSource(sessionTab.source)
               ? sessionTab
               : undefined;
-          if (!session || (!fileTab && !gitDiffTab)) return false;
+          if (!session || (!fileTab && !gitDiffTab) || fileTab?.externalPath) return false;
           const relativePath = fileTab?.relativePath ?? gitDiffTab!.source.path;
           const nextContent =
             workingCopy?.content ?? fileTab?.dirtyDraftContent ?? gitDiffTab?.dirtyDraftContent;
@@ -4913,6 +4995,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             (tab): tab is FileTab =>
               tab.kind === 'file' &&
               tab.status === 'ready' &&
+              !tab.externalPath &&
               isFilePathWithin(tab.relativePath, relativePath),
           )
           .map((tab) => tab.id),
@@ -4961,6 +5044,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             if (
               tab.kind === 'file' &&
               tab.status === 'ready' &&
+              !tab.externalPath &&
               isFilePathWithin(tab.relativePath, result.previousRelativePath)
             ) {
               const nextRelativePath = replaceFilePathPrefix(
@@ -5021,6 +5105,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
             (tab): tab is FileTab =>
               tab.kind === 'file' &&
               tab.status === 'ready' &&
+              !tab.externalPath &&
               isFilePathWithin(tab.relativePath, relativePath),
           )
           .map((tab) => tab.id),
@@ -5042,7 +5127,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           let next = latest;
           for (const tab of latest.tabs) {
             const matches =
-              tab.kind === 'file' && tab.status === 'ready'
+              tab.kind === 'file' && tab.status === 'ready' && !tab.externalPath
                 ? isFilePathWithin(tab.relativePath, relativePath)
                 : tab.kind === 'git-diff' && tab.status === 'ready'
                   ? isFilePathWithin(tab.source.path, relativePath)
@@ -5179,6 +5264,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
           const autoSaveTimer = autoSaveTimers.get(tabId);
           if (autoSaveTimer !== undefined) globalThis.clearTimeout(autoSaveTimer);
           autoSaveTimers.delete(tabId);
+          releasePendingExternalFileAccess(tabId);
           deleteGitDiffToolbarState(tabId);
           clearDiffViewState(tabId);
           clearFileViewerSessionState(`${workspaceId}:${tabId}:`);

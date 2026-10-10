@@ -1,3 +1,7 @@
+import { toast } from '@hearth/ui/components/sonner';
+import { useAppStore } from '../../store/app-store';
+import { FileOpenInActions } from '../files/file-open-in-actions';
+import { resolveFileExplorerOpenInState } from '../files/file-explorer-open-in';
 import {
   createContext,
   useContext,
@@ -25,6 +29,8 @@ import { CodeBlock } from '@hearth/ui/components/agents/code-block';
 import {
   ContextMenu,
   ContextMenuContent,
+  ContextMenuGroup,
+  ContextMenuSeparator,
   ContextMenuItem,
   ContextMenuTrigger,
 } from '@hearth/ui/components/context-menu';
@@ -44,7 +50,6 @@ import { WebsiteLinkIcon } from '../../components/website-link-icon';
 import { FileTypeIcon } from '../../components/file-type-icon';
 import { useChatCodeScrollLeft, useChatCodeWrapIds } from './chat-disclosure';
 import {
-  buildChatFileParentSuffixes,
   chatFileReferencePaths,
   confirmChatFileLink,
   extractChatFileLinks,
@@ -169,7 +174,7 @@ export function ChatMarkdown(props: ChatMarkdownProps) {
     <div className="markdown-preview prose prose-sm max-w-none break-words text-foreground dark:prose-invert prose-pre:bg-transparent prose-pre:p-0">
       {blocks.map((block) => (
         <ChatMarkdownBlock
-          key={block.start}
+          key={`${props.workspaceId}:${block.start}`}
           {...props}
           content={block.content}
           sourceOffset={block.start}
@@ -243,29 +248,22 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
     };
   }, [requestedPaths, streaming, workspaceId]);
 
-  const renderedFileLinks = useMemo(
-    () =>
-      parsedFileLinks.map((target) =>
-        materializeChatFileLink(target, resolvedPaths, workspacePath),
-      ),
-    [parsedFileLinks, resolvedPaths, workspacePath],
+  const fileTag = (target: ChatFileLink, children: ReactNode, inlineCode = false) => (
+    <MarkdownFileTag
+      target={materializeChatFileLink(target, resolvedPaths, workspacePath)}
+      workspaceId={workspaceId}
+      workspacePath={workspacePath}
+      inlineCode={inlineCode}
+      unavailable={Boolean(
+        target.relativePath &&
+        resolvedPaths.has(target.relativePath) &&
+        !resolvedPaths.get(target.relativePath)?.resolvedPath,
+      )}
+      onOpenFile={onOpenFile}
+    >
+      {children}
+    </MarkdownFileTag>
   );
-  const parentSuffixes = useMemo(
-    () => buildChatFileParentSuffixes(renderedFileLinks.map(({ path }) => path)),
-    [renderedFileLinks],
-  );
-  const fileTag = (target: ChatFileLink, children: ReactNode) => {
-    const renderedTarget = materializeChatFileLink(target, resolvedPaths, workspacePath);
-    return (
-      <MarkdownFileTag
-        target={renderedTarget}
-        parentSuffix={parentSuffixes.get(renderedTarget.path.replaceAll('\\', '/'))}
-        onOpenFile={onOpenFile}
-      >
-        {children}
-      </MarkdownFileTag>
-    );
-  };
 
   const renderLink = (href: string | undefined, children: ReactNode) => {
     const skill = inlineSkills.find((range) => href === `chat-skill:${range.start}`);
@@ -309,6 +307,9 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
             a: MarkdownLink,
             pre: MarkdownPre,
             code: ({ className, children }) => {
+              const inLink = useContext(FileLinkLabelContext);
+              if (inLink)
+                return <code className={cn('markdown-inline-code', className)}>{children}</code>;
               const value = plainText(children).replace(/\n$/, '');
               const target = workspacePath
                 ? resolveChatInlineCodeFileLink(value, workspacePath)
@@ -318,11 +319,11 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
                   ? resolveChatDirectoryCandidate(value, workspacePath)
                   : undefined;
               return target ? (
-                fileTag(target, children)
+                fileTag(target, children, true)
               ) : directory &&
                 materializeChatFileLink(directory, resolvedPaths, workspacePath).pathKind ===
                   'directory' ? (
-                fileTag(directory, children)
+                fileTag(directory, children, true)
               ) : (
                 <code className={cn('markdown-inline-code', className)}>{children}</code>
               );
@@ -362,6 +363,8 @@ const ChatMarkdownBlock = memo(function ChatMarkdownBlock({
     </MarkdownBlockContext.Provider>
   );
 });
+
+const FileLinkLabelContext = createContext(false);
 
 const MarkdownLinkContext = createContext<
   ((href: string | undefined, children: ReactNode) => ReactNode) | null
@@ -568,45 +571,136 @@ export function parseChatCodeBlockNode(
 
 function MarkdownFileTag({
   target,
-  parentSuffix,
+  workspaceId,
+  workspacePath,
+  inlineCode,
+  unavailable,
   onOpenFile,
   children,
 }: {
   target: ChatFileLink;
-  parentSuffix?: string;
+  workspaceId?: WorkspaceId;
+  workspacePath?: string;
+  inlineCode?: boolean;
+  unavailable?: boolean;
   onOpenFile: ChatMarkdownProps['onOpenFile'];
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
   const [pathOpen, setPathOpen] = useState(false);
-  const normalizedPath = target.path.replaceAll('\\', '/');
-  const basename =
-    normalizedPath.split('/').filter(Boolean).at(-1) || plainText(children).trim() || target.path;
-  const location = target.line
-    ? `L${target.line}${target.column ? `:C${target.column}` : ''}`
-    : undefined;
-  const displayPath = parentSuffix ? `${parentSuffix}/${basename}` : basename;
-  const label = [displayPath, location].filter(Boolean).join(' · ');
-  const open = () => {
-    if (target.openable && target.relativePath)
-      onOpenFile(target.relativePath, target.line, target.column);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const applications = useAppStore((state) => state.availableExternalApplications);
+  const preferred = useAppStore((state) => state.defaultExternalApplicationId);
+  const applicationsLoading = useAppStore((state) => state.externalApplicationsLoading);
+  const applicationsError = useAppStore((state) => state.externalApplicationsError);
+  const loadApplications = useAppStore((state) => state.loadExternalApplications);
+  const external = !target.relativePath && /^(?:\/|[A-Za-z]:[\\/])/.test(target.path);
+  const canOpen = Boolean(
+    workspaceId &&
+    !unavailable &&
+    target.pathKind !== 'directory' &&
+    (external || target.relativePath),
+  );
+  const fullPath =
+    external || target.openable
+      ? target.path
+      : workspacePath && target.relativePath
+        ? `${workspacePath.replace(/[\\/]$/, '')}/${target.relativePath}`
+        : target.path;
+  const location = target.line ? `:${target.line}${target.column ? `:${target.column}` : ''}` : '';
+  const isCurrent = () => useAppStore.getState().workspaceSession?.workspaceId === workspaceId;
+  const resolve = async () => {
+    if (!workspaceId || !target.relativePath || !workspacePath)
+      throw new Error(t('chatFileLink.notFound'));
+    const [result] = await window.hearth.files.resolveReferences(workspaceId, [
+      target.relativePath,
+    ]);
+    if (!result?.resolvedPath || result.pathKind === 'directory')
+      throw new Error(t('chatFileLink.notFound'));
+    return result.resolvedPath;
   };
+  const open = () => {
+    if (!canOpen || !isCurrent()) return;
+    setPathOpen(false);
+    void (async () => {
+      if (external)
+        await useAppStore
+          .getState()
+          .openExternalFile(
+            target.path,
+            target.line ? { line: target.line, column: target.column } : undefined,
+            workspaceId,
+          );
+      else {
+        const path = await resolve();
+        if (isCurrent()) onOpenFile(path, target.line, target.column);
+      }
+    })().catch((reason) => {
+      if (isCurrent()) toast.error(reason instanceof Error ? reason.message : String(reason));
+    });
+  };
+  const openInState = canOpen
+    ? resolveFileExplorerOpenInState(
+        { kind: 'file', relativePath: target.relativePath ?? '' },
+        applications,
+        preferred,
+        applicationsLoading || Boolean(applicationsError),
+      )
+    : undefined;
+  const openWith = (application: import('@hearth/contracts').AvailableExternalApplication) => {
+    if (!workspaceId || !isCurrent()) return;
+    void (async () => {
+      if (external) {
+        const access = await window.hearth.files.external.open(workspaceId, target.path);
+        if (!access) return;
+        try {
+          if (isCurrent())
+            await window.hearth.files.external.openWith(access.accessId, application.id);
+        } finally {
+          await window.hearth.files.external.close(access.accessId);
+        }
+      } else {
+        const path = await resolve();
+        if (isCurrent()) await window.hearth.files.openWith(workspaceId, path, application.id);
+      }
+    })().catch(() => {
+      if (isCurrent())
+        toast.error(t('fileExplorer.openInFailed', { application: application.label }));
+    });
+  };
+  const copy = (value: string) =>
+    void window.hearth.files.copyText(value).catch((reason) => toast.error(String(reason)));
   return (
-    <ContextMenu>
-      <Popover open={pathOpen} onOpenChange={setPathOpen}>
+    <ContextMenu
+      open={menuOpen}
+      onOpenChange={(open) => {
+        setMenuOpen(open);
+        if (open) {
+          setPathOpen(false);
+          if (applications.length === 0) void loadApplications();
+        }
+      }}
+    >
+      <Popover open={pathOpen && !menuOpen} onOpenChange={setPathOpen}>
         <PopoverAnchor asChild>
           <ContextMenuTrigger asChild>
             <button
               type="button"
-              disabled={!target.openable}
+              aria-disabled={!canOpen}
               onClick={open}
               onPointerEnter={() => setPathOpen(true)}
               onPointerLeave={() => setPathOpen(false)}
               onFocus={() => setPathOpen(true)}
               onBlur={() => setPathOpen(false)}
-              className="markdown-inline-link not-prose border-0 bg-transparent p-0 align-baseline font-mono text-[length:var(--ui-font-size)]"
+              className={cn(
+                'markdown-inline-link markdown-file-link not-prose border-0 bg-transparent p-0 align-baseline text-[length:var(--ui-font-size)]',
+                inlineCode && 'font-mono',
+              )}
             >
               <FileTypeIcon path={target.path} directory={target.pathKind === 'directory'} />
-              <span className="markdown-inline-link-label">{label}</span>
+              <FileLinkLabelContext.Provider value={true}>
+                <span className="markdown-inline-link-label">{children}</span>
+              </FileLinkLabelContext.Provider>
             </button>
           </ContextMenuTrigger>
         </PopoverAnchor>
@@ -616,23 +710,28 @@ function MarkdownFileTag({
           onCloseAutoFocus={(event) => event.preventDefault()}
           className="pointer-events-none w-[min(24rem,var(--radix-popover-content-available-width))] whitespace-normal font-mono leading-5 [overflow-wrap:anywhere]"
         >
-          {target.path}
+          {fullPath}
+          {location}
         </PopoverContent>
       </Popover>
       <ContextMenuContent>
-        <ContextMenuItem disabled={!target.openable} onSelect={open}>
-          Open file
-        </ContextMenuItem>
-        {target.relativePath ? (
-          <ContextMenuItem
-            onSelect={() => void navigator.clipboard.writeText(target.relativePath!)}
-          >
-            Copy relative path
+        <ContextMenuGroup>
+          <ContextMenuItem disabled={!canOpen} onSelect={open}>
+            {t('chatFileLink.open')}
           </ContextMenuItem>
-        ) : null}
-        <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(target.path)}>
-          Copy full path
-        </ContextMenuItem>
+        </ContextMenuGroup>
+        {openInState && <FileOpenInActions state={openInState} onOpen={openWith} />}
+        <ContextMenuSeparator />
+        <ContextMenuGroup>
+          {target.relativePath && (
+            <ContextMenuItem onSelect={() => copy(target.relativePath!)}>
+              {t('chatFileLink.copyRelativePath')}
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem onSelect={() => copy(fullPath)}>
+            {t('chatFileLink.copyFullPath')}
+          </ContextMenuItem>
+        </ContextMenuGroup>
       </ContextMenuContent>
     </ContextMenu>
   );

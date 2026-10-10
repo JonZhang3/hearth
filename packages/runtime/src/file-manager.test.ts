@@ -798,3 +798,71 @@ test('binary previews enforce owner, range, file version, and close lifetimes', 
     await manager.close();
   }
 });
+
+describe('External read-only file access', () => {
+  test('keeps external capabilities owner-scoped and workspace writes confined', async () => {
+    const { root, manager } = await createFixture();
+    const outside = await mkdtemp(join(tmpdir(), 'hearth-external-files-'));
+    temporaryDirectories.push(outside);
+    const path = join(await realpath(outside), 'external.ts');
+    await writeFile(path, 'export const outside = true;');
+    const access = await manager.openExternal(workspaceId, path, 'window-1');
+    expect(access.result.kind).toBe('text');
+    if (access.result.kind === 'text')
+      expect(access.result.content).toBe('export const outside = true;');
+    await expect(manager.externalTarget('window-2', access.accessId)).rejects.toThrow('expired');
+    await expect(manager.read(workspaceId, path)).rejects.toThrow();
+    await expect(manager.writeText(workspaceId, '../external.ts', 'overwritten')).rejects.toThrow();
+    expect(await readFile(path, 'utf8')).toBe('export const outside = true;');
+    await manager.closeExternal('window-1', access.accessId);
+    await expect(manager.externalTarget('window-1', access.accessId)).rejects.toThrow('expired');
+    await manager.close();
+  });
+
+  test('supports versioned external previews and revokes them with the file access', async () => {
+    const { manager } = await createFixture();
+    const outside = await mkdtemp(join(tmpdir(), 'hearth-external-preview-'));
+    temporaryDirectories.push(outside);
+    const path = join(await realpath(outside), 'fixture.pdf');
+    await writeFile(path, '%PDF-1.4\nfixture');
+    const access = await manager.openExternal(workspaceId, path, 'window-1');
+    const preview = await manager.openExternalPreview('window-1', access.accessId);
+    const bytes = await manager.readPreview('window-1', preview.resourceId, preview.version, 0, 8);
+    expect(new TextDecoder().decode(bytes)).toBe('%PDF-1.4');
+    await manager.closeExternal('window-1', access.accessId);
+    await expect(
+      manager.readPreview('window-1', preview.resourceId, preview.version, 0, 8),
+    ).rejects.toThrow('unavailable');
+    await manager.close();
+  });
+
+  test('rejects replaced files and releases all grants with their owner', async () => {
+    const { manager } = await createFixture();
+    const outside = await mkdtemp(join(tmpdir(), 'hearth-external-replacement-'));
+    temporaryDirectories.push(outside);
+    const path = join(await realpath(outside), 'fixture.txt');
+    await writeFile(path, 'original');
+    const access = await manager.openExternal(workspaceId, path, 'window-1');
+    await rm(path);
+    await writeFile(path, 'replacement');
+    await expect(manager.externalTarget('window-1', access.accessId)).rejects.toThrow('changed');
+    const next = await manager.openExternal(workspaceId, path, 'window-1');
+    await manager.closePreviewOwner('window-1');
+    await expect(manager.externalTarget('window-1', next.accessId)).rejects.toThrow('expired');
+    await manager.close();
+  });
+
+  test('workspace removal revokes external access and preview descriptors', async () => {
+    const { root, manager } = await createFixture();
+    const path = join(await realpath(root), 'external.pdf');
+    await writeFile(path, '%PDF-1.4\nexternal fixture');
+    const access = await manager.openExternal(workspaceId, path, 'window-1');
+    const preview = await manager.openExternalPreview('window-1', access.accessId);
+    await manager.closeWorkspaceResources([workspaceId]);
+    await expect(manager.externalTarget('window-1', access.accessId)).rejects.toThrow('expired');
+    await expect(
+      manager.readPreview('window-1', preview.resourceId, preview.version, 0, 1),
+    ).rejects.toThrow('unavailable');
+    await manager.close();
+  });
+});

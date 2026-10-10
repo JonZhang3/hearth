@@ -23,6 +23,15 @@ process.parentPort!.on('message', async (event) => {
         handle: async (request) => {
           const p = request.params;
           switch (request.method) {
+            case 'files.resolveReferences':
+              return files.resolveReferences(p.workspaceId, p.relativePaths);
+            case 'files.external.open':
+              return files.openExternal(p.workspaceId, p.absolutePath, p.ownerId);
+            case 'files.external.close':
+              await files.closeExternal(p.ownerId, p.accessId);
+              return null;
+            case 'files.external.preview':
+              return files.openExternalPreview(p.ownerId, p.accessId);
             case 'files.preview.open':
               return files.openPreview(p.workspaceId, p.relativePath, p.ownerId);
             case 'files.preview.read':

@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  ExternalFileAccessSchema,
+  ExternalFileOpenInputSchema,
+  ExternalFileAccessInputSchema,
+} from './files.ts';
 import { WebsiteFaviconInputSchema, WebsiteFaviconResultSchema } from './website.ts';
 import {
   ApplicationResourceProcessSchema,
@@ -359,6 +364,22 @@ export const RuntimeRequestSchema = z.discriminatedUnion('method', [
     }),
   ),
   request('files.search', FileSearchInputSchema),
+  request(
+    'files.external.open',
+    ExternalFileOpenInputSchema.extend({ ownerId: z.string().min(1) }),
+  ),
+  request(
+    'files.external.preview',
+    ExternalFileAccessInputSchema.extend({ ownerId: z.string().min(1) }),
+  ),
+  request(
+    'files.external.target',
+    ExternalFileAccessInputSchema.extend({ ownerId: z.string().min(1) }),
+  ),
+  request(
+    'files.external.close',
+    ExternalFileAccessInputSchema.extend({ ownerId: z.string().min(1) }),
+  ),
   request('files.preview.open', FilePreviewOpenInputSchema.extend({ ownerId: z.string().min(1) })),
   request('files.preview.read', FilePreviewReadInputSchema.extend({ ownerId: z.string().min(1) })),
   request(
@@ -615,6 +636,10 @@ export const RuntimeResultSchemas = {
   'files.listDirectory': z.array(DirectoryEntrySchema),
   'files.search': FileSearchResultSchema,
   'files.read': FileReadResultSchema,
+  'files.external.open': ExternalFileAccessSchema,
+  'files.external.preview': FilePreviewResourceSchema,
+  'files.external.target': NativeFileTargetSchema,
+  'files.external.close': z.null(),
   'files.preview.open': FilePreviewResourceSchema,
   'files.preview.read': z.instanceof(Uint8Array),
   'files.preview.close': z.null(),

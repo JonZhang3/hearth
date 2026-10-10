@@ -196,7 +196,9 @@ function GlobalSearchContent({
     () =>
       new Set(
         workspaceSession?.tabs.flatMap((tab) =>
-          tab.kind === 'file' && tab.status === 'ready' ? [tab.relativePath] : [],
+          tab.kind === 'file' && tab.status === 'ready' && !tab.externalPath
+            ? [tab.relativePath]
+            : [],
         ) ?? [],
       ),
     [workspaceSession?.tabs],
@@ -531,7 +533,7 @@ function resolveTabTitle(
 }
 
 function tabSearchContext(tab: WorkspaceTab): string {
-  if (tab.kind === 'file' && tab.status === 'ready') return tab.relativePath;
+  if (tab.kind === 'file' && tab.status === 'ready') return tab.externalPath ?? tab.relativePath;
   if (tab.kind === 'git-diff' && tab.status === 'ready') return tab.source.path;
   if (tab.kind === 'browser' && tab.status === 'ready') return tab.url;
   return tab.kind;

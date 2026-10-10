@@ -149,7 +149,7 @@ export class SessionSnapshotStore {
     const result: WorkspaceDirtyDraftRef[] = [];
     for (const session of sessions.values()) {
       for (const tab of session.tabs) {
-        if (tab.kind === 'file' && tab.status === 'ready' && tab.dirtyDraftContent !== undefined) {
+        if (tab.kind === 'file' && tab.status === 'ready' && !tab.externalPath && tab.dirtyDraftContent !== undefined) {
           result.push({
             workspaceId: session.workspaceId,
             tabId: tab.id,

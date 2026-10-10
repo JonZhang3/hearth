@@ -5,6 +5,7 @@ import {
   type BrowserShortcutEvent,
 } from '@hearth/contracts';
 import type { ChatAction, ChatActionResult, ChatAttachmentImportResult } from '@hearth/contracts';
+import { type ExternalFileAccess, ExternalFileAccessSchema } from '@hearth/contracts';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import {
   ResourceUsageSnapshotSchema,
@@ -228,6 +229,12 @@ import {
 } from '@hearth/contracts';
 
 export interface HearthFilesApi {
+  readonly external: {
+    open(workspaceId: WorkspaceId, absolutePath: string): Promise<ExternalFileAccess | null>;
+    preview(accessId: string): Promise<FilePreviewResource>;
+    close(accessId: string): Promise<null>;
+    openWith(accessId: string, applicationId: ExternalApplicationId): Promise<null>;
+  };
   listDirectory(workspaceId: WorkspaceId, relativePath: string): Promise<DirectoryEntry[]>;
   search(input: FileSearchInput): Promise<FileSearchResult>;
   read(workspaceId: WorkspaceId, relativePath: string): Promise<FileReadResult>;
@@ -859,6 +866,15 @@ const browser: HearthBrowserApi = {
 };
 
 const files: HearthFilesApi = {
+  external: {
+    open: async (workspaceId, absolutePath) => {
+      const result = await ipcRenderer.invoke('hearth:files:external:open', { workspaceId, absolutePath });
+      return result === null ? null : ExternalFileAccessSchema.parse(result);
+    },
+    preview: async (accessId) => FilePreviewResourceSchema.parse(await ipcRenderer.invoke('hearth:files:external:preview', { accessId })),
+    close: (accessId) => ipcRenderer.invoke('hearth:files:external:close', { accessId }),
+    openWith: (accessId, applicationId) => ipcRenderer.invoke('hearth:files:external:open-with', { accessId, applicationId }),
+  },
   preview: {
     open: async (workspaceId, relativePath) =>
       FilePreviewResourceSchema.parse(

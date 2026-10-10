@@ -197,6 +197,8 @@ export function NotebookViewer({
   content,
   onChange,
   onSave,
+  readOnly = false,
+  externalPath,
 }: {
   workspaceId: WorkspaceId;
   relativePath: string;
@@ -205,6 +207,8 @@ export function NotebookViewer({
   content: string;
   onChange: (update: string | ((currentContent: string) => string)) => string;
   onSave: () => Promise<boolean>;
+  readOnly?: boolean;
+  externalPath?: string;
 }) {
   const restored = useMemo(() => readNotebookViewerSessionState(stateKey), [stateKey]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -248,9 +252,11 @@ export function NotebookViewer({
     );
   const notebook = parsed.value;
   const changeSource = (index: number, source: string): void => {
+    if (readOnly) return;
     onChange((current) => updateCell(current, index, { source: sourceLines(source) }));
   };
   const changeKind = (index: number, kind: CellKind): void => {
+    if (readOnly) return;
     onChange((current) =>
       updateCell(current, index, {
         cell_type: kind,
@@ -259,7 +265,7 @@ export function NotebookViewer({
     );
   };
   const runCell = async (target: number | string, skipTrust = false): Promise<void> => {
-    if (runningRef.current !== undefined) return;
+    if (readOnly || runningRef.current !== undefined) return;
     let cellId = typeof target === 'string' ? target : '';
     if (typeof target === 'number') {
       const previousKey = cells[target]?.key;
@@ -331,6 +337,7 @@ export function NotebookViewer({
                 <div className="overflow-hidden rounded-md border bg-background">
                   <div className="flex items-center gap-1 border-b px-2 py-1">
                     <Select
+                      disabled={readOnly}
                       className="w-28"
                       value={cell.kind}
                       onValueChange={(value) => changeKind(virtualCell.index, value as CellKind)}
@@ -350,7 +357,7 @@ export function NotebookViewer({
                       <Button
                         variant="ghost"
                         size="sm"
-                        disabled={running !== undefined}
+                        disabled={readOnly || running !== undefined}
                         onClick={() => void runCell(virtualCell.index)}
                       >
                         {running === cell.key ? 'Running…' : 'Run'}
@@ -360,7 +367,7 @@ export function NotebookViewer({
                       <Button
                         variant="ghost"
                         size="sm"
-                        disabled={virtualCell.index === 0}
+                        disabled={readOnly || virtualCell.index === 0}
                         onClick={() =>
                           onChange((current) =>
                             mutateCells(current, (items) => {
@@ -375,7 +382,7 @@ export function NotebookViewer({
                       <Button
                         variant="ghost"
                         size="sm"
-                        disabled={virtualCell.index === cells.length - 1}
+                        disabled={readOnly || virtualCell.index === cells.length - 1}
                         onClick={() =>
                           onChange((current) =>
                             mutateCells(current, (items) => {
@@ -388,6 +395,7 @@ export function NotebookViewer({
                         Down
                       </Button>
                       <Button
+                        disabled={readOnly}
                         variant="ghost"
                         size="sm"
                         onClick={() =>
@@ -409,6 +417,8 @@ export function NotebookViewer({
                           modelPath={`${modelPath}?cell=${encodeURIComponent(cell.key)}`}
                           language={resolveLanguageId(cell.language)}
                           content={cell.source}
+                          readOnly={readOnly}
+                          workspaceFileContext={!externalPath}
                           onChange={(value) => changeSource(virtualCell.index, value)}
                         />
                       </div>
@@ -438,11 +448,13 @@ export function NotebookViewer({
                       <MarkdownPreview
                         workspaceId={workspaceId}
                         relativePath={relativePath}
+                        externalPath={externalPath}
                         content={cell.source}
                       />
                     </div>
                   ) : (
                     <Textarea
+                      readOnly={readOnly}
                       className="code-font-size min-h-32 rounded-none border-0 font-mono"
                       value={cell.source}
                       onFocus={() => setActiveCell(cell.key)}
@@ -464,6 +476,7 @@ export function NotebookViewer({
       </div>
       <div className="border-t p-2">
         <Button
+          disabled={readOnly}
           variant="outline"
           size="sm"
           onClick={() =>
@@ -499,10 +512,11 @@ export function NotebookViewer({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setPendingRun(undefined)}>
+            <Button disabled={readOnly} variant="outline" onClick={() => setPendingRun(undefined)}>
               Cancel
             </Button>
             <Button
+              disabled={readOnly}
               onClick={() => {
                 const cellId = pendingRun;
                 setTrusted(true);

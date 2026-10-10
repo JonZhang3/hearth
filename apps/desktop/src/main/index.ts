@@ -22,6 +22,8 @@ import { execFile, spawn } from 'node:child_process';
 import { AgentHistoryReadSchema } from '@hearth/contracts';
 import { ChatActionSchema } from '@hearth/contracts';
 import { mkdirSync } from 'node:fs';
+import { ExternalFileAccessController } from './external-file-access';
+import { ExternalFileOpenInputSchema, ExternalFileAccessInputSchema, ExternalApplicationIdSchema } from '@hearth/contracts';
 import { mkdtemp, open as openFile, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -353,9 +355,10 @@ async function readTerminalApplicationIcon(
   return fallback.isEmpty() ? undefined : fallback;
 }
 
-/** Presents the only user-controlled authorization boundary for external Terminal paths. */
+/** Presents native authorization for Terminal targets and external file references. */
 async function confirmTerminalLinkAccess(
   request: TerminalLinkConfirmation<Electron.NativeImage>,
+  externalFile = false,
 ): Promise<boolean> {
   const messages = terminalLinkMessages(desktopLocale);
   const directoryDetail = request.directoryPath
@@ -365,9 +368,13 @@ async function confirmTerminalLinkAccess(
     request.kind === 'authorize-directory'
       ? {
           type: 'question',
-          title: messages.allowTitle,
-          message: messages.allowMessage,
-          detail: `${displayNativePath(request.directoryPath)}\n\n${messages.accessDuration}`,
+          title: externalFile
+            ? mainI18n.t('nativeDialogs.externalFileAccess.title')
+            : messages.allowTitle,
+          message: externalFile
+            ? mainI18n.t('nativeDialogs.externalFileAccess.message')
+            : messages.allowMessage,
+          detail: `${displayNativePath(request.directoryPath)}\n\n${externalFile ? mainI18n.t('nativeDialogs.externalFileAccess.duration') : messages.accessDuration}`,
           buttons: [messages.allowAndOpen, messages.cancel],
           defaultId: 0,
           cancelId: 1,
@@ -437,6 +444,12 @@ function providerMaintenanceDialog(
     noLink: true,
   };
 }
+
+const externalFileAccess = new ExternalFileAccessController(
+  inspectTerminalLinkTarget,
+  (targetPath, directoryPath) =>
+    confirmTerminalLinkAccess({ kind: 'authorize-directory', targetPath, directoryPath }, true),
+);
 
 const terminalLinkAccess = new TerminalLinkAccessController<Electron.NativeImage>({
   platform: process.platform,
@@ -620,6 +633,7 @@ function startRuntime(): void {
       const recovering = runtimeReadyCount > 0;
       runtimeReadyCount += 1;
       terminalLinkAccess.clear();
+      externalFileAccess.clear();
       const { port1, port2 } = new MessageChannelMain();
       child.postMessage({ type: 'runtime.connect' }, [port1]);
       runtimeClient?.close();
@@ -668,6 +682,7 @@ function startRuntime(): void {
   child.on('exit', (code) => {
     if (runtimeProcess !== child) return;
     terminalLinkAccess.clear();
+    externalFileAccess.clear();
     if (runtimeStabilityTimer) {
       clearTimeout(runtimeStabilityTimer);
       runtimeStabilityTimer = undefined;
@@ -1730,14 +1745,13 @@ function registerDesktopHandlers(): void {
     (await requireRuntimeClient()).request('files.search', FileSearchInputSchema.parse(input)),
   );
   const previewOwners = new WeakMap<Electron.WebContents, RuntimeClient>();
-  ipcMain.handle('hearth:files:preview:open', async (event, input: unknown) => {
-    assertTrustedSender(event);
-    const frame = event.senderFrame;
-    const client = await requireRuntimeClient();
-    const ownerId = String(event.sender.id);
+  const trackFileOwner = (sender: Electron.WebContents, client: RuntimeClient) => {
+    const event = { sender };
+    const ownerId = String(sender.id);
     if (!previewOwners.has(event.sender)) {
       const owner = event.sender;
       const release = () => {
+        externalFileAccess.revokeOwner(ownerId);
         void previewOwners
           .get(owner)
           ?.request('files.preview.closeOwner', { ownerId })
@@ -1751,6 +1765,70 @@ function registerDesktopHandlers(): void {
       owner.on('did-navigate', release);
     }
     previewOwners.set(event.sender, client);
+  };
+  ipcMain.handle('hearth:files:external:open', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const value = ExternalFileOpenInputSchema.parse(input);
+    const client = await requireRuntimeClient();
+    const ownerId = String(event.sender.id);
+    const frame = event.senderFrame;
+    await client.request('workspaceSession.get', { workspaceId: value.workspaceId });
+    trackFileOwner(event.sender, client);
+    const canonical = await externalFileAccess.authorize(
+      ownerId,
+      value.workspaceId,
+      value.absolutePath,
+    );
+    if (!canonical) return null;
+    if (event.sender.isDestroyed() || !frame || frame.isDestroyed())
+      throw new Error('File window closed.');
+    const access = await client.request('files.external.open', {
+      ...value,
+      absolutePath: canonical,
+      ownerId,
+    });
+    if (event.sender.isDestroyed() || frame.isDestroyed()) {
+      await client.request('files.external.close', { accessId: access.accessId, ownerId });
+      throw new Error('File window closed.');
+    }
+    return access;
+  });
+  ipcMain.handle('hearth:files:external:preview', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return (await requireRuntimeClient()).request('files.external.preview', {
+      ...ExternalFileAccessInputSchema.parse(input),
+      ownerId: String(event.sender.id),
+    });
+  });
+  ipcMain.handle('hearth:files:external:close', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    await (
+      await requireRuntimeClient()
+    ).request('files.external.close', {
+      ...ExternalFileAccessInputSchema.parse(input),
+      ownerId: String(event.sender.id),
+    });
+    return null;
+  });
+  ipcMain.handle('hearth:files:external:open-with', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const value = input as { accessId?: unknown; applicationId?: unknown };
+    const applicationId = ExternalApplicationIdSchema.parse(value.applicationId);
+    const target = await (
+      await requireRuntimeClient()
+    ).request('files.external.target', {
+      ...ExternalFileAccessInputSchema.parse(input),
+      ownerId: String(event.sender.id),
+    });
+    await externalApplications.open(applicationId, target);
+    return null;
+  });
+  ipcMain.handle('hearth:files:preview:open', async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const frame = event.senderFrame;
+    const client = await requireRuntimeClient();
+    const ownerId = String(event.sender.id);
+    trackFileOwner(event.sender, client);
     const resource = await client.request('files.preview.open', {
       ...FilePreviewOpenInputSchema.parse(input),
       ownerId,

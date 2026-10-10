@@ -41,11 +41,7 @@ import {
   ContextMenuContent,
   ContextMenuGroup,
   ContextMenuItem,
-  ContextMenuPortal,
   ContextMenuSeparator,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@hearth/ui/components/context-menu';
 import { Input } from '@hearth/ui/components/input';
@@ -74,7 +70,7 @@ import {
 import { TREE_LEVEL_INDENT } from '../../components/virtual-tree/tree-layout';
 import { isFilePathWithin, replaceFilePathPrefix, useAppStore } from '../../store/app-store';
 import { useTheme } from '../../theme/theme-provider';
-import { ExternalApplicationIcon } from '../external-applications/external-application-icon';
+import { FileOpenInActions } from './file-open-in-actions';
 import { absoluteFilePath } from './file-path';
 import { FileExplorerDirectoryLoader } from './file-explorer-directory-loader';
 import {
@@ -1003,6 +999,7 @@ export function FileExplorer({
         (tab): tab is FileTab =>
           tab.kind === 'file' &&
           tab.status === 'ready' &&
+          !tab.externalPath &&
           isFilePathWithin(tab.relativePath, entry.relativePath),
       ) ?? [];
     const dirtyFiles = affected.filter((tab) => {
@@ -1368,41 +1365,13 @@ export function FileExplorer({
     </div>
   ) : null;
 
-  /** Renders the shared default and alternate external-application actions. */
-  const renderOpenInActions = (openInState: FileExplorerOpenInState) => (
-    <ContextMenuGroup>
-      <ContextMenuItem
-        onSelect={() => {
-          void openInExternalApplication(openInState.relativePath, openInState.defaultApplication);
-        }}
-      >
-        <ExternalApplicationIcon application={openInState.defaultApplication} />
-        {t('fileExplorer.openInApplication', { application: openInState.defaultApplication.label })}
-      </ContextMenuItem>
-      <ContextMenuSub>
-        <ContextMenuSubTrigger>
-          <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.75} />
-          {t('fileExplorer.openIn')}
-        </ContextMenuSubTrigger>
-        <ContextMenuPortal>
-          <ContextMenuSubContent className="w-56">
-            <ContextMenuGroup>
-              {openInState.applications.map((application) => (
-                <ContextMenuItem
-                  key={application.id}
-                  onSelect={() => {
-                    void openInExternalApplication(openInState.relativePath, application);
-                  }}
-                >
-                  <ExternalApplicationIcon application={application} />
-                  {application.label}
-                </ContextMenuItem>
-              ))}
-            </ContextMenuGroup>
-          </ContextMenuSubContent>
-        </ContextMenuPortal>
-      </ContextMenuSub>
-    </ContextMenuGroup>
+  const renderOpenInActions = (state: FileExplorerOpenInState) => (
+    <FileOpenInActions
+      state={state}
+      onOpen={(application) =>
+        void openInExternalApplication(state.relativePath, application)
+      }
+    />
   );
 
   /** Builds the shared root or entry menu while retaining type-specific action availability. */

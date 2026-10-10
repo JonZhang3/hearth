@@ -313,6 +313,11 @@
       },
       "commandIntroduction": "次のコマンドを実行します:",
       "cancel": "キャンセル"
+    },
+    "externalFileAccess": {
+      "title": "外部ファイルへのアクセスを許可しますか？",
+      "message": "このワークスペースがこのフォルダ内のファイルを読み取ることを許可しますか？",
+      "duration": "アクセスは現在のウィンドウとワークスペースに限定され、ウィンドウを閉じるかアプリを再起動すると失効します。"
     }
   },
   "browser": {
@@ -1601,5 +1606,17 @@
       "partial": "{{count}} 件を終了しました。{{remaining}} 件のターミナルタブを閉じられませんでした。",
       "failed": "操作に失敗しました。もう一度お試しください。"
     }
+  },
+  "chatFileLink": {
+    "open": "開く",
+    "copyRelativePath": "相対パスをコピー",
+    "copyFullPath": "フルパスをコピー",
+    "notFound": "ファイルが見つかりません。",
+    "accessCancelled": "ファイルへのアクセスをキャンセルしました。",
+    "readOnly": "読み取り専用",
+    "retry": "再試行",
+    "unsupportedBinary": "このバイナリファイルのプレビューはサポートされていません。",
+    "viewSource": "ソースを表示",
+    "viewPreview": "プレビューを表示"
   }
 }

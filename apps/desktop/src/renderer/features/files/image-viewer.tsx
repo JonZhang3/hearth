@@ -34,11 +34,13 @@ export function ImageViewer({
   version,
   filePath,
   stateKey,
+  openPreview,
 }: {
   workspaceId: WorkspaceId;
   version: string;
   filePath: string;
   stateKey: string;
+  openPreview?: () => Promise<import('./file-preview-resource').OpenFilePreview>;
 }) {
   const runtimeRevision = usePreviewRuntimeRevision();
   const restored = useMemo(() => readImageViewerSessionState(stateKey), [stateKey]);
@@ -67,7 +69,7 @@ export function ImageViewer({
     let url: string | undefined;
     setSource(undefined);
     setError(undefined);
-    void openFilePreview(workspaceId, filePath)
+    void (openPreview ? openPreview() : openFilePreview(workspaceId, filePath))
       .then((preview) => readPreviewBlob(preview, controller.signal))
       .then((blob) => {
         if (controller.signal.aborted) return;
@@ -81,7 +83,7 @@ export function ImageViewer({
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [runtimeRevision, workspaceId, filePath, version]);
+  }, [openPreview, runtimeRevision, workspaceId, filePath, version]);
   const name = filePath.replaceAll('\\', '/').split('/').at(-1) ?? filePath;
   const adjust = (factor: number): void =>
     setZoom((current) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, current * factor)));

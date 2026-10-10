@@ -28,6 +28,14 @@ async function readSlot<T>(operation: () => Promise<T>): Promise<T> {
 /** Owns one authorized file version. Closing also prevents queued reads from starting. */
 export async function openFilePreview(workspaceId: WorkspaceId, relativePath: string) {
   const resource = await window.hearth.files.preview.open(workspaceId, relativePath);
+  return previewResource(resource);
+}
+
+export async function openExternalFilePreview(accessId: string) {
+  return previewResource(await window.hearth.files.external.preview(accessId));
+}
+
+function previewResource(resource: import('@hearth/contracts').FilePreviewResource) {
   let closed = false;
   const close = async () => {
     if (closed) return;

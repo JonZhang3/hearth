@@ -1,3 +1,6 @@
+import { toast } from '@hearth/ui/components/sonner';
+import { resolveExternalFilePath } from './external-file-path';
+import { openExternalFilePreview, readPreviewBlob } from './file-preview-resource';
 import ReactMarkdown, { type ExtraProps } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
@@ -15,6 +18,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from 'react';
 import type { ComponentPropsWithoutRef } from 'react';
@@ -39,6 +43,7 @@ import {
 interface MarkdownContextValue {
   workspaceId: WorkspaceId;
   relativePath: string;
+  externalPath?: string;
 }
 const MarkdownContext = createContext<MarkdownContextValue | null>(null);
 
@@ -59,7 +64,10 @@ function MarkdownPreviewLink({
         : child.type === 'element' && child.tagName !== 'img',
     ) ?? true;
   const localPath =
-    href && !href.startsWith('#') && !/^(?:https?:|data:|blob:)/i.test(href)
+    !context?.externalPath &&
+    href &&
+    !href.startsWith('#') &&
+    !/^(?:https?:|data:|blob:)/i.test(href)
       ? resolveRelative(relativePath, href)
       : undefined;
   return (
@@ -72,6 +80,15 @@ function MarkdownPreviewLink({
         event.preventDefault();
         if (/^https?:/i.test(href)) {
           void window.hearth.openExternal(href);
+          return;
+        }
+        if (context?.externalPath) {
+          const path = resolveExternalFilePath(context.externalPath, href);
+          if (path)
+            void useAppStore
+              .getState()
+              .openExternalFile(path, undefined, context.workspaceId)
+              .catch((reason) => toast.error(String(reason)));
           return;
         }
         const path = resolveRelative(relativePath, href);
@@ -114,7 +131,7 @@ function MarkdownImage({ src, alt, ...props }: ComponentPropsWithoutRef<'img'>) 
     typeof src === 'string' && /^(?:https?:|data:|blob:)/i.test(src) ? src : undefined;
   const localPath = useMemo(
     () =>
-      context && typeof src === 'string' && !externalSource
+      context && !context.externalPath && typeof src === 'string' && !externalSource
         ? resolveRelative(context.relativePath, src)
         : undefined,
     [context, externalSource, src],
@@ -136,7 +153,41 @@ function MarkdownImage({ src, alt, ...props }: ComponentPropsWithoutRef<'img'>) 
   useEffect(() => {
     if (context && localPath) void loadMarkdownImage(context.workspaceId, localPath);
   }, [context, localPath]);
-  return <img {...props} src={resolved} alt={alt ?? ''} />;
+  const [externalImage, setExternalImage] = useState<string>();
+  useEffect(() => {
+    const path =
+      context?.externalPath && typeof src === 'string' && !externalSource
+        ? resolveExternalFilePath(context.externalPath, src)
+        : undefined;
+    if (!context || !path) return;
+    const owner = context.workspaceId;
+    let active = true;
+    let url: string | undefined;
+    setExternalImage(undefined);
+    void (async () => {
+      const access = await window.hearth.files.external.open(owner, path);
+      if (!access) return;
+      try {
+        if (
+          !active ||
+          access.result.kind !== 'binary-preview' ||
+          !access.result.mimeType.startsWith('image/')
+        )
+          return;
+        const blob = await readPreviewBlob(await openExternalFilePreview(access.accessId));
+        if (!active) return;
+        url = URL.createObjectURL(blob);
+        setExternalImage(url);
+      } finally {
+        await window.hearth.files.external.close(access.accessId).catch(() => undefined);
+      }
+    })().catch(() => undefined);
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [context, externalSource, src]);
+  return <img {...props} src={externalImage ?? resolved} alt={alt ?? ''} />;
 }
 
 /** Renders sanitized Workspace Markdown with controlled local file and external link routing. */
@@ -145,8 +196,12 @@ export function MarkdownPreview({
   relativePath,
   content,
   stateKey,
+  externalPath,
 }: MarkdownContextValue & { content: string; stateKey?: string }) {
-  const context = useMemo(() => ({ workspaceId, relativePath }), [relativePath, workspaceId]);
+  const context = useMemo(
+    () => ({ workspaceId, relativePath, externalPath }),
+    [relativePath, workspaceId, externalPath],
+  );
   const scrollRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (!stateKey) return undefined;

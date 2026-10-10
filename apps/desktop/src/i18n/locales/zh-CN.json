@@ -313,6 +313,11 @@
       },
       "commandIntroduction": "将执行以下命令：",
       "cancel": "取消"
+    },
+    "externalFileAccess": {
+      "title": "允许访问外部文件？",
+      "message": "允许此工作区读取该文件夹中的文件吗？",
+      "duration": "访问权限仅限当前窗口和工作区，关闭窗口或重启应用后失效。"
     }
   },
   "browser": {
@@ -1601,5 +1606,17 @@
       "partial": "已终止 {{count}} 个会话；{{remaining}} 个终端标签未能关闭。",
       "failed": "操作失败，请重试。"
     }
+  },
+  "chatFileLink": {
+    "open": "打开",
+    "copyRelativePath": "复制相对路径",
+    "copyFullPath": "复制完整路径",
+    "notFound": "找不到文件。",
+    "accessCancelled": "已取消文件访问。",
+    "readOnly": "只读",
+    "retry": "重试",
+    "unsupportedBinary": "不支持预览此二进制文件。",
+    "viewSource": "查看源码",
+    "viewPreview": "查看预览"
   }
 }

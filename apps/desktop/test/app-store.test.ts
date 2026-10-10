@@ -6286,3 +6286,167 @@ describe('Independent Plan implementation', () => {
     });
   }
 });
+
+describe('External file tabs', () => {
+  function installExternalBridge(open: () => Promise<unknown>) {
+    const previous = globalThis.window;
+    const closed: string[] = [];
+    let writes = 0;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        hearth: {
+          updateWorkspaceSession: async (next: WorkspaceSession) => next,
+          files: {
+            external: {
+              open,
+              close: async (id: string) => {
+                closed.push(id);
+              },
+            },
+            write: async () => {
+              writes++;
+              throw new Error('External file must not be written');
+            },
+          },
+        },
+      },
+    });
+    return {
+      closed,
+      writes: () => writes,
+      restore: () => {
+        if (previous === undefined) delete (globalThis as { window?: Window }).window;
+        else Object.defineProperty(globalThis, 'window', { configurable: true, value: previous });
+      },
+    };
+  }
+
+  test('restored external tabs cannot create working copies or save legacy drafts', async () => {
+    const { tab, session } = fileSession('legacy external draft');
+    const external = { ...tab, externalPath: '/outside/file.ts' };
+    const bridge = installExternalBridge(async () => null);
+    try {
+      useAppStore.setState({ workspaceSession: withTabs(session, [external]) });
+      useAppStore.getState().initializeFileWorkingCopy(external, 'disk', BASELINE);
+      expect(useAppStore.getState().fileWorkingCopies[external.id]).toBeUndefined();
+      expect(await useAppStore.getState().saveFileTab(external.id)).toBe(false);
+      expect(bridge.writes()).toBe(0);
+    } finally {
+      bridge.restore();
+    }
+  });
+
+  test('canonical external identity deduplicates without consuming a same-name workspace tab', async () => {
+    const { session, tab } = fileSession();
+    let serial = 0;
+    const bridge = installExternalBridge(async () => ({
+      accessId: `access-${++serial}`,
+      absolutePath: '/outside/file.ts',
+      result: {
+        kind: 'text',
+        relativePath: 'file.ts',
+        content: serial === 1 ? 'original' : 'updated',
+        size: 7,
+        mtime: 1,
+        etag: '1-7',
+      },
+    }));
+    let externalId: string | undefined;
+    try {
+      useAppStore.setState({ workspaceSession: session });
+      await useAppStore.getState().openExternalFile('/outside/file.ts');
+      externalId = useAppStore
+        .getState()
+        .workspaceSession?.tabs.find((entry) => entry.kind === 'file' && entry.externalPath)?.id;
+      expect(externalId).toBeDefined();
+      await useAppStore.getState().openExternalFile('/outside/alias.ts', { line: 7 });
+      const current = useAppStore.getState();
+      expect(current.workspaceSession?.tabs).toHaveLength(2);
+      expect(current.workspaceSession?.tabs.some((entry) => entry.id === tab.id)).toBe(true);
+      expect(current.workspaceSession?.activeTabId).toBe(externalId);
+      expect(current.fileNavigationTargets[externalId!]?.line).toBe(7);
+      expect(bridge.closed).toEqual(['access-1']);
+      const { consumeExternalFileAccess } =
+        await import('../src/renderer/features/files/external-file-resource');
+      const refreshed = consumeExternalFileAccess(externalId!);
+      expect(refreshed?.accessId).toBe('access-2');
+      expect(refreshed?.result.kind === 'text' && refreshed.result.content).toBe('updated');
+      await window.hearth.files.external.close(refreshed!.accessId);
+    } finally {
+      if (externalId) {
+        const { releasePendingExternalFileAccess } =
+          await import('../src/renderer/features/files/external-file-resource');
+        releasePendingExternalFileAccess(externalId);
+      }
+      bridge.restore();
+    }
+  });
+
+  test.each([
+    String.raw`\\server\share\file.ts`,
+    String.raw`\\?\UNC\server\share\file.ts`,
+  ])('opens a canonical Windows UNC file tab: %s', async (absolutePath) => {
+    const bridge = installExternalBridge(async () => ({
+      accessId: 'unc-access',
+      absolutePath,
+      result: {
+        kind: 'text',
+        relativePath: 'file.ts',
+        content: 'outside',
+        size: 7,
+        mtime: 1,
+        etag: '1-7',
+      },
+    }));
+    let externalId: string | undefined;
+    try {
+      useAppStore.setState({ workspaceSession: createWorkspaceSession(WORKSPACE_ID) });
+      await useAppStore.getState().openExternalFile('//server/share/file.ts', { line: 7 });
+      const current = useAppStore.getState();
+      const tab = current.workspaceSession?.tabs[0];
+      externalId = tab?.id;
+      expect(tab?.kind).toBe('file');
+      if (tab?.kind !== 'file') throw new Error('Expected an external file tab');
+      expect(tab.externalPath).toBe(absolutePath);
+      expect(tab.relativePath).toBe('file.ts');
+      expect(tab.title).toBe('file.ts');
+      expect(current.workspaceSession?.activeTabId).toBe(tab.id);
+      expect(current.fileNavigationTargets[tab.id]?.line).toBe(7);
+      expect(await useAppStore.getState().saveFileTab(tab.id)).toBe(false);
+      expect(bridge.writes()).toBe(0);
+      expect(bridge.closed).toEqual([]);
+    } finally {
+      if (externalId) {
+        const { releasePendingExternalFileAccess } =
+          await import('../src/renderer/features/files/external-file-resource');
+        releasePendingExternalFileAccess(externalId);
+      }
+      bridge.restore();
+    }
+  });
+
+  test('workspace switch during authorization closes the unused lease', async () => {
+    const gate = deferred();
+    const bridge = installExternalBridge(async () => {
+      await gate.promise;
+      return {
+        accessId: 'stale-access',
+        absolutePath: '/outside/file.ts',
+        result: { kind: 'text', content: 'outside' },
+      };
+    });
+    try {
+      useAppStore.setState({ workspaceSession: fileSession().session });
+      const opening = useAppStore.getState().openExternalFile('/outside/file.ts');
+      const next = createWorkspaceSession('other-workspace' as WorkspaceId);
+      useAppStore.setState({ workspaceSession: next });
+      gate.resolve();
+      await opening;
+      expect(useAppStore.getState().workspaceSession).toBe(next);
+      expect(bridge.closed).toEqual(['stale-access']);
+    } finally {
+      bridge.restore();
+    }
+  });
+});

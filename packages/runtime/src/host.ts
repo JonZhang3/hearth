@@ -308,6 +308,7 @@ export class RuntimeHost {
               { blockers },
             );
           const projects = await this.worktrees.removeProject(request.params.projectId);
+          await this.files.closeWorkspaceResources(workspaceIds);
           this.sessions.forgetWorkspaces(workspaceIds);
           this.navigation.forgetWorkspaces(workspaceIds);
           return projects;
@@ -377,6 +378,7 @@ export class RuntimeHost {
             request.params.workspaceId,
             request.params.deleteBranch,
           );
+          await this.files.closeWorkspaceResources([request.params.workspaceId]);
           this.sessions.forgetWorkspaces([request.params.workspaceId]);
           this.navigation.forgetWorkspaces([request.params.workspaceId]);
           return { projects: this.storage.listProjects(), ...branchResult };
@@ -566,6 +568,15 @@ export class RuntimeHost {
           request.params.query,
           request.params.limit,
         );
+      case 'files.external.open':
+        return this.files.openExternal(request.params.workspaceId, request.params.absolutePath, request.params.ownerId);
+      case 'files.external.preview':
+        return this.files.openExternalPreview(request.params.ownerId, request.params.accessId);
+      case 'files.external.target':
+        return this.files.externalTarget(request.params.ownerId, request.params.accessId);
+      case 'files.external.close':
+        await this.files.closeExternal(request.params.ownerId, request.params.accessId);
+        return null;
       case 'files.read':
         return this.files.read(request.params.workspaceId, request.params.relativePath);
       case 'files.preview.open':
