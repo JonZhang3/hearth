@@ -26,10 +26,26 @@ import {
 type QuestionDirection = -1 | 1;
 
 /** Keeps compact icon controls discoverable without repeating visible labels. */
-function InteractionControlTooltip({ children, label }: { children: ReactElement; label: string }) {
+function InteractionControlTooltip({
+  children,
+  label,
+  showOnFocus = true,
+}: {
+  children: ReactElement;
+  label: string;
+  showOnFocus?: boolean;
+}) {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipTrigger
+        asChild
+        onFocus={(event) => {
+          // Suppress Radix's focus-triggered tooltip without moving keyboard focus.
+          if (!showOnFocus) event.preventDefault();
+        }}
+      >
+        {children}
+      </TooltipTrigger>
       <TooltipContent className="pointer-events-none" side="top" sideOffset={6}>
         {label}
       </TooltipContent>
@@ -359,7 +375,7 @@ export function ChatInteractionPanel({
               <HugeiconsIcon icon={ArrowRight01Icon} />
             </Button>
           </InteractionControlTooltip>
-          <InteractionControlTooltip label={t('chat.stop')}>
+          <InteractionControlTooltip label={t('chat.stop')} showOnFocus={false}>
             <Button
               type="button"
               size="icon-xs"
