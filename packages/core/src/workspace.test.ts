@@ -6,6 +6,7 @@ import {
   type WorkspaceSessionInput,
 } from '@hearth/contracts';
 import {
+  activateWorkspaceTab,
   createTerminalTab,
   createWorkspaceSession,
   insertWorkspacePreviewTab,
@@ -43,6 +44,90 @@ function sessionInputWithTabs(
 }
 
 describe('workspace session rules', () => {
+  test('closing a linked preview returns to the previously active tab after snapshot restore', () => {
+    let session = createWorkspaceSession(WORKSPACE_ID);
+    for (const id of ['first', 'second', 'third'])
+      session = insertWorkspaceTab(session, createTerminalTab({ id, paneId: `${id}-pane` }));
+    session = activateWorkspaceTab(session, 'second');
+    const opened = insertWorkspacePreviewTab(session, {
+      id: 'linked',
+      kind: 'file',
+      title: 'linked.ts',
+      status: 'ready',
+      workspaceId: WORKSPACE_ID,
+      relativePath: 'linked.ts',
+      viewMode: 'source',
+      createdAt: new Date().toISOString(),
+    });
+    const restored = normalizeWorkspaceSession(JSON.parse(JSON.stringify(opened)));
+    const closed = removeWorkspaceTabFromSession(restored, 'linked')!;
+    expect(closed.activeTabId).toBe('second');
+    expect(closed.tabGroups[0]?.activeTabId).toBe('second');
+    expect(closed.tabGroups[0]?.activationHistory).not.toContain('linked');
+  });
+
+  test('preview replacement and visual reordering preserve activation order', () => {
+    let session = createWorkspaceSession(WORKSPACE_ID);
+    for (const id of ['first', 'second', 'third'])
+      session = insertWorkspaceTab(session, createTerminalTab({ id, paneId: `${id}-pane` }));
+    session = activateWorkspaceTab(session, 'second');
+    for (const id of ['old-preview', 'new-preview'])
+      session = insertWorkspacePreviewTab(session, {
+        id,
+        kind: 'file',
+        title: `${id}.ts`,
+        status: 'ready',
+        workspaceId: WORKSPACE_ID,
+        relativePath: `${id}.ts`,
+        viewMode: 'source',
+        createdAt: new Date().toISOString(),
+      });
+    session = reorderWorkspaceGroupTabs(session, session.focusedGroupId, [
+      'third',
+      'second',
+      'first',
+      'new-preview',
+    ]);
+    session = removeWorkspaceTabFromSession(session, 'new-preview')!;
+    expect(session.activeTabId).toBe('second');
+    expect(session.tabGroups[0]?.activationHistory).not.toContain('old-preview');
+    session = removeWorkspaceTabFromSession(session, 'first')!;
+    expect(session.activeTabId).toBe('second');
+    session = removeWorkspaceTabFromSession(session, 'second')!;
+    expect(session.activeTabId).toBe('third');
+  });
+
+  test('legacy groups remember their active tab when opening a new tab', () => {
+    const tabs = ['first', 'second', 'third'].map((id) =>
+      createTerminalTab({ id, paneId: `${id}-pane` }),
+    );
+    const legacy = normalizeWorkspaceSession(sessionInputWithTabs(tabs, 'second'));
+    const opened = insertWorkspaceTab(legacy, createTerminalTab({ id: 'new', paneId: 'new-pane' }));
+    expect(removeWorkspaceTabFromSession(opened, 'new')?.activeTabId).toBe('second');
+  });
+
+  test('moving the active tab restores its source group and isolates target history', () => {
+    let session = createWorkspaceSession(WORKSPACE_ID);
+    for (const id of ['first', 'second', 'third'])
+      session = insertWorkspaceTab(session, createTerminalTab({ id, paneId: `${id}-pane` }));
+    session = activateWorkspaceTab(session, 'second');
+    session = activateWorkspaceTab(session, 'third');
+    const sourceId = session.focusedGroupId;
+    const targetId = WorkspaceTabGroupIdSchema.parse('workspace-1:split');
+    session = moveWorkspaceTab(session, 'third', {
+      kind: 'split',
+      groupId: sourceId,
+      direction: 'right',
+      groupIdHint: targetId,
+    });
+    expect(session.tabGroups.find((group) => group.id === sourceId)?.activeTabId).toBe('second');
+    expect(session.tabGroups.find((group) => group.id === targetId)?.activationHistory).toEqual([
+      'third',
+    ]);
+    session = removeWorkspaceTabFromSession(session, 'first')!;
+    expect(session.activeTabId).toBe('third');
+  });
+
   test('persists a Sidebar permutation without changing content or fixed tool state', () => {
     const session = createWorkspaceSession(WorkspaceIdSchema.parse('workspace-1'));
     session.tabs = ['a', 'b'].map((id) => createTerminalTab({ id, paneId: `${id}-pane` }));

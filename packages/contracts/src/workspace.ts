@@ -570,6 +570,8 @@ export const WorkspaceTabGroupSchema = z.object({
   id: WorkspaceTabGroupIdSchema,
   tabIds: z.array(z.string().min(1)),
   activeTabId: z.string().min(1).nullable(),
+  /** Most recently activated first; optional for snapshots saved before activation tracking. */
+  activationHistory: z.array(z.string().min(1)).optional(),
   /** Identifies the single replaceable File, Chat, or Git Diff tab in this main Group. */
   previewTabId: z.string().min(1).nullable().default(null),
 });

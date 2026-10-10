@@ -169,6 +169,17 @@ export function canPlaceWorkspaceTabInSidebar(tab: WorkspaceTab): boolean {
   );
 }
 
+/** Retains only live Group members, independently of their visual ordering. */
+function groupActivationHistory(
+  group: WorkspaceTabGroup,
+  tabIds: readonly string[],
+  activeTabId: string | null = group.activeTabId,
+): string[] {
+  return [...new Set([activeTabId, group.activeTabId, ...(group.activationHistory ?? [])])].filter(
+    (id): id is string => id !== null && tabIds.includes(id),
+  );
+}
+
 /** Inserts a newly created Tab into an existing main Group and focuses it. */
 export function insertWorkspaceTab(
   session: WorkspaceSession,
@@ -185,7 +196,16 @@ export function insertWorkspaceTab(
     focusedGroupId: groupId,
     tabGroups: session.tabGroups.map((candidate) =>
       candidate.id === groupId
-        ? { ...candidate, tabIds: [...candidate.tabIds, tab.id], activeTabId: tab.id }
+        ? {
+            ...candidate,
+            tabIds: [...candidate.tabIds, tab.id],
+            activeTabId: tab.id,
+            activationHistory: groupActivationHistory(
+              candidate,
+              [...candidate.tabIds, tab.id],
+              tab.id,
+            ),
+          }
         : candidate,
     ),
     updatedAt: new Date().toISOString(),
@@ -226,7 +246,13 @@ export function insertWorkspacePreviewTab(
     focusedGroupId: groupId,
     tabGroups: session.tabGroups.map((candidate) =>
       candidate.id === groupId
-        ? { ...candidate, tabIds: nextTabIds, activeTabId: tab.id, previewTabId: tab.id }
+        ? {
+            ...candidate,
+            tabIds: nextTabIds,
+            activeTabId: tab.id,
+            activationHistory: groupActivationHistory(candidate, nextTabIds, tab.id),
+            previewTabId: tab.id,
+          }
         : candidate,
     ),
     updatedAt: new Date().toISOString(),
@@ -253,12 +279,14 @@ export function removeWorkspaceTabFromSession(
   if (!session.tabs.some((tab) => tab.id === tabId)) return undefined;
   let groups = session.tabGroups.map((group) => {
     const tabIds = group.tabIds.filter((id) => id !== tabId);
+    const activationHistory = groupActivationHistory(group, tabIds);
     return {
       ...group,
       tabIds,
+      activationHistory,
       activeTabId:
         group.activeTabId === tabId || !tabIds.includes(group.activeTabId ?? '')
-          ? (tabIds[0] ?? null)
+          ? (activationHistory[0] ?? tabIds[0] ?? null)
           : group.activeTabId,
       previewTabId: group.previewTabId === tabId ? null : group.previewTabId,
     };
@@ -312,6 +340,10 @@ export function moveWorkspaceTab(
   let groups = session.tabGroups.map((group) => ({
     ...group,
     tabIds: group.tabIds.filter((id) => id !== tabId),
+    activationHistory: groupActivationHistory(
+      group,
+      group.tabIds.filter((id) => id !== tabId),
+    ),
     previewTabId: group.previewTabId === tabId ? null : group.previewTabId,
   }));
   let layout = session.mainLayout;
@@ -329,6 +361,7 @@ export function moveWorkspaceTab(
       Math.min(target.index ?? targetGroup.tabIds.length, targetGroup.tabIds.length),
     );
     targetGroup.tabIds.splice(index, 0, tabId);
+    targetGroup.activationHistory = groupActivationHistory(targetGroup, targetGroup.tabIds, tabId);
     targetGroup.activeTabId = tabId;
     focusedGroupId = targetGroup.id;
   } else {
@@ -340,10 +373,11 @@ export function moveWorkspaceTab(
     )
       return session;
     if (sourceGroup?.id === target.groupId && sourceGroup.tabIds.length === 1) return session;
-    const newGroup: WorkspaceTabGroup = {
+    const newGroup = {
       id: target.groupIdHint,
       tabIds: [tabId],
       activeTabId: tabId,
+      activationHistory: [tabId],
       previewTabId: null,
     };
     const direction =
@@ -369,7 +403,7 @@ export function moveWorkspaceTab(
 
   for (const group of groups) {
     if (!group.tabIds.includes(group.activeTabId ?? ''))
-      group.activeTabId = group.tabIds[0] ?? null;
+      group.activeTabId = group.activationHistory[0] ?? group.tabIds[0] ?? null;
   }
   if (sourceGroup) {
     const emptied = groups.find((group) => group.id === sourceGroup.id)?.tabIds.length === 0;
@@ -494,7 +528,13 @@ export function activateWorkspaceTab(session: WorkspaceSession, tabId: string): 
       activeTabId: tabId,
       focusedGroupId: group.id,
       tabGroups: session.tabGroups.map((candidate) =>
-        candidate.id === group.id ? { ...candidate, activeTabId: tabId } : candidate,
+        candidate.id === group.id
+          ? {
+              ...candidate,
+              activeTabId: tabId,
+              activationHistory: groupActivationHistory(candidate, candidate.tabIds, tabId),
+            }
+          : candidate,
       ),
       updatedAt: new Date().toISOString(),
     });
