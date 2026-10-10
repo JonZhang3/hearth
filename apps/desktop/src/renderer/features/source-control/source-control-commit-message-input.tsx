@@ -1,4 +1,4 @@
-import { ArtificialIntelligence08Icon, PauseIcon } from '@hugeicons/core-free-icons';
+import { ArtificialIntelligence08Icon, StopCircleIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Button } from '@hearth/ui/components/button';
 import { Spinner } from '@hearth/ui/components/spinner';
@@ -61,7 +61,7 @@ export function SourceControlCommitMessageInput({
               <>
                 <Spinner className="group-hover:hidden" />
                 <HugeiconsIcon
-                  icon={PauseIcon}
+                  icon={StopCircleIcon}
                   strokeWidth={1.8}
                   className="hidden text-destructive group-hover:block"
                 />

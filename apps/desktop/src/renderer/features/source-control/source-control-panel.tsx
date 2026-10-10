@@ -1,17 +1,21 @@
 import {
   Add01Icon,
   ArrowDown01Icon,
+  ArrowLeftRightIcon,
   ArrowRight01Icon,
   ArrowUpDoubleIcon,
+  CloudDownloadIcon,
+  CloudIcon,
+  CloudSyncIcon,
   CloudUploadIcon,
   Delete01Icon,
-  FastForwardIcon,
+  Download04Icon,
   FolderTreeIcon,
   GitBranchIcon,
   GitBranchPlusIcon,
   GitCommitHorizontalIcon,
   GitCompareArrowsIcon,
-  GitGraphIcon,
+  GitCompareIcon,
   GitMergeIcon,
   GitPullRequestCreateArrowIcon,
   GitPullRequestCreateIcon,
@@ -107,6 +111,7 @@ import { useTranslation } from 'react-i18next';
 import { VirtualTreeViewport } from '../../components/virtual-tree/virtual-tree';
 import { hasOperationalCommitMessageModel, useAppStore } from '../../store/app-store';
 import { formatSourceControlNumber } from './source-control-number-format';
+import { CloudPublishIcon, GitFastForwardIcon, GitRebaseIcon } from './source-control-icons';
 import {
   getSourceControlData,
   resolveComparisonTarget,
@@ -2385,7 +2390,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
         : actionPolicy.primary.kind === 'push'
           ? CloudUploadIcon
           : actionPolicy.primary.kind === 'publish'
-            ? CloudUploadIcon
+            ? CloudPublishIcon
             : GitCommitHorizontalIcon;
   const primaryActionTooltip =
     actionPolicy.primary.kind === 'commit'
@@ -2446,7 +2451,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
             <Spinner className="size-3.5 shrink-0" aria-label={t('sourceControl.refreshing')} />
           ) : null}
           <HugeiconsIcon
-            icon={GitMergeIcon}
+            icon={GitCompareIcon}
             strokeWidth={1.8}
             className="size-4 shrink-0 text-muted-foreground"
           />
@@ -2740,7 +2745,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                           disabled={!actionPolicy.menu.commitSync}
                           onSelect={() => commit(false, 'sync')}
                         >
-                          <HugeiconsIcon icon={GitCompareArrowsIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={CloudSyncIcon} strokeWidth={1.8} />
                           {t('sourceControl.commitSync')}
                         </ContextMenuItem>
                       </ContextMenuGroup>
@@ -2794,21 +2799,21 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                           disabled={!actionPolicy.menu.pull}
                           onSelect={() => runRemote('pull')}
                         >
-                          <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={CloudDownloadIcon} strokeWidth={1.8} />
                           {t('sourceControl.pull')}
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.fastForward}
                           onSelect={() => runRemote('fast-forward')}
                         >
-                          <HugeiconsIcon icon={FastForwardIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={GitFastForwardIcon} strokeWidth={1.8} />
                           {t('sourceControl.fastForward')}
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.sync}
                           onSelect={() => runRemote('sync')}
                         >
-                          <HugeiconsIcon icon={GitCompareArrowsIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={CloudSyncIcon} strokeWidth={1.8} />
                           {t('sourceControl.sync')}
                         </ContextMenuItem>
                         <ContextMenuItem
@@ -2817,21 +2822,21 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                             target && runBranch({ workspaceId, action: 'rebase', branch: target })
                           }
                         >
-                          <HugeiconsIcon icon={GitGraphIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={GitRebaseIcon} strokeWidth={1.8} />
                           {t('sourceControl.rebaseFrom', { branch: target ?? '' })}
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.fetch}
                           onSelect={() => runRemote('fetch')}
                         >
-                          <HugeiconsIcon icon={Refresh01Icon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={Download04Icon} strokeWidth={1.8} />
                           {t('sourceControl.fetch')}
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!actionPolicy.menu.publish}
                           onSelect={() => runRemote('publish')}
                         >
-                          <HugeiconsIcon icon={CloudUploadIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={CloudPublishIcon} strokeWidth={1.8} />
                           {t('sourceControl.publishBranch')}
                         </ContextMenuItem>
                       </ContextMenuGroup>
@@ -3074,6 +3079,8 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
               disabled={!snapshot.validated}
               variant="ghost"
               size="icon-sm"
+              aria-label={t('sourceControl.createBranch')}
+              title={t('sourceControl.createBranch')}
               onClick={() => {
                 const branch = branches.find((item) => item.current) ?? branches[0];
                 if (branch) {
@@ -3158,7 +3165,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                             runBranch({ workspaceId, action: 'switch', branch: branch.name })
                           }
                         >
-                          <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={ArrowLeftRightIcon} strokeWidth={1.8} />
                           {t('sourceControl.switch')}
                         </ContextMenuItem>
                         <ContextMenuItem
@@ -3187,7 +3194,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                             runBranch({ workspaceId, action: 'rebase', branch: branch.name })
                           }
                         >
-                          <HugeiconsIcon icon={GitGraphIcon} strokeWidth={1.8} />
+                          <HugeiconsIcon icon={GitRebaseIcon} strokeWidth={1.8} />
                           {t('sourceControl.rebase')}
                         </ContextMenuItem>
                         {branch.kind === 'local' ? (
@@ -3248,9 +3255,11 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
               variant="ghost"
               size="icon-sm"
               disabled={!snapshot.validated}
+              aria-label={t('sourceControl.fetch')}
+              title={t('sourceControl.fetch')}
               onClick={() => runRemote('fetch')}
             >
-              <HugeiconsIcon icon={Refresh01Icon} strokeWidth={2} className="size-3.5" />
+              <HugeiconsIcon icon={Download04Icon} strokeWidth={2} className="size-3.5" />
             </Button>
           }
         >
@@ -3286,11 +3295,7 @@ export function SourceControlPanel({ workspaceId, projectId, active }: SourceCon
                       </>
                     ) : (
                       <>
-                        <HugeiconsIcon
-                          icon={MoreHorizontalIcon}
-                          strokeWidth={1.7}
-                          className="size-3.5"
-                        />
+                        <HugeiconsIcon icon={CloudIcon} strokeWidth={1.7} className="size-3.5" />
                         <span className="truncate font-medium">{item.remote.name}</span>
                         <span className="ms-auto truncate text-xs text-muted-foreground">
                           {item.remote.headBranch}
