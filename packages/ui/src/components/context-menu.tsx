@@ -433,7 +433,7 @@ function ContextMenuSubTrigger({
       data-slot="context-menu-sub-trigger"
       data-inset={inset}
       className={cn(
-        "ui-font-compact relative z-10 flex items-center gap-2.5 rounded-lg px-2.5 py-2 outline-hidden select-none focus-visible:ring-2 focus-visible:ring-foreground/15 data-inset:pl-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "ui-font-compact relative z-10 flex items-center gap-2.5 rounded-lg px-2.5 py-2 outline-hidden select-none data-inset:pl-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
       )}
       onFocus={(event) => {
@@ -486,7 +486,7 @@ function ContextMenuCheckboxItem({
       data-slot="context-menu-checkbox-item"
       data-inset={inset}
       className={cn(
-        "ui-font-compact relative z-10 flex items-center gap-2.5 rounded-lg py-2 pr-8 pl-2.5 outline-hidden select-none focus-visible:ring-2 focus-visible:ring-foreground/15 data-inset:pl-8 data-disabled:pointer-events-none data-disabled:opacity-40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "ui-font-compact relative z-10 flex items-center gap-2.5 rounded-lg py-2 pr-8 pl-2.5 outline-hidden select-none data-inset:pl-8 data-disabled:pointer-events-none data-disabled:opacity-40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
       )}
       checked={checked}
@@ -532,7 +532,7 @@ function ContextMenuRadioItem({
       data-slot="context-menu-radio-item"
       data-inset={inset}
       className={cn(
-        "ui-font-compact group/context-menu-radio-item relative z-10 flex items-center gap-2.5 rounded-lg py-2 pr-8 pl-2.5 outline-hidden select-none focus-visible:ring-2 focus-visible:ring-foreground/15 data-inset:pl-8 data-disabled:pointer-events-none data-disabled:opacity-40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "ui-font-compact group/context-menu-radio-item relative z-10 flex items-center gap-2.5 rounded-lg py-2 pr-8 pl-2.5 outline-hidden select-none data-inset:pl-8 data-disabled:pointer-events-none data-disabled:opacity-40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
       )}
       onFocus={(event) => {

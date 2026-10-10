@@ -465,7 +465,7 @@ export function TimelineMinimap({
                     <button
                       key={anchor.row.id}
                       type="button"
-                      className="rounded-md p-2 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="rounded-md p-2 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
                       onClick={() => selectAnchor(anchor)}
                     >
                       {preview(anchor)}

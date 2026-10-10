@@ -490,7 +490,7 @@ function ProvidersScreen({
             key={entry.config.instanceId}
             type="button"
             role="option"
-            className="flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left outline-none hover:bg-muted focus-visible:bg-muted"
             onClick={() => onChoose(entry)}
           >
             <ProviderIcon
@@ -585,7 +585,7 @@ function ModelsScreen({
               type="button"
               role="option"
               aria-selected={isSelected}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left outline-none hover:bg-muted focus-visible:bg-muted"
               onClick={() => onChoose(item)}
             >
               <span
