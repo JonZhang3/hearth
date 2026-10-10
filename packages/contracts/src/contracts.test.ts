@@ -317,6 +317,14 @@ describe('runtime contracts', () => {
       execution: 'file',
       invocation: '/review',
     });
+    expect(
+      ChatResourceSchema.parse({
+        kind: 'command',
+        name: 'code-review',
+        description: 'Review changes',
+        aliases: ['review'],
+      }),
+    ).toMatchObject({ kind: 'command', aliases: ['review'] });
   });
 
   test('validates Skill management inputs strictly', () => {

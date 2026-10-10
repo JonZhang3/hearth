@@ -1525,7 +1525,10 @@ describe('Chat session ownership', () => {
     const adapter = {
       kind: 'codex' as const,
       hasSession: () => false,
-      discoverResources: async () => [],
+      discoverResources: async () => [
+        { name: 'code-review', description: 'Review changes', aliases: ['review', null, ''] },
+        { name: 'simplify', description: 'Review changed code for simplification' },
+      ],
       startSession: async () => {
         starts += 1;
         throw new Error('unexpected writer acquisition');
@@ -1540,10 +1543,11 @@ describe('Chat session ownership', () => {
     const eventBus = new RuntimeEventBus(
       RuntimeInstanceIdSchema.parse('runtime-session-resources'),
     );
+    let discoveryEnabled = true;
     const manager = new ChatManager(
       storage as never,
       {
-        get: () => adapter,
+        get: () => (discoveryEnabled ? adapter : { ...adapter, discoverResources: undefined }),
         listComposerSkills: async () => [
           {
             kind: 'skill' as const,
@@ -1569,9 +1573,25 @@ describe('Chat session ownership', () => {
           execution: 'file',
           invocation: 'review',
         },
+        {
+          kind: 'command',
+          name: 'code-review',
+          description: 'Review changes',
+          aliases: ['review'],
+        },
+        {
+          kind: 'command',
+          name: 'simplify',
+          description: 'Review changed code for simplification',
+        },
       ],
     });
     expect(starts).toBe(0);
+    discoveryEnabled = false;
+    expect(await manager.action(threadId, { action: 'resources' })).toMatchObject({
+      action: 'resources',
+      resources: [{ kind: 'skill', name: 'review' }],
+    });
     manager.close();
     eventBus.close();
   });

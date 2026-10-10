@@ -4,9 +4,10 @@ import { createTrackedClaudeProcess } from './claude-process.ts';
 import { homedir, platform } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { loadClaudeSdk } from './sdk-loader';
-import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
+import type { PermissionUpdate, Query } from '@anthropic-ai/claude-agent-sdk';
 import type {
   ApprovalResponseInput,
+  ChatResource,
   ProviderAuth,
   ProviderCapabilities,
   ProviderInstanceConfig,
@@ -627,34 +628,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   private async discoverModels(
     signal: AbortSignal,
   ): Promise<{ account: unknown; models: ProviderModel[] }> {
-    const { query } = await loadClaudeSdk();
-    signal.throwIfAborted();
-    const abortController = new AbortController();
-    const abort = () => abortController.abort(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    const prompt = (async function* (): AsyncGenerator<any> {
-      await new Promise<void>((resolve) =>
-        abortController.signal.addEventListener('abort', () => resolve(), { once: true }),
-      );
-    })();
-    const processObserver = this.processRegistry
-      ? createTrackedClaudeProcess(this.processRegistry, { label: this.config.displayName })
-      : undefined;
-    const runtime: any = query({
-      prompt,
-      options: {
-        cwd: process.cwd(),
-        ...(processObserver ? { spawnClaudeCodeProcess: processObserver.spawn } : {}),
-        pathToClaudeCodeExecutable: this.config.binaryPath,
-        env: providerEnvironment(this.config, this.environmentOverrides),
-        settingSources: ['user', 'project', 'local'],
-        persistSession: false,
-        allowedTools: [],
-        abortController,
-        ...(this.extraArgs() ? { extraArgs: this.extraArgs() } : {}),
-      },
-    } as any);
-    try {
+    return this.withMetadataQuery(process.cwd(), signal, async (runtime) => {
       const initialization = asRecord(await runtime.initializationResult());
       const listed = await runtime.supportedModels().catch(() => undefined);
       const nativeModels =
@@ -667,12 +641,67 @@ export class ClaudeAdapter implements ProviderAdapter {
         account: initialization?.account,
         models: claudeModelsFromSdk(nativeModels),
       };
+    });
+  }
+
+  /** Reads directory-scoped commands without resuming a Chat or sending a user prompt. */
+  async discoverResources(cwd: string, signal: AbortSignal): Promise<ChatResource[]> {
+    return this.withMetadataQuery(
+      cwd,
+      AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+      async (runtime) =>
+        (await runtime.supportedCommands()).map((command) => ({
+          kind: 'command' as const,
+          name: command.name,
+          description: command.description,
+          ...(command.aliases?.length ? { aliases: command.aliases } : {}),
+        })),
+    );
+  }
+
+  /** Owns initialization-only SDK queries, including process tracking and cancellation cleanup. */
+  private async withMetadataQuery<T>(
+    cwd: string,
+    signal: AbortSignal,
+    readMetadata: (runtime: Query) => Promise<T>,
+  ): Promise<T> {
+    const { query } = await loadClaudeSdk();
+    signal.throwIfAborted();
+    const abortController = new AbortController();
+    const abort = () => abortController.abort(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    const prompt = (async function* (): AsyncGenerator<any> {
+      if (abortController.signal.aborted) return;
+      await new Promise<void>((resolve) =>
+        abortController.signal.addEventListener('abort', () => resolve(), { once: true }),
+      );
+    })();
+    const processObserver = this.processRegistry
+      ? createTrackedClaudeProcess(this.processRegistry, { label: this.config.displayName })
+      : undefined;
+    let runtime: Query | undefined;
+    try {
+      runtime = query({
+        prompt,
+        options: {
+          cwd,
+          ...(processObserver ? { spawnClaudeCodeProcess: processObserver.spawn } : {}),
+          pathToClaudeCodeExecutable: this.config.binaryPath,
+          env: providerEnvironment(this.config, this.environmentOverrides),
+          settingSources: ['user', 'project', 'local'],
+          persistSession: false,
+          allowedTools: [],
+          abortController,
+          ...(this.extraArgs() ? { extraArgs: this.extraArgs() } : {}),
+        },
+      } as any);
+      return await readMetadata(runtime);
     } catch (error) {
       throw processObserver ? await processObserver.withDiagnostics(error) : error;
     } finally {
       signal.removeEventListener('abort', abort);
       if (!abortController.signal.aborted) abortController.abort();
-      runtime.close();
+      runtime?.close();
     }
   }
 

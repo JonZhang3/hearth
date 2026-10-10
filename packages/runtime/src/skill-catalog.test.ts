@@ -40,6 +40,80 @@ function adapter(
 }
 
 describe('SkillCatalog', () => {
+  test('isolates file catalogs by Provider while keeping project and personal .agents skills shared', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'hearth-skill-provider-isolation-'));
+    try {
+      const home = join(root, 'home');
+      const workspace = join(root, 'workspace');
+      skillFile(
+        join(workspace, '.agents', 'skills'),
+        'project-check',
+        'project-check',
+        'Shared project',
+      );
+      skillFile(
+        join(home, '.agents', 'skills'),
+        'personal-check',
+        'personal-check',
+        'Shared personal',
+      );
+      const codex = adapter('codex', 'file', [
+        {
+          name: 'review-agent',
+          description: 'Codex review',
+          scope: 'builtin',
+          path: skillFile(root, 'codex/review-agent', 'review-agent', 'Codex instructions'),
+          enabled: true,
+        },
+      ]);
+      const claude = adapter('claude', 'file', [
+        {
+          name: 'claude-check',
+          description: 'Claude check',
+          scope: 'plugin',
+          path: skillFile(root, 'claude/check', 'claude-check', 'Claude instructions'),
+          enabled: true,
+        },
+      ]);
+      const catalog = new SkillCatalog(
+        () => [codex, claude],
+        () => [],
+        () => undefined,
+        home,
+      );
+
+      expect((await catalog.listComposer(claude, workspace)).map(({ name }) => name)).toEqual([
+        'project-check',
+        'personal-check',
+        'claude-check',
+      ]);
+      expect((await catalog.listComposer(codex, workspace)).map(({ name }) => name)).toEqual([
+        'project-check',
+        'personal-check',
+        'review-agent',
+      ]);
+      await expect(catalog.expandPrompt(claude, workspace, '/review-agent inspect')).resolves.toBe(
+        '/review-agent inspect',
+      );
+      await expect(catalog.expandPrompt(codex, workspace, '/claude-check inspect')).resolves.toBe(
+        '/claude-check inspect',
+      );
+      const prompt = await catalog.expandPrompt(
+        claude,
+        workspace,
+        '/project-check /personal-check /claude-check',
+      );
+      expect(prompt).toContain('Shared project');
+      expect(prompt).toContain('Shared personal');
+      expect(prompt).toContain('Claude instructions');
+      expect(prompt).not.toContain('Codex instructions');
+      // Settings retain the complete inventory even though Composer follows the selected Provider.
+      expect((await catalog.listGlobal()).skills.map(({ name }) => name)).toContain('review-agent');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('filters disabled files before name precedence and ignores pathless native entries', async () => {
     const root = mkdtempSync(join(tmpdir(), 'hearth-skill-catalog-'));
     try {

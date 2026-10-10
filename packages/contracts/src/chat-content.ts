@@ -125,6 +125,7 @@ export const ChatResourceSchema = z.discriminatedUnion('kind', [
   }),
   ChatResourceBaseSchema.extend({
     kind: z.literal('command'),
+    aliases: z.array(z.string().trim().min(1)).optional(),
   }),
   ChatResourceBaseSchema.extend({
     kind: z.literal('agent'),

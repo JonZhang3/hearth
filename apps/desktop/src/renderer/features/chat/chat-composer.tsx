@@ -392,9 +392,15 @@ function ComposerEditor(props: ChatComposerProps) {
         }));
       const allCommands = resources
         .filter((resource) => resource.kind === 'command')
-        .map((resource) => ({ ...resource, label: resource.name, kind: 'command' as const }));
+        .map((resource) => ({
+          ...resource,
+          label: resource.name,
+          kind: 'command' as const,
+          group: 'commands' as const,
+          searchTerms: [...(resource.aliases ?? []), resource.description],
+        }));
       // Prefer the Provider's own native "init" command (e.g. OpenCode's built-in AGENTS.md setup)
-      // over the hand-written fallback prompt when one is discovered; drop it from the trailing
+      // over the hand-written fallback prompt when one is discovered; drop it from the
       // native-commands bucket so it doesn't also show up as a second, duplicate "/init" entry.
       const nativeInit = allCommands.find(
         (command) => command.label.trim().toLowerCase() === 'init',
@@ -501,16 +507,15 @@ function ComposerEditor(props: ChatComposerProps) {
           group: 'primary',
         },
       ];
-      const results: ComposerMenuItem[] = [...builtins, ...skills, ...commands];
+      const results: ComposerMenuItem[] = [...builtins, ...commands, ...skills];
       const query = trigger.query.toLowerCase();
-      return results
-        .filter(
-          (item) =>
-            item.label.toLowerCase().includes(query) ||
-            Boolean(item.id?.toLowerCase().includes(query)) ||
-            Boolean(item.searchTerms?.some((term) => term.toLowerCase().includes(query))),
-        )
-        .slice(0, 30);
+      // The scrollable menu must retain every group even when a Provider has many commands.
+      return results.filter(
+        (item) =>
+          item.label.toLowerCase().includes(query) ||
+          Boolean(item.id?.toLowerCase().includes(query)) ||
+          Boolean(item.searchTerms?.some((term) => term.toLowerCase().includes(query))),
+      );
     };
     const timer = setTimeout(
       () => {

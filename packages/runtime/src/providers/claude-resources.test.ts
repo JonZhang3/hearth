@@ -1,0 +1,96 @@
+import { expect, test } from 'bun:test';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ProviderInstanceConfigSchema, ThreadIdSchema } from '@hearth/contracts';
+import { InternalProcessRegistry } from '../internal-process-registry.ts';
+import { ClaudeAdapter } from './claude.ts';
+
+/** Exercises the real SDK protocol without model calls, credentials, or a Chat writer. */
+function fixture(respond: boolean) {
+  const directory = mkdtempSync(join(tmpdir(), 'hearth-claude-resources-'));
+  const script = join(directory, 'cli.mjs');
+  const log = join(directory, 'requests.jsonl');
+  writeFileSync(
+    script,
+    `
+    import { appendFileSync } from 'node:fs';
+    import { createInterface } from 'node:readline';
+    const log = ${JSON.stringify(log)};
+    appendFileSync(log, JSON.stringify({ cwd: process.cwd(), args: process.argv }) + '\\n');
+    createInterface({ input: process.stdin }).on('line', line => {
+      const message = JSON.parse(line);
+      appendFileSync(log, JSON.stringify(message) + '\\n');
+      if (${respond} && message.type === 'control_request') {
+        process.stdout.write(JSON.stringify({
+          type: 'control_response',
+          response: { subtype: 'success', request_id: message.request_id, response: {
+            commands: [
+              { name: 'code-review', description: 'Review changes', argumentHint: '', aliases: ['review'] },
+              { name: 'simplify', description: 'Review code quality', argumentHint: '' },
+            ], models: [],
+          } },
+        }) + '\\n');
+      }
+    });
+  `,
+  );
+  const registry = new InternalProcessRegistry();
+  const adapter = new ClaudeAdapter(
+    ProviderInstanceConfigSchema.parse({
+      instanceId: 'claude-resources',
+      kind: 'claude',
+      displayName: 'Claude',
+      enabled: true,
+      binaryPath: script,
+    }),
+    undefined,
+    undefined,
+    { HOME: directory, CLAUDE_CONFIG_DIR: directory },
+    registry,
+  );
+  return { directory, log, registry, adapter };
+}
+
+async function expectClosed(registry: InternalProcessRegistry) {
+  for (let attempt = 0; attempt < 100 && registry.list().length; attempt++)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(registry.list()).toEqual([]);
+}
+
+test('discovers Claude commands without a resident session or a user prompt, then closes the child', async () => {
+  const { directory, log, registry, adapter } = fixture(true);
+  try {
+    const threadId = ThreadIdSchema.parse('unloaded-thread');
+    expect(adapter.hasSession(threadId)).toBeFalse();
+    expect(await adapter.discoverResources(directory, AbortSignal.timeout(5000))).toEqual([
+      { kind: 'command', name: 'code-review', description: 'Review changes', aliases: ['review'] },
+      { kind: 'command', name: 'simplify', description: 'Review code quality' },
+    ]);
+    expect(adapter.hasSession(threadId)).toBeFalse();
+    await expectClosed(registry);
+    const records = readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    expect(realpathSync(records[0].cwd)).toBe(realpathSync(directory));
+    expect(records[0].args).toContain('--no-session-persistence');
+    expect(records.slice(1).some((record) => record.type === 'user')).toBeFalse();
+  } finally {
+    await adapter.dispose();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 10000);
+
+test('cancels a stalled Claude command query and releases the discovery child', async () => {
+  const { directory, registry, adapter } = fixture(false);
+  try {
+    await expect(adapter.discoverResources(directory, AbortSignal.timeout(500))).rejects.toThrow();
+    await expectClosed(registry);
+    await expect(adapter.discoverResources(directory, AbortSignal.abort())).rejects.toThrow();
+    expect(registry.list()).toEqual([]);
+  } finally {
+    await adapter.dispose();
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 10000);

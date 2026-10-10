@@ -2930,7 +2930,7 @@ export class ChatManager {
     let value: unknown;
     if (adapter.discoverResources)
       value = await adapter.discoverResources(workspace.path, new AbortController().signal);
-    else if (!adapter.hasSession(threadId)) return { action: 'resources', resources: [] };
+    else if (!adapter.hasSession(threadId)) return { action: 'resources', resources: skills };
     else if (adapter.kind === 'codex')
       value = await this.providers
         .getCodex(thread.providerInstanceId, providerSession?.providerAccountId ?? null)
@@ -2956,6 +2956,13 @@ export class ChatManager {
             kind: record.kind === 'command' || record.kind === 'agent' ? record.kind : kind,
             name: record.name,
             description: typeof record.description === 'string' ? record.description : '',
+            ...(Array.isArray(record.aliases)
+              ? {
+                  aliases: record.aliases.filter(
+                    (alias): alias is string => typeof alias === 'string' && Boolean(alias.trim()),
+                  ),
+                }
+              : {}),
           });
       } else
         for (const [key, item] of Object.entries(record))

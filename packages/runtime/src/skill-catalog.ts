@@ -256,21 +256,13 @@ export class SkillCatalog {
         { path: join(cwd, '.agents', 'skills'), scope: 'project' },
         { path: join(this.userHome, '.agents', 'skills'), scope: 'personal' },
       ]);
-      const discoveries = await Promise.all(
-        this.adapters().map(async (candidate) => ({
-          candidate,
-          skills: await discover(candidate, new AbortController().signal, {
-            cwd,
-            includeProject: true,
-            forceReload: true,
-          }).catch(() => []),
-        })),
-      );
-      const current = discoveries.find(({ candidate }) => candidate === adapter)?.skills ?? [];
-      const others = discoveries
-        .filter(({ candidate }) => candidate !== adapter)
-        .flatMap(({ skills }) => skills);
-      discovered = overlayDiscoveredSkills([...fallback, ...others], current);
+      const current = await discover(adapter, new AbortController().signal, {
+        cwd,
+        includeProject: true,
+        forceReload: true,
+      }).catch(() => []);
+      // Provider-private skills belong to that Provider; only .agents skills are shared.
+      discovered = overlayDiscoveredSkills(fallback, current);
     }
     const disabled = new Set(this.disabledIds());
     const resources = new Map<string, ChatResource>();

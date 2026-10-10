@@ -14,7 +14,7 @@ import {
 import { Badge } from '@hearth/ui/components/badge';
 import { composerMenuScrollTop } from './chat-composer-menu-scroll';
 
-export type ComposerMenuGroup = 'primary' | 'skills';
+export type ComposerMenuGroup = 'primary' | 'commands' | 'skills';
 
 export interface ComposerMenuItem {
   /** Stable dispatch or catalog identity when the visible label is not unique enough. */
@@ -39,7 +39,7 @@ export interface ComposerMenuItem {
 }
 
 /** Fixed render order for grouped items; anything without a recognized group renders last, unheaded. */
-const GROUP_ORDER: ComposerMenuGroup[] = ['primary', 'skills'];
+const GROUP_ORDER: ComposerMenuGroup[] = ['primary', 'commands', 'skills'];
 
 /** Uses resource identity rather than result position for keyboard and pointer selection. */
 export function composerMenuItemId(item: ComposerMenuItem): string {
@@ -163,11 +163,11 @@ export function ComposerMenu({
   }, [activeId, items, geometry, anchor]);
   const portalRoot = anchor.current?.closest<HTMLElement>('[data-slot="chat-composer-shell"]');
   if (!geometry || !portalRoot) return null;
-  // 'primary' intentionally carries no heading — only 'skills' (and the trailing ungrouped provider-native commands) get one.
+  // Product actions and Provider commands stay unheaded above the Skills group.
   const groupLabels: Partial<Record<ComposerMenuGroup, string>> = {
     skills: t('chatComposer.groupSkills'),
   };
-  // Grouped buckets render first, in a fixed order; anything without a recognized group (file mentions, provider-native commands) renders last, unheaded.
+  // File mentions and other ungrouped resources render last, unheaded.
   const buckets = [
     ...GROUP_ORDER.map((group) => ({
       key: group,
