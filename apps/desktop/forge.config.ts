@@ -73,6 +73,19 @@ function installMacNotificationHelper(
       ],
       { stdio: 'inherit' },
     );
+    const helperPath = join(
+      buildPath,
+      appName,
+      'Contents',
+      'MacOS',
+      'hearth-notification-permission',
+    );
+    const signArguments = ['--sign', macSignIdentity, '--force'];
+    if (!isAdHocMacSign) signArguments.push('--timestamp', '--options', 'runtime');
+    signArguments.push(helperPath);
+    // The helper embeds a plist in its Mach-O image, which can make osx-sign's
+    // binary detector treat it as text. Sign it explicitly before the outer app.
+    execFileSync('codesign', signArguments, { stdio: 'inherit' });
     callback();
   } catch (error) {
     callback(error instanceof Error ? error : new Error(String(error)));
